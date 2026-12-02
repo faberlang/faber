@@ -1160,7 +1160,77 @@ impl Validator<'_, '_> {
                     .iter()
                     .all(|&member| self.assignable(from, MirType::semantic(member)));
         }
+        if self.optional_same_width_int_assignable(from.semantic_id(), to.semantic_id()) {
+            return true;
+        }
         types.is_assignable(from.semantic_id(), to.semantic_id())
+    }
+
+    /// Whether `from` and `to` are optional bounded-integer carriers of the same
+    /// bit width whose payload range fits without runtime conversion (Ruling 51:
+    /// `saturating<u8> ∪ none` stores into `u8 ∪ none`).
+    fn optional_same_width_int_assignable(&self, from: TypeId, to: TypeId) -> bool {
+        let types = self.context.types.as_table();
+        let peel = |mut ty: TypeId| {
+            loop {
+                ty = types.peel_access_marker(ty).1;
+                match types.get(ty) {
+                    Type::Alias(_, inner) => ty = *inner,
+                    _ => return ty,
+                }
+            }
+        };
+        let (Type::Option(from_inner), Type::Option(to_inner)) =
+            (types.get(peel(from)), types.get(peel(to)))
+        else {
+            return false;
+        };
+        let int_info = |ty: TypeId| -> Option<(
+            radix_types::NumericWidth,
+            (i128, i128),
+            Option<(radix_types::IndexId, radix_types::IndexId)>,
+        )> {
+            let ty = peel(ty);
+            let width = match types.get(ty) {
+                Type::Primitive(Primitive::Int | Primitive::Signed) => {
+                    radix_types::NumericWidth::I64
+                }
+                Type::Primitive(Primitive::Unsigned) => radix_types::NumericWidth::U64,
+                Type::SizedNumeric(Primitive::Int, width)
+                    if !width.is_decimal() && !width.is_unbounded() =>
+                {
+                    *width
+                }
+                Type::ModularWord(width)
+                | Type::SaturatingWord(width)
+                | Type::RangedInt { width, .. }
+                | Type::WitnessRangedInt { width, .. } => *width,
+                _ => return None,
+            };
+            let width_range = width.integer_range()?;
+            let range = types
+                .ranged_int_parts(ty)
+                .map_or(width_range, |(_, _, lo, hi)| (lo, hi));
+            let witness = types
+                .witness_ranged_parts(ty)
+                .map(|(_, _, lo, hi)| (lo, hi));
+            Some((width, range, witness))
+        };
+        let (Some((src_w, src_range, src_witness)), Some((dst_w, dst_range, dst_witness))) =
+            (int_info(*from_inner), int_info(*to_inner))
+        else {
+            return false;
+        };
+        if src_w != dst_w {
+            return false;
+        }
+        match (src_witness, dst_witness) {
+            (_, None) => src_range.0 >= dst_range.0 && src_range.1 <= dst_range.1,
+            (Some((src_lo, src_hi)), Some((dst_lo, dst_hi))) => {
+                types.index_equals(src_lo, dst_lo) && types.index_equals(src_hi, dst_hi)
+            }
+            (None, Some(_)) => false,
+        }
     }
 
     /// Accept assignment or the supported context-typed constant exceptions.

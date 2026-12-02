@@ -125,6 +125,7 @@ const ISSUE_TENSOR_INCOMPLETE: &str = "tensor_incomplete";
 const ISSUE_TENSOR_MISSING_FIGURA: &str = "tensor_missing_figura";
 const ISSUE_TYPE_ALIAS_CYCLE: &str = "type_alias_cycle";
 const ISSUE_TYPE_NAME_NOT_TYPE: &str = "type_name_not_type";
+const ISSUE_UNION_MEMBERS_DIFFER_ONLY_IN_POLICY: &str = "union_members_differ_only_in_policy";
 const ISSUE_UNION_ONLY_NIHIL: &str = "union_only_nihil";
 const ISSUE_UNKNOWN_TYPE_LOWERING: &str = "unknown_type_lowering_error";
 const ISSUE_OUTPUT_WORD_SHADOWED: &str = "output_word_shadowed";
@@ -483,6 +484,7 @@ fn lowering_diagnostic_id(issue: &'static str) -> radix_diagnostics::DiagnosticI
         WidthLowerIssue::TRAPPING_WORD_WIDTH_SHAPE => DiagnosticId::TrappingWordWidthShape,
         "type_alias_cycle" => DiagnosticId::LowerTypeAliasCycle,
         "type_name_not_type" => DiagnosticId::TypeNameNotType,
+        "union_members_differ_only_in_policy" => DiagnosticId::UnionMembersDifferOnlyInPolicy,
         "union_only_nihil" => DiagnosticId::UnionOnlyNone,
         "unknown_namespace" => DiagnosticId::SemanticUnknownNamespace008,
         "unknown_type_lowering_error" => DiagnosticId::UnknownTypeLoweringError,

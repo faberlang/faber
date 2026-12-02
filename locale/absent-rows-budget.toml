@@ -184,15 +184,18 @@
 # 2026-12-01: +10 each for E1802..E1806 (parameterized decimal arity/bounds and <decimal D>
 # generic parameter diagnostics, message + help each); en/la carry them, translated packs
 # budget the absent translations.
+# 2026-12-02: +4 each for E1807 (InferredMutPolicyValue, SEM011.inferred_mut_policy_value)
+# and E1808 (UnionMembersDifferOnlyInPolicy, SEM008.union_members_differ_only_in_policy),
+# message + help each; en/la carry them, translated packs budget the absent translation.
 [budget]
-ar = 1160
-hi = 1159
-"th-TH" = 1159
-vi = 1160
-"zh-Hans" = 1165
-"zh-Hant" = 1167
-es = 2698
-"pt-BR" = 2698
-de = 2698
-fr = 2698
-ru = 2698
+ar = 1164
+hi = 1163
+"th-TH" = 1163
+vi = 1164
+"zh-Hans" = 1169
+"zh-Hant" = 1171
+es = 2702
+"pt-BR" = 2702
+de = 2702
+fr = 2702
+ru = 2702

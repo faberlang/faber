@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+term = "store-policy"
+kind = "reject"
+grammar = ["fab_file", "program", "functio_decl", "generic_params", "param_list", "parameter", "block_stmt", "incipit_stmt", "varia_decl", "sit_decl", "call_expr", "argument_list", "argument"]
+category = "binding"
+canonical = false
+summary = "Narrowing a wider runtime integer into a policy-bound generic T stays refused."
+syntax = "put(mut xs, wide)"
+related = ["saturatus", "store-policy"]
+diagnostics = ["E0877"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn put<T>(mut list<T> xs, T v) → void {
+    xs.append(v)
+}
+
+main {
+    mut list<saturating<u8>> xs ← []
+    let u16 wide ← 300
+    put(mut xs, wide)
+}

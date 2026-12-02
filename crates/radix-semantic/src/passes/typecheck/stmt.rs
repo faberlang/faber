@@ -308,6 +308,11 @@ impl TypeChecker<'_> {
                 }
                 let inferred_slot = self.is_infer(self.resolve_inferred_type(*ty));
                 let site = StoreSite::new(HirStoreKind::Declaration).named(local.name);
+                let site = if inferred_slot {
+                    site.hole_decl(local.mutable)
+                } else {
+                    site
+                };
                 // `fixum T x = e` states a compile-time fact (an `=` position).
                 let site = if self.compile_time_locals.contains(&local.def_id) {
                     site.compile_time()
@@ -397,6 +402,7 @@ impl TypeChecker<'_> {
                 }
                 let site = StoreSite::new(HirStoreKind::Declaration).named(local.name);
                 let inferred = self.word_inferred_slot(init, inferred, site);
+                let inferred = self.strip_inferred_policy_int(init, inferred, local.mutable, site);
                 self.store_state
                     .inferred_slot_sources
                     .insert(local.def_id, init.span);

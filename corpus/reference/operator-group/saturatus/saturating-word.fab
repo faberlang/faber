@@ -25,7 +25,8 @@ locale = "en"
 #     (declaration, assignment, argument, return, `↑`/`↓`, …).
 #   • Clamp once, at the store — a chain clamps where the value lands:
 #     `high + 200 - 100` is 255 (exact 350), not 155, and `low - 300 + 100` is 0
-#     (exact −190). An inferred slot (`_`) keeps the word and clamps the same way.
+#     (exact −190). An inferred slot (`let _`) drops the policy and takes the
+#     range-rule plain type instead.
 #
 # Common mistakes:
 #   • Mixing families — `saturating<u8> + u8` is an error; convert with `↦`.

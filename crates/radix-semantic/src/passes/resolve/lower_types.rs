@@ -27,9 +27,9 @@ use super::{
     ISSUE_MATRIX_SHAPE_TWO_DIM, ISSUE_MISSING_TYPE_ALIAS_SYMBOL, ISSUE_PRECISION_MARKER_SHAPE,
     ISSUE_QUALIFIED_TYPE_MIDDLE_NOT_NAMESPACE, ISSUE_QUALIFIED_TYPE_NOT_EXPORTED,
     ISSUE_QUALIFIED_TYPE_PREFIX_NOT_NAMESPACE, ISSUE_SPARSA_ELEMENT_NON_NUMERIC,
-    ISSUE_TYPE_ALIAS_CYCLE, ISSUE_UNION_ONLY_NIHIL, ISSUE_UNKNOWN_NAMESPACE,
-    ISSUE_UNKNOWN_QUALIFIED_TYPE, ISSUE_UNKNOWN_TYPE_LOWERING, ISSUE_VECTOR_WIDTH_SINGLE_DIM,
-    lowering_collection_arity_error, lowering_error,
+    ISSUE_TYPE_ALIAS_CYCLE, ISSUE_UNION_MEMBERS_DIFFER_ONLY_IN_POLICY, ISSUE_UNION_ONLY_NIHIL,
+    ISSUE_UNKNOWN_NAMESPACE, ISSUE_UNKNOWN_QUALIFIED_TYPE, ISSUE_UNKNOWN_TYPE_LOWERING,
+    ISSUE_VECTOR_WIDTH_SINGLE_DIM, lowering_collection_arity_error, lowering_error,
 };
 
 /// A borrowed top-level alias body paired with the definition reserved by collection.
@@ -714,6 +714,12 @@ fn lower_union_type_expr(
     cleaned.sort_by_key(|id| (types.union_member_sort_key(*id).0, id.0));
     cleaned.dedup_by(|a, b| types.equals(*a, *b));
 
+    if union_has_policy_only_integer_pair(types, &cleaned) {
+        return Err(TypeLowerError::Issue(
+            ISSUE_UNION_MEMBERS_DIFFER_ONLY_IN_POLICY,
+        ));
+    }
+
     if cleaned.is_empty() {
         return Err(TypeLowerError::Issue(ISSUE_UNION_ONLY_NIHIL));
     }
@@ -724,6 +730,48 @@ fn lower_union_type_expr(
         types.intern(Type::Union(cleaned))
     };
     Ok(if had_nihil { types.option(base) } else { base })
+}
+
+/// Carrier width of a bounded integer union member (peeling access markers and
+/// nominal aliases), excluding decimals (`d64`) and unbounded `inf`.
+fn union_int_carrier_width(types: &TypeTable, mut ty: TypeId) -> Option<radix_types::NumericWidth> {
+    loop {
+        ty = types.peel_access_marker(ty).1;
+        match types.get(ty) {
+            Type::Alias(_, inner) => ty = *inner,
+            Type::Primitive(Primitive::Int | Primitive::Signed) => {
+                return Some(radix_types::NumericWidth::I64);
+            }
+            Type::Primitive(Primitive::Unsigned) => return Some(radix_types::NumericWidth::U64),
+            Type::SizedNumeric(Primitive::Int, width)
+                if !width.is_decimal() && !width.is_unbounded() =>
+            {
+                return Some(*width);
+            }
+            Type::ModularWord(width)
+            | Type::SaturatingWord(width)
+            | Type::RangedInt { width, .. }
+            | Type::WitnessRangedInt { width, .. } => return Some(*width),
+            _ => return None,
+        }
+    }
+}
+
+/// Whether a deduplicated union member list contains two distinct integer
+/// members with the same carrier width (differing only in store policy or
+/// range).
+fn union_has_policy_only_integer_pair(types: &TypeTable, cleaned: &[TypeId]) -> bool {
+    let mut seen: Vec<radix_types::NumericWidth> = Vec::new();
+    for &id in cleaned {
+        let Some(width) = union_int_carrier_width(types, id) else {
+            continue;
+        };
+        if seen.contains(&width) {
+            return true;
+        }
+        seen.push(width);
+    }
+    false
 }
 
 /// Apply outer access-mode and nullable wrappers after lowering the inner type expression.

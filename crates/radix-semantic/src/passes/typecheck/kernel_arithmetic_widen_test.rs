@@ -227,7 +227,7 @@ fn kernel_modulus_plus_u16_joins_at_the_plain_width() {
     // Ruling 51 in a device body, where range typing is skipped: a modulus
     // cell read is a value, so the join widens to the plain u16, and the
     // store into the i32 tensor stays a plain widening store.
-    // A typed probe slot: an inferred `_` slot would acquire the origin word.
+    // A typed probe slot: checks the plain widening store into u16 directly.
     let source = lane_probe("sit modulus<u8> m ← 0", "sit u16 r ← m + v");
     assert!(
         analyze_source_la(&source).is_ok(),

@@ -1903,6 +1903,10 @@ mod store_position_test;
 mod store_policy_test;
 
 #[cfg(test)]
+#[path = "store_ruling51_part3_test.rs"]
+mod store_ruling51_part3_test;
+
+#[cfg(test)]
 #[path = "g1_repair_test.rs"]
 mod g1_repair_test;
 

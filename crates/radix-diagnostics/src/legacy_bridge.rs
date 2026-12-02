@@ -1850,6 +1850,8 @@ define_legacy_bridge! {
     (ParamDecimalInvalidFormat, "SEM008", Some("param_decimal_invalid_format")),
     (DecimalParamDefaultNotDecimal, "SEM011", Some("decimal_param_default_not_decimal")),
     (DecimalParamTypeArgNotDecimal, "SEM011", Some("decimal_param_type_arg_not_decimal")),
+    (InferredMutPolicyValue, "SEM011", Some("inferred_mut_policy_value")),
+    (UnionMembersDifferOnlyInPolicy, "SEM008", Some("union_members_differ_only_in_policy")),
     (KernelSerializedOnDevice, "INFO001", None),
     (AvoidableSync, "INFO001", Some("avoidable_sync")),
     (DeviceEligibility, "INFO001", Some("device_eligibility")),

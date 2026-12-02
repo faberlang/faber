@@ -656,6 +656,27 @@ impl Lowerer<'_> {
         cleaned.sort_by_key(|id| (self.types.union_member_sort_key(*id).0, id.0));
         cleaned.dedup_by(|a, b| self.types.equals(*a, *b));
 
+        // Ruling 51: refuse union members that differ only in integer store
+        // policy or range (same carrier width). Scan across all deduplicated
+        // members because `union_member_sort_key` does not cluster different
+        // integer policies adjacently.
+        let mut seen_widths: Vec<(radix_types::NumericWidth, bool)> = Vec::new();
+        let mut filtered: Vec<TypeId> = Vec::with_capacity(cleaned.len());
+        for id in cleaned {
+            if let Some(width) = self.union_int_carrier_width(id) {
+                if let Some((_, reported)) = seen_widths.iter_mut().find(|(w, _)| *w == width) {
+                    if !*reported {
+                        self.error(radix_diagnostics::DiagnosticId::UnionMembersDifferOnlyInPolicy);
+                        *reported = true;
+                    }
+                    continue;
+                }
+                seen_widths.push((width, false));
+            }
+            filtered.push(id);
+        }
+        let cleaned = filtered;
+
         if cleaned.is_empty() {
             self.error(radix_diagnostics::DiagnosticId::UnionOnlyNone);
             return (self.types.intern(Type::Error), None);
@@ -681,6 +702,33 @@ impl Lowerer<'_> {
             self.error(radix_diagnostics::DiagnosticId::NestedAccessMarker);
         }
         (union_id, hoisted)
+    }
+
+    /// Carrier width of a bounded integer union member (peeling access markers
+    /// and nominal aliases), excluding decimals (`d64`) and unbounded `inf`.
+    fn union_int_carrier_width(&self, mut ty: TypeId) -> Option<radix_types::NumericWidth> {
+        loop {
+            ty = self.types.peel_access_marker(ty).1;
+            match self.types.get(ty) {
+                Type::Alias(_, inner) => ty = *inner,
+                Type::Primitive(Primitive::Int | Primitive::Signed) => {
+                    return Some(radix_types::NumericWidth::I64);
+                }
+                Type::Primitive(Primitive::Unsigned) => {
+                    return Some(radix_types::NumericWidth::U64);
+                }
+                Type::SizedNumeric(Primitive::Int, width)
+                    if !width.is_decimal() && !width.is_unbounded() =>
+                {
+                    return Some(*width);
+                }
+                Type::ModularWord(width)
+                | Type::SaturatingWord(width)
+                | Type::RangedInt { width, .. }
+                | Type::WitnessRangedInt { width, .. } => return Some(*width),
+                _ => return None,
+            }
+        }
     }
 
     /// Lower the mode-carrying member of a hoisted optional union: the

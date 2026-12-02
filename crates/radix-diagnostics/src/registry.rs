@@ -1988,6 +1988,8 @@ define_diagnostic_registry! {
     (ParamDecimalInvalidFormat, "E1804", Error),
     (DecimalParamDefaultNotDecimal, "E1805", Error),
     (DecimalParamTypeArgNotDecimal, "E1806", Error),
+    (InferredMutPolicyValue, "E1807", Error),
+    (UnionMembersDifferOnlyInPolicy, "E1808", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

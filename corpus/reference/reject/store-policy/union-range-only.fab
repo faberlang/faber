@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+term = "store-policy"
+kind = "reject"
+grammar = ["fab_file", "program", "functio_decl", "generic_params", "param_list", "parameter", "block_stmt", "incipit_stmt", "sit_decl", "type_annotation", "concrete_type"]
+category = "binding"
+canonical = false
+summary = "Union members cannot differ only in integer range (static or witness-bounded)."
+syntax = "trapping<u8, 0 ‥ 10> ∪ u8"
+related = ["store-policy"]
+diagnostics = ["E1808"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn bad<size N>(trapping<u8, 0 ‥ N> ∪ u8 x) → void {}
+
+main {
+    let trapping<u8, 0 ‥ 10> ∪ u8 y ← 1
+}

@@ -1,0 +1,41 @@
++++ toml
+locale = "en"
+term = "store-policy"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "functio_decl", "generic_params", "param_list", "parameter", "sit_decl", "varia_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "additive_expr", "call_expr", "expression", "literal", "nota_stmt"]
+category = "binding"
+canonical = false
+summary = "Inferred let _ drops integer store policy and keeps the range-rule plain type for arithmetic."
+syntax = "let _ x ← s"
+related = ["saturatus", "wrapping", "store-policy"]
+
++++ faber
+fn id<T>(T x) → T {
+    return x
+}
+
+main {
+    let saturating<u8> high ← 250
+    let _ bare ← high
+    let _ sum ← high + 10
+    let _ via_id ← id(high)
+    mut _ mut_sum ← high + 10
+    print bare
+    print sum
+    print via_id
+    print mut_sum
+
+    let wrapping<u8> wrap ← 200
+    let _ wrap_bare ← wrap
+    let _ wrap_sum ← wrap + 100
+    print wrap_bare
+    print wrap_sum
+}
+
++++ text stdout
+250
+260
+250
+260
+200
+300

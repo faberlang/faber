@@ -41,6 +41,8 @@ use radix_types::numeric_range::IntRange;
 const OPTIONAL_INTO_PLAIN_CELL: &str = "optional_into_plain_cell";
 /// A native-import aggregate needs an authored conversion, not implicit scalar trust.
 const IMPORT_CONVERSION_REQUIRED: &str = "import_conversion_required";
+/// A mutable inferred binding (`mut _`) cannot acquire a policy-typed integer value.
+const INFERRED_MUT_POLICY_VALUE: &str = "inferred_mut_policy_value";
 
 /// One store position as the checker sees it: the syntactic kind of slot a
 /// value lands in, plus the facts a trap message or diagnostic needs. Built
@@ -65,6 +67,13 @@ pub(super) struct StoreSite {
     /// The receiving slot is a `sponte` parameter or field: it is an optional
     /// target, so an optional value stored into it is not an unwrap.
     pub(super) optional_slot: bool,
+    /// The destination is a declaration `_` type hole (`let _ x ← ...` /
+    /// `mut _ x ← ...`). Unbound generic call-site witnesses never set this
+    /// flag so `T` binds the full type, policy included (Ruling 51).
+    pub(super) hole_decl: bool,
+    /// The declaration `_` hole is mutable (`mut _`): acquiring a policy-typed
+    /// integer value is refused with `inferred_mut_policy_value`.
+    pub(super) mutable_hole: bool,
 }
 
 impl StoreSite {
@@ -77,6 +86,8 @@ impl StoreSite {
             inferred_from: None,
             compile_time: false,
             optional_slot: false,
+            hole_decl: false,
+            mutable_hole: false,
         }
     }
 
@@ -90,6 +101,13 @@ impl StoreSite {
     /// `false` clears the flag; the slot's type and kind are not changed.
     pub(super) fn optional_slot(mut self, optional: bool) -> Self {
         self.optional_slot = optional;
+        self
+    }
+
+    /// Mark a declaration `_` type hole, recording whether the binding is `mut`.
+    pub(super) fn hole_decl(mut self, mutable: bool) -> Self {
+        self.hole_decl = true;
+        self.mutable_hole = mutable;
         self
     }
 
@@ -363,9 +381,11 @@ impl TypeChecker<'_> {
     /// expression check, so exactly the stored node — not its operands — is
     /// seen as landing in a slot when `check_expr_with_expected` applies its
     /// closing store rules. Constants are resolved before that, at compile
-    /// time. A still-open slot (`_`) binds instead of narrowing, except that an assignment
-    /// uses the ordinary pending-store path. Inferred declarations may still gain a node for
-    /// exact word, decimal, trapping-float, or capped integer arithmetic.
+    /// time. A still-open slot (`_` or an unbound generic witness) binds instead
+    /// of narrowing, except that an assignment uses the ordinary pending-store
+    /// path. Once a generic witness `T` is bound to a concrete type, it acts as
+    /// a declared store (Ruling 51). Inferred declarations (`let _`) drop integer
+    /// store policy and keep decimal, trapping-float, or capped-integer store nodes.
     ///
     /// Call before checking `expr`: expression checking is not generally idempotent. There
     /// must be no outer pending site to preserve; the declared-slot path consumes then clears
@@ -380,13 +400,19 @@ impl TypeChecker<'_> {
         if let Some(ty) = self.check_field_conversion_assign(expr, slot_ty) {
             return ty;
         }
-        // A slot that is still an inference variable is a generic witness or
-        // an open `_`, not a declared type: it binds instead of narrowing.
-        // Only a reassignment reaches a `_` slot after its type is settled.
-        let open_slot = self.is_infer(slot_ty) || self.infer_union_var_of(slot_ty).is_some();
+        // A slot that is still an unresolved inference variable is an unbound
+        // generic witness or an open `_`, not a declared type: it binds instead
+        // of narrowing. Once a generic `T` has been bound (for instance by an
+        // earlier argument), `is_declared_slot` is true and later arguments act
+        // as stores into that bound type (Ruling 51).
+        let open_slot = !self.is_declared_slot(slot_ty);
         if open_slot && site.kind != HirStoreKind::Assignment {
-            // Arithmetic over a `saturating` word fills an open slot with the
-            // word, not with the exact type the range rule gave the value.
+            if self.is_infer(slot_ty) && site.hole_decl {
+                return self.check_inferred_decl_hole(expr, slot_ty, site);
+            }
+            // Arithmetic over a decimal or trapping-float cell in an unbound
+            // generic slot keeps its rounding/cell store node; integer
+            // arithmetic over a word keeps its range-rule plain type.
             if self.is_infer(slot_ty)
                 && matches!(
                     expr.kind,
@@ -418,6 +444,63 @@ impl TypeChecker<'_> {
         let ty = self.check_expr_with_expected(expr, Some(slot_ty));
         self.store_state.pending = None;
         ty
+    }
+
+    /// Check the initializer of an inferred declaration (`let _ x ← expr` or
+    /// `mut _ x ← expr`).
+    ///
+    /// Synthesizes `expr` once without prematurely binding `slot_ty`, applies
+    /// decimal / trapping-float / capped-integer inferred-slot store nodes,
+    /// strips non-Plain integer store policy on `let _` (and rejects it with
+    /// `SEM011:inferred_mut_policy_value` on `mut _`), and binds `slot_ty`.
+    fn check_inferred_decl_hole(
+        &mut self,
+        expr: &mut HirExpression,
+        slot_ty: TypeId,
+        site: StoreSite,
+    ) -> TypeId {
+        let ty = self.check_expr(expr);
+        let ty = self.word_inferred_slot(expr, ty, site);
+        let ty = self.strip_inferred_policy_int(expr, ty, site.mutable_hole, site);
+        self.unify_expected(ty, slot_ty, expr.span)
+    }
+
+    /// Strip a non-Plain integer store policy (`saturating<W>`, `wrapping<W>`,
+    /// or a ranged cell of either policy) to its plain integer width `W`,
+    /// interning the plain type in the checker's table so it never falls back
+    /// to the policy type. Returns `None` for plain integers (including
+    /// trapping ranged cells) and all non-integer types.
+    pub(super) fn plain_int_strip(&mut self, ty: TypeId) -> Option<TypeId> {
+        let (_, slot) = self.store_int_slot(ty)?;
+        matches!(slot.family, IntFamily::Saturating | IntFamily::Modular)
+            .then(|| self.types.sized_numeric(Primitive::Int, slot.width))
+    }
+
+    /// Apply Ruling 51's inferred-binding rule to a synthesized initializer
+    /// type: `mut _` from a policy-typed integer reports
+    /// `SEM011:inferred_mut_policy_value`, and the binding lands at the plain
+    /// width via an implicit store node. Plain and non-integer types return
+    /// unchanged.
+    pub(super) fn strip_inferred_policy_int(
+        &mut self,
+        expr: &mut HirExpression,
+        ty: TypeId,
+        mutable: bool,
+        site: StoreSite,
+    ) -> TypeId {
+        let Some(plain) = self.plain_int_strip(ty) else {
+            return ty;
+        };
+        if mutable {
+            let found = self.format_type_for_diagnostic(ty);
+            self.error_issue_with_args(
+                SemanticErrorKind::OperandTypesInvalid,
+                INFERRED_MUT_POLICY_VALUE,
+                expr.span,
+                &[("found", found)],
+            );
+        }
+        self.wrap_implicit_store(expr, ty, plain, site)
     }
 
     /// Type-check a conversion-directed construction field initializer
@@ -515,7 +598,10 @@ impl TypeChecker<'_> {
             if let Some(widened) = self.widen_into_inf(expr, ty, slot_ty) {
                 return widened;
             }
-            if let Some(target) = self.implicit_store_target(expr, ty, slot_ty) {
+            if let Some(landed) = self.optional_int_policy_store(ty, slot_ty) {
+                return landed;
+            }
+            if let Some(target) = self.implicit_store_target(expr, ty, slot_ty, site.kind) {
                 return self.wrap_implicit_store(expr, ty, target, site);
             }
             if let Some(landed) = self.import_store_door(expr, ty, slot_ty, site) {
@@ -530,9 +616,10 @@ impl TypeChecker<'_> {
     ///
     /// `ty` is the expression's synthesized type and `slot_ty` its destination in this table.
     /// A selected implicit target rewrites the expression and returns that target; a handled
-    /// import case can return the destination without a node. Otherwise `unify_expected`
-    /// decides compatibility and recovery. This does not recheck constants or optional-to-plain
-    /// acquisition: callers own compile-time constant handling and the optional refusal.
+    /// optional-int policy store or import case can return the destination without a node.
+    /// Otherwise `unify_expected` decides compatibility and recovery. This does not recheck
+    /// constants or optional-to-plain acquisition: callers own compile-time constant handling
+    /// and the optional refusal.
     pub(super) fn coerce_store(
         &mut self,
         expr: &mut HirExpression,
@@ -540,13 +627,56 @@ impl TypeChecker<'_> {
         slot_ty: TypeId,
         site: StoreSite,
     ) -> TypeId {
-        if let Some(target) = self.implicit_store_target(expr, ty, slot_ty) {
+        if let Some(landed) = self.optional_int_policy_store(ty, slot_ty) {
+            landed
+        } else if let Some(target) = self.implicit_store_target(expr, ty, slot_ty, site.kind) {
             self.wrap_implicit_store(expr, ty, target, site)
         } else if let Some(landed) = self.import_store_door(expr, ty, slot_ty, site) {
             landed
         } else {
             self.unify_expected(ty, slot_ty, expr.span)
         }
+    }
+
+    /// Node-free store of an optional bounded-integer value (`saturating<u8> ∪ none`)
+    /// into a same-width optional bounded-integer cell (`u8 ∪ none`) whose range
+    /// already contains every source value (Ruling 51).
+    ///
+    /// Both sides must be `Type::Option` over a concrete integer slot of equal bit
+    /// width (non-option unions carrying other payload members such as `u8 ∪ string`
+    /// decline). A witness-ranged destination admits only the same witness; a static
+    /// destination requires `src.range ⊆ dst.range`. Anything else declines so
+    /// ordinary unification refuses it rather than dropping a runtime check or
+    /// silently retyping a wider carrier.
+    pub(super) fn optional_int_policy_store(&self, ty: TypeId, slot_ty: TypeId) -> Option<TypeId> {
+        let peel = |mut id: TypeId| {
+            loop {
+                id = self.resolve_inferred_type(id);
+                id = self.types.peel_access_marker(id).1;
+                match self.types.get(id) {
+                    Type::Alias(_, inner) => id = *inner,
+                    _ => return id,
+                }
+            }
+        };
+        let (Type::Option(src_inner), Type::Option(dst_inner)) =
+            (self.types.get(peel(ty)), self.types.get(peel(slot_ty)))
+        else {
+            return None;
+        };
+        let (src_int_ty, src) = self.store_int_slot(*src_inner)?;
+        let (dst_int_ty, dst) = self.store_int_slot(*dst_inner)?;
+        if src.width != dst.width || self.types.equals(src_int_ty, dst_int_ty) {
+            return None;
+        }
+        let fits = match (self.types.witness_ranged_parts(src_int_ty), dst.witness) {
+            (_, None) => src.range.0 >= dst.range.0 && src.range.1 <= dst.range.1,
+            (Some((_, _, src_lo, src_hi)), Some((dst_lo, dst_hi))) => {
+                self.types.index_equals(src_lo, dst_lo) && self.types.index_equals(src_hi, dst_hi)
+            }
+            (None, Some(_)) => false,
+        };
+        fits.then_some(slot_ty)
     }
 
     /// The scalar door for target-native imports: an `ignotum`
@@ -691,15 +821,52 @@ impl TypeChecker<'_> {
     }
 
     /// The implicit store node a value of type `ty` needs to land in `slot_ty`,
-    /// trying each store rule in order: an integer narrowing, the 64-bit cap, a
-    /// `wrapping`/`saturating` word, a `trapping` float cell, or a computed
-    /// decimal. `None` keeps the ordinary assignment unification.
+    /// trying each store rule in order: a bound-generic integer gate (Ruling 51),
+    /// an integer narrowing, the 64-bit cap, a `wrapping`/`saturating` word, a
+    /// `trapping` float cell, or a computed decimal. `None` keeps the ordinary
+    /// assignment unification.
     fn implicit_store_target(
         &self,
         expr: &HirExpression,
         ty: TypeId,
         slot_ty: TypeId,
+        site_kind: HirStoreKind,
     ) -> Option<TypeId> {
+        // A generic inference variable already bound to an integer type acts as
+        // a declared store, but narrowing a wider runtime integer (or `inf`) into
+        // a bound `T` stays refused (Ruling 51): admit only
+        //   (a) a source whose range fits (or matching witness),
+        //   (b) the same width/range with a different policy.
+        // Compile-time constants are handled earlier by `constant_store`.
+        // Reassignments into an inferred local (`mut _ x ← ...; x ← n`) carry
+        // `HirStoreKind::Assignment` on the local's solved `Infer` type and keep
+        // ordinary checked narrowing.
+        if site_kind != HirStoreKind::Assignment
+            && self.is_infer(slot_ty)
+            && self.is_declared_slot(slot_ty)
+            && let Some((dst_ty, dst)) = self.store_int_target(slot_ty)
+        {
+            let (src_ty, src) = self.store_int_slot(ty)?;
+            let same_witness = match (self.types.witness_ranged_parts(src_ty), dst.witness) {
+                (Some((_, _, src_lo, src_hi)), Some((dst_lo, dst_hi))) => {
+                    self.types.index_equals(src_lo, dst_lo)
+                        && self.types.index_equals(src_hi, dst_hi)
+                }
+                _ => false,
+            };
+            let range_fits = if dst.witness.is_some() {
+                same_witness
+            } else {
+                src.range.0 >= dst.range.0 && src.range.1 <= dst.range.1
+            };
+            if !range_fits {
+                return None;
+            }
+            if self.types.is_assignable(src_ty, dst_ty) {
+                return self.capped_store_target(expr, ty, slot_ty);
+            }
+            return Some(dst_ty);
+        }
         self.store_narrowing_target(ty, slot_ty)
             .or_else(|| self.integer_param_store_target(expr, ty, slot_ty))
             .or_else(|| self.capped_store_target(expr, ty, slot_ty))
@@ -1057,11 +1224,12 @@ impl TypeChecker<'_> {
         .then_some(dst_ty)
     }
 
-    /// Preserve the acquisition policy of an unannotated or `_` slot's arithmetic origin.
+    /// Apply inferred-slot store rules to an unannotated or `_` slot's initializer.
     ///
-    /// Decimal intermediates acquire a rounding node; wrapping/saturating arithmetic returns
-    /// to its origin word; trapping-float arithmetic returns to its cell; plain capped `i64`
-    /// arithmetic still gets a range check. Otherwise the initializer keeps its own type.
+    /// Decimal intermediates acquire a rounding node; trapping-float arithmetic returns to its
+    /// cell; integer arithmetic over a policy word keeps its range-rule plain type without
+    /// re-acquiring the origin word (Ruling 51); plain capped `i64` arithmetic still gets a
+    /// range check. Otherwise the initializer keeps its own type.
     /// Call after synthesis with `ty` from the same expression; a selected policy rewrites HIR.
     pub(super) fn word_inferred_slot(
         &mut self,
@@ -1074,29 +1242,24 @@ impl TypeChecker<'_> {
         if self.is_decimal_arithmetic(init, ty) {
             return self.wrap_implicit_store(init, ty, ty, site);
         }
-        // Arithmetic and float-method calls over policy cells are value
+        // Float arithmetic and float-method calls over policy cells are value
         // computations: an inferred slot keeps the cell so the declaration is
-        // the store that checks it.
+        // the store that checks it. Integer arithmetic over a policy word keeps
+        // its range-rule plain type (Ruling 51).
         let is_arithmetic = matches!(
             init.kind,
             HirExpressionKind::Binary(..)
                 | HirExpressionKind::Unary(..)
                 | HirExpressionKind::MethodCall(..)
         );
-        let plain = self
-            .store_int_slot(ty)
-            .is_some_and(|(_, slot)| slot.family == IntFamily::Plain);
-        match self.word_origin(init) {
-            Some(word) if is_arithmetic && plain => self.wrap_implicit_store(init, ty, word, site),
-            _ => match self.trapping_float_origin(init) {
-                // Arithmetic over a `trapping` float is a bare float until it
-                // is stored; an inferred slot keeps the cell, so the
-                // declaration is the store that checks it.
-                Some(cell) if is_arithmetic && self.is_plain_float(ty) => {
-                    self.wrap_implicit_store(init, ty, cell, site)
-                }
-                _ => self.capped_inferred_slot(init, ty, site),
-            },
+        match self.trapping_float_origin(init) {
+            // Arithmetic over a `trapping` float is a bare float until it
+            // is stored; an inferred slot keeps the cell, so the
+            // declaration is the store that checks it.
+            Some(cell) if is_arithmetic && self.is_plain_float(ty) => {
+                self.wrap_implicit_store(init, ty, cell, site)
+            }
+            _ => self.capped_inferred_slot(init, ty, site),
         }
     }
 

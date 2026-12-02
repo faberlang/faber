@@ -1420,6 +1420,18 @@ impl TypeChecker<'_> {
         {
             resolved = synthesized_resolved;
         }
+        // A same-width optional integer store (`saturating<u8> ∪ none` into
+        // `u8 ∪ none`) keeps the source expression's own optional type so
+        // calls, method calls, and paths retain their callee/storage type for
+        // MIR validation while the store boundary supplies the destination type.
+        if ty != self.error_type
+            && resolved != synthesized_resolved
+            && self
+                .optional_int_policy_store(synthesized_resolved, resolved)
+                .is_some()
+        {
+            resolved = synthesized_resolved;
+        }
         // A binding that received an unresolved tensor edge-policy view keeps
         // that context; a path expression reading it is marked in turn, so
         // access and intrinsic checks see the shift through names.

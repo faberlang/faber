@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+term = "store-policy"
+kind = "reject"
+grammar = ["fab_file", "program", "block_stmt", "incipit_stmt", "sit_decl", "type_annotation", "concrete_type"]
+category = "binding"
+canonical = false
+summary = "An optional policy integer cannot store node-free into a narrower static-ranged optional cell."
+syntax = "let trapping<u8, 0 ‥ 10> ∪ none dst ← src"
+related = ["saturatus", "store-policy"]
+diagnostics = ["E0877"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let saturating<u8> ∪ none src ← 200
+    let trapping<u8, 0 ‥ 10> ∪ none dst ← src
+}

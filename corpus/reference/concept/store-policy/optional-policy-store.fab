@@ -1,0 +1,42 @@
++++ toml
+locale = "en"
+term = "store-policy"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "functio_decl", "param_list", "parameter", "sit_decl", "type_annotation", "owned_type", "concrete_type", "base_type", "qualified_type", "type_arguments", "type_argument", "call_expr", "expression", "literal", "nota_stmt"]
+category = "binding"
+canonical = false
+summary = "An optional policy integer (saturating<u8> ∪ none) stores into a same-width optional integer (u8 ∪ none)."
+syntax = "let u8 ∪ none y ← x"
+related = ["saturatus", "store-policy"]
+
++++ faber
+fn forward_opt(u8 ∪ none v) → u8 ∪ none {
+    return v
+}
+
+fn return_plain_opt(saturating<u8> ∪ none v) → u8 ∪ none {
+    return v
+}
+
+main {
+    let saturating<u8> ∪ none present ← 200
+    let saturating<u8> ∪ none absent ← null
+    let u8 ∪ none a ← present
+    let u8 ∪ none b ← absent
+    let list<saturating<u8>> xs ← [250]
+    let u8 ∪ none c ← xs.first()
+    let u8 ∪ none d ← forward_opt(present)
+    let u8 ∪ none e ← return_plain_opt(absent)
+    print a
+    print b
+    print c
+    print d
+    print e
+}
+
++++ text stdout
+200
+none
+250
+200
+none

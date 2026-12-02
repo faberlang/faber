@@ -7204,6 +7204,14 @@ help = "use a concrete decimal width such as `d64`, `{decimalis}[2]`, or `{decim
 message = "`{rejected}` is not a concrete decimal type for parameter `{param}`"
 help = "pass a concrete decimal width such as `d64`, `{decimalis}[2]`, or `{decimalis}[32, 2]` (not bare `{decimalis}`) for this `{decimalis}` generic parameter"
 
+[diagnostics.E1807]
+message = "`{varia} _` cannot acquire policy-typed integer `{found}`"
+help = "write an explicit type annotation or use `{sit} _`"
+
+[diagnostics.E1808]
+message = "union members cannot differ only in integer store policy or range"
+help = "use distinct widths or a single integer member with the store policy at the destination"
+
 [diagnostics.I0001]
 message = "kernel `{kernel}` runs serialized on the {device} device"
 

@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+term = "store-policy"
+kind = "reject"
+grammar = ["fab_file", "program", "functio_decl", "generic_params", "param_list", "parameter", "block_stmt", "incipit_stmt", "sit_decl", "varia_decl", "call_expr"]
+category = "binding"
+canonical = false
+summary = "A mutable inferred binding (mut _) cannot acquire a policy-typed integer returned by a generic call."
+syntax = "mut _ x ← id(s)"
+related = ["saturatus", "store-policy"]
+diagnostics = ["E1807"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn id<T>(T x) → T {
+    return x
+}
+
+main {
+    let saturating<u8> s ← 200
+    mut _ x ← id(s)
+}

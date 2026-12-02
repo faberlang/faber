@@ -7387,6 +7387,14 @@ help = "utere latitudine decimali concreta velut `d64`, `{decimalis}[2]`, aut `{
 message = "`{rejected}` non est typus decimalis concretus pro parametro `{param}`"
 help = "transmite latitudinem decimalem concretam velut `d64`, `{decimalis}[2]`, aut `{decimalis}[32, 2]` (non nudum `{decimalis}`) pro hoc parametro generico `{decimalis}`"
 
+[diagnostics.E1807]
+message = "`{varia} _` typum integrum cum regula `{found}` accipere non potest"
+help = "scribe annotationem typi explicitam aut `{sit} _` utere"
+
+[diagnostics.E1808]
+message = "membra unionis sola regula aut intervallo integri differre non possunt"
+help = "utere latitudinibus distinctis aut uno membro integro cum regula in destinatione"
+
 [diagnostics.I0001]
 message = "kernel `{kernel}` runs serialized on the {device} device"
 

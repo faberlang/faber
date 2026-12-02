@@ -149,17 +149,24 @@ fn u64_range_endpoint_beside_signed_typed_endpoint_rejects() {
 }
 
 #[test]
-fn modular_and_saturating_words_keep_their_ring() {
+fn modular_and_saturating_words_land_plain_in_inferred_slots() {
+    // Ruling 51: `let _` drops store policy and keeps the range-rule plain type.
     let decls = "sit modulus<u8> a ← 200\nsit modulus<u8> b ← 100";
     let source = format!("incipit {{\n{decls}\nsit _ r ← a + b\n}}\n");
     let result = test_support::analyze_ok_la(&source);
     let ty = *entry_local_tys(&result).last().unwrap();
-    assert!(matches!(result.types.get(ty), Type::ModularWord(U8)));
+    assert!(matches!(
+        result.types.get(ty),
+        Type::SizedNumeric(Primitive::Int, U16)
+    ));
     let decls = "sit saturatus<u8> a ← 200\nsit saturatus<u8> b ← 100";
     let source = format!("incipit {{\n{decls}\nsit _ r ← a + b\n}}\n");
     let result = test_support::analyze_ok_la(&source);
     let ty = *entry_local_tys(&result).last().unwrap();
-    assert!(matches!(result.types.get(ty), Type::SaturatingWord(U8)));
+    assert!(matches!(
+        result.types.get(ty),
+        Type::SizedNumeric(Primitive::Int, U16)
+    ));
 }
 
 #[test]
@@ -203,12 +210,15 @@ fn failable_value_twins_type_by_range_like_their_operators() {
     let decls = "sit inf a ← 1\nsit inf b ← 1";
     assert_eq!(width_of(decls, "a.divisa(b)"), Some(NumericWidth::Inf));
     assert_eq!(width_of(decls, "a.sinistrata(2)"), Some(NumericWidth::Inf));
-    // Word rings and float receivers are outside the plain-integer rule.
+    // Ruling 51: an inferred `let _` slot strips the policy word to its plain width.
     let decls = "sit modulus<u8> a ← 200\nsit modulus<u8> b ← 100";
     let source = format!("incipit {{\n{decls}\nsit _ r ← a.divisa(b)\n}}\n");
     let result = test_support::analyze_ok_la(&source);
     let ty = *entry_local_tys(&result).last().expect("locals");
-    assert!(matches!(result.types.get(ty), Type::ModularWord(U8)));
+    assert!(matches!(
+        result.types.get(ty),
+        Type::SizedNumeric(Primitive::Int, U8)
+    ));
 }
 
 #[test]
