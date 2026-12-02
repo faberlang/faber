@@ -1658,3 +1658,167 @@ incipit {
         }
     }
 }
+
+#[test]
+fn operator_via_policy_param_en_locale_resolves_authored_words_and_rejects_mismatches() {
+    let en_pack =
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("load en pack");
+
+    let cases: &[(&str, &str, Option<radix_diagnostics::DiagnosticId>)] = &[
+        (
+            "en_valid_reduce_scan_sort",
+            r#"
+class Item {
+    let int score
+}
+fn reduce_rows<size R, size C, via Op>(tensor<f32, [R, C]> x) → tensor<f32, [R]> {
+    return reduce via Op from x at [r, c] per r let v { return v }
+}
+fn reduce_rows_fill<size R, size C, via Op>(tensor<f32, [R, C]> x) → tensor<f32, [R]> {
+    return reduce via Op from x at [r, c] per r let v { return v } coalesce each 0.0
+}
+fn fold_pred<via Op>(tensor<f32, [4]> xs) → bool {
+    return reduce via Op from xs let v { return v ≻ 0.0 }
+}
+fn fold_count<via Op>(tensor<f32, [4]> xs) → int {
+    return reduce via Op from xs let v { return v ≻ 0.0 }
+}
+fn sort_items<via Dir>(list<Item> items) → list<Item> {
+    return sort via Dir from items let x { return x.score }
+}
+@ public
+kernel scan_vals<via Op>(tensor<f32, [4]> xs) → tensor<f32, [4]> {
+    return scan via Op from xs at [i] order asc thread lane let v { return v }
+}
+main {
+    let tensor<f32, [2, 3]> m ↤ [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]
+    let tensor<f32, [4]> xs ↤ [1.0, 2.0, 3.0, 4.0]
+    let list<Item> items ← [Item { score ← 2 }, Item { score ← 1 }]
+    print reduce_rows<via sum>(m)
+    print reduce_rows_fill<via max>(m)
+    print reduce_rows_fill<via min>(m)
+    print fold_pred<via all>(xs)
+    print fold_pred<via any>(xs)
+    print fold_count<via count>(xs)
+    print sort_items<via asc>(items)
+    print sort_items<via desc>(items)
+    print scan_vals<via sum>(xs)
+    print scan_vals<via product>(xs)
+}
+"#,
+            None,
+        ),
+        (
+            "en_reduce_wrong_slot_asc",
+            r#"
+fn fold<via Op>(tensor<f32, [4]> xs) → f32 {
+    return reduce via Op from xs
+}
+main {
+    let tensor<f32, [4]> xs ↤ [1.0, 2.0, 3.0, 4.0]
+    print fold<via asc>(xs)
+}
+"#,
+            Some(radix_diagnostics::DiagnosticId::ReductionUnknownOperator),
+        ),
+        (
+            "en_reduce_term_not_bool",
+            r#"
+fn fold<via Op>(tensor<f32, [4]> xs) → bool {
+    return reduce via Op from xs let v { return v }
+}
+main {
+    let tensor<f32, [4]> xs ↤ [1.0, 2.0, 3.0, 4.0]
+    print fold<via all>(xs)
+}
+"#,
+            Some(radix_diagnostics::DiagnosticId::ReductionTermTypeNotBool),
+        ),
+        (
+            "en_reduce_term_not_scalar",
+            r#"
+fn fold<via Op>(tensor<f32, [4]> xs) → bool {
+    return reduce via Op from xs let v { return v ≻ 0.0 }
+}
+main {
+    let tensor<f32, [4]> xs ↤ [1.0, 2.0, 3.0, 4.0]
+    print fold<via sum>(xs)
+}
+"#,
+            Some(radix_diagnostics::DiagnosticId::ReductionTermTypeNotScalar),
+        ),
+        (
+            "en_scan_wrong_slot_asc",
+            r#"
+@ public
+kernel scan_vals<via Op>(tensor<f32, [4]> xs) → tensor<f32, [4]> {
+    return scan via Op from xs at [i] order asc thread lane let v { return v }
+}
+main {
+    let tensor<f32, [4]> xs ↤ [1.0, 2.0, 3.0, 4.0]
+    print scan_vals<via asc>(xs)
+}
+"#,
+            Some(radix_diagnostics::DiagnosticId::ScanUnknownOperator),
+        ),
+        (
+            "en_scan_unsupported_first",
+            r#"
+@ public
+kernel scan_vals<via Op>(tensor<f32, [4]> xs) → tensor<f32, [4]> {
+    return scan via Op from xs at [i] order asc thread lane let v { return v }
+}
+main {
+    let tensor<f32, [4]> xs ↤ [1.0, 2.0, 3.0, 4.0]
+    print scan_vals<via first>(xs)
+}
+"#,
+            Some(radix_diagnostics::DiagnosticId::ScanOperatorUnsupported),
+        ),
+        (
+            "en_sort_wrong_slot_sum",
+            r#"
+fn sort_nums<via Dir>(list<int> xs) → list<int> {
+    return sort via Dir from xs
+}
+main {
+    let list<int> xs ← [3, 1, 2]
+    print sort_nums<via sum>(xs)
+}
+"#,
+            Some(radix_diagnostics::DiagnosticId::SortUnknownDirection),
+        ),
+    ];
+
+    for (label, source, expected_id) in cases {
+        let mut config = PassConfig::for_target(Target::MirClif);
+        config.locale_pack = Some(en_pack.clone());
+        let mut fixture = crate::test_support::analyze_source_with_config(source, config);
+        assert!(
+            fixture.success(),
+            "{label}: template analysis failed: {:?}",
+            fixture.diagnostics
+        );
+        let result = super::specialize_with_options_and_locale(
+            &mut fixture.hir.take().expect("typed HIR"),
+            &fixture.resolver,
+            &mut fixture.radix_lanes.clone(),
+            &mut fixture.types.clone(),
+            &mut fixture.interner.clone(),
+            true,
+            false,
+            true,
+            Some(&en_pack),
+        );
+        if let Some(id) = expected_id {
+            let errors = result.expect_err(label);
+            assert!(
+                errors.iter().any(|err| err.diagnostic_id == Some(*id)),
+                "{label}: expected diagnostic {id:?}, got {errors:?}"
+            );
+        } else {
+            assert!(result.is_ok(), "{label}: unexpected error: {result:?}");
+        }
+    }
+}
