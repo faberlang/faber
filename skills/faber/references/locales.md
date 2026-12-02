@@ -374,7 +374,7 @@ Recorded probes of the legacy annotation form against the live binary: an `en`
 (an unregistered annotation name). The shared-field annotation is `@ shared` in
 `en`; every other pack spells it `@ commune`.
 
-Closures have no signature-modifier slot: do not put `kernel` or `nucleum` after closure parameters (it is a parse error). A closure inside a kernel needs no modifier; kernel legality comes from the enclosing `kernel` (la `nucleum`) declaration and the kernel checker. The legacy `@ kernel fn` / `@ nucleum functio` heads remain accepted and ordinary formatting preserves them; only explicit normalization (`--normalize-kernel-heads`) may rewrite them to the keyword head. Annotation spellings stay locale-sealed as above.
+Closures accept callable modifiers such as `capture` (la `captura`), but do not put `kernel` or `nucleum` after closure parameters (it is a parse error). A closure inside a kernel needs no kernel modifier; kernel legality comes from the enclosing `kernel` (la `nucleum`) declaration and the kernel checker. The legacy `@ kernel fn` / `@ nucleum functio` heads remain accepted and ordinary formatting preserves them; only explicit normalization (`--normalize-kernel-heads`) may rewrite them to the keyword head. Annotation spellings stay locale-sealed as above.
 
 ### `[diagnostics.*]`
 

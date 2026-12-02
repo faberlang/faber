@@ -792,7 +792,7 @@ fn checked_scale(f32 x) → f32 ⇥ string {
 }
 ```
 
-Closures take no modifier slot; legality comes from the enclosing `kernel`
+Closures may have callable modifiers, but not `kernel`; kernel legality comes from the enclosing `kernel`
 function. An illegal nested call (one a kernel may not contain) becomes an argument to
 the region instead of being dragged inside. Session drivers stay ordinary. A
 conversion that does not change the exported launch plan (the set of device

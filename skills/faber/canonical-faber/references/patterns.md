@@ -1322,7 +1322,7 @@ fn checked_scale(f32 x) → f32 ⇥ string {
 }
 ```
 
-Closures take no modifier slot at all (there is no grammar production for a modified closure): a one-off region is a private `kernel` function called from a kernel, a closure inside a kernel needs no modifier, and host code uses `for … thread` (la `itera … filum`). For current host-loop versus kernel performance guidance and device/parallelism facts, see [`../../references/performance.md`](../../references/performance.md).
+Closures accept callable modifiers but not `kernel`: a one-off region is a private `kernel` function called from a kernel, a closure inside a kernel needs no kernel modifier, and host code uses `for … thread` (la `itera … filum`). For current host-loop versus kernel performance guidance and device/parallelism facts, see [`../../references/performance.md`](../../references/performance.md).
 
 Decision tree for a conversion unit:
 
