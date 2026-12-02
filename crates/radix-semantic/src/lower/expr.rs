@@ -224,7 +224,7 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
         }
         ExprKind::Variant(finge) => lowerer.lower_finge(finge, id),
         ExprKind::Closure(closure) => lowerer.lower_clausura(closure, id),
-        ExprKind::Range(range) => lowerer.lower_intervallum(range, id),
+        ExprKind::Range(range) => lowerer.lower_intervallum(range),
         ExprKind::Conversion(conversion) => lowerer.lower_conversion(conversion),
         ExprKind::Route(ad_expr) => lowerer.lower_ad_expr(ad_expr),
         ExprKind::FormatCall(scriptum) => lowerer.lower_scriptum_or_binding(expr.id, scriptum),
@@ -2766,11 +2766,7 @@ impl Lowerer<'_> {
     /// an `Intervallum` node. Both bounds and the step are ordinary
     /// expressions; the range's kind — exclusive or inclusive — is syntactic
     /// and travels on the node.
-    fn lower_intervallum(
-        &mut self,
-        range: &radix_syntax::RangeExpr,
-        _id: HirId,
-    ) -> HirExpressionKind {
+    fn lower_intervallum(&mut self, range: &radix_syntax::RangeExpr) -> HirExpressionKind {
         HirExpressionKind::Range {
             start: Box::new(lower_expr(self, &range.start)),
             end: Box::new(lower_expr(self, &range.end)),
