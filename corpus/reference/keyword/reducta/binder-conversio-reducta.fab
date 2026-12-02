@@ -10,10 +10,18 @@ syntax = "∑ from xs let value ↦ f32 if value ≻ 2.0 ∴ value"
 related = ["sum", "conversion", "tensor"]
 locale = "en"
 
-[build]
-target = "rust"
-
 +++ faber
+# Lane posture, one verified claim per line:
+#   • MIR-backed lanes lower a well-shaped binder-conversion prelude and run it
+#     before the filter (crates/radix-mir-lower/src/lower/expr.rs); the
+#     converted, filtered reduction in
+#     corpus/behavior/reduction/a-binder-conversion-feeds-the-filter-and-term
+#     is unbound and already runs on every executing lane.
+#   • The roundtrip lane re-emits twice and never executes the program
+#     (crates/faber/src/commands/corpus/external.rs).
+#   • Python refuses a filtered reduction as not-yet
+#     (crates/radix-hir-python/src/reduction.rs).
+# Any other lane posture is the corpus runner's refusal tally, not this file.
 main {
     let tensor<int, [4]> xs ← [1, 2, 3, 4] ↦ tensor<int, [4]>
     let f32 total ← ∑ from xs let value ↦ f32 if value ≻ 2.0 ∴ value
