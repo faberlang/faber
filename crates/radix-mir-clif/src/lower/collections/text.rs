@@ -6,6 +6,15 @@ use crate::lower::{
     Value, rep_of, types,
 };
 
+/// The lowered operation always carries a receiver, needle, and explicit offset.
+#[allow(dead_code)]
+pub(super) fn find_operands(args: &[MirOperand]) -> Option<(&MirOperand, &MirOperand)> {
+    match args {
+        [_, needle, offset] => Some((needle, offset)),
+        _ => None,
+    }
+}
+
 impl FunctionLower<'_, '_> {
     /// Text length is not the header's byte length.
     pub(super) fn collection_length_text(
@@ -103,6 +112,30 @@ impl FunctionLower<'_, '_> {
         let mode = self.builder.ins().iconst(types::I32, mode);
         let tested = self.call_runtime(&abi::TEXT_TEST, &[handle, other, mode])?;
         self.finish_collection(destination, (tested, Rep::Bool))
+    }
+
+    /// Lower the canonical text-search operands to the nullable-index runtime call.
+    /// Dispatch is added when the MIR collection operation is introduced.
+    #[allow(dead_code)]
+    pub(super) fn collection_find_text(
+        &mut self,
+        destination: Option<&MirPlace>,
+        args: &[MirOperand],
+        handle: Value,
+    ) -> Lowered<()> {
+        let (needle, offset) =
+            find_operands(args).ok_or_else(|| Decline::new("text find arity"))?;
+        let (needle, needle_rep) = self.scalar(needle)?;
+        if needle_rep != Rep::Text {
+            return Err(Decline::new("text find needle representation"));
+        }
+        let (offset_value, offset_rep) = self.scalar(offset)?;
+        if offset_rep != Rep::Int {
+            return Err(Decline::new("text find offset representation"));
+        }
+        let offset_value = self.integer_index_for_operand(offset, offset_value, offset_rep)?;
+        let found = self.call_runtime(&abi::TEXT_FIND, &[handle, needle, offset_value])?;
+        self.finish_collection(destination, (found, Rep::Opt))
     }
 
     /// Require a text delimiter; return a list.

@@ -2352,6 +2352,22 @@ fn text_find_returns_character_indices_and_observes_boundaries() {
     assert_eq!(find("é", 4), None);
     assert_eq!(find("", 5), None);
     assert_eq!(find("", i64::MAX), None);
+    let combining = text_new(arena, "e\u{301}e\u{301}".as_bytes());
+    let needle = text_new(arena, "e\u{301}".as_bytes());
+    let found = unsafe { __faber_clif_v1_text_find(arena, combining, needle, 1).as_ref() };
+    assert_eq!(
+        found.map(|value| (value.tag, value.bits)),
+        Some((TAG_INT, 2))
+    );
+    let overlapping = text_new(arena, "🦊🦊🦊".as_bytes());
+    let pair = text_new(arena, "🦊🦊".as_bytes());
+    let found = unsafe { __faber_clif_v1_text_find(arena, overlapping, pair, 1).as_ref() };
+    assert_eq!(
+        found.map(|value| (value.tag, value.bits)),
+        Some((TAG_INT, 1))
+    );
+    assert!(unsafe { __faber_clif_v1_text_find(arena, overlapping, pair, 2) }.is_null());
+    assert_eq!(find("", 0), Some((TAG_INT, 0)));
     let empty = text_new(arena, b"");
     let found = unsafe { __faber_clif_v1_text_find(arena, empty, empty, 0).as_ref() };
     assert_eq!(

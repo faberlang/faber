@@ -205,3 +205,20 @@ fn set_construction_with_spread_declines_with_named_slug() {
     let error = lower_program(&input).expect_err("set spread must decline");
     assert_eq!(error.slug, Some("clif_set_spread_not_yet"));
 }
+
+#[test]
+fn text_find_requires_canonical_three_operand_shape() {
+    let args = [
+        MirOperand::Constant(MirConstant::Int(7)),
+        MirOperand::Constant(MirConstant::Int(8)),
+        MirOperand::Constant(MirConstant::Int(9)),
+        MirOperand::Constant(MirConstant::Int(10)),
+    ];
+    let Some((needle, offset)) = super::text::find_operands(&args[..3]) else {
+        panic!("three operands must be accepted");
+    };
+    assert!(matches!(needle, MirOperand::Constant(MirConstant::Int(8))));
+    assert!(matches!(offset, MirOperand::Constant(MirConstant::Int(9))));
+    assert!(super::text::find_operands(&args[..2]).is_none());
+    assert!(super::text::find_operands(&args).is_none());
+}
