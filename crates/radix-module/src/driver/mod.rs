@@ -3381,6 +3381,12 @@ fn parse_frontend_source_deferring_locale<'a>(
             .iter()
             .map(|advisory| Diagnostic::from_mixed_script_advisory(name, body, advisory)),
     );
+    diagnostics.extend(
+        lex_result
+            .advisories
+            .iter()
+            .map(|advisory| Diagnostic::from_lex_advisory(name, body, advisory)),
+    );
     if !lex_result.success() {
         for err in &lex_result.errors {
             diagnostics.push(Diagnostic::from_lex_error(name, body, err));
@@ -3400,6 +3406,9 @@ fn parse_frontend_source_deferring_locale<'a>(
     }
     for span in &parse_result.deprecated_radix_annotations {
         diagnostics.push(Diagnostic::from_deprecated_radix_annotation(name, body, edition, *span));
+    }
+    for dep in &parse_result.syntax_deprecations {
+        diagnostics.push(Diagnostic::from_syntax_deprecation(name, body, dep));
     }
     let had_parse_errors = !parse_result.success();
     let parse_error_spans: Vec<Span> = parse_result.errors.iter().map(|err| err.span).collect();

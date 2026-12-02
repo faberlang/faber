@@ -105,7 +105,10 @@ fn glyph_product_tokens_are_operators_not_registered_keywords() {
 
     for kind in [
         TokenKind::MiddleDot,
-        TokenKind::MiddleDotRetired,
+        TokenKind::RetiredGlyph {
+            canonical: crate::CanonicalGlyphToken::MiddleDot,
+            id: radix_diagnostics::DiagnosticId::DotGlyphRetired,
+        },
         TokenKind::Cross,
         TokenKind::CircledTimes,
         TokenKind::CircledDot,
@@ -145,12 +148,13 @@ fn transpose_lexes_as_dedicated_postfix_operator() {
     );
     let retired = crate::lex("xᵀ");
     assert!(retired.errors.is_empty());
-    assert!(
-        retired
-            .tokens
-            .iter()
-            .any(|token| token.kind == TokenKind::TransposeRetired)
-    );
+    assert!(retired.tokens.iter().any(|token| {
+        token.kind
+            == TokenKind::RetiredGlyph {
+                canonical: crate::CanonicalGlyphToken::Transpose,
+                id: radix_diagnostics::DiagnosticId::TransposeGlyphRetired,
+            }
+    }));
 }
 
 #[test]

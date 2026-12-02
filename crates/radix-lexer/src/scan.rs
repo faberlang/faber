@@ -233,6 +233,7 @@ pub struct Lexer<'a> {
     errors: Vec<LexError>,
     locale_suggestions: Vec<LocaleSuggestion>,
     mixed_script_advisories: Vec<MixedScriptAdvisory>,
+    advisories: Vec<crate::LexAdvisory>,
     /// Encountered normalized spelling to Latin keyword identity; not a token-index map.
     reader_keyword_latin_keys: HashMap<String, String>,
     /// Pack-wide reverse keyword spellings used by downstream diagnostics.
@@ -272,6 +273,7 @@ impl<'a> Lexer<'a> {
             errors: Vec::new(),
             locale_suggestions: Vec::new(),
             mixed_script_advisories: Vec::new(),
+            advisories: Vec::new(),
             reader_keyword_latin_keys: HashMap::new(),
             reader_keyword_surfaces: HashMap::new(),
             reader_type_latin_keys: HashMap::new(),
@@ -359,6 +361,7 @@ impl<'a> Lexer<'a> {
             errors: self.errors,
             locale_suggestions: self.locale_suggestions,
             mixed_script_advisories: self.mixed_script_advisories,
+            advisories: self.advisories,
             reader_keyword_latin_keys: self.reader_keyword_latin_keys,
             reader_keyword_surfaces: self.reader_keyword_surfaces,
             reader_type_latin_keys: self.reader_type_latin_keys,
@@ -445,7 +448,6 @@ impl<'a> Lexer<'a> {
             '∷' => TokenKind::Verte,
 
             // Glyph products (tensor-glyphs family); single-codepoint scans.
-            '·' => TokenKind::MiddleDotRetired,
             '⋅' => TokenKind::MiddleDot,
             '×' => TokenKind::Cross,
             '⊗' => TokenKind::CircledTimes,
@@ -460,8 +462,6 @@ impl<'a> Lexer<'a> {
             // Infix extrema (minmax-infix-glyphs family).
             '⊔' => TokenKind::Maximum,
             '⊓' => TokenKind::Minimum,
-            '⤒' => TokenKind::MaximumRetired,
-            '⤓' => TokenKind::MinimumRetired,
 
             '∞' => TokenKind::Infinity,
 
@@ -508,21 +508,12 @@ impl<'a> Lexer<'a> {
             '←' => TokenKind::Assign,
             '≡' => TokenKind::EqEq,
             '≢' => TokenKind::BangEq,
-            // U+2260 is retired in favor of `≢`, the negation of `≡`.
-            // A distinct recovery token lets the parser report
-            // `PARSE030 neq_glyph_retired` and keep parsing.
-            '≠' => TokenKind::BangEqRetired,
             '≅' => TokenKind::ApproxEq,
             '≇' => TokenKind::ApproxNotEq,
             '≈' => TokenKind::FuzzyEq,
             '≉' => TokenKind::FuzzyNotEq,
             '≼' => TokenKind::LtEq,
             '≽' => TokenKind::GtEq,
-            // U+2264/U+2265 are retired in favor of the `≺`/`≻` family
-            // (`≼`/`≽`). Distinct recovery tokens let the parser report
-            // `PARSE030 ordering_glyph_retired` and keep parsing.
-            '≤' => TokenKind::LtEqRetired,
-            '≥' => TokenKind::GtEqRetired,
             // Whole-shape lattice comparison glyphs (`U+228F..U+2292`).
             '⊏' => TokenKind::SquareBelow,
             '⊑' => TokenKind::SquareBelowEq,
@@ -735,6 +726,24 @@ impl<'a> Lexer<'a> {
             return;
         }
 
+        if let Some(spec) = crate::lookup_deprecated_glyph(c) {
+            let span = Span::new(start, self.cursor.pos());
+            match crate::classify_deprecated_glyph(spec, self.edition, span) {
+                crate::GlyphLexAction::Canonical { kind, advisory } => {
+                    self.advisories.push(advisory);
+                    self.emit_token(kind, start);
+                    return;
+                }
+                crate::GlyphLexAction::Retired { kind } => {
+                    self.emit_token(kind, start);
+                    return;
+                }
+                crate::GlyphLexAction::Purged => {
+                    // Tombstone expired: fall through to ordinary unknown-character lex error.
+                }
+            }
+        }
+
         let kind = match c {
             '(' => TokenKind::LParen,
             ')' => TokenKind::RParen,
@@ -755,7 +764,6 @@ impl<'a> Lexer<'a> {
             '/' => return self.scan_slash(start),
             '0'..='9' => return self.scan_number(start, c),
             // Modifier letters normalize into identifiers; intercept before NFKC.
-            'ᵀ' => return self.emit_token(TokenKind::TransposeRetired, start),
             '⊺' => return self.emit_token(TokenKind::Transpose, start),
             'ᵗ' | '⊤' => {
                 self.emit_error_with_args(

@@ -1032,6 +1032,13 @@ pub fn analyze_with_cli(
         config.edition,
         &faber_annotations.deprecated_body_spans,
     ));
+    diagnostics.extend(passes::compat::check(
+        &hir,
+        &resolver,
+        &types,
+        interner,
+        config.edition,
+    ));
     let refusals = passes::ledger_gate::check(&hir, &types);
     passes::ledger_gate::replace_cascades(&mut diagnostics, refusals);
     diagnostics.extend(passes::callable_purity::check(

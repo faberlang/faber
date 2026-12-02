@@ -489,8 +489,14 @@ impl Parser {
                     TokenKind::FuzzyEq => BinOp::FuzzyEq,         // ≈
                     TokenKind::FuzzyNotEq => BinOp::FuzzyNotEq,   // ≉
                     TokenKind::BangEq => BinOp::NotEq,            // ≢
-                    TokenKind::BangEqRetired => {
-                        self.record_retired_neq_glyph();
+                    TokenKind::RetiredGlyph {
+                        canonical: radix_lexer::CanonicalGlyphToken::BangEq,
+                        id,
+                    } => {
+                        if !self.record_retired_glyph(radix_lexer::CanonicalGlyphToken::BangEq, id)
+                        {
+                            break;
+                        }
                         BinOp::NotEq
                     }
                     _ if self.check_keyword_ident(TokenKind::Est) => BinOp::Is,
@@ -562,13 +568,20 @@ impl Parser {
                 }
                 TokenKind::LtEq => BinOp::LtEq,
                 TokenKind::GtEq => BinOp::GtEq,
-                TokenKind::LtEqRetired => {
-                    self.record_retired_ordering_glyph("≤", "≼");
-                    BinOp::LtEq
-                }
-                TokenKind::GtEqRetired => {
-                    self.record_retired_ordering_glyph("≥", "≽");
-                    BinOp::GtEq
+                TokenKind::RetiredGlyph {
+                    canonical:
+                        canonical @ (radix_lexer::CanonicalGlyphToken::LtEq
+                        | radix_lexer::CanonicalGlyphToken::GtEq),
+                    id,
+                } => {
+                    if !self.record_retired_glyph(canonical, id) {
+                        break;
+                    }
+                    if canonical == radix_lexer::CanonicalGlyphToken::LtEq {
+                        BinOp::LtEq
+                    } else {
+                        BinOp::GtEq
+                    }
                 }
                 TokenKind::ElementOf => BinOp::Member,
                 TokenKind::NotElementOf => BinOp::NotMember,
@@ -617,81 +630,6 @@ impl Parser {
             )
             .with_arg("operator", operator)
             .with_arg("glyph", glyph),
-        );
-    }
-
-    /// Record the migration diagnostic for retired `·` (U+00B7), whose
-    /// canonical replacement is `⋅` (U+22C5): `PARSE030 dot_glyph_retired`.
-    /// The caller still builds the ordinary `Dot` expression for recovery.
-    fn record_retired_dot_glyph(&mut self) {
-        let span = self.current_span();
-        if self
-            .errors
-            .iter()
-            .any(|err| err.span == span && err.diagnostic_id == Some(DiagnosticId::DotGlyphRetired))
-        {
-            return;
-        }
-        self.errors.push(
-            ParseError::from_id(
-                DiagnosticId::DotGlyphRetired,
-                ParseErrorKind::ExpressionInvalid,
-                span,
-            )
-            .with_arg("glyph", "·")
-            .with_arg("replacement", "⋅"),
-        );
-    }
-
-    /// Record the migration diagnostic for retired inclusive ordering glyphs
-    /// `≤` (U+2264) / `≥` (U+2265): `PARSE030 ordering_glyph_retired`, args
-    /// `glyph` (as written) and `replacement` (`≼` / `≽`).
-    ///
-    /// The caller still parses the operand as the inclusive comparison so
-    /// recovery can continue beyond this site.
-    fn record_retired_ordering_glyph(&mut self, glyph: &str, replacement: &str) {
-        let span = self.current_span();
-        // A speculative sub-parse that is re-run must not report the same glyph twice.
-        if self.errors.iter().any(|err| {
-            err.span == span && err.diagnostic_id == Some(DiagnosticId::OrderingGlyphRetired)
-        }) {
-            return;
-        }
-        self.errors.push(
-            ParseError::from_id(
-                DiagnosticId::OrderingGlyphRetired,
-                ParseErrorKind::ExpressionInvalid,
-                span,
-            )
-            .with_arg("glyph", glyph)
-            .with_arg("replacement", replacement),
-        );
-    }
-
-    /// Record the migration diagnostic for the retired inequality glyph `≠`
-    /// (U+2260) in equality position: `PARSE030 neq_glyph_retired`, args
-    /// `glyph` (as written) and `replacement` (`≢`, the one negation of `≡`).
-    ///
-    /// The caller still parses the operand as `NotEq` so recovery can continue
-    /// beyond this site.
-    fn record_retired_neq_glyph(&mut self) {
-        let span = self.current_span();
-        // A speculative sub-parse that is re-run must not report the same glyph twice.
-        if self
-            .errors
-            .iter()
-            .any(|err| err.span == span && err.diagnostic_id == Some(DiagnosticId::NeqGlyphRetired))
-        {
-            return;
-        }
-        self.errors.push(
-            ParseError::from_id(
-                DiagnosticId::NeqGlyphRetired,
-                ParseErrorKind::ExpressionInvalid,
-                span,
-            )
-            .with_arg("glyph", "≠")
-            .with_arg("replacement", "≢"),
         );
     }
 
@@ -1078,7 +1016,10 @@ impl Parser {
             | TokenKind::Obelus
             | TokenKind::Percent
             | TokenKind::MiddleDot
-            | TokenKind::MiddleDotRetired
+            | TokenKind::RetiredGlyph {
+                canonical: radix_lexer::CanonicalGlyphToken::MiddleDot,
+                ..
+            }
             | TokenKind::Cross
             | TokenKind::CircledTimes
             | TokenKind::CircledDot
@@ -1123,29 +1064,20 @@ impl Parser {
                 TokenKind::Minus => BinOp::Sub,
                 TokenKind::Maximum => BinOp::Maximum,
                 TokenKind::Minimum => BinOp::Minimum,
-                TokenKind::MaximumRetired | TokenKind::MinimumRetired => {
-                    let (glyph, replacement, op) = if self.peek().kind == TokenKind::MaximumRetired
-                    {
-                        ("⤒", "⊔", BinOp::Maximum)
-                    } else {
-                        ("⤓", "⊓", BinOp::Minimum)
-                    };
-                    let span = self.current_span();
-                    if !self.errors.iter().any(|err| {
-                        err.span == span
-                            && err.diagnostic_id == Some(DiagnosticId::ExtremaGlyphRetired)
-                    }) {
-                        self.errors.push(
-                            ParseError::from_id(
-                                DiagnosticId::ExtremaGlyphRetired,
-                                ParseErrorKind::ExpressionInvalid,
-                                span,
-                            )
-                            .with_arg("glyph", glyph)
-                            .with_arg("replacement", replacement),
-                        );
+                TokenKind::RetiredGlyph {
+                    canonical:
+                        canonical @ (radix_lexer::CanonicalGlyphToken::Maximum
+                        | radix_lexer::CanonicalGlyphToken::Minimum),
+                    id,
+                } => {
+                    if !self.record_retired_glyph(canonical, id) {
+                        break;
                     }
-                    op
+                    if canonical == radix_lexer::CanonicalGlyphToken::Maximum {
+                        BinOp::Maximum
+                    } else {
+                        BinOp::Minimum
+                    }
                 }
                 _ => break,
             };
@@ -1182,9 +1114,13 @@ impl Parser {
                 TokenKind::Slash => BinOp::Div,
                 TokenKind::Obelus => BinOp::TrueDiv,
                 TokenKind::Percent => BinOp::Mod,
-                TokenKind::MiddleDot | TokenKind::MiddleDotRetired => {
-                    if self.peek().kind == TokenKind::MiddleDotRetired {
-                        self.record_retired_dot_glyph();
+                TokenKind::MiddleDot => BinOp::Dot,
+                TokenKind::RetiredGlyph {
+                    canonical: radix_lexer::CanonicalGlyphToken::MiddleDot,
+                    id,
+                } => {
+                    if !self.record_retired_glyph(radix_lexer::CanonicalGlyphToken::MiddleDot, id) {
+                        break;
                     }
                     BinOp::Dot
                 }
@@ -1681,7 +1617,13 @@ impl Parser {
                 || self.check(&TokenKind::Dot)
                 || self.check(&TokenKind::LBracket)
                 || self.check(&TokenKind::Transpose)
-                || self.check(&TokenKind::TransposeRetired)
+                || matches!(
+                    self.peek().kind,
+                    TokenKind::RetiredGlyph {
+                        canonical: radix_lexer::CanonicalGlyphToken::Transpose,
+                        ..
+                    }
+                )
                 || self.check(&TokenKind::Nabla)
                 || self.check(&TokenKind::QuestionDot)
                 || self.check(&TokenKind::QuestionBracket)
@@ -1710,8 +1652,14 @@ impl Parser {
                 expr = self.parse_member_postfix(start, expr)?;
             } else if self.check(&TokenKind::LBracket) {
                 expr = self.parse_index_postfix(start, expr)?;
-            } else if self.check(&TokenKind::TransposeRetired) {
-                self.record_retired_transpose_glyph();
+            } else if let TokenKind::RetiredGlyph {
+                canonical: radix_lexer::CanonicalGlyphToken::Transpose,
+                id,
+            } = self.peek().kind
+            {
+                if !self.record_retired_glyph(radix_lexer::CanonicalGlyphToken::Transpose, id) {
+                    break;
+                }
                 expr = self.parse_transpose_postfix(start, expr);
             } else if self.check(&TokenKind::Transpose) {
                 expr = self.parse_transpose_postfix(start, expr);
@@ -1918,24 +1866,6 @@ impl Parser {
     }
 
     /// Record the migration diagnostic while preserving the transpose marker for recovery.
-    fn record_retired_transpose_glyph(&mut self) {
-        let span = self.current_span();
-        if self.errors.iter().any(|err| {
-            err.span == span && err.diagnostic_id == Some(DiagnosticId::TransposeGlyphRetired)
-        }) {
-            return;
-        }
-        self.errors.push(
-            ParseError::from_id(
-                DiagnosticId::TransposeGlyphRetired,
-                ParseErrorKind::ExpressionInvalid,
-                span,
-            )
-            .with_arg("glyph", "ᵀ")
-            .with_arg("replacement", "⊺"),
-        );
-    }
-
     /// Consume `⊺` and wrap `object` in a zero-argument call of the marker method.
     ///
     /// The marker member span is the glyph; member and call spans cover the

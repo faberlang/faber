@@ -4671,8 +4671,14 @@ fn extrema_glyph_tokens_are_invariant_across_installed_reader_packs() {
             vec![
                 TokenKind::Maximum,
                 TokenKind::Minimum,
-                TokenKind::MaximumRetired,
-                TokenKind::MinimumRetired,
+                TokenKind::RetiredGlyph {
+                    canonical: radix_lexer::CanonicalGlyphToken::Maximum,
+                    id: radix_diagnostics::DiagnosticId::ExtremaGlyphRetired,
+                },
+                TokenKind::RetiredGlyph {
+                    canonical: radix_lexer::CanonicalGlyphToken::Minimum,
+                    id: radix_diagnostics::DiagnosticId::ExtremaGlyphRetired,
+                },
                 TokenKind::Eof
             ],
             "{locale}"

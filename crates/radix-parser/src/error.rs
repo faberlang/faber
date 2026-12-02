@@ -16,7 +16,7 @@
 //! here only construct or format data: they do not print diagnostics, read files, launch
 //! processes, or decide whether parsing continues.
 
-use radix_diagnostics::{DiagnosticArg, DiagnosticId, PhaseErrorKind};
+use radix_diagnostics::{DiagnosticArg, DiagnosticFix, DiagnosticId, PhaseErrorKind};
 use radix_lexer::Span;
 
 // =============================================================================
@@ -62,6 +62,9 @@ pub struct ParseError {
 
     /// Central-registry diagnostic identity attached by the parser or bridged lexer producer.
     pub diagnostic_id: Option<DiagnosticId>,
+
+    /// Structured source-edit fixes attached to this diagnostic, if any.
+    pub fixes: Vec<DiagnosticFix>,
 }
 
 impl ParseError {
@@ -79,6 +82,7 @@ impl ParseError {
             span,
             error_kind: None,
             diagnostic_id: None,
+            fixes: Vec::new(),
         }
     }
 
@@ -99,6 +103,7 @@ impl ParseError {
             span,
             error_kind: None,
             diagnostic_id: Some(id),
+            fixes: Vec::new(),
         }
     }
 
@@ -111,6 +116,13 @@ impl ParseError {
     #[must_use]
     pub fn with_arg(mut self, name: &'static str, value: impl Into<String>) -> Self {
         self.args.push(DiagnosticArg::new(name, value));
+        self
+    }
+
+    /// Attach a structured [`DiagnosticFix`] to this diagnostic for automated migration or hints.
+    #[must_use]
+    pub fn with_fix(mut self, fix: DiagnosticFix) -> Self {
+        self.fixes.push(fix);
         self
     }
 }

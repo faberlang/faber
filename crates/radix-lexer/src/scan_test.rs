@@ -767,7 +767,13 @@ fn retired_dot_glyph_is_a_separate_token_and_identifier_boundary() {
         let result = lex(source);
         assert!(result.errors.is_empty(), "errors: {:?}", result.errors);
         assert!(matches!(result.tokens[0].kind, TokenKind::Ident(_)));
-        assert_eq!(result.tokens[1].kind, TokenKind::MiddleDotRetired);
+        assert_eq!(
+            result.tokens[1].kind,
+            TokenKind::RetiredGlyph {
+                canonical: crate::CanonicalGlyphToken::MiddleDot,
+                id: radix_diagnostics::DiagnosticId::DotGlyphRetired,
+            }
+        );
         assert!(matches!(result.tokens[2].kind, TokenKind::Ident(_)));
         assert_eq!(result.tokens[1].span, span);
     }
@@ -814,8 +820,14 @@ fn lexes_minmax_infix_glyphs() {
         vec![
             TokenKind::Maximum,
             TokenKind::Minimum,
-            TokenKind::MaximumRetired,
-            TokenKind::MinimumRetired,
+            TokenKind::RetiredGlyph {
+                canonical: crate::CanonicalGlyphToken::Maximum,
+                id: radix_diagnostics::DiagnosticId::ExtremaGlyphRetired,
+            },
+            TokenKind::RetiredGlyph {
+                canonical: crate::CanonicalGlyphToken::Minimum,
+                id: radix_diagnostics::DiagnosticId::ExtremaGlyphRetired,
+            },
             TokenKind::Eof
         ]
     );
@@ -926,7 +938,13 @@ fn transpose_lookalikes_get_the_canonical_suffix_advice() {
     let retired = lex("xᵀ");
     assert!(retired.errors.is_empty());
     assert!(matches!(retired.tokens[0].kind, TokenKind::Ident(_)));
-    assert_eq!(retired.tokens[1].kind, TokenKind::TransposeRetired);
+    assert_eq!(
+        retired.tokens[1].kind,
+        TokenKind::RetiredGlyph {
+            canonical: crate::CanonicalGlyphToken::Transpose,
+            id: radix_diagnostics::DiagnosticId::TransposeGlyphRetired,
+        }
+    );
 
     assert_homoglyph_did_you_mean("ᵗ", "ᵗ", "⊺");
     assert_homoglyph_did_you_mean("xᵗ", "ᵗ", "⊺");
@@ -993,7 +1011,14 @@ fn retired_not_equal_glyph_lexes_to_its_own_token() {
     let kinds: Vec<TokenKind> = result.tokens.iter().map(|t| t.kind.clone()).collect();
     assert_eq!(
         kinds,
-        vec![TokenKind::EqEq, TokenKind::BangEqRetired, TokenKind::Eof,]
+        vec![
+            TokenKind::EqEq,
+            TokenKind::RetiredGlyph {
+                canonical: crate::CanonicalGlyphToken::BangEq,
+                id: radix_diagnostics::DiagnosticId::NeqGlyphRetired,
+            },
+            TokenKind::Eof,
+        ]
     );
 }
 
@@ -3095,8 +3120,20 @@ fn retired_inclusive_ordering_glyphs_scan_as_recovery_tokens() {
     // `PARSE030 ordering_glyph_retired` and recover.
     let result = lex("≤ ≥");
     assert!(result.errors.is_empty(), "{:?}", result.errors);
-    assert_eq!(result.tokens[0].kind, TokenKind::LtEqRetired);
-    assert_eq!(result.tokens[1].kind, TokenKind::GtEqRetired);
+    assert_eq!(
+        result.tokens[0].kind,
+        TokenKind::RetiredGlyph {
+            canonical: crate::CanonicalGlyphToken::LtEq,
+            id: radix_diagnostics::DiagnosticId::OrderingGlyphRetired,
+        }
+    );
+    assert_eq!(
+        result.tokens[1].kind,
+        TokenKind::RetiredGlyph {
+            canonical: crate::CanonicalGlyphToken::GtEq,
+            id: radix_diagnostics::DiagnosticId::OrderingGlyphRetired,
+        }
+    );
 }
 
 #[test]

@@ -590,6 +590,50 @@ impl CatalogGenericParam {
     }
 }
 
+/// Lifecycle status of a compiler-owned intrinsic across language editions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IntrinsicLifecycle {
+    /// Active, supported intrinsic with no deprecation advisory.
+    Active,
+    /// Soft-deprecated intrinsic prior to retirement; `replacement` names the canonical
+    /// Latin intrinsic key and is projected through `LocalePack::intrinsic_surface(...)`
+    /// when emitting diagnostics and `MachineApplicable` `TextEdit` fixes.
+    Deprecated {
+        /// Registered diagnostic identity carrying any [`radix_diagnostics::DeprecationSpec`].
+        diagnostic: radix_diagnostics::DiagnosticId,
+        /// Optional canonical Latin replacement intrinsic key.
+        replacement: Option<&'static str>,
+    },
+    /// Hard-retired intrinsic kept as a tombstone for clear migration diagnostics.
+    Retired {
+        /// Registered diagnostic identity reported at `Error` severity.
+        diagnostic: radix_diagnostics::DiagnosticId,
+    },
+}
+
+impl IntrinsicLifecycle {
+    /// Return whether this row is active (neither deprecated nor retired).
+    #[must_use]
+    pub const fn is_active(self) -> bool {
+        matches!(self, Self::Active)
+    }
+
+    /// Return whether this row is a hard-retired tombstone.
+    #[must_use]
+    pub const fn is_retired(self) -> bool {
+        matches!(self, Self::Retired { .. })
+    }
+
+    /// Return the associated [`radix_diagnostics::DiagnosticId`], if deprecated or retired.
+    #[must_use]
+    pub const fn diagnostic_id(self) -> Option<radix_diagnostics::DiagnosticId> {
+        match self {
+            Self::Active => None,
+            Self::Deprecated { diagnostic, .. } | Self::Retired { diagnostic } => Some(diagnostic),
+        }
+    }
+}
+
 /// Signature metadata for a type-receiver constructor, separate from value methods.
 /// `Inner` is inferred from the value argument rather than from a receiver.
 #[derive(Debug, Clone, Copy)]
@@ -598,6 +642,7 @@ pub struct ConstructorIntrinsic {
     pub faber_name: &'static str,
     pub params: &'static [IntrinsicParamKind],
     pub return_kind: IntrinsicReturnKind,
+    pub lifecycle: IntrinsicLifecycle,
 }
 
 /// Constructor signatures are not part of value-method lookup or lowering.
@@ -606,6 +651,7 @@ pub static CONSTRUCTOR_INTRINSICS: &[ConstructorIntrinsic] = &[ConstructorIntrin
     faber_name: "praeimple",
     params: &[IntrinsicParamKind::IntIndex, IntrinsicParamKind::Inner],
     return_kind: IntrinsicReturnKind::ArrayInner,
+    lifecycle: IntrinsicLifecycle::Active,
 }];
 
 /// One compiler-owned receiver signature and its checking/lowering policy.
@@ -660,10 +706,8 @@ pub struct MethodIntrinsic {
     /// The checker requires the marker there and rejects it on any other argument. This field
     /// does not validate the axis value or rank, and must index `params` when present.
     pub axis_arg: Option<usize>,
-    /// Retirement diagnostic for a row kept only to answer an old spelling.
-    /// `None` is a live row; `Some(issue)` makes typechecking refuse every call
-    /// with that named issue before binding generics.
-    pub retired_issue: Option<&'static str>,
+    /// Edition lifecycle status (active, soft-deprecated with localized replacement, or retired).
+    pub lifecycle: IntrinsicLifecycle,
 }
 
 impl MethodIntrinsic {
@@ -716,7 +760,7 @@ macro_rules! intrinsic_row {
             failable: false,
             range_checked_arg: None,
             axis_arg: None,
-            retired_issue: None,
+            lifecycle: IntrinsicLifecycle::Active,
         }
     };
 }
@@ -901,7 +945,7 @@ const ATTENTION_UNCACHED: MethodIntrinsic = MethodIntrinsic {
     failable: false,
     range_checked_arg: None,
     axis_arg: None,
-    retired_issue: None,
+    lifecycle: IntrinsicLifecycle::Active,
 };
 
 const LIST_SORT_DIRECTION_WORDS: &[&str] = &["ascendens", "descendens"];
@@ -1702,7 +1746,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         failable: false,
         range_checked_arg: None,
         axis_arg: None,
-        retired_issue: None,
+        lifecycle: IntrinsicLifecycle::Active,
     },
     intrinsic!(Tensor, "flatten", 0, &[], ArrayInner, collection TensorFlatten),
     // Gather derives a new shape from its ID tensor, whereas normalization/rotation keep the
@@ -1749,7 +1793,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         failable: false,
         range_checked_arg: None,
         axis_arg: None,
-        retired_issue: None,
+        lifecycle: IntrinsicLifecycle::Active,
     },
     MethodIntrinsic {
         receiver: IntrinsicReceiver::Tensor,
@@ -1766,7 +1810,9 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         failable: false,
         range_checked_arg: None,
         axis_arg: None,
-        retired_issue: Some("rope_half_retired"),
+        lifecycle: IntrinsicLifecycle::Retired {
+            diagnostic: radix_diagnostics::DiagnosticId::RopeHalfRetired,
+        },
     },
     intrinsic!(
         Tensor,
@@ -1866,7 +1912,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         failable: false,
         range_checked_arg: None,
         axis_arg: None,
-        retired_issue: None,
+        lifecycle: IntrinsicLifecycle::Active,
     },
     MethodIntrinsic {
         receiver: IntrinsicReceiver::Tensor,
@@ -1883,7 +1929,9 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         failable: false,
         range_checked_arg: None,
         axis_arg: None,
-        retired_issue: Some("softmax_causal_retired"),
+        lifecycle: IntrinsicLifecycle::Retired {
+            diagnostic: radix_diagnostics::DiagnosticId::SoftmaxCausalRetired,
+        },
     },
     intrinsic!(
         Tensor,
@@ -2064,7 +2112,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         failable: false,
         range_checked_arg: None,
         axis_arg: None,
-        retired_issue: None,
+        lifecycle: IntrinsicLifecycle::Active,
     },
     // matrix
     intrinsic!(
@@ -2541,6 +2589,8 @@ pub struct NamespaceIntrinsic {
     pub diagnostic_method: Option<&'static str>,
     /// How the bound generic type becomes the constructor result or directional view payload.
     pub return_kind: NamespaceReturnKind,
+    /// Edition lifecycle status (active, soft-deprecated, or retired).
+    pub lifecycle: IntrinsicLifecycle,
 }
 
 /// Direction of a conversation view, used to scope locale-projected method names.
@@ -2613,6 +2663,7 @@ pub static NAMESPACE_INTRINSICS: &[NamespaceIntrinsic] = &[
         value_arity_issue: None,
         diagnostic_method: Some("sermo.meus"),
         return_kind: NamespaceReturnKind::SendView,
+        lifecycle: IntrinsicLifecycle::Active,
     },
     NamespaceIntrinsic {
         namespace: "sermo",
@@ -2624,6 +2675,7 @@ pub static NAMESPACE_INTRINSICS: &[NamespaceIntrinsic] = &[
         value_arity_issue: None,
         diagnostic_method: Some("sermo.tuus"),
         return_kind: NamespaceReturnKind::ReceiveView,
+        lifecycle: IntrinsicLifecycle::Active,
     },
     NamespaceIntrinsic {
         namespace: "tensor",
@@ -2635,6 +2687,7 @@ pub static NAMESPACE_INTRINSICS: &[NamespaceIntrinsic] = &[
         value_arity_issue: None,
         diagnostic_method: None,
         return_kind: NamespaceReturnKind::GenericType,
+        lifecycle: IntrinsicLifecycle::Active,
     },
     NamespaceIntrinsic {
         namespace: "tensor",
@@ -2646,5 +2699,6 @@ pub static NAMESPACE_INTRINSICS: &[NamespaceIntrinsic] = &[
         value_arity_issue: None,
         diagnostic_method: None,
         return_kind: NamespaceReturnKind::GenericType,
+        lifecycle: IntrinsicLifecycle::Active,
     },
 ];

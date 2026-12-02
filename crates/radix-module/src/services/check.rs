@@ -341,6 +341,9 @@ fn check_source_deferring_locale(
         }
         diagnostics.push(diag);
     }
+    for dep in &parse_result.syntax_deprecations {
+        diagnostics.push(crate::diagnostics::Diagnostic::from_syntax_deprecation(name, body, dep));
+    }
     let parse_error_spans: Vec<crate::lexer::Span> = parse_result.errors.iter().map(|err| err.span).collect();
     let Some((mut program, mut interner)) = parsed_check_program(parse_result, &mut diagnostics, name) else {
         return CheckDiagnosticsResult { diagnostics, success: false };
@@ -481,6 +484,12 @@ fn collect_locale_diagnostics(
             .mixed_script_advisories
             .iter()
             .map(|advisory| crate::diagnostics::Diagnostic::from_mixed_script_advisory(name, source, advisory)),
+    );
+    diagnostics.extend(
+        lex_result
+            .advisories
+            .iter()
+            .map(|advisory| crate::diagnostics::Diagnostic::from_lex_advisory(name, source, advisory)),
     );
 }
 

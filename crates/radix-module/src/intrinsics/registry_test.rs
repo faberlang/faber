@@ -425,7 +425,12 @@ fn softmax_causal_row_is_retired_and_softmax_admits_the_mask_word() {
     let tensor_ty = types.get(tensor_id);
 
     let row = lookup_method_for_type(tensor_ty, "softmax_causal", 0).expect("tensor softmax_causal");
-    assert_eq!(row.retired_issue, Some("softmax_causal_retired"));
+    assert_eq!(
+        row.lifecycle,
+        radix_intrinsics::IntrinsicLifecycle::Retired {
+            diagnostic: radix_diagnostics::DiagnosticId::SoftmaxCausalRetired,
+        }
+    );
 
     let softmax = lookup_method_for_type(tensor_ty, "softmax", 0).expect("tensor softmax");
     assert_eq!(mir_collection_op(softmax), Some(MirCollectionOp::TensorSoftmax));

@@ -594,8 +594,6 @@ pub enum TokenKind {
     // === Glyph products (tensor-glyphs family) ===
     /// Canonical inner-product glyph `⋅`; later types distinguish dot, matrix, and vector products.
     MiddleDot, // ⋅ U+22C5 DOT OPERATOR inner product
-    /// Retired inner-product glyph `·`, retained for parser recovery.
-    MiddleDotRetired, // · U+00B7 MIDDLE DOT
     /// Cross-product glyph `×`.
     Cross, // × U+00D7 cross product (3-vectors)
     /// Outer/Kronecker-product glyph `⊗`.
@@ -610,16 +608,21 @@ pub enum TokenKind {
     Maximum,
     /// Infix minimum glyph `⊓`.
     Minimum,
-    /// Retired maximum glyph, retained for parser recovery.
-    MaximumRetired,
-    /// Retired minimum glyph, retained for parser recovery.
-    MinimumRetired,
 
     // === Postfix tensor transpose (tensor-glyphs family) ===
     /// Postfix transpose glyph `⊺` (U+22BA).
     Transpose, // ⊺ U+22BA rank-2 postfix transpose sugar
-    /// Retired postfix transpose glyph `ᵀ`, retained for parser recovery.
-    TransposeRetired, // ᵀ U+1D40; parser reports transpose_glyph_retired
+
+    // === Generic retired operator glyph ===
+    /// Retired operator glyph retained for clean parser recovery and fix-it diagnostics.
+    ///
+    /// Produced by [`crate::DEPRECATED_GLYPHS`] once `edition >= retired`.
+    RetiredGlyph {
+        /// Canonical operator slot used by the parser for clean recovery.
+        canonical: crate::CanonicalGlyphToken,
+        /// Registered diagnostic code reported at `Error` severity with its fix-it.
+        id: radix_diagnostics::DiagnosticId,
+    },
 
     // === Postfix gradient selection (tensor-glyphs family) ===
     /// Postfix gradient-selection glyph `∇`.
@@ -660,8 +663,6 @@ pub enum TokenKind {
     FuzzyNotEq, // ≉ tolerance compare negation
     /// Exact-inequality glyph `≢`.
     BangEq, // ≢
-    /// Retired glyph `≠`, retained for the parser diagnostic `neq_glyph_retired` and recovery.
-    BangEqRetired, // ≠ (U+2260, retired; parser records neq_glyph_retired)
     /// Reserved inequality variant with no current scanner spelling.
     BangEqEq, // reserved; no source form
     /// Strict less-than glyph `≺`.
@@ -676,10 +677,6 @@ pub enum TokenKind {
     LtEq, // ≼
     /// Greater-than-or-equal glyph `≽`.
     GtEq, // ≽
-    /// Retired glyph `≤`, retained for the parser diagnostic `ordering_glyph_retired` and recovery.
-    LtEqRetired, // ≤ (U+2264, retired; parser records ordering_glyph_retired)
-    /// Retired glyph `≥`, retained for the parser diagnostic `ordering_glyph_retired` and recovery.
-    GtEqRetired, // ≥ (U+2265, retired; parser records ordering_glyph_retired)
     /// Whole-shape strict below glyph `⊏` (`U+228F`).
     SquareBelow, // ⊏ U+228F
     /// Whole-shape below-or-equal glyph `⊑` (`U+2291`).

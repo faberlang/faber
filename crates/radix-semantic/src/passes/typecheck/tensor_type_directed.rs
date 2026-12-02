@@ -244,6 +244,10 @@ impl TypeChecker<'_> {
         }
 
         let entry = radix_intrinsics::lookup_namespace_method_by_name("tensor", method_name)?;
+        if super::intrinsics::check_intrinsic_lifecycle(self, entry.lifecycle, span) {
+            self.typecheck_call_arg_exprs(args);
+            return Some(self.error_type);
+        }
         Some(self.check_tensor_namespace_catalog_call(entry, explicit_type_args, args, span))
     }
 

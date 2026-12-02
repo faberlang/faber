@@ -150,6 +150,25 @@ pub const PERFORMANCE_WARNINGS: &[WarningKind] = &[
     WarningKind::BatchHostSync,
 ];
 
+/// Resolve the [`SemanticErrorKind`] whose [`semantic_spec`] matches a legacy diagnostic `code`.
+///
+/// Used by generic catalog-driven emitters (such as [`crate::passes::compat`] and intrinsic
+/// lifecycle evaluation) so `SemanticError::from_id` always pairs a `DiagnosticId` with its
+/// matching legacy `SemanticErrorKind`.
+#[must_use]
+pub(crate) fn semantic_kind_for_legacy_code(code: &str) -> Option<SemanticErrorKind> {
+    SEMANTIC_ERROR_KINDS
+        .iter()
+        .copied()
+        .chain(
+            WARNING_KINDS
+                .iter()
+                .copied()
+                .map(SemanticErrorKind::Warning),
+        )
+        .find(|&kind| semantic_spec(kind).code == code)
+}
+
 // STABLE CODES
 
 /// Look up the stable code and generic English help for a semantic error or warning category.

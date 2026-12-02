@@ -81,6 +81,8 @@ pub mod collect;
 pub mod companion_predeclare;
 /// Attach typed backward-companion signatures after HIR lowering.
 pub mod companion_signature;
+/// Check `future-incompat` behavioral transitions targeting `edition.next()`.
+pub mod compat;
 /// Measure structural HIR complexity against advisory per-function budgets.
 pub mod complexity;
 /// Check build-time-initializer eligibility and dependencies without executing bodies.

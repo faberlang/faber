@@ -36,7 +36,7 @@ fn en_pack_covers_every_registry_intrinsic() {
     let missing: Vec<&str> = INTRINSICS
         .iter()
         .chain(STAGED_INDEXED_ROWS)
-        .filter(|entry| entry.retired_issue.is_none())
+        .filter(|entry| !entry.lifecycle.is_retired())
         .filter(|entry| !en.intrinsics.contains_key(entry.faber_name))
         .map(|entry| entry.faber_name)
         .collect();
@@ -57,7 +57,7 @@ fn en_pack_intrinsic_keys_match_registry_exactly() {
     let registry: BTreeSet<&str> = INTRINSICS
         .iter()
         .chain(STAGED_INDEXED_ROWS)
-        .filter(|entry| entry.retired_issue.is_none())
+        .filter(|entry| !entry.lifecycle.is_retired())
         .map(|entry| entry.faber_name)
         .chain(CONSTRUCTOR_INTRINSICS.iter().map(|entry| entry.faber_name))
         .chain(SERMO_VIEW_METHODS.iter().map(|entry| entry.faber_name))
@@ -405,7 +405,7 @@ fn locale_char_classification_spellings_are_single_words_and_la_uses_identity() 
 fn locale_pack_completeness_intrinsics_cover_registry_in_every_pack() {
     let registry: BTreeSet<&str> = INTRINSICS
         .iter()
-        .filter(|entry| entry.retired_issue.is_none())
+        .filter(|entry| !entry.lifecycle.is_retired())
         .map(|entry| entry.faber_name)
         .collect();
     for locale in crate::locale::installed_locale_registry().non_latin_ids() {
@@ -449,7 +449,7 @@ fn locale_pack_completeness_intrinsic_surfaces_resolve_back_per_family() {
         let pack = owned_installed_pack(locale);
         for entry in INTRINSICS
             .iter()
-            .filter(|entry| entry.retired_issue.is_none())
+            .filter(|entry| !entry.lifecycle.is_retired())
         {
             let surface = pack.intrinsic_surface(entry.faber_name);
             assert_eq!(

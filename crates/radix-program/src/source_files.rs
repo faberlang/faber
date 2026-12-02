@@ -573,6 +573,12 @@ fn load_peeled_body(
             .iter()
             .map(|advisory| Diagnostic::from_mixed_script_advisory(&display_name, &body, advisory)),
     );
+    diagnostics.extend(
+        lex_result
+            .advisories
+            .iter()
+            .map(|advisory| Diagnostic::from_lex_advisory(&display_name, &body, advisory)),
+    );
     if !lex_result.success() {
         diagnostics.extend(
             lex_result
@@ -608,6 +614,12 @@ fn load_peeled_body(
                 .map(|error| Diagnostic::from_parse_error(&display_name, &body, error)),
         );
     }
+    diagnostics.extend(
+        parse
+            .syntax_deprecations
+            .iter()
+            .map(|dep| Diagnostic::from_syntax_deprecation(&display_name, &body, dep)),
+    );
     let kept = Diagnostic::filter_locale_suggestions(locale_candidates, diagnostics);
     diagnostics.extend(kept);
     if !parse.success() {

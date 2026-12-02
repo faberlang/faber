@@ -240,6 +240,33 @@ pub fn convert_from_deprecated_radix_annotation(
     diag
 }
 
+/// Normalize a pre-retirement [`crate::lexer::LexAdvisory`] into a soft `Severity::Info`
+/// diagnostic carrying its `MachineApplicable` fix-it.
+#[must_use]
+pub fn convert_from_lex_advisory(file: &str, source: &str, advisory: &crate::lexer::LexAdvisory) -> Diagnostic {
+    match advisory {
+        crate::lexer::LexAdvisory::DeprecatedGlyph { id, glyph, replacement, span } => {
+            let mut diag = Diagnostic::from_id_bridged(*id)
+                .with_phase(DiagnosticPhase::Lex)
+                .with_arg("glyph", glyph.to_string())
+                .with_arg("replacement", *replacement)
+                .with_source_context(file, source, *span)
+                .with_fix(advisory.fix());
+            diag.severity = Severity::Info;
+            diag
+        }
+    }
+}
+
+/// Normalize a non-fatal parser syntax deprecation advisory (`edition < retired`) into
+/// `Severity::Info`, preserving its `DiagnosticId`, arguments, and `DiagnosticFix`es.
+#[must_use]
+pub fn convert_from_syntax_deprecation(file: &str, source: &str, err: &ParseError) -> Diagnostic {
+    let mut diag = convert_from_parse_error(file, source, err);
+    diag.severity = Severity::Info;
+    diag
+}
+
 /// Normalize a parser error using the diagnostic code catalog.
 ///
 /// A retained `PhaseErrorKind::Lex` in `ParseError::error_kind` takes precedence over `err.kind`:
@@ -255,21 +282,27 @@ pub fn convert_from_deprecated_radix_annotation(
 pub fn convert_from_parse_error(file: &str, source: &str, err: &ParseError) -> Diagnostic {
     if let Some(PhaseErrorKind::Lex(kind)) = err.error_kind {
         let spec = catalog_syntax::lex_spec(kind);
-        let diag = Diagnostic::error(diagnostic_identity(spec.code, &err.args))
+        let mut diag = Diagnostic::error(diagnostic_identity(spec.code, &err.args))
             .with_phase(DiagnosticPhase::Lex)
             .with_code(spec.code)
             .with_lex_kind(kind)
             .with_args(err.args.clone())
             .with_source_context(file, source, err.span);
+        for fix in &err.fixes {
+            diag = diag.with_fix(fix.clone());
+        }
         return attach_diagnostic_id(diag, err.diagnostic_id, spec.code);
     }
     let spec = catalog_syntax::parse_spec(err.kind);
-    let diag = Diagnostic::error(diagnostic_identity(spec.code, &err.args))
+    let mut diag = Diagnostic::error(diagnostic_identity(spec.code, &err.args))
         .with_phase(DiagnosticPhase::Parse)
         .with_code(spec.code)
         .with_parse_kind(err.kind)
         .with_args(err.args.clone())
         .with_source_context(file, source, err.span);
+    for fix in &err.fixes {
+        diag = diag.with_fix(fix.clone());
+    }
     attach_diagnostic_id(diag, err.diagnostic_id, spec.code)
 }
 
@@ -284,10 +317,9 @@ pub fn convert_from_parse_error(file: &str, source: &str, err: &ParseError) -> D
 pub fn convert_from_semantic_error(file: &str, source: &str, err: &SemanticError) -> Diagnostic {
     let is_deprecated_spelling = err.diagnostic_id == Some(DiagnosticId::LocaleSpellingDeprecated);
     let is_soft_deprecation = is_deprecated_spelling
-        || matches!(
-            err.diagnostic_id,
-            Some(DiagnosticId::DeprecatedApiUse | DiagnosticId::RadixAnnotationDeprecated)
-        );
+        || err
+            .diagnostic_id
+            .is_some_and(|id| id.entry().severity == Severity::Info);
     let severity = if err.is_error() {
         Severity::Error
     } else if is_soft_deprecation {
@@ -347,6 +379,12 @@ pub trait DiagnosticConvert {
         span: crate::lexer::Span,
     ) -> Diagnostic;
 
+    /// Produce a soft advisory diagnostic and fix-it for a [`crate::lexer::LexAdvisory`].
+    fn from_lex_advisory(file: &str, source: &str, advisory: &crate::lexer::LexAdvisory) -> Diagnostic;
+
+    /// Produce a soft advisory diagnostic for a pre-retirement parser syntax deprecation.
+    fn from_syntax_deprecation(file: &str, source: &str, err: &ParseError) -> Diagnostic;
+
     /// Keep variant-spelling candidates or guesses overlapping eligible errors in the same file.
     ///
     /// Preserves order and duplicates; absent spans cannot authorize an edit-distance guess.
@@ -389,6 +427,14 @@ impl DiagnosticConvert for Diagnostic {
         span: crate::lexer::Span,
     ) -> Diagnostic {
         convert_from_deprecated_radix_annotation(file, source, edition, span)
+    }
+
+    fn from_lex_advisory(file: &str, source: &str, advisory: &crate::lexer::LexAdvisory) -> Diagnostic {
+        convert_from_lex_advisory(file, source, advisory)
+    }
+
+    fn from_syntax_deprecation(file: &str, source: &str, err: &ParseError) -> Diagnostic {
+        convert_from_syntax_deprecation(file, source, err)
     }
 
     fn filter_locale_suggestions(candidates: Vec<Diagnostic>, diagnostics: &[Diagnostic]) -> Vec<Diagnostic> {

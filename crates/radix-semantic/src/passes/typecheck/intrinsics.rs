@@ -844,7 +844,7 @@ pub(super) fn check_intrinsic_method_call(
                             args.len(),
                         )
                     {
-                        if canonical_entry.retired_issue.is_some() {
+                        if canonical_entry.lifecycle.is_retired() {
                             // Retired spellings keep a row only to answer with
                             // their named diagnostic; the pack no longer owns a
                             // surface row for them.
@@ -951,8 +951,7 @@ pub(super) fn check_intrinsic_method_call(
     } else {
         entry
     };
-    if let Some(issue) = entry.retired_issue {
-        checker.invalid_operand_types(issue, span);
+    if check_intrinsic_lifecycle(checker, entry.lifecycle, span) {
         checker.typecheck_call_arg_exprs(args);
         return Some(checker.error_type);
     }
@@ -3765,6 +3764,131 @@ fn const_local_projection_root(
     }
 }
 
+/// Pure lifecycle evaluator for [`radix_intrinsics::IntrinsicLifecycle`], shared across
+/// method, constructor, and namespace intrinsic call sites.
+///
+/// Returns `(diagnostic, rejected)`:
+/// - `Active` -> `(None, false)`
+/// - `Retired { diagnostic }` -> `(Some(Error), true)`
+/// - `Deprecated { diagnostic, replacement }`: projects `replacement` through
+///   [`crate::locale::LocalePack::intrinsic_surface`] (when a pack is active), attaches a
+///   `MachineApplicable` `TextEdit` at `fix_span`, and returns `(Some(advisory), false)` before
+///   `retired` or `(Some(hard_error), true)` at/after `retired`.
+pub(crate) fn evaluate_intrinsic_lifecycle(
+    lifecycle: radix_intrinsics::IntrinsicLifecycle,
+    edition: radix_diagnostics::Edition,
+    locale_pack: Option<&crate::locale::LocalePack>,
+    call_span: radix_lexer::Span,
+    fix_span: radix_lexer::Span,
+) -> (Option<crate::SemanticError>, bool) {
+    match lifecycle {
+        radix_intrinsics::IntrinsicLifecycle::Active => (None, false),
+        radix_intrinsics::IntrinsicLifecycle::Retired { diagnostic } => {
+            let kind = crate::catalog_semantic::semantic_kind_for_legacy_code(
+                diagnostic.legacy_identity().code,
+            )
+            .unwrap_or(SemanticErrorKind::OperandTypesInvalid);
+            (
+                Some(
+                    crate::SemanticError::from_id(diagnostic, kind, call_span)
+                        .with_hard_error(true),
+                ),
+                true,
+            )
+        }
+        radix_intrinsics::IntrinsicLifecycle::Deprecated {
+            diagnostic,
+            replacement,
+        } => {
+            let retired = diagnostic.entry().deprecation.and_then(|spec| spec.retired);
+            let is_retired = retired.is_some_and(|r| edition >= r);
+            let kind = crate::catalog_semantic::semantic_kind_for_legacy_code(
+                diagnostic.legacy_identity().code,
+            )
+            .unwrap_or_else(|| {
+                if is_retired {
+                    SemanticErrorKind::OperandTypesInvalid
+                } else {
+                    SemanticErrorKind::Warning(crate::WarningKind::DeprecatedApiUse)
+                }
+            });
+            let mut err = crate::SemanticError::from_id(diagnostic, kind, call_span)
+                .with_hard_error(is_retired);
+            if let Some(canonical_replacement) = replacement {
+                let surface = locale_pack
+                    .map(|pack| pack.intrinsic_surface(canonical_replacement))
+                    .unwrap_or(canonical_replacement);
+                err = err.with_arg("replacement", surface).with_fix(
+                    radix_diagnostics::DiagnosticFix::single(
+                        radix_diagnostics::FixApplicability::MachineApplicable,
+                        fix_span,
+                        surface.to_owned(),
+                    ),
+                );
+            }
+            if let Some(r) = retired {
+                err = err.with_arg("retired", r.name());
+            }
+            (Some(err), is_retired)
+        }
+    }
+}
+
+/// Enforce [`radix_intrinsics::IntrinsicLifecycle`] for a method, constructor, or namespace
+/// intrinsic call against `checker.edition` and `checker.locale_pack`.
+pub(super) fn check_intrinsic_lifecycle(
+    checker: &mut TypeChecker<'_>,
+    lifecycle: radix_intrinsics::IntrinsicLifecycle,
+    call_span: radix_lexer::Span,
+) -> bool {
+    let fix_span = checker.current_member_name_span(call_span);
+    let (diag, rejected) = evaluate_intrinsic_lifecycle(
+        lifecycle,
+        checker.config.edition,
+        checker.config.locale_pack,
+        call_span,
+        fix_span,
+    );
+    if let Some(err) = diag {
+        checker.errors.push(err);
+    }
+    rejected
+}
+
+/// Enforce [`radix_intrinsics::IntrinsicLifecycle`] for a resolved [`radix_intrinsics::ConstructorIntrinsic`].
+pub(super) fn check_constructor_intrinsic_lifecycle(
+    checker: &mut TypeChecker<'_>,
+    entry: &radix_intrinsics::ConstructorIntrinsic,
+    call_span: radix_lexer::Span,
+) -> bool {
+    check_intrinsic_lifecycle(checker, entry.lifecycle, call_span)
+}
+
+/// Look up a type-receiver constructor intrinsic under the active locale pack and immediately
+/// enforce its [`radix_intrinsics::IntrinsicLifecycle`].
+///
+/// Returns `Some((entry, rejected))` when `surface` resolves to a catalogued constructor on
+/// `receiver`; `rejected == true` means a retirement hard error has been recorded and the caller
+/// must reject the call with `error_type`.
+pub(super) fn lookup_and_check_constructor_intrinsic(
+    checker: &mut TypeChecker<'_>,
+    receiver: IntrinsicReceiver,
+    surface: &str,
+    call_span: radix_lexer::Span,
+) -> Option<(&'static radix_intrinsics::ConstructorIntrinsic, bool)> {
+    let entry = crate::locale::lookup_localized_constructor_intrinsic(
+        checker.config.locale_pack,
+        receiver,
+        surface,
+    )?;
+    let rejected = check_constructor_intrinsic_lifecycle(checker, entry, call_span);
+    Some((entry, rejected))
+}
+
 #[cfg(test)]
 #[path = "intrinsics_attention_test.rs"]
 mod attention_policy_tests;
+
+#[cfg(test)]
+#[path = "intrinsic_lifecycle_test.rs"]
+mod intrinsic_lifecycle_tests;

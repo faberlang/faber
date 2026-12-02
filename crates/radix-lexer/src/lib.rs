@@ -28,6 +28,7 @@
 //! performs no file or process operations, and owns no global symbol table.
 
 mod cursor;
+mod glyphs;
 mod keywords;
 mod scan;
 mod token;
@@ -45,6 +46,11 @@ mod regex_literal_census_tests;
 
 use std::collections::HashMap;
 
+/// Unified deprecated/retired operator glyph table and edition classifier.
+pub use glyphs::{
+    CanonicalGlyphToken, DEPRECATED_GLYPHS, DeprecatedGlyphSpec, GlyphLexAction, LexAdvisory,
+    classify_deprecated_glyph, lookup_deprecated_glyph, lookup_retired_glyph_spec,
+};
 /// Canonical keyword metadata and queries, defined in `keywords.rs`.
 pub use keywords::{
     KeywordGroupSpec, KeywordId, KeywordKind, KeywordOwner, KeywordScope, KeywordSpec,
@@ -373,6 +379,9 @@ pub struct LexResult {
     ///
     /// Each occurrence can produce an entry; these do not affect [`LexResult::success`].
     pub mixed_script_advisories: Vec<MixedScriptAdvisory>,
+
+    /// Encounter-ordered non-fatal lexical advisories (such as pre-retirement deprecated glyphs).
+    pub advisories: Vec<LexAdvisory>,
 
     /// Encountered normalized identifier spelling → Latin keyword registry key.
     ///
