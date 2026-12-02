@@ -1068,6 +1068,12 @@ fn ru_reader_locale_sample_exemplar_and_faults_check_and_render() {
 fn corpus_product_deprecated_spellings_balbus_and_hyginus() {
     use radix::module::diagnostics::{DiagnosticId, FixApplicability, Severity, apply_edits};
 
+    // The hyginus corpus case declares `I0008`; pin the flat code to the spelling identity.
+    assert_eq!(
+        DiagnosticId::from_code("I0008"),
+        Some(DiagnosticId::LocaleSpellingDeprecated)
+    );
+
     let product_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/product");
 
     // 1. Balbus corpus package: succeeds with soft Info LOCALE005 advisories + MachineApplicable fixes,
@@ -1139,10 +1145,44 @@ fn corpus_product_deprecated_spellings_balbus_and_hyginus() {
         "expected 6 LOCALE005 retirement errors in hyginus corpus package: {hyginus_diags:?}"
     );
     for err in &hyginus_errors {
+        assert_eq!(err.code, Some("LOCALE005"));
         assert_eq!(err.fixes.len(), 1);
         assert_eq!(
             err.fixes[0].applicability,
             FixApplicability::MachineApplicable
+        );
+    }
+
+    // 3. The package compile route the corpus builds through: the pre-retirement package compiles
+    //    with only advisories, and the at-retirement package is refused by its LOCALE005 errors.
+    #[cfg(feature = "mir-clif")]
+    {
+        let balbus_compiled = crate::package::compile_clif_package_input(&balbus_pkg);
+        assert!(
+            balbus_compiled.output.is_some(),
+            "expected balbus to compile through the package route: {:?}",
+            balbus_compiled.diagnostics
+        );
+        assert!(
+            !balbus_compiled
+                .diagnostics
+                .iter()
+                .any(radix::module::Diagnostic::is_error),
+            "expected only advisories on the balbus package route: {:?}",
+            balbus_compiled.diagnostics
+        );
+        let hyginus_compiled = crate::package::compile_clif_package_input(&hyginus_pkg);
+        assert!(
+            hyginus_compiled.output.is_none(),
+            "expected the hyginus package route to refuse"
+        );
+        assert!(
+            hyginus_compiled.diagnostics.iter().any(|d| {
+                d.diagnostic_id() == Some(DiagnosticId::LocaleSpellingDeprecated)
+                    && d.severity == Severity::Error
+            }),
+            "expected a LOCALE005 retirement error on the hyginus package route: {:?}",
+            hyginus_compiled.diagnostics
         );
     }
 }
