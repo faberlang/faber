@@ -340,6 +340,55 @@ struct HandledConversio<'a> {
 }
 
 impl FunctionBuilder<'_> {
+    /// Prepare postfix imaginary lowering. The parser and type checker do not dispatch here yet.
+    /// The receiver is lowered once; unsupported or unresolved types do not emit partial MIR.
+    #[allow(dead_code)]
+    fn lower_imaginary_postfix(&mut self, receiver: &HirExpression, expr: &HirExpression) -> Option<MirOperand> {
+        let receiver_ty = receiver.ty?;
+        let result_ty = expr.ty?;
+        let component = self.types.complex_component(result_ty)?;
+        if !matches!(radix_types::validate_complex_component(self.types, component), Ok(Some(_))) {
+            return None;
+        }
+        let complex_receiver = self.types.complex_component(receiver_ty);
+        let input_component = complex_receiver.unwrap_or(receiver_ty);
+        if !self.types.equals(input_component, component) {
+            return None;
+        }
+        let operand = self.lower_expr_value(receiver)?;
+        let component_ty = MirType::semantic(component);
+        let (real, imag) = if complex_receiver.is_some() {
+            let place = self.materialize_operand_place(operand, MirType::semantic(receiver_ty), receiver.span);
+            let mut real_place = place.clone();
+            real_place
+                .projections
+                .push(MirProjection::ComplexPart(radix_mir::MirComplexPart::Real));
+            let mut imag_place = place;
+            imag_place
+                .projections
+                .push(MirProjection::ComplexPart(radix_mir::MirComplexPart::Imag));
+            let negated = self.assign_temp(
+                MirValueKind::Unary { op: MirUnOp::Neg, operand: MirOperand::Place(imag_place) },
+                component_ty,
+                expr.span,
+            );
+            (negated, MirOperand::Place(real_place))
+        } else {
+            let zero = self.assign_temp(
+                MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(0.0))),
+                component_ty,
+                expr.span,
+            );
+            (zero, operand)
+        };
+        Some(self.construct_temp(
+            MirAggregateKind::Complex,
+            MirAggregateFields::Ordered(vec![MirAggregateItem::Operand(real), MirAggregateItem::Operand(imag)]),
+            MirType::semantic(result_ty),
+            expr.span,
+        ))
+    }
+
     /// Lower argument expressions in order, preserving contextual scalar constant types.
     ///
     /// Caller selects positions; names/spread/access flags are ignored. Empty input yields an empty
@@ -2140,3 +2189,7 @@ mod byte_slice_view_pipeline_test;
 #[cfg(test)]
 #[path = "extremum_width_test.rs"]
 mod extremum_width_test;
+
+#[cfg(test)]
+#[path = "runtime/imaginary_postfix_test.rs"]
+mod imaginary_postfix_test;
