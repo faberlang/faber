@@ -883,6 +883,60 @@ fn carried_body_exit_laws_building_block() {
 }
 
 #[test]
+fn carried_nested_initializers_belong_to_enclosing_body() {
+    let resolver = Resolver::new();
+    for source_shaped in [true, false] {
+        let mut types = TypeTable::new();
+        let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+        let block_with_break = || {
+            expr(
+                1,
+                HirExpressionKind::Block(HirBlock::simple(
+                    vec![HirStatement {
+                        id: HirId(2),
+                        kind: HirStatementKind::Break,
+                        span: span(),
+                    }],
+                    None,
+                    span(),
+                )),
+            )
+        };
+        let nested = |init, body| {
+            let kind = if source_shaped {
+                HirExpressionKind::CarriedReduction {
+                    init: Box::new(init),
+                    carry: (BINDER, NAME),
+                    walk: Box::new(body),
+                }
+            } else {
+                HirExpressionKind::CarriedReduce {
+                    init: Box::new(init),
+                    carry: (BINDER, NAME),
+                    state_ty: None,
+                    levels: 1,
+                    nest: Box::new(body),
+                }
+            };
+            expr(3, kind)
+        };
+        let plain = || expr(4, HirExpressionKind::Literal(HirLiteral::Int(0)));
+        check_carried_body_laws(&mut checker, &nested(block_with_break(), plain()));
+        assert!(has_id(
+            &checker,
+            radix_diagnostics::DiagnosticId::ReductionBodyForbidsBreak
+        ));
+        checker.errors.clear();
+        check_carried_body_laws(&mut checker, &nested(plain(), block_with_break()));
+        assert!(
+            !has_error(&checker),
+            "nested walk owns its exits: {:?}",
+            checker.errors
+        );
+    }
+}
+
+#[test]
 fn carried_dispatch_checks_next_and_siste() {
     let mut types = TypeTable::new();
     let resolver = Resolver::new();

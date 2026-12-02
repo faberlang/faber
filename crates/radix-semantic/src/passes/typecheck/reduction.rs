@@ -2014,8 +2014,11 @@ impl radix_hir::visit::HirVisitor for CarriedBodyState<'_, '_> {
 
     fn visit_expr(&mut self, expr: &HirExpression) {
         match &expr.kind {
-            HirExpressionKind::CarriedReduction { .. }
-            | HirExpressionKind::CarriedReduce { .. } => return,
+            HirExpressionKind::CarriedReduction { init, .. }
+            | HirExpressionKind::CarriedReduce { init, .. } => {
+                self.visit_expr(init);
+                return;
+            }
             HirExpressionKind::Closure(..) => {
                 self.closure_depth += 1;
                 radix_hir::visit::walk_expr(self, expr);
