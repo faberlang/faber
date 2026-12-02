@@ -9,8 +9,10 @@
 //! The matcher reads the token stream, not raw lines: the lexer emits
 //! [`TokenKind::Ident`] for every keyword spelling (`TokenKind::Ab` is a parser
 //! identity, never a scanned token), so matching the interned spelling `ab` or
-//! `range` is independent of locale and glyph spacing. Comments are never
-//! identifiers, so a commented-out head is not a match.
+//! `range` is independent of which of the two pack spellings is written and of
+//! glyph spacing. Other locale packs spell `ab` differently and are out of
+//! scope; the corpus writes only en and la. Comments are never identifiers, so a
+//! commented-out head is not a match.
 //!
 //! [`ALLOWED_HEADS`] lists the conscious long-form survivors by repo-relative
 //! path and line, each with its reason. An entry that matches nothing fails the
@@ -329,6 +331,18 @@ fn matcher_flags_every_zero_start_head_spelling() {
     assert_eq!(zero_start_head_lines("for range 0 ‥ 3 let i { }"), vec![1]);
     assert_eq!(zero_start_head_lines("itera ab 0‥m sit i { }"), vec![1]);
     assert_eq!(zero_start_head_lines("for range 0 … n let i { }"), vec![1]);
+}
+
+#[test]
+fn matcher_flags_every_clause_of_a_product_head() {
+    assert_eq!(
+        zero_start_head_lines("itera ab 0‥m, ab 0‥n sit i, j { }"),
+        vec![1, 1]
+    );
+    assert_eq!(
+        zero_start_head_lines("for range 0‥m, range 0‥n let i, j { }"),
+        vec![1, 1]
+    );
 }
 
 #[test]
