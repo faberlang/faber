@@ -931,6 +931,25 @@ fn contraction_recognition_declines_carried_fields_and_keeps_supported_loops() {
     };
     local.init.as_mut().unwrap().kind = HirExpressionKind::Literal(HirLiteral::Float(1.0));
     assert!(FunctionBuilder::new(&types).contraction(&nonzero).is_none());
+    let mut short_fold = accumulator_loop.clone();
+    let HirExpressionKind::For { body, .. } = &mut short_fold.kind else {
+        unreachable!()
+    };
+    let HirStatementKind::Expr(inner) = &mut body.statements[1].kind else {
+        unreachable!()
+    };
+    let HirExpressionKind::For { iter, .. } = &mut inner.kind else {
+        unreachable!()
+    };
+    let HirExpressionKind::Range { end, .. } = &mut iter.kind else {
+        unreachable!()
+    };
+    end.kind = HirExpressionKind::Literal(HirLiteral::Int(1));
+    assert!(
+        FunctionBuilder::new(&types)
+            .contraction(&short_fold)
+            .is_none()
+    );
     let mut guarded = accumulator_loop.clone();
     let HirExpressionKind::For { body, .. } = &mut guarded.kind else {
         unreachable!()
