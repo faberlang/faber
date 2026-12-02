@@ -231,6 +231,72 @@ fn the_callers_own_throw_precedes_the_appended_callee_blocks_in_block_order() {
     assert_eq!(texts, ["too large", "very negative lane", "negative lane"]);
 }
 
+#[test]
+fn original_inline_fixtures_select_scale_and_reflect_its_sites() {
+    let with_caller_throw = INLINED.replace(
+        "        dst[k] ← guard(src[k])\n",
+        "        dst[k] ← guard(src[k])\n        if dst[k] ≻ 100.0 {\n            throw \"too large\"\n        }\n",
+    );
+    for (source, expected) in [
+        (INLINED, vec!["very negative lane", "negative lane"]),
+        (
+            with_caller_throw.as_str(),
+            vec!["too large", "very negative lane", "negative lane"],
+        ),
+    ] {
+        let unit = analyze(source);
+        let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+            .expect("device lowering validates");
+        let functions = &lowered.validated.program().functions;
+        let first = functions
+            .iter()
+            .find(|function| function.shader_stage == Some(radix_mir::MirKernelShaderStage::Compute))
+            .expect("compute kernel");
+        let scale = functions
+            .iter()
+            .find(|function| {
+                function
+                    .name
+                    .is_some_and(|name| lowered.interner.resolve(name) == "scale")
+            })
+            .expect("scale lowers");
+        assert!(std::ptr::eq(first, scale), "first compute function must be scale");
+        assert!(
+            !scale
+                .blocks
+                .iter()
+                .any(|block| matches!(block.terminator.kind, MirTerminatorKind::TryCall { .. }))
+        );
+        let validation = lowered.validated.validation();
+        let signature = MirKernelSignature::storage_buffer_kernel_with_interner_for_target_entry(
+            scale,
+            validation,
+            &lowered.interner,
+        )
+        .expect("scale has an ABI signature");
+        let mut reflection = MirKernelReflection::from_signature("scale", &signature, validation).expect("reflects");
+        reflection.apply_fault_sites(scale, validation);
+        let sites: Vec<_> = reflection
+            .fault_sites
+            .iter()
+            .map(|site| (site.id, site.kind, site.text.as_str()))
+            .collect();
+        let expected_sites: Vec<_> = expected
+            .iter()
+            .enumerate()
+            .map(|(id, text)| (id as u32, MirFaultKind::Recoverable, *text))
+            .collect();
+        assert_eq!(sites, expected_sites);
+        assert_eq!(
+            signature
+                .resources_by_binding()
+                .last()
+                .map(|resource| resource.kind),
+            Some(Kind::FaultRecord { sites: expected.len() as u32 })
+        );
+    }
+}
+
 /// The corpus lane spelling: a failable helper called from inside a
 /// `thread lane` body, so its throws compose into the caller's lane region.
 const INLINED_LANE: &str = r#"
