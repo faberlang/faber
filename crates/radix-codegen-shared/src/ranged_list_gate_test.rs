@@ -41,7 +41,8 @@ fn ranged_float_policy_is_admitted_for_faber_rust_and_clif() {
     );
 }
 
-/// The interpreter, Rust and Cranelift apply witness-ended range stores; Wasm still refuses them.
+/// The interpreter, Rust, Faber re-emission and Cranelift apply witness-ended range stores;
+/// every other target still refuses them by name.
 #[test]
 fn witness_ended_ranges_follow_the_run_time_store_check_targets() {
     let mut types = TypeTable::new();
@@ -49,6 +50,29 @@ fn witness_ended_ranges_follow_the_run_time_store_check_targets() {
     let n = types.intern_index(IndexExpr::Param(radix_lexer::Symbol(1)));
     types.witness_ranged_int(IntPolicy::Trapping, NumericWidth::I32, zero, n);
 
+    let applies_store_check = |target: Target| {
+        matches!(
+            target,
+            Target::MirStepper | Target::HirRust | Target::HirFaber | Target::MirClif
+        )
+    };
+    for target in Target::ALL {
+        let error = reject_ranged_int_type(&types, *target);
+        if applies_store_check(*target) {
+            assert!(
+                error.is_ok(),
+                "{target:?} applies witness-ended range stores"
+            );
+        } else {
+            let error =
+                error.expect_err("this target still lacks a witness-ended range store check");
+            assert_eq!(
+                radix_diagnostics::parse_arg_value(&error.args, "issue").as_deref(),
+                Some("ranged_witness_store_not_built_not_yet"),
+                "{target:?}"
+            );
+        }
+    }
     let error = reject_ranged_int_type(&types, Target::MirWasm)
         .expect_err("Wasm still lacks a witness-ended range store check");
     assert_eq!(
@@ -61,10 +85,4 @@ fn witness_ended_ranges_follow_the_run_time_store_check_targets() {
         radix_diagnostics::parse_arg_value(&error.args, "issue").as_deref(),
         Some("ranged_witness_store_not_built_not_yet")
     );
-    for target in [Target::MirStepper, Target::HirRust, Target::MirClif] {
-        assert!(
-            reject_ranged_int_type(&types, target).is_ok(),
-            "{target:?} applies witness-ended range stores"
-        );
-    }
 }
