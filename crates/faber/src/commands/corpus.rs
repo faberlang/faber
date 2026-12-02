@@ -1102,7 +1102,10 @@ fn cmd_corpus_run_path(args: &CorpusRunArgs, input: &Path, pinned_case: Option<&
 /// checked, and with no `[case]` header it pins an ordinary `pass` with the default runner bound,
 /// an empty argv, and exit 0. A package input carrying a `case.toml` loads that manifest exactly
 /// as a suite case, so its declared args and target pins apply; a package without one takes its
-/// sections from its entry unit.
+/// sections from its entry unit. A manifestless directory whose fallback entry is missing but
+/// which holds exactly one `.fab` source names that source as its sections and case input, with
+/// the directory still the id and working directory; a directory with several `.fab` sources and
+/// no `main.fab` stays unresolved.
 ///
 /// `input` must be absolute (the command absolutizes it first). A package whose entry cannot be
 /// discovered returns a classified diagnostic, and so does an input that does not exist; a file
@@ -1130,11 +1133,18 @@ fn single_case(input: &Path, target: &str) -> Result<Case, SuiteError> {
             None,
         )?);
     }
-    let unit = if input.exists() {
+    let mut unit = if input.exists() {
         section_unit(input)?
     } else {
         discover_entry(input)?
     };
+    let mut case_input = input.to_path_buf();
+    if input.is_dir() && !unit.exists() && !input.join(PACKAGE_MANIFEST).is_file() {
+        if let Some(source) = single_source(input) {
+            unit = source.clone();
+            case_input = source;
+        }
+    }
     let sections = read_input_sections(&unit)?;
     let id = input.display().to_string();
     let dir = if input.is_dir() {
@@ -1145,8 +1155,23 @@ fn single_case(input: &Path, target: &str) -> Result<Case, SuiteError> {
             .ok_or_else(|| format!("input has no parent: {}", input.display()))?
             .to_path_buf()
     };
-    let spec = single_file_spec(id, input.to_path_buf(), dir, sections)?;
+    let spec = single_file_spec(id, case_input, dir, sections)?;
     Ok(resolve_case(spec, target, &BTreeMap::new(), None)?)
+}
+
+/// The only `.fab` file directly inside `dir`, when there is exactly one.
+fn single_source(dir: &Path) -> Option<PathBuf> {
+    let mut source = None;
+    for entry in fs::read_dir(dir).ok()? {
+        let path = entry.ok()?.path();
+        if path.is_file() && path.extension().is_some_and(|ext| ext == "fab") {
+            if source.is_some() {
+                return None;
+            }
+            source = Some(path);
+        }
+    }
+    source
 }
 
 /// The file whose sections declare a case's streams: a package's entry unit, otherwise the input.

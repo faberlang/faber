@@ -800,6 +800,74 @@ fn a_missing_bare_input_is_a_load_error() {
 }
 
 #[test]
+fn a_manifestless_dir_with_one_source_names_it_the_case_input() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let case_dir = dir.path().join("reducta-range-kernel-en");
+    fs::create_dir(&case_dir).expect("case directory");
+    fs::write(
+        case_dir.join("term.fab"),
+        "+++ toml\nterm = \"term\"\n+++ faber\nmain {\n    print \"x\"\n}\n+++ text stdout\nx\n",
+    )
+    .expect("write source");
+    let case = single(&case_dir).expect("the one source is the case input");
+    assert_eq!(case.input, case_dir.join("term.fab"));
+    assert_eq!(case.dir, case_dir);
+    assert_eq!(case.id, case_dir.display().to_string());
+    let expect = case.expect.as_ref().expect("oracle");
+    assert_eq!(section_text(expect.stdout.as_ref()), Some("x\n"));
+}
+
+#[test]
+fn a_case_dir_with_a_main_fab_keeps_the_directory_as_the_input() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let case_dir = dir.path().join("a-package");
+    fs::create_dir(&case_dir).expect("case directory");
+    fs::write(
+        case_dir.join("main.fab"),
+        "+++ faber\nmain {\n    print \"x\"\n}\n+++ text stdout\nx\n",
+    )
+    .expect("write entry");
+    fs::write(case_dir.join("helper.fab"), "+++ faber\nmain {\n}\n").expect("write helper");
+    let case = single(&case_dir).expect("the package directory is the case input");
+    assert_eq!(
+        case.input, case_dir,
+        "the fallback never fires beside main.fab"
+    );
+    let expect = case.expect.as_ref().expect("oracle");
+    assert_eq!(section_text(expect.stdout.as_ref()), Some("x\n"));
+}
+
+#[test]
+fn a_manifestless_dir_with_two_sources_and_no_main_stays_unresolved() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let case_dir = dir.path().join("ambiguous");
+    fs::create_dir(&case_dir).expect("case directory");
+    fs::write(case_dir.join("one.fab"), "+++ faber\nmain {\n}\n").expect("write one");
+    fs::write(case_dir.join("two.fab"), "+++ faber\nmain {\n}\n").expect("write two");
+    let case = single(&case_dir).expect("today's behavior: an all-default case");
+    assert_eq!(case.input, case_dir, "no source is chosen");
+    let expect = case.expect.as_ref().expect("default oracle");
+    assert!(expect.stdout.is_none(), "no sections were read");
+}
+
+#[test]
+fn the_reducta_range_kernel_case_dir_resolves_its_one_source() {
+    let case_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/reference/concept/reducta-range-kernel-en");
+    let case = single(&case_dir).expect("the case dir resolves to its only source");
+    assert_eq!(
+        case.input.file_name().and_then(std::ffi::OsStr::to_str),
+        Some("reducta-range-kernel-en.fab")
+    );
+    assert_eq!(case.dir, case_dir);
+    let expect = case.expect.as_ref().expect("oracle");
+    assert_eq!(
+        section_text(expect.stdout.as_ref()),
+        Some("2.5\n3.5\n0.5\n-3.0\n")
+    );
+}
+
+#[test]
 fn a_bare_package_case_reads_its_manifest_args() {
     let dir = tempfile::tempdir().expect("tempdir");
     let package = dir.path().join("a1-rowops");
