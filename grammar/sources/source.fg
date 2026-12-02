@@ -33,6 +33,7 @@ role_table = [
   "format",
   "generic",
   "gradient",
+  "imaginary",
   "increment",
   "literal",
   "range",
@@ -611,6 +612,13 @@ codepoint = "U+22BB"
 unicode_name = "XOR"
 role = "bitwise"
 claiming_slots = ["bitwise_xor_expr"]
+
+[[glyphs]]
+glyph = "ⅈ"
+codepoint = "U+2148"
+unicode_name = "DOUBLE-STRUCK ITALIC SMALL I"
+role = "imaginary"
+claiming_slots = ["imaginary_suffix"]
 
 [[glyphs]]
 glyph = "⊺"
@@ -1840,11 +1848,12 @@ via_clause            := 'via' IDENTIFIER
 # `⇥` only ever names an error type; it never carries a value.
 inline_default    := '⊥' unary_expr
 
-call_expr          := primary (call_suffix | member_suffix | transpose_suffix | optional_suffix | non_null_suffix)*
+call_expr          := primary (call_suffix | member_suffix | transpose_suffix | imaginary_suffix | optional_suffix | non_null_suffix)*
 call_suffix    := call_type_args? '(' argument_list ')'
 member_suffix  := '.' IDENTIFIER | '[' expression ']'
 # Postfix rank-2 tensor transpose (U+22BA); sugar for the `transpose` intrinsic.
 transpose_suffix := '⊺'
+imaginary_suffix := 'ⅈ'
 optional_suffix := '?.' IDENTIFIER | '?[' expression ']' | '?(' argument_list ')'
 non_null_suffix := '!.' IDENTIFIER | '![' expression ']' | '!(' argument_list ')'
 argument_list  := (argument (',' argument)*)?

@@ -1,0 +1,26 @@
++++ toml
+embed = true
+term = "ⅈ"
+explains = ["ⅈ"]
+kind = "operator-group"
+grammar = ["imaginary_suffix", "call_expr"]
+category = "numerics"
+summary = "Postfix ⅈ rotates a complex value by the imaginary unit."
+syntax = "<expression> ⅈ"
+related = ["float"]
+locale = "en"
+
++++ faber
+# The grammar spells a pure imaginary value as `2.0 ⅈ`, and a second
+# suffix rotates again: `(2.0 ⅈ) ⅈ`. Parser and lowering support is pending;
+# the executable example below uses the equivalent braced values instead.
+main {
+    let cf32 once ← cf32 { re ← 0.0, im ← 2.0 }
+    let cf32 twice ← cf32 { re ← -2.0, im ← 0.0 }
+    print once
+    print twice
+}
+
++++ text stdout
+0.0 + 2.0i
+-2.0 + 0.0i
