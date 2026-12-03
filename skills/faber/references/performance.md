@@ -344,6 +344,11 @@ For a one-row product with weights stored out-major `[N, K]`, write
 CUDA image folds the view into the product and partitions weight rows without
 a transpose temporary; CPU and spanned Metal keep a separate transpose recipe.
 This is a plan-dependent optimization, not a guarantee for every shape or target.
+A transpose used by both a matmul and another consumer may instead be
+materialized: the Metal stage-evidence case has three stages for that shared
+view versus two for a folded transpose followed by an elementwise consumer.
+Avoid sharing the view when it is not needed elsewhere, and inspect the plan
+rather than assuming fusion (`corpus/device/companion-transpose-stages`).
 
 ### Launch cost and read-back cost
 
