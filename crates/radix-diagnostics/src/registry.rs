@@ -69,12 +69,15 @@ macro_rules! define_diagnostic_registry {
         #[rustfmt::skip]
         pub const DIAGNOSTIC_CODES: &[DiagnosticEntry] = &[
             $(
-                DiagnosticEntry {
-                    id: DiagnosticId::$variant,
-                    code: $code,
-                    severity: Severity::$severity,
-                    groups: diagnostic_groups_for(DiagnosticId::$variant),
-                    deprecation: deprecation_spec_for(DiagnosticId::$variant),
+                {
+                    let deprecation = deprecation_spec_for(DiagnosticId::$variant);
+                    DiagnosticEntry {
+                        id: DiagnosticId::$variant,
+                        code: $code,
+                        severity: Severity::$severity,
+                        groups: diagnostic_groups_for(DiagnosticId::$variant, deprecation),
+                        deprecation,
+                    }
                 },
             )*
         ];
@@ -160,7 +163,10 @@ const fn deprecation_spec_for(id: DiagnosticId) -> Option<DeprecationSpec> {
 
 /// Compute the static [`DiagnosticGroups`] bitset for `id`.
 #[must_use]
-const fn diagnostic_groups_for(id: DiagnosticId) -> DiagnosticGroups {
+const fn diagnostic_groups_for(
+    id: DiagnosticId,
+    deprecation: Option<DeprecationSpec>,
+) -> DiagnosticGroups {
     let mut groups = match id {
         DiagnosticId::UnprovenKernelIndex
         | DiagnosticId::NarrowingAnnotationGuard
@@ -174,7 +180,7 @@ const fn diagnostic_groups_for(id: DiagnosticId) -> DiagnosticGroups {
         | DiagnosticId::RedundantValueEquality => DiagnosticGroups::STYLE,
         _ => DiagnosticGroups::NONE,
     };
-    if let Some(spec) = deprecation_spec_for(id) {
+    if let Some(spec) = deprecation {
         groups = groups.union(DiagnosticGroups::DEPRECATED);
         if spec.retired.is_some() {
             groups = groups.union(DiagnosticGroups::FUTURE_INCOMPAT);
