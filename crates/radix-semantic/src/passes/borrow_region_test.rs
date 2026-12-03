@@ -932,6 +932,10 @@ fn tensor_receiver_view_methods_still_escape() {
             "functio f(tf32[2, 2] x) → tf32[2, 2] { redde x.transpose() }\nincipit { }",
         ),
         (
+            "inferred bound then returned",
+            "functio f(tf32[2, 2] x) → tf32[2, 2] {\n    sit _ v ← x.transpose()\n    redde v\n}\nincipit { }",
+        ),
+        (
             "bound then returned",
             "functio f(tf32[2, 2] x) → tf32[2, 2] {\n    sit tf32[2, 2] v ← x.transpose()\n    redde v\n}\nincipit { }",
         ),
@@ -1766,6 +1770,26 @@ incipit {
     assert_eq!(regions[0].source, regions[1].source);
     assert_ne!(regions[0].borrower, regions[1].borrower);
     assert_eq!(facts.regions_for(regions[1].borrower).count(), 1);
+}
+
+#[test]
+fn inferred_bounded_view_chain_retains_original_region_source() {
+    let facts = analyzed_region(
+        r"
+incipit {
+    varia lista<numerus, magnitudo 4> a ← [1, 2]
+    de lista<numerus, magnitudo 4> b ← a
+    sit _ c ← b
+    nota c[0]
+}
+",
+    );
+    let regions = facts.regions();
+    assert_eq!(regions.len(), 2, "{regions:?}");
+    assert_eq!(regions[0].source, regions[1].source);
+    let c: Vec<_> = facts.regions_for(regions[1].borrower).collect();
+    assert_eq!(c.len(), 1);
+    assert_eq!(c[0].source, regions[0].source);
 }
 
 #[test]

@@ -1555,8 +1555,9 @@ explicit-value acquisition rule does not change `paginae`, loop or match binders
   use. A bounded view cannot escape its source by return or storage; returning
   it is allowed only when all roots are parameters and the return is marked
   `ref`. Closure capture of a bounded view is currently always refused, since
-  closure escape is not analyzed. Store escape diagnostics are not yet
-  implemented.
+  closure escape is not analyzed. Storing a bounded view is `E1832`
+  `ref_view_escape_store`. An immutable inferred binding `กำหนด _ c ← b`
+  of a bounded view inherits its roots and freezes them until its last use.
 - `↢` is the await-directed initializer for an ordinary run-time declaration:
   `แปร T name ↢ future` or `กำหนด T name ↢ future`. It awaits a `promissum<T>`
   or `promissum<T ⇥ E>`, binds the resolved `T`, and propagates a compatible

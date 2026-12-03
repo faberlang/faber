@@ -285,7 +285,10 @@ impl TypeChecker<'_> {
             self.reject_copy_into_value(init);
         }
 
-        let inferred = match (&local.ty, &mut local.init) {
+        let hole_slot = local
+            .ty
+            .is_none_or(|ty| self.is_infer(self.resolve_inferred_type(ty)));
+        let mut inferred = match (&local.ty, &mut local.init) {
             (Some(ty), Some(init)) => {
                 // A conversion-directed initializer (`sit T x ↤ value`) has
                 // the binding itself as its assignment target; the written type
@@ -397,7 +400,21 @@ impl TypeChecker<'_> {
             (None, None) => self.fresh_infer(),
         };
         if let Some(init) = local.init.as_ref() {
-            self.reject_explicit_named_store(init, init.ty.unwrap_or(inferred), local.ty);
+            let source_ty = self.resolve_inferred_type(init.ty.unwrap_or(inferred));
+            // Hole unification peels access markers. Preserve the checked source
+            // type so lowering and borrow analysis see a view, not a value.
+            if hole_slot
+                && !local.mutable
+                && !self.compile_time_locals.contains(&local.def_id)
+                && matches!(init.kind, HirExpressionKind::Path(_))
+                && self.types.is_ref_view(source_ty)
+                && self.types.is_bounded_buffer(source_ty)
+            {
+                inferred = source_ty;
+                local.ty = Some(source_ty);
+            } else {
+                self.reject_explicit_named_store(init, init.ty.unwrap_or(inferred), local.ty);
+            }
             self.invalidate_assignments_in_expr(init);
         }
 

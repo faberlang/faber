@@ -1,5 +1,5 @@
-//! `ref` views over bounded buffers: the bind rules over the four bounded
-//! kinds (bounded list, bounded `string`, bounded `ascii`, bounded queue).
+//! `ref` views over bounded buffers: the bind rules over bounded
+//! kinds (lists, `string`, `ascii`, queue, and stack).
 //!
 //! A `ref` view accepts reads and `for from` iteration through it; a write or
 //! mutating receiver through it is refused, a write to the view's source is
@@ -53,7 +53,7 @@ struct Kind {
     write_b_diag: (&'static str, Option<DiagnosticId>),
 }
 
-const KINDS: [Kind; 4] = [
+const KINDS: [Kind; 6] = [
     Kind {
         label: "bounded list",
         ty: "list<int, size 4>",
@@ -84,6 +84,24 @@ const KINDS: [Kind; 4] = [
     Kind {
         label: "bounded queue",
         ty: "queue<int, size 2>",
+        init: "empty",
+        read_b: "print b.length()",
+        write_a: "a.append(1)",
+        write_b: "b.append(1)",
+        write_b_diag: ("SEM056", Some(DiagnosticId::MutatingReceiverThroughRef)),
+    },
+    Kind {
+        label: "ranged list",
+        ty: "list<int, size 0 ‥ 4>",
+        init: "[1, 2]",
+        read_b: "print b.length()",
+        write_a: "a[0] ← 9",
+        write_b: "b[0] ← 9",
+        write_b_diag: ("SEM056", Some(DiagnosticId::AssignThroughRef)),
+    },
+    Kind {
+        label: "bounded stack",
+        ty: "stack<int, size 2>",
         init: "empty",
         read_b: "print b.length()",
         write_a: "a.append(1)",
@@ -439,6 +457,143 @@ fn chained_ref_view_keeps_source_frozen_until_last_use() {
         let dead_found = error_diagnostics(&dead);
         assert!(dead_found.is_empty(), "{}: {dead_found:?}", kind.label);
     }
+}
+
+#[test]
+fn inferred_ref_view_keeps_source_frozen_until_last_use() {
+    for kind in &KINDS {
+        let read_c = kind.read_b.replace('b', "c");
+        let live = scenario(
+            kind,
+            &[
+                view_bind(kind),
+                "let _ c ← b".into(),
+                kind.write_a.into(),
+                read_c.clone(),
+            ],
+        );
+        let found = error_diagnostics(&live);
+        assert!(
+            found.contains(&("SEM052", Some(DiagnosticId::WriteWhileBorrowed))),
+            "{}: {found:?}",
+            kind.label
+        );
+        let dead = scenario(
+            kind,
+            &[
+                view_bind(kind),
+                "let _ c ← b".into(),
+                read_c,
+                kind.write_a.into(),
+            ],
+        );
+        let found = error_diagnostics(&dead);
+        assert!(found.is_empty(), "{}: {found:?}", kind.label);
+    }
+}
+
+#[test]
+fn inferred_ref_view_remains_read_only() {
+    for kind in &KINDS {
+        let write_c = kind.write_b.replace('b', "c");
+        let source = scenario(kind, &[view_bind(kind), "let _ c ← b".into(), write_c]);
+        let found = error_diagnostics(&source);
+        assert!(
+            found.contains(&kind.write_b_diag),
+            "{}: {found:?}",
+            kind.label
+        );
+    }
+}
+
+#[test]
+fn inferred_ref_view_blocks_source_move_until_last_use() {
+    for kind in &KINDS {
+        let read_c = kind.read_b.replace('b', "c");
+        let live = scenario(
+            kind,
+            &[
+                view_bind(kind),
+                "let _ c ← b".into(),
+                "swallow(own a)".into(),
+                read_c.clone(),
+            ],
+        );
+        let found = error_diagnostics(&live);
+        assert!(
+            found.contains(&("SEM053", Some(DiagnosticId::CannotMoveWhileBorrowed))),
+            "{}: {found:?}",
+            kind.label
+        );
+        let dead = scenario(
+            kind,
+            &[
+                view_bind(kind),
+                "let _ c ← b".into(),
+                read_c,
+                "swallow(own a)".into(),
+            ],
+        );
+        let found = error_diagnostics(&dead);
+        assert!(found.is_empty(), "{}: {found:?}", kind.label);
+    }
+}
+
+#[test]
+fn mutable_inferred_bounded_view_store_is_refused() {
+    for kind in &KINDS {
+        let source = scenario(kind, &[view_bind(kind), "mut _ c ← b".into()]);
+        let found = error_diagnostics(&source);
+        assert!(
+            found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeStore))),
+            "{}: {found:?}",
+            kind.label
+        );
+    }
+}
+
+#[test]
+fn inferred_bounded_view_retains_ref_type_in_hir() {
+    let result = crate::test_support::analyze_source_la(
+        r"
+incipit {
+    varia lista<numerus, magnitudo 4> a ← [1, 2]
+    de lista<numerus, magnitudo 4> b ← a
+    sit _ c ← b
+    nota c[0]
+}
+",
+    );
+    assert!(result.is_ok(), "{:?}", result.diagnostics);
+    let locals = crate::test_support::entry_local_tys(&result);
+    assert_eq!(locals.len(), 3);
+    assert!(result.types.is_ref_view(locals[1]));
+    assert!(result.types.is_ref_view(locals[2]));
+    assert!(result.types.is_bounded_buffer(locals[2]));
+}
+
+#[test]
+fn inferred_unbounded_and_class_ref_bindings_remain_accepted() {
+    for source in [
+        "fn inspect(ref list<int> b) → void {\n let _ c ← b\n print c.length()\n}\nmain {}",
+        "class Cell { mut int value }\nfn inspect(ref Cell b) → void {\n let _ c ← b\n print c.value\n}\nmain {}",
+    ] {
+        let found = error_diagnostics(source);
+        assert!(found.is_empty(), "{source}: {found:?}");
+    }
+}
+
+#[test]
+fn typed_plain_bounded_view_bind_still_needs_marker() {
+    let kind = &KINDS[0];
+    let source = scenario(kind, &[view_bind(kind), format!("let {} c ← b", kind.ty)]);
+    let found = error_diagnostics(&source);
+    assert!(
+        found
+            .iter()
+            .any(|d| d.1 == Some(DiagnosticId::ExplicitValueNeedsMarker)),
+        "{found:?}"
+    );
 }
 
 #[test]
