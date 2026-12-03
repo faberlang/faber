@@ -300,3 +300,14 @@ fn nested_modifiers_compose_without_stacking() {
     let result = parse_ok_la("fac idonea { fac omnia { tacet } }");
     assert!(result.program.is_some());
 }
+
+#[test]
+fn fac_discipline_remains_closed_until_enforcement() {
+    for source in ["fac purus { tacet }", "fac machina generis { tacet }"] {
+        let result = parse(radix_lexer::lex(source));
+        assert!(
+            !result.success(),
+            "must not admit unchecked discipline: {source}"
+        );
+    }
+}

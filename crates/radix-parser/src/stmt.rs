@@ -64,6 +64,53 @@ pub(super) struct LoopBinders {
     pub(super) conversions: Vec<Vec<Option<ConversionTail>>>,
 }
 
+/// Accumulates the independent parts of a fac header. Discipline words are
+/// not admitted by the parser until their semantic checks are connected.
+struct FacModifiers {
+    runtime: DoModifier,
+    discipline: DoDiscipline,
+}
+
+impl Default for FacModifiers {
+    fn default() -> Self {
+        Self {
+            runtime: DoModifier::None,
+            discipline: DoDiscipline::default(),
+        }
+    }
+}
+
+impl FacModifiers {
+    /// Returns false for a repeated discipline or a second runtime word.
+    fn add(&mut self, word: TokenKind) -> bool {
+        let runtime = match word {
+            TokenKind::Omnia => Some(DoModifier::All),
+            TokenKind::Gregatim => Some(DoModifier::Batch),
+            TokenKind::Machina => Some(DoModifier::Device),
+            TokenKind::Idonea => Some(DoModifier::Eligible),
+            _ => None,
+        };
+        if let Some(runtime) = runtime {
+            if self.runtime != DoModifier::None {
+                return false;
+            }
+            self.runtime = runtime;
+            return true;
+        }
+        let flag = match word {
+            TokenKind::Purus => &mut self.discipline.pure,
+            TokenKind::Immutata => &mut self.discipline.readonly,
+            TokenKind::Generis => &mut self.discipline.r#static,
+            _ => return false,
+        };
+        if *flag {
+            return false;
+        }
+        *flag = true;
+        true
+    }
+}
+
 // CONDITIONAL STATEMENTS
 
 impl Parser {
@@ -996,30 +1043,26 @@ impl Parser {
     pub(super) fn parse_do_construct(&mut self, allow_while: bool) -> Result<DoStmt, ParseError> {
         self.expect_keyword_ident(TokenKind::Fac)?;
 
-        let modifier = if self.eat_keyword_ident(TokenKind::Omnia) {
-            DoModifier::All
-        } else if self.eat_keyword_ident(TokenKind::Gregatim) {
-            DoModifier::Batch
-        } else if self.eat_keyword_ident(TokenKind::Machina) {
-            DoModifier::Device
-        } else if self.eat_keyword_ident(TokenKind::Idonea) {
-            DoModifier::Eligible
-        } else {
-            DoModifier::None
-        };
-        if modifier != DoModifier::None
-            && (self.check_keyword_ident(TokenKind::Omnia)
-                || self.check_keyword_ident(TokenKind::Gregatim)
-                || self.check_keyword_ident(TokenKind::Machina)
-                || self.check_keyword_ident(TokenKind::Idonea))
-        {
-            // Composition uses nesting; any combined or repeated modifier
-            // would conflate separate execution permissions and fault timing.
-            return Err(ParseError::from_id(
-                DiagnosticId::DoModifierRedundant,
-                ParseErrorKind::StatementInvalid,
-                self.current_span(),
-            ));
+        let mut modifiers = FacModifiers::default();
+        // Keep discipline words closed until their semantic enforcement exists.
+        loop {
+            let word = [
+                TokenKind::Omnia,
+                TokenKind::Gregatim,
+                TokenKind::Machina,
+                TokenKind::Idonea,
+            ]
+            .into_iter()
+            .find(|word| self.check_keyword_ident(word.clone()));
+            let Some(word) = word else { break };
+            if !modifiers.add(word.clone()) {
+                return Err(ParseError::from_id(
+                    DiagnosticId::DoModifierRedundant,
+                    ParseErrorKind::StatementInvalid,
+                    self.current_span(),
+                ));
+            }
+            self.eat_keyword_ident(word);
         }
         let body = self.parse_block()?;
         let catch = self.try_parse_catch_stmt()?;
@@ -1048,8 +1091,8 @@ impl Parser {
         };
 
         Ok(DoStmt {
-            modifier,
-            discipline: Default::default(),
+            modifier: modifiers.runtime,
+            discipline: modifiers.discipline,
             body,
             catch,
             while_leading_trivia: while_leading_trivia.into_boxed_slice(),
@@ -1800,3 +1843,6 @@ impl Parser {
         }))
     }
 }
+
+#[cfg(test)]
+mod fac_modifier_state_test;
