@@ -322,3 +322,32 @@ fn take(Carrier<f32> carrier) → void {}",
         DiagnosticId::InvalidMirAppliedClassFieldMaterializationLimitExceeded,
     );
 }
+
+// Exercise a finite lineage just below the current nominal expansion limit.
+fn finite_application_chain(component: &str) -> String {
+    let mut source = String::new();
+    for i in 0..63 {
+        source.push_str(&format!("class Link{i}<T> {{\n"));
+        if i < 62 {
+            source.push_str(&format!("    let Link{}<list<T>> next optional\n", i + 1));
+        } else {
+            source.push_str(&format!("    let complex<{component}> value\n"));
+        }
+        source.push_str("}\n");
+    }
+    source.push_str("fn take(Link0<f32> carrier) → void {}\n");
+    source
+}
+
+#[test]
+fn recursive_reapplication_finite_chain_validates_last_field() {
+    expect_sem008(
+        &finite_application_chain("T"),
+        DiagnosticId::ComplexComponentNotBinaryFloat,
+    );
+}
+
+#[test]
+fn recursive_reapplication_finite_chain_accepts_valid_last_field() {
+    expect_ok(&finite_application_chain("f32"));
+}
