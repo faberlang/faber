@@ -179,7 +179,7 @@ fn cavlc_level(mut bits.Bits out, int level, bool first, int trailing_ones, mut 
     mut int suffix ← 0
     mut bool selected ← false
 
-    while not selected {
+    for ∞ while not selected {
         suffix_size ← suffix_length
 
         if prefix ≡ 14 and suffix_length ≡ 0 {
@@ -272,7 +272,7 @@ fn cavlc_write(mut bits.Bits out, list<int> coeffs, int n_c, int max_coeff) → 
     mut int trailing_ones ← 0
     mut int ti ← total_coeff - 1
 
-    while ti ≽ 0 and trailing_ones ≺ 3 {
+    for ∞ while ti ≽ 0 and trailing_ones ≺ 3 {
         let int magnitude ← levels[ti] ≺ 0 ✓ 0 - levels[ti] ✗ levels[ti]
 
         if magnitude ≢ 1 {
@@ -307,7 +307,7 @@ fn cavlc_write(mut bits.Bits out, list<int> coeffs, int n_c, int max_coeff) → 
     mut int zeros_left ← total_zeros
     mut int run_i ← total_coeff - 1
 
-    while run_i ≻ 0 and zeros_left ≻ 0 {
+    for ∞ while run_i ≻ 0 and zeros_left ≻ 0 {
         let int before ← runs[run_i]
         cavlc_run_before(mut out, zeros_left, before)
         zeros_left ← zeros_left - before

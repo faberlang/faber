@@ -54,7 +54,7 @@ fn bits_put_ue(mut Bits out, int value) → void {
     mut int width ← 0
     mut int probe ← code
 
-    while probe ≻ 1 {
+    for ∞ while probe ≻ 1 {
         width ← width + 1
         probe ← probe ⇒ 1
     }
@@ -84,7 +84,7 @@ fn bits_put_se(mut Bits out, int value) → void {
 fn bits_trailing(mut Bits out) → void {
     bits_put_bit(mut out, 1)
 
-    while out.used % 8 ≢ 0 {
+    for ∞ while out.used % 8 ≢ 0 {
         bits_put_bit(mut out, 0)
     }
 }

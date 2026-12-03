@@ -449,11 +449,11 @@ fn matrix_compose(vector<f32, size 3> position, ref Quaternion rotation, vector<
 fn reduced_angle(f32 angle) → f32 {
     mut f32 reduced ← angle
 
-    while reduced ≻ 3.14159265 {
+    for ∞ while reduced ≻ 3.14159265 {
         reduced ← reduced - 6.2831853
     }
 
-    while reduced ≺ -3.14159265 {
+    for ∞ while reduced ≺ -3.14159265 {
         reduced ← reduced + 6.2831853
     }
 

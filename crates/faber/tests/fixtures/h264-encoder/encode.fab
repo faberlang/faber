@@ -211,7 +211,7 @@ fn encode_frames(list<b8> input, int width, int height, int count, int qp, int w
         let int blocks ← width / 16 * (height / 16)
         mut int first ← 0
 
-        while first ≺ blocks {
+        for ∞ while first ≺ blocks {
             let int end ← (first + workers).minimum(blocks)
             mut list<channel<list<int>, list<int>>> pending ← empty
 

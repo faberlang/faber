@@ -199,7 +199,7 @@ main {
     mut list<f32> clock_values ← clock.flatten()
     mut bool sample_due ← true
 
-    while sample_due or steps ≺ params.STEPS {
+    for ∞ while sample_due or steps ≺ params.STEPS {
         if sample_due {
             do device {
                 if gauge_count ≻ 0 {
@@ -281,7 +281,7 @@ main {
                 sample_due ← true
             }
 
-            while next_readback_seconds ≼ updated_seconds {
+            for ∞ while next_readback_seconds ≼ updated_seconds {
                 next_readback_seconds ← next_readback_seconds + 900.0
             }
         }
