@@ -1161,3 +1161,60 @@ fn host_lane_launch_shifts_body_and_function_capture() {
         MirOperand::Constant(MirConstant::Function(MirFunctionId(14)))
     );
 }
+
+#[test]
+fn collect_remapped_validation_rewrites_method_signature_identity_and_types() {
+    let types = TypeTable::new();
+    let receiver = types.primitive(Primitive::Int);
+    let argument = types.primitive(Primitive::String);
+    let result = types.primitive(Primitive::Bool);
+    let error = types.primitive(Primitive::Void);
+    let mut source = radix_mir::MirValidationContext::new(&types);
+    let method = DefId(4973);
+    let destination = DefId(2_000_073);
+    source.functions.insert(
+        method,
+        MirFunctionSignature {
+            params: vec![
+                radix_mir::MirParamSignature {
+                    ty: MirType::semantic(receiver),
+                    optional: false,
+                },
+                radix_mir::MirParamSignature {
+                    ty: MirType::semantic(argument),
+                    optional: true,
+                },
+            ],
+            return_ty: MirType::semantic(result),
+            error_ty: Some(MirType::semantic(error)),
+        },
+    );
+    let mut rewrites = SourceRewrites::new();
+    rewrites.insert((Path::new("linked.fab").to_path_buf(), method), destination);
+    let remapped = collect_remapped_validation(
+        &source,
+        &Interner::new(),
+        &mut Interner::new(),
+        &[
+            (receiver, argument),
+            (argument, result),
+            (result, error),
+            (error, receiver),
+        ],
+        &HashMap::new(),
+        &HashMap::new(),
+        &HashMap::new(),
+        &types,
+        &rewrites,
+        Path::new("linked.fab"),
+    )
+    .expect("source method and its signature must remap");
+    let sig = &remapped.functions[&destination];
+    assert!(!remapped.functions.contains_key(&method));
+    assert_eq!(sig.params[0].ty, MirType::semantic(argument));
+    assert!(!sig.params[0].optional);
+    assert_eq!(sig.params[1].ty, MirType::semantic(result));
+    assert!(sig.params[1].optional);
+    assert_eq!(sig.return_ty, MirType::semantic(error));
+    assert_eq!(sig.error_ty, Some(MirType::semantic(receiver)));
+}
