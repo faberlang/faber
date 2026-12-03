@@ -678,7 +678,7 @@ fn compile_cli_program(config: &Config, name: &str, source: &str, analysis: Anal
                 &analysis.types,
                 &analysis.interner,
                 cli_program,
-                &analysis.presentation,
+                &analysis.discard_binding_exprs,
                 &analysis.tensor_edge_policies,
                 &analysis.callable_discipline,
                 &analysis.display_tokens,
@@ -2112,6 +2112,13 @@ pub struct AnalyzedModule {
     /// stay trivia-blind by construction.
     pub presentation: HirPresentation,
 
+    /// Semantic discard-binding identities from the same lowering that produced
+    /// `presentation`: initializer-expression ids of authored name-hole
+    /// declarations (`sit T ? ← expr`), in authored order. Code-emission
+    /// backends read this fact instead of the sidecar; authored spelling,
+    /// mutability, and await-form witnesses remain presentation-only.
+    pub discard_binding_exprs: Vec<radix_hir::HirId>,
+
     /// Package-declared module identity (`provider`, `package`, `module_path`),
     /// when this unit was analyzed as part of a package or library module.
     pub module_identity: Option<semantic::file_interface::InterfaceLibraryIdentity>,
@@ -2291,6 +2298,12 @@ impl AnalyzedModule {
             tensor_edge_policies,
             resolver,
             hir,
+            discard_binding_exprs: presentation
+                .bindings
+                .discards
+                .iter()
+                .map(|discard| discard.expr_id)
+                .collect(),
             presentation,
             cli_program,
             libraries,
@@ -2375,6 +2388,10 @@ impl CodegenAnalysis for AnalyzedModule {
 
     fn presentation(&self) -> &HirPresentation {
         &self.presentation
+    }
+
+    fn discard_binding_exprs(&self) -> &[radix_hir::HirId] {
+        &self.discard_binding_exprs
     }
 
     fn diagnostics(&self) -> &[Diagnostic] {
@@ -2493,6 +2510,10 @@ impl CodegenAnalysis for ProviderAnalysisUnit<'_> {
 
     fn presentation(&self) -> &HirPresentation {
         &self.presentation
+    }
+
+    fn discard_binding_exprs(&self) -> &[radix_hir::HirId] {
+        &[]
     }
 
     fn diagnostics(&self) -> &[Diagnostic] {
@@ -4027,6 +4048,13 @@ fn analyzed_unit_from_semantic(
         #[cfg(feature = "mir-core")]
         graphics_source,
         hir: fields.hir,
+        discard_binding_exprs: semantic_result
+            .presentation
+            .bindings
+            .discards
+            .iter()
+            .map(|discard| discard.expr_id)
+            .collect(),
         presentation: semantic_result.presentation,
         embedded_inputs: Vec::new(),
         display_tokens,

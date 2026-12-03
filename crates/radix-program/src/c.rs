@@ -400,14 +400,7 @@ fn emit_unit(
 ) -> Result<(String, bool), Vec<Diagnostic>> {
     let mut emitter = CCodegen::new(&unit.analysis.hir, &unit.analysis.interner);
     emitter.set_display_tokens(unit.analysis.display_tokens.clone());
-    emitter.set_discard_binding_exprs(
-        unit.analysis
-            .presentation
-            .bindings
-            .discards
-            .iter()
-            .map(|binding| binding.expr_id),
-    );
+    emitter.set_discard_binding_exprs(unit.analysis.discard_binding_exprs.iter().copied());
     emitter.set_static_functions(
         radix_module::semantic::passes::callable_discipline::settled_static_defs(
             &unit.analysis.hir,

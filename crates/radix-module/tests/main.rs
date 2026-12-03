@@ -7,10 +7,12 @@
 //! `radix-hygiene`. Feature and platform gates stay on each module as its own
 //! `#![cfg(...)]`.
 
+mod backend_presentation_guard;
 mod backward_emit_test;
 mod backward_skip_test;
 #[cfg(feature = "hir-ts")]
 mod bits_list_conversion_test;
+mod c_discard_binding_test;
 mod conversio_assign_backend_test;
 mod convert_test;
 mod faber_render_trivia;

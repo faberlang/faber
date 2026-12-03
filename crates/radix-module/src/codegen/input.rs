@@ -15,7 +15,7 @@
 //! No file I/O, process execution, or diagnostic emission is performed here.
 
 use crate::diagnostics::Diagnostic;
-use crate::hir::{DefId, HirModule, HirPresentation, LibraryRegistry};
+use crate::hir::{DefId, HirId, HirModule, HirPresentation, LibraryRegistry};
 use crate::lexer::Interner;
 use crate::runtime_contract::display_tokens::DisplayTokens;
 use crate::semantic::{
@@ -59,7 +59,17 @@ pub trait CodegenAnalysis {
 
     /// Trivia and authored-form witnesses for the HIR returned by `hir`.
     /// A provider view may return an empty sidecar, losing authored distinctions.
+    /// Only the Faber re-emission path may read this sidecar; code-emission
+    /// backends read [`Self::discard_binding_exprs`] instead of its binding
+    /// witnesses.
     fn presentation(&self) -> &HirPresentation;
+
+    /// Semantic identity of discard bindings: initializer-expression ids of
+    /// authored name-hole declarations (`sit T ? ← expr`), in authored order.
+    /// Emitters key only on expression identity; authored spelling, mutability,
+    /// and await-form witnesses stay in the presentation sidecar. Provider
+    /// views supply none, matching their empty sidecar.
+    fn discard_binding_exprs(&self) -> &[HirId];
 
     /// Diagnostics retained from analysis, in their stored order; empty means none retained.
     /// Not restricted to warnings: provider consumers must check for errors.

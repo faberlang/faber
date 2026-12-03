@@ -6,8 +6,9 @@
 //! and an output keyword surface. Semantic HIR alone cannot recover authored trivia
 //! or distinguish every source form normalized by lowering.
 //!
-//! Parent dispatch in `codegen/mod.rs` installs imported spellings and normalizes
-//! presentation witnesses before calling `FaberCodegen::generate`. The leaf returns
+//! Parent dispatch in `codegen/mod.rs` selects this module for `Target::HirFaber`;
+//! presentation witnesses are normalized here before calling
+//! `FaberCodegen::generate`, so no other target adapter reads the sidecar. The leaf returns
 //! source text or `CodegenError`, not original source bytes or a reparse proof. Leaf
 //! generation rejects recovery HIR and selected unspellable forms; it does not validate
 //! the coherence of independently supplied arenas. Out-of-range symbol/type lookups can
@@ -24,6 +25,48 @@
 /// `FaberOutput` owns normalized text; `empty_presentation` trades authored-form/trivia
 /// recovery for a usable sidecar when no source presentation is available.
 pub use radix_hir_faber::{FaberCodegen, FaberOutput, empty_presentation};
+
+/// Dispatch arm for `Target::HirFaber`: normalize the presentation sidecar, install
+/// imported and generated-companion spellings, and re-emit Faber source.
+///
+/// This is the one target adapter allowed to read [`HirPresentation`]; every
+/// other backend reads the semantic discard facts from `CodegenAnalysis`.
+///
+/// # Errors
+///
+/// Returns `CodegenError` when re-emission rejects recovery HIR or an
+/// unspellable form.
+pub(super) fn generate_from_analyzed(
+    analysis: &dyn super::CodegenAnalysis,
+    surface: &crate::locale::KeywordSurface<'_>,
+) -> Result<crate::Output, super::CodegenError> {
+    let imported_spellings = analysis.resolver().imported_spellings(analysis.interner());
+    let mut presentation = analysis.presentation().clone();
+    crate::hir::presentation_witness::normalize_presentation_witnesses(
+        analysis.hir(),
+        &mut presentation,
+        analysis.types(),
+    );
+    let mut by_def = imported_spellings.by_def;
+    by_def.extend(
+        analysis
+            .resolver()
+            .generated_companion_spellings(analysis.interner()),
+    );
+    if let Some(lanes) = analysis.radix_lanes() {
+        by_def.extend(lanes.generated_companion_spellings(analysis.interner()));
+    }
+    let mut codegen = FaberCodegen::new(analysis.types(), analysis.interner()).with_imported_spellings(
+        &imported_spellings.by_type,
+        &by_def,
+        &imported_spellings.by_def_pattern,
+    );
+    if let Some(deprecations) = analysis.deprecations() {
+        codegen = codegen.with_deprecations(deprecations);
+    }
+    let output = codegen.generate(analysis.hir(), &presentation, &LocaleKeywordBridge(*surface))?;
+    Ok(crate::Output::Faber(crate::FaberOutput { code: output.code }))
+}
 
 #[cfg(test)]
 #[path = "convert_regression_test.rs"]

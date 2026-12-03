@@ -593,34 +593,7 @@ pub fn generate_from_analyzed_with_host(
         Target::HirOdin => generate_odin_from_analyzed(analysis, hir),
         Target::HirC => generate_c_from_analyzed(analysis, hir, host_worker_count),
         #[cfg(feature = "hir-faber")]
-        Target::HirFaber => {
-            let imported_spellings = analysis.resolver().imported_spellings(analysis.interner());
-            let mut presentation = analysis.presentation().clone();
-            crate::hir::presentation_witness::normalize_presentation_witnesses(
-                analysis.hir(),
-                &mut presentation,
-                analysis.types(),
-            );
-            let mut by_def = imported_spellings.by_def;
-            by_def.extend(
-                analysis
-                    .resolver()
-                    .generated_companion_spellings(analysis.interner()),
-            );
-            if let Some(lanes) = analysis.radix_lanes() {
-                by_def.extend(lanes.generated_companion_spellings(analysis.interner()));
-            }
-            let mut codegen = faber::FaberCodegen::new(analysis.types(), analysis.interner()).with_imported_spellings(
-                &imported_spellings.by_type,
-                &by_def,
-                &imported_spellings.by_def_pattern,
-            );
-            if let Some(deprecations) = analysis.deprecations() {
-                codegen = codegen.with_deprecations(deprecations);
-            }
-            let output = codegen.generate(analysis.hir(), &presentation, &faber::LocaleKeywordBridge(*surface))?;
-            Ok(crate::Output::Faber(crate::FaberOutput { code: output.code }))
-        }
+        Target::HirFaber => faber::generate_from_analyzed(analysis, surface),
         #[cfg(not(feature = "hir-faber"))]
         Target::HirFaber => Err(unavailable_target_error(target)),
         Target::HirFhir => Err(hir_fhir_requires_emit_workflow()),
@@ -2011,14 +1984,7 @@ pub fn generate_swift_package_member_from_analyzed(
 ) -> Result<SwiftPackageMemberOutput, CodegenError> {
     radix_codegen_shared::reject_reduction_binder_conversion(hir, Target::HirSwift)?;
     let mut generator = swift::SwiftCodegen::new(hir, analysis.types(), analysis.interner());
-    generator.set_discard_bindings(
-        analysis
-            .presentation()
-            .bindings
-            .discards
-            .iter()
-            .map(|discard| discard.expr_id),
-    );
+    generator.set_discard_bindings(analysis.discard_binding_exprs().iter().copied());
     generator.set_display_tokens(display_tokens_for_module(analysis));
     generator.set_ordo_order_rows(&analysis.tensor_edge_policies().ordo_order.comparisons);
     generator.set_word_routes(&analysis.tensor_edge_policies().word_routes);
@@ -2083,14 +2049,7 @@ pub fn generate_swift_package_entry_from_analyzed(
 ) -> Result<SwiftPackageMemberOutput, CodegenError> {
     radix_codegen_shared::reject_reduction_binder_conversion(hir, Target::HirSwift)?;
     let mut generator = swift::SwiftCodegen::new(hir, analysis.types(), analysis.interner());
-    generator.set_discard_bindings(
-        analysis
-            .presentation()
-            .bindings
-            .discards
-            .iter()
-            .map(|discard| discard.expr_id),
-    );
+    generator.set_discard_bindings(analysis.discard_binding_exprs().iter().copied());
     generator.set_display_tokens(display_tokens_for_module(analysis));
     generator.set_ordo_order_rows(&analysis.tensor_edge_policies().ordo_order.comparisons);
     generator.set_word_routes(&analysis.tensor_edge_policies().word_routes);
@@ -2227,14 +2186,7 @@ fn generate_swift_from_analyzed(
     }
 
     let mut r#gen = swift::SwiftCodegen::new(hir, analysis.types(), analysis.interner());
-    r#gen.set_discard_bindings(
-        analysis
-            .presentation()
-            .bindings
-            .discards
-            .iter()
-            .map(|discard| discard.expr_id),
-    );
+    r#gen.set_discard_bindings(analysis.discard_binding_exprs().iter().copied());
     r#gen.set_display_tokens(display_tokens_for_module(analysis));
     r#gen.set_ordo_order_rows(&analysis.tensor_edge_policies().ordo_order.comparisons);
     r#gen.set_word_routes(&analysis.tensor_edge_policies().word_routes);
@@ -2417,14 +2369,7 @@ fn generate_c_from_analyzed(
 ) -> Result<crate::Output, CodegenError> {
     let mut r#gen = c::CCodegen::new(hir, analysis.interner());
     r#gen.set_display_tokens(analysis.display_tokens().clone());
-    r#gen.set_discard_binding_exprs(
-        analysis
-            .presentation()
-            .bindings
-            .discards
-            .iter()
-            .map(|binding| binding.expr_id),
-    );
+    r#gen.set_discard_binding_exprs(analysis.discard_binding_exprs().iter().copied());
     r#gen.set_word_routes(
         analysis
             .tensor_edge_policies()
@@ -2463,7 +2408,7 @@ pub fn generate_c_cli(
     types: &TypeTable,
     interner: &Interner,
     cli_program: &crate::cli::CliProgram,
-    presentation: &radix_hir::HirPresentation,
+    discard_binding_exprs: &[crate::hir::HirId],
     tensor_edge_policies: &radix_hir::TensorEdgePolicyTable,
     callable_discipline: &crate::semantic::passes::callable_discipline::CallableDisciplineReport,
     display_tokens: &radix_codegen_shared::names::DisplayTokens,
@@ -2482,13 +2427,7 @@ pub fn generate_c_cli(
         let hir = hir.without_unavailable_declarations(interner);
         let mut r#gen = c::CCodegen::new(&hir, interner);
         r#gen.set_display_tokens(display_tokens.clone());
-        r#gen.set_discard_binding_exprs(
-            presentation
-                .bindings
-                .discards
-                .iter()
-                .map(|binding| binding.expr_id),
-        );
+        r#gen.set_discard_binding_exprs(discard_binding_exprs.iter().copied());
         r#gen.set_word_routes(
             tensor_edge_policies
                 .word_routes
