@@ -2,6 +2,9 @@
 //! name their imports in the emitted object, and unsupported representations
 //! decline before an executable or in-memory image can be produced.
 
+#[path = "union_display_test.rs"]
+mod union_display_test;
+
 use crate::lower::{ProgramInput, Rep, lower_program};
 use crate::{StructMeta, emit_program};
 use radix_lexer::{Interner, Span};

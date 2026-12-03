@@ -229,6 +229,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(list, __faber_clif_v1_text_from_list),
         sym!(map, __faber_clif_v1_text_from_map),
         sym!(values, __faber_clif_v1_text_from_opt),
+        sym!(values, __faber_clif_v1_text_from_union),
         sym!(values, __faber_clif_v1_text_from_record),
         sym!(root, __faber_clif_v1_conversion_fault_text),
         sym!(root, __faber_clif_v1_fault_record_text),

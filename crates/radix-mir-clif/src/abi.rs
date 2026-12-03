@@ -477,6 +477,13 @@ pub const TEXT_FROM_OPT: RuntimeSymbol = RuntimeSymbol {
     ret: Some(Ptr),
 };
 
+/// Render a union payload, including coded built-in fault records.
+pub const TEXT_FROM_UNION: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_text_from_union",
+    params: &[Ptr, I32],
+    ret: Some(Ptr),
+};
+
 /// New empty record: (name text handle, variant flag). A variant with no
 /// fields displays as its bare name.
 pub const RECORD_NEW: RuntimeSymbol = RuntimeSymbol {
@@ -3922,6 +3929,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     OPT_EQ,
     PRINT_OPT,
     TEXT_FROM_OPT,
+    TEXT_FROM_UNION,
     DUPLICATE,
     RECORD_NEW,
     RECORD_EQ,

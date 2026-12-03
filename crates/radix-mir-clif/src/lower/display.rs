@@ -241,6 +241,18 @@ impl FunctionLower<'_, '_> {
         }
         if rep == Rep::Opt
             && let Ok(ty) = self.operand_type(operand)
+            && matches!(
+                resolve(self.state.input.types, ty.semantic_id()),
+                Type::Union(_)
+            )
+        {
+            let mode = self.builder.ins().iconst(types::I32, i64::from(dynamic));
+            return self
+                .call_runtime(&abi::TEXT_FROM_UNION, &[value, mode])?
+                .ok_or_else(|| Decline::new("union display result"));
+        }
+        if rep == Rep::Opt
+            && let Ok(ty) = self.operand_type(operand)
             && let Some(step) = self.optional_interval_step(ty.semantic_id())
         {
             return self.optional_interval_text(value, step);
@@ -617,6 +629,19 @@ impl FunctionLower<'_, '_> {
             }
             Rep::Record => {
                 let text = self.render_text(value, rep)?;
+                self.call_runtime(&abi::PRINT_TEXT, &[stream, text])?;
+            }
+            Rep::Opt
+                if let Ok(ty) = self.operand_type(argument)
+                    && matches!(
+                        resolve(self.state.input.types, ty.semantic_id()),
+                        Type::Union(_)
+                    ) =>
+            {
+                let mode = self.builder.ins().iconst(types::I32, i64::from(dynamic));
+                let text = self
+                    .call_runtime(&abi::TEXT_FROM_UNION, &[value, mode])?
+                    .ok_or_else(|| Decline::new("union display result"))?;
                 self.call_runtime(&abi::PRINT_TEXT, &[stream, text])?;
             }
             Rep::Opt

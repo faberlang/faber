@@ -2868,6 +2868,69 @@ fn fault_record_text_renders_coded_display_or_null() {
 }
 
 #[test]
+fn union_text_displays_faults_and_preserves_other_members() {
+    let arena = crate::test_arena_ptr();
+    let text = |value: &str| text_new(arena, value.as_bytes());
+    let fault = unsafe { __faber_clif_v1_record_new(arena, text("ConversioFault.Failed"), 1) };
+    unsafe {
+        __faber_clif_v1_record_set(
+            arena,
+            fault,
+            0,
+            text("from"),
+            TAG_TEXT,
+            text("textus") as i64,
+        );
+        __faber_clif_v1_record_set(
+            arena,
+            fault,
+            1,
+            text("to"),
+            TAG_TEXT,
+            text("numerus") as i64,
+        );
+    }
+    let display = |tag, bits| unsafe {
+        text_string(__faber_clif_v1_text_from_union(
+            arena,
+            __faber_clif_v1_opt_some(arena, tag, bits),
+            0,
+        ))
+    };
+    assert_eq!(
+        display(TAG_STRUCT, fault as i64),
+        "[ERR016] text to integer conversion failed"
+    );
+    let range = unsafe { __faber_clif_v1_record_new(arena, text("ConversioFault.OutOfRange"), 1) };
+    unsafe {
+        __faber_clif_v1_record_set(
+            arena,
+            range,
+            0,
+            text("from"),
+            TAG_TEXT,
+            text("fractus") as i64,
+        );
+        __faber_clif_v1_record_set(
+            arena,
+            range,
+            1,
+            text("to"),
+            TAG_TEXT,
+            text("numerus") as i64,
+        );
+    }
+    assert_eq!(
+        display(TAG_STRUCT, range as i64),
+        "[ERR017] float to integer conversion out of range"
+    );
+    assert_eq!(display(TAG_TEXT, text("plain") as i64), "plain");
+    assert_eq!(display(TAG_INT, 42), "42");
+    let ordinary = unsafe { __faber_clif_v1_record_new(arena, text("Example.One"), 1) };
+    assert_eq!(display(TAG_STRUCT, ordinary as i64), "Example.One");
+}
+
+#[test]
 fn conversion_fault_text_uses_variant_and_site_names() {
     let arena = crate::test_arena_ptr();
     let from = text_new(arena, b"textus");

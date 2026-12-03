@@ -590,6 +590,26 @@ pub unsafe extern "C" fn __faber_clif_v1_text_from_opt(
     text_new(arena, opt_top_text(handle, dynamic != 0).as_bytes())
 }
 
+/// Render a union member, using the coded display for built-in fault records.
+///
+/// # Safety
+/// `handle` is null or a live tagged payload and `arena` is live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_text_from_union(
+    arena: *const Arena,
+    handle: *const Present,
+    dynamic: i32,
+) -> *const u8 {
+    if let Some(present) = unsafe { handle.as_ref() }
+        && present.tag == TAG_STRUCT
+        && let Some(record) = unsafe { (present.bits as *const Record).as_ref() }
+        && let Some(text) = crate::record_fault_display(record)
+    {
+        return text_new(arena, text.as_bytes());
+    }
+    text_new(arena, opt_top_text(handle, dynamic != 0).as_bytes())
+}
+
 /// New empty record.
 ///
 /// # Safety
