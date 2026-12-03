@@ -70,6 +70,31 @@ fn analyze_ok_la(source: &str) -> crate::SemanticResult {
 }
 
 #[test]
+fn contract_names_keep_canonical_spellings() {
+    for (ty, spelling) in [
+        (ContractFieldType::Text, "textus"),
+        (ContractFieldType::Int, "numerus"),
+        (ContractFieldType::Float, "fractus"),
+        (ContractFieldType::Bool, "bivalens"),
+    ] {
+        assert_eq!(ty.as_str(), spelling);
+        assert_eq!(ContractFieldType::from_type_name(spelling), Some(ty));
+    }
+    for spelling in ["Text", "Numerus", "vacuum", "ignotum"] {
+        assert_eq!(ContractFieldType::from_type_name(spelling), None);
+    }
+    for (target, spelling) in [
+        (AnnotationAttachmentTarget::Function, "functio"),
+        (AnnotationAttachmentTarget::Field, "field"),
+    ] {
+        assert_eq!(target.as_str(), spelling);
+        assert_eq!(AnnotationAttachmentTarget::parse(spelling), Some(target));
+    }
+    assert_eq!(AnnotationAttachmentTarget::parse("Function"), None);
+    assert_eq!(AnnotationAttachmentTarget::parse("Field"), None);
+}
+
+#[test]
 fn local_annotation_marks_record_as_contract() {
     let source = r#"
 @ annotatio { target = functio }
