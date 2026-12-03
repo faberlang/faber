@@ -153,12 +153,33 @@ fn byte_slice_view_is_admitted_on_clif_and_refused_on_wasm_and_interpreter() {
         );
         config
     };
-    let result = analyze_source_with_config(VIEW, config(radix_target::Target::MirClif));
-    assert!(
-        !result.diagnostics.iter().any(|d| d.is_error()),
-        "{:?}",
-        result.diagnostics
-    );
+    for fixture in [
+        include_str!(
+            "../../../../../corpus/behavior/byte-slice-view/byte-slice-view-valid-offset/main.fab"
+        ),
+        include_str!(
+            "../../../../../corpus/behavior/byte-slice-view/byte-slice-view-fails-alternate-exit/main.fab"
+        ),
+    ] {
+        let source = fixture.split_once("+++ faber\n").unwrap().1;
+        let source = source.split("\n+++ ").next().unwrap();
+        let result = analyze_source_with_config(source, config(radix_target::Target::MirClif));
+        assert!(
+            !result.diagnostics.iter().any(|d| d.is_error()),
+            "{source}: {:?}",
+            result.diagnostics
+        );
+        for target in [
+            radix_target::Target::MirWasm,
+            radix_target::Target::MirStepper,
+        ] {
+            let found = analyzed_on(target, source);
+            assert!(
+                found.contains(&("SEM011", Some(DiagnosticId::SliceViewTargetUnsupported))),
+                "{target:?}: {found:?}"
+            );
+        }
+    }
     for target in [
         radix_target::Target::MirWasm,
         radix_target::Target::MirStepper,
