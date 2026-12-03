@@ -7,7 +7,7 @@
 
 use super::config_with_locale;
 use crate::package::faber_analysis_seams;
-use crate::package::test_support::diagnostic_has_id;
+use crate::package::test_support::{diagnostic_has_arg, diagnostic_has_id};
 use radix::program::analyze::check_package as check_package_direct;
 
 fn check_with_faber_seams(
@@ -863,6 +863,28 @@ fn de_reader_locale_sample_exemplar_and_faults_check_and_render() {
             .find(|d| diagnostic_has_id(d, *expected_id))
             .unwrap_or_else(|| panic!("expected {expected_id:?} on de {rel}, got: {diags:?}"));
         assert_plain_render_contract(&render_plain(matched, &pack), expected_header);
+
+        if *rel == "faults/semantic-name-suggestion.fab" {
+            // The suggested spelling rides the resolver's E0510 diagnostic; the
+            // lowering E0768 repeats the miss without named args.
+            let suggestion = diags
+                .iter()
+                .find(|d| diagnostic_has_arg(d, "spelling", "losung"))
+                .unwrap_or_else(|| panic!("expected de spelling `losung`, got: {diags:?}"));
+            assert!(
+                diagnostic_has_arg(suggestion, "suggestion", "lösung"),
+                "expected de suggestion for `losung` to be `lösung`, got: {suggestion:?}"
+            );
+            let rendered = render_plain(suggestion, &pack);
+            assert_plain_render_contract(
+                &rendered,
+                &format!("error[{}]", DiagnosticId::UnknownIdentifier.code()),
+            );
+            assert!(
+                rendered.contains("meintest du lösung"),
+                "expected rendered de suggestion to name `lösung`, got: {rendered}"
+            );
+        }
     }
 }
 
