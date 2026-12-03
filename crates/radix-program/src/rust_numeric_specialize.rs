@@ -543,7 +543,6 @@ struct RawRustCall {
     call_id: radix_module::hir::HirId,
     caller_def: Option<DefId>,
     call_span: Span,
-    callee_span: Span,
     form: CallForm,
     target: ResolvedImportTarget,
     canonical_member: String,
@@ -581,7 +580,6 @@ impl HirVisitor for CallerCallCollector<'_> {
                         call_id: expr.id,
                         caller_def: self.caller_def,
                         call_span: expr.span,
-                        callee_span: receiver.span,
                         form: CallForm::NamespaceMethod { import_def },
                         target: target.clone(),
                         canonical_member,
@@ -613,7 +611,6 @@ impl HirVisitor for CallerCallCollector<'_> {
                             call_id: expr.id,
                             caller_def: self.caller_def,
                             call_span: expr.span,
-                            callee_span: callee.span,
                             form: CallForm::NamespaceField { import_def },
                             target: target.clone(),
                             canonical_member,
@@ -630,7 +627,6 @@ impl HirVisitor for CallerCallCollector<'_> {
                             call_id: expr.id,
                             caller_def: self.caller_def,
                             call_span: expr.span,
-                            callee_span: callee.span,
                             form: CallForm::SelectivePath {
                                 import_item_def: *def_id,
                             },
@@ -823,7 +819,7 @@ fn discover_unit_calls(
             .types
             .resolved_generic_calls
             .iter()
-            .find(|row| row.call_span == raw.call_span || row.call_span == raw.callee_span)
+            .find(|row| row.call_id == Some(raw.call_id))
             .cloned();
         let is_concrete = resolved
             .as_ref()

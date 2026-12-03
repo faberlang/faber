@@ -580,8 +580,7 @@ struct PackageMirLinks {
     /// share one import/member target until package planning resolves their
     /// concrete generic key; this map then gives each call its instance
     /// synthetic source identity and residual generic-arg policy.
-    air_calls:
-        HashMap<(PathBuf, Option<DefId>, u32, u32, DefId), air_specialize::PlannedInstanceCall>,
+    air_calls: HashMap<(PathBuf, Option<DefId>, HirId, DefId), air_specialize::PlannedInstanceCall>,
     /// Export spellings used to validate namespace member access during rewriting.
     namespaces: NamespaceExports,
     /// Unit-local sources mapped to package synthetic definitions.

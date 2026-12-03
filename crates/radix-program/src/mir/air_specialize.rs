@@ -13,7 +13,7 @@
 //! Witnesses are imported into that provider's type table before specialization. Successful
 //! planning adds concrete HIR/lane facts, reruns unroll/purity gates, registers `(provider path,
 //! concrete def)` source identities, and records call-specific targets in `links.air_calls`.
-//! The later rewrite uses `(caller path, call byte span, old synthetic target)` after ordinary
+//! The later rewrite uses `(caller path, caller def, call HirId, old synthetic target)` after ordinary
 //! namespace rewriting has made a path callee. Definitions, types, indices, and symbols remain
 //! analysis-local until explicitly imported or assigned a package identity.
 //!
@@ -91,15 +91,14 @@ struct NamespaceGenericCall {
     /// Display spelling for `SEM011 numeric_param_cross_module_unspecialized` diagnostics.
     callee_name: String,
     /// Unit owning the call site; the instance retarget is recorded against
-    /// this path plus the enclosing function and call span.
+    /// this path plus the enclosing function and call identity.
     caller_path: PathBuf,
     /// Enclosing top-level item `DefId`, or `None` for the unit's `entry` block.
     caller_def: Option<DefId>,
-    /// Span of the whole call expression; the later rewrite keys on it.
+    /// Identity of the whole call expression; the later rewrite keys on it.
+    call_id: radix_module::hir::HirId,
+    /// Span of the whole call expression, for diagnostics and instance planning.
     call_span: radix_module::lexer::Span,
-    /// Span of the callee (`module.fn` or the receiver); some typecheck rows
-    /// record the callee's span instead of the call's, so both are tried.
-    callee_span: radix_module::lexer::Span,
     /// The linker's namespace synthetic id the call resolves to before any
     /// instance planning.
     old_target: DefId,
@@ -442,7 +441,7 @@ fn plan_sibling_target_instances(
             });
     }
     // Then point each call site at its instance's synthetic id, keyed by
-    // (caller, span, old target): two calls to the same namespace member
+    // (caller, call id, old target): two calls to the same namespace member
     // can bind different instances.
     for (call, key) in calls.iter().zip(keys) {
         let Some(instance) = instance_by_key.get(&key).copied() else {
@@ -460,8 +459,7 @@ fn plan_sibling_target_instances(
             (
                 call.caller_path.clone(),
                 call.caller_def,
-                call.call_span.start,
-                call.call_span.end,
+                call.call_id,
                 call.old_target,
             ),
             PlannedInstanceCall {
@@ -542,7 +540,7 @@ fn run_concrete_gates(
 /// Apply the call-site-specific synthetic identities after the normal
 /// namespace rewrite has converted `module.fn(...)` to `Path(old_synthetic)`.
 ///
-/// The rewrite is keyed by the call's span and pre-rewrite target, so only
+/// The rewrite is keyed by the call's `HirId` and pre-rewrite target, so only
 /// the exact planned sites move — a second call to the same namespace member
 /// that planned a different instance keeps its own binding. An empty target map does
 /// not walk the package. Missing rows and non-path callees are left unchanged, not
@@ -550,7 +548,10 @@ fn run_concrete_gates(
 /// downstream MIR lowering sees concrete calls.
 pub(super) fn rewrite_package_instance_calls(
     package: &mut AnalyzedProgram,
-    targets: &HashMap<(PathBuf, Option<DefId>, u32, u32, DefId), PlannedInstanceCall>,
+    targets: &HashMap<
+        (PathBuf, Option<DefId>, radix_module::hir::HirId, DefId),
+        PlannedInstanceCall,
+    >,
 ) {
     if targets.is_empty() {
         return;
@@ -565,7 +566,10 @@ pub(super) fn rewrite_package_instance_calls(
 pub(super) fn rewrite_analysis_instance_calls(
     unit_path: &Path,
     analysis: &mut radix_module::driver::AnalyzedModule,
-    targets: &HashMap<(PathBuf, Option<DefId>, u32, u32, DefId), PlannedInstanceCall>,
+    targets: &HashMap<
+        (PathBuf, Option<DefId>, radix_module::hir::HirId, DefId),
+        PlannedInstanceCall,
+    >,
 ) {
     if targets.is_empty() {
         return;
@@ -860,8 +864,7 @@ fn plan_linked_library_instances(
             (
                 call.caller_path.clone(),
                 call.caller_def,
-                call.call_span.start,
-                call.call_span.end,
+                call.call_id,
                 call.old_target,
             ),
             PlannedInstanceCall {
@@ -1105,8 +1108,7 @@ fn discover_unit_calls(
         if links.air_calls.contains_key(&(
             unit_path.to_path_buf(),
             caller_def,
-            raw.call_span.start,
-            raw.call_span.end,
+            raw.call_id,
             raw.old_target,
         )) {
             continue;
@@ -1209,7 +1211,7 @@ fn discover_unit_calls(
             .types
             .resolved_generic_calls
             .iter()
-            .find(|row| row.call_span == raw.call_span || row.call_span == raw.callee_span)
+            .find(|row| row.call_id == Some(raw.call_id))
             .cloned();
         let is_concrete = resolved.as_ref().is_some_and(|row| {
             bindings_are_concrete(&row.bindings, &caller_types_work, require_concrete_sizes)
@@ -1254,8 +1256,8 @@ fn discover_unit_calls(
             callee_name,
             caller_path: unit_path.to_path_buf(),
             caller_def,
+            call_id: raw.call_id,
             call_span: raw.call_span,
-            callee_span: raw.callee_span,
             old_target: raw.old_target,
             target_path,
             target_def,
@@ -1311,7 +1313,6 @@ impl HirVisitor for SelectiveCallCollector<'_> {
             self.calls.push(RawNamespaceCall {
                 call_id: expr.id,
                 call_span: expr.span,
-                callee_span: callee.span,
                 old_target: *old_target,
                 callee_name: callee_name.clone(),
                 explicit_args: explicit_args.clone(),
@@ -1341,8 +1342,6 @@ pub(super) struct RawNamespaceCall {
     pub(super) call_id: radix_module::hir::HirId,
     /// Span of the whole call expression.
     pub(super) call_span: radix_module::lexer::Span,
-    /// Span of the callee expression (the `module.fn` field or the receiver).
-    pub(super) callee_span: radix_module::lexer::Span,
     /// Synthetic id the linker assigned to the namespace member.
     pub(super) old_target: DefId,
     /// Human-readable callee spelling for diagnostics (e.g. `math.scale` or `scale`).
@@ -1393,7 +1392,6 @@ impl HirVisitor for NamespaceCallCollector<'_> {
                 self.calls.push(RawNamespaceCall {
                     call_id: expr.id,
                     call_span: expr.span,
-                    callee_span: callee.span,
                     old_target,
                     callee_name: method.to_owned(),
                     explicit_args: explicit_args.clone(),
@@ -1417,7 +1415,6 @@ impl HirVisitor for NamespaceCallCollector<'_> {
                 self.calls.push(RawNamespaceCall {
                     call_id: expr.id,
                     call_span: expr.span,
-                    callee_span: receiver.span,
                     old_target,
                     callee_name: method.to_owned(),
                     explicit_args: explicit_args.clone(),
@@ -1486,9 +1483,10 @@ struct InstanceCallRewriter<'a> {
     unit_path: &'a Path,
     /// Enclosing item definition id (`None` when inside `entry`).
     current_function: Option<DefId>,
-    /// `(caller path, caller def, call span start/end in bytes, old callee)` to planned target.
+    /// `(caller path, caller def, call HirId, old callee)` to planned target.
     /// Absence preserves the original target, including calls outside discovery's subset.
-    targets: &'a HashMap<(PathBuf, Option<DefId>, u32, u32, DefId), PlannedInstanceCall>,
+    targets:
+        &'a HashMap<(PathBuf, Option<DefId>, radix_module::hir::HirId, DefId), PlannedInstanceCall>,
     /// Caller type table for filtering consumed explicit generic arguments.
     types: &'a radix_types::TypeTable,
     /// Caller interner for filtering consumed explicit generic arguments.
@@ -1504,9 +1502,9 @@ impl HirVisitorMut for InstanceCallRewriter<'_> {
     }
 
     fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
-        // Only `Call(Path(target))` shapes are rewritten. The span plus the
-        // pre-rewrite target identify which planned instance this site
-        // binds; any other callee is left alone.
+        // Only `Call(Path(target))` shapes are rewritten. The call's `HirId`
+        // plus the pre-rewrite target identify which planned instance this
+        // site binds; any other callee is left alone.
         if let HirExpressionKind::Call(callee, type_args, _, _) = &mut expr.kind
             && let HirExpressionKind::Path(old_target) = &mut callee.kind
             && let Some(planned) = self
@@ -1514,8 +1512,7 @@ impl HirVisitorMut for InstanceCallRewriter<'_> {
                 .get(&(
                     self.unit_path.to_path_buf(),
                     self.current_function,
-                    expr.span.start,
-                    expr.span.end,
+                    expr.id,
                     *old_target,
                 ))
                 .copied()
@@ -1531,3 +1528,7 @@ impl HirVisitorMut for InstanceCallRewriter<'_> {
         walk_expr_mut(self, expr);
     }
 }
+
+#[cfg(test)]
+#[path = "air_specialize_test.rs"]
+mod tests;
