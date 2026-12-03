@@ -56,10 +56,7 @@ impl crate::FaberCodegen<'_> {
             && kind.is_scope()
         {
             writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Fac));
-            if let Some(modifier) = kind.fac_modifier_id() {
-                writer.write(" ");
-                writer.write(env.surface.contextual_keyword(modifier));
-            }
+            self.write_fac_modifiers(block, false, env.surface, writer);
             writer.write(" ");
         }
         writer.writeln("{");
@@ -310,7 +307,7 @@ impl crate::FaberCodegen<'_> {
         writer: &mut CodeWriter,
     ) {
         writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Fac));
-        self.write_fac_omnia_marker(loop_block, env.surface, writer);
+        self.write_fac_modifiers(loop_block, true, env.surface, writer);
         writer.writeln(" {");
         writer.indented(|writer| {
             self.write_stmts(body_stmts, env.names, env.surface, writer);
@@ -340,20 +337,17 @@ impl crate::FaberCodegen<'_> {
         env: &EmitEnv<'_, S>,
         writer: &mut CodeWriter,
     ) {
-        let modifier = if body.statements.is_empty() {
+        let inner = if body.statements.is_empty() {
             match body.expr.as_deref().map(|expr| &expr.kind) {
-                Some(HirExpressionKind::Block(inner)) => inner
-                    .breakable
-                    .and_then(radix_hir::HirBreakableKind::fac_modifier_id),
+                Some(HirExpressionKind::Block(inner)) => Some(inner),
                 _ => None,
             }
         } else {
             None
         };
         writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Fac));
-        if let Some(modifier) = modifier {
-            writer.write(" ");
-            writer.write(env.surface.contextual_keyword(modifier));
+        if let Some(inner) = inner {
+            self.write_fac_modifiers(inner, false, env.surface, writer);
         }
         writer.writeln(" {");
         writer.indented(|writer| {

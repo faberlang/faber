@@ -629,6 +629,7 @@ fn walk_clausura_fac_walks_catch_binding_and_body() {
             err: None,
             body: ClosureBody::Do(DoStmt {
                 modifier: crate::DoModifier::None,
+                discipline: Default::default(),
                 body: test_block(),
                 catch: Some(CatchClause {
                     leading_trivia: Vec::new().into_boxed_slice(),

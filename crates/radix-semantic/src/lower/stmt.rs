@@ -3458,6 +3458,7 @@ impl Lowerer<'_> {
         self.body_frames.push(frame);
         let mut block = self.lower_block(&stmt.body);
         self.body_frames.pop();
+        block.discipline = stmt.discipline;
         block.breakable = Some(match stmt.modifier {
             radix_syntax::DoModifier::All => radix_hir::HirBreakableKind::DoAll,
             radix_syntax::DoModifier::Batch => radix_hir::HirBreakableKind::DoBatch,
@@ -3507,6 +3508,7 @@ impl Lowerer<'_> {
                 stmt.body.span,
             );
             loop_block.end = end;
+            loop_block.discipline = stmt.discipline;
             // Loop-specific tags preserve the authored modifier without describing
             // the wrapper as a one-shot breakable block. An unmodified loop needs
             // no additional tag: `Loop` already provides its control-flow boundary.

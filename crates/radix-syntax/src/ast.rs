@@ -1421,6 +1421,8 @@ pub struct DoStmt {
     /// The word directly after `fac`: `omnia` (en `do all`), `gregatim`
     /// (en `do batch`), `machina` (en `do device`), or `idonea` (en `do eligible`).
     pub modifier: DoModifier,
+    /// Compile-time disciplines authored on this block.
+    pub discipline: DoDiscipline,
     /// Authored body; execution and body legality are handled after parsing.
     pub body: BlockStmt,
     /// Attached error-handler clause, or `None` when no `cape` was written.

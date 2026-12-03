@@ -257,3 +257,39 @@ fn lockstep_reduction_sources_resolve_before_shadowing_binders() {
     };
     assert!(matches!(after.kind, HirExpressionKind::Path(id) if id == function.params[0].def_id));
 }
+
+#[test]
+fn fac_discipline_survives_scope_and_loop_lowering() {
+    let pack =
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap();
+    for source in ["do { pass }", "do device { pass } while true"] {
+        let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+        assert!(parsed.success(), "{:?}", parsed.errors);
+        let program = parsed.program.as_mut().unwrap();
+        let radix_syntax::StmtKind::Do(stmt) = &mut program.statements[0].kind else {
+            panic!("expected fac")
+        };
+        stmt.discipline = radix_syntax::DoDiscipline {
+            pure: true,
+            readonly: true,
+            r#static: true,
+        };
+        let mut resolver = crate::Resolver::new();
+        let mut types = crate::TypeTable::new();
+        let mut lowerer = super::Lowerer::new_with_contracts(
+            &mut resolver,
+            &mut types,
+            &mut parsed.interner,
+            None,
+            Some(&pack),
+            None,
+        );
+        let expr = lowerer.lower_fac_expr(stmt);
+        let block = match expr.kind {
+            HirExpressionKind::Block(block) | HirExpressionKind::Loop(block) => block,
+            other => panic!("unexpected {other:?}"),
+        };
+        assert_eq!(block.discipline, stmt.discipline, "{source}");
+    }
+}

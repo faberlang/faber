@@ -172,3 +172,12 @@ fn fac_closure_blocks_keep_compact_form_and_marker() {
         assert_eq!(fac.modifier, expected, "{code}");
     }
 }
+
+#[test]
+fn fac_closure_body_emits_discipline_header() {
+    let mut block = HirBlock::simple(Vec::new(), None, Span::new(0, 0));
+    block.breakable = Some(HirBreakableKind::Do);
+    block.discipline.pure = true;
+    let code = render(0, expr(HirExpressionKind::Block(block)));
+    assert!(code.contains("∴ fac purus {"), "{code}");
+}

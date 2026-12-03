@@ -214,7 +214,7 @@ impl crate::FaberCodegen<'_> {
     ) {
         if let Some((body_stmts, cond)) = self.as_fac_loop(block) {
             writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Fac));
-            self.write_fac_omnia_marker(block, env.surface, writer);
+            self.write_fac_modifiers(block, true, env.surface, writer);
             writer.writeln(" {");
             writer.indented(|writer| {
                 self.write_stmts(body_stmts, env.names, env.surface, writer);

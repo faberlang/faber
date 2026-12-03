@@ -28,22 +28,31 @@ use radix_lexer::{Symbol, TokenKind};
 use radix_types::{Primitive, Type};
 
 impl super::FaberCodegen<'_> {
-    /// Print ` omnia` or ` machina` after `fac` when the synthesized `fac … dum` loop block
-    /// carries the authored marker. Non-loop breakable kinds and absent markers write nothing;
-    /// the caller owns `fac` and the following body punctuation.
-    pub(super) fn write_fac_omnia_marker(
+    /// Emit an authored fac header's runtime marker followed by its disciplines.
+    pub(super) fn write_fac_modifiers(
         &self,
-        loop_block: &HirBlock,
+        block: &HirBlock,
+        loop_header: bool,
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
-        if let Some(kind) = loop_block
+        if let Some(kind) = block
             .breakable
-            .filter(|kind| kind.is_loop_marker())
+            .filter(|kind| !loop_header || kind.is_loop_marker())
             .and_then(radix_hir::HirBreakableKind::fac_modifier_id)
         {
             writer.write(" ");
             writer.write(surface.contextual_keyword(kind));
+        }
+        for (enabled, keyword) in [
+            (block.discipline.pure, radix_lexer::KeywordId::Purus),
+            (block.discipline.readonly, radix_lexer::KeywordId::Immutata),
+            (block.discipline.r#static, radix_lexer::KeywordId::Generis),
+        ] {
+            if enabled {
+                writer.write(" ");
+                writer.write(surface.contextual_keyword(keyword));
+            }
         }
     }
 

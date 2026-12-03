@@ -1049,6 +1049,7 @@ impl Parser {
 
         Ok(DoStmt {
             modifier,
+            discipline: Default::default(),
             body,
             catch,
             while_leading_trivia: while_leading_trivia.into_boxed_slice(),

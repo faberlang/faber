@@ -230,3 +230,111 @@ fn batch_marker_round_trips_and_defers_faults_without_becoming_a_device_region()
         Some("gregatim")
     );
 }
+
+#[test]
+fn fac_discipline_headers_emit_in_canonical_order() {
+    let ctx = Ctx::new();
+    let mut block = fac_block(HirBreakableKind::DoDevice, 1);
+    block.discipline = radix_syntax::DoDiscipline {
+        pure: true,
+        readonly: true,
+        r#static: true,
+    };
+    let code = ctx.render(
+        &expr(HirExpressionKind::Block(block.clone())),
+        &LatinSurface,
+    );
+    assert!(
+        code.starts_with("fac machina purus immutata generis {"),
+        "{code}"
+    );
+
+    // The handled form wraps the authored block in a synthetic tail block.
+    let mut interner = Interner::new();
+    let name = interner.intern("err");
+    let ctx = Ctx {
+        interner,
+        names: FxHashMap::default(),
+    };
+    let handled = expr(HirExpressionKind::Handled {
+        body: HirBlock::simple(
+            vec![],
+            Some(Box::new(expr(HirExpressionKind::Block(block)))),
+            Span::new(0, 0),
+        ),
+        catch: Box::new(radix_hir::HirCatch {
+            binding_def_id: DefId(42),
+            binding_name: name,
+            binding_ty: None,
+            body: HirBlock::simple(vec![], None, Span::new(0, 0)),
+            span: Span::new(0, 0),
+        }),
+    });
+    let code = ctx.render(&handled, &LatinSurface);
+    assert!(
+        code.starts_with("fac machina purus immutata generis {"),
+        "{code}"
+    );
+}
+
+#[test]
+fn fac_discipline_loop_header_keeps_flags_without_runtime_marker() {
+    let ctx = Ctx::new();
+    let cond = expr(HirExpressionKind::Literal(HirLiteral::Bool(true)));
+    let test = expr(HirExpressionKind::If {
+        cond: Box::new(expr(HirExpressionKind::Unary(
+            radix_hir::HirUnOp::Not,
+            Box::new(cond),
+        ))),
+        then_block: HirBlock::simple(
+            vec![HirStatement {
+                id: HirId(3),
+                kind: HirStatementKind::Break,
+                span: Span::new(0, 0),
+            }],
+            None,
+            Span::new(0, 0),
+        ),
+        then_catch: None,
+        else_block: None,
+    });
+    let mut block = HirBlock::simple(
+        vec![HirStatement {
+            id: HirId(4),
+            kind: HirStatementKind::Expr(test),
+            span: Span::new(0, 0),
+        }],
+        None,
+        Span::new(0, 0),
+    );
+    block.discipline.readonly = true;
+    let code = ctx.render(&expr(HirExpressionKind::Loop(block.clone())), &LatinSurface);
+    assert!(code.starts_with("fac immutata {"), "{code}");
+    assert!(code.contains(" dum "), "{code}");
+
+    block.breakable = Some(HirBreakableKind::DoBatchLoop);
+    block.discipline.pure = true;
+    let mut interner = Interner::new();
+    let name = interner.intern("err");
+    let ctx = Ctx {
+        interner,
+        names: FxHashMap::default(),
+    };
+    let handled = expr(HirExpressionKind::Handled {
+        body: HirBlock::simple(
+            vec![],
+            Some(Box::new(expr(HirExpressionKind::Loop(block)))),
+            Span::new(0, 0),
+        ),
+        catch: Box::new(radix_hir::HirCatch {
+            binding_def_id: DefId(42),
+            binding_name: name,
+            binding_ty: None,
+            body: HirBlock::simple(vec![], None, Span::new(0, 0)),
+            span: Span::new(0, 0),
+        }),
+    });
+    let code = ctx.render(&handled, &LatinSurface);
+    assert!(code.starts_with("fac gregatim purus immutata {"), "{code}");
+    assert!(code.contains(" dum "), "{code}");
+}
