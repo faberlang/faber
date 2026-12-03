@@ -32,7 +32,6 @@ locale = "la"
 # See also: methodi-accessus, defectus, fac-cape
 # =============================================================================
 
-# EXPECTED stdout: see reads-three-ways-la.expected
 
 incipit {
     sit lista<numerus> xs ← [10, 20, 30]

@@ -38,7 +38,6 @@ locale = "en"
 # See also: methodi-accessus, reads-three-ways, itera
 # =============================================================================
 
-# EXPECTED stdout: see range-index.expected
 
 class Cell {
     mut int value

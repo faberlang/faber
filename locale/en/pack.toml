@@ -4957,8 +4957,8 @@ message = "`vector` requires a width"
 help = "add a width, for example `vector<f32, size 4>` or `vf32[4]`"
 
 [diagnostics.E1090]
-message = "`≡` compares whole values, and a {kind} is never equal to a number"
-help = "use `≅` for a per-element mask (`a ≅ 2.0`), or compare a reduction"
+message = "no equality operator compares a {kind} with a scalar"
+help = "compare same-shaped aggregates for a whole-value result, use `.eq` or `.neq` on a tensor, vector or matrix for a mask, or compare a reduction"
 
 [diagnostics.E1091]
 message = "{kind} shapes differ: `{left}` and `{right}`; `≡` requires identical types"

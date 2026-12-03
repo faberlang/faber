@@ -32,7 +32,6 @@ locale = "en"
 # See also: methodi-accessus, defectus, fac-cape
 # =============================================================================
 
-# EXPECTED stdout: see reads-three-ways.expected
 
 main {
     let list<int> xs ← [10, 20, 30]

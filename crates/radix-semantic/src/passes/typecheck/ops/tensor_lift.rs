@@ -704,20 +704,11 @@ impl TypeChecker<'_> {
         Some(self.lift_bool_result(pair.shape))
     }
 
-    /// Comparisons over aggregates. `≡ ≢` compare whole values on every type
-    /// and give one `bivalens` (see `check_aggregate_equality`);
-    /// `< > ≼ ≽ ≅ ≇` lift per element like `+`, over a tensor or a register
-    /// `vector`/`matrix` against a scalar or a same-shape peer, giving a bool
-    /// aggregate of the same kind and shape. The element rule is the scalar
-    /// rule for the glyph (ordering and `≅ ≇` join by value). `≈ ≉` fail
-    /// closed: the tolerance semantics for aggregates is not settled.
-    ///
-    /// Call only for equality or ordering variants after checking both expressions.
-    /// Whole-value variants delegate directly to aggregate equality; they do not produce
-    /// masks. `None` leaves unmatched carriers to `ops.rs`. Handled numeric comparisons
-    /// bind/constrain elements and shapes, returning a boolean aggregate only when no
-    /// new scalar-comparison diagnostic was emitted; otherwise they return `error_type`.
-    /// Whole-value equality has its separate boolean-recovery policy.
+    /// Comparisons over aggregates: ordering lifts per element, while `≡ ≢`
+    /// compare whole values. Same-shape equality `≅ ≇ ≈ ≉` returns one bool;
+    /// mixed tensor or register and scalar equality delegates to aggregate equality.
+    /// `≈ ≉` over sparsa is deferred. Unmatched carriers return `None`, and
+    /// invalid comparisons return an error type.
     pub(in crate::passes::typecheck) fn check_tensor_lift_compare(
         &mut self,
         op: HirBinOp,

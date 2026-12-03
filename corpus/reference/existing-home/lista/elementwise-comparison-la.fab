@@ -31,7 +31,6 @@ locale = "la"
 # See also: elementwise-operators, lift-scalar
 # =============================================================================
 
-# EXPECTED stdout: see elementwise-comparison-la.expected
 
 incipit {
     sit lista<numerus> xs ← [1, 5, 3]

@@ -4644,8 +4644,8 @@ message = "`{vector}` latitudinem requirit"
 help = "adde latitudinem, exempli gratia `vector<f32, magnitudo 4>` aut `vf32[4]`"
 
 [diagnostics.E1090]
-message = "`≡` totum valorem comparat, et {kind} numero numquam aequale est"
-help = "utere `≅` ad larvam per elementum (`a ≅ 2.0`), aut reductionem compara"
+message = "nullus operator aequalitatis {kind} cum valore singulari comparat"
+help = "compara aggregata eiusdem formae ad totum valorem, utere `.eq` aut `.neq` in tensore, vectore aut matrice ad larvam, aut reductionem compara"
 
 [diagnostics.E1091]
 message = "figurae {kind} differunt: `{left}` et `{right}`; `≡` typos identicos requirit"

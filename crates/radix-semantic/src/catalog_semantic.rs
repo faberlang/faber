@@ -1316,7 +1316,7 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
         "boolean_operand_required" => Some("use a bivalens operand for this operator".to_owned()),
         "condition_must_be_bivalens" => Some("use a bivalens expression as the condition".to_owned()),
         "aggregate_equality_scalar_operand" => Some(
-            "use ≅ for a per-element mask (a ≅ 2.0), or compare a reduction".to_owned(),
+            "compare same-shaped aggregates for a whole-value result, use .eq or .neq on a tensor, vector or matrix for a mask, or compare a reduction".to_owned(),
         ),
         "aggregate_equality_shape_mismatch" => {
             Some("≡ requires identical types; compare aggregates of one shape".to_owned())

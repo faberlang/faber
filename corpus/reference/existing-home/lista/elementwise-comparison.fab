@@ -31,7 +31,6 @@ locale = "en"
 # See also: elementwise-operators, lift-scalar
 # =============================================================================
 
-# EXPECTED stdout: see elementwise-comparison.expected
 
 main {
     let list<int> xs ← [1, 5, 3]

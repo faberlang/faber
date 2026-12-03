@@ -312,9 +312,8 @@ impl TypeChecker<'_> {
         Some(dims)
     }
 
-    /// An aggregate against a numeric or bool scalar under `≡ ≢`: never the
-    /// same value; the help points at `≅`. Any other peer (`nihil`, an
-    /// optional) keeps its own rule.
+    /// Reject an aggregate against a numeric or bool scalar under equality
+    /// glyphs `≅ ≇ ≡ ≢ ≈ ≉`. Other peers keep their own rules.
     fn reject_scalar_equality(
         &mut self,
         aggregate: &AggregateOperand,
@@ -369,14 +368,10 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Lift `< > ≼ ≽ ≅ ≇` over a register/scalar or same-kind register pair.
-    ///
-    /// Call after operand checking and only for those operators. Strictly constrain peer
-    /// extents and admit numeric, non-decimal register elements before invoking the
-    /// scalar ordering/value-equality rule in source order. The result is a boolean
-    /// register of the same kind/extent. `None` delegates an unpaired carrier; admission,
-    /// shape, or new scalar-comparison diagnostics return `Some(error_type)`. Inference
-    /// may be bound even when the operation is rejected.
+    /// Check ordering and value equality over registers. Ordering lifts to a
+    /// boolean register; same-kind equality returns one boolean. Equality with
+    /// a scalar delegates to aggregate equality. Unpaired carriers return `None`;
+    /// invalid elements, extents or comparisons return an error type.
     pub(super) fn check_register_lift_compare(
         &mut self,
         op: HirBinOp,
