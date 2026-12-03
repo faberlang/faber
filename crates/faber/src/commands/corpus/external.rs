@@ -1096,6 +1096,37 @@ fn stage_and_build(
     } else {
         emitted.code.clone()
     };
+    if target == "python" && case.input.is_file() && !emitted.package_linked {
+        let raw_source = match fs::read_to_string(&case.input) {
+            Ok(source) => source,
+            Err(error) => {
+                *row = result(
+                    case,
+                    target,
+                    "fail",
+                    "setup",
+                    Some(format!(
+                        "cannot read Faber source for Python sibling modules: {error}"
+                    )),
+                    None,
+                    started,
+                );
+                return true;
+            }
+        };
+        if let Err(error) = super::sibling::stage_python_modules(
+            library_home,
+            faber,
+            &case.input,
+            &raw_source,
+            case_dir,
+            case.setup_timeout(),
+            false,
+        ) {
+            *row = result(case, target, "fail", "setup", Some(error), None, started);
+            return true;
+        }
+    }
     let emitted_bytes = match &emitted.object_bytes {
         Some(bytes) => bytes.clone(),
         None => emitted_code.into_bytes(),

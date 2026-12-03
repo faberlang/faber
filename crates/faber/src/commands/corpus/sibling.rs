@@ -228,6 +228,132 @@ fn resolve_module(
     Ok(Some((name, source)))
 }
 
+/// Emit the Python modules one generated entry imports, beside the staged entry.
+///
+/// A single-stream `faber emit -t python` writes the entry's `import` statements
+/// but only the entry file. Local siblings resolve beside their importer; the
+/// repository's `norma:<module>` imports resolve under `lib/norma/src` and stage
+/// as the `norma` package the emitted imports name. Dependencies are visited
+/// recursively and deduplicated by dotted module path.
+///
+/// # Errors
+///
+/// Returns a description when source parsing, import resolution, a sibling
+/// emission, or module naming fails. Missing/unreferenced imports are left to
+/// the main emitter's existing diagnostics.
+pub(super) fn stage_python_modules(
+    library_home: Option<&Path>,
+    faber: &Path,
+    entry_path: &Path,
+    entry_source: &str,
+    working_dir: &Path,
+    timeout: Duration,
+    format: bool,
+) -> Result<(), String> {
+    let mut staged = BTreeMap::<String, PathBuf>::new();
+    let mut queue = VecDeque::from([(entry_path.to_path_buf(), entry_source.to_owned())]);
+
+    while let Some((source_path, raw_source)) = queue.pop_front() {
+        for import in source_imports(&source_path, &raw_source)? {
+            let Some(module_path) = python_module_path(&import) else {
+                continue;
+            };
+            let Some((_name, imported_path)) = resolve_module(&source_path, &import, library_home)?
+            else {
+                continue;
+            };
+            if staged.contains_key(&module_path) {
+                continue;
+            }
+            if !imported_path.is_file() {
+                return Err(format!(
+                    "imported Python module source does not exist: {}",
+                    imported_path.display()
+                ));
+            }
+            let imported_source = fs::read_to_string(&imported_path).map_err(|error| {
+                format!(
+                    "cannot read imported module {}: {error}",
+                    imported_path.display()
+                )
+            })?;
+            let mut command = Command::new(faber);
+            command.args(["emit", "-t", "python"]);
+            if format {
+                command.arg("--format");
+            }
+            command.arg(&imported_path).current_dir(working_dir);
+            if let Some(home) = library_home {
+                command.arg("--library-home").arg(home);
+            }
+            let output = run_bounded(&mut command, Stdio::null(), timeout)
+                .map_err(|error| error.describe("Python sibling emit"))?;
+            if !output.status.success() {
+                return Err(format!(
+                    "Python sibling emit failed for {}: {}",
+                    imported_path.display(),
+                    String::from_utf8_lossy(&output.stderr).trim()
+                ));
+            }
+            let relative = module_path.replace('.', "/") + ".py";
+            let destination = working_dir.join(&relative);
+            if let Some(parent) = destination.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+                write_python_package_inits(working_dir, parent)?;
+            }
+            fs::write(&destination, output.stdout)
+                .map_err(|error| format!("cannot write {}: {error}", destination.display()))?;
+            staged.insert(module_path, imported_path.clone());
+            queue.push_back((imported_path, imported_source));
+        }
+    }
+    Ok(())
+}
+
+/// The dotted Python module path an import specifier names, or `None` for a
+/// provider scheme the corpus does not stage.
+fn python_module_path(specifier: &str) -> Option<String> {
+    let (specifier, prefix) = if let Some(relative) = specifier.strip_prefix("./") {
+        (relative, None)
+    } else if let Some(module) = specifier.strip_prefix("norma:") {
+        (module, Some("norma"))
+    } else {
+        return None;
+    };
+    let mut segments: Vec<String> = prefix.into_iter().map(str::to_owned).collect();
+    for segment in specifier.split('/') {
+        let segment = segment.strip_suffix(".fab").unwrap_or(segment);
+        let segment = segment.replace('-', "_");
+        if segment.is_empty() || segment == "." || segment == ".." {
+            return None;
+        }
+        if !valid_module_name(&segment) {
+            return None;
+        }
+        segments.push(segment);
+    }
+    Some(segments.join("."))
+}
+
+/// Add the empty `__init__.py` files that make every parent of `directory` an
+/// importable package, starting below `root`.
+fn write_python_package_inits(root: &Path, directory: &Path) -> Result<(), String> {
+    let Ok(relative) = directory.strip_prefix(root) else {
+        return Ok(());
+    };
+    let mut current = root.to_path_buf();
+    for component in relative.components() {
+        current.push(component);
+        let init = current.join("__init__.py");
+        if !init.exists() {
+            fs::write(&init, "")
+                .map_err(|error| format!("cannot write {}: {error}", init.display()))?;
+        }
+    }
+    Ok(())
+}
+
 /// Promote emitted module items to crate visibility for the synthetic multi-module case crate.
 ///
 /// Standalone Rust emission keeps Faber declarations private because visibility is normally

@@ -149,3 +149,57 @@ fn source_policy_sibling_emit_forwards_home_for_formatted_and_plain_routes() {
     assert!(!lines[1].contains("--library-home"));
     assert!(lines[1].contains("--format"));
 }
+
+#[test]
+fn python_sibling_staging_writes_local_norma_and_nested_module_files() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("directory");
+    let entry = dir.path().join("main.fab");
+    let local = dir.path().join("local.fab");
+    let other = dir.path().join("other.fab");
+    let home = dir.path().join("providers");
+    let norma = home.join("norma/src");
+    std::fs::create_dir_all(&norma).expect("norma source");
+    std::fs::write(
+        &entry,
+        "import from \"./local\"\nimport from \"norma:console\"\n",
+    )
+    .expect("entry");
+    std::fs::write(&local, "import from \"./other\"\n").expect("local");
+    std::fs::write(&other, "").expect("other");
+    std::fs::write(norma.join("console.fab"), "").expect("norma module");
+    let compiler = dir.path().join("compiler");
+    std::fs::write(
+        &compiler,
+        "#!/bin/sh\nprintf 'def value():\\n    return 1\\n'\n",
+    )
+    .expect("script");
+    std::fs::set_permissions(&compiler, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+
+    super::stage_python_modules(
+        Some(&home),
+        &compiler,
+        &entry,
+        "import from \"./local\"\nimport from \"norma:console\"\n",
+        dir.path(),
+        std::time::Duration::from_secs(5),
+        false,
+    )
+    .expect("stage");
+
+    for relative in [
+        "local.py",
+        "other.py",
+        "norma/console.py",
+        "norma/__init__.py",
+    ] {
+        assert!(
+            dir.path().join(relative).is_file(),
+            "missing staged Python module {relative}"
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("local.py")).expect("local code"),
+        "def value():\n    return 1\n"
+    );
+}
