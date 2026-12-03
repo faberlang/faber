@@ -1659,6 +1659,16 @@ const TRAP_LITERAL_EXCEPTIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "crates/radix-hir-python/src/tensor_runtime.py",
+        "accipe",
+        "accipe",
+    ),
+    (
+        "crates/radix-hir-python/src/tensor_runtime.py",
+        "accipe",
+        "accipe",
+    ),
+    (
+        "crates/radix-hir-python/src/tensor_runtime.py",
         "ponde",
         "ponde",
     ),
