@@ -7700,3 +7700,6 @@ main {
         "expected TensorCausalMaskedSoftmax in specialized MIR: {ops:?}"
     );
 }
+
+#[path = "device_catch_lower_test.rs"]
+mod device_catch_lower_test;

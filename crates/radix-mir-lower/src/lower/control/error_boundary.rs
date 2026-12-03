@@ -134,25 +134,17 @@ impl FunctionBuilder<'_> {
         self.close_device_block(span);
         let body_reaches = self.terminate_open_current(MirTerminatorKind::Goto(after_id), span);
 
-        // A diverging body with no handler edge makes the catch dead.
-        // Keep other no-edge shapes visible to validation as lowering defects.
+        // A handler is entered by a lexical error edge or, when fault delivery is enabled, by
+        // the device-block `Enter` marker that names it. With neither, no runtime path reaches
+        // the catch: seal it instead of lowering blocks nothing branches to, which would leave
+        // MIR validation reporting that they are not reachable from entry.
         let handler_entered = self.blocks.iter().any(|block| {
             block
                 .terminator
                 .as_ref()
                 .is_some_and(|terminator| terminator_successors(&terminator.kind).contains(&handler_id))
         });
-        let body_diverges = self
-            .storage
-            .frontier
-            .last_terminated()
-            .is_some_and(|block| {
-                self.block(block)
-                    .terminator
-                    .as_ref()
-                    .is_some_and(|terminator| matches!(terminator.kind, MirTerminatorKind::Unreachable))
-            });
-        let handler_reaches = if handler_entered || !body_diverges {
+        let handler_reaches = if handler_entered || self.context.frozen.callables.fault_delivery {
             self.switch_to(handler_id);
             self.emit_device_handler_exit(catch.span);
             if let Some(handler) = handler.as_ref() {
