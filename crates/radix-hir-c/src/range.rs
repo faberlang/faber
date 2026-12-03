@@ -273,9 +273,9 @@ fn implied_empty(
 
 impl Emitter<'_> {
     /// Emit aligned finite integer-range sources for one reduction fold or statement walk.
-    /// All source expressions are held before exact lengths are computed; mismatches trap
-    /// before the indexed body. Each range step is checked while its axis is prepared, before
-    /// emptiness can skip the walk. A missing binding is used for bodyless folds; the primary
+    /// All source expressions are held before exact lengths are computed; direct-range
+    /// statements walk to the shortest axis, while other mismatches trap before the body.
+    /// Each range step is checked while its axis is prepared, before emptiness can skip the walk. A missing binding is used for bodyless folds; the primary
     /// value is always supplied to the callback. Companions may be ranges, lists, or integer
     /// tensors; they share one index rather than forming a Cartesian product. A statement walk
     /// (`statement`) declares list companions at their own element class, while a reduction fold
@@ -398,26 +398,41 @@ impl Emitter<'_> {
                 Ok(name)
             })
             .collect::<Result<Vec<_>, CodegenError>>()?;
-        for length in &lengths[1..] {
-            self.line(
-                out,
-                &format!(
-                    "if ({length} != {}) {{ {}; }}",
-                    lengths[0],
-                    crate::trap::c_abort_lit(
-                        "iteration sources must have equal length",
-                        radix_runtime_contract::trap::TrapKind::ProgramLogic
+        let direct_ranges = statement
+            && sources
+                .iter()
+                .all(|(source, _)| matches!(source.kind, HirExpressionKind::Range { .. }));
+        let trip_count = if direct_ranges {
+            let count = format!("faber_t{}", self.temps);
+            self.temps += 1;
+            self.line(out, &format!("faber_i128 {count} = {};", lengths[0]));
+            for length in &lengths[1..] {
+                self.line(out, &format!("if ({length} < {count}) {count} = {length};"));
+            }
+            count
+        } else {
+            for length in &lengths[1..] {
+                self.line(
+                    out,
+                    &format!(
+                        "if ({length} != {}) {{ {}; }}",
+                        lengths[0],
+                        crate::trap::c_abort_lit(
+                            "iteration sources must have equal length",
+                            radix_runtime_contract::trap::TrapKind::ProgramLogic
+                        ),
                     ),
-                ),
-            );
-        }
+                );
+            }
+            lengths[0].clone()
+        };
         let index = format!("faber_i{}", self.temps);
         self.temps += 1;
         self.line(
             out,
             &format!(
                 "for (faber_i128 {index} = 0; {index} < {}; {index}++) {{",
-                lengths[0]
+                trip_count
             ),
         );
         self.depth = base + 2;
@@ -609,7 +624,7 @@ impl Emitter<'_> {
     /// The head keeps the statement lockstep shape laws (at least two sources,
     /// one binder per source, at most one shared coordinate) and reuses the
     /// reduction walk's ordered source holding, per-axis step validation, exact
-    /// length comparison, binder installation, and coordinate handling; the body
+    /// length handling, binder installation, and coordinate handling; the body
     /// is the loop's statement block, and list companions bind at their own
     /// element class.
     ///

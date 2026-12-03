@@ -521,16 +521,34 @@ fn direct_range_source(numerus: radix_types::TypeId) -> HirExpression {
 }
 
 /// Range sources are held once, left to right, before the walk opens; the
-/// bounds and step all evaluate, and unequal lengths trap before any body
-/// visit.
+/// bounds and step all evaluate, and the shortest range bounds the walk.
 #[test]
-fn lockstep_range_lengths_trap_before_any_body_visit() {
+fn lockstep_range_lengths_walk_to_shortest() {
     let source = "fn bound() → int { print 10\n return 3 }\nfn stride() → int { print 20\n return 1 }\nfn other() → int { print 30\n return 2 }\nmain {\n for exclusive bound() step stride(), exclusive other() let i, j { print i, j }\n}";
     let run = crate::test_support::run_c_output(&lockstep_code_from_nested(source));
-    assert!(!run.status.success());
-    assert!(
-        String::from_utf8_lossy(&run.stderr).contains("iteration sources must have equal length")
+    assert!(run.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "10\n20\n30\n0 0\n1 1\n"
     );
+}
+
+#[test]
+fn lockstep_dynamic_direct_ranges_walk_to_shortest_from_source() {
+    let source = "fn walk(int n) {\n for exclusive 3 with exclusive n let a with b { print a, b }\n}\nmain { walk(2) }";
+    assert_eq!(run_c(source), "0 0\n1 1\n");
+}
+
+#[test]
+fn lockstep_dynamic_empty_range_validates_later_step_from_source() {
+    let source = "fn walk(int n, int stride) {\n for exclusive n with exclusive 3 step stride let a with b { print a, b }\n}\nmain { walk(0, -1) }";
+    let run = crate::test_support::run_c_output(&crate::test_support::program(
+        "case.fab",
+        &crate::test_support::inline(source),
+    ));
+    assert_eq!(run.status.code(), Some(70));
+    assert!(run.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&run.stderr).contains("range step must be positive"));
 }
 
 /// Range sources evaluate left to right, once each, before the walk opens.
@@ -715,8 +733,8 @@ fn lockstep_empty_implied_range_rejects_nonpositive_step() {
 }
 
 /// A statically empty implied axis makes an all-range lockstep head a clean
-/// no-op even when the companion length differs, while a nonempty mismatch and
-/// a mixed list companion keep the runtime equal-length guard.
+/// no-op even when the companion length differs. Nonempty direct ranges walk
+/// to the shortest length; a mixed list companion keeps the equal-length guard.
 #[test]
 fn lockstep_empty_implied_head_is_a_no_op() {
     for head in [
@@ -738,10 +756,8 @@ fn lockstep_empty_implied_head_is_a_no_op() {
     assert_eq!(run_c(aligned), "0 0\n1 1\n");
     let mismatch = "main {\n for exclusive 2 { for inclusive 3 let j { print j } }\n}";
     let run = crate::test_support::run_c_output(&lockstep_code_from_nested(mismatch));
-    assert!(!run.status.success());
-    assert!(
-        String::from_utf8_lossy(&run.stderr).contains("iteration sources must have equal length")
-    );
+    assert!(run.status.success());
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "0\n1\n");
     let mixed = "main {\n for exclusive 0 { for from [10, 20] { print 7 } }\n print 9\n}";
     let run = crate::test_support::run_c_output(&lockstep_code_from_nested(mixed));
     assert!(!run.status.success());
