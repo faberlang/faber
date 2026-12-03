@@ -57,11 +57,11 @@ pub(crate) use tensor_contracts::exact_i64_from_float;
 
 use super::{
     DEFERRED_VECTOR_OP_SURVIVED, FunctionScope, GenericTypeBindings, MirValidationError,
-    UNCONSUMED_PERMUTE_STAGING, Validator,
+    TENSOR_PERMUTE_MISMATCH, UNCONSUMED_PERMUTE_STAGING, Validator,
 };
 use crate::{
     MirCollectionOp, MirDeviceBlockOp, MirIntrinsic, MirKernelBuiltin, MirPlace, MirRuntimeCall,
-    MirTensorPermute, MirType, MirTypeCheckOp, MirVectorOp,
+    MirStatementKind, MirTensorPermute, MirType, MirTypeCheckOp, MirVectorOp,
 };
 use radix_lexer::Span;
 use radix_types::{NumericWidth, Primitive, Type};
@@ -504,22 +504,111 @@ impl Validator<'_, '_> {
     fn validate_tensor_permute_survivor(
         &mut self,
         scope: &FunctionScope<'_, '_>,
-        _payload: &MirTensorPermute,
+        payload: &MirTensorPermute,
         call: &MirRuntimeCall,
         span: Span,
     ) {
-        // A staged axis permutation must not reach executable MIR: the carrier
-        // has no executor. Check the arity and operands before reporting the
-        // survivor, so malformed calls retain useful diagnostics too. Validation
-        // rejects the survivor rather than consuming or executing it.
+        // A staged axis permutation reaches executable MIR only as the resident rank-2
+        // swap a matrix product reads out-major; every other form keeps the survivor
+        // refusal (the carrier has no executor of its own). Check the arity, operands,
+        // and the receiver/result contract before deciding, so malformed calls retain
+        // useful diagnostics too.
         self.require_arg_count(call.args.len(), 1, span, "tensor permute runtime call");
-        for arg in &call.args {
-            self.validate_operand(scope, arg, span);
+        let mut source_ty = None;
+        for (index, arg) in call.args.iter().enumerate() {
+            let ty = self.validate_operand(scope, arg, span);
+            if index == 0 {
+                source_ty = ty;
+            }
+        }
+        let conforms = source_ty
+            .map(|source_ty| self.validate_tensor_permute_contract(payload, source_ty, call, span))
+            .unwrap_or(false);
+        // The statement is located by call identity: validation walks the same function
+        // the resident analysis reads, so a call no statement owns cannot be resident.
+        let statement = scope
+            .function
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .find(|statement| {
+                matches!(
+                    &statement.kind,
+                    MirStatementKind::RuntimeCall { call: found, .. } if std::ptr::eq(found, call)
+                )
+            });
+        let resident = payload.as_slice() == [1, 0]
+            && conforms
+            && statement.is_some_and(|statement| {
+                crate::resident_transpose::is_resident_transpose_statement(
+                    scope.function,
+                    self.context,
+                    statement,
+                )
+            });
+        if resident {
+            return;
         }
         self.errors.push(MirValidationError::with_issue(
             span,
             UNCONSUMED_PERMUTE_STAGING,
             "unconsumed tensor permute staging survives instantiation",
         ));
+    }
+
+    /// Check the permute receiver/result contract: both tensors, equal element types, and,
+    /// when both shapes are literal, result dims equal to the mapped receiver dims. Returns
+    /// whether the contract holds with static dims; a dynamic or non-tensor shape reports
+    /// nothing here for its extents and stays with the caller's survivor refusal.
+    fn validate_tensor_permute_contract(
+        &mut self,
+        payload: &MirTensorPermute,
+        source_ty: MirType,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) -> bool {
+        self.require_tensor_type(source_ty, span, "tensor permute receiver is not tensor");
+        self.require_tensor_type(call.return_ty, span, "tensor permute result is not tensor");
+        let (Some(source_element), Some(result_element)) = (
+            self.tensor_or_matrix_element_type(source_ty),
+            self.tensor_or_matrix_element_type(call.return_ty),
+        ) else {
+            return false;
+        };
+        let dims = |ty: MirType| crate::tensor_type::tensor_dims(ty, self.context).ok();
+        let (Some(source_dims), Some(result_dims)) = (dims(source_ty), dims(call.return_ty)) else {
+            return false;
+        };
+        let elements_match = source_element == result_element;
+        if !elements_match {
+            self.errors.push(MirValidationError::with_issue(
+                span,
+                TENSOR_PERMUTE_MISMATCH,
+                "tensor permute result shape or element does not match the mapped source",
+            ));
+        }
+        if !source_dims
+            .iter()
+            .chain(&result_dims)
+            .all(|dim| matches!(dim, crate::tensor_type::Dim::Literal(_)))
+        {
+            // A dynamic shape carries no comparable extents; the survivor refusal owns it.
+            return false;
+        }
+        let axes = payload.as_slice();
+        let dims_match = source_dims.len() == axes.len()
+            && result_dims.len() == axes.len()
+            && axes
+                .iter()
+                .enumerate()
+                .all(|(index, &axis)| result_dims[index] == source_dims[axis as usize]);
+        if !dims_match {
+            self.errors.push(MirValidationError::with_issue(
+                span,
+                TENSOR_PERMUTE_MISMATCH,
+                "tensor permute result shape or element does not match the mapped source",
+            ));
+        }
+        elements_match && dims_match
     }
 }

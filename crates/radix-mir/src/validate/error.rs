@@ -35,6 +35,14 @@ pub const DEFERRED_VECTOR_OP_SURVIVED: &str = "deferred_vector_op_survived";
 /// types are otherwise valid.
 pub const UNCONSUMED_PERMUTE_STAGING: &str = "unconsumed_permute_staging";
 
+/// Explicit issue identifying a [`crate::MirIntrinsic::TensorPermute`] whose result shape or
+/// element type disagrees with the mapped source extents.
+///
+/// A permute view keeps the source's extents, reordered by its axis map, and its element type;
+/// validation compares the literal dims and elements of receiver and result and uses this
+/// identity rather than deriving an issue from diagnostic wording.
+pub const TENSOR_PERMUTE_MISMATCH: &str = "tensor_permute_mismatch";
+
 /// One accumulated structural or type-contract failure in MIR validation.
 ///
 /// This is diagnostic data, not a rendered user diagnostic or an implementation of

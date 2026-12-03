@@ -5,7 +5,8 @@
 //! view as storage: the product can read the parameter's physical `[N, K]` buffer out-major. This
 //! module decides when that holds, so the plan mapping, the ABI and the emitters agree on one
 //! kernel with one matmul recipe instead of a transpose launch into a temporary followed by the
-//! product.
+//! product. A rank-2 `TensorPermute` with the `[1, 0]` swap map is the same view statement and
+//! rides the product under the same rules; any other permutation map stays a survivor.
 //!
 //! A transpose is resident when all of these hold:
 //! - it reads an unwritten kernel parameter, or a statically shaped local with one preceding
@@ -70,19 +71,23 @@ impl ResidentTranspose {
         operand_slot(operand) == Some(self.view_slot())
     }
 
-    /// Whether `statement` is this view's transpose call or its forwarding copy: both emit
-    /// nothing once the product reads the parameter in place.
+    /// Whether `statement` is this view's transpose or permute call, or its forwarding copy:
+    /// both emit nothing once the product reads the parameter in place.
     #[must_use]
     pub fn is_view_statement(&self, statement: &MirStatement) -> bool {
         match &statement.kind {
             MirStatementKind::RuntimeCall {
                 destination: Some(destination),
-                call:
-                    MirRuntimeCall {
-                        intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorTranspose),
-                        ..
-                    },
-            } => destination.projections.is_empty() && destination.base == self.destination_slot(),
+                call: MirRuntimeCall { intrinsic, .. },
+            } => {
+                destination.projections.is_empty()
+                    && destination.base == self.destination_slot()
+                    && match intrinsic {
+                        MirIntrinsic::Collection(MirCollectionOp::TensorTranspose) => true,
+                        MirIntrinsic::TensorPermute(map) => map.as_slice() == [1, 0],
+                        _ => false,
+                    }
+            }
             MirStatementKind::Assign { place, value } => {
                 self.local.is_some_and(|local| {
                     place.projections.is_empty()
@@ -195,24 +200,29 @@ pub fn is_resident_transpose_statement(
         .any(|resident| resident.is_view_statement(statement))
 }
 
-/// The structural part of the test for one transpose call: an unwritten parameter or a single-definition computed source,
-/// an unprojected temp or local result, and at most one forward into a local nothing else writes.
+/// The structural part of the test for one transpose or permute-swap call: an unwritten parameter
+/// or a single-definition computed source, an unprojected temp or local result, and at most one
+/// forward into a local nothing else writes.
 fn resident_candidate(
     function: &MirFunction,
     statement: &MirStatement,
 ) -> Option<ResidentTranspose> {
     let MirStatementKind::RuntimeCall {
         destination: Some(destination),
-        call:
-            MirRuntimeCall {
-                intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorTranspose),
-                args,
-                ..
-            },
+        call: MirRuntimeCall {
+            intrinsic, args, ..
+        },
     } = &statement.kind
     else {
         return None;
     };
+    // The view call is a transpose, or a rank-2 `[1, 0]` permute swap: both name the
+    // out-major read of the source buffer. Every other permutation map keeps its own recipe.
+    match intrinsic {
+        MirIntrinsic::Collection(MirCollectionOp::TensorTranspose) => {}
+        MirIntrinsic::TensorPermute(map) if map.as_slice() == [1, 0] => {}
+        _ => return None,
+    }
     if !destination.projections.is_empty() {
         return None;
     }
