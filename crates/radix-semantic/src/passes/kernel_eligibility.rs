@@ -502,6 +502,40 @@ pub fn scalar_f32_helpers(
     selected
 }
 
+/// Select the explicitly pure-static portion of the scalar-f32 proof domain.
+///
+/// This is a conservative building block, not the wider pure-static contract: it does not
+/// admit bit, vector, or nominal signatures. Dependencies must also carry both marks.
+#[must_use]
+pub fn pure_static_scalar_f32_helpers(
+    hir: &HirModule,
+    types: &TypeTable,
+    report: &KernelEligibilityReport,
+) -> FxHashSet<DefId> {
+    let mut selected = scalar_f32_helpers(hir, types, report);
+    let known: FxHashSet<_> = hir
+        .items
+        .iter()
+        .filter_map(|item| {
+            if let HirItemKind::Function(function) = &item.kind {
+                if !function.is_pure || !function.is_static {
+                    selected.remove(&item.def_id);
+                }
+                Some(item.def_id)
+            } else {
+                None
+            }
+        })
+        .collect();
+    close_dependency_candidates(&mut selected, &known, |id| {
+        report
+            .get(id)
+            .map(|row| row.dependencies.clone())
+            .unwrap_or_default()
+    });
+    selected
+}
+
 /// Work counters for testing closure complexity without timing-dependent assertions.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 // WHY: the shared `checks` postfix names one family of counters; dropping it

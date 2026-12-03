@@ -1,7 +1,7 @@
 //! Bounded proof cases, including unknown graph edges and immutable input HIR.
 use super::kernel_eligibility::{
     EligibilityReason, EligibilityStatus, FunctionEligibility, KernelEligibilityReport, infer,
-    scalar_f32_helpers,
+    pure_static_scalar_f32_helpers, scalar_f32_helpers,
 };
 use crate::test_support::{AnalyzedFixture, analyze_ok_la, analyze_source_la};
 use radix_hir::{HirExpressionKind, HirItemKind, HirStatementKind};
@@ -148,6 +148,38 @@ functio unused(f32 x) → f32 { redde -x }
         scalar_f32_helpers(fixture.hir.as_ref().expect("hir"), &fixture.types, &proof).len(),
         4
     );
+}
+
+#[test]
+fn pure_static_scalar_helpers_require_both_explicit_marks() {
+    let fixture = analyze_ok_la(
+        r"
+functio both(f32 x) purus generis → f32 { redde x * x }
+functio pure_only(f32 x) purus → f32 { redde x * x }
+functio static_only(f32 x) generis → f32 { redde x * x }
+functio neither(f32 x) → f32 { redde x * x }
+functio chain(f32 x) purus generis → f32 { redde both(x) }
+functio inferred_leaf(f32 x) → f32 { redde -x }
+functio inferred_chain(f32 x) purus generis → f32 { redde inferred_leaf(x) }
+",
+    );
+    let proof = report(&fixture);
+    let selected =
+        pure_static_scalar_f32_helpers(fixture.hir.as_ref().expect("hir"), &fixture.types, &proof);
+    let names: Vec<_> = fixture
+        .hir
+        .as_ref()
+        .expect("hir")
+        .items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            HirItemKind::Function(function) if selected.contains(&item.def_id) => {
+                Some(fixture.interner.resolve(function.name))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(names, ["both", "chain"]);
 }
 
 #[test]
