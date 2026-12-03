@@ -1600,11 +1600,8 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         SameAsReceiver,
         collection Fma
     ),
-    // The logistic activation composes existing scalar ops, like SiLU on tensors: its
-    // special MIR expansion is why CodegenOnly is not a support verdict.
+    // These activations compose existing scalar ops in MIR, so CodegenOnly is not a support verdict.
     intrinsic!(Float, "sigmoid", 0, &[], SameAsReceiver, CodegenOnly),
-    // GELU and SiLU compose existing scalar ops on host and device, matching the tensor
-    // activation formulas; their special MIR expansion is why CodegenOnly is not a support verdict.
     intrinsic!(Float, "gelu", 0, &[], SameAsReceiver, CodegenOnly),
     intrinsic!(Float, "silu", 0, &[], SameAsReceiver, CodegenOnly),
     // Linear interpolation composes `a + (b - a) * t` in MIR lowering, like SiLU.
