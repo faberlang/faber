@@ -28,3 +28,22 @@ fn rank_two_shifted_result_displays_as_flat_row_major_cells() {
         );
     }
 }
+
+#[test]
+fn declared_float_width_display_distinguishes_integral_and_fractional_cells() {
+    use super::display_float_at_width;
+    use radix_types::NumericWidth;
+
+    let f32_width = Some(NumericWidth::F32);
+    assert_eq!(display_float_at_width(-1.0, f32_width), "-1.0");
+    assert_eq!(display_float_at_width(2.0, f32_width), "2.0");
+    assert_eq!(
+        display_float_at_width(0.761_594_155_955_764_9, f32_width),
+        "0.7615942"
+    );
+    assert_eq!(
+        display_float_at_width(-1.0, Some(NumericWidth::F64)),
+        "-1.0"
+    );
+    assert_eq!(display_float_at_width(2.0, None), "2.0");
+}
