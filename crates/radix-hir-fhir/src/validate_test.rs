@@ -3263,3 +3263,43 @@ fn discard_type_site_requires_a_typed_witness() {
         }
     ));
 }
+
+#[test]
+fn symbolic_integer_width_indices_round_trip_and_reject_dangling() {
+    for signed in [true, false] {
+        let mut types = TypeTable::new();
+        let width = types.intern_index(IndexExpr::Param(Symbol(1)));
+        let ty = if signed {
+            types.symbolic_signed(width)
+        } else {
+            types.symbolic_unsigned(width)
+        };
+        let mut artifact = stub_artifact();
+        artifact.types = types.snapshot();
+        let restored = decode(&encode(&artifact).expect("encode")).expect("valid width");
+        let table = TypeTable::from_snapshot(restored.types).expect("restore");
+        assert_eq!(table.get(ty), types.get(ty));
+
+        let bad = radix_types::IndexId(99_999);
+        let malformed = if signed {
+            Type::SymbolicSigned { width: bad }
+        } else {
+            Type::SymbolicUnsigned { width: bad }
+        };
+        let mut types = TypeTable::new();
+        types.intern(malformed);
+        artifact.types = types.snapshot();
+        let err = decode(&encode(&artifact).expect("encode malformed"))
+            .expect_err("dangling symbolic width must fail closed");
+        assert!(
+            matches!(
+                err,
+                crate::error::HirArtifactError::DanglingIndex {
+                    kind: "IndexId",
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+    }
+}

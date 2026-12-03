@@ -30,6 +30,8 @@ impl KeywordSurface for LaSurface {
         match kind {
             TypeBindingKind::Primitive(Primitive::Int) => "numerus",
             TypeBindingKind::Primitive(Primitive::Float) => "fractus",
+            TypeBindingKind::ParamSigned => "signatus",
+            TypeBindingKind::ParamUnsigned => "insignatus",
             TypeBindingKind::Primitive(Primitive::String) => "textus",
             TypeBindingKind::Primitive(Primitive::Bytes) => "octeti",
             TypeBindingKind::Ratio => "ratio",
@@ -705,4 +707,30 @@ fn generate_builds_the_type_site_index_from_presentation() {
         .generate(&hir, &empty, &LaSurface)
         .expect("empty program must emit");
     assert!(fresh.presentation.authored_type_forms.is_empty());
+}
+
+#[test]
+fn symbolic_integer_forms_and_fallback_use_integer_heads() {
+    let mut fx = fixture();
+    let name = fx.interner.intern("W");
+    let width = fx.types.intern_index(IndexExpr::Param(name));
+    let signed = fx.types.symbolic_signed(width);
+    let unsigned = fx.types.symbolic_unsigned(width);
+    for (ty, expected) in [(signed, "signatus[W]"), (unsigned, "insignatus[W]")] {
+        let site = declared_site(1);
+        let form = semantic_form(TypeFormLevel::LONG, ty, Vec::new());
+        let codegen = codegen_with_forms(&fx, vec![(site.clone(), form)]);
+        assert_eq!(render_at(&codegen, &site, ty, &LaSurface), expected);
+        assert_eq!(
+            render_at(&codegen, &declared_site(2), ty, &LaSurface),
+            expected
+        );
+        let malformed = semantic_form(TypeFormLevel::LONG, ty, vec![HirTypeFormArg::Size(width)]);
+        let codegen = codegen_with_forms(&fx, vec![(site.clone(), malformed)]);
+        assert!(
+            codegen
+                .type_to_faber_at(&site, ty, &FxHashMap::default(), &LaSurface)
+                .is_err()
+        );
+    }
 }

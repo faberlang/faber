@@ -84,3 +84,27 @@ fn complex_gate_formats_param_float_component_in_diagnostic() {
         );
     }
 }
+
+#[test]
+fn complex_gate_formats_symbolic_integer_components() {
+    for (signed, expected) in [
+        (true, "complex<signed[W]>"),
+        (false, "complex<unsigned[W]>"),
+    ] {
+        let mut types = TypeTable::new();
+        let width = types.intern_index(radix_types::IndexExpr::Param(radix_lexer::Symbol(0)));
+        let elem = if signed {
+            types.symbolic_signed(width)
+        } else {
+            types.symbolic_unsigned(width)
+        };
+        types.complex(elem);
+        let err = reject_complex_type(&types, Target::HirRust).expect_err("rust refuses complex");
+        assert!(
+            err.args
+                .iter()
+                .any(|arg| arg.name == "type" && arg.value == expected)
+        );
+        assert!(crate::param_float_gate::reject_param_float_type(&types, Target::HirRust).is_ok());
+    }
+}

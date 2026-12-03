@@ -147,6 +147,8 @@ fn parameterized_integer_widths_round_trip_through_image_codecs() {
 fn symbolic_integer_and_bare_primitive_types_round_trip_through_image_codecs() {
     use radix_types::{IndexExpr, Primitive, Type};
 
+    const { assert!(crate::schema::PACKAGE_MIR_ARTIFACT_VERSION >= 18) };
+
     let mut table = TypeTable::new();
     let width_param = table.intern_index(IndexExpr::Param(radix_lexer::Symbol(77)));
     let sym_signed = table.symbolic_signed(width_param);

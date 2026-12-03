@@ -46,6 +46,8 @@ fn complex_spelling(types: &TypeTable, elem: radix_types::TypeId) -> String {
             format!("complex<{}>", format.format_spelling("float"))
         }
         Type::SymbolicFloat { .. } => "complex<float[S, E, M]>".to_owned(),
+        Type::SymbolicSigned { .. } => "complex<signed[W]>".to_owned(),
+        Type::SymbolicUnsigned { .. } => "complex<unsigned[W]>".to_owned(),
         _ => "complex<T>".to_owned(),
     }
 }
