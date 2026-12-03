@@ -227,10 +227,16 @@ fn assert_list_bracket_constructor_accepted(source: &str) {
     let session = crate::driver::Session::new(crate::driver::Config::default().with_latin_locale());
     let analyzed = crate::driver::analyze_source(&session, "test.fab", source, AnalyzeRequest::default())
         .unwrap_or_else(|diags| panic!("expected the stated bracket constructor to be accepted, got: {diags:?}"));
+    // `nota` is a ruled deprecation (W0064); these cases assert the stated
+    // bracket constructor is accepted, so they ignore that warning.
+    let unexpected: Vec<_> = analyzed
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.diagnostic_id != Some(DiagnosticId::IoFormDeprecated))
+        .collect();
     assert!(
-        analyzed.diagnostics.is_empty(),
-        "expected no diagnostics for the stated bracket constructor, got: {:?}",
-        analyzed.diagnostics
+        unexpected.is_empty(),
+        "expected no diagnostics for the stated bracket constructor, got: {unexpected:?}"
     );
 }
 
