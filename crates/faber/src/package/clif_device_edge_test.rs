@@ -1168,3 +1168,160 @@ fn limes_edge_symbols_are_served_by_the_bridge() {
         assert!(!entries[0].1.is_null());
     }
 }
+
+/// A record row's struct identity for `tensor_set` comes from the backing layout: a
+/// custom-edge view over a record tensor must refuse the write through the interpreter's
+/// own invalid-index trap without resolving the policy, whose remap would reenter the
+/// borrowed bridge. Runs in a child because the refusal is a run-ending trap.
+#[test]
+fn record_set_on_a_custom_edge_view_refuses_without_resolving_the_policy() {
+    const CHILD: &str = "FABER_EDGE_RECORD_SET_VIEW";
+    if std::env::var(CHILD).is_ok() {
+        run_record_set_view_child();
+        panic!("a tensor_set on a custom edge view must trap");
+    }
+    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+        .args([
+            "--exact",
+            &format!(
+                "{}::record_set_on_a_custom_edge_view_refuses_without_resolving_the_policy",
+                module_path!().split_once("::").expect("crate module").1
+            ),
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .expect("run record set child");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success(),
+        "the set must end the run: {stderr}"
+    );
+    assert!(
+        !stderr.contains("panicked"),
+        "the set must refuse from the backing layout, not resolve the policy: {stderr}"
+    );
+    assert_eq!(
+        stderr.lines().collect::<Vec<_>>(),
+        vec!["error: tensor set invalid index"],
+        "the interpreter's invalid-index trap: {stderr:?}"
+    );
+}
+
+/// Build a two-row record tensor, resolve a custom edge policy over a shifted view, and
+/// `tensor_set` one row through the view. The policy's remap panics: the set must take the
+/// row identity from the backing layout and never call it, so the run ends in the trap.
+fn run_record_set_view_child() {
+    use radix::module::lexer::{Interner, Span};
+    use radix_mir::{MirValidationContext, ValidatedMir};
+    use radix_types::{IndexExpr, NumericWidth};
+
+    unsafe extern "C" fn remap(
+        _arena: *const Arena,
+        _env: i64,
+        _receiver: i64,
+        _coord: i64,
+    ) -> i64 {
+        panic!("a tensor_set must not resolve the custom edge policy");
+    }
+
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live root arena.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        let mut types = radix_types::TypeTable::new();
+        let integer16 = types.sized_numeric(radix_types::Primitive::Int, NumericWidth::I16);
+        let integer8 = types.sized_numeric(radix_types::Primitive::Int, NumericWidth::I8);
+        let four = types.intern_index(IndexExpr::Literal(4));
+        let array = types.bounded_array(integer8, four);
+        let def = radix_types::DefId(9813);
+        let record_ty = types.intern(radix_types::Type::Struct(def));
+        let two = types.intern_index(IndexExpr::Literal(2));
+        let tensor_type = types.intern(radix_types::Type::Tensor(record_ty, two));
+        let void = types.primitive(radix_types::Primitive::Void);
+        let mut interner = Interner::new();
+        let n = interner.intern("n");
+        let values = interner.intern("values");
+        let mut context = MirValidationContext::new(&types);
+        context.struct_fields.insert(
+            def,
+            handroll::FxHashMap::from_iter([
+                (n, radix_mir::MirType::semantic(integer16)),
+                (values, radix_mir::MirType::semantic(array)),
+            ]),
+        );
+        context.struct_field_order.insert(def, vec![n, values]);
+        let program = radix_mir::MirProgram {
+            functions: vec![radix_mir::MirFunction {
+                id: radix_mir::MirFunctionId(0),
+                source: None,
+                name: None,
+                params: vec![radix_mir::MirParam {
+                    local: radix_mir::MirLocalId(0),
+                    name: None,
+                    ty: radix_mir::MirType::semantic(tensor_type),
+                    mode: radix_mir::MirParamMode::Owned,
+                    span: Span::default(),
+                }],
+                locals: vec![],
+                temps: vec![],
+                blocks: vec![radix_mir::MirBlock {
+                    id: radix_mir::MirBlockId(0),
+                    statements: vec![],
+                    terminator: radix_mir::MirTerminator {
+                        kind: radix_mir::MirTerminatorKind::Return(None),
+                        span: Span::default(),
+                    },
+                    span: Span::default(),
+                }],
+                return_ty: radix_mir::MirType::semantic(void),
+                error_ty: None,
+                is_async: false,
+                is_generator: false,
+                shader_stage: None,
+                span: Span::default(),
+            }],
+        };
+        let validated = ValidatedMir::new(program, context).expect("valid record tensor MIR");
+        let (record_layouts, record_cells) = record_tensor_specs(&validated, &interner);
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("tensor-edge-record-set-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        BRIDGE.with(|bridge| {
+            let mut bridge = bridge.borrow_mut();
+            let state = bridge.as_mut().expect("bridge installed");
+            state.value_specs.record_layouts = record_layouts;
+            state.value_specs.record_cells = record_cells;
+        });
+
+        let bytes = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        let shape = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        let row0 = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        let row1 = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        unsafe {
+            for byte in [1, 0, 1, 2, 3, 4, 5, 0, 5, 6, 7, 8] {
+                push_cell(arena, bytes, abi::TAG_INT as i32, i64::from(byte));
+            }
+            push_cell(arena, shape, abi::TAG_INT as i32, 2);
+            push_cell(arena, row0, abi::TAG_INT as i32, 0);
+            push_cell(arena, row1, abi::TAG_INT as i32, 1);
+            let tensor = tensor_from_record_bytes(arena, bytes, shape, i64::from(record_ty.0));
+            assert_ne!(tensor, 0);
+            let shift_list = faber_rt_clif::__faber_clif_v1_list_new(arena);
+            push_cell(arena, shift_list, abi::TAG_INT as i32, 1);
+            let shifted = tensor_shift(arena, tensor, shift_list);
+            let resolved =
+                tensor_limes_custom(arena, shifted, tensor, remap as *const u8, std::ptr::null());
+            // A row the source still owns: getting it touches no edge view.
+            let record = tensor_get(arena, tensor, row1);
+            // The set itself must refuse from the backing layout without resolving the policy.
+            tensor_set(arena, resolved, row0, abi::TAG_STRUCT as i32, record);
+            panic!("the set must trap on a custom edge view");
+        }
+    }
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
