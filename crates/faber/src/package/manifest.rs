@@ -1042,7 +1042,7 @@ pub(crate) fn manifest_device_inputs(
 ///
 /// Unknown manifest fields are rejected by the manifest structs so spelling
 /// mistakes become diagnostics rather than silently ignored configuration. Success proves
-/// deserialization and absence of `[device] backend`, not semantic or cross-field validity;
+/// deserialization and absence of retired `[device] backend` and `steps` keys, not semantic or cross-field validity;
 /// the package loader calls `validate_manifest` separately. Reads only the named file and
 /// performs no discovery, path normalization, pack loading, or device admission.
 ///

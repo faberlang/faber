@@ -1393,6 +1393,12 @@ steps = {value}
             Some(DiagnosticId::PackageDeviceStepsRetired),
             "value: {value}"
         );
+        assert_eq!(err.code, Some("E1782"), "value: {value}");
+        assert_eq!(
+            err.file,
+            manifest_path.display().to_string(),
+            "value: {value}"
+        );
     }
 }
 
