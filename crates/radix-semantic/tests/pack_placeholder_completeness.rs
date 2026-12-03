@@ -21,11 +21,20 @@ const SUPPLIED: &[(DiagnosticId, &[&str])] = &[
     // radix-semantic typecheck/control.rs: a dead union type-test member reports
     // the rendered tested type and union display.
     (DiagnosticId::WarnTypeTestMemberAbsent, &["type", "union"]),
+    (
+        DiagnosticId::WarnTypeTestMemberAbsent023,
+        &["type", "union"],
+    ),
     // radix-semantic typecheck/call.rs: union access/member lookup warnings
     // report the union head, and shadowed-method warnings also report method.
     (DiagnosticId::WarnUnionNoCommonMembers, &["union"]),
+    (DiagnosticId::WarnUnionNoCommonMembers025, &["union"]),
     (
         DiagnosticId::WarnUnionMethodSignatureShadowed,
+        &["method", "union"],
+    ),
+    (
+        DiagnosticId::WarnUnionMethodSignatureShadowed026,
         &["method", "union"],
     ),
     // radix-semantic visibility_annotation.rs and passes/leading_underscore.rs
@@ -37,6 +46,10 @@ const SUPPLIED: &[(DiagnosticId, &[&str])] = &[
     // radix-semantic kernel_legality.rs: the positional lane parameter and kernel.
     (
         DiagnosticId::WarnPositionalLaneParam,
+        &["parameter", "kernel"],
+    ),
+    (
+        DiagnosticId::WarnPositionalLaneParam032,
         &["parameter", "kernel"],
     ),
     // radix-parser stmt.rs: missing_block_error
@@ -100,6 +113,7 @@ const SUPPLIED: &[(DiagnosticId, &[&str])] = &[
     ),
     // batch_sync::read supplies the read binding and the kernel whose launch it synchronizes.
     (DiagnosticId::WarnBatchHostSync, &["tensor", "kernel"]),
+    (DiagnosticId::WarnBatchHostSync038, &["tensor", "kernel"]),
 ];
 
 /// Known mismatches that are not fixable inside this unit's write scope.
