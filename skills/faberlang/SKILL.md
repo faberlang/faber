@@ -101,7 +101,6 @@ the root, and clippy pedantic is denied workspace-wide.
 | `radix-hir` | HIR nodes and visitors |
 | `radix-mir`, `radix-mir-lower` | MIR model and validation; HIR to MIR lowering |
 | `radix-mir-interpreter` | the in-process MIR interpreter behind `faber run --device interpreter` (`faber test` runs on the Cranelift JIT, one process per case); its program-execution gate is closed for every other command |
-| `radix-mir-fmir` | the portable MIR package image codec (FMIR) the package artifact and device sections encode against; no CLI target reaches it |
 | `radix-hir-fhir` | the portable analyzed-HIR artifact (FHIR) |
 | `radix-hir-faber` | the HIR-backed Faber source emitter used by `format` and `convert` |
 | `radix-hir-rust`, `radix-hir-ts`, `radix-hir-go`, `radix-hir-swift`, `radix-hir-python`, `radix-hir-haskell`, `radix-hir-odin`, `radix-hir-cobol`, `radix-hir-pascal`, `radix-hir-fortran`, `radix-hir-c` | HIR source emitters for the listed target languages |
