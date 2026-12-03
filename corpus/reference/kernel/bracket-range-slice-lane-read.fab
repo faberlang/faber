@@ -38,7 +38,7 @@ main {
 
     for exclusive 4 let i {
         for exclusive 8 let j {
-            src[[i, j]] ← (i * 8 + j) ↦ f32
+            src[[i, j]] ← (i ↦ f32) * 8.0 + (j ↦ f32)
         }
     }
 
