@@ -55,10 +55,11 @@ pub fn is_elementwise_collection_op(op: MirCollectionOp) -> bool {
             | MirCollectionOp::TensorGelu
             // Only math functions with elementwise emitter support are plannable.
             // The fusion planner (`named_elementwise_op`) remains fail-closed on
-            // ops outside Sqrt/Exp (Sin/Cos precedent).
+            // ops outside Sqrt/Exp/Tanh (Sin/Cos precedent).
             | MirCollectionOp::TensorMath(
                 MirMathFunction::Sqrt
                     | MirMathFunction::Exp
+                    | MirMathFunction::Tanh
                     | MirMathFunction::Sin
                     | MirMathFunction::Cos
                     | MirMathFunction::Sign
