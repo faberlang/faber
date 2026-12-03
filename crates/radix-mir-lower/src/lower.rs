@@ -4014,6 +4014,10 @@ mod return_shape_test;
 mod range_lockstep_pipeline_test;
 
 #[cfg(test)]
+#[path = "lower/range_head_nest_cases_test.rs"]
+mod range_head_nest_cases_test;
+
+#[cfg(test)]
 #[path = "lower/failable_copy_test.rs"]
 mod failable_copy_test;
 
