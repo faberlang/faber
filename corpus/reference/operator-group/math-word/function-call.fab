@@ -1,11 +1,11 @@
 +++ toml
 embed = true
 locale = "en"
-term = "math-word-shadow-function-call"
+term = "math-word-shadow-function-method"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "call_expr", "expression", "literal", "redde_stmt"]
 category = "arithmetic"
-summary = "A user function named like a math word is called as a binding."
-syntax = "fn abs(…) / abs(1.0) — accepted"
+summary = "A built-in math method remains available when a function shadows its name."
+syntax = "fn abs(…) / value.abs() — accepted"
 related = ["math-word"]
 
 +++ faber
@@ -14,7 +14,8 @@ fn abs(f64 value) → f64 {
 }
 
 main {
-    print abs(1.0)
+    let f64 value ← -2.0
+    print value.abs()
 }
 
 +++ text stdout
