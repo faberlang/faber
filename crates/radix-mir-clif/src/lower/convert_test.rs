@@ -2421,10 +2421,15 @@ fn tensor_byte_encoding_uses_semantic_width_not_the_host_backing_width() {
         let element = table.sized_numeric(primitive, width);
         let tensor = table.intern(Type::Tensor(element, shape));
         let plan = super::tensor_bytes_conversion(&table, tensor, bytes).expect("byte codec");
-        assert_eq!(plan.element, element);
-        assert_eq!(plan.bytes, byte_width);
-        assert_eq!(plan.float, float);
-        assert_eq!(plan.wide, byte_width > 1);
+        assert_eq!(
+            plan,
+            super::TensorBytes::Dense {
+                element,
+                bytes: byte_width,
+                float,
+                wide: byte_width > 1
+            }
+        );
     }
     let bf16 = table.sized_numeric(Primitive::Float, NumericWidth::BF16);
     let tensor = table.intern(Type::Tensor(bf16, shape));
@@ -3367,4 +3372,65 @@ fn bits_assign_into_signed_bits_slot_sign_extends() {
         0
     );
     assert_eq!(out, [abi::TAG_INT, -1]);
+}
+
+#[test]
+fn packed_image_conversion_classifiers() {
+    let mut table = TypeTable::new();
+    let byte = table.bits(BitsWidth::B8);
+    let bytes = table.array(byte);
+    let length = table.intern_index(radix_types::IndexExpr::Literal(4));
+    let bounded = table.bounded_array(byte, length);
+    let view = table.reference(radix_types::SemanticMutability::Immutable, bounded);
+    let shape = table.intern_index(radix_types::IndexExpr::Tuple(vec![length]));
+    for (element, bits, signed) in [
+        (
+            table.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(4)),
+            4,
+            false,
+        ),
+        (
+            table.sized_numeric(Primitive::Int, NumericWidth::SignedBits(5)),
+            5,
+            true,
+        ),
+        (table.bits(BitsWidth::Width(3)), 3, false),
+    ] {
+        let alias = table.intern(Type::Alias(radix_hir::DefId(991), element));
+        let tensor = table.intern(Type::Tensor(alias, shape));
+        assert_eq!(
+            super::tensor_bytes_conversion(&table, tensor, bytes),
+            Some(super::TensorBytes::Packed { bits, signed })
+        );
+        assert_eq!(
+            super::bytes_tensor_conversion(&table, bytes, tensor),
+            Some(super::BytesTensor::Packed { bits, signed })
+        );
+        assert!(super::bytes_view_tensor_conversion(&table, view, tensor).is_none());
+    }
+    let float = table.sized_numeric(
+        Primitive::Float,
+        NumericWidth::FloatBits(radix_types::FloatFormat::new(true, 4, 3).unwrap()),
+    );
+    let tensor = table.intern(Type::Tensor(float, shape));
+    assert!(super::tensor_bytes_conversion(&table, tensor, bytes).is_none());
+    assert!(super::bytes_tensor_conversion(&table, bytes, tensor).is_none());
+    let dense = table.sized_numeric(Primitive::Int, NumericWidth::U16);
+    let tensor = table.intern(Type::Tensor(dense, shape));
+    assert_eq!(
+        super::tensor_bytes_conversion(&table, tensor, bytes),
+        Some(super::TensorBytes::Dense {
+            element: dense,
+            bytes: 2,
+            float: false,
+            wide: true
+        })
+    );
+    assert_eq!(
+        super::bytes_tensor_conversion(&table, bytes, tensor),
+        Some(super::BytesTensor::Dense {
+            kind: abi::device::TENSOR_KIND_U16,
+            wide: true
+        })
+    );
 }

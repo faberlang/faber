@@ -3540,6 +3540,7 @@ pub mod device {
             TENSOR_FILL_ROW.name,
             TENSOR_EMPTY.name,
             TENSOR_FROM_BYTES.name,
+            PACKED_TENSOR_FROM_BYTES.name,
             TENSOR_FROM_RECORD_BYTES.name,
             TENSOR_FROM_FLAT.name,
             TENSOR_FROM_FLAT_LANES.name,

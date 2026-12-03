@@ -6888,3 +6888,84 @@ fn verifier_decline_names_function_and_id() {
         );
     }
 }
+
+#[test]
+fn packed_image_conversions_lower_and_require_byte_order() {
+    let mut types = TypeTable::new();
+    let extent = types.intern_index(IndexExpr::Literal(4));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![extent]));
+    let element = types.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(6));
+    let tensor = MirType::semantic(types.intern(Type::Tensor(element, shape)));
+    let byte = types.bits(BitsWidth::B8);
+    let bytes = MirType::semantic(types.array(byte));
+    let mut interner = Interner::new();
+    let le = interner.intern("le");
+    let be = interner.intern("be");
+    for (source, target, symbol, missing) in [
+        (
+            tensor,
+            bytes,
+            crate::abi::device::PACKED_TENSOR_TO_BYTES.name,
+            "tensor byte conversion without a byte order",
+        ),
+        (
+            bytes,
+            tensor,
+            crate::abi::device::PACKED_TENSOR_FROM_BYTES.name,
+            "tensor from bytes without a byte order",
+        ),
+    ] {
+        for hint in [None, Some(le), Some(be)] {
+            let program = single_function(FunctionShape {
+                params: Vec::new(),
+                locals: vec![local(0, source), local(1, target)],
+                temps: Vec::new(),
+                statements: vec![runtime_call(
+                    MirIntrinsic::Convert(MirConversion {
+                        store: None,
+                        flavor: MirConversionFlavor::Runtime,
+                        source_ty: source,
+                        target_ty: target,
+                        params: hint.into_iter().collect(),
+                        recovery: None,
+                        recovery_block: None,
+                        struct_defaults: Vec::new(),
+                    }),
+                    vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                    Some(MirPlace::local(MirLocalId(1))),
+                    target,
+                )],
+                terminator: MirTerminatorKind::Return(None),
+                return_ty: ty(&types, Primitive::Void),
+                error_ty: None,
+                is_async: false,
+                is_generator: false,
+            });
+            let route = crate::capability::DeviceRoute::default();
+            let verdict =
+                crate::capability::classify_with_types_and_device(&program, &types, &route);
+            assert!(verdict.is_capable(), "packed image capability: {verdict:?}");
+            let structs = StructMeta::default();
+            let input = ProgramInput {
+                structs: &structs,
+                program: &program,
+                types: &types,
+                interner: &interner,
+                entry: Some(MirFunctionId(0)),
+                tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+                cli_help: None,
+                device: None,
+            };
+            match hint {
+                Some(_) => {
+                    let object = lower_program(&input).expect("packed image conversion lowers");
+                    assert!(names(&object, symbol));
+                    if source == bytes {
+                        assert!(names(&object, trap_text::BYTES_TENSOR_LENGTH_MISMATCH));
+                    }
+                }
+                None => assert_eq!(lower_program(&input).unwrap_err().shape, missing),
+            }
+        }
+    }
+}

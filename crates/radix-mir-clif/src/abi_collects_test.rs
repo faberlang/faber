@@ -1,4 +1,4 @@
-//! The catalogue's slot-allocating packed view entries report that they collect.
+//! The catalogue's slot-allocating packed entries report that they collect.
 //!
 //! `runtime/clif` registers a packed view through `register_packed`, which calls
 //! `collect_if_due` before it takes the new handle (`runtime/clif/src/tensor.rs`), exactly
@@ -9,8 +9,9 @@
 use super::*;
 
 #[test]
-fn packed_view_exports_that_register_a_slot_report_collection() {
+fn packed_exports_that_register_a_slot_report_collection() {
     for symbol in [
+        &device::PACKED_TENSOR_FROM_BYTES,
         &device::PACKED_TENSOR_RESHAPE,
         &device::PACKED_TENSOR_SLICE,
         &device::PACKED_TENSOR_SLICE_ND,
@@ -24,7 +25,7 @@ fn packed_view_exports_that_register_a_slot_report_collection() {
 }
 
 /// A transposition always ends the run with the repacking trap before the runtime registers a
-/// slot, and the byte/to-bytes conversions never register one, so neither publishes roots.
+/// slot, and byte export never registers one, so neither publishes roots.
 #[test]
 fn packed_view_exports_that_register_no_slot_do_not_report_collection() {
     for symbol in [
