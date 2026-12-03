@@ -248,3 +248,29 @@ functio f<U implet Nominatum>(U a) → numerus { redde a.nomen() }
         &Type::Param(function.type_params[0].name)
     );
 }
+
+#[test]
+fn interface_assoc_size_missing_conformance_reports_name() {
+    test_support::assert_rejects_with_id_and_args_la(
+        "implendum Forma { fixum magnitudo N fixum magnitudo M } genus P implet Forma { fixum numerus N = 3 }",
+        radix_diagnostics::DiagnosticId::ImplementsMissingAssocSize,
+        &[
+            DiagnosticArg::new("genus", "P"),
+            DiagnosticArg::new("contract", "Forma"),
+            DiagnosticArg::new("size", "M"),
+        ],
+    );
+}
+
+#[test]
+fn interface_assoc_size_instance_field_is_not_supply() {
+    test_support::assert_rejects_with_id_and_args_la(
+        "implendum Forma { fixum magnitudo N } genus P implet Forma { varia numerus N }",
+        radix_diagnostics::DiagnosticId::ImplementsMissingAssocSize,
+        &[
+            DiagnosticArg::new("genus", "P"),
+            DiagnosticArg::new("contract", "Forma"),
+            DiagnosticArg::new("size", "N"),
+        ],
+    );
+}

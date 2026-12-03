@@ -221,6 +221,40 @@ impl TypeChecker<'_> {
                 })
                 .unwrap_or_default();
             let contract_name = self.contract_display(contract);
+            let owner_args = [
+                ("genus", genus.clone()),
+                ("contract", contract_name.clone()),
+            ];
+            // Keep the declaration-level refusal until imports and actual size
+            // supplies are supported. This check can already report missing local
+            // requirements, but an ordinary const is not yet distinguishable
+            // from an associated-size supply in the field metadata.
+            let sizes = self
+                .interface_sizes
+                .get(&contract.contract)
+                .cloned()
+                .unwrap_or_default();
+            for name in sizes {
+                let possibly_supplied = self
+                    .structs
+                    .get(&def_id)
+                    .and_then(|info| info.fields.get(&name))
+                    .is_some_and(|field| {
+                        field.modifier == Some(radix_syntax::FieldModifier::Const)
+                    });
+                if !possibly_supplied {
+                    let size = self.interner.map_or_else(
+                        || "?".to_owned(),
+                        |interner| interner.resolve(name).to_owned(),
+                    );
+                    self.error_id_with_args(
+                        SemanticErrorKind::TypeMismatch,
+                        radix_diagnostics::DiagnosticId::ImplementsMissingAssocSize,
+                        span,
+                        &[owner_args[0].clone(), owner_args[1].clone(), ("size", size)],
+                    );
+                }
+            }
             for (name, info) in rows {
                 // Keep fresh substitutions local to one method. Symbols absent
                 // from the owner's argument map must not share newly allocated
@@ -259,8 +293,8 @@ impl TypeChecker<'_> {
                             radix_diagnostics::DiagnosticId::ImplementsMethodSignatureMismatch,
                             span,
                             &[
-                                ("genus", genus.clone()),
-                                ("contract", contract_name.clone()),
+                                owner_args[0].clone(),
+                                owner_args[1].clone(),
                                 ("method", method),
                                 ("expected", expected_text),
                                 ("found", found_text),
