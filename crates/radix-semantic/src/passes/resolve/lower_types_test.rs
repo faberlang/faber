@@ -289,6 +289,52 @@ fn param_int_declarations_are_admitted_by_pipeline() {
 }
 
 #[test]
+fn signed_param_corpus_case_analyzes_clean_at_mir_clif() {
+    let corpus =
+        include_str!("../../../../../corpus/reference/concept/signed-param/signed-param.fab");
+    let source = corpus
+        .split_once("+++ faber\n")
+        .expect("faber section")
+        .1
+        .split_once("\n+++ text stdout")
+        .expect("declared stdout block")
+        .0;
+    let mut config = crate::PassConfig::for_target(crate::Target::MirClif);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("English locale pack"),
+    );
+    let fixture = crate::test_support::analyze_source_with_config(source, config);
+    assert!(fixture.success(), "{:?}", fixture.result.diagnostics);
+    assert!(
+        corpus.contains("\n+++ text stdout\n-3\n9000000000\n-300\n5"),
+        "declared stdout block (-3, 9000000000, -300, 5) must stay pinned"
+    );
+}
+
+#[test]
+fn signed_param_generic_default_unknown_name_still_refused() {
+    let mut config = crate::PassConfig::for_target(crate::Target::MirClif);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("English locale pack"),
+    );
+    let fixture = crate::test_support::analyze_source_with_config(
+        "fn f<signed I = Missing>(I value) → I {\n    return value\n}",
+        config,
+    );
+    let refused = fixture.result.diagnostics.iter().any(|d| {
+        crate::semantic_spec(d.kind).code == "SEM002"
+            && d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnknownType)
+    });
+    assert!(
+        refused,
+        "expected SEM002 unknown_type: {:?}",
+        fixture.result.diagnostics
+    );
+}
+
+#[test]
 fn param_int_admitted_in_latin_generic_defaults_and_schema_columns() {
     for source in [
         "genus Box<T = signatus[8]> { varia T value }",
