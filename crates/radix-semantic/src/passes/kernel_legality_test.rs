@@ -980,6 +980,58 @@ functio k(i32 x) → bivalens {
     }
 }
 
+/// Extract the `+++ faber` block of a committed corpus case so a crate test
+/// drives the same authored `la` body the corpus lane runs.
+fn committed_la_body(case: &str) -> String {
+    let body = case
+        .split_once("+++ faber\n")
+        .expect("corpus case carries a faber block")
+        .1;
+    body.split_once("\n+++ ")
+        .map_or(body, |(source, _)| source)
+        .to_owned()
+}
+
+/// The committed ad-serve `la` body analyzes clean at `Target::MirClif`: the
+/// launched kernel's `requirit n ≻ 0` and the call arguments take the
+/// parameter's sized `i32`, so no value reaches the kernel as unsized `int`
+/// and no SEM008 lowering refusal is reported.
+#[test]
+fn committed_ad_serve_la_kernel_body_is_clean_at_mir_clif() {
+    let source = committed_la_body(include_str!(
+        "../../../../corpus/behavior/ad-serve/a-prelaunch-throw-in-a-launched-kernel-is-the-handlers-error/main.fab"
+    ));
+    let fixture = crate::test_support::analyze_source_for_target_la(&source, Target::MirClif);
+    assert!(
+        fixture.result.success(),
+        "diagnostics: {:?}",
+        fixture.result.diagnostics
+    );
+}
+
+/// A kernel value genuinely written as unsized `numerus` still reports the
+/// SEM008 lowering refusal at `Target::MirClif`.
+#[test]
+fn genuinely_unsized_int_kernel_still_reports_sem008_at_mir_clif() {
+    let source = r"
+@ nucleum
+@ publica
+functio k(numerus x) → vacuum {
+    tacet
+}
+";
+    let fixture = crate::test_support::analyze_source_for_target_la(source, Target::MirClif);
+    let err = fixture
+        .result
+        .diagnostics
+        .iter()
+        .find(|err| err.is_error() && err.diagnostic_id == Some(DiagnosticId::KernelIntNotAllowed))
+        .unwrap_or_else(|| panic!("diagnostics: {:?}", fixture.result.diagnostics));
+    assert_eq!(err.kind, SemanticErrorKind::LoweringError);
+    assert_eq!(crate::semantic_spec(err.kind).code, "SEM008");
+    assert_eq!(arg(err, "site"), Some("parameter"));
+}
+
 /// A kernel may carry its rotary position as a sized integer parameter.
 ///
 /// The rope intrinsic's position slot is a numeric index, so an `i32`

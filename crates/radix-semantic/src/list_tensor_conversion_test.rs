@@ -368,3 +368,57 @@ fn list_tensor_conversion_unresolved_source_ascription_keeps_the_element_carrier
         refused.diagnostics
     );
 }
+
+/// Extract the `+++ faber` block of a committed corpus case so a crate test
+/// drives the same authored `la` body the corpus lane runs.
+fn committed_la_body(case: &str) -> String {
+    let body = case
+        .split_once("+++ faber\n")
+        .expect("corpus case carries a faber block")
+        .1;
+    body.split_once("\n+++ ")
+        .map_or(body, |(source, _)| source)
+        .to_owned()
+}
+
+/// The committed tensor-lift `la` body analyzes clean at `Target::MirClif`:
+/// both rank-two tensors are plain float literals, so the rectangular
+/// classifier admits them and reports no SEM016 conversion refusal.
+#[test]
+fn rectangular_rank_two_literal_accepts_the_committed_la_tensor_lift_body() {
+    let source = committed_la_body(include_str!(
+        "../../../corpus/behavior/tensor-lift/a-wide-scalar-rounds-to-the-element-width-before-the-operation/main.fab"
+    ));
+    let fixture =
+        crate::test_support::analyze_source_for_target_la(&source, radix_target::Target::MirClif);
+    assert!(
+        fixture.result.success(),
+        "diagnostics: {:?}",
+        fixture.result.diagnostics
+    );
+}
+
+/// A negated rank-two leaf is still refused with the SEM016 conversion
+/// refusal (`RectangularListLiteralLeaf`), not admitted by the literal
+/// classifier.
+#[test]
+fn rectangular_rank_two_literal_rejects_a_negated_leaf_at_mir_clif() {
+    let source = "incipit {
+    sit tensor<f32, [2, 2]> highs ← [[0.0, -1.0], [1.5, 1.0]] ↦ tensor<f32, [2, 2]>
+    nota highs.flatten()
+}
+";
+    let fixture =
+        crate::test_support::analyze_source_for_target_la(source, radix_target::Target::MirClif);
+    let err = fixture
+        .result
+        .diagnostics
+        .iter()
+        .find(|err| {
+            err.is_error()
+                && err.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::RectangularListLiteralLeaf)
+        })
+        .unwrap_or_else(|| panic!("diagnostics: {:?}", fixture.result.diagnostics));
+    assert_eq!(crate::semantic_spec(err.kind).code, "SEM016");
+}
