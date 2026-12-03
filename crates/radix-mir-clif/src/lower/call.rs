@@ -3,11 +3,12 @@
 use super::{
     AbiParam, Decline, FuncId, FunctionLower, InstBuilder, IntCC, Linkage, Lowered, MemFlagsData,
     MemberTest, MirBlockId, MirCallee, MirCollectionOp, MirConstant, MirEdgePolicy, MirFunction,
-    MirFunctionId, MirIntrinsic, MirLiftOp, MirLocalId, MirOperand, MirParamMode, MirPlace,
-    MirPlaceBase, MirProviderKind, MirRuntimeCall, MirSermoOp, MirStatementKind, MirTerminatorKind,
-    MirType, Module, ModuleState, NumericWidth, Rep, SemanticMutability, Signature, Slot,
-    StackSlot, StackSlotData, StackSlotKind, TryCallInfo, TryTarget, Type, TypeTable, Value, abi,
-    cranelift_error, member_tests, param_value_type, rep_of, resolve, trap_text, types,
+    MirFunctionId, MirHostLaneCaptureMode, MirHostLaneLaunch, MirIntrinsic, MirLiftOp, MirLocalId,
+    MirOperand, MirParamMode, MirPlace, MirPlaceBase, MirProviderKind, MirRuntimeCall, MirSermoOp,
+    MirStatementKind, MirTerminatorKind, MirType, Module, ModuleState, NumericWidth, Rep,
+    SemanticMutability, Signature, Slot, StackSlot, StackSlotData, StackSlotKind, TryCallInfo,
+    TryTarget, Type, TypeTable, Value, abi, cranelift_error, member_tests, param_value_type,
+    rep_of, resolve, trap_text, types,
 };
 use cranelift_codegen::ir::FuncRef;
 
@@ -1873,16 +1874,158 @@ impl FunctionLower<'_, '_> {
                 self.builder.switch_to_block(dead);
                 Ok(())
             }
-            MirIntrinsic::HostLaneLaunch(_) => Err(crate::lower::decline_not_yet!(
-                "host_lane_launch",
-                "host lane launch"
-            )),
+            MirIntrinsic::HostLaneLaunch(launch) => self.runtime_host_lane_launch(launch, call),
             MirIntrinsic::DeviceBlock(op) => self.device_block_marker(*op),
             _ => Err(crate::lower::decline_not_yet!(
                 "runtime_call",
                 "runtime call"
             )),
         }
+    }
+
+    /// Lower a synchronous host lane launch to one sequential body call per lane.
+    ///
+    /// The extent is read once and clamped to `max(0, extent)`; owned and shared captures are
+    /// snapshotted once before the first lane, while mutable captures keep the caller's place so
+    /// the body's writes are copied back after every lane and remain visible after the launch.
+    /// The lane counter is a scratch temporary redefined from the loop variable each iteration,
+    /// so the body call sees an ordinary operand. Projected reference captures are refused
+    /// because their addresses cannot stay fixed for the launch's lifetime.
+    ///
+    /// # Errors
+    ///
+    /// Missing bodies, failable or generator bodies, projected reference captures, operand
+    /// evaluation failures, and body-call refusals return `Decline` after any partial emission.
+    pub(super) fn runtime_host_lane_launch(
+        &mut self,
+        launch: &MirHostLaneLaunch,
+        call: &MirRuntimeCall,
+    ) -> Lowered<()> {
+        let Some((extent_operand, capture_operands)) = call.args.split_first() else {
+            return Err(Decline::new("host lane extent operand"));
+        };
+        if capture_operands.len() != launch.captures.len() {
+            return Err(Decline::new("host lane capture arity"));
+        }
+        let (lane_ty, capture_tys) = {
+            let body = self
+                .state
+                .input
+                .program
+                .functions
+                .iter()
+                .find(|function| function.id == launch.body)
+                .ok_or_else(|| Decline::new("unknown host lane body"))?;
+            if body.error_ty.is_some() {
+                return Err(crate::lower::decline_not_yet!(
+                    "host_lane_failable_body",
+                    "failable host lane body"
+                ));
+            }
+            if body.is_generator {
+                return Err(crate::lower::decline_not_yet!(
+                    "host_lane_generator_body",
+                    "generator host lane body"
+                ));
+            }
+            let Some((lane, captures)) = body.params.split_first() else {
+                return Err(Decline::new("host lane body signature"));
+            };
+            let tys = captures
+                .iter()
+                .enumerate()
+                .map(|(index, param)| self.state.param_type(launch.body, index + 1, param.ty))
+                .collect::<Vec<_>>();
+            (lane.ty, tys)
+        };
+        let (extent, extent_rep) = self.scalar(extent_operand)?;
+        if extent_rep != Rep::Int {
+            return Err(Decline::new("host lane extent representation"));
+        }
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let extent = self.builder.ins().smax(extent, zero);
+
+        let lane_temp = self.slots.allocate_scratch_temp();
+        self.declare(Slot::Temp(lane_temp), Rep::Int, lane_ty);
+        let mut args = Vec::with_capacity(1 + capture_operands.len());
+        args.push(MirOperand::Temp(lane_temp));
+        for ((mode, operand), ty) in launch
+            .captures
+            .iter()
+            .zip(capture_operands)
+            .zip(capture_tys)
+        {
+            match mode {
+                MirHostLaneCaptureMode::Owned | MirHostLaneCaptureMode::Ref => {
+                    if *mode == MirHostLaneCaptureMode::Ref
+                        && let MirOperand::Place(place) = operand
+                        && !place.projections.is_empty()
+                    {
+                        return Err(crate::lower::decline_not_yet!(
+                            "host_lane_projected_capture",
+                            "projected host lane reference capture"
+                        ));
+                    }
+                    let rep = rep_of(self.state.input.types, ty)?;
+                    let scratch = self.slots.allocate_scratch_temp();
+                    let slot = Slot::Temp(scratch);
+                    self.declare(slot, rep, ty);
+                    let (value, have) = self.scalar_pattern(operand)?;
+                    if rep != Rep::Unit {
+                        let value = self.coerce(value, have, rep)?;
+                        // A wide value crosses as a pointer into the source's stack slot, so
+                        // defining the scratch with it would alias storage a mutable capture can
+                        // overwrite. Copy it into the scratch's own slot once, before the loop.
+                        let value =
+                            self.copy_wide_into_place(&MirPlace::temp(scratch), value, rep)?;
+                        let (variable, _) = self.slot(slot)?;
+                        self.define_slot(variable, value);
+                    }
+                    args.push(MirOperand::Temp(scratch));
+                }
+                MirHostLaneCaptureMode::MutRef => {
+                    let MirOperand::Place(place) = operand else {
+                        return Err(Decline::new("host lane mutable capture place"));
+                    };
+                    if !place.projections.is_empty() {
+                        return Err(crate::lower::decline_not_yet!(
+                            "host_lane_projected_capture",
+                            "projected host lane reference capture"
+                        ));
+                    }
+                    // Keep the caller's place: `call_arguments` passes its address and
+                    // `read_back_arguments` copies the body's writes back after every lane.
+                    args.push(operand.clone());
+                }
+            }
+        }
+
+        let counter = self.builder.declare_var(types::I64);
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        self.builder.def_var(counter, zero);
+        let header = self.builder.create_block();
+        let lane_block = self.builder.create_block();
+        let exit = self.builder.create_block();
+        self.builder.ins().jump(header, &[]);
+        self.builder.switch_to_block(header);
+        let lane = self.builder.use_var(counter);
+        let finished = self
+            .builder
+            .ins()
+            .icmp(IntCC::SignedGreaterThanOrEqual, lane, extent);
+        self.builder
+            .ins()
+            .brif(finished, exit, &[], lane_block, &[]);
+        self.builder.switch_to_block(lane_block);
+        let (lane_variable, _) = self.slot(Slot::Temp(lane_temp))?;
+        self.define_slot(lane_variable, lane);
+        self.call(None, &MirCallee::Function(launch.body), &args)?;
+        let one = self.builder.ins().iconst(types::I64, 1);
+        let next = self.builder.ins().iadd(lane, one);
+        self.builder.def_var(counter, next);
+        self.builder.ins().jump(header, &[]);
+        self.builder.switch_to_block(exit);
+        Ok(())
     }
 
     /// Lower a constant conversation route, directly dispatching a resolved local Faber handler.

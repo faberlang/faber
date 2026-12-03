@@ -3023,7 +3023,7 @@ fn matrix_with_non_literal_shape_keeps_a_named_gap() {
 }
 
 #[test]
-fn host_lane_launch_is_refused_by_clif_capability() {
+fn host_lane_launch_is_capable_with_its_body_reachable() {
     let types = TypeTable::new();
     let vacuum = ty(&types, Primitive::Void);
     let mut program = single_function(FunctionShape {
@@ -3065,11 +3065,5 @@ fn host_lane_launch_is_refused_by_clif_capability() {
     assert!(reachable.contains(&MirFunctionId(2)));
     assert!(!reachable.contains(&MirFunctionId(3)));
     let verdict = classify_with_types(&program, &types);
-    assert!(
-        verdict
-            .gaps()
-            .iter()
-            .any(|gap| gap.shape().contains("runtime call HostLaneLaunch")),
-        "{verdict:?}"
-    );
+    assert!(verdict.is_capable(), "{verdict:?}");
 }

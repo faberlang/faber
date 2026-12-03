@@ -13,10 +13,11 @@ use radix_mir::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinOp, MirBlock,
     MirBlockId, MirCallee, MirCaptureMode, MirClosureCapture, MirClosureEnvironment,
     MirClosureEnvironmentId, MirClosureValue, MirCollectionOp, MirConstant, MirConversion,
-    MirConversionFlavor, MirFunction, MirFunctionId, MirIntrinsic, MirLocal, MirLocalId,
-    MirNamedOperand, MirOperand, MirParam, MirParamMode, MirPlace, MirPlaceBase, MirProgram,
-    MirProjection, MirRuntimeCall, MirStatement, MirStatementKind, MirTemp, MirTempId,
-    MirTerminator, MirTerminatorKind, MirType, MirUnOp, MirValue, MirValueId, MirValueKind,
+    MirConversionFlavor, MirFunction, MirFunctionId, MirHostLaneCaptureMode, MirHostLaneLaunch,
+    MirIntrinsic, MirLocal, MirLocalId, MirNamedOperand, MirOperand, MirParam, MirParamMode,
+    MirPlace, MirPlaceBase, MirProgram, MirProjection, MirRuntimeCall, MirStatement,
+    MirStatementKind, MirTemp, MirTempId, MirTerminator, MirTerminatorKind, MirType, MirUnOp,
+    MirValue, MirValueId, MirValueKind,
 };
 use radix_types::{MirMathFunction, NumericWidth, Primitive, TypeTable};
 use std::process::Command;
@@ -6726,3 +6727,6 @@ fn decimal_sqrt_jit_value_calls_runtime_and_computes_d64_carrier() {
     assert_eq!(status, 0);
     assert_eq!(cell[1], 141_421_356);
 }
+
+#[path = "host_lane_test.rs"]
+mod host_lane_test;

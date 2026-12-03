@@ -2296,6 +2296,7 @@ impl MirVisitor for ClifCapability<'_> {
                     // over ordinary `do` control flow; like the device
                     // fault-delivery markers it is erased on this target.
                     | MirIntrinsic::EligibilityScope(_)
+                    | MirIntrinsic::HostLaneLaunch(_)
                     | MirIntrinsic::Assert
                     | MirIntrinsic::Panic
                     | MirIntrinsic::Abort
