@@ -2995,3 +2995,85 @@ fn target_bound_import_exemplars_format_stdout_command_exit_status() {
         );
     }
 }
+
+#[test]
+fn ir_sections_format_and_convert_pipeline() {
+    use super::format::{FormatDoc, convert_single_doc, format_single_doc};
+    let path = Path::new("<stdin>");
+    let mode = radix::services::DiagnosticMode::Normal;
+    let format = |source: &str| format_single_doc(path, source, None, mode, false);
+    let only = "#!/usr/bin/env fsh\r\n+++ sexp kir\r\n(kir)\r\n";
+    match format(only).expect("IR-only format") {
+        FormatDoc::HeaderOnly { document, .. } => assert_eq!(document, only),
+        other => panic!("expected IR-only refusal: {other:?}"),
+    }
+    assert!(convert_single_doc(path, "la", Some("en"), only, mode, false).is_err());
+
+    for marker in [
+        "+++ sexp unknown\n(x)",
+        "+++ sexp hir\n",
+        "+++ sexp hir\n(x)\n\n+++ sexp hir\n(y)",
+    ] {
+        let source = format!("+++ faber\nmain {{}}\n\n{marker}\n");
+        assert!(format(&source).is_err(), "invalid IR accepted: {marker}");
+    }
+
+    let body = "main {\n    print 1\n}\n";
+    let source = format!(
+        "+++ toml\nlocale = \"en\"\n\n+++ sexp kir\n(kir)\n\n+++ faber\n{body}\n+++ text stderr\nerr\n\n+++ sexp mir\n(mir)\n\n+++ sexp hir\n(hir)\n"
+    );
+    let formatted = match format(&source).expect("format dual") {
+        FormatDoc::Full(document) => document,
+        other => panic!("expected full format: {other:?}"),
+    };
+    let expected = format!(
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n{body}\n+++ text stderr\nerr\n\n+++ sexp hir\n(hir)\n\n+++ sexp mir\n(mir)\n\n+++ sexp kir\n(kir)\n"
+    );
+    assert_eq!(formatted, expected);
+
+    let changed = source.replace("    print 1", "  print 1");
+    let formatted = match format(&changed).expect("format changed dual") {
+        FormatDoc::Full(document) => document,
+        other => panic!("expected full format: {other:?}"),
+    };
+    assert!(!formatted.contains("+++ sexp"), "{formatted}");
+    assert!(formatted.contains("+++ text stderr\nerr"));
+    let converted =
+        convert_single_doc(path, "la", Some("en"), &source, mode, false).expect("convert dual");
+    assert!(!converted.contains("+++ sexp"), "{converted}");
+    assert!(converted.contains("+++ text stderr\nerr"));
+}
+
+#[test]
+fn ir_sections_report_one_stale_warning() {
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ sexp hir\n(hir)\n\n+++ faber\nmain {\n  print 1\n}\n\n+++ sexp kir\n(kir)\n";
+    for args in [
+        &["format", "-"][..],
+        &["convert", "--from", "en", "--to", "la", "-"][..],
+    ] {
+        let (stdout, stderr, success) = run_faber_capture_stdout(args, source);
+        assert!(success, "{stderr}");
+        assert!(!stdout.contains("+++ sexp"), "{stdout}");
+        assert_eq!(
+            stderr
+                .matches("dropping stale S-expression IR sections")
+                .count(),
+            1,
+            "{stderr}"
+        );
+    }
+    let wide = format!(
+        "+++ toml\nlocale = \"la\"\n\n+++ sexp hir\n(hir)\n\n+++ faber\n{WIDTH_SOURCE}\n+++ sexp mir\n(mir)\n"
+    );
+    let (stdout, stderr, success) =
+        run_faber_capture_stdout(&["format", "--width", "40", "-"], &wide);
+    assert!(success, "{stderr}");
+    assert!(!stdout.contains("+++ sexp"), "{stdout}");
+    assert_eq!(
+        stderr
+            .matches("dropping stale S-expression IR sections")
+            .count(),
+        1,
+        "{stderr}"
+    );
+}

@@ -104,6 +104,21 @@ fn canonicalize_sections_body(source: &str) -> (String, Vec<String>) {
     (output, unknown)
 }
 
+/// Remove complete validated IR marker blocks, including those before the program.
+pub(super) fn drop_ir_sections(source: &str) -> String {
+    let markers = marker_lines(source);
+    let mut output = String::with_capacity(source.len());
+    let mut cursor = 0;
+    for (index, (start, _, marker)) in markers.iter().copied().enumerate() {
+        if radix::module::driver::SexpIrKind::parse_marker(marker).is_some() {
+            output.push_str(&source[cursor..start]);
+            cursor = markers.get(index + 1).map_or(source.len(), |entry| entry.0);
+        }
+    }
+    output.push_str(&source[cursor..]);
+    output
+}
+
 /// Byte ranges for physical lines beginning with the section delimiter.
 fn marker_lines(source: &str) -> Vec<(usize, usize, &str)> {
     let mut markers = Vec::new();

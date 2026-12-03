@@ -564,6 +564,10 @@ pub(crate) fn convert_single_doc_with_pack(
     normalize_kernel_heads: bool,
 ) -> Result<String, i32> {
     let name = path.display().to_string();
+    if split_frontmatter(source).is_ok_and(|split| split.is_ir_only()) {
+        eprintln!("error: {name}: cannot convert an IR-only document");
+        return Err(exit_status::DATA_ERROR);
+    }
     let effective_policy = if path == Path::new("<stdin>") {
         diagnostic_policy.clone()
     } else {
@@ -799,10 +803,10 @@ pub(crate) fn format_single_doc_with_pack(
         }
     };
     if let Err(error) = split_frontmatter(source) {
-        // Until the section reader accepts IR, never perform a layout-only rewrite of a file
-        // containing it: in particular IR-only files must remain untouched.
+        // Invalid IR must not take the layout-only recovery path.
         let has_ir = source.lines().any(|line| {
-            radix::module::driver::SexpIrKind::parse_marker(line.trim_end_matches('\r')).is_some()
+            let line = line.trim_end_matches('\r');
+            line == "+++ sexp" || line.starts_with("+++ sexp ")
         });
         if !has_ir
             && matches!(
@@ -867,6 +871,12 @@ pub(crate) fn format_single_doc_with_pack(
             }
             return Ok(FormatDoc::Full(document));
         }
+    }
+    if split_frontmatter(source).is_ok_and(|split| split.is_ir_only()) {
+        return Ok(FormatDoc::HeaderOnly {
+            document: source.to_owned(),
+            reason: "IR-only document has no source program to format".to_owned(),
+        });
     }
     let context_path = format_context_path(path);
     let context_name = context_path.display().to_string();
@@ -1052,7 +1062,7 @@ fn wrap_preserves_program(
     wrapped: &str,
 ) -> bool {
     let context_path = format_context_path(path);
-    let Ok(wrapped_source) = formatted_source_for_write(path, source, wrapped) else {
+    let Ok(wrapped_source) = formatted_source_for_write_impl(path, source, wrapped, false) else {
         return false;
     };
     let name = context_path.display().to_string();
@@ -1170,6 +1180,15 @@ pub(super) fn formatted_source_for_write(
     raw: &str,
     formatted_body: &str,
 ) -> Result<String, String> {
+    formatted_source_for_write_impl(path, raw, formatted_body, true)
+}
+
+fn formatted_source_for_write_impl(
+    path: &Path,
+    raw: &str,
+    formatted_body: &str,
+    report: bool,
+) -> Result<String, String> {
     let name = path.display().to_string();
     let split = split_frontmatter(raw).map_err(|error| format!("{name}: {error}"))?;
     let body = normalize_trailing_newline(formatted_body);
@@ -1183,8 +1202,18 @@ pub(super) fn formatted_source_for_write(
     // Rebuild the complete document first; the sibling section writer then canonicalizes every
     // boundary and orders opaque section blocks without changing their payload bytes.
     let document = format!("{prefix}{body}{suffix}");
+    let document = if body != split.body && !split.ir.is_empty() {
+        if report {
+            eprintln!(
+                "warning: {name}: dropping stale S-expression IR sections because the program changed"
+            );
+        }
+        super::format_sections::drop_ir_sections(&document)
+    } else {
+        document
+    };
     let (document, unknown) = super::format_sections::canonicalize_sections(&document);
-    for marker in unknown {
+    for marker in unknown.into_iter().filter(|_| report) {
         eprintln!(
             "warning: {name}: formatter does not know section kind `{marker}`; leaving it in place"
         );
