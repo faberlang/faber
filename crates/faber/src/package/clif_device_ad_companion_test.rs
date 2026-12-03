@@ -116,16 +116,19 @@ fn clif_jit_cross_package_ad_backward_executes() {
         .collect();
     let expected = corpus_stdout(&entry);
     assert_eq!(printed.len(), expected.len(), "printed lines: {stdout:?}");
-    // The host float rule computes an `f32` tensor chain in `f64` and rounds once at the store.
-    // CLIF-JIT keeps the unrounded activation carrier, but the two `x`-gradient cells still
-    // differ from the oracle by one binary32 ulp; exact parity is still open.
-    for ((line, actual), wanted) in printed.iter().zip(&expected) {
+    // Only the two known x-gradient cells still need a tolerance.  Require exact
+    // printed values everywhere else so new rounding discrepancies are caught.
+    for (line_index, ((line, actual), wanted)) in printed.iter().zip(&expected).enumerate() {
         assert_eq!(actual.len(), wanted.len(), "line shape: {line:?}");
-        for (a, w) in actual.iter().zip(wanted) {
-            assert!(
-                (a - w).abs() <= 1e-6,
-                "clif-jit printed {a} against oracle {w} in line {line:?}"
-            );
+        for (cell_index, (a, w)) in actual.iter().zip(wanted).enumerate() {
+            if line_index == 1 && (cell_index == 2 || cell_index == 3) {
+                assert!(
+                    (a - w).abs() <= 1e-6,
+                    "clif-jit printed {a} against oracle {w} in line {line:?}"
+                );
+            } else {
+                assert_eq!(a, w, "line {line_index}, cell {cell_index}: {line:?}");
+            }
         }
     }
 }
