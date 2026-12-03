@@ -665,17 +665,23 @@ fn private_shift_kernel_host_call_is_refused() {
         .split_once("+++ text stdout\n")
         .unwrap()
         .0;
-    let private = source.replacen("@ public\nkernel empty_first", "kernel empty_first", 1);
-    let errors = analyze_prepared_program_name(
-        &Session::new(Config::default().with_target(Target::HirTypeScript)),
-        "private-shift.fab",
-        &english(&private),
-    )
-    .err()
-    .expect("private kernel host call must be refused");
-    assert!(
-        errors
-            .iter()
-            .any(|error| error.diagnostic_id == Some(crate::diagnostics::DiagnosticId::KernelPrivateHostCall))
-    );
+    let session = || Session::new(Config::default().with_target(Target::HirTypeScript));
+    // `main` launches all three kernels, so the case as written must analyze
+    // and each kernel must be `@ public`.
+    analyze_prepared_program_name(&session(), "public-shift.fab", &english(&source))
+        .unwrap_or_else(|errors| panic!("the public corpus case must analyze: {errors:?}"));
+    for kernel in ["empty_first", "empty_last", "nonempty"] {
+        let public = format!("@ public\nkernel {kernel}");
+        let private = source.replacen(&public, &format!("kernel {kernel}"), 1);
+        assert_ne!(private, source, "the corpus case declares {kernel} public");
+        let errors = analyze_prepared_program_name(&session(), "private-shift.fab", &english(&private))
+            .err()
+            .unwrap_or_else(|| panic!("private kernel {kernel} host call must be refused"));
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.diagnostic_id == Some(crate::diagnostics::DiagnosticId::KernelPrivateHostCall)),
+            "{kernel}: {errors:?}"
+        );
+    }
 }
