@@ -178,3 +178,61 @@ fn attention_refuses_the_cached_five_argument_form() {
         DiagnosticId::AttentionCachedPending,
     );
 }
+
+/// Analyze English source with the installed `en` reader, the pack the corpus cases use.
+fn analyze_en(source: &str) -> crate::test_support::AnalyzedFixture {
+    let pack =
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("installed en pack should load");
+    let mut config = crate::PassConfig::for_target(radix_target::Target::MirClif);
+    config.locale_pack = Some(pack);
+    crate::test_support::analyze_source_with_config(source, config)
+}
+
+/// Each rejection fixture in the attention corpus suite reaches the code its header pins.
+///
+/// This judges the checked-in case source through the production analysis entry point, so a
+/// fixture whose English `print` form misses the ruled refusal fails here rather than only
+/// when the corpus suite runs.
+#[test]
+fn attention_corpus_rejects_reach_their_pinned_codes() {
+    let suite =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/behavior/attention");
+    let mut judged = 0usize;
+    for entry in std::fs::read_dir(&suite).expect("attention corpus suite") {
+        let dir = entry.expect("suite entry").path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let text = std::fs::read_to_string(dir.join("main.fab")).expect("case source");
+        let (header, source) = text
+            .split_once("+++ faber")
+            .expect("a corpus case carries a +++ faber section");
+        let pinned: Vec<&str> = header
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("diagnostics"))
+            .expect("diagnostics oracle")
+            .split('"')
+            .skip(1)
+            .step_by(2)
+            .collect();
+        assert!(!pinned.is_empty(), "{} pins no code", dir.display());
+        let result = analyze_en(source);
+        assert!(!result.success(), "{} should be refused", dir.display());
+        for code in pinned {
+            let expected = DiagnosticId::from_code(code)
+                .unwrap_or_else(|| panic!("unknown diagnostic code {code}"));
+            assert!(
+                result
+                    .diagnostics
+                    .iter()
+                    .any(|error| error.is_error() && error.diagnostic_id == Some(expected)),
+                "{} should report {code}, got {:?}",
+                dir.display(),
+                result.diagnostics
+            );
+        }
+        judged += 1;
+    }
+    assert_eq!(judged, 4, "the suite holds the four ruled refusals");
+}
