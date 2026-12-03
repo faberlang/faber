@@ -1,6 +1,6 @@
 //! Exact S-expression primitives shared by the HIR text codec.
 //!
-//! These helpers do not validate references against an artifact or encode a full type table.
+//! These helpers encode semantic leaves and validated type-table snapshots.
 
 use handroll::sexp::Sexp;
 use radix_lexer::{Interner, Symbol};
@@ -545,3 +545,98 @@ pub use generic::*;
 pub use leaf::*;
 pub use types::*;
 pub use width::*;
+
+/// Encode a snapshot envelope, retaining arena order and table metadata.
+///
+/// # Errors
+/// Rejects types or indices containing invalid definition identities.
+///
+/// # Panics
+/// Panics if a referenced symbol is absent from the interner.
+pub fn encode_type_table_snapshot(
+    snapshot: &radix_types::TypeTableSnapshot,
+    interner: &Interner,
+) -> Result<Sexp, HirArtifactError> {
+    let indices = snapshot
+        .indices()
+        .iter()
+        .map(|v| encode_index(v, interner))
+        .collect::<Result<Vec<_>, _>>()?;
+    let types = snapshot
+        .types()
+        .iter()
+        .map(|v| encode_type(v, interner))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(node(
+        "type-table",
+        [
+            node(
+                "next-index-var",
+                [encode_u64(u64::from(snapshot.next_index_var()))],
+            ),
+            node(
+                "unspecified-shape",
+                [snapshot
+                    .unspecified_shape()
+                    .map_or(Sexp::Nil, |v| encode_u64(u64::from(v.0)))],
+            ),
+            node("authored-bits", [encode_u64(snapshot.authored_bits())]),
+            node(
+                "authored-page-width",
+                [Sexp::Bool(snapshot.authored_page_width())],
+            ),
+            node("indices", indices),
+            node("types", types),
+        ],
+    ))
+}
+
+/// Decode and validate a complete type table, preserving source arena slots.
+///
+/// # Errors
+/// Rejects malformed envelopes, invalid arena references and stale inference counters.
+pub fn decode_type_table(
+    value: &Sexp,
+    interner: &mut Interner,
+) -> Result<radix_types::TypeTable, HirArtifactError> {
+    use radix_types::{IndexExpr, TypeTable, TypeTableSnapshot};
+    let args = children(value, "type-table", 6)?;
+    let next = index_number(&children(&args[0], "next-index-var", 1)?[0])?;
+    let shape = &children(&args[1], "unspecified-shape", 1)?[0];
+    let shape = if matches!(shape, Sexp::Nil) {
+        None
+    } else {
+        Some(IndexId(index_number(shape)?))
+    };
+    let bits = decode_u64(&children(&args[2], "authored-bits", 1)?[0])?;
+    let page = match &children(&args[3], "authored-page-width", 1)?[0] {
+        Sexp::Bool(value) => *value,
+        _ => return Err(invalid("expected authored page width boolean")),
+    };
+    let (tag, indices) = index_tag(&args[4])?;
+    if tag != "indices" {
+        return Err(invalid("expected indices node"));
+    }
+    let indices = indices
+        .iter()
+        .map(|v| decode_index(v, interner))
+        .collect::<Result<Vec<_>, _>>()?;
+    if indices
+        .iter()
+        .any(|v| matches!(v, IndexExpr::Infer(var) if var.0 >= next))
+    {
+        return Err(invalid("next index variable is not fresh"));
+    }
+    let (tag, types) = index_tag(&args[5])?;
+    if tag != "types" {
+        return Err(invalid("expected types node"));
+    }
+    let types = types
+        .iter()
+        .map(|v| decode_type(v, interner))
+        .collect::<Result<Vec<_>, _>>()?;
+    TypeTable::from_snapshot(TypeTableSnapshot::from_parts(
+        types, indices, shape, next, bits, page,
+    ))
+    .map_err(|detail| invalid(&detail))
+}

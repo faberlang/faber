@@ -1150,3 +1150,115 @@ fn sexp_contract_nodes_reject_tampering() {
         );
     }
 }
+
+#[test]
+fn sexp_type_table_snapshot_roundtrip() {
+    use radix_types::{BitsWidth, IndexExpr, Type, TypeTable};
+    for populated in [false, true] {
+        let mut source_interner = Interner::new();
+        let mut table = TypeTable::new();
+        if populated {
+            table.bits(BitsWidth::B8);
+            table.bits(BitsWidth::Width(1024));
+            table.unspecified_shape();
+            let var = table.fresh_index_infer_var();
+            let index = table.intern_index(IndexExpr::Infer(var));
+            table.intern(Type::SymbolicBits { width: index });
+            table.intern(Type::Param(source_interner.intern_raw("parameter")));
+            table.intern_index(IndexExpr::Param(source_interner.intern_raw("extent")));
+        }
+        let snapshot = table.snapshot();
+        let text = encode_type_table_snapshot(&snapshot, &source_interner)
+            .unwrap()
+            .to_string_compact();
+        let mut destination = Interner::new();
+        destination.intern_raw("unrelated");
+        let rebuilt = decode_type_table(&parse(&text).unwrap(), &mut destination).unwrap();
+        let restored = rebuilt.snapshot();
+        assert_eq!(snapshot.authored_bits(), restored.authored_bits());
+        assert_eq!(
+            snapshot.authored_page_width(),
+            restored.authored_page_width()
+        );
+        assert_eq!(snapshot.unspecified_shape(), restored.unspecified_shape());
+        assert_eq!(snapshot.next_index_var(), restored.next_index_var());
+        assert_eq!(snapshot.type_count(), restored.type_count());
+        assert_eq!(
+            text,
+            encode_type_table_snapshot(&restored, &destination)
+                .unwrap()
+                .to_string_compact()
+        );
+        assert_eq!(populated, restored.authored_page_width());
+    }
+}
+
+#[test]
+fn sexp_type_table_tamper_matrix() {
+    use radix_types::{IndexExpr, TypeTable};
+    let mut table = TypeTable::new();
+    table.unspecified_shape();
+    let var = table.fresh_index_infer_var();
+    table.intern_index(IndexExpr::Infer(var));
+    let interner = Interner::new();
+    let original = encode_type_table_snapshot(&table.snapshot(), &interner).unwrap();
+    let mut cases = Vec::new();
+    // Replace top-level fields, including malformed arity and stale/overflow counters.
+    for (slot, text) in [
+        (0, "wrong"),
+        (1, "(next-index-var)"),
+        (1, "(next-index-var 0)"),
+        (1, "(next-index-var 4294967296)"),
+        (2, "(unspecified-shape 9999)"),
+        (2, "(unspecified-shape 1)"),
+        (3, "(authored-bits #false)"),
+        (4, "(authored-page-width 1)"),
+        (5, "(unknown)"),
+        (6, "(unknown)"),
+        (5, "(indices (bad))"),
+        (5, "(indices (infer))"),
+    ] {
+        let mut bad = original.clone();
+        let Sexp::List(ref mut fields) = bad else {
+            unreachable!()
+        };
+        fields[slot] = parse(text).unwrap();
+        cases.push(bad);
+    }
+    for text in ["(array 9999)", "(bounded-string 9999)", "(bad)", "(array)"] {
+        let mut bad = original.clone();
+        let Sexp::List(ref mut fields) = bad else {
+            unreachable!()
+        };
+        let Sexp::List(ref mut types) = fields[6] else {
+            unreachable!()
+        };
+        types.push(parse(text).unwrap());
+        cases.push(bad);
+    }
+    let mut bad = original.clone();
+    let Sexp::List(ref mut fields) = bad else {
+        unreachable!()
+    };
+    let Sexp::List(ref mut indices) = fields[5] else {
+        unreachable!()
+    };
+    indices.push(parse("(tuple 9999)").unwrap());
+    cases.push(bad);
+    let mut bad = original.clone();
+    let Sexp::List(ref mut fields) = bad else {
+        unreachable!()
+    };
+    fields.pop();
+    cases.push(bad);
+    for bad in cases {
+        assert!(
+            matches!(
+                decode_type_table(&bad, &mut Interner::new()),
+                Err(HirArtifactError::MalformedSnapshot { kind: "sexp", .. })
+            ),
+            "{}",
+            bad.to_string_compact()
+        );
+    }
+}

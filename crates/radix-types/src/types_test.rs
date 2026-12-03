@@ -19,9 +19,10 @@ use crate::{
     AccessMarker, AppliedArg, BuiltinTensorEdgePolicy, CollectionKind, FloatPolicy, FuncSig,
     GenericParamDescriptor, GenericParamSort, InferVar, IntPolicy, ParamType, Primitive,
     SemanticGenericParamDefault, SemanticMutability, SemanticParamMode, TensorFamilyKind, Type,
-    TypeParamConstraint, TypeTable, collection_type_specs, is_atomic_element_type,
-    is_intervallum_bound_type, lookup_collection_type_spec, lookup_primitive_type_spec,
-    lookup_tensor_family_type_spec, primitive_type_specs, tensor_family_type_specs,
+    TypeParamConstraint, TypeTable, TypeTableSnapshot, collection_type_specs,
+    is_atomic_element_type, is_intervallum_bound_type, lookup_collection_type_spec,
+    lookup_primitive_type_spec, lookup_tensor_family_type_spec, primitive_type_specs,
+    tensor_family_type_specs,
 };
 
 #[test]
@@ -3632,4 +3633,31 @@ fn page_block_carrier_authorship_survives_snapshot_and_deduplication() {
         assert_eq!(restored.bits(BitsWidth::Width(1024)), carrier);
         assert!(restored.authored_page_width());
     }
+}
+
+#[test]
+fn snapshot_parts_round_trip() {
+    let mut table = TypeTable::new();
+    table.bits(BitsWidth::B8);
+    table.bits(BitsWidth::Width(1024));
+    let shape = table.unspecified_shape();
+    table.fresh_index_infer_var();
+    let snapshot = table.snapshot();
+    assert_eq!(snapshot.authored_bits(), 1 << 7);
+    assert!(snapshot.authored_page_width());
+    assert_eq!(snapshot.unspecified_shape(), Some(shape));
+    assert_eq!(snapshot.next_index_var(), 1);
+    let reconstructed = TypeTableSnapshot::from_parts(
+        snapshot.types().to_vec(),
+        snapshot.indices().to_vec(),
+        snapshot.unspecified_shape(),
+        snapshot.next_index_var(),
+        snapshot.authored_bits(),
+        snapshot.authored_page_width(),
+    );
+    assert_eq!(snapshot, reconstructed);
+    assert_eq!(
+        TypeTable::from_snapshot(reconstructed).unwrap().snapshot(),
+        snapshot
+    );
 }

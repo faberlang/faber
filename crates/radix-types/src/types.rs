@@ -236,6 +236,50 @@ pub struct TypeTableSnapshot {
 }
 
 impl TypeTableSnapshot {
+    /// Construct an unvalidated snapshot; `TypeTable::from_snapshot` validates its references.
+    #[must_use]
+    pub fn from_parts(
+        types: Vec<Type>,
+        indices: Vec<IndexExpr>,
+        unspecified_shape: Option<IndexId>,
+        next_index_var: u32,
+        authored_bits: u64,
+        authored_page_width: bool,
+    ) -> Self {
+        Self {
+            types,
+            indices,
+            unspecified_shape,
+            next_index_var,
+            authored_bits,
+            authored_page_width,
+        }
+    }
+
+    /// Raw authored bits width mask.
+    #[must_use]
+    pub fn authored_bits(&self) -> u64 {
+        self.authored_bits
+    }
+
+    /// Cached unspecified shape index, if present.
+    #[must_use]
+    pub fn unspecified_shape(&self) -> Option<IndexId> {
+        self.unspecified_shape
+    }
+
+    /// Next index inference variable number.
+    #[must_use]
+    pub fn next_index_var(&self) -> u32 {
+        self.next_index_var
+    }
+
+    /// Whether a page-width bit type was authored.
+    #[must_use]
+    pub fn authored_page_width(&self) -> bool {
+        self.authored_page_width
+    }
+
     /// Number of types in the snapshot arena: the count a table rebuilt from
     /// this snapshot has before any new interning.
     #[must_use]
