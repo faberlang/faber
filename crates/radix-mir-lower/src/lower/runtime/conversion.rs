@@ -180,14 +180,16 @@ impl FunctionBuilder<'_> {
             .padded_snapshot_elem(source, source_type_id, target)
             .is_some()
         {
-            return self.lower_bounded_lista_to_padded_tensor_conversio(
+            let payload_ty = self.tensor_conversion_payload_ty(target, ty);
+            let value = self.lower_bounded_lista_to_padded_tensor_conversio(
                 source,
                 source_type_id,
                 target,
-                ty,
+                payload_ty,
                 recovery,
                 expr.span,
-            );
+            )?;
+            return Some(self.wrap_tensor_conversion(value, payload_ty, ty, expr.span));
         }
         // The exact flat row shares the analysis verdict: validator-passing sources, and flat
         // literals whose cells adopt the tensor element (the analysis admission for untyped
@@ -196,10 +198,15 @@ impl FunctionBuilder<'_> {
             && (validate_lista_to_tensor_source(source_type_id, target, self.types).is_ok()
                 || flat_literal_adopts_tensor_element(source, target, self.types))
         {
-            return self.lower_lista_to_tensor_conversio(source, target, ty, expr.span);
+            let payload_ty = self.tensor_conversion_payload_ty(target, ty);
+            let value = self.lower_lista_to_tensor_conversio(source, target, payload_ty, expr.span)?;
+            return Some(self.wrap_tensor_conversion(value, payload_ty, ty, expr.span));
         }
         if recovery.is_none() && analyze_rectangular_lista_literal(source, target, self.types).is_ok() {
-            return self.lower_rectangular_lista_literal_to_tensor_conversio(source, target, ty, expr.span);
+            let payload_ty = self.tensor_conversion_payload_ty(target, ty);
+            let value =
+                self.lower_rectangular_lista_literal_to_tensor_conversio(source, target, payload_ty, expr.span)?;
+            return Some(self.wrap_tensor_conversion(value, payload_ty, ty, expr.span));
         }
 
         // Runtime axes come from the declared target, but result validation uses the expression's
@@ -799,6 +806,31 @@ impl FunctionBuilder<'_> {
         } else {
             MirConstant::Int(i64::try_from(folded).ok()?)
         }))
+    }
+
+    /// Use the solved tensor payload for optional contextual results, retaining its inferred shape.
+    fn tensor_conversion_payload_ty(&self, target: TypeId, result: MirType) -> MirType {
+        if matches!(self.normalized_type(target), Type::Tensor(..))
+            && let Some(inner) = self.types.nullable_inner(result.semantic_id())
+            && matches!(self.normalized_type(inner), Type::Tensor(..))
+        {
+            return MirType::semantic(inner);
+        }
+        result
+    }
+
+    fn wrap_tensor_conversion(
+        &mut self,
+        value: MirOperand,
+        payload: MirType,
+        result: MirType,
+        span: Span,
+    ) -> MirOperand {
+        if payload != result {
+            self.assign_temp(MirValueKind::Option(MirOptionOp::Some(value)), result, span)
+        } else {
+            value
+        }
     }
 
     /// Use a literal-capacity ASCII result when inference left a hole in the authored target.

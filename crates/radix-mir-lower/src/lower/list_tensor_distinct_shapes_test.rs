@@ -166,3 +166,25 @@ fn caller_witness_call_cases_lower() {
         lower_case(case);
     }
 }
+
+#[test]
+fn optional_tensor_conversion_returns_and_local_validate() {
+    let program = lower_case(include_str!(
+        "../../../../corpus/behavior/optional/composite-tensor-present-absent-fallback/main.fab"
+    ));
+    let count: usize = program
+        .functions
+        .iter()
+        .map(|function| intrinsic_count(function, MirIntrinsic::Collection(MirCollectionOp::TensorFromFlat)))
+        .sum();
+    assert!(count >= 3, "all tensor literals must lower through TensorFromFlat: {count}");
+    let neighbor = lower_case(include_str!(
+        "../../../../corpus/behavior/optional/tensor-conversion-local/main.fab"
+    ));
+    assert!(
+        neighbor
+            .functions
+            .iter()
+            .any(|function| intrinsic_count(function, MirIntrinsic::Collection(MirCollectionOp::TensorFromFlat)) > 0)
+    );
+}
