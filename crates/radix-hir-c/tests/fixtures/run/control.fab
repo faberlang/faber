@@ -2,7 +2,7 @@
 locale = "en"
 
 +++ faber
-# Conditionals as values, elif chains, do-while with continue and break,
+# Conditionals as values, elif chains, post-tested loops with break,
 # increment and decrement, assert, and comparisons of text and booleans.
 fn grade(int points) → string {
     let string top ← points ≽ 90 ✓ "A" ✗ "-"
@@ -33,26 +33,32 @@ main {
     print classify(3), classify(9), classify(14), classify(20)
     mut int n ← 0
 
-    do {
+    for ∞ {
         n ↑
 
-        if n ≽ 2 {
-            continue
+        if n ≺ 2 {
+            print n
         }
 
-        print n
-    } while n ≺ 4
+        if not (n ≺ 4) {
+            break
+        }
+    }
 
     print "done", n
     mut int m ← 0
 
-    do {
+    for ∞ {
         m ↑
 
         if m ≡ 3 {
             break
         }
-    } while m ≺ 10
+
+        if not (m ≺ 10) {
+            break
+        }
+    }
 
     print m
     mut int count ← 5

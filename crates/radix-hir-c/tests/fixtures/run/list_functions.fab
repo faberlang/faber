@@ -5,24 +5,18 @@ locale = "en"
 # A list passed to a function is the caller's list (binds alias, R1), and a
 # list built in a function outlives the call in main's arena.
 fn fill(mut list<int> xs, int count) → void {
-    mut int i ← 0
-
-    while i ≺ count {
+    for exclusive count let i {
         xs.append(i * i)
-        i ← i + 1
     }
 }
 
 fn evens(int limit) → list<int> {
     mut list<int> out ← empty
-    mut int i ← 0
 
-    while i ≺ limit {
+    for exclusive limit let i {
         if i % 2 ≡ 0 {
             out.append(i)
         }
-
-        i ← i + 1
     }
 
     return out
@@ -45,11 +39,9 @@ main {
     let list<int> e ← evens(9)
     print e, e.length(), total(e)
     mut list<int> big ← empty
-    mut int n ← 0
 
-    while n ≺ 1000 {
+    for exclusive 1000 let n {
         big.append(n)
-        n ← n + 1
     }
 
     print big.length(), big[999], total(big)

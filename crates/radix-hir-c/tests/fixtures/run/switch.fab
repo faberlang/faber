@@ -38,7 +38,7 @@ main {
     print greet("la"), greet("gr"), greet("en")
     mut int n ← 0
 
-    while true {
+    for ∞ while true {
         n ↑
 
         switch n {

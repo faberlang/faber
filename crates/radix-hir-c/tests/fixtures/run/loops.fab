@@ -9,13 +9,12 @@ main {
     # Longest Collatz chain for a start below 1000: 871 with 178 steps.
     mut int best ← 0
     mut int best_start ← 0
-    mut int start ← 1
 
-    while start ≺ 1000 {
+    for range 1 ‥ 1000 let start {
         mut int n ← start
         mut int steps ← 0
 
-        while n ≢ 1 {
+        for ∞ while n ≢ 1 {
             if n % 2 ≡ 0 {
                 n ← n / 2
             }
@@ -30,8 +29,6 @@ main {
             best ← steps
             best_start ← start
         }
-
-        start ← start + 1
     }
 
     print best_start, best
@@ -47,7 +44,7 @@ main {
     mut int i ← 0
     mut int total ← 0
 
-    while true {
+    for ∞ while true {
         i ← i + 1
 
         if i ≻ 20 {

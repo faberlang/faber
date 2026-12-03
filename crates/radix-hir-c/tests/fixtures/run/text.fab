@@ -23,11 +23,9 @@ main {
     print t
     print label("item", quiet())
     mut string acc ← ""
-    mut int i ← 0
 
-    while i ≺ 5 {
+    for exclusive 5 let i {
         acc ← acc + "§,"(i)
-        i ← i + 1
     }
 
     print acc
