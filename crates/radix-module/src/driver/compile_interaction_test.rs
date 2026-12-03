@@ -877,6 +877,28 @@ fn compile_reports_named_file_section_rejections() {
     }
 }
 
+#[test]
+fn compile_rejects_invalid_sexp_sections_after_corpus_header_and_program() {
+    let session = test_session_la(Target::HirRust);
+    let prefix = "+++ toml\nlocale = \"la\"\n\n+++ faber\nfunctio a() {}\n\n";
+    for (suffix, id, line) in [
+        ("+++ sexp hir\n(a)\n\n+++ sexp hir\n(b)\n", DiagnosticId::DuplicateSection, 10),
+        ("+++ sexp mir\n \n", DiagnosticId::EmptySexpIrSection, 7),
+        ("+++ sexp kir sha256:bad\n(kir)\n", DiagnosticId::MalformedSectionMarker, 7),
+        ("+++ sexp lir\n(ir)\n", DiagnosticId::MalformedSectionMarker, 7),
+    ] {
+        let source = format!("{prefix}{suffix}");
+        let result = compile(&session, "sectioned.fab", &source, ModuleCompileRequest::default());
+        assert!(!result.success(), "section input should be rejected: {source:?}");
+        let diagnostic = result
+            .diagnostics
+            .iter()
+            .find(|d| d.diagnostic_id == Some(id))
+            .unwrap_or_else(|| panic!("expected {id:?}, got {:?}", result.diagnostics));
+        assert_eq!(diagnostic.line, Some(line));
+    }
+}
+
 #[cfg(feature = "hir-rust")]
 #[test]
 fn compile_warns_on_an_oversized_base64_section_and_still_succeeds() {
