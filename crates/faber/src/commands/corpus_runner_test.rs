@@ -1984,6 +1984,90 @@ fn lazy_cursor_suite_discovers_generator_cases() {
     }));
 }
 
+#[test]
+fn behavior_and_reference_suites_load_every_case_manifest() {
+    // The load phase of `faber corpus <suite> --target clif-jit` parses every case header
+    // before any case is judged, and a `[case.expect]` table refuses unknown keys, so one
+    // misspelled reject oracle (a `diagnostics` key nested where the header's top level
+    // carries it) fails the whole suite run. Loading both suites proves every manifest in
+    // the tree still parses.
+    for name in ["behavior", "reference"] {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus")
+            .join(name);
+        let loaded = super::load_suite(&root, "clif-jit")
+            .unwrap_or_else(|error| panic!("{name} suite: {error}"));
+        assert!(!loaded.cases.is_empty(), "{name}: discovers its cases");
+    }
+    // The reject oracles the async cases pin stay live: each header's `diagnostics` key
+    // reaches the case's target expectation as the tokens the run must be refused with.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/behavior");
+    let loaded = super::load_suite(&root, "clif-jit")
+        .unwrap_or_else(|error| panic!("behavior suite: {error}"));
+    for (id, token) in [
+        (
+            "async-await/accepts-await-directed-failable-promise-with-matching-alternate-exit/main.fab",
+            "E1829",
+        ),
+        (
+            "async-await/rejects-nested-failable-promise-until-carrier/main.fab",
+            "E1829",
+        ),
+        (
+            "async-await/rejects-stored-failable-async-callable-value/main.fab",
+            "E1829",
+        ),
+        (
+            "figendum/accepts-await-directed-failable-promise-with-matching-alternate-exit/main.fab",
+            "E1829",
+        ),
+        (
+            "typecheck/rejects-conditionally-consumed-failable-promise/main.fab",
+            "E1820",
+        ),
+        (
+            "typecheck/rejects-discarded-failable-promise/main.fab",
+            "E1820",
+        ),
+        (
+            "typecheck/rejects-hole-failable-promise-parameter/main.fab",
+            "E1820",
+        ),
+        ("typecheck/rejects-hole-failable-promise/main.fab", "E1820"),
+        (
+            "typecheck/rejects-stored-failable-async-future-until-carrier/main.fab",
+            "E1829",
+        ),
+        (
+            "typecheck/rejects-unused-deferred-failable-promise/main.fab",
+            "E1820",
+        ),
+        (
+            "typecheck/rejects-unused-failable-promise-parameter/main.fab",
+            "E1820",
+        ),
+        (
+            "typecheck/rejects-unused-failable-promise/main.fab",
+            "E1820",
+        ),
+        (
+            "typecheck/stored-failable-async-future-call-runtime/main.fab",
+            "E1829",
+        ),
+    ] {
+        let pinned = loaded
+            .cases
+            .iter()
+            .find(|case| case.id == id)
+            .unwrap_or_else(|| panic!("behavior suite lost {id}"));
+        assert_eq!(
+            pinned.target.reject_tokens,
+            [token],
+            "{id}: the header's reject oracle is pinned"
+        );
+    }
+}
+
 /// A minimal suite directory — `corpus.toml` with no `[targets]` tables plus one
 /// single-file case — for `load_suite` probes. Returns the tempdir holding it.
 fn targetless_suite(manifest_extra: &str) -> tempfile::TempDir {
