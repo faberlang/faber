@@ -2939,6 +2939,16 @@ fn run_non_native_store_image(
     structs: &crate::StructMeta,
     program: &MirProgram,
 ) -> [i64; 2] {
+    run_non_native_arithmetic_image(types, interner, structs, program, false)
+}
+
+fn run_non_native_arithmetic_image(
+    types: &TypeTable,
+    interner: &Interner,
+    structs: &crate::StructMeta,
+    program: &MirProgram,
+    trap_probe: bool,
+) -> [i64; 2] {
     let symbols = [
         (
             crate::abi::SET_DISPLAY_TOKENS.name,
@@ -2953,7 +2963,22 @@ fn run_non_native_store_image(
             call_boundary_value as *const u8,
         ),
         (crate::abi::TRAP.name, trap_value as *const u8),
-        (crate::abi::TRAP_STORE.name, trap_store_value as *const u8),
+        (
+            crate::abi::TRAP_STORE.name,
+            if trap_probe {
+                trap_store_probe as *const u8
+            } else {
+                trap_store_value as *const u8
+            },
+        ),
+        (
+            crate::abi::TRAP_STORE_WIDE.name,
+            if trap_probe {
+                trap_store_wide_probe as *const u8
+            } else {
+                trap_store_wide_value as *const u8
+            },
+        ),
     ];
     let input = ProgramInput {
         structs,
@@ -3007,6 +3032,8 @@ fn non_native_cells_store_their_exact_boundary_values() {
         (NumericWidth::SignedBits(20), 524_287),
         (NumericWidth::SignedBits(40), -(1_i64 << 39)),
         (NumericWidth::SignedBits(40), (1_i64 << 39) - 1),
+        (NumericWidth::SignedBits(63), -(1_i64 << 62)),
+        (NumericWidth::SignedBits(63), (1_i64 << 62) - 1),
     ];
     for (width, value) in bands {
         let mut types = TypeTable::new();
@@ -3159,6 +3186,14 @@ fn non_native_wrapping_stores_and_arithmetic_reduce_exact_width() {
         (NumericWidth::UnsignedBits(7), 128, 0),
         (NumericWidth::SignedBits(7), 64, -64),
         (NumericWidth::SignedBits(7), -65, 63),
+        (NumericWidth::UnsignedBits(1), 2, 0),
+        (NumericWidth::SignedBits(2), 2, -2),
+        (NumericWidth::SignedBits(2), -3, 1),
+        (NumericWidth::UnsignedBits(17), 1 << 17, 0),
+        (NumericWidth::SignedBits(17), 1 << 16, -(1 << 16)),
+        (NumericWidth::UnsignedBits(33), 1 << 33, 0),
+        (NumericWidth::SignedBits(33), 1 << 32, -(1_i64 << 32)),
+        (NumericWidth::SignedBits(63), 1 << 62, -(1_i64 << 62)),
     ] {
         let mut types = TypeTable::new();
         let mut interner = Interner::new();
@@ -3178,6 +3213,24 @@ fn non_native_wrapping_stores_and_arithmetic_reduce_exact_width() {
     for (width, lhs, rhs, expected) in [
         (NumericWidth::UnsignedBits(63), i64::MAX, 1, 0),
         (NumericWidth::SignedBits(7), 63, 1, -64),
+        (NumericWidth::UnsignedBits(1), 1, 1, 0),
+        (NumericWidth::SignedBits(2), 1, 1, -2),
+        (NumericWidth::SignedBits(2), -2, -2, 0),
+        (NumericWidth::UnsignedBits(17), 131_071, 1, 0),
+        (NumericWidth::SignedBits(17), 65_535, 1, -65_536),
+        (NumericWidth::UnsignedBits(33), 8_589_934_591, 1, 0),
+        (
+            NumericWidth::SignedBits(33),
+            (1_i64 << 32) - 1,
+            1,
+            -(1_i64 << 32),
+        ),
+        (
+            NumericWidth::SignedBits(63),
+            (1_i64 << 62) - 1,
+            1,
+            -(1_i64 << 62),
+        ),
     ] {
         let mut types = TypeTable::new();
         let mut interner = Interner::new();
@@ -3212,6 +3265,184 @@ fn non_native_wrapping_stores_and_arithmetic_reduce_exact_width() {
     }
 }
 
+/// Compute exactly, then apply the destination policy at the typed store.
+fn non_native_arithmetic_program(
+    cell: MirType,
+    number: MirType,
+    slot: radix_lexer::Symbol,
+    op: MirBinOp,
+    lhs: i64,
+    rhs: i64,
+) -> MirProgram {
+    let mut program =
+        non_native_store_program(cell, number, 0, slot, radix_hir::HirStoreKind::Declaration);
+    let store = &mut program.functions[0].blocks[0].statements[0];
+    let MirStatementKind::RuntimeCall { call, .. } = &mut store.kind else {
+        unreachable!()
+    };
+    call.args = vec![MirOperand::Temp(MirTempId(0))];
+    program.functions[0].blocks[0].statements.insert(
+        0,
+        MirStatement {
+            kind: MirStatementKind::Assign {
+                place: MirPlace::temp(MirTempId(0)),
+                value: MirValue {
+                    id: MirValueId(0),
+                    kind: MirValueKind::Binary {
+                        op,
+                        lhs: MirOperand::Constant(MirConstant::Int(lhs)),
+                        rhs: MirOperand::Constant(MirConstant::Int(rhs)),
+                    },
+                    ty: number,
+                    span: Span::default(),
+                },
+            },
+            span: Span::default(),
+        },
+    );
+    program
+}
+
+#[test]
+fn non_native_saturating_and_trapping_arithmetic() {
+    let structs = crate::StructMeta::default();
+    for width in [
+        NumericWidth::UnsignedBits(1),
+        NumericWidth::SignedBits(2),
+        NumericWidth::SignedBits(7),
+        NumericWidth::UnsignedBits(9),
+        NumericWidth::SignedBits(17),
+        NumericWidth::UnsignedBits(33),
+        NumericWidth::SignedBits(63),
+        NumericWidth::UnsignedBits(63),
+    ] {
+        let (min, max) = match width {
+            NumericWidth::SignedBits(bits) => (-(1_i64 << (bits - 1)), (1_i64 << (bits - 1)) - 1),
+            NumericWidth::UnsignedBits(bits) => (0, ((1_u64 << bits) - 1) as i64),
+            _ => unreachable!(),
+        };
+        for saturating in [false, true] {
+            let mut types = TypeTable::new();
+            let mut interner = Interner::new();
+            let slot = interner.intern("cell");
+            let cell = MirType::semantic(if saturating {
+                types.intern(radix_types::Type::SaturatingWord(width))
+            } else {
+                types.sized_numeric(Primitive::Int, width)
+            });
+            for (op, lhs, rhs, expected) in [
+                (MirBinOp::Add, max, 0, max),
+                (MirBinOp::Sub, min, 0, min),
+                (MirBinOp::Mul, max, 1, max),
+            ] {
+                let number = MirType::semantic(types.primitive(Primitive::Int));
+                let program = non_native_arithmetic_program(cell, number, slot, op, lhs, rhs);
+                assert_eq!(
+                    run_non_native_store_image(&types, &interner, &structs, &program),
+                    [crate::abi::TAG_INT, expected],
+                    "{width:?} saturating={saturating}"
+                );
+            }
+            if saturating {
+                for (op, lhs, rhs, expected) in [
+                    (MirBinOp::Add, max, 1, max),
+                    (MirBinOp::Sub, min, 1, min),
+                    (MirBinOp::Mul, max, 2, max),
+                ] {
+                    let number = MirType::semantic(types.primitive(Primitive::Int));
+                    let program = non_native_arithmetic_program(cell, number, slot, op, lhs, rhs);
+                    assert_eq!(
+                        run_non_native_store_image(&types, &interner, &structs, &program),
+                        [crate::abi::TAG_INT, expected],
+                        "{width:?} saturating overflow"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn non_native_trapping_arithmetic_overflow_reports_identity() {
+    const CHILD: &str = "FABER_CLIF_ARITH_OVERFLOW_CASE";
+    let cases = [
+        (NumericWidth::UnsignedBits(1), MirBinOp::Add, 1, 1),
+        (NumericWidth::UnsignedBits(1), MirBinOp::Sub, 0, 1),
+        (NumericWidth::SignedBits(2), MirBinOp::Add, 1, 1),
+        (NumericWidth::SignedBits(2), MirBinOp::Sub, -2, 1),
+        (NumericWidth::SignedBits(7), MirBinOp::Mul, 63, 2),
+        (NumericWidth::UnsignedBits(9), MirBinOp::Add, 511, 1),
+        (NumericWidth::SignedBits(17), MirBinOp::Sub, -65536, 1),
+        (
+            NumericWidth::UnsignedBits(33),
+            MirBinOp::Mul,
+            (1_i64 << 33) - 1,
+            2,
+        ),
+        (
+            NumericWidth::SignedBits(63),
+            MirBinOp::Add,
+            (1_i64 << 62) - 1,
+            1,
+        ),
+        (NumericWidth::UnsignedBits(63), MirBinOp::Add, i64::MAX, 1),
+    ];
+    if let Ok(index) = std::env::var(CHILD) {
+        let (width, op, lhs, rhs) = cases[index.parse::<usize>().unwrap()];
+        let mut types = TypeTable::new();
+        let mut interner = Interner::new();
+        let slot = interner.intern("cell");
+        let cell = MirType::semantic(types.sized_numeric(Primitive::Int, width));
+        let number = MirType::semantic(types.primitive(Primitive::Int));
+        let program = non_native_arithmetic_program(cell, number, slot, op, lhs, rhs);
+        let structs = crate::StructMeta::default();
+        let result = run_non_native_arithmetic_image(&types, &interner, &structs, &program, true);
+        panic!("overflow must trap, returned {result:?}");
+    }
+    let name = format!(
+        "{}::non_native_trapping_arithmetic_overflow_reports_identity",
+        module_path!()
+            .split_once("::")
+            .map_or(module_path!(), |(_, path)| path)
+    );
+    for (index, case) in cases.iter().enumerate() {
+        let child = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg(&name)
+            .arg("--nocapture")
+            .env(CHILD, index.to_string())
+            .output()
+            .expect("spawn overflow child");
+        let stdout = String::from_utf8_lossy(&child.stdout);
+        assert_eq!(
+            child.status.code(),
+            Some(TRAP_STORE_EXIT),
+            "case {case:?}, stdout={stdout:?}, stderr={:?}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+        let (width, op, lhs, rhs) = *case;
+        let (lhs, rhs) = (i128::from(lhs), i128::from(rhs));
+        let value = match op {
+            MirBinOp::Add => lhs + rhs,
+            MirBinOp::Sub => lhs - rhs,
+            MirBinOp::Mul => lhs * rhs,
+            _ => unreachable!(),
+        };
+        let (prefix, unsigned) = match width {
+            NumericWidth::SignedBits(bits) => (format!("i{bits}"), 0),
+            NumericWidth::UnsignedBits(bits) => (format!("u{bits}"), 1),
+            _ => unreachable!(),
+        };
+        let expected = format!(
+            "trap_store value={value} unsigned={unsigned} suffix= does not fit in `{prefix}` (declaration of `cell`)"
+        );
+        assert!(
+            stdout.lines().any(|line| line == expected),
+            "case {case:?}: {stdout:?}"
+        );
+    }
+}
+
 /// Status the store-trap probe exits the child with: the trap runtime
 /// contract never returns, and neither libtest nor a panic produces it.
 const TRAP_STORE_EXIT: i32 = 86;
@@ -3237,6 +3468,27 @@ unsafe extern "C" fn trap_store_probe(
     let _ = writeln!(
         stdout,
         "trap_store value={value} unsigned={unsigned} suffix={suffix}"
+    );
+    let _ = stdout.flush();
+    std::process::exit(TRAP_STORE_EXIT);
+}
+
+unsafe extern "C" fn trap_store_wide_probe(
+    _arena: *mut std::ffi::c_void,
+    low: i64,
+    high: i64,
+    suffix: *const u8,
+    length: i64,
+    unsigned: i8,
+) {
+    use std::io::Write;
+    let value = ((u128::from(high as u64) << 64) | u128::from(low as u64)) as i128;
+    let suffix = unsafe { std::slice::from_raw_parts(suffix, length as usize) };
+    let mut stdout = std::io::stdout().lock();
+    let _ = writeln!(
+        stdout,
+        "trap_store value={value} unsigned={unsigned} suffix={}",
+        String::from_utf8_lossy(suffix)
     );
     let _ = stdout.flush();
     std::process::exit(TRAP_STORE_EXIT);
@@ -3298,6 +3550,86 @@ fn non_native_out_of_range_stores_reach_the_store_trap() {
             kind: radix_hir::HirStoreKind::Assignment,
             slot: "moved",
             suffix: " does not fit in `i40` (assignment to `moved`)",
+            unsigned: 0,
+        },
+        OutOfRangeCase {
+            width: NumericWidth::UnsignedBits(1),
+            value: 2,
+            kind: radix_hir::HirStoreKind::Declaration,
+            slot: "cell",
+            suffix: " does not fit in `u1` (declaration of `cell`)",
+            unsigned: 1,
+        },
+        OutOfRangeCase {
+            width: NumericWidth::SignedBits(2),
+            value: 2,
+            kind: radix_hir::HirStoreKind::Declaration,
+            slot: "cell",
+            suffix: " does not fit in `i2` (declaration of `cell`)",
+            unsigned: 0,
+        },
+        OutOfRangeCase {
+            width: NumericWidth::SignedBits(2),
+            value: -3,
+            kind: radix_hir::HirStoreKind::Declaration,
+            slot: "cell",
+            suffix: " does not fit in `i2` (declaration of `cell`)",
+            unsigned: 0,
+        },
+        OutOfRangeCase {
+            width: NumericWidth::UnsignedBits(17),
+            value: 1 << 17,
+            kind: radix_hir::HirStoreKind::Declaration,
+            slot: "cell",
+            suffix: " does not fit in `u17` (declaration of `cell`)",
+            unsigned: 1,
+        },
+        OutOfRangeCase {
+            width: NumericWidth::SignedBits(17),
+            value: -(1_i64 << 16) - 1,
+            kind: radix_hir::HirStoreKind::Declaration,
+            slot: "cell",
+            suffix: " does not fit in `i17` (declaration of `cell`)",
+            unsigned: 0,
+        },
+        OutOfRangeCase {
+            width: NumericWidth::UnsignedBits(33),
+            value: 1 << 33,
+            kind: radix_hir::HirStoreKind::Declaration,
+            slot: "cell",
+            suffix: " does not fit in `u33` (declaration of `cell`)",
+            unsigned: 1,
+        },
+        OutOfRangeCase {
+            width: NumericWidth::SignedBits(33),
+            value: 1 << 32,
+            kind: radix_hir::HirStoreKind::Declaration,
+            slot: "cell",
+            suffix: " does not fit in `i33` (declaration of `cell`)",
+            unsigned: 0,
+        },
+        OutOfRangeCase {
+            width: NumericWidth::UnsignedBits(63),
+            value: -1,
+            kind: radix_hir::HirStoreKind::Declaration,
+            slot: "cell",
+            suffix: " does not fit in `u63` (declaration of `cell`)",
+            unsigned: 1,
+        },
+        OutOfRangeCase {
+            width: NumericWidth::SignedBits(63),
+            value: 1 << 62,
+            kind: radix_hir::HirStoreKind::Declaration,
+            slot: "cell",
+            suffix: " does not fit in `i63` (declaration of `cell`)",
+            unsigned: 0,
+        },
+        OutOfRangeCase {
+            width: NumericWidth::SignedBits(63),
+            value: -(1_i64 << 62) - 1,
+            kind: radix_hir::HirStoreKind::Declaration,
+            slot: "cell",
+            suffix: " does not fit in `i63` (declaration of `cell`)",
             unsigned: 0,
         },
     ];
@@ -3559,6 +3891,32 @@ fn non_native_float_conversions_truncate_into_the_exact_width() {
             8_589_934_591.0,
             8_589_934_591,
         ),
+        (NumericWidth::UnsignedBits(1), 1.9, 1),
+        (NumericWidth::UnsignedBits(1), -0.5, 0),
+        (NumericWidth::SignedBits(2), 1.9, 1),
+        (NumericWidth::SignedBits(2), -2.9, -2),
+        (NumericWidth::UnsignedBits(17), 131_071.9, 131_071),
+        (NumericWidth::SignedBits(17), -65_536.5, -65_536),
+        (
+            NumericWidth::SignedBits(33),
+            -4_294_967_296.5,
+            -4_294_967_296,
+        ),
+        (
+            NumericWidth::SignedBits(63),
+            (-(1_i64 << 62)) as f64,
+            -(1_i64 << 62),
+        ),
+        (
+            NumericWidth::SignedBits(63),
+            (1_i64 << 62) as f64 - 512.0,
+            (1_i64 << 62) - 512,
+        ),
+        (
+            NumericWidth::UnsignedBits(63),
+            (1_u64 << 63) as f64 - 1024.0,
+            i64::MAX - 1023,
+        ),
     ] {
         let mut types = TypeTable::new();
         let interner = Interner::new();
@@ -3650,12 +4008,22 @@ unsafe extern "C" fn trap_conversion_probe(
 #[test]
 fn non_native_float_conversions_out_of_range_reach_the_conversion_fault() {
     const CHILD_CASE: &str = "FABER_CLIF_FLOAT_TRAP_CASE";
-    let cases: [(NumericWidth, f64); 5] = [
+    let cases = [
         (NumericWidth::SignedBits(7), -64.5 - 1.0),
         (NumericWidth::SignedBits(7), 64.0),
         (NumericWidth::UnsignedBits(9), 512.5),
         (NumericWidth::UnsignedBits(9), f64::NAN),
         (NumericWidth::UnsignedBits(9), f64::INFINITY),
+        (NumericWidth::UnsignedBits(1), 2.0),
+        (NumericWidth::SignedBits(2), 2.0),
+        (NumericWidth::SignedBits(2), -3.0),
+        (NumericWidth::UnsignedBits(17), 131_072.0),
+        (NumericWidth::SignedBits(17), -(1_i64 << 16) as f64 - 1.0),
+        (NumericWidth::UnsignedBits(33), 8_589_934_592.0),
+        (NumericWidth::SignedBits(33), (1_i64 << 32) as f64),
+        (NumericWidth::UnsignedBits(63), (1_u64 << 63) as f64),
+        (NumericWidth::SignedBits(63), (1_i64 << 62) as f64),
+        (NumericWidth::SignedBits(63), -(1_i64 << 62) as f64 - 1024.0),
     ];
     if let Ok(child) = std::env::var(CHILD_CASE) {
         // Child: run the selected case; the trap probe exits the process from
@@ -3721,6 +4089,30 @@ fn non_native_saturating_stores_clamp_to_the_exact_width() {
             NumericWidth::SignedBits(40),
             -(1_i64 << 39) - 1,
             -(1_i64 << 39),
+        ),
+        (NumericWidth::SignedBits(2), 2, 1),
+        (NumericWidth::SignedBits(2), -3, -2),
+        (NumericWidth::UnsignedBits(1), 2, 1),
+        (NumericWidth::UnsignedBits(17), 1 << 17, (1 << 17) - 1),
+        (NumericWidth::UnsignedBits(17), -1, 0),
+        (NumericWidth::SignedBits(17), 1 << 16, (1 << 16) - 1),
+        (
+            NumericWidth::SignedBits(17),
+            -(1_i64 << 16) - 1,
+            -(1_i64 << 16),
+        ),
+        (NumericWidth::SignedBits(33), 1 << 32, (1_i64 << 32) - 1),
+        (
+            NumericWidth::SignedBits(33),
+            -(1_i64 << 32) - 1,
+            -(1_i64 << 32),
+        ),
+        (NumericWidth::UnsignedBits(63), -1, 0),
+        (NumericWidth::SignedBits(63), 1 << 62, (1_i64 << 62) - 1),
+        (
+            NumericWidth::SignedBits(63),
+            -(1_i64 << 62) - 1,
+            -(1_i64 << 62),
         ),
     ] {
         let mut types = TypeTable::new();
