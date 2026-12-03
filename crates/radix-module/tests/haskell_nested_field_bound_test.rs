@@ -170,6 +170,72 @@ functio iterum(Mensura m, numerus n) {
 }
 
 #[test]
+fn haskell_pipeline_nested_method_bound_reduction_in_effectful_body() {
+    let source = r#"
+genus Mensura {
+    varia numerus finis
+    functio limitem(numerus n) → numerus { nota 30 redde n }
+}
+functio accipe(Mensura m) → Mensura { nota 10 redde m }
+functio argumentum(numerus n) → numerus { nota 20 redde n }
+functio tempta(Mensura m, numerus n, numerus gradus) {
+    nota 1
+    nota reducta via summa ante accipe(m).limitem(argumentum(n)) per gradus
+    nota 2
+}
+functio iterum(Mensura m, numerus n) {
+    itera ante 2 sit j {
+        nota 5
+        nota reducta via summa ante accipe(m).limitem(argumentum(n))
+    }
+}
+"#;
+    let session = Session::new(Config::default().with_latin_locale());
+    let analysis = analyze_source(&session, "method.fab", source, AnalyzeRequest::default()).expect("analyze");
+    let latin = latin_locale_pack();
+    let surface = KeywordSurface::new(&latin);
+    let radix_module::Output::Haskell(output) =
+        generate_from_analyzed(Target::HirHaskell, &analysis, &surface).expect("Haskell emit")
+    else {
+        panic!("expected Haskell output");
+    };
+    let module = output
+        .code
+        .replacen("module Faber.Romanus.Module (", "module Main (main, ", 1);
+    for (action, expected, traps) in [
+        ("tempta (Mensura 0) 2 1", "1\n10\n20\n30\n1\n2\n", false),
+        ("tempta (Mensura 0) (-3) 1", "1\n10\n20\n30\n0\n2\n", false),
+        ("tempta (Mensura 0) (-3) (-2)", "1\n10\n20\n30\n", true),
+        ("iterum (Mensura 0) 2", "5\n10\n20\n30\n1\n5\n10\n20\n30\n1\n", false),
+    ] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let hs = dir.path().join("Main.hs");
+        let exe = dir.path().join("main");
+        let code = format!("{module}\nmain = {action}\n");
+        std::fs::write(&hs, &code).expect("write Haskell");
+        let built = std::process::Command::new("ghc")
+            .arg("-o")
+            .arg(&exe)
+            .arg(&hs)
+            .output()
+            .expect("run GHC");
+        assert!(
+            built.status.success(),
+            "GHC: {}\n{code}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let result = std::process::Command::new(&exe)
+            .output()
+            .expect("run program");
+        assert_eq!(result.status.success(), !traps, "{}", String::from_utf8_lossy(&result.stderr));
+        assert_eq!(result.stdout, expected.as_bytes());
+        if traps {
+            assert!(String::from_utf8_lossy(&result.stderr).contains("range step must be positive"));
+        }
+    }
+}
+
+#[test]
 fn haskell_pipeline_method_receiver_and_duplicate_names() {
     let source = r#"
 genus Prima {
