@@ -36,6 +36,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::scatter::WireScatterAddFacts;
+
 /// The complete device program in wire form: every kernel, every launch,
 /// the lifetime regime, and the declared results, plus the carried semantic
 /// facts a consumer admits rather than infers. A program is accepted only
@@ -566,6 +568,11 @@ pub enum WireCollectionKernelPlan {
     /// table. Mirrors `kernel_plan::GatherPlan`; the typed facts resolve
     /// from the `TensorGather` statement.
     Gather(WireGatherPlan),
+    /// Table-row scatter-add recipe: IDs `[T]`, updates `[T, D]`, result
+    /// `[V, D]`. Mirrors `kernel_plan::ScatterAddPlan`; admission checks the
+    /// carried facts against the bound resources, and device dispatch stays
+    /// refused until a scatter lowering exists.
+    ScatterAdd(WireScatterAddFacts),
     /// Root-mean-square-normalization recipe: `x/sqrt(mean(x²)+eps)·γ`, no
     /// mean subtraction. Mirrors `kernel_plan::RmsNormalizationPlan`.
     RmsNormalization(WireRmsNormalizationPlan),

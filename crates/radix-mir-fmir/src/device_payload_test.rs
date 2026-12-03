@@ -34,11 +34,11 @@ use crate::schema::{
     WireMatMulSharedMemory, WireObservationCadence, WireObservationFact, WireOobPaddingPolicy,
     WirePackedStorageLayout, WireProgramLifetime, WireQuantizedMatMulPlan, WireReduceOp,
     WireReducedProjection, WireResourceAccess, WireResultBuffer, WireRmsNormalizationPlan,
-    WireRopePlan, WireRowSoftmaxPlan, WireSemanticValue, WireSemanticValueOrigin,
-    WireSharedMemoryLayout, WireSsmConv1dPlan, WireSsmScanPlan, WireStorageLayout,
-    WireWorkgroupCount, WireWorkgroupSize, admit_executor_plan_section_v2_with_version,
-    canonical_program_bytes, canonical_unpadded_base64, device_identity_hash,
-    packet_sha256_canonical, sha256_digest,
+    WireRopePlan, WireRowSoftmaxPlan, WireScatterAddFacts, WireScatterExtent, WireSemanticValue,
+    WireSemanticValueOrigin, WireSharedMemoryLayout, WireSsmConv1dPlan, WireSsmScanPlan,
+    WireStorageLayout, WireWorkgroupCount, WireWorkgroupSize,
+    admit_executor_plan_section_v2_with_version, canonical_program_bytes,
+    canonical_unpadded_base64, device_identity_hash, packet_sha256_canonical, sha256_digest,
 };
 use radix_mir::MirProgram;
 use radix_types::TypeTable;
@@ -2014,7 +2014,7 @@ fn v19_kir_binding_wire_is_rejected_in_both_codecs() {
         decode_text_image(&text, TOOLCHAIN),
         Err(FmirImageError::DeviceProgramVersionMismatch {
             actual: 19,
-            expected: 20
+            expected: WIRE_DEVICE_PROGRAM_VERSION
         })
     ));
     let bytes = encode_binary_image(&binary_image_with_device(Some(section))).unwrap();
@@ -2022,7 +2022,7 @@ fn v19_kir_binding_wire_is_rejected_in_both_codecs() {
         decode_binary_image(&bytes, TOOLCHAIN),
         Err(FmirImageError::DeviceProgramVersionMismatch {
             actual: 19,
-            expected: 20
+            expected: WIRE_DEVICE_PROGRAM_VERSION
         })
     ));
 }
@@ -2081,7 +2081,7 @@ fn v17_repeating_step_payload_is_rejected_before_decoding_lifetime() {
         decode_text_image(&text, TOOLCHAIN),
         Err(FmirImageError::DeviceProgramVersionMismatch {
             actual: 17,
-            expected: 18
+            expected: WIRE_DEVICE_PROGRAM_VERSION
         })
     ));
 
@@ -2099,13 +2099,14 @@ fn v17_repeating_step_payload_is_rejected_before_decoding_lifetime() {
     bytes.splice(start..start + current_program.len(), old_program);
     assert_eq!(bytes[start - 1], 17);
     let mut malformed_current = bytes.clone();
-    malformed_current[start - 1] = 18;
+    malformed_current[start - 1] =
+        u8::try_from(WIRE_DEVICE_PROGRAM_VERSION).expect("the wire version fits a byte");
     assert!(decode_binary_image(&malformed_current, TOOLCHAIN).is_err());
     assert!(matches!(
         decode_binary_image(&bytes, TOOLCHAIN),
         Err(FmirImageError::DeviceProgramVersionMismatch {
             actual: 17,
-            expected: 18
+            expected: WIRE_DEVICE_PROGRAM_VERSION
         })
     ));
 }
@@ -2122,7 +2123,7 @@ fn v17_device_program_section_is_rejected_before_field_validation() {
     match decode_text_image(&text, TOOLCHAIN) {
         Err(FmirImageError::DeviceProgramVersionMismatch { actual, expected }) => {
             assert_eq!(actual, 17);
-            assert_eq!(expected, 18);
+            assert_eq!(expected, WIRE_DEVICE_PROGRAM_VERSION);
             let message =
                 FmirImageError::DeviceProgramVersionMismatch { actual, expected }.to_string();
             assert!(
@@ -3484,7 +3485,7 @@ fn gi3_inference_recipe_plans_round_trip_on_the_wire() {
 /// semantic facts, no version bump.
 #[test]
 fn r_pack_packed_kernel_plans_round_trip_on_the_wire() {
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 18);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 21);
     let plans = [
         WireCollectionKernelPlan::QuantizedMatMul(WireQuantizedMatMulPlan {
             m: 8,
@@ -3541,7 +3542,7 @@ fn r_pack_packed_kernel_plans_round_trip_on_the_wire() {
 /// wire-10 un-ratcheted; the S2 clean break records it at wire 11.
 #[test]
 fn batched_matmul_wire_plan_round_trips_with_batch_facts() {
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 18);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 21);
     let shared = || WireMatMulSharedMemory {
         shared_a: WireSharedMemoryLayout {
             element_byte_width: 4,
@@ -3655,7 +3656,7 @@ fn batched_matmul_wire_plan_batch_law_fails_closed() {
 /// records it at wire 11.
 #[test]
 fn batched_softmax_wire_plan_round_trips_with_batch_facts() {
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 18);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 21);
     // Decode attention: scores [5,3,1,76] + declared-length mask [1,76].
     let decode = WireCollectionKernelPlan::BatchedRowSoftmax(WireBatchedRowSoftmaxPlan {
         axis: 3,
@@ -3728,7 +3729,7 @@ fn batched_softmax_wire_plan_batch_law_fails_closed() {
 /// records it at wire 11.
 #[test]
 fn batched_transpose_wire_plan_round_trips_with_batch_facts() {
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 18);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 21);
     // Decode attention: K [5,76,64] → Kᵀ [5,64,76] over the row-major
     // [76,320] arena.
     let decode = WireCollectionKernelPlan::BatchedTranspose(WireBatchedTransposePlan {
@@ -3997,4 +3998,262 @@ fn malformed_kir_class_records_fail_admission() {
     let mut mixed = kir_kernel();
     mixed.targets[0].classes[0].target = radix_kir::TargetId::new("nvptx-sm80");
     assert!(detail(vec![mixed]).contains("mixes targets"));
+}
+
+// ---------------------------------------------------------------------------
+// Scatter-add plan facts (Part 1 of the scatter recipe)
+// ---------------------------------------------------------------------------
+
+/// A one-kernel scatter-add program: IDs `[2]` (u32), updates `[2, 3]`, and
+/// result `[4, 3]`, bound read/read/write in that order.
+fn sample_scatter_program() -> WireDeviceProgram {
+    let mut program = sample_wire_program();
+    let ids = WireBufferIdentity {
+        id: 3,
+        name: "ids".to_owned(),
+        role: WireBufferRole::Input,
+        storage: WireStorageLayout::DeviceHandle,
+        lifetime: WireBufferLifetime::PerProgram,
+        semantic_value: 3,
+    };
+    let updates = WireBufferIdentity {
+        id: 4,
+        name: "updates".to_owned(),
+        role: WireBufferRole::Input,
+        storage: WireStorageLayout::DeviceHandle,
+        lifetime: WireBufferLifetime::PerProgram,
+        semantic_value: 4,
+    };
+    let output = WireBufferIdentity {
+        id: 5,
+        name: "out".to_owned(),
+        role: WireBufferRole::Output,
+        storage: WireStorageLayout::DeviceHandle,
+        lifetime: WireBufferLifetime::ObservationPoint,
+        semantic_value: 5,
+    };
+    program.kernels[0].plan = WireCollectionKernelPlan::ScatterAdd(WireScatterAddFacts {
+        id_count: WireScatterExtent::Literal(2),
+        update_rows: WireScatterExtent::Literal(2),
+        update_cols: WireScatterExtent::Literal(3),
+        result_rows: WireScatterExtent::Literal(4),
+        result_cols: WireScatterExtent::Literal(3),
+        ids_layout: radix_mir::MirScalarLayout::U32,
+        element_layout: radix_mir::MirScalarLayout::F32,
+    });
+    program.kernels[0].resources = vec![
+        WireDeviceResource {
+            buffer: ids,
+            version: WireBufferVersion {
+                version: 1,
+                element_ty: "u32".to_owned(),
+                element_count: 2,
+                shape: Some(vec![2]),
+                reduced_projection: None,
+            },
+            binding: WireBinding {
+                group: 0,
+                binding: 0,
+            },
+            access: WireResourceAccess::Read,
+            generation: 0,
+            initialization: WireInitializationPolicy::HostProvided,
+        },
+        WireDeviceResource {
+            buffer: updates,
+            version: WireBufferVersion {
+                version: 1,
+                element_ty: "f32".to_owned(),
+                element_count: 6,
+                shape: Some(vec![2, 3]),
+                reduced_projection: None,
+            },
+            binding: WireBinding {
+                group: 0,
+                binding: 1,
+            },
+            access: WireResourceAccess::Read,
+            generation: 0,
+            initialization: WireInitializationPolicy::HostProvided,
+        },
+        WireDeviceResource {
+            buffer: output.clone(),
+            version: WireBufferVersion {
+                version: 1,
+                element_ty: "f32".to_owned(),
+                element_count: 12,
+                shape: Some(vec![4, 3]),
+                reduced_projection: None,
+            },
+            binding: WireBinding {
+                group: 0,
+                binding: 2,
+            },
+            access: WireResourceAccess::Write,
+            generation: 1,
+            initialization: WireInitializationPolicy::KernelInitialized,
+        },
+    ];
+    program.results[0].buffer = output;
+    program.results[0].version = WireBufferVersion {
+        version: 1,
+        element_ty: "f32".to_owned(),
+        element_count: 12,
+        shape: Some(vec![4, 3]),
+        reduced_projection: None,
+    };
+    program.semantic_values = vec![
+        WireSemanticValue {
+            id: 1,
+            name: "ids".to_owned(),
+            origin: WireSemanticValueOrigin::Synthetic {
+                label: "scatter-ids".to_owned(),
+            },
+        },
+        WireSemanticValue {
+            id: 2,
+            name: "updates".to_owned(),
+            origin: WireSemanticValueOrigin::Synthetic {
+                label: "scatter-updates".to_owned(),
+            },
+        },
+        WireSemanticValue {
+            id: 3,
+            name: "out".to_owned(),
+            origin: WireSemanticValueOrigin::Synthetic {
+                label: "scatter-out".to_owned(),
+            },
+        },
+    ];
+    program.kernels[0].resources[0].buffer.semantic_value = 1;
+    program.kernels[0].resources[1].buffer.semantic_value = 2;
+    program.kernels[0].resources[2].buffer.semantic_value = 3;
+    program.results[0].buffer.semantic_value = 3;
+    program
+}
+
+/// The text codec cannot carry the runtime-shaped element-count sentinel as a
+/// TOML integer, so a runtime-extent fixture round-trips through the binary
+/// codec alone.
+fn decode_scatter_binary(program: WireDeviceProgram) -> Result<(), FmirImageError> {
+    let mut section = sample_device_section();
+    section.device_program.program = program;
+    let bytes =
+        encode_binary_image(&binary_image_with_device(Some(section))).expect("encode binary");
+    decode_binary_image(&bytes, TOOLCHAIN).map(|_| ())
+}
+
+fn decode_scatter(program: WireDeviceProgram) -> Result<(), FmirImageError> {
+    let mut section = sample_device_section();
+    section.device_program.program = program;
+    let text =
+        encode_text_image(&text_image_with_device(Some(section.clone()))).expect("encode text");
+    decode_text_image(&text, TOOLCHAIN).map(|_| ())?;
+    let bytes =
+        encode_binary_image(&binary_image_with_device(Some(section))).expect("encode binary");
+    decode_binary_image(&bytes, TOOLCHAIN).map(|_| ())
+}
+
+#[test]
+fn scatter_add_plan_round_trips_and_admits_on_the_wire() {
+    let mut section = sample_device_section();
+    section.device_program.program = sample_scatter_program();
+    let text =
+        encode_text_image(&text_image_with_device(Some(section.clone()))).expect("encode text");
+    let decoded = decode_text_image(&text, TOOLCHAIN).expect("scatter-add facts admit");
+    let plan = &decoded.device.unwrap().device_program.program.kernels[0].plan;
+    let WireCollectionKernelPlan::ScatterAdd(facts) = plan else {
+        panic!("the scatter-add plan survives the text round-trip");
+    };
+    assert_eq!(facts.id_count, WireScatterExtent::Literal(2));
+    assert_eq!(facts.update_cols, WireScatterExtent::Literal(3));
+    assert_eq!(facts.ids_layout, radix_mir::MirScalarLayout::U32);
+    let bytes =
+        encode_binary_image(&binary_image_with_device(Some(section))).expect("encode binary");
+    assert!(decode_binary_image(&bytes, TOOLCHAIN).is_ok());
+}
+
+#[test]
+fn scatter_add_literal_binding_without_a_shape_is_rejected() {
+    let mut program = sample_scatter_program();
+    program.kernels[0].resources[0].version.shape = None;
+    assert!(decode_scatter(program).is_err());
+}
+
+#[test]
+fn scatter_add_wrong_rank_binding_shape_is_rejected() {
+    let mut program = sample_scatter_program();
+    // Equal flattened counts do not prove rank: `[1, 2]` is not `[2]`.
+    program.kernels[0].resources[0].version.shape = Some(vec![1, 2]);
+    assert!(decode_scatter(program).is_err());
+}
+
+#[test]
+fn scatter_add_result_row_axis_is_rejected_when_it_disagrees() {
+    let mut program = sample_scatter_program();
+    program.kernels[0].resources[2].version.shape = Some(vec![6, 2]);
+    assert!(decode_scatter(program).is_err());
+}
+
+#[test]
+fn scatter_add_ids_binding_must_declare_u32() {
+    let mut program = sample_scatter_program();
+    program.kernels[0].resources[0].version.element_ty = "f32".to_owned();
+    assert!(decode_scatter(program).is_err());
+}
+
+#[test]
+fn scatter_add_runtime_extent_is_refused_because_rank_cannot_be_proven() {
+    let mut program = sample_scatter_program();
+    let WireCollectionKernelPlan::ScatterAdd(facts) = &mut program.kernels[0].plan else {
+        panic!("the fixture carries scatter-add facts");
+    };
+    facts.id_count = WireScatterExtent::Runtime;
+    facts.update_rows = WireScatterExtent::Runtime;
+    facts.update_cols = WireScatterExtent::Runtime;
+    facts.result_rows = WireScatterExtent::Runtime;
+    facts.result_cols = WireScatterExtent::Runtime;
+    for resource in &mut program.kernels[0].resources {
+        resource.version.shape = None;
+        resource.version.element_count = radix_mir::abi::RUNTIME_SHAPED_ELEMENT_COUNT;
+    }
+    program.results[0].version.shape = None;
+    program.results[0].version.element_count = radix_mir::abi::RUNTIME_SHAPED_ELEMENT_COUNT;
+    let result = decode_scatter_binary(program);
+    assert!(
+        result.is_err(),
+        "a runtime-shaped binding cannot prove rank"
+    );
+}
+
+#[test]
+fn scatter_add_mixed_literal_and_runtime_extents_are_rejected() {
+    let mut program = sample_scatter_program();
+    let WireCollectionKernelPlan::ScatterAdd(facts) = &mut program.kernels[0].plan else {
+        panic!("the fixture carries scatter-add facts");
+    };
+    // Updates `[runtime, 3]`: the flattened count is a sentinel, and neither
+    // the rank nor the literal column axis is proven by a shape-less binding.
+    facts.update_rows = WireScatterExtent::Runtime;
+    program.kernels[0].resources[1].version.shape = None;
+    program.kernels[0].resources[1].version.element_count =
+        radix_mir::abi::RUNTIME_SHAPED_ELEMENT_COUNT;
+    assert!(decode_scatter_binary(program).is_err());
+}
+
+#[test]
+fn scatter_add_literal_extent_product_overflow_is_rejected() {
+    let mut program = sample_scatter_program();
+    let WireCollectionKernelPlan::ScatterAdd(facts) = &mut program.kernels[0].plan else {
+        panic!("the fixture carries scatter-add facts");
+    };
+    // An all-literal shape whose product overflows must not be mistaken for a
+    // runtime extent and then accepted as a shape-less runtime resource.
+    facts.update_cols = WireScatterExtent::Literal(2);
+    facts.result_cols = WireScatterExtent::Literal(2);
+    facts.result_rows = WireScatterExtent::Literal((u64::MAX / 2) + 1);
+    program.kernels[0].resources[2].version.shape = Some(vec![(u64::MAX / 2) + 1, 2]);
+    program.kernels[0].resources[2].version.element_count = u64::MAX;
+    program.results[0].version = program.kernels[0].resources[2].version.clone();
+    assert!(decode_scatter_binary(program).is_err());
 }

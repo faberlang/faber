@@ -224,11 +224,15 @@ pub const ARTIFACT_ABI_VERSION: u32 = 8;
 /// Version `18 → 19` accompanies the thread-region mode metadata carrier.
 /// Version `19 → 20` narrows KIR parameter bindings and changes record scalar
 /// encoding; stale class records are rejected before decoding.
+/// Version `20 → 21` adds the scatter-add kernel-plan variant: a kernel plan
+/// may carry typed IDs `[T]`, updates `[T, D]`, and result `[V, D]` facts,
+/// which a stale wire-20 consumer cannot read. Admission checks the carried
+/// facts against the bound resources, and device dispatch stays refused.
 /// Admitted independently of the outer image version:
 /// `admit_device_section` rejects a mismatched nested version before any
 /// field-level interpretation, with a focused diagnostic
 /// ([`UnsupportedDeviceProgramVersion`](crate::error::FmirImageError::DeviceProgramVersionMismatch)).
-pub const WIRE_DEVICE_PROGRAM_VERSION: u32 = 20;
+pub const WIRE_DEVICE_PROGRAM_VERSION: u32 = 21;
 
 /// The version ratchet of the optional distributed execution section. The
 /// section carries its own nested version, admitted fail-closed before any

@@ -47,8 +47,8 @@ use radix_kir_lower::kernel_plan::{
     CausalMaskedSoftmaxPlan, CollectionKernelPlan, GatherPlan, GroupedMatMulPlan,
     LayerNormalizationPlan, MatMulPlan, MatMulSharedMemory, OobPaddingPolicy, PlanDim, PlanEpsilon,
     QuantizedMatMulPlan, ReduceOp, ReductionPlan, RmsNormalizationPlan, RopePlan, RowOpDims,
-    RowSoftmaxBatch, RowSoftmaxMask, RowSoftmaxPlan, SharedMemoryLayout, SsmConv1dPlan,
-    SsmScanPlan, TransposePlan,
+    RowSoftmaxBatch, RowSoftmaxMask, RowSoftmaxPlan, ScatterAddPlan, SharedMemoryLayout,
+    SsmConv1dPlan, SsmScanPlan, TransposePlan,
 };
 use radix_mir::abi::{
     MirKernelDispatchSize, MirKernelResourceAccess, MirKernelWorkgroupCount, MirWorkgroupSize,
@@ -650,6 +650,19 @@ fn wire_kernel_plan(plan: &WireCollectionKernelPlan) -> CollectionKernelPlan {
                 axis: plan.axis,
                 // The legacy wire mirror carries no layer-norm epsilon.
                 epsilon: PlanEpsilon::Dynamic,
+            })
+        }
+        // Rebuild the carried extents verbatim: admission refuses facts that
+        // violate the scatter laws, and this projection never repairs one.
+        WireCollectionKernelPlan::ScatterAdd(facts) => {
+            CollectionKernelPlan::ScatterAdd(ScatterAddPlan {
+                id_count: facts.id_count.into(),
+                update_rows: facts.update_rows.into(),
+                update_cols: facts.update_cols.into(),
+                result_rows: facts.result_rows.into(),
+                result_cols: facts.result_cols.into(),
+                ids_layout: facts.ids_layout,
+                element_layout: facts.element_layout,
             })
         }
         // Rebuild only the literal dimensions present on the wire, not inferred runtime extents.

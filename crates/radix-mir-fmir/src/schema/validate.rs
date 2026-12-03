@@ -20,12 +20,14 @@ use std::collections::HashSet;
 use super::SHA256_IDENTITY_PREFIX;
 use super::device::FmirSessionSection;
 use super::distributed::FmirDistributedExecutionSection;
+use super::scatter::WireScatterExtent;
 use super::wire::{
     WireBroadcastDeclaration, WireBufferIdentity, WireBufferLifetime, WireCollectionKernelPlan,
     WireDeviceProgram, WireInitializationPolicy, WireInputUpdateCadence, WireInvocationMode,
     WireKvCacheDtype, WireObservationCadence, WireReduceOp, WireReducedProjection,
     WireResourceAccess, WireSessionInput, WireSessionObservationCadence,
 };
+use radix_kir_lower::kernel_plan::ScatterAddPlan;
 
 // ---------------------------------------------------------------------------
 // Device program
@@ -50,7 +52,159 @@ pub(crate) fn validate_wire_program(
     validate_wire_row_softmax_batch_facts(wire)?;
     validate_wire_transpose_batch_facts(wire)?;
     validate_wire_reduced_projections(wire)?;
+    validate_wire_scatter_add_facts(wire)?;
     validate_wire_buffer_shapes(wire)?;
+    Ok(())
+}
+
+/// A carried scatter-add plan must satisfy its fact laws and name exactly the
+/// three resources it accumulates into: IDs `[T]`, updates `[T, D]`, and
+/// result `[V, D]`, bound in that order as read, read, and write.
+///
+/// The extents are carried, never inferred. A literal extent must be proven by
+/// the resource's carried shape vector — an equal flattened count does not
+/// prove rank or axes, so a missing or wrong-rank shape is a producer defect.
+/// A runtime axis has no wire representation for its rank or literal axes, so
+/// a runtime binding cannot prove them either; admission refuses it rather
+/// than trusting the flattened-count sentinel alone.
+fn validate_wire_scatter_add_facts(
+    wire: &WireDeviceProgram,
+) -> Result<(), crate::error::FmirImageError> {
+    for kernel in &wire.kernels {
+        let WireCollectionKernelPlan::ScatterAdd(facts) = &kernel.plan else {
+            continue;
+        };
+        if let Err(detail) = ScatterAddPlan::try_from(*facts) {
+            return Err(wire_invalid(format!(
+                "kernel '{}' carries a scatter-add plan violating its fact laws: {detail}",
+                kernel.entry
+            )));
+        }
+        if kernel.resources.len() != 3 {
+            return Err(wire_invalid(format!(
+                "kernel '{}' carries a scatter-add plan with {} resources; exactly IDs, updates, and result are bound",
+                kernel.entry,
+                kernel.resources.len()
+            )));
+        }
+        let ids = &kernel.resources[0];
+        let updates = &kernel.resources[1];
+        let result = &kernel.resources[2];
+        if ids.access != WireResourceAccess::Read
+            || updates.access != WireResourceAccess::Read
+            || result.access != WireResourceAccess::Write
+        {
+            return Err(wire_invalid(format!(
+                "kernel '{}' carries a scatter-add slot set whose access is not read/read/write for IDs/updates/result ({:?}/{:?}/{:?})",
+                kernel.entry, ids.access, updates.access, result.access
+            )));
+        }
+        if result.generation == 0 {
+            return Err(wire_invalid(format!(
+                "kernel '{}' carries a scatter-add result slot at generation 0; the accumulated result is a produced value",
+                kernel.entry
+            )));
+        }
+        let element_spelling = scatter_layout_spelling(facts.element_layout);
+        let ids_spelling = scatter_layout_spelling(facts.ids_layout);
+        for (name, resource, spelling) in [
+            ("ids", ids, ids_spelling),
+            ("updates", updates, element_spelling),
+            ("result", result, element_spelling),
+        ] {
+            if resource.version.element_ty != spelling {
+                return Err(wire_invalid(format!(
+                    "kernel '{}' binds scatter-add {name} with element type '{}', but the carried plan requires '{spelling}'",
+                    kernel.entry, resource.version.element_ty
+                )));
+            }
+        }
+        scatter_binding_matches(kernel.entry.as_str(), "ids", ids, &[facts.id_count])?;
+        scatter_binding_matches(
+            kernel.entry.as_str(),
+            "updates",
+            updates,
+            &[facts.update_rows, facts.update_cols],
+        )?;
+        scatter_binding_matches(
+            kernel.entry.as_str(),
+            "result",
+            result,
+            &[facts.result_rows, facts.result_cols],
+        )?;
+    }
+    Ok(())
+}
+
+/// The wire spelling of a scatter-add carrier layout: IDs are unsigned `u32`,
+/// and updates/result share one supported floating-point carrier.
+fn scatter_layout_spelling(layout: radix_mir::MirScalarLayout) -> &'static str {
+    match layout {
+        radix_mir::MirScalarLayout::U32 => "u32",
+        radix_mir::MirScalarLayout::F16 => "f16",
+        radix_mir::MirScalarLayout::Bf16 => "bf16",
+        radix_mir::MirScalarLayout::F32 => "f32",
+        radix_mir::MirScalarLayout::F64 => "f64",
+        // The plan law admits only u32 ids and the float carriers above; any
+        // other layout is named by this spelling so admission still refuses it
+        // at the fact-law check.
+        _ => "unsupported",
+    }
+}
+
+/// Require one scatter-add resource to prove its carried rank and extents.
+///
+/// A literal extent multiplication overflow is refused explicitly, never
+/// folded into the runtime case: an oversized all-literal shape is a producer
+/// defect, not a launch-time axis.
+fn scatter_binding_matches(
+    entry: &str,
+    name: &str,
+    resource: &super::wire::WireDeviceResource,
+    extents: &[WireScatterExtent],
+) -> Result<(), crate::error::FmirImageError> {
+    let mut dims = Vec::with_capacity(extents.len());
+    let mut count = 1_u64;
+    let mut runtime = false;
+    for extent in extents {
+        match extent {
+            WireScatterExtent::Literal(n) => {
+                count = count.checked_mul(*n).ok_or_else(|| {
+                    wire_invalid(format!(
+                        "kernel '{entry}' binds scatter-add {name} with literal extents {extents:?} whose product overflows u64"
+                    ))
+                })?;
+                dims.push(*n);
+            }
+            WireScatterExtent::Runtime => runtime = true,
+        }
+    }
+    if runtime {
+        if !dims.is_empty() {
+            return Err(wire_invalid(format!(
+                "kernel '{entry}' binds scatter-add {name} with a mixed literal/runtime extent set; a partially literal rank cannot be proven"
+            )));
+        }
+        return Err(wire_invalid(format!(
+            "kernel '{entry}' binds scatter-add {name} with a runtime extent; a runtime-shaped resource carries no shape or rank on the wire, so its rank and literal axes cannot be proven"
+        )));
+    }
+    let Some(shape) = &resource.version.shape else {
+        return Err(wire_invalid(format!(
+            "kernel '{entry}' binds scatter-add {name} with no carried shape; the literal axes {dims:?} must be proven by the binding shape, because an equal flattened count does not prove rank"
+        )));
+    };
+    if shape != &dims {
+        return Err(wire_invalid(format!(
+            "kernel '{entry}' binds scatter-add {name} with shape {shape:?}, but the carried plan requires {dims:?}"
+        )));
+    }
+    if resource.version.element_count != count {
+        return Err(wire_invalid(format!(
+            "kernel '{entry}' binds scatter-add {name} with element count {}, but the carried extents {dims:?} have {count}",
+            resource.version.element_count
+        )));
+    }
     Ok(())
 }
 
