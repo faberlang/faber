@@ -735,6 +735,7 @@ fn wire_kernel_plan(plan: &WireCollectionKernelPlan) -> CollectionKernelPlan {
             source_resource: usize::try_from(plan.source_resource).unwrap_or(usize::MAX),
             rank: plan.rank,
             nested_workgroup: plan.nested_workgroup,
+            group_outer_axes: plan.group_outer_axes,
         },
         WireCollectionKernelPlan::GridReduce(plan) => wire_grid_reduce_plan(plan),
         WireCollectionKernelPlan::Scan(plan) => CollectionKernelPlan::Scan {

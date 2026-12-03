@@ -229,11 +229,17 @@ pub const ARTIFACT_ABI_VERSION: u32 = 8;
 /// may carry typed IDs `[T]`, updates `[T, D]`, and result `[V, D]` facts,
 /// which a stale wire-20 consumer cannot read. Admission checks the carried
 /// facts against the bound resources, and device dispatch stays refused.
+/// Version `21 → 22` adds `group_outer_axes` to the lane-grid kernel plan:
+/// an authored `thread group` region states its cooperative launch
+/// (one workgroup per source coordinate at the grid reduce width). A stale
+/// wire-21 consumer cannot read the field and a stale wire-22 consumer
+/// without the field would silently plan the group as one thread per element,
+/// so admission rejects the mismatched nested version before decoding.
 /// Admitted independently of the outer image version:
 /// `admit_device_section` rejects a mismatched nested version before any
 /// field-level interpretation, with a focused diagnostic
 /// ([`UnsupportedDeviceProgramVersion`](crate::error::FmirImageError::DeviceProgramVersionMismatch)).
-pub const WIRE_DEVICE_PROGRAM_VERSION: u32 = 21;
+pub const WIRE_DEVICE_PROGRAM_VERSION: u32 = 22;
 
 /// The version ratchet of the optional distributed execution section. The
 /// section carries its own nested version, admitted fail-closed before any

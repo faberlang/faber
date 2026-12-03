@@ -2973,9 +2973,6 @@ help = "un paramètre de type ne peut pas définir une dimension ; déclarez plu
 message = "variable d'index inconnue dans la forme"
 help = "déclarez la dimension comme un paramètre `{magnitudo}`, ou utilisez une valeur entière dans la portée là où les dimensions à l'exécution sont autorisées"
 
-[diagnostics.E0627]
-message = "les boucles `{filum} group` ne peuvent pas encore être abaissées"
-help = "utilisez `{filum} lane` tant que l'abaissement de groupe n'est pas pris en charge"
 
 [diagnostics.E0628]
 message = "`{filum} group` n'est pas pris en charge pour les réductions ni les balayages"

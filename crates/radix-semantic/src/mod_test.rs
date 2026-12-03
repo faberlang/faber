@@ -523,16 +523,6 @@ fn filum_group_refusals_reach_semantic_pipeline() {
         ),
         (
             "en",
-            include_str!("../../../corpus/behavior/filum-group/en-loop/main.fab"),
-            DiagnosticId::LaneGroupLoweringPending,
-        ),
-        (
-            "la",
-            include_str!("../../../corpus/behavior/filum-group/la-loop/main.fab"),
-            DiagnosticId::LaneGroupLoweringPending,
-        ),
-        (
-            "en",
             include_str!("../../../corpus/behavior/filum-group/en-reduce/main.fab"),
             DiagnosticId::LaneGroupReductionMode,
         ),
@@ -640,9 +630,19 @@ fn filum_group_nested_comma_head_reports_once() {
 
 #[test]
 fn filum_group_loop_guard_covers_multi_source_heads() {
-    for source in [
-        "incipit { itera ex [1, 2], ex [3, 4] filum group sit a, b { tacet } }",
-        "incipit { itera ex [1, 2] cum [3, 4] filum group sit a cum b { tacet } }",
+    // Multi-source heads stay refused: a comma head lowers as a nest with one
+    // shared `HirFilum`, so a group head becomes a group loop inside a group
+    // loop and is refused as nested; a joined `cum` head is not a single
+    // source for a thread loop.
+    for (source, expected) in [
+        (
+            "incipit { itera ex [1, 2], ex [3, 4] filum group sit a, b { tacet } }",
+            radix_diagnostics::DiagnosticId::LaneGroupNested,
+        ),
+        (
+            "incipit { itera ex [1, 2] cum [3, 4] filum group sit a cum b { tacet } }",
+            radix_diagnostics::DiagnosticId::ForLoopLaneRequiresSingleSource,
+        ),
     ] {
         let mut config = PassConfig::for_target(Target::MirClif);
         config.locale_pack = Some(
@@ -658,9 +658,7 @@ fn filum_group_loop_guard_covers_multi_source_heads() {
                 .result
                 .diagnostics
                 .iter()
-                .any(|d| d.kind == SemanticErrorKind::LoweringError
-                    && d.diagnostic_id
-                        == Some(radix_diagnostics::DiagnosticId::LaneGroupLoweringPending)),
+                .any(|d| d.is_error() && d.diagnostic_id == Some(expected)),
             "{source}: {:?}",
             fixture.result.diagnostics
         );
@@ -704,13 +702,61 @@ fn filum_group_mode_is_preserved_in_lowered_recovery_hir() {
         assert_eq!(modes.0[0].mode, mode);
         assert_eq!(modes.0[0], modes.0[1]);
         let errors = lowerer.take_errors();
-        assert_eq!(
-            errors
-                .iter()
-                .filter(|e| e.diagnostic_id
-                    == Some(radix_diagnostics::DiagnosticId::LaneGroupLoweringPending))
-                .count(),
-            usize::from(word == "group")
+        assert!(errors.is_empty(), "{word}: {errors:?}");
+    }
+}
+
+#[test]
+fn filum_group_single_head_lowers_cleanly() {
+    for word in ["lane", "group"] {
+        let source = format!("incipit {{ itera ex [1, 2] filum {word} sit v {{ }} }}");
+        let mut config = PassConfig::for_target(Target::MirClif);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "la",
+            ))
+            .unwrap(),
+        );
+        let fixture = crate::test_support::analyze_source_with_config(&source, config);
+        assert!(
+            fixture.result.success(),
+            "{word}: {:?}",
+            fixture.result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn filum_group_loop_corpus_sources_are_admitted() {
+    for (locale, corpus) in [
+        (
+            "en",
+            include_str!("../../../corpus/behavior/filum-group/en-loop/main.fab"),
+        ),
+        (
+            "la",
+            include_str!("../../../corpus/behavior/filum-group/la-loop/main.fab"),
+        ),
+    ] {
+        let source = corpus
+            .split_once("+++ faber\n")
+            .unwrap()
+            .1
+            .split_once("+++ text stdout")
+            .unwrap()
+            .0;
+        let mut config = PassConfig::for_target(Target::MirClif);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                locale,
+            ))
+            .unwrap(),
+        );
+        let fixture = crate::test_support::analyze_source_with_config(source, config);
+        assert!(
+            fixture.result.success(),
+            "{locale}: {:?}",
+            fixture.result.diagnostics
         );
     }
 }

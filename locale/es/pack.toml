@@ -2973,9 +2973,6 @@ help = "un parámetro de tipo no puede establecer una dimensión; declara un par
 message = "variable de índice desconocida en la forma"
 help = "declara la dimensión como un parámetro `{magnitudo}`, o usa un valor entero en el ámbito donde se permitan extensiones en tiempo de ejecución"
 
-[diagnostics.E0627]
-message = "los bucles `{filum} group` aún no pueden reducirse"
-help = "usa `{filum} lane` hasta que se admita la reducción de grupos"
 
 [diagnostics.E0628]
 message = "`{filum} group` no se admite en reducciones ni en barridos"

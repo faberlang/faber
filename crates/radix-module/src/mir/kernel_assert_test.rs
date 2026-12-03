@@ -123,7 +123,12 @@ fn a_top_of_kernel_assert_stays_in_the_device_body_and_lowers_through_kir() {
         .collect();
     assert_eq!(checked_slots.len(), 1, "{checked_slots:?}");
 
-    let radix_kir_lower::CollectionKernelPlan::LaneGrid { source_resource, rank, nested_workgroup } = &kernel_unit.plan
+    let radix_kir_lower::CollectionKernelPlan::LaneGrid {
+        source_resource,
+        rank,
+        nested_workgroup,
+        group_outer_axes: None,
+    } = &kernel_unit.plan
     else {
         unreachable!("the unit was found by its LaneGrid plan");
     };
@@ -242,7 +247,12 @@ fn lower_lane_route(source: &str) -> (radix_kir::Program, Vec<u32>) {
         .map(|site| (site.id, site.text.clone()))
         .collect();
 
-    let radix_kir_lower::CollectionKernelPlan::LaneGrid { source_resource, rank, nested_workgroup } = &kernel_unit.plan
+    let radix_kir_lower::CollectionKernelPlan::LaneGrid {
+        source_resource,
+        rank,
+        nested_workgroup,
+        group_outer_axes: None,
+    } = &kernel_unit.plan
     else {
         unreachable!("the unit was found by its LaneGrid plan");
     };

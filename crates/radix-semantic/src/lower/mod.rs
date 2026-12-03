@@ -275,7 +275,6 @@ pub struct Lowerer<'a> {
     /// clause group, shared across its comma-head nests; meaningful only
     /// within this lowering run.
     next_lane_domain: u32,
-    filum_depth: u32,
 
     /// Recoverable lowering diagnostics collected instead of aborting the pass.
     errors: Vec<LowerError>,
@@ -460,7 +459,6 @@ impl<'a> Lowerer<'a> {
             annotation_field_ordinal: 0,
             next_def_id: radix_types::HIR_SYNTHETIC_DEF_ID_BASE,
             next_lane_domain: 0,
-            filum_depth: 0,
             errors: Vec::new(),
             current_span: Span::default(),
             local_scopes: Vec::new(),

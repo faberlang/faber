@@ -137,7 +137,6 @@
 # 2026-12-01: +6 each to reconcile remaining absent rows measured in the live packs.
 # 2026-12-01: +2 each for SEM014 cannot_infer_size_param message and help.
 # +2 each for SEM008.issues.filum_group_reduction_mode (message and help).
-# +2 each for SEM008.issues.filum_group_lowering_pending (message and help).
 # 2026-12-01: +2 each for SEM010 equality_field_not_comparable message and help.
 # +2 each for SEM010.issues.filum_group_nested (message and help).
 # 2026-12-01: -2 each after dropping PARSE001.issues.range_keyword_retired (message + help)

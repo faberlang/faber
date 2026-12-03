@@ -2973,9 +2973,6 @@ help = "um parâmetro de tipo não pode definir uma dimensão; declare um parâm
 message = "variável de índice desconhecida na forma"
 help = "declare a dimensão como um parâmetro `{magnitudo}`, ou use um valor inteiro no escopo onde extensões em tempo de execução são permitidas"
 
-[diagnostics.E0627]
-message = "laços `{filum} group` ainda não podem ser rebaixados"
-help = "use `{filum} lane` até que o rebaixamento de grupo seja suportado"
 
 [diagnostics.E0628]
 message = "`{filum} group` não é suportado em reduções ou varreduras"

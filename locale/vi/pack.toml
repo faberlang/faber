@@ -2800,9 +2800,6 @@ help = "tham số kiểu không thể đặt chiều kích thước; hãy khai b
 message = "biến chỉ số không xác định trong hình dạng"
 help = "khai báo chiều kích thước là một tham số `{magnitudo}`, hoặc dùng một giá trị số nguyên trong phạm vi ở nơi cho phép kích thước lúc chạy"
 
-[diagnostics.E0627]
-message = "vòng lặp `{filum} group` hiện chưa thể hạ bậc"
-help = "hãy dùng `{filum} lane` cho đến khi hỗ trợ hạ bậc nhóm"
 
 [diagnostics.E0628]
 message = "không hỗ trợ `{filum} group` cho phép thu gọn hoặc quét"

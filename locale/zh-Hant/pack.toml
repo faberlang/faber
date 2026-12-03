@@ -2800,9 +2800,6 @@ help = "型別參數無法設定維度；請改為宣告 `{magnitudo}` 參數"
 message = "形狀中有未知的索引變數"
 help = "請將該維度宣告為 `{magnitudo}` 參數，或在允許執行期維度範圍的位置使用目前作用域內的整數值"
 
-[diagnostics.E0627]
-message = "`{filum} group` 迴圈尚無法降階"
-help = "在支援群組降階之前，請先改用 `{filum} lane`"
 
 [diagnostics.E0628]
 message = "歸約或掃描運算不支援 `{filum} group`"

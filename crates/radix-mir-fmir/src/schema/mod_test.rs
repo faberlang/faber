@@ -120,7 +120,7 @@ fn device_program_wire_version_is_18_after_count_free_lifetime_break() {
     // gates. Version 18 makes RepeatingStep a unit variant, removing the
     // repetition count from portable program identity; version 19 accompanies
     // the thread-region mode metadata carrier.
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 21);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 22);
 }
 
 #[test]
@@ -131,7 +131,7 @@ fn distributed_section_versions_leave_the_accepted_wire_untouched() {
     // section's own version are admitted by separate gates; none of the
     // frozen version constants changes with the distributed section.
     assert_eq!(WIRE_DISTRIBUTED_SECTION_VERSION, 1);
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 21);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 22);
     assert_eq!(PACKAGE_MIR_ARTIFACT_VERSION, 30);
 }
 

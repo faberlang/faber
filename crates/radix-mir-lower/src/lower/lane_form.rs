@@ -160,7 +160,7 @@ pub(super) struct LaneRegion {
 }
 
 /// Find a nested lane site before a group region can be lowered as a uniform body.
-/// The semantic gate currently refuses group loops; this also guards direct MIR lowering.
+/// Semantic independence permits group-to-lane nests, but execution of their lane sites is not yet supported.
 fn group_nested_lane_site(body: &HirBlock) -> Option<(Span, &'static str)> {
     #[derive(Default)]
     struct Sites(Option<(Span, &'static str)>);

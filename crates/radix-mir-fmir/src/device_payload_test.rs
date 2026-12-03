@@ -3486,7 +3486,7 @@ fn gi3_inference_recipe_plans_round_trip_on_the_wire() {
 /// semantic facts, no version bump.
 #[test]
 fn r_pack_packed_kernel_plans_round_trip_on_the_wire() {
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 21);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 22);
     let plans = [
         WireCollectionKernelPlan::QuantizedMatMul(WireQuantizedMatMulPlan {
             m: 8,
@@ -3543,7 +3543,7 @@ fn r_pack_packed_kernel_plans_round_trip_on_the_wire() {
 /// wire-10 un-ratcheted; the S2 clean break records it at wire 11.
 #[test]
 fn batched_matmul_wire_plan_round_trips_with_batch_facts() {
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 21);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 22);
     let shared = || WireMatMulSharedMemory {
         shared_a: WireSharedMemoryLayout {
             element_byte_width: 4,
@@ -3657,7 +3657,7 @@ fn batched_matmul_wire_plan_batch_law_fails_closed() {
 /// records it at wire 11.
 #[test]
 fn batched_softmax_wire_plan_round_trips_with_batch_facts() {
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 21);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 22);
     // Decode attention: scores [5,3,1,76] + declared-length mask [1,76].
     let decode = WireCollectionKernelPlan::BatchedRowSoftmax(WireBatchedRowSoftmaxPlan {
         axis: 3,
@@ -3730,7 +3730,7 @@ fn batched_softmax_wire_plan_batch_law_fails_closed() {
 /// records it at wire 11.
 #[test]
 fn batched_transpose_wire_plan_round_trips_with_batch_facts() {
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 21);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 22);
     // Decode attention: K [5,76,64] → Kᵀ [5,64,76] over the row-major
     // [76,320] arena.
     let decode = WireCollectionKernelPlan::BatchedTranspose(WireBatchedTransposePlan {
@@ -3795,10 +3795,12 @@ fn batched_transpose_wire_plan_batch_law_fails_closed() {
 /// through the text codec on the accepted wire version.
 #[test]
 fn lane_grid_plan_round_trips_on_the_wire() {
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 22);
     let plan = WireCollectionKernelPlan::LaneGrid(crate::schema::WireLaneGridPlan {
         source_resource: 0,
         rank: 2,
         nested_workgroup: None,
+        group_outer_axes: None,
     });
     let mut program = sample_wire_program();
     program.kernels[0].plan = plan.clone();
@@ -3811,6 +3813,75 @@ fn lane_grid_plan_round_trips_on_the_wire() {
         decoded.device.unwrap().device_program.program.kernels[0].plan,
         plan
     );
+
+    // An authored `thread group` region carries its full axis count: the wire
+    // field selects the cooperative one-workgroup-per-coordinate launch.
+    let group = WireCollectionKernelPlan::LaneGrid(crate::schema::WireLaneGridPlan {
+        source_resource: 0,
+        rank: 2,
+        nested_workgroup: None,
+        group_outer_axes: Some(2),
+    });
+    let mut program = sample_wire_program();
+    program.kernels[0].plan = group.clone();
+    let mut section = sample_device_section();
+    section.device_program.program = program;
+    let image = text_image_with_device(Some(section));
+    let text = encode_text_image(&image).unwrap();
+    assert!(text.contains("group_outer_axes"), "{text}");
+    let decoded = decode_text_image(&text, TOOLCHAIN)
+        .unwrap_or_else(|error| panic!("group lane grid plan must admit cleanly: {error}"));
+    assert_eq!(
+        decoded.device.unwrap().device_program.program.kernels[0].plan,
+        group
+    );
+
+    // A stale producer cannot silently erase group ownership.
+    let mut old = sample_device_section();
+    old.device_program.v = 21;
+    let old_image = text_image_with_device(Some(old));
+    assert!(matches!(
+        decode_text_image(&encode_text_image(&old_image).unwrap(), TOOLCHAIN),
+        Err(FmirImageError::DeviceProgramVersionMismatch {
+            actual: 21,
+            expected: 22
+        })
+    ));
+
+    // A partial or zero group axis count never admits: the group owns the
+    // whole source rank.
+    for group_outer_axes in [0_u8, 1] {
+        let mut program = sample_wire_program();
+        program.kernels[0].plan =
+            WireCollectionKernelPlan::LaneGrid(crate::schema::WireLaneGridPlan {
+                source_resource: 0,
+                rank: 2,
+                nested_workgroup: None,
+                group_outer_axes: Some(group_outer_axes),
+            });
+        let mut section = sample_device_section();
+        section.device_program.program = program;
+        let image = text_image_with_device(Some(section));
+        let error = decode_text_image(&encode_text_image(&image).unwrap(), TOOLCHAIN)
+            .expect_err("a partial group axis count must fail wire admission");
+        assert!(
+            error.to_string().contains("group"),
+            "expected a group-axis refusal, got: {error}"
+        );
+    }
+    let mut program = sample_wire_program();
+    program.kernels[0].plan = WireCollectionKernelPlan::LaneGrid(crate::schema::WireLaneGridPlan {
+        source_resource: 0,
+        rank: 2,
+        nested_workgroup: Some(256),
+        group_outer_axes: Some(2),
+    });
+    let mut section = sample_device_section();
+    section.device_program.program = program;
+    let image = text_image_with_device(Some(section));
+    let error = decode_text_image(&encode_text_image(&image).unwrap(), TOOLCHAIN)
+        .expect_err("a group cannot own a nested workgroup");
+    assert!(error.to_string().contains("group"));
 }
 
 // ---------------------------------------------------------------------------

@@ -2973,9 +2973,6 @@ help = "ein Typparameter kann keine Dimension festlegen; deklariere stattdessen 
 message = "unbekannte Indexvariable im Shape"
 help = "deklariere die Dimension als `{magnitudo}`-Parameter oder verwende einen im Gültigkeitsbereich liegenden ganzzahligen Wert, wo Laufzeit-Ausdehnungen erlaubt sind"
 
-[diagnostics.E0627]
-message = "`{filum} group`-Schleifen können noch nicht abgesenkt werden"
-help = "verwende `{filum} lane`, bis das Absenken von Gruppen unterstützt wird"
 
 [diagnostics.E0628]
 message = "`{filum} group` wird bei Reduktionen oder Scans nicht unterstützt"

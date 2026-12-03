@@ -2800,9 +2800,6 @@ help = "प्रकार पैरामीटर कोई आयाम त�
 message = "आकृति में अज्ञात index variable"
 help = "आयाम को `{magnitudo}` पैरामीटर के रूप में घोषित करें, या जहाँ रनटाइम आयाम अनुमत हों वहाँ स्कोप में मौजूद पूर्णांक मान का उपयोग करें"
 
-[diagnostics.E0627]
-message = "`{filum} group` लूप अभी lower नहीं किए जा सकते"
-help = "जब तक group lowering समर्थित न हो, `{filum} lane` का उपयोग करें"
 
 [diagnostics.E0628]
 message = "reduction या scan पर `{filum} group` समर्थित नहीं है"

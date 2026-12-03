@@ -2811,9 +2811,6 @@ help = "parametrum typi dimensionem statuere non potest; declara parametrum `{ma
 message = "variabilis indicis ignota in figura"
 help = "declara dimensionem ut parametrum `{magnitudo}`, aut utere valore integro in ambitu ubi dimensiones temporis currentis licent"
 
-[diagnostics.E0627]
-message = "cycli `filum group` nondum demitti possunt"
-help = "utere `filum lane` dum demissio gregis sustineatur"
 
 [diagnostics.E0628]
 message = "`filum group` in reductionibus aut `scan` non sustinetur"

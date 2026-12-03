@@ -2800,9 +2800,6 @@ help = "类型参数不能用于设定维度；请改用 `{magnitudo}` 参数"
 message = "形状中存在未知的索引变量"
 help = "请将该维度声明为 `{magnitudo}` 参数，或在允许运行时维度大小的位置使用作用域内的整数值"
 
-[diagnostics.E0627]
-message = "`{filum} group` 循环尚无法降级"
-help = "在支持 group 降级之前请先使用 `{filum} lane`"
 
 [diagnostics.E0628]
 message = "归约或扫描不支持 `{filum} group`"

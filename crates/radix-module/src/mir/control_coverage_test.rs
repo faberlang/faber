@@ -575,7 +575,13 @@ fn check_shifted_rank_two_kir(case: &str, expected: &[[f32; 6]]) {
         .expect("lane grid");
     let emission = &emissions[position];
     let context = lowered.validated.validation();
-    let radix_kir_lower::CollectionKernelPlan::LaneGrid { source_resource, rank, nested_workgroup } = &unit.plan else {
+    let radix_kir_lower::CollectionKernelPlan::LaneGrid {
+        source_resource,
+        rank,
+        nested_workgroup,
+        group_outer_axes: None,
+    } = &unit.plan
+    else {
         unreachable!()
     };
     let kernel = radix_kir_lower::lane::LaneKernel {

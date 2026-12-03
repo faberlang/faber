@@ -3119,9 +3119,6 @@ help = "a type parameter cannot set a dimension; declare a `{magnitudo}` paramet
 message = "unknown index variable in shape"
 help = "declare the dimension as a `{magnitudo}` parameter, or use an in-scope integer value where run-time extents are allowed"
 
-[diagnostics.E0627]
-message = "`thread group` loops cannot yet be lowered"
-help = "use `thread lane` until group lowering is supported"
 
 [diagnostics.E0628]
 message = "`thread group` is not supported on reductions or scans"

@@ -53,7 +53,24 @@ pub(crate) fn validate_wire_program(
     validate_wire_transpose_batch_facts(wire)?;
     validate_wire_reduced_projections(wire)?;
     validate_wire_scatter_add_facts(wire)?;
+    validate_wire_group_axes(wire)?;
     validate_wire_buffer_shapes(wire)?;
+    Ok(())
+}
+
+/// Group plans own the full nonzero source rank and cannot contain a nested workgroup.
+fn validate_wire_group_axes(wire: &WireDeviceProgram) -> Result<(), crate::error::FmirImageError> {
+    for kernel in &wire.kernels {
+        if let WireCollectionKernelPlan::LaneGrid(plan) = &kernel.plan
+            && let Some(axes) = plan.group_outer_axes
+            && (axes == 0 || axes != plan.rank || plan.nested_workgroup.is_some())
+        {
+            return Err(wire_invalid(format!(
+                "kernel '{}' has invalid group axes or nested workgroup",
+                kernel.entry
+            )));
+        }
+    }
     Ok(())
 }
 
