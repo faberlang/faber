@@ -91,6 +91,7 @@ fn authored_blocks_carry_exactly_one_structural_end() {
         span: make_span(20),
     };
     let authored = HirBlock {
+        discipline: Default::default(),
         statements: Vec::new(),
         expr: None,
         span: make_span(0),
@@ -191,6 +192,7 @@ fn visitor_does_not_count_structural_ends_as_statements() {
     }
 
     let block = HirBlock {
+        discipline: Default::default(),
         statements: vec![HirStatement {
             id: HirId(0),
             kind: HirStatementKind::Pass,
@@ -219,6 +221,7 @@ fn latin_tacet_is_the_only_hir_no_op_statement() {
     // A block whose only boundary content is its end has no statements: the
     // end is carried structurally, not as a synthetic no-op statement.
     let end_only = HirBlock {
+        discipline: Default::default(),
         statements: Vec::new(),
         expr: None,
         span: make_span(0),

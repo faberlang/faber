@@ -48,7 +48,9 @@
 use crate::presentation::HirBlockEnd;
 use handroll::{FxHashMap, FxHashSet};
 use radix_lexer::{Span, Symbol, Token};
-use radix_syntax::{CallablePosture, FieldModifier, GenericParamKind, JsonValue, Visibility};
+use radix_syntax::{
+    CallablePosture, DoDiscipline, FieldModifier, GenericParamKind, JsonValue, Visibility,
+};
 use radix_types::{
     ContractRef, GenericParamDescriptor, GenericParamSort, SemanticGenericParamDefault, TypeId,
     TypeParamConstraint,
@@ -1492,6 +1494,10 @@ pub struct HirBlock {
     /// Source span covering the block.
     pub span: Span,
 
+    /// Compile-time discipline, non-default only on authored `fac` bodies and
+    /// `fac … dum` loop twins, independently of `breakable`.
+    pub discipline: DoDiscipline,
+
     /// When set, `rumpe` may exit this block before its syntactic end.
     pub breakable: Option<HirBreakableKind>,
 
@@ -1516,6 +1522,7 @@ impl HirBlock {
             statements,
             expr,
             span,
+            discipline: DoDiscipline::default(),
             breakable: None,
             end: None,
         }

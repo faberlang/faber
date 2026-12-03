@@ -493,6 +493,7 @@ fn via_slots_forward_symbolic_policy_bindings_without_claiming_concrete_words() 
             order: HirSortDirection::Ascending,
             binding: (DefId(0), v),
             body: HirBlock {
+                discipline: Default::default(),
                 statements: vec![],
                 expr: None,
                 span: Span::default(),

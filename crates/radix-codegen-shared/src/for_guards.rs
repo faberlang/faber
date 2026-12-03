@@ -87,6 +87,7 @@ pub fn materialize_for_guards<'a>(
 
     let tail_expr = if let Some(filter_expr) = filter {
         let inner_block = HirBlock {
+            discipline: Default::default(),
             statements: body.statements[prelude_end..].to_vec(),
             expr: body.expr.clone(),
             end: body.end.clone(),
@@ -116,6 +117,7 @@ pub fn materialize_for_guards<'a>(
     };
 
     Cow::Owned(HirBlock {
+        discipline: Default::default(),
         statements,
         expr: tail_expr,
         end: body.end.clone(),

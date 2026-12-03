@@ -1518,6 +1518,7 @@ impl<'a> Lowerer<'a> {
 
         let end = Some(self.block_end_for(block));
         HirBlock {
+            discipline: Default::default(),
             statements: stmts,
             expr: None,
             span: block.span,

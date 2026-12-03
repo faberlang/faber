@@ -102,6 +102,7 @@ fn await_artifact() -> crate::artifact::HirArtifact {
         span: Span::default(),
     };
     let body = HirBlock {
+        discipline: Default::default(),
         statements: vec![bind, discard],
         expr: Some(Box::new(awaiter(
             7,

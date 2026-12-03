@@ -10,6 +10,7 @@ use radix_lexer::Span;
 
 fn breakable_block(statements: Vec<HirStatement>) -> HirBlock {
     HirBlock {
+        discipline: Default::default(),
         statements,
         expr: None,
         span: Span::new(0, 0),
@@ -20,6 +21,7 @@ fn breakable_block(statements: Vec<HirStatement>) -> HirBlock {
 
 fn plain_block(statements: Vec<HirStatement>) -> HirBlock {
     HirBlock {
+        discipline: Default::default(),
         statements,
         expr: None,
         span: Span::new(0, 0),

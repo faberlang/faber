@@ -768,6 +768,7 @@ fn contraction_recognition_declines_carried_fields_and_keeps_supported_loops() {
     let loop_with =
         |prelude: Vec<HirStatement>, raw_binding: Option<(radix_hir::DefId, radix_lexer::Symbol)>| -> HirExpression {
             let term_body = HirBlock {
+                discipline: Default::default(),
                 statements: vec![HirStatement {
                     id: HirId(70),
                     kind: HirStatementKind::Return(Some(HirExpression {
@@ -835,6 +836,7 @@ fn contraction_recognition_declines_carried_fields_and_keeps_supported_loops() {
                     guard: None,
                     filter: None,
                     body: HirBlock {
+                        discipline: Default::default(),
                         statements: vec![HirStatement {
                             id: HirId(52),
                             kind: HirStatementKind::Expr(HirExpression {

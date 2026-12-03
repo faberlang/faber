@@ -2600,8 +2600,14 @@ impl<'a> MirLowerer<'a> {
                 }
             }
         }
-        let prelaunch_block =
-            HirBlock { statements: plan.statements, expr: None, span: plan.span, breakable: None, end: None };
+        let prelaunch_block = HirBlock {
+            discipline: Default::default(),
+            statements: plan.statements,
+            expr: None,
+            span: plan.span,
+            breakable: None,
+            end: None,
+        };
         builder.closures.shared_bindings = radix_hir::capture::CaptureFacts::for_block(&prelaunch_block).shared;
         let entry = builder.fresh_block(prelaunch_block.span);
         builder.switch_to(entry);

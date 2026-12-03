@@ -1205,6 +1205,7 @@ fn itera_campi_template_snapshot_rewrites_all_symbol_fields() {
         exhaustive: false,
     });
     let body = HirBlock {
+        discipline: Default::default(),
         statements: vec![
             HirStatement {
                 id: HirId(1),
@@ -1297,6 +1298,7 @@ fn itera_campi_template_snapshot_rewrites_all_symbol_fields() {
                     guard: None,
                     filter: None,
                     authored_body: Box::new(HirBlock {
+                        discipline: Default::default(),
                         statements: Vec::new(),
                         expr: None,
                         end: None,
@@ -1320,6 +1322,7 @@ fn itera_campi_template_snapshot_rewrites_all_symbol_fields() {
                     binding: Some((DefId(5), sym_conversion_mid)),
                     filter: None,
                     body: Some(HirBlock {
+                        discipline: Default::default(),
                         statements: vec![HirStatement {
                             id: HirId(13),
                             kind: HirStatementKind::Return(Some(expr(HirExpressionKind::Path(

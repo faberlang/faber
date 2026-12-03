@@ -300,7 +300,14 @@ fn parameterized_sort_and_scan_are_refused_by_name() {
             group_domain: None,
             order: HirSortDirection::Ascending,
             binding: (radix_hir::DefId(0), Symbol(8)),
-            body: HirBlock { statements: vec![], expr: None, span, breakable: None, end: None },
+            body: HirBlock {
+                discipline: Default::default(),
+                statements: vec![],
+                expr: None,
+                span,
+                breakable: None,
+                end: None,
+            },
         },
     };
     let mut scan_builder = FunctionBuilder::new(&types);

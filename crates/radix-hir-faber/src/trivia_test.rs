@@ -149,6 +149,7 @@ fn redde_stmt(id: u32, expr_id: u32, value: u64) -> HirStatement {
 /// A body block that carries an authored structural end.
 fn authored_block(statements: Vec<HirStatement>, end_anchor: u32) -> HirBlock {
     HirBlock {
+        discipline: Default::default(),
         statements,
         expr: None,
         span: span(),

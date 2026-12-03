@@ -35,6 +35,19 @@ use super::Trivia;
 // CORE TYPES
 // =============================================================================
 
+/// Compile-time disciplines attached to an authored `do` block.
+///
+/// Flags compose independently; the default imposes no additional discipline.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DoDiscipline {
+    /// Require pure operations.
+    pub pure: bool,
+    /// Disallow mutation under the readonly discipline.
+    pub readonly: bool,
+    /// Require allocation-free operations.
+    pub r#static: bool,
+}
+
 /// Parser-assigned identifier for statement and expression nodes.
 ///
 /// `NodeId` keys syntax-scoped companion facts, such as the resolver's

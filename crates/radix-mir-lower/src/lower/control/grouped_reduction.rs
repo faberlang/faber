@@ -720,6 +720,7 @@ impl FunctionBuilder<'_> {
         let blocks = match conversion {
             Some((prelude, _)) => {
                 let combined = radix_hir::HirBlock {
+                    discipline: Default::default(),
                     statements: prelude
                         .iter()
                         .cloned()

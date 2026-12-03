@@ -257,6 +257,7 @@ impl HirVisitor for StatementCounter {
 #[test]
 fn visitor_does_not_count_block_ends_as_statements() {
     let entry = HirBlock {
+        discipline: Default::default(),
         statements: vec![HirStatement {
             id: HirId(1),
             kind: HirStatementKind::Pass,

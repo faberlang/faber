@@ -221,6 +221,7 @@ fn go_rejects_call_with_stable_slug() {
         span: Span::default(),
     };
     let body = HirBlock {
+        discipline: Default::default(),
         statements: vec![HirStatement { id: HirId(2), kind: HirStatementKind::Expr(ad_expr), span: Span::default() }],
         expr: None,
         span: Span::default(),

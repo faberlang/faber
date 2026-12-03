@@ -95,6 +95,7 @@ fn make_arm(
         body: HirExpression {
             id: HirId(id_base + 3),
             kind: HirExpressionKind::Block(HirBlock {
+                discipline: Default::default(),
                 statements: vec![HirStatement {
                     id: HirId(id_base + 4),
                     kind: HirStatementKind::Expr(call),
@@ -180,6 +181,7 @@ fn multi_arm_match_in_itera_campi_preserves_all_arms_when_step_body_is_pruned() 
     );
 
     let authored_body = HirBlock {
+        discipline: Default::default(),
         statements: vec![HirStatement {
             id: HirId(31),
             kind: HirStatementKind::Expr(HirExpression {
@@ -244,6 +246,7 @@ fn multi_arm_match_in_itera_campi_preserves_all_arms_when_step_body_is_pruned() 
 
     let step_block = |id_base: u32, arm: HirMatchArm| -> Box<HirBlock> {
         Box::new(HirBlock {
+            discipline: Default::default(),
             statements: vec![HirStatement {
                 id: HirId(id_base + 1),
                 kind: HirStatementKind::Expr(HirExpression {

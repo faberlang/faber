@@ -4017,7 +4017,14 @@ fn range_facts_use_guard_ceilings_for_widened_coordinate_starts() {
     builder.aux.guard_ceilings.push((coord_def, 7));
 
     let ascending_end = int_literal(96, numerus, HirId(13));
-    let body = HirBlock { statements: Vec::new(), expr: None, breakable: None, end: None, span: Span::default() };
+    let body = HirBlock {
+        discipline: Default::default(),
+        statements: Vec::new(),
+        expr: None,
+        breakable: None,
+        end: None,
+        span: Span::default(),
+    };
     builder
         .lower_range_itera(&RangeIteraLowering {
             binding: Some(BINDER),

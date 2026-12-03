@@ -33,6 +33,7 @@ fn stmt(kind: HirStatementKind) -> HirStatement {
 
 fn block(statements: Vec<HirStatement>) -> HirBlock {
     HirBlock {
+        discipline: Default::default(),
         statements,
         expr: None,
         span: span(),

@@ -1314,6 +1314,7 @@ fn user_range_def_id_loads_ok() {
             ret_ty: None,
             err_ty: None,
             body: Some(radix_hir::HirBlock {
+                discipline: Default::default(),
                 span: radix_lexer::Span::default(),
                 breakable: None,
                 end: None,
@@ -1465,6 +1466,7 @@ fn serialize_load_roundtrip_ok() {
             ret_ty: None,
             err_ty: None,
             body: Some(radix_hir::HirBlock {
+                discipline: Default::default(),
                 span: radix_lexer::Span::default(),
                 breakable: None,
                 end: None,

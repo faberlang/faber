@@ -11,6 +11,44 @@ fn hir_artifact_round_trip() {
 }
 
 #[test]
+fn block_discipline_round_trips_through_fhir() {
+    for discipline in [
+        radix_syntax::DoDiscipline {
+            pure: true,
+            readonly: true,
+            r#static: true,
+        },
+        radix_syntax::DoDiscipline::default(),
+    ] {
+        let mut artifact = stub_artifact();
+        let radix_hir::HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
+            panic!("stub function");
+        };
+        function.body = Some(radix_hir::HirBlock::simple(
+            vec![],
+            Some(Box::new(radix_hir::HirExpression {
+                id: radix_hir::HirId(1),
+                kind: radix_hir::HirExpressionKind::Block(radix_hir::HirBlock {
+                    discipline,
+                    breakable: Some(radix_hir::HirBreakableKind::Do),
+                    ..Default::default()
+                }),
+                ty: None,
+                span: Span::default(),
+            })),
+            Span::default(),
+        ));
+        let bytes = crate::encode(&artifact).expect("encode");
+        let decoded = crate::decode(&bytes).expect("decode");
+        assert_eq!(decoded.schema_version, 133);
+        assert_eq!(decoded.hir, artifact.hir);
+        let bytes = crate::msgpack::encode_msgpack(&artifact).expect("msgpack encode");
+        let decoded = crate::msgpack::decode_msgpack(&bytes).expect("msgpack decode");
+        assert_eq!(decoded.hir, artifact.hir);
+    }
+}
+
+#[test]
 fn test_hook_presentation_round_trips_through_fhir_validation() {
     let mut artifact = stub_artifact();
     let radix_hir::HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
