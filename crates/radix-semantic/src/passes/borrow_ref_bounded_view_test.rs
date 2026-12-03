@@ -678,6 +678,24 @@ fn pages_ref_view_return_follows_the_parameter_root_rule() {
     );
 }
 
+/// The pages runtime case itself, not just its `id_generic` declaration: the
+/// returned view and the `let ref p1 g ← id_generic<size 1>(a)` call that
+/// binds it must both analyze clean, and so must the case's other view uses.
+#[test]
+fn pages_runtime_corpus_case_analyzes_cleanly() {
+    let corpus =
+        include_str!("../../../../corpus/behavior/pages/runtime-ops-and-conversions/main.fab");
+    let source = corpus
+        .split_once("+++ faber\n")
+        .expect("faber section")
+        .1
+        .split_once("\n+++ text stdout")
+        .expect("text stdout section")
+        .0;
+    let found = error_diagnostics(source);
+    assert!(found.is_empty(), "{found:?}");
+}
+
 #[test]
 fn bounded_view_return_reports_name_and_closure_uses_own_return_context() {
     let source = "fn make() → ref list<int, size 4> {
