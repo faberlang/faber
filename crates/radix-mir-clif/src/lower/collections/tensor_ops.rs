@@ -678,7 +678,6 @@ impl FunctionLower<'_, '_> {
     }
 
     /// Reject callback signatures that cannot be invoked using the edge bridge convention.
-    /// The callback remains refused by capability until the host bridge is implemented.
     fn check_edge_callback(&self, id: MirFunctionId, transform: bool) -> Lowered<()> {
         let function = self
             .state
@@ -688,7 +687,8 @@ impl FunctionLower<'_, '_> {
             .iter()
             .find(|function| function.id == id)
             .ok_or_else(|| Decline::new("unknown tensor edge callback"))?;
-        if function.is_generator
+        if function.is_async
+            || function.is_generator
             || function.error_ty.is_some()
             || self.state.closure_environment(id).is_some()
         {

@@ -5290,7 +5290,7 @@ fn custom_edge_policy_resolution_crosses_both_callback_addresses() {
 
     // These signatures cannot be called using the bridge ABI. In particular, a missing
     // receiver shifts every argument, and a failable callback returns an extra status.
-    for invalid in 0..4 {
+    for invalid in 0..6 {
         let mut program = program_for(Some(MirFunctionId(2)));
         match invalid {
             0 => {
@@ -5298,7 +5298,9 @@ fn custom_edge_policy_resolution_crosses_both_callback_addresses() {
             }
             1 => program.functions[1].error_ty = Some(ty(&types, Primitive::Int)),
             2 => program.functions[1].is_generator = true,
-            _ => program.functions[2].return_ty = ty(&types, Primitive::Int),
+            3 => program.functions[2].return_ty = ty(&types, Primitive::Int),
+            4 => program.functions[1].is_async = true,
+            _ => program.functions[2].is_async = true,
         }
         let input = ProgramInput {
             structs: &StructMeta::default(),
