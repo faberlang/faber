@@ -128,6 +128,11 @@
         free(data);                                                                   \
         return result;                                                                \
     }                                                                                 \
+    /* Logical cell address; view layouts can specialize this mapping. */             \
+    FABER_TENSOR_INLINE ELEM *faber_tensor_##NAME##_cell(                             \
+        faber_tensor_##NAME##_storage *storage, size_t index) {                       \
+        return &storage->data[index];                                                 \
+    }                                                                                 \
     FABER_TENSOR_INLINE void faber_tensor_##NAME##_fill(                              \
         faber_tensor_##NAME tensor, ELEM value) {                                     \
         size_t index;                                                                 \
@@ -135,7 +140,7 @@
             faber_trap("tensor fill missing storage");                            \
         }                                                                             \
         for (index = 0; index < tensor.storage->data_length; index++) {                \
-            tensor.storage->data[index] = value;                                     \
+            *faber_tensor_##NAME##_cell(tensor.storage, index) = value;               \
         }                                                                             \
     }                                                                                 \
     FABER_TENSOR_INLINE faber_tensor_##NAME faber_tensor_##NAME##_empty(void) {        \
@@ -206,7 +211,7 @@
             offset >= tensor.storage->data_length) {                                  \
             faber_trap("tensor get invalid index");                               \
         }                                                                             \
-        return tensor.storage->data[offset];                                          \
+        return *faber_tensor_##NAME##_cell(tensor.storage, offset);                   \
     }                                                                                 \
     FABER_TENSOR_INLINE void faber_tensor_##NAME##_set(                              \
         faber_tensor_##NAME tensor, int64_t rank, const int64_t *indices, ELEM value) {\
@@ -215,7 +220,7 @@
             offset >= tensor.storage->data_length) {                                  \
             faber_trap("tensor set invalid index");                                \
         }                                                                             \
-        tensor.storage->data[offset] = value;                                         \
+        *faber_tensor_##NAME##_cell(tensor.storage, offset) = value;                  \
     }                                                                                 \
     FABER_TENSOR_INLINE ELEM faber_tensor_##NAME##_flat_at(                          \
         faber_tensor_##NAME tensor, int64_t index) {                                 \
@@ -223,7 +228,7 @@
             (uint64_t)index >= (uint64_t)tensor.storage->data_length) {               \
             faber_trap("tensor get invalid index");                               \
         }                                                                             \
-        return tensor.storage->data[index];                                           \
+        return *faber_tensor_##NAME##_cell(tensor.storage, (size_t)index);            \
     }                                                                                 \
     FABER_TENSOR_INLINE faber_tensor_##NAME faber_tensor_##NAME##_retain(              \
         faber_tensor_##NAME tensor) {                                                 \
@@ -270,7 +275,7 @@
         for (row = 0; row < rows; row++) {                                            \
             for (column = 0; column < columns; column++) {                            \
                 result.storage->data[column * rows + row] =                          \
-                    tensor.storage->data[row * columns + column];                     \
+                    *faber_tensor_##NAME##_cell(tensor.storage, row * columns + column); \
             }                                                                         \
         }                                                                             \
         if ((release & 1u) != 0) {                                                    \
@@ -310,8 +315,8 @@
         result = faber_tensor_##NAME##_empty_shape(                                   \
             (int64_t)left.storage->rank, left.storage->shape);                        \
         for (at = 0; at < left.storage->length; at++) {                               \
-            ELEM a = left.storage->data[at];                                          \
-            ELEM b = right.storage->data[at];                                         \
+            ELEM a = *faber_tensor_##NAME##_cell(left.storage, at);                   \
+            ELEM b = *faber_tensor_##NAME##_cell(right.storage, at);                  \
             result.storage->data[at] = (EXPR);                                        \
         }                                                                             \
         FABER_TENSOR_RELEASE(NAME, left, right, release);                             \
@@ -325,7 +330,7 @@
             (int64_t)tensor.storage->rank, tensor.storage->shape);                    \
         size_t at;                                                                    \
         for (at = 0; at < tensor.storage->length; at++) {                             \
-            ELEM a = tensor.storage->data[at];                                        \
+            ELEM a = *faber_tensor_##NAME##_cell(tensor.storage, at);                 \
             ELEM b = scalar;                                                          \
             result.storage->data[at] = (EXPR);                                        \
         }                                                                             \
@@ -342,7 +347,7 @@
             (int64_t)tensor.storage->rank, tensor.storage->shape);                   \
         size_t at;                                                                   \
         for (at = 0; at < tensor.storage->length; at++) {                            \
-            ELEM a = tensor.storage->data[at];                                       \
+            ELEM a = *faber_tensor_##NAME##_cell(tensor.storage, at);                 \
             result.storage->data[at] = (EXPR);                                       \
         }                                                                            \
         if ((release & 1u) != 0) {                                                   \
@@ -358,7 +363,7 @@
             (int64_t)tensor.storage->rank, tensor.storage->shape);                   \
         size_t at;                                                                   \
         for (at = 0; at < tensor.storage->length; at++) {                            \
-            ELEM a = tensor.storage->data[at];                                       \
+            ELEM a = *faber_tensor_##IN##_cell(tensor.storage, at);                   \
             result.storage->data[at] = (EXPR);                                       \
         }                                                                            \
         if ((release & 1u) != 0) {                                                   \
@@ -429,7 +434,7 @@
         faber_f64_sum sum = {0};                                                      \
         size_t at;                                                                    \
         for (at = 0; at < tensor.storage->length; at++) {                             \
-            faber_f64_sum_add(&sum, (double)tensor.storage->data[at]);                \
+            faber_f64_sum_add(&sum, (double)*faber_tensor_##NAME##_cell(tensor.storage, at)); \
         }                                                                             \
         if ((release & 1u) != 0) {                                                    \
             faber_tensor_##NAME##_release(&tensor);                                   \
@@ -446,7 +451,7 @@
         faber_i128 total = 0;                                                         \
         size_t at;                                                                    \
         for (at = 0; at < tensor.storage->length; at++) {                             \
-            total = faber_add(total, (faber_i128)tensor.storage->data[at]);           \
+            total = faber_add(total, (faber_i128)*faber_tensor_##NAME##_cell(tensor.storage, at)); \
         }                                                                             \
         if ((release & 1u) != 0) {                                                    \
             faber_tensor_##NAME##_release(&tensor);                                   \
@@ -463,7 +468,7 @@
         size_t length = tensor.storage->length;                                       \
         size_t at;                                                                    \
         for (at = 0; at < length; at++) {                                             \
-            sum += (double)tensor.storage->data[at];                                  \
+            sum += (double)*faber_tensor_##NAME##_cell(tensor.storage, at);           \
         }                                                                             \
         if ((release & 1u) != 0) {                                                    \
             faber_tensor_##NAME##_release(&tensor);                                   \
@@ -482,9 +487,9 @@
         size_t at;                                                                    \
         if (tensor.storage->length != 0) {                                            \
             result.has = true;                                                        \
-            result.value = (double)tensor.storage->data[0];                           \
+            result.value = (double)*faber_tensor_##NAME##_cell(tensor.storage, 0);    \
             for (at = 1; at < tensor.storage->length; at++) {                         \
-                result.value = OP(result.value, (double)tensor.storage->data[at]);    \
+                result.value = OP(result.value, (double)*faber_tensor_##NAME##_cell(tensor.storage, at)); \
             }                                                                         \
         }                                                                             \
         if ((release & 1u) != 0) {                                                    \
@@ -510,7 +515,7 @@
         double sum = 0.0;                                                             \
         size_t at;                                                                    \
         for (at = 0; at < tensor.storage->length; at++) {                             \
-            double cell = (double)tensor.storage->data[at];                           \
+            double cell = (double)*faber_tensor_##NAME##_cell(tensor.storage, at);    \
             sum += cell * cell;                                                       \
         }                                                                             \
         if ((release & 1u) != 0) {                                                    \

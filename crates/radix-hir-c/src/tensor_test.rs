@@ -1269,6 +1269,7 @@ fn a_rank_one_tensor_converts_to_a_vector_and_reads_a_lane() {
             "main {\n    let list<f32> flat ← [1.0, 2.0, 3.0]\n    let tf32[3] t ← flat ↦ tensor<f32, [3]>\n    let vector<f32, size 3> v ← t ↦ vector<f32, size 3>\n    print v[1]\n}",
         ),
     );
+    assert!(code.contains("faber_tensor_f32_flat_at("), "{code}");
     assert_eq!(run_c_code(&code), "2.0\n");
 }
 
@@ -1310,7 +1311,21 @@ fn a_tensor_element_change_copies_cell_by_cell_through_the_store_rule() {
         code.contains("faber_tensor_f32_filled_shape"),
         "the element change must allocate the destination family:\n{code}"
     );
+    assert!(code.contains("faber_tensor_f64_flat_at("), "{code}");
+    assert!(code.contains("faber_tensor_i64_flat_at("), "{code}");
     assert_eq!(run_c_code(&code), "[1.0, 2.0]\n[7.0, 8.0]\n");
+}
+
+#[test]
+fn tensor_logical_reads_use_flat_accessors() {
+    let code = crate::test_support::emitted(
+        "main {\n    let tf32[2, 2] source ← [[1.0, 2.0], [3.0, 4.0]] ↦ tensor<f32, [2, 2]>\n    let list<int> pos ← [1, 0]\n    print source.get(pos) ⊥ 0.0\n    let tf64[2, 2] converted ← source ↦ tensor<f64, [2, 2]>\n    print converted.flatten()\n    let matrix<f32, [2, 2]> matrix_value ← source ↦ matrix<f32, [2, 2]>\n    print matrix_value[[1, 1]]\n}",
+    );
+    assert!(
+        code.matches("faber_tensor_f32_flat_at(").count() >= 6,
+        "{code}"
+    );
+    assert_eq!(run_c_code(&code), "3.0\n[1.0, 2.0, 3.0, 4.0]\n4.0\n");
 }
 
 #[test]
@@ -1820,6 +1835,18 @@ fn tensor_materialize_temporary_and_dropped_result() {
 fn whole_tensor_binderless_float_extrema() {
     let body = "fn peak_or<size N>(tensor<f32, [N]> xs) → f32 {\n    return reduce via max from xs coalesce (-7.0)\n}\nfn low_or<size N>(tensor<f32, [N]> xs) → f32 {\n    return reduce via min from xs coalesce 9.0\n}\nmain {\n    let tensor<f32, [3]> values ← [1.0, 4.0, -2.0] ↦ tensor<f32, [3]>\n    let tensor<f32, [0]> none ← empty\n    print peak_or(values)\n    print low_or(values)\n    print peak_or(none)\n    print low_or(none)\n}";
     assert_eq!(crate::test_support::run_c(body), "4.0\n-2.0\n-7.0\n9.0\n");
+}
+
+#[test]
+fn tensor_arg_extrema_read_logical_cells() {
+    let code = crate::test_support::emitted(
+        "main {\n    let tensor<f32, [3]> xs ← [2.0, -4.0, 7.0] ↦ tensor<f32, [3]>\n    print reduce via argmax from xs\n    print reduce via argmin from xs\n}",
+    );
+    assert!(
+        code.matches("faber_tensor_f32_flat_at(").count() >= 2,
+        "{code}"
+    );
+    assert_eq!(run_c_code(&code), "2\n1\n");
 }
 
 #[test]

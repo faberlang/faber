@@ -4637,8 +4637,9 @@ impl Emitter<'_> {
             "<"
         };
         let text = format!(
-            "(__extension__ ({{ bool {found} = false; int64_t {winner} = 0; {cell} {best} = 0; for (size_t {index} = 0; {index} < {tensor}.storage->length; ++{index}) {{ {cell} {candidate} = {tensor}.storage->data[{index}]; if (!{found} || (isnan({best}) ? !isnan({candidate}) : (!isnan({candidate}) && {candidate} {operator} {best}))) {{ {found} = true; {winner} = (int64_t){index}; {best} = {candidate}; }} }} {result}; }}))",
+            "(__extension__ ({{ bool {found} = false; int64_t {winner} = 0; {cell} {best} = 0; for (size_t {index} = 0; {index} < {tensor}.storage->length; ++{index}) {{ {cell} {candidate} = faber_tensor_{marker}_flat_at({tensor}, {index}); if (!{found} || (isnan({best}) ? !isnan({candidate}) : (!isnan({candidate}) && {candidate} {operator} {best}))) {{ {found} = true; {winner} = (int64_t){index}; {best} = {candidate}; }} }} {result}; }}))",
             cell = elem.c_type(),
+            marker = elem.marker(),
             tensor = tensor.text,
             result = if optional {
                 format!("((faber_opt_i64){{{found}, {winner}}})")

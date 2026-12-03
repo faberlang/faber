@@ -396,8 +396,9 @@ impl Emitter<'_> {
         let route = self.fault_route(&payload);
         let carrier = crate::vector::carrier_name(target_element, width);
         let checked = format!(
-            "(__extension__ ({{ if (({tensor}).storage == NULL || ({tensor}).storage->rank != 1 || ({tensor}).storage->shape[0] != INT64_C({width})) {{ {route} }} {carrier} result; memcpy(result.lanes, ({tensor}).storage->data, sizeof result.lanes); result; }}))",
-            tensor = tensor.text
+            "(__extension__ ({{ if (({tensor}).storage == NULL || ({tensor}).storage->rank != 1 || ({tensor}).storage->shape[0] != INT64_C({width})) {{ {route} }} {carrier} result; for (int64_t i = 0; i < INT64_C({width}); ++i) result.lanes[i] = faber_tensor_{marker}_flat_at({tensor}, i); result; }}))",
+            tensor = tensor.text,
+            marker = source_element.marker()
         );
         Ok(Operand::new(
             wrap(&prelude, &checked),
@@ -537,7 +538,7 @@ impl Emitter<'_> {
              if ({source_name}.storage == NULL || {source_name}.storage->rank != INT64_C({rank}){shape_checks}) {{ {route} }} \
              faber_tensor_{n} {out} = faber_tensor_{n}_filled_shape(INT64_C({rank}), {shape}, ({c_type})0); \
              for (size_t {index} = 0; {index} < {out}.storage->data_length; {index}++) {{ \
-             {source_c_type} {cell} = {source_name}.storage->data[{index}]; \
+             {source_c_type} {cell} = faber_tensor_{m}_flat_at({source_name}, {index}); \
              {out}.storage->data[{index}] = {stored}; }} {out}; }}))",
             m = source_element.marker(),
             n = target_element.marker(),
@@ -2570,7 +2571,7 @@ impl Emitter<'_> {
         let payload = self.text_literal("tensor arithmetic shape mismatch")?;
         let route = self.fault_route(&payload);
         let text = format!(
-            "(__extension__ ({{ {prelude} if ({ltext}.storage == NULL) {{ {route} }} faber_tensor_i64 {out} = faber_tensor_i64_filled_shape({ltext}.storage->rank, {ltext}.storage->shape, (int64_t)0); for (size_t {index} = 0; {index} < {ltext}.storage->data_length; ++{index}) {{ {out}.storage->data[{index}] = (({ltext}.storage->data[{index}]).has ? ((int64_t)({ltext}.storage->data[{index}]).value) : ({rtext})); }} if (({left_release}u) != 0u) {{ faber_tensor_opt_i64_release(&{ltext}); }} {out}; }}))"
+            "(__extension__ ({{ {prelude} if ({ltext}.storage == NULL) {{ {route} }} faber_tensor_i64 {out} = faber_tensor_i64_filled_shape({ltext}.storage->rank, {ltext}.storage->shape, (int64_t)0); for (size_t {index} = 0; {index} < {ltext}.storage->data_length; ++{index}) {{ {out}.storage->data[{index}] = ((faber_tensor_opt_i64_flat_at({ltext}, {index})).has ? ((int64_t)(faber_tensor_opt_i64_flat_at({ltext}, {index})).value) : ({rtext})); }} if (({left_release}u) != 0u) {{ faber_tensor_opt_i64_release(&{ltext}); }} {out}; }}))"
         );
         Ok(Operand::new(text, Value::Tensor(out_elem)).with_effect(effect))
     }
@@ -2947,7 +2948,7 @@ impl Emitter<'_> {
             "(__extension__ ({{ {prelude}size_t {offset}; {c_type} {result} = {zero}; \
              if (!faber_tensor_{suffix}_offset({tensor}, {rank}, {indices}, &{offset}) || \
                  {offset} >= ({tensor}).storage->data_length) {{ {route} }} \
-             else {{ {result} = ({tensor}).storage->data[{offset}]; }} {result}; }}))"
+             else {{ {result} = faber_tensor_{suffix}_flat_at({tensor}, {offset}); }} {result}; }}))"
         );
         Ok(Operand::new(text, Value::from(elem.ty())).with_effect(effect))
     }

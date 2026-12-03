@@ -257,7 +257,11 @@ impl Emitter<'_> {
         let mut cells = Vec::with_capacity(usize::from(rows) * usize::from(columns));
         for index in 0..usize::from(rows) * usize::from(columns) {
             cells.push(Operand::new(
-                format!("({}).storage->data[{index}]", tensor.text),
+                format!(
+                    "faber_tensor_{}_flat_at({}, {index})",
+                    source_element.marker(),
+                    tensor.text
+                ),
                 Value::from(element.ty()),
             ));
         }
