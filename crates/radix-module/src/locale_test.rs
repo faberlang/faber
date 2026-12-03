@@ -4934,3 +4934,47 @@ fn annotation_foreign_field_surfaces_match_installed_packs() {
         );
     }
 }
+
+#[test]
+fn annotation_foreign_family_and_value_surfaces_match_installed_packs() {
+    use radix_lexer::{
+        FOREIGN_ANNOTATION_FAMILY_SURFACES, FOREIGN_ANNOTATION_VALUE_SURFACES, KeywordId,
+        lookup_foreign_annotation_family_surface, lookup_foreign_annotation_value_surface,
+    };
+    use radix_syntax::AnnotationFamily;
+    let mut families: Vec<_> = AnnotationFamily::ALL
+        .iter()
+        .filter_map(|f| f.keyword_id())
+        .collect();
+    families.extend([KeywordId::Obsoletum, KeywordId::Responsum]);
+    let values = [KeywordId::Verum, KeywordId::Falsum, KeywordId::Nulla];
+    for (ids, table) in [
+        (families.into_iter().collect::<Vec<_>>(), FOREIGN_ANNOTATION_FAMILY_SURFACES),
+        (values.to_vec(), FOREIGN_ANNOTATION_VALUE_SURFACES),
+    ] {
+        let mut actual = BTreeSet::new();
+        for locale in crate::locale::installed_locale_registry().all_ids() {
+            let pack = owned_pack(locale);
+            for id in &ids {
+                if let Some(row) = pack.keywords.get(id.canonical_key())
+                    && row.canonical != id.canonical_key()
+                {
+                    actual.insert((row.canonical.clone(), id.canonical_key()));
+                }
+            }
+        }
+        let expected: BTreeSet<_> = table
+            .iter()
+            .map(|(surface, id)| ((*surface).to_owned(), id.canonical_key()))
+            .collect();
+        assert_eq!(actual, expected);
+        for (surface, key) in actual {
+            let lookup = if ids.contains(&KeywordId::Verum) {
+                lookup_foreign_annotation_value_surface(&surface)
+            } else {
+                lookup_foreign_annotation_family_surface(&surface)
+            };
+            assert_eq!(lookup.map(|id| id.canonical_key()), Some(key));
+        }
+    }
+}

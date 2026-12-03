@@ -40,6 +40,11 @@ impl KeywordPack for EnAnnotationPack {
             "false" => Some("falsum"),
             "target" => Some("target"),
             "field" => Some("field"),
+            "null" => Some("nulla"),
+            "option" => Some("optio"),
+            "operand" => Some("operandus"),
+            "coalesce" => Some("vel"),
+            "global" => Some("ubique"),
             _ => None,
         }
     }
@@ -59,6 +64,13 @@ impl KeywordPack for EnAnnotationPack {
             "publica" => Some("public"),
             "target" => Some("target"),
             "field" => Some("field"),
+            "verum" => Some("true"),
+            "falsum" => Some("false"),
+            "nulla" => Some("null"),
+            "optio" => Some("option"),
+            "operandus" => Some("operand"),
+            "vel" => Some("coalesce"),
+            "ubique" => Some("global"),
             _ => None,
         }
     }
@@ -452,4 +464,143 @@ fn en_annotation_target_word_keeps_the_canonical_identity_for_the_shared_decoder
     };
     assert!(params.is_empty());
     assert_eq!(result.interner.resolve(name.name), "functio");
+}
+
+#[test]
+fn latin_reader_seals_foreign_annotation_families() {
+    for (source, authored, expected) in [
+        ("@ annotation\ngenus Meta { }\n", "annotation", "annotatio"),
+        ("@ kernel\nfunctio probe() { }\n", "kernel", "nucleum"),
+        ("@ option\nfunctio probe() { }\n", "option", "optio"),
+    ] {
+        let result = parse(radix_lexer::lex(source));
+        let error = result
+            .errors
+            .iter()
+            .find(|e| {
+                e.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WrongLocaleAnnotation)
+            })
+            .unwrap_or_else(|| panic!("{source}: {:?}", result.errors));
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|a| a.name == "annotation" && a.value == authored)
+        );
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|a| a.name == "expected" && a.value == expected)
+        );
+    }
+    assert!(parse(radix_lexer::lex("@ custom\nfunctio probe() { }\n")).success());
+    assert!(parse(radix_lexer::lex("@ nucleum\nfunctio probe() { }\n")).success());
+}
+
+#[test]
+fn cli_annotation_value_words_are_locale_sealed() {
+    for (source, authored, expected, en) in [
+        (
+            "@ option { global = verum }\nfn probe() { }\n",
+            "verum",
+            "true",
+            true,
+        ),
+        (
+            "@ option { global = falsum }\nfn probe() { }\n",
+            "falsum",
+            "false",
+            true,
+        ),
+        (
+            "@ optio { ubique = true }\nfunctio probe() { }\n",
+            "true",
+            "verum",
+            false,
+        ),
+        (
+            "@ optio { ubique = false }\nfunctio probe() { }\n",
+            "false",
+            "falsum",
+            false,
+        ),
+        (
+            "@ optio { vel = null }\nfunctio probe() { }\n",
+            "null",
+            "nulla",
+            false,
+        ),
+        (
+            "@ optio flag vel true\nfunctio probe() { }\n",
+            "true",
+            "verum",
+            false,
+        ),
+        (
+            "@ option flag coalesce verum\nfn probe() { }\n",
+            "verum",
+            "true",
+            true,
+        ),
+        (
+            "@ operand { coalesce = verdadero }\nfn probe() { }\n",
+            "verdadero",
+            "true",
+            true,
+        ),
+        (
+            "@ operandus { ceteri = false }\nfunctio probe() { }\n",
+            "false",
+            "falsum",
+            false,
+        ),
+    ] {
+        let result = if en {
+            parse_en(source)
+        } else {
+            parse(radix_lexer::lex(source))
+        };
+        let err = result
+            .errors
+            .iter()
+            .find(|e| e.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WrongLocaleKeyword))
+            .unwrap_or_else(|| panic!("{source}: {:?}", result.errors));
+        assert!(
+            err.args
+                .iter()
+                .any(|a| a.name == "keyword" && a.value == authored)
+        );
+        assert!(
+            err.args
+                .iter()
+                .any(|a| a.name == "expected" && a.value == expected)
+        );
+    }
+    assert!(parse_en("@ option { global = true }\nfn probe() { }\n").success());
+    assert!(parse_en("@ option flag coalesce verum()\nfn probe() { }\n").success());
+    assert!(
+        parse(radix_lexer::lex(
+            "@ optio { ubique = verum }\nfunctio probe() { }\n"
+        ))
+        .success()
+    );
+    assert!(
+        parse(radix_lexer::lex(
+            "@ Custom { value = true }\nfunctio probe() { }\n"
+        ))
+        .success()
+    );
+    assert!(
+        parse(radix_lexer::lex(
+            "@ optio { binding = true }\nfunctio probe() { }\n"
+        ))
+        .success()
+    );
+    assert!(
+        parse(radix_lexer::lex(
+            "@ optio { vel = true() }\nfunctio probe() { }\n"
+        ))
+        .success()
+    );
 }

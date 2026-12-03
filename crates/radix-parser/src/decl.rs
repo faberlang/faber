@@ -33,8 +33,9 @@ use super::{ParseError, ParseErrorKind, Parser};
 use radix_diagnostics::DiagnosticId;
 use radix_lexer::{
     KeywordKind, KeywordOwner, KeywordScope, KeywordSurfaceMode, Span, TokenKind,
-    keyword_allowed_as_ident, keyword_spelling_for_token, lookup_foreign_annotation_field_surface,
-    lookup_foreign_annotation_surface, lookup_keyword_spec,
+    keyword_allowed_as_ident, keyword_spelling_for_token, lookup_foreign_annotation_family_surface,
+    lookup_foreign_annotation_field_surface, lookup_foreign_annotation_surface,
+    lookup_foreign_annotation_value_surface, lookup_keyword_spec,
 };
 #[allow(clippy::wildcard_imports)]
 use radix_syntax::*;
@@ -3846,7 +3847,18 @@ impl Parser {
             return Some(self.keyword_surface(radix_lexer::KeywordId::Conversio));
         }
 
-        if self.keyword_claim_key_for_text(raw).is_some() {
+        let claim = self.keyword_claim_key_for_text(raw);
+        if claim.is_none()
+            || (self.keyword_surface == KeywordSurfaceMode::RegistryDirect && claim == Some(raw))
+        {
+            if let Some(id) = lookup_foreign_annotation_family_surface(raw) {
+                let expected = self.keyword_surface(id);
+                if expected != raw {
+                    return Some(expected);
+                }
+            }
+        }
+        if claim.is_some() {
             return None;
         }
 
@@ -4128,6 +4140,19 @@ impl Parser {
             } else if Self::braced_annotation_field_uses_type(family, field_key) {
                 AnnotationFieldValue::Type(self.parse_type()?)
             } else {
+                if matches!(
+                    family,
+                    Some(AnnotationFamily::Option | AnnotationFamily::Operand)
+                ) && matches!(
+                    field_key,
+                    Some(
+                        AnnotationFieldKey::Default
+                            | AnnotationFieldKey::Global
+                            | AnnotationFieldKey::Rest
+                    )
+                ) {
+                    self.seal_annotation_value_word()?;
+                }
                 AnnotationFieldValue::Expr(Box::new(self.parse_expression()?))
             };
 
@@ -5001,22 +5026,66 @@ impl Parser {
         ParseError::from_id(id, ParseErrorKind::AnnotationInvalid, self.current_span())
     }
 
-    /// Parse a CLI default, giving canonical boolean/null words a direct literal representation.
-    ///
-    /// Other spellings and expressions use the ordinary expression parser and its diagnostics.
-    /// This creates syntax and fresh node IDs only; it does not evaluate the default.
-    fn parse_annotation_default(&mut self) -> Result<Expr, ParseError> {
-        if let TokenKind::Ident(sym) = self.peek().kind {
-            let literal =
-                match radix_lexer::KeywordId::from_canonical_key(self.interner.resolve(sym)) {
-                    Some(radix_lexer::KeywordId::Verum) => Some(Literal::Bool(true)),
-                    Some(radix_lexer::KeywordId::Falsum) => Some(Literal::Bool(false)),
-                    // Keep the null value `nulla` separate from type-position `nihil`; other
-                    // spellings must use the expression parser's own compatibility diagnostics.
-                    Some(radix_lexer::KeywordId::Nulla) => Some(Literal::Nil),
-                    _ => None,
-                };
+    /// Seal keyword values in compiler-owned CLI payload slots, without reserving
+    /// these spellings in ordinary expressions or extension annotation fields.
+    fn seal_annotation_value_word(&self) -> Result<(), ParseError> {
+        let TokenKind::Ident(sym) = self.peek().kind else {
+            return Ok(());
+        };
+        if matches!(
+            self.peek_at(1).kind,
+            TokenKind::LParen
+                | TokenKind::LBracket
+                | TokenKind::Dot
+                | TokenKind::QuestionDot
+                | TokenKind::BangDot
+        ) {
+            return Ok(());
+        }
+        let source = self.interner.resolve(sym);
+        let claim = self.keyword_claim_key_for_text(source);
+        if claim.is_some()
+            && !(self.keyword_surface == KeywordSurfaceMode::RegistryDirect
+                && claim == Some(source))
+        {
+            return Ok(());
+        }
+        let id = radix_lexer::KeywordId::from_canonical_key(source)
+            .filter(|id| {
+                matches!(
+                    id,
+                    radix_lexer::KeywordId::Verum
+                        | radix_lexer::KeywordId::Falsum
+                        | radix_lexer::KeywordId::Nulla
+                )
+            })
+            .or_else(|| lookup_foreign_annotation_value_surface(source));
+        if let Some(id) = id {
+            let expected = self.keyword_surface(id);
+            if source != expected {
+                return Err(ParseError::from_id(
+                    DiagnosticId::WrongLocaleKeyword,
+                    ParseErrorKind::ExpressionInvalid,
+                    self.current_span(),
+                )
+                .with_arg("keyword", source)
+                .with_arg("expected", expected));
+            }
+        }
+        Ok(())
+    }
 
+    /// Parse a CLI default using the same active-surface literal claims as expressions.
+    fn parse_annotation_default(&mut self) -> Result<Expr, ParseError> {
+        self.seal_annotation_value_word()?;
+        if let TokenKind::Ident(sym) = self.peek().kind {
+            let canonical = radix_lexer::KeywordId::from_canonical_key(self.interner.resolve(sym));
+            let literal = match canonical.filter(|id| self.keyword_claim_id(sym) == Some(*id)) {
+                Some(radix_lexer::KeywordId::Verum) => Some(Literal::Bool(true)),
+                Some(radix_lexer::KeywordId::Falsum) => Some(Literal::Bool(false)),
+                Some(radix_lexer::KeywordId::Nulla) => Some(Literal::Nil),
+                _ => None,
+            };
             if let Some(literal) = literal {
                 let span = self.peek().span;
                 self.advance();
@@ -5028,7 +5097,6 @@ impl Parser {
                 });
             }
         }
-
         self.parse_expression()
     }
 
