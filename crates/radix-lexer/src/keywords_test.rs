@@ -759,3 +759,30 @@ fn annotation_target_words_are_tokenless_modifier_keywords() {
         ));
     }
 }
+
+#[test]
+fn map_head_is_contextual_and_lexes_as_identifiers() {
+    let spec = lookup_keyword_spec("mapa").expect("mapa registry row");
+    assert_eq!(spec.id, KeywordId::Mapa);
+    assert_eq!(lookup_keyword_spec_by_id(KeywordId::Mapa).text, "mapa");
+    assert!(spec.token_kind.is_none());
+    assert!(
+        matches!(spec.scope, KeywordScope::Contextual(owners) if owners == [KeywordOwner::MapHead])
+    );
+
+    for source in ["map<K, V>", "xs.map(f)", "mapa ex r", "xs.mapa(f)"] {
+        let result = crate::lex(source);
+        assert!(result.success(), "{source}: {:?}", result.errors);
+        let word = if source.contains("mapa") {
+            "mapa"
+        } else {
+            "map"
+        };
+        let token = result
+            .tokens
+            .iter()
+            .find(|token| &source[token.span.start as usize..token.span.end as usize] == word)
+            .expect("map identifier");
+        assert!(matches!(token.kind, TokenKind::Ident(_)), "{source}");
+    }
+}

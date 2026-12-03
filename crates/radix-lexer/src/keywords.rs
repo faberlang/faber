@@ -676,6 +676,9 @@ pub enum KeywordOwner {
     /// Policy word in a tensor method generic argument.
     TensorMethodPolicy,
 
+    /// Head of a field map expression (`mapa ex source …`).
+    MapHead,
+
     /// Head of a reduce expression (`reducta via Op ex source …`; `reducta`, and
     /// `via` as the mandatory operator introducer).
     ReductionHead,
@@ -938,6 +941,8 @@ pub enum KeywordId {
     Maxima,
     /// Canonical registry key `minima`.
     Minima,
+    /// Canonical registry key `mapa`.
+    Mapa,
     /// Canonical registry key `reducta`.
     Reducta,
     /// Canonical registry key `cum`.
@@ -1208,7 +1213,7 @@ pub enum KeywordId {
 
 impl KeywordId {
     /// Every canonical keyword identity in [`KEYWORD_SPECS`] declaration order.
-    pub const ALL: [Self; 208] = [
+    pub const ALL: [Self; 209] = [
         Self::Discretio,
         Self::Fixum,
         Self::Functio,
@@ -1284,6 +1289,7 @@ impl KeywordId {
         Self::Filum,
         Self::Maxima,
         Self::Minima,
+        Self::Mapa,
         Self::Reducta,
         Self::Cum,
         Self::Fer,
@@ -1423,6 +1429,7 @@ impl KeywordId {
     #[must_use]
     pub const fn canonical_key(self) -> &'static str {
         match self {
+            Self::Mapa => "mapa",
             Self::Discretio => "discretio",
             Self::Fixum => "fixum",
             Self::Functio => "functio",
@@ -1788,6 +1795,7 @@ const RANGE_OPERATOR: &[KeywordOwner] = &[KeywordOwner::RangeOperator];
 const RETIRED_MEMBERSHIP: &[KeywordOwner] = &[KeywordOwner::RetiredMembership];
 const STATEMENT_INTRODUCER: &[KeywordOwner] = &[KeywordOwner::StatementIntroducer];
 const DECLARATION_MARKER: &[KeywordOwner] = &[KeywordOwner::DeclarationMarker];
+const MAP_HEAD: &[KeywordOwner] = &[KeywordOwner::MapHead];
 const REDUCTION_HEAD: &[KeywordOwner] = &[KeywordOwner::ReductionHead];
 const REDUCTION_OPERATOR: &[KeywordOwner] = &[KeywordOwner::ReductionOperator];
 const CONVERSION_POLICY: &[KeywordOwner] = &[KeywordOwner::ConversionPolicy];
@@ -2453,6 +2461,13 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         text: "minima",
         token_kind: None,
         scope: KeywordScope::Contextual(REDUCTION_OPERATOR),
+        category: KeywordKind::Misc,
+    },
+    KeywordSpec {
+        id: KeywordId::Mapa,
+        text: "mapa",
+        token_kind: None,
+        scope: KeywordScope::Contextual(MAP_HEAD),
         category: KeywordKind::Misc,
     },
     // === Keywords: Reduce expression (`reducta via Op ex source`) ===
@@ -3660,6 +3675,7 @@ fn keyword_owner_is_identifier_like(owner: KeywordOwner) -> bool {
         | KeywordOwner::ConversionHint
         | KeywordOwner::ConversionPolicy
         | KeywordOwner::TensorMethodPolicy
+        | KeywordOwner::MapHead
         | KeywordOwner::ReductionHead
         | KeywordOwner::ReductionOperator
         | KeywordOwner::ReductionGroup

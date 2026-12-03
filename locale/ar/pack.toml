@@ -3,6 +3,8 @@ id = "ar"
 schema_version = 2
 
 [keywords]
+# PROPOSAL (unreviewed): provisional spelling for the field map head; native-reader review pending.
+mapa = "ماثل"
 binding = "binding"
 param = "param"
 allowed = "allowed"
