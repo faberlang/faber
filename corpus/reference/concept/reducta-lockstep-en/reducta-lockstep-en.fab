@@ -21,6 +21,11 @@ fn second_source() → tensor<int, [3]> {
     return [1, 3, 5] ↦ tensor<int, [3]>
 }
 
+fn third_source() → tensor<int, [3]> {
+    print "third"
+    return [7, 8, 9] ↦ tensor<int, [3]>
+}
+
 main {
     let tensor<int, [4]> a ↤ [1, 2, 3, 4]
     let tensor<int, [4]> b ↤ [10, 20, 30, 40]
@@ -50,6 +55,8 @@ main {
 
     let int ordered ← ∑ from first_source() with second_source() let x with y ∴ x * y
     print ordered
+    let int ordered_three ← ∑ from first_source() with second_source() with third_source() let x with y with z ∴ x * y + z
+    print ordered_three
 }
 
 +++ text stdout
@@ -61,3 +68,7 @@ main {
 first
 second
 44
+first
+second
+third
+68
