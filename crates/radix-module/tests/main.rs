@@ -12,6 +12,7 @@ mod backward_emit_test;
 mod backward_skip_test;
 #[cfg(feature = "hir-ts")]
 mod bits_list_conversion_test;
+mod c_binder_conversion_test;
 mod c_discard_binding_test;
 mod conversio_assign_backend_test;
 mod convert_test;
