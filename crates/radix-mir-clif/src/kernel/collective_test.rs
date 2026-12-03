@@ -846,7 +846,7 @@ fn with_request_ids_width<T>(
                 });
             }
             if let Probe::Gather { exp } = probe {
-                // Binding 1 holds the i64 id vector; the exp operand's own
+                // Binding 1 holds the i32 id vector; the exp operand's own
                 // rank-2 source sits at binding 2 when present.
                 bindings.push(BindingFact::Tensor {
                     codec: CellCodec::I32,
@@ -1894,7 +1894,7 @@ fn tensor_mask_select_broadcasts_a_rank_zero_mask_over_a_gather() {
 
 /// Run the plain gather probe: a rank-2 f32 table, a rank-1 i32 id vector,
 /// and an optional rank-2 f32 exp operand before the output.
-fn run_gather_i64(
+fn run_gather(
     kernel: &LaneKernelJit,
     table: &[f32],
     ids: &[i32],
@@ -1939,25 +1939,25 @@ fn rank_two_gather_reads_i32_ids_per_row_and_writes_flat_order() {
     let kernel = compile(Probe::Gather { exp: false });
     let table = [10.0_f32, 11.0, 20.0, 21.0, 30.0, 31.0];
     let mut output = [-99.0_f32; 4];
-    let status = run_gather_i64(&kernel, &table, &[2_i32, 0], None, &mut output, &[3, 2, 2]);
+    let status = run_gather(&kernel, &table, &[2_i32, 0], None, &mut output, &[3, 2, 2]);
     assert_eq!(status[0], abi::STATUS_OK);
     assert_eq!(output, [30.0, 31.0, 10.0, 11.0]);
 
     // A bad id on the second row stops after the first row's cells.
     let mut output = [-99.0_f32; 4];
-    let status = run_gather_i64(&kernel, &table, &[0_i32, 3], None, &mut output, &[3, 2, 2]);
+    let status = run_gather(&kernel, &table, &[0_i32, 3], None, &mut output, &[3, 2, 2]);
     assert_eq!(status[0], abi::STATUS_FATAL);
     assert_eq!(status[2], abi::FATAL_GATHER_BOUNDS);
     assert_eq!(output, [10.0, 11.0, -99.0, -99.0]);
 
     // Zero tokens writes nothing.
     let mut empty = [];
-    let status = run_gather_i64(&kernel, &table, &[], None, &mut empty, &[3, 2, 0]);
+    let status = run_gather(&kernel, &table, &[], None, &mut empty, &[3, 2, 0]);
     assert_eq!(status[0], abi::STATUS_OK);
 
     // Zero columns with an id count past the descriptor's cells is an empty
     // domain: no id is read and no cell written.
-    let status = run_gather_i64(&kernel, &[], &[], None, &mut empty, &[3, 0, 2]);
+    let status = run_gather(&kernel, &[], &[], None, &mut empty, &[3, 0, 2]);
     assert_eq!(status[0], abi::STATUS_OK);
 }
 
@@ -1969,7 +1969,7 @@ fn gather_exp_overflow_faults_before_a_bad_id() {
     let table = [10.0_f32, 11.0, 20.0, 21.0, 30.0, 31.0];
     let source = [1000.0_f32; 4];
     let mut output = [-99.0_f32; 4];
-    let status = run_gather_i64(
+    let status = run_gather(
         &kernel,
         &table,
         &[0_i32, 3],
