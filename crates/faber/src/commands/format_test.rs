@@ -3065,6 +3065,21 @@ fn ir_only_cli_format_and_convert() {
         stderr.contains("cannot convert an IR-only document"),
         "{stderr}"
     );
+
+    for marker in [
+        "+++ sexp unknown\n(x)",
+        "+++ sexp hir\n",
+        "+++ sexp hir\n(x)\n\n+++ sexp hir\n(y)",
+    ] {
+        let invalid = format!("+++ faber\nmain {{}}\n\n{marker}\n");
+        fs::write(&path, &invalid).expect("write invalid IR fixture");
+        let output = run_faber_capture(
+            &["format", "--write", path.to_str().expect("utf8 path")],
+            None,
+        );
+        assert!(!output.status.success(), "invalid IR accepted: {marker}");
+        assert_eq!(fs::read(&path).expect("read fixture"), invalid.as_bytes());
+    }
 }
 
 #[test]
