@@ -1043,6 +1043,33 @@ fn target_specific_oracle_scopes_complex_sum_refusal() {
 }
 
 #[test]
+fn output_read_refusal_oracle_is_specific_to_clif_jit() {
+    let source = include_str!(
+        "../../../../corpus/behavior/kernel-launch/reading-a-whole-tensor-output-parameter-is-refused/main.fab"
+    );
+    let clif = load_source(source, "clif-jit").expect("clif case loads");
+    let expected = clif.expect.as_ref().expect("clif oracle");
+    assert!(expected.exit_nonzero);
+    assert_eq!(
+        expected.stderr_contains,
+        [
+            "E_DEVICE_UNSUPPORTED",
+            "reads its output parameter",
+            "a subchain output parameter is write-only",
+        ]
+    );
+    for target in ["interpreter", "rust"] {
+        let case = load_source(source, target).expect("native case loads");
+        let expected = case.expect.as_ref().expect("native oracle");
+        assert!(expected.exit_nonzero);
+        assert_eq!(
+            expected.stderr_contains,
+            ["E0051", "reads its output parameter"]
+        );
+    }
+}
+
+#[test]
 fn a_header_diagnostics_key_is_the_reject_oracle_for_every_target() {
     let source = "+++ toml\ndiagnostics = [\"SEM005:ad_route_duplicate\"]\n+++ faber\n\
 @ ad 'x:y'\n";

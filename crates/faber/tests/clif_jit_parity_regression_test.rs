@@ -43,6 +43,17 @@ fn run_clif_jit(source: &Path) -> Output {
         .expect("run faber on clif-jit")
 }
 
+/// The edge-clif-jit corpus lane's exact invocation: kernels pinned to the cpu
+/// device so Auto resolution cannot route a case differently on other hosts.
+fn run_clif_jit_cpu(source: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["run", "--target", "clif-jit", "--device", "cpu"])
+        .arg(source)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run faber on clif-jit/cpu")
+}
+
 /// The corpus case's stdout section as the bytes a run prints, if it carries one.
 fn golden_section_from(source: &Path) -> Option<Vec<u8>> {
     let source = fs::read_to_string(source).expect("corpus case");
@@ -128,6 +139,65 @@ fn boxed_tensor_type_checks_on_valor_run_natively_and_match_golden() {
             golden_section_from(&source).expect("corpus stdout golden"),
             "{source:?}: clif-jit output matches its corpus golden"
         );
+    }
+}
+
+/// The edge-clif-jit regression boundary for stale refusal oracles: the two
+/// cases whose refusals were ruled into success cases run to their corpus
+/// goldens on the lane's exact invocation, and the two surviving refusals
+/// still decline by name with no program output before the diagnostic.
+#[test]
+fn clif_jit_cpu_6333_regressions() {
+    for case in [
+        "device-programs/runtime-shaped-product-launches-through-the-cpu-kir-dispatch",
+        "kernel-launch/two-whole-tensor-outputs-run-one-kernel-per-output",
+    ] {
+        let source = root().join("corpus/behavior").join(case).join("main.fab");
+        let output = run_clif_jit_cpu(&source);
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{case}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            output.stdout,
+            golden_section_from(&source).expect("corpus stdout golden"),
+            "{case}: clif-jit/cpu output matches its corpus golden"
+        );
+    }
+    for (case, code, reason) in [
+        (
+            "generic-genus/branching-recursive-applied-fields-are-refused",
+            "E0498",
+            None,
+        ),
+        (
+            "kernel-launch/reading-a-whole-tensor-output-parameter-is-refused",
+            "E0478",
+            Some("a subchain output parameter is write-only"),
+        ),
+    ] {
+        let source = root().join("corpus/behavior").join(case).join("main.fab");
+        let output = run_clif_jit_cpu(&source);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success(),
+            "{case}: must refuse, ran to exit {:?}",
+            output.status.code()
+        );
+        assert!(output.stdout.is_empty(), "{case}: refusal precedes output");
+        assert_eq!(
+            first_error_code(&stderr),
+            Some(code),
+            "{case}: refusal names its diagnostic: {stderr}"
+        );
+        if let Some(reason) = reason {
+            assert!(
+                stderr.contains(reason),
+                "{case}: refusal carries its reason: {stderr}"
+            );
+        }
     }
 }
 
