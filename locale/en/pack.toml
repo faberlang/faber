@@ -8373,3 +8373,7 @@ help = "add S-expression IR to the section"
 [diagnostics.E1834]
 message = "annotation field `{field}` is not declared on this reader surface"
 help = "use `{expected}` for this file's reader locale"
+
+[diagnostics.E1835]
+message = "carried record field `{field}` has an unbounded trace"
+help = "give the carried list a finite maximum length"

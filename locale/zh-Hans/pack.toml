@@ -7583,6 +7583,10 @@ help = "向该节添加 S 表达式 IR"
 message = "注解字段 `{field}` 未在当前读取器语法面上声明"
 help = "对于此文件的读取器语言环境，请使用 `{expected}`"
 
+[diagnostics.E1835]
+message = "携带记录的字段 `{field}` 有无界轨迹"
+help = "为携带的列表指定有限的最大长度"
+
 [diagnostics.I0001]
 message = "内核 `{kernel}` 在 {device} 设备上串行运行"
 help = "无需操作；如需并发运行各个通道，请选择并行设备或移除串行依赖"

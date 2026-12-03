@@ -7756,6 +7756,10 @@ help = "añade IR de expresiones simbólicas a la sección"
 message = "el campo de anotación `{field}` no está declarado en esta superficie de lectura"
 help = "usa `{expected}` para la configuración regional de lectura de este archivo"
 
+[diagnostics.E1835]
+message = "el campo `{field}` del registro acumulado tiene una traza ilimitada"
+help = "asigne a la lista acumulada una longitud máxima finita"
+
 [diagnostics.I0001]
 message = "el kernel `{kernel}` se ejecuta serializado en el dispositivo {device}"
 help = "no se requiere ninguna acción; selecciona un dispositivo paralelo o elimina las dependencias en serie para ejecutar carriles de forma concurrente"

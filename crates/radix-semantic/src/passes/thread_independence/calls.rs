@@ -1035,10 +1035,10 @@ impl HirVisitor for ReductionTerms<'_> {
                 carry,
                 levels,
                 nest,
-                ..
+                state_ty,
             } => {
                 self.visit_expr(init);
-                self.check_carried_reduce(nest, *levels, carry.0);
+                self.check_carried_reduce(nest, *levels, carry.0, *state_ty);
             }
             _ => walk_expr(self, expr),
         }
@@ -1096,7 +1096,37 @@ impl ReductionTerms<'_> {
     /// Check purity of a carried-state reduction body: no host effects (directly
     /// or transitively through called functions/methods) and no writes outside
     /// the body's own locals (`outer_write`).
-    fn check_carried_reduce(&mut self, nest: &HirExpression, levels: usize, carry_def: DefId) {
+    fn check_carried_reduce(
+        &mut self,
+        nest: &HirExpression,
+        levels: usize,
+        carry_def: DefId,
+        state_ty: Option<TypeId>,
+    ) {
+        if let Some(state_ty) = state_ty
+            && let Type::Record(fields) = self.types.get(state_ty)
+        {
+            let mut unbounded: Vec<_> = fields
+                .iter()
+                .filter(|(_, ty)| {
+                    matches!(
+                        self.types.get(**ty),
+                        Type::Array(_) | Type::RangedArray { max: None, .. }
+                    )
+                })
+                .collect();
+            unbounded.sort_by_key(|(name, _)| self.interner.resolve(**name));
+            for (name, _) in unbounded {
+                self.errors.push(
+                    SemanticError::from_id(
+                        radix_diagnostics::DiagnosticId::ReductionCarryUnboundedTrace,
+                        SemanticErrorKind::TypeMismatch,
+                        nest.span,
+                    )
+                    .with_arg("field", self.interner.resolve(*name)),
+                );
+            }
+        }
         if levels == 0 {
             return;
         }

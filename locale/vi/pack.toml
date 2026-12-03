@@ -7583,6 +7583,10 @@ help = "thêm IR biểu thức ký hiệu vào phần này"
 message = "trường chú thích `{field}` không được khai báo trên bề mặt đọc này"
 help = "hãy dùng `{expected}` cho ngôn ngữ đọc của tệp này"
 
+[diagnostics.E1835]
+message = "trường `{field}` của bản ghi được truyền có vết không giới hạn"
+help = "đặt độ dài tối đa hữu hạn cho danh sách được truyền"
+
 [diagnostics.I0001]
 message = "kernel `{kernel}` chạy tuần tự trên thiết bị {device}"
 help = "không cần thao tác gì; hãy chọn thiết bị song song hoặc loại bỏ các phụ thuộc tuần tự để chạy các lane đồng thời"

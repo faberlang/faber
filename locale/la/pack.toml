@@ -8057,3 +8057,7 @@ help = "adde IR expressionis symbolicae sectioni"
 [diagnostics.E1834]
 message = "campus annotationis `{field}` in hac superficie lectoris declaratus non est"
 help = "utere `{expected}` pro lingua lectoris huius fasciculi"
+
+[diagnostics.E1835]
+message = "campus recordi portati `{field}` vestigium infinitum habet"
+help = "da lista portatae longitudinem maximam finitam"

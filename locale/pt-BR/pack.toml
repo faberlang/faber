@@ -7756,6 +7756,10 @@ help = "adicione IR de expressões simbólicas à seção"
 message = "o campo de anotação `{field}` não está declarado nesta superfície de leitura"
 help = "use `{expected}` para a localidade de leitura deste arquivo"
 
+[diagnostics.E1835]
+message = "o campo `{field}` do registro carregado tem um rastreamento ilimitado"
+help = "defina um comprimento máximo finito para a lista carregada"
+
 [diagnostics.I0001]
 message = "o kernel `{kernel}` executa de forma serializada no dispositivo {device}"
 help = "nenhuma ação necessária; selecione um dispositivo paralelo ou remova dependências seriais para executar as lanes simultaneamente"

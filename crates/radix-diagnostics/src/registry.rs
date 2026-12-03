@@ -2009,6 +2009,7 @@ define_diagnostic_registry! {
     (RefViewEscapeStore, "E1832", Error),
     (EmptySexpIrSection, "E1833", Error),
     (WrongLocaleAnnotationField, "E1834", Error),
+    (ReductionCarryUnboundedTrace, "E1835", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

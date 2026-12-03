@@ -7756,6 +7756,10 @@ help = "füge dem Abschnitt S-expression-IR hinzu"
 message = "Das Annotationsfeld `{field}` ist auf dieser Reader-Oberfläche nicht deklariert"
 help = "`{expected}` für die Reader-Locale dieser Datei verwenden"
 
+[diagnostics.E1835]
+message = "das getragene Datensatzfeld `{field}` hat eine unbegrenzte Ablaufspur"
+help = "geben Sie der getragenen Liste eine endliche Maximallänge"
+
 [diagnostics.I0001]
 message = "Kernel `{kernel}` läuft serialisiert auf dem Gerät {device}"
 help = "keine Maßnahme erforderlich; wähle ein paralleles Gerät oder entferne serielle Abhängigkeiten, um Lanes nebenläufig auszuführen"

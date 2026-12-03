@@ -7756,6 +7756,10 @@ help = "ajoutez de l’IR en expressions symboliques à la section"
 message = "le champ d'annotation `{field}` n'est pas déclaré pour cette surface de lecture"
 help = "utilisez `{expected}` pour la locale de lecture de ce fichier"
 
+[diagnostics.E1835]
+message = "le champ `{field}` du registre porté a une trace non bornée"
+help = "donnez à la liste portée une longueur maximale finie"
+
 [diagnostics.I0001]
 message = "le noyau `{kernel}` s'exécute de manière sérialisée sur le périphérique {device}"
 help = "aucune action requise ; sélectionnez un périphérique parallèle ou supprimez les dépendances sérielles pour exécuter les voies simultanément"

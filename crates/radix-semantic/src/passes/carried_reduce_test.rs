@@ -971,3 +971,70 @@ fn reducta_binder_conversio_does_not_capture_synthetic_name() {
         "recovery must refer to the authored outer binding"
     );
 }
+
+#[test]
+fn carried_reduce_refuses_unbounded_record_field() {
+    let fixture = analyze_source_en(
+        r"
+main {
+    let record<history: list<int>, count: int> initial ← { history = [1], count = 0 }
+    let record<history: list<int>, count: int> result ← reduce exclusive 3 carry initial as state let i {
+        return { history = state.history, count = state.count + i }
+    }
+}
+",
+    );
+    assert!(
+        fixture.diagnostics.iter().any(|diag| {
+            has_code_and_id(diag, "SEM010", DiagnosticId::ReductionCarryUnboundedTrace)
+                && diag
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "field" && arg.value == "history")
+        }),
+        "expected E1835 naming history, got: {:?}",
+        fixture.diagnostics
+    );
+}
+
+#[test]
+fn carried_reduce_record_field_bounds() {
+    assert_code_id_en(
+        r"
+main {
+    let record<history: list<int, size 1 … ∞>> initial ← { history = [1] }
+    let record<history: list<int, size 1 … ∞>> result ← reduce exclusive 3 carry initial as state let i {
+        return state
+    }
+}
+",
+        "SEM010",
+        DiagnosticId::ReductionCarryUnboundedTrace,
+    );
+    assert_ok_en(
+        r"
+main {
+    let record<history: list<int, size 1 … 4>> initial ← { history = [1] }
+    let record<history: list<int, size 1 … 4>> result ← reduce exclusive 3 carry initial as state let i {
+        return state
+    }
+}
+",
+    );
+}
+
+#[test]
+fn carried_reduce_unbounded_record_field_la() {
+    assert_code_id_la(
+        r"
+incipit {
+    sit ratio<historia: lista<numerus>> initium ← { historia = [1] }
+    sit ratio<historia: lista<numerus>> finis ← reducta ante 3 fer initium ut status sit i {
+        redde status
+    }
+}
+",
+        "SEM010",
+        DiagnosticId::ReductionCarryUnboundedTrace,
+    );
+}
