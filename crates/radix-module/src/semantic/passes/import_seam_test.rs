@@ -130,37 +130,37 @@ fn find_id(diagnostics: &[Diagnostic], id: DiagnosticId) -> &Diagnostic {
 fn seam_matrix_policy_six_cells() {
     let cells = [
         (
-            Some(VisibilityTier::Publica),
+            Some(VisibilityTier::Public),
             ImportSeam::SamePackage,
             Importability::Allowed,
             None,
         ),
         (
-            Some(VisibilityTier::Interna),
+            Some(VisibilityTier::Internal),
             ImportSeam::SamePackage,
             Importability::Allowed,
             None,
         ),
         (
-            Some(VisibilityTier::Privata),
+            Some(VisibilityTier::Private),
             ImportSeam::SamePackage,
             Importability::ModulePrivate,
             Some(ISSUE_IMPORT_MODULE_PRIVATE),
         ),
         (
-            Some(VisibilityTier::Publica),
+            Some(VisibilityTier::Public),
             ImportSeam::CrossPackage,
             Importability::Allowed,
             None,
         ),
         (
-            Some(VisibilityTier::Interna),
+            Some(VisibilityTier::Internal),
             ImportSeam::CrossPackage,
-            Importability::InternaCrossPackage,
+            Importability::InternalCrossPackage,
             Some(ISSUE_IMPORT_INTERNA_CROSS_PACKAGE),
         ),
         (
-            Some(VisibilityTier::Privata),
+            Some(VisibilityTier::Private),
             ImportSeam::CrossPackage,
             Importability::ModulePrivate,
             Some(ISSUE_IMPORT_MODULE_PRIVATE),
@@ -175,7 +175,7 @@ fn seam_matrix_policy_six_cells() {
 #[test]
 fn unmarked_name_is_module_private() {
     assert_eq!(
-        importability(Some(VisibilityTier::Privata), ImportSeam::SamePackage),
+        importability(Some(VisibilityTier::Private), ImportSeam::SamePackage),
         Importability::ModulePrivate
     );
     assert_eq!(importability(None, ImportSeam::SamePackage), Importability::Missing);

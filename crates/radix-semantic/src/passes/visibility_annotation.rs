@@ -37,12 +37,12 @@ use radix_syntax::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum VisibilityTier {
     /// `@ publica`: public export tier; also the default for unmarked members.
-    Publica,
+    Public,
     /// `@ interna`: package-internal export or member tier.
-    Interna,
+    Internal,
     /// `@ privata`: module-private for declarations, owner-private for members.
     /// Unmarked top-level declarations use this tier, unlike unmarked members.
-    Privata,
+    Private,
 }
 
 /// Catch the dedicated syntax kind and preserved token forms of the reserved marker.
@@ -54,9 +54,9 @@ fn is_protecta(annotation: &Annotation, interner: &Interner) -> bool {
 /// Recognize canonical family names; unknown or noncanonical strings have no tier.
 fn tier_for_name(name: &str) -> Option<VisibilityTier> {
     match AnnotationFamily::from_canonical_name(name)? {
-        AnnotationFamily::Public => Some(VisibilityTier::Publica),
-        AnnotationFamily::Internal => Some(VisibilityTier::Interna),
-        AnnotationFamily::Private => Some(VisibilityTier::Privata),
+        AnnotationFamily::Public => Some(VisibilityTier::Public),
+        AnnotationFamily::Internal => Some(VisibilityTier::Internal),
+        AnnotationFamily::Private => Some(VisibilityTier::Private),
         _ => None,
     }
 }
@@ -67,9 +67,9 @@ fn tier_for_name(name: &str) -> Option<VisibilityTier> {
 /// own their symbols; unrelated annotation kinds and names return `None`.
 fn visibility_tier(annotation: &Annotation, interner: &Interner) -> Option<VisibilityTier> {
     match &annotation.kind {
-        AnnotationKind::Public => Some(VisibilityTier::Publica),
-        AnnotationKind::Internal => Some(VisibilityTier::Interna),
-        AnnotationKind::Private => Some(VisibilityTier::Privata),
+        AnnotationKind::Public => Some(VisibilityTier::Public),
+        AnnotationKind::Internal => Some(VisibilityTier::Internal),
+        AnnotationKind::Private => Some(VisibilityTier::Private),
         AnnotationKind::Braced(braced) => tier_for_name(interner.resolve(braced.name.name)),
         AnnotationKind::Statement(stmt) => tier_for_name(interner.resolve(stmt.name.name)),
         _ => None,
@@ -79,9 +79,9 @@ fn visibility_tier(annotation: &Annotation, interner: &Interner) -> Option<Visib
 /// Keep diagnostic arguments canonical rather than dependent on the reader locale.
 fn tier_spelling(tier: VisibilityTier) -> String {
     match tier {
-        VisibilityTier::Publica => AnnotationFamily::Public.at_label(),
-        VisibilityTier::Interna => AnnotationFamily::Internal.at_label(),
-        VisibilityTier::Privata => AnnotationFamily::Private.at_label(),
+        VisibilityTier::Public => AnnotationFamily::Public.at_label(),
+        VisibilityTier::Internal => AnnotationFamily::Internal.at_label(),
+        VisibilityTier::Private => AnnotationFamily::Private.at_label(),
     }
 }
 
@@ -92,7 +92,7 @@ fn tier_spelling(tier: VisibilityTier) -> String {
 /// are both module-private. This does not inspect declaration kind or resolve
 /// imports. On conflicting input it skips private markers and selects the first
 /// export marker; [`check`] must diagnose that conflict separately. In particular, this
-/// helper never returns `Some(VisibilityTier::Privata)`; callers wanting an effective tier
+/// helper never returns `Some(VisibilityTier::Private)`; callers wanting an effective tier
 /// must supply the module-private default themselves.
 ///
 /// # Panics
@@ -102,7 +102,7 @@ fn tier_spelling(tier: VisibilityTier) -> String {
 pub fn statement_export_tier(stmt: &Stmt, interner: &Interner) -> Option<VisibilityTier> {
     stmt.annotations.iter().find_map(|annotation| {
         let tier = visibility_tier(annotation, interner)?;
-        (tier != VisibilityTier::Privata).then_some(tier)
+        (tier != VisibilityTier::Private).then_some(tier)
     })
 }
 
@@ -121,7 +121,7 @@ pub fn statement_export_tier(stmt: &Stmt, interner: &Interner) -> Option<Visibil
 pub fn has_private_visibility_annotation(stmt: &Stmt, interner: &Interner) -> bool {
     stmt.annotations
         .iter()
-        .any(|annotation| visibility_tier(annotation, interner) == Some(VisibilityTier::Privata))
+        .any(|annotation| visibility_tier(annotation, interner) == Some(VisibilityTier::Private))
 }
 
 /// Append one reserved-marker error per occurrence without stopping the scan.
@@ -201,14 +201,14 @@ fn check_genus_member_annotations(
         return;
     }
     for annotation in annotations {
-        if visibility_tier(annotation, interner) == Some(VisibilityTier::Publica) {
+        if visibility_tier(annotation, interner) == Some(VisibilityTier::Public) {
             errors.push(
                 SemanticError::from_id(
                     radix_diagnostics::DiagnosticId::RedundantMemberPublic,
                     SemanticErrorKind::Warning(WarningKind::RedundantMemberVisibility),
                     annotation.span,
                 )
-                .with_arg("annotation", tier_spelling(VisibilityTier::Publica)),
+                .with_arg("annotation", tier_spelling(VisibilityTier::Public)),
             );
         }
     }
@@ -217,9 +217,9 @@ fn check_genus_member_annotations(
 /// Translate a parsed tier to the member access model without applying defaults.
 fn member_visibility_for_tier(tier: VisibilityTier) -> MemberVisibility {
     match tier {
-        VisibilityTier::Publica => MemberVisibility::Public,
-        VisibilityTier::Interna => MemberVisibility::Internal,
-        VisibilityTier::Privata => MemberVisibility::Private,
+        VisibilityTier::Public => MemberVisibility::Public,
+        VisibilityTier::Internal => MemberVisibility::Internal,
+        VisibilityTier::Private => MemberVisibility::Private,
     }
 }
 
@@ -269,9 +269,9 @@ pub fn hir_member_visibility(
 #[must_use]
 pub fn member_visibility_spelling(visibility: MemberVisibility) -> String {
     match visibility {
-        MemberVisibility::Public => tier_spelling(VisibilityTier::Publica),
-        MemberVisibility::Internal => tier_spelling(VisibilityTier::Interna),
-        MemberVisibility::Private => tier_spelling(VisibilityTier::Privata),
+        MemberVisibility::Public => tier_spelling(VisibilityTier::Public),
+        MemberVisibility::Internal => tier_spelling(VisibilityTier::Internal),
+        MemberVisibility::Private => tier_spelling(VisibilityTier::Private),
     }
 }
 

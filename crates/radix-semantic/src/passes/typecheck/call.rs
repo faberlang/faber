@@ -1901,10 +1901,10 @@ impl TypeChecker<'_> {
     ) -> Option<TypeId> {
         let view = match return_kind {
             radix_intrinsics::NamespaceReturnKind::ReceiveView => {
-                super::channel_route::SermoView::Tuus
+                super::channel_route::ChannelSide::Reply
             }
             radix_intrinsics::NamespaceReturnKind::SendView => {
-                super::channel_route::SermoView::Meus
+                super::channel_route::ChannelSide::Opener
             }
             radix_intrinsics::NamespaceReturnKind::GenericType => return None,
         };
@@ -1913,10 +1913,10 @@ impl TypeChecker<'_> {
             return Some(self.error_type);
         }
         let view_def = match view {
-            super::channel_route::SermoView::Tuus => {
+            super::channel_route::ChannelSide::Reply => {
                 crate::builtins::frame_types::tuus_def_id(self.resolver)
             }
-            super::channel_route::SermoView::Meus => {
+            super::channel_route::ChannelSide::Opener => {
                 crate::builtins::frame_types::meus_def_id(self.resolver)
             }
         };
@@ -1928,12 +1928,12 @@ impl TypeChecker<'_> {
             return Some(self.error_type);
         };
         Some(match view {
-            super::channel_route::SermoView::Tuus => {
+            super::channel_route::ChannelSide::Reply => {
                 crate::builtins::frame_types::directional_view_payload_type_id(
                     self.types, view_def, payload,
                 )
             }
-            super::channel_route::SermoView::Meus => {
+            super::channel_route::ChannelSide::Opener => {
                 crate::builtins::frame_types::closed_meus_type_id(self.types, view_def, payload)
             }
         })

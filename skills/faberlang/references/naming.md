@@ -210,16 +210,19 @@ latin-only-enum findings; the snapshot exists to classify and link that debt.
 On the tree based on `e79fc12207`, the report recorded the following after
 removing stale duplicate type-module copies. These are counts of findings, not
 counts of proven defects. The public export was scanned separately with the
-same test in an isolated hygiene-only workspace.
+same test in an isolated hygiene-only workspace. The table is refreshed to the
+current tree (base `7ceac9883c`, after the radix-semantic enum renames); the
+2026-11-30 counts were 1,897/720 literals, 56/32 mixed enums, 10/9 Latin-only
+enums, 126/84 mixed-pair declarations and 220/143 rowless declarations.
 
 | Report category | Private | Public |
 | --- | ---: | ---: |
-| Counted exact Latin literal candidates | 1,897 | 720 |
-| Candidates in then-exempt files (now counted) | 454 | 454 |
-| Mixed enum candidates | 56 | 32 |
-| Entirely Latin enum candidates | 10 | 9 |
-| Mixed-pair declarations (whole workspace) | 126 | 84 |
-| Rowless declarations (whole workspace) | 220 | 143 |
+| Counted exact Latin literal candidates | 1,609 | 719 |
+| Candidates in then-exempt files (now counted) | 458 | 458 |
+| Mixed enum candidates | 51 | 31 |
+| Entirely Latin enum candidates | 6 | 5 |
+| Mixed-pair declarations (whole workspace) | 125 | 84 |
+| Rowless declarations (whole workspace) | 219 | 142 |
 
 The five largest HIR emitter crates account for 1,088 counted private literal
 candidates: Go 303, TypeScript 289, Rust 199, Python 174, and Swift 123.
@@ -229,15 +232,17 @@ projection in `radix-runtime-contract/src/trap.rs` is a compatibility boundary
 whose behavior must be preserved, and `"proba"` used as a legacy filename
 extension in `crates/faber/src/package/mod.rs` is an incidental scanner match.
 `FrameTypeKind` in `radix-semantic/src/locale.rs` belongs to the locale
-boundary; the entirely Latin `ContractFieldType` and `VisibilityTier` enums
-outside it are remaining English-zone work. A short `Ad` stem can denote
-automatic differentiation, so an enum match alone is not a verdict.
+boundary; the radix-semantic enums outside it now carry English variants. A
+short `Ad` stem can denote automatic differentiation, so an enum match alone is
+not a verdict.
 
 The full per-location inventory is reproducible with the command above. The
 dated tables below classify the captured candidates and then-exempt-file contents; locate snapshot rows by file and literal, not stale line numbers.
-Follow-up work covers emitter dispatch, other literals and boundaries,
-enum/identifier findings, and detector coverage. Those findings must be
-resolved before the migration can be closed.
+Follow-up work covers emitter dispatch, other literals and boundaries, the
+remaining enums (codegen-shared and wire vocabularies, `DirectionalViewKind`,
+private sessile enums such as `FaultFamilyKind`), the identifier findings, and
+detector coverage. Those findings must be resolved before the migration can be
+closed.
 
 The first classified slice is recorded in
 [`2026-11-30-emitter-literals.tsv`](../../../crates/radix-hygiene/audits/2026-11-30-emitter-literals.tsv).

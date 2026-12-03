@@ -270,8 +270,8 @@ impl TypeChecker<'_> {
         let source_resolved = self.resolve_inferred_type(source_ty);
         match validate_lista_to_tensor_source(source_resolved, target_resolved, self.types) {
             Ok(()) => return self.admit_flat_list_to_tensor(source, target_resolved, span),
-            Err(ListaToTensorError::NonListaSource) => {}
-            Err(ListaToTensorError::NestedLista) => {
+            Err(ListaToTensorError::NonListSource) => {}
+            Err(ListaToTensorError::NestedList) => {
                 return self.check_rectangular_list_literal_conversion(
                     source,
                     target_resolved,

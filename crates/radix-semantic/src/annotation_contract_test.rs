@@ -84,9 +84,9 @@ functio apply() → vacuum {
     let result = analyze_ok_la(source);
     let contracts: Vec<_> = result.annotation_contracts.registry.iter().collect();
     assert_eq!(contracts.len(), 1);
-    assert_eq!(contracts[0].target, AnnotationAttachmentTarget::Functio);
+    assert_eq!(contracts[0].target, AnnotationAttachmentTarget::Function);
     assert_eq!(contracts[0].fields.len(), 1);
-    assert_eq!(contracts[0].fields[0].ty, ContractFieldType::Textus);
+    assert_eq!(contracts[0].fields[0].ty, ContractFieldType::Text);
     assert!(!contracts[0].fields[0].optional);
 
     let apps: Vec<_> = result.annotation_contracts.applications().collect();
@@ -133,7 +133,7 @@ functio f() → vacuum {
         .iter()
         .next()
         .expect("contract");
-    assert_eq!(contract.target, AnnotationAttachmentTarget::Functio);
+    assert_eq!(contract.target, AnnotationAttachmentTarget::Function);
 }
 
 #[test]
@@ -377,7 +377,7 @@ functio apply() → vacuum {
         "lib".to_owned(),
         BTreeMap::from([(
             "Meta".to_owned(),
-            crate::passes::visibility_annotation::VisibilityTier::Publica,
+            crate::passes::visibility_annotation::VisibilityTier::Public,
         )]),
     );
     config.file_interfaces.insert("lib".to_owned(), interface);

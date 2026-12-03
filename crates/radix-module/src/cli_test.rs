@@ -138,8 +138,8 @@ incipit argumenta args {}
     assert_eq!(program.entry_args, "args");
     assert_eq!(program.version.as_deref(), Some("1.0.0"));
     assert_eq!(program.options.len(), 2);
-    assert_eq!(program.options[0].ty, CliType::Textus);
-    assert_eq!(program.options[1].ty, CliType::Bivalens);
+    assert_eq!(program.options[0].ty, CliType::Text);
+    assert_eq!(program.options[1].ty, CliType::Bool);
     assert!(program.options[1].flag);
     assert!(matches!(program.options[1].default, Some(super::CliDefault::Bool(false))));
     assert_eq!(program.operands.len(), 1);
@@ -163,7 +163,7 @@ main args args {
     assert_eq!(program.operands.len(), 1);
     assert!(program.operands[0].rest);
     assert_eq!(program.operands[0].binding, "files");
-    assert_eq!(program.operands[0].ty, CliType::Textus);
+    assert_eq!(program.operands[0].ty, CliType::Text);
 }
 
 #[test]

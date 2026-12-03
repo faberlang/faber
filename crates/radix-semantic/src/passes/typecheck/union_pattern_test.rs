@@ -71,7 +71,7 @@ fn analyze_consumer(source: &str) -> crate::test_support::AnalyzedFixture {
             "token".to_owned(),
             BTreeMap::from([(
                 "TokenKind".to_owned(),
-                crate::passes::visibility_annotation::VisibilityTier::Publica,
+                crate::passes::visibility_annotation::VisibilityTier::Public,
             )]),
         )]),
         BTreeMap::from([("token".to_owned(), token_union_interface())]),

@@ -188,7 +188,7 @@ pub(super) fn cli_operand_record_fields(
             cli_operand_list_value(unit, operand, raw, diagnostics)?
         } else if let Some(value) = argumenta.get(index) {
             index += 1;
-            if matches!(operand.operand.ty, CliType::Octeti) {
+            if matches!(operand.operand.ty, CliType::Bytes) {
                 cli_bytes_operand_value(unit, value)
             } else {
                 MirRuntimeRecordValue::Operand(cli_operand_value(
@@ -228,7 +228,7 @@ pub(super) fn cli_operand_record_fields(
 /// Explicit rest operands and text/integer list types do; a non-rest byte list is one token's
 /// UTF-8 bytes. This does not check that the operand is final or that its default is supported.
 pub(super) fn cli_operand_consumes_many(operand: &CliOperand) -> bool {
-    operand.rest || matches!(operand.ty, CliType::ListaTextus | CliType::ListaNumerus)
+    operand.rest || matches!(operand.ty, CliType::TextList | CliType::IntList)
 }
 
 /// Typed stand-in for an operand whose argv value only exists at run time.
@@ -245,7 +245,7 @@ pub(super) fn cli_operand_placeholder_record_value(
     let list = if operand.operand.rest
         || matches!(
             operand.operand.ty,
-            CliType::ListaTextus | CliType::ListaNumerus | CliType::Octeti
+            CliType::TextList | CliType::IntList | CliType::Bytes
         ) {
         Some(cli_record_type(
             &mut unit.analysis.types,
@@ -264,13 +264,13 @@ pub(super) fn cli_operand_placeholder_record_value(
         });
     }
     let constant = match operand.operand.ty {
-        CliType::Textus | CliType::Ignotum => {
+        CliType::Text | CliType::Unknown => {
             MirConstant::String(unit.analysis.interner.intern("__fmir_runtime_arg__"))
         }
-        CliType::Numerus => MirConstant::Int(0),
-        CliType::Fractus => MirConstant::Float(0.0),
-        CliType::Bivalens => MirConstant::Bool(false),
-        CliType::Octeti | CliType::ListaTextus | CliType::ListaNumerus => return None,
+        CliType::Int => MirConstant::Int(0),
+        CliType::Float => MirConstant::Float(0.0),
+        CliType::Bool => MirConstant::Bool(false),
+        CliType::Bytes | CliType::TextList | CliType::IntList => return None,
     };
     Some(MirRuntimeRecordValue::Operand(MirOperand::Constant(
         constant,
@@ -291,11 +291,11 @@ pub(super) fn cli_operand_value(
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<MirOperand> {
     let constant = match &operand.operand.ty {
-        CliType::Textus | CliType::Ignotum => {
+        CliType::Text | CliType::Unknown => {
             let payload = text_literal_payload(value);
             MirConstant::String(unit.analysis.interner.intern(&payload))
         }
-        CliType::Numerus => {
+        CliType::Int => {
             if let Ok(value) = value.parse::<i64>() {
                 MirConstant::Int(value)
             } else {
@@ -303,7 +303,7 @@ pub(super) fn cli_operand_value(
                 return None;
             }
         }
-        CliType::Fractus => {
+        CliType::Float => {
             if let Ok(value) = value.parse::<f64>() {
                 MirConstant::Float(value)
             } else {
@@ -311,7 +311,7 @@ pub(super) fn cli_operand_value(
                 return None;
             }
         }
-        CliType::Bivalens => {
+        CliType::Bool => {
             if let Ok(value) = value.parse::<bool>() {
                 MirConstant::Bool(value)
             } else {
@@ -319,7 +319,7 @@ pub(super) fn cli_operand_value(
                 return None;
             }
         }
-        CliType::Octeti | CliType::ListaTextus | CliType::ListaNumerus => return None,
+        CliType::Bytes | CliType::TextList | CliType::IntList => return None,
     };
     Some(MirOperand::Constant(constant))
 }
@@ -360,7 +360,7 @@ pub(super) fn cli_operand_list_value(
         &operand.operand.ty,
         operand.operand.rest,
     );
-    if matches!(operand.operand.ty, CliType::Octeti) {
+    if matches!(operand.operand.ty, CliType::Bytes) {
         let rows = values
             .into_iter()
             .map(|value| {
@@ -397,13 +397,13 @@ pub(super) fn cli_operand_list_item_value(
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<MirOperand> {
     match &operand.operand.ty {
-        CliType::Textus | CliType::Ignotum | CliType::ListaTextus => {
+        CliType::Text | CliType::Unknown | CliType::TextList => {
             let payload = text_literal_payload(value);
             Some(MirOperand::Constant(MirConstant::String(
                 unit.analysis.interner.intern(&payload),
             )))
         }
-        CliType::Numerus | CliType::ListaNumerus => {
+        CliType::Int | CliType::IntList => {
             if let Ok(value) = value.parse::<i64>() {
                 Some(MirOperand::Constant(MirConstant::Int(value)))
             } else {
@@ -411,7 +411,7 @@ pub(super) fn cli_operand_list_item_value(
                 None
             }
         }
-        CliType::Fractus => {
+        CliType::Float => {
             if let Ok(value) = value.parse::<f64>() {
                 Some(MirOperand::Constant(MirConstant::Float(value)))
             } else {
@@ -419,7 +419,7 @@ pub(super) fn cli_operand_list_item_value(
                 None
             }
         }
-        CliType::Bivalens => {
+        CliType::Bool => {
             if let Ok(value) = value.parse::<bool>() {
                 Some(MirOperand::Constant(MirConstant::Bool(value)))
             } else {
@@ -427,7 +427,7 @@ pub(super) fn cli_operand_list_item_value(
                 None
             }
         }
-        CliType::Octeti => None,
+        CliType::Bytes => None,
     }
 }
 
@@ -444,11 +444,11 @@ pub(super) fn cli_option_value(
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<MirRuntimeRecordValue> {
     let constant = match &option.option.ty {
-        CliType::Textus | CliType::Ignotum => {
+        CliType::Text | CliType::Unknown => {
             let payload = text_literal_payload(value);
             MirConstant::String(unit.analysis.interner.intern(&payload))
         }
-        CliType::Numerus => {
+        CliType::Int => {
             if let Ok(value) = value.parse::<i64>() {
                 MirConstant::Int(value)
             } else {
@@ -456,7 +456,7 @@ pub(super) fn cli_option_value(
                 return None;
             }
         }
-        CliType::Fractus => {
+        CliType::Float => {
             if let Ok(value) = value.parse::<f64>() {
                 MirConstant::Float(value)
             } else {
@@ -464,7 +464,7 @@ pub(super) fn cli_option_value(
                 return None;
             }
         }
-        CliType::Bivalens => {
+        CliType::Bool => {
             if let Ok(value) = value.parse::<bool>() {
                 MirConstant::Bool(value)
             } else {
@@ -472,8 +472,8 @@ pub(super) fn cli_option_value(
                 return None;
             }
         }
-        CliType::Octeti => return Some(cli_bytes_operand_value(unit, value)),
-        CliType::ListaTextus | CliType::ListaNumerus => return None,
+        CliType::Bytes => return Some(cli_bytes_operand_value(unit, value)),
+        CliType::TextList | CliType::IntList => return None,
     };
     Some(MirRuntimeRecordValue::Operand(MirOperand::Constant(
         constant,
@@ -509,14 +509,14 @@ pub(super) fn cli_default_value(
     default: &CliDefault,
 ) -> Option<MirOperand> {
     let constant = match (ty, default) {
-        (CliType::Textus | CliType::Ignotum, CliDefault::Text(value)) => {
+        (CliType::Text | CliType::Unknown, CliDefault::Text(value)) => {
             let payload = text_literal_payload(value);
             MirConstant::String(unit.analysis.interner.intern(&payload))
         }
-        (CliType::Numerus, CliDefault::Integer(value)) => MirConstant::Int(*value),
-        (CliType::Fractus, CliDefault::Float(value)) => MirConstant::Float(*value),
-        (CliType::Fractus, CliDefault::Integer(value)) => MirConstant::Float(*value as f64),
-        (CliType::Bivalens, CliDefault::Bool(value)) => MirConstant::Bool(*value),
+        (CliType::Int, CliDefault::Integer(value)) => MirConstant::Int(*value),
+        (CliType::Float, CliDefault::Float(value)) => MirConstant::Float(*value),
+        (CliType::Float, CliDefault::Integer(value)) => MirConstant::Float(*value as f64),
+        (CliType::Bool, CliDefault::Bool(value)) => MirConstant::Bool(*value),
         _ => return None,
     };
     Some(MirOperand::Constant(constant))
@@ -781,7 +781,7 @@ pub(super) fn is_package_mir_supported_operand(operand: &CliOperand, is_final: b
     if operand.rest {
         return is_final;
     }
-    if matches!(operand.ty, CliType::ListaTextus | CliType::ListaNumerus) {
+    if matches!(operand.ty, CliType::TextList | CliType::IntList) {
         return is_final;
     }
     true
@@ -809,13 +809,13 @@ pub(super) fn is_package_mir_supported_operand_default(operand: &CliOperand) -> 
 pub(super) fn is_package_mir_scalar_default(ty: &CliType, default: &CliDefault) -> bool {
     matches!(
         (ty, default),
-        (CliType::Textus | CliType::Ignotum, CliDefault::Text(_))
-            | (CliType::Numerus, CliDefault::Integer(_))
+        (CliType::Text | CliType::Unknown, CliDefault::Text(_))
+            | (CliType::Int, CliDefault::Integer(_))
             | (
-                CliType::Fractus,
+                CliType::Float,
                 CliDefault::Float(_) | CliDefault::Integer(_)
             )
-            | (CliType::Bivalens, CliDefault::Bool(_))
+            | (CliType::Bool, CliDefault::Bool(_))
     )
 }
 
@@ -827,7 +827,7 @@ pub(super) fn is_package_mir_scalar_default(ty: &CliType, default: &CliDefault) 
 /// lists. Option spelling uniqueness and args-record availability are checked elsewhere.
 pub(super) fn is_package_mir_supported_option(option: &CliOption) -> bool {
     if option.flag {
-        return matches!(&option.ty, CliType::Bivalens);
+        return matches!(&option.ty, CliType::Bool);
     }
     is_package_mir_scalar_option(option)
 }
@@ -847,12 +847,12 @@ pub(super) fn cli_option_is_nullable(option: &CliOption) -> bool {
 pub(super) fn is_package_mir_scalar_option(option: &CliOption) -> bool {
     matches!(
         &option.ty,
-        CliType::Textus
-            | CliType::Ignotum
-            | CliType::Numerus
-            | CliType::Fractus
-            | CliType::Bivalens
-            | CliType::Octeti
+        CliType::Text
+            | CliType::Unknown
+            | CliType::Int
+            | CliType::Float
+            | CliType::Bool
+            | CliType::Bytes
     ) && option
         .default
         .as_ref()
@@ -871,19 +871,19 @@ pub(super) fn cli_record_type(
     rest: bool,
 ) -> TypeId {
     let base = match ty {
-        CliType::Textus | CliType::Ignotum => Primitive::String,
-        CliType::Numerus => Primitive::Int,
-        CliType::Fractus => Primitive::Float,
-        CliType::Bivalens => Primitive::Bool,
-        CliType::Octeti => {
+        CliType::Text | CliType::Unknown => Primitive::String,
+        CliType::Int => Primitive::Int,
+        CliType::Float => Primitive::Float,
+        CliType::Bool => Primitive::Bool,
+        CliType::Bytes => {
             let bytes = types.octeti_list();
             return if rest { types.array(bytes) } else { bytes };
         }
-        CliType::ListaTextus => {
+        CliType::TextList => {
             let text = types.primitive(Primitive::String);
             return types.array(text);
         }
-        CliType::ListaNumerus => {
+        CliType::IntList => {
             let number = types.primitive(Primitive::Int);
             return types.array(number);
         }

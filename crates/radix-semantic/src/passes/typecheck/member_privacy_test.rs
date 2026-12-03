@@ -240,11 +240,11 @@ fn importer_config(same_package: bool, self_test_import: Option<&str>) -> crate:
     use crate::passes::visibility_annotation::VisibilityTier;
     let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
     let exports = BTreeMap::from([
-        ("Arca".to_owned(), VisibilityTier::Publica),
-        ("fac_arcam".to_owned(), VisibilityTier::Publica),
-        ("Domestica".to_owned(), VisibilityTier::Publica),
-        ("fac_domesticam".to_owned(), VisibilityTier::Publica),
-        ("Aperta".to_owned(), VisibilityTier::Publica),
+        ("Arca".to_owned(), VisibilityTier::Public),
+        ("fac_arcam".to_owned(), VisibilityTier::Public),
+        ("Domestica".to_owned(), VisibilityTier::Public),
+        ("fac_domesticam".to_owned(), VisibilityTier::Public),
+        ("Aperta".to_owned(), VisibilityTier::Public),
     ]);
     let key = self_test_import.unwrap_or("arcae").to_owned();
     config.namespace_exports = BTreeMap::from([(key.clone(), exports)]);

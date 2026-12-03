@@ -48,7 +48,7 @@ pub enum Importability {
     /// The name exists and is module-private.
     ModulePrivate,
     /// The name is `@ interna` and the consumer is a different package.
-    InternaCrossPackage,
+    InternalCrossPackage,
 }
 
 /// Translate the caller-supplied same-package flag into a seam.
@@ -73,12 +73,12 @@ pub fn seam_from_flag(same_package: bool) -> ImportSeam {
 #[must_use]
 pub fn importability(tier: Option<VisibilityTier>, seam: ImportSeam) -> Importability {
     match tier {
-        Some(VisibilityTier::Publica) => Importability::Allowed,
-        Some(VisibilityTier::Interna) => match seam {
+        Some(VisibilityTier::Public) => Importability::Allowed,
+        Some(VisibilityTier::Internal) => match seam {
             ImportSeam::SamePackage => Importability::Allowed,
-            ImportSeam::CrossPackage => Importability::InternaCrossPackage,
+            ImportSeam::CrossPackage => Importability::InternalCrossPackage,
         },
-        Some(VisibilityTier::Privata) => Importability::ModulePrivate,
+        Some(VisibilityTier::Private) => Importability::ModulePrivate,
         None => Importability::Missing,
     }
 }
@@ -94,7 +94,7 @@ pub fn violation_issue(tier: Option<VisibilityTier>, seam: ImportSeam) -> Option
     match importability(tier, seam) {
         Importability::Allowed | Importability::Missing => None,
         Importability::ModulePrivate => Some(ISSUE_IMPORT_MODULE_PRIVATE),
-        Importability::InternaCrossPackage => Some(ISSUE_IMPORT_INTERNA_CROSS_PACKAGE),
+        Importability::InternalCrossPackage => Some(ISSUE_IMPORT_INTERNA_CROSS_PACKAGE),
     }
 }
 

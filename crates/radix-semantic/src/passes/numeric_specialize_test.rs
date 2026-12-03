@@ -307,7 +307,7 @@ fn cross_module_namespace_call_to_float_generic_function_is_refused() {
     config.target = Target::HirRust;
     config.namespace_exports = BTreeMap::from([(
         "lib".to_owned(),
-        BTreeMap::from([("scale".to_owned(), VisibilityTier::Publica)]),
+        BTreeMap::from([("scale".to_owned(), VisibilityTier::Public)]),
     )]);
     config.file_interfaces = BTreeMap::from([
         ("lib".to_owned(), interface.clone()),

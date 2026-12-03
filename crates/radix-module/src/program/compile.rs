@@ -4231,7 +4231,7 @@ fn device_contract_from_stmt(
     let role = InterfaceDeviceRole::Kernel;
     let visibility = if matches!(
         crate::semantic::passes::visibility_annotation::statement_export_tier(stmt, interner),
-        Some(VisibilityTier::Publica)
+        Some(VisibilityTier::Public)
     ) {
         InterfaceDeviceVisibility::Public
     } else {

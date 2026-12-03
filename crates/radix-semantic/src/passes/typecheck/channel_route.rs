@@ -46,11 +46,11 @@ pub struct AdRouteTypes {
 /// Which side of a typed conversation a view method reads: `tuus` carries
 /// the reply payload `R`, `meus` the opener payload `O`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum SermoView {
+pub(super) enum ChannelSide {
     /// `s.tuus<T>()`: each item frame back, typed `R`.
-    Tuus,
+    Reply,
     /// `s.meus<T>()`: what the caller sends, typed `O`.
-    Meus,
+    Opener,
 }
 
 impl TypeChecker<'_> {
@@ -292,7 +292,7 @@ impl TypeChecker<'_> {
     pub(super) fn typed_sermo_view_payload(
         &mut self,
         receiver_ty: TypeId,
-        view: SermoView,
+        view: ChannelSide,
         explicit_type_args: &[TypeId],
         span: radix_lexer::Span,
     ) -> Option<TypeId> {
@@ -300,8 +300,8 @@ impl TypeChecker<'_> {
             return None;
         };
         let expected = match view {
-            SermoView::Tuus => reply,
-            SermoView::Meus => opener,
+            ChannelSide::Reply => reply,
+            ChannelSide::Opener => opener,
         };
         match explicit_type_args {
             [] => Some(expected),

@@ -204,7 +204,7 @@ fn rank_one_literal_dim(index: IndexId, types: &TypeTable) -> Option<i64> {
 }
 
 /// Apply the shared element rule before bounded numeric/capacity restrictions.
-/// Only an unbounded-array element triggers `NestedLista`; other element forms reach equality.
+/// Only an unbounded-array element triggers `NestedList`; other element forms reach equality.
 fn validate_flat_source(
     source_elem: TypeId,
     target_elem: TypeId,

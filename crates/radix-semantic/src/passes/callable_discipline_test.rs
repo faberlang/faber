@@ -599,11 +599,11 @@ fn static_rejects_interface_boxing_in_imported_method_and_namespace_arguments() 
     let namespace_exports = BTreeMap::from([(
         "lib".into(),
         BTreeMap::from([
-            ("Lectum".into(), VisibilityTier::Publica),
-            ("Liber".into(), VisibilityTier::Publica),
-            ("Capsa".into(), VisibilityTier::Publica),
-            ("Portus".into(), VisibilityTier::Publica),
-            ("accipit_fn".into(), VisibilityTier::Publica),
+            ("Lectum".into(), VisibilityTier::Public),
+            ("Liber".into(), VisibilityTier::Public),
+            ("Capsa".into(), VisibilityTier::Public),
+            ("Portus".into(), VisibilityTier::Public),
+            ("accipit_fn".into(), VisibilityTier::Public),
         ]),
     )]);
     let file_interfaces = BTreeMap::from([("lib".into(), interface)]);
@@ -775,9 +775,9 @@ fn static_checks_imported_namespace_struct_and_interface_contracts() {
         let namespace_exports = BTreeMap::from([(
             "lib".into(),
             BTreeMap::from([
-                ("auxilium".into(), VisibilityTier::Publica),
-                ("Machina".into(), VisibilityTier::Publica),
-                ("Pactum".into(), VisibilityTier::Publica),
+                ("auxilium".into(), VisibilityTier::Public),
+                ("Machina".into(), VisibilityTier::Public),
+                ("Pactum".into(), VisibilityTier::Public),
             ]),
         )]);
         let file_interfaces = BTreeMap::from([("lib".into(), interface)]);
@@ -999,7 +999,7 @@ fn unlabeled_wrapper_over_imported_callable_respects_imported_signature_only() {
         });
         let namespace_exports = BTreeMap::from([(
             "lib".into(),
-            BTreeMap::from([("auxilium".into(), VisibilityTier::Publica)]),
+            BTreeMap::from([("auxilium".into(), VisibilityTier::Public)]),
         )]);
         let file_interfaces = BTreeMap::from([("lib".into(), interface)]);
 
@@ -1079,7 +1079,7 @@ functio voca() purus → numerus { redde media() }
 "#,
             BTreeMap::from([(
                 "lib".into(),
-                BTreeMap::from([("auxilium".into(), VisibilityTier::Publica)]),
+                BTreeMap::from([("auxilium".into(), VisibilityTier::Public)]),
             )]),
             BTreeMap::from([("lib".into(), interface)]),
         );
@@ -1384,7 +1384,7 @@ functio mala() → numerus { redde applica(auxilium) }
 "#,
         BTreeMap::from([(
             "lib".into(),
-            BTreeMap::from([("auxilium".into(), VisibilityTier::Publica)]),
+            BTreeMap::from([("auxilium".into(), VisibilityTier::Public)]),
         )]),
         BTreeMap::from([("lib".into(), interface)]),
     );

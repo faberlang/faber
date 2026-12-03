@@ -767,14 +767,14 @@ fn gpu_builtin_to_wire(b: radix_types::MirKernelBuiltin) -> GpuBuiltinWire {
 /// Preserve the analyzed CLI value category; this does not parse an argument or check a default.
 fn cli_type_wire(ty: &crate::cli::CliType) -> CliTypeWire {
     match ty {
-        crate::cli::CliType::Textus => CliTypeWire::Textus,
-        crate::cli::CliType::Numerus => CliTypeWire::Numerus,
-        crate::cli::CliType::Fractus => CliTypeWire::Fractus,
-        crate::cli::CliType::Bivalens => CliTypeWire::Bivalens,
-        crate::cli::CliType::Octeti => CliTypeWire::Octeti,
-        crate::cli::CliType::Ignotum => CliTypeWire::Ignotum,
-        crate::cli::CliType::ListaTextus => CliTypeWire::ListaTextus,
-        crate::cli::CliType::ListaNumerus => CliTypeWire::ListaNumerus,
+        crate::cli::CliType::Text => CliTypeWire::Textus,
+        crate::cli::CliType::Int => CliTypeWire::Numerus,
+        crate::cli::CliType::Float => CliTypeWire::Fractus,
+        crate::cli::CliType::Bool => CliTypeWire::Bivalens,
+        crate::cli::CliType::Bytes => CliTypeWire::Octeti,
+        crate::cli::CliType::Unknown => CliTypeWire::Ignotum,
+        crate::cli::CliType::TextList => CliTypeWire::ListaTextus,
+        crate::cli::CliType::IntList => CliTypeWire::ListaNumerus,
     }
 }
 

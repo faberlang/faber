@@ -1,10 +1,10 @@
 //! Syntax-level declaration and export visibility for import discovery.
 //!
 //! Given one parsed program and its interner, build owned, spelling-keyed tier
-//! maps for file namespaces and package/library imports. `Publica` names are
-//! importable everywhere; `Interna` names require a compatible package seam.
+//! maps for file namespaces and package/library imports. `Public` names are
+//! importable everywhere; `Internal` names require a compatible package seam.
 //! This module records tiers, while the semantic import-seam checks enforce
-//! access. `Privata` and unmarked declarations appear only in the declaration
+//! access. `Private` and unmarked declarations appear only in the declaration
 //! map, so a consumer can distinguish inaccessible names from absent names.
 //!
 //! Apply default import names before building either map. Public imports expose
@@ -36,13 +36,13 @@ use crate::syntax::{AnnotationKind, BindingPattern, ImportKind, Program, Stmt, S
 #[must_use]
 pub fn program_export_surface(program: &Program, interner: &Interner) -> BTreeMap<String, VisibilityTier> {
     let mut surface = program_declaration_surface(program, interner);
-    surface.retain(|_, tier| *tier != VisibilityTier::Privata);
+    surface.retain(|_, tier| *tier != VisibilityTier::Private);
     surface
 }
 
 /// Recognized top-level names with their effective tiers, including private names.
 ///
-/// Unmarked and explicitly private declarations use `VisibilityTier::Privata`.
+/// Unmarked and explicitly private declarations use `VisibilityTier::Private`.
 ///
 /// Recognizes named declarations, identifier variable bindings, public namespace
 /// imports, and annotated backward companion names. Destructuring bindings and
@@ -85,9 +85,9 @@ pub fn program_declaration_surface(program: &Program, interner: &Interner) -> BT
 /// annotations are recovery input, not a request to choose the strictest tier.
 fn statement_tier(stmt: &Stmt, interner: &Interner) -> Option<VisibilityTier> {
     if let StmtKind::Import(decl) = &stmt.kind {
-        return (decl.visibility == Visibility::Public).then_some(VisibilityTier::Publica);
+        return (decl.visibility == Visibility::Public).then_some(VisibilityTier::Public);
     }
-    Some(statement_export_tier(stmt, interner).unwrap_or(VisibilityTier::Privata))
+    Some(statement_export_tier(stmt, interner).unwrap_or(VisibilityTier::Private))
 }
 
 /// Extract one recognized declaration's spelling; destructuring and statements

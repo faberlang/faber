@@ -472,7 +472,7 @@ fn a2_wave_speed_source_fuses_with_a_local_caller() {
         "depth_plane",
     ]
     .into_iter()
-    .map(|name| (name.to_owned(), VisibilityTier::Publica))
+    .map(|name| (name.to_owned(), VisibilityTier::Public))
     .collect();
     let admissions = crate::driver::PackageKernelTemplateAdmissions::from_export_surface(&exports);
     let unit = crate::driver::analyze_source_with_kernel_template_admissions(

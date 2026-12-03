@@ -509,7 +509,7 @@ fn emit_imported_variant_case(source: &str, locale: &str) -> String {
     let contract = ModuleImportContract {
         namespace_exports: BTreeMap::from([(
             "token".to_owned(),
-            BTreeMap::from([("TokenKind".to_owned(), VisibilityTier::Publica)]),
+            BTreeMap::from([("TokenKind".to_owned(), VisibilityTier::Public)]),
         )]),
         file_interfaces: BTreeMap::from([("token".to_owned(), imported_token_interface())]),
         ..ModuleImportContract::default()

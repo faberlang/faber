@@ -643,10 +643,10 @@ fn analyze_imported_en(source: &str) -> AnalyzedFixture {
     config.namespace_exports = std::collections::BTreeMap::from([(
         "library".to_owned(),
         std::collections::BTreeMap::from([
-            ("Mutator".to_owned(), VisibilityTier::Publica),
-            ("MutatorAlias".to_owned(), VisibilityTier::Publica),
-            ("MutatorContract".to_owned(), VisibilityTier::Publica),
-            ("MutatorContractAlias".to_owned(), VisibilityTier::Publica),
+            ("Mutator".to_owned(), VisibilityTier::Public),
+            ("MutatorAlias".to_owned(), VisibilityTier::Public),
+            ("MutatorContract".to_owned(), VisibilityTier::Public),
+            ("MutatorContractAlias".to_owned(), VisibilityTier::Public),
         ]),
     )]);
     config.file_interfaces =

@@ -1463,13 +1463,13 @@ impl<'a> DerivedCapabilityQueries<'a> {
                 }))
             }
             FunctionCapabilityKind::ExportedVisibility => match self.visibility.get(&def_id) {
-                Some(VisibilityTier::Publica) => {
+                Some(VisibilityTier::Public) => {
                     CapabilityAnswer::Proven(Proof::ExportedVisibility(ExportVisibility::Public))
                 }
-                Some(VisibilityTier::Interna) => {
+                Some(VisibilityTier::Internal) => {
                     CapabilityAnswer::Proven(Proof::ExportedVisibility(ExportVisibility::Package))
                 }
-                Some(VisibilityTier::Privata) => {
+                Some(VisibilityTier::Private) => {
                     CapabilityAnswer::Proven(Proof::ExportedVisibility(ExportVisibility::Module))
                 }
                 None => CapabilityAnswer::Rejected(CapabilityReason::MissingFact),

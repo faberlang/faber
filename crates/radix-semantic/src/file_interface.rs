@@ -490,7 +490,7 @@ pub struct InterfaceStructField {
     pub default: Option<InterfaceFieldDefault>,
     /// Authored genus field modifier; `None` for unmarked and variant/union payload fields.
     pub modifier: Option<radix_syntax::FieldModifier>,
-    /// Member visibility; `Publica` for unmarked and variant/union payload fields.
+    /// Member visibility; `Public` for unmarked and variant/union payload fields.
     /// Private fields still cross so construction and access checks can identify them by name.
     pub visibility: radix_syntax::MemberVisibility,
 }
@@ -535,7 +535,7 @@ pub struct InterfaceMethodExport {
     pub name: String,
     /// Signature with receiver/parameter shape supplied by the export builder.
     pub callable: InterfaceCallable,
-    /// Member visibility of a `genus` method; `Publica` for contract and nominal methods.
+    /// Member visibility of a `genus` method; `Public` for contract and nominal methods.
     pub visibility: radix_syntax::MemberVisibility,
     /// `@ nondum` gates of a `genus` method; empty for an available method.
     /// Carried in memory only, like [`FileInterface::unavailable`].

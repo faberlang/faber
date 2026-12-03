@@ -3601,7 +3601,7 @@ fn alias_imported_generic_module_static_size() {
         "dt".to_owned(),
         [(
             "Box".to_owned(),
-            crate::passes::visibility_annotation::VisibilityTier::Publica,
+            crate::passes::visibility_annotation::VisibilityTier::Public,
         )]
         .into_iter()
         .collect(),

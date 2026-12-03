@@ -70,7 +70,7 @@ const ISSUE_CONVERSION_MISPLACED: DiagnosticId = DiagnosticId::UnionConversionMi
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnnotationAttachmentTarget {
     /// The contract applies to functions, including struct methods.
-    Functio,
+    Function,
     /// The contract applies to a genus field declaration, not a union variant/shared field.
     Field,
 }
@@ -98,7 +98,7 @@ impl AnnotationAttachmentTarget {
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Functio => KeywordId::Functio.canonical_key(),
+            Self::Function => KeywordId::Functio.canonical_key(),
             Self::Field => "field",
         }
     }
@@ -108,7 +108,7 @@ impl AnnotationAttachmentTarget {
     #[must_use]
     pub fn parse(name: &str) -> Option<Self> {
         if KeywordId::from_canonical_key(name) == Some(KeywordId::Functio) {
-            return Some(Self::Functio);
+            return Some(Self::Function);
         }
         match name {
             "field" => Some(Self::Field),
@@ -126,13 +126,13 @@ impl AnnotationAttachmentTarget {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContractFieldType {
     /// String-literal payloads.
-    Textus,
+    Text,
     /// Integer-literal magnitudes checked into a signed 64-bit value, without wrapping.
-    Numerus,
+    Int,
     /// Floating-point literals, including literals retaining their authored text.
-    Fractus,
+    Float,
     /// Boolean payloads, including the `verum`/`falsum` keyword spellings.
-    Bivalens,
+    Bool,
 }
 
 impl ContractFieldType {
@@ -141,10 +141,10 @@ impl ContractFieldType {
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Textus => Primitive::String.canonical_name(),
-            Self::Numerus => Primitive::Int.canonical_name(),
-            Self::Fractus => Primitive::Float.canonical_name(),
-            Self::Bivalens => Primitive::Bool.canonical_name(),
+            Self::Text => Primitive::String.canonical_name(),
+            Self::Int => Primitive::Int.canonical_name(),
+            Self::Float => Primitive::Float.canonical_name(),
+            Self::Bool => Primitive::Bool.canonical_name(),
         }
     }
 
@@ -152,10 +152,10 @@ impl ContractFieldType {
     #[must_use]
     pub fn from_builtin_head(head: BuiltinTypeHead) -> Option<Self> {
         match head {
-            BuiltinTypeHead::Primitive(Primitive::String) => Some(Self::Textus),
-            BuiltinTypeHead::Primitive(Primitive::Int) => Some(Self::Numerus),
-            BuiltinTypeHead::Primitive(Primitive::Float) => Some(Self::Fractus),
-            BuiltinTypeHead::Primitive(Primitive::Bool) => Some(Self::Bivalens),
+            BuiltinTypeHead::Primitive(Primitive::String) => Some(Self::Text),
+            BuiltinTypeHead::Primitive(Primitive::Int) => Some(Self::Int),
+            BuiltinTypeHead::Primitive(Primitive::Float) => Some(Self::Float),
+            BuiltinTypeHead::Primitive(Primitive::Bool) => Some(Self::Bool),
             _ => None,
         }
     }
@@ -280,7 +280,7 @@ impl AnnotationContractRegistry {
 
 /// Constant payload representation copied into HIR annotations after validation.
 ///
-/// One variant per [`ContractFieldType`] plus `Nihil` for explicit `nihil` on an optional field.
+/// One variant per [`ContractFieldType`] plus `Nil` for explicit `nihil` on an optional field.
 /// Values produced by this module have been checked against their schema; directly constructing
 /// a variant does not establish that relationship. No expression evaluation survives in this data.
 #[derive(Debug, Clone, PartialEq)]
@@ -294,7 +294,7 @@ pub enum ContractPayloadValue {
     /// Boolean literal, including the `verum`/`falsum` spellings.
     Bool(bool),
     /// `nihil` written explicitly where the schema allows omission.
-    Nihil,
+    Nil,
 }
 
 /// One validated field on a resolved application.
@@ -571,7 +571,7 @@ fn collect_declaration_contract(
     });
 }
 
-/// Successfully recognized contract role; an omitted target has already become `Functio`.
+/// Successfully recognized contract role; an omitted target has already become `Function`.
 struct AnnotatioMarker {
     target: AnnotationAttachmentTarget,
 }
@@ -620,7 +620,7 @@ fn parse_annotatio_target(
     // braced form spells its target out field by field.
     match &annotation.kind {
         AnnotationKind::Statement(stmt) if stmt.args.is_empty() => {
-            Some(AnnotationAttachmentTarget::Functio)
+            Some(AnnotationAttachmentTarget::Function)
         }
         AnnotationKind::Braced(braced) => {
             Some(parse_braced_annotatio_target(braced, interner, errors))
@@ -647,10 +647,10 @@ fn parse_braced_annotatio_target(
     // only legal field. An invalid value reports and falls back to `functio`,
     // which is safe because the error already fails the walk.
     if braced.fields.is_empty() {
-        return AnnotationAttachmentTarget::Functio;
+        return AnnotationAttachmentTarget::Function;
     }
 
-    let mut target = AnnotationAttachmentTarget::Functio;
+    let mut target = AnnotationAttachmentTarget::Function;
     let mut saw_target = false;
     for field in &braced.fields {
         if field.key != Some(AnnotationFieldKey::Target) {
@@ -1003,7 +1003,7 @@ fn validate_stmt_applications(
         StmtKind::Func(func) => {
             let annotations = stmt.annotations.iter().chain(func.annotations.iter());
             let mut context = AttachmentValidationContext {
-                site: AnnotationAttachmentTarget::Functio,
+                site: AnnotationAttachmentTarget::Function,
                 site_allowed: true,
                 registry,
                 resolver,
@@ -1020,7 +1020,7 @@ fn validate_stmt_applications(
                     continue;
                 }
                 let mut context = AttachmentValidationContext {
-                    site: AnnotationAttachmentTarget::Functio,
+                    site: AnnotationAttachmentTarget::Function,
                     site_allowed: false,
                     registry,
                     resolver,
@@ -1034,7 +1034,7 @@ fn validate_stmt_applications(
                 if let ClassMemberKind::Method(method) = &member.kind {
                     let annotations = member.annotations.iter().chain(method.annotations.iter());
                     let mut context = AttachmentValidationContext {
-                        site: AnnotationAttachmentTarget::Functio,
+                        site: AnnotationAttachmentTarget::Function,
                         site_allowed: true,
                         registry,
                         resolver,
@@ -1062,7 +1062,7 @@ fn validate_stmt_applications(
         _ => {
             for annotation in &stmt.annotations {
                 let mut context = AttachmentValidationContext {
-                    site: AnnotationAttachmentTarget::Functio,
+                    site: AnnotationAttachmentTarget::Function,
                     site_allowed: false,
                     registry,
                     resolver,
@@ -1310,10 +1310,10 @@ fn payload_value(
     match value {
         AnnotationFieldValue::Type(_) => Err(ISSUE_INVALID_PAYLOAD),
         AnnotationFieldValue::Expr(expr) => match &expr.kind {
-            ExprKind::Literal(Literal::String(sym)) if schema.ty == ContractFieldType::Textus => {
+            ExprKind::Literal(Literal::String(sym)) if schema.ty == ContractFieldType::Text => {
                 Ok(ContractPayloadValue::String(*sym))
             }
-            ExprKind::Literal(Literal::Int(n)) if schema.ty == ContractFieldType::Numerus => {
+            ExprKind::Literal(Literal::Int(n)) if schema.ty == ContractFieldType::Int => {
                 // Annotation contract integer payloads keep a checked signed
                 // contract; out-of-range u64 magnitudes are invalid payloads,
                 // never wrapped.
@@ -1323,25 +1323,25 @@ fn payload_value(
                 }
             }
             ExprKind::Literal(Literal::FloatText { value: n, .. })
-                if schema.ty == ContractFieldType::Fractus =>
+                if schema.ty == ContractFieldType::Float =>
             {
                 Ok(ContractPayloadValue::Float(*n))
             }
-            ExprKind::Literal(Literal::Bool(b)) if schema.ty == ContractFieldType::Bivalens => {
+            ExprKind::Literal(Literal::Bool(b)) if schema.ty == ContractFieldType::Bool => {
                 Ok(ContractPayloadValue::Bool(*b))
             }
-            ExprKind::Literal(Literal::Nil) if schema.optional => Ok(ContractPayloadValue::Nihil),
+            ExprKind::Literal(Literal::Nil) if schema.optional => Ok(ContractPayloadValue::Nil),
             ExprKind::KeywordLiteral(keyword) => match &keyword.literal {
                 // Value-literal keywords (`verum`/`falsum`, `nihil`, …)
                 // follow the plain-literal checks: only their boolean and
                 // `nihil` spellings admit, and only for matching schemas.
-                Literal::Bool(b) if schema.ty == ContractFieldType::Bivalens => {
+                Literal::Bool(b) if schema.ty == ContractFieldType::Bool => {
                     Ok(ContractPayloadValue::Bool(*b))
                 }
-                Literal::Nil if schema.optional => Ok(ContractPayloadValue::Nihil),
+                Literal::Nil if schema.optional => Ok(ContractPayloadValue::Nil),
                 _ => Err(ISSUE_INVALID_PAYLOAD),
             },
-            ExprKind::Ident(ident) if schema.ty == ContractFieldType::Bivalens => {
+            ExprKind::Ident(ident) if schema.ty == ContractFieldType::Bool => {
                 // Bare `verum`/`falsum` identifiers denote booleans even
                 // though they are identifiers, not literal tokens.
                 match KeywordId::from_canonical_key(interner.resolve(ident.name)) {

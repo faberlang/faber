@@ -549,8 +549,8 @@ functio clausa() → vacuum {
         .get("probe")
         .expect("probe export surface");
     use crate::semantic::passes::visibility_annotation::VisibilityTier;
-    assert_eq!(surface.get("aperta"), Some(&VisibilityTier::Publica));
-    assert_eq!(surface.get("clausa"), Some(&VisibilityTier::Interna));
+    assert_eq!(surface.get("aperta"), Some(&VisibilityTier::Public));
+    assert_eq!(surface.get("clausa"), Some(&VisibilityTier::Internal));
     assert_eq!(surface.len(), 2, "untyped name set would flatten interna away");
 }
 

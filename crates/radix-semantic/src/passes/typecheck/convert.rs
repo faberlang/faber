@@ -117,14 +117,12 @@ impl CollectionConversionFamily {
 }
 
 /// The issue name for a flat `lista ↦ tensor` refusal, or `None` when the
-/// error is not this pass's to report (`NonListaSource` means the pair never
+/// error is not this pass's to report (`NonListSource` means the pair never
 /// entered the row and checking continues elsewhere).
 fn list_to_tensor_issue(error: ListaToTensorError) -> Option<radix_diagnostics::DiagnosticId> {
     match error {
-        ListaToTensorError::NonListaSource => None,
-        ListaToTensorError::NestedLista => {
-            Some(radix_diagnostics::DiagnosticId::ListToTensorNested)
-        }
+        ListaToTensorError::NonListSource => None,
+        ListaToTensorError::NestedList => Some(radix_diagnostics::DiagnosticId::ListToTensorNested),
         ListaToTensorError::ElementMismatch => {
             Some(radix_diagnostics::DiagnosticId::ListToTensorElementMismatch)
         }

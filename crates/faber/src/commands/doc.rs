@@ -406,9 +406,9 @@ pub(crate) fn document_program(
 /// type headers use the first following brace as a textual approximation, not another parse.
 fn document_stmt(stmt: &Stmt, interner: &Interner, body: &str) -> Option<DocItem> {
     let visibility = match statement_export_tier(stmt, interner)? {
-        VisibilityTier::Publica => "publica",
-        VisibilityTier::Interna => "interna",
-        VisibilityTier::Privata => return None,
+        VisibilityTier::Public => "publica",
+        VisibilityTier::Internal => "interna",
+        VisibilityTier::Private => return None,
     };
     let src = Source(body);
     let anchor = first_annotation_start(&stmt.annotations);

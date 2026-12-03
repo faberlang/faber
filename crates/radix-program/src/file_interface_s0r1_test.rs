@@ -453,7 +453,7 @@ fn twin_signature_consumer_round_trip_binds_concrete_shapes() {
             "nn".to_owned(),
             BTreeMap::from([(
                 "gemma".to_owned(),
-                radix_module::semantic::passes::visibility_annotation::VisibilityTier::Publica,
+                radix_module::semantic::passes::visibility_annotation::VisibilityTier::Public,
             )]),
         )]),
         file_interfaces: BTreeMap::from([("nn".to_owned(), interface)]),

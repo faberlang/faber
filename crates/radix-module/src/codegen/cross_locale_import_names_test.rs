@@ -81,8 +81,8 @@ fn la_consumer_contract() -> ModuleImportContract {
         namespace_exports: BTreeMap::from([(
             "websocket".to_owned(),
             BTreeMap::from([
-                ("Socket".to_owned(), VisibilityTier::Publica),
-                ("Nexus".to_owned(), VisibilityTier::Publica),
+                ("Socket".to_owned(), VisibilityTier::Public),
+                ("Nexus".to_owned(), VisibilityTier::Public),
             ]),
         )]),
         file_interfaces: BTreeMap::from([("websocket".to_owned(), socket_interface())]),

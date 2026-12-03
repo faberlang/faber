@@ -274,14 +274,14 @@ fn map_cli_program(wire: CliProgramWire) -> crate::cli::CliProgram {
     /// Retain the argument parser's stored category, including the explicit unknown category.
     fn map_cli_type(w: &CliTypeWire) -> crate::cli::CliType {
         match w {
-            CliTypeWire::Textus => crate::cli::CliType::Textus,
-            CliTypeWire::Numerus => crate::cli::CliType::Numerus,
-            CliTypeWire::Fractus => crate::cli::CliType::Fractus,
-            CliTypeWire::Bivalens => crate::cli::CliType::Bivalens,
-            CliTypeWire::Octeti => crate::cli::CliType::Octeti,
-            CliTypeWire::Ignotum => crate::cli::CliType::Ignotum,
-            CliTypeWire::ListaTextus => crate::cli::CliType::ListaTextus,
-            CliTypeWire::ListaNumerus => crate::cli::CliType::ListaNumerus,
+            CliTypeWire::Textus => crate::cli::CliType::Text,
+            CliTypeWire::Numerus => crate::cli::CliType::Int,
+            CliTypeWire::Fractus => crate::cli::CliType::Float,
+            CliTypeWire::Bivalens => crate::cli::CliType::Bool,
+            CliTypeWire::Octeti => crate::cli::CliType::Bytes,
+            CliTypeWire::Ignotum => crate::cli::CliType::Unknown,
+            CliTypeWire::ListaTextus => crate::cli::CliType::TextList,
+            CliTypeWire::ListaNumerus => crate::cli::CliType::IntList,
         }
     }
 

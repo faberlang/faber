@@ -785,7 +785,7 @@ incipit { }
     )
     .with_visibility(std::iter::once((
         def,
-        crate::passes::visibility_annotation::VisibilityTier::Publica,
+        crate::passes::visibility_annotation::VisibilityTier::Public,
     )));
     assert!(matches!(
         attached.function_capability(def, FunctionCapabilityKind::ExportedVisibility),

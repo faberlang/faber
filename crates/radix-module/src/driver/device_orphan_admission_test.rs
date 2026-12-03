@@ -207,7 +207,7 @@ fn public_template_admission_suppresses_orphan_without_side_effects() {
         "pkg-template.fab",
         ORPHAN_GENERIC,
         AnalyzeRequest::default(),
-        &package_admissions(&[("kadd", VisibilityTier::Publica)]),
+        &package_admissions(&[("kadd", VisibilityTier::Public)]),
     );
     let Ok(unit) = result else {
         panic!("exported publica size-generic template is demand-admissible");
@@ -232,7 +232,7 @@ fn internal_tier_export_is_not_admitted() {
         "pkg-template-interna.fab",
         ORPHAN_GENERIC,
         AnalyzeRequest::default(),
-        &package_admissions(&[("kadd", VisibilityTier::Interna)]),
+        &package_admissions(&[("kadd", VisibilityTier::Internal)]),
     );
     let Err(diagnostics) = result else {
         panic!("@ interna exports must stay fail-closed");
@@ -262,7 +262,7 @@ fn method_sharing_an_exported_name_stays_orphan() {
         "method-collision.fab",
         METHOD_COLLISION,
         AnalyzeRequest::default(),
-        &package_admissions(&[("kadd", VisibilityTier::Publica)]),
+        &package_admissions(&[("kadd", VisibilityTier::Public)]),
     );
     let Err(diagnostics) = admitted else {
         panic!("the kernel method keeps its orphan diagnostic under admission");

@@ -169,7 +169,7 @@ pub(super) fn build_test_section_context(
     let mut exports_map = BTreeMap::new();
     for (name, _) in &interface.exports {
         exported_names.push(name.clone());
-        exports_map.insert(name.clone(), VisibilityTier::Publica);
+        exports_map.insert(name.clone(), VisibilityTier::Public);
     }
     exported_names.sort();
 

@@ -52,7 +52,7 @@ fn analyze_geo_consumer(source: &str) -> Vec<crate::SemanticError> {
             key.to_owned(),
             BTreeMap::from([(
                 "Circle".to_owned(),
-                crate::passes::visibility_annotation::VisibilityTier::Publica,
+                crate::passes::visibility_annotation::VisibilityTier::Public,
             )]),
         )
     };

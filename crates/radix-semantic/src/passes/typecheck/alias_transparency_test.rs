@@ -219,7 +219,7 @@ fn analyze_imported(source: &str) -> crate::test_support::AnalyzedFixture {
         source,
         BTreeMap::from([(
             "gmt".to_owned(),
-            BTreeMap::from([("Matrix".to_owned(), VisibilityTier::Publica)]),
+            BTreeMap::from([("Matrix".to_owned(), VisibilityTier::Public)]),
         )]),
         BTreeMap::from([("gmt".to_owned(), alias_provider_interface())]),
     )

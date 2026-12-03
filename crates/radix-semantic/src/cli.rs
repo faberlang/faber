@@ -268,11 +268,11 @@ pub struct CliOption {
     /// Whether the option is global through `ubique`.
     pub global: bool,
 
-    /// Explicit default, otherwise `Bool(false)` for `Bivalens`, otherwise `None`.
+    /// Explicit default, otherwise `Bool(false)` for `Bool`, otherwise `None`.
     /// Defaults are captured but not checked for compatibility with `ty`.
     pub default: Option<CliDefault>,
 
-    /// True exactly when the normalized `ty` is `Bivalens` in analyzer-produced data, rather than
+    /// True exactly when the normalized `ty` is `Bool` in analyzer-produced data, rather than
     /// a value-taking option. An explicit default of another payload kind does not change this.
     pub flag: bool,
 
@@ -297,7 +297,7 @@ pub struct CliOperand {
     pub ty: CliType,
 
     /// Whether this operand captures the remaining positional arguments. During argument-record
-    /// lowering, this requests an array unless the tag is already `ListaTextus` or `ListaNumerus`.
+    /// lowering, this requests an array unless the tag is already `TextList` or `IntList`.
     pub rest: bool,
 
     /// Optional user-facing help text; an explicitly empty string is preserved.
@@ -317,36 +317,36 @@ pub struct CliOperand {
 ///
 /// These are not semantic `TypeId`s: recognition matches supported named spellings without
 /// alias resolution. Unsupported names/shapes emit diagnostics and recover with `Text` or
-/// `ListaTextus`. Outer mode markers are rejected; list element recognition inspects its named
+/// `TextList`. Outer mode markers are rejected; list element recognition inspects its named
 /// kind, but not the element's own mode or nullability. Nullability is not represented in this
 /// enum. Backend conversion support still requires target admission; recognizing a type here is
 /// not a parser implementation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CliType {
     /// Text value (`textus`), also the recovery/default option type.
-    Textus,
+    Text,
 
     /// Integer value (`numerus`).
-    Numerus,
+    Int,
 
     /// Floating-point value (`fractus`).
-    Fractus,
+    Float,
 
     /// Boolean value (`bivalens`); options of this type are marked as flags.
-    Bivalens,
+    Bool,
 
     /// Raw byte list, recognized from `lista<b8>` rather than a scalar type name.
-    Octeti,
+    Bytes,
 
     /// Unknown/dynamic spelling (`ignotum`), retained as a distinct conversion tag. The semantic
     /// lowerer's argument-record construction currently maps this tag to text, not dynamic data.
-    Ignotum,
+    Unknown,
 
     /// Text list (`lista<textus>`), also the recovery type for unsupported list elements.
-    ListaTextus,
+    TextList,
 
     /// Integer list (`lista<numerus>`).
-    ListaNumerus,
+    IntList,
 }
 
 /// Default value captured from CLI annotation syntax.
@@ -924,7 +924,7 @@ impl CliBuilder<'_> {
         CliOption {
             binding: self.ident(view.binding),
             binding_symbol: view.binding.name,
-            flag: ty == CliType::Bivalens,
+            flag: ty == CliType::Bool,
             ty,
             short: view.short.map(|sym| self.resolve(sym)),
             long: view.long.map(|sym| self.resolve(sym)),
@@ -961,7 +961,7 @@ impl CliBuilder<'_> {
         CliOption {
             binding: self.ident(&optio.binding),
             binding_symbol: optio.binding.name,
-            flag: ty == CliType::Bivalens,
+            flag: ty == CliType::Bool,
             ty,
             short: optio.short.map(|sym| self.resolve(sym)),
             long: optio.long.map(|sym| self.resolve(sym)),
@@ -989,7 +989,7 @@ impl CliBuilder<'_> {
 
     /// Use text for omitted option types; explicit unsupported syntax still produces diagnostics.
     fn optional_cli_type(&mut self, ty: Option<&TypeExpr>, span: Span) -> CliType {
-        ty.map_or(CliType::Textus, |ty| self.cli_type(ty, span))
+        ty.map_or(CliType::Text, |ty| self.cli_type(ty, span))
     }
 
     /// Prefer authored defaults over the implicit false value for boolean options.
@@ -1001,7 +1001,7 @@ impl CliBuilder<'_> {
 
     /// Give an absent boolean flag a value without inventing defaults for value-taking options.
     fn implicit_option_default(ty: &CliType) -> Option<CliDefault> {
-        if *ty == CliType::Bivalens {
+        if *ty == CliType::Bool {
             Some(CliDefault::Bool(false))
         } else {
             None
@@ -1013,7 +1013,7 @@ impl CliBuilder<'_> {
     fn cli_type(&mut self, ty: &TypeExpr, span: Span) -> CliType {
         if ty.mode.is_some() {
             self.error(span, ISSUE_UNSUPPORTED_TYPE_SHAPE);
-            return CliType::Textus;
+            return CliType::Text;
         }
         match &ty.kind {
             TypeExprKind::Named(name, params) if params.is_empty() => {
@@ -1041,14 +1041,14 @@ impl CliBuilder<'_> {
                     | GenericArgExpr::Policy { .. }
                     | GenericArgExpr::PolicyInfer { .. } => {
                         self.error(span, ISSUE_UNSUPPORTED_TYPE_SHAPE);
-                        return CliType::Textus;
+                        return CliType::Text;
                     }
                 };
                 self.list_cli_type(&element, span)
             }
             _ => {
                 self.error(span, ISSUE_UNSUPPORTED_TYPE_SHAPE);
-                CliType::Textus
+                CliType::Text
             }
         }
     }
@@ -1062,11 +1062,11 @@ impl CliBuilder<'_> {
         span: Span,
     ) -> CliType {
         match builtin_head.map(BuiltinTypeHead::from_syntax) {
-            Some(BuiltinTypeHead::Primitive(Primitive::String)) => CliType::Textus,
-            Some(BuiltinTypeHead::Primitive(Primitive::Int)) => CliType::Numerus,
-            Some(BuiltinTypeHead::Primitive(Primitive::Float)) => CliType::Fractus,
-            Some(BuiltinTypeHead::Primitive(Primitive::Bool)) => CliType::Bivalens,
-            Some(BuiltinTypeHead::Primitive(Primitive::Unknown)) => CliType::Ignotum,
+            Some(BuiltinTypeHead::Primitive(Primitive::String)) => CliType::Text,
+            Some(BuiltinTypeHead::Primitive(Primitive::Int)) => CliType::Int,
+            Some(BuiltinTypeHead::Primitive(Primitive::Float)) => CliType::Float,
+            Some(BuiltinTypeHead::Primitive(Primitive::Bool)) => CliType::Bool,
+            Some(BuiltinTypeHead::Primitive(Primitive::Unknown)) => CliType::Unknown,
             _ => {
                 let spelling = self.interner.resolve(name);
                 self.error_with(
@@ -1074,7 +1074,7 @@ impl CliBuilder<'_> {
                     ISSUE_UNSUPPORTED_TYPE,
                     [("type", spelling.to_owned())],
                 );
-                CliType::Textus
+                CliType::Text
             }
         }
     }
@@ -1087,14 +1087,14 @@ impl CliBuilder<'_> {
             TypeExprKind::Named(inner, inner_params) if inner_params.is_empty() => {
                 let spelling = self.interner.resolve(inner.name);
                 match element.builtin_head.map(BuiltinTypeHead::from_syntax) {
-                    Some(BuiltinTypeHead::Primitive(Primitive::String)) => CliType::ListaTextus,
-                    Some(BuiltinTypeHead::Primitive(Primitive::Int)) => CliType::ListaNumerus,
+                    Some(BuiltinTypeHead::Primitive(Primitive::String)) => CliType::TextList,
+                    Some(BuiltinTypeHead::Primitive(Primitive::Int)) => CliType::IntList,
                     // Keep raw-byte recognition on the element spelling so it shares list
                     // syntax while remaining a distinct CLI conversion family.
                     _ if radix_types::BitsWidth::from_marker(spelling)
                         == Some(radix_types::BitsWidth::B8) =>
                     {
-                        CliType::Octeti
+                        CliType::Bytes
                     }
                     _ => {
                         self.error_with(
@@ -1102,13 +1102,13 @@ impl CliBuilder<'_> {
                             ISSUE_UNSUPPORTED_LIST_ELEMENT_TYPE,
                             [("type", spelling.to_owned())],
                         );
-                        CliType::ListaTextus
+                        CliType::TextList
                     }
                 }
             }
             _ => {
                 self.error(span, ISSUE_LIST_ELEMENT_NOT_NAMED);
-                CliType::ListaTextus
+                CliType::TextList
             }
         }
     }

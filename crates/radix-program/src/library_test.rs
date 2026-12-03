@@ -391,8 +391,8 @@ fn unmarked_library_declaration_is_module_private_in_export_surface() {
     assert_eq!(
         exports,
         BTreeMap::from([
-            ("aperta".to_owned(), VisibilityTier::Publica),
-            ("clausa".to_owned(), VisibilityTier::Interna),
+            ("aperta".to_owned(), VisibilityTier::Public),
+            ("clausa".to_owned(), VisibilityTier::Internal),
         ]),
         "unmarked and `@ privata` declarations must be absent from the export surface"
     );
@@ -403,12 +403,12 @@ fn unmarked_library_declaration_is_module_private_in_declaration_surface() {
     let (_, declarations) = library_surfaces_for("unmarked-declaration", VISIBILITY_TIERS_SOURCE);
     assert_eq!(
         declarations.get("occultum"),
-        Some(&VisibilityTier::Privata),
+        Some(&VisibilityTier::Private),
         "an unmarked declaration exists but is module-private"
     );
-    assert_eq!(declarations.get("secretum"), Some(&VisibilityTier::Privata));
-    assert_eq!(declarations.get("aperta"), Some(&VisibilityTier::Publica));
-    assert_eq!(declarations.get("clausa"), Some(&VisibilityTier::Interna));
+    assert_eq!(declarations.get("secretum"), Some(&VisibilityTier::Private));
+    assert_eq!(declarations.get("aperta"), Some(&VisibilityTier::Public));
+    assert_eq!(declarations.get("clausa"), Some(&VisibilityTier::Internal));
 }
 
 /// Bodyless binding declarations (bound by a target binding manifest) follow
@@ -426,10 +426,10 @@ fn bodyless_binding_declaration_exports_only_when_marked() {
     let (exports, declarations) = library_surfaces_for("bodyless-binding", BODYLESS_BINDING_SOURCE);
     assert_eq!(
         exports,
-        BTreeMap::from([("ligata".to_owned(), VisibilityTier::Publica)]),
+        BTreeMap::from([("ligata".to_owned(), VisibilityTier::Public)]),
         "a marked bodyless binding declaration is exported; an unmarked one is not"
     );
-    assert_eq!(declarations.get("adiutrix"), Some(&VisibilityTier::Privata));
+    assert_eq!(declarations.get("adiutrix"), Some(&VisibilityTier::Private));
 }
 
 #[test]

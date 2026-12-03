@@ -1861,7 +1861,7 @@ fn load_package_with_session(
                         let exported = program_export_surface(&loaded.program, &loaded.interner)
                             .into_iter()
                             .filter(|(name, tier)| {
-                                *tier == VisibilityTier::Publica
+                                *tier == VisibilityTier::Public
                                     && !test_declared.contains_key(name)
                                     && !test_imported.contains(name)
                             })

@@ -1449,7 +1449,7 @@ impl Lowerer<'_> {
         }
 
         let frame = if input.filum.is_some() {
-            BodyFrame::Filum
+            BodyFrame::Thread
         } else {
             BodyFrame::Loop
         };
@@ -1498,7 +1498,7 @@ impl Lowerer<'_> {
             return (None, None, self.lower_itera_body_with_filters(input));
         }
         let frame = if input.filum.is_some() {
-            BodyFrame::Filum
+            BodyFrame::Thread
         } else {
             BodyFrame::Loop
         };
@@ -2402,7 +2402,7 @@ impl Lowerer<'_> {
                         }
                     };
                 }
-                BodyFrame::Closure | BodyFrame::TermBody | BodyFrame::Filum => break,
+                BodyFrame::Closure | BodyFrame::TermBody | BodyFrame::Thread => break,
             }
         }
         let value = ret.value.as_ref().map(|e| self.lower_expr(e));
@@ -2424,7 +2424,7 @@ impl Lowerer<'_> {
                     );
                     return HirStatementKind::Pass;
                 }
-                BodyFrame::Filum => {
+                BodyFrame::Thread => {
                     self.push_error(
                         radix_diagnostics::DiagnosticId::ReductionStopInLane,
                         SemanticErrorKind::TypeMismatch,
@@ -2463,7 +2463,7 @@ impl Lowerer<'_> {
         for frame in self.body_frames.iter().rev() {
             match frame {
                 BodyFrame::Breakable => {}
-                BodyFrame::Loop | BodyFrame::Filum => return HirStatementKind::Continue,
+                BodyFrame::Loop | BodyFrame::Thread => return HirStatementKind::Continue,
                 BodyFrame::Carried => {
                     self.push_error(
                         radix_diagnostics::DiagnosticId::ReductionCarryContinueRefused,

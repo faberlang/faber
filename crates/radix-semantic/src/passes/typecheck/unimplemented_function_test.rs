@@ -289,7 +289,7 @@ fn analyze_with_provider(
     target: Target,
     gates: Vec<InterfaceUnavailable>,
 ) -> AnalyzedFixture {
-    let publica = VisibilityTier::Publica;
+    let publica = VisibilityTier::Public;
     let mut config = crate::PassConfig::for_target(target);
     let exports = || BTreeMap::from([("later".to_owned(), publica), ("now".to_owned(), publica)]);
     config.namespace_exports = BTreeMap::from([
@@ -635,7 +635,7 @@ fn analyze_imported_record(
     let mut config = crate::PassConfig::for_target(target);
     config.namespace_exports = BTreeMap::from([(
         "nexus".to_owned(),
-        BTreeMap::from([("Nexus".to_owned(), VisibilityTier::Publica)]),
+        BTreeMap::from([("Nexus".to_owned(), VisibilityTier::Public)]),
     )]);
     config.file_interfaces = BTreeMap::from([("nexus".to_owned(), socket_interface(gates))]);
     test_support::analyze_source_with_config_la(

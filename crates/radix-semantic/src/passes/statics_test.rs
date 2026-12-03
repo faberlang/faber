@@ -337,13 +337,13 @@ fn analyze_with_consts(
     source: &str,
     value: Option<crate::file_interface::InterfaceConstValue>,
 ) -> crate::test_support::AnalyzedFixture {
-    use crate::passes::visibility_annotation::VisibilityTier::Publica;
+    use crate::passes::visibility_annotation::VisibilityTier::Public;
     use std::collections::BTreeMap;
     crate::test_support::analyze_source_with_import_contract_la(
         source,
         BTreeMap::from([(
             "consts".to_owned(),
-            BTreeMap::from([("BASE".to_owned(), Publica), ("septem".to_owned(), Publica)]),
+            BTreeMap::from([("BASE".to_owned(), Public), ("septem".to_owned(), Public)]),
         )]),
         BTreeMap::from([("consts".to_owned(), consts_interface(value))]),
     )

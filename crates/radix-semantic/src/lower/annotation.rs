@@ -50,7 +50,7 @@ fn lower_contract_payload(value: &ContractPayloadValue) -> HirAnnotationValue {
         ContractPayloadValue::Int(n) => HirAnnotationValue::Int(*n),
         ContractPayloadValue::Float(n) => HirAnnotationValue::Float(*n),
         ContractPayloadValue::Bool(b) => HirAnnotationValue::Bool(*b),
-        ContractPayloadValue::Nihil => HirAnnotationValue::Nil,
+        ContractPayloadValue::Nil => HirAnnotationValue::Nil,
     }
 }
 

@@ -131,14 +131,14 @@ fn to_cli_operand(op: &CliOperand) -> cli_ir::CliOperand {
 /// Exhaustive matching leaves unsupported target parsing to the leaf, not this copy.
 fn to_cli_type(ty: &CliType) -> cli_ir::CliType {
     match ty {
-        CliType::Textus => cli_ir::CliType::Textus,
-        CliType::Numerus => cli_ir::CliType::Numerus,
-        CliType::Fractus => cli_ir::CliType::Fractus,
-        CliType::Bivalens => cli_ir::CliType::Bivalens,
-        CliType::Octeti => cli_ir::CliType::Octeti,
-        CliType::Ignotum => cli_ir::CliType::Ignotum,
-        CliType::ListaTextus => cli_ir::CliType::ListaTextus,
-        CliType::ListaNumerus => cli_ir::CliType::ListaNumerus,
+        CliType::Text => cli_ir::CliType::Textus,
+        CliType::Int => cli_ir::CliType::Numerus,
+        CliType::Float => cli_ir::CliType::Fractus,
+        CliType::Bool => cli_ir::CliType::Bivalens,
+        CliType::Bytes => cli_ir::CliType::Octeti,
+        CliType::Unknown => cli_ir::CliType::Ignotum,
+        CliType::TextList => cli_ir::CliType::ListaTextus,
+        CliType::IntList => cli_ir::CliType::ListaNumerus,
     }
 }
 

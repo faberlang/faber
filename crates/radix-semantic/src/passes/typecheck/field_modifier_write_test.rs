@@ -150,7 +150,7 @@ fn analyze_importer(body: &str) -> crate::test_support::AnalyzedFixture {
         ),
         BTreeMap::from([(
             "forma".to_owned(),
-            BTreeMap::from([("Punctum".to_owned(), VisibilityTier::Publica)]),
+            BTreeMap::from([("Punctum".to_owned(), VisibilityTier::Public)]),
         )]),
         BTreeMap::from([("forma".to_owned(), imported_point_interface())]),
     )

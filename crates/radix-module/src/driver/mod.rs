@@ -2013,7 +2013,7 @@ fn phase03_cli_codegen_gap(program: &crate::cli::CliProgram) -> Option<(crate::d
     {
         let supported_scalar = is_cli_scalar_type(&operand.ty);
         let supported_rest_list =
-            operand.rest && matches!(operand.ty, crate::cli::CliType::ListaTextus | crate::cli::CliType::ListaNumerus);
+            operand.rest && matches!(operand.ty, crate::cli::CliType::TextList | crate::cli::CliType::IntList);
         if !supported_scalar && !supported_rest_list {
             return Some((
                 crate::diagnostics::DiagnosticId::CliPhase03OperandTypeUnsupported,
@@ -2035,10 +2035,7 @@ fn phase03_cli_codegen_gap(program: &crate::cli::CliProgram) -> Option<(crate::d
 fn is_cli_scalar_type(ty: &crate::cli::CliType) -> bool {
     matches!(
         ty,
-        crate::cli::CliType::Textus
-            | crate::cli::CliType::Numerus
-            | crate::cli::CliType::Fractus
-            | crate::cli::CliType::Bivalens
+        crate::cli::CliType::Text | crate::cli::CliType::Int | crate::cli::CliType::Float | crate::cli::CliType::Bool
     )
 }
 
@@ -2651,7 +2648,7 @@ impl PackageKernelTemplateAdmissions {
     fn admits_template(&self, name: &str) -> bool {
         matches!(
             self.exports.get(name),
-            Some(crate::semantic::passes::visibility_annotation::VisibilityTier::Publica)
+            Some(crate::semantic::passes::visibility_annotation::VisibilityTier::Public)
         )
     }
 }

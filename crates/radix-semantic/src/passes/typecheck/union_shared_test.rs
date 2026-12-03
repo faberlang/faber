@@ -97,7 +97,7 @@ fn analyze_consumer(source: &str) -> crate::test_support::AnalyzedFixture {
             "shape".to_owned(),
             BTreeMap::from([(
                 "ShapeError".to_owned(),
-                crate::passes::visibility_annotation::VisibilityTier::Publica,
+                crate::passes::visibility_annotation::VisibilityTier::Public,
             )]),
         )]),
         BTreeMap::from([("shape".to_owned(), shape_error_interface())]),

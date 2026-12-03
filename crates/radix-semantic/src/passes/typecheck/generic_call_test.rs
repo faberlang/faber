@@ -371,7 +371,7 @@ fn analyze_math_consumer(source: &str) -> crate::test_support::AnalyzedFixture {
         source,
         BTreeMap::from([(
             "math".to_owned(),
-            BTreeMap::from([("add".to_owned(), VisibilityTier::Publica)]),
+            BTreeMap::from([("add".to_owned(), VisibilityTier::Public)]),
         )]),
         BTreeMap::from([("math".to_owned(), math_namespace_interface())]),
     )

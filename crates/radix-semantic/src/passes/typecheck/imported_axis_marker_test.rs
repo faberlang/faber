@@ -97,8 +97,8 @@ fn axis_rows_interface() -> FileInterface {
 
 fn analyze_imported(source: &str) -> AnalyzedFixture {
     let rows = BTreeMap::from([
-        ("rows".to_owned(), VisibilityTier::Publica),
-        ("Row".to_owned(), VisibilityTier::Publica),
+        ("rows".to_owned(), VisibilityTier::Public),
+        ("Row".to_owned(), VisibilityTier::Public),
     ]);
     test_support::analyze_source_with_import_contract_la(
         source,

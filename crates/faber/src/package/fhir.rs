@@ -82,7 +82,7 @@ pub(crate) fn load_package_fhir(path: &Path) -> Result<LoadedHirPackage, Vec<Dia
 /// or parent traversal. Module-local semantic IDs are not merged or reallocated here.
 ///
 /// Local namespace exports come from each target's carried export-name list, all marked
-/// `Publica`; original per-name visibility tiers are not reconstructed. Library imports receive
+/// `Public`; original per-name visibility tiers are not reconstructed. Library imports receive
 /// private visibility and default spans. File interfaces, templates, and accumulated diagnostics
 /// start empty, and the resolver has no configured library home, lock, or declared dependencies.
 /// Envelope identity and recollected package device metadata are not copied into the graph;
@@ -295,7 +295,7 @@ pub(crate) fn loaded_links_by_unit_path(
 ///
 /// `by_path` must index the accompanying `modules` slice; an out-of-range index would panic.
 /// Missing targets are omitted, and a target with no exported names yields an empty inner map.
-/// All carried names receive `Publica` because the envelope does not carry visibility tiers.
+/// All carried names receive `Public` because the envelope does not carry visibility tiers.
 fn namespace_exports_for_loaded(
     module: &LoadedHirModule,
     modules: &[LoadedHirModule],
@@ -312,7 +312,7 @@ fn namespace_exports_for_loaded(
                 modules[index]
                     .export_names
                     .iter()
-                    .map(|name| (name.clone(), VisibilityTier::Publica))
+                    .map(|name| (name.clone(), VisibilityTier::Public))
                     .collect(),
             );
         }

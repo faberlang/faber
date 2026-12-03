@@ -438,8 +438,8 @@ fn analyze_imported(body: &str) -> AnalyzedFixture {
         kind: FileExportKind::Function(callable(None)),
     });
     let tiers = BTreeMap::from([
-        ("kern".to_owned(), VisibilityTier::Publica),
-        ("plain".to_owned(), VisibilityTier::Publica),
+        ("kern".to_owned(), VisibilityTier::Public),
+        ("plain".to_owned(), VisibilityTier::Public),
     ]);
     let source = format!("importa ex \"./lib\" lib\n\nincipit {{\n{body}\n}}\n");
     test_support::analyze_source_with_import_contract_la(

@@ -376,8 +376,8 @@ fn pure_checks_imported_method_contracts() {
         config.namespace_exports = BTreeMap::from([(
             "lib".into(),
             BTreeMap::from([
-                ("Widget".into(), VisibilityTier::Publica),
-                ("Contract".into(), VisibilityTier::Publica),
+                ("Widget".into(), VisibilityTier::Public),
+                ("Contract".into(), VisibilityTier::Public),
             ]),
         )]);
         let mut readonly_config = PassConfig::for_target(radix_target::Target::HirRust);
@@ -1893,7 +1893,7 @@ fn pure_local_wrapper_uses_imported_receiver_summary() {
         );
         config.namespace_exports = BTreeMap::from([(
             "util".into(),
-            BTreeMap::from([("Widget".into(), VisibilityTier::Publica)]),
+            BTreeMap::from([("Widget".into(), VisibilityTier::Public)]),
         )]);
         config.file_interfaces = BTreeMap::from([("util".into(), interface)]);
         // Remove the fixture's field initialization and read: the narrow synthetic

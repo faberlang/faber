@@ -246,14 +246,14 @@ fn write_command(writer: &mut DescrWriter, command: &CliCommand) {
 /// Exhaustive matching requires new source variants to choose an encoding explicitly.
 fn cli_type_tag(ty: &CliType) -> u8 {
     match ty {
-        CliType::Textus => tags::TEXTUS,
-        CliType::Numerus => tags::NUMERUS,
-        CliType::Fractus => tags::FRACTUS,
-        CliType::Bivalens => tags::BIVALENS,
-        CliType::Octeti => tags::OCTETI,
-        CliType::Ignotum => tags::IGNOTUM,
-        CliType::ListaTextus => tags::LISTA_TEXTUS,
-        CliType::ListaNumerus => tags::LISTA_NUMERUS,
+        CliType::Text => tags::TEXTUS,
+        CliType::Int => tags::NUMERUS,
+        CliType::Float => tags::FRACTUS,
+        CliType::Bool => tags::BIVALENS,
+        CliType::Bytes => tags::OCTETI,
+        CliType::Unknown => tags::IGNOTUM,
+        CliType::TextList => tags::LISTA_TEXTUS,
+        CliType::IntList => tags::LISTA_NUMERUS,
     }
 }
 
@@ -390,13 +390,13 @@ pub fn build_sexp_cli_plan(
     let spelling = |symbol: radix_lexer::Symbol| interner.resolve(symbol).to_owned();
     let plan_field = |draft: &SexpFieldDraft<'_>| -> Result<SexpCliField, radix_mir_sexp::SexpCliPlanError> {
         let ty = match draft.ty {
-            CliType::Textus => SexpCliType::Textus,
-            CliType::Numerus => SexpCliType::Numerus,
-            CliType::Fractus => SexpCliType::Fractus,
-            CliType::Bivalens => SexpCliType::Bivalens,
-            CliType::ListaTextus => SexpCliType::ListaTextus,
-            CliType::ListaNumerus => SexpCliType::ListaNumerus,
-            CliType::Octeti | CliType::Ignotum => {
+            CliType::Text => SexpCliType::Textus,
+            CliType::Int => SexpCliType::Numerus,
+            CliType::Float => SexpCliType::Fractus,
+            CliType::Bool => SexpCliType::Bivalens,
+            CliType::TextList => SexpCliType::ListaTextus,
+            CliType::IntList => SexpCliType::ListaNumerus,
+            CliType::Bytes | CliType::Unknown => {
                 return Err(radix_mir_sexp::SexpCliPlanError::unsupported_operand_type(&draft.spelling));
             }
         };

@@ -92,7 +92,7 @@ fn shape_namespace_interface() -> FileInterface {
 }
 
 fn analyze_shape_consumer(source: &str) -> crate::test_support::AnalyzedFixture {
-    let publica = crate::passes::visibility_annotation::VisibilityTier::Publica;
+    let publica = crate::passes::visibility_annotation::VisibilityTier::Public;
     crate::test_support::analyze_source_with_import_contract_la(
         source,
         BTreeMap::from([(

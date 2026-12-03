@@ -390,8 +390,8 @@ fn private_genus_field_walk_is_read_checked() {
     config.namespace_exports = BTreeMap::from([(
         "arcae".to_owned(),
         BTreeMap::from([
-            ("Arca".to_owned(), VisibilityTier::Publica),
-            ("fac".to_owned(), VisibilityTier::Publica),
+            ("Arca".to_owned(), VisibilityTier::Public),
+            ("fac".to_owned(), VisibilityTier::Public),
         ]),
     )]);
     config.file_interfaces = BTreeMap::from([("arcae".to_owned(), interface)]);

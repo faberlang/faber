@@ -69,7 +69,7 @@ fn analyze_en_with_params(
     whole: Option<crate::file_interface::InterfaceConstValue>,
     frac: Option<crate::file_interface::InterfaceConstValue>,
 ) -> crate::test_support::AnalyzedFixture {
-    use crate::passes::visibility_annotation::VisibilityTier::Publica;
+    use crate::passes::visibility_annotation::VisibilityTier::Public;
     use std::collections::BTreeMap;
     let mut config = PassConfig::for_target(Target::HirRust);
     config.locale_pack = Some(
@@ -79,8 +79,8 @@ fn analyze_en_with_params(
     config.namespace_exports = BTreeMap::from([(
         "params".to_owned(),
         BTreeMap::from([
-            ("CLK_T_WHOLE".to_owned(), Publica),
-            ("CLK_T_FRAC".to_owned(), Publica),
+            ("CLK_T_WHOLE".to_owned(), Public),
+            ("CLK_T_FRAC".to_owned(), Public),
         ]),
     )]);
     config.file_interfaces = BTreeMap::from([("params".to_owned(), params_interface(whole, frac))]);

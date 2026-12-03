@@ -91,7 +91,7 @@ incipit {
 }"#,
         BTreeMap::from([(
             "lib".to_owned(),
-            BTreeMap::from([("Box".to_owned(), VisibilityTier::Publica)]),
+            BTreeMap::from([("Box".to_owned(), VisibilityTier::Public)]),
         )]),
         BTreeMap::from([("lib".to_owned(), imported_box_interface())]),
     );

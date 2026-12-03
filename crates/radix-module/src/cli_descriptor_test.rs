@@ -37,7 +37,7 @@ fn program_records() -> CliProgram {
         options: vec![CliOption {
             binding: "count".to_owned(),
             binding_symbol: Symbol(1),
-            ty: CliType::Numerus,
+            ty: CliType::Int,
             short: None,
             long: Some("count".to_owned()),
             description: None,
@@ -49,7 +49,7 @@ fn program_records() -> CliProgram {
         operands: vec![CliOperand {
             binding: "input".to_owned(),
             binding_symbol: Symbol(2),
-            ty: CliType::Textus,
+            ty: CliType::Text,
             rest: false,
             description: None,
             global: false,

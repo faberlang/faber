@@ -59,10 +59,10 @@ pub enum ListaToTensorShape {
 pub enum ListaToTensorError {
     /// The pair is not an unbounded/bounded array source and tensor target.
     /// In particular, ranged arrays and non-tensor targets reach this case.
-    NonListaSource,
+    NonListSource,
     /// The source element is itself an unbounded, bounded, or ranged array.
     /// A rectangular literal must be checked separately, not accepted by type.
-    NestedLista,
+    NestedList,
     /// Source and target element types are not equal under `TypeTable::equals`.
     ElementMismatch,
     /// Bounded padded snapshots require integer or float elements to support
@@ -253,7 +253,7 @@ pub fn validate_lista_to_tensor_source(
             }
             Ok(())
         }
-        _ => Err(ListaToTensorError::NonListaSource),
+        _ => Err(ListaToTensorError::NonListSource),
     }
 }
 
@@ -277,7 +277,7 @@ fn validate_flat_source(
         normalized_type(source_elem, types),
         Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. }
     ) {
-        return Err(ListaToTensorError::NestedLista);
+        return Err(ListaToTensorError::NestedList);
     }
 
     if !types.equals(source_elem, target_elem) {

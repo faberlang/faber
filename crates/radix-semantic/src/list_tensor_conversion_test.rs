@@ -81,7 +81,7 @@ fn list_tensor_conversion_rejects_nested_source() {
 
     assert_eq!(
         validate_lista_to_tensor_source(nested, tensor, &types),
-        Err(ListaToTensorError::NestedLista)
+        Err(ListaToTensorError::NestedList)
     );
 }
 

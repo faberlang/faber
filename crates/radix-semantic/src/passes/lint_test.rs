@@ -1940,19 +1940,19 @@ fn shader_contract_pass_config(
         std::collections::BTreeMap::from([
             (
                 "Vertex".to_owned(),
-                crate::passes::visibility_annotation::VisibilityTier::Publica,
+                crate::passes::visibility_annotation::VisibilityTier::Public,
             ),
             (
                 "Fragment".to_owned(),
-                crate::passes::visibility_annotation::VisibilityTier::Publica,
+                crate::passes::visibility_annotation::VisibilityTier::Public,
             ),
             (
                 "Position".to_owned(),
-                crate::passes::visibility_annotation::VisibilityTier::Publica,
+                crate::passes::visibility_annotation::VisibilityTier::Public,
             ),
             (
                 "Tag".to_owned(),
-                crate::passes::visibility_annotation::VisibilityTier::Publica,
+                crate::passes::visibility_annotation::VisibilityTier::Public,
             ),
         ]),
     );
@@ -1967,7 +1967,7 @@ fn shader_contract_pass_config(
             "unused".to_owned(),
             std::collections::BTreeMap::from([(
                 "Other".to_owned(),
-                crate::passes::visibility_annotation::VisibilityTier::Publica,
+                crate::passes::visibility_annotation::VisibilityTier::Public,
             )]),
         );
         config

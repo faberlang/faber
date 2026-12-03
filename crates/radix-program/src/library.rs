@@ -900,9 +900,9 @@ pub fn analysis_source_for_file(
 
 /// Build a spelling-keyed visibility map from a library's cached syntax and public re-exports.
 ///
-/// Direct `Publica` and `Interna` declarations retain their tiers; unmarked and `Privata` names
+/// Direct `Public` and `Internal` declarations retain their tiers; unmarked and `Privata` names
 /// are absent for non-conflicting visibility annotations. A `publica` library import contributes
-/// its namespace at `Publica` and recursively contributes `alias.member` names with the child's
+/// its namespace at `Public` and recursively contributes `alias.member` names with the child's
 /// tiers. Access across package seams remains a semantic-analysis check. The map owns its sorted
 /// names; an empty map means no recognized exports, not an empty or typechecked module. Later
 /// insertions replace colliding keys.
@@ -924,7 +924,7 @@ pub fn library_interface_export_surface(
     let cached = load_cached_library_interface(&import.module, library_cache)?;
     let mut surface = program_export_surface(&cached.program, &cached.interner);
     for child in public_library_imports(import, library_resolver, library_cache)? {
-        surface.insert(child.binding.clone(), VisibilityTier::Publica);
+        surface.insert(child.binding.clone(), VisibilityTier::Public);
         for (child_member, tier) in
             library_interface_export_surface(&child, library_resolver, library_cache)?
         {
@@ -938,7 +938,7 @@ pub fn library_interface_export_surface(
 ///
 /// Delegates to [`library_interface_export_surface`], including its acyclic-graph precondition,
 /// cache effects, re-export names, and visibility tiers. Unlike local-source declaration maps,
-/// unmarked and `Privata` declarations are omitted. Consumers therefore diagnose such names as
+/// unmarked and `Private` declarations are omitted. Consumers therefore diagnose such names as
 /// missing exports rather than as present but inaccessible declarations. Empty means no known
 /// importable declarations; it is not an analysis-success marker.
 ///

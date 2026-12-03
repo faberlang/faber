@@ -48,7 +48,7 @@ fn analyze_consumer(source: &str) -> crate::test_support::AnalyzedFixture {
             "lib".to_owned(),
             BTreeMap::from([(
                 "Cista".to_owned(),
-                crate::passes::visibility_annotation::VisibilityTier::Publica,
+                crate::passes::visibility_annotation::VisibilityTier::Public,
             )]),
         )]),
         BTreeMap::from([("lib".to_owned(), generic_union_interface())]),

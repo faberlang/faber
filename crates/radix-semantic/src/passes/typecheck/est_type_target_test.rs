@@ -63,9 +63,9 @@ fn aux_interface() -> FileInterface {
 /// under its path (the key selective imports resolve through).
 fn analyze(source: &str) -> test_support::AnalyzedFixture {
     let tiers = BTreeMap::from([
-        ("Felis".to_owned(), VisibilityTier::Publica),
-        ("Canis".to_owned(), VisibilityTier::Publica),
-        ("NOMEN".to_owned(), VisibilityTier::Publica),
+        ("Felis".to_owned(), VisibilityTier::Public),
+        ("Canis".to_owned(), VisibilityTier::Public),
+        ("NOMEN".to_owned(), VisibilityTier::Public),
     ]);
     test_support::analyze_source_with_import_contract_la(
         source,

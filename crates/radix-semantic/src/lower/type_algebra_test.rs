@@ -330,7 +330,7 @@ fn analyze_lib_consumer(source: &str) -> AnalyzedFixture {
             "lib".to_owned(),
             std::collections::BTreeMap::from([(
                 "Res".to_owned(),
-                crate::passes::visibility_annotation::VisibilityTier::Publica,
+                crate::passes::visibility_annotation::VisibilityTier::Public,
             )]),
         )]),
         std::collections::BTreeMap::from([("lib".to_owned(), qualified_generic_union_interface())]),

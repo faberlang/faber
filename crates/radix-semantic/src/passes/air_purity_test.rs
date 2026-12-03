@@ -1312,8 +1312,8 @@ fn run_air_with_import_interface(source: &str, mark_air: bool) -> Vec<SemanticEr
     let interface = imported_air_test_interface(mark_air);
     let mut config = PassConfig::for_target(Target::MirClif);
     let exports = BTreeMap::from([
-        ("act".to_owned(), VisibilityTier::Publica),
-        ("comb".to_owned(), VisibilityTier::Publica),
+        ("act".to_owned(), VisibilityTier::Public),
+        ("comb".to_owned(), VisibilityTier::Public),
     ]);
     config.namespace_exports = BTreeMap::from([
         ("nn".to_owned(), exports.clone()),

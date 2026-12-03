@@ -83,8 +83,8 @@ fn module_constant_dotted_receiver_lowers_as_member_method_call() {
     config.namespace_exports = BTreeMap::from([(
         "console".to_owned(),
         BTreeMap::from([
-            ("ConsoleOut".to_owned(), VisibilityTier::Publica),
-            ("out".to_owned(), VisibilityTier::Publica),
+            ("ConsoleOut".to_owned(), VisibilityTier::Public),
+            ("out".to_owned(), VisibilityTier::Public),
         ]),
     )]);
     config.file_interfaces = BTreeMap::from([("console".to_owned(), console_interface())]);
@@ -147,7 +147,7 @@ fn multi_segment_namespace_reexport_call_still_resolves() {
     });
     config.namespace_exports = BTreeMap::from([(
         "pkg".to_owned(),
-        BTreeMap::from([("sub.ping".to_owned(), VisibilityTier::Publica)]),
+        BTreeMap::from([("sub.ping".to_owned(), VisibilityTier::Public)]),
     )]);
     config.file_interfaces = BTreeMap::from([("pkg".to_owned(), pkg_interface)]);
 

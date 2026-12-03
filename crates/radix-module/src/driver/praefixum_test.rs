@@ -206,7 +206,7 @@ pub(super) mod imported {
         });
         let exports = ["BASE", "seven"]
             .into_iter()
-            .map(|name| (name.to_owned(), VisibilityTier::Publica))
+            .map(|name| (name.to_owned(), VisibilityTier::Public))
             .collect();
         ModuleImportContract {
             namespace_exports: BTreeMap::from([("consts".to_owned(), exports)]),

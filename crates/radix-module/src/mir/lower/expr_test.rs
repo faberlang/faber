@@ -128,7 +128,7 @@ fn imported_module_constant_read_and_index_lower_to_the_interface_value() {
     let contract = ModuleImportContract {
         namespace_exports: BTreeMap::from([(
             "constantia".to_owned(),
-            BTreeMap::from([("BASE".to_owned(), VisibilityTier::Publica)]),
+            BTreeMap::from([("BASE".to_owned(), VisibilityTier::Public)]),
         )]),
         file_interfaces: BTreeMap::from([("constantia".to_owned(), interface)]),
         ..ModuleImportContract::default()
@@ -173,7 +173,7 @@ fn imported_list_constant_index_lowers_to_the_interface_list() {
     let contract = ModuleImportContract {
         namespace_exports: BTreeMap::from([(
             "constantia".to_owned(),
-            BTreeMap::from([("TABLE".to_owned(), VisibilityTier::Publica)]),
+            BTreeMap::from([("TABLE".to_owned(), VisibilityTier::Public)]),
         )]),
         file_interfaces: BTreeMap::from([("constantia".to_owned(), interface)]),
         ..ModuleImportContract::default()

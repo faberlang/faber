@@ -80,7 +80,7 @@ mod imported {
         FileExport, FileExportKind, FileInterface, InterfaceStructExport, InterfaceStructField,
         InterfaceTypeSnapshot,
     };
-    use crate::passes::visibility_annotation::VisibilityTier::Publica;
+    use crate::passes::visibility_annotation::VisibilityTier::Public;
     use crate::test_support::{self, AnalyzedFixture};
     use radix_hir::HirItemKind;
     use radix_syntax::{FieldModifier, MemberVisibility};
@@ -123,7 +123,7 @@ mod imported {
             &format!("importa ex \"./fons\" fons\n{body}"),
             BTreeMap::from([(
                 "fons".to_owned(),
-                BTreeMap::from([("Tab".to_owned(), Publica)]),
+                BTreeMap::from([("Tab".to_owned(), Public)]),
             )]),
             BTreeMap::from([("fons".to_owned(), fons_interface())]),
         )

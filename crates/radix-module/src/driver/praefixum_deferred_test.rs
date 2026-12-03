@@ -113,7 +113,7 @@ fn box_contract() -> ModuleImportContract {
             annotation_contract: None,
         }),
     });
-    let exports = BTreeMap::from([("Box".to_owned(), VisibilityTier::Publica)]);
+    let exports = BTreeMap::from([("Box".to_owned(), VisibilityTier::Public)]);
     ModuleImportContract {
         namespace_exports: BTreeMap::from([("consts".to_owned(), exports)]),
         file_interfaces: BTreeMap::from([("consts".to_owned(), interface)]),

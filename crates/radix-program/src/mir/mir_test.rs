@@ -518,7 +518,7 @@ fn package_mir_accepts_bytes_option_operand_and_rest_operand() {
     let operand = |rest| CliOperand {
         binding: "data".to_owned(),
         binding_symbol: data,
-        ty: CliType::Octeti,
+        ty: CliType::Bytes,
         rest,
         description: None,
         global: false,
@@ -533,7 +533,7 @@ fn package_mir_accepts_bytes_option_operand_and_rest_operand() {
     let option = CliOption {
         binding: "data".to_owned(),
         binding_symbol: data,
-        ty: CliType::Octeti,
+        ty: CliType::Bytes,
         long: Some("data".to_owned()),
         short: None,
         flag: false,
@@ -547,9 +547,9 @@ fn package_mir_accepts_bytes_option_operand_and_rest_operand() {
     // The record field type is `list<b8>`; a rest operand is a list of those.
     let mut types = radix_module::semantic::TypeTable::new();
     let bytes = types.octeti_list();
-    assert_eq!(cli_record_type(&mut types, &CliType::Octeti, false), bytes);
+    assert_eq!(cli_record_type(&mut types, &CliType::Bytes, false), bytes);
     let rows = types.array(bytes);
-    assert_eq!(cli_record_type(&mut types, &CliType::Octeti, true), rows);
+    assert_eq!(cli_record_type(&mut types, &CliType::Bytes, true), rows);
 }
 
 // ── fmir_text_cli_value_type ───────────────────────────────────────────────
@@ -557,11 +557,11 @@ fn package_mir_accepts_bytes_option_operand_and_rest_operand() {
 #[test]
 fn fmir_text_cli_value_type_maps_text_and_unknown() {
     assert!(matches!(
-        fmir_text_cli_value_type(&radix_module::cli::CliType::Textus),
+        fmir_text_cli_value_type(&radix_module::cli::CliType::Text),
         Some(FmirTextCliValueType::Textus)
     ));
     assert!(matches!(
-        fmir_text_cli_value_type(&radix_module::cli::CliType::Ignotum),
+        fmir_text_cli_value_type(&radix_module::cli::CliType::Unknown),
         Some(FmirTextCliValueType::Textus)
     ));
 }
@@ -569,11 +569,11 @@ fn fmir_text_cli_value_type_maps_text_and_unknown() {
 #[test]
 fn fmir_text_cli_value_type_maps_numeric_types() {
     assert!(matches!(
-        fmir_text_cli_value_type(&radix_module::cli::CliType::Numerus),
+        fmir_text_cli_value_type(&radix_module::cli::CliType::Int),
         Some(FmirTextCliValueType::Numerus)
     ));
     assert!(matches!(
-        fmir_text_cli_value_type(&radix_module::cli::CliType::Fractus),
+        fmir_text_cli_value_type(&radix_module::cli::CliType::Float),
         Some(FmirTextCliValueType::Fractus)
     ));
 }
@@ -581,7 +581,7 @@ fn fmir_text_cli_value_type_maps_numeric_types() {
 #[test]
 fn fmir_text_cli_value_type_maps_bivalens() {
     assert!(matches!(
-        fmir_text_cli_value_type(&radix_module::cli::CliType::Bivalens),
+        fmir_text_cli_value_type(&radix_module::cli::CliType::Bool),
         Some(FmirTextCliValueType::Bivalens)
     ));
 }
@@ -589,7 +589,7 @@ fn fmir_text_cli_value_type_maps_bivalens() {
 #[test]
 fn fmir_text_cli_value_type_maps_list_text() {
     assert!(matches!(
-        fmir_text_cli_value_type(&radix_module::cli::CliType::ListaTextus),
+        fmir_text_cli_value_type(&radix_module::cli::CliType::TextList),
         Some(FmirTextCliValueType::ListaTextus)
     ));
 }
@@ -599,7 +599,7 @@ fn fmir_text_runtime_cli_value_type_maps_rest_text_to_list() {
     let operand = radix_module::cli::CliOperand {
         binding: "files".to_owned(),
         binding_symbol: radix_module::lexer::Interner::default().intern("files"),
-        ty: radix_module::cli::CliType::Textus,
+        ty: radix_module::cli::CliType::Text,
         rest: true,
         description: None,
         global: false,
@@ -614,8 +614,8 @@ fn fmir_text_runtime_cli_value_type_maps_rest_text_to_list() {
 
 #[test]
 fn fmir_text_cli_value_type_returns_none_for_unsupported_list_types() {
-    assert!(fmir_text_cli_value_type(&radix_module::cli::CliType::Octeti).is_none());
-    assert!(fmir_text_cli_value_type(&radix_module::cli::CliType::ListaNumerus).is_none());
+    assert!(fmir_text_cli_value_type(&radix_module::cli::CliType::Bytes).is_none());
+    assert!(fmir_text_cli_value_type(&radix_module::cli::CliType::IntList).is_none());
 }
 
 // ── validate_package_mir_manifest ───────────────────────────────────────────

@@ -576,7 +576,7 @@ fn imported_authored_type_carries_named_heads() {
             key.to_owned(),
             BTreeMap::from([(
                 "Circle".to_owned(),
-                crate::passes::visibility_annotation::VisibilityTier::Publica,
+                crate::passes::visibility_annotation::VisibilityTier::Public,
             )]),
         )
     };

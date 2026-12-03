@@ -93,7 +93,7 @@ fn analyze_import_form(
         "lib".to_owned(),
         names
             .into_iter()
-            .map(|name| (name.to_owned(), VisibilityTier::Publica))
+            .map(|name| (name.to_owned(), VisibilityTier::Public))
             .collect(),
     )]);
     // The interface is installed under both import identities because the

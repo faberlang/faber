@@ -2838,7 +2838,7 @@ impl Resolver {
                         ns,
                         members
                             .into_iter()
-                            .map(|member| (member, VisibilityTier::Publica))
+                            .map(|member| (member, VisibilityTier::Public))
                             .collect(),
                     )
                 })

@@ -310,12 +310,12 @@ pub(super) fn plan_fmir_text_runtime_cli_root_entry(
 /// value kind. A text list is representable here but must separately pass final-operand checks.
 pub(super) fn fmir_text_cli_value_type(ty: &CliType) -> Option<FmirTextCliValueType> {
     match ty {
-        CliType::Textus | CliType::Ignotum => Some(FmirTextCliValueType::Textus),
-        CliType::Numerus => Some(FmirTextCliValueType::Numerus),
-        CliType::Fractus => Some(FmirTextCliValueType::Fractus),
-        CliType::Bivalens => Some(FmirTextCliValueType::Bivalens),
-        CliType::ListaTextus => Some(FmirTextCliValueType::ListaTextus),
-        CliType::Octeti | CliType::ListaNumerus => None,
+        CliType::Text | CliType::Unknown => Some(FmirTextCliValueType::Textus),
+        CliType::Int => Some(FmirTextCliValueType::Numerus),
+        CliType::Float => Some(FmirTextCliValueType::Fractus),
+        CliType::Bool => Some(FmirTextCliValueType::Bivalens),
+        CliType::TextList => Some(FmirTextCliValueType::ListaTextus),
+        CliType::Bytes | CliType::IntList => None,
     }
 }
 
@@ -330,7 +330,7 @@ pub(super) fn fmir_text_runtime_cli_value_type(
     if operand.rest {
         return matches!(
             operand.ty,
-            CliType::Textus | CliType::Ignotum | CliType::ListaTextus
+            CliType::Text | CliType::Unknown | CliType::TextList
         )
         .then_some(FmirTextCliValueType::ListaTextus);
     }
@@ -353,19 +353,15 @@ pub(super) fn is_fmir_text_runtime_supported_operand(
         return is_final
             && matches!(
                 operand.ty,
-                CliType::Textus | CliType::Ignotum | CliType::ListaTextus
+                CliType::Text | CliType::Unknown | CliType::TextList
             );
     }
-    if matches!(operand.ty, CliType::ListaTextus) {
+    if matches!(operand.ty, CliType::TextList) {
         return is_final;
     }
     matches!(
         operand.ty,
-        CliType::Textus
-            | CliType::Ignotum
-            | CliType::Numerus
-            | CliType::Fractus
-            | CliType::Bivalens
+        CliType::Text | CliType::Unknown | CliType::Int | CliType::Float | CliType::Bool
     )
 }
 

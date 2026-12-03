@@ -134,7 +134,7 @@ pub(super) enum BodyFrame {
     /// Closure body: owns its own `redde` and forbids `siste`.
     Closure,
     /// `for ... thread` lane loop: forbids `siste` and owns loop exits.
-    Filum,
+    Thread,
     /// Ordinary loop (`for`, `while`, `do ... while`): owns `rumpe`/`perge`, transparent to `siste`/`redde`.
     Loop,
     /// Plain breakable `do { ... }` block: owns `rumpe`, transparent to `perge`/`siste`/`redde`.
@@ -1162,25 +1162,25 @@ impl<'a> Lowerer<'a> {
     ///
     /// Optionality here means "the parser may omit this value", not nullable
     /// source syntax. Rest operands become arrays unless the CLI type is already
-    /// list-shaped. `CliType::Ignotum` intentionally uses the text type here;
+    /// list-shaped. `CliType::Unknown` intentionally uses the text type here;
     /// this metadata describes parsed command-line values, not general inference.
     fn cli_value_type(&mut self, ty: &CliType, optional: bool, rest: bool) -> TypeId {
         let base = match ty {
-            CliType::Textus | CliType::Ignotum => self.types.primitive(Primitive::String),
-            CliType::Numerus => self.types.primitive(Primitive::Int),
-            CliType::Fractus => self.types.primitive(Primitive::Float),
-            CliType::Bivalens => self.types.primitive(Primitive::Bool),
-            CliType::Octeti => self.types.octeti_list(),
-            CliType::ListaTextus => {
+            CliType::Text | CliType::Unknown => self.types.primitive(Primitive::String),
+            CliType::Int => self.types.primitive(Primitive::Int),
+            CliType::Float => self.types.primitive(Primitive::Float),
+            CliType::Bool => self.types.primitive(Primitive::Bool),
+            CliType::Bytes => self.types.octeti_list(),
+            CliType::TextList => {
                 let text = self.types.primitive(Primitive::String);
                 self.types.array(text)
             }
-            CliType::ListaNumerus => {
+            CliType::IntList => {
                 let number = self.types.primitive(Primitive::Int);
                 self.types.array(number)
             }
         };
-        let value = if rest && !matches!(ty, CliType::ListaTextus | CliType::ListaNumerus) {
+        let value = if rest && !matches!(ty, CliType::TextList | CliType::IntList) {
             self.types.array(base)
         } else {
             base

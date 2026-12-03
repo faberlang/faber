@@ -196,8 +196,8 @@ fn analyze_shape_consumer(circulus_implements: bool) -> AnalyzedFixture {
         BTreeMap::from([(
             "forma".to_owned(),
             BTreeMap::from([
-                ("Figura".to_owned(), VisibilityTier::Publica),
-                ("Circulus".to_owned(), VisibilityTier::Publica),
+                ("Figura".to_owned(), VisibilityTier::Public),
+                ("Circulus".to_owned(), VisibilityTier::Public),
             ]),
         )]),
         BTreeMap::from([("forma".to_owned(), shape_interface(circulus_implements))]),

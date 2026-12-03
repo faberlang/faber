@@ -773,7 +773,7 @@ fn duplico_import_contract() -> (
             is_static: false,
         }),
     });
-    let tiers = BTreeMap::from([("duplico".to_owned(), VisibilityTier::Publica)]);
+    let tiers = BTreeMap::from([("duplico".to_owned(), VisibilityTier::Public)]);
     (
         BTreeMap::from([("util".to_owned(), tiers)]),
         BTreeMap::from([("util".to_owned(), interface)]),
@@ -919,7 +919,7 @@ functio probe(train.Seed seed) → tensor<f32, [2]> {
 "#,
         BTreeMap::from([(
             "train".to_owned(),
-            BTreeMap::from([("Seed".to_owned(), VisibilityTier::Publica)]),
+            BTreeMap::from([("Seed".to_owned(), VisibilityTier::Public)]),
         )]),
         BTreeMap::from([("train".to_owned(), interface)]),
     );

@@ -148,7 +148,7 @@ fn label() → string {
         entry_unit.namespace_exports.get("thing"),
         Some(&BTreeMap::from([(
             "label".to_owned(),
-            VisibilityTier::Publica
+            VisibilityTier::Public
         )]))
     );
 

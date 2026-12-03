@@ -65,7 +65,7 @@ fn analyze_consumer(source: &str) -> crate::test_support::AnalyzedFixture {
             "token".to_owned(),
             BTreeMap::from([(
                 "TokenKind".to_owned(),
-                crate::passes::visibility_annotation::VisibilityTier::Publica,
+                crate::passes::visibility_annotation::VisibilityTier::Public,
             )]),
         )]),
         BTreeMap::from([("token".to_owned(), token_union_interface())]),
@@ -296,14 +296,14 @@ fn analyze_two_import_consumer(source: &str) -> crate::test_support::AnalyzedFix
                 "alpha".to_owned(),
                 BTreeMap::from([(
                     "A".to_owned(),
-                    crate::passes::visibility_annotation::VisibilityTier::Publica,
+                    crate::passes::visibility_annotation::VisibilityTier::Public,
                 )]),
             ),
             (
                 "beta".to_owned(),
                 BTreeMap::from([(
                     "B".to_owned(),
-                    crate::passes::visibility_annotation::VisibilityTier::Publica,
+                    crate::passes::visibility_annotation::VisibilityTier::Public,
                 )]),
             ),
         ]),
@@ -522,7 +522,7 @@ fn analyze_collision_consumer(source: &str) -> crate::test_support::AnalyzedFixt
             "token".to_owned(),
             BTreeMap::from([(
                 "Foreign".to_owned(),
-                crate::passes::visibility_annotation::VisibilityTier::Publica,
+                crate::passes::visibility_annotation::VisibilityTier::Public,
             )]),
         )]),
         BTreeMap::from([("token".to_owned(), colliding_import_interface())]),

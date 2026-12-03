@@ -464,14 +464,14 @@ fn cli_mode_name(mode: crate::cli::CliMode) -> &'static str {
 /// Use canonical semantic CLI type labels, independent of reader locale.
 fn cli_type_name(ty: &crate::cli::CliType) -> &'static str {
     match ty {
-        crate::cli::CliType::Textus => "textus",
-        crate::cli::CliType::Numerus => "numerus",
-        crate::cli::CliType::Fractus => "fractus",
-        crate::cli::CliType::Bivalens => "bivalens",
-        crate::cli::CliType::Octeti => "lista<b8>",
-        crate::cli::CliType::Ignotum => "ignotum",
-        crate::cli::CliType::ListaTextus => "lista<textus>",
-        crate::cli::CliType::ListaNumerus => "lista<numerus>",
+        crate::cli::CliType::Text => "textus",
+        crate::cli::CliType::Int => "numerus",
+        crate::cli::CliType::Float => "fractus",
+        crate::cli::CliType::Bool => "bivalens",
+        crate::cli::CliType::Bytes => "lista<b8>",
+        crate::cli::CliType::Unknown => "ignotum",
+        crate::cli::CliType::TextList => "lista<textus>",
+        crate::cli::CliType::IntList => "lista<numerus>",
     }
 }
 

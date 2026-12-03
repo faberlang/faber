@@ -1340,7 +1340,7 @@ fn cli_option_record_value(
             Some(CliDefault::Bool(value)) => *value,
             _ => false,
         })))
-    } else if matches!(option.ty, CliType::Octeti) {
+    } else if matches!(option.ty, CliType::Bytes) {
         if option.default.is_some() {
             // A defaulted bytes option is a non-optional `list<b8>`; the runtime rebinds the bytes
             // from argv.
@@ -1348,7 +1348,7 @@ fn cli_option_record_value(
         } else {
             MirRuntimeRecordValue::Operand(MirOperand::Constant(MirConstant::Nil))
         }
-    } else if matches!(option.ty, CliType::ListaTextus | CliType::ListaNumerus) {
+    } else if matches!(option.ty, CliType::TextList | CliType::IntList) {
         if option.default.is_some() {
             // Defaulted list options are non-optional `array(element)`; no literal list default
             // exists, so the compile-time shape is the empty array.
@@ -1374,10 +1374,10 @@ fn cli_operand_record_value(
     types: &mut TypeTable,
     operand: &CliOperand,
 ) -> MirRuntimeRecordValue {
-    if matches!(operand.ty, CliType::Octeti) && !operand.rest {
+    if matches!(operand.ty, CliType::Bytes) && !operand.rest {
         // A byte-sequence operand is one `list<b8>` array; the runtime rebinds the bytes from argv.
         MirRuntimeRecordValue::Array { ty: MirType::semantic(types.octeti_list()), items: Vec::new() }
-    } else if operand.rest || matches!(operand.ty, CliType::ListaTextus | CliType::ListaNumerus) {
+    } else if operand.rest || matches!(operand.ty, CliType::TextList | CliType::IntList) {
         let element = cli_record_base_type(types, &operand.ty);
         MirRuntimeRecordValue::Array { ty: MirType::semantic(types.array(element)), items: Vec::new() }
     } else if let Some(default) = &operand.default {
@@ -1393,11 +1393,11 @@ fn cli_operand_record_value(
 /// `cli_value_type` in the HIR lowerer).
 fn cli_record_base_type(types: &mut TypeTable, ty: &CliType) -> TypeId {
     match ty {
-        CliType::Textus | CliType::Ignotum | CliType::ListaTextus => types.primitive(Primitive::String),
-        CliType::Numerus | CliType::ListaNumerus => types.primitive(Primitive::Int),
-        CliType::Fractus => types.primitive(Primitive::Float),
-        CliType::Bivalens => types.primitive(Primitive::Bool),
-        CliType::Octeti => types.octeti_list(),
+        CliType::Text | CliType::Unknown | CliType::TextList => types.primitive(Primitive::String),
+        CliType::Int | CliType::IntList => types.primitive(Primitive::Int),
+        CliType::Float => types.primitive(Primitive::Float),
+        CliType::Bool => types.primitive(Primitive::Bool),
+        CliType::Bytes => types.octeti_list(),
     }
 }
 
@@ -1419,13 +1419,13 @@ fn cli_literal_constant(interner: &mut Interner, default: &CliDefault) -> Option
 /// argv.
 fn cli_type_zero_operand(interner: &mut Interner, ty: &CliType) -> MirOperand {
     let constant = match ty {
-        CliType::Textus | CliType::Ignotum => MirConstant::String(interner.intern("")),
-        CliType::Numerus => MirConstant::Int(0),
-        CliType::Fractus => MirConstant::Float(0.0),
-        CliType::Bivalens => MirConstant::Bool(false),
+        CliType::Text | CliType::Unknown => MirConstant::String(interner.intern("")),
+        CliType::Int => MirConstant::Int(0),
+        CliType::Float => MirConstant::Float(0.0),
+        CliType::Bool => MirConstant::Bool(false),
         // List-shaped fields (including bytes, a `list<b8>`) are always array aggregates in the
         // record; a zero constant is only reachable for a non-list fallback path.
-        CliType::Octeti | CliType::ListaTextus | CliType::ListaNumerus => MirConstant::Nil,
+        CliType::Bytes | CliType::TextList | CliType::IntList => MirConstant::Nil,
     };
     MirOperand::Constant(constant)
 }

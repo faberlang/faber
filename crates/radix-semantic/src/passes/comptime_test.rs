@@ -105,7 +105,7 @@ mod imported {
         FileExport, FileExportKind, FileInterface, InterfaceCallable, InterfaceConstValue,
         InterfaceTypeSnapshot,
     };
-    use crate::passes::visibility_annotation::VisibilityTier::Publica;
+    use crate::passes::visibility_annotation::VisibilityTier::Public;
     use crate::test_support::{AnalyzedFixture, analyze_source_with_import_contract_la};
     use crate::{DefId, Primitive};
     use radix_hir::{HirItemKind, HirModule};
@@ -144,7 +144,7 @@ mod imported {
         }
         let exports = ["K", "f", "g"]
             .into_iter()
-            .map(|name| (name.to_owned(), Publica))
+            .map(|name| (name.to_owned(), Public))
             .collect();
         let fixture = analyze_source_with_import_contract_la(
             source,
