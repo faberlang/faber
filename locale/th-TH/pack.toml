@@ -165,6 +165,8 @@ laxus = "ผ่อนปรน"
 intutus = "ไม่ปลอดภัย"
 ubique = "โกลบอล"
 annotatio = "คำอธิบายประกอบ"
+target = "target"
+field = "field"
 versio = "เวอร์ชัน"
 imperia = "ชุดคำสั่ง"
 # Reduction expression surface (`reducta via Op ex source`).

@@ -165,6 +165,8 @@ laxus = "शिथिल"
 intutus = "असुरक्षित"
 ubique = "वैश्विक"
 annotatio = "टीका"
+target = "target"
+field = "field"
 versio = "संस्करण"
 imperia = "आदेश_सूची"
 # Reduction expression surface (`reducta via Op ex source`).

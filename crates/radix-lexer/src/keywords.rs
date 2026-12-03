@@ -653,6 +653,10 @@ pub enum KeywordId {
     Temporis,
     /// Canonical registry key `brevis`.
     Brevis,
+    /// Canonical registry key `target`.
+    Target,
+    /// Canonical registry key `field`.
+    Field,
     /// Canonical registry key `annotatio`.
     Annotatio,
     /// Canonical registry key `versio`.
@@ -713,7 +717,7 @@ pub enum KeywordId {
 
 impl KeywordId {
     /// Every canonical keyword identity in [`KEYWORD_SPECS`] declaration order.
-    pub const ALL: [Self; 194] = [
+    pub const ALL: [Self; 196] = [
         Self::Discretio,
         Self::Fixum,
         Self::Functio,
@@ -880,6 +884,8 @@ impl KeywordId {
         Self::Tag,
         Self::Temporis,
         Self::Brevis,
+        Self::Target,
+        Self::Field,
         Self::Annotatio,
         Self::Versio,
         Self::Imperia,
@@ -1080,6 +1086,8 @@ impl KeywordId {
             Self::Tag => "tag",
             Self::Temporis => "temporis",
             Self::Brevis => "brevis",
+            Self::Target => "target",
+            Self::Field => "field",
             Self::Annotatio => "annotatio",
             Self::Versio => "versio",
             Self::Imperia => "imperia",
@@ -2612,6 +2620,20 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         id: KeywordId::Brevis,
         text: "brevis",
         token_kind: Some(TokenKind::Brevis),
+        scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::Target,
+        text: "target",
+        token_kind: None,
+        scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::Field,
+        text: "field",
+        token_kind: None,
         scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
         category: KeywordKind::Annotation,
     },

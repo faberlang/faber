@@ -38,3 +38,16 @@ fn annotation_field_key_round_trips_every_variant_uniquely() {
         None
     );
 }
+
+#[test]
+fn target_field_key_has_keyword_identity() {
+    assert_eq!(
+        AnnotationFieldKey::Target.keyword_id(),
+        Some(radix_lexer::KeywordId::Target)
+    );
+    assert_eq!(
+        AnnotationFieldKey::from_canonical_name("target"),
+        Some(AnnotationFieldKey::Target)
+    );
+    assert_eq!(AnnotationFieldKey::from_canonical_name("field"), None);
+}

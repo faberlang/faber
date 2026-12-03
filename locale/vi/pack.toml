@@ -165,6 +165,8 @@ laxus = "nới_lỏng"
 intutus = "không_an_toàn"
 ubique = "toàn_cục"
 annotatio = "chú_thích"
+target = "target"
+field = "field"
 versio = "phiên_bản"
 imperia = "các_lệnh"
 # Reduction expression surface (`reducta via Op ex source`).

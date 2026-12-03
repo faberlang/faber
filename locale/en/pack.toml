@@ -173,6 +173,8 @@ laxus = "relaxed"
 intutus = "unsafe"
 ubique = "global"
 annotatio = "annotation"
+target = "target"
+field = "field"
 versio = "version"
 imperia = "commands"
 # Empty-collection expression marker (contextual, tokenless).

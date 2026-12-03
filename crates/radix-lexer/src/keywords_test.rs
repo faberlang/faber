@@ -708,3 +708,21 @@ fn keyword_id_snake_case_and_token_reconciliations_match_contract() {
     );
     assert_eq!(KeywordId::Reducta.token_kind(), None);
 }
+
+#[test]
+fn annotation_target_words_are_tokenless_modifier_keywords() {
+    for (text, id) in [("target", KeywordId::Target), ("field", KeywordId::Field)] {
+        let spec = lookup_keyword_spec(text).unwrap();
+        assert_eq!(spec.id, id);
+        assert_eq!(spec.category, KeywordKind::Annotation);
+        assert_eq!(spec.token_kind, None);
+        assert!(
+            matches!(spec.scope, KeywordScope::Contextual(owners) if owners.contains(&KeywordOwner::AnnotationModifier))
+        );
+        assert_eq!(KeywordId::from_canonical_key(text), Some(id));
+        assert!(matches!(
+            crate::lex(text).tokens[0].kind,
+            TokenKind::Ident(_)
+        ));
+    }
+}

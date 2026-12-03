@@ -165,6 +165,8 @@ laxus = "مسترخ"
 intutus = "غير_آمن"
 ubique = "عمومي"
 annotatio = "تعليق_توضيحي"
+target = "target"
+field = "field"
 versio = "إصدار"
 imperia = "أوامر"
 # Reduction expression surface (`reducta via Op ex source`).

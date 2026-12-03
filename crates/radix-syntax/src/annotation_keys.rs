@@ -366,8 +366,8 @@ impl AnnotationFieldKey {
             Self::Default => Some(KeywordId::Vel),
             Self::Rest => Some(KeywordId::Ceteri),
             Self::Lane => Some(KeywordId::Lane),
+            Self::Target => Some(KeywordId::Target),
             Self::Binding
-            | Self::Target
             | Self::Reason
             | Self::Param
             | Self::Allowed
@@ -425,12 +425,12 @@ impl AnnotationFieldKey {
                 KeywordId::Vel => Some(Self::Default),
                 KeywordId::Ceteri => Some(Self::Rest),
                 KeywordId::Lane => Some(Self::Lane),
+                KeywordId::Target => Some(Self::Target),
                 _ => None,
             };
         }
         match name {
             "binding" => Some(Self::Binding),
-            "target" => Some(Self::Target),
             ANNOTATION_FIELD_RATIO => Some(Self::Reason),
             "param" => Some(Self::Param),
             "allowed" => Some(Self::Allowed),

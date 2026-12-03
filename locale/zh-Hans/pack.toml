@@ -165,6 +165,8 @@ laxus = "宽松"
 intutus = "不安全"
 ubique = "全局"
 annotatio = "注解"
+target = "target"
+field = "field"
 versio = "版本"
 imperia = "命令集"
 # Reduction expression surface (`reducta via Op ex source`).
