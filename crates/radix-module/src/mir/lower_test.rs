@@ -3308,6 +3308,26 @@ incipit {
 }
 
 #[test]
+fn float_rounding_methods_and_glyphs_lower_to_matching_operations() {
+    for (method, glyph, operation) in [
+        ("f.round()", Some("⌊f⌉"), "round"),
+        ("f.floor()", Some("⌊f⌋"), "floor"),
+        ("f.ceiling()", Some("⌈f⌉"), "ceiling"),
+        ("f.truncate()", None, "truncate"),
+    ] {
+        for expression in std::iter::once(method).chain(glyph) {
+            let source = format!("incipit {{ sit fractus f ← -3.75 nota {expression} }}");
+            let dump = dump_source(&source);
+            for candidate in ["round", "floor", "ceiling", "truncate"] {
+                let needle = format!("runtime collection {candidate}");
+                assert_eq!(dump.contains(&needle), candidate == operation, "{expression}: {dump}");
+            }
+            assert!(!dump.contains("method call before runtime/provider MIR lowering"), "{dump}");
+        }
+    }
+}
+
+#[test]
 fn lowers_power_to_exponentiation_identity() {
     // `power` is a CodegenOnly numeric registry row (no `MirCollectionOp`
     // surface). Float receivers lower to IEEE 754 `pow` (operator ruling
