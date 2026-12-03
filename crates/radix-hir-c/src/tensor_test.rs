@@ -5,6 +5,7 @@ use crate::test_support::{
     compile_c, rejected_construct, run_c_code, run_c_failure, run_c_failure_status,
 };
 use crate::ty::{IntWidth, TensorElem};
+use radix_diagnostics::DiagnosticId;
 
 /// Assert that a shaped operation is refused by the C emitter under one of the
 /// shared lift or equality issue identities, and return its operator label.
@@ -262,11 +263,8 @@ fn a_ragged_nested_array_literal_is_refused() {
     assert!(result.output.is_none(), "a ragged literal must not emit");
     assert!(
         result.diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == Some("SEM016")
-                && diagnostic
-                    .args
-                    .iter()
-                    .any(|arg| arg.value == "rectangular_lista_literal_row_length")
+            diagnostic.code == Some("E1407")
+                && diagnostic.diagnostic_id == Some(DiagnosticId::RectangularListLiteralRowLength)
         }),
         "{:?}",
         result.diagnostics
@@ -287,11 +285,8 @@ fn a_runtime_nested_list_to_tensor_conversion_is_refused() {
     );
     assert!(
         result.diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == Some("SEM016")
-                && diagnostic
-                    .args
-                    .iter()
-                    .any(|arg| arg.value == "lista_to_tensor_nested")
+            diagnostic.code == Some("E1383")
+                && diagnostic.diagnostic_id == Some(DiagnosticId::ListToTensorNested)
         }),
         "{:?}",
         result.diagnostics

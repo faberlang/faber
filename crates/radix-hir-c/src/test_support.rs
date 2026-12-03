@@ -31,8 +31,8 @@ pub(crate) fn rejected_shaped_lift(name: &str, source: &str, expected_issue: &st
     let diagnostic = result
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == Some("CODEGEN001"))
-        .unwrap_or_else(|| panic!("expected CODEGEN001, got {:?}", result.diagnostics));
+        .find(|diagnostic| diagnostic.code == Some("E1765"))
+        .unwrap_or_else(|| panic!("expected E1765, got {:?}", result.diagnostics));
     let arg = |wanted: &str| {
         diagnostic
             .args
@@ -83,7 +83,7 @@ pub(crate) fn program(name: &str, source: &str) -> String {
     }
 }
 
-/// Return the `construct` argument of the first `CODEGEN001` diagnostic.
+/// Return the `construct` argument of the first `E1765` diagnostic.
 ///
 /// Requires absent output and the C leaf's `issue` and `target` facts. An earlier
 /// semantic failure does not satisfy this assertion. Diagnostic arguments, not
@@ -100,8 +100,8 @@ pub(crate) fn rejected_construct(name: &str, source: &str) -> String {
     let diagnostic = result
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == Some("CODEGEN001"))
-        .unwrap_or_else(|| panic!("expected CODEGEN001, got {:?}", result.diagnostics));
+        .find(|diagnostic| diagnostic.code == Some("E1765"))
+        .unwrap_or_else(|| panic!("expected E1765, got {:?}", result.diagnostics));
     let arg = |wanted: &str| {
         diagnostic
             .args
