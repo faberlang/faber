@@ -268,6 +268,12 @@ enum Operand {
     Const(Magnus),
     /// Declared participating integer width, including policy words outside word rings.
     Plain(NumericWidth),
+    /// A trapping ranged cell with its declared interval and the width it refines.
+    ///
+    /// The interval, not the raw width, is what the cell's value can hold: a host
+    /// `apud` coordinate is `trapping<i64, 0 .. E>`, so `i + 1` stays in `0 .. E`
+    /// instead of covering the whole `i64` range.
+    Narrowed(NumericWidth, ExactRange),
     /// Operand outside integer range typing, such as a float, decimal, or unresolved type.
     Other,
 }
@@ -510,8 +516,44 @@ impl TypeChecker<'_> {
         if let Some(operand) = const_operand(expr) {
             return operand;
         }
+        if let Some(narrowed) = self.ranged_cell_operand(ty) {
+            return narrowed;
+        }
         self.range_int_width(ty)
             .map_or(Operand::Other, Operand::Plain)
+    }
+
+    /// Classify a trapping ranged cell by the interval its declared type pins.
+    ///
+    /// A `RangedInt` carries literal `i128` bounds; a `WitnessRangedInt` carries index
+    /// expressions, admitted only when both evaluate to a literal extent. Any other
+    /// cell, including a symbolic witness, keeps the plain declared-width range.
+    fn ranged_cell_operand(&self, ty: TypeId) -> Option<Operand> {
+        let resolved = self.resolve_inferred_type(ty);
+        let (_, resolved) = self.types.peel_access_marker(resolved);
+        if let Some((radix_types::IntPolicy::Trapping, width, lo, hi)) =
+            self.types.ranged_int_parts(resolved)
+        {
+            return Some(Operand::Narrowed(
+                width,
+                ExactRange {
+                    lo: Magnus::from_i128(lo),
+                    hi: Magnus::from_i128(hi),
+                },
+            ));
+        }
+        let (radix_types::IntPolicy::Trapping, width, lo, hi) =
+            self.types.witness_ranged_parts(resolved)?
+        else {
+            return None;
+        };
+        let lo = radix_types::evaluate_index_dimension(lo, self.types)
+            .ok()?
+            .map(Magnus::from_u64)?;
+        let hi = radix_types::evaluate_index_dimension(hi, self.types)
+            .ok()?
+            .map(Magnus::from_u64)?;
+        Some(Operand::Narrowed(width, ExactRange { lo, hi }))
     }
 
     /// Return `inf` before bounded arithmetic if either operand is a typed `inf` width.
@@ -541,6 +583,7 @@ impl TypeChecker<'_> {
         match operand {
             Operand::Const(value) => Some(ExactRange::singleton(value.clone())),
             Operand::Plain(width) => ExactRange::from_width(*width),
+            Operand::Narrowed(_, range) => Some(range.clone()),
             Operand::Other => None,
         }
     }
@@ -860,12 +903,42 @@ impl TypeChecker<'_> {
         // intermediate to unbounded `inf` so the store checks the narrowed slot.
         if op == HirBinOp::Mul {
             return Some(match a.mul(&b) {
-                Some(exact) => self.width_type(exact.smallest_width()),
+                Some(exact) => {
+                    let width = Self::declared_or_smallest_width(&exact, &l, &r);
+                    self.width_type(width)
+                }
                 None => self.inf_type(),
             });
         }
         let result = Self::scalar_binary_range(op, &a, &b)?;
-        Some(self.width_type(result.smallest_width()))
+        let width = Self::declared_or_smallest_width(&result, &l, &r);
+        Some(self.width_type(width))
+    }
+
+    /// Choose the result width for an exact operand interval.
+    ///
+    /// A trapping ranged cell computes as the plain width it refines (ruling 51):
+    /// when the exact result interval still fits that declared width, the result
+    /// keeps it instead of shrinking to the narrowest container. `i + 1` over a
+    /// host `apud` coordinate therefore stays `numerus`, not an `i8` that cannot
+    /// address a tensor. A result past the declared width uses the smallest
+    /// container that holds the interval, as every other operand pair does.
+    fn declared_or_smallest_width(result: &ExactRange, l: &Operand, r: &Operand) -> NumericWidth {
+        let declared = [l, r]
+            .into_iter()
+            .filter_map(|operand| match operand {
+                Operand::Narrowed(width, _) => Some(*width),
+                _ => None,
+            })
+            .max_by_key(|width| width.int_bit_width());
+        if let Some(width) = declared
+            && let Some((lo, hi)) = width.integer_bounds_magnus()
+            && result.lo >= lo
+            && result.hi <= hi
+        {
+            return width;
+        }
+        result.smallest_width()
     }
 
     /// Recognize pairs of exact constant classes, including values beyond `i128`.
@@ -1225,7 +1298,7 @@ impl TypeChecker<'_> {
         let typed: Vec<NumericWidth> = operands
             .iter()
             .filter_map(|operand| match operand {
-                Operand::Plain(width) => Some(*width),
+                Operand::Plain(width) | Operand::Narrowed(width, _) => Some(*width),
                 _ => None,
             })
             .collect();
@@ -1288,7 +1361,8 @@ impl TypeChecker<'_> {
             HirBinOp::Shr => a,
             _ => return None,
         };
-        Some(self.width_type(result.smallest_width()))
+        let width = Self::declared_or_smallest_width(&result, &l, &r);
+        Some(self.width_type(width))
     }
 
     /// Classify a checked host pair only when both can participate in integer range typing.
