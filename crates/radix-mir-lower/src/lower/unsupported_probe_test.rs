@@ -266,3 +266,64 @@ fn unsupported_probe_wrong_target_variant_call_is_refused() {
     let analysis = radix_semantic::analyze(parsed.program.as_ref().unwrap(), &config, &mut parsed.interner);
     assert!(!analysis.success(), "wrong-target variant call must refuse");
 }
+
+/// The semantic guard leaves `ignotum` sources silent by design, so an
+/// `ignotum` value ascribed to each aggregate target is a checked source that
+/// still reaches that target's MIR refusal. This proves the nine lower_verte
+/// sites are reachable, not internal, and the inventory records them that way.
+#[test]
+fn unsupported_probe_ignotum_sources_reach_aggregate_lowering() {
+    for (target, source, issue) in [
+        (
+            "record",
+            "incipit { sit ignotum raw ← 1 sit _ x ← raw ∷ ratio<g: numerus> }",
+            "unsupported_mir_lowering_record_construction_without_object_entries_before_aggregate_mir_lowering",
+        ),
+        (
+            "map",
+            "incipit { sit ignotum raw ← 1 sit _ x ← raw ∷ tabula<textus, numerus> }",
+            "unsupported_mir_lowering_map_construction_without_object_entries_before_aggregate_mir_lowering",
+        ),
+        (
+            "array",
+            "incipit { sit ignotum raw ← 1 sit _ x ← raw ∷ lista<numerus> }",
+            "unsupported_mir_lowering_array_construction_from_non_array_source_before_aggregate_mir_lowering",
+        ),
+        (
+            "vector",
+            "incipit { sit ignotum raw ← 1 sit _ x ← raw ∷ vector<f32, magnitudo 4> }",
+            "unsupported_mir_lowering_vector_construction_from_non_array_source_before_aggregate_mir_lowering",
+        ),
+        (
+            "set",
+            "incipit { sit ignotum raw ← 1 sit _ x ← raw ∷ copia<numerus> }",
+            "unsupported_mir_lowering_set_construction_from_non_array_source_before_aggregate_mir_lowering",
+        ),
+        (
+            "enum source",
+            "discretio Color { ruber } incipit { sit ignotum raw ← 1 sit _ x ← raw ∷ Color }",
+            "unsupported_mir_lowering_enum_construction_from_non_variant_source_before_aggregate_mir_lowering",
+        ),
+        (
+            "enum call",
+            "discretio Color { ruber } functio f() → ignotum { redde 1 } incipit { sit _ x ← f() ∷ Color }",
+            "unsupported_mir_lowering_enum_construction_from_non_variant_call_before_aggregate_mir_lowering",
+        ),
+        (
+            "complex",
+            "incipit { sit ignotum raw ← 1 sit _ x ← raw ∷ complexus<f32> }",
+            "unsupported_mir_lowering_complex_construction_source_shape_unsupported_before_mir_lowering",
+        ),
+        (
+            "struct",
+            "genus Punctum { sit numerus g } incipit { sit ignotum raw ← 1 sit _ x ← raw ∷ Punctum }",
+            "unsupported_mir_lowering_struct_construction_without_object_entries_before_aggregate_mir_lowering",
+        ),
+    ] {
+        let Err(errors) = lower_source(source) else {
+            panic!("{target}: expected a MIR refusal");
+        };
+        assert_eq!(errors.len(), 1, "{target}: {errors:?}");
+        assert_eq!(errors[0].issue, issue, "{target}");
+    }
+}
