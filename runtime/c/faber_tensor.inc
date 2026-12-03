@@ -159,13 +159,17 @@
     FABER_TENSOR_INLINE faber_tensor_##NAME faber_tensor_##NAME##_copy(                \
         faber_tensor_##NAME tensor) {                                                  \
         faber_tensor_##NAME result;                                                   \
+        size_t index;                                                                 \
         if (tensor.storage == NULL) {                                                 \
             result.storage = NULL;                                                    \
             return result;                                                            \
         }                                                                             \
-        result.storage = faber_tensor_##NAME##_storage_new(                           \
-            (int64_t)tensor.storage->data_length, tensor.storage->data,               \
-            (int64_t)tensor.storage->rank, tensor.storage->shape, false);             \
+        result = faber_tensor_##NAME##_empty_shape(                                   \
+            (int64_t)tensor.storage->rank, tensor.storage->shape);                    \
+        for (index = 0; index < tensor.storage->data_length; index++) {               \
+            result.storage->data[index] = *faber_tensor_##NAME##_cell(                 \
+                tensor.storage, index);                                               \
+        }                                                                             \
         return result;                                                                \
     }                                                                                 \
     FABER_TENSOR_INLINE int64_t faber_tensor_##NAME##_length(                         \
@@ -383,7 +387,7 @@
     FABER_TENSOR_LIFT(NAME, ELEM, mul, a * b)                                         \
     FABER_TENSOR_LIFT(NAME, ELEM, div, a / b)                                         \
     FABER_TENSOR_LIFT(NAME, ELEM, rdiv, b / a)                                        \
-    /* Bounded output-column tiles keep row reads contiguous; dots accumulate in \
+    /* Bounded output-column tiles; dots accumulate in \
      * f64 and round once to ELEM. */ \
     FABER_TENSOR_INLINE faber_tensor_##NAME faber_tensor_##NAME##_matmul( \
         faber_tensor_##NAME left, faber_tensor_##NAME right, unsigned release) { \
@@ -409,10 +413,11 @@
                     width = 32; \
                 } \
                 for (k = 0; k < inner; k++) { \
-                    ELEM a = left.storage->data[i * inner + k]; \
-                    const ELEM *row = right.storage->data + k * columns + start; \
+                    ELEM a = *faber_tensor_##NAME##_cell(left.storage, i * inner + k); \
                     for (j = 0; j < width; j++) { \
-                        accum[j] += (double)a * (double)row[j]; \
+                        ELEM b = *faber_tensor_##NAME##_cell( \
+                            right.storage, k * columns + start + j); \
+                        accum[j] += (double)a * (double)b; \
                     } \
                 } \
                 for (j = 0; j < width; j++) { \

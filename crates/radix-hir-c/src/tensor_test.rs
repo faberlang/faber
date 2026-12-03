@@ -1201,6 +1201,50 @@ fn a_copy_bind_is_written_without_touching_the_source_cells() {
 }
 
 #[test]
+fn tensor_copy_gathers_logical_cells_and_handles_empty_shape() {
+    // The runtime helper must keep using logical addressing when views are added.
+    let runtime = include_str!("../../../runtime/c/faber_tensor.inc");
+    let copy = runtime
+        .split("faber_tensor_##NAME##_copy(")
+        .nth(1)
+        .unwrap()
+        .split("faber_tensor_##NAME##_length(")
+        .next()
+        .unwrap();
+    assert!(copy.contains("faber_tensor_##NAME##_cell("), "{copy}");
+    let body = "main {
+    let tf32[0] original ← empty
+    let tf32[0] copied ← copy original
+    print copied.flatten()
+}";
+    assert_eq!(crate::test_support::run_c(body), "[]\n");
+}
+
+#[test]
+fn tensor_matmul_reads_both_operands_as_logical_cells() {
+    let runtime = include_str!("../../../runtime/c/faber_tensor.inc");
+    let matmul = runtime
+        .split("faber_tensor_##NAME##_matmul(")
+        .nth(1)
+        .unwrap()
+        .split("#define FABER_TENSOR_SUM")
+        .next()
+        .unwrap();
+    assert!(matmul.contains("_cell(left.storage"), "{matmul}");
+    assert!(matmul.contains("right.storage, k * columns"), "{matmul}");
+    let body = "main {
+    let tf32[2, 2] a ← [[1.0, 2.0], [3.0, 4.0]] ↦ tensor<f32, [2, 2]>
+    let tf32[2, 2] b ← [[5.0, 6.0], [7.0, 8.0]] ↦ tensor<f32, [2, 2]>
+    let tf32[2, 2] c ← a ⋅ b
+    print c.flatten()
+}";
+    assert_eq!(
+        crate::test_support::run_c(body),
+        "[19.0, 22.0, 43.0, 50.0]\n"
+    );
+}
+
+#[test]
 fn a_copy_argument_gives_the_callee_fresh_storage_it_may_write() {
     let code = crate::test_support::program(
         "tensor_copy_argument.fab",
