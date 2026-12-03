@@ -1025,7 +1025,7 @@ main {
 
 #[test]
 fn carried_reduce_unbounded_record_field_la() {
-    assert_code_id_la(
+    let result = analyze_source_la(
         r"
 incipit {
     sit ratio<historia: lista<numerus>> initium ← { historia = [1] }
@@ -1034,7 +1034,16 @@ incipit {
     }
 }
 ",
-        "SEM010",
-        DiagnosticId::ReductionCarryUnboundedTrace,
+    );
+    assert!(
+        result.diagnostics.iter().any(|diag| {
+            has_code_and_id(diag, "SEM010", DiagnosticId::ReductionCarryUnboundedTrace)
+                && diag
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "field" && arg.value == "historia")
+        }),
+        "expected E1835 naming historia, got: {:?}",
+        result.diagnostics
     );
 }
