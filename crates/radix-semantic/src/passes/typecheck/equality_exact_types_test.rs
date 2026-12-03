@@ -394,3 +394,63 @@ fn kernel_sized_int_constant_equality_takes_part_by_value() {
         Some(EXACT_EQ_ID)
     );
 }
+
+/// A written float literal beside a plain binary float adopts that width under
+/// `≡`/`≢`, so an `f32` value compares with `1.0` exactly as an `f64` one does.
+/// Typed `f32`/`f64` pairs and integer literals beside a float still refuse.
+#[test]
+fn float_literal_adopts_plain_float_peer_in_exact_equality() {
+    for source in [
+        "functio eq(f32 a) → bivalens { redde a ≡ 1.0 }",
+        "functio eq(f32 a) → bivalens { redde -1.0 ≢ a }",
+        "incipit { sit tensor<f32, [1]> t ← [1.0] ↦ tensor<f32, [1]>\n si t[[0]] ≡ 1.0 { nota \"ok\" } }",
+    ] {
+        let result = compile(source);
+        assert!(
+            result.is_ok(),
+            "f32 value beside a written float literal must typecheck: {:?}",
+            result.diagnostics
+        );
+    }
+    for source in [
+        "functio eq(f32 a, f64 b) → bivalens { redde a ≡ b }",
+        "functio eq(f32 a) → bivalens { redde a ≡ 1 }",
+    ] {
+        let result = compile(source);
+        assert!(
+            result.diagnostics.iter().any(|diag| {
+                diag.kind == SemanticErrorKind::TypeMismatch
+                    && diag.diagnostic_id == Some(EXACT_EQ_ID)
+            }),
+            "typed cross-width or integer-literal comparison must stay SEM010: {:?}",
+            result.diagnostics
+        );
+    }
+}
+
+/// The host-kernel scalar sign case compares `f32` tensor elements with written
+/// float literals, so its analysis must reach lowering without an exact-type refusal.
+#[test]
+fn scalar_sign_case_analyzes_without_exact_type_refusal() {
+    let corpus = include_str!("../../../../../corpus/behavior/host-kernel/scalar-sign/main.fab");
+    let source = corpus.split_once("+++ faber\n").unwrap().1;
+    let source = source.split("\n+++ ").next().unwrap();
+    let pack =
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("English locale");
+    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    config.locale_pack = Some(pack);
+    let result = crate::test_support::analyze_source_with_config(source, config);
+    assert!(
+        !result.diagnostics.iter().any(|diag| {
+            diag.kind == SemanticErrorKind::TypeMismatch && diag.diagnostic_id == Some(EXACT_EQ_ID)
+        }),
+        "scalar-sign comparisons must not refuse exact types: {:?}",
+        result.diagnostics
+    );
+    assert!(
+        result.is_ok(),
+        "scalar-sign must analyze: {:?}",
+        result.diagnostics
+    );
+}

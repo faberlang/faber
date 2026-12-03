@@ -432,6 +432,33 @@ impl TypeChecker<'_> {
         Some(self.check_expr_with_expected(expr, Some(hint)))
     }
 
+    /// Recheck a written float literal beside a plain binary float peer.
+    ///
+    /// Exact equality compares operand types, so a literal such as `1.0` must adopt
+    /// the peer's width (`f32`) rather than keep the default `f64`. Integer and
+    /// decimal literals stay independent, preserving the cross-family refusals.
+    /// A value that does not fit the peer's width keeps its ordinary typing.
+    /// Device bodies keep their existing literal typing.
+    pub(in crate::passes::typecheck) fn check_float_literal_beside_plain_float(
+        &mut self,
+        expr: &mut HirExpression,
+        peer_ty: TypeId,
+    ) -> Option<TypeId> {
+        if self.body.posture.is_device_function() || !is_numeric_literal(expr) {
+            return None;
+        }
+        let peer = self.resolve_inferred_type(peer_ty);
+        let shape = self.numeric_shape(peer)?;
+        if shape.prim != Primitive::Float || !matches!(shape.family, IntFamily::Plain) {
+            return None;
+        }
+        let hint = self.literal_numeric_expected_from_peer(expr, peer)?;
+        if !self.literal_value_fits(expr, hint) {
+            return None;
+        }
+        Some(self.check_expr_with_expected(expr, Some(hint)))
+    }
+
     /// Whether a written numeric literal's value fits `hint`'s numeric width.
     ///
     /// A float width rejects a magnitude that would round to infinity in that width. An
