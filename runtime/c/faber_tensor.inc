@@ -6,6 +6,9 @@
         size_t length; /* product(shape), with rank zero equal to one */               \
         size_t data_length;                                                           \
         int64_t *shape;                                                               \
+        size_t offset;                                                               \
+        size_t *strides;                                                             \
+        struct faber_tensor_##NAME##_storage *owner;                                 \
         ELEM *data;                                                                   \
     } faber_tensor_##NAME##_storage;                                                  \
     typedef struct faber_tensor_##NAME {                                              \
@@ -71,6 +74,9 @@
         storage->rank = (size_t)rank;                                                 \
         storage->length = count;                                                      \
         storage->data_length = (size_t)data_length;                                   \
+        storage->offset = 0;                                                         \
+        storage->strides = NULL;                                                     \
+        storage->owner = NULL;                                                       \
         storage->shape = shape_bytes == 0 ? NULL : malloc(shape_bytes);               \
         storage->data = NULL;                                                         \
         if (shape_bytes != 0 && storage->shape == NULL) {                             \
@@ -128,10 +134,22 @@
         free(data);                                                                   \
         return result;                                                                \
     }                                                                                 \
-    /* Logical cell address; view layouts can specialize this mapping. */             \
+    /* Logical indices are mapped through a view's absolute offset and strides. */             \
     FABER_TENSOR_INLINE ELEM *faber_tensor_##NAME##_cell(                             \
         faber_tensor_##NAME##_storage *storage, size_t index) {                       \
-        return &storage->data[index];                                                 \
+        size_t physical = storage->offset;                                            \
+        size_t axis = storage->rank;                                                  \
+        if (storage->strides == NULL) {                                               \
+            return &storage->data[physical + index];                                 \
+        }                                                                             \
+        while (axis != 0) {                                                           \
+            size_t dimension;                                                         \
+            axis--;                                                                   \
+            dimension = (size_t)storage->shape[axis];                                \
+            physical += (index % dimension) * storage->strides[axis];                \
+            index /= dimension;                                                       \
+        }                                                                             \
+        return &storage->data[physical];                                              \
     }                                                                                 \
     FABER_TENSOR_INLINE void faber_tensor_##NAME##_fill(                              \
         faber_tensor_##NAME tensor, ELEM value) {                                     \
@@ -186,7 +204,20 @@
     }                                                                                 \
     FABER_TENSOR_INLINE const ELEM *faber_tensor_##NAME##_data(                       \
         faber_tensor_##NAME tensor) {                                                 \
-        return tensor.storage == NULL ? NULL : tensor.storage->data;                  \
+        size_t axis, expected = 1;                                                    \
+        if (tensor.storage == NULL || tensor.storage->data == NULL) return NULL;      \
+        if (tensor.storage->strides != NULL && tensor.storage->length != 0) {        \
+            axis = tensor.storage->rank;                                              \
+            while (axis != 0) {                                                       \
+                size_t dimension;                                                     \
+                axis--;                                                               \
+                dimension = (size_t)tensor.storage->shape[axis];                      \
+                if (dimension > 1 && tensor.storage->strides[axis] != expected)      \
+                    faber_trap("tensor data requires contiguous storage");          \
+                expected *= dimension;                                                \
+            }                                                                         \
+        }                                                                             \
+        return tensor.storage->data + tensor.storage->offset;                         \
     }                                                                                 \
     FABER_TENSOR_INLINE bool faber_tensor_##NAME##_offset(                            \
         faber_tensor_##NAME tensor, int64_t rank, const int64_t *indices,              \
@@ -244,15 +275,63 @@
         }                                                                             \
         return tensor;                                                                \
     }                                                                                 \
+    /* Construct an internal view with absolute element strides and offset. */         \
+    FABER_TENSOR_INLINE faber_tensor_##NAME faber_tensor_##NAME##_view_from(          \
+        faber_tensor_##NAME source, int64_t rank, const int64_t *shape,               \
+        const size_t *strides, size_t offset) {                                        \
+        size_t count = faber_tensor_##NAME##_shape_count(rank, shape);                \
+        size_t bytes = (size_t)rank * sizeof(size_t);                                 \
+        size_t max_offset = offset, axis;                                             \
+        faber_tensor_##NAME##_storage *root, *view;                                   \
+        faber_tensor_##NAME result;                                                   \
+        if (source.storage == NULL || (rank > 0 && strides == NULL) ||                \
+            (size_t)rank > SIZE_MAX / sizeof(size_t)) {                               \
+            faber_trap("tensor view invalid layout");                                \
+        }                                                                             \
+        root = source.storage;                                                        \
+        while (root->owner != NULL) root = root->owner;                               \
+        if (count != 0) {                                                             \
+            for (axis = 0; axis < (size_t)rank; axis++) {                             \
+                size_t extent = (size_t)shape[axis] - 1;                              \
+                if (extent != 0 && strides[axis] > (SIZE_MAX - max_offset) / extent) \
+                    faber_trap("tensor view invalid layout");                        \
+                max_offset += extent * strides[axis];                                 \
+            }                                                                         \
+            if (max_offset >= root->data_length) faber_trap("tensor view invalid layout"); \
+        } else if (offset > root->data_length) {                                      \
+            faber_trap("tensor view invalid layout");                                \
+        }                                                                             \
+        view = malloc(sizeof *view);                                                  \
+        if (view == NULL) faber_trap("out of memory");                              \
+        view->shape = rank == 0 ? NULL : malloc((size_t)rank * sizeof(int64_t));      \
+        view->strides = bytes == 0 ? NULL : malloc(bytes);                            \
+        if (rank != 0 && (view->shape == NULL || view->strides == NULL)) {           \
+            free(view->shape); free(view->strides); free(view);                       \
+            faber_trap("out of memory");                                             \
+        }                                                                             \
+        if (rank != 0) {                                                              \
+            memcpy(view->shape, shape, (size_t)rank * sizeof(int64_t));              \
+            memcpy(view->strides, strides, bytes);                                    \
+        }                                                                             \
+        faber_tensor_##NAME##_retain(source);                                         \
+        view->references = 1; view->rank = (size_t)rank;                              \
+        view->length = count; view->data_length = count; view->offset = offset;       \
+        view->owner = source.storage; view->data = root->data;                        \
+        result.storage = view;                                                        \
+        return result;                                                                \
+    }                                                                                 \
     FABER_TENSOR_INLINE void faber_tensor_##NAME##_release(                           \
         faber_tensor_##NAME *tensor) {                                                \
         if (tensor != NULL && tensor->storage != NULL) {                             \
             faber_tensor_##NAME##_storage *storage = tensor->storage;                 \
             tensor->storage = NULL;                                                  \
-            if (--storage->references == 0) {                                        \
-                free(storage->data);                                                  \
+            while (storage != NULL && --storage->references == 0) {                  \
+                faber_tensor_##NAME##_storage *owner = storage->owner;                \
+                if (owner == NULL) free(storage->data);                              \
+                free(storage->strides);                                               \
                 free(storage->shape);                                                 \
                 free(storage);                                                       \
+                storage = owner;                                                      \
             }                                                                         \
         }                                                                             \
     }

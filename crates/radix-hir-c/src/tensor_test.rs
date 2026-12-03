@@ -2067,3 +2067,110 @@ fn float_tensor_comparisons_nan_and_scalar_first() {
         "[falsum, falsum]\n[falsum, verum]\n[verum, falsum]\n[falsum, verum]\n"
     );
 }
+
+#[test]
+fn tensor_runtime_view_storage_shares_strided_cells_and_retains_owner() {
+    let code = r#"
+#include "faber.h"
+FABER_TENSOR(i64, int64_t)
+int main(void) {
+    int64_t shape[] = {4, 2}, values[] = {0, 1, 2, 3, 4, 5, 6, 7};
+    int64_t view_shape[] = {2, 2};
+    size_t strides[] = {4, 1};
+    faber_tensor_i64 source = faber_tensor_i64_from(8, values, 2, shape);
+    faber_tensor_i64 view = faber_tensor_i64_view_from(source, 2, view_shape, strides, 2);
+    faber_tensor_i64 nested = faber_tensor_i64_view_from(view, 2, view_shape, strides, 2);
+    int64_t at[] = {1, 0}, source_at[] = {1, 0}, source_tail[] = {3, 0};
+    faber_tensor_i64_set(source, 2, source_at, 11);
+    faber_tensor_i64_set(nested, 2, at, 42);
+    printf("%" PRId64 " %" PRId64 "\n", faber_tensor_i64_flat_at(nested, 0),
+        faber_tensor_i64_at(source, 2, source_tail));
+    faber_tensor_i64_release(&source);
+    faber_tensor_i64_release(&view);
+    faber_tensor_i64 copy = faber_tensor_i64_copy(nested);
+    printf("%" PRId64 " %" PRId64 " %" PRId64 "\n",
+        faber_tensor_i64_flat_at(nested, 0), faber_tensor_i64_flat_at(nested, 2),
+        faber_tensor_i64_flat_at(copy, 2));
+    faber_tensor_i64_release(&nested);
+    printf("%" PRId64 "\n", faber_tensor_i64_flat_at(copy, 3));
+    faber_tensor_i64_release(&copy);
+    return 0;
+}
+"#;
+    assert_eq!(run_c_code(code), "11 42\n11 42 42\n7\n");
+}
+
+#[test]
+fn tensor_runtime_view_rejects_out_of_bounds_and_overflowing_layouts() {
+    for stride in ["2", "SIZE_MAX"] {
+        let code = format!(
+            r#"
+#include "faber.h"
+FABER_TENSOR(i64, int64_t)
+int main(void) {{
+    int64_t shape[] = {{2}}, values[] = {{1, 2}};
+    size_t strides[] = {{{stride}}};
+    faber_tensor_i64 source = faber_tensor_i64_from(2, values, 1, shape);
+    (void)faber_tensor_i64_view_from(source, 1, shape, strides, 1);
+    return 0;
+}}
+"#
+        );
+        let output = crate::test_support::run_c_output(&code);
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("tensor view invalid layout"));
+    }
+}
+
+#[test]
+fn tensor_runtime_empty_view_can_outlive_its_owner_handle() {
+    let code = r#"
+#include "faber.h"
+FABER_TENSOR(i64, int64_t)
+int main(void) {
+    int64_t shape[] = {0, 3};
+    size_t strides[] = {3, 1};
+    faber_tensor_i64 source = faber_tensor_i64_empty_shape(2, shape);
+    faber_tensor_i64 view = faber_tensor_i64_view_from(source, 2, shape, strides, 0);
+    faber_tensor_i64_release(&source);
+    faber_tensor_i64 copy = faber_tensor_i64_copy(view);
+    printf("%" PRId64 "\n", faber_tensor_i64_length(copy));
+    faber_tensor_i64_release(&view);
+    faber_tensor_i64_release(&copy);
+    return 0;
+}
+"#;
+    assert_eq!(run_c_code(code), "0\n");
+}
+
+#[test]
+fn tensor_runtime_data_requires_contiguous_view_and_honors_offset() {
+    for (stride, expected) in [(1, true), (2, false)] {
+        let code = format!(
+            r#"
+#include "faber.h"
+FABER_TENSOR(i64, int64_t)
+int main(void) {{
+    int64_t shape[] = {{4}}, values[] = {{0, 1, 2, 3}}, subshape[] = {{2}};
+    size_t strides[] = {{{stride}}};
+    faber_tensor_i64 source = faber_tensor_i64_from(4, values, 1, shape);
+    faber_tensor_i64 view = faber_tensor_i64_view_from(source, 1, subshape, strides, 1);
+    printf("%" PRId64 "\n", faber_tensor_i64_data(view)[0]);
+    faber_tensor_i64_release(&view);
+    faber_tensor_i64_release(&source);
+    return 0;
+}}
+"#
+        );
+        let output = crate::test_support::run_c_output(&code);
+        assert_eq!(output.status.success(), expected);
+        if expected {
+            assert_eq!(output.stdout, b"1\n");
+        } else {
+            assert!(
+                String::from_utf8_lossy(&output.stderr)
+                    .contains("tensor data requires contiguous storage")
+            );
+        }
+    }
+}
