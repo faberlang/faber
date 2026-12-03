@@ -5875,7 +5875,7 @@ help = "remova `{via}` aqui; use-o apenas onde a conversão define uma dica, com
 
 [diagnostics.E1362]
 message = "`{hint}` não é uma dica de conversão"
-help = "use hex, bin, oct, be, le ou code após via; floor, ceil, half_even e trunc aplicam-se apenas a ponto flutuante ou decimal convertido para inteiro"
+help = "use {hex}, {bin}, {oct}, {be}, {le} ou {code} após {via}; {floor}, {ceil}, {half_even} e {trunc} aplicam-se apenas a ponto flutuante ou decimal convertido para inteiro"
 
 [diagnostics.E1363]
 message = "conversão entre coleções diferentes não tem significado padrão para `↦`"

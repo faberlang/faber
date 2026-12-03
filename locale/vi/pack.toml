@@ -5702,7 +5702,7 @@ help = "hãy bỏ `{via}` ở đây; chỉ dùng khi phép chuyển đổi có �
 
 [diagnostics.E1362]
 message = "`{hint}` không phải là gợi ý chuyển đổi"
-help = "hãy dùng một trong các gợi ý hex, bin, oct, be, le hoặc code sau via; floor, ceil, half_even và trunc chỉ áp dụng khi chuyển đổi số thực hoặc số thập phân sang số nguyên"
+help = "hãy dùng một trong các gợi ý {hex}, {bin}, {oct}, {be}, {le} hoặc {code} sau {via}; {floor}, {ceil}, {half_even} và {trunc} chỉ áp dụng khi chuyển đổi số thực hoặc số thập phân sang số nguyên"
 
 [diagnostics.E1363]
 message = "phép chuyển đổi giữa các tập hợp khác loại không có ngữ nghĩa `↦` mặc định"

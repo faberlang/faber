@@ -5702,7 +5702,7 @@ help = "यहाँ `{via}` हटाएँ; इसका उपयोग क�
 
 [diagnostics.E1362]
 message = "`{hint}` कोई रूपांतरण संकेत नहीं है"
-help = "`{via}` के बाद `{hex}`, `{bin}`, `{oct}`, `be`, `le`, या `{code}` में से एक उपयोग करें; `{floor}`, `{ceil}`, `{half_even}` और `{trunc}` केवल पूर्णांक में बदले जाने वाले float या decimal के लिए हैं"
+help = "`{via}` के बाद `{hex}`, `{bin}`, `{oct}`, `{be}`, `{le}`, या `{code}` में से एक उपयोग करें; `{floor}`, `{ceil}`, `{half_even}` और `{trunc}` केवल पूर्णांक में बदले जाने वाले float या decimal के लिए हैं"
 
 [diagnostics.E1363]
 message = "cross-collection रूपांतरण का कोई डिफ़ॉल्ट `↦` अर्थ नहीं है"

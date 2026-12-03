@@ -5875,7 +5875,7 @@ help = "omite `{via}` aquí; úsalo solo donde la conversión defina una indicac
 
 [diagnostics.E1362]
 message = "`{hint}` no es una indicación de conversión"
-help = "usa hex, bin, oct, be, le o code después de via; floor, ceil, half_even y trunc pertenecen solo a la conversión de un flotante o decimal a un entero"
+help = "usa {hex}, {bin}, {oct}, {be}, {le} o {code} después de {via}; {floor}, {ceil}, {half_even} y {trunc} pertenecen solo a la conversión de un flotante o decimal a un entero"
 
 [diagnostics.E1363]
 message = "la conversión entre colecciones distintas no tiene un significado `↦` predeterminado"

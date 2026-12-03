@@ -5702,7 +5702,7 @@ help = "请在此处去掉 `{via}`；仅在转换定义了提示时使用它，�
 
 [diagnostics.E1362]
 message = "`{hint}` 不是有效的转换提示"
-help = "在 via 后请使用 hex、bin、oct、be、le 或 code 之一；floor、ceil、half_even 和 trunc 仅适用于浮点数或十进制数向整数的转换"
+help = "在 {via} 后请使用 {hex}、{bin}、{oct}、{be}、{le} 或 {code} 之一；{floor}、{ceil}、{half_even} 和 {trunc} 仅适用于浮点数或十进制数向整数的转换"
 
 [diagnostics.E1363]
 message = "跨集合转换没有默认的 `↦` 语义"

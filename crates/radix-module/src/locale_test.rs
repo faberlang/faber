@@ -4978,3 +4978,50 @@ fn annotation_foreign_family_and_value_surfaces_match_installed_packs() {
         }
     }
 }
+
+#[test]
+fn locale_pack_completeness_unknown_hint_help_renders_local_policy_words() {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
+        let pack = owned_pack(locale);
+        let diagnostic = Diagnostic::from_id_bridged(DiagnosticId::ConversionViaUnknownHint)
+            .with_args(vec![DiagnosticArg::new("hint", "UnknownPolicy")]);
+        let rendered = pack.render_diagnostic_text(&diagnostic).unwrap().unwrap();
+        let help = rendered.help.as_deref().unwrap();
+        for key in [
+            "le",
+            "be",
+            "hex",
+            "bin",
+            "oct",
+            "code",
+            "floor",
+            "ceil",
+            "trunc",
+            "half_even",
+        ] {
+            let surface = pack.keywords[key].canonical.as_str();
+            assert!(
+                help.contains(surface),
+                "{locale}: `{key}` surface `{surface}` missing from {help:?}"
+            );
+        }
+        assert!(help.contains(pack.keywords["via"].canonical.as_str()), "{locale}: {help:?}");
+    }
+}
+
+#[test]
+fn locale_pack_completeness_rounding_help_renders_local_policy_words() {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
+        let pack = owned_pack(locale);
+        let diagnostic = Diagnostic::from_id_bridged(DiagnosticId::FloatToIntegerRequiresRounding);
+        let rendered = pack.render_diagnostic_text(&diagnostic).unwrap().unwrap();
+        let help = rendered.help.as_deref().unwrap();
+        for key in ["via", "floor", "ceil", "trunc", "half_even"] {
+            let surface = pack.keywords[key].canonical.as_str();
+            assert!(
+                help.contains(surface),
+                "{locale}: `{key}` surface `{surface}` missing from {help:?}"
+            );
+        }
+    }
+}

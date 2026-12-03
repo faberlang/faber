@@ -5875,7 +5875,7 @@ help = "Lass `{via}` hier weg; verwende es nur dort, wo die Umwandlung einen Hin
 
 [diagnostics.E1362]
 message = "`{hint}` ist kein Umwandlungshinweis"
-help = "Verwende hex, bin, oct, be, le oder code nach via; floor, ceil, half_even und trunc gehören nur zur Umwandlung einer Gleitkomma- oder Dezimalzahl in eine Ganzzahl"
+help = "Verwende {hex}, {bin}, {oct}, {be}, {le} oder {code} nach {via}; {floor}, {ceil}, {half_even} und {trunc} gehören nur zur Umwandlung einer Gleitkomma- oder Dezimalzahl in eine Ganzzahl"
 
 [diagnostics.E1363]
 message = "Die Umwandlung zwischen verschiedenen Sammlungen hat keine Standardbedeutung für `↦`"
