@@ -775,3 +775,25 @@ fn canary_complexity_report_fab_passes_tests_and_runs_via_fsh_shebang() {
     assert_eq!(empty_out.status.code(), Some(2), "{empty_out:?}");
     assert!(String::from_utf8_lossy(&empty_out.stderr).contains("no production functions scored"));
 }
+
+#[test]
+fn ir_only_input_is_refused_by_run_and_shell_routes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("ir.fab");
+    fs::write(&path, "+++ sexp hir\n(hir)\n").unwrap();
+    for command in ["run", "shell"] {
+        let output = Command::new(faber_bin())
+            .arg(command)
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{command}: {output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("cannot run an IR-only file"));
+    }
+    let output = Command::new(faber_bin())
+        .args(["shell", "-e", "+++ sexp mir\n(mir)\n"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("cannot run an IR-only file"));
+}

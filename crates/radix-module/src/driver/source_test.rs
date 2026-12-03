@@ -168,3 +168,18 @@ fn empty_sexp_ir_section_diagnostic_identity() {
     assert_eq!(diag.line, Some(4));
     assert_eq!(diag.phase, DiagnosticPhase::Parse);
 }
+
+#[test]
+fn sexp_section_errors_route_to_diagnostic_ids() {
+    for (raw, expected) in [
+        ("+++ sexp hir\n(a)\n+++ sexp hir\n(b)\n", DiagnosticId::DuplicateSection),
+        ("+++ sexp mir\n \n", DiagnosticId::EmptySexpIrSection),
+        ("+++ sexp lir\n(a)\n", DiagnosticId::MalformedSectionMarker),
+        ("+++ sexp kir sha256:bad\n(a)\n", DiagnosticId::MalformedSectionMarker),
+        ("+++ text unknown\n(a)\n", DiagnosticId::UnknownSectionName),
+    ] {
+        let error = SourceFile::inline("ir.fab", raw.to_owned()).expect_err("invalid section");
+        let diagnostic = source_load_diagnostic("ir.fab", &error);
+        assert_eq!(diagnostic.diagnostic_id, Some(expected), "{raw}");
+    }
+}

@@ -101,6 +101,10 @@ pub(super) fn cmd_run(args: &RunArgs) {
     // Package discovery and execution require absolute inputs; resolve the
     // caller-relative path before any route selection or package handoff.
     let input_path = package::absolutize_path(&args.path);
+    if package::manifestless_file_is_ir_only(&input_path) {
+        eprintln!("error: cannot run an IR-only file; S-expression IR input is not supported");
+        exit_status::exit_usage();
+    }
     if args.routing.no_package {
         if input_path.is_dir()
             || input_path

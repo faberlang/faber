@@ -1040,6 +1040,13 @@ impl InteractiveSession {
         err: &mut dyn Write,
         runner: &mut dyn SnippetRunner,
     ) {
+        if split_frontmatter(source).is_ok_and(|split| split.is_ir_only()) {
+            write_best_effort(
+                err,
+                b"error: cannot run an IR-only file; S-expression IR input is not supported\n",
+            );
+            return;
+        }
         let result = match mode {
             PasteMode::TestOnly => {
                 let prepared = prepare_test_source(source, &self.locale);

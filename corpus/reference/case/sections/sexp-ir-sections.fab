@@ -1,0 +1,24 @@
++++ toml
+embed = true
+category = "console"
+term = "sections"
+kind = "case"
+locale = "en"
+grammar = ["fab_file", "sexp_ir_section"]
+
++++ faber
+main {
+    print "source"
+}
+
++++ text stdout
+source
+
++++ sexp hir
+(hir)
+
++++ sexp mir
+(mir)
+
++++ sexp kir
+(kir)

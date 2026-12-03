@@ -123,6 +123,7 @@ fn frontmatter_error_diagnostic_id(error: &FrontmatterError) -> crate::diagnosti
         FrontmatterError::SourceTooLarge => DiagnosticId::SourceTooLarge,
         FrontmatterError::MalformedMarker { .. } => DiagnosticId::MalformedSectionMarker,
         FrontmatterError::UnknownFormat { .. } => DiagnosticId::UnknownSectionFormat,
+        FrontmatterError::UnknownName { format, .. } if format == "sexp" => DiagnosticId::MalformedSectionMarker,
         FrontmatterError::UnknownName { .. } => DiagnosticId::UnknownSectionName,
         FrontmatterError::DuplicateSection { .. } => DiagnosticId::DuplicateSection,
         FrontmatterError::TomlNotFirstLine { .. } => DiagnosticId::TomlNotFirstLine,

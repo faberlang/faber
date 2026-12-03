@@ -2,7 +2,8 @@
 //!
 //! A `.fab` file may label parts of itself with whole-line markers `+++ <format> [<name>] [hash]`:
 //! an optional `+++ toml` header (line 1 only), the `+++ faber` program, the `+++ faber test`
-//! tests, and stream sections `+++ <text|json|jsonl|base64> <stdin|stdout|stderr>`. A `base64`
+//! tests, IR sections `+++ sexp <hir|mir|kir> [sha256:<hex>]`, and stream sections
+//! `+++ <text|json|jsonl|base64> <stdin|stdout|stderr>`. A `base64`
 //! section carries its decoded bytes' digest as a third word, `sha256:<hex>`, checked here. Every
 //! marker opens a section that runs to the next marker or the end of the file; the one empty line
 //! immediately before a marker is a separator and is not part of the section, while any earlier
@@ -15,7 +16,7 @@
 //! `test` is reserved on `faber` sections beside the stream names: a file may hold one
 //! `+++ faber test` section alongside its program, in any order, and a file whose only section
 //! is `+++ faber test` (its first line) is a test-only file. Markers require at least one Faber
-//! section, program or test.
+//! section, program or test, unless they include an IR section.
 //!
 //! All returned slices borrow the original UTF-8 source and no bytes are rewritten, so offsets stay
 //! valid for diagnostic translation. The program has both a start (`body_byte_offset`) and an end
@@ -92,16 +93,24 @@ pub enum SexpIrKind {
 }
 
 impl SexpIrKind {
+    /// Marker spelling of this tier.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Hir => "hir",
+            Self::Mir => "mir",
+            Self::Kir => "kir",
+        }
+    }
+
     /// Parse a complete marker line (without its line ending), returning its optional digest hex.
-    ///
-    /// This only classifies the marker; it does not admit IR sections in a source file.
     #[must_use]
     pub fn parse_marker(text: &str) -> Option<(Self, Option<&str>)> {
         parse_sexp_marker(text, 0).ok()
     }
 }
 
-/// Classify an IR marker without admitting it as a source section.
+/// Classify an IR marker.
 fn parse_sexp_marker(text: &str, line: usize) -> Result<(SexpIrKind, Option<&str>), FrontmatterError> {
     let malformed = || FrontmatterError::MalformedMarker { line, marker: text.to_owned() };
     let rest = text.strip_prefix("+++ sexp ").ok_or_else(malformed)?;
@@ -229,6 +238,21 @@ impl std::fmt::Display for SectionWarning {
     }
 }
 
+/// Borrowed S-expression IR payload and its original position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IrSection<'a> {
+    /// Compiler tier.
+    pub kind: SexpIrKind,
+    /// Optional digest hex, without the prefix.
+    pub digest: Option<&'a str>,
+    /// Exact payload, excluding the separator before the next marker.
+    pub content: &'a str,
+    /// Byte offset of the payload.
+    pub byte_offset: u32,
+    /// One-based marker line.
+    pub line: usize,
+}
+
 /// Borrowed slices and original-text offsets from [`split_frontmatter`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SplitFrontmatter<'a> {
@@ -240,13 +264,15 @@ pub struct SplitFrontmatter<'a> {
     /// line before the next marker; `None` means no header and `Some("")` is explicitly empty.
     pub frontmatter_text: Option<&'a str>,
     /// Program-only slice. Sections may follow it, so it is not necessarily the source suffix.
-    /// Empty for a test-only file, whose only Faber section is the test.
+    /// Empty for a test-only or IR-only file.
     pub body: &'a str,
     /// Byte offset at which `body` begins in the original source; zero for a code-first file.
-    /// For a test-only file this points at the test section's first byte.
+    /// For a test-only or IR-only file this points at the first relevant section's content.
     pub body_byte_offset: u32,
     /// The file's `+++ faber test` section, when it has one.
     pub test: Option<TestSection<'a>>,
+    /// IR sections in file order.
+    pub ir: Vec<IrSection<'a>>,
     /// Validated stream sections in file order.
     pub sections: Vec<StreamSection<'a>>,
     /// Non-fatal findings, in file order.
@@ -254,6 +280,28 @@ pub struct SplitFrontmatter<'a> {
 }
 
 impl SplitFrontmatter<'_> {
+    /// Whether this file has IR but no source program or test.
+    #[must_use]
+    pub fn is_ir_only(&self) -> bool {
+        self.body.trim().is_empty() && self.test.is_none() && !self.ir.is_empty()
+    }
+
+    /// The HIR section, if present.
+    #[must_use]
+    pub fn hir_section(&self) -> Option<&IrSection<'_>> {
+        self.ir.iter().find(|s| s.kind == SexpIrKind::Hir)
+    }
+    /// The MIR section, if present.
+    #[must_use]
+    pub fn mir_section(&self) -> Option<&IrSection<'_>> {
+        self.ir.iter().find(|s| s.kind == SexpIrKind::Mir)
+    }
+    /// The KIR section, if present.
+    #[must_use]
+    pub fn kir_section(&self) -> Option<&IrSection<'_>> {
+        self.ir.iter().find(|s| s.kind == SexpIrKind::Kir)
+    }
+
     /// Whether the file is test-only: it has a test section and no program. Such a file must
     /// start with the `+++ faber test` marker (the first line declares what the file is);
     /// nothing imports it and `faber run` refuses it.
@@ -523,6 +571,10 @@ enum MarkerKind<'a> {
     Toml,
     Faber,
     FaberTest,
+    SexpIr {
+        kind: SexpIrKind,
+        digest: Option<&'a str>,
+    },
     /// A stream section; `digest` is the hex after `sha256:`, present only on `base64`.
     Stream {
         format: SectionFormat,
@@ -539,6 +591,7 @@ impl MarkerKind<'_> {
             Self::Toml => "toml".to_owned(),
             Self::Faber => "faber".to_owned(),
             Self::FaberTest => "faber test".to_owned(),
+            Self::SexpIr { kind, .. } => format!("sexp {}", kind.name()),
             Self::Stream { format, stream, .. } => format!("{} {}", format.name(), stream.name()),
         }
     }
@@ -594,6 +647,7 @@ pub fn split_frontmatter(source: &str) -> Result<SplitFrontmatter<'_>, Frontmatt
             body: &source[content_start..],
             body_byte_offset,
             test: None,
+            ir: Vec::new(),
             sections: Vec::new(),
             warnings: Vec::new(),
         });
@@ -627,6 +681,7 @@ struct SectionCollector<'a> {
     /// Program start and end; the program may precede other sections.
     program: Option<(usize, usize)>,
     test: Option<TestSection<'a>>,
+    ir: Vec<IrSection<'a>>,
     sections: Vec<StreamSection<'a>>,
     warnings: Vec<SectionWarning>,
 }
@@ -640,6 +695,7 @@ impl<'a> SectionCollector<'a> {
             frontmatter_text: None,
             program: None,
             test: None,
+            ir: Vec::new(),
             sections: Vec::new(),
             warnings: Vec::new(),
         }
@@ -684,6 +740,7 @@ impl<'a> SectionCollector<'a> {
             MarkerKind::Faber => self.set_program(marker, end),
             MarkerKind::FaberTest if self.test.is_some() => Err(duplicate(marker)),
             MarkerKind::FaberTest => self.set_test(marker, end),
+            MarkerKind::SexpIr { kind, digest } => self.ir_section(marker, kind, digest, end),
             MarkerKind::Stream { format, stream, digest } => self.stream(marker, (format, stream, digest), end),
         }
     }
@@ -703,6 +760,26 @@ impl<'a> SectionCollector<'a> {
         }
         let byte_offset = u32::try_from(marker.after_line).map_err(|_| FrontmatterError::SourceTooLarge)?;
         self.test = Some(TestSection { content: &self.source[marker.after_line..end], byte_offset, line: marker.line });
+        Ok(())
+    }
+
+    fn ir_section(
+        &mut self,
+        marker: Marker<'a>,
+        kind: SexpIrKind,
+        digest: Option<&'a str>,
+        end: usize,
+    ) -> Result<(), FrontmatterError> {
+        if self.ir.iter().any(|section| section.kind == kind) {
+            return Err(duplicate(marker));
+        }
+        let content = &self.source[marker.after_line..end];
+        if content.trim().is_empty() {
+            return Err(FrontmatterError::EmptySexpIrSection { line: marker.line });
+        }
+        let byte_offset = u32::try_from(marker.after_line).map_err(|_| FrontmatterError::SourceTooLarge)?;
+        self.ir
+            .push(IrSection { kind, digest, content, byte_offset, line: marker.line });
         Ok(())
     }
 
@@ -750,8 +827,7 @@ impl<'a> SectionCollector<'a> {
     }
 
     fn finish(self) -> Result<SplitFrontmatter<'a>, FrontmatterError> {
-        // Markers require at least one Faber section, program or test: a test-only file
-        // (its first line is the `+++ faber test` marker) is a complete file.
+        // Files without a program may carry a test section or IR sections instead.
         let (body, body_byte_offset) = match self.program {
             Some((start, end)) => {
                 let offset = u32::try_from(start).map_err(|_| FrontmatterError::SourceTooLarge)?;
@@ -759,7 +835,10 @@ impl<'a> SectionCollector<'a> {
             }
             None => match self.test {
                 Some(test) => ("", test.byte_offset),
-                None => return Err(FrontmatterError::MissingProgram),
+                None => match self.ir.first() {
+                    Some(ir) => ("", ir.byte_offset),
+                    None => return Err(FrontmatterError::MissingProgram),
+                },
             },
         };
         Ok(SplitFrontmatter {
@@ -768,6 +847,7 @@ impl<'a> SectionCollector<'a> {
             body,
             body_byte_offset,
             test: self.test,
+            ir: self.ir,
             sections: self.sections,
             warnings: self.warnings,
         })
@@ -820,6 +900,10 @@ fn parse_marker(text: &str, line: usize) -> Result<MarkerKind<'_>, FrontmatterEr
     }
     let malformed = || FrontmatterError::MalformedMarker { line, marker: text.to_owned() };
     let rest = text.strip_prefix("+++ ").ok_or_else(malformed)?;
+    if rest == "sexp" || rest.starts_with("sexp ") {
+        let (kind, digest) = parse_sexp_marker(text, line)?;
+        return Ok(MarkerKind::SexpIr { kind, digest });
+    }
     let words: Vec<&str> = rest.split(' ').collect();
     if words
         .iter()

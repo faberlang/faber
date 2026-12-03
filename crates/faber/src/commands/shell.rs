@@ -439,6 +439,12 @@ fn execute_shell_clif(
                 );
                 exit_status::exit_usage();
             }
+            if package::manifestless_file_is_ir_only(&input_path) {
+                eprintln!(
+                    "error: cannot run an IR-only file; S-expression IR input is not supported"
+                );
+                exit_status::exit_usage();
+            }
             if package::manifestless_file_is_test_only(&input_path) {
                 if let Ok(source_text) = std::fs::read_to_string(&input_path) {
                     super::refuse_test_only_source(&input_path.display().to_string(), &source_text);
@@ -589,6 +595,11 @@ fn run_staged_shell_source(
 ) {
     use radix::module::codegen::Target;
     use radix::services::DiagnosticMode;
+
+    if radix::module::driver::split_frontmatter(source).is_ok_and(|split| split.is_ir_only()) {
+        eprintln!("error: cannot run an IR-only file; S-expression IR input is not supported");
+        exit_status::exit_usage();
+    }
 
     let (staged_path, scratch) = match stage_inline_source(source) {
         Ok(pair) => pair,

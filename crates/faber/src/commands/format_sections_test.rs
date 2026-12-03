@@ -33,25 +33,31 @@ fn sexp_sections_order_after_streams_and_keep_payloads() {
     assert_eq!(format_twice(source), expected);
 }
 
+#[test]
+fn reader_accepts_ir_sections_before_formatting() {
+    let source = "+++ faber\nmain {}\n\n+++ sexp kir\n(kir)\n";
+    let split = split_frontmatter(source).expect("reader accepts a source and IR file");
+    assert_eq!(split.body, "main {}\n");
+    assert_eq!(split.kir_section().unwrap().content, "(kir)\n");
+    assert!(split_frontmatter("+++ yaml stdout\nopaque\n\n+++ sexp mir\n(mir)\n").is_err());
+}
+
 #[cfg(feature = "hir-faber")]
 #[test]
-fn formatter_refuses_ir_sections_until_the_reader_supports_them() {
-    for source in [
-        "+++ sexp hir\n(hir)\n",
-        "+++ yaml stdout\nopaque\n\n+++ sexp mir\n(mir)\n",
-        "+++ faber\nmain {}\n\n+++ sexp kir\n(kir)\n",
-    ] {
-        assert!(
-            super::super::format::format_single_doc(
-                std::path::Path::new("ir-probe.fab"),
-                source,
-                None,
-                radix::services::DiagnosticMode::Normal,
-                false,
-            )
-            .is_err()
-        );
-    }
+fn formatter_preserves_dual_source_and_ir() {
+    let source = "+++ faber\nmain {}\n\n+++ sexp kir\n(kir)\n";
+    let result = super::super::format::format_single_doc(
+        std::path::Path::new("ir-probe.fab"),
+        source,
+        None,
+        radix::services::DiagnosticMode::Normal,
+        false,
+    )
+    .expect("dual source can be formatted");
+    let document = result.into_document();
+    let split = split_frontmatter(&document).expect("formatted document still splits");
+    assert_eq!(split.kir_section().unwrap().content, "(kir)\n");
+    assert!(!split.body.trim().is_empty());
 }
 
 #[test]

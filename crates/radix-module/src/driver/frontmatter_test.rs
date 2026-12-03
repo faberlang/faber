@@ -716,3 +716,56 @@ fn sexp_marker_errors_distinguish_tier_and_digest() {
         );
     }
 }
+
+#[test]
+fn sexp_ir_sections_split_and_address_original_source() {
+    let hash = "a".repeat(64);
+    let source = format!(
+        "#!/usr/bin/env fsh\r\n+++ sexp mir sha256:{hash}\r\n(mir)\r\n\r\n+++ faber\r\nmain {{}}\r\n\r\n+++ sexp hir\r\n(hir)\r\n\r\n+++ sexp kir\r\n(kir)\r\n"
+    );
+    let split = split_frontmatter(&source).unwrap();
+    assert!(!split.is_ir_only());
+    assert_program_addresses_source(&source, &split);
+    assert_eq!(split.body, "main {}\r\n");
+    assert_eq!(split.mir_section().unwrap().digest, Some(hash.as_str()));
+    for section in [
+        split.hir_section().unwrap(),
+        split.mir_section().unwrap(),
+        split.kir_section().unwrap(),
+    ] {
+        let start = section.byte_offset as usize;
+        assert_eq!(&source[start..start + section.content.len()], section.content);
+    }
+    let ir_only = split_frontmatter("+++ sexp kir\n(kir)\n\n+++ sexp hir\n(hir)\n").unwrap();
+    assert!(ir_only.is_ir_only());
+    assert_eq!(ir_only.body_byte_offset, ir_only.kir_section().unwrap().byte_offset);
+    assert_program_addresses_source("+++ sexp kir\n(kir)\n\n+++ sexp hir\n(hir)\n", &ir_only);
+    assert!(!split_frontmatter("main {}\n").unwrap().is_ir_only());
+    assert!(
+        !split_frontmatter("+++ faber test\ntest {}\n\n+++ sexp hir\n(hir)\n")
+            .unwrap()
+            .is_ir_only()
+    );
+}
+
+#[test]
+fn sexp_ir_sections_reject_bad_markers_and_payloads() {
+    assert_eq!(
+        split_error("+++ sexp hir\n(a)\n\n+++ sexp hir\n(b)\n"),
+        FrontmatterError::DuplicateSection { line: 4, section: "sexp hir".into() }
+    );
+    assert_eq!(
+        split_error("+++ sexp mir\n \n"),
+        FrontmatterError::EmptySexpIrSection { line: 1 }
+    );
+    assert_eq!(
+        split_error("+++ sexp lir\n(x)\n"),
+        FrontmatterError::UnknownName { line: 1, format: "sexp".into(), name: "lir".into() }
+    );
+    for marker in ["+++ sexp kir sha256:bad", "+++ sexp hir extra word", "+++ sexp  hir"] {
+        assert!(matches!(
+            split_error(&format!("{marker}\n(x)\n")),
+            FrontmatterError::MalformedMarker { .. }
+        ));
+    }
+}

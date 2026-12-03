@@ -704,6 +704,21 @@ pub fn manifestless_file_is_test_only(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether a source file contains IR sections but no runnable source program.
+pub fn manifestless_file_is_ir_only(path: &Path) -> bool {
+    if !is_runnable_source_file(path) {
+        return false;
+    }
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|source| {
+            radix::module::driver::split_frontmatter(&source)
+                .ok()
+                .map(|split| split.is_ir_only())
+        })
+        .unwrap_or(false)
+}
+
 pub fn manifestless_file_declares_non_kernel_import(path: &Path) -> bool {
     manifestless_file_declares_non_kernel_import_with_locale(path, None)
 }

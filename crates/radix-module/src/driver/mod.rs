@@ -80,8 +80,8 @@ pub use faber_format::{FaberReemitResult, emit_from_analyzed, reemit_faber};
 pub use file_frontmatter::{FileFrontmatter, parse_file_frontmatter};
 /// Frontmatter delimiter splitting and errors, implemented in `frontmatter`.
 pub use frontmatter::{
-    BASE64_SECTION_CAP, FrontmatterError, SectionFormat, SectionStream, SectionWarning, SexpIrKind, SplitFrontmatter,
-    StreamSection, TestSection, normalize_section_text, split_frontmatter, stream_section_text,
+    BASE64_SECTION_CAP, FrontmatterError, IrSection, SectionFormat, SectionStream, SectionWarning, SexpIrKind,
+    SplitFrontmatter, StreamSection, TestSection, normalize_section_text, split_frontmatter, stream_section_text,
 };
 /// Linked build-time constant evaluation operations implemented in `praefixum`.
 #[cfg(feature = "mir-clif")]
