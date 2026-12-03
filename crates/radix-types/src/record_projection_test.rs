@@ -632,6 +632,19 @@ fn companion_gradient_slot_refuses_sparse_leaves_before_unsupported_type() {
             path: vec![f.encoder, f.weight]
         })
     );
+    // Freezing the subtree must not bypass the unsettled sparse-gradient policy.
+    assert_eq!(
+        gradient_slot_with_selection(model, &[], &mut f.types, &f.names),
+        Err(ProjectionError::SparseGradientUnsettled {
+            path: vec![f.encoder, f.weight]
+        })
+    );
+    assert_eq!(
+        crate::companion_abi::gradient_slot_type_existing(model, &f.types, &f.names),
+        Err(ProjectionError::SparseGradientUnsettled {
+            path: vec![f.encoder, f.weight]
+        })
+    );
     // The schema alone still refuses the same leaf generically; the slot query names it.
     assert_eq!(
         RecordLeafSchema::extract(DefId(1), model, &f.types, &f.names),
