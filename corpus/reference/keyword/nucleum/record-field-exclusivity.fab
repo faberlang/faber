@@ -9,7 +9,7 @@ summary = "Kernel argument exclusivity across record fields: sibling fields of o
 syntax = "run(raw, mut p.a, mut p.b)"
 related = ["nucleum", "mutabilitas", "genus"]
 locale = "en"
-no_expected = "needs-device"
+no_expected = "prints-nothing"
 
 [case.expect]
 check_only = true

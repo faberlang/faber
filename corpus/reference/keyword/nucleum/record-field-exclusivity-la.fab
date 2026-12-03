@@ -9,7 +9,7 @@ summary = "Nuclei argumentorum exklusivitas per campos recordi (la): campos frat
 syntax = "curere(rudis, varia p.a, varia p.b)"
 related = ["nucleum", "mutabilitas", "genus"]
 locale = "la"
-no_expected = "needs-device"
+no_expected = "prints-nothing"
 
 [case.expect]
 check_only = true
