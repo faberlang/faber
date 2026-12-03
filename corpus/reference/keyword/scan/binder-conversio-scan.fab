@@ -53,6 +53,37 @@ test "scan converts integer binders before the prefix sum" {
     assert odd_result[[0]] ≡ 16777220.0
 }
 
+@ public
+kernel integer_prefixes_descending(tensor<i32, [4]> xs) → tensor<f32, [4]> {
+    return scan via sum from xs at [i] order desc thread lane let value ↦ f32 {
+        return value
+    }
+}
+
+test "descending scan converts integer binders before the prefix sum" {
+    let tensor<i32, [4]> xs ← [0, 0, 1, 16777217] ↦ tensor<i32, [4]>
+    let tensor<f32, [4]> result ← integer_prefixes_descending(xs)
+    assert result[[3]] ≡ 16777216.0
+    assert result[[2]] ≡ 16777216.0
+    assert result[[0]] ≡ 16777216.0
+}
+
+@ public
+kernel integer_prefixes_grouped(tensor<i32, [4]> xs) → tensor<f32, [4]> {
+    return scan via sum from xs at [i] per (i % 2) thread lane let value ↦ f32 {
+        return value
+    }
+}
+
+test "grouped scan converts integer binders before the prefix sum" {
+    let tensor<i32, [4]> xs ← [16777217, 16777219, 1, 1] ↦ tensor<i32, [4]>
+    let tensor<f32, [4]> result ← integer_prefixes_grouped(xs)
+    assert result[[0]] ≡ 16777216.0
+    assert result[[1]] ≡ 16777220.0
+    assert result[[2]] ≡ 16777216.0
+    assert result[[3]] ≡ 16777220.0
+}
+
 main {
     let tensor<f32, [4]> xs ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
     let tensor<i32, [4]> ints ← [1, 2, 3, 4] ↦ tensor<i32, [4]>
