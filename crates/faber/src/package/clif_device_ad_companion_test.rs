@@ -61,31 +61,13 @@ fn cross_package_ad_case() -> (std::path::PathBuf, Config) {
     (entry, config)
 }
 
-/// Parse one printed line: a scalar, or a bracketed list of numbers.
-fn printed_values(line: &str) -> Option<Vec<f64>> {
-    let body = line.trim();
-    if let Some(inner) = body
-        .strip_prefix('[')
-        .and_then(|rest| rest.strip_suffix(']'))
-    {
-        return inner.split(", ").map(|cell| cell.parse().ok()).collect();
-    }
-    body.parse().ok().map(|value| vec![value])
-}
-
-/// The corpus case's `+++ text stdout` lines, which record the host float rule: an `f32` tensor
-/// expression computes in `f64` and rounds once at its store.
-fn corpus_stdout(entry: &Path) -> Vec<Vec<f64>> {
+/// The corpus case's `+++ text stdout` lines, unchanged.
+fn corpus_stdout(entry: &Path) -> String {
     let text = std::fs::read_to_string(entry).expect("read cross-package-ad main.fab");
     let (_, block) = text
         .split_once("+++ text stdout\n")
         .expect("cross-package-ad main.fab has +++ text stdout section");
-    block
-        .lines()
-        .map(str::trim_end)
-        .filter(|line| !line.is_empty())
-        .map(|line| printed_values(line).expect("stdout oracle line parses"))
-        .collect()
+    block.to_owned()
 }
 
 #[test]
@@ -125,30 +107,9 @@ fn clif_jit_cross_package_ad_backward_executes() {
         .split_once(&format!("{END}\n"))
         .expect("program stdout end marker")
         .0;
-    let printed: Vec<(&str, Vec<f64>)> = program_stdout
-        .lines()
-        .map(|line| {
-            (
-                line,
-                printed_values(line).expect("unexpected program stdout line"),
-            )
-        })
-        .collect();
-    let expected = corpus_stdout(&entry);
-    assert_eq!(printed.len(), expected.len(), "printed lines: {stdout:?}");
-    // Only the two known x-gradient cells still need a tolerance.  Require exact
-    // printed values everywhere else so new rounding discrepancies are caught.
-    for (line_index, ((line, actual), wanted)) in printed.iter().zip(&expected).enumerate() {
-        assert_eq!(actual.len(), wanted.len(), "line shape: {line:?}");
-        for (cell_index, (a, w)) in actual.iter().zip(wanted).enumerate() {
-            if line_index == 1 && (cell_index == 2 || cell_index == 3) {
-                assert!(
-                    (a - w).abs() <= 1e-6,
-                    "clif-jit printed {a} against oracle {w} in line {line:?}"
-                );
-            } else {
-                assert_eq!(a, w, "line {line_index}, cell {cell_index}: {line:?}");
-            }
-        }
-    }
+    assert_eq!(
+        program_stdout,
+        corpus_stdout(&entry),
+        "program stdout: {stdout:?}"
+    );
 }

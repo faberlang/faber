@@ -933,6 +933,10 @@ impl FunctionLower<'_, '_> {
         })?;
         let symbol = tensor_lift_symbol(&call.intrinsic, op_code);
         let complex_operand = args.iter().try_fold(false, |found, operand| {
+            // A bare literal has no static type of its own; it is never a complex tensor.
+            if matches!(operand, MirOperand::Constant(_)) {
+                return Ok::<_, Decline>(found);
+            }
             let ty = self.operand_type(operand)?.semantic_id();
             let types = self.state.input.types;
             let element = match resolve(types, ty) {
