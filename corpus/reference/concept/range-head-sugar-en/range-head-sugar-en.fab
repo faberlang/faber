@@ -277,6 +277,18 @@ main {
     print reduce via count exclusive zero_bound step 2
     print reduce via count inclusive zero_bound step 2
 
+    print "bodyless negative identities"
+    print reduce via sum exclusive negative_bound step 2
+    print reduce via sum inclusive negative_bound step 2
+    print reduce via product exclusive negative_bound step 2
+    print reduce via product inclusive negative_bound step 2
+    print reduce via count exclusive negative_bound step 2
+    print reduce via count inclusive negative_bound step 2
+    print reduce via max exclusive negative_bound step 2
+    print reduce via max inclusive negative_bound step 2
+    print reduce via min exclusive negative_bound step 2
+    print reduce via min inclusive negative_bound step 2
+
     print "empty reduction body identities"
     print reduce via product inclusive negative_bound let k {
         return k + 1
@@ -425,6 +437,17 @@ none
 0
 0
 1
+bodyless negative identities
+0
+0
+1
+1
+0
+0
+none
+none
+none
+none
 empty reduction body identities
 1
 0
