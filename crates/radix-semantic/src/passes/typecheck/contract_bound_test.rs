@@ -174,3 +174,77 @@ fn interface_assoc_size_collection_preserves_order_and_deduplicates() {
     assert_eq!(checker.interface_sizes.get(&ids[0]), Some(&vec![n, m]));
     assert_eq!(checker.interface_sizes.get(&ids[1]), Some(&vec![]));
 }
+
+#[test]
+fn contract_bound_receiver_is_independent_of_contract_type_argument() {
+    use radix_hir::{HirItemKind, HirTypeParamConstraint};
+    use radix_types::{Primitive, Type};
+
+    let source = "\
+implendum Comparabile<T> { functio confer(T alius) → numerus }
+\
+genus Arca implet Comparabile<numerus> {
+    functio confer(numerus alius) → numerus { redde alius }
+}
+\
+functio f<U implet Comparabile<numerus>>(U a) → numerus { redde a.confer(1) }
+";
+    let fixture = test_support::analyze_ok_la(source);
+    let module = fixture.hir.as_ref().expect("analyzed HIR");
+    let types = &fixture.types;
+    let function = module
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Function(function) => Some(function),
+            _ => None,
+        })
+        .unwrap();
+    let HirTypeParamConstraint::Implements(bounds) = &function.type_params[0].constraint else {
+        panic!("expected contract bound");
+    };
+    assert_eq!(bounds.len(), 1);
+    assert_eq!(bounds[0].args.len(), 1);
+    assert_eq!(
+        types.get(bounds[0].args[0]),
+        &Type::Primitive(Primitive::Int)
+    );
+    assert_eq!(
+        types.get(function.params[0].ty),
+        &Type::Param(function.type_params[0].name)
+    );
+    assert_ne!(function.params[0].ty, bounds[0].args[0]);
+}
+
+#[test]
+fn contract_bound_receiver_exists_without_contract_type_arguments() {
+    use radix_hir::{HirItemKind, HirTypeParamConstraint};
+    use radix_types::Type;
+
+    let source = "\
+implendum Nominatum { functio nomen() → numerus }
+\
+genus Arca implet Nominatum { functio nomen() → numerus { redde 1 } }
+\
+functio f<U implet Nominatum>(U a) → numerus { redde a.nomen() }
+";
+    let fixture = test_support::analyze_ok_la(source);
+    let module = fixture.hir.as_ref().expect("analyzed HIR");
+    let function = module
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Function(function) => Some(function),
+            _ => None,
+        })
+        .unwrap();
+    let HirTypeParamConstraint::Implements(bounds) = &function.type_params[0].constraint else {
+        panic!("expected contract bound");
+    };
+    assert_eq!(bounds.len(), 1);
+    assert!(bounds[0].args.is_empty());
+    assert_eq!(
+        fixture.types.get(function.params[0].ty),
+        &Type::Param(function.type_params[0].name)
+    );
+}
