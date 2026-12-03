@@ -1,9 +1,10 @@
 //! D17.8 (fi6c) emission pins: an unhandled failable call directly in `main`
 //! is a panic on every HIR backend that runs programs; the same call inside a
 //! handler still propagates or recovers, and a failable call in a helper is
-//! still `SEM011:failable_call_requires_handler`.
+//! still refused by name (`E1137` `FailableCallRequiresHandler`).
 
 use crate::codegen::Target;
+use crate::diagnostics::DiagnosticId;
 use crate::driver::{Config, ModuleCompileRequest, Session};
 
 const DECLS: &str = r#"
@@ -169,10 +170,10 @@ incipit { nota helper() }
         let result = compile(target, &format!("{DECLS}{helper}"));
         assert!(!result.success(), "{target} must reject a failable call in a helper");
         assert!(
-            result
-                .diagnostics
-                .iter()
-                .any(|diagnostic| format!("{diagnostic:?}").contains("failable_call_requires_handler")),
+            result.diagnostics.iter().any(|diagnostic| {
+                diagnostic.code == Some("E1137")
+                    && diagnostic.diagnostic_id == Some(DiagnosticId::FailableCallRequiresHandler)
+            }),
             "{target}: {:?}",
             result.diagnostics
         );
@@ -197,7 +198,8 @@ incipit {
 "#;
     let code = emit(Target::HirSwift, source);
     assert!(code.contains("faberTryBang { try guarded(value: 2) }"), "{code}");
-    // The thrown error's message reaches the runner's `abort:` line.
-    assert!(code.contains("faberAbort(FaberRuntimeError.message(from: error))"), "{code}");
+    // The thrown error's message reaches the runner's fail line, which exits
+    // with the unhandled-abort status 70.
+    assert!(code.contains("faberFail(FaberRuntimeError.message(from: error), 70)"), "{code}");
     assert!(!code.contains("try!"), "{code}");
 }
