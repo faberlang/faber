@@ -130,3 +130,216 @@ fn package_intersection_bound_reference_instantiation() {
     let context = context.with_types(&types);
     radix_mir::validate::validate_program(&program, &context).expect("instantiated MIR validates");
 }
+
+/// Lower the imported fixture through parsing and analysis and retain its source-less site.
+#[test]
+fn imported_map_policy_helper_specializes_in_package() {
+    use radix_hir::LibraryRegistry;
+    use radix_runtime_contract::display_tokens::DisplayTokens;
+    use radix_semantic::locale::{LocalePack, workspace_locale_pack_path};
+    use radix_semantic::{
+        FunctionFactTable, PassConfig, QualifiedIdentityTable, ResolvedUseIndex, capability::FunctionProvenanceTable,
+    };
+    use radix_target::Target;
+    let case = include_str!("../../../../corpus/behavior/generic-params/imported-policy-in-map-helper/math.fab");
+    let source = case.split_once("+++ faber\n").unwrap().1;
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).expect("load English locale pack");
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+    assert!(parsed.errors.is_empty(), "source parse failed: {:?}", parsed.errors);
+    let program = parsed.program.as_ref().expect("parsed source");
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(program, &config, &mut parsed.interner);
+    assert!(analysis.success(), "semantic analysis failed: {:?}", analysis.diagnostics);
+    let hir = analysis.hir.as_ref().expect("analyzed HIR");
+    let libraries = LibraryRegistry::default();
+    let function_facts = FunctionFactTable::default();
+    let resolved_uses = ResolvedUseIndex::default();
+    let qualified_identities = QualifiedIdentityTable::default();
+    let provenance = FunctionProvenanceTable::default();
+    let display_tokens = DisplayTokens::latin();
+    let view = AnalyzedModuleApplicationView {
+        stamp: radix_semantic::analyzed_application::AnalysisStamp::from_persisted(1),
+        hir,
+        types: &analysis.types,
+        shape_obligations: &analysis.shape_obligations,
+        kernel_requirements: &analysis.kernel_requirements,
+        kernel_eligibility: &analysis.kernel_eligibility,
+        tensor_edge_policies: &analysis.tensor_edge_policies,
+        resolver: &analysis.resolver,
+        annotation_contracts: &analysis.annotation_contracts,
+        libraries: &libraries,
+        function_facts: &function_facts,
+        resolved_uses: &resolved_uses,
+        qualified_identities: &qualified_identities,
+        package_import_identities: None,
+        provenance: &provenance,
+        radix_lanes: &analysis.radix_lanes,
+        gpu_builtins: &analysis.gpu_builtins,
+        cli_program: None,
+        display_tokens: &display_tokens,
+        interner: &parsed.interner,
+    };
+    let lowered = lower_analyzed_unit(view, MirLoweringOptions { infer_kernel_helpers: true, ..Default::default() })
+        .unwrap_or_else(|errors| panic!("policy helper failed to lower: {errors:?}"));
+    let sites = &lowered
+        .tensor_edge_policy_metadata
+        .generic_tensor_policy_helpers;
+    assert_eq!(sites.len(), 1, "the map callback must export one deferred site");
+    assert_eq!(sites[0].op, MirTensorPolicyOp::SoftmaxMask);
+    assert!(lowered.generic_templates.iter().any(|template| template.blocks.iter().any(|block| {
+        block.statements.iter().any(|statement| {
+            matches!(&statement.kind, MirStatementKind::Call { callee: MirCallee::Function(id), .. } if *id == sites[0].helper)
+        })
+    })), "the generic template must directly call the synthetic helper");
+    let helper = lowered
+        .validated
+        .program()
+        .functions
+        .iter()
+        .find(|f| f.id == sites[0].helper)
+        .unwrap();
+    assert!(helper.source.is_none(), "the policy site must belong to the synthetic callback");
+
+    // Drive package instantiation with definition calls, as produced for imported templates.
+    // The template and callback themselves come from the parsed library fixture above.
+    let template = lowered
+        .generic_templates
+        .iter()
+        .find(|template| {
+            template.blocks.iter().any(|block| {
+                block.statements.iter().any(|statement| matches!(
+            &statement.kind, MirStatementKind::Call { callee: MirCallee::Function(id), .. } if *id == sites[0].helper
+        ))
+            })
+        })
+        .unwrap();
+    let (helper_block, helper_statement) = template
+        .blocks
+        .iter()
+        .enumerate()
+        .find_map(|(block_index, block)| {
+            block.statements.iter().position(|statement| matches!(
+            &statement.kind, MirStatementKind::Call { callee: MirCallee::Function(id), .. } if *id == sites[0].helper
+        )).map(|statement_index| (block_index, statement_index))
+        })
+        .unwrap();
+    let source = template.source.unwrap();
+    let mut interner = lowered.interner.clone();
+    let (mut program, context) = lowered.validated.into_parts();
+    let mut types = TypeTable::from_snapshot(context.types.snapshot()).unwrap();
+    let mut caller = template.clone();
+    caller.id = MirFunctionId(10000);
+    caller.source = None;
+    caller.blocks.truncate(1);
+    caller.blocks[0].statements.clear();
+    let destination = radix_mir::MirTempId(caller.temps.iter().map(|temp| temp.id.0).max().unwrap_or(0) + 1);
+    caller
+        .temps
+        .push(radix_mir::MirTemp { id: destination, ty: caller.return_ty, span: caller.span });
+    let args = caller
+        .params
+        .iter()
+        .map(|param| radix_mir::MirOperand::Place(radix_mir::MirPlace::local(param.local)))
+        .collect::<Vec<_>>();
+    caller.blocks[0].terminator.kind = MirTerminatorKind::Return(Some(radix_mir::MirOperand::Temp(destination)));
+    for word in ["full", "causal"] {
+        interner.intern(word);
+        let marker = interner.intern(&radix_types::spell_explicit_policy(word));
+        let policy = MirType::semantic(types.intern(Type::Param(marker)));
+        caller.blocks[0].statements.push(radix_mir::MirStatement {
+            kind: MirStatementKind::Call {
+                destination: Some(radix_mir::MirPlace::temp(destination)),
+                callee: MirCallee::Definition { source, type_args: vec![policy] },
+                args: args.clone(),
+            },
+            span: caller.span,
+        });
+    }
+    program.functions.push(caller);
+    let (instances, _) = package_instantiate::instantiate_merged_generic_calls_with_tensor_edge_policy(
+        &mut program,
+        &lowered.generic_templates,
+        &lowered.generic_params,
+        &mut types,
+        &interner,
+        None,
+        &mut Default::default(),
+        &package_instantiate::ImportedDeviceIndex::default(),
+        &HashMap::new(),
+        &Default::default(),
+        &lowered.tensor_edge_policy_metadata,
+        true,
+    )
+    .expect("package instantiation must resolve both policies");
+    let context = context.with_types(&types);
+    radix_mir::validate::validate_program(&program, &context).expect("package-instantiated MIR validates");
+    assert_eq!(instances.len(), 2);
+    for (word, expected) in [
+        ("full", radix_mir::MirCollectionOp::TensorSoftmax),
+        ("causal", radix_mir::MirCollectionOp::TensorCausalMaskedSoftmax),
+    ] {
+        let instance = instances
+            .iter()
+            .find(|instance| {
+                instance.key.source == source
+                    && instance
+                        .key
+                        .policy_args
+                        .iter()
+                        .any(|sym| interner.resolve(*sym) == word)
+            })
+            .expect("concrete policy instance");
+        let caller = program
+            .functions
+            .iter()
+            .find(|function| function.id == MirFunctionId(10000))
+            .unwrap();
+        assert!(caller.blocks[0].statements.iter().any(|statement| matches!(
+            &statement.kind, MirStatementKind::Call { callee: MirCallee::Function(id), .. } if *id == instance.function
+        )), "consumer call must be rewritten to the {word} instance");
+        let parent = program
+            .functions
+            .iter()
+            .find(|function| function.id == instance.function)
+            .unwrap();
+        let MirStatementKind::Call { callee: MirCallee::Function(helper_id), .. } =
+            &parent.blocks[helper_block].statements[helper_statement].kind
+        else {
+            panic!("instance must call its specialized helper");
+        };
+        let helper_id = *helper_id;
+        assert_ne!(helper_id, sites[0].helper, "the generic helper must be cloned");
+        let helper = program
+            .functions
+            .iter()
+            .find(|function| function.id == helper_id)
+            .unwrap();
+        assert!(helper.source.is_none());
+        let operation = helper
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .find_map(|statement| match &statement.kind {
+                MirStatementKind::RuntimeCall { destination: Some(destination), call }
+                    if *destination == radix_mir::MirPlace::temp(sites[0].destination) =>
+                {
+                    match call.intrinsic {
+                        MirIntrinsic::Collection(op)
+                            if matches!(
+                                op,
+                                radix_mir::MirCollectionOp::TensorSoftmax
+                                    | radix_mir::MirCollectionOp::TensorCausalMaskedSoftmax
+                            ) =>
+                        {
+                            Some(op)
+                        }
+                        _ => None,
+                    }
+                }
+                _ => None,
+            })
+            .expect("specialized helper contains softmax");
+        assert_eq!(operation, expected, "{word} helper selects its policy operation");
+    }
+}
