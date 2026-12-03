@@ -22,7 +22,10 @@ const CONTEXTUAL_SUMMA_KEYWORDS: &[&str] = &["summa", "filum"];
 const TRANSLATED_KEPT_IDENTITY: &[&str] = &[
     "cli",
     "cursor",
-    "scan",  // English keywords.
+    "scan", // English keywords.
+    "target",
+    "field", // The `@ annotation` attachment-slot key and target words are
+    // English terms kept as identity rows in every pack (ruling #8940).
     "radix", // The project's own name, kept by default.
     "faber", // The language's own name, kept by default.
     "ascii",

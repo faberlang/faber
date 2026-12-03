@@ -3481,6 +3481,9 @@ genus DefaultTag { }
 @ publica
 @ annotatio { target = functio }
 genus FunctionTag { }
+@ publica
+@ annotatio { target = nescio }
+genus UnreadableTag { }
 "#,
         Some(&la_locale_pack()),
     )
@@ -3490,6 +3493,9 @@ genus FunctionTag { }
         ("FieldTag", "field"),
         ("DefaultTag", "functio"),
         ("FunctionTag", "functio"),
+        // A braced value the shared decoder cannot read keeps the `functio`
+        // default; the semantic walk reports the unknown target separately.
+        ("UnreadableTag", "functio"),
     ] {
         let crate::file_interface::FileExportKind::Struct(export) = &interface.exports[name].kind else {
             panic!("expected struct export for {name}");

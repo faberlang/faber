@@ -33,7 +33,8 @@ use super::{ParseError, ParseErrorKind, Parser};
 use radix_diagnostics::DiagnosticId;
 use radix_lexer::{
     KeywordKind, KeywordOwner, KeywordScope, KeywordSurfaceMode, Span, TokenKind,
-    keyword_allowed_as_ident, keyword_spelling_for_token, lookup_keyword_spec,
+    keyword_allowed_as_ident, keyword_spelling_for_token, lookup_foreign_annotation_field_surface,
+    lookup_foreign_annotation_surface, lookup_keyword_spec,
 };
 #[allow(clippy::wildcard_imports)]
 use radix_syntax::*;
@@ -4116,7 +4117,7 @@ impl Parser {
         let mut fields = Vec::new();
         while !self.check(&TokenKind::RBrace) && !self.is_at_end() {
             let field_start = self.current_span();
-            let field_name = self.parse_annotation_field_name()?;
+            let field_name = self.parse_annotation_field_name(family)?;
             let field_key = AnnotationFieldKey::from_symbol(field_name.name, &self.interner);
             self.expect_issue(&TokenKind::Eq, DiagnosticId::AnnotationFieldValueSeparator)?;
 
@@ -4175,6 +4176,11 @@ impl Parser {
     /// string-started values are rejected. This gives schema consumers an attachment
     /// target without treating a keyword as an ordinary expression. Unknown target names are
     /// not rejected here; only tokens outside these shapes return `annotatio_unknown_target`.
+    ///
+    /// The word is locale-sealed: a spelling that resolves to a keyword identity under any
+    /// surface (pack claim, registry row, foreign attachment table) but differs from the active
+    /// spelling reports `wrong_locale_annotation_field`, while the active `functio`/`field`
+    /// spellings intern their canonical identity for the shared decoder.
     fn parse_annotation_target_value(&mut self) -> Result<AnnotationFieldValue, ParseError> {
         if self.check_keyword_ident(TokenKind::Functio) {
             let span = self.peek().span;
@@ -4193,9 +4199,47 @@ impl Parser {
             TokenKind::Ident(_) | TokenKind::Underscore(_)
         ) {
             let name = self.parse_ident()?;
+            let name = self.sealed_annotation_target_ident(name)?;
             return Ok(self.named_type_annotation_value(name));
         }
         Err(self.invalid_annotation_error(DiagnosticId::ParseAnnotatioUnknownTarget))
+    }
+
+    /// Seal one authored `annotatio.target` word against the active reader surface.
+    ///
+    /// The resolution chain is the pack claim, then the registry spec (an undeclared
+    /// Latin spelling under a translated pack), then the foreign attachment-surface table
+    /// (an undeclared non-Latin spelling under `la`); a claim that yields no keyword id
+    /// falls through to the later stages. A word no stage recognizes stays pass-through for
+    /// the later `annotatio_unknown_target` refusal. Only the real attachment targets
+    /// `functio`/`field` intern their canonical identity when the authored spelling matches;
+    /// every other keyword stays authored so both locales refuse it identically.
+    fn sealed_annotation_target_ident(&mut self, name: Ident) -> Result<Ident, ParseError> {
+        let authored = self.interner.resolve(name.name).to_owned();
+        let Some(id) = self
+            .keyword_claim_id_for_text(&authored)
+            .or_else(|| lookup_keyword_spec(&authored).map(|spec| spec.id))
+            .or_else(|| lookup_foreign_annotation_surface(&authored))
+        else {
+            return Ok(name);
+        };
+        let expected = self.keyword_surface(id);
+        if expected != authored {
+            return Err(ParseError::from_id(
+                DiagnosticId::WrongLocaleAnnotationField,
+                ParseErrorKind::AnnotationInvalid,
+                name.span,
+            )
+            .with_arg("field", authored)
+            .with_arg("expected", expected));
+        }
+        if matches!(
+            id,
+            radix_lexer::KeywordId::Functio | radix_lexer::KeywordId::Field
+        ) {
+            return Ok(self.keyword_ident_id(id, name.span));
+        }
+        Ok(name)
     }
 
     /// Wrap a bare annotation value as a nonnullable named type with no mode or arguments.
@@ -4666,7 +4710,7 @@ impl Parser {
         )?;
 
         if !self.check(&TokenKind::RBrace) && !self.is_at_end() {
-            let field_name = self.parse_annotation_field_name()?;
+            let field_name = self.parse_annotation_field_name(Some(AnnotationFamily::Kernel))?;
             let field_name_str = self.interner.resolve(field_name.name).to_owned();
             if field_name_str == "fragment" {
                 return Err(self.retired_kernel_fragment_error(field_name.span));
@@ -4760,17 +4804,45 @@ impl Parser {
 
     /// Read a record key, canonicalizing claimed pack spellings and preserving unknown names.
     /// Canonical symbols enable family/key routing; the span still identifies the authored key.
-    fn parse_annotation_field_name(&mut self) -> Result<Ident, ParseError> {
+    ///
+    /// Compiler-owned families (`family.is_some()`) seal their keys: an authored spelling
+    /// that resolves to a registered field key but differs from the active surface word is a
+    /// wrong-locale key, reported before any family-specific retired or removed-key
+    /// diagnostic (wrong-locale wins by design). User-defined contract records keep the
+    /// full identifier space, so their declared field names are never locale items.
+    fn parse_annotation_field_name(
+        &mut self,
+        family: Option<AnnotationFamily>,
+    ) -> Result<Ident, ParseError> {
         let token = self.advance();
         let span = token.span;
         match token.kind {
             TokenKind::Ident(sym) | TokenKind::Underscore(sym) => {
+                if family.is_none() {
+                    return Ok(Ident { name: sym, span });
+                }
                 // Surface → Latin so braced field keys accept pack spellings
                 // (`short` → `brevis`) while the syntax record keeps canonical field names.
                 // Declared rows canonicalize; undeclared spellings (including
                 // Latin under a non-`la` pack) stay as authored.
                 let source = self.interner.resolve(sym);
                 let latin = self.keyword_claim_key(sym).unwrap_or(source).to_owned();
+                if family.is_some()
+                    && let Some(id) = AnnotationFieldKey::from_canonical_name(&latin)
+                        .and_then(|key| key.keyword_id())
+                        .or_else(|| lookup_foreign_annotation_field_surface(source))
+                {
+                    let expected = self.keyword_surface(id);
+                    if expected != source {
+                        return Err(ParseError::from_id(
+                            DiagnosticId::WrongLocaleAnnotationField,
+                            ParseErrorKind::AnnotationInvalid,
+                            span,
+                        )
+                        .with_arg("field", source)
+                        .with_arg("expected", expected));
+                    }
+                }
                 Ok(self.keyword_ident(&latin, span))
             }
             TokenKind::Ceteri => Ok(self.keyword_ident_id(radix_lexer::KeywordId::Ceteri, span)),

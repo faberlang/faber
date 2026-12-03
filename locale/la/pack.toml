@@ -8040,3 +8040,7 @@ help = "visum in vinculo referentiae locali tene pro eo servando"
 [diagnostics.E1833]
 message = "sectio IR expressionis symbolicae vacua est"
 help = "adde IR expressionis symbolicae sectioni"
+
+[diagnostics.E1834]
+message = "campus annotationis `{field}` in hac superficie lectoris declaratus non est"
+help = "utere `{expected}` pro lingua lectoris huius fasciculi"

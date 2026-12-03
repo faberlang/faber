@@ -97,6 +97,10 @@ const EN_KEPT_IDENTITY: &[&str] = &[
     "lane",
     "scan",
     "bits",
+    // keywords — the `@ annotation` attachment-slot key and target words are
+    // English terms kept as identity rows in every pack (ruling #8940).
+    "target",
+    "field",
     // keywords — proper names; the language and compiler spellings, kept by default.
     "radix",
     "faber",

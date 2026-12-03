@@ -7565,6 +7565,10 @@ help = "请将视图保留在局部引用绑定中，而不是存储它"
 message = "S 表达式 IR 节为空"
 help = "向该节添加 S 表达式 IR"
 
+[diagnostics.E1834]
+message = "注解字段 `{field}` 未在当前读取器语法面上声明"
+help = "对于此文件的读取器语言环境，请使用 `{expected}`"
+
 [diagnostics.I0001]
 message = "内核 `{kernel}` 在 {device} 设备上串行运行"
 help = "无需操作；如需并发运行各个通道，请选择并行设备或移除串行依赖"

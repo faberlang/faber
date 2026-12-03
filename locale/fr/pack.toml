@@ -7738,6 +7738,10 @@ help = "conservez la vue dans une liaison de référence locale au lieu de la st
 message = "la section IR en expressions symboliques est vide"
 help = "ajoutez de l’IR en expressions symboliques à la section"
 
+[diagnostics.E1834]
+message = "le champ d'annotation `{field}` n'est pas déclaré pour cette surface de lecture"
+help = "utilisez `{expected}` pour la locale de lecture de ce fichier"
+
 [diagnostics.I0001]
 message = "le noyau `{kernel}` s'exécute de manière sérialisée sur le périphérique {device}"
 help = "aucune action requise ; sélectionnez un périphérique parallèle ou supprimez les dépendances sérielles pour exécuter les voies simultanément"

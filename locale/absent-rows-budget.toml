@@ -220,6 +220,8 @@
 # E1831: ambiguous tight-minus after prefix math word message and help.
 # W0066: discarded pure expression statement warning message and help.
 # 2026-12-03: retired all remaining absent-row debt across all 11 translated packs (#7987).
+# 2026-12-03: E1834 (WrongLocaleAnnotationField) landed translated in all 13
+# packs, so the zero budgets are unchanged.
 [budget]
 ar = 0
 hi = 0

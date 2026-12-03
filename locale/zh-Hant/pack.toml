@@ -7565,6 +7565,10 @@ help = "請將視圖保留在區域參照繫結中，而不是儲存它"
 message = "S 表達式 IR 節為空"
 help = "向該節新增 S 表達式 IR"
 
+[diagnostics.E1834]
+message = "註記欄位 `{field}` 未宣告於此讀取器語法介面上"
+help = "請依此檔案的讀取器語系使用 `{expected}`"
+
 [diagnostics.I0001]
 message = "核心 `{kernel}` 在 {device} 裝置上循序執行"
 help = "無需採取行動；若需並行執行通道，請選擇平行裝置或移除循序相依性"

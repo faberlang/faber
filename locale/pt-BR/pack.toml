@@ -7738,6 +7738,10 @@ help = "mantenha a visão em uma associação de referência local em vez de arm
 message = "a seção de IR de expressões simbólicas está vazia"
 help = "adicione IR de expressões simbólicas à seção"
 
+[diagnostics.E1834]
+message = "o campo de anotação `{field}` não está declarado nesta superfície de leitura"
+help = "use `{expected}` para a localidade de leitura deste arquivo"
+
 [diagnostics.I0001]
 message = "o kernel `{kernel}` executa de forma serializada no dispositivo {device}"
 help = "nenhuma ação necessária; selecione um dispositivo paralelo ou remova dependências seriais para executar as lanes simultaneamente"

@@ -4904,3 +4904,33 @@ fn annotation_foreign_functio_surfaces_match_installed_packs() {
     assert_eq!(lookup_foreign_annotation_surface("functio"), None);
     assert_eq!(lookup_foreign_annotation_surface("field"), None);
 }
+
+#[test]
+fn annotation_foreign_field_surfaces_match_installed_packs() {
+    use radix_lexer::{FOREIGN_ANNOTATION_FIELD_SURFACES, lookup_foreign_annotation_field_surface};
+    use radix_syntax::AnnotationFieldKey;
+
+    let mut actual = BTreeSet::new();
+    for locale in crate::locale::installed_locale_registry().all_ids() {
+        let pack = owned_pack(locale);
+        for key in AnnotationFieldKey::ALL {
+            if let Some(id) = key.keyword_id()
+                && let Some(row) = pack.keywords.get(id.canonical_key())
+                && row.canonical != id.canonical_key()
+            {
+                actual.insert((row.canonical.clone(), id.canonical_key()));
+            }
+        }
+    }
+    let expected: BTreeSet<_> = FOREIGN_ANNOTATION_FIELD_SURFACES
+        .iter()
+        .map(|&(surface, id)| (surface.to_owned(), id.canonical_key()))
+        .collect();
+    assert_eq!(actual, expected);
+    for (surface, id) in actual {
+        assert_eq!(
+            lookup_foreign_annotation_field_surface(&surface).map(|id| id.canonical_key()),
+            Some(id)
+        );
+    }
+}

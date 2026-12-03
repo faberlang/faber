@@ -7565,6 +7565,10 @@ help = "hãy giữ khung nhìn trong liên kết tham chiếu cục bộ thay v�
 message = "phần IR biểu thức ký hiệu đang trống"
 help = "thêm IR biểu thức ký hiệu vào phần này"
 
+[diagnostics.E1834]
+message = "trường chú thích `{field}` không được khai báo trên bề mặt đọc này"
+help = "hãy dùng `{expected}` cho ngôn ngữ đọc của tệp này"
+
 [diagnostics.I0001]
 message = "kernel `{kernel}` chạy tuần tự trên thiết bị {device}"
 help = "không cần thao tác gì; hãy chọn thiết bị song song hoặc loại bỏ các phụ thuộc tuần tự để chạy các lane đồng thời"

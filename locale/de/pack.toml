@@ -7738,6 +7738,10 @@ help = "behalte die Ansicht in einer lokalen Referenzbindung, statt sie zu speic
 message = "s-expression-IR-Abschnitt ist leer"
 help = "füge dem Abschnitt S-expression-IR hinzu"
 
+[diagnostics.E1834]
+message = "Das Annotationsfeld `{field}` ist auf dieser Reader-Oberfläche nicht deklariert"
+help = "`{expected}` für die Reader-Locale dieser Datei verwenden"
+
 [diagnostics.I0001]
 message = "Kernel `{kernel}` läuft serialisiert auf dem Gerät {device}"
 help = "keine Maßnahme erforderlich; wähle ein paralleles Gerät oder entferne serielle Abhängigkeiten, um Lanes nebenläufig auszuführen"

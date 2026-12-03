@@ -6,6 +6,9 @@
 
 use crate::{ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
+use radix_syntax::{
+    AnnotationFieldKey, AnnotationFieldValue, AnnotationKind, StmtKind, TypeExprKind,
+};
 
 struct EnAnnotationPack;
 
@@ -21,6 +24,9 @@ impl KeywordPack for EnAnnotationPack {
     fn keyword_latin_key(&self, text: &str) -> Option<&str> {
         match text {
             "fn" => Some("functio"),
+            "name" => Some("nomen"),
+            "short" => Some("brevis"),
+            "class" => Some("genus"),
             "const" => Some("fixum"),
             "let" => Some("sit"),
             "kernel" => Some("nucleum"),
@@ -32,12 +38,18 @@ impl KeywordPack for EnAnnotationPack {
             "public" => Some("publica"),
             "true" => Some("verum"),
             "false" => Some("falsum"),
+            "target" => Some("target"),
+            "field" => Some("field"),
             _ => None,
         }
     }
 
     fn keyword_spelling(&self, latin_key: &str) -> Option<&str> {
         match latin_key {
+            "functio" => Some("fn"),
+            "nomen" => Some("name"),
+            "brevis" => Some("short"),
+            "genus" => Some("class"),
             "nucleum" => Some("kernel"),
             "annotatio" => Some("annotation"),
             "versio" => Some("version"),
@@ -45,6 +57,8 @@ impl KeywordPack for EnAnnotationPack {
             "fragment" => Some("fragment"),
             "lane" => Some("lane"),
             "publica" => Some("public"),
+            "target" => Some("target"),
+            "field" => Some("field"),
             _ => None,
         }
     }
@@ -76,6 +90,40 @@ fn assert_wrong_locale_annotation(source: &str, expected: &str) {
                 result.errors
             )
         });
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|arg| arg.name == "expected" && arg.value == expected),
+        "expected reader spelling {expected:?}, got {:?}",
+        error.args
+    );
+}
+
+/// Assert one `wrong_locale_annotation_field` error carrying the authored `field`
+/// word and the active-surface `expected` word, for both sealed keys and target values.
+fn assert_wrong_locale_annotation_field(result: &ParseResult, field: &str, expected: &str) {
+    let error = result
+        .errors
+        .iter()
+        .find(|error| {
+            error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WrongLocaleAnnotationField)
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "expected wrong-locale annotation field error for {field:?}, got {:?}",
+                result.errors
+            )
+        });
+    assert_eq!(error.kind, crate::ParseErrorKind::AnnotationInvalid);
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|arg| arg.name == "field" && arg.value == field),
+        "expected authored field word {field:?}, got {:?}",
+        error.args
+    );
     assert!(
         error
             .args
@@ -283,4 +331,125 @@ fn attachment_target_strings_are_rejected_but_user_payloads_remain_strings() {
     assert!(result.success(), "{:?}", result.errors);
     let contract = parse_en("@ contract { target = \"evm\" }\nclass Arithmetic { }\n");
     assert!(contract.success(), "{:?}", contract.errors);
+}
+
+#[test]
+fn en_annotation_attachment_target_words_are_locale_sealed() {
+    // The active spellings parse and keep the canonical identity for the shared decoder.
+    assert!(parse_en("@ annotation { target = fn }\nclass Meta { }\n").success());
+    assert!(parse_en("@ annotation { target = field }\nclass Meta { }\n").success());
+    // The Latin target word under the en surface is a wrong-locale field value.
+    assert_wrong_locale_annotation_field(
+        &parse_en("@ annotation { target = functio }\nclass Meta { }\n"),
+        "functio",
+        "fn",
+    );
+    // A foreign spelling from the attachment-surface table is refused the same way.
+    assert_wrong_locale_annotation_field(
+        &parse_en("@ annotation { target = función }\nclass Meta { }\n"),
+        "función",
+        "fn",
+    );
+}
+
+#[test]
+fn la_annotation_attachment_target_words_are_locale_sealed() {
+    // Registry-direct (la) accepts the canonical Latin word and the identity `field` word.
+    assert!(
+        parse(radix_lexer::lex(
+            "@ annotatio { target = functio }\ngenus Meta { }\n"
+        ))
+        .success()
+    );
+    assert!(
+        parse(radix_lexer::lex(
+            "@ annotatio { target = field }\ngenus Meta { }\n"
+        ))
+        .success()
+    );
+    // The en spelling is a wrong-locale field value on the Latin surface.
+    assert_wrong_locale_annotation_field(
+        &parse(radix_lexer::lex(
+            "@ annotatio { target = fn }\ngenus Meta { }\n",
+        )),
+        "fn",
+        "functio",
+    );
+    // Retired string-literal targets stay refused on the Latin surface too.
+    let string_target = parse(radix_lexer::lex(
+        "@ annotatio { target = \"fn\" }\ngenus Meta { }\n",
+    ));
+    assert!(
+        string_target.errors.iter().any(|error| error.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::ParseAnnotatioUnknownTarget)),
+        "{:?}",
+        string_target.errors
+    );
+}
+
+#[test]
+fn en_annotation_field_keys_are_locale_sealed() {
+    // The en key spelling canonicalizes and parses.
+    assert!(parse_en("@ annotation { name = \"wire\" }\nclass Meta { }\n").success());
+    // The Latin key spelling under a compiler-owned family is a wrong-locale key.
+    assert_wrong_locale_annotation_field(
+        &parse_en("@ annotation { nomen = 1 }\nclass Meta { }\n"),
+        "nomen",
+        "name",
+    );
+    assert_wrong_locale_annotation_field(
+        &parse_en("@ annotation { nombre = 1 }\nclass Meta { }\n"),
+        "nombre",
+        "name",
+    );
+    assert_wrong_locale_annotation_field(
+        &parse_en("@ annotation { corto = 1 }\nclass Meta { }\n"),
+        "corto",
+        "short",
+    );
+    // User-defined contract keys retain authored symbols, even when claimed by the pack.
+    for spelling in ["name", "nomen", "nombre"] {
+        let source = format!("@ MyAnnot {{ {spelling} = 1 }}\nfn probe() {{ }}\n");
+        let result = parse_en(&source);
+        assert!(result.success(), "{:?}", result.errors);
+        let annotation = &result.program.as_ref().expect("program").statements[0].annotations[0];
+        let AnnotationKind::Braced(braced) = &annotation.kind else {
+            panic!("expected braced annotation");
+        };
+        assert_eq!(
+            result.interner.resolve(braced.fields[0].name.name),
+            spelling
+        );
+    }
+}
+
+#[test]
+fn en_annotation_target_word_keeps_the_canonical_identity_for_the_shared_decoder() {
+    // Both sealed target spellings lower through one canonical spelling, so the
+    // shared `AnnotationAttachmentTarget` decoder sees `functio`/`field` on every pack.
+    let result = parse_en("@ annotation { target = fn }\nclass Meta { }\n");
+    let StmtKind::Class(_) = &result.program.as_ref().expect("program").statements[0].kind else {
+        panic!("expected class declaration");
+    };
+    let braced = result.program.as_ref().expect("program").statements[0]
+        .annotations
+        .iter()
+        .find_map(|annotation| match &annotation.kind {
+            AnnotationKind::Braced(braced) => Some(braced),
+            _ => None,
+        })
+        .expect("braced annotation marker");
+    let target = braced
+        .fields
+        .iter()
+        .find(|field| field.key == Some(AnnotationFieldKey::Target))
+        .expect("target field");
+    let AnnotationFieldValue::Type(ty) = &target.value else {
+        panic!("expected named-type target value");
+    };
+    let TypeExprKind::Named(name, params) = &ty.kind else {
+        panic!("expected named type");
+    };
+    assert!(params.is_empty());
+    assert_eq!(result.interner.resolve(name.name), "functio");
 }
