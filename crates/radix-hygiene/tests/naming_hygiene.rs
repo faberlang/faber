@@ -41,6 +41,18 @@ const SEAM2_LATIN_LITERAL_ALLOWLIST: &[&str] = &[
     "crates/radix-semantic/src/builtins/faults.rs",
 ];
 
+/// Latin words that are also product or compatibility names, so a fragment
+/// match is not a leak. `proba` is the test-runner product name and the
+/// `.proba` case extension (naming R5.3); excluding it from fragment stems
+/// means a composite such as `"proba dispatch"` is not fragment-counted.
+const SEAM2_LATIN_FRAGMENT_BOUNDARIES: &[&str] = &["proba"];
+
+/// Entirely Latin enums that belong to a named projection boundary rather
+/// than to English Zone naming. `FrameTypeKind` is owned by `locale.rs`, the
+/// canonical source-projection table.
+const SEAM2_LATIN_ENUM_BOUNDARIES: &[(&str, &str)] =
+    &[("crates/radix-semantic/src/locale.rs", "FrameTypeKind")];
+
 /// Rowless Latin stems counted in English Zone `pub enum` variants.
 ///
 /// Excludes `signum`, which is a universal mathematical term (`MirCollectionOp::Signum`).
@@ -207,7 +219,7 @@ fn message_spelling_is_scanned(spelling: &str) -> bool {
 }
 
 #[test]
-fn short_latin_message_spelling_is_matched_outside_placeholders() {
+fn seam2_short_latin_message_spelling_is_matched_outside_placeholders() {
     let matches = |text: &str, spelling: &str| {
         message_spelling_is_scanned(spelling)
             && contains_words(&without_placeholders(text), spelling)
@@ -217,6 +229,23 @@ fn short_latin_message_spelling_is_matched_outside_placeholders() {
     assert!(!matches("per step", "per"));
     assert!(!matches("non-negative", "non"));
     assert!(!matches("adding a value", "ad"));
+}
+
+#[test]
+fn seam2_fragment_detector_matches_latin_words_inside_literals() {
+    let root = workspace_root();
+    let (la_only, _) = seam2_vocab(&root);
+    let stems = seam2_literal_fragment_stems(&la_only);
+    assert!(literal_contains_latin_word("ranged lista", &stems));
+    assert!(!literal_contains_latin_word("ranged listing", &stems));
+    assert!(!literal_contains_latin_word("per step", &stems));
+    assert!(!literal_contains_latin_word("non-negative", &stems));
+    assert!(!literal_contains_latin_word("signum", &stems));
+    assert!(!literal_contains_latin_word("proba dispatch", &stems));
+    // Ordinary English words that are also canonical Latin stems are counted,
+    // not exempted: these are classified false positives in the budget.
+    assert!(literal_contains_latin_word("genus layout", &stems));
+    assert!(literal_contains_latin_word("valor payload", &stems));
 }
 
 #[test]
@@ -443,10 +472,11 @@ fn seam2_mixed_enum_detector_flags_mixed_and_ignores_uniform_enums() {
         }
     ";
     let scrubbed = radix_hygiene::scrub_rust_source(source);
-    let flagged: Vec<String> = pub_enum_declarations(&scrubbed)
+    let flagged: Vec<String> = enum_declarations(&scrubbed)
         .into_iter()
-        .filter(|(_, variants)| enum_mixes_latin_and_english(variants, &la_stems, &en_only))
-        .map(|(name, _)| name)
+        .filter(|(_, is_pub, _)| *is_pub)
+        .filter(|(_, _, variants)| enum_mixes_latin_and_english(variants, &la_stems, &en_only))
+        .map(|(name, _, _)| name)
         .collect();
     assert_eq!(
         flagged,
@@ -456,6 +486,46 @@ fn seam2_mixed_enum_detector_flags_mixed_and_ignores_uniform_enums() {
             "FieldModifier".to_owned(),
         ]
     );
+}
+
+#[test]
+fn seam2_enum_declarations_expose_visibility_for_the_private_gate() {
+    let source = r"
+        pub enum PublicMixed {
+            Fixum,
+            Plain,
+        }
+        pub(crate) enum CrateMixed {
+            Fixum,
+            Plain,
+        }
+        enum PrivateMixed {
+            Fixum,
+            Plain,
+        }
+    ";
+    let declarations: Vec<(String, bool)> = enum_declarations(source)
+        .into_iter()
+        .map(|(name, is_pub, _)| (name, is_pub))
+        .collect();
+    assert_eq!(
+        declarations,
+        vec![
+            ("PublicMixed".to_owned(), true),
+            ("CrateMixed".to_owned(), true),
+            ("PrivateMixed".to_owned(), false),
+        ]
+    );
+    let root = workspace_root();
+    let (la_only, en_only) = seam2_vocab(&root);
+    let la_stems = seam2_enum_latin_stems(&la_only);
+    let private_mixed: Vec<String> = enum_declarations(source)
+        .into_iter()
+        .filter(|(_, is_pub, _)| !is_pub)
+        .filter(|(_, _, variants)| enum_mixes_latin_and_english(variants, &la_stems, &en_only))
+        .map(|(name, _, _)| name)
+        .collect();
+    assert_eq!(private_mixed, vec!["PrivateMixed".to_owned()]);
 }
 
 #[test]
@@ -627,6 +697,57 @@ fn english_zone_latin_string_literals_follow_seam2_ratchet() {
     );
 }
 
+#[test]
+fn english_zone_latin_literal_fragments_follow_seam2_ratchet() {
+    let root = workspace_root();
+    let (la_only, _) = seam2_vocab(&root);
+    let stems = seam2_literal_fragment_stems(&la_only);
+    let allowlist: BTreeSet<&str> = SEAM2_LATIN_LITERAL_ALLOWLIST.iter().copied().collect();
+    let files = collect_english_zone_production_rust_files(&root);
+    assert!(
+        !files.is_empty(),
+        "Seam 2 English Zone fragment scan found no production Rust files"
+    );
+
+    let mut observed = 0_usize;
+    for path in files {
+        let rel = relative_unix_path(&root, &path);
+        let Ok(source) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let spans = rust_string_literals_with_spans(&source);
+        let categories =
+            literal_occurrence_categories(&source, &spans, allowlist.contains(rel.as_str()));
+        let mut occurrences: BTreeMap<(usize, &str), usize> = BTreeMap::new();
+        for ((line, literal, _, _), category) in spans.iter().zip(categories) {
+            let ordinal = occurrences
+                .entry((*line, literal.as_str()))
+                .or_insert(0_usize);
+            *ordinal += 1;
+            if la_only.contains(literal) {
+                continue;
+            }
+            let matched = literal_latin_words(literal, &stems);
+            if matched.is_empty() {
+                continue;
+            }
+            if std::env::var_os("SEAM2_INVENTORY").is_some() {
+                println!(
+                    "SEAM2\tliteral-fragment\t{rel}:{line}#{ordinal}\t{category}\t{literal}\t{}",
+                    matched.join(",")
+                );
+            }
+            if allowlist.contains(rel.as_str()) {
+                continue;
+            }
+            observed += 1;
+        }
+    }
+
+    println!("zone_latin_literal_fragments baseline: {observed}");
+    assert_ratchet("zone_latin_literal_fragments", observed, &root);
+}
+
 fn numbered_literals(literals: &[(usize, String)]) -> Vec<(usize, usize, &str)> {
     let mut occurrences: BTreeMap<(usize, &str), usize> = BTreeMap::new();
     literals
@@ -700,19 +821,15 @@ fn english_zone_pub_enums_follow_mixed_language_ratchet() {
         };
         let scrubbed = radix_hygiene::scrub_rust_source(&source);
         let rel = relative_unix_path(&root, &path);
-        for (name, variants) in pub_enum_declarations(&scrubbed) {
+        for (name, is_pub, variants) in enum_declarations(&scrubbed) {
+            if !is_pub {
+                continue;
+            }
             if enum_mixes_latin_and_english(&variants, &la_stems, &en_only) {
                 mixed.push(format!("{rel}:{name}"));
                 if std::env::var_os("SEAM2_INVENTORY").is_some() {
                     println!("SEAM2\tenum-mixed\t{rel}\t{name}::{}", variants.join(","));
                 }
-            } else if std::env::var_os("SEAM2_INVENTORY").is_some()
-                && enum_is_latin_only_candidate(&variants, &la_stems)
-            {
-                println!(
-                    "SEAM2\tenum-latin-only-candidate\t{rel}\t{name}::{}",
-                    variants.join(",")
-                );
             }
         }
     }
@@ -727,6 +844,83 @@ fn english_zone_pub_enums_follow_mixed_language_ratchet() {
             "keep every English Zone pub enum uniformly English per skills/faberlang/references/naming.md. Offending enums: {mixed:?}"
         ),
     );
+}
+
+#[test]
+fn english_zone_private_enums_follow_mixed_language_ratchet() {
+    let root = workspace_root();
+    let (la_only, en_only) = seam2_vocab(&root);
+    let la_stems = seam2_enum_latin_stems(&la_only);
+    let files = collect_english_zone_production_rust_files(&root);
+    assert!(
+        !files.is_empty(),
+        "Seam 2 private enum scan found no production Rust files"
+    );
+
+    let mut mixed = Vec::new();
+    for path in files {
+        let Ok(source) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let scrubbed = radix_hygiene::scrub_rust_source(&source);
+        let rel = relative_unix_path(&root, &path);
+        for (name, is_pub, variants) in enum_declarations(&scrubbed) {
+            if is_pub || !enum_mixes_latin_and_english(&variants, &la_stems, &en_only) {
+                continue;
+            }
+            mixed.push(format!("{rel}:{name}"));
+            if std::env::var_os("SEAM2_INVENTORY").is_some() {
+                println!(
+                    "SEAM2\tenum-mixed-private\t{rel}\t{name}::{}",
+                    variants.join(",")
+                );
+            }
+        }
+    }
+
+    let observed = mixed.len();
+    println!("mixed_language_enums_private baseline: {observed}");
+    assert_ratchet("mixed_language_enums_private", observed, &root);
+}
+
+#[test]
+fn english_zone_latin_only_enums_follow_seam2_ratchet() {
+    let root = workspace_root();
+    let (la_only, _) = seam2_vocab(&root);
+    let la_stems = seam2_enum_latin_stems(&la_only);
+    let files = collect_english_zone_production_rust_files(&root);
+    assert!(
+        !files.is_empty(),
+        "Seam 2 latin-only enum scan found no production Rust files"
+    );
+
+    let mut candidates = Vec::new();
+    for path in files {
+        let Ok(source) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let scrubbed = radix_hygiene::scrub_rust_source(&source);
+        let rel = relative_unix_path(&root, &path);
+        for (name, _is_pub, variants) in enum_declarations(&scrubbed) {
+            if !enum_is_latin_only_candidate(&variants, &la_stems) {
+                continue;
+            }
+            if SEAM2_LATIN_ENUM_BOUNDARIES.contains(&(rel.as_str(), name.as_str())) {
+                continue;
+            }
+            candidates.push(format!("{rel}:{name}"));
+            if std::env::var_os("SEAM2_INVENTORY").is_some() {
+                println!(
+                    "SEAM2\tenum-latin-only\t{rel}\t{name}::{}",
+                    variants.join(",")
+                );
+            }
+        }
+    }
+
+    let observed = candidates.len();
+    println!("latin_only_enums baseline: {observed}");
+    assert_ratchet("latin_only_enums", observed, &root);
 }
 
 /// The identity-word to reader-spelling map the explain projection builds from
@@ -1527,6 +1721,36 @@ fn seam2_enum_latin_stems(la_only: &BTreeSet<String>) -> BTreeSet<String> {
     stems
 }
 
+/// Latin words that can be matched inside a larger string literal: a canonical
+/// spelling that is a single delimited word of at least five characters.
+/// Shorter spellings (`per`, `non`, `de`) collide with ordinary English, and
+/// explicit product/compatibility names stay out of the fragment vocabulary.
+fn seam2_literal_fragment_stems(la_only: &BTreeSet<String>) -> BTreeSet<String> {
+    la_only
+        .iter()
+        .filter_map(|spelling| {
+            let parts = words(spelling);
+            (parts.len() == 1).then(|| parts[0].clone())
+        })
+        .filter(|word| word.chars().count() >= 5)
+        .filter(|word| !SEAM2_LATIN_FRAGMENT_BOUNDARIES.contains(&word.as_str()))
+        .collect()
+}
+
+fn literal_latin_words(text: &str, stems: &BTreeSet<String>) -> Vec<String> {
+    let mut matched = BTreeSet::new();
+    for word in words(text) {
+        if stems.contains(&word) {
+            matched.insert(word);
+        }
+    }
+    matched.into_iter().collect()
+}
+
+fn literal_contains_latin_word(text: &str, stems: &BTreeSet<String>) -> bool {
+    !literal_latin_words(text, stems).is_empty()
+}
+
 fn assert_seam2_ratchet(name: &str, observed: usize, root: &Path, guidance: &str) {
     // radix-kir-msl is private-only and omitted by the public export, so its
     // presence distinguishes the private workspace from the exported tree.
@@ -1619,39 +1843,51 @@ fn relative_unix_path(root: &Path, path: &Path) -> String {
         .join("/")
 }
 
-fn pub_enum_declarations(source: &str) -> Vec<(String, Vec<String>)> {
+fn enum_declarations(source: &str) -> Vec<(String, bool, Vec<String>)> {
     let tokens = rust_tokens(source);
     let mut result = Vec::new();
-    let mut index = 0_usize;
-    while index < tokens.len() {
-        if tokens[index].text != "pub" {
-            index += 1;
+    for (index, token) in tokens.iter().enumerate() {
+        if token.text != "enum" {
             continue;
         }
-        let mut next = index + 1;
-        if tokens.get(next).is_some_and(|token| token.text == "(") {
-            let mut depth = 1_usize;
-            next += 1;
-            while next < tokens.len() && depth > 0 {
-                match tokens[next].text.as_str() {
-                    "(" => depth += 1,
-                    ")" => depth -= 1,
-                    _ => {}
-                }
-                next += 1;
-            }
-        }
-        if tokens.get(next).is_some_and(|token| token.text == "enum")
-            && let Some(name) = tokens.get(next + 1).filter(|token| token.identifier)
-        {
-            let variants = enum_variants(&tokens, next);
-            result.push((name.text.clone(), variants));
-            index = next + 2;
-        } else {
-            index += 1;
-        }
+        let Some(name) = tokens.get(index + 1).filter(|token| token.identifier) else {
+            continue;
+        };
+        result.push((
+            name.text.clone(),
+            enum_is_pub(&tokens, index),
+            enum_variants(&tokens, index),
+        ));
     }
     result
+}
+
+fn enum_is_pub(tokens: &[Token], enum_index: usize) -> bool {
+    let Some(before) = enum_index.checked_sub(1) else {
+        return false;
+    };
+    if tokens[before].text == ")" {
+        let mut depth = 1_usize;
+        let mut index = before;
+        while index > 0 {
+            index -= 1;
+            match tokens[index].text.as_str() {
+                ")" => depth += 1,
+                "(" => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if index == 0 {
+            return false;
+        }
+        return tokens[index - 1].text == "pub";
+    }
+    tokens[before].text == "pub"
 }
 
 fn enum_mixes_latin_and_english(
