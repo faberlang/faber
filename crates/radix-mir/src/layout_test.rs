@@ -1103,3 +1103,43 @@ fn strided_view_composes_permutations_and_checks_addresses() {
         None
     );
 }
+
+#[test]
+fn strided_view_linear_offsets_follow_logical_order() {
+    use crate::{MirStridedView, MirTensorPermute};
+
+    let source = MirStridedView::new(vec![2, 3], vec![3, 1], 5).unwrap();
+    let view = source
+        .permute(&MirTensorPermute::from_usizes(&[1, 0]).unwrap())
+        .unwrap();
+    let offsets: Vec<_> = (0..6)
+        .map(|i| view.linear_element_offset(i).unwrap())
+        .collect();
+    assert_eq!(offsets, [5, 8, 6, 9, 7, 10]);
+    assert_eq!(view.linear_element_offset(6), None);
+    assert_eq!(source.linear_element_offset(4), Some(9));
+    assert_eq!(
+        MirStridedView::new(vec![0, 2], vec![2, 1], 0)
+            .unwrap()
+            .linear_element_offset(0),
+        None
+    );
+    assert_eq!(
+        MirStridedView::new(vec![], vec![], 7)
+            .unwrap()
+            .linear_element_offset(0),
+        Some(7)
+    );
+    assert_eq!(
+        MirStridedView::new(vec![], vec![], 7)
+            .unwrap()
+            .linear_element_offset(1),
+        None
+    );
+    assert_eq!(
+        MirStridedView::new(vec![2], vec![u64::MAX], 1)
+            .unwrap()
+            .linear_element_offset(1),
+        None
+    );
+}

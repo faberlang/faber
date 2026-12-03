@@ -327,6 +327,22 @@ impl MirStridedView {
         })
     }
 
+    /// Map a row-major logical element index to its backing-store offset.
+    /// Returns `None` for an empty view, an out-of-range index, or overflow.
+    #[must_use]
+    pub fn linear_element_offset(&self, mut index: u64) -> Option<u64> {
+        let mut offset = self.offset;
+        for (&dim, &stride) in self.dims.iter().zip(&self.strides).rev() {
+            if dim == 0 {
+                return None;
+            }
+            let coordinate = index % dim;
+            index /= dim;
+            offset = offset.checked_add(coordinate.checked_mul(stride)?)?;
+        }
+        (index == 0).then_some(offset)
+    }
+
     /// Return the element offset for an in-bounds logical coordinate, refusing
     /// rank mismatches, out-of-bounds coordinates, and arithmetic overflow.
     #[must_use]
