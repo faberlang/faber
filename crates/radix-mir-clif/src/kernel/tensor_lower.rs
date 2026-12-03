@@ -5,6 +5,8 @@
 //! just like the runner. Fusion removes allocation, not semantic store boundaries.
 //! Control-flow joins require tensor phi values and deliberately remain a named decline.
 
+use cranelift_codegen::ir::Block;
+use cranelift_frontend::Variable;
 use handroll::FxHashMap;
 use radix_mir::MirLiftOp;
 use radix_types::{NumericWidth, Primitive};
@@ -116,6 +118,53 @@ fn push_hoistable_leaf<'a>(
 enum CellMode {
     Checked,
     Hoisted,
+}
+
+/// How a cell's address is formed for one leaf: the flat loop's single index,
+/// or the nested rank-2 loop's row state, column and carried flat index. Both
+/// forms reach the same guarded or hoisted leaf read.
+#[derive(Clone, Copy)]
+enum CellAddress<'a> {
+    Flat(Value),
+    Row {
+        state: &'a RowState,
+        col: Value,
+        flat: Value,
+    },
+}
+
+impl CellAddress<'_> {
+    /// The output's flat cell index.
+    fn flat(self) -> Value {
+        match self {
+            Self::Flat(index) => index,
+            Self::Row { flat, .. } => flat,
+        }
+    }
+}
+
+/// Per-row values the rank-2 fast loop hoists out of its column loop: the
+/// output row, and each gather node's row state.
+struct RowState {
+    row: Value,
+    /// Keyed by the gather node's address so two gathers over one table keep
+    /// their own id and range flag.
+    gathers: FxHashMap<usize, GatherRow>,
+    transposes: FxHashMap<usize, (Variable, Value)>,
+}
+
+/// One gather node's row: whether its id is inside the table and the table
+/// offset of the row it selects (`select(in_range, id*cols, 0)`), so the
+/// element only adds its column.
+struct GatherRow {
+    in_range: Value,
+    base: Value,
+}
+
+/// The state map key of a tensor expression node: its address within one
+/// lowering, which is stable for the loop that reads it.
+fn row_node_key(expression: &TensorExpression) -> usize {
+    std::ptr::from_ref(expression) as usize
 }
 
 impl KernelLowerer<'_, '_> {
@@ -566,36 +615,53 @@ impl KernelLowerer<'_, '_> {
                 .icmp(IntCC::UnsignedLessThanOrEqual, count, output_count);
             proof = self.builder.ins().band(proof, fits);
         }
-        let fast_loop = if fast {
-            Some((self.builder.create_block(), self.builder.create_block()))
+        // A rank-2 domain walks rows and columns instead of one flat index:
+        // the outer loop carries the row's flat offset and the inner loop
+        // walks it, so neither shape divides per cell.
+        let nested = if fast && axes.len() == 2 {
+            let rows = self.load_u32_binding(axes[0]);
+            let rows = self.builder.ins().uextend(types::I64, rows);
+            let cols = self.load_u32_binding(axes[1]);
+            let cols = self.builder.ins().uextend(types::I64, cols);
+            // The two extents multiply to the flat count without wrapping, so
+            // the carried flat index stays inside the proven span.
+            let (product, overflow) = self.builder.ins().umul_overflow(rows, cols);
+            let equal = self.builder.ins().icmp(IntCC::Equal, product, count);
+            let no_overflow = self.builder.ins().bxor_imm_u(overflow, 1);
+            let term = self.builder.ins().band(equal, no_overflow);
+            proof = self.builder.ins().band(proof, term);
+            Some((rows, cols))
         } else {
             None
         };
         let head = self.builder.create_block();
         let body = self.builder.create_block();
         let done = self.builder.create_block();
-        match fast_loop {
-            Some((fast_head, fast_body)) => {
-                self.builder.ins().brif(proof, fast_head, &[], head, &[]);
-                self.builder.switch_to_block(fast_head);
-                let i = self.builder.use_var(index);
-                let more = self.builder.ins().icmp(IntCC::UnsignedLessThan, i, count);
-                self.builder.ins().brif(more, fast_body, &[], done, &[]);
-                self.builder.switch_to_block(fast_body);
-                let (value, carrier) =
-                    self.tensor_element(expression, i, CellMode::Hoisted, &hoisted)?;
-                let value = self.coerce(value, carrier, cell_carrier(target.codec))?;
-                let facts = hoisted
-                    .get(&target.binding)
-                    .ok_or("kernel tensor fast store without its target")?;
-                self.store_cell_at(facts.write_base, target.codec, i, value);
-                let next = self.builder.ins().iadd_imm_u(i, 1);
-                self.builder.def_var(index, next);
-                self.builder.ins().jump(fast_head, &[]);
-            }
-            None => {
-                self.builder.ins().jump(head, &[]);
-            }
+        if let Some((rows, cols)) = nested {
+            self.emit_nested_fast_loops(
+                target, expression, &hoisted, proof, rows, cols, head, done,
+            )?;
+        } else if fast {
+            let fast_head = self.builder.create_block();
+            let fast_body = self.builder.create_block();
+            self.builder.ins().brif(proof, fast_head, &[], head, &[]);
+            self.builder.switch_to_block(fast_head);
+            let i = self.builder.use_var(index);
+            let more = self.builder.ins().icmp(IntCC::UnsignedLessThan, i, count);
+            self.builder.ins().brif(more, fast_body, &[], done, &[]);
+            self.builder.switch_to_block(fast_body);
+            let (value, carrier) =
+                self.tensor_element(expression, i, CellMode::Hoisted, &hoisted)?;
+            let value = self.coerce(value, carrier, cell_carrier(target.codec))?;
+            let facts = hoisted
+                .get(&target.binding)
+                .ok_or("kernel tensor fast store without its target")?;
+            self.store_cell_at(facts.write_base, target.codec, i, value);
+            let next = self.builder.ins().iadd_imm_u(i, 1);
+            self.builder.def_var(index, next);
+            self.builder.ins().jump(fast_head, &[]);
+        } else {
+            self.builder.ins().jump(head, &[]);
         }
         self.builder.switch_to_block(head);
         let i = self.builder.use_var(index);
@@ -610,6 +676,169 @@ impl KernelLowerer<'_, '_> {
         self.builder.ins().jump(head, &[]);
         self.builder.switch_to_block(done);
         Ok(())
+    }
+
+    /// The rank-2 fast loop: an outer row loop over the first extent and an
+    /// inner column loop over the second, with the output's flat index carried
+    /// from the row's start. Both loops are unchecked; the proof covers every
+    /// read and the write span.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_nested_fast_loops(
+        &mut self,
+        target: &TensorBinding,
+        expression: &TensorExpression,
+        hoisted: &FxHashMap<usize, HoistedBinding>,
+        proof: Value,
+        rows: Value,
+        cols: Value,
+        checked_head: Block,
+        done: Block,
+    ) -> Result<(), String> {
+        let row_var = self.builder.declare_var(types::I64);
+        let col_var = self.builder.declare_var(types::I64);
+        let flat_var = self.builder.declare_var(types::I64);
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        self.builder.def_var(row_var, zero);
+        let row_head = self.builder.create_block();
+        let row_body = self.builder.create_block();
+        let col_head = self.builder.create_block();
+        let col_body = self.builder.create_block();
+        let row_next = self.builder.create_block();
+        self.builder
+            .ins()
+            .brif(proof, row_head, &[], checked_head, &[]);
+        self.builder.switch_to_block(row_head);
+        let row = self.builder.use_var(row_var);
+        let in_rows = self.builder.ins().icmp(IntCC::UnsignedLessThan, row, rows);
+        // Zero rows, or zero columns, write nothing and read no gather id.
+        let nonempty = self.builder.ins().icmp(IntCC::NotEqual, cols, zero);
+        let more = self.builder.ins().band(in_rows, nonempty);
+        self.builder.ins().brif(more, row_body, &[], done, &[]);
+        self.builder.switch_to_block(row_body);
+        let flat = self.builder.ins().imul(row, cols);
+        self.builder.def_var(flat_var, flat);
+        self.builder.def_var(col_var, zero);
+        let state = self.tensor_row_prelude(expression, row, hoisted)?;
+        self.builder.ins().jump(col_head, &[]);
+        self.builder.switch_to_block(col_head);
+        let col = self.builder.use_var(col_var);
+        let in_cols = self.builder.ins().icmp(IntCC::UnsignedLessThan, col, cols);
+        self.builder
+            .ins()
+            .brif(in_cols, col_body, &[], row_next, &[]);
+        self.builder.switch_to_block(col_body);
+        let flat = self.builder.use_var(flat_var);
+        let (value, carrier) = self.tensor_element_fast(expression, &state, col, flat, hoisted)?;
+        let value = self.coerce(value, carrier, cell_carrier(target.codec))?;
+        let facts = hoisted
+            .get(&target.binding)
+            .ok_or("kernel tensor fast store without its target")?;
+        self.store_cell_at(facts.write_base, target.codec, flat, value);
+        for &(offset_var, stride) in state.transposes.values() {
+            let offset = self.builder.use_var(offset_var);
+            let next_offset = self.builder.ins().iadd(offset, stride);
+            self.builder.def_var(offset_var, next_offset);
+        }
+        let next_col = self.builder.ins().iadd_imm_u(col, 1);
+        let next_flat = self.builder.ins().iadd_imm_u(flat, 1);
+        self.builder.def_var(col_var, next_col);
+        self.builder.def_var(flat_var, next_flat);
+        self.builder.ins().jump(col_head, &[]);
+        self.builder.switch_to_block(row_next);
+        let next_row = self.builder.ins().iadd_imm_u(row, 1);
+        self.builder.def_var(row_var, next_row);
+        self.builder.ins().jump(row_head, &[]);
+        Ok(())
+    }
+
+    /// The per-row values a nested fast row body carries: the row index and
+    /// each gather node's id and range flag, so `ids[row]` is read once per
+    /// row rather than once per cell.
+    fn tensor_row_prelude(
+        &mut self,
+        expression: &TensorExpression,
+        row: Value,
+        hoisted: &FxHashMap<usize, HoistedBinding>,
+    ) -> Result<RowState, String> {
+        let mut state = RowState {
+            row,
+            gathers: FxHashMap::default(),
+            transposes: FxHashMap::default(),
+        };
+        self.prepare_row(expression, &mut state, hoisted)?;
+        Ok(state)
+    }
+
+    fn prepare_row(
+        &mut self,
+        expression: &TensorExpression,
+        state: &mut RowState,
+        hoisted: &FxHashMap<usize, HoistedBinding>,
+    ) -> Result<(), String> {
+        match expression {
+            TensorExpression::Source(_)
+            | TensorExpression::Scalar(_)
+            | TensorExpression::Fill { .. } => Ok(()),
+            TensorExpression::Transpose { cols, .. } => {
+                let key = row_node_key(expression);
+                if !state.transposes.contains_key(&key) {
+                    let offset = self.builder.declare_var(types::I64);
+                    self.builder.def_var(offset, state.row);
+                    state.transposes.insert(key, (offset, *cols));
+                }
+                Ok(())
+            }
+            TensorExpression::Exp(input) => self.prepare_row(input, state, hoisted),
+            TensorExpression::Gather { table, ids } => {
+                let rows = self.load_u32_binding(table.extent_args[0]);
+                let rows = self.builder.ins().uextend(types::I64, rows);
+                let cols = self.load_u32_binding(table.extent_args[1]);
+                let cols = self.builder.ins().uextend(types::I64, cols);
+                // The proof covers the id descriptor: every row below the
+                // domain is below ids.ext0, which its span bounds.
+                let (id, _) = self.tensor_cell_read(ids, state.row, CellMode::Hoisted, hoisted);
+                let in_range = self.builder.ins().icmp(IntCC::UnsignedLessThan, id, rows);
+                let offset = self.builder.ins().imul(id, cols);
+                let zero = self.builder.ins().iconst(types::I64, 0);
+                let base = self.builder.ins().select(in_range, offset, zero);
+                let site = GatherSite {
+                    ids: ids.binding,
+                    rows: table.extent_args[0],
+                    id_codec: ids.codec,
+                };
+                if !self.gather_sites.contains(&site) {
+                    self.gather_sites.push(site);
+                }
+                state
+                    .gathers
+                    .insert(row_node_key(expression), GatherRow { in_range, base });
+                Ok(())
+            }
+            TensorExpression::Operation { args, .. } => {
+                for arg in args {
+                    self.prepare_row(arg, state, hoisted)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// The nested fast loop's element core: the row state, column and carried
+    /// flat index replace the flat loop's single index.
+    fn tensor_element_fast(
+        &mut self,
+        expression: &TensorExpression,
+        state: &RowState,
+        col: Value,
+        flat: Value,
+        hoisted: &FxHashMap<usize, HoistedBinding>,
+    ) -> Result<Scalar, String> {
+        self.tensor_element_at(
+            expression,
+            CellAddress::Row { state, col, flat },
+            CellMode::Hoisted,
+            hoisted,
+        )
     }
 
     /// The proof term (an `i8` flag) that every leaf read of `expression`
@@ -786,6 +1015,16 @@ impl KernelLowerer<'_, '_> {
         mode: CellMode,
         hoisted: &FxHashMap<usize, HoistedBinding>,
     ) -> Result<Scalar, String> {
+        self.tensor_element_at(expression, CellAddress::Flat(index), mode, hoisted)
+    }
+
+    fn tensor_element_at(
+        &mut self,
+        expression: &TensorExpression,
+        address: CellAddress<'_>,
+        mode: CellMode,
+        hoisted: &FxHashMap<usize, HoistedBinding>,
+    ) -> Result<Scalar, String> {
         match expression {
             TensorExpression::Source(source) => {
                 if source.extent_args.is_empty() {
@@ -794,25 +1033,53 @@ impl KernelLowerer<'_, '_> {
                     let zero = self.builder.ins().iconst(types::I64, 0);
                     return Ok(self.tensor_cell_read(source, zero, mode, hoisted));
                 }
+                let index = address.flat();
                 Ok(self.tensor_cell_read(source, index, mode, hoisted))
             }
             TensorExpression::Transpose { source, rows, cols } => {
-                // The enclosing loop excludes empty tensors, so rows is nonzero here.
-                let row = self.builder.ins().urem(index, *rows);
-                let col = self.builder.ins().udiv(index, *rows);
-                let offset = self.builder.ins().imul(row, *cols);
-                let offset = self.builder.ins().iadd(offset, col);
+                let offset = match address {
+                    CellAddress::Flat(index) => {
+                        // The enclosing loop excludes empty tensors, so rows is
+                        // nonzero here.
+                        let row = self.builder.ins().urem(index, *rows);
+                        let col = self.builder.ins().udiv(index, *rows);
+                        let offset = self.builder.ins().imul(row, *cols);
+                        self.builder.ins().iadd(offset, col)
+                    }
+                    CellAddress::Row { state, .. } => {
+                        let (offset, _) = state
+                            .transposes
+                            .get(&row_node_key(expression))
+                            .ok_or("kernel transpose without row state")?;
+                        self.builder.use_var(*offset)
+                    }
+                };
                 Ok(self.tensor_cell_read(source, offset, mode, hoisted))
             }
             TensorExpression::Gather { table, ids } => {
-                // The enclosing loop excludes empty tensors, so cols is nonzero here.
                 let rows = self.load_u32_binding(table.extent_args[0]);
                 let rows = self.builder.ins().uextend(types::I64, rows);
                 let cols = self.load_u32_binding(table.extent_args[1]);
                 let cols = self.builder.ins().uextend(types::I64, cols);
-                let token = self.builder.ins().udiv(index, cols);
-                let col = self.builder.ins().urem(index, cols);
-                let (id, _) = self.tensor_cell_read(ids, token, mode, hoisted);
+                let (in_range, at) = match address {
+                    CellAddress::Flat(index) => {
+                        // The enclosing loop excludes empty tensors, so cols is
+                        // nonzero here.
+                        let token = self.builder.ins().udiv(index, cols);
+                        let col = self.builder.ins().urem(index, cols);
+                        let (id, _) = self.tensor_cell_read(ids, token, mode, hoisted);
+                        let in_range = self.builder.ins().icmp(IntCC::UnsignedLessThan, id, rows);
+                        let offset = self.builder.ins().imul(id, cols);
+                        (in_range, self.builder.ins().iadd(offset, col))
+                    }
+                    CellAddress::Row { state, col, .. } => {
+                        let row = state
+                            .gathers
+                            .get(&row_node_key(expression))
+                            .ok_or("kernel tensor gather row state")?;
+                        (row.in_range, self.builder.ins().iadd(row.base, col))
+                    }
+                };
                 let site = GatherSite {
                     ids: ids.binding,
                     rows: table.extent_args[0],
@@ -824,7 +1091,6 @@ impl KernelLowerer<'_, '_> {
                 // A negative id reads as a huge unsigned one: out of range like any other.
                 // The host stops the program with the named gather error rather than
                 // reading a substitute row.
-                let in_range = self.builder.ins().icmp(IntCC::UnsignedLessThan, id, rows);
                 let present = self.builder.create_block();
                 self.faults_possible = true;
                 self.builder
@@ -832,12 +1098,10 @@ impl KernelLowerer<'_, '_> {
                     .brif(in_range, present, &[], self.fatal_gather_bounds, &[]);
                 self.builder.switch_to_block(present);
                 self.builder.seal_block(present);
-                let offset = self.builder.ins().imul(id, cols);
-                let at = self.builder.ins().iadd(offset, col);
                 Ok(self.tensor_cell_read(table, at, mode, hoisted))
             }
             TensorExpression::Exp(input) => {
-                let (value, carrier) = self.tensor_element(input, index, mode, hoisted)?;
+                let (value, carrier) = self.tensor_element_at(input, address, mode, hoisted)?;
                 let value = self.widen_to_f64(value, carrier)?;
                 // exp is finite exactly for ordered inputs at or below this
                 // binary64 boundary (negative infinity maps to zero). Check the
@@ -874,7 +1138,7 @@ impl KernelLowerer<'_, '_> {
                             .ok_or("kernel tensor fill without a last axis")?;
                         let last = self.load_u32_binding(*last);
                         let last = self.builder.ins().uextend(types::I64, last);
-                        let row = self.builder.ins().udiv(index, last);
+                        let row = self.builder.ins().udiv(address.flat(), last);
                         let (value, carrier) = self.tensor_cell_read(fill, row, mode, hoisted);
                         Ok((self.coerce(value, carrier, target)?, target))
                     }
@@ -891,12 +1155,13 @@ impl KernelLowerer<'_, '_> {
                             let [mask, yes, no] = args.as_slice() else {
                                 return Err("kernel tensor select arity".to_owned());
                             };
-                            let (mask, flag) = self.tensor_element(mask, index, mode, hoisted)?;
+                            let (mask, flag) =
+                                self.tensor_element_at(mask, address, mode, hoisted)?;
                             if flag != super::Carrier::Bool {
                                 return Err("kernel tensor select mask".to_owned());
                             }
-                            let (yes, yc) = self.tensor_element(yes, index, mode, hoisted)?;
-                            let (no, nc) = self.tensor_element(no, index, mode, hoisted)?;
+                            let (yes, yc) = self.tensor_element_at(yes, address, mode, hoisted)?;
+                            let (no, nc) = self.tensor_element_at(no, address, mode, hoisted)?;
                             let target = carrier_of(self.types, *element)?;
                             if !target.is_float() || !yc.is_float() || !nc.is_float() {
                                 return Err(
@@ -911,7 +1176,7 @@ impl KernelLowerer<'_, '_> {
                             let mut flags = Vec::new();
                             for arg in args {
                                 let (value, carrier) =
-                                    self.tensor_element(arg, index, mode, hoisted)?;
+                                    self.tensor_element_at(arg, address, mode, hoisted)?;
                                 if carrier != super::Carrier::Bool {
                                     return Err(
                                         "kernel tensor logic requires boolean operands".to_owned()
@@ -936,8 +1201,8 @@ impl KernelLowerer<'_, '_> {
                             let [a, b] = args.as_slice() else {
                                 return Err("kernel tensor comparison arity".to_owned());
                             };
-                            let (a, ac) = self.tensor_element(a, index, mode, hoisted)?;
-                            let (b, bc) = self.tensor_element(b, index, mode, hoisted)?;
+                            let (a, ac) = self.tensor_element_at(a, address, mode, hoisted)?;
+                            let (b, bc) = self.tensor_element_at(b, address, mode, hoisted)?;
                             if !ac.is_float() || !bc.is_float() {
                                 return Err(
                                     "kernel tensor comparison requires float operands".to_owned()
@@ -990,7 +1255,7 @@ impl KernelLowerer<'_, '_> {
                     || fma_carrier == Some(super::Carrier::F32);
                 let mut values = Vec::with_capacity(args.len());
                 for arg in args {
-                    let (value, carrier) = self.tensor_element(arg, index, mode, hoisted)?;
+                    let (value, carrier) = self.tensor_element_at(arg, address, mode, hoisted)?;
                     let value = if native_f32 {
                         // Operands rounded to binary32: a binary32 cell as is,
                         // anything wider demoted the way the interpreter rounds

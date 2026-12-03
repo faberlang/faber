@@ -51,6 +51,12 @@ enum Probe {
     /// A select whose rank-zero mask precedes a gather result: the domain is
     /// the gather's result shape, whose cell count differs from the table's.
     GatherBroadcast,
+    /// A rank-1 i32 id vector gathered through a rank-2 f32 table, written
+    /// straight to the output. `exp` adds `exp(source)` to the gather, so an
+    /// overflowing exp faults before a bad id is reached.
+    Gather {
+        exp: bool,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -98,7 +104,7 @@ fn with_request<T>(
             }
     ) {
         &[2, 3]
-    } else if matches!(probe, Probe::GatherBroadcast) {
+    } else if matches!(probe, Probe::GatherBroadcast | Probe::Gather { .. }) {
         &[2, 2]
     } else {
         &[4]
@@ -149,6 +155,10 @@ fn with_request<T>(
         .collect();
     let ids_shape = types.intern_index(IndexExpr::Tuple(ids_axes));
     let gather_ids = MirType::semantic(types.tensor_with_shape(ids_element, ids_shape));
+    // The plain gather probe takes a signed 32-bit id vector (MIR validation
+    // admits i32/u32 ids only).
+    let ids_i32 = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let gather_ids_i32 = MirType::semantic(types.tensor_with_shape(ids_i32, ids_shape));
     // The row fill operand: rank-one rows of the receiver's last axis, or one
     // rank-zero cell expanding across a rank-one receiver.
     let fill_tensor = if let Probe::FillTensor { scalar_rows, .. } = probe {
@@ -183,7 +193,7 @@ fn with_request<T>(
         bool_tensor
     } else if matches!(probe, Probe::BroadcastSelect(BroadcastRole::ZeroMask)) {
         point
-    } else if matches!(probe, Probe::GatherBroadcast) {
+    } else if matches!(probe, Probe::GatherBroadcast | Probe::Gather { .. }) {
         gather_table
     } else {
         tensor
@@ -194,6 +204,7 @@ fn with_request<T>(
     let second_ty = match probe {
         Probe::FillTensor { .. } => fill_tensor,
         Probe::GatherBroadcast => gather_ids,
+        Probe::Gather { .. } => gather_ids_i32,
         Probe::BroadcastSelect(
             BroadcastRole::ZeroYes | BroadcastRole::ZeroNo | BroadcastRole::MixedMask,
         ) => point,
@@ -208,7 +219,8 @@ fn with_request<T>(
         | Probe::MaskSelect { .. }
         | Probe::MaskInput
         | Probe::BroadcastSelect(_)
-        | Probe::GatherBroadcast => None,
+        | Probe::GatherBroadcast
+        | Probe::Gather { .. } => None,
         Probe::Fill | Probe::FillTensor { .. } => {
             Some(MirIntrinsic::Collection(MirCollectionOp::TensorFill))
         }
@@ -418,6 +430,49 @@ fn with_request<T>(
             tensor,
         );
     }
+    if let Probe::Gather { exp } = probe {
+        let temp = |id| MirOperand::Temp(MirTempId(id));
+        let call = |id: u32, intrinsic: MirIntrinsic, args: Vec<MirOperand>| MirStatement {
+            kind: MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::temp(MirTempId(id))),
+                call: MirRuntimeCall {
+                    intrinsic,
+                    args,
+                    return_ty: tensor,
+                },
+            },
+            span,
+        };
+        statements.push(call(
+            0,
+            MirIntrinsic::Collection(MirCollectionOp::TensorGather),
+            vec![local(0), local(1)],
+        ));
+        if exp {
+            // The legacy unary exp form (not the TensorMath intrinsic) is
+            // the one that faults on an overflow past the binary64 limit.
+            statements.push(MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace::temp(MirTempId(1)),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        kind: MirValueKind::Unary {
+                            op: MirUnOp::Exp,
+                            operand: local(3),
+                        },
+                        ty: tensor,
+                        span,
+                    },
+                },
+                span,
+            });
+            statements.push(call(
+                2,
+                MirIntrinsic::TensorLift(MirLiftOp::Add),
+                vec![temp(1), temp(0)],
+            ));
+        }
+    }
     if matches!(probe, Probe::GatherBroadcast) {
         let mut call =
             |id: u32, intrinsic: MirIntrinsic, args: Vec<MirOperand>, return_ty: MirType| {
@@ -486,7 +541,10 @@ fn with_request<T>(
             span,
         });
     }
-    let result = if matches!(
+    let result = if let Probe::Gather { exp } = probe {
+        let id = if exp { 2 } else { 0 };
+        MirOperand::Temp(MirTempId(id))
+    } else if matches!(
         probe,
         Probe::MaskSelect { .. } | Probe::MaskInput | Probe::BroadcastSelect(_)
     ) {
@@ -507,7 +565,13 @@ fn with_request<T>(
             id: MirFunctionId(0),
             source: None,
             name: None,
-            params: if matches!(probe, Probe::GatherBroadcast) {
+            params: if let Probe::Gather { exp } = probe {
+                let mut params = vec![param(0, gather_table), param(1, gather_ids_i32)];
+                if exp {
+                    params.push(param(3, tensor));
+                }
+                params
+            } else if matches!(probe, Probe::GatherBroadcast) {
                 vec![
                     param(0, gather_table),
                     param(1, gather_ids),
@@ -528,7 +592,41 @@ fn with_request<T>(
             } else {
                 vec![param(0, tensor)]
             },
-            locals: if matches!(probe, Probe::GatherBroadcast) {
+            locals: if let Probe::Gather { exp } = probe {
+                let mut locals = vec![
+                    MirLocal {
+                        id: MirLocalId(0),
+                        name: None,
+                        ty: gather_table,
+                        mutable: false,
+                        span,
+                    },
+                    MirLocal {
+                        id: MirLocalId(1),
+                        name: None,
+                        ty: gather_ids_i32,
+                        mutable: false,
+                        span,
+                    },
+                    MirLocal {
+                        id: MirLocalId(2),
+                        name: None,
+                        ty: integer,
+                        mutable: true,
+                        span,
+                    },
+                ];
+                if exp {
+                    locals.push(MirLocal {
+                        id: MirLocalId(3),
+                        name: None,
+                        ty: tensor,
+                        mutable: false,
+                        span,
+                    });
+                }
+                locals
+            } else if matches!(probe, Probe::GatherBroadcast) {
                 vec![
                     MirLocal {
                         id: MirLocalId(0),
@@ -588,6 +686,8 @@ fn with_request<T>(
                 Probe::MaskSelect { .. } | Probe::MaskInput | Probe::BroadcastSelect(_)
             ) {
                 5
+            } else if matches!(probe, Probe::Gather { exp: true }) {
+                3
             } else {
                 2
             })
@@ -640,7 +740,18 @@ fn with_request<T>(
                 local: MirLocalId(0),
                 binding: 0,
             }];
-            if matches!(probe, Probe::GatherBroadcast) {
+            if let Probe::Gather { exp } = probe {
+                params.push(ParamSeed::Tensor {
+                    local: MirLocalId(1),
+                    binding: 1,
+                });
+                if exp {
+                    params.push(ParamSeed::Tensor {
+                        local: MirLocalId(3),
+                        binding: 2,
+                    });
+                }
+            } else if matches!(probe, Probe::GatherBroadcast) {
                 params.push(ParamSeed::Tensor {
                     local: MirLocalId(1),
                     binding: 1,
@@ -667,6 +778,13 @@ fn with_request<T>(
                 extent_args: match probe {
                     Probe::Transpose => vec![2, 3],
                     Probe::GatherBroadcast => vec![4, 5],
+                    Probe::Gather { exp } => {
+                        if exp {
+                            vec![4, 5]
+                        } else {
+                            vec![3, 4]
+                        }
+                    }
                     Probe::FillTensor {
                         scalar_rows: false, ..
                     } => vec![3, 4],
@@ -694,6 +812,13 @@ fn with_request<T>(
                         BroadcastRole::ZeroYes | BroadcastRole::ZeroNo | BroadcastRole::MixedMask,
                     ) => Vec::new(),
                     Probe::BroadcastSelect(BroadcastRole::RankClash) => vec![3, 4],
+                    Probe::Gather { exp } => {
+                        if exp {
+                            vec![6]
+                        } else {
+                            vec![5]
+                        }
+                    }
                     _ => vec![4],
                 };
                 bindings.push(BindingFact::Tensor { codec, extent_args });
@@ -711,6 +836,20 @@ fn with_request<T>(
                     extent_args: Vec::new(),
                 });
             }
+            if let Probe::Gather { exp } = probe {
+                // Binding 1 holds the i64 id vector; the exp operand's own
+                // rank-2 source sits at binding 2 when present.
+                bindings.push(BindingFact::Tensor {
+                    codec: CellCodec::I32,
+                    extent_args: vec![if exp { 6 } else { 5 }],
+                });
+                if exp {
+                    bindings.push(BindingFact::Tensor {
+                        codec,
+                        extent_args: vec![7, 8],
+                    });
+                }
+            }
             bindings.push(BindingFact::Output { codec });
             bindings.push(BindingFact::Scalar {
                 codec: CellCodec::U32,
@@ -724,6 +863,7 @@ fn with_request<T>(
                     | Probe::BroadcastSelect(_)
                     | Probe::FillTensor { .. }
                     | Probe::GatherBroadcast
+                    | Probe::Gather { .. }
             ) {
                 bindings.push(BindingFact::Scalar {
                     codec: CellCodec::U32,
@@ -733,6 +873,20 @@ fn with_request<T>(
                 bindings.push(BindingFact::Scalar {
                     codec: CellCodec::U32,
                 });
+            }
+            if matches!(probe, Probe::Gather { .. }) {
+                // The id count, then the exp operand's two extents.
+                bindings.push(BindingFact::Scalar {
+                    codec: CellCodec::U32,
+                });
+                if matches!(probe, Probe::Gather { exp: true }) {
+                    bindings.push(BindingFact::Scalar {
+                        codec: CellCodec::U32,
+                    });
+                    bindings.push(BindingFact::Scalar {
+                        codec: CellCodec::U32,
+                    });
+                }
             }
             bindings
         },
@@ -877,6 +1031,137 @@ fn the_copy_proof_selects_a_guard_free_fast_loop_beside_the_checked_one() {
         2,
         "the checked loop keeps its guards:\n{ir}"
     );
+}
+
+/// The block labels a jump or branch line names.
+fn jump_labels(line: &str) -> Vec<String> {
+    line.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| {
+            word.strip_prefix("block").is_some_and(|digits| {
+                !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())
+            })
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The IR blocks the rank-2 fast loop reaches from its dispatch branch: the
+/// outer row loop, the inner column loop and their exit, never the checked
+/// loop beside them.
+fn fast_loop_blocks(ir: &str) -> Vec<String> {
+    let mut blocks: Vec<(String, String)> = Vec::new();
+    for line in ir.lines() {
+        if line.starts_with("block") && line.contains(':') {
+            let label = line.split(['(', ':']).next().unwrap_or_default().to_owned();
+            blocks.push((label, String::new()));
+        } else if let Some((_, text)) = blocks.last_mut() {
+            text.push_str(line);
+            text.push('\n');
+        }
+    }
+    let has_jump = |text: &str, label: &str| {
+        text.lines()
+            .filter(|line| line.contains("jump") || line.contains("brif"))
+            .any(|line| jump_labels(line).iter().any(|named| named == label))
+    };
+    let body = blocks
+        .iter()
+        .find(|(_, text)| text.contains("urem"))
+        .map(|(label, _)| label.clone())
+        .expect("the checked loop takes a remainder");
+    let head = blocks
+        .iter()
+        .find(|(label, text)| *label != body && has_jump(text, &body))
+        .map(|(label, _)| label.clone())
+        .expect("the checked loop head");
+    let dispatch = blocks
+        .iter()
+        .find(|(label, text)| *label != head && has_jump(text, &head))
+        .expect("the dispatch branch");
+    let fast_head = dispatch
+        .1
+        .lines()
+        .filter(|line| line.contains("brif"))
+        .find_map(|line| jump_labels(line).into_iter().find(|named| *named != head))
+        .expect("the fast loop branch");
+    // The loop's own blocks are emitted after its head; the done block it
+    // exits to is not, so a target numbered below the head ends the walk.
+    let head_number = |label: &str| -> u32 {
+        label
+            .strip_prefix("block")
+            .and_then(|digits| digits.parse().ok())
+            .unwrap_or(u32::MAX)
+    };
+    let mut reached = vec![fast_head.clone()];
+    let mut index = 0;
+    while index < reached.len() {
+        let label = reached[index].clone();
+        index += 1;
+        let text = &blocks
+            .iter()
+            .find(|(name, _)| *name == label)
+            .expect("a reachable block")
+            .1;
+        for line in text
+            .lines()
+            .filter(|line| line.contains("jump") || line.contains("brif"))
+        {
+            for named in jump_labels(line) {
+                let inside = named == fast_head || head_number(&named) >= head_number(&fast_head);
+                if inside && named != head && !reached.contains(&named) {
+                    reached.push(named);
+                }
+            }
+        }
+    }
+    reached
+        .iter()
+        .map(|label| {
+            blocks
+                .iter()
+                .find(|(name, _)| name == label)
+                .map(|(_, text)| text.clone())
+                .expect("a fast loop block")
+        })
+        .collect()
+}
+
+#[test]
+fn rank_two_fast_loops_divide_no_cell_and_prove_their_extent_product() {
+    // The nested row/column fast loop addresses every cell from the flat
+    // index it carries, so the blocks it reaches hold no udiv/urem: those
+    // stay in the checked loop beside it. The proof also gains the rank-2
+    // conjunct, one overflow-checked `ext0*ext1 == count` compare.
+    // Transpose: its size check, its proof, and the rank-2 conjunct.
+    // Gather: its two proof products and the rank-2 conjunct.
+    for (probe, products) in [
+        (Probe::Transpose, 3),
+        (Probe::GatherBroadcast, 3),
+        (Probe::Gather { exp: false }, 3),
+    ] {
+        let inspection = with_request(probe, false, |request| {
+            inspect_chunk(request)
+                .unwrap_or_else(|reason| panic!("tensor inspection failed: {reason}"))
+        });
+        let ir = inspection.ir;
+        let fast: String = fast_loop_blocks(&ir).join("\n");
+        assert!(
+            !fast.contains("udiv") && !fast.contains("urem"),
+            "the fast loop divides no cell:\n{fast}"
+        );
+        if matches!(probe, Probe::Transpose) {
+            assert_eq!(
+                fast.matches(" = imul.i64 ").count(),
+                3,
+                "only the per-row flat offset and two byte addresses multiply; transpose offsets are carried:\n{fast}"
+            );
+        }
+        assert_eq!(
+            ir.matches("umul_overflow").count(),
+            products,
+            "the proof and the rank-2 conjunct check each product:\n{ir}"
+        );
+    }
 }
 
 #[test]
@@ -1091,6 +1376,10 @@ fn rectangular_transpose_additional_shapes_preserve_flat_order() {
     );
 
     let (status, output) = run_shaped(Probe::Transpose, &input[..5], 5, &[1, 5]);
+    assert_eq!(status[0], abi::STATUS_OK);
+    assert_eq!(output, input[..5]);
+
+    let (status, output) = run_shaped(Probe::Transpose, &input[..5], 5, &[5, 1]);
     assert_eq!(status[0], abi::STATUS_OK);
     assert_eq!(output, input[..5]);
 }
@@ -1570,6 +1859,96 @@ fn tensor_mask_select_broadcasts_a_rank_zero_mask_over_a_gather() {
     );
     assert_eq!(status[0], abi::STATUS_FATAL);
     assert_eq!(status[2], abi::FATAL_GATHER_BOUNDS);
+    assert_eq!(output, [-99.0; 4]);
+}
+
+/// Run the plain gather probe: a rank-2 f32 table, a rank-1 i32 id vector,
+/// and an optional rank-2 f32 exp operand before the output.
+fn run_gather_i64(
+    kernel: &LaneKernelJit,
+    table: &[f32],
+    ids: &[i32],
+    source: Option<&[f32]>,
+    output: &mut [f32],
+    extents: &[u32],
+) -> [u32; 3] {
+    let read = |ptr, len| abi::PackedArgRepr {
+        read: ptr,
+        scratch: std::ptr::null_mut(),
+        len,
+        element: 0,
+    };
+    let mut args: Vec<abi::PackedArgRepr> = vec![
+        read(table.as_ptr().cast(), std::mem::size_of_val(table)),
+        read(ids.as_ptr().cast(), std::mem::size_of_val(ids)),
+    ];
+    if let Some(source) = source {
+        args.push(read(source.as_ptr().cast(), std::mem::size_of_val(source)));
+    }
+    let output_slot = args.len();
+    args.push(read(output.as_ptr().cast(), std::mem::size_of_val(output)));
+    args[output_slot].scratch = output.as_mut_ptr().cast();
+    args[output_slot].element = u32::try_from(std::mem::size_of::<f32>()).expect("small cell");
+    args.extend(
+        extents
+            .iter()
+            .map(|extent| read(std::ptr::from_ref(extent).cast(), 4)),
+    );
+    let mut status = [99_u32; 3];
+    // SAFETY: the descriptors and their read/scratch allocations outlive the
+    // native call; only the disjoint output is writable, and status exposes
+    // exactly three words.
+    unsafe {
+        (kernel.entry())(0, 1, args.as_ptr(), args.len(), status.as_mut_ptr());
+    }
+    status
+}
+
+#[test]
+fn rank_two_gather_reads_i32_ids_per_row_and_writes_flat_order() {
+    let kernel = compile(Probe::Gather { exp: false });
+    let table = [10.0_f32, 11.0, 20.0, 21.0, 30.0, 31.0];
+    let mut output = [-99.0_f32; 4];
+    let status = run_gather_i64(&kernel, &table, &[2_i32, 0], None, &mut output, &[3, 2, 2]);
+    assert_eq!(status[0], abi::STATUS_OK);
+    assert_eq!(output, [30.0, 31.0, 10.0, 11.0]);
+
+    // A bad id on the second row stops after the first row's cells.
+    let mut output = [-99.0_f32; 4];
+    let status = run_gather_i64(&kernel, &table, &[0_i32, 3], None, &mut output, &[3, 2, 2]);
+    assert_eq!(status[0], abi::STATUS_FATAL);
+    assert_eq!(status[2], abi::FATAL_GATHER_BOUNDS);
+    assert_eq!(output, [10.0, 11.0, -99.0, -99.0]);
+
+    // Zero tokens writes nothing.
+    let mut empty = [];
+    let status = run_gather_i64(&kernel, &table, &[], None, &mut empty, &[3, 2, 0]);
+    assert_eq!(status[0], abi::STATUS_OK);
+
+    // Zero columns with an id count past the descriptor's cells is an empty
+    // domain: no id is read and no cell written.
+    let status = run_gather_i64(&kernel, &[], &[], None, &mut empty, &[3, 0, 2]);
+    assert_eq!(status[0], abi::STATUS_OK);
+}
+
+#[test]
+fn gather_exp_overflow_faults_before_a_bad_id() {
+    // The exp operand is the lift's first argument, so its overflow faults
+    // with the arithmetic status before the gather's bad second id is read.
+    let kernel = compile(Probe::Gather { exp: true });
+    let table = [10.0_f32, 11.0, 20.0, 21.0, 30.0, 31.0];
+    let source = [1000.0_f32; 4];
+    let mut output = [-99.0_f32; 4];
+    let status = run_gather_i64(
+        &kernel,
+        &table,
+        &[0_i32, 3],
+        Some(&source),
+        &mut output,
+        &[3, 2, 2, 2, 2],
+    );
+    assert_eq!(status[0], abi::STATUS_FATAL);
+    assert_eq!(status[2], abi::FATAL_ARITHMETIC);
     assert_eq!(output, [-99.0; 4]);
 }
 
