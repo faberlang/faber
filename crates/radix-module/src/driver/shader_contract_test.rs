@@ -36,12 +36,12 @@ redde verum
 "#;
     let result = compile_source(source);
     assert!(!result.success(), "unknown contract role must fail closed");
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diag| diag.diagnostic_id == Some(DiagnosticId::ShaderContractRoleUnknown))
-    );
+    let diagnostic = result
+        .diagnostics
+        .iter()
+        .find(|diag| diag.diagnostic_id == Some(DiagnosticId::ShaderContractRoleUnknown))
+        .expect("E1731");
+    assert_eq!(crate::semantic::arg_value(&diagnostic.args, "role"), Some("banana"));
 }
 
 #[test]
@@ -272,4 +272,64 @@ adfirma bound_resource_binding_matches(1, 2) mori "missing source name"
         "arity mismatch must report the arity identity: {:?}",
         result.diagnostics
     );
+}
+
+#[test]
+fn shader_contract_malformed_payloads_are_unknown_roles() {
+    for annotation in [
+        "@ shader_contract \"vertex_layout\" \"extra\"",
+        "@ shader_contract { role = \"vertex_layout\" }",
+        "@ shader_contract",
+    ] {
+        let source = format!("{annotation}\nfunctio contract_fn() → bivalens {{ redde verum }}\n");
+        let result = compile_source(&source);
+        let diagnostic = result
+            .diagnostics
+            .iter()
+            .find(|diag| diag.diagnostic_id == Some(DiagnosticId::ShaderContractRoleUnknown))
+            .unwrap_or_else(|| panic!("{annotation}: {:?}", result.diagnostics));
+        assert_eq!(crate::semantic::arg_value(&diagnostic.args, "role"), Some("<missing>"));
+    }
+}
+
+#[cfg(feature = "hir-faber")]
+#[test]
+fn shader_contract_format_rebuilds_roles() {
+    let pack = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("la")).unwrap();
+    let session = crate::driver::Session::new(
+        crate::driver::Config::default()
+            .with_resolved_locale_pack(pack.clone())
+            .with_dev_locale_root()
+            .with_target(Target::MirWgsl),
+    );
+    let source = format!("+++ toml\nlocale = \"la\"\n\n+++ faber\n{VERTEX_LAYOUT_FN}");
+    let formatted = crate::driver::reemit_faber(&session, &pack, "contract.fab", &source);
+    assert!(formatted.success(), "{:?}", formatted.diagnostics);
+    let text = formatted.output.unwrap().code;
+    assert!(text.contains("@ shader_contract \"vertex_layout\""), "{text}");
+    let compile_session = crate::driver::Session::new(
+        crate::driver::Config::default()
+            .with_resolved_locale_pack(pack.clone())
+            .with_dev_locale_root()
+            .with_target(Target::HirFaber),
+    );
+    let rebuilt = compile(&compile_session, "contract.fab", &text, ModuleCompileRequest::default());
+    assert!(rebuilt.success(), "formatted source must compile: {:?}", rebuilt.diagnostics);
+    let analysis = analyze_source(&session, "contract.fab", &text, AnalyzeRequest::default()).unwrap();
+    let annotation = &analysis
+        .hir
+        .items
+        .iter()
+        .find(|item| {
+            item.annotations
+                .iter()
+                .any(|ann| ann.shader_contract_role(&analysis.interner).is_some())
+        })
+        .unwrap()
+        .annotations;
+    assert!(annotation.iter().any(|ann| {
+        ann.shader_contract_role(&analysis.interner)
+            .map(|role| analysis.interner.resolve(role))
+            == Some("vertex_layout")
+    }));
 }

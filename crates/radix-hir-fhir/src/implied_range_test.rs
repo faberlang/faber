@@ -282,6 +282,7 @@ fn method_annotation_ranges_validate_the_implied_start() {
                     span: Span::default(),
                 }],
                 raw_args: Vec::new(),
+                has_unpromoted_args: false,
                 brace_authored: true,
                 contract_id: None,
                 span: Span::default(),

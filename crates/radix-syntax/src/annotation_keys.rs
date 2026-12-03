@@ -314,6 +314,8 @@ pub enum AnnotationFieldKey {
     Template,
     /// `route` — `@ ad` route literal slot.
     Route,
+    /// `role` — shader contract role slot.
+    Role,
     /// `tier` — `@ nucleum` safety tier slot.
     Tier,
     /// `since` (`la`: `ex`) — `@ faber deprecated` introduction version slot.
@@ -346,6 +348,7 @@ impl AnnotationFieldKey {
         Self::Method,
         Self::Template,
         Self::Route,
+        Self::Role,
         Self::Tier,
         Self::Since,
         Self::Note,
@@ -374,6 +377,7 @@ impl AnnotationFieldKey {
             | Self::Method
             | Self::Template
             | Self::Route
+            | Self::Role
             | Self::Tier
             | Self::Since
             | Self::Note
@@ -403,6 +407,7 @@ impl AnnotationFieldKey {
             Self::Method => ANNOTATION_FIELD_METHODUS,
             Self::Template => ANNOTATION_FIELD_FORMA,
             Self::Route => "route",
+            Self::Role => "role",
             Self::Tier => "tier",
             Self::Since => "since",
             Self::Note => "note",
@@ -437,6 +442,7 @@ impl AnnotationFieldKey {
             ANNOTATION_FIELD_METHODUS => Some(Self::Method),
             ANNOTATION_FIELD_FORMA => Some(Self::Template),
             "route" => Some(Self::Route),
+            "role" => Some(Self::Role),
             "tier" => Some(Self::Tier),
             "since" => Some(Self::Since),
             "note" => Some(Self::Note),

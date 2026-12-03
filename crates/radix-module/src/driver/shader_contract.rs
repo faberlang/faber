@@ -34,7 +34,7 @@ use handroll::{FxHashMap, FxHashSet};
 use crate::diagnostics::{Diagnostic, DiagnosticPhase, Span};
 use crate::hir::visit::{HirVisitor, walk_expr};
 use crate::hir::{DefId, HirCallArg, HirExpression, HirExpressionKind, HirItemKind, HirLiteral, HirModule};
-use crate::lexer::{Interner, TokenKind};
+use crate::lexer::Interner;
 use crate::semantic::{Primitive, Resolver, SymbolKind, TypeTable};
 
 use radix_mir::{
@@ -218,26 +218,16 @@ fn contract_role_from_annotation(
     annotation: &crate::hir::HirAnnotation,
     interner: &Interner,
 ) -> Option<ShaderContractRole> {
-    if annotation.raw_args.len() != 1 {
-        return None;
-    }
-    let TokenKind::String(symbol) = annotation.raw_args[0].kind else {
-        return None;
-    };
-    let spelling = interner.resolve(symbol);
-    ShaderContractRole::from_spelling(spelling)
+    let symbol = annotation.shader_contract_role(interner)?;
+    ShaderContractRole::from_spelling(interner.resolve(symbol))
 }
 
-/// Preserve the first string argument as diagnostic detail, or use `<missing>` otherwise.
+/// Preserve the promoted role as diagnostic detail, or use `<missing>` otherwise.
 /// This diagnostic also covers bad annotation arity, not just unknown string spellings.
 fn role_unknown_diagnostic(annotation: &crate::hir::HirAnnotation, interner: &Interner, file: &str) -> Diagnostic {
     let role = annotation
-        .raw_args
-        .first()
-        .and_then(|token| match token.kind {
-            TokenKind::String(symbol) => Some(interner.resolve(symbol).to_owned()),
-            _ => None,
-        })
+        .shader_contract_role(interner)
+        .map(|symbol| interner.resolve(symbol).to_owned())
         .unwrap_or_else(|| "<missing>".to_owned());
     Diagnostic::from_id_bridged_with_message(
         crate::diagnostics::DiagnosticId::ShaderContractRoleUnknown,

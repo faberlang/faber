@@ -77,3 +77,56 @@ fn concrete_collections_stay_admitted() {
         assert_member_is_concrete(member);
     }
 }
+
+#[test]
+fn shader_contract_annotation_promotes_only_single_string() {
+    let fixture = analyze_source_la(
+        r#"
+@ shader_contract "vertex_layout"
+functio good() → bivalens { redde verum }
+@ shader_contract "vertex_layout" "extra"
+functio multiple() → bivalens { redde verum }
+@ shader_contract
+functio empty() → bivalens { redde verum }
+@ shader_contract { role = "vertex_layout" }
+functio braced() → bivalens { redde verum }
+@ shader_contract vertex_layout
+functio other() → bivalens { redde verum }
+"#,
+    );
+    let hir = fixture.hir.as_ref().expect("lowered HIR");
+    let annotations: Vec<_> = hir.items.iter().map(|item| &item.annotations[0]).collect();
+    assert_eq!(annotations.len(), 5);
+    let good = annotations[0];
+    assert_eq!(
+        fixture
+            .interner
+            .resolve(good.shader_contract_role(&fixture.interner).unwrap()),
+        "vertex_layout"
+    );
+    assert_eq!(good.fields.len(), 1);
+    assert!(good.raw_args.is_empty());
+    assert!(!good.has_unpromoted_args);
+    assert!(
+        annotations[1]
+            .shader_contract_role(&fixture.interner)
+            .is_none()
+    );
+    assert_eq!(annotations[1].raw_args.len(), 2);
+    assert!(annotations[1].has_unpromoted_args);
+    assert!(annotations[2].raw_args.is_empty());
+    assert!(!annotations[2].has_unpromoted_args);
+    assert!(
+        annotations[3]
+            .shader_contract_role(&fixture.interner)
+            .is_none()
+    );
+    assert!(!annotations[3].has_unpromoted_args);
+    assert!(
+        annotations[4]
+            .shader_contract_role(&fixture.interner)
+            .is_none()
+    );
+    assert_eq!(annotations[4].raw_args.len(), 1);
+    assert!(annotations[4].has_unpromoted_args);
+}

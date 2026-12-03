@@ -375,7 +375,6 @@ fn collect_exported_shader_contract_roles(
     public_exports: &BTreeSet<&String>,
 ) -> BTreeMap<String, String> {
     let mut roles = BTreeMap::new();
-    let family = radix_module::syntax::AnnotationFamily::ShaderContract.canonical_name();
     for item in &analysis.hir.items {
         let radix_module::hir::HirItemKind::Function(function) = &item.kind else {
             continue;
@@ -385,15 +384,9 @@ fn collect_exported_shader_contract_roles(
             continue;
         }
         let role = item.annotations.iter().find_map(|annotation| {
-            if analysis.interner.resolve(annotation.family) != family {
-                return None;
-            }
-            match annotation.raw_args.first().map(|token| &token.kind) {
-                Some(radix_module::lexer::TokenKind::String(symbol)) => {
-                    Some(analysis.interner.resolve(*symbol).to_owned())
-                }
-                _ => None,
-            }
+            annotation
+                .shader_contract_role(&analysis.interner)
+                .map(|symbol| analysis.interner.resolve(symbol).to_owned())
         });
         if let Some(role) = role {
             roles.insert(name, role);

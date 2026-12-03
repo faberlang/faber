@@ -323,6 +323,10 @@ pub struct HirAnnotation {
     /// Token payload for unpromoted `AnnotationKind::Statement` families.
     pub raw_args: Vec<Token>,
 
+    /// Set only by the statement fallback that retains tokens.
+    #[serde(default)]
+    pub has_unpromoted_args: bool,
+
     /// Whether the source authored the braced record form (`@ futura { }`)
     /// as opposed to the bare marker (`@ futura`). Empty-body re-emission
     /// keeps the authored shape; the serde default preserves braced output
@@ -348,10 +352,30 @@ impl HirAnnotation {
             family,
             fields,
             raw_args: Vec::new(),
+            has_unpromoted_args: false,
             brace_authored: true,
             contract_id: None,
             span,
         }
+    }
+
+    /// The string role of a promoted shader contract annotation.
+    #[must_use]
+    pub fn shader_contract_role(&self, interner: &radix_lexer::Interner) -> Option<Symbol> {
+        if radix_syntax::AnnotationFamily::from_symbol(self.family, interner)
+            != Some(radix_syntax::AnnotationFamily::ShaderContract)
+        {
+            return None;
+        }
+        self.fields.iter().find_map(|field| match field.value {
+            HirAnnotationValue::String(role)
+                if radix_syntax::AnnotationFieldKey::from_symbol(field.name, interner)
+                    == Some(radix_syntax::AnnotationFieldKey::Role) =>
+            {
+                Some(role)
+            }
+            _ => None,
+        })
     }
 
     /// The route of a compiler-owned `@ ad '<route>'` handler annotation, or

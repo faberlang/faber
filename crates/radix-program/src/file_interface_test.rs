@@ -1311,3 +1311,33 @@ functio relay<via Pick ∈ [full, causal]>(tensor<f32, [4, 4]> x) → tensor<f32
         vec![(0, "Pick".to_owned(), WordPolicySlot::SoftmaxMask)]
     );
 }
+
+#[test]
+fn extract_file_interface_shader_contract_roles() {
+    let analysis = analyze(
+        r#"
+@ publica
+@ shader_contract "vertex_layout"
+functio layout() → bivalens { redde verum }
+@ publica
+functio plain() → bivalens { redde verum }
+@ shader_contract "bound_resource_binding"
+functio hidden() → bivalens { redde verum }
+"#,
+    );
+    let interface = extract_file_interface_with_identity(
+        &analysis,
+        &["layout".into(), "plain".into()],
+        "test.fab",
+        None,
+    )
+    .unwrap();
+    assert_eq!(interface.shader_contract_roles.len(), 1);
+    assert_eq!(
+        interface
+            .shader_contract_roles
+            .get("layout")
+            .map(String::as_str),
+        Some("vertex_layout")
+    );
+}

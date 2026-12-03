@@ -20,6 +20,7 @@ fn annotation_expr() -> HirAnnotation {
         }],
         brace_authored: true,
         raw_args: Vec::new(),
+        has_unpromoted_args: false,
         contract_id: None,
         span: Span::default(),
     }

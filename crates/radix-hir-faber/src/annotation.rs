@@ -146,6 +146,14 @@ impl super::FaberCodegen<'_> {
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
+        if let Some(role) = annotation.shader_contract_role(self.interner) {
+            writer.write("@ ");
+            writer.write(&self.annotation_surface_spelling(annotation.family, surface));
+            writer.write(" ");
+            self.write_quoted_symbol(role, writer);
+            return;
+        }
+
         // `@ ad '<route>'` (en `@ answer '<route>'`) re-emits its single-quoted
         // ASCII route literal — the parser production has no braced record form.
         // Project through `responsum` when the pack spells it apart from `ad`

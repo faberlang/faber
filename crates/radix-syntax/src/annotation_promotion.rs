@@ -1,7 +1,7 @@
 //! Read-only projections of promoted annotation syntax into consumer-facing fields.
 //!
 //! Braced records and raw statement tokens arrive from the parser with their original
-//! `Interner`. These helpers recognize `nondum`, `radix`, `verte`, and `protecta` without
+//! `Interner`. These helpers recognize `nondum`, `radix`, `verte`, `protecta`, and `shader_contract` without
 //! rewriting the AST or establishing placement, target support, or resolved type meaning.
 //! Symbols still belong to that interner; only the `allowed` type list borrows AST nodes.
 //! Family and field names must already use the canonical keys compared here; reader-locale
@@ -66,6 +66,32 @@ pub struct UnimplementedView {
     /// Explanation field span for braced syntax or accepted string-token span for statement
     /// syntax.
     pub ratio_span: Option<radix_lexer::Span>,
+}
+
+/// A shader contract role and its source token span.
+pub struct ShaderContractView {
+    /// Unvalidated role symbol.
+    pub role: Symbol,
+    /// Span of the string token.
+    pub span: radix_lexer::Span,
+}
+
+/// Recognize exactly one string argument on a shader contract statement.
+#[must_use]
+pub fn shader_contract_from_stmt(stmt: &AnnotationStmt) -> Option<ShaderContractView> {
+    if stmt.family != Some(AnnotationFamily::ShaderContract) {
+        return None;
+    }
+    let [token] = stmt.args.as_slice() else {
+        return None;
+    };
+    let TokenKind::String(role) = token.kind else {
+        return None;
+    };
+    Some(ShaderContractView {
+        role,
+        span: token.span,
+    })
 }
 
 /// Extracted lane string and its diagnostic location.

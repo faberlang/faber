@@ -1529,6 +1529,7 @@ fn emits_entry_annotations_before_main() {
                 span: span(),
             }],
             raw_args: Vec::new(),
+            has_unpromoted_args: false,
             contract_id: None,
             brace_authored: true,
             span: span(),

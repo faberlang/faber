@@ -39,7 +39,7 @@ use radix_syntax::{
     KernelAnnotation, OperandAnnotation, OptionAnnotation, RadixTypeDomainAnnotation, TypeExpr,
     braced_cli_nomen, braced_imperium_nomen, braced_nondum_view, braced_operandus_view,
     braced_optio_view, braced_radix_lane_view, braced_radix_typus_view, braced_verte_view,
-    nondum_from_stmt, radix_lane_from_stmt, verte_from_stmt,
+    nondum_from_stmt, radix_lane_from_stmt, shader_contract_from_stmt, verte_from_stmt,
 };
 
 /// Copy a contract pass's constant payload without introducing executable expressions.
@@ -320,6 +320,7 @@ impl Lowerer<'_> {
             family: resolved.family,
             fields,
             raw_args: Vec::new(),
+            has_unpromoted_args: false,
             brace_authored: true,
             contract_id: Some(resolved.contract_id),
             span,
@@ -376,6 +377,7 @@ impl Lowerer<'_> {
                     span,
                 }],
                 raw_args: Vec::new(),
+                has_unpromoted_args: false,
                 brace_authored: true,
                 contract_id: None,
                 span,
@@ -440,6 +442,7 @@ impl Lowerer<'_> {
                 .map(|field| self.lower_braced_field(field))
                 .collect(),
             raw_args: Vec::new(),
+            has_unpromoted_args: false,
             brace_authored: true,
             contract_id: None,
             span,
@@ -596,6 +599,18 @@ impl Lowerer<'_> {
     fn lower_statement_annotation(&mut self, stmt: &AnnotationStmt, span: Span) -> HirAnnotation {
         let family = stmt.name.name;
 
+        if let Some(view) = shader_contract_from_stmt(stmt) {
+            return HirAnnotation::with_fields(
+                family,
+                vec![HirAnnotationField {
+                    name: self.intern_annotation_field(AnnotationFieldKey::Role),
+                    value: HirAnnotationValue::String(view.role),
+                    span: view.span,
+                }],
+                span,
+            );
+        }
+
         if let Some(view) = nondum_from_stmt(stmt, self.interner) {
             return self.lower_nondum_fields(family, view.target, view.ratio, span);
         }
@@ -637,6 +652,7 @@ impl Lowerer<'_> {
             family,
             fields: Vec::new(),
             raw_args: stmt.args.clone(),
+            has_unpromoted_args: !stmt.args.is_empty(),
             brace_authored: true,
             contract_id: None,
             span,
@@ -686,6 +702,7 @@ impl Lowerer<'_> {
                 span,
             }],
             raw_args: Vec::new(),
+            has_unpromoted_args: false,
             brace_authored: true,
             contract_id: None,
             span,
@@ -781,6 +798,7 @@ impl Lowerer<'_> {
                 span,
             }],
             raw_args: Vec::new(),
+            has_unpromoted_args: false,
             brace_authored: true,
             contract_id: None,
             span,
@@ -801,6 +819,7 @@ impl Lowerer<'_> {
                 span,
             }],
             raw_args: Vec::new(),
+            has_unpromoted_args: false,
             brace_authored: true,
             contract_id: None,
             span,
@@ -993,6 +1012,7 @@ impl Lowerer<'_> {
                 radix_lexer::TokenKind::Ident(directive_sym),
                 span,
             )],
+            has_unpromoted_args: false,
             brace_authored: dep.braced,
             contract_id: None,
             span,
@@ -1027,6 +1047,7 @@ impl Lowerer<'_> {
             family: self.intern_annotation_family(AnnotationFamily::Faber),
             fields: Vec::new(),
             raw_args,
+            has_unpromoted_args: false,
             brace_authored: false,
             contract_id: None,
             span,

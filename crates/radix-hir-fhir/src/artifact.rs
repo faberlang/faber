@@ -970,8 +970,8 @@ pub struct FunctionProvenanceTableWire {
 /// (removing `Type::Words`, adding `IndexExpr::Scale` and
 /// `TypeFormLevel::WORDS_SHORT`/`WORDS_LONG`, `#5623`), and block discipline flags,
 /// and `KernelRequirementWire::carried_intermediates` re-keyed from source spans
-/// to expression `HirId`s.
-pub const SCHEMA_VERSION: u32 = 134;
+/// to expression `HirId`s, and the unpromoted-payload flag on `HirAnnotation`.
+pub const SCHEMA_VERSION: u32 = 135;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
