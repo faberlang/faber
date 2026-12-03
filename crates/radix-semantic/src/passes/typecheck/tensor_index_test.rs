@@ -247,3 +247,21 @@ main {
     );
     assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
 }
+
+#[test]
+fn computed_index_arithmetic_keeps_the_i64_slot_type() {
+    crate::test_support::assert_accepts_la(
+        r"incipit {
+    varia tensor<numerus, [3]> rows ← vacua
+    varia tensor<numerus, [3, 4]> grid ← vacua
+    itera ex rows apud [i] filum lane sit value {
+        itera ab 0 ‥ 3 sit j {
+            grid[[i, j + 1]] ← value + 1
+            grid.ponde([i, j + 1], value + 1)
+            sit numerus next ← grid.accipe([i, j + 1])
+            grid[[i, j]] ← next
+        }
+    }
+}",
+    );
+}

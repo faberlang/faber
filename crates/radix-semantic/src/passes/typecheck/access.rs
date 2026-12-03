@@ -1507,6 +1507,32 @@ impl TypeChecker<'_> {
         let obj_ty = self.with_place_write(write_field, |tc| {
             tc.with_kernel_slice_receiver(slice_receiver, |tc| tc.check_expr(object))
         });
+        // A scalar coordinate list on a tensor write takes the same slot
+        // checking as a read. That keeps a computed index expression at the i64
+        // index boundary instead of letting the ordinary array check widen it and
+        // then refusing the widened list.
+        let write_resolved = self
+            .types
+            .peel_access_marker(self.resolve_inferred_type(obj_ty))
+            .1;
+        let scalar_slot_list = matches!(&index.kind, HirExpressionKind::Array(elements)
+        if elements.iter().all(|element| matches!(
+            element,
+            HirArrayElement::Expr(expr)
+                if !matches!(expr.kind, HirExpressionKind::Range { .. })
+        )));
+        if scalar_slot_list {
+            match self.types.get(write_resolved).clone() {
+                Type::Tensor(elem, shape) => {
+                    super::tensor_index::check_tensor_bracket_slot_list_index(
+                        self, obj_ty, elem, shape, index,
+                    );
+                    super::tensor_index::check_kernel_slice_access(self, object, index);
+                    return elem;
+                }
+                _ => {}
+            }
+        }
         let idx_ty = match self.check_tuple_key_bracket(obj_ty, index) {
             Some(ty) => ty,
             None => self.check_expr_allowing_direct_intervallum_step(index),

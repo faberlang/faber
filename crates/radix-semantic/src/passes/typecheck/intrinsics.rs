@@ -24,6 +24,7 @@
 //! non-error return type here, gates analyzed HIR consumers.
 
 use super::TypeChecker;
+use super::store::argument_site;
 use crate::tensor_type_directed::{
     CountProof, CountTerm, complete_tensor_type, count_term, is_tensor_type, normalized_type,
 };
@@ -3567,7 +3568,8 @@ fn check_tensor_method_args(
                 // this exception is local to numeric index slots, not general values.
                 tc.check_expr(&mut arg.expr);
             } else {
-                let arg_ty = tc.check_expr_with_expected(&mut arg.expr, Some(param.ty));
+                let site = argument_site(arg.name);
+                let arg_ty = tc.check_store_expr(&mut arg.expr, param.ty, site);
                 tc.unify_assign_issue(
                     arg_ty,
                     param.ty,
@@ -4086,14 +4088,43 @@ fn check_integer_index_vector_arg(
 ) {
     // An empty literal has no element from which to infer a width. Give it the
     // canonical index-list expectation so structural checking does not reject an
-    // unresolved element variable. Nonempty values keep their natural widths.
-    let arg_ty = if matches!(&arg.expr.kind, HirExpressionKind::Array(elements) if elements.is_empty())
-    {
-        let number = checker.number_type();
-        let canonical = checker.types.array(number);
-        checker.check_expr_with_expected(&mut arg.expr, Some(canonical))
-    } else {
-        checker.check_expr(&mut arg.expr)
+    // unresolved element variable. A nonempty scalar list is checked slot by slot
+    // at the i64 index boundary, so exact arithmetic over a counted-loop binder
+    // (`j + 1`) narrows through the checked index store instead of widening the
+    // list to a width the boundary refuses. Other list forms keep ordinary
+    // expression checking.
+    let arg_ty = match &mut arg.expr.kind {
+        HirExpressionKind::Array(elements) if elements.is_empty() => {
+            let number = checker.number_type();
+            let canonical = checker.types.array(number);
+            checker.check_expr_with_expected(&mut arg.expr, Some(canonical))
+        }
+        HirExpressionKind::Array(elements)
+            if elements.iter().all(|element| {
+                matches!(
+                    element,
+                    HirArrayElement::Expr(expr)
+                        if !matches!(expr.kind, HirExpressionKind::Range { .. })
+                )
+            }) =>
+        {
+            let mut element_ty = None;
+            for element in elements {
+                let HirArrayElement::Expr(expr) = element else {
+                    continue;
+                };
+                let ty = super::tensor_index::check_index_scalar_expr(checker, expr);
+                element_ty = Some(match element_ty {
+                    None => ty,
+                    Some(existing) => checker.array_common_type(existing, ty, expr.span),
+                });
+            }
+            let element_ty = element_ty.unwrap_or_else(|| checker.number_type());
+            let ty = checker.types.array(element_ty);
+            arg.expr.ty = Some(ty);
+            ty
+        }
+        _ => checker.check_expr(&mut arg.expr),
     };
     if !crate::numeric_width::is_integer_index_vector(checker.types, arg_ty) {
         checker.invalid_operand_types(

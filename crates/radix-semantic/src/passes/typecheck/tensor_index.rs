@@ -30,10 +30,12 @@ use crate::index::{IndexExpr, IndexId};
 use crate::{SemanticErrorKind, Type, TypeId};
 use radix_hir::{
     DefId, HirArrayElement, HirBinOp, HirExpression, HirExpressionKind, HirLiteral, HirRangeKind,
+    HirStoreKind,
 };
 use radix_lexer::Span;
 
 use super::flow_range::{BoundKey, IntRange};
+use super::store::StoreSite;
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
@@ -1440,6 +1442,40 @@ pub(super) fn reject_tensor_leading_index_oob(
     }
 }
 
+/// Check one bracket index expression at the tensor index boundary.
+///
+/// Exact host arithmetic over index operands widens past `i64` (for example
+/// `j + 1` is `signed[128]`), but a bracket slot is an `i64` position. A computed
+/// wide signed result is narrowed with the same checked store a narrow assignment
+/// uses, so the slot keeps the index type the boundary admits while an overflowing
+/// value still traps at runtime. An already-admitted index scalar is unchanged.
+pub(super) fn check_index_scalar_expr(
+    checker: &mut TypeChecker<'_>,
+    expr: &mut HirExpression,
+) -> TypeId {
+    let ty = checker.check_expr(expr);
+    let resolved = checker.resolve_inferred_type(ty);
+    if checker.is_index_scalar(resolved) {
+        return ty;
+    }
+    if matches!(
+        &expr.kind,
+        HirExpressionKind::Binary(..) | HirExpressionKind::Unary(..)
+    ) && matches!(
+        checker.types.get(resolved),
+        Type::SizedNumeric(Primitive::Int, width) if width.is_signed_int() && width.is_wide_int()
+    ) {
+        let number = checker.number_type();
+        return checker.wrap_implicit_store(
+            expr,
+            ty,
+            number,
+            StoreSite::new(HirStoreKind::Element),
+        );
+    }
+    ty
+}
+
 /// Check a two-axis matrix bracket list whose range slots retain their axes.
 /// Integer slots select coordinates; two ranges produce a matrix block, while
 /// one range produces a row or column vector.
@@ -1507,7 +1543,7 @@ pub(super) fn check_matrix_bracket_slot_list_index(
             range_axes[axis] = true;
             let range_kind = *kind;
             for part in [start.as_mut(), end.as_mut()] {
-                let ty = checker.check_expr(part);
+                let ty = check_index_scalar_expr(checker, part);
                 index_elem_ty = Some(match index_elem_ty {
                     None => ty,
                     Some(existing) => checker.array_common_type(existing, ty, part.span),
@@ -1572,7 +1608,7 @@ pub(super) fn check_matrix_bracket_slot_list_index(
                 }
             }
         } else {
-            let slot_ty = checker.check_expr(slot);
+            let slot_ty = check_index_scalar_expr(checker, slot);
             index_elem_ty = Some(match index_elem_ty {
                 None => slot_ty,
                 Some(existing) => checker.array_common_type(existing, slot_ty, slot.span),
@@ -1728,7 +1764,7 @@ pub(super) fn check_tensor_bracket_slot_list_index(
             has_range = true;
             let range_kind = *kind;
             for part in [start.as_mut(), end.as_mut()] {
-                let ty = checker.check_expr(part);
+                let ty = check_index_scalar_expr(checker, part);
                 index_elem_ty = Some(match index_elem_ty {
                     None => ty,
                     Some(existing) => checker.array_common_type(existing, ty, part.span),
@@ -1799,7 +1835,7 @@ pub(super) fn check_tensor_bracket_slot_list_index(
                 all_kept_extents_static = false;
             }
         } else {
-            let slot_ty = checker.check_expr(slot);
+            let slot_ty = check_index_scalar_expr(checker, slot);
             index_elem_ty = Some(match index_elem_ty {
                 None => slot_ty,
                 Some(existing) => checker.array_common_type(existing, slot_ty, slot.span),
