@@ -265,11 +265,12 @@ exemplars = ["./exemplars/salve-munde.fab"]
 
     let e0001 = lookup_diagnostic_in_pack("E0001", &pack).expect("E0001 resolves");
     assert_eq!(e0001.code, "E0001");
-    assert_eq!(e0001.message, "orphaned kernel `{function}`");
+    assert_eq!(e0001.message, "orphaned kernel `<function>`");
     assert_eq!(
         e0001.help.as_deref(),
-        Some("export `{function}` or call it")
+        Some("export `<function>` or call it")
     );
+    assert_eq!(e0001.site_fields, vec!["function"]);
     assert!(render_plain(&e0001).contains("E0001(7)"));
     let json = render_json(&e0001).expect("E0001 JSON");
     assert!(json.contains("\"code\": \"E0001\""));
@@ -301,7 +302,7 @@ exemplars = ["./exemplars/salve-munde.fab"]
     let plain_list = render_code_list_plain(&list);
     assert!(plain_list.contains("4 entries, locale: en-flat-test"));
     assert!(plain_list.contains("E0001"));
-    assert!(plain_list.contains("orphaned kernel `{function}`"));
+    assert!(plain_list.contains("orphaned kernel `<function>`"));
 
     let json_list = render_code_list_json(&list).expect("code list JSON");
     assert!(json_list.contains("\"severity\": \"error\""));
@@ -311,4 +312,109 @@ exemplars = ["./exemplars/salve-munde.fab"]
     let embedded = list_embedded_diagnostics(Some("en")).expect("embedded en code list");
     assert_eq!(embedded.locale, "en");
     assert!(!embedded.codes.is_empty());
+}
+
+#[test]
+fn reference_pages_spell_pack_words_and_mark_site_fields() {
+    // E1511 (return outside a function) is the catalog row the issue quotes: the help carries a
+    // word placeholder the pack can spell, and the message carries fields only a live diagnostic
+    // fills.
+    let explanation = lookup_embedded_diagnostic("E1511", None)
+        .expect("embedded lookup should not fail")
+        .expect("embedded E1511 should resolve");
+
+    assert_eq!(explanation.message, "<keyword> outside <context>");
+    assert_eq!(
+        explanation.help.as_deref(),
+        Some("use `return` inside a function")
+    );
+    assert_eq!(explanation.site_fields, vec!["keyword", "context"]);
+
+    let rendered = render_plain(&explanation);
+    assert!(rendered.contains("MESSAGE\n    <keyword> outside <context>"));
+    assert!(rendered.contains("HELP\n    use `return` inside a function"));
+    assert!(rendered.contains("SITE FIELDS"));
+    assert!(rendered.contains("<keyword>, <context>: supplied where the diagnostic is reported"));
+    assert!(!rendered.contains("{redde}"));
+    assert!(!rendered.contains("{keyword}"));
+    assert!(!rendered.contains("{context}"));
+
+    let json = render_json(&explanation).expect("E1511 JSON");
+    assert!(json.contains("use `return` inside a function"));
+    assert!(!json.contains("{redde}"));
+    assert!(!json.contains("site_fields"));
+
+    // The `--codes` list uses the same reader-facing message, so it cannot leak template braces.
+    let list = list_embedded_diagnostics(Some("en")).expect("embedded en code list");
+    let row = list
+        .codes
+        .iter()
+        .find(|row| row.code == "E1511")
+        .expect("E1511 must be listed");
+    assert_eq!(row.message, "<keyword> outside <context>");
+}
+
+#[test]
+fn reference_text_omits_unresolved_optionals_and_keeps_literal_braces() {
+    let pack = LocalePack::from_toml_str(
+        r#"
+[pack]
+id = "en-ref-test"
+fallback = ["en"]
+
+[keywords]
+redde = "return"
+
+[diagnostics.E0902]
+message = "argument {position}{?binding| (`|`)} is not writable"
+help = "keep {?redde|the |} statement; {{braces} stay literal and `{redde}` is spelled"
+
+[llm]
+system_prompt_snippet = "emit test Faber"
+exemplars = ["./exemplars/salve-munde.fab"]
+"#,
+    )
+    .expect("reference pack validates");
+
+    let explanation = lookup_diagnostic_in_pack("E0902", &pack).expect("E0902 resolves");
+
+    assert_eq!(explanation.message, "argument <position> is not writable");
+    assert_eq!(
+        explanation.help.as_deref(),
+        Some("keep the return statement; {braces} stay literal and `return` is spelled")
+    );
+    assert_eq!(explanation.site_fields, vec!["position"]);
+
+    let rendered = render_plain(&explanation);
+    assert!(rendered.contains("<position>: supplied where the diagnostic is reported"));
+    assert!(!rendered.contains("{position}"));
+    assert!(!rendered.contains("{binding}"));
+}
+
+#[test]
+fn every_embedded_english_row_renders_without_pack_word_placeholders() {
+    let pack = crate::package::load_embedded_locale_pack("en").expect("embedded en pack loads");
+    let names = pack
+        .keywords
+        .keys()
+        .chain(pack.types.keys())
+        .chain(pack.intrinsics.keys())
+        .map(|name| format!("{{{name}}}"))
+        .collect::<Vec<_>>();
+
+    for code in pack.diagnostics.keys() {
+        let explanation = lookup_diagnostic_in_pack(code, &pack).expect("row resolves");
+        let texts = [
+            Some(explanation.message.as_str()),
+            explanation.help.as_deref(),
+        ];
+        for text in texts.into_iter().flatten() {
+            for placeholder in &names {
+                assert!(
+                    !text.contains(placeholder.as_str()),
+                    "{code} leaves {placeholder} in {text:?}"
+                );
+            }
+        }
+    }
 }

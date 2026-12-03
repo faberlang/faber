@@ -1187,6 +1187,19 @@ impl LocalePack {
         Ok(())
     }
 
+    /// Resolve a template placeholder name to this pack's spelling without a diagnostic
+    /// instance.
+    ///
+    /// Reference surfaces such as `faber explain` quote a template before a diagnostic
+    /// exists, so they can render pack-owned words (`{redde}`) but cannot supply call-site
+    /// values. Lookup uses the same keyword, type, then intrinsic precedence as
+    /// [`Self::render_diagnostic_text`], with no explicit arguments. `None` means no row in
+    /// any consulted namespace defines the name, which leaves it to the reporting site.
+    #[must_use]
+    pub fn template_placeholder_spelling(&self, name: &str) -> Option<String> {
+        self.placeholder_value(&[], name)
+    }
+
     /// Resolve a name with explicit arguments taking precedence over pack words.
     ///
     /// The first duplicate argument wins, including an empty value. Keyword/type
