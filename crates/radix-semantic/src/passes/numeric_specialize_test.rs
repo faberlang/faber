@@ -981,8 +981,10 @@ fn aliased_bounded_elements_checked_in_both_directions() {
                     ty: Some(target_ty),
                     span: Span::default(),
                 };
+                let interner = Interner::new();
                 let mut checker = InstanceConstantStoreChecker {
                     types: &types,
+                    interner: &interner,
                     errors: vec![],
                 };
                 if page {
@@ -1898,4 +1900,131 @@ main {
             "{label}: expected BitsConversionWidthMismatch, got {errors:?}"
         );
     }
+}
+
+#[test]
+fn decimal_param_literals_validated_at_specialization() {
+    use radix_diagnostics::DiagnosticId;
+    use radix_target::Target;
+
+    let en_pack =
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("en pack");
+
+    let bad_cases = [
+        (
+            "over_precision_decimal_literal",
+            r#"
+fn over_precision<decimal D>() → D {
+    return 0.123
+}
+main {
+    let decimal[8, 2] a ← over_precision<decimal[8, 2]>()
+    print a
+}
+"#,
+        ),
+        (
+            "out_of_range_decimal_literal",
+            r#"
+fn out_of_range<decimal D>() → D {
+    return 999.0
+}
+main {
+    let decimal[8, 2] a ← out_of_range<decimal[8, 2]>()
+    print a
+}
+"#,
+        ),
+        (
+            "out_of_range_integer_literal_as_decimal",
+            r#"
+fn out_of_range_int<decimal D>() → D {
+    return 999
+}
+main {
+    let decimal[8, 2] a ← out_of_range_int<decimal[8, 2]>()
+    print a
+}
+"#,
+        ),
+        (
+            "negated_out_of_range_decimal_literal",
+            r#"
+fn neg_too_small<decimal D>() → D {
+    return -1.29
+}
+main {
+    let decimal[8, 2] a ← neg_too_small<decimal[8, 2]>()
+    print a
+}
+"#,
+        ),
+    ];
+
+    for (label, source) in bad_cases {
+        let mut config = PassConfig::for_target(Target::MirClif);
+        config.locale_pack = Some(en_pack.clone());
+        let mut fixture = crate::test_support::analyze_source_with_config(source, config);
+        assert!(
+            fixture.success(),
+            "{label}: template analysis failed: {:?}",
+            fixture.diagnostics
+        );
+        let errors = super::specialize_with_options_and_locale(
+            &mut fixture.hir.take().expect("typed HIR"),
+            &fixture.resolver,
+            &mut fixture.radix_lanes.clone(),
+            &mut fixture.types.clone(),
+            &mut fixture.interner.clone(),
+            true,
+            false,
+            true,
+            Some(&en_pack),
+        )
+        .expect_err(label);
+        assert!(
+            errors.iter().any(|err| {
+                matches!(err.kind, SemanticErrorKind::TypeMismatch)
+                    && err.diagnostic_id == Some(DiagnosticId::DecimalLiteralOutOfRange)
+            }),
+            "{label}: expected DecimalLiteralOutOfRange, got {errors:?}"
+        );
+    }
+
+    // Boundary literals that fit `decimal[8, 2]` (including `-1.28`, `1.27`, `-1`, `1`)
+    // must specialize cleanly without false errors.
+    let ok_source = r#"
+fn boundary<decimal D>() → D {
+    let D lo ← -1.28
+    let D hi ← 1.27
+    let D one ← 1
+    let D neg_one ← -1
+    return lo + hi + one + neg_one
+}
+main {
+    let decimal[8, 2] a ← boundary<decimal[8, 2]>()
+    print a
+}
+"#;
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(en_pack.clone());
+    let mut fixture = crate::test_support::analyze_source_with_config(ok_source, config);
+    assert!(
+        fixture.success(),
+        "boundary template analysis failed: {:?}",
+        fixture.diagnostics
+    );
+    let result = super::specialize_with_options_and_locale(
+        &mut fixture.hir.take().expect("typed HIR"),
+        &fixture.resolver,
+        &mut fixture.radix_lanes.clone(),
+        &mut fixture.types.clone(),
+        &mut fixture.interner.clone(),
+        true,
+        false,
+        true,
+        Some(&en_pack),
+    );
+    assert!(result.is_ok(), "boundary specialization failed: {result:?}");
 }

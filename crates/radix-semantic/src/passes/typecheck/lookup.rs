@@ -331,7 +331,7 @@ impl TypeChecker<'_> {
     /// Uses the predicates below, including their alias/inference resolution and
     /// access-marker peeling. This is a category test, not operator-specific admission.
     pub fn is_numeric(&self, ty: TypeId) -> bool {
-        self.is_integer(ty) || self.is_float(ty)
+        self.is_integer(ty) || self.is_float(ty) || self.is_decimal_param_type(ty)
     }
 
     /// Recognize integer carriers after resolving aliases/inference and peeling access markers.

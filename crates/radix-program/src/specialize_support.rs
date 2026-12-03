@@ -427,6 +427,7 @@ pub(crate) fn run_numeric_concrete_gates(
             &analysis.hir,
             report,
             &analysis.types,
+            &analysis.interner,
         );
     store_errors.extend(
         radix_module::semantic::passes::numeric_specialize::validate_specialized_conversion_policies(

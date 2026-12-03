@@ -32,6 +32,8 @@ use radix_diagnostics::DiagnosticId;
 pub const ISSUE_CROSS_MODULE_UNSPECIALIZED: &str = "numeric_param_cross_module_unspecialized";
 /// Same diagnostic ID the concrete store rule reports for a constant outside its slot.
 const ISSUE_STORE_CONSTANT_OUT_OF_RANGE: DiagnosticId = DiagnosticId::StoreConstantOutOfRange;
+/// Same diagnostic ID concrete decimal typing reports for out-of-range or over-precise literals.
+const ISSUE_DECIMAL_LITERAL_OUT_OF_RANGE: DiagnosticId = DiagnosticId::DecimalLiteralOutOfRange;
 /// Concrete bits refusals re-applied to `bits B` instances (same identities as `typecheck::bits`).
 const ISSUE_BITS_LITERAL_OUT_OF_RANGE: DiagnosticId = DiagnosticId::BitsLiteralOutOfRange;
 const ISSUE_BITS_CONVERSION_WIDTH_MISMATCH: DiagnosticId =
@@ -179,7 +181,7 @@ pub fn specialize_with_options_and_locale(
         selector,
         remove_unused_templates,
     );
-    let mut errors = check_instance_constant_stores(hir, &report, types);
+    let mut errors = check_instance_constant_stores(hir, &report, types, interner);
     errors.extend(validate_specialized_conversion_policies(
         hir,
         &report,
@@ -309,10 +311,12 @@ pub fn check_instance_constant_stores(
     hir: &HirModule,
     report: &AirSpecializationReport,
     types: &TypeTable,
+    interner: &Interner,
 ) -> Vec<SemanticError> {
     let instances: FxHashSet<DefId> = report.instance_defs.iter().map(|(_, def)| *def).collect();
     let mut visitor = InstanceConstantStoreChecker {
         types,
+        interner,
         errors: report.unmatched_policy_dispatch_errors(),
     };
     for item in &hir.items {
@@ -328,12 +332,107 @@ pub fn check_instance_constant_stores(
 
 struct InstanceConstantStoreChecker<'a> {
     types: &'a TypeTable,
+    interner: &'a Interner,
     errors: Vec<SemanticError>,
 }
 
 impl InstanceConstantStoreChecker<'_> {
     fn push(&mut self, kind: SemanticErrorKind, id: DiagnosticId, span: Span) {
         self.errors.push(SemanticError::from_id(id, kind, span));
+    }
+
+    /// Resolve a concrete decimal format (`d64`, `decimal`, `decimal[W, S]`) through
+    /// access markers and type aliases; returns `None` for non-decimal or still-symbolic types.
+    fn decimal_format_of(&self, mut ty: radix_types::TypeId) -> Option<radix_types::DecimalFormat> {
+        loop {
+            ty = self.types.peel_access_marker(ty).1;
+            match self.types.get(ty) {
+                Type::Alias(_, inner) => ty = *inner,
+                Type::Primitive(radix_types::Primitive::Decimal) => {
+                    return Some(radix_types::DecimalFormat::D64);
+                }
+                Type::SizedNumeric(radix_types::Primitive::Int, width) => {
+                    return width.decimal_format();
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    /// Re-check integer and decimal literals typed as a concrete `decimal[W, S]`
+    /// inside `<decimal D>` specializations (including negated literals like `-1.28`),
+    /// matching `typecheck::lookup` exact-scale and carrier-range rules.
+    ///
+    /// Returns `true` when `expr` is a negated decimal literal whose inner literal was
+    /// checked here and must not be visited again as a positive literal.
+    fn check_decimal_literal(&mut self, expr: &HirExpression) -> bool {
+        let Some(fmt) = expr.ty.and_then(|ty| self.decimal_format_of(ty)) else {
+            return false;
+        };
+        let (negated, literal, span) = match &expr.kind {
+            HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner) => {
+                if let HirExpressionKind::Literal(lit) = &inner.kind {
+                    (true, lit, inner.span)
+                } else {
+                    return false;
+                }
+            }
+            HirExpressionKind::Literal(lit) => (false, lit, expr.span),
+            _ => return false,
+        };
+        let (carrier_min, carrier_max) = fmt.carrier_range();
+        let fits = match literal {
+            radix_hir::HirLiteral::FloatText { text, .. } => {
+                let digits = self.interner.resolve(*text);
+                let Some((mantissa, exp10)) =
+                    radix_types::numeric_width::decimal_text_to_scaled(digits)
+                else {
+                    self.push(
+                        SemanticErrorKind::TypeMismatch,
+                        ISSUE_DECIMAL_LITERAL_OUT_OF_RANGE,
+                        span,
+                    );
+                    return negated;
+                };
+                let scale = i32::from(fmt.scale());
+                let Some(shift) = exp10.checked_add(scale) else {
+                    self.push(
+                        SemanticErrorKind::TypeMismatch,
+                        ISSUE_DECIMAL_LITERAL_OUT_OF_RANGE,
+                        span,
+                    );
+                    return negated;
+                };
+                if shift < 0 {
+                    false
+                } else {
+                    10_i128
+                        .checked_pow(shift.cast_unsigned())
+                        .and_then(|factor| mantissa.checked_mul(factor))
+                        .is_some_and(|carrier| {
+                            let signed = if negated { -carrier } else { carrier };
+                            (carrier_min..=carrier_max).contains(&signed)
+                        })
+                }
+            }
+            radix_hir::HirLiteral::Int(value) => 10_i128
+                .checked_pow(fmt.scale_u32())
+                .and_then(|factor| i128::from(*value).checked_mul(factor))
+                .is_some_and(|carrier| {
+                    let signed = if negated { -carrier } else { carrier };
+                    (carrier_min..=carrier_max).contains(&signed)
+                }),
+            radix_hir::HirLiteral::BigInt(_) => false,
+            _ => return false,
+        };
+        if !fits {
+            self.push(
+                SemanticErrorKind::TypeMismatch,
+                ISSUE_DECIMAL_LITERAL_OUT_OF_RANGE,
+                span,
+            );
+        }
+        negated
     }
 
     /// A written integer typed by a concrete `bN` must fit its unsigned width (the
@@ -747,6 +846,7 @@ impl HirVisitor for InstanceConstantStoreChecker<'_> {
             self.check_complex_type(ty, expr.span);
         }
         self.check_bits_literal(expr);
+        let skip_negated_decimal_inner = self.check_decimal_literal(expr);
         self.check_bits_conversion(expr);
         if let HirExpressionKind::Conversion {
             source,
@@ -769,7 +869,9 @@ impl HirVisitor for InstanceConstantStoreChecker<'_> {
                 .with_arg("slot", width.faber_marker()),
             );
         }
-        walk_expr(self, expr);
+        if !skip_negated_decimal_inner {
+            walk_expr(self, expr);
+        }
     }
 }
 
