@@ -691,39 +691,47 @@ fn pt_br_reader_locale_sample_exemplar_and_faults_check_and_render() {
     );
 
     // Verify all 6 fault fixtures emit their expected diagnostics and render through the pt-BR pack.
-    let fault_expectations: &[(&str, DiagnosticId, &str)] = &[
+    // The semantic-name fixture also names the suggested spelling, so a lost
+    // `número` suggestion on its E0510 fails here instead of passing on the code alone.
+    let fault_expectations: &[(&str, DiagnosticId, &str, Option<&str>)] = &[
         (
             "faults/undefined-variable.fab",
             DiagnosticId::UndefinedName,
             "error[E0768]",
+            None,
         ),
         (
             "faults/type-mismatch.fab",
             DiagnosticId::InitializerAnnotationMismatch,
             "error[E0900]",
+            None,
         ),
         (
             "faults/non-ascii-number.fab",
             DiagnosticId::UnexpectedCharacter,
             "error[E0080]",
+            None,
         ),
         (
             "faults/keyword-edit-distance.fab",
             DiagnosticId::LocaleKeywordSuggestion,
             "warning[W0001]",
+            None,
         ),
         (
             "faults/keyword-suggestion.fab",
             DiagnosticId::LocaleKeywordSuggestion,
             "warning[W0001]",
+            None,
         ),
         (
             "faults/semantic-name-suggestion.fab",
             DiagnosticId::UndefinedName,
             "error[E0768]",
+            Some("número"),
         ),
     ];
-    for (rel, expected_id, expected_header) in fault_expectations {
+    for (rel, expected_id, expected_header, expected_suggestion) in fault_expectations {
         let fault = locale_fault_path("pt-BR", rel);
         let (fault_config, _) =
             config_with_locale(Target::HirRust, &fault, Some("pt-BR"), None).expect("fault config");
@@ -737,6 +745,25 @@ fn pt_br_reader_locale_sample_exemplar_and_faults_check_and_render() {
             .find(|d| diagnostic_has_id(d, *expected_id))
             .unwrap_or_else(|| panic!("expected {expected_id:?} on pt-BR {rel}, got: {diags:?}"));
         assert_plain_render_contract(&render_plain(matched, &pack), expected_header);
+        if let Some(suggestion) = expected_suggestion {
+            let resolve_diag = diags
+                .iter()
+                .find(|d| diagnostic_has_id(d, DiagnosticId::UnknownIdentifier))
+                .unwrap_or_else(|| {
+                    panic!("expected E0510 unknown identifier on pt-BR {rel}, got: {diags:?}")
+                });
+            assert!(
+                resolve_diag
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "suggestion" && arg.value == *suggestion),
+                "expected E0510 on pt-BR {rel} to suggest `{suggestion}`: {diags:?}"
+            );
+            assert!(
+                render_plain(resolve_diag, &pack).contains(*suggestion),
+                "expected rendered E0510 on pt-BR {rel} to name `{suggestion}`: {diags:?}"
+            );
+        }
     }
 }
 
