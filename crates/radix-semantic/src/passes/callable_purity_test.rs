@@ -1555,6 +1555,102 @@ fn pure_rejects_loop_local_alias_declared_from_capture() {
 }
 
 #[test]
+fn pure_allows_loop_binder_fresh_mutation() {
+    let fixture = include_str!(
+        "../../../../corpus/reference/modifier/purus/closure-loop-binder-fresh-mutation.fab"
+    );
+    let source = fixture
+        .split("+++ faber\n")
+        .nth(1)
+        .unwrap()
+        .split("\n+++ ")
+        .next()
+        .unwrap();
+    let analyze = |source: &str| {
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        crate::test_support::analyze_source_with_config(source, config)
+            .diagnostics
+            .clone()
+    };
+    let errors = analyze(source);
+    assert!(errors.iter().all(|d| !d.is_error()), "{errors:?}");
+
+    // A binder inside a nested loop is re-initialized by its own loop's rounds
+    // as well, so the fresh-element mutation must stay accepted there too.
+    let nested = source.replace(
+        concat!(
+            "        for from xs let mut x {\n",
+            "            x.value ↑\n",
+            "            total ← total + x.value\n",
+            "            x ← outer\n",
+            "        }\n",
+        ),
+        concat!(
+            "        for exclusive 2 {\n",
+            "            for from xs let mut x {\n",
+            "                x.value ↑\n",
+            "                total ← total + x.value\n",
+            "                x ← outer\n",
+            "            }\n",
+            "        }\n",
+        ),
+    );
+    assert_ne!(nested, source);
+    let errors = analyze(&nested);
+    assert!(errors.iter().all(|d| !d.is_error()), "{errors:?}");
+}
+
+#[test]
+fn pure_rejects_loop_binder_alias_from_capture() {
+    let fixture = include_str!(
+        "../../../../corpus/reference/modifier/purus/closure-loop-binder-fresh-mutation.fab"
+    );
+    let source = fixture
+        .split("+++ faber\n")
+        .nth(1)
+        .unwrap()
+        .split("\n+++ ")
+        .next()
+        .unwrap();
+    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap(),
+    );
+    // Resetting binder provenance per iteration must not launder a mutation
+    // that the body performs after rebinding the binder to a captured root:
+    // within that iteration the binder aliases the capture.
+    let aliased = source.replace(
+        concat!(
+            "            x.value ↑\n",
+            "            total ← total + x.value\n",
+            "            x ← outer\n",
+        ),
+        concat!(
+            "            x ← outer\n",
+            "            x.value ↑\n",
+            "            total ← total + x.value\n",
+        ),
+    );
+    assert_ne!(aliased, source);
+    let errors = crate::test_support::analyze_source_with_config(&aliased, config)
+        .diagnostics
+        .clone();
+    assert!(
+        errors
+            .iter()
+            .any(|d| has_diagnostic(d, DiagnosticId::PureCaptureMutationForbidden)),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn pure_inferred_chain_and_impure_leaf() {
     assert_ok_la(
         r"

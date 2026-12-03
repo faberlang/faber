@@ -158,6 +158,7 @@ pub(crate) fn check(
         readonly_depths: Vec::new(),
         block_depth: 0,
         loop_analysis_depth: 0,
+        round_declared: None,
     };
 
     for item in &hir.items {
@@ -232,6 +233,16 @@ struct PurityChecker<'a> {
     readonly_aliases: FxHashSet<DefId>,
     block_depth: u32,
     loop_analysis_depth: u32,
+    /// Binding events observed while walking one fixed-point round of a loop.
+    /// A `visit_def` that fires inside the round walk names a binding the loop
+    /// machinery re-initializes every iteration — a loop binder (For,
+    /// ForLockstep, ForFields, ForRange, Reduction, CarriedReduction,
+    /// CarriedReduce, Scan), an iteration-local local, or a pattern binding —
+    /// so provenance recorded for it during the round describes one iteration
+    /// and must not be retained as loop-carried state at the round merge. Loop
+    /// binders never pass through `visit_local`, so the per-declaration reset
+    /// there does not reach them. `None` outside a loop's round walk.
+    round_declared: Option<FxHashSet<DefId>>,
 }
 
 impl PurityChecker<'_> {
@@ -247,6 +258,7 @@ impl PurityChecker<'_> {
         self.readonly_depths.clear();
         self.block_depth = 0;
         self.loop_analysis_depth = 0;
+        self.round_declared = None;
     }
 
     fn check_function(
@@ -540,6 +552,9 @@ impl PurityChecker<'_> {
 
 impl HirVisitor for PurityChecker<'_> {
     fn visit_def(&mut self, def_id: DefId, _name: Symbol) {
+        if let Some(round) = self.round_declared.as_mut() {
+            round.insert(def_id);
+        }
         self.declared.entry(def_id).or_insert(self.closure_depth);
     }
 
@@ -664,6 +679,21 @@ impl HirVisitor for PurityChecker<'_> {
                     | HirExpressionKind::Scan { .. }
             )
         {
+            // A binding whose `visit_def` event fires inside a round's walk is
+            // re-initialized by the loop every iteration — a loop binder (For,
+            // ForLockstep, ForFields, ForRange, Reduction, CarriedReduction,
+            // CarriedReduce, Scan), an iteration-local local, or a pattern
+            // binding. Provenance recorded for it during the round describes
+            // one iteration only, so the merge below drops it instead of
+            // retaining it as loop-carried state; bindings declared before the
+            // loop keep their carried provenance (a binder never passes
+            // through `visit_local`, so the per-declaration reset there does
+            // not reach it). Rounds re-walk the same subtree, so the event set
+            // is identical every round. Fixed-point rounds only start at
+            // `loop_analysis_depth == 0`, so no other round walk can be live
+            // here; the saved slot keeps the enclosing final walk's set intact.
+            let prev_round_declared = self.round_declared.take();
+            self.round_declared = Some(FxHashSet::default());
             loop {
                 let before = self.readonly_aliases.clone();
                 let captured_before = self.capture_aliases.clone();
@@ -679,10 +709,18 @@ impl HirVisitor for PurityChecker<'_> {
                         .and_modify(|old| *old = (*old).min(depth))
                         .or_insert(depth);
                 }
+                let round_declared = self.round_declared.as_ref();
+                if let Some(round_declared) = round_declared {
+                    self.readonly_aliases
+                        .retain(|id| !round_declared.contains(id));
+                    self.capture_aliases
+                        .retain(|id, _| !round_declared.contains(id));
+                }
                 if self.readonly_aliases == before && self.capture_aliases == captured_before {
                     break;
                 }
             }
+            self.round_declared = prev_round_declared;
         }
 
         if let HirExpressionKind::Closure(params, _, _, body) = &expr.kind {

@@ -1,0 +1,37 @@
++++ toml
+embed = true
+term = "purus"
+kind = "reject"
+grammar = ["fab_file", "program"]
+category = "function"
+canonical = false
+summary = "Mutating a loop binder after rebinding it to a capture mutates captured storage."
+syntax = "alias.value ↑"
+related = ["purus"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E0980"
+
+[case.expect]
+check_only = true
+
++++ faber
+class Holder {
+    mut int value
+}
+
+main {
+    mut Holder outer ← Holder { value = 10 }
+    let () capture pure → int read ← () capture pure → int ∴ do {
+        mut list<Holder> xs ← [Holder { value = 1 }, Holder { value = 2 }]
+        mut int total ← 0
+
+        for from xs let mut x {
+            x ← outer
+            x.value ↑
+            total ← total + x.value
+        }
+
+        return total
+    }
+}
