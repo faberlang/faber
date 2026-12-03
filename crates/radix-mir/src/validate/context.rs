@@ -259,6 +259,15 @@ pub struct MirValidationContext<'a> {
     /// This set preserves the distinction for consumers that require receiver-specific handling;
     /// it is not part of the serialized MIR node model.
     pub method_defs: FxHashSet<DefId>,
+    /// Contract methods declared by an `implendum` with no body of their own.
+    ///
+    /// A call through a `T implet C<…>` bound keeps the contract method's `DefId` until
+    /// monomorphization picks the witness, so its entry in `functions` describes a signature
+    /// with no program body. Package linking reserves a destination identity for every declared
+    /// row here, exactly as it does for companion signatures, so a merged unit's signature
+    /// travels under the identity its callers were rewritten to. An empty set declares no
+    /// contract methods; this is metadata, not a dispatch target table.
+    pub contract_method_defs: FxHashSet<DefId>,
     /// Canonical link identities for externally named definitions, including cross-module code.
     /// Missing entries carry no external identity; they do not imply a host-provided function.
     pub external_function_identities: FxHashMap<DefId, MirExternalFunctionIdentity>,
@@ -372,6 +381,7 @@ impl<'a> MirValidationContext<'a> {
             functions: FxHashMap::default(),
             grid_reduce_helper_indexes: FxHashMap::default(),
             method_defs: FxHashSet::default(),
+            contract_method_defs: FxHashSet::default(),
             external_function_identities: FxHashMap::default(),
             package_product: None,
             struct_fields: FxHashMap::default(),
@@ -441,6 +451,9 @@ impl<'a> MirValidationContext<'a> {
             .clone_from(&self.grid_reduce_helper_indexes);
         context.method_defs.clone_from(&self.method_defs);
         context
+            .contract_method_defs
+            .clone_from(&self.contract_method_defs);
+        context
             .external_function_identities
             .clone_from(&self.external_function_identities);
         context.package_product.clone_from(&self.package_product);
@@ -508,6 +521,7 @@ impl<'a> MirValidationContext<'a> {
             functions,
             grid_reduce_helper_indexes,
             method_defs,
+            contract_method_defs,
             external_function_identities,
             package_product,
             struct_fields,
@@ -543,6 +557,7 @@ impl<'a> MirValidationContext<'a> {
             functions,
             grid_reduce_helper_indexes,
             method_defs,
+            contract_method_defs,
             external_function_identities,
             package_product,
             struct_fields,

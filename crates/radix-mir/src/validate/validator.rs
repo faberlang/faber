@@ -110,6 +110,7 @@ fn detached_fields_are_send(context: &MirValidationContext<'static>, program: &M
         functions,
         grid_reduce_helper_indexes,
         method_defs,
+        contract_method_defs,
         external_function_identities,
         package_product,
         struct_fields,
@@ -141,6 +142,7 @@ fn detached_fields_are_send(context: &MirValidationContext<'static>, program: &M
     assert_send(functions);
     assert_send(grid_reduce_helper_indexes);
     assert_send(method_defs);
+    assert_send(contract_method_defs);
     assert_send(external_function_identities);
     assert_send(package_product);
     assert_send(struct_fields);

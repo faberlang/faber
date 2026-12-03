@@ -943,6 +943,10 @@ mod monomorphized_field_assign_link_tests;
 mod namespace_type_arg_link_tests;
 
 #[cfg(test)]
+#[path = "contract_bound_link_test.rs"]
+mod contract_bound_link_tests;
+
+#[cfg(test)]
 #[path = "imported_failable_call_test.rs"]
 mod imported_failable_call_tests;
 

@@ -145,8 +145,9 @@ pub(super) fn rewritten_source(
 
 /// Assign fresh synthetic sources to library functions whose source ids were
 /// not known at link time — the auto-generated `__backward_callee_N`
-/// companions for unannotated AIR callees. Separate library analyses reuse
-/// their own companion-id allocators, so their raw sources would collide in
+/// companions for unannotated AIR callees, and the contract methods a declared
+/// interface contributes a signature for without a body. Separate library
+/// analyses reuse their own allocators, so their raw sources would collide in
 /// the merged program.
 ///
 /// Preserves existing keys and any source already present among the map's synthetic values.
@@ -162,7 +163,7 @@ pub(super) fn rewritten_source(
 pub(super) fn extend_unmapped_library_sources(
     program: &MirProgram,
     templates: &[MirFunction],
-    companion_sigs: &[DefId],
+    signature_only_sigs: &[DefId],
     library_path: &Path,
     source_rewrites: &mut SourceRewrites,
     next_synthetic: &mut u32,
@@ -177,7 +178,7 @@ pub(super) fn extend_unmapped_library_sources(
         .iter()
         .chain(templates.iter())
         .filter_map(|function| function.source)
-        .chain(companion_sigs.iter().copied())
+        .chain(signature_only_sigs.iter().copied())
     {
         if source_rewrites.contains_key(&key(source)) || synthetic_values.contains(&source) {
             continue;

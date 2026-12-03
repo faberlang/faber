@@ -1,5 +1,39 @@
 use super::*;
 
+/// Sorted definition identities this unit contributes a signature for but no body.
+///
+/// Package linking reserves one destination identity per linked source, so a signature whose
+/// definition has no program or template body must travel with the unit's own sources; otherwise
+/// `collect_remapped_validation` refuses it as a foreign identity. Companion templates flag
+/// themselves on the identity, while contract methods are recorded in validation metadata
+/// because a contract declares no body at all. The ordering-bound sentinel signature is keyed
+/// by the contract's own definition, so its reservation keeps a linked template's bound call
+/// rewriting to the identity its signature travels under.
+fn signature_only_sources(lowered: &LoweredMirUnit<'_>) -> Vec<DefId> {
+    let validation = lowered.validated.validation();
+    let types = validation.types.as_table();
+    let interface_defs: Vec<DefId> = (0..types.type_count())
+        .filter_map(
+            |index| match types.get(TypeId(u32::try_from(index).unwrap_or(u32::MAX))) {
+                Type::Interface(def) => Some(*def),
+                _ => None,
+            },
+        )
+        .collect();
+    let mut sources: Vec<DefId> = validation
+        .functions
+        .keys()
+        .copied()
+        .filter(|def| {
+            def.is_companion()
+                || validation.contract_method_defs.contains(def)
+                || interface_defs.contains(def)
+        })
+        .collect();
+    sources.sort_unstable_by_key(|def| def.0);
+    sources
+}
+
 /// Lower and merge a linked, qualified package using the selected entry's arenas.
 ///
 /// `entry_id` must identify a retained node. The driver must reject analysis errors and rewrite
@@ -462,21 +496,14 @@ pub(crate) fn lower_package_units<'a>(
         );
         // Capture validation facts while their keys still mean source-local definitions and
         // symbols. Reserve synthetic sources for unmapped functions and generic templates
-        // (including `@ radix backward` companion templates) first so `collect_remapped_validation`
-        // maps their companion signatures into the merged namespace.
-        let mut companion_sigs: Vec<DefId> = lowered
-            .validated
-            .validation()
-            .functions
-            .keys()
-            .copied()
-            .filter(|def| def.is_companion())
-            .collect();
-        companion_sigs.sort_unstable_by_key(|def| def.0);
+        // (including `@ radix backward` companion templates and contract methods, neither of
+        // which has a body) first, so `collect_remapped_validation` maps their signatures into
+        // the merged namespace instead of refusing them as foreign.
+        let signature_only_sigs = signature_only_sources(&lowered);
         extend_unmapped_library_sources(
             lowered.validated.program(),
             &lowered.generic_templates,
-            &companion_sigs,
+            &signature_only_sigs,
             &unit_path,
             &mut source_rewrites,
             &mut next_synthetic,
@@ -785,19 +812,11 @@ pub(crate) fn lower_package_units<'a>(
                         &source_to_entry_types,
                         &mut shared_nominals,
                     );
-                    let mut companion_sigs: Vec<DefId> = lowered
-                        .validated
-                        .validation()
-                        .functions
-                        .keys()
-                        .copied()
-                        .filter(|def| def.is_companion())
-                        .collect();
-                    companion_sigs.sort_unstable_by_key(|def| def.0);
+                    let signature_only_sigs = signature_only_sources(&lowered);
                     extend_unmapped_library_sources(
                         lowered.validated.program(),
                         &lowered.generic_templates,
-                        &companion_sigs,
+                        &signature_only_sigs,
                         &library.path,
                         &mut source_rewrites,
                         &mut next_synthetic,

@@ -39,7 +39,7 @@ use super::*;
 use radix_hir::visit::HirVisitor;
 use radix_hir::{
     HirAnnotation, HirAnnotationValue, HirConst, HirEnum, HirExpression, HirExpressionKind, HirFunction, HirImport,
-    HirItemKind, HirMethod, HirStruct, LibraryItem, LibraryItemKind, LibraryProvider,
+    HirInterface, HirItemKind, HirMethod, HirStruct, LibraryItem, LibraryItemKind, LibraryProvider,
 };
 use radix_mir::MirExternalFunctionIdentity;
 use radix_mir::MirProviderKind;
@@ -368,6 +368,7 @@ impl<'a> LoweringContextCollector<'a> {
                 functions: FxHashMap::default(),
                 grid_reduce_helper_indexes: FxHashMap::default(),
                 method_defs: FxHashSet::default(),
+                contract_method_defs: FxHashSet::default(),
                 external_function_identities: FxHashMap::default(),
                 package_product: None,
                 struct_fields: FxHashMap::default(),
@@ -587,6 +588,68 @@ impl<'a> LoweringContextCollector<'a> {
                     self.interner.resolve(function.name),
                 ),
             );
+        }
+    }
+
+    /// Record a contract's method signatures for callers that reach them through a bound.
+    ///
+    /// A call on a type parameter keeps the contract method's `DefId` until monomorphization
+    /// picks the witness, so package MIR link validation and per-call argument checks need a
+    /// signature for a method whose contract has no program body. The receiver is prepended in
+    /// the same slot an imported method uses: every such call has a generic-parameter receiver,
+    /// so the contract's first type parameter names it and binds to the caller's parameter type.
+    /// A contract that declares no type parameter declares no receiver name either; its receiver
+    /// is the unspecified `ignotum` sink, which the checker accepts from any implementor. These
+    /// entries add no dispatch target: bound calls are redirected when the witness is selected.
+    ///
+    /// The claimed ordering contract also records its `compare` signature under its own
+    /// definition: an ordering bound lowers a `T`-receiver call with the contract's definition
+    /// as its callee sentinel until monomorphization selects the concrete or built-in witness,
+    /// and a retained generic template keeps that callee, so package link validation must find
+    /// the same signature under the identity the call names. No dispatch target is added.
+    fn record_interface_item(&mut self, item_def_id: DefId, interface: &HirInterface) {
+        let declared_receiver = interface
+            .type_params
+            .first()
+            .and_then(|param| self.validation.types.find_equal(&Type::Param(param.name)));
+        let receiver_ty = declared_receiver.unwrap_or_else(|| self.validation.types.primitive(Primitive::Unknown));
+        for method in &interface.methods {
+            self.validation.contract_method_defs.insert(method.def_id);
+            if let Some(err_ty) = method.err_ty {
+                self.callables
+                    .function_errors
+                    .insert(method.def_id, MirType::semantic(err_ty));
+            }
+            // An absent declared return means the contract yields nothing, matching the
+            // checker's `vacuum` substitution at the contract's own signature collection.
+            let return_ty = method
+                .ret_ty
+                .unwrap_or_else(|| self.validation.types.primitive(Primitive::Void));
+            let return_ty = self.validation.types.peel_access_marker(return_ty).1;
+            let params = std::iter::once(HirParamSignatureProxy { ty: receiver_ty, optional: false }).chain(
+                method
+                    .params
+                    .iter()
+                    .map(|param| HirParamSignatureProxy { ty: param.ty, optional: param.optional }),
+            );
+            self.validation.functions.insert(
+                method.def_id,
+                function_signature(self.validation.types.as_table(), params, return_ty, method.err_ty),
+            );
+        }
+        if self.validation.types.ordering_contract == Some(item_def_id)
+            && let Some(compare) = self
+                .interner
+                .lookup(radix_semantic::radix_contract::ORDERING_METHOD)
+            && let Some(method) = interface
+                .methods
+                .iter()
+                .find(|method| method.name == compare)
+            && let Some(signature) = self.validation.functions.get(&method.def_id)
+        {
+            self.validation
+                .functions
+                .insert(item_def_id, signature.clone());
         }
     }
 
@@ -1733,7 +1796,9 @@ impl HirVisitor for LoweringContextCollector<'_> {
     ///
     /// Struct recording handles methods explicitly. Constants/static initializers
     /// are retained by a later borrowed-node scan, while imported declarations
-    /// come from the resolver. Interface, alias, and schema items add no maps here.
+    /// come from the resolver. Interfaces contribute only contract-method
+    /// signatures, since a contract declares no body, fields, or dispatch target;
+    /// alias and schema items add no maps here.
     fn visit_item(&mut self, item: &HirItem) {
         // Do not call `walk_item`: this is a declaration index, not expression
         // lowering, and method signatures are already handled by their owner.
@@ -1747,10 +1812,10 @@ impl HirVisitor for LoweringContextCollector<'_> {
             }
             HirItemKind::Enum(enum_item) => self.record_enum_item(enum_item, item.def_id),
             HirItemKind::Import(import) => self.record_import_item(import),
-            HirItemKind::Interface(_)
-            | HirItemKind::TypeAlias(_)
-            | HirItemKind::Schema(_)
-            | HirItemKind::Constant(_) => {}
+            HirItemKind::Interface(interface) => {
+                self.record_interface_item(item.def_id, interface);
+            }
+            HirItemKind::TypeAlias(_) | HirItemKind::Schema(_) | HirItemKind::Constant(_) => {}
         }
     }
 }
