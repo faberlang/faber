@@ -1327,7 +1327,13 @@ impl MirHostLaneCaptureMode {
 /// this order. The body takes an i64 lane index and those captures and returns
 /// vacuum. Nonpositive extents execute no lanes. Captures remain live until all
 /// invocations complete; `min_parallel_lanes` selects the scheduling threshold.
-/// Execution is not supported yet.
+///
+/// Execution is sequential: executors evaluate the extent and every capture once,
+/// then invoke the body once per lane over `0..max(extent, 0)` in ascending lane
+/// order, stopping at the first body failure. Unprojected `MutRef` captures alias
+/// caller storage for the whole launch, so writes are visible across lanes and
+/// after it; projected reference captures are refused. `min_parallel_lanes` is
+/// inert until parallel scheduling exists; it does not change sequential behavior.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirHostLaneLaunch {
     /// Function invoked once per lane.

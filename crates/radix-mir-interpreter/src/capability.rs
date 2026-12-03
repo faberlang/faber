@@ -22,10 +22,10 @@
 use handroll::FxHashSet;
 use radix_mir::names::MirNames;
 use radix_mir::{
-    CapabilityGap, Lowerability, MirAggregateFields, MirAggregateItem, MirCallee, MirIntrinsic,
-    MirOperand, MirOptionChainLink, MirOptionOp, MirPlace, MirProjection, MirProviderKind,
-    MirRuntimeAbi, MirRuntimeAbiFamily, MirRuntimeCall, MirStatementKind, MirTerminatorKind,
-    MirValueKind, ValidatedMir,
+    CapabilityGap, Lowerability, MirAggregateFields, MirAggregateItem, MirCallee,
+    MirHostLaneCaptureMode, MirIntrinsic, MirOperand, MirOptionChainLink, MirOptionOp, MirPlace,
+    MirProjection, MirProviderKind, MirRuntimeAbi, MirRuntimeAbiFamily, MirRuntimeCall,
+    MirStatementKind, MirTerminatorKind, MirValueKind, ValidatedMir,
 };
 use radix_types::{Type, TypeId, TypeTable};
 
@@ -90,13 +90,13 @@ pub fn runner_dispatch_status(family: MirRuntimeAbiFamily) -> RunnerDispatchStat
         | MirRuntimeAbiFamily::RuntimeDuplicate
         | MirRuntimeAbiFamily::RuntimeTensorLift
         | MirRuntimeAbiFamily::RuntimePow
-        | MirRuntimeAbiFamily::RuntimeScan => RunnerDispatchStatus::Implement,
+        | MirRuntimeAbiFamily::RuntimeScan
+        | MirRuntimeAbiFamily::RuntimeHostLaneLaunch => RunnerDispatchStatus::Implement,
         MirRuntimeAbiFamily::RuntimeProvider => RunnerDispatchStatus::HostDelegate,
         // Device-only operations, unexpanded vector operations, and staged
         // internal carriers are not host-script work.
         MirRuntimeAbiFamily::RuntimeThreadReduce
         | MirRuntimeAbiFamily::RuntimeVectorOp
-        | MirRuntimeAbiFamily::RuntimeHostLaneLaunch
         | MirRuntimeAbiFamily::RuntimeShapedCompare
         | MirRuntimeAbiFamily::RuntimeTensorPermute
         | MirRuntimeAbiFamily::RuntimeAtomic
@@ -225,6 +225,26 @@ fn classify_runtime_call(
     gaps: &mut Vec<CapabilityGap>,
     seen: &mut FxHashSet<String>,
 ) {
+    // A projected reference capture cannot keep its address fixed for the whole
+    // launch; keep this refusal aligned with the runner's unsupported text.
+    if let MirIntrinsic::HostLaneLaunch(launch) = &call.intrinsic {
+        let projected_reference = launch.captures.iter().zip(call.args.iter().skip(1)).any(
+            |(capture, operand)| {
+                matches!(
+                    capture,
+                    MirHostLaneCaptureMode::Ref | MirHostLaneCaptureMode::MutRef
+                ) && matches!(operand, MirOperand::Place(place) if !place.projections.is_empty())
+            },
+        );
+        if projected_reference {
+            push_gap(
+                gaps,
+                seen,
+                not_yet_shape("projected host lane reference capture"),
+            );
+            return;
+        }
+    }
     classify_intrinsic(&call.intrinsic, types, gaps, seen);
 }
 

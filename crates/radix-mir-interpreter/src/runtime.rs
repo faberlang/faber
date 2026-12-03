@@ -378,6 +378,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             }
             MirIntrinsic::Pow => self.eval_float_pow(&call.args, span),
             MirIntrinsic::Scan(op) => self.eval_scan(op, &call.args, span),
+            MirIntrinsic::HostLaneLaunch(launch) => self.eval_host_lane_launch(launch, call, span),
             MirIntrinsic::ThreadReduce(op)
                 if matches!(
                     op.form,

@@ -8,10 +8,11 @@
 use super::{RunnerDispatchStatus, classify_runner_lowerability, runner_dispatch_status};
 use radix_lexer::Span;
 use radix_mir::{
-    Lowerability, MirBlock, MirBlockId, MirFilumCoordinate, MirFilumForm, MirFilumReduceOp,
-    MirFunction, MirFunctionId, MirIntrinsic, MirLocal, MirLocalId, MirOperand, MirPlace,
-    MirPlaceBase, MirProgram, MirProjection, MirReduceOp, MirRuntimeAbiFamily, MirRuntimeCall,
-    MirStatement, MirStatementKind, MirTemp, MirTempId, MirTerminator, MirTerminatorKind, MirType,
+    Lowerability, MirBlock, MirBlockId, MirConstant, MirFilumCoordinate, MirFilumForm,
+    MirFilumReduceOp, MirFunction, MirFunctionId, MirHostLaneCaptureMode, MirHostLaneLaunch,
+    MirIntrinsic, MirLocal, MirLocalId, MirOperand, MirParam, MirParamMode, MirPlace, MirPlaceBase,
+    MirProgram, MirProjection, MirReduceOp, MirRuntimeAbiFamily, MirRuntimeCall, MirStatement,
+    MirStatementKind, MirTemp, MirTempId, MirTerminator, MirTerminatorKind, MirType,
     MirValidationContext, MirValue, MirValueId, MirValueKind, ValidatedMir,
 };
 use radix_types::CapabilityGap;
@@ -185,10 +186,9 @@ fn every_runtime_family_has_a_runner_ledger_status() {
         (MirRuntimeAbiFamily::RuntimeVectorOp, IntentionalReject),
         (MirRuntimeAbiFamily::RuntimeShapedCompare, IntentionalReject),
         (MirRuntimeAbiFamily::RuntimeGpuBuiltin, IntentionalReject),
-        (
-            MirRuntimeAbiFamily::RuntimeHostLaneLaunch,
-            IntentionalReject,
-        ),
+        // Synchronous host lane launches execute sequentially in the runner;
+        // projected reference captures carry their own gap instead.
+        (MirRuntimeAbiFamily::RuntimeHostLaneLaunch, Implement),
         // The internal axis-permutation carrier has no executor yet; every
         // lane rejects it by target policy.
         (MirRuntimeAbiFamily::RuntimeTensorPermute, IntentionalReject),
@@ -296,9 +296,136 @@ fn thread_reduce_is_a_target_policy_rejection() {
 }
 
 #[test]
-fn host_lane_launch_is_not_dispatchable() {
+fn host_lane_launch_is_dispatchable() {
     assert_eq!(
         runner_dispatch_status(MirRuntimeAbiFamily::RuntimeHostLaneLaunch),
-        RunnerDispatchStatus::IntentionalReject
+        RunnerDispatchStatus::Implement
+    );
+}
+
+/// A projected `Ref`/`MutRef` capture cannot keep its address fixed for the
+/// whole launch, so the structural verdict refuses it even though the family
+/// dispatches. An identical launch with unprojected captures is capable.
+#[test]
+fn host_lane_projected_reference_capture_is_a_gap() {
+    use MirHostLaneCaptureMode as Mode;
+    let types = TypeTable::new();
+    let lane = ty(&types, Primitive::Int);
+    let boolean = ty(&types, Primitive::Bool);
+    let vacuum = ty(&types, Primitive::Void);
+    let span = test_span();
+    let param = |id, mode| MirParam {
+        local: MirLocalId(id),
+        name: None,
+        ty: if id == 0 { lane } else { boolean },
+        mode,
+        span,
+    };
+    let local = MirLocal {
+        id: MirLocalId(0),
+        name: None,
+        ty: boolean,
+        mutable: true,
+        span,
+    };
+    let body = MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: None,
+        params: vec![
+            param(0, MirParamMode::Owned),
+            param(1, MirParamMode::MutRef),
+        ],
+        locals: Vec::new(),
+        temps: Vec::new(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: Vec::new(),
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span,
+            },
+            span,
+        }],
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+    let projected_capture = MirOperand::Place(MirPlace {
+        base: MirPlaceBase::Local(MirLocalId(0)),
+        projections: vec![MirProjection::SharedCell],
+    });
+    let call = |capture: MirOperand| MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: None,
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::HostLaneLaunch(MirHostLaneLaunch {
+                    body: MirFunctionId(1),
+                    captures: vec![Mode::MutRef],
+                    min_parallel_lanes: 1,
+                }),
+                args: vec![MirOperand::Constant(MirConstant::Int(3)), capture],
+                return_ty: vacuum,
+            },
+        },
+        span,
+    };
+    let caller = |statement: MirStatement| MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: Vec::new(),
+        locals: vec![local.clone()],
+        temps: Vec::new(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![statement],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span,
+            },
+            span,
+        }],
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+    let program = MirProgram {
+        functions: vec![caller(call(projected_capture)), body.clone()],
+    };
+    let validated = ValidatedMir::new(program, empty_validation(&types))
+        .expect("projected capture fixture must validate");
+    let Lowerability::Rejected(gaps) = classify_runner_lowerability(&validated) else {
+        panic!("a projected host lane reference capture must be rejected");
+    };
+    let [gap] = gaps.as_slice() else {
+        panic!("expected exactly one gap, got {gaps:?}");
+    };
+    assert_eq!(
+        gap.shape(),
+        "projected host lane reference capture",
+        "unexpected gap shape, got {gap:?}"
+    );
+
+    // The same launch with an unprojected capture place is capable: the family
+    // itself dispatches and only the projected shape is refused.
+    let program = MirProgram {
+        functions: vec![
+            caller(call(MirOperand::Place(MirPlace::local(MirLocalId(0))))),
+            body,
+        ],
+    };
+    let validated = ValidatedMir::new(program, empty_validation(&types))
+        .expect("unprojected capture fixture must validate");
+    assert_eq!(
+        classify_runner_lowerability(&validated),
+        Lowerability::Capable,
+        "unprojected host lane captures must be capable"
     );
 }
