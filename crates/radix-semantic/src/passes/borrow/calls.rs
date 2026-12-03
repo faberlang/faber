@@ -319,9 +319,9 @@ impl BorrowChecker<'_> {
         for arg in args {
             self.seed_place_root(&arg.expr);
         }
-        let storages: Vec<FxHashSet<PlaceKey>> = args
+        let storages: Vec<Vec<PlaceKey>> = args
             .iter()
-            .map(|arg| self.kernel_arg_places(&arg.expr))
+            .map(|arg| self.kernel_arg_storage(&arg.expr))
             .collect();
         for (index, arg) in args.iter().enumerate() {
             if !params
@@ -343,13 +343,16 @@ impl BorrowChecker<'_> {
         index: usize,
         params: &[ParamType],
         args: &[HirCallArg],
-        storages: &[FxHashSet<PlaceKey>],
+        storages: &[Vec<PlaceKey>],
     ) -> Option<usize> {
         for other in 0..args.len() {
             if other == index || self.stores_tensor_view(&args[other].expr) {
                 continue;
             }
-            if !self.place_sets_overlap(&storages[index], &storages[other]) {
+            if !storages[index]
+                .iter()
+                .any(|a| storages[other].iter().any(|b| self.places_overlap(a, b)))
+            {
                 continue;
             }
             if params
@@ -365,10 +368,10 @@ impl BorrowChecker<'_> {
     }
 
     /// Storage places one typed tensor/matrix or record argument can name.
-    fn kernel_arg_places(&self, expr: &HirExpression) -> FxHashSet<PlaceKey> {
+    fn kernel_arg_storage(&self, expr: &HirExpression) -> Vec<PlaceKey> {
         let record = expr.ty.and_then(|ty| self.record_def_id(ty));
         if !self.has_tensor_value_type(expr) && record.is_none() {
-            return FxHashSet::default();
+            return Vec::new();
         }
         let mut storage = FxHashSet::default();
         for root in self.tensor_view_origins(expr) {
@@ -379,7 +382,7 @@ impl BorrowChecker<'_> {
         } else if let Some(root) = Self::root_def_id(expr) {
             storage.extend(self.storage_places(&(root, Vec::new())));
         }
-        storage
+        storage.into_iter().collect()
     }
 
     /// Report one offending pair with one-based argument positions and an
