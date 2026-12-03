@@ -548,6 +548,9 @@ pub fn semantic_help(kind: SemanticErrorKind, args: &[DiagnosticArg]) -> Option<
         SemanticErrorKind::LifetimeMismatch if arg_value(args, "issue") == Some("ref_view_escape_return") => {
             Some("return a ref view only when its roots are parameters".to_owned())
         }
+        SemanticErrorKind::LifetimeMismatch if arg_value(args, "issue") == Some("ref_view_escape_store") => {
+            Some("keep the view in a local ref binding instead of storing it".to_owned())
+        }
         SemanticErrorKind::LifetimeMismatch if arg_value(args, "issue") == Some("ref_view_escape_closure") => {
             Some("pass the source to the closure instead of capturing the view".to_owned())
         }

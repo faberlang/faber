@@ -8030,3 +8030,7 @@ help = "Utere {replacement} potius."
 [diagnostics.E1831]
 message = "forma ambigua `{word} -...` post verbum mathematicum `{word}`"
 help = "scribe `{word}(-...)` pro operatione mathematica, aut `{word} - ...` cum spatiis circum `-` pro subtractione"
+
+[diagnostics.E1832]
+message = "visus referentiae finitus{?name| `|`} ultra fontem suum servari non potest"
+help = "visum in vinculo referentiae locali tene pro eo servando"

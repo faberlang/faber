@@ -7728,6 +7728,10 @@ help = "utilize {replacement} em vez disso"
 message = "`{word} -...` ambíguo após a palavra matemática prefixa `{word}`"
 help = "escreva `{word}(-...)` para a operação matemática, ou `{word} - ...` com espaços ao redor de `-` para subtração"
 
+[diagnostics.E1832]
+message = "a visão de referência limitada{?name| `|`} não pode ser armazenada além da vida útil de sua origem"
+help = "mantenha a visão em uma associação de referência local em vez de armazená-la"
+
 [diagnostics.I0001]
 message = "o kernel `{kernel}` executa de forma serializada no dispositivo {device}"
 help = "nenhuma ação necessária; selecione um dispositivo paralelo ou remova dependências seriais para executar as lanes simultaneamente"

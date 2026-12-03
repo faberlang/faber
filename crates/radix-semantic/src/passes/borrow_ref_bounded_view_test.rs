@@ -1163,3 +1163,121 @@ fn unbounded_and_class_ref_captures_are_not_bounded_view_escapes() {
         assert!(found.is_empty(), "{found:?}");
     }
 }
+
+#[test]
+fn bounded_view_store_assignment_is_refused_but_repoint_is_allowed() {
+    for kind in &KINDS {
+        let store = scenario(
+            kind,
+            &[
+                view_bind(kind),
+                format!("mut {} dst ← {}", kind.ty, kind.init),
+                "dst ← b".to_owned(),
+            ],
+        );
+        let found = error_diagnostics(&store);
+        assert!(
+            found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeStore))),
+            "{}: {found:?}",
+            kind.label
+        );
+        let repoint = scenario(
+            kind,
+            &[
+                view_bind(kind),
+                format!("ref {} cur ← a", kind.ty),
+                "cur ← b".to_owned(),
+                "print cur.length()".to_owned(),
+            ],
+        );
+        let found = error_diagnostics(&repoint);
+        assert!(found.is_empty(), "{}: {found:?}", kind.label);
+    }
+}
+
+#[test]
+fn bounded_view_store_own_init_and_call_are_refused() {
+    for kind in &KINDS {
+        for action in [
+            format!("let {} c ← own b", kind.ty),
+            "swallow(own b)".to_owned(),
+        ] {
+            let source = scenario(kind, &[view_bind(kind), action.clone()]);
+            let found = error_diagnostics(&source);
+            assert!(
+                found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeStore))),
+                "{} {action}: {found:?}",
+                kind.label
+            );
+            if action.starts_with("swallow") {
+                assert!(
+                    found
+                        .iter()
+                        .any(|(_, id)| *id == Some(DiagnosticId::RefToMutOrOwnPosition)),
+                    "{}: {found:?}",
+                    kind.label
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn bounded_view_store_conversion_aggregate_and_parameter_name() {
+    let cases = [
+        "main {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    mut list<int, size 4> dst ← [2]\n    dst ↤ b\n}",
+        "main {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    let _ values ← [b]\n}",
+        "main {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    let tuple<list<int, size 4>, int> values ← [b, 1]\n}",
+        "class Holder { mut list<int, size 4> values }\nmain {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    mut Holder h ← Holder { values = [2] }\n    h.values ← b\n}",
+        "fn use_view(ref list<int, size 4> b) → void {\n    mut list<int, size 4> dst ← [2]\n    dst ← b\n}\nmain {}",
+        "main {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    mut list<list<int, size 4>> values ← []\n    values.append(b)\n}",
+    ];
+    for source in cases {
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        let result = analyze_source_with_config(source, config);
+        assert!(
+            result.diagnostics.iter().any(|d| d.diagnostic_id
+                == Some(DiagnosticId::RefViewEscapeStore)
+                && d.args
+                    .iter()
+                    .any(|arg| arg.name == "name" && arg.value == "b")),
+            "{source}: {:?}",
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn bounded_view_store_does_not_reject_scalar_reads_or_unbounded_refs() {
+    let cases = [
+        "main {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    let _ values ← [b[0]]\n    print values[0]\n}",
+        "main {\n    let list<int> a ← [1]\n    ref list<int> b ← a\n    mut list<int> c ← []\n    c ← b\n    print c.length()\n}",
+        "main {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    let list<int, size 4> c ← copy b\n    print c[0]\n}",
+        "main {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    mut list<int, size 4> c ← [2]\n    c ← copy b\n    print c[0]\n}",
+    ];
+    for source in cases {
+        let found = error_diagnostics(source);
+        assert!(found.is_empty(), "{source}: {found:?}");
+    }
+}
+
+#[test]
+fn bounded_view_store_latin_reports_e1832() {
+    let source = "incipit {\n    sit lista<numerus, magnitudo 4> a ← [1]\n    de lista<numerus, magnitudo 4> b ← a\n    varia lista<numerus, magnitudo 4> c ← [2]\n    c ← b\n}";
+    let result = crate::test_support::analyze_source_la(source);
+    assert!(
+        result.diagnostics.iter().any(|d| d.diagnostic_id
+            == Some(DiagnosticId::RefViewEscapeStore)
+            && d.args
+                .iter()
+                .any(|arg| arg.name == "name" && arg.value == "b")),
+        "{:?}",
+        result.diagnostics
+    );
+}

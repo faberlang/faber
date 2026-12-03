@@ -864,6 +864,13 @@ impl<'a> BorrowChecker<'a> {
     /// Apply acquisition semantics before recording ordinary storage aliases.
     fn check_local_init(&mut self, local: &radix_hir::HirLocal, init: &HirExpression) {
         self.check_local_mut_init_origins(local, init);
+        let direct_view = matches!(init.kind, HirExpressionKind::Path(_));
+        if !direct_view
+            || (!local.ty.is_some_and(|ty| self.types.is_ref_view(ty))
+                && (local.mutable || local.ty.is_some_and(|ty| self.types.is_mut_or_own_view(ty))))
+        {
+            self.check_bounded_view_store(init);
+        }
         if self.stores_tensor_view(init) {
             self.check_local_tensor_view_init(local, init);
             return;

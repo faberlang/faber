@@ -7555,6 +7555,10 @@ help = "hãy dùng {replacement} để thay thế"
 message = "cách viết `{word} -...` gây nhập nhằng sau từ toán học tiền tố `{word}`"
 help = "hãy viết `{word}(-...)` cho phép toán học, hoặc `{word} - ...` có khoảng trắng quanh `-` cho phép trừ"
 
+[diagnostics.E1832]
+message = "không thể lưu khung nhìn tham chiếu có giới hạn{?name| `|`} lâu hơn nguồn của nó"
+help = "hãy giữ khung nhìn trong liên kết tham chiếu cục bộ thay vì lưu trữ nó"
+
 [diagnostics.I0001]
 message = "kernel `{kernel}` chạy tuần tự trên thiết bị {device}"
 help = "không cần thao tác gì; hãy chọn thiết bị song song hoặc loại bỏ các phụ thuộc tuần tự để chạy các lane đồng thời"

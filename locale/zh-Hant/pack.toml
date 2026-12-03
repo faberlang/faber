@@ -7555,6 +7555,10 @@ help = "請改用 {replacement}"
 message = "前綴數學詞 `{word}` 後方的 `{word} -...` 存在歧義"
 help = "若為數學運算請寫作 `{word}(-...)`，若為減法請在 `-` 兩側加上空格寫作 `{word} - ...`"
 
+[diagnostics.E1832]
+message = "有界參照視圖{?name| `|`}不能儲存至超出其來源的生命週期"
+help = "請將視圖保留在區域參照繫結中，而不是儲存它"
+
 [diagnostics.I0001]
 message = "核心 `{kernel}` 在 {device} 裝置上循序執行"
 help = "無需採取行動；若需並行執行通道，請選擇平行裝置或移除循序相依性"

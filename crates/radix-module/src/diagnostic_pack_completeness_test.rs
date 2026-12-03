@@ -333,6 +333,40 @@ fn sem011_rope_issue_rows_exist_and_render_in_every_installed_pack() {
 }
 
 #[test]
+fn bounded_ref_view_store_diagnostic_renders_in_every_installed_pack() {
+    for locale in installed_locale_registry().all_ids() {
+        let pack = owned_installed_pack(locale);
+        let id = DiagnosticId::RefViewEscapeStore;
+        assert!(!installed_cell(locale, id, "help").trim().is_empty());
+        let template = installed_cell(locale, id, "message");
+        assert!(template.contains("{?name| `|`}"), "{locale}: {template}");
+        for name in [None, Some("bounded_view_probe")] {
+            let mut diagnostic = radix_diagnostics::Diagnostic::from_id(id, "placeholder")
+                .with_phase(radix_diagnostics::DiagnosticPhase::Analysis);
+            if let Some(name) = name {
+                diagnostic = diagnostic.with_arg("name", name);
+            }
+            let rendered = pack
+                .render_diagnostic_text(&diagnostic)
+                .unwrap_or_else(|err| panic!("{locale}: {err:?}"))
+                .unwrap_or_else(|| panic!("{locale}: missing rendered diagnostic"));
+            let radix_semantic::locale::RenderedDiagnosticText { message: rendered_body, help: rendered_hint } =
+                rendered;
+            assert!(!rendered_body.contains('{'), "{locale}: {rendered_body:?}");
+            assert_eq!(
+                rendered_body.contains("`bounded_view_probe`"),
+                name.is_some(),
+                "{locale}: {rendered_body:?}"
+            );
+            assert!(
+                rendered_hint.is_some_and(|help| !help.trim().is_empty()),
+                "{locale}: missing help"
+            );
+        }
+    }
+}
+
+#[test]
 fn locale_pack_completeness_dot_glyph_retired() {
     for locale in installed_locale_registry().all_ids() {
         let message = installed_cell(locale, DiagnosticId::DotGlyphRetired, "message");

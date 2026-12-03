@@ -394,6 +394,11 @@ impl BorrowChecker<'_> {
         // and nested assignments only may rebind.
         self.revive_on_assign(target);
         self.check_lvalue(target);
+        if !matches!(target.kind, HirExpressionKind::Path(_))
+            || !target.ty.is_some_and(|ty| self.types.is_ref_view(ty))
+        {
+            self.check_bounded_view_store(value);
+        }
         if self.stores_tensor_view(value) {
             self.error(
                 SemanticErrorKind::ModeMismatch,
@@ -498,6 +503,7 @@ impl BorrowChecker<'_> {
         // `↤` writes the target place (declared ownership/access rules apply)
         // before visiting the conversion source and its `⇥` recovery.
         self.check_lvalue(target);
+        self.check_bounded_view_store(source);
         if self.stores_tensor_view(source) {
             self.error(
                 SemanticErrorKind::ModeMismatch,
@@ -644,10 +650,23 @@ impl BorrowChecker<'_> {
             .user_method_params(receiver, method)
             .or_else(|| self.namespace_function_params(receiver, method))
         {
+            if is_mutating {
+                for (index, arg) in args.iter().enumerate() {
+                    if !params
+                        .get(index)
+                        .is_some_and(|param| self.dest_is_mut_or_own(param))
+                    {
+                        self.check_bounded_view_store(&arg.expr);
+                    }
+                }
+            }
             self.check_args_against(&params, false, args);
         } else {
             self.note_mut_forwarding(args);
             for arg in args {
+                if is_mutating {
+                    self.check_bounded_view_store(&arg.expr);
+                }
                 self.check_arg_expr(arg);
             }
         }
@@ -662,6 +681,9 @@ impl BorrowChecker<'_> {
     ) {
         if let Some(method) = self.interner.lookup("sink") {
             let is_mutating = self.method_call_writes_receiver(expr, sink, method, &[]);
+            if is_mutating {
+                self.check_bounded_view_store(item);
+            }
             self.visit_method_receiver(expr, sink, method, is_mutating, std::iter::once(item));
         } else {
             self.visit_expr(sink);

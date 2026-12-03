@@ -140,6 +140,11 @@ impl BorrowChecker<'_> {
         args: &[HirCallArg],
     ) {
         self.check_tensor_view_arg_aliasing(args, params);
+        for (arg, param) in args.iter().zip(params) {
+            if self.dest_is_mut_or_own(param) {
+                self.check_bounded_view_store(&arg.expr);
+            }
+        }
         let language_call_borrows = !(rust_sim && self.policy.is_rust_lifetime());
         // Access-mode borrows must survive all arguments of this call, but not
         // the next statement. Only the legacy typed-callee path omits the call
@@ -776,7 +781,7 @@ impl BorrowChecker<'_> {
     }
 
     /// Both old-style mutable/move modes and type markers demand nonshared access.
-    fn dest_is_mut_or_own(&self, param: &ParamType) -> bool {
+    pub(super) fn dest_is_mut_or_own(&self, param: &ParamType) -> bool {
         matches!(
             param.mode,
             SemanticParamMode::MutRef | SemanticParamMode::Move

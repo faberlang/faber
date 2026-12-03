@@ -2006,6 +2006,7 @@ define_diagnostic_registry! {
     (AsyncValueCarrierNotYet, "E1829", Error),
     (ComplexCallConstructorRetired, "E1830", Error),
     (MathWordTightMinus, "E1831", Error),
+    (RefViewEscapeStore, "E1832", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

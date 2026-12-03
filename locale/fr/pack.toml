@@ -7728,6 +7728,10 @@ help = "utilisez plutôt {replacement}"
 message = "`{word} -...` ambigu après le mot mathématique préfixe `{word}`"
 help = "écrivez `{word}(-...)` pour l'opération mathématique ou `{word} - ...` avec des espaces autour de `-` pour la soustraction"
 
+[diagnostics.E1832]
+message = "la vue de référence bornée{?name| `|`} ne peut pas être stockée au-delà de la durée de vie de sa source"
+help = "conservez la vue dans une liaison de référence locale au lieu de la stocker"
+
 [diagnostics.I0001]
 message = "le noyau `{kernel}` s'exécute de manière sérialisée sur le périphérique {device}"
 help = "aucune action requise ; sélectionnez un périphérique parallèle ou supprimez les dépendances sérielles pour exécuter les voies simultanément"

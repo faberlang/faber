@@ -8345,3 +8345,7 @@ help = "use {replacement} instead"
 [diagnostics.E1831]
 message = "ambiguous `{word} -...` after prefix math word `{word}`"
 help = "write `{word}(-...)` for the math operation, or `{word} - ...` with spaces around `-` for subtraction"
+
+[diagnostics.E1832]
+message = "bounded ref view{?name| `|`} cannot be stored beyond its source"
+help = "keep the view in a local ref binding instead of storing it"

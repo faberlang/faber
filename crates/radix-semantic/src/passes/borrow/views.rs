@@ -175,6 +175,67 @@ impl BorrowChecker<'_> {
         }
     }
 
+    /// Find a bounded ref view stored directly or inside a literal aggregate.
+    pub(super) fn stored_bounded_view(&self, expr: &HirExpression) -> Option<DefId> {
+        match &expr.kind {
+            HirExpressionKind::Array(elements) => {
+                elements.iter().find_map(|element| match element {
+                    radix_hir::HirArrayElement::Expr(value)
+                    | radix_hir::HirArrayElement::Spread(value) => self.stored_bounded_view(value),
+                    radix_hir::HirArrayElement::Infer(_) => None,
+                })
+            }
+            HirExpressionKind::Tuple(elements, _) => elements
+                .iter()
+                .find_map(|value| self.stored_bounded_view(value)),
+            HirExpressionKind::Struct(_, fields) => fields
+                .iter()
+                .find_map(|(_, value)| self.stored_bounded_view(value)),
+            HirExpressionKind::Ascribe {
+                source, entries, ..
+            } => entries
+                .as_ref()
+                .and_then(|entries| {
+                    entries.iter().find_map(|entry| {
+                        entry
+                            .value
+                            .as_ref()
+                            .and_then(|value| self.stored_bounded_view(value))
+                    })
+                })
+                .or_else(|| self.stored_bounded_view(source)),
+            HirExpressionKind::Path(id)
+                if self.body.aliases.bounded_view_roots.contains_key(id) =>
+            {
+                Some(*id)
+            }
+            _ if expr.ty.is_some_and(|ty| {
+                self.types.is_ref_view(ty) && self.types.is_bounded_buffer(ty)
+            }) =>
+            {
+                Self::root_def_id(expr)
+            }
+            _ => None,
+        }
+    }
+
+    /// Report the name of the view, rather than that of its backing buffer.
+    pub(super) fn check_bounded_view_store(&mut self, expr: &HirExpression) {
+        if let Some(view) = self.stored_bounded_view(expr) {
+            let name = self
+                .def_spelling(view)
+                .unwrap_or_else(|| "<view>".to_owned());
+            self.errors.push(
+                crate::SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::RefViewEscapeStore,
+                    crate::SemanticErrorKind::LifetimeMismatch,
+                    expr.span,
+                )
+                .with_arg("name", name),
+            );
+        }
+    }
+
     /// Backing roots recognized through view calls, wrappers, and branch tails.
     ///
     /// This is broader than `is_tensor_view`: an element projection inherits
