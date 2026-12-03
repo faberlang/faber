@@ -69,6 +69,46 @@ fn binary_range_handles_arithmetic_shifts_masks_and_zero_divisors() {
 }
 
 #[test]
+fn binary_range_bounds_nonnegative_or_and_xor_by_bit_length() {
+    // `c ⊻ (c ⇒ 30)` over a wrapping u32 word cannot set a bit above the
+    // wider operand's highest one, so the result stays inside the envelope.
+    assert_eq!(
+        binary_range(
+            HirBinOp::BitXor,
+            interval(0, 4_294_967_295),
+            interval(0, 131_071)
+        ),
+        interval(0, 4_294_967_295)
+    );
+    assert_eq!(
+        binary_range(HirBinOp::BitOr, interval(0, 5), interval(0, 9)),
+        interval(0, 15)
+    );
+    // Equal intervals keep the tighter identity result.
+    assert_eq!(
+        binary_range(HirBinOp::BitXor, interval(0, 7), interval(0, 7)),
+        interval(0, 7)
+    );
+    // A negative or symbolic endpoint stays unknown rather than guessing.
+    assert_eq!(
+        binary_range(HirBinOp::BitXor, interval(-1, 5), interval(0, 9)),
+        AbstractRange::unknown()
+    );
+    let shape = KernelRangeExpr::Shape(IndexId(0));
+    assert_eq!(
+        binary_range(
+            HirBinOp::BitOr,
+            interval(0, 9),
+            AbstractRange(Some(KernelValueRange {
+                minimum: KernelRangeExpr::Constant(0),
+                maximum: shape,
+            }))
+        ),
+        AbstractRange::unknown()
+    );
+}
+
+#[test]
 fn binary_range_mod_bounds_nonnegative_symbolic_extent_divisor() {
     let shape = KernelRangeExpr::Shape(IndexId(0));
     let lhs = interval(0, 100);

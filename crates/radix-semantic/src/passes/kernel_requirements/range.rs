@@ -135,7 +135,8 @@ pub(super) fn unary_range(op: HirUnOp, value: AbstractRange) -> AbstractRange {
 /// divisor also bounds remainder, with the zero guard checked separately.
 /// Shifts require a singleton constant count in `0..127`. Bitwise AND uses a
 /// nonnegative constant upper endpoint for the right operand; OR/XOR reuse
-/// the interval only when the two abstract intervals compare equal.
+/// the interval when the two abstract intervals compare equal, and otherwise
+/// bound a nonnegative hull by the wider operand's bit length.
 pub(super) fn binary_range(op: HirBinOp, lhs: AbstractRange, rhs: AbstractRange) -> AbstractRange {
     let (Some(lhs), Some(rhs)) = (lhs.0, rhs.0) else {
         return AbstractRange::unknown();
@@ -163,6 +164,7 @@ pub(super) fn binary_range(op: HirBinOp, lhs: AbstractRange, rhs: AbstractRange)
         // This test compares intervals, not the identity of the operands;
         // no correlation between distinct source values is retained here.
         HirBinOp::BitOr | HirBinOp::BitXor if lhs == rhs => Some(lhs),
+        HirBinOp::BitOr | HirBinOp::BitXor => binary_bit_hull_range(&lhs, &rhs),
         _ => None,
     };
     AbstractRange(result)
@@ -286,6 +288,32 @@ fn binary_shl_range(lhs: KernelValueRange, rhs: &KernelValueRange) -> Option<Ker
     Some(KernelValueRange {
         minimum: rest.iter().cloned().fold(first.clone(), minimum),
         maximum: rest.iter().cloned().fold(first.clone(), maximum),
+    })
+}
+
+/// `x ∨ y` and `x ⊻ y` over nonnegative intervals lie in `[0, 2ⁿ - 1]`,
+/// where `n` is the larger operand's bit length: neither operator sets a bit
+/// above the highest one either operand holds. A negative or symbolic
+/// endpoint keeps the result unknown.
+fn binary_bit_hull_range(
+    lhs: &KernelValueRange,
+    rhs: &KernelValueRange,
+) -> Option<KernelValueRange> {
+    if !symbolic_bounds(&lhs.minimum)
+        .minimum
+        .is_some_and(|minimum| minimum >= 0)
+        || !symbolic_bounds(&rhs.minimum)
+            .minimum
+            .is_some_and(|minimum| minimum >= 0)
+    {
+        return None;
+    }
+    let highest = u128::try_from(constant(&lhs.maximum)?.max(constant(&rhs.maximum)?)).ok()?;
+    let bits = 128 - highest.leading_zeros();
+    let maximum = i128::try_from((1u128 << bits) - 1).ok()?;
+    Some(KernelValueRange {
+        minimum: KernelRangeExpr::Constant(0),
+        maximum: KernelRangeExpr::Constant(maximum),
     })
 }
 

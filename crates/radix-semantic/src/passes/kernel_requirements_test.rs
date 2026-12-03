@@ -3151,3 +3151,38 @@ fn prelaunch_barrier_corpus_reports_only_expected_error() {
         );
     }
 }
+
+#[test]
+fn size_generic_lane_hash_proves_its_thread_lane_extent() {
+    let case = include_str!("../../../../corpus/reference/kernel/wrapping-u32-lane-hash.fab");
+    let faber = case
+        .split_once("+++ faber\n")
+        .expect("faber section")
+        .1
+        .split("\n+++ text")
+        .next()
+        .expect("faber body");
+    let fixture = analyze_en(faber);
+    assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
+    assert!(
+        !fixture.diagnostics.iter().any(|error| matches!(
+            error.diagnostic_id,
+            Some(DiagnosticId::KernelExtentUnproven | DiagnosticId::UnprovenKernelIndex)
+        )),
+        "the size-generic lane extent and the wrapping-word shifts are proven: {:?}",
+        fixture.diagnostics
+    );
+    for target in [Target::MirWgsl, Target::MirMetal] {
+        let row = target_row(&fixture, "stages", target);
+        assert!(row.admitted, "{target:?}: {:?}", row.failures);
+        assert!(
+            row.extent_conditions.iter().any(|condition| {
+                matches!(
+                    &condition.range.maximum,
+                    KernelRangeExpr::Add(..) | KernelRangeExpr::Shape(_)
+                )
+            }),
+            "the symbolic size extent stays a launch condition for {target:?}: {row:?}"
+        );
+    }
+}
