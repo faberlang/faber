@@ -76,6 +76,9 @@ mod package_instantiate;
 mod place;
 
 #[cfg(test)]
+#[path = "lower/bounded_acquisition_execute_test.rs"]
+mod bounded_acquisition_execute_tests;
+#[cfg(test)]
 #[path = "lower/conversion_check_test.rs"]
 mod conversion_check_tests;
 #[cfg(test)]
