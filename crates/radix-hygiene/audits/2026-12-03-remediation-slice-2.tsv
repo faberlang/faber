@@ -1,0 +1,19 @@
+path	line	ordinal	literal	classification	evidence
+crates/radix-hir-python/src/regex.rs	67	1	conversio	fixed-diagnostic-output-leak	English refusal label; snapshot location from 2026-11-30-emitter-extensions.tsv
+crates/radix-hir-rust/src/expr/register_lift.rs	150	1	et	fixed-diagnostic-output-leak	English refusal label; snapshot location from 2026-11-30-emitter-extensions.tsv
+crates/radix-hir-rust/src/expr/register_lift.rs	151	1	aut	fixed-diagnostic-output-leak	English refusal label; snapshot location from 2026-11-30-emitter-extensions.tsv
+crates/radix-hir-rust/src/expr/register_lift.rs	156	1	vel	fixed-diagnostic-output-leak	English refusal label; snapshot location from 2026-11-30-emitter-extensions.tsv
+crates/radix-hir-rust/src/expr/register_lift.rs	159	1	non	fixed-diagnostic-output-leak	English refusal label; snapshot location from 2026-11-30-emitter-extensions.tsv
+crates/radix-hir-rust/src/expr/register_lift.rs	720	1	vel	fixed-diagnostic-output-leak	English refusal label; snapshot location from 2026-11-30-emitter-extensions.tsv
+crates/radix-hir-ts/src/expr/register_lift.rs	83	1	et	fixed-diagnostic-output-leak	English refusal label; snapshot location from 2026-11-30-emitter-extensions.tsv
+crates/radix-hir-ts/src/expr/register_lift.rs	84	1	aut	fixed-diagnostic-output-leak	English refusal label; snapshot location from 2026-11-30-emitter-extensions.tsv
+crates/radix-hir-ts/src/expr/register_lift.rs	614	1	non	fixed-diagnostic-output-leak	English refusal label; snapshot location from 2026-11-30-emitter-extensions.tsv
+crates/radix-hir-ts/src/expr/tensor_lift.rs	509	1	et	fixed-diagnostic-output-leak	English refusal label; snapshot location from 2026-11-30-projections-and-dispatch.tsv
+crates/radix-hir-ts/src/expr/tensor_lift.rs	510	1	aut	fixed-diagnostic-output-leak	English refusal label; snapshot location from 2026-11-30-projections-and-dispatch.tsv
+crates/radix-hir-ts/src/expr/tensor_lift.rs	638	1	vel	fixed-diagnostic-output-leak	English refusal label; snapshot location from 2026-11-30-projections-and-dispatch.tsv
+crates/radix-hir-ts/src/expr/tensor_lift.rs	774	1	et	fixed-diagnostic-output-leak	English refusal label; snapshot location from 2026-11-30-projections-and-dispatch.tsv
+crates/radix-hir-ts/src/expr/tensor_lift.rs	775	1	aut	fixed-diagnostic-output-leak	English refusal label; snapshot location from 2026-11-30-projections-and-dispatch.tsv
+crates/radix-hir-ts/src/expr/tensor_lift.rs	776	1	vel	fixed-diagnostic-output-leak	English refusal label; snapshot location from 2026-11-30-projections-and-dispatch.tsv
+crates/radix-hir-ts/src/expr/tensor_lift.rs	862	1	non	fixed-diagnostic-output-leak	English refusal label; snapshot location from 2026-11-30-projections-and-dispatch.tsv
+crates/radix-hir-ts/src/expr/tensor_lift.rs	872	1	non	fixed-diagnostic-output-leak	English refusal label; snapshot location from 2026-11-30-projections-and-dispatch.tsv
+crates/radix-hir-ts/src/expr/tensor_lift.rs	883	1	non	fixed-diagnostic-output-leak	English refusal label; snapshot location from 2026-11-30-projections-and-dispatch.tsv
