@@ -12,7 +12,46 @@ fn ranks_every_marker_family_by_stream_not_encoding() {
     assert_eq!(section_rank("+++ base64 stdin sha256:abc"), Some(3));
     assert_eq!(section_rank("+++ json stdout"), Some(4));
     assert_eq!(section_rank("+++ jsonl stderr"), Some(5));
+    assert_eq!(section_rank("+++ sexp hir"), Some(6));
+    assert_eq!(section_rank("+++ sexp mir"), Some(7));
+    assert_eq!(section_rank("+++ sexp kir"), Some(8));
+    assert_eq!(
+        section_rank(
+            "+++ sexp mir sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        ),
+        Some(7)
+    );
+    assert_eq!(section_rank("+++ sexp mir sha256:bad"), None);
+    assert_eq!(section_rank("+++ sexp lir"), None);
     assert_eq!(section_rank("+++ yaml stdout"), None);
+}
+
+#[test]
+fn sexp_sections_order_after_streams_and_keep_payloads() {
+    let source = "+++ sexp kir\n(kir)\n\n+++ sexp hir\n(hir)\n\n+++ text stderr\nerr\n\n+++ sexp mir\n(mir)\n\n+++ faber\nmain {}\n";
+    let expected = "+++ faber\nmain {}\n\n+++ text stderr\nerr\n\n+++ sexp hir\n(hir)\n\n+++ sexp mir\n(mir)\n\n+++ sexp kir\n(kir)\n";
+    assert_eq!(format_twice(source), expected);
+}
+
+#[cfg(feature = "hir-faber")]
+#[test]
+fn formatter_refuses_ir_sections_until_the_reader_supports_them() {
+    for source in [
+        "+++ sexp hir\n(hir)\n",
+        "+++ yaml stdout\nopaque\n\n+++ sexp mir\n(mir)\n",
+        "+++ faber\nmain {}\n\n+++ sexp kir\n(kir)\n",
+    ] {
+        assert!(
+            super::super::format::format_single_doc(
+                std::path::Path::new("ir-probe.fab"),
+                source,
+                None,
+                radix::services::DiagnosticMode::Normal,
+                false,
+            )
+            .is_err()
+        );
+    }
 }
 
 #[test]

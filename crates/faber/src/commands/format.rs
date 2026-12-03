@@ -799,13 +799,20 @@ pub(crate) fn format_single_doc_with_pack(
         }
     };
     if let Err(error) = split_frontmatter(source) {
-        if matches!(
-            error,
-            FrontmatterError::UnknownFormat { .. }
-                | FrontmatterError::UnknownName { .. }
-                | FrontmatterError::EmptyTest { .. }
-                | FrontmatterError::DuplicateSection { .. }
-        ) {
+        // Until the section reader accepts IR, never perform a layout-only rewrite of a file
+        // containing it: in particular IR-only files must remain untouched.
+        let has_ir = source.lines().any(|line| {
+            radix::module::driver::SexpIrKind::parse_marker(line.trim_end_matches('\r')).is_some()
+        });
+        if !has_ir
+            && matches!(
+                error,
+                FrontmatterError::UnknownFormat { .. }
+                    | FrontmatterError::UnknownName { .. }
+                    | FrontmatterError::EmptyTest { .. }
+                    | FrontmatterError::DuplicateSection { .. }
+            )
+        {
             let (document, unknown) = super::format_sections::canonicalize_sections(source);
             let mut warnings = Vec::new();
             let primary_message = if let FrontmatterError::UnknownFormat { line, format } = &error {

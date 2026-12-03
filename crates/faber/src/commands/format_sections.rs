@@ -122,6 +122,13 @@ fn marker_lines(source: &str) -> Vec<(usize, usize, &str)> {
 
 /// Rank a section by its canonical category; stream format intentionally does not affect rank.
 fn section_rank(marker: &str) -> Option<u8> {
+    if let Some((kind, _)) = radix::module::driver::SexpIrKind::parse_marker(marker) {
+        return Some(match kind {
+            radix::module::driver::SexpIrKind::Hir => 6,
+            radix::module::driver::SexpIrKind::Mir => 7,
+            radix::module::driver::SexpIrKind::Kir => 8,
+        });
+    }
     let marker = marker.strip_prefix("+++ ")?;
     match marker {
         "toml" => Some(0),
