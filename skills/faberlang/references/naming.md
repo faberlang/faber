@@ -273,7 +273,7 @@ map) and recorded the four stale `reads_list_end` `intrinsic-dispatch-leak`
 rows as fixed upstream by the typed `IntrinsicId::from_canonical_key`
 predicate.
 
-The [2026-12-03 slice 2](../../../crates/radix-hygiene/audits/2026-12-03-remediation-slice-2.tsv) fixes 18 private emitter refusal labels. Remaining slices include shared label-map consolidation, Python conversion and sparse construct labels, Go and Swift lift refusals, Swift union case compatibility, and identity dispatch.
+The [2026-12-03 slice 2](../../../crates/radix-hygiene/audits/2026-12-03-remediation-slice-2.tsv) fixes 28 private emitter refusal labels, including Go and Swift. Remaining slices include shared label-map consolidation, Python conversion and sparse construct labels, Swift union case compatibility, and identity dispatch.
 
 [`2026-11-30-dispatch-and-diagnostics.tsv`](../../../crates/radix-hygiene/audits/2026-11-30-dispatch-and-diagnostics.tsv)
 classifies 176 more occurrences: 155 intrinsic-dispatch leaks, 12 Python

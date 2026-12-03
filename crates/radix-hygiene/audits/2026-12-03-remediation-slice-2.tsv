@@ -17,3 +17,13 @@ crates/radix-hir-ts/src/expr/tensor_lift.rs	776	1	vel	fixed-diagnostic-output-le
 crates/radix-hir-ts/src/expr/tensor_lift.rs	862	1	non	fixed-diagnostic-output-leak	English refusal label; snapshot location from 2026-11-30-projections-and-dispatch.tsv
 crates/radix-hir-ts/src/expr/tensor_lift.rs	872	1	non	fixed-diagnostic-output-leak	English refusal label; snapshot location from 2026-11-30-projections-and-dispatch.tsv
 crates/radix-hir-ts/src/expr/tensor_lift.rs	883	1	non	fixed-diagnostic-output-leak	English refusal label; snapshot location from 2026-11-30-projections-and-dispatch.tsv
+crates/radix-hir-go/src/expr/ops.rs	1209	1	et	fixed-diagnostic-output-leak	English lift refusal; snapshot location from 2026-11-30-identity-and-loss-output.tsv
+crates/radix-hir-go/src/expr/ops.rs	1210	1	aut	fixed-diagnostic-output-leak	English lift refusal; snapshot location from 2026-11-30-identity-and-loss-output.tsv
+crates/radix-hir-go/src/expr/ops.rs	1211	1	vel	fixed-diagnostic-output-leak	English lift refusal; snapshot location from 2026-11-30-identity-and-loss-output.tsv
+crates/radix-hir-go/src/expr/ops.rs	1328	1	et	fixed-diagnostic-output-leak	English lift refusal; snapshot location from 2026-11-30-identity-and-loss-output.tsv
+crates/radix-hir-go/src/expr/ops.rs	1329	1	aut	fixed-diagnostic-output-leak	English lift refusal; snapshot location from 2026-11-30-identity-and-loss-output.tsv
+crates/radix-hir-go/src/expr/ops.rs	4829	1	non	fixed-diagnostic-output-leak	English lift refusal; snapshot location from 2026-11-30-identity-and-loss-output.tsv
+crates/radix-hir-go/src/expr/ops.rs	4839	1	non	fixed-diagnostic-output-leak	English lift refusal; snapshot location from 2026-11-30-identity-and-loss-output.tsv
+crates/radix-hir-go/src/expr/ops.rs	4855	1	non	fixed-diagnostic-output-leak	English lift refusal; snapshot location from 2026-11-30-identity-and-loss-output.tsv
+crates/radix-hir-swift/src/expr/tensor_lift.rs	446	1	et	fixed-diagnostic-output-leak	English lift refusal; snapshot location from 2026-11-30-diagnostics-and-boundaries.tsv
+crates/radix-hir-swift/src/expr/tensor_lift.rs	447	1	aut	fixed-diagnostic-output-leak	English lift refusal; snapshot location from 2026-11-30-diagnostics-and-boundaries.tsv
