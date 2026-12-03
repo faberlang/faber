@@ -114,14 +114,6 @@ pub enum FaberCliTarget {
     /// Legacy source-backed MIR package artifact runtime.
     #[value(name = "scena", hide = true)]
     MirScena,
-
-    /// Source-independent package MIR text image.
-    #[value(name = "fmir-text")]
-    MirFmir,
-
-    /// Source-independent package MIR binary image.
-    #[value(name = "fmir")]
-    MirFmirBinary,
 }
 
 impl FaberCliTarget {
@@ -174,8 +166,6 @@ impl FaberCliTarget {
             // interpreter identity distinct from the compiled Cranelift target above.
             FaberCliTarget::Interpreter => Target::MirStepper,
             FaberCliTarget::MirScena => Target::MirScena,
-            FaberCliTarget::MirFmir => Target::MirFmir,
-            FaberCliTarget::MirFmirBinary => Target::MirFmirBinary,
         }
     }
 }
@@ -235,9 +225,8 @@ pub fn faber_target_row_specs() -> Result<Vec<FaberTargetRowSpec>, String> {
 
 /// Resolve the Faber feature for a reportable target, or reject an unmapped target.
 ///
-/// Most names forward `Target::required_feature` unchanged. Both FMIR package-image targets
-/// instead require Faber's `mir-fmir` feature even though their neutral target identity is ungated.
-/// Refusing any other `None` mapping makes new CLI targets require an explicit reporting policy.
+/// Names forward `Target::required_feature` unchanged.
+/// Refusing a `None` mapping makes new CLI targets require an explicit reporting policy.
 /// The returned name must also be represented in `compiled_features`; this lookup does not verify
 /// that a Cargo feature or a corresponding `cfg!` arm actually exists.
 ///
@@ -246,7 +235,6 @@ pub fn faber_target_row_specs() -> Result<Vec<FaberTargetRowSpec>, String> {
 /// Returns a descriptive string for an ungated target without an explicit product override.
 fn faber_row_feature(target: Target) -> Result<&'static str, String> {
     match target {
-        Target::MirFmir | Target::MirFmirBinary => Ok("mir-fmir"),
         other => other.required_feature().ok_or_else(|| {
             format!(
                 "CLI target {other} has no faber feature mapping: every \

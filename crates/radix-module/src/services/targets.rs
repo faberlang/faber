@@ -17,13 +17,11 @@
 /// Presentation-ordered selection from `Target::ALL`, independent of compiled-in availability.
 ///
 /// AMD emission is deliberately undiscoverable, the legacy package runtime is hidden, and the
-/// interpreter is not a source-emission row. The service test
-/// `discoverable_targets_equal_universe_minus_hidden` pins those three exclusions against the
+/// interpreter and retired FMIR CLI targets are not source-emission rows. The service test
+/// `discoverable_targets_equal_universe_minus_hidden` pins those exclusions against the
 /// target universe so a new variant cannot silently disappear from discovery.
-const DISCOVERABLE_TARGET_ROWS: [crate::codegen::Target; 22] = [
+const DISCOVERABLE_TARGET_ROWS: [crate::codegen::Target; 20] = [
     crate::codegen::Target::HirRust,
-    crate::codegen::Target::MirFmir,
-    crate::codegen::Target::MirFmirBinary,
     crate::codegen::Target::HirFaber,
     crate::codegen::Target::HirFhir,
     crate::codegen::Target::HirGo,

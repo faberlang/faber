@@ -311,9 +311,10 @@ fn cmd_targets_discovery_hides_legacy_scena() {
         .map(target_name)
         .collect::<Vec<_>>();
 
-    assert!(names.contains(&"fmir-text"));
-    assert!(names.contains(&"fmir"));
+    assert!(!names.contains(&"fmir-text"));
+    assert!(!names.contains(&"fmir"));
     assert!(!names.contains(&"scena"), "scena must stay hidden from target discovery");
+    assert!(names.contains(&"fhir"), "fhir must remain discoverable");
 }
 
 #[test]
@@ -322,8 +323,8 @@ fn discoverable_targets_equal_universe_minus_hidden() {
     // universe, never an independent enumeration. The delta must be
     // exactly the deliberately hidden variants — MirAmd (internal; its
     // emit leaf is deleted and an AMD launch goes only through KIR),
-    // MirScena (hidden legacy
-    // runtime), and MirStepper (no CLI spelling exists; S10-12 removed it
+    // MirScena (hidden legacy runtime), the retired FMIR CLI targets, and
+    // MirStepper (no CLI spelling exists; S10-12 removed it
     // from discovery, its capability note keeps steering users at
     // `faber script`/`faber test`). A variant added to `Target::ALL` fails
     // this test until it joins the row list or is named hidden here: a new
@@ -336,7 +337,11 @@ fn discoverable_targets_equal_universe_minus_hidden() {
         .filter(|target| {
             !matches!(
                 target,
-                crate::codegen::Target::MirAmd | crate::codegen::Target::MirScena | crate::codegen::Target::MirStepper
+                crate::codegen::Target::MirAmd
+                    | crate::codegen::Target::MirScena
+                    | crate::codegen::Target::MirStepper
+                    | crate::codegen::Target::MirFmir
+                    | crate::codegen::Target::MirFmirBinary
             )
         })
         .collect();

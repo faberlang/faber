@@ -597,25 +597,14 @@ fn cli_build_package_rust_binary_is_copied_to_out_dir() {
 }
 
 #[test]
-fn cli_parses_fmir_text_target_for_build() {
-    let build = Cli::try_parse_from(["faber", "build", "--target", "fmir-text", "pkg"])
-        .expect("parse build fmir-text target");
-    let Some(crate::cli::Command::Build(args)) = build.command else {
-        panic!("expected build subcommand");
-    };
-    assert_eq!(args.target, Some(FaberCliTarget::MirFmir));
-    assert_eq!(args.input, "pkg");
-}
-
-#[test]
-fn cli_parses_fmir_target_for_build() {
-    let build = Cli::try_parse_from(["faber", "build", "--target", "fmir", "pkg"])
-        .expect("parse build fmir target");
-    let Some(crate::cli::Command::Build(args)) = build.command else {
-        panic!("expected build subcommand");
-    };
-    assert_eq!(args.target, Some(FaberCliTarget::MirFmirBinary));
-    assert_eq!(args.input, "pkg");
+fn cli_rejects_retired_fmir_targets() {
+    for command in ["build", "check", "emit"] {
+        for target in ["fmir", "fmir-text"] {
+            let err = Cli::try_parse_from(["faber", command, "--target", target, "pkg"])
+                .expect_err("retired target must be rejected");
+            assert_eq!(err.kind(), clap::error::ErrorKind::InvalidValue);
+        }
+    }
 }
 
 #[test]

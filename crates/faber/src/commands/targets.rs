@@ -119,10 +119,8 @@ fn target_rows(compiled: &BTreeSet<&'static str>) -> Result<Vec<TargetRow>, Stri
     let mut rows = Vec::with_capacity(specs.len() + FABER_CAPABILITY_ROWS.len());
     for spec in specs {
         let available = compiled.contains(spec.feature);
-        let mut capabilities = faber_surface_capabilities(
-            spec.target,
-            target_capabilities_for_surface(TargetCommandSurface::Faber, spec.target),
-        );
+        let mut capabilities =
+            target_capabilities_for_surface(TargetCommandSurface::Faber, spec.target);
         // The shared row is descriptive backend metadata. Execution belongs to the product's
         // grammar, so replace rather than OR its run flag before applying product availability.
         capabilities.run = faber_run_reaches(spec.target);
@@ -158,34 +156,6 @@ fn target_rows(compiled: &BTreeSet<&'static str>) -> Result<Vec<TargetRow>, Stri
         });
     }
     Ok(rows)
-}
-
-/// Replace module-level FMIR emission metadata with Faber's package-image build contract.
-///
-/// The text and binary image routes support package construction even though ordinary module
-/// emission delegates them elsewhere. Other targets retain the shared service row. The caller
-/// recomputes `run` from actual CLI routes and masks unavailable features afterwards.
-fn faber_surface_capabilities(
-    target: Target,
-    capabilities: TargetCapabilities,
-) -> TargetCapabilities {
-    match target {
-        Target::MirFmir => TargetCapabilities {
-            check: true,
-            build: true,
-            run: false,
-            package: true,
-            note: "faber package MIR image target: `faber build --target fmir-text`; inspection image, `faber run` does not take it",
-        },
-        Target::MirFmirBinary => TargetCapabilities {
-            check: true,
-            build: true,
-            run: false,
-            package: true,
-            note: "faber package MIR image target: `faber build --target fmir`; `faber run` refuses the image",
-        },
-        _ => capabilities,
-    }
 }
 
 /// Return this binary's full target table, with newline-separated rows and no final newline.

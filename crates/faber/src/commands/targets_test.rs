@@ -121,17 +121,10 @@ fn mirwasm_double_row_shares_target_and_feature() {
 }
 
 #[test]
-fn fmir_family_rows_share_the_fmir_feature_override() {
-    // The documented faber-specific override: radix's `required_feature()`
-    // leaves the fmir family ungated; faber gates both package-image
-    // targets on its `mir-fmir` feature.
+fn retired_fmir_rows_are_absent() {
+    let specs = faber_target_row_specs().expect("target mappings");
     for name in ["fmir-text", "fmir"] {
-        let specs = faber_target_row_specs().expect("every CLI target maps to a faber feature");
-        let spec = row_spec(&specs, name);
-        assert_eq!(
-            spec.feature, "mir-fmir",
-            "{name} must keep the fmir-family feature override"
-        );
+        assert!(!specs.iter().any(|spec| spec.name == name));
     }
 }
 
@@ -215,30 +208,6 @@ fn default_build_reports_full_surface() {
             "{name} row must be present in the full-targets build"
         );
     }
-
-    // FMIR rows are faber package build/package targets; `faber run` refuses
-    // a built image, so they claim no `run`.
-    for name in ["fmir-text", "fmir"] {
-        let r = row(&rows, name);
-        assert!(
-            r.capabilities.check
-                && r.capabilities.build
-                && !r.capabilities.run
-                && r.capabilities.package,
-            "faber package FMIR row must show package build truth and no run:\n{}",
-            r.render()
-        );
-        assert!(
-            r.capabilities.note.contains("faber build --target"),
-            "FMIR row note must point at the faber package build surface:\n{}",
-            r.render()
-        );
-        assert!(
-            !r.capabilities.note.contains("radix emit rejects"),
-            "FMIR row must not present radix emit truth as faber command truth:\n{}",
-            r.render()
-        );
-    }
 }
 
 #[cfg(all(feature = "full-targets", feature = "hir-rust"))]
@@ -273,7 +242,7 @@ fn rendered_table_contains_capability_rows_under_full_build() {
 fn every_row_feature_is_compiled_in_the_default_test_build() {
     // The full-targets test build compiles every target leaf: every
     // row's feature string must name a feature this build actually compiled.
-    // Catches a stale `required_feature` mapping, a drifted fmir override,
+    // Catches a stale `required_feature` mapping, a drifted feature mapping,
     // and a `cfg!` arm missing from compiled_features() — the omissions that
     // hid `swift` (P6-2).
     let compiled = compiled_features();

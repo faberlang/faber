@@ -79,27 +79,15 @@ fn assert_structured_missing_path(stderr: &str, relative: &str, artifact: &str) 
 }
 
 #[test]
-fn targets_reports_faber_package_capability_for_fmir_targets() {
+fn targets_omits_retired_fmir_targets() {
     let (stdout, stderr, ok) = run_faber(&["targets"]);
     assert!(ok, "faber targets failed:\n{stderr}");
 
     for target in ["fmir-text", "fmir"] {
         let prefix = format!("{target} ");
-        let row = stdout
-            .lines()
-            .find(|line| line.starts_with(&prefix))
-            .unwrap_or_else(|| panic!("missing {target} row:\n{stdout}"));
         assert!(
-            row.contains("check=yes build=yes run=no package=yes"),
-            "Faber package FMIR target row must show package build truth and no run (faber run refuses built images):\n{row}"
-        );
-        assert!(
-            row.contains("faber build --target"),
-            "Faber FMIR target note must point at Faber package build surface:\n{row}"
-        );
-        assert!(
-            !row.contains("radix emit rejects"),
-            "Faber target row must not present Radix emit truth as Faber command truth:\n{row}"
+            !stdout.lines().any(|line| line.starts_with(&prefix)),
+            "retired {target} row must be absent:\n{stdout}"
         );
     }
 
@@ -133,7 +121,7 @@ fn targets_run_column_claims_only_the_device_routes_faber_run_launches() {
         "only routes with a `faber run` executor may report run=yes, got {runnable:?}:\n{stdout}"
     );
 
-    for name in ["fmir-text", "fmir", "fhir", "rust"] {
+    for name in ["fhir", "rust"] {
         let prefix = format!("{name} ");
         let row = stdout
             .lines()
@@ -449,7 +437,22 @@ fn run_refuses_built_fmir_images_by_name() {
         ("fmir", "target/faber-mir/image.fmir"),
         ("fmir-text", "target/faber-mir/image.fmir.txt"),
     ] {
-        let (_, stderr, ok) = run_faber(&["build", "--target", target, package_arg]);
+        fs::write(
+            package.join("faber.toml"),
+            format!(
+                r#"
+[package]
+name = "run-fmir-image"
+[paths]
+source = "src"
+entry = "main.fab"
+[build]
+target = "{target}"
+"#
+            ),
+        )
+        .expect("write manifest");
+        let (_, stderr, ok) = run_faber(&["build", package_arg]);
         assert!(ok, "{target} build failed:\n{stderr}");
         let image_path = package.join(image);
         assert!(image_path.is_file(), "missing built image {image_path:?}");
