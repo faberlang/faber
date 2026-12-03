@@ -1232,6 +1232,7 @@ fn discover_unit_calls(
                 &mut caller_types_work,
                 &mut caller_interner_work,
                 raw.call_span,
+                raw.call_id,
                 require_concrete_sizes,
             )
         {
@@ -1308,6 +1309,7 @@ impl HirVisitor for SelectiveCallCollector<'_> {
             && let Some((old_target, callee_name)) = self.targets.get(&def_id)
         {
             self.calls.push(RawNamespaceCall {
+                call_id: expr.id,
                 call_span: expr.span,
                 callee_span: callee.span,
                 old_target: *old_target,
@@ -1335,6 +1337,8 @@ fn declared_companion_primal(
 /// One namespace call before any instance planning, as collected from HIR.
 #[derive(Clone)]
 pub(super) struct RawNamespaceCall {
+    /// Identity of the whole call expression.
+    pub(super) call_id: radix_module::hir::HirId,
     /// Span of the whole call expression.
     pub(super) call_span: radix_module::lexer::Span,
     /// Span of the callee expression (the `module.fn` field or the receiver).
@@ -1387,6 +1391,7 @@ impl HirVisitor for NamespaceCallCollector<'_> {
                 .copied()
             {
                 self.calls.push(RawNamespaceCall {
+                    call_id: expr.id,
                     call_span: expr.span,
                     callee_span: callee.span,
                     old_target,
@@ -1410,6 +1415,7 @@ impl HirVisitor for NamespaceCallCollector<'_> {
                 .copied()
             {
                 self.calls.push(RawNamespaceCall {
+                    call_id: expr.id,
                     call_span: expr.span,
                     callee_span: receiver.span,
                     old_target,

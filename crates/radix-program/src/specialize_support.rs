@@ -124,6 +124,7 @@ pub(crate) fn infer_concrete_call(
     caller_types: &mut TypeTable,
     caller_interner: &mut Interner,
     call_span: Span,
+    call_id: radix_module::hir::HirId,
     require_concrete_sizes: bool,
 ) -> Option<ResolvedGenericCall> {
     let mut formal_index = HashMap::new();
@@ -278,7 +279,7 @@ pub(crate) fn infer_concrete_call(
     }
     Some(ResolvedGenericCall {
         call_span,
-        call_id: None,
+        call_id: Some(call_id),
         callee: Some(target_def),
         bindings,
     })

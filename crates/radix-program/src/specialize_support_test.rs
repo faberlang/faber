@@ -114,3 +114,97 @@ fn a_host_only_proven_helper_widens_on_the_package_path() {
     assert_eq!(count.counts.f64_binary, 2, "both + and - compute in f64");
     assert_eq!(count.counts.f32_stores, 1, "single rounding store to f32");
 }
+
+#[test]
+fn inferred_cross_unit_rows_keep_each_call_expression_id() {
+    use super::infer_concrete_call;
+    use radix_module::hir::visit::walk_expr;
+
+    let session = Session::new(
+        Config::default()
+            .with_latin_locale()
+            .with_target(Target::HirRust),
+    );
+    let analysis = analyze_source(
+        &session,
+        "calls.fab",
+        "functio pick<T>(T x) → T { redde x }\nincipit { sit _ n ← pick(pick(1)) }",
+        AnalyzeRequest {
+            cli_program: None,
+            contract: ModuleImportContract::default(),
+        },
+    )
+    .expect("analysis succeeds");
+    let (def, function) = analysis
+        .hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Function(function)
+                if analysis.interner.resolve(function.name) == "pick" =>
+            {
+                Some((item.def_id, function.as_ref()))
+            }
+            _ => None,
+        })
+        .expect("generic function");
+    #[derive(Default)]
+    struct Calls(Vec<HirExpression>);
+    impl HirVisitor for Calls {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if matches!(expr.kind, HirExpressionKind::Call(..)) {
+                self.0.push(expr.clone());
+            }
+            walk_expr(self, expr);
+        }
+    }
+    let mut calls = Calls::default();
+    calls.visit_program(&analysis.hir);
+    assert_eq!(calls.0.len(), 2);
+    assert_ne!(calls.0[0].id, calls.0[1].id);
+    let mut caller_types = analysis.types.clone();
+    let mut caller_interner = analysis.interner.clone();
+    for call in &calls.0 {
+        let HirExpressionKind::Call(_, explicit, args, _) = &call.kind else {
+            unreachable!()
+        };
+        let arg_types: Vec<_> = args.iter().map(|arg| arg.expr.ty).collect();
+        let row = infer_concrete_call(
+            def,
+            &function.type_params,
+            function,
+            &analysis.types,
+            &analysis.interner,
+            explicit,
+            &arg_types,
+            call.ty,
+            &mut caller_types,
+            &mut caller_interner,
+            call.span,
+            call.id,
+            false,
+        )
+        .expect("concrete witness");
+        assert_eq!(row.call_id, Some(call.id));
+        assert_eq!(row.callee, Some(def));
+        assert_eq!(row.bindings.len(), 1);
+    }
+    assert!(
+        infer_concrete_call(
+            def,
+            &function.type_params,
+            function,
+            &analysis.types,
+            &analysis.interner,
+            &[],
+            &[],
+            None,
+            &mut caller_types,
+            &mut caller_interner,
+            calls.0[0].span,
+            calls.0[0].id,
+            false
+        )
+        .is_none()
+    );
+}

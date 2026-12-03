@@ -540,6 +540,7 @@ fn resolve_caller_imports(
 }
 
 struct RawRustCall {
+    call_id: radix_module::hir::HirId,
     caller_def: Option<DefId>,
     call_span: Span,
     callee_span: Span,
@@ -577,6 +578,7 @@ impl HirVisitor for CallerCallCollector<'_> {
                         self.analysis.interner.resolve(*method)
                     );
                     self.calls.push(RawRustCall {
+                        call_id: expr.id,
                         caller_def: self.caller_def,
                         call_span: expr.span,
                         callee_span: receiver.span,
@@ -608,6 +610,7 @@ impl HirVisitor for CallerCallCollector<'_> {
                             self.analysis.interner.resolve(*member)
                         );
                         self.calls.push(RawRustCall {
+                            call_id: expr.id,
                             caller_def: self.caller_def,
                             call_span: expr.span,
                             callee_span: callee.span,
@@ -624,6 +627,7 @@ impl HirVisitor for CallerCallCollector<'_> {
                 HirExpressionKind::Path(def_id) => {
                     if let Some((target, member_name)) = self.imports.selective.get(def_id) {
                         self.calls.push(RawRustCall {
+                            call_id: expr.id,
                             caller_def: self.caller_def,
                             call_span: expr.span,
                             callee_span: callee.span,
@@ -837,6 +841,7 @@ fn discover_unit_calls(
                 &mut caller_types_work,
                 &mut caller_interner_work,
                 raw.call_span,
+                raw.call_id,
                 false,
             )
         {
