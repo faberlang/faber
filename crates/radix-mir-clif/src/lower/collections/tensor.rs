@@ -651,9 +651,11 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("tensor get index operand"));
         }
         let element = self.tensor_element_type(receiver)?;
-        // Runner complex values have no component-width metadata, so only binary64
-        // tensor cells can cross back without losing narrow display semantics.
+        // Optional narrow cells still lack a width-aware boxed crossing.
         if matches!(resolve(self.state.input.types, element), Type::Complex(_))
+            && (optional
+                || self.state.input.types.complex_float_format(element)
+                    != Some(radix_types::FloatFormat::F32))
             && self.state.input.types.complex_float_format(element)
                 != Some(radix_types::FloatFormat::F64)
         {
@@ -695,6 +697,8 @@ impl FunctionLower<'_, '_> {
         // decimal handle around it at the element's declared scale.
         let value = if rep == Rep::Dec {
             self.decimal_cell_from_raw(bits, element)?
+        } else if rep == Rep::Complex {
+            self.complex_tensor_read_format(bits, element)?
         } else {
             self.element_value(bits, rep)
         };

@@ -120,6 +120,31 @@ pub(crate) fn complex_conversion_supported(table: &TypeTable, conversion: &MirCo
 }
 
 impl FunctionLower<'_, '_> {
+    /// Reattach a tensor cell's declared narrow component format to its bridge pair.
+    pub(super) fn complex_tensor_read_format(
+        &mut self,
+        value: Value,
+        element: TypeId,
+    ) -> Lowered<Value> {
+        if self.state.input.types.complex_float_format(element)
+            != Some(radix_types::FloatFormat::F32)
+        {
+            return Ok(value);
+        }
+        let re = self
+            .call_runtime(&abi::COMPLEX_RE, &[value])?
+            .ok_or_else(|| Decline::new("complex tensor read re"))?;
+        let im = self
+            .call_runtime(&abi::COMPLEX_IM, &[value])?
+            .ok_or_else(|| Decline::new("complex tensor read im"))?;
+        let fmt = self.builder.ins().iconst(
+            types::I32,
+            Self::pack_float_format(radix_types::FloatFormat::F32),
+        );
+        self.call_runtime(&abi::COMPLEX_NEW, &[re, im, fmt])?
+            .ok_or_else(|| Decline::new("complex tensor read pair"))
+    }
+
     fn has_collection_bound(&self, target: TypeId) -> bool {
         matches!(
             resolve(self.state.input.types, target),

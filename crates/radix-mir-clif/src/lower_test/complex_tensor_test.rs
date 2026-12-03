@@ -243,7 +243,7 @@ fn narrow_complex_tensor_reads_and_flatten_decline_but_f64_and_real_neighbors_lo
                     device: None,
                 };
                 let lowered = lower_program(&input);
-                if complex_element && width == NumericWidth::F32 {
+                if complex_element && width == NumericWidth::F32 && matches!(route, 1 | 2) {
                     let slug = if route == 2 {
                         "clif_complex_tensor_flatten_not_yet"
                     } else {
@@ -263,6 +263,12 @@ fn narrow_complex_tensor_reads_and_flatten_decline_but_f64_and_real_neighbors_lo
                         2 => crate::abi::device::TENSOR_FLATTEN.name,
                         _ => crate::abi::device::TENSOR_INDEX.name,
                     };
+                    if complex_element && width == NumericWidth::F32 {
+                        assert!(
+                            names(&object, crate::abi::COMPLEX_NEW.name),
+                            "narrow read must rebox its format"
+                        );
+                    }
                     assert!(
                         names(&object, symbol),
                         "{width:?} route {route}: missing {symbol}"

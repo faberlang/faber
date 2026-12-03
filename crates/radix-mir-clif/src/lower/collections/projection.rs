@@ -161,10 +161,12 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("index of a non-tensor"));
         };
         let element = *element;
-        // The bridge's runner complex carrier does not preserve narrow display metadata.
+        // The bridge pair is binary64; binary32 cells are reboxed below with their width.
         if matches!(resolve(self.state.input.types, element), Type::Complex(_))
-            && self.state.input.types.complex_float_format(element)
-                != Some(radix_types::FloatFormat::F64)
+            && !matches!(
+                self.state.input.types.complex_float_format(element),
+                Some(radix_types::FloatFormat::F32 | radix_types::FloatFormat::F64)
+            )
         {
             return Err(crate::lower::decline_not_yet!(
                 "complex_tensor_read",
@@ -195,6 +197,8 @@ impl FunctionLower<'_, '_> {
             .ok_or_else(|| Decline::new("tensor projection result"))?;
         let bits = if rep_of(self.state.input.types, MirType::semantic(element))? == Rep::Dec {
             self.decimal_cell_from_raw(bits, element)?
+        } else if rep_of(self.state.input.types, MirType::semantic(element))? == Rep::Complex {
+            self.complex_tensor_read_format(bits, element)?
         } else {
             bits
         };
