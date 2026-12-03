@@ -1202,18 +1202,29 @@ impl LocalePack {
 
     /// Resolve a name with explicit arguments taking precedence over pack words.
     ///
-    /// The first duplicate argument wins, including an empty value. Keyword/type
-    /// fallbacks use row keys, not aliases; only intrinsic fallback can return an
-    /// undeclared canonical spelling from the static registry.
+    /// The first duplicate argument wins, including an empty value. A `keyword`
+    /// argument carries a canonical keyword identity rather than a reader
+    /// spelling, so it is projected through this pack's keyword rows before
+    /// substitution; a value with no row keyed by it (an already-localized
+    /// surface) stays as authored. Keyword/type fallbacks use row keys, not
+    /// aliases; only intrinsic fallback can return an undeclared canonical
+    /// spelling from the static registry.
     fn placeholder_value(&self, args: &[DiagnosticArg], placeholder: &str) -> Option<String> {
-        args.iter()
-            .find(|arg| arg.name == placeholder)
-            .map(|arg| arg.value.clone())
-            .or_else(|| {
-                self.keywords
-                    .get(placeholder)
+        if let Some(arg) = args.iter().find(|arg| arg.name == placeholder) {
+            let projected = if arg.name == "keyword" {
+                self.keywords.get(arg.value.as_str())
+            } else {
+                None
+            };
+            return Some(
+                projected
                     .map(|binding| binding.canonical.clone())
-            })
+                    .unwrap_or_else(|| arg.value.clone()),
+            );
+        }
+        self.keywords
+            .get(placeholder)
+            .map(|binding| binding.canonical.clone())
             .or_else(|| {
                 self.types
                     .get(placeholder)

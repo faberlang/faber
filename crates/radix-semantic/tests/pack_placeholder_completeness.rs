@@ -781,3 +781,96 @@ fn french_length_is_method_row_names_the_french_intrinsic() {
         "help should spell the call: {help}"
     );
 }
+
+/// A `keyword` argument carries the canonical keyword identity, not a reader
+/// spelling. The renderer projects it through the active pack, so a localized
+/// message names the same word as its help instead of printing the Latin key
+/// inside English prose. The arguments come from the real analysis pipeline for
+/// an `en` file, and the Latin pack keeps its own spelling.
+#[test]
+fn semantic_control_flow_messages_project_the_canonical_keyword_argument() {
+    let en = load_pack("en");
+    let la = load_pack("la");
+
+    let render = |source: &str, reader: &LocalePack, renderer: &LocalePack, id: DiagnosticId| {
+        let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, reader));
+        assert!(parsed.errors.is_empty(), "parse: {:?}", parsed.errors);
+        let program = parsed.program.as_ref().expect("program");
+        let mut config = radix_semantic::PassConfig::base();
+        config.locale_pack = Some(reader.clone());
+        let result = radix_semantic::analyze(program, &config, &mut parsed.interner);
+        let error = result
+            .diagnostics
+            .iter()
+            .find(|error| error.diagnostic_id == Some(id))
+            .unwrap_or_else(|| panic!("{id:?} not reported: {:?}", result.diagnostics));
+        assert!(
+            error.args.iter().any(|arg| arg.name == "keyword"),
+            "{id:?} should attach a canonical keyword argument: {:?}",
+            error.args
+        );
+        let mut diagnostic = Diagnostic::from_id_bridged(id);
+        for arg in &error.args {
+            diagnostic = diagnostic.with_arg(arg.name, arg.value.clone());
+        }
+        renderer
+            .render_diagnostic_text(&diagnostic)
+            .expect("diagnostic renders")
+            .expect("pack row exists")
+    };
+
+    let outside = render("return 1\n", &en, &en, DiagnosticId::ReturnOutsideFunction);
+    assert_eq!(outside.message, "return outside function");
+    let outside_help = outside.help.expect("help text");
+    assert!(
+        outside_help.contains("`return`") && !outside_help.contains("redde"),
+        "help should spell the reader keyword: {outside_help}"
+    );
+
+    let break_outside = render("break\n", &en, &en, DiagnosticId::BreakOutsideBreakable);
+    assert_eq!(break_outside.message, "break outside breakable block");
+
+    let continue_outside = render("continue\n", &en, &en, DiagnosticId::ContinueOutsideLoop);
+    assert_eq!(continue_outside.message, "continue outside loop");
+
+    let absent_return_type = render(
+        "fn main() { return 1 }\n",
+        &en,
+        &en,
+        DiagnosticId::ReturnRequiresReturnType,
+    );
+    assert_eq!(
+        absent_return_type.message,
+        "return requires an explicit normal return type"
+    );
+    assert!(
+        !absent_return_type.message.contains("redde"),
+        "message must not print the Latin key: {}",
+        absent_return_type.message
+    );
+
+    let latin = render("redde 1\n", &la, &la, DiagnosticId::ReturnOutsideFunction);
+    assert!(
+        latin.message.contains("`redde`") && !latin.message.contains("return"),
+        "Latin keeps the Latin keyword: {}",
+        latin.message
+    );
+
+    let latin_absent_return_type = render(
+        "functio main() { redde 1 }\n",
+        &la,
+        &la,
+        DiagnosticId::ReturnRequiresReturnType,
+    );
+    assert!(
+        latin_absent_return_type.message.contains("`redde`")
+            && !latin_absent_return_type.message.contains("return"),
+        "Latin keeps the Latin keyword: {}",
+        latin_absent_return_type.message
+    );
+    let latin_absent_help = latin_absent_return_type.help.expect("help text");
+    assert!(
+        latin_absent_help.contains("`→ T`") && !latin_absent_help.contains("vacuum"),
+        "Latin keeps the issue-specific help: {latin_absent_help}"
+    );
+}
