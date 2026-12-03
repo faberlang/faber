@@ -219,15 +219,16 @@
 # E1830: retired complex call constructor message and help.
 # E1831: ambiguous tight-minus after prefix math word message and help.
 # W0066: discarded pure expression statement warning message and help.
+# 2026-12-03: retired all remaining absent-row debt across all 11 translated packs (#7987).
 [budget]
-ar = 361
-hi = 361
-"th-TH" = 361
-vi = 361
-"zh-Hans" = 361
-"zh-Hant" = 361
-es = 361
-"pt-BR" = 361
-de = 361
-fr = 361
-ru = 361
+ar = 0
+hi = 0
+"th-TH" = 0
+vi = 0
+"zh-Hans" = 0
+"zh-Hant" = 0
+es = 0
+"pt-BR" = 0
+de = 0
+fr = 0
+ru = 0

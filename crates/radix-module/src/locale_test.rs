@@ -4359,12 +4359,8 @@ struct AbsentRowsBudgetFile {
     budget: BTreeMap<String, usize>,
 }
 
-/// A translated pack's absent-row count must equal its recorded budget.
-///
-/// The budget file is exact and shrink-only: over budget is unrecorded
-/// translation debt, and under budget means a translation landed without
-/// lowering the number in the same change. The `en` pack is the comparison
-/// source and `la` is outside the gate, matching the identical-to-en gate.
+/// Every translated pack must own 100% of `en`'s diagnostic rows (zero absent rows)
+/// and `locale/absent-rows-budget.toml` must stay burned down to zero.
 #[test]
 fn locale_pack_completeness_translated_packs_have_no_unbudgeted_absent_rows() {
     let path = absent_rows_budget_path();
@@ -4377,12 +4373,17 @@ fn locale_pack_completeness_translated_packs_have_no_unbudgeted_absent_rows() {
         let Some(&budget) = parsed.budget.get(locale) else {
             panic!("{} has no budget entry for {locale}", path.display());
         };
+        if budget != 0 {
+            failures.push(format!(
+                "{locale}: non-zero absent-rows budget {budget} (debt retired; must be 0)"
+            ));
+        }
         let pack = owned_pack(locale);
         let absent = fields_absent_from_pack(&pack, &en_pack);
         let actual = absent.len();
-        if let Err(err) = budget_verdict(actual, budget) {
+        if let Err(err) = budget_verdict(actual, 0) {
             let mut failure = format!("{locale}: {err}");
-            if actual > budget {
+            if actual > 0 {
                 let keys: Vec<String> = absent
                     .iter()
                     .take(20)

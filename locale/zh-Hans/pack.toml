@@ -279,6 +279,10 @@ erratum = "错误"
 meus = "发送"
 tuus = "接收"
 
+[diagnostics.E0001]
+message = "内核注解未附着到内核声明上"
+help = "请将内核注解直接放在内核声明上方"
+
 [diagnostics.E0002]
 message = "源码重新生成失败"
 help = "请先修复源码重新生成问题，再进行格式化或转换"
@@ -383,6 +387,98 @@ help = "该目标尚未提供无界范围循环生成器"
 message = "MIR 降级尚不支持归约绑定器转换前导代码"
 help = "该目标尚未降级归约绑定器转换"
 
+[diagnostics.E0028]
+message = "仅 Rust 目标支持 CLI 代码生成"
+help = "请使用 Rust 目标编译该 CLI 程序"
+
+[diagnostics.E0029]
+message = "不支持此 Go CLI 退出绑定"
+help = "请重写该 CLI 退出绑定，或选择支持它的目标"
+
+[diagnostics.E0030]
+message = "不支持此 Go CLI 退出表达式"
+help = "请简化该 CLI 退出表达式，或使用受支持的目标"
+
+[diagnostics.E0031]
+message = "不支持此 Go CLI 退出字段"
+help = "请使用受支持的 CLI 退出字段形式或目标"
+
+[diagnostics.E0032]
+message = "不支持此 Go CLI 操作数默认值"
+help = "请移除不受支持的操作数默认值，或使用受支持的目标"
+
+[diagnostics.E0033]
+message = "不支持此 Go CLI 操作数类型"
+help = "请使用 Go 目标支持的 CLI 操作数类型"
+
+[diagnostics.E0034]
+message = "不支持这些 Go CLI 选项"
+help = "请重写这些 CLI 选项，或选择支持它们的目标"
+
+[diagnostics.E0035]
+message = "Go 目标不支持此 CLI 结构"
+help = "请使用受支持的 CLI 结构或目标"
+
+[diagnostics.E0036]
+message = "所请求的编译目标不可用"
+help = "请选择当前编译器构建中已启用的目标"
+
+[diagnostics.E0037]
+message = "CLI 降级需要程序声明"
+help = "请在生成 CLI 代码前声明一个 CLI 程序"
+
+[diagnostics.E0038]
+message = "Go CLI 降级需要程序声明"
+help = "请在生成 Go CLI 代码前声明一个 CLI 程序"
+
+[diagnostics.E0039]
+message = "不支持此 CLI 退出表达式"
+help = "请使用受支持的 CLI 退出表达式"
+
+[diagnostics.E0040]
+message = "不支持此 Python CLI 退出结构"
+help = "请重写该 CLI 退出结构，或使用支持它的目标"
+
+[diagnostics.E0041]
+message = "不支持此 CLI 操作数类型"
+help = "请使用受支持的 CLI 操作数类型"
+
+[diagnostics.E0042]
+message = "不支持此 CLI 选项类型"
+help = "请使用受支持的 CLI 选项类型"
+
+[diagnostics.E0043]
+message = "源码重新生成期间丢失了 AST 结构"
+help = "请报告此内部格式化器不变量失败"
+
+[diagnostics.E0044]
+message = "源码重新生成后编写的类型形式数量不一致"
+help = "请报告此内部格式化器不变量失败"
+
+[diagnostics.E0045]
+message = "源码重新生成后编写的类型形式映射不一致"
+help = "请报告此内部格式化器不变量失败"
+
+[diagnostics.E0046]
+message = "源码重新生成后 HIR 语义不一致"
+help = "请报告此内部格式化器不变量失败"
+
+[diagnostics.E0047]
+message = "源码重新生成后结构验证失败"
+help = "请报告此内部格式化器不变量失败"
+
+[diagnostics.E0048]
+message = "源码重新生成后变体路径拼写多重集不一致"
+help = "请报告此内部格式化器不变量失败"
+
+[diagnostics.E0049]
+message = "验证变体路径拼写时重新分析失败"
+help = "请报告此内部格式化器不变量失败"
+
+[diagnostics.E0050]
+message = "代码生成期间缺少定义表"
+help = "请确保在运行代码生成前已完成语义分析"
+
 [diagnostics.E0051]
 message = "拒绝在 MIR 解释器上运行：{detail}"
 help = "请传入 `--device interpreter` 以在 MIR 解释器上运行"
@@ -398,6 +494,34 @@ help = "请通过包链接保持同级模块或已链接库的分析结果可用
 [diagnostics.E0054]
 message = "缺少泛型 AIR 实例的已链接库导入"
 help = "请在规划泛型 AIR 实例之前恢复库导入绑定"
+
+[diagnostics.E0055]
+message = "导入的库模块解析失败"
+help = "请修复所导入库模块中的语法错误"
+
+[diagnostics.E0056]
+message = "解析结果缺少程序树"
+help = "请在继续编译前先解决前面的解析错误"
+
+[diagnostics.E0057]
+message = "语义结果缺少访问事实"
+help = "请在降级前先解决前面的语义错误"
+
+[diagnostics.E0058]
+message = "语义结果缺少 HIR 输出"
+help = "请在代码生成前先解决前面的语义错误"
+
+[diagnostics.E0059]
+message = "读取源文件失败"
+help = "请验证文件路径是否存在且为可读的 UTF-8"
+
+[diagnostics.E0060]
+message = "源码加载阶段失败"
+help = "请修复上方报告的源文件或分段错误"
+
+[diagnostics.E0061]
+message = "从标准输入读取源码失败"
+help = "请检查标准输入是否提供了有效的 UTF-8 源码文本"
 
 [diagnostics.E0062]
 message = "空的正则表达式字面量"
@@ -494,6 +618,10 @@ help = "请将 # 放在完整语句或左花括号之后；切勿放在未完成
 [diagnostics.E0085]
 message = "# 注释只能放在结束语句或开启块的行尾"
 help = "请将注释放在完整语句或左花括号之后；不要放在未完成的表达式内部"
+
+[diagnostics.E0086]
+message = "加载库区域包失败"
+help = "请验证库区域包文件是否存在且包含有效的 TOML"
 
 [diagnostics.E0087]
 message = "前置元数据区域设置 `{locale_id}` 不是有效的区域标识符；区域 ID 必须是简单目录名"
@@ -1950,6 +2078,78 @@ help = "请使用 {ex}、{visibilitas}、{nomen}、{ut} 或 {omnia}"
 [diagnostics.E0450]
 message = "导入字段 `{field}` 未在当前读取器语法面上声明"
 help = "对于此文件的读取器语言环境，请使用 `{expected}`"
+
+[diagnostics.E0451]
+message = "base64 分段的 SHA-256 摘要与负载不匹配"
+help = "请重新计算 base64 分段负载的 `sha256:` 摘要"
+
+[diagnostics.E0452]
+message = "base64 分段头部缺少 `sha256:` 摘要"
+help = "请向 `+++ base64` 分段标记添加 `sha256:<hex>` 摘要标记"
+
+[diagnostics.E0453]
+message = "源文件以 UTF-8 字节顺序标记开头"
+help = "请将源文件保存为不带字节顺序标记的纯 UTF-8"
+
+[diagnostics.E0454]
+message = "源文件中存在重复的分段标记"
+help = "请移除或合并重复的 `+++` 分段"
+
+[diagnostics.E0455]
+message = "空的 `+++ faber` 分段"
+help = "请在 `+++ faber` 分段内添加源码，或移除该空分段"
+
+[diagnostics.E0456]
+message = "空的 `+++ faber test` 分段"
+help = "请在 `+++ faber test` 分段内添加测试，或移除该空分段"
+
+[diagnostics.E0457]
+message = "分段中的 base64 负载无效"
+help = "请确保分段正文包含有效的 base64 数据"
+
+[diagnostics.E0458]
+message = "无效的 TOML 前置元数据头部"
+help = "请修复前置元数据分段中的 TOML 语法"
+
+[diagnostics.E0459]
+message = "格式错误的 `+++` 分段标记"
+help = "请使用有效的标记，例如 `+++ toml`、`+++ faber` 或 `+++ text stdout`"
+
+[diagnostics.E0460]
+message = "旧版 `+++` 头部内不允许出现分段标记"
+help = "请在开始下一个分段前先关闭 `+++` 头部"
+
+[diagnostics.E0461]
+message = "多分段源文件缺少 `+++ faber` 分段"
+help = "请添加一个包含程序源码的 `+++ faber` 分段"
+
+[diagnostics.E0462]
+message = "源文件超出最大支持大小"
+help = "请将源文件拆分为更小的模块"
+
+[diagnostics.E0463]
+message = "头部外存在多余的裸 `+++` 标记"
+help = "请移除裸 `+++` 行，或将其替换为具名分段标记"
+
+[diagnostics.E0464]
+message = "`+++ toml` 分段不能由裸 `+++` 标记关闭"
+help = "请使用具名标记（例如 `+++ faber`）开始下一个分段"
+
+[diagnostics.E0465]
+message = "`+++ toml` 头部必须出现在第一行"
+help = "请将 `+++ toml` 分段移至文件的第 1 行"
+
+[diagnostics.E0466]
+message = "分段标记中的流格式未知"
+help = "请使用 `text`、`json`、`jsonl` 或 `base64` 之一"
+
+[diagnostics.E0467]
+message = "`+++` 标记中的分段名称未知"
+help = "请使用已识别的分段，例如 `toml`、`faber`、`faber test` 或流分段"
+
+[diagnostics.E0468]
+message = "未闭合的旧版 `+++` 头部"
+help = "请添加闭合的 `+++` 行，或改用 `+++ toml` 后接 `+++ faber`"
 
 [diagnostics.E0469]
 message = "注释不处于合法的附着位置"
@@ -6703,6 +6903,166 @@ help = "有界缓冲区必须显式获取：请使用 `{copy}`、`{own}` 或 `{d
 message = "未经显式获取，无法使用来自命名位置 `{name}` 的有界缓冲区值"
 help = "有界缓冲区必须显式获取：请使用 `{copy}`、`{own}` 或 `{de}` 进行绑定"
 
+[diagnostics.E1667]
+message = "通道执行需要基于 MIR 的目标"
+help = "请使用基于 MIR 的目标进行编译以执行通道"
+
+[diagnostics.E1668]
+message = "包编译必须通过 `faber` 调用"
+help = "请使用 `faber` CLI，不要对包直接调用单模块编译"
+
+[diagnostics.E1669]
+message = "包编译需要文件系统路径输入"
+help = "请传入包目录或 `faber.toml` 路径，而不是标准输入"
+
+[diagnostics.E1670]
+message = "联合体变体重复声明了共享的联合体字段"
+help = "请从变体中移除重复字段或将其重命名"
+
+[diagnostics.E1671]
+message = "架构中不允许嵌套列声明"
+help = "请直接在架构顶层声明每个列"
+
+[diagnostics.E1672]
+message = "读行运算符后期望一个表达式"
+help = "请提供要从中读取行的输入源表达式"
+
+[diagnostics.E1673]
+message = "未闭合的策略域成员列表"
+help = "请用匹配的分隔符闭合策略域成员列表"
+
+[diagnostics.E1674]
+message = "期望一个范围运算符"
+help = "请使用范围运算符分隔范围边界"
+
+[diagnostics.E1675]
+message = "未知的归约运算符"
+help = "请使用受支持的归约运算符名称"
+
+[diagnostics.E1676]
+message = "格式化运算符后期望一个表达式"
+help = "请提供格式化模板表达式"
+
+[diagnostics.E1677]
+message = "未闭合的选择性导入模式"
+help = "请用 `}` 闭合选择性导入列表"
+
+[diagnostics.E1678]
+message = "排序表达式需要源集合"
+help = "请提供要排序的集合"
+
+[diagnostics.E1679]
+message = "排序表达式需要比较器子句"
+help = "请添加指定元素排序方式的比较器子句"
+
+[diagnostics.E1680]
+message = "未知的排序方向"
+help = "请使用有效的升序或降序排序方向"
+
+[diagnostics.E1681]
+message = "未闭合的带类型构造器元素列表"
+help = "请用匹配的分隔符闭合带类型构造器元素列表"
+
+[diagnostics.E1682]
+message = "内核内部存在无效的字段声明"
+help = "请仅声明有效的内核字段，或将该声明移出内核"
+
+[diagnostics.E1683]
+message = "形状算术需要自然数常量"
+help = "请在形状算术中使用非负整数常量"
+
+[diagnostics.E1684]
+message = "形状范围需要张量形状"
+help = "请仅对张量形状表达式应用形状范围"
+
+[diagnostics.E1685]
+message = "选择性导入中期望一个绑定名称"
+help = "请在 `{ ... }` 内写出所导入符号的名称"
+
+[diagnostics.E1686]
+message = "选择性导入中缺少成员名称"
+help = "请指定要导入的成员名称"
+
+[diagnostics.E1687]
+message = "选择性导入中不允许使用剩余模式"
+help = "请显式列出每个导入的符号，或直接导入整个模块"
+
+[diagnostics.E1688]
+message = "选择性导入列表中不允许尾随逗号"
+help = "请移除 `}` 前的尾随逗号"
+
+[diagnostics.E1689]
+message = "不能在选择性导入中混用通配符和具名条目"
+help = "请单独使用通配符导入或具名选择性导入列表"
+
+[diagnostics.E1690]
+message = "导入文件接口失败"
+help = "请确保所导入的文件编译无误并暴露了有效接口"
+
+[diagnostics.E1691]
+message = "缺少内核策略回调"
+help = "请提供所需的内核策略回调"
+
+[diagnostics.E1692]
+message = "内核不支持通配符选择性导入"
+help = "请按名称显式导入每个内核符号"
+
+[diagnostics.E1693]
+message = "不能在类型参数位置传入泛型大小实参"
+help = "请在此泛型位置传入类型实参"
+
+[diagnostics.E1694]
+message = "类型模式需要绑定名称"
+help = "请向类型模式添加一个绑定标识符"
+
+[diagnostics.E1695]
+message = "类型模式绑定数量不匹配"
+help = "请使绑定数量与所匹配类型的负载保持一致"
+
+[diagnostics.E1696]
+message = "正则表达式字面量不能用作匹配模式"
+help = "请改在守护表达式中绑定该值并测试正则表达式"
+
+[diagnostics.E1697]
+message = "不允许嵌套访问标记"
+help = "请在一个类型或绑定上最多指定一个访问标记"
+
+[diagnostics.E1698]
+message = "声明签名中不允许使用类型空位 `_`"
+help = "请在签名中写出显式的具体类型"
+
+[diagnostics.E1699]
+message = "不能在大小参数位置传入泛型类型实参"
+help = "请在此泛型位置传入编译期大小实参"
+
+[diagnostics.E1700]
+message = "泛型实参数量错误"
+help = "请为每个已声明的泛型参数提供一个泛型实参"
+
+[diagnostics.E1701]
+message = "泛型实参种类与参数种类不匹配"
+help = "请传入与泛型参数匹配的类型、大小或策略实参"
+
+[diagnostics.E1702]
+message = "元组类型具有无效的类型实参形状"
+help = "请为元组提供有效的元素类型"
+
+[diagnostics.E1703]
+message = "`{ratio}` 类型具有无效的类型实参形状"
+help = "请为 `{ratio}` 类型指定有效的字段类型实参"
+
+[diagnostics.E1704]
+message = "类型降级期间遇到未知的联合体变体"
+help = "请使用在目标联合体类型上声明的变体"
+
+[diagnostics.E1705]
+message = "类型降级期间遇到负的大小表达式"
+help = "请使用非负的编译期大小表达式"
+
+[diagnostics.E1706]
+message = "坐标循环需要源张量或源集合"
+help = "请提供要迭代其坐标的源值"
+
 [diagnostics.E1707]
 message = "编译期策略分发需要有界策略域"
 help = "请在策略参数上声明限定域，例如 `{via} P ∈ Domain` 或 `{via} P ∈ [a, b]`"
@@ -6711,6 +7071,42 @@ help = "请在策略参数上声明限定域，例如 `{via} P ∈ Domain` 或 `
 message = "策略匹配分支必须指定裸域成员名称或 `_`"
 help = "请编写裸成员标识符（而非限定路径、字面量或绑定）或 `_`"
 
+[diagnostics.E1709]
+message = "同一可调用对象上存在冲突的反向声明"
+help = "请为此可调用对象最多保留一个反向声明"
+
+[diagnostics.E1710]
+message = "反向声明需要可进行 AIR 微分的可调用对象"
+help = "请将该可调用对象标记为可进行 AIR 微分，或移除反向属性"
+
+[diagnostics.E1711]
+message = "反向属性缺少目标可调用对象名称"
+help = "请提供反向可调用对象的字符串名称"
+
+[diagnostics.E1712]
+message = "反向属性只接受一个参数"
+help = "请从反向属性中移除多余的参数"
+
+[diagnostics.E1713]
+message = "反向属性参数必须是字符串字面量"
+help = "请将反向可调用对象名称作为带引号的字符串字面量传入"
+
+[diagnostics.E1714]
+message = "可进行 AIR 微分的可调用对象内部不允许挂起或让出"
+help = "请从被微分的函数体中移除挂起或让出操作"
+
+[diagnostics.E1715]
+message = "降级期间检测到循环类型别名"
+help = "请通过引入具名结构体或联合体类型来打破循环"
+
+[diagnostics.E1716]
+message = "有界容量必须是自然数常量"
+help = "请指定正的编译期整数容量"
+
+[diagnostics.E1717]
+message = "形状类型参数不能直接用于索引表达式"
+help = "请在索引表达式中使用大小参数或整数维度"
+
 [diagnostics.E1718]
 message = "暂不支持接口关联大小"
 help = "在一致性检查支持关联大小之前，请先移除它"
@@ -6718,6 +7114,30 @@ help = "在一致性检查支持关联大小之前，请先移除它"
 [diagnostics.E1719]
 message = "同一个 `{via} _` 占位符存在冲突的策略见证 `{existing}` 和 `{incoming}`"
 help = "请提供一致的策略或显式写出策略；相互冲突的见证无法求解同一个 `{via} _` 占位符"
+
+[diagnostics.E1720]
+message = "无法推断联合体类型"
+help = "请添加显式的联合体类型标注"
+
+[diagnostics.E1721]
+message = "内核张量切片需要在 {slot} 处有已证明的槽位或轴"
+help = "请使用字面量范围边界和静态基准维度，并仅使用已证明的坐标索引该切片"
+
+[diagnostics.E1722]
+message = "类型不兼容"
+help = "请使两个值具有共同类型，并在合适位置使用 `↦` 显式转换其中一个"
+
+[diagnostics.E1723]
+message = "负的大小实参"
+help = "请在 `{magnitudo}` 后使用非负值"
+
+[diagnostics.E1724]
+message = "张量边界策略标记是类型实参，而非运行时值"
+help = "请仅将 clamp、reflect 或 wrap 用作 {limes} 的类型实参"
+
+[diagnostics.E1725]
+message = "表达式类型的元数与预期类型不匹配"
+help = "请调整表达式以产生预期数量的值"
 
 [diagnostics.E1726]
 message = "运算符 {op} 至少需要一个带形状的数值聚合类型（{tensor}、{vector} 或 {matrix}）"
@@ -6739,9 +7159,145 @@ help = "请比较两个同族且形状相同的带形状聚合体，或与单个
 message = "运算符 {op} 的操作数具有不同的数值元素类型"
 help = "请使用 `↦` 转换其中一个操作数，使两个操作数具有相同的数值元素类型"
 
+[diagnostics.E1731]
+message = "未知的着色器契约角色"
+help = "请使用已识别的着色器契约角色"
+
+[diagnostics.E1732]
+message = "不支持的着色器契约代码结构"
+help = "请使用受支持的操作重写该着色器契约"
+
+[diagnostics.E1733]
+message = "着色器契约实参必须是编译期常量"
+help = "请将该实参替换为常量表达式"
+
+[diagnostics.E1734]
+message = "存在冲突的着色器契约事实"
+help = "请移除或协调冲突的着色器契约声明"
+
+[diagnostics.E1735]
+message = "着色器契约实参数量错误"
+help = "请传入着色器契约所需的确切实参数量"
+
+[diagnostics.E1736]
+message = "无效的设备分区记录"
+help = "请检查分区元数据和张量布局约束"
+
+[diagnostics.E1737]
+message = "序列化设备分区记录失败"
+help = "请验证分区记录字段可在输出格式中表示"
+
 [diagnostics.E1738]
 message = "不支持的 Faber 版次 `{edition}`"
 help = "请将 `edition` 设置为以下之一：{accepted}"
+
+[diagnostics.E1739]
+message = "包导入中存在未知的库模块"
+help = "请检查模块名称并验证对应的库包已安装"
+
+[diagnostics.E1740]
+message = "文件仅包含测试，没有可运行的程序主体"
+help = "请使用 `faber test` 运行此文件，而不是 `faber run` 或 `faber build`"
+
+[diagnostics.E1741]
+message = "尚不支持此包特性"
+help = "请为此特性使用受支持的包配置或目标"
+
+[diagnostics.E1742]
+message = "此包不支持 MIR CLI 接口"
+help = "请使用支持 CLI 代码生成的目标构建该 CLI 包"
+
+[diagnostics.E1743]
+message = "MIR 降级不支持将内核张量切片用作值"
+help = "请直接索引内核张量切片，而不要将其作为值传递"
+
+[diagnostics.E1744]
+message = "MIR 降级尚不支持在运行时提供者降级前调用此方法"
+help = "请使用受支持的操作或目标重写此调用"
+
+[diagnostics.E1745]
+message = "Rust 生成器不支持此可变负载绑定"
+help = "请在变更前将负载重新绑定到单独的可变局部变量"
+
+[diagnostics.E1746]
+message = "目标 `{target}` 未编译进当前 faber 构建中"
+help = "请运行 `faber targets` 列出此构建中启用的目标"
+
+[diagnostics.E1747]
+message = "无效的设备描述符"
+help = "请检查设备描述符字段和目标能力"
+
+[diagnostics.E1748]
+message = "违反设备边界 ABI"
+help = "请在宿主与设备内核边界间使用设备可表示的类型"
+
+[diagnostics.E1749]
+message = "设备执行区域内不允许执行该操作"
+help = "请将仅限宿主或有副作用的操作移到设备内核之外"
+
+[diagnostics.E1750]
+message = "尚不支持此训练记录梯度槽位"
+help = "请为设备训练梯度使用受支持的参数布局"
+
+[diagnostics.E1751]
+message = "包中没有可运行的设备程序"
+help = "请声明一个内核或设备入口点，或在宿主目标上运行"
+
+[diagnostics.E1752]
+message = "此 AMD 设备不支持多分区执行"
+help = "请以单分区运行，或选择支持跨分区的设备"
+
+[diagnostics.E1753]
+message = "已分析的应用程序不完整"
+help = "请在输出产物前先解决前面的包分析错误"
+
+[diagnostics.E1754]
+message = "导出的接口签名无法跨模块边界表示"
+help = "请将无法表示的参数或返回类型替换为具体的导出类型"
+
+[diagnostics.E1755]
+message = "无法解析库主目录"
+help = "请设置库主目录路径或安装所需的库"
+
+[diagnostics.E1756]
+message = "内核片段包含无法降级的副作用"
+help = "请保持内核片段纯净，并将副作用移至宿主调用方"
+
+[diagnostics.E1757]
+message = "`--threads` 仅在 CPU 设备上受支持"
+help = "请选择 `--device cpu` 或省略 `--threads`"
+
+[diagnostics.E1758]
+message = "已分析的包中缺少测试单元"
+help = "请确保测试源文件已包含在包布局中"
+
+[diagnostics.E1759]
+message = "Go 生成器不支持在可失败上下文中使用裸转换"
+help = "请在使用结果前显式处理转换错误"
+
+[diagnostics.E1760]
+message = "Go 生成器无法解析未绑定的大小值"
+help = "请传入显式的大小值，或对该泛型调用进行单态化"
+
+[diagnostics.E1761]
+message = "Rust 生成器尚不支持带类型的已处理解析转换"
+help = "请先解析为普通值，再进行显式转换"
+
+[diagnostics.E1762]
+message = "此目标不可用已生成的内核并行降级"
+help = "请使用支持内核并行降级的目标，或改为顺序执行"
+
+[diagnostics.E1763]
+message = "所请求的代码生成目标在此构建中不可用"
+help = "请选择已启用的代码生成目标，或在启用该目标特性后重新构建"
+
+[diagnostics.E1764]
+message = "生成库绑定包装器失败"
+help = "请检查库绑定声明和目标兼容性"
+
+[diagnostics.E1765]
+message = "尚不支持此目标结构"
+help = "请使用受支持的操作重写该结构，或选择实现了它的目标"
 
 [diagnostics.E1766]
 message = "在 `{itera}` 循环头部中，`{donec}` 必须位于 `{si}` 之前"
@@ -6779,9 +7335,69 @@ help = "请对 `{op}` 使用 `{copia}<T>` 或 `{intervallum}<T>` 操作数，或
 message = "包含运算符 `{op}` 要求操作数类型匹配，期望 `{expected}`，实际得到 `{found}`"
 help = "请比较两个具有相同元素类型的 `{copia}` 值，或两个具有相同边界类型的 `{intervallum}` 值"
 
+[diagnostics.E1775]
+message = "Swift 生成器尚不支持仅返回大小轴"
+help = "请将该大小轴绑定到输入参数，或使用其他目标"
+
+[diagnostics.E1776]
+message = "Swift 生成器尚不支持调用带有仅返回大小轴的函数"
+help = "请传入显式大小实参，或将该轴绑定到输入参数"
+
+[diagnostics.E1777]
+message = "Swift 生成器尚不支持带有仅返回大小轴的 CLI 参数"
+help = "请将该大小轴绑定到输入参数，或使用其他目标"
+
+[diagnostics.E1778]
+message = "Swift 生成器尚不支持带有仅返回大小轴的方法"
+help = "请将该大小轴绑定到方法参数，或使用其他目标"
+
+[diagnostics.E1779]
+message = "内核通道注解缺少通道名称值"
+help = "请在内核注解上提供一个字符串通道名称"
+
+[diagnostics.E1780]
+message = "内核通道注解值必须是字符串字面量"
+help = "请将内核通道名称写作带引号的字符串字面量"
+
+[diagnostics.E1781]
+message = "包清单中的设备提供者配置无效"
+help = "请检查 `faber.toml` 中的设备提供者条目"
+
+[diagnostics.E1782]
+message = "包设备步骤配置已停用"
+help = "请从 `faber.toml` 中移除已停用的设备步骤配置段"
+
+[diagnostics.E1783]
+message = "Swift 包合并时遇到符号冲突"
+help = "请重命名冲突的符号，或将其隔离到单独的模块中"
+
+[diagnostics.E1784]
+message = "此目标或类型不支持写入目标操作"
+help = "请使用显式目标缓冲区或受支持的写入目标类型"
+
+[diagnostics.E1785]
+message = "重复的内核通道名称与其他内核冲突"
+help = "请为每个内核选择不同的通道名称"
+
+[diagnostics.E1786]
+message = "同一声明上存在冲突的内核通道注解"
+help = "请为每个内核声明最多指定一个通道注解"
+
+[diagnostics.E1787]
+message = "内核通道名称不是有效的标识符"
+help = "请为内核通道名称使用 ASCII 标识符"
+
 [diagnostics.E1788]
 message = "带有无界 via 策略参数的转换无法推断外层错误通道或陷阱占位符"
 help = "请添加内联 `⊥` 恢复值，或将该转换置于显式 `⇥ E` 或带类型的 `{cape}` 错误通道中"
+
+[diagnostics.E1789]
+message = "不能向大小参数赋值"
+help = "大小参数是编译期常量；请改用可变局部变量绑定"
+
+[diagnostics.E1790]
+message = "整数字面量超出模字宽范围"
+help = "请使用模字宽范围内的值，或使用 `↦` 显式转换"
 
 [diagnostics.E1791]
 message = "带有 `{via}` 策略参数的归约或扫描操作需要显式的预期结果类型"
@@ -6855,6 +7471,90 @@ help = "请显式写出类型标注，或改用 `{sit} _`"
 message = "联合体成员不能仅在整数存储策略或范围上有所区别"
 help = "请使用不同的位宽，或只保留单个整数成员并在存储目标处指定存储策略"
 
+[diagnostics.E1809]
+message = "`{generis}` 可调用对象不能分配 `{family}` 值"
+help = "请使用标量、值类型或具有静态容量的有界集合，或移除 `{generis}`"
+
+[diagnostics.E1810]
+message = "`{generis}` 可调用对象不能调用非 `{generis}` 函数、方法或闭包"
+help = "请将被调用方标记为 `{generis}`，或从调用方移除 `{generis}`"
+
+[diagnostics.E1811]
+message = "`{generis}` 可调用对象不能使用 `{captura}` 或形成捕获闭包"
+help = "请移除 `{captura}` 并将捕获的值作为参数传入，或移除 `{generis}`"
+
+[diagnostics.E1812]
+message = "`{generis}` 可调用对象不能为 `{fiet}`"
+help = "请移除 `{fiet}`，或从此可调用对象移除 `{generis}`"
+
+[diagnostics.E1813]
+message = "参数化 {verba} 需要方括号内有一个字词数，实际提供了 {count} 个"
+help = "请写成 `{verba}[N]` 的形式，其中静态字词数在 `1..=2047` 范围内"
+
+[diagnostics.E1814]
+message = "参数化 {paginae} 需要方括号内有一个页数，实际提供了 {count} 个"
+help = "请写成 `{paginae}[N]` 的形式，其中静态页数在 `1..=65535` 范围内"
+
+[diagnostics.E1815]
+message = "尖括号语法 `{form}` 已停用"
+help = "请改用方括号写作 `{replacement}`"
+
+[diagnostics.E1816]
+message = "参数化 {verba} 计数必须是静态常量"
+help = "请使用整数字面量、模块静态大小或当前作用域内的大小泛型"
+
+[diagnostics.E1817]
+message = "参数化 {paginae} 计数必须是静态常量"
+help = "请使用整数字面量、模块静态大小或当前作用域内的大小泛型"
+
+[diagnostics.E1820]
+message = "可失败的期约不能被静默丢弃"
+help = "请等待、返回或传递该期约"
+
+[diagnostics.E1821]
+message = "{target} 目标不支持归约绑定器转换"
+help = "请在归约体中执行转换，或选择支持归约绑定器转换降级的目标"
+
+[diagnostics.E1822]
+message = "ⅈ 仅适用于有符号二进制浮点数或复数值"
+help = "请将 ⅈ 应用于有符号二进制浮点数或复数值"
+
+[diagnostics.E1823]
+message = "在 `{itera}` 循环头中 `{dum}` 必须位于 `{si}` 之前"
+help = "请在循环头上将 `{dum} <cond>` 写在 `{si} <cond>` 之前"
+
+[diagnostics.E1824]
+message = "`{itera}` 循环头最多允许一个 `{dum}` 守卫"
+help = "请使用 `{et}` 将继续条件合并为一个 `{dum}` 子句"
+
+[diagnostics.E1825]
+message = "`{itera}` 循环头不能同时使用 `{dum}` 和 `{donec}`"
+help = "请在循环头上仅使用一个 `{dum}` 继续守卫或一个 `{donec}` 停止守卫"
+
+[diagnostics.E1826]
+message = "`{reducta}` 循环头上不允许使用 `{dum}`"
+help = "归约不接受 `{dum}` 继续守卫；请改用 `{si}` 过滤元素，或使用带 `{siste}` 的携带状态 `{reducta}`"
+
+[diagnostics.E1827]
+message = "逗号多头 `{itera}` 循环上不允许使用 `{dum}`"
+help = "请改用嵌套 `{itera}` 循环或单子句 `{itera}`（或锁步 `{cum}`）循环头"
+
+[diagnostics.E1828]
+message = "`{filum}` 循环上不允许使用 `{dum}`"
+help = "请从 `{filum}` 循环中移除 `{dum}`，或将延续检查移至顺序循环"
+
+[diagnostics.E1829]
+message = "存储的可失败期约需要 MIR 尚不支持的延迟错误载体"
+help = "在延迟期约降级可用之前，请直接等待该可失败异步调用"
+
+[diagnostics.E1830]
+message = "复数调用构造器 {form} 已停用"
+help = "请改用 {replacement}"
+
+[diagnostics.E1831]
+message = "前缀数学词 `{word}` 后的 `{word} -...` 存在歧义"
+help = "数学运算请写作 `{word}(-...)`，减法请在 `-` 两侧加空格写作 `{word} - ...`"
+
 [diagnostics.I0001]
 message = "内核 `{kernel}` 在 {device} 设备上串行运行"
 help = "无需操作；如需并发运行各个通道，请选择并行设备或移除串行依赖"
@@ -6906,6 +7606,22 @@ help = "请通过前置元数据 `+++ locale = \"{detected}\" +++` 声明语言�
 [diagnostics.W0003]
 message = "标识符 `{identifier}` 混用了多种文字脚本：{scripts}"
 help = "请检查是否混入了其他字母表中的形似字符；按当前写法该名称已被接受"
+
+[diagnostics.W0004]
+message = "分段标记触发了格式化器警告"
+help = "请规范化分段标记布局，或若确有意图则抑制此警告"
+
+[diagnostics.W0005]
+message = "base64 分段行超出推荐宽度"
+help = "请将 base64 分段行折行至 76 个字符或更短"
+
+[diagnostics.W0006]
+message = "base64 分段超出推荐的内联大小上限"
+help = "请将较大的二进制负载移至外部文件，或确认接受该大小上限"
+
+[diagnostics.W0007]
+message = "宽松检查已将语义错误降级为警告"
+help = "请在构建或运行前修复底层的语义错误"
 
 [diagnostics.W0008]
 message = "未使用的变量"
@@ -7138,6 +7854,10 @@ help = "请改用 `console.print(\"…\")`、`console.warn_line(\"…\")` 或 `c
 [diagnostics.W0065]
 message = "当两个操作数类型已经匹配时，建议优先使用 `≡`"
 help = "当两个操作数已具有相同的具体类型时，请使用 `≡` / `≢`"
+
+[diagnostics.W0066]
+message = "此语句没有效果；其值已被丢弃"
+help = "请调用它、绑定其值或将其移除；若要输出一行请使用 `console.print(\"…\")` 或 `console.out ⇇ \"…\\n\"`"
 
 [diagnostics.ERR001]
 message = "找不到文件"
@@ -7494,7 +8214,8 @@ nominatus = "命名分组"
 munita = "转义"
 
 [diagnostics.E1818]
-message = "the indexed tensor axis must be a literal"
+message = "被索引的张量轴必须是字面量"
+help = "请为被索引的张量轴使用整数字面量"
 
 [diagnostics.E1819]
 message = "`{spelling}` 已不再用作 NaN 值的拼写"

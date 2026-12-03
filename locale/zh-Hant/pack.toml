@@ -279,6 +279,10 @@ erratum = "失誤"
 meus = "發送"
 tuus = "接收"
 
+[diagnostics.E0001]
+message = "核心註解未附著至核心宣告"
+help = "請將核心註解直接置於核心宣告上方"
+
 [diagnostics.E0002]
 message = "原始碼重新輸出失敗"
 help = "請先修正原始碼重新輸出問題，再進行格式化或轉換"
@@ -383,6 +387,98 @@ help = "此目標尚未實作無界範圍迴圈產生器"
 message = "MIR 降階尚未支援歸約繫結器轉換前導程式"
 help = "此目標尚未降階歸約繫結器轉換"
 
+[diagnostics.E0028]
+message = "僅 Rust 目標支援 CLI 程式碼產生"
+help = "請使用 Rust 目標編譯此 CLI 程式"
+
+[diagnostics.E0029]
+message = "不支援此 Go CLI 結束繫結"
+help = "請改寫此 CLI 結束繫結，或選擇支援它的目標"
+
+[diagnostics.E0030]
+message = "不支援此 Go CLI 結束運算式"
+help = "請簡化此 CLI 結束運算式，或改用受支援的目標"
+
+[diagnostics.E0031]
+message = "不支援此 Go CLI 結束欄位"
+help = "請使用受支援的 CLI 結束欄位形式或目標"
+
+[diagnostics.E0032]
+message = "不支援此 Go CLI 運算元預設值"
+help = "請移除不受支援的運算元預設值，或改用受支援的目標"
+
+[diagnostics.E0033]
+message = "不支援此 Go CLI 運算元型別"
+help = "請使用 Go 目標支援的 CLI 運算元型別"
+
+[diagnostics.E0034]
+message = "不支援這些 Go CLI 選項"
+help = "請改寫這些 CLI 選項，或選擇支援它們的目標"
+
+[diagnostics.E0035]
+message = "Go 目標不支援此 CLI 結構"
+help = "請使用受支援的 CLI 結構或目標"
+
+[diagnostics.E0036]
+message = "請求的編譯目標無法使用"
+help = "請選擇此編譯器建置中已啟用的目標"
+
+[diagnostics.E0037]
+message = "CLI 降階需要程式宣告"
+help = "請在輸出 CLI 程式碼前宣告一個 CLI 程式"
+
+[diagnostics.E0038]
+message = "Go CLI 降階需要程式宣告"
+help = "請在輸出 Go CLI 程式碼前宣告一個 CLI 程式"
+
+[diagnostics.E0039]
+message = "不支援此 CLI 結束運算式"
+help = "請使用受支援的 CLI 結束運算式"
+
+[diagnostics.E0040]
+message = "不支援此 Python CLI 結束結構"
+help = "請改寫此 CLI 結束結構，或改用支援它的目標"
+
+[diagnostics.E0041]
+message = "不支援此 CLI 運算元型別"
+help = "請使用受支援的 CLI 運算元型別"
+
+[diagnostics.E0042]
+message = "不支援此 CLI 選項型別"
+help = "請使用受支援的 CLI 選項型別"
+
+[diagnostics.E0043]
+message = "原始碼重新輸出期間遺失了 AST 結構"
+help = "請回報此內部格式化器不變量失敗"
+
+[diagnostics.E0044]
+message = "原始碼重新輸出後撰寫的型別形式數量不一致"
+help = "請回報此內部格式化器不變量失敗"
+
+[diagnostics.E0045]
+message = "原始碼重新輸出後撰寫的型別形式對映不一致"
+help = "請回報此內部格式化器不變量失敗"
+
+[diagnostics.E0046]
+message = "原始碼重新輸出後 HIR 語意不一致"
+help = "請回報此內部格式化器不變量失敗"
+
+[diagnostics.E0047]
+message = "原始碼重新輸出後結構驗證失敗"
+help = "請回報此內部格式化器不變量失敗"
+
+[diagnostics.E0048]
+message = "原始碼重新輸出後變體路徑拼寫多重集不一致"
+help = "請回報此內部格式化器不變量失敗"
+
+[diagnostics.E0049]
+message = "驗證變體路徑拼寫時重新分析失敗"
+help = "請回報此內部格式化器不變量失敗"
+
+[diagnostics.E0050]
+message = "程式碼輸出期間缺少定義表"
+help = "請確認在執行程式碼輸出前已完成語意分析"
+
 [diagnostics.E0051]
 message = "拒絕在 MIR 直譯器上執行：{detail}"
 help = "請傳入 `--device interpreter` 以在 MIR 直譯器上執行"
@@ -398,6 +494,34 @@ help = "請透過套件連結維持同層模組或已連結函式庫的分析結
 [diagnostics.E0054]
 message = "缺少泛型 AIR 執行個體的已連結函式庫匯入"
 help = "請在規劃泛型 AIR 執行個體前還原函式庫匯入繫結"
+
+[diagnostics.E0055]
+message = "匯入的函式庫模組剖析失敗"
+help = "請修正所匯入函式庫模組中的語法錯誤"
+
+[diagnostics.E0056]
+message = "剖析結果缺少程式樹"
+help = "請在繼續編譯前先解決先前的剖析錯誤"
+
+[diagnostics.E0057]
+message = "語意結果缺少存取事實"
+help = "請在降階前先解決先前的語意錯誤"
+
+[diagnostics.E0058]
+message = "語意結果缺少 HIR 輸出"
+help = "請在程式碼產生前先解決先前的語意錯誤"
+
+[diagnostics.E0059]
+message = "讀取原始碼檔案失敗"
+help = "請確認檔案路徑存在且為可讀取的 UTF-8"
+
+[diagnostics.E0060]
+message = "原始碼載入階段失敗"
+help = "請修正上方回報的原始碼檔案或區段錯誤"
+
+[diagnostics.E0061]
+message = "從標準輸入讀取原始碼失敗"
+help = "請檢查標準輸入是否提供有效的 UTF-8 原始碼文字"
 
 [diagnostics.E0062]
 message = "空的正規表示式字面值"
@@ -494,6 +618,10 @@ help = "請將 # 放在完整陳述式或左大括號之後，切勿放在未完
 [diagnostics.E0085]
 message = "# 註解只能位於結束陳述式或開啟區塊的那一行結尾"
 help = "請將註解放在完整陳述式或左大括號之後，請勿放在未完成的運算式內部"
+
+[diagnostics.E0086]
+message = "載入函式庫語系套件失敗"
+help = "請確認函式庫語系套件檔案存在且包含有效的 TOML"
 
 [diagnostics.E0087]
 message = "frontmatter 語系 `{locale_id}` 不是有效的語系識別碼；語系識別碼必須是單純的目錄名稱"
@@ -1950,6 +2078,78 @@ help = "請使用 {ex}、{visibilitas}、{nomen}、{ut} 或 {omnia}"
 [diagnostics.E0450]
 message = "匯入欄位 `{field}` 未宣告於此讀取器語法介面上"
 help = "請依此檔案的讀取器語系使用 `{expected}`"
+
+[diagnostics.E0451]
+message = "base64 區段的 SHA-256 摘要與酬載不符"
+help = "請重新計算 base64 區段酬載的 `sha256:` 摘要"
+
+[diagnostics.E0452]
+message = "base64 區段標頭缺少 `sha256:` 摘要"
+help = "請在 `+++ base64` 區段標記中加入 `sha256:<hex>` 摘要標記"
+
+[diagnostics.E0453]
+message = "原始碼檔案以 UTF-8 位元組順序標記開頭"
+help = "請將原始碼檔案儲存為不含位元組順序標記的純 UTF-8"
+
+[diagnostics.E0454]
+message = "原始碼檔案中有重複的區段標記"
+help = "請移除或合併重複的 `+++` 區段"
+
+[diagnostics.E0455]
+message = "空的 `+++ faber` 區段"
+help = "請在 `+++ faber` 區段內加入原始碼，或移除此空區段"
+
+[diagnostics.E0456]
+message = "空的 `+++ faber test` 區段"
+help = "請在 `+++ faber test` 區段內加入測試，或移除此空區段"
+
+[diagnostics.E0457]
+message = "區段中的 base64 酬載無效"
+help = "請確認區段內容包含有效的 base64 資料"
+
+[diagnostics.E0458]
+message = "無效的 TOML frontmatter 標頭"
+help = "請修正 frontmatter 區段中的 TOML 語法"
+
+[diagnostics.E0459]
+message = "格式錯誤的 `+++` 區段標記"
+help = "請使用有效的標記，例如 `+++ toml`、`+++ faber` 或 `+++ text stdout`"
+
+[diagnostics.E0460]
+message = "舊版 `+++` 標頭內不允許出現區段標記"
+help = "請在開始下一個區段前先關閉 `+++` 標頭"
+
+[diagnostics.E0461]
+message = "多區段原始碼檔案缺少 `+++ faber` 區段"
+help = "請加入一個包含程式原始碼的 `+++ faber` 區段"
+
+[diagnostics.E0462]
+message = "原始碼檔案超過支援的大小上限"
+help = "請將原始碼檔案拆分為較小的模組"
+
+[diagnostics.E0463]
+message = "標頭外部出現多餘的裸 `+++` 標記"
+help = "請移除裸 `+++` 行，或改為具名區段標記"
+
+[diagnostics.E0464]
+message = "`+++ toml` 區段無法以裸 `+++` 標記關閉"
+help = "請使用具名標記（例如 `+++ faber`）開始下一個區段"
+
+[diagnostics.E0465]
+message = "`+++ toml` 標頭必須出現在第一行"
+help = "請將 `+++ toml` 區段移至檔案第 1 行"
+
+[diagnostics.E0466]
+message = "區段標記中的串流格式不明"
+help = "請使用 `text`、`json`、`jsonl` 或 `base64` 之一"
+
+[diagnostics.E0467]
+message = "`+++` 標記中的區段名稱不明"
+help = "請使用可辨識的區段，例如 `toml`、`faber`、`faber test` 或串流區段"
+
+[diagnostics.E0468]
+message = "未閉合的舊版 `+++` 標頭"
+help = "請加入閉合的 `+++` 行，或改用 `+++ toml` 後接 `+++ faber`"
 
 [diagnostics.E0469]
 message = "註解未處於合法的附著位置"
@@ -6703,6 +6903,166 @@ help = "有界緩衝區為顯式值：請使用 `{copy}`、`{own}` 或 `{de}` �
 message = "未明確取得所有權或複本時，無法使用來自具名位置 `{name}` 的有界緩衝區值"
 help = "有界緩衝區為顯式值：請使用 `{copy}`、`{own}` 或 `{de}` 進行繫結"
 
+[diagnostics.E1667]
+message = "通道執行需要基於 MIR 的目標"
+help = "請使用基於 MIR 的目標進行編譯以執行通道"
+
+[diagnostics.E1668]
+message = "套件編譯必須透過 `faber` 叫用"
+help = "請使用 `faber` CLI，切勿對套件直接執行單模組編譯"
+
+[diagnostics.E1669]
+message = "套件編譯需要檔案系統路徑輸入"
+help = "請傳入套件目錄或 `faber.toml` 路徑，而非標準輸入"
+
+[diagnostics.E1670]
+message = "聯合體變體重複宣告了共用的聯合體欄位"
+help = "請從變體中移除重複欄位或重新命名"
+
+[diagnostics.E1671]
+message = "結構中不允許巢狀欄位宣告"
+help = "請直接在結構最上層宣告每個欄位"
+
+[diagnostics.E1672]
+message = "讀行運算子後方預期應為運算式"
+help = "請提供要從中讀取行的輸入來源運算式"
+
+[diagnostics.E1673]
+message = "未閉合的策略域成員清單"
+help = "請以相符的分隔符號閉合策略域成員清單"
+
+[diagnostics.E1674]
+message = "預期應為範圍運算子"
+help = "請使用範圍運算子分隔範圍邊界"
+
+[diagnostics.E1675]
+message = "未知的歸約運算子"
+help = "請使用受支援的歸約運算子名稱"
+
+[diagnostics.E1676]
+message = "格式化運算子後方預期應為運算式"
+help = "請提供格式範本運算式"
+
+[diagnostics.E1677]
+message = "未閉合的選擇性匯入模式"
+help = "請以 `}` 閉合選擇性匯入清單"
+
+[diagnostics.E1678]
+message = "排序運算式需要來源集合"
+help = "請提供要排序的集合"
+
+[diagnostics.E1679]
+message = "排序運算式需要比較器子句"
+help = "請加入指定元素排序方式的比較器子句"
+
+[diagnostics.E1680]
+message = "未知的排序方向"
+help = "請使用有效的升序或降序排序方向"
+
+[diagnostics.E1681]
+message = "未閉合的具型別建構子元素清單"
+help = "請以相符的分隔符號閉合具型別建構子元素清單"
+
+[diagnostics.E1682]
+message = "核心內部出現無效的欄位宣告"
+help = "請僅宣告有效的核心欄位，或將該宣告移出核心"
+
+[diagnostics.E1683]
+message = "形狀算術需要自然數常數"
+help = "請在形狀算術中使用非負整數常數"
+
+[diagnostics.E1684]
+message = "形狀範圍需要張量形狀"
+help = "請僅對張量形狀運算式套用形狀範圍"
+
+[diagnostics.E1685]
+message = "選擇性匯入中預期應為繫結名稱"
+help = "請在 `{ ... }` 內寫出所匯入符號的名稱"
+
+[diagnostics.E1686]
+message = "選擇性匯入中缺少成員名稱"
+help = "請指定要匯入的成員名稱"
+
+[diagnostics.E1687]
+message = "選擇性匯入中不允許使用其餘模式"
+help = "請明確列出每個匯入的符號，或直接匯入整個模組"
+
+[diagnostics.E1688]
+message = "選擇性匯入清單中不允許尾隨逗號"
+help = "請移除 `}` 前的尾隨逗號"
+
+[diagnostics.E1689]
+message = "不可在選擇性匯入中混用萬用字元與具名項目"
+help = "請單獨使用萬用字元匯入或具名選擇性匯入清單"
+
+[diagnostics.E1690]
+message = "匯入檔案介面失敗"
+help = "請確認所匯入的檔案編譯無誤並公開了有效介面"
+
+[diagnostics.E1691]
+message = "缺少核心策略回呼"
+help = "請提供所需的核心策略回呼"
+
+[diagnostics.E1692]
+message = "核心不支援萬用字元選擇性匯入"
+help = "請依名稱明確匯入每個核心符號"
+
+[diagnostics.E1693]
+message = "不可在型別參數位置傳入泛型大小引數"
+help = "請在此泛型位置傳入型別引數"
+
+[diagnostics.E1694]
+message = "型別模式需要繫結名稱"
+help = "請向型別模式加入一個繫結識別碼"
+
+[diagnostics.E1695]
+message = "型別模式繫結數量不符"
+help = "請使繫結數量與所比對型別的酬載相符"
+
+[diagnostics.E1696]
+message = "正規表示式字面值不可用作比對模式"
+help = "請改在守衛運算式中繫結該值並測試正規表示式"
+
+[diagnostics.E1697]
+message = "不允許巢狀存取標記"
+help = "請在一個型別或繫結上最多指定一個存取標記"
+
+[diagnostics.E1698]
+message = "宣告簽章中不允許使用型別洞口 `_`"
+help = "請在簽章中明確寫出具體型別"
+
+[diagnostics.E1699]
+message = "不可在大小參數位置傳入泛型型別引數"
+help = "請在此泛型位置傳入編譯期大小引數"
+
+[diagnostics.E1700]
+message = "泛型引數數量錯誤"
+help = "請為每個已宣告的泛型參數提供一個泛型引數"
+
+[diagnostics.E1701]
+message = "泛型引數種類與參數種類不符"
+help = "請傳入與泛型參數相符的型別、大小或策略引數"
+
+[diagnostics.E1702]
+message = "元組型別具有無效的型別引數形狀"
+help = "請為元組提供有效的元素型別"
+
+[diagnostics.E1703]
+message = "`{ratio}` 型別具有無效的型別引數形狀"
+help = "請為 `{ratio}` 型別指定有效的欄位型別引數"
+
+[diagnostics.E1704]
+message = "型別降階期間遇到未知的聯合體變體"
+help = "請使用在目標聯合體型別上宣告的變體"
+
+[diagnostics.E1705]
+message = "型別降階期間遇到負的大小運算式"
+help = "請使用非負的編譯期大小運算式"
+
+[diagnostics.E1706]
+message = "座標迴圈需要來源張量或來源集合"
+help = "請提供要走訪其座標的來源值"
+
 [diagnostics.E1707]
 message = "編譯期策略分派需要有界的策略領域"
 help = "請在策略參數上宣告限定領域，例如 `{via} P ∈ Domain` 或 `{via} P ∈ [a, b]`"
@@ -6711,6 +7071,42 @@ help = "請在策略參數上宣告限定領域，例如 `{via} P ∈ Domain` �
 message = "策略比對分支必須指定裸領域成員名稱或 `_`"
 help = "請寫入裸成員識別項（不可為限定路徑、字面值或繫結）或 `_`"
 
+[diagnostics.E1709]
+message = "同一可呼叫物件上存在衝突的反向宣告"
+help = "請為此可呼叫物件最多保留一個反向宣告"
+
+[diagnostics.E1710]
+message = "反向宣告需要可進行 AIR 微分的可呼叫物件"
+help = "請將該可呼叫物件標記為可進行 AIR 微分，或移除反向屬性"
+
+[diagnostics.E1711]
+message = "反向屬性缺少目標可呼叫物件名稱"
+help = "請提供反向可呼叫物件的字串名稱"
+
+[diagnostics.E1712]
+message = "反向屬性僅接受一個引數"
+help = "請從反向屬性中移除多餘的引數"
+
+[diagnostics.E1713]
+message = "反向屬性引數必須為字串字面值"
+help = "請將反向可呼叫物件名稱作為加引號的字串字面值傳入"
+
+[diagnostics.E1714]
+message = "可進行 AIR 微分的可呼叫物件內部不允許暫停或讓出"
+help = "請從被微分的主體中移除暫停或讓出操作"
+
+[diagnostics.E1715]
+message = "降階期間偵測到循環型別別名"
+help = "請透過引入具名結構體或聯合體型別來打破循環"
+
+[diagnostics.E1716]
+message = "有界容量必須為自然數常數"
+help = "請指定正的編譯期整數容量"
+
+[diagnostics.E1717]
+message = "形狀型別參數不可直接用於索引運算式"
+help = "請在索引運算式中使用大小參數或整數維度"
+
 [diagnostics.E1718]
 message = "尚未支援介面的關聯大小"
 help = "請先移除關聯大小，待符合性檢查支援後再行使用"
@@ -6718,6 +7114,30 @@ help = "請先移除關聯大小，待符合性檢查支援後再行使用"
 [diagnostics.E1719]
 message = "單一 `{via} _` 洞口出現衝突的策略見證 `{existing}` 與 `{incoming}`"
 help = "請提供相符的策略或明確寫出策略；衝突的見證無法求解同一個 `{via} _` 洞口"
+
+[diagnostics.E1720]
+message = "無法推斷聯合體型別"
+help = "請加入明確的聯合體型別標註"
+
+[diagnostics.E1721]
+message = "核心張量切片需要在 {slot} 處具有已證明的槽位或軸"
+help = "請使用字面值範圍邊界與靜態基準維度，並僅以已證明的座標索引該切片"
+
+[diagnostics.E1722]
+message = "型別不相容"
+help = "請使兩者的型別一致，並在適當時機使用 `↦` 明確轉換其中之一"
+
+[diagnostics.E1723]
+message = "負的大小引數"
+help = "請在 `{magnitudo}` 後方使用非負值"
+
+[diagnostics.E1724]
+message = "張量邊界策略標記是型別引數，而非執行期值"
+help = "請僅將 clamp、reflect 或 wrap 用作 {limes} 的型別引數"
+
+[diagnostics.E1725]
+message = "運算式型別的元數與預期型別不符"
+help = "請調整運算式以產生預期數量的值"
 
 [diagnostics.E1726]
 message = "運算子 {op} 需要至少一個具形狀的數值聚合（{tensor}、{vector} 或 {matrix}）"
@@ -6739,9 +7159,145 @@ help = "請比較兩個形狀相同且屬同一家族的具形狀聚合，或與
 message = "運算子 {op} 的運算元具有不同的數值元素型別"
 help = "請使用 `↦` 轉換其中一個運算元，使兩者具有相同的數值元素型別"
 
+[diagnostics.E1731]
+message = "未知的著色器契約角色"
+help = "請使用已辨識的著色器契約角色"
+
+[diagnostics.E1732]
+message = "不支援的著色器契約程式碼結構"
+help = "請使用受支援的操作改寫該著色器契約"
+
+[diagnostics.E1733]
+message = "著色器契約引數必須為編譯期常數"
+help = "請將該引數替換為常數運算式"
+
+[diagnostics.E1734]
+message = "存在衝突的著色器契約事實"
+help = "請移除或協調衝突的著色器契約宣告"
+
+[diagnostics.E1735]
+message = "著色器契約引數數量錯誤"
+help = "請傳入著色器契約所需的確切引數數量"
+
+[diagnostics.E1736]
+message = "無效的裝置分區記錄"
+help = "請檢查分區中繼資料與張量配置約束"
+
+[diagnostics.E1737]
+message = "序列化裝置分區記錄失敗"
+help = "請確認分區記錄欄位可在輸出格式中表示"
+
 [diagnostics.E1738]
 message = "不支援的 Faber 版次 `{edition}`"
 help = "請將 `edition` 設為下列其中之一：{accepted}"
+
+[diagnostics.E1739]
+message = "套件匯入中存在未知的函式庫模組"
+help = "請檢查模組名稱並確認對應的函式庫套件已安裝"
+
+[diagnostics.E1740]
+message = "檔案僅包含測試，沒有可執行的程式主體"
+help = "請使用 `faber test` 執行此檔案，而非 `faber run` 或 `faber build`"
+
+[diagnostics.E1741]
+message = "尚未支援此套件功能"
+help = "請為此功能使用受支援的套件組態或目標"
+
+[diagnostics.E1742]
+message = "此套件不支援 MIR CLI 介面"
+help = "請使用支援 CLI 程式碼產生的目標建置此 CLI 套件"
+
+[diagnostics.E1743]
+message = "MIR 降階不支援將核心張量切片作為值使用"
+help = "請直接索引核心張量切片，不要將其作為值傳遞"
+
+[diagnostics.E1744]
+message = "MIR 降階尚未支援在執行期提供者降階前呼叫此方法"
+help = "請使用受支援的操作或目標改寫此呼叫"
+
+[diagnostics.E1745]
+message = "Rust 產生器不支援此可變酬載繫結"
+help = "請在異動前將酬載重新繫結至獨立的可變區域變數"
+
+[diagnostics.E1746]
+message = "目標 `{target}` 未編譯進此 faber 建置中"
+help = "請執行 `faber targets` 列出此建置中已啟用的目標"
+
+[diagnostics.E1747]
+message = "無效的裝置描述子"
+help = "請檢查裝置描述子欄位與目標能力"
+
+[diagnostics.E1748]
+message = "違反裝置邊界 ABI"
+help = "請在主機與裝置核心邊界之間使用裝置可表示的型別"
+
+[diagnostics.E1749]
+message = "裝置執行區域內不允許執行此操作"
+help = "請將僅限主機或具副作用的操作移至裝置核心之外"
+
+[diagnostics.E1750]
+message = "尚未支援此訓練記錄梯度槽位"
+help = "請為裝置訓練梯度使用受支援的參數配置"
+
+[diagnostics.E1751]
+message = "套件中沒有可執行的裝置程式"
+help = "請宣告核心或裝置進入點，或在主機目標上執行"
+
+[diagnostics.E1752]
+message = "此 AMD 裝置不支援多分區執行"
+help = "請以單一分區執行，或選擇支援跨分區的裝置"
+
+[diagnostics.E1753]
+message = "已分析的應用程式不完整"
+help = "請在輸出產物前先解決先前的套件分析錯誤"
+
+[diagnostics.E1754]
+message = "匯出的介面簽章無法跨模組邊界表示"
+help = "請將無法表示的參數或回傳型別替換為具體的匯出型別"
+
+[diagnostics.E1755]
+message = "無法解析函式庫主目錄"
+help = "請設定函式庫主目錄路徑或安裝所需的函式庫"
+
+[diagnostics.E1756]
+message = "核心片段包含無法降階的副作用"
+help = "請保持核心片段純粹，並將副作用移至主機呼叫端"
+
+[diagnostics.E1757]
+message = "`--threads` 僅在 CPU 裝置上受支援"
+help = "請選擇 `--device cpu` 或省略 `--threads`"
+
+[diagnostics.E1758]
+message = "已分析的套件中缺少測試單元"
+help = "請確認測試原始碼檔案已包含在套件結構中"
+
+[diagnostics.E1759]
+message = "Go 產生器不支援在可失敗上下文中使用裸轉換"
+help = "請在使用結果前明確處理轉換錯誤"
+
+[diagnostics.E1760]
+message = "Go 產生器無法解析未繫結的大小值"
+help = "請傳入明確的大小值，或對該泛型呼叫進行單態化"
+
+[diagnostics.E1761]
+message = "Rust 產生器尚未支援具型別的已處理剖析轉換"
+help = "請先剖析為一般值，再進行明確轉換"
+
+[diagnostics.E1762]
+message = "此目標無法使用已產生的核心平行降階"
+help = "請使用具備核心平行降階的目標，或改為循序執行"
+
+[diagnostics.E1763]
+message = "請求的程式碼產生目標在此建置中無法使用"
+help = "請選擇已啟用的程式碼產生目標，或在啟用該目標功能後重新建置"
+
+[diagnostics.E1764]
+message = "產生函式庫繫結包裝器失敗"
+help = "請檢查函式庫繫結宣告與目標相容性"
+
+[diagnostics.E1765]
+message = "尚未支援此目標結構"
+help = "請以受支援的操作改寫此結構，或選擇有實作它的目標"
 
 [diagnostics.E1766]
 message = "在 `{itera}` 迴圈標頭中，`{donec}` 必須位於 `{si}` 之前"
@@ -6779,9 +7335,69 @@ help = "請將 `{copia}<T>` 或 `{intervallum}<T>` 運算元搭配 `{op}` 使用
 message = "包含運算子 `{op}` 需要相符的運算元型別，預期為 `{expected}`，但找到 `{found}`"
 help = "請比較兩個元素型別相同的 `{copia}` 值，或兩個邊界型別相同的 `{intervallum}` 值"
 
+[diagnostics.E1775]
+message = "Swift 產生器尚未支援僅回傳大小軸"
+help = "請將該大小軸繫結至輸入參數，或改用其他目標"
+
+[diagnostics.E1776]
+message = "Swift 產生器尚未支援呼叫帶有僅回傳大小軸的函式"
+help = "請傳入明確的大小引數，或將該軸繫結至輸入參數"
+
+[diagnostics.E1777]
+message = "Swift 產生器尚未支援帶有僅回傳大小軸的 CLI 引數"
+help = "請將該大小軸繫結至輸入參數，或改用其他目標"
+
+[diagnostics.E1778]
+message = "Swift 產生器尚未支援帶有僅回傳大小軸的方法"
+help = "請將該大小軸繫結至方法參數，或改用其他目標"
+
+[diagnostics.E1779]
+message = "核心通道註解缺少通道名稱值"
+help = "請在核心註解上提供一個字串通道名稱"
+
+[diagnostics.E1780]
+message = "核心通道註解值必須為字串字面值"
+help = "請將核心通道名稱寫為加引號的字串字面值"
+
+[diagnostics.E1781]
+message = "套件清單中的裝置提供者組態無效"
+help = "請檢查 `faber.toml` 中的裝置提供者項目"
+
+[diagnostics.E1782]
+message = "套件裝置步驟組態已退役"
+help = "請從 `faber.toml` 中移除已退役的裝置步驟區段"
+
+[diagnostics.E1783]
+message = "Swift 套件合併時遇到符號衝突"
+help = "請重新命名衝突的符號，或將其隔離在獨立的模組中"
+
+[diagnostics.E1784]
+message = "此目標或型別不支援寫入目標操作"
+help = "請使用明確的目標緩衝區或受支援的寫入目標型別"
+
+[diagnostics.E1785]
+message = "重複的核心通道名稱與其他核心衝突"
+help = "請為每個核心選擇不同的通道名稱"
+
+[diagnostics.E1786]
+message = "同一宣告上存在衝突的核心通道註解"
+help = "請為每個核心宣告最多指定一個通道註解"
+
+[diagnostics.E1787]
+message = "核心通道名稱不是有效的識別碼"
+help = "請為核心通道名稱使用 ASCII 識別碼"
+
 [diagnostics.E1788]
 message = "帶有未界定 via 策略參數的轉換無法推斷外層錯誤通道或陷阱洞口"
 help = "請加入行內 `⊥` 復原值，或將此轉換包在明確的 `⇥ E` 或具型別的 `{cape}` 錯誤通道中"
+
+[diagnostics.E1789]
+message = "不可對大小參數賦值"
+help = "大小參數為編譯期常數；請改為繫結可變區域變數"
+
+[diagnostics.E1790]
+message = "整數字面值超出模字寬範圍"
+help = "請使用模字寬範圍內的值，或使用 `↦` 明確轉換"
 
 [diagnostics.E1791]
 message = "帶有 `{via}` 策略參數的歸約或掃描需要明確指定預期結果型別"
@@ -6855,6 +7471,90 @@ help = "請明確寫出型別標註，或改用 `{sit} _`"
 message = "聯合體成員不可僅在整數儲存策略或範圍上有所區別"
 help = "請使用不同的位寬，或只保留單一整數成員並在儲存目標處指定儲存策略"
 
+[diagnostics.E1809]
+message = "`{generis}` 可呼叫物件無法配置 `{family}` 值"
+help = "請使用純量、實值型別或具靜態容量的有界集合，或移除 `{generis}`"
+
+[diagnostics.E1810]
+message = "`{generis}` 可呼叫物件無法呼叫非 `{generis}` 函式、方法或閉包"
+help = "請將被呼叫端標記為 `{generis}`，或從呼叫端移除 `{generis}`"
+
+[diagnostics.E1811]
+message = "`{generis}` 可呼叫物件無法使用 `{captura}` 或形成擷取閉包"
+help = "請移除 `{captura}` 並將擷取的值作為引數傳入，或移除 `{generis}`"
+
+[diagnostics.E1812]
+message = "`{generis}` 可呼叫物件不可為 `{fiet}`"
+help = "請移除 `{fiet}`，或從此可呼叫物件移除 `{generis}`"
+
+[diagnostics.E1813]
+message = "參數化的 {verba} 預期方括號內有一個詞數，但得到 {count} 個"
+help = "請寫為 `{verba}[N]`，其中靜態詞數介於 `1..=2047`"
+
+[diagnostics.E1814]
+message = "參數化的 {paginae} 預期方括號內有一個頁數，但得到 {count} 個"
+help = "請寫為 `{paginae}[N]`，其中靜態頁數介於 `1..=65535`"
+
+[diagnostics.E1815]
+message = "角括號語法 `{form}` 已退役"
+help = "請改用方括號寫為 `{replacement}`"
+
+[diagnostics.E1816]
+message = "參數化的 {verba} 計數必須為靜態常數"
+help = "請使用整數字面值、模組靜態大小或作用域內的大小泛型"
+
+[diagnostics.E1817]
+message = "參數化的 {paginae} 計數必須為靜態常數"
+help = "請使用整數字面值、模組靜態大小或作用域內的大小泛型"
+
+[diagnostics.E1820]
+message = "可失敗的承諾不可被靜默捨棄"
+help = "請等待、回傳或傳遞該承諾"
+
+[diagnostics.E1821]
+message = "{target} 目標不支援歸約繫結器轉換"
+help = "請在歸約主體中執行轉換，或選擇支援歸約繫結器轉換降階的目標"
+
+[diagnostics.E1822]
+message = "ⅈ 僅適用於有號二進位浮點數或複數值"
+help = "請將 ⅈ 套用至有號二進位浮點數或複數值"
+
+[diagnostics.E1823]
+message = "在 `{itera}` 迴圈標頭中 `{dum}` 必須位於 `{si}` 之前"
+help = "請在迴圈標頭上將 `{dum} <cond>` 寫於 `{si} <cond>` 之前"
+
+[diagnostics.E1824]
+message = "`{itera}` 迴圈標頭最多允許一個 `{dum}` 守衛"
+help = "請使用 `{et}` 將延續條件合併為單一 `{dum}` 子句"
+
+[diagnostics.E1825]
+message = "`{itera}` 迴圈標頭不可同時結合 `{dum}` 與 `{donec}`"
+help = "請在迴圈標頭上僅使用一個 `{dum}` 延續守衛或一個 `{donec}` 停止守衛"
+
+[diagnostics.E1826]
+message = "`{reducta}` 標頭上不允許使用 `{dum}`"
+help = "歸約不接受 `{dum}` 延續守衛；請改用 `{si}` 過濾元素，或使用帶有 `{siste}` 的攜帶狀態 `{reducta}`"
+
+[diagnostics.E1827]
+message = "逗號多標頭 `{itera}` 迴圈上不允許使用 `{dum}`"
+help = "請改用巢狀 `{itera}` 迴圈或單子句 `{itera}`（或鎖步 `{cum}`）標頭"
+
+[diagnostics.E1828]
+message = "`{filum}` 迴圈上不允許使用 `{dum}`"
+help = "請從 `{filum}` 迴圈中移除 `{dum}`，或將延續檢查移至循序迴圈"
+
+[diagnostics.E1829]
+message = "儲存的可失敗承諾需要 MIR 尚未支援的延遲錯誤載體"
+help = "在延遲承諾降階可用之前，請直接等待該可失敗非同步呼叫"
+
+[diagnostics.E1830]
+message = "複數呼叫建構子 {form} 已退役"
+help = "請改用 {replacement}"
+
+[diagnostics.E1831]
+message = "前綴數學詞 `{word}` 後方的 `{word} -...` 存在歧義"
+help = "若為數學運算請寫作 `{word}(-...)`，若為減法請在 `-` 兩側加上空格寫作 `{word} - ...`"
+
 [diagnostics.I0001]
 message = "核心 `{kernel}` 在 {device} 裝置上循序執行"
 help = "無需採取行動；若需並行執行通道，請選擇平行裝置或移除循序相依性"
@@ -6906,6 +7606,22 @@ help = "請透過前置中繼資料 `+++ locale = \"{detected}\" +++` 宣告語�
 [diagnostics.W0003]
 message = "識別碼 `{identifier}` 混用了多種文字：{scripts}"
 help = "請檢查是否混入來自其他字母系統的形近字元；此名稱依目前寫法仍會被接受"
+
+[diagnostics.W0004]
+message = "區段標記觸發了格式化器警告"
+help = "請正規化區段標記版面，或若確有意圖則抑制此警告"
+
+[diagnostics.W0005]
+message = "base64 區段行超出建議寬度"
+help = "請將 base64 區段行折行至 76 個字元或更短"
+
+[diagnostics.W0006]
+message = "base64 區段超出建議的行內大小上限"
+help = "請將較大的二進位酬載移至外部檔案，或確認接受該大小上限"
+
+[diagnostics.W0007]
+message = "寬鬆檢查已將語意錯誤降級為警告"
+help = "請在建置或執行前修正底層的語意錯誤"
 
 [diagnostics.W0008]
 message = "未使用的變數"
@@ -7138,6 +7854,10 @@ help = "請改用 `console.print(\"…\")`、`console.warn_line(\"…\")` 或 `c
 [diagnostics.W0065]
 message = "當兩個運算元的型別已相符時，建議使用 `≡`"
 help = "當兩個運算元已具有相同的具體型別時，請使用 `≡` / `≢`"
+
+[diagnostics.W0066]
+message = "此陳述式沒有效果；其值已被捨棄"
+help = "請呼叫它、繫結其值或將其移除；若要輸出一行請使用 `console.print(\"…\")` 或 `console.out ⇇ \"…\\n\"`"
 
 [diagnostics.ERR001]
 message = "找不到檔案"
@@ -7494,7 +8214,8 @@ nominatus = "命名分組"
 munita = "跳脫"
 
 [diagnostics.E1818]
-message = "the indexed tensor axis must be a literal"
+message = "被索引的張量軸必須為字面值"
+help = "請為被索引的張量軸使用整數字面值"
 
 [diagnostics.E1819]
 message = "`{spelling}` 已不再用作 NaN 值的拼寫"

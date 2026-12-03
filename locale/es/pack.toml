@@ -452,6 +452,10 @@ upper = "esmayúscula"
 vacua = "vacío"
 valores = "elementos"
 
+[diagnostics.E0001]
+message = "la anotación de kernel no está adjunta a una declaración de kernel"
+help = "coloca las anotaciones de kernel directamente encima de una declaración de kernel"
+
 [diagnostics.E0002]
 message = "falló la reemisión del código fuente"
 help = "repara el problema de reemisión del código fuente antes de formatear o convertir"
@@ -556,6 +560,98 @@ help = "este destino aún no tiene un emisor para bucles de rango sin límite"
 message = "el descenso a MIR aún no admite preludios de conversión de vinculadores de reducción"
 help = "este destino aún no desciende conversiones de vinculadores de reducción"
 
+[diagnostics.E0028]
+message = "la generación de código CLI solo es compatible con el destino Rust"
+help = "compila el programa CLI con el destino Rust"
+
+[diagnostics.E0029]
+message = "el enlace de salida de CLI para Go no es compatible"
+help = "reescribe el enlace de salida de CLI o selecciona un destino que lo admita"
+
+[diagnostics.E0030]
+message = "la expresión de salida de CLI para Go no es compatible"
+help = "simplifica la expresión de salida de CLI o usa un destino compatible"
+
+[diagnostics.E0031]
+message = "el campo de salida de CLI para Go no es compatible"
+help = "usa una forma de campo de salida de CLI compatible o un destino compatible"
+
+[diagnostics.E0032]
+message = "el valor predeterminado de operando de CLI para Go no es compatible"
+help = "elimina el valor predeterminado de operando no compatible o usa un destino compatible"
+
+[diagnostics.E0033]
+message = "el tipo de operando de CLI para Go no es compatible"
+help = "usa un tipo de operando de CLI compatible con el destino Go"
+
+[diagnostics.E0034]
+message = "las opciones de CLI para Go no son compatibles"
+help = "reescribe las opciones de CLI o selecciona un destino que las admita"
+
+[diagnostics.E0035]
+message = "el destino Go no admite esta construcción de CLI"
+help = "usa una construcción o un destino de CLI compatible"
+
+[diagnostics.E0036]
+message = "el destino de compilación solicitado no está disponible"
+help = "selecciona un destino habilitado en esta compilación del compilador"
+
+[diagnostics.E0037]
+message = "el descenso de CLI requiere una declaración de programa"
+help = "declara un programa CLI antes de emitir código CLI"
+
+[diagnostics.E0038]
+message = "el descenso de CLI para Go requiere una declaración de programa"
+help = "declara un programa CLI antes de emitir código CLI para Go"
+
+[diagnostics.E0039]
+message = "la expresión de salida de CLI no es compatible"
+help = "usa una expresión de salida de CLI compatible"
+
+[diagnostics.E0040]
+message = "la construcción de salida de CLI para Python no es compatible"
+help = "reescribe la construcción de salida de CLI o usa un destino que la admita"
+
+[diagnostics.E0041]
+message = "el tipo de operando de CLI no es compatible"
+help = "usa un tipo de operando de CLI compatible"
+
+[diagnostics.E0042]
+message = "el tipo de opción de CLI no es compatible"
+help = "usa un tipo de opción de CLI compatible"
+
+[diagnostics.E0043]
+message = "se perdió una construcción del AST durante la reemisión del código fuente"
+help = "informa este fallo interno de invariante del formateador"
+
+[diagnostics.E0044]
+message = "el recuento de formas de tipo escritas divergió tras la reemisión del código fuente"
+help = "informa este fallo interno de invariante del formateador"
+
+[diagnostics.E0045]
+message = "el mapa de formas de tipo escritas divergió tras la reemisión del código fuente"
+help = "informa este fallo interno de invariante del formateador"
+
+[diagnostics.E0046]
+message = "el significado de HIR divergió tras la reemisión del código fuente"
+help = "informa este fallo interno de invariante del formateador"
+
+[diagnostics.E0047]
+message = "falló la verificación estructural tras la reemisión del código fuente"
+help = "informa este fallo interno de invariante del formateador"
+
+[diagnostics.E0048]
+message = "el multiconjunto de grafías de rutas de variante divergió tras la reemisión del código fuente"
+help = "informa este fallo interno de invariante del formateador"
+
+[diagnostics.E0049]
+message = "falló el reanálisis al verificar las grafías de rutas de variante"
+help = "informa este fallo interno de invariante del formateador"
+
+[diagnostics.E0050]
+message = "falta la tabla de definiciones durante la emisión de código"
+help = "asegúrate de que el análisis semántico finalizó antes de ejecutar la emisión de código"
+
 [diagnostics.E0051]
 message = "se rechaza la ejecución en el intérprete de MIR: {detail}"
 help = "pasa `--device interpreter` para ejecutar en el intérprete de MIR"
@@ -571,6 +667,34 @@ help = "mantén disponible el análisis del módulo hermano o de la biblioteca e
 [diagnostics.E0054]
 message = "falta la importación de biblioteca enlazada para una instancia AIR genérica"
 help = "restaura la vinculación de importación de la biblioteca antes de planificar instancias AIR genéricas"
+
+[diagnostics.E0055]
+message = "falló el análisis sintáctico del módulo de biblioteca importado"
+help = "corrige los errores de sintaxis en el módulo de biblioteca importado"
+
+[diagnostics.E0056]
+message = "al resultado del análisis sintáctico le falta un árbol de programa"
+help = "resuelve los errores de análisis sintáctico anteriores antes de continuar la compilación"
+
+[diagnostics.E0057]
+message = "al resultado semántico le faltan hechos de acceso"
+help = "resuelve los errores semánticos anteriores antes del descenso"
+
+[diagnostics.E0058]
+message = "al resultado semántico le falta la salida HIR"
+help = "resuelve los errores semánticos anteriores antes de la generación de código"
+
+[diagnostics.E0059]
+message = "no se pudo leer el archivo fuente"
+help = "verifica que la ruta del archivo exista y sea UTF-8 legible"
+
+[diagnostics.E0060]
+message = "falló la etapa de carga de código fuente"
+help = "corrige los errores del archivo fuente o de sección indicados arriba"
+
+[diagnostics.E0061]
+message = "no se pudo leer el código fuente desde la entrada estándar"
+help = "comprueba que la entrada estándar proporcione texto fuente UTF-8 válido"
 
 [diagnostics.E0062]
 message = "literal de expresión regular vacío"
@@ -667,6 +791,10 @@ help = "pon # después de una instrucción completa o llave de apertura; nunca d
 [diagnostics.E0085]
 message = "los comentarios con # solo pueden cerrar una línea que termina una instrucción o abre un bloque"
 help = "coloca el comentario después de una instrucción completa o llave de apertura; no lo pongas dentro de una expresión sin terminar"
+
+[diagnostics.E0086]
+message = "no se pudo cargar el paquete de configuración regional de biblioteca"
+help = "verifica que el archivo del paquete de configuración regional de biblioteca exista y contenga TOML válido"
 
 [diagnostics.E0087]
 message = "el locale `{locale_id}` del frontmatter no es un identificador de locale válido; los ids de locale deben ser nombres simples de directorio"
@@ -2123,6 +2251,78 @@ help = "usa {ex}, {visibilitas}, {nomen}, {ut} u {omnia}"
 [diagnostics.E0450]
 message = "el campo de importación `{field}` no está declarado en esta superficie de lectura"
 help = "usa `{expected}` para la configuración regional de lectura de este archivo"
+
+[diagnostics.E0451]
+message = "el resumen SHA-256 de la sección base64 no coincide con la carga útil"
+help = "vuelve a calcular el resumen `sha256:` para la carga útil de la sección base64"
+
+[diagnostics.E0452]
+message = "al encabezado de la sección base64 le falta su resumen `sha256:`"
+help = "agrega un token de resumen `sha256:<hex>` al marcador de sección `+++ base64`"
+
+[diagnostics.E0453]
+message = "el archivo fuente comienza con una marca de orden de bytes UTF-8"
+help = "guarda el archivo fuente como UTF-8 plano sin marca de orden de bytes"
+
+[diagnostics.E0454]
+message = "marcador de sección duplicado en el archivo fuente"
+help = "elimina o fusiona la sección `+++` duplicada"
+
+[diagnostics.E0455]
+message = "sección `+++ faber` vacía"
+help = "agrega código fuente dentro de la sección `+++ faber` o elimina la sección vacía"
+
+[diagnostics.E0456]
+message = "sección `+++ faber test` vacía"
+help = "agrega pruebas dentro de la sección `+++ faber test` o elimina la sección vacía"
+
+[diagnostics.E0457]
+message = "carga útil base64 no válida en la sección"
+help = "asegúrate de que el cuerpo de la sección contenga datos base64 válidos"
+
+[diagnostics.E0458]
+message = "encabezado de metadatos TOML no válido"
+help = "corrige la sintaxis TOML dentro de la sección de metadatos iniciales"
+
+[diagnostics.E0459]
+message = "marcador de sección `+++` mal formado"
+help = "usa un marcador válido como `+++ toml`, `+++ faber` o `+++ text stdout`"
+
+[diagnostics.E0460]
+message = "no se permite un marcador de sección dentro de un encabezado `+++` heredado"
+help = "cierra el encabezado `+++` antes de iniciar otra sección"
+
+[diagnostics.E0461]
+message = "al archivo fuente multisección le falta una sección `+++ faber`"
+help = "agrega una sección `+++ faber` que contenga el código fuente del programa"
+
+[diagnostics.E0462]
+message = "el archivo fuente supera el tamaño máximo admitido"
+help = "divide el archivo fuente en módulos más pequeños"
+
+[diagnostics.E0463]
+message = "marcador `+++` suelto fuera de un encabezado"
+help = "elimina la línea `+++` suelta o reemplázala por un marcador de sección con nombre"
+
+[diagnostics.E0464]
+message = "la sección `+++ toml` no se puede cerrar con un marcador `+++` suelto"
+help = "inicia la siguiente sección con un marcador con nombre como `+++ faber`"
+
+[diagnostics.E0465]
+message = "el encabezado `+++ toml` debe aparecer en la primera línea"
+help = "mueve la sección `+++ toml` a la línea 1 del archivo"
+
+[diagnostics.E0466]
+message = "formato de flujo desconocido en el marcador de sección"
+help = "usa uno de `text`, `json`, `jsonl` o `base64`"
+
+[diagnostics.E0467]
+message = "nombre de sección desconocido en el marcador `+++`"
+help = "usa una sección reconocida como `toml`, `faber`, `faber test` o una sección de flujo"
+
+[diagnostics.E0468]
+message = "encabezado `+++` heredado sin cerrar"
+help = "agrega una línea de cierre `+++` o cambia a `+++ toml` seguido de `+++ faber`"
 
 [diagnostics.E0469]
 message = "el comentario no está en una posición de adjunción válida"
@@ -6876,6 +7076,166 @@ help = "los búferes acotados son valores explícitos: vincula con `{copy}`, `{o
 message = "no se puede usar un valor de búfer acotado desde el lugar con nombre `{name}` sin una adquisición explícita"
 help = "los búferes acotados son valores explícitos: vincula con `{copy}`, `{own}` o `{de}`"
 
+[diagnostics.E1667]
+message = "la ejecución de carriles requiere un destino respaldado por MIR"
+help = "compila con un destino respaldado por MIR para ejecutar carriles"
+
+[diagnostics.E1668]
+message = "la compilación de paquetes debe invocarse mediante `faber`"
+help = "usa la CLI `faber` en lugar de invocar la compilación de módulo único sobre un paquete"
+
+[diagnostics.E1669]
+message = "la compilación de paquetes requiere una ruta del sistema de archivos como entrada"
+help = "pasa un directorio de paquete o una ruta a `faber.toml` en lugar de la entrada estándar"
+
+[diagnostics.E1670]
+message = "la variante de unión vuelve a declarar un campo compartido de la unión"
+help = "elimina el campo duplicado de la variante o cámbiale el nombre"
+
+[diagnostics.E1671]
+message = "no se permiten declaraciones de columnas anidadas en un esquema"
+help = "declara cada columna directamente en el nivel superior del esquema"
+
+[diagnostics.E1672]
+message = "se esperaba una expresión después del operador de lectura de línea"
+help = "proporciona la expresión de fuente de entrada desde la cual leer una línea"
+
+[diagnostics.E1673]
+message = "lista de miembros de dominio de política sin cerrar"
+help = "cierra la lista de miembros de dominio de política con el delimitador correspondiente"
+
+[diagnostics.E1674]
+message = "se esperaba un operador de rango"
+help = "separa los límites del rango con un operador de rango"
+
+[diagnostics.E1675]
+message = "operador de reducción desconocido"
+help = "usa un nombre de operador de reducción compatible"
+
+[diagnostics.E1676]
+message = "se esperaba una expresión después del operador de formato"
+help = "proporciona la expresión de plantilla de formato"
+
+[diagnostics.E1677]
+message = "patrón de importación selectiva sin cerrar"
+help = "cierra la lista de importación selectiva con `}`"
+
+[diagnostics.E1678]
+message = "la expresión de ordenación requiere una colección de origen"
+help = "proporciona la colección a ordenar"
+
+[diagnostics.E1679]
+message = "la expresión de ordenación requiere una cláusula de comparación"
+help = "agrega la cláusula de comparación que especifica cómo se ordenan los elementos"
+
+[diagnostics.E1680]
+message = "dirección de ordenación desconocida"
+help = "usa una dirección de ordenación ascendente o descendente válida"
+
+[diagnostics.E1681]
+message = "lista de elementos de constructor tipado sin cerrar"
+help = "cierra la lista de elementos de constructor tipado con el delimitador correspondiente"
+
+[diagnostics.E1682]
+message = "declaración de campo no válida dentro de un kernel"
+help = "declara solo campos de kernel válidos o mueve la declaración fuera del kernel"
+
+[diagnostics.E1683]
+message = "la aritmética de formas requiere una constante de número natural"
+help = "usa una constante entera no negativa en la aritmética de formas"
+
+[diagnostics.E1684]
+message = "el rango de forma requiere una forma de tensor"
+help = "aplica rangos de forma solo a expresiones de forma de tensor"
+
+[diagnostics.E1685]
+message = "se esperaba un nombre de enlace en la importación selectiva"
+help = "nombra el símbolo importado dentro de `{ ... }`"
+
+[diagnostics.E1686]
+message = "falta el nombre de miembro en la importación selectiva"
+help = "especifica el nombre del miembro a importar"
+
+[diagnostics.E1687]
+message = "no se permite un patrón resto en importaciones selectivas"
+help = "enumera cada símbolo importado explícitamente o importa el módulo"
+
+[diagnostics.E1688]
+message = "no se permite una coma final en la lista de importación selectiva"
+help = "elimina la coma final antes de `}`"
+
+[diagnostics.E1689]
+message = "no se pueden mezclar entradas comodín y nombradas en una importación selectiva"
+help = "usa una importación con comodín o una lista de importación selectiva nombrada"
+
+[diagnostics.E1690]
+message = "no se pudo importar la interfaz del archivo"
+help = "asegúrate de que el archivo importado compile sin errores y exponga una interfaz válida"
+
+[diagnostics.E1691]
+message = "falta la función de retorno de política del kernel"
+help = "proporciona la función de retorno de política del kernel requerida"
+
+[diagnostics.E1692]
+message = "la importación selectiva con comodín no es compatible con kernels"
+help = "importa cada símbolo de kernel explícitamente por su nombre"
+
+[diagnostics.E1693]
+message = "no se puede pasar un argumento de tamaño genérico en una posición de parámetro de tipo"
+help = "pasa un argumento de tipo en esta posición genérica"
+
+[diagnostics.E1694]
+message = "el patrón de tipo requiere un nombre de enlace"
+help = "agrega un identificador de enlace al patrón de tipo"
+
+[diagnostics.E1695]
+message = "desajuste de aridad de enlaces en el patrón de tipo"
+help = "haz coincidir el número de enlaces con la carga útil del tipo emparejado"
+
+[diagnostics.E1696]
+message = "no se puede usar un literal de expresión regular como patrón de coincidencia"
+help = "enlaza el valor y evalúa la expresión regular en una expresión de guarda en su lugar"
+
+[diagnostics.E1697]
+message = "no se permiten marcadores de acceso anidados"
+help = "especifica como máximo un marcador de acceso en un tipo o enlace"
+
+[diagnostics.E1698]
+message = "no se permite el hueco de tipo `_` en la firma de una declaración"
+help = "escribe un tipo concreto explícito en la firma"
+
+[diagnostics.E1699]
+message = "no se puede pasar un argumento de tipo genérico en una posición de parámetro de tamaño"
+help = "pasa un argumento de tamaño en tiempo de compilación en esta posición genérica"
+
+[diagnostics.E1700]
+message = "número incorrecto de argumentos genéricos"
+help = "proporciona un argumento genérico por cada parámetro genérico declarado"
+
+[diagnostics.E1701]
+message = "la clase del argumento genérico no coincide con la clase del parámetro"
+help = "pasa un argumento de tipo, tamaño o política que coincida con el parámetro genérico"
+
+[diagnostics.E1702]
+message = "el tipo tupla tiene una forma de argumentos de tipo no válida"
+help = "proporciona tipos de elemento válidos para la tupla"
+
+[diagnostics.E1703]
+message = "el tipo `{ratio}` tiene una forma de argumentos de tipo no válida"
+help = "especifica argumentos de tipo de campo válidos para el tipo `{ratio}`"
+
+[diagnostics.E1704]
+message = "variante de unión desconocida durante el descenso de tipos"
+help = "usa una variante declarada en el tipo unión de destino"
+
+[diagnostics.E1705]
+message = "expresión de tamaño negativa durante el descenso de tipos"
+help = "usa una expresión de tamaño en tiempo de compilación no negativa"
+
+[diagnostics.E1706]
+message = "el bucle de coordenadas requiere un tensor o colección de origen"
+help = "proporciona el valor de origen cuyas coordenadas se iteran"
+
 [diagnostics.E1707]
 message = "el despacho de políticas en tiempo de compilación requiere un dominio de política acotado"
 help = "declara un dominio acotado en el parámetro de política, como `{via} P ∈ Domain` o `{via} P ∈ [a, b]`"
@@ -6884,6 +7244,42 @@ help = "declara un dominio acotado en el parámetro de política, como `{via} P 
 message = "la rama de coincidencia de política debe nombrar un miembro de dominio simple o `_`"
 help = "escribe un identificador de miembro simple (no una ruta calificada, un literal ni un enlace) o `_`"
 
+[diagnostics.E1709]
+message = "declaraciones backward en conflicto sobre el mismo invocable"
+help = "conserva como máximo una declaración backward para este invocable"
+
+[diagnostics.E1710]
+message = "la declaración backward requiere un invocable diferenciable por AIR"
+help = "marca el invocable para diferenciación por AIR o elimina el atributo backward"
+
+[diagnostics.E1711]
+message = "al atributo backward le falta el nombre del invocable de destino"
+help = "proporciona el nombre en cadena del invocable backward"
+
+[diagnostics.E1712]
+message = "el atributo backward acepta solo un argumento"
+help = "elimina los argumentos adicionales del atributo backward"
+
+[diagnostics.E1713]
+message = "el argumento del atributo backward debe ser un literal de cadena"
+help = "pasa el nombre del invocable backward como un literal de cadena entre comillas"
+
+[diagnostics.E1714]
+message = "no se permite suspender ni ceder dentro de un invocable diferenciable por AIR"
+help = "elimina las operaciones de suspensión o cesión del cuerpo diferenciado"
+
+[diagnostics.E1715]
+message = "se detectó un alias de tipo cíclico durante el descenso"
+help = "rompe el ciclo introduciendo un tipo struct o unión nominal"
+
+[diagnostics.E1716]
+message = "la capacidad acotada debe ser una constante de número natural"
+help = "especifica una capacidad entera positiva en tiempo de compilación"
+
+[diagnostics.E1717]
+message = "el parámetro de tipo de forma no se puede usar directamente en una expresión de índice"
+help = "usa un parámetro de tamaño o una extensión entera en la expresión de índice"
+
 [diagnostics.E1718]
 message = "los tamaños asociados de interfaz aún no son compatibles"
 help = "elimina el tamaño asociado hasta que la comprobación de conformidad lo admita"
@@ -6891,6 +7287,30 @@ help = "elimina el tamaño asociado hasta que la comprobación de conformidad lo
 [diagnostics.E1719]
 message = "testigos de política en conflicto `{existing}` y `{incoming}` para un mismo hueco `{via} _`"
 help = "proporciona políticas coincidentes o escribe una política explícita; los testigos en conflicto no pueden resolver un mismo hueco `{via} _`"
+
+[diagnostics.E1720]
+message = "no se puede inferir el tipo unión"
+help = "agrega una anotación de tipo unión explícita"
+
+[diagnostics.E1721]
+message = "el corte de tensor de kernel requiere una ranura o eje demostrado en {slot}"
+help = "usa límites de rango literales y una extensión base estática, e indexa el corte solo con coordenadas demostradas"
+
+[diagnostics.E1722]
+message = "tipos incompatibles"
+help = "da a ambos valores un tipo común, convirtiendo uno explícitamente con `↦` cuando corresponda"
+
+[diagnostics.E1723]
+message = "argumento de tamaño negativo"
+help = "usa un valor no negativo después de `{magnitudo}`"
+
+[diagnostics.E1724]
+message = "los marcadores de política de borde de tensor son argumentos de tipo, no valores en tiempo de ejecución"
+help = "usa clamp, reflect o wrap solo como argumento de tipo para {limes}"
+
+[diagnostics.E1725]
+message = "la aridad del tipo de la expresión no coincide con el tipo esperado"
+help = "ajusta la expresión para producir el número esperado de valores"
 
 [diagnostics.E1726]
 message = "el operador {op} requiere al menos un agregado numérico con forma ({tensor}, {vector} o {matrix})"
@@ -6912,9 +7332,145 @@ help = "compara dos agregados con forma de la misma familia y con igual forma, o
 message = "los operandos del operador {op} tienen distintos tipos de elementos numéricos"
 help = "convierte un operando con `↦` para que ambos operandos compartan el mismo tipo de elemento numérico"
 
+[diagnostics.E1731]
+message = "rol de contrato de shader desconocido"
+help = "usa un rol de contrato de shader reconocido"
+
+[diagnostics.E1732]
+message = "construcción de código de contrato de shader no compatible"
+help = "reescribe el contrato de shader usando operaciones compatibles"
+
+[diagnostics.E1733]
+message = "el argumento del contrato de shader debe ser una constante en tiempo de compilación"
+help = "reemplaza el argumento por una expresión constante"
+
+[diagnostics.E1734]
+message = "hechos del contrato de shader en conflicto"
+help = "elimina o concilia las declaraciones de contrato de shader en conflicto"
+
+[diagnostics.E1735]
+message = "número incorrecto de argumentos del contrato de shader"
+help = "pasa el número exacto de argumentos requerido por el contrato de shader"
+
+[diagnostics.E1736]
+message = "registro de partición de dispositivo no válido"
+help = "revisa los metadatos de la partición y las restricciones de disposición del tensor"
+
+[diagnostics.E1737]
+message = "no se pudo serializar el registro de partición de dispositivo"
+help = "verifica que los campos del registro de partición sean representables en el formato de salida"
+
 [diagnostics.E1738]
 message = "edición de Faber no compatible `{edition}`"
 help = "establece `edition` en una de: {accepted}"
+
+[diagnostics.E1739]
+message = "módulo de biblioteca desconocido en la importación de paquete"
+help = "comprueba el nombre del módulo y verifica que el paquete de biblioteca esté instalado"
+
+[diagnostics.E1740]
+message = "el archivo contiene solo pruebas y no tiene cuerpo de programa ejecutable"
+help = "ejecuta este archivo con `faber test` en lugar de `faber run` o `faber build`"
+
+[diagnostics.E1741]
+message = "esta característica de paquete aún no es compatible"
+help = "usa una configuración de paquete o un destino compatible para esta característica"
+
+[diagnostics.E1742]
+message = "la superficie CLI de MIR no es compatible con este paquete"
+help = "compila el paquete CLI con un destino que admita la generación de código CLI"
+
+[diagnostics.E1743]
+message = "el descenso a MIR no admite usar un corte de tensor de kernel como valor"
+help = "indexa el corte de tensor de kernel directamente en lugar de pasarlo como valor"
+
+[diagnostics.E1744]
+message = "el descenso a MIR aún no admite esta llamada a método antes del descenso del proveedor de tiempo de ejecución"
+help = "reescribe la llamada usando una operación o un destino compatible"
+
+[diagnostics.E1745]
+message = "el emisor de Rust no admite este enlace mutable de carga útil"
+help = "vuelve a enlazar la carga útil en una variable local mutable separada antes de mutarla"
+
+[diagnostics.E1746]
+message = "el destino `{target}` no está compilado en esta compilación de faber"
+help = "ejecuta `faber targets` para listar los destinos habilitados en esta compilación"
+
+[diagnostics.E1747]
+message = "descriptor de dispositivo no válido"
+help = "comprueba los campos del descriptor de dispositivo y las capacidades del destino"
+
+[diagnostics.E1748]
+message = "violación de ABI en la frontera del dispositivo"
+help = "usa tipos representables en dispositivo a través de la frontera de kernel anfitrión/dispositivo"
+
+[diagnostics.E1749]
+message = "operación no permitida dentro de una región de ejecución de dispositivo"
+help = "mueve las operaciones exclusivas del anfitrión o con efectos secundarios fuera del kernel de dispositivo"
+
+[diagnostics.E1750]
+message = "la ranura de gradiente de registro de entrenamiento aún no es compatible"
+help = "usa una disposición de parámetros compatible para los gradientes de entrenamiento en dispositivo"
+
+[diagnostics.E1751]
+message = "el paquete no contiene ningún programa de dispositivo para ejecutar"
+help = "declara un kernel o punto de entrada de dispositivo, o ejecuta en el destino anfitrión"
+
+[diagnostics.E1752]
+message = "la ejecución multiparición no es compatible en este dispositivo AMD"
+help = "ejecuta con una sola partición o selecciona un dispositivo que admita particiones distribuidas"
+
+[diagnostics.E1753]
+message = "la aplicación analizada está incompleta"
+help = "resuelve los errores anteriores de análisis del paquete antes de emitir artefactos"
+
+[diagnostics.E1754]
+message = "la firma de interfaz exportada no es representable entre límites de módulo"
+help = "reemplaza los tipos de parámetro o retorno no representables por tipos exportados concretos"
+
+[diagnostics.E1755]
+message = "no se pudo resolver el directorio base de bibliotecas"
+help = "establece la ruta base de bibliotecas o instala las bibliotecas requeridas"
+
+[diagnostics.E1756]
+message = "el fragmento de kernel contiene efectos que no pueden descenderse"
+help = "mantén puros los fragmentos de kernel y mueve los efectos secundarios al llamador anfitrión"
+
+[diagnostics.E1757]
+message = "`--threads` solo es compatible en el dispositivo CPU"
+help = "selecciona `--device cpu` u omite `--threads`"
+
+[diagnostics.E1758]
+message = "falta una unidad de prueba en el paquete analizado"
+help = "asegúrate de que el archivo fuente de prueba esté incluido en la estructura del paquete"
+
+[diagnostics.E1759]
+message = "el emisor de Go no admite la conversión directa en un contexto falible"
+help = "maneja el error de conversión explícitamente antes de usar el resultado"
+
+[diagnostics.E1760]
+message = "el emisor de Go no puede resolver un valor de tamaño sin enlazar"
+help = "pasa un valor de tamaño explícito o monomorfiza la llamada genérica"
+
+[diagnostics.E1761]
+message = "el emisor de Rust aún no admite la conversión de análisis tipada con manejo de errores"
+help = "analiza primero en un valor simple y convierte explícitamente"
+
+[diagnostics.E1762]
+message = "el descenso paralelo del kernel emitido no está disponible para este destino"
+help = "usa un destino con descenso paralelo de kernel o ejecuta secuencialmente"
+
+[diagnostics.E1763]
+message = "el destino de generación de código solicitado no está disponible en esta compilación"
+help = "selecciona un destino de generación de código habilitado o recompila con la característica de destino habilitada"
+
+[diagnostics.E1764]
+message = "no se pudo emitir el envoltorio de enlace de biblioteca"
+help = "revisa la declaración de enlace de biblioteca y la compatibilidad del destino"
+
+[diagnostics.E1765]
+message = "la construcción de destino aún no es compatible"
+help = "reescribe la construcción con operaciones compatibles o selecciona un destino que la implemente"
 
 [diagnostics.E1766]
 message = "`{donec}` debe preceder a `{si}` en la cabecera de un bucle `{itera}`"
@@ -6952,9 +7508,69 @@ help = "usa operandos `{copia}<T>` o `{intervallum}<T>` con `{op}`, o usa `∈` 
 message = "el operador de inclusión `{op}` requiere tipos de operandos coincidentes; se esperaba `{expected}`, se encontró `{found}`"
 help = "compara dos valores `{copia}` con el mismo tipo de elemento o dos valores `{intervallum}` con el mismo tipo de límite"
 
+[diagnostics.E1775]
+message = "el emisor de Swift aún no admite ejes de tamaño solo de retorno"
+help = "enlaza el eje de tamaño a un parámetro de entrada o usa otro destino"
+
+[diagnostics.E1776]
+message = "el emisor de Swift aún no admite llamar a funciones con ejes de tamaño solo de retorno"
+help = "pasa un argumento de tamaño explícito o enlaza el eje a un parámetro de entrada"
+
+[diagnostics.E1777]
+message = "el emisor de Swift aún no admite argumentos CLI con ejes de tamaño solo de retorno"
+help = "enlaza el eje de tamaño a un parámetro de entrada o usa otro destino"
+
+[diagnostics.E1778]
+message = "el emisor de Swift aún no admite métodos con ejes de tamaño solo de retorno"
+help = "enlaza el eje de tamaño a un parámetro de método o usa otro destino"
+
+[diagnostics.E1779]
+message = "a la anotación de carril de kernel le falta un valor de nombre de carril"
+help = "proporciona un nombre de carril en cadena en la anotación de kernel"
+
+[diagnostics.E1780]
+message = "el valor de la anotación de carril de kernel debe ser un literal de cadena"
+help = "escribe el nombre del carril de kernel como un literal de cadena entre comillas"
+
+[diagnostics.E1781]
+message = "configuración de proveedor de dispositivo no válida en el manifiesto del paquete"
+help = "revisa las entradas de proveedor de dispositivo en `faber.toml`"
+
+[diagnostics.E1782]
+message = "la configuración de pasos de dispositivo del paquete ha sido retirada"
+help = "elimina la sección retirada de pasos de dispositivo de `faber.toml`"
+
+[diagnostics.E1783]
+message = "la fusión de paquetes Swift encontró una colisión de símbolos"
+help = "renombra el símbolo en colisión o aílalo en un módulo separado"
+
+[diagnostics.E1784]
+message = "la operación sink-into no es compatible con este destino o tipo"
+help = "usa un búfer de destino explícito o un tipo sink compatible"
+
+[diagnostics.E1785]
+message = "nombre de carril de kernel duplicado colisiona con otro kernel"
+help = "elige un nombre de carril distinto para cada kernel"
+
+[diagnostics.E1786]
+message = "anotaciones de carril de kernel en conflicto sobre la misma declaración"
+help = "especifica como máximo una anotación de carril por declaración de kernel"
+
+[diagnostics.E1787]
+message = "el nombre del carril de kernel no es un identificador válido"
+help = "usa un identificador ASCII para el nombre del carril de kernel"
+
 [diagnostics.E1788]
 message = "una conversión con un parámetro de política via no acotado no puede inferir un canal de error contenedor ni un hueco de trampa"
 help = "añade un valor de recuperación `⊥` en línea o encierra la conversión en un canal de error explícito `⇥ E` o `{cape}` tipado"
+
+[diagnostics.E1789]
+message = "no se puede asignar a un parámetro de tamaño"
+help = "los parámetros de tamaño son constantes en tiempo de compilación; enlaza una variable local mutable en su lugar"
+
+[diagnostics.E1790]
+message = "el literal entero está fuera de rango para el ancho de palabra modular"
+help = "usa un valor dentro del rango del ancho modular o convierte explícitamente con `↦`"
 
 [diagnostics.E1791]
 message = "una reducción o barrido con un parámetro de política `{via}` requiere un tipo de resultado esperado explícito"
@@ -7028,6 +7644,90 @@ help = "escribe una anotación de tipo explícita o usa `{sit} _`"
 message = "los miembros de una unión no pueden diferir solo en la política de almacenamiento o el rango del entero"
 help = "usa anchos distintos o un único miembro entero con la política de almacenamiento en el destino"
 
+[diagnostics.E1809]
+message = "el invocable `{generis}` no puede asignar valores `{family}`"
+help = "usa escalares, tipos de valor o colecciones acotadas con capacidad estática, o elimina `{generis}`"
+
+[diagnostics.E1810]
+message = "el invocable `{generis}` no puede llamar a una función, método o clausura no `{generis}`"
+help = "marca el invocado como `{generis}` o elimina `{generis}` del llamador"
+
+[diagnostics.E1811]
+message = "el invocable `{generis}` no puede usar `{captura}` ni formar una clausura con captura"
+help = "elimina `{captura}` y pasa los valores capturados como parámetros, o elimina `{generis}`"
+
+[diagnostics.E1812]
+message = "el invocable `{generis}` no puede ser `{fiet}`"
+help = "elimina `{fiet}` o elimina `{generis}` de este invocable"
+
+[diagnostics.E1813]
+message = "{verba} parametrizado espera un recuento de palabras entre corchetes, pero recibió {count}"
+help = "escribe `{verba}[N]` con un recuento de palabras estático en `1..=2047`"
+
+[diagnostics.E1814]
+message = "{paginae} parametrizado espera un recuento de páginas entre corchetes, pero recibió {count}"
+help = "escribe `{paginae}[N]` con un recuento de páginas estático en `1..=65535`"
+
+[diagnostics.E1815]
+message = "la sintaxis con corchetes angulares `{form}` está retirada"
+help = "escribe `{replacement}` con corchetes cuadrados"
+
+[diagnostics.E1816]
+message = "el recuento de {verba} parametrizado debe ser estático"
+help = "usa un literal entero, un tamaño estático de módulo o un genérico de tamaño en el ámbito"
+
+[diagnostics.E1817]
+message = "el recuento de {paginae} parametrizado debe ser estático"
+help = "usa un literal entero, un tamaño estático de módulo o un genérico de tamaño en el ámbito"
+
+[diagnostics.E1820]
+message = "una promesa falible no puede descartarse silenciosamente"
+help = "espera, devuelve o reenvía la promesa"
+
+[diagnostics.E1821]
+message = "la conversión de ligador de reducción no es compatible en el destino {target}"
+help = "ejecuta la conversión en el cuerpo de la reducción o selecciona un destino con descenso de conversión de ligador de reducción"
+
+[diagnostics.E1822]
+message = "ⅈ se aplica solo a valores binarios de coma flotante con signo o complejos"
+help = "aplica ⅈ a un valor binario de coma flotante con signo o complejo"
+
+[diagnostics.E1823]
+message = "`{dum}` debe preceder a `{si}` en la cabecera de un bucle `{itera}`"
+help = "escribe `{dum} <cond>` antes de `{si} <cond>` en la cabecera del bucle"
+
+[diagnostics.E1824]
+message = "la cabecera de un bucle `{itera}` admite como máximo una guarda `{dum}`"
+help = "combina las condiciones de continuación con `{et}` en una sola cláusula `{dum}`"
+
+[diagnostics.E1825]
+message = "la cabecera de un bucle `{itera}` no puede combinar `{dum}` y `{donec}`"
+help = "usa una guarda de continuación `{dum}` o una guarda de parada `{donec}` en la cabecera del bucle"
+
+[diagnostics.E1826]
+message = "`{dum}` no está permitido en la cabecera de un `{reducta}`"
+help = "las reducciones no aceptan guarda de continuación `{dum}`; usa `{si}` para filtrar elementos, o un `{reducta}` con acarreo y `{siste}`"
+
+[diagnostics.E1827]
+message = "`{dum}` no está permitido en un bucle `{itera}` multicabecera con coma"
+help = "usa bucles `{itera}` anidados o una cabecera `{itera}` de cláusula única (o `{cum}` sincronizado)"
+
+[diagnostics.E1828]
+message = "`{dum}` no está permitido en un bucle `{filum}`"
+help = "elimina `{dum}` del bucle `{filum}` o mueve la comprobación de continuación a un bucle secuencial"
+
+[diagnostics.E1829]
+message = "las promesas falibles almacenadas requieren un portador de error diferido aún no admitido por MIR"
+help = "espera directamente la llamada asíncrona falible hasta que esté disponible el descenso de promesas diferidas"
+
+[diagnostics.E1830]
+message = "el constructor de llamada compleja {form} está retirado"
+help = "usa {replacement} en su lugar"
+
+[diagnostics.E1831]
+message = "`{word} -...` ambiguo después de la palabra matemática prefija `{word}`"
+help = "escribe `{word}(-...)` para la operación matemática, o `{word} - ...` con espacios alrededor de `-` para la resta"
+
 [diagnostics.I0001]
 message = "el kernel `{kernel}` se ejecuta serializado en el dispositivo {device}"
 help = "no se requiere ninguna acción; selecciona un dispositivo paralelo o elimina las dependencias en serie para ejecutar carriles de forma concurrente"
@@ -7079,6 +7779,22 @@ help = "declara la configuración regional en el encabezado `+++ locale = \"{det
 [diagnostics.W0003]
 message = "el identificador `{identifier}` mezcla escrituras: {scripts}"
 help = "comprueba si hay caracteres parecidos de otro alfabeto; el nombre se acepta tal como está escrito"
+
+[diagnostics.W0004]
+message = "el marcador de sección activó una advertencia del formateador"
+help = "normaliza la disposición del marcador de sección o suprime esta advertencia si es intencionada"
+
+[diagnostics.W0005]
+message = "la línea de la sección base64 supera el ancho recomendado"
+help = "ajusta las líneas de la sección base64 a 76 caracteres o menos"
+
+[diagnostics.W0006]
+message = "la sección base64 supera el límite de tamaño en línea recomendado"
+help = "mueve las cargas útiles binarias grandes a un archivo externo o reconoce el límite de tamaño"
+
+[diagnostics.W0007]
+message = "la comprobación permisiva degradó errores semánticos a advertencias"
+help = "corrige los errores semánticos subyacentes antes de compilar o ejecutar"
 
 [diagnostics.W0008]
 message = "variable no usada"
@@ -7312,6 +8028,10 @@ help = "usa `console.print(\"…\")`, `console.warn_line(\"…\")` o `console.re
 message = "prefiere `≡` cuando los tipos de ambos operandos ya coinciden"
 help = "usa `≡` / `≢` cuando ambos operandos ya tienen el mismo tipo concreto"
 
+[diagnostics.W0066]
+message = "esta sentencia no tiene efecto; su valor se descarta"
+help = "llámala, enlaza su valor o elimínala; para escribir una línea usa `console.print(\"…\")` o `console.out ⇇ \"…\\n\"`"
+
 [diagnostics.ERR001]
 message = "archivo no encontrado"
 help = "Verifica que la ruta exista y sea accesible."
@@ -7461,7 +8181,8 @@ message = "falló la potencia entera: exponente negativo"
 help = "Usa un exponente no negativo en potencias enteras."
 
 [diagnostics.E1818]
-message = "the indexed tensor axis must be a literal"
+message = "el eje del tensor indexado debe ser un literal"
+help = "usa un literal entero para el eje del tensor indexado"
 
 [diagnostics.E1819]
 message = "`{spelling}` está retirado como escritura del valor NaN"

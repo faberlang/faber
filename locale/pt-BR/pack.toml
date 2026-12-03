@@ -452,6 +452,10 @@ upper = "maiúsculo"
 vacua = "vazio"
 valores = "elementos"
 
+[diagnostics.E0001]
+message = "a anotação de kernel não está associada a uma declaração de kernel"
+help = "coloque as anotações de kernel diretamente acima de uma declaração de kernel"
+
 [diagnostics.E0002]
 message = "a reemissão do código-fonte falhou"
 help = "corrija o problema de reemissão do código-fonte antes de formatar ou converter"
@@ -556,6 +560,98 @@ help = "este alvo ainda não possui emissor de laço de intervalo ilimitado"
 message = "prelúdios de conversão de vinculador de redução ainda não são suportados no rebaixamento de MIR"
 help = "este alvo ainda não rebaixa conversões de vinculador de redução"
 
+[diagnostics.E0028]
+message = "a geração de código CLI só é compatível com o alvo Rust"
+help = "compile o programa CLI com o alvo Rust"
+
+[diagnostics.E0029]
+message = "a vinculação de saída de CLI para Go não é compatível"
+help = "reescreva a vinculação de saída de CLI ou selecione um alvo compatível"
+
+[diagnostics.E0030]
+message = "a expressão de saída de CLI para Go não é compatível"
+help = "simplifique a expressão de saída de CLI ou utilize um alvo compatível"
+
+[diagnostics.E0031]
+message = "o campo de saída de CLI para Go não é compatível"
+help = "utilize um formato de campo de saída de CLI compatível ou outro alvo"
+
+[diagnostics.E0032]
+message = "o valor padrão de operando de CLI para Go não é compatível"
+help = "remova o valor padrão de operando incompatível ou utilize um alvo compatível"
+
+[diagnostics.E0033]
+message = "o tipo de operando de CLI para Go não é compatível"
+help = "utilize um tipo de operando de CLI compatível com o alvo Go"
+
+[diagnostics.E0034]
+message = "as opções de CLI para Go não são compatíveis"
+help = "reescreva as opções de CLI ou selecione um alvo compatível"
+
+[diagnostics.E0035]
+message = "o alvo Go não oferece suporte a esta construção de CLI"
+help = "utilize uma construção ou um alvo de CLI compatível"
+
+[diagnostics.E0036]
+message = "o alvo de compilação solicitado não está disponível"
+help = "selecione um alvo habilitado nesta compilação do compilador"
+
+[diagnostics.E0037]
+message = "o rebaixamento de CLI exige uma declaração de programa"
+help = "declare um programa CLI antes de emitir código CLI"
+
+[diagnostics.E0038]
+message = "o rebaixamento de CLI para Go exige uma declaração de programa"
+help = "declare um programa CLI antes de emitir código CLI para Go"
+
+[diagnostics.E0039]
+message = "a expressão de saída de CLI não é compatível"
+help = "utilize uma expressão de saída de CLI compatível"
+
+[diagnostics.E0040]
+message = "a construção de saída de CLI para Python não é compatível"
+help = "reescreva a construção de saída de CLI ou utilize um alvo compatível"
+
+[diagnostics.E0041]
+message = "o tipo de operando de CLI não é compatível"
+help = "utilize um tipo de operando de CLI compatível"
+
+[diagnostics.E0042]
+message = "o tipo de opção de CLI não é compatível"
+help = "utilize um tipo de opção de CLI compatível"
+
+[diagnostics.E0043]
+message = "uma construção da AST foi descartada durante a reemissão do código-fonte"
+help = "relate esta falha interna de invariante do formatador"
+
+[diagnostics.E0044]
+message = "a contagem de formas de tipo escritas divergiu após a reemissão do código-fonte"
+help = "relate esta falha interna de invariante do formatador"
+
+[diagnostics.E0045]
+message = "o mapa de formas de tipo escritas divergiu após a reemissão do código-fonte"
+help = "relate esta falha interna de invariante do formatador"
+
+[diagnostics.E0046]
+message = "o significado de HIR divergiu após a reemissão do código-fonte"
+help = "relate esta falha interna de invariante do formatador"
+
+[diagnostics.E0047]
+message = "a verificação estrutural falhou após a reemissão do código-fonte"
+help = "relate esta falha interna de invariante do formatador"
+
+[diagnostics.E0048]
+message = "o multiconjunto de grafias de caminhos de variante divergiu após a reemissão do código-fonte"
+help = "relate esta falha interna de invariante do formatador"
+
+[diagnostics.E0049]
+message = "a reanálise falhou ao verificar as grafias de caminhos de variante"
+help = "relate esta falha interna de invariante do formatador"
+
+[diagnostics.E0050]
+message = "a tabela de definições está ausente durante a emissão de código"
+help = "garanta que a análise semântica foi concluída antes de executar a emissão de código"
+
 [diagnostics.E0051]
 message = "recusando executar no interpretador de MIR: {detail}"
 help = "passe `--device interpreter` para executar no interpretador de MIR"
@@ -571,6 +667,34 @@ help = "mantenha a análise do módulo irmão ou da biblioteca vinculada dispon�
 [diagnostics.E0054]
 message = "a importação de biblioteca vinculada para uma instância AIR genérica está ausente"
 help = "restaure a vinculação de importação da biblioteca antes de planejar instâncias AIR genéricas"
+
+[diagnostics.E0055]
+message = "falha ao analisar sintaticamente o módulo de biblioteca importado"
+help = "corrija os erros de sintaxe no módulo de biblioteca importado"
+
+[diagnostics.E0056]
+message = "o resultado da análise sintática não possui uma árvore de programa"
+help = "resolva os erros de análise sintática anteriores antes de continuar a compilação"
+
+[diagnostics.E0057]
+message = "o resultado semântico não possui fatos de acesso"
+help = "resolva os erros semânticos anteriores antes do rebaixamento"
+
+[diagnostics.E0058]
+message = "o resultado semântico não possui saída HIR"
+help = "resolva os erros semânticos anteriores antes da geração de código"
+
+[diagnostics.E0059]
+message = "falha ao ler o arquivo-fonte"
+help = "verifique se o caminho do arquivo existe e está em UTF-8 legível"
+
+[diagnostics.E0060]
+message = "falha na etapa de carregamento do código-fonte"
+help = "corrija os erros no arquivo-fonte ou nas seções relatados acima"
+
+[diagnostics.E0061]
+message = "falha ao ler o código-fonte da entrada padrão"
+help = "verifique se a entrada padrão fornece texto-fonte UTF-8 válido"
 
 [diagnostics.E0062]
 message = "literal de regex vazio"
@@ -667,6 +791,10 @@ help = "coloque # após uma instrução completa ou chave de abertura; nunca den
 [diagnostics.E0085]
 message = "comentários # só podem encerrar uma linha que termina uma instrução ou abre um bloco"
 help = "coloque o comentário após uma instrução completa ou chave de abertura; não o coloque dentro de uma expressão inacabada"
+
+[diagnostics.E0086]
+message = "falha ao carregar o pacote de localidade da biblioteca"
+help = "verifique se o arquivo do pacote de localidade da biblioteca existe e contém TOML válido"
 
 [diagnostics.E0087]
 message = "o locale `{locale_id}` no frontmatter não é um identificador de locale válido; ids de locale devem ser nomes simples de diretório"
@@ -1754,7 +1882,7 @@ help = "use uma forma de instrução válida"
 
 [diagnostics.E0358]
 message = "ad só é válido em posição de expressão"
-help = "use {replacement}"
+help = "utilize {replacement}"
 
 [diagnostics.E0359]
 message = "uma vírgula não separa mais sujeitos de `{discerne}`"
@@ -2106,7 +2234,7 @@ help = "escreva um nome de alvo de `faber targets`; você quis dizer `{suggestio
 
 [diagnostics.E0446]
 message = "visibilidade de importação inválida"
-help = "use {publica}"
+help = "utilize {publica}"
 
 [diagnostics.E0447]
 message = "o registro de importação exige uma origem {ex}"
@@ -2123,6 +2251,78 @@ help = "use {ex}, {visibilitas}, {nomen}, {ut} ou {omnia}"
 [diagnostics.E0450]
 message = "o campo de importação `{field}` não está declarado nesta superfície de leitura"
 help = "use `{expected}` para a localidade de leitura deste arquivo"
+
+[diagnostics.E0451]
+message = "o resumo SHA-256 da seção base64 não corresponde ao conteúdo"
+help = "recalcule o resumo `sha256:` para o conteúdo da seção base64"
+
+[diagnostics.E0452]
+message = "o cabeçalho da seção base64 está sem seu resumo `sha256:`"
+help = "adicione um token de resumo `sha256:<hex>` ao marcador de seção `+++ base64`"
+
+[diagnostics.E0453]
+message = "o arquivo-fonte começa com uma marca de ordem de bytes UTF-8"
+help = "salve o arquivo-fonte como UTF-8 simples sem marca de ordem de bytes"
+
+[diagnostics.E0454]
+message = "marcador de seção duplicado no arquivo-fonte"
+help = "remova ou mescle a seção `+++` duplicada"
+
+[diagnostics.E0455]
+message = "seção `+++ faber` vazia"
+help = "adicione código-fonte dentro da seção `+++ faber` ou remova a seção vazia"
+
+[diagnostics.E0456]
+message = "seção `+++ faber test` vazia"
+help = "adicione testes dentro da seção `+++ faber test` ou remova a seção vazia"
+
+[diagnostics.E0457]
+message = "conteúdo base64 inválido na seção"
+help = "garanta que o corpo da seção contenha dados base64 válidos"
+
+[diagnostics.E0458]
+message = "cabeçalho de metadados TOML inválido"
+help = "corrija a sintaxe TOML dentro da seção de metadados iniciais"
+
+[diagnostics.E0459]
+message = "marcador de seção `+++` malformado"
+help = "utilize um marcador válido como `+++ toml`, `+++ faber` ou `+++ text stdout`"
+
+[diagnostics.E0460]
+message = "marcador de seção não é permitido dentro de um cabeçalho `+++` legado"
+help = "feche o cabeçalho `+++` antes de iniciar outra seção"
+
+[diagnostics.E0461]
+message = "o arquivo-fonte multisseção está sem uma seção `+++ faber`"
+help = "adicione uma seção `+++ faber` contendo o código-fonte do programa"
+
+[diagnostics.E0462]
+message = "o arquivo-fonte excede o tamanho máximo compatível"
+help = "divida o arquivo-fonte em módulos menores"
+
+[diagnostics.E0463]
+message = "marcador `+++` avulso fora de um cabeçalho"
+help = "remova a linha `+++` avulsa ou substitua-a por um marcador de seção nomeado"
+
+[diagnostics.E0464]
+message = "a seção `+++ toml` não pode ser fechada por um marcador `+++` avulso"
+help = "inicie a próxima seção com um marcador nomeado como `+++ faber`"
+
+[diagnostics.E0465]
+message = "o cabeçalho `+++ toml` deve aparecer na primeira linha"
+help = "mova a seção `+++ toml` para a linha 1 do arquivo"
+
+[diagnostics.E0466]
+message = "formato de fluxo desconhecido no marcador de seção"
+help = "utilize um entre `text`, `json`, `jsonl` ou `base64`"
+
+[diagnostics.E0467]
+message = "nome de seção desconhecido no marcador `+++`"
+help = "utilize uma seção reconhecida como `toml`, `faber`, `faber test` ou uma seção de fluxo"
+
+[diagnostics.E0468]
+message = "cabeçalho `+++` legado sem fechamento"
+help = "adicione uma linha de fechamento `+++` ou mude para `+++ toml` seguido de `+++ faber`"
 
 [diagnostics.E0469]
 message = "o comentário não está em uma posição válida de vinculação"
@@ -5390,7 +5590,7 @@ help = "use a fatia de tensor de dois argumentos até que visualizações de ten
 
 [diagnostics.E1290]
 message = "`tensor.structa_forma` foi removido"
-help = "use `tensor.structa<tf32[2, 2]>(data)`"
+help = "utilize `tensor.structa<tf32[2, 2]>(data)`"
 
 [diagnostics.E1291]
 message = "o método receptor `from_flat` de tensor foi descontinuado"
@@ -6876,6 +7076,166 @@ help = "buffers limitados são valores explícitos: vincule com `{copy}`, `{own}
 message = "não é possível usar um valor de buffer limitado do local nomeado `{name}` sem uma aquisição explícita"
 help = "buffers limitados são valores explícitos: vincule com `{copy}`, `{own}` ou `{de}`"
 
+[diagnostics.E1667]
+message = "a execução de lanes exige um alvo baseado em MIR"
+help = "compile com um alvo baseado em MIR para execução de lanes"
+
+[diagnostics.E1668]
+message = "a compilação de pacote deve ser invocada por meio de `faber`"
+help = "utilize a CLI `faber` em vez de invocar a compilação de módulo único em um pacote"
+
+[diagnostics.E1669]
+message = "a compilação de pacote exige um caminho no sistema de arquivos como entrada"
+help = "passe um diretório de pacote ou um caminho de `faber.toml` em vez da entrada padrão"
+
+[diagnostics.E1670]
+message = "a variante de união redeclara um campo compartilhado da união"
+help = "remova o campo duplicado da variante ou renomeie-o"
+
+[diagnostics.E1671]
+message = "declarações de colunas aninhadas não são permitidas em um esquema"
+help = "declare cada coluna diretamente no nível superior do esquema"
+
+[diagnostics.E1672]
+message = "esperava-se uma expressão após o operador de leitura de linha"
+help = "forneça a expressão da fonte de entrada da qual ler uma linha"
+
+[diagnostics.E1673]
+message = "lista de membros de domínio de política sem fechamento"
+help = "feche a lista de membros de domínio de política com o delimitador correspondente"
+
+[diagnostics.E1674]
+message = "esperava-se um operador de intervalo"
+help = "separe os limites do intervalo com um operador de intervalo"
+
+[diagnostics.E1675]
+message = "operador de redução desconhecido"
+help = "utilize um nome de operador de redução compatível"
+
+[diagnostics.E1676]
+message = "esperava-se uma expressão após o operador de formatação"
+help = "forneça a expressão do modelo de formatação"
+
+[diagnostics.E1677]
+message = "padrão de importação seletiva sem fechamento"
+help = "feche a lista de importação seletiva com `}`"
+
+[diagnostics.E1678]
+message = "a expressão de ordenação exige uma coleção de origem"
+help = "forneça a coleção a ordenar"
+
+[diagnostics.E1679]
+message = "a expressão de ordenação exige uma cláusula de comparação"
+help = "adicione a cláusula de comparação que especifica como os elementos são ordenados"
+
+[diagnostics.E1680]
+message = "direção de ordenação desconhecida"
+help = "utilize uma direção de ordenação crescente ou decrescente válida"
+
+[diagnostics.E1681]
+message = "lista de elementos de construtor tipado sem fechamento"
+help = "feche a lista de elementos de construtor tipado com o delimitador correspondente"
+
+[diagnostics.E1682]
+message = "declaração de campo inválida dentro de um kernel"
+help = "declare apenas campos de kernel válidos ou mova a declaração para fora do kernel"
+
+[diagnostics.E1683]
+message = "a aritmética de formas exige uma constante de número natural"
+help = "utilize uma constante inteira não negativa na aritmética de formas"
+
+[diagnostics.E1684]
+message = "o intervalo de forma exige uma forma de tensor"
+help = "aplique intervalos de forma apenas a expressões de forma de tensor"
+
+[diagnostics.E1685]
+message = "esperava-se um nome de vinculação na importação seletiva"
+help = "nomeie o símbolo importado dentro de `{ ... }`"
+
+[diagnostics.E1686]
+message = "nome de membro ausente na importação seletiva"
+help = "especifique o nome do membro a importar"
+
+[diagnostics.E1687]
+message = "padrão de resto não é permitido em importações seletivas"
+help = "liste cada símbolo importado explicitamente ou importe o módulo"
+
+[diagnostics.E1688]
+message = "vírgula final não é permitida na lista de importação seletiva"
+help = "remova a vírgula final antes de `}`"
+
+[diagnostics.E1689]
+message = "não é possível misturar entradas curinga e nomeadas em uma importação seletiva"
+help = "utilize uma importação curinga ou uma lista de importação seletiva nomeada"
+
+[diagnostics.E1690]
+message = "falha ao importar a interface do arquivo"
+help = "garanta que o arquivo importado compilou sem erros e expõe uma interface válida"
+
+[diagnostics.E1691]
+message = "callback de política do kernel ausente"
+help = "forneça o callback de política do kernel obrigatório"
+
+[diagnostics.E1692]
+message = "a importação seletiva com curinga não é compatível com kernels"
+help = "importe cada símbolo de kernel explicitamente pelo nome"
+
+[diagnostics.E1693]
+message = "um argumento de tamanho genérico não pode ser passado em uma posição de parâmetro de tipo"
+help = "passe um argumento de tipo nesta posição genérica"
+
+[diagnostics.E1694]
+message = "o padrão de tipo exige um nome de vinculação"
+help = "adicione um identificador de vinculação ao padrão de tipo"
+
+[diagnostics.E1695]
+message = "incompatibilidade na aridade de vinculações do padrão de tipo"
+help = "ajuste o número de vinculações ao conteúdo do tipo correspondente"
+
+[diagnostics.E1696]
+message = "literal de expressão regular não pode ser usado como padrão de correspondência"
+help = "vincule o valor e teste a expressão regular em uma expressão de guarda em vez disso"
+
+[diagnostics.E1697]
+message = "marcadores de acesso aninhados não são permitidos"
+help = "especifique no máximo um marcador de acesso em um tipo ou vinculação"
+
+[diagnostics.E1698]
+message = "lacuna de tipo `_` não é permitida na assinatura de uma declaração"
+help = "escreva um tipo concreto explícito na assinatura"
+
+[diagnostics.E1699]
+message = "um argumento de tipo genérico não pode ser passado em uma posição de parâmetro de tamanho"
+help = "passe um argumento de tamanho em tempo de compilação nesta posição genérica"
+
+[diagnostics.E1700]
+message = "número incorreto de argumentos genéricos"
+help = "forneça um argumento genérico para cada parâmetro genérico declarado"
+
+[diagnostics.E1701]
+message = "a categoria do argumento genérico não corresponde à categoria do parâmetro"
+help = "passe um argumento de tipo, tamanho ou política compatível com o parâmetro genérico"
+
+[diagnostics.E1702]
+message = "o tipo tupla tem formato de argumentos de tipo inválido"
+help = "forneça tipos de elemento válidos para a tupla"
+
+[diagnostics.E1703]
+message = "o tipo `{ratio}` tem formato de argumentos de tipo inválido"
+help = "especifique argumentos de tipo de campo válidos para o tipo `{ratio}`"
+
+[diagnostics.E1704]
+message = "variante de união desconhecida durante o rebaixamento de tipos"
+help = "utilize uma variante declarada no tipo de união de destino"
+
+[diagnostics.E1705]
+message = "expressão de tamanho negativa durante o rebaixamento de tipos"
+help = "utilize uma expressão de tamanho em tempo de compilação não negativa"
+
+[diagnostics.E1706]
+message = "o laço de coordenadas exige um tensor ou coleção de origem"
+help = "forneça o valor de origem cujas coordenadas são iteradas"
+
 [diagnostics.E1707]
 message = "o despacho de política em tempo de compilação exige um domínio de política limitado"
 help = "declare um domínio com escopo no parâmetro de política, como `{via} P ∈ Domain` ou `{via} P ∈ [a, b]`"
@@ -6884,6 +7244,42 @@ help = "declare um domínio com escopo no parâmetro de política, como `{via} P
 message = "o ramo de correspondência de política deve nomear um membro de domínio simples ou `_`"
 help = "escreva um identificador de membro simples (não um caminho qualificado, literal ou vinculação) ou `_`"
 
+[diagnostics.E1709]
+message = "declarações backward conflitantes no mesmo invocável"
+help = "mantenha no máximo uma declaração backward para este invocável"
+
+[diagnostics.E1710]
+message = "a declaração backward exige um invocável diferenciável por AIR"
+help = "marque o invocável para diferenciação por AIR ou remova o atributo backward"
+
+[diagnostics.E1711]
+message = "o atributo backward está sem o nome do invocável de destino"
+help = "forneça o nome em string do invocável backward"
+
+[diagnostics.E1712]
+message = "o atributo backward aceita apenas um argumento"
+help = "remova os argumentos extras do atributo backward"
+
+[diagnostics.E1713]
+message = "o argumento do atributo backward deve ser um literal de string"
+help = "passe o nome do invocável backward como um literal de string entre aspas"
+
+[diagnostics.E1714]
+message = "suspender ou ceder não é permitido dentro de um invocável diferenciável por AIR"
+help = "remova operações de suspensão ou cessão do corpo diferenciado"
+
+[diagnostics.E1715]
+message = "alias de tipo cíclico detectado durante o rebaixamento"
+help = "quebre o ciclo introduzindo um tipo struct ou união nominal"
+
+[diagnostics.E1716]
+message = "a capacidade limitada deve ser uma constante de número natural"
+help = "especifique uma capacidade inteira positiva em tempo de compilação"
+
+[diagnostics.E1717]
+message = "o parâmetro de tipo de forma não pode ser usado diretamente em uma expressão de índice"
+help = "utilize um parâmetro de tamanho ou uma extensão inteira na expressão de índice"
+
 [diagnostics.E1718]
 message = "tamanhos associados de interface ainda não são suportados"
 help = "remova o tamanho associado até que a verificação de conformidade passe a suportá-lo"
@@ -6891,6 +7287,30 @@ help = "remova o tamanho associado até que a verificação de conformidade pass
 [diagnostics.E1719]
 message = "testemunhas de política conflitantes `{existing}` e `{incoming}` para uma única lacuna `{via} _`"
 help = "forneça políticas compatíveis ou escreva uma política explícita; testemunhas conflitantes não podem resolver uma única lacuna `{via} _`"
+
+[diagnostics.E1720]
+message = "não é possível inferir o tipo de união"
+help = "adicione uma anotação de tipo de união explícita"
+
+[diagnostics.E1721]
+message = "a fatia de tensor de kernel exige um slot ou eixo comprovado em {slot}"
+help = "utilize limites de intervalo literais e uma extensão base estática, e indexe a fatia apenas com coordenadas comprovadas"
+
+[diagnostics.E1722]
+message = "tipos incompatíveis"
+help = "dê a ambos os valores um tipo compartilhado, convertendo um explicitamente com `↦` quando apropriado"
+
+[diagnostics.E1723]
+message = "argumento de tamanho negativo"
+help = "utilize um valor não negativo após `{magnitudo}`"
+
+[diagnostics.E1724]
+message = "marcadores de política de borda de tensor são argumentos de tipo, não valores em tempo de execução"
+help = "utilize clamp, reflect ou wrap apenas como argumento de tipo para {limes}"
+
+[diagnostics.E1725]
+message = "a aridade do tipo da expressão não corresponde ao tipo esperado"
+help = "ajuste a expressão para produzir o número esperado de valores"
 
 [diagnostics.E1726]
 message = "o operador {op} exige pelo menos um agregado numérico com forma ({tensor}, {vector} ou {matrix})"
@@ -6912,9 +7332,145 @@ help = "compare dois agregados com forma da mesma família e de formas iguais, o
 message = "os operandos do operador {op} têm tipos de elemento numérico diferentes"
 help = "converta um operando com `↦` para que ambos compartilhem o mesmo tipo de elemento numérico"
 
+[diagnostics.E1731]
+message = "papel de contrato de shader desconhecido"
+help = "utilize um papel de contrato de shader reconhecido"
+
+[diagnostics.E1732]
+message = "construção de código de contrato de shader não compatível"
+help = "reescreva o contrato de shader usando operações compatíveis"
+
+[diagnostics.E1733]
+message = "o argumento do contrato de shader deve ser uma constante em tempo de compilação"
+help = "substitua o argumento por uma expressão constante"
+
+[diagnostics.E1734]
+message = "fatos do contrato de shader conflitantes"
+help = "remova ou concilie as declarações conflitantes do contrato de shader"
+
+[diagnostics.E1735]
+message = "número incorreto de argumentos do contrato de shader"
+help = "passe o número exato de argumentos exigido pelo contrato de shader"
+
+[diagnostics.E1736]
+message = "registro de partição de dispositivo inválido"
+help = "verifique os metadados da partição e as restrições de layout do tensor"
+
+[diagnostics.E1737]
+message = "falha ao serializar o registro de partição de dispositivo"
+help = "verifique se os campos do registro de partição são representáveis no formato de saída"
+
 [diagnostics.E1738]
 message = "edição Faber `{edition}` não suportada"
 help = "defina `edition` como uma de: {accepted}"
+
+[diagnostics.E1739]
+message = "módulo de biblioteca desconhecido na importação do pacote"
+help = "verifique o nome do módulo e confirme se o pacote de biblioteca está instalado"
+
+[diagnostics.E1740]
+message = "o arquivo contém apenas testes e não possui corpo de programa executável"
+help = "execute este arquivo com `faber test` em vez de `faber run` ou `faber build`"
+
+[diagnostics.E1741]
+message = "este recurso de pacote ainda não é compatível"
+help = "utilize uma configuração de pacote ou um alvo compatível para este recurso"
+
+[diagnostics.E1742]
+message = "a superfície CLI de MIR não é compatível com este pacote"
+help = "compile o pacote CLI com um alvo que ofereça suporte à geração de código CLI"
+
+[diagnostics.E1743]
+message = "o rebaixamento para MIR não oferece suporte ao uso de uma fatia de tensor de kernel como valor"
+help = "indexe a fatia de tensor de kernel diretamente em vez de passá-la como valor"
+
+[diagnostics.E1744]
+message = "o rebaixamento para MIR ainda não oferece suporte a esta chamada de método antes do rebaixamento do provedor de runtime"
+help = "reescreva a chamada usando uma operação ou um alvo compatível"
+
+[diagnostics.E1745]
+message = "o emissor Rust não oferece suporte a esta vinculação mutável de conteúdo"
+help = "revincule o conteúdo em uma variável local mutável separada antes de modificá-lo"
+
+[diagnostics.E1746]
+message = "o alvo `{target}` não está compilado nesta compilação do faber"
+help = "execute `faber targets` para listar os alvos habilitados nesta compilação"
+
+[diagnostics.E1747]
+message = "descritor de dispositivo inválido"
+help = "verifique os campos do descritor de dispositivo e as capacidades do alvo"
+
+[diagnostics.E1748]
+message = "violação de ABI na fronteira do dispositivo"
+help = "utilize tipos representáveis no dispositivo na fronteira do kernel entre host e dispositivo"
+
+[diagnostics.E1749]
+message = "operação não permitida dentro de uma região de execução de dispositivo"
+help = "mova operações exclusivas do host ou com efeitos colaterais para fora do kernel de dispositivo"
+
+[diagnostics.E1750]
+message = "o slot de gradiente de registro de treinamento ainda não é compatível"
+help = "utilize um layout de parâmetros compatível para gradientes de treinamento no dispositivo"
+
+[diagnostics.E1751]
+message = "o pacote não contém nenhum programa de dispositivo para executar"
+help = "declare um kernel ou ponto de entrada de dispositivo, ou execute no alvo host"
+
+[diagnostics.E1752]
+message = "a execução multipartição não é compatível neste dispositivo AMD"
+help = "execute com uma única partição ou selecione um dispositivo compatível com partições distribuídas"
+
+[diagnostics.E1753]
+message = "a aplicação analisada está incompleta"
+help = "resolva os erros anteriores de análise do pacote antes de emitir artefatos"
+
+[diagnostics.E1754]
+message = "a assinatura da interface exportada não é representável entre limites de módulo"
+help = "substitua os tipos de parâmetro ou retorno não representáveis por tipos exportados concretos"
+
+[diagnostics.E1755]
+message = "não foi possível resolver o diretório inicial das bibliotecas"
+help = "defina o caminho base das bibliotecas ou instale as bibliotecas necessárias"
+
+[diagnostics.E1756]
+message = "o fragmento de kernel contém efeitos que não podem ser rebaixados"
+help = "mantenha os fragmentos de kernel puros e mova os efeitos colaterais para o chamador no host"
+
+[diagnostics.E1757]
+message = "`--threads` só é compatível no dispositivo CPU"
+help = "selecione `--device cpu` ou omita `--threads`"
+
+[diagnostics.E1758]
+message = "unidade de teste ausente no pacote analisado"
+help = "garanta que o arquivo-fonte de teste esteja incluído na estrutura do pacote"
+
+[diagnostics.E1759]
+message = "o emissor Go não oferece suporte à conversão direta em um contexto falível"
+help = "trate o erro de conversão explicitamente antes de usar o resultado"
+
+[diagnostics.E1760]
+message = "o emissor Go não consegue resolver um valor de tamanho não vinculado"
+help = "passe um valor de tamanho explícito ou monomorfize a chamada genérica"
+
+[diagnostics.E1761]
+message = "o emissor Rust ainda não oferece suporte à conversão de análise tipada tratada"
+help = "analise primeiro em um valor simples e converta explicitamente"
+
+[diagnostics.E1762]
+message = "o rebaixamento paralelo do kernel emitido não está disponível para este alvo"
+help = "utilize um alvo com rebaixamento paralelo de kernel ou execute sequencialmente"
+
+[diagnostics.E1763]
+message = "o alvo de geração de código solicitado não está disponível nesta compilação"
+help = "selecione um alvo de geração de código habilitado ou recompile com o recurso do alvo habilitado"
+
+[diagnostics.E1764]
+message = "falha ao emitir o wrapper de vinculação de biblioteca"
+help = "verifique a declaração de vinculação de biblioteca e a compatibilidade do alvo"
+
+[diagnostics.E1765]
+message = "a construção de alvo ainda não é compatível"
+help = "reescreva a construção com operações compatíveis ou selecione um alvo que a implemente"
 
 [diagnostics.E1766]
 message = "`{donec}` deve preceder `{si}` no cabeçalho de um laço `{itera}`"
@@ -6952,9 +7508,69 @@ help = "use operandos `{copia}<T>` ou `{intervallum}<T>` com `{op}`, ou use `∈
 message = "o operador de inclusão `{op}` exige tipos de operandos compatíveis, esperado `{expected}`, encontrado `{found}`"
 help = "compare dois valores `{copia}` com o mesmo tipo de elemento ou dois valores `{intervallum}` com o mesmo tipo de limite"
 
+[diagnostics.E1775]
+message = "o emissor Swift ainda não oferece suporte a eixos de tamanho apenas de retorno"
+help = "vincule o eixo de tamanho a um parâmetro de entrada ou utilize outro alvo"
+
+[diagnostics.E1776]
+message = "o emissor Swift ainda não oferece suporte a chamadas de função com eixos de tamanho apenas de retorno"
+help = "passe um argumento de tamanho explícito ou vincule o eixo a um parâmetro de entrada"
+
+[diagnostics.E1777]
+message = "o emissor Swift ainda não oferece suporte a argumentos CLI com eixos de tamanho apenas de retorno"
+help = "vincule o eixo de tamanho a um parâmetro de entrada ou utilize outro alvo"
+
+[diagnostics.E1778]
+message = "o emissor Swift ainda não oferece suporte a métodos com eixos de tamanho apenas de retorno"
+help = "vincule o eixo de tamanho a um parâmetro de método ou utilize outro alvo"
+
+[diagnostics.E1779]
+message = "a anotação de lane de kernel está sem um valor de nome de lane"
+help = "forneça um nome de lane em string na anotação de kernel"
+
+[diagnostics.E1780]
+message = "o valor da anotação de lane de kernel deve ser um literal de string"
+help = "escreva o nome da lane de kernel como um literal de string entre aspas"
+
+[diagnostics.E1781]
+message = "configuração de provedor de dispositivo inválida no manifesto do pacote"
+help = "verifique as entradas de provedor de dispositivo em `faber.toml`"
+
+[diagnostics.E1782]
+message = "a configuração de etapas de dispositivo do pacote foi descontinuada"
+help = "remova a seção descontinuada de etapas de dispositivo de `faber.toml`"
+
+[diagnostics.E1783]
+message = "a mesclagem de pacotes Swift encontrou uma colisão de símbolos"
+help = "renomeie o símbolo em colisão ou isole-o em um módulo separado"
+
+[diagnostics.E1784]
+message = "a operação sink-into não é compatível com este alvo ou tipo"
+help = "utilize um buffer de destino explícito ou um tipo sink compatível"
+
+[diagnostics.E1785]
+message = "nome de lane de kernel duplicado colide com outro kernel"
+help = "escolha um nome de lane distinto para cada kernel"
+
+[diagnostics.E1786]
+message = "anotações de lane de kernel conflitantes na mesma declaração"
+help = "especifique no máximo uma anotação de lane por declaração de kernel"
+
+[diagnostics.E1787]
+message = "o nome da lane de kernel não é um identificador válido"
+help = "utilize um identificador ASCII para o nome da lane de kernel"
+
 [diagnostics.E1788]
 message = "uma conversão com parâmetro de política via ilimitado não pode inferir um canal de erro envolvente nem uma lacuna de trap"
 help = "adicione um valor de recuperação `⊥` em linha ou envolva a conversão em um canal de erro `⇥ E` explícito ou `{cape}` tipado"
+
+[diagnostics.E1789]
+message = "não é possível atribuir a um parâmetro de tamanho"
+help = "parâmetros de tamanho são constantes em tempo de compilação; vincule uma variável local mutável em vez disso"
+
+[diagnostics.E1790]
+message = "o literal inteiro está fora do intervalo para a largura de palavra modular"
+help = "utilize um valor dentro do intervalo da largura modular ou converta explicitamente com `↦`"
 
 [diagnostics.E1791]
 message = "uma redução ou varredura com um parâmetro de política `{via}` exige um tipo de resultado esperado explícito"
@@ -7028,6 +7644,90 @@ help = "escreva uma anotação de tipo explícita ou use `{sit} _`"
 message = "membros de união não podem diferir apenas na política ou intervalo de armazenamento de inteiro"
 help = "use larguras distintas ou um único membro inteiro com a política de armazenamento no destino"
 
+[diagnostics.E1809]
+message = "o invocável `{generis}` não pode alocar valores `{family}`"
+help = "utilize escalares, tipos de valor ou coleções limitadas com capacidade estática, ou remova `{generis}`"
+
+[diagnostics.E1810]
+message = "o invocável `{generis}` não pode chamar uma função, método ou clausura não `{generis}`"
+help = "marque o chamado como `{generis}` ou remova `{generis}` do chamador"
+
+[diagnostics.E1811]
+message = "o invocável `{generis}` não pode usar `{captura}` nem formar uma clausura com captura"
+help = "remova `{captura}` e passe os valores capturados como parâmetros, ou remova `{generis}`"
+
+[diagnostics.E1812]
+message = "o invocável `{generis}` não pode ser `{fiet}`"
+help = "remova `{fiet}` ou remova `{generis}` deste invocável"
+
+[diagnostics.E1813]
+message = "{verba} parametrizado espera uma contagem de palavras entre colchetes, recebeu {count}"
+help = "escreva `{verba}[N]` com uma contagem de palavras estática em `1..=2047`"
+
+[diagnostics.E1814]
+message = "{paginae} parametrizado espera uma contagem de páginas entre colchetes, recebeu {count}"
+help = "escreva `{paginae}[N]` com uma contagem de páginas estática em `1..=65535`"
+
+[diagnostics.E1815]
+message = "a sintaxe com colchetes angulares `{form}` foi descontinuada"
+help = "escreva `{replacement}` com colchetes retos"
+
+[diagnostics.E1816]
+message = "a contagem de {verba} parametrizado deve ser estática"
+help = "utilize um literal inteiro, um tamanho estático de módulo ou um genérico de tamanho no escopo"
+
+[diagnostics.E1817]
+message = "a contagem de {paginae} parametrizado deve ser estática"
+help = "utilize um literal inteiro, um tamanho estático de módulo ou um genérico de tamanho no escopo"
+
+[diagnostics.E1820]
+message = "uma promessa falível não pode ser descartada silenciosamente"
+help = "aguarde, retorne ou repasse a promessa"
+
+[diagnostics.E1821]
+message = "a conversão de vinculador de redução não é compatível no alvo {target}"
+help = "execute a conversão no corpo da redução ou selecione um alvo com rebaixamento de conversão de vinculador de redução"
+
+[diagnostics.E1822]
+message = "ⅈ aplica-se apenas a valores binários de ponto flutuante com sinal ou complexos"
+help = "aplique ⅈ a um valor binário de ponto flutuante com sinal ou complexo"
+
+[diagnostics.E1823]
+message = "`{dum}` deve preceder `{si}` no cabeçalho de um laço `{itera}`"
+help = "escreva `{dum} <cond>` antes de `{si} <cond>` no cabeçalho do laço"
+
+[diagnostics.E1824]
+message = "o cabeçalho de um laço `{itera}` permite no máximo uma guarda `{dum}`"
+help = "combine as condições de continuação com `{et}` em uma única cláusula `{dum}`"
+
+[diagnostics.E1825]
+message = "o cabeçalho de um laço `{itera}` não pode combinar `{dum}` e `{donec}`"
+help = "utilize uma guarda de continuação `{dum}` ou uma guarda de parada `{donec}` no cabeçalho do laço"
+
+[diagnostics.E1826]
+message = "`{dum}` não é permitido no cabeçalho de um `{reducta}`"
+help = "reduções não aceitam guarda de continuação `{dum}`; utilize `{si}` para filtrar elementos, ou um `{reducta}` com transporte e `{siste}`"
+
+[diagnostics.E1827]
+message = "`{dum}` não é permitido em um laço `{itera}` multicabeçalho com vírgula"
+help = "utilize laços `{itera}` aninhados ou um cabeçalho `{itera}` de cláusula única (ou `{cum}` sincronizado)"
+
+[diagnostics.E1828]
+message = "`{dum}` não é permitido em um laço `{filum}`"
+help = "remova `{dum}` do laço `{filum}` ou mova a verificação de continuação para um laço sequencial"
+
+[diagnostics.E1829]
+message = "promessas falíveis armazenadas exigem um portador de erro adiado ainda não compatível com MIR"
+help = "aguarde diretamente a chamada assíncrona falível até que o rebaixamento de promessas adiadas esteja disponível"
+
+[diagnostics.E1830]
+message = "o construtor de chamada complexa {form} foi descontinuado"
+help = "utilize {replacement} em vez disso"
+
+[diagnostics.E1831]
+message = "`{word} -...` ambíguo após a palavra matemática prefixa `{word}`"
+help = "escreva `{word}(-...)` para a operação matemática, ou `{word} - ...` com espaços ao redor de `-` para subtração"
+
 [diagnostics.I0001]
 message = "o kernel `{kernel}` executa de forma serializada no dispositivo {device}"
 help = "nenhuma ação necessária; selecione um dispositivo paralelo ou remova dependências seriais para executar as lanes simultaneamente"
@@ -7079,6 +7779,22 @@ help = "declare a localidade com o cabeçalho `+++ locale = \"{detected}\" +++` 
 [diagnostics.W0003]
 message = "o identificador `{identifier}` mistura sistemas de escrita: {scripts}"
 help = "verifique se há caracteres visualmente semelhantes de outro alfabeto; o nome é aceito como escrito"
+
+[diagnostics.W0004]
+message = "o marcador de seção acionou um aviso do formatador"
+help = "normalize o layout do marcador de seção ou suprima este aviso se for intencional"
+
+[diagnostics.W0005]
+message = "a linha da seção base64 excede a largura recomendada"
+help = "quebre as linhas da seção base64 para 76 caracteres ou menos"
+
+[diagnostics.W0006]
+message = "a seção base64 excede o limite de tamanho embutido recomendado"
+help = "mova conteúdos binários grandes para um arquivo externo ou reconheça o limite de tamanho"
+
+[diagnostics.W0007]
+message = "a verificação permissiva rebaixou erros semânticos para avisos"
+help = "corrija os erros semânticos subjacentes antes de compilar ou executar"
 
 [diagnostics.W0008]
 message = "variável não utilizada"
@@ -7312,6 +8028,10 @@ help = "use `console.print(\"…\")`, `console.warn_line(\"…\")` ou `console.r
 message = "prefira `≡` quando os tipos de ambos os operandos já coincidirem"
 help = "use `≡` / `≢` quando ambos os operandos já tiverem o mesmo tipo concreto"
 
+[diagnostics.W0066]
+message = "esta instrução não tem efeito; seu valor é descartado"
+help = "chame-a, vincule seu valor ou remova-a; para escrever uma linha utilize `console.print(\"…\")` ou `console.out ⇇ \"…\\n\"`"
+
 [diagnostics.ERR001]
 message = "arquivo não encontrado"
 help = "Verifique se o caminho existe e está acessível."
@@ -7461,7 +8181,8 @@ message = "falha na potência inteira: expoente negativo"
 help = "Use um expoente não negativo em potências inteiras."
 
 [diagnostics.E1818]
-message = "the indexed tensor axis must be a literal"
+message = "o eixo do tensor indexado deve ser um literal"
+help = "utilize um literal inteiro para o eixo do tensor indexado"
 
 [diagnostics.E1819]
 message = "`{spelling}` foi aposentado como grafia do valor NaN"

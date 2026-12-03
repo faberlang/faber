@@ -452,6 +452,10 @@ upper = "großbuchstabe"
 vacua = "istleer"
 valores = "werte"
 
+[diagnostics.E0001]
+message = "Kernel-Annotation ist nicht an eine Kernel-Deklaration angehängt"
+help = "platziere Kernel-Annotationen direkt über einer Kernel-Deklaration"
+
 [diagnostics.E0002]
 message = "Quellcode-Re-Emission fehlgeschlagen"
 help = "behebe das Problem bei der Quellcode-Re-Emission vor dem Formatieren oder Konvertieren"
@@ -556,6 +560,98 @@ help = "dieses Ziel hat noch keinen Emitter für unbeschränkte Bereichsschleife
 message = "Konvertierungs-Preludes für Reduktionsbinder werden beim MIR-Lowering noch nicht unterstützt"
 help = "dieses Ziel führt noch kein Lowering für Konvertierungen von Reduktionsbindern durch"
 
+[diagnostics.E0028]
+message = "CLI-Codegenerierung wird nur auf dem Rust-Ziel unterstützt"
+help = "kompiliere das CLI-Programm mit dem Rust-Ziel"
+
+[diagnostics.E0029]
+message = "Go-CLI-Exit-Bindung wird nicht unterstützt"
+help = "schreibe die CLI-Exit-Bindung um oder wähle ein Ziel, das sie unterstützt"
+
+[diagnostics.E0030]
+message = "Go-CLI-Exit-Ausdruck wird nicht unterstützt"
+help = "vereinfache den CLI-Exit-Ausdruck oder verwende ein unterstütztes Ziel"
+
+[diagnostics.E0031]
+message = "Go-CLI-Exit-Feld wird nicht unterstützt"
+help = "verwende eine unterstützte CLI-Exit-Feldform oder ein anderes Ziel"
+
+[diagnostics.E0032]
+message = "Go-CLI-Operanden-Standardwert wird nicht unterstützt"
+help = "entferne den nicht unterstützten Operanden-Standardwert oder verwende ein unterstütztes Ziel"
+
+[diagnostics.E0033]
+message = "Go-CLI-Operandentyp wird nicht unterstützt"
+help = "verwende einen vom Go-Ziel unterstützten CLI-Operandentyp"
+
+[diagnostics.E0034]
+message = "Go-CLI-Optionen werden nicht unterstützt"
+help = "schreibe die CLI-Optionen um oder wähle ein Ziel, das sie unterstützt"
+
+[diagnostics.E0035]
+message = "Go-Ziel unterstützt dieses CLI-Konstrukt nicht"
+help = "verwende ein unterstütztes CLI-Konstrukt oder Ziel"
+
+[diagnostics.E0036]
+message = "angefordertes Kompilierungsziel ist nicht verfügbar"
+help = "wähle ein in diesem Compiler-Build aktiviertes Ziel"
+
+[diagnostics.E0037]
+message = "CLI-Lowering erfordert eine Programmdeklaration"
+help = "deklariere ein CLI-Programm vor der Ausgabe von CLI-Code"
+
+[diagnostics.E0038]
+message = "Go-CLI-Lowering erfordert eine Programmdeklaration"
+help = "deklariere ein CLI-Programm vor der Ausgabe von Go-CLI-Code"
+
+[diagnostics.E0039]
+message = "CLI-Exit-Ausdruck wird nicht unterstützt"
+help = "verwende einen unterstützten CLI-Exit-Ausdruck"
+
+[diagnostics.E0040]
+message = "Python-CLI-Exit-Konstrukt wird nicht unterstützt"
+help = "schreibe das CLI-Exit-Konstrukt um oder verwende ein Ziel, das es unterstützt"
+
+[diagnostics.E0041]
+message = "CLI-Operandentyp wird nicht unterstützt"
+help = "verwende einen unterstützten CLI-Operandentyp"
+
+[diagnostics.E0042]
+message = "CLI-Optionstyp wird nicht unterstützt"
+help = "verwende einen unterstützten CLI-Optionstyp"
+
+[diagnostics.E0043]
+message = "AST-Konstrukt ging bei der Quellcode-Re-Emission verloren"
+help = "melde diesen internen Invarianten-Fehler des Formatierers"
+
+[diagnostics.E0044]
+message = "Anzahl der geschriebenen Typformen wich nach der Quellcode-Re-Emission ab"
+help = "melde diesen internen Invarianten-Fehler des Formatierers"
+
+[diagnostics.E0045]
+message = "Zuordnung der geschriebenen Typformen wich nach der Quellcode-Re-Emission ab"
+help = "melde diesen internen Invarianten-Fehler des Formatierers"
+
+[diagnostics.E0046]
+message = "HIR-Bedeutung wich nach der Quellcode-Re-Emission ab"
+help = "melde diesen internen Invarianten-Fehler des Formatierers"
+
+[diagnostics.E0047]
+message = "Strukturprüfung nach der Quellcode-Re-Emission fehlgeschlagen"
+help = "melde diesen internen Invarianten-Fehler des Formatierers"
+
+[diagnostics.E0048]
+message = "Multimenge der Variantenpfad-Schreibweisen wich nach der Quellcode-Re-Emission ab"
+help = "melde diesen internen Invarianten-Fehler des Formatierers"
+
+[diagnostics.E0049]
+message = "erneute Analyse beim Prüfen der Variantenpfad-Schreibweisen fehlgeschlagen"
+help = "melde diesen internen Invarianten-Fehler des Formatierers"
+
+[diagnostics.E0050]
+message = "Definitionstabelle fehlt während der Code-Emission"
+help = "stelle sicher, dass die semantische Analyse vor der Code-Emission abgeschlossen wurde"
+
 [diagnostics.E0051]
 message = "Ausführung auf dem MIR-Interpreter verweigert: {detail}"
 help = "übergib `--device interpreter`, um auf dem MIR-Interpreter auszuführen"
@@ -571,6 +667,34 @@ help = "halte die Analyse des Geschwistermoduls oder der verlinkten Bibliothek �
 [diagnostics.E0054]
 message = "der Import der verlinkten Bibliothek für eine generische AIR-Instanz fehlt"
 help = "stelle die Bibliotheks-Importbindung wieder her, bevor generische AIR-Instanzen geplant werden"
+
+[diagnostics.E0055]
+message = "importiertes Bibliotheksmodul konnte nicht geparst werden"
+help = "behebe die Syntaxfehler im importierten Bibliotheksmodul"
+
+[diagnostics.E0056]
+message = "Parse-Ergebnis enthält keinen Programmbaum"
+help = "behebe vorherige Parse-Fehler vor dem Fortsetzen der Kompilierung"
+
+[diagnostics.E0057]
+message = "semantisches Ergebnis enthält keine Zugriffsfakten"
+help = "behebe vorherige semantische Fehler vor dem Lowering"
+
+[diagnostics.E0058]
+message = "semantisches Ergebnis enthält keine HIR-Ausgabe"
+help = "behebe vorherige semantische Fehler vor der Codegenerierung"
+
+[diagnostics.E0059]
+message = "Quelldatei konnte nicht gelesen werden"
+help = "prüfe, ob der Dateipfad existiert und als UTF-8 lesbar ist"
+
+[diagnostics.E0060]
+message = "Phase zum Laden der Quelle fehlgeschlagen"
+help = "behebe die oben gemeldeten Quelldatei- oder Abschnittsfehler"
+
+[diagnostics.E0061]
+message = "Quelle konnte nicht von der Standardeingabe gelesen werden"
+help = "prüfe, ob die Standardeingabe gültigen UTF-8-Quelltext liefert"
 
 [diagnostics.E0062]
 message = "leeres Regex-Literal"
@@ -667,6 +791,10 @@ help = "setze # nach einer vollständigen Anweisung oder öffnenden geschweiften
 [diagnostics.E0085]
 message = "#-Kommentare dürfen eine Zeile beenden, die eine Anweisung abschließt oder einen Block öffnet"
 help = "platziere den Kommentar nach einer vollständigen Anweisung oder öffnenden geschweiften Klammer; setze ihn nicht in einen unvollständigen Ausdruck"
+
+[diagnostics.E0086]
+message = "Bibliotheks-Sprachpaket konnte nicht geladen werden"
+help = "prüfe, ob die Bibliotheks-Sprachpaketdatei existiert und gültiges TOML enthält"
 
 [diagnostics.E0087]
 message = "Frontmatter-Locale `{locale_id}` ist kein gültiger Locale-Bezeichner; Locale-IDs müssen einfache Verzeichnisnamen sein"
@@ -2123,6 +2251,78 @@ help = "{ex}, {visibilitas}, {nomen}, {ut} oder {omnia} verwenden"
 [diagnostics.E0450]
 message = "Das Importfeld `{field}` ist auf dieser Reader-Oberfläche nicht deklariert"
 help = "`{expected}` für die Reader-Locale dieser Datei verwenden"
+
+[diagnostics.E0451]
+message = "SHA-256-Prüfsumme des base64-Abschnitts stimmt nicht mit der Nutzlast überein"
+help = "berechne die `sha256:`-Prüfsumme für die Nutzlast des base64-Abschnitts neu"
+
+[diagnostics.E0452]
+message = "Kopfzeile des base64-Abschnitts fehlt die `sha256:`-Prüfsumme"
+help = "füge ein `sha256:<hex>`-Prüfsummen-Token zur Abschnittsmarkierung `+++ base64` hinzu"
+
+[diagnostics.E0453]
+message = "Quelldatei beginnt mit einer UTF-8-Byte-Order-Mark"
+help = "speichere die Quelldatei als reines UTF-8 ohne Byte-Order-Mark"
+
+[diagnostics.E0454]
+message = "doppelte Abschnittsmarkierung in der Quelldatei"
+help = "entferne den doppelten `+++`-Abschnitt oder führe ihn zusammen"
+
+[diagnostics.E0455]
+message = "leerer `+++ faber`-Abschnitt"
+help = "füge Quellcode in den `+++ faber`-Abschnitt ein oder entferne den leeren Abschnitt"
+
+[diagnostics.E0456]
+message = "leerer `+++ faber test`-Abschnitt"
+help = "füge Tests in den `+++ faber test`-Abschnitt ein oder entferne den leeren Abschnitt"
+
+[diagnostics.E0457]
+message = "ungültige base64-Nutzlast im Abschnitt"
+help = "stelle sicher, dass der Abschnittsinhalt gültige base64-Daten enthält"
+
+[diagnostics.E0458]
+message = "ungültiger TOML-Frontmatter-Header"
+help = "korrigiere die TOML-Syntax im Frontmatter-Abschnitt"
+
+[diagnostics.E0459]
+message = "fehlerhafte `+++`-Abschnittsmarkierung"
+help = "verwende eine gültige Markierung wie `+++ toml`, `+++ faber` oder `+++ text stdout`"
+
+[diagnostics.E0460]
+message = "Abschnittsmarkierung ist innerhalb eines veralteten `+++`-Headers nicht zulässig"
+help = "schließe den `+++`-Header ab, bevor ein weiterer Abschnitt beginnt"
+
+[diagnostics.E0461]
+message = "mehrteilige Quelldatei enthält keinen `+++ faber`-Abschnitt"
+help = "füge einen `+++ faber`-Abschnitt mit dem Programmquelltext hinzu"
+
+[diagnostics.E0462]
+message = "Quelldatei überschreitet die maximal unterstützte Größe"
+help = "teile die Quelldatei in kleinere Module auf"
+
+[diagnostics.E0463]
+message = "vereinzelte bloße `+++`-Markierung außerhalb eines Headers"
+help = "entferne die bloße `+++`-Zeile oder ersetze sie durch eine benannte Abschnittsmarkierung"
+
+[diagnostics.E0464]
+message = "`+++ toml`-Abschnitt kann nicht durch eine bloße `+++`-Markierung geschlossen werden"
+help = "beginne den nächsten Abschnitt mit einer benannten Markierung wie `+++ faber`"
+
+[diagnostics.E0465]
+message = "`+++ toml`-Header muss in der ersten Zeile stehen"
+help = "verschiebe den `+++ toml`-Abschnitt in Zeile 1 der Datei"
+
+[diagnostics.E0466]
+message = "unbekanntes Stream-Format in der Abschnittsmarkierung"
+help = "verwende eines von `text`, `json`, `jsonl` oder `base64`"
+
+[diagnostics.E0467]
+message = "unbekannter Abschnittsname in der `+++`-Markierung"
+help = "verwende einen erkannten Abschnitt wie `toml`, `faber`, `faber test` oder einen Stream-Abschnitt"
+
+[diagnostics.E0468]
+message = "nicht abgeschlossener veralteter `+++`-Header"
+help = "füge eine schließende `+++`-Zeile hinzu oder wechsle zu `+++ toml` gefolgt von `+++ faber`"
 
 [diagnostics.E0469]
 message = "Der Kommentar steht nicht an einer zulässigen Zuordnungsposition"
@@ -6876,6 +7076,166 @@ help = "begrenzte Puffer sind explizite Werte: binde mit `{copy}`, `{own}` oder 
 message = "Wert eines begrenzten Puffers vom benannten Ort `{name}` kann nicht ohne explizite Übernahme verwendet werden"
 help = "begrenzte Puffer sind explizite Werte: binde mit `{copy}`, `{own}` oder `{de}`"
 
+[diagnostics.E1667]
+message = "Lane-Ausführung erfordert ein MIR-basiertes Ziel"
+help = "kompiliere für die Lane-Ausführung mit einem MIR-basierten Ziel"
+
+[diagnostics.E1668]
+message = "Paketkompilierung muss über `faber` aufgerufen werden"
+help = "verwende die `faber`-CLI, statt die Einzelmodul-Kompilierung für ein Paket aufzurufen"
+
+[diagnostics.E1669]
+message = "Paketkompilierung erfordert einen Dateisystempfad als Eingabe"
+help = "übergib ein Paketverzeichnis oder einen `faber.toml`-Pfad statt der Standardeingabe"
+
+[diagnostics.E1670]
+message = "Union-Variante deklariert ein gemeinsames Union-Feld erneut"
+help = "entferne das doppelte Feld aus der Variante oder benenne es um"
+
+[diagnostics.E1671]
+message = "verschachtelte Spaltendeklarationen sind in einem Schema nicht zulässig"
+help = "deklariere jede Spalte direkt auf der obersten Ebene des Schemas"
+
+[diagnostics.E1672]
+message = "Ausdruck nach dem Zeilenlese-Operator erwartet"
+help = "gib den Eingabequellen-Ausdruck an, aus dem eine Zeile gelesen werden soll"
+
+[diagnostics.E1673]
+message = "nicht abgeschlossene Mitgliederliste der Policy-Domäne"
+help = "schließe die Mitgliederliste der Policy-Domäne mit dem passenden Trennzeichen"
+
+[diagnostics.E1674]
+message = "Bereichsoperator erwartet"
+help = "trenne Bereichsgrenzen durch einen Bereichsoperator"
+
+[diagnostics.E1675]
+message = "unbekannter Reduktionsoperator"
+help = "verwende einen unterstützten Namen für den Reduktionsoperator"
+
+[diagnostics.E1676]
+message = "Ausdruck nach dem Formatierungsoperator erwartet"
+help = "gib den Formatvorlagen-Ausdruck an"
+
+[diagnostics.E1677]
+message = "nicht abgeschlossenes selektives Importmuster"
+help = "schließe die selektive Importliste mit `}`"
+
+[diagnostics.E1678]
+message = "Sortierausdruck erfordert eine Quellsammlung"
+help = "gib die zu sortierende Sammlung an"
+
+[diagnostics.E1679]
+message = "Sortierausdruck erfordert eine Vergleichsklausel"
+help = "füge die Vergleichsklausel hinzu, die die Sortierreihenfolge der Elemente festlegt"
+
+[diagnostics.E1680]
+message = "unbekannte Sortierrichtung"
+help = "verwende eine gültige aufsteigende oder absteigende Sortierrichtung"
+
+[diagnostics.E1681]
+message = "nicht abgeschlossene Elementliste des typisierten Konstruktors"
+help = "schließe die Elementliste des typisierten Konstruktors mit dem passenden Trennzeichen"
+
+[diagnostics.E1682]
+message = "ungültige Felddeklaration innerhalb eines Kernels"
+help = "deklariere nur gültige Kernel-Felder oder verschiebe die Deklaration aus dem Kernel"
+
+[diagnostics.E1683]
+message = "Shape-Arithmetik erfordert eine Konstante aus natürlichen Zahlen"
+help = "verwende eine nicht-negative Ganzzahlkonstante in der Shape-Arithmetik"
+
+[diagnostics.E1684]
+message = "Shape-Bereich erfordert einen Tensor-Shape"
+help = "wende Shape-Bereiche nur auf Tensor-Shape-Ausdrücke an"
+
+[diagnostics.E1685]
+message = "Bindungsname im selektiven Import erwartet"
+help = "benenne das importierte Symbol innerhalb von `{ ... }`"
+
+[diagnostics.E1686]
+message = "fehlender Mitgliedsname im selektiven Import"
+help = "gib den zu importierenden Mitgliedsnamen an"
+
+[diagnostics.E1687]
+message = "Rest-Muster ist in selektiven Importen nicht zulässig"
+help = "liste jedes importierte Symbol explizit auf oder importiere das Modul"
+
+[diagnostics.E1688]
+message = "abschließendes Komma ist in der selektiven Importliste nicht zulässig"
+help = "entferne das abschließende Komma vor `}`"
+
+[diagnostics.E1689]
+message = "Wildcard- und benannte Einträge können in einem selektiven Import nicht gemischt werden"
+help = "verwende entweder einen Wildcard-Import oder eine benannte selektive Importliste"
+
+[diagnostics.E1690]
+message = "Dateischnittstelle konnte nicht importiert werden"
+help = "stelle sicher, dass die importierte Datei fehlerfrei kompiliert wurde und eine gültige Schnittstelle bereitstellt"
+
+[diagnostics.E1691]
+message = "Kernel-Policy-Callback fehlt"
+help = "gib den erforderlichen Kernel-Policy-Callback an"
+
+[diagnostics.E1692]
+message = "selektiver Wildcard-Import wird für Kernels nicht unterstützt"
+help = "importiere jedes Kernel-Symbol explizit beim Namen"
+
+[diagnostics.E1693]
+message = "generisches Größenargument kann nicht an der Position eines Typparameters übergeben werden"
+help = "übergib an dieser generischen Position ein Typargument"
+
+[diagnostics.E1694]
+message = "Typmuster erfordert einen Bindungsnamen"
+help = "füge dem Typmuster einen Bindungsbezeichner hinzu"
+
+[diagnostics.E1695]
+message = "Stelligkeit der Typmuster-Bindung stimmt nicht überein"
+help = "passe die Anzahl der Bindungen an die Nutzlast des abgeglichenen Typs an"
+
+[diagnostics.E1696]
+message = "Regex-Literal kann nicht als Match-Muster verwendet werden"
+help = "binde den Wert und prüfe den regulären Ausdruck stattdessen in einer Guard-Bedingung"
+
+[diagnostics.E1697]
+message = "verschachtelte Zugriffsmarkierungen sind nicht zulässig"
+help = "gib höchstens eine Zugriffsmarkierung pro Typ oder Bindung an"
+
+[diagnostics.E1698]
+message = "Typ-Platzhalter `_` ist in einer Deklarationssignatur nicht zulässig"
+help = "schreibe einen expliziten konkreten Typ in die Signatur"
+
+[diagnostics.E1699]
+message = "generisches Typargument kann nicht an der Position eines Größenparameters übergeben werden"
+help = "übergib an dieser generischen Position ein Größenargument zur Kompilierungszeit"
+
+[diagnostics.E1700]
+message = "falsche Anzahl generischer Argumente"
+help = "gib für jeden deklarierten generischen Parameter genau ein generisches Argument an"
+
+[diagnostics.E1701]
+message = "Art des generischen Arguments stimmt nicht mit der Parameterart überein"
+help = "übergib ein Typ-, Größen- oder Policy-Argument passend zum generischen Parameter"
+
+[diagnostics.E1702]
+message = "Tupeltyp hat eine ungültige Typargument-Struktur"
+help = "gib gültige Elementtypen für das Tupel an"
+
+[diagnostics.E1703]
+message = "`{ratio}`-Typ hat eine ungültige Typargument-Struktur"
+help = "gib gültige Feldtypargumente für den `{ratio}`-Typ an"
+
+[diagnostics.E1704]
+message = "unbekannte Union-Variante während des Typ-Lowerings"
+help = "verwende eine auf dem Ziel-Union-Typ deklarierte Variante"
+
+[diagnostics.E1705]
+message = "negativer Größenausdruck während des Typ-Lowerings"
+help = "verwende einen nicht-negativen Größenausdruck zur Kompilierungszeit"
+
+[diagnostics.E1706]
+message = "Koordinatenschleife erfordert einen Quell-Tensor oder eine Sammlung"
+help = "gib den Quellwert an, über dessen Koordinaten iteriert wird"
+
 [diagnostics.E1707]
 message = "Policy-Dispatch zur Compilezeit erfordert eine begrenzte Policy-Domäne"
 help = "deklariere eine abgegrenzte Domäne am Policy-Parameter, etwa `{via} P ∈ Domain` oder `{via} P ∈ [a, b]`"
@@ -6884,6 +7244,42 @@ help = "deklariere eine abgegrenzte Domäne am Policy-Parameter, etwa `{via} P �
 message = "ein Policy-Match-Zweig muss ein einfaches Domänenmitglied oder `_` benennen"
 help = "schreibe einen einfachen Mitgliedsbezeichner (keinen qualifizierten Pfad, kein Literal und keine Bindung) oder `_`"
 
+[diagnostics.E1709]
+message = "widersprüchliche Backward-Deklarationen auf demselben Callable"
+help = "behalte höchstens eine Backward-Deklaration für dieses Callable"
+
+[diagnostics.E1710]
+message = "Backward-Deklaration erfordert ein AIR-differenzierbares Callable"
+help = "markiere das Callable für AIR-Differenzierung oder entferne das Backward-Attribut"
+
+[diagnostics.E1711]
+message = "Backward-Attribut fehlt der Name des Ziel-Callables"
+help = "gib den Zeichenkettennamen des Backward-Callables an"
+
+[diagnostics.E1712]
+message = "Backward-Attribut akzeptiert nur ein Argument"
+help = "entferne die überzähligen Argumente aus dem Backward-Attribut"
+
+[diagnostics.E1713]
+message = "Argument des Backward-Attributs muss ein Zeichenkettenliteral sein"
+help = "übergib den Namen des Backward-Callables als Zeichenkettenliteral in Anführungszeichen"
+
+[diagnostics.E1714]
+message = "Suspendieren oder Yield ist innerhalb eines AIR-differenzierbaren Callables nicht zulässig"
+help = "entferne Suspend- oder Yield-Operationen aus dem differenzierten Rumpf"
+
+[diagnostics.E1715]
+message = "zyklischer Typalias beim Lowering erkannt"
+help = "brich den Zyklus auf, indem du einen nominalen Struct- oder Union-Typ einführst"
+
+[diagnostics.E1716]
+message = "begrenzte Kapazität muss eine Konstante aus natürlichen Zahlen sein"
+help = "gib eine positive Ganzzahlkapazität zur Kompilierungszeit an"
+
+[diagnostics.E1717]
+message = "Shape-Typparameter kann nicht direkt in einem Indexausdruck verwendet werden"
+help = "verwende einen Größenparameter oder eine Ganzzahlausdehnung im Indexausdruck"
+
 [diagnostics.E1718]
 message = "assoziierte Größen in Schnittstellen werden noch nicht unterstützt"
 help = "entferne die assoziierte Größe, bis die Konformitätsprüfung sie unterstützt"
@@ -6891,6 +7287,30 @@ help = "entferne die assoziierte Größe, bis die Konformitätsprüfung sie unte
 [diagnostics.E1719]
 message = "widersprüchliche Policy-Zeugen `{existing}` und `{incoming}` für ein `{via} _`-Loch"
 help = "gib übereinstimmende Policies an oder schreibe eine explizite Policy; widersprüchliche Zeugen können ein `{via} _`-Loch nicht lösen"
+
+[diagnostics.E1720]
+message = "Union-Typ kann nicht inferiert werden"
+help = "füge eine explizite Union-Typannotation hinzu"
+
+[diagnostics.E1721]
+message = "Kernel-Tensor-Slice erfordert einen nachgewiesenen Slot oder eine nachgewiesene Achse an {slot}"
+help = "verwende literale Bereichsgrenzen und eine statische Basisausdehnung und indiziere den Slice nur mit nachgewiesenen Koordinaten"
+
+[diagnostics.E1722]
+message = "inkompatible Typen"
+help = "gib beiden Werten einen gemeinsamen Typ und konvertiere bei Bedarf einen explizit mit `↦`"
+
+[diagnostics.E1723]
+message = "negatives Größenargument"
+help = "verwende einen nicht-negativen Wert nach `{magnitudo}`"
+
+[diagnostics.E1724]
+message = "Tensor-Randrichtlinien-Markierungen sind Typargumente, keine Laufzeitwerte"
+help = "verwende clamp, reflect oder wrap nur als Typargument für {limes}"
+
+[diagnostics.E1725]
+message = "Stelligkeit des Ausdruckstyps stimmt nicht mit dem erwarteten Typ überein"
+help = "passe den Ausdruck so an, dass er die erwartete Anzahl von Werten liefert"
 
 [diagnostics.E1726]
 message = "Operator {op} erfordert mindestens ein geformtes numerisches Aggregat ({tensor}, {vector} oder {matrix})"
@@ -6912,9 +7332,145 @@ help = "vergleiche zwei geformte Aggregate derselben Familie mit gleicher Form o
 message = "Operanden des Operators {op} haben unterschiedliche numerische Elementtypen"
 help = "konvertiere einen Operanden mit `↦`, damit beide Operanden denselben numerischen Elementtyp teilen"
 
+[diagnostics.E1731]
+message = "unbekannte Shader-Contract-Rolle"
+help = "verwende eine erkannte Shader-Contract-Rolle"
+
+[diagnostics.E1732]
+message = "nicht unterstütztes Codekonstrukt im Shader-Contract"
+help = "schreibe den Shader-Contract mit unterstützten Operationen um"
+
+[diagnostics.E1733]
+message = "Argument des Shader-Contracts muss eine Konstante zur Kompilierungszeit sein"
+help = "ersetze das Argument durch einen konstanten Ausdruck"
+
+[diagnostics.E1734]
+message = "widersprüchliche Shader-Contract-Fakten"
+help = "entferne oder vereinheitliche die widersprüchlichen Shader-Contract-Deklarationen"
+
+[diagnostics.E1735]
+message = "falsche Anzahl von Shader-Contract-Argumenten"
+help = "übergib genau die vom Shader-Contract geforderte Anzahl an Argumenten"
+
+[diagnostics.E1736]
+message = "ungültiger Gerätepartitions-Datensatz"
+help = "prüfe die Partitionsmetadaten und die Beschränkungen des Tensor-Layouts"
+
+[diagnostics.E1737]
+message = "Gerätepartitions-Datensatz konnte nicht serialisiert werden"
+help = "prüfe, ob die Felder des Partitionsdatensatzes im Ausgabeformat darstellbar sind"
+
 [diagnostics.E1738]
 message = "nicht unterstützte Faber-Edition `{edition}`"
 help = "setze `edition` auf einen der folgenden Werte: {accepted}"
+
+[diagnostics.E1739]
+message = "unbekanntes Bibliotheksmodul im Paketimport"
+help = "prüfe den Modulnamen und stelle sicher, dass das Bibliothekspaket installiert ist"
+
+[diagnostics.E1740]
+message = "Datei enthält nur Tests und keinen ausführbaren Programmrumpf"
+help = "führe diese Datei mit `faber test` statt mit `faber run` oder `faber build` aus"
+
+[diagnostics.E1741]
+message = "Paketfunktion wird noch nicht unterstützt"
+help = "verwende für diese Funktion eine unterstützte Paketkonfiguration oder ein unterstütztes Ziel"
+
+[diagnostics.E1742]
+message = "MIR-CLI-Oberfläche wird für dieses Paket nicht unterstützt"
+help = "baue das CLI-Paket mit einem Ziel, das CLI-Codegenerierung unterstützt"
+
+[diagnostics.E1743]
+message = "MIR-Lowering unterstützt die Verwendung eines Kernel-Tensor-Slices als Wert nicht"
+help = "indiziere den Kernel-Tensor-Slice direkt, statt ihn als Wert zu übergeben"
+
+[diagnostics.E1744]
+message = "MIR-Lowering unterstützt diesen Methodenaufruf vor dem Laufzeit-Provider-Lowering noch nicht"
+help = "schreibe den Aufruf mit einer unterstützten Operation oder einem anderen Ziel um"
+
+[diagnostics.E1745]
+message = "Rust-Emitter unterstützt diese veränderliche Nutzlastbindung nicht"
+help = "binde die Nutzlast zunächst an eine separate veränderliche lokale Variable, bevor du sie veränderst"
+
+[diagnostics.E1746]
+message = "Ziel `{target}` ist nicht in diesen faber-Build einkompiliert"
+help = "führe `faber targets` aus, um die in diesem Build aktivierten Ziele aufzulisten"
+
+[diagnostics.E1747]
+message = "ungültiger Gerätedeskriptor"
+help = "prüfe die Felder des Gerätedeskriptors und die Ziel-Fähigkeiten"
+
+[diagnostics.E1748]
+message = "ABI-Verletzung an der Gerätegrenze"
+help = "verwende über die Host-/Geräte-Kernel-Grenze hinweg gerätedarstellbare Typen"
+
+[diagnostics.E1749]
+message = "Operation ist innerhalb eines Geräteausführungsbereichs nicht zulässig"
+help = "verschiebe Host-exklusive oder seiteneffektbehaftete Operationen aus dem Geräte-Kernel heraus"
+
+[diagnostics.E1750]
+message = "Gradienten-Slot im Trainingsdatensatz wird noch nicht unterstützt"
+help = "verwende ein unterstütztes Parameterlayout für Geräte-Trainingsgradienten"
+
+[diagnostics.E1751]
+message = "Paket enthält kein ausführbares Geräteprogramm"
+help = "deklariere einen Kernel oder Geräteeinstiegspunkt oder führe auf dem Host-Ziel aus"
+
+[diagnostics.E1752]
+message = "Multi-Partitions-Ausführung wird auf diesem AMD-Gerät nicht unterstützt"
+help = "führe mit einer einzelnen Partition aus oder wähle ein Gerät, das übergreifende Partitionen unterstützt"
+
+[diagnostics.E1753]
+message = "analysierte Anwendung ist unvollständig"
+help = "behebe vorherige Paketanalyse-Fehler vor der Ausgabe von Artefakten"
+
+[diagnostics.E1754]
+message = "exportierte Schnittstellensignatur ist über Modulgrenzen hinweg nicht darstellbar"
+help = "ersetze nicht darstellbare Parameter- oder Rückgabetypen durch konkrete exportierte Typen"
+
+[diagnostics.E1755]
+message = "Basisverzeichnis der Bibliothek konnte nicht aufgelöst werden"
+help = "setze den Bibliothekspfad oder installiere die erforderlichen Bibliotheken"
+
+[diagnostics.E1756]
+message = "Kernel-Fragment enthält Effekte, die nicht gelowert werden können"
+help = "halte Kernel-Fragmente rein und verschiebe Seiteneffekte in den Host-Aufrufer"
+
+[diagnostics.E1757]
+message = "`--threads` wird nur auf dem CPU-Gerät unterstützt"
+help = "wähle `--device cpu` oder lasse `--threads` weg"
+
+[diagnostics.E1758]
+message = "Testeinheit fehlt im analysierten Paket"
+help = "stelle sicher, dass die Testquelldatei im Paketlayout enthalten ist"
+
+[diagnostics.E1759]
+message = "Go-Emitter unterstützt keine bloße Konvertierung in einem fehlbaren Kontext"
+help = "behandle den Konvertierungsfehler explizit, bevor du das Ergebnis verwendest"
+
+[diagnostics.E1760]
+message = "Go-Emitter kann ungebundenen Größenwert nicht auflösen"
+help = "übergib einen expliziten Größenwert oder monomorphisiere den generischen Aufruf"
+
+[diagnostics.E1761]
+message = "Rust-Emitter unterstützt typisierte behandelte Parse-Konvertierung noch nicht"
+help = "parse zuerst in einen einfachen Wert und konvertiere dann explizit"
+
+[diagnostics.E1762]
+message = "paralleles Kernel-Lowering bei der Emission ist für dieses Ziel nicht verfügbar"
+help = "verwende ein Ziel mit parallelem Kernel-Lowering oder führe sequenziell aus"
+
+[diagnostics.E1763]
+message = "angefordertes Codegen-Ziel ist in diesem Build nicht verfügbar"
+help = "wähle ein aktiviertes Codegen-Ziel oder baue mit aktiviertem Ziel-Feature neu"
+
+[diagnostics.E1764]
+message = "Wrapper für Bibliotheksbindung konnte nicht emittiert werden"
+help = "prüfe die Deklaration der Bibliotheksbindung und die Zielkompatibilität"
+
+[diagnostics.E1765]
+message = "Zielkonstrukt wird noch nicht unterstützt"
+help = "schreibe das Konstrukt mit unterstützten Operationen um oder wähle ein Ziel, das es implementiert"
 
 [diagnostics.E1766]
 message = "`{donec}` muss in einem `{itera}`-Schleifenkopf vor `{si}` stehen"
@@ -6952,9 +7508,69 @@ help = "verwende `{copia}<T>`- oder `{intervallum}<T>`-Operanden mit `{op}` oder
 message = "Inklusionsoperator `{op}` erfordert übereinstimmende Operandentypen, erwartet `{expected}`, gefunden `{found}`"
 help = "vergleiche zwei `{copia}`-Werte mit demselben Elementtyp oder zwei `{intervallum}`-Werte mit demselben Grenztyp"
 
+[diagnostics.E1775]
+message = "Swift-Emitter unterstützt reine Rückgabe-Größenachsen noch nicht"
+help = "binde die Größenachse an einen Eingabeparameter oder verwende ein anderes Ziel"
+
+[diagnostics.E1776]
+message = "Swift-Emitter unterstützt den Aufruf von Funktionen mit reinen Rückgabe-Größenachsen noch nicht"
+help = "übergib ein explizites Größenargument oder binde die Achse an einen Eingabeparameter"
+
+[diagnostics.E1777]
+message = "Swift-Emitter unterstützt CLI-Argumente mit reinen Rückgabe-Größenachsen noch nicht"
+help = "binde die Größenachse an einen Eingabeparameter oder verwende ein anderes Ziel"
+
+[diagnostics.E1778]
+message = "Swift-Emitter unterstützt Methoden mit reinen Rückgabe-Größenachsen noch nicht"
+help = "binde die Größenachse an einen Methodenparameter oder verwende ein anderes Ziel"
+
+[diagnostics.E1779]
+message = "Kernel-Lane-Annotation fehlt ein Lane-Namenswert"
+help = "gib einen Zeichenketten-Lane-Namen an der Kernel-Annotation an"
+
+[diagnostics.E1780]
+message = "Wert der Kernel-Lane-Annotation muss ein Zeichenkettenliteral sein"
+help = "schreibe den Kernel-Lane-Namen als Zeichenkettenliteral in Anführungszeichen"
+
+[diagnostics.E1781]
+message = "ungültige Geräteprovider-Konfiguration im Paketmanifest"
+help = "prüfe die Geräteprovider-Einträge in `faber.toml`"
+
+[diagnostics.E1782]
+message = "Konfiguration der Paket-Geräteschritte wurde eingestellt"
+help = "entferne den eingestellten Abschnitt für Geräteschritte aus `faber.toml`"
+
+[diagnostics.E1783]
+message = "Swift-Paketzusammenführung stieß auf eine Symbolkollision"
+help = "benenne das kollidierende Symbol um oder isoliere es in einem separaten Modul"
+
+[diagnostics.E1784]
+message = "Sink-into-Operation wird für dieses Ziel oder diesen Typ nicht unterstützt"
+help = "verwende einen expliziten Zielpuffer oder einen unterstützten Sink-Typ"
+
+[diagnostics.E1785]
+message = "doppelter Kernel-Lane-Name kollidiert mit einem anderen Kernel"
+help = "wähle für jeden Kernel einen eindeutigen Lane-Namen"
+
+[diagnostics.E1786]
+message = "widersprüchliche Kernel-Lane-Annotationen auf derselben Deklaration"
+help = "gib höchstens eine Lane-Annotation pro Kernel-Deklaration an"
+
+[diagnostics.E1787]
+message = "Kernel-Lane-Name ist kein gültiger Bezeichner"
+help = "verwende einen ASCII-Bezeichner für den Kernel-Lane-Namen"
+
 [diagnostics.E1788]
 message = "eine Konvertierung mit einem unbegrenzten `{via}`-Policy-Parameter kann keinen umschließenden Fehlerkanal oder kein Trap-Loch ableiten"
 help = "füge einen Inline-Wiederherstellungswert `⊥` hinzu oder umschließe die Konvertierung mit einem expliziten `⇥ E`- oder typisierten `{cape}`-Fehlerkanal"
+
+[diagnostics.E1789]
+message = "einem Größenparameter kann nichts zugewiesen werden"
+help = "Größenparameter sind Konstanten zur Kompilierungszeit; binde stattdessen eine veränderliche lokale Variable"
+
+[diagnostics.E1790]
+message = "Ganzzahlliteral liegt außerhalb des Bereichs für die modulare Wortbreite"
+help = "verwende einen Wert innerhalb des modularen Breitenbereichs oder konvertiere explizit mit `↦`"
 
 [diagnostics.E1791]
 message = "eine Reduktion oder ein Scan mit einem `{via}`-Policy-Parameter erfordert einen explizit erwarteten Ergebnistyp"
@@ -7028,6 +7644,90 @@ help = "schreibe eine explizite Typannotation oder verwende `{sit} _`"
 message = "Unionsmitglieder dürfen sich nicht nur in der Integer-Speicher-Policy oder dem Wertebereich unterscheiden"
 help = "verwende unterschiedliche Breiten oder ein einzelnes Ganzzahlmitglied mit der Speicher-Policy am Ziel"
 
+[diagnostics.E1809]
+message = "`{generis}`-Callable kann keine `{family}`-Werte allozieren"
+help = "verwende Skalare, Werttypen oder begrenzte Sammlungen mit statischer Kapazität oder entferne `{generis}`"
+
+[diagnostics.E1810]
+message = "`{generis}`-Callable kann keine Funktion, Methode oder Closure ohne `{generis}` aufrufen"
+help = "markiere das aufgerufene Ziel als `{generis}` oder entferne `{generis}` vom Aufrufer"
+
+[diagnostics.E1811]
+message = "`{generis}`-Callable darf `{captura}` nicht verwenden oder eine erfassende Closure bilden"
+help = "entferne `{captura}` und übergib erfasste Werte als Parameter oder entferne `{generis}`"
+
+[diagnostics.E1812]
+message = "`{generis}`-Callable darf nicht `{fiet}` sein"
+help = "entferne `{fiet}` oder entferne `{generis}` von diesem Callable"
+
+[diagnostics.E1813]
+message = "parametrisiertes {verba} erwartet eine Wortanzahl in eckigen Klammern, erhalten: {count}"
+help = "schreibe `{verba}[N]` mit einer statischen Wortanzahl in `1..=2047`"
+
+[diagnostics.E1814]
+message = "parametrisiertes {paginae} erwartet eine Seitenanzahl in eckigen Klammern, erhalten: {count}"
+help = "schreibe `{paginae}[N]` mit einer statischen Seitenanzahl in `1..=65535`"
+
+[diagnostics.E1815]
+message = "Spitzklammern-Syntax `{form}` wurde eingestellt"
+help = "schreibe `{replacement}` mit eckigen Klammern"
+
+[diagnostics.E1816]
+message = "Anzahl für parametrisiertes {verba} muss statisch sein"
+help = "verwende ein Ganzzahlliteral, eine statische Modulgröße oder ein im Gültigkeitsbereich liegendes Größen-Generic"
+
+[diagnostics.E1817]
+message = "Anzahl für parametrisiertes {paginae} muss statisch sein"
+help = "verwende ein Ganzzahlliteral, eine statische Modulgröße oder ein im Gültigkeitsbereich liegendes Größen-Generic"
+
+[diagnostics.E1820]
+message = "ein fehlschlagbares Promise darf nicht stillschweigend verworfen werden"
+help = "erwarte das Promise mit await, gib es zurück oder leite es weiter"
+
+[diagnostics.E1821]
+message = "Reduktionsbinder-Konvertierung wird auf dem Ziel {target} nicht unterstützt"
+help = "führe die Konvertierung im Reduktionsrumpf aus oder wähle ein Ziel mit Lowering für Reduktionsbinder-Konvertierung"
+
+[diagnostics.E1822]
+message = "ⅈ gilt nur für vorzeichenbehaftete binäre Gleitkomma- oder komplexe Werte"
+help = "wende ⅈ auf einen vorzeichenbehafteten binären Gleitkomma- oder komplexen Wert an"
+
+[diagnostics.E1823]
+message = "`{dum}` muss in einem `{itera}`-Schleifenkopf vor `{si}` stehen"
+help = "schreibe `{dum} <cond>` vor `{si} <cond>` im Schleifenkopf"
+
+[diagnostics.E1824]
+message = "ein `{itera}`-Schleifenkopf erlaubt höchstens eine `{dum}`-Wächterklausel"
+help = "kombiniere Fortsetzungsbedingungen mit `{et}` in einer einzigen `{dum}`-Klausel"
+
+[diagnostics.E1825]
+message = "ein `{itera}`-Schleifenkopf darf `{dum}` und `{donec}` nicht kombinieren"
+help = "verwende entweder eine `{dum}`-Fortsetzungsklausel oder eine `{donec}`-Abbruchklausel im Schleifenkopf"
+
+[diagnostics.E1826]
+message = "`{dum}` ist in einem `{reducta}`-Kopf nicht zulässig"
+help = "Reduktionen akzeptieren keine `{dum}`-Fortsetzungsklausel; verwende `{si}` zum Filtern von Elementen oder ein mitgeführtes `{reducta}` mit `{siste}`"
+
+[diagnostics.E1827]
+message = "`{dum}` ist in einer kommagetrennten Mehrkopf-`{itera}`-Schleife nicht zulässig"
+help = "verwende verschachtelte `{itera}`-Schleifen oder einen einteiligen `{itera}`- (bzw. Gleichschritt-`{cum}`-)Kopf"
+
+[diagnostics.E1828]
+message = "`{dum}` ist in einer `{filum}`-Schleife nicht zulässig"
+help = "entferne `{dum}` aus der `{filum}`-Schleife oder verschiebe die Fortsetzungsprüfung in eine sequenzielle Schleife"
+
+[diagnostics.E1829]
+message = "gespeicherte fehlschlagbare Promises erfordern einen Träger für verzögerte Fehler, der von MIR noch nicht unterstützt wird"
+help = "warte den fehlschlagbaren asynchronen Aufruf direkt ab, bis das Lowering für verzögerte Promises verfügbar ist"
+
+[diagnostics.E1830]
+message = "komplexer Aufrufkonstruktor {form} wurde eingestellt"
+help = "verwende stattdessen {replacement}"
+
+[diagnostics.E1831]
+message = "mehrdeutiges `{word} -...` nach Präfix-Mathewort `{word}`"
+help = "schreibe `{word}(-...)` für die mathematische Operation oder `{word} - ...` mit Leerzeichen um `-` für Subtraktion"
+
 [diagnostics.I0001]
 message = "Kernel `{kernel}` läuft serialisiert auf dem Gerät {device}"
 help = "keine Maßnahme erforderlich; wähle ein paralleles Gerät oder entferne serielle Abhängigkeiten, um Lanes nebenläufig auszuführen"
@@ -7079,6 +7779,22 @@ help = "deklariere die Locale mit Frontmatter `+++ locale = \"{detected}\" +++` 
 [diagnostics.W0003]
 message = "Bezeichner `{identifier}` mischt Schriften: {scripts}"
 help = "prüfe auf ähnlich aussehende Zeichen aus einem anderen Alphabet; der Name wird so wie geschrieben akzeptiert"
+
+[diagnostics.W0004]
+message = "Abschnittsmarkierung hat eine Formatierer-Warnung ausgelöst"
+help = "normalisiere die Darstellung der Abschnittsmarkierung oder unterdrücke diese Warnung, falls beabsichtigt"
+
+[diagnostics.W0005]
+message = "Zeile im base64-Abschnitt überschreitet die empfohlene Breite"
+help = "brich Zeilen im base64-Abschnitt auf höchstens 76 Zeichen um"
+
+[diagnostics.W0006]
+message = "base64-Abschnitt überschreitet die empfohlene Inline-Größenbegrenzung"
+help = "lagere große binäre Nutzdaten in eine externe Datei aus oder bestätige die Größenbegrenzung"
+
+[diagnostics.W0007]
+message = "permissive Prüfung hat semantische Fehler zu Warnungen herabgestuft"
+help = "behebe die zugrunde liegenden semantischen Fehler vor dem Bauen oder Ausführen"
 
 [diagnostics.W0008]
 message = "ungenutzte Variable"
@@ -7312,6 +8028,10 @@ help = "verwende stattdessen `console.print(\"…\")`, `console.warn_line(\"…\
 message = "bevorzuge `≡`, wenn beide Operandentypen bereits übereinstimmen"
 help = "verwende `≡` / `≢`, wenn beide Operanden bereits denselben konkreten Typ haben"
 
+[diagnostics.W0066]
+message = "diese Anweisung hat keine Wirkung; ihr Wert wird verworfen"
+help = "rufe sie auf, binde ihren Wert oder entferne sie; zum Schreiben einer Zeile verwende `console.print(\"…\")` oder `console.out ⇇ \"…\\n\"`"
+
 [diagnostics.ERR001]
 message = "Datei nicht gefunden"
 help = "Prüfe, ob der Pfad existiert und zugänglich ist."
@@ -7461,7 +8181,8 @@ message = "Ganzzahlpotenz fehlgeschlagen: negativer Exponent"
 help = "Verwende bei Ganzzahlpotenzen einen nicht-negativen Exponenten."
 
 [diagnostics.E1818]
-message = "the indexed tensor axis must be a literal"
+message = "die indizierte Tensor-Achse muss ein Literal sein"
+help = "verwende ein Ganzzahlliteral für die indizierte Tensor-Achse"
 
 [diagnostics.E1819]
 message = "`{spelling}` ist als Schreibweise für den NaN-Wert veraltet"

@@ -279,6 +279,10 @@ erratum = "sai_lầm"
 meus = "gửi"
 tuus = "nhận"
 
+[diagnostics.E0001]
+message = "chú thích kernel không được gắn với khai báo kernel nào"
+help = "hãy đặt các chú thích kernel ngay phía trên khai báo kernel"
+
 [diagnostics.E0002]
 message = "phát lại mã nguồn thất bại"
 help = "hãy khắc phục lỗi phát lại mã nguồn trước khi định dạng hoặc chuyển đổi"
@@ -383,6 +387,98 @@ help = "đích này chưa có bộ phát mã cho vòng lặp phạm vi không gi
 message = "bước hạ bậc MIR chưa hỗ trợ phần mở đầu chuyển đổi biến ràng buộc rút gọn"
 help = "đích này chưa hạ bậc chuyển đổi biến ràng buộc rút gọn"
 
+[diagnostics.E0028]
+message = "sinh mã CLI chỉ được hỗ trợ trên đích Rust"
+help = "hãy biên dịch chương trình CLI với đích Rust"
+
+[diagnostics.E0029]
+message = "ràng buộc thoát CLI của Go không được hỗ trợ"
+help = "hãy viết lại ràng buộc thoát CLI hoặc chọn đích hỗ trợ nó"
+
+[diagnostics.E0030]
+message = "biểu thức thoát CLI của Go không được hỗ trợ"
+help = "hãy đơn giản hóa biểu thức thoát CLI hoặc dùng đích được hỗ trợ"
+
+[diagnostics.E0031]
+message = "trường thoát CLI của Go không được hỗ trợ"
+help = "hãy dùng dạng trường thoát CLI hoặc đích được hỗ trợ"
+
+[diagnostics.E0032]
+message = "giá trị mặc định cho toán hạng CLI của Go không được hỗ trợ"
+help = "hãy xóa giá trị mặc định không được hỗ trợ của toán hạng hoặc dùng đích được hỗ trợ"
+
+[diagnostics.E0033]
+message = "kiểu toán hạng CLI của Go không được hỗ trợ"
+help = "hãy dùng kiểu toán hạng CLI được đích Go hỗ trợ"
+
+[diagnostics.E0034]
+message = "tùy chọn CLI của Go không được hỗ trợ"
+help = "hãy viết lại các tùy chọn CLI hoặc chọn đích hỗ trợ chúng"
+
+[diagnostics.E0035]
+message = "đích Go không hỗ trợ cấu trúc CLI này"
+help = "hãy dùng cấu trúc CLI hoặc đích được hỗ trợ"
+
+[diagnostics.E0036]
+message = "đích biên dịch được yêu cầu không khả dụng"
+help = "hãy chọn đích đã được bật trong bản dựng trình biên dịch này"
+
+[diagnostics.E0037]
+message = "hạ bậc CLI đòi hỏi phải có khai báo chương trình"
+help = "hãy khai báo chương trình CLI trước khi phát mã CLI"
+
+[diagnostics.E0038]
+message = "hạ bậc CLI của Go đòi hỏi phải có khai báo chương trình"
+help = "hãy khai báo chương trình CLI trước khi phát mã CLI của Go"
+
+[diagnostics.E0039]
+message = "biểu thức thoát CLI không được hỗ trợ"
+help = "hãy dùng biểu thức thoát CLI được hỗ trợ"
+
+[diagnostics.E0040]
+message = "cấu trúc thoát CLI của Python không được hỗ trợ"
+help = "hãy viết lại cấu trúc thoát CLI hoặc dùng đích hỗ trợ nó"
+
+[diagnostics.E0041]
+message = "kiểu toán hạng CLI không được hỗ trợ"
+help = "hãy dùng kiểu toán hạng CLI được hỗ trợ"
+
+[diagnostics.E0042]
+message = "kiểu tùy chọn CLI không được hỗ trợ"
+help = "hãy dùng kiểu tùy chọn CLI được hỗ trợ"
+
+[diagnostics.E0043]
+message = "cấu trúc AST đã bị rơi mất trong quá trình phát lại mã nguồn"
+help = "hãy báo cáo lỗi vi phạm bất biến nội bộ của trình định dạng này"
+
+[diagnostics.E0044]
+message = "số lượng dạng kiểu được tác giả viết đã sai lệch sau khi phát lại mã nguồn"
+help = "hãy báo cáo lỗi vi phạm bất biến nội bộ của trình định dạng này"
+
+[diagnostics.E0045]
+message = "bản đồ dạng kiểu được tác giả viết đã sai lệch sau khi phát lại mã nguồn"
+help = "hãy báo cáo lỗi vi phạm bất biến nội bộ của trình định dạng này"
+
+[diagnostics.E0046]
+message = "ngữ nghĩa HIR đã sai lệch sau khi phát lại mã nguồn"
+help = "hãy báo cáo lỗi vi phạm bất biến nội bộ của trình định dạng này"
+
+[diagnostics.E0047]
+message = "kiểm tra cấu trúc thất bại sau khi phát lại mã nguồn"
+help = "hãy báo cáo lỗi vi phạm bất biến nội bộ của trình định dạng này"
+
+[diagnostics.E0048]
+message = "đa tập hợp cách viết đường dẫn biến thể đã sai lệch sau khi phát lại mã nguồn"
+help = "hãy báo cáo lỗi vi phạm bất biến nội bộ của trình định dạng này"
+
+[diagnostics.E0049]
+message = "phân tích lại thất bại khi xác minh cách viết đường dẫn biến thể"
+help = "hãy báo cáo lỗi vi phạm bất biến nội bộ của trình định dạng này"
+
+[diagnostics.E0050]
+message = "thiếu bảng định nghĩa trong quá trình phát mã"
+help = "hãy đảm bảo quá trình phân tích ngữ nghĩa đã hoàn tất trước khi chạy phát mã"
+
 [diagnostics.E0051]
 message = "từ chối chạy trên trình thông dịch MIR: {detail}"
 help = "hãy truyền `--device interpreter` để chạy trên trình thông dịch MIR"
@@ -398,6 +494,34 @@ help = "hãy giữ sẵn kết quả phân tích của mô-đun cùng cấp ho�
 [diagnostics.E0054]
 message = "thiếu lệnh nhập thư viện liên kết cho thực thể AIR tổng quát"
 help = "hãy khôi phục ràng buộc nhập thư viện trước khi lập kế hoạch các thực thể AIR tổng quát"
+
+[diagnostics.E0055]
+message = "phân tích cú pháp mô-đun thư viện được nhập thất bại"
+help = "hãy sửa các lỗi cú pháp trong mô-đun thư viện được nhập"
+
+[diagnostics.E0056]
+message = "kết quả phân tích cú pháp bị thiếu cây chương trình"
+help = "hãy khắc phục các lỗi phân tích cú pháp trước đó rồi mới tiếp tục biên dịch"
+
+[diagnostics.E0057]
+message = "kết quả ngữ nghĩa bị thiếu thông tin truy cập"
+help = "hãy khắc phục các lỗi ngữ nghĩa trước đó rồi mới hạ bậc"
+
+[diagnostics.E0058]
+message = "kết quả ngữ nghĩa bị thiếu đầu ra HIR"
+help = "hãy khắc phục các lỗi ngữ nghĩa trước đó rồi mới sinh mã"
+
+[diagnostics.E0059]
+message = "đọc tệp mã nguồn thất bại"
+help = "hãy kiểm tra đường dẫn tệp có tồn tại và đọc được dưới dạng UTF-8"
+
+[diagnostics.E0060]
+message = "giai đoạn nạp mã nguồn thất bại"
+help = "hãy sửa các lỗi tệp mã nguồn hoặc lỗi phần được báo cáo ở trên"
+
+[diagnostics.E0061]
+message = "đọc mã nguồn từ đầu vào chuẩn thất bại"
+help = "hãy kiểm tra đầu vào chuẩn có cung cấp văn bản mã nguồn UTF-8 hợp lệ"
 
 [diagnostics.E0062]
 message = "literal regex rỗng"
@@ -494,6 +618,10 @@ help = "hãy đặt # sau một câu lệnh hoàn chỉnh hoặc dấu ngoặc n
 [diagnostics.E0085]
 message = "chú thích # có thể kết thúc một dòng kết thúc câu lệnh hoặc mở một khối"
 help = "hãy đặt chú thích sau một câu lệnh hoàn chỉnh hoặc dấu ngoặc nhọn mở; đừng đặt nó bên trong một biểu thức chưa hoàn tất"
+
+[diagnostics.E0086]
+message = "nạp gói bản địa hóa thư viện thất bại"
+help = "hãy kiểm tra tệp gói bản địa hóa thư viện có tồn tại và chứa TOML hợp lệ"
 
 [diagnostics.E0087]
 message = "locale `{locale_id}` trong frontmatter không phải định danh locale hợp lệ; mã locale phải là tên thư mục đơn giản"
@@ -1950,6 +2078,78 @@ help = "hãy dùng {ex}, {visibilitas}, {nomen}, {ut}, hoặc {omnia}"
 [diagnostics.E0450]
 message = "trường nhập `{field}` không được khai báo trên bề mặt đọc này"
 help = "hãy dùng `{expected}` cho ngôn ngữ đọc của tệp này"
+
+[diagnostics.E0451]
+message = "mã băm SHA-256 của phần base64 không khớp với dữ liệu"
+help = "hãy tính lại mã băm `sha256:` cho dữ liệu của phần base64"
+
+[diagnostics.E0452]
+message = "tiêu đề phần base64 bị thiếu mã băm `sha256:`"
+help = "hãy thêm token mã băm `sha256:<hex>` vào dấu đánh dấu phần `+++ base64`"
+
+[diagnostics.E0453]
+message = "tệp mã nguồn bắt đầu bằng dấu thứ tự byte UTF-8"
+help = "hãy lưu tệp mã nguồn ở định dạng UTF-8 thuần không có dấu thứ tự byte"
+
+[diagnostics.E0454]
+message = "trùng lặp dấu đánh dấu phần trong tệp mã nguồn"
+help = "hãy xóa hoặc gộp phần `+++` bị trùng"
+
+[diagnostics.E0455]
+message = "phần `+++ faber` bị rỗng"
+help = "hãy thêm mã nguồn vào bên trong phần `+++ faber` hoặc xóa phần rỗng đó"
+
+[diagnostics.E0456]
+message = "phần `+++ faber test` bị rỗng"
+help = "hãy thêm kiểm thử vào bên trong phần `+++ faber test` hoặc xóa phần rỗng đó"
+
+[diagnostics.E0457]
+message = "dữ liệu base64 không hợp lệ trong phần"
+help = "hãy đảm bảo phần thân chứa dữ liệu base64 hợp lệ"
+
+[diagnostics.E0458]
+message = "tiêu đề frontmatter TOML không hợp lệ"
+help = "hãy sửa cú pháp TOML bên trong phần frontmatter"
+
+[diagnostics.E0459]
+message = "dấu đánh dấu phần `+++` sai định dạng"
+help = "hãy dùng dấu đánh dấu hợp lệ chẳng hạn như `+++ toml`, `+++ faber`, hoặc `+++ text stdout`"
+
+[diagnostics.E0460]
+message = "không cho phép dấu đánh dấu phần bên trong tiêu đề `+++` kiểu cũ"
+help = "hãy đóng tiêu đề `+++` trước khi bắt đầu một phần khác"
+
+[diagnostics.E0461]
+message = "tệp mã nguồn nhiều phần bị thiếu phần `+++ faber`"
+help = "hãy thêm một phần `+++ faber` chứa mã nguồn chương trình"
+
+[diagnostics.E0462]
+message = "tệp mã nguồn vượt quá kích thước tối đa được hỗ trợ"
+help = "hãy tách tệp mã nguồn thành các mô-đun nhỏ hơn"
+
+[diagnostics.E0463]
+message = "dấu `+++` đứng đơn lẻ bị thừa ngoài tiêu đề"
+help = "hãy xóa dòng `+++` đơn lẻ hoặc thay bằng dấu đánh dấu phần có tên"
+
+[diagnostics.E0464]
+message = "không thể đóng phần `+++ toml` bằng dấu `+++` đơn lẻ"
+help = "hãy bắt đầu phần tiếp theo bằng dấu đánh dấu có tên chẳng hạn như `+++ faber`"
+
+[diagnostics.E0465]
+message = "tiêu đề `+++ toml` phải xuất hiện ở dòng đầu tiên"
+help = "hãy chuyển phần `+++ toml` lên dòng 1 của tệp"
+
+[diagnostics.E0466]
+message = "định dạng luồng không xác định trong dấu đánh dấu phần"
+help = "hãy dùng một trong các định dạng `text`, `json`, `jsonl`, hoặc `base64`"
+
+[diagnostics.E0467]
+message = "tên phần không xác định trong dấu đánh dấu `+++`"
+help = "hãy dùng tên phần hợp lệ như `toml`, `faber`, `faber test`, hoặc một phần luồng"
+
+[diagnostics.E0468]
+message = "tiêu đề `+++` kiểu cũ chưa được đóng"
+help = "hãy thêm dòng `+++` đóng hoặc chuyển sang dùng `+++ toml` theo sau bởi `+++ faber`"
 
 [diagnostics.E0469]
 message = "chú thích không nằm ở vị trí gắn kết hợp lệ"
@@ -6703,6 +6903,166 @@ help = "bộ đệm giới hạn là giá trị tường minh: hãy ràng buộc
 message = "không thể dùng giá trị bộ đệm giới hạn từ vị trí có tên `{name}` mà không thu nhận tường minh"
 help = "bộ đệm giới hạn là giá trị tường minh: hãy ràng buộc bằng `{copy}`, `{own}`, hoặc `{de}`"
 
+[diagnostics.E1667]
+message = "thực thi lane đòi hỏi đích dựa trên MIR"
+help = "hãy biên dịch với đích dựa trên MIR để thực thi lane"
+
+[diagnostics.E1668]
+message = "biên dịch gói phải được gọi thông qua `faber`"
+help = "hãy dùng CLI `faber` thay vì gọi biên dịch đơn mô-đun trên một gói"
+
+[diagnostics.E1669]
+message = "biên dịch gói đòi hỏi đầu vào là đường dẫn hệ thống tệp"
+help = "hãy truyền đường dẫn thư mục gói hoặc `faber.toml` thay cho đầu vào chuẩn"
+
+[diagnostics.E1670]
+message = "biến thể union khai báo lại một trường chung của union"
+help = "hãy xóa trường bị trùng khỏi biến thể hoặc đổi tên nó"
+
+[diagnostics.E1671]
+message = "không cho phép khai báo cột lồng nhau trong lược đồ"
+help = "hãy khai báo từng cột trực tiếp ở cấp cao nhất của lược đồ"
+
+[diagnostics.E1672]
+message = "kỳ vọng một biểu thức sau toán tử đọc dòng"
+help = "hãy cung cấp biểu thức nguồn đầu vào để đọc dòng từ đó"
+
+[diagnostics.E1673]
+message = "danh sách thành viên miền chính sách chưa được đóng"
+help = "hãy đóng danh sách thành viên miền chính sách bằng dấu phân cách khớp"
+
+[diagnostics.E1674]
+message = "kỳ vọng một toán tử dải"
+help = "hãy ngăn cách hai cận của dải bằng toán tử dải"
+
+[diagnostics.E1675]
+message = "toán tử rút gọn không xác định"
+help = "hãy dùng tên toán tử rút gọn được hỗ trợ"
+
+[diagnostics.E1676]
+message = "kỳ vọng một biểu thức sau toán tử định dạng"
+help = "hãy cung cấp biểu thức mẫu định dạng"
+
+[diagnostics.E1677]
+message = "mẫu nhập có chọn lọc chưa được đóng"
+help = "hãy đóng danh sách nhập có chọn lọc bằng `}`"
+
+[diagnostics.E1678]
+message = "biểu thức sắp xếp đòi hỏi một tập hợp nguồn"
+help = "hãy cung cấp tập hợp cần sắp xếp"
+
+[diagnostics.E1679]
+message = "biểu thức sắp xếp đòi hỏi mệnh đề so sánh"
+help = "hãy thêm mệnh đề so sánh chỉ định thứ tự các phần tử"
+
+[diagnostics.E1680]
+message = "hướng sắp xếp không xác định"
+help = "hãy dùng hướng sắp xếp tăng dần hoặc giảm dần hợp lệ"
+
+[diagnostics.E1681]
+message = "danh sách phần tử hàm tạo định kiểu chưa được đóng"
+help = "hãy đóng danh sách phần tử hàm tạo định kiểu bằng dấu phân cách khớp"
+
+[diagnostics.E1682]
+message = "khai báo trường không hợp lệ bên trong kernel"
+help = "hãy chỉ khai báo các trường kernel hợp lệ hoặc chuyển khai báo ra ngoài kernel"
+
+[diagnostics.E1683]
+message = "phép toán hình dạng đòi hỏi hằng số tự nhiên"
+help = "hãy dùng hằng số nguyên không âm trong phép toán hình dạng"
+
+[diagnostics.E1684]
+message = "dải hình dạng đòi hỏi một hình dạng tensor"
+help = "hãy chỉ áp dụng dải hình dạng cho các biểu thức hình dạng tensor"
+
+[diagnostics.E1685]
+message = "kỳ vọng một tên ràng buộc trong phần nhập có chọn lọc"
+help = "hãy đặt tên ký hiệu được nhập bên trong `{ ... }`"
+
+[diagnostics.E1686]
+message = "thiếu tên thành viên trong phần nhập có chọn lọc"
+help = "hãy chỉ định tên thành viên cần nhập"
+
+[diagnostics.E1687]
+message = "không cho phép mẫu phần còn lại trong phần nhập có chọn lọc"
+help = "hãy liệt kê tường minh từng ký hiệu được nhập hoặc nhập cả mô-đun"
+
+[diagnostics.E1688]
+message = "không cho phép dấu phẩy cuối trong danh sách nhập có chọn lọc"
+help = "hãy xóa dấu phẩy cuối trước `}`"
+
+[diagnostics.E1689]
+message = "không thể trộn lẫn mục ký tự đại diện và mục có tên trong phần nhập có chọn lọc"
+help = "hãy dùng nhập ký tự đại diện hoặc danh sách nhập có chọn lọc theo tên"
+
+[diagnostics.E1690]
+message = "nhập giao diện tệp thất bại"
+help = "hãy đảm bảo tệp được nhập biên dịch sạch và cung cấp giao diện hợp lệ"
+
+[diagnostics.E1691]
+message = "thiếu hàm gọi lại chính sách của kernel"
+help = "hãy cung cấp hàm gọi lại chính sách kernel bắt buộc"
+
+[diagnostics.E1692]
+message = "nhập có chọn lọc bằng ký tự đại diện không được hỗ trợ cho kernel"
+help = "hãy nhập tường minh từng ký hiệu kernel theo tên"
+
+[diagnostics.E1693]
+message = "không thể truyền đối số kích thước tổng quát vào vị trí tham số kiểu"
+help = "hãy truyền đối số kiểu vào vị trí tổng quát này"
+
+[diagnostics.E1694]
+message = "mẫu kiểu đòi hỏi một tên ràng buộc"
+help = "hãy thêm định danh ràng buộc vào mẫu kiểu"
+
+[diagnostics.E1695]
+message = "số lượng ràng buộc của mẫu kiểu không khớp"
+help = "hãy khớp số lượng ràng buộc với dữ liệu tải của kiểu được khớp"
+
+[diagnostics.E1696]
+message = "không thể dùng biểu thức chính quy hằng trực tiếp làm mẫu khớp"
+help = "hãy ràng buộc giá trị và kiểm tra biểu thức chính quy trong biểu thức bảo vệ để thay thế"
+
+[diagnostics.E1697]
+message = "không cho phép các dấu đánh dấu truy cập lồng nhau"
+help = "hãy chỉ định tối đa một dấu đánh dấu truy cập trên một kiểu hoặc ràng buộc"
+
+[diagnostics.E1698]
+message = "không cho phép lỗ kiểu `_` trong chữ ký khai báo"
+help = "hãy viết kiểu cụ thể tường minh trong chữ ký"
+
+[diagnostics.E1699]
+message = "không thể truyền đối số kiểu tổng quát vào vị trí tham số kích thước"
+help = "hãy truyền đối số kích thước lúc biên dịch vào vị trí tổng quát này"
+
+[diagnostics.E1700]
+message = "sai số lượng đối số tổng quát"
+help = "hãy cung cấp một đối số tổng quát cho mỗi tham số tổng quát đã khai báo"
+
+[diagnostics.E1701]
+message = "loại đối số tổng quát không khớp với loại tham số"
+help = "hãy truyền đối số kiểu, kích thước, hoặc chính sách khớp với tham số tổng quát"
+
+[diagnostics.E1702]
+message = "kiểu tuple có cấu trúc đối số kiểu không hợp lệ"
+help = "hãy cung cấp các kiểu phần tử hợp lệ cho tuple"
+
+[diagnostics.E1703]
+message = "kiểu `{ratio}` có cấu trúc đối số kiểu không hợp lệ"
+help = "hãy chỉ định các đối số kiểu trường hợp lệ cho kiểu `{ratio}`"
+
+[diagnostics.E1704]
+message = "biến thể union không xác định trong quá trình hạ bậc kiểu"
+help = "hãy dùng biến thể đã khai báo trên kiểu union đích"
+
+[diagnostics.E1705]
+message = "biểu thức kích thước âm trong quá trình hạ bậc kiểu"
+help = "hãy dùng biểu thức kích thước không âm tại thời điểm biên dịch"
+
+[diagnostics.E1706]
+message = "vòng lặp tọa độ đòi hỏi tensor hoặc tập hợp nguồn"
+help = "hãy cung cấp giá trị nguồn mà các tọa độ của nó được lặp qua"
+
 [diagnostics.E1707]
 message = "điều phối chính sách tại thời điểm biên dịch đòi hỏi một miền chính sách giới hạn"
 help = "khai báo một miền có phạm vi trên tham số chính sách, chẳng hạn `{via} P ∈ Domain` hoặc `{via} P ∈ [a, b]`"
@@ -6711,6 +7071,42 @@ help = "khai báo một miền có phạm vi trên tham số chính sách, chẳ
 message = "nhánh khớp chính sách phải nêu tên một thành viên miền trần hoặc `_`"
 help = "viết một định danh thành viên trần (không phải đường dẫn có định danh, hằng nguyên thủy hay ràng buộc) hoặc `_`"
 
+[diagnostics.E1709]
+message = "xung đột các khai báo lan truyền ngược trên cùng một đối tượng khả gọi"
+help = "hãy giữ tối đa một khai báo lan truyền ngược cho đối tượng khả gọi này"
+
+[diagnostics.E1710]
+message = "khai báo lan truyền ngược đòi hỏi đối tượng khả gọi có thể vi phân bằng AIR"
+help = "hãy đánh dấu đối tượng khả gọi để vi phân bằng AIR hoặc xóa thuộc tính lan truyền ngược"
+
+[diagnostics.E1711]
+message = "thuộc tính lan truyền ngược bị thiếu tên đối tượng khả gọi đích"
+help = "hãy cung cấp chuỗi tên của đối tượng khả gọi lan truyền ngược"
+
+[diagnostics.E1712]
+message = "thuộc tính lan truyền ngược chỉ nhận một đối số"
+help = "hãy xóa các đối số thừa khỏi thuộc tính lan truyền ngược"
+
+[diagnostics.E1713]
+message = "đối số thuộc tính lan truyền ngược phải là chuỗi hằng"
+help = "hãy truyền tên đối tượng khả gọi lan truyền ngược dưới dạng chuỗi hằng nằm trong dấu ngoặc kép"
+
+[diagnostics.E1714]
+message = "không cho phép tạm dừng hoặc nhường quyền bên trong đối tượng khả gọi có thể vi phân bằng AIR"
+help = "hãy loại bỏ các thao tác tạm dừng hoặc nhường quyền khỏi phần thân được vi phân"
+
+[diagnostics.E1715]
+message = "phát hiện bí danh kiểu vòng lặp trong quá trình hạ bậc"
+help = "hãy phá vỡ vòng lặp bằng cách đưa vào kiểu struct hoặc union có tên"
+
+[diagnostics.E1716]
+message = "dung lượng giới hạn phải là hằng số tự nhiên"
+help = "hãy chỉ định dung lượng số nguyên dương tại thời điểm biên dịch"
+
+[diagnostics.E1717]
+message = "không thể dùng trực tiếp tham số kiểu hình dạng trong biểu thức chỉ mục"
+help = "hãy dùng tham số kích thước hoặc độ dài nguyên trong biểu thức chỉ mục"
+
 [diagnostics.E1718]
 message = "kích thước liên kết trong giao diện chưa được hỗ trợ"
 help = "hãy bỏ kích thước liên kết cho đến khi bộ kiểm tra tuân thủ hỗ trợ nó"
@@ -6718,6 +7114,30 @@ help = "hãy bỏ kích thước liên kết cho đến khi bộ kiểm tra tuâ
 [diagnostics.E1719]
 message = "các chứng nhân chính sách `{existing}` và `{incoming}` xung đột cho cùng một lỗ trống `{via} _`"
 help = "cung cấp các chính sách khớp nhau hoặc viết một chính sách tường minh; các chứng nhân xung đột không thể giải cho một lỗ trống `{via} _`"
+
+[diagnostics.E1720]
+message = "không thể suy diễn kiểu union"
+help = "hãy thêm chú thích kiểu union tường minh"
+
+[diagnostics.E1721]
+message = "lát cắt tensor của kernel đòi hỏi khe hoặc trục đã được chứng minh tại {slot}"
+help = "hãy dùng cận dải hằng và độ dài cơ sở tĩnh, đồng thời chỉ đánh chỉ mục lát cắt bằng các tọa độ đã được chứng minh"
+
+[diagnostics.E1722]
+message = "các kiểu không tương thích"
+help = "hãy gán cho cả hai giá trị một kiểu chung, chuyển đổi tường minh một giá trị bằng `↦` khi thích hợp"
+
+[diagnostics.E1723]
+message = "đối số kích thước âm"
+help = "hãy dùng giá trị không âm sau `{magnitudo}`"
+
+[diagnostics.E1724]
+message = "các dấu đánh dấu chính sách biên của tensor là đối số kiểu, không phải giá trị lúc chạy"
+help = "hãy chỉ dùng clamp, reflect, hoặc wrap làm đối số kiểu cho {limes}"
+
+[diagnostics.E1725]
+message = "số chiều kiểu của biểu thức không khớp với kiểu kỳ vọng"
+help = "hãy điều chỉnh biểu thức để tạo ra đúng số lượng giá trị kỳ vọng"
 
 [diagnostics.E1726]
 message = "toán tử {op} đòi hỏi ít nhất một cấu trúc số có hình dạng ({tensor}, {vector}, hoặc {matrix})"
@@ -6739,9 +7159,145 @@ help = "so sánh hai cấu trúc có hình dạng cùng họ với hình dạng 
 message = "các toán hạng của toán tử {op} có kiểu phần tử số khác nhau"
 help = "chuyển đổi một toán hạng bằng `↦` để cả hai toán hạng có cùng kiểu phần tử số"
 
+[diagnostics.E1731]
+message = "vai trò hợp đồng shader không xác định"
+help = "hãy dùng vai trò hợp đồng shader được nhận dạng"
+
+[diagnostics.E1732]
+message = "cấu trúc mã hợp đồng shader không được hỗ trợ"
+help = "hãy viết lại hợp đồng shader bằng các phép toán được hỗ trợ"
+
+[diagnostics.E1733]
+message = "đối số hợp đồng shader phải là hằng số tại thời điểm biên dịch"
+help = "hãy thay thế đối số bằng một biểu thức hằng"
+
+[diagnostics.E1734]
+message = "xung đột dữ kiện hợp đồng shader"
+help = "hãy xóa hoặc dung hòa các khai báo hợp đồng shader bị xung đột"
+
+[diagnostics.E1735]
+message = "sai số lượng đối số hợp đồng shader"
+help = "hãy truyền đúng số lượng đối số theo yêu cầu của hợp đồng shader"
+
+[diagnostics.E1736]
+message = "bản ghi phân vùng thiết bị không hợp lệ"
+help = "hãy kiểm tra siêu dữ liệu phân vùng và các ràng buộc bố cục tensor"
+
+[diagnostics.E1737]
+message = "tuần tự hóa bản ghi phân vùng thiết bị thất bại"
+help = "hãy kiểm tra các trường của bản ghi phân vùng có biểu diễn được ở định dạng đầu ra hay không"
+
 [diagnostics.E1738]
 message = "phiên bản Faber `{edition}` không được hỗ trợ"
 help = "đặt `edition` thành một trong các giá trị: {accepted}"
+
+[diagnostics.E1739]
+message = "mô-đun thư viện không xác định trong phần nhập gói"
+help = "hãy kiểm tra tên mô-đun và đảm bảo gói thư viện đã được cài đặt"
+
+[diagnostics.E1740]
+message = "tệp chỉ chứa kiểm thử và không có phần thân chương trình có thể chạy"
+help = "hãy chạy tệp này bằng `faber test` thay vì `faber run` hoặc `faber build`"
+
+[diagnostics.E1741]
+message = "tính năng gói hiện chưa được hỗ trợ"
+help = "hãy dùng cấu hình gói hoặc đích được hỗ trợ cho tính năng này"
+
+[diagnostics.E1742]
+message = "bề mặt CLI của MIR không được hỗ trợ cho gói này"
+help = "hãy dựng gói CLI với đích hỗ trợ sinh mã CLI"
+
+[diagnostics.E1743]
+message = "hạ bậc MIR không hỗ trợ dùng lát cắt tensor của kernel như một giá trị"
+help = "hãy đánh chỉ mục lát cắt tensor của kernel trực tiếp thay vì truyền nó như một giá trị"
+
+[diagnostics.E1744]
+message = "hạ bậc MIR hiện chưa hỗ trợ lệnh gọi phương thức này trước khi hạ bậc nhà cung cấp runtime"
+help = "hãy viết lại lệnh gọi bằng phép toán hoặc đích được hỗ trợ"
+
+[diagnostics.E1745]
+message = "trình phát mã Rust không hỗ trợ ràng buộc dữ liệu tải khả biến này"
+help = "hãy ràng buộc lại dữ liệu tải vào một biến cục bộ khả biến riêng trước khi sửa đổi nó"
+
+[diagnostics.E1746]
+message = "đích `{target}` chưa được biên dịch vào bản dựng faber này"
+help = "hãy chạy `faber targets` để liệt kê các đích được bật trong bản dựng này"
+
+[diagnostics.E1747]
+message = "bộ mô tả thiết bị không hợp lệ"
+help = "hãy kiểm tra các trường của bộ mô tả thiết bị và khả năng của đích"
+
+[diagnostics.E1748]
+message = "vi phạm ABI tại ranh giới thiết bị"
+help = "hãy dùng các kiểu biểu diễn được trên thiết bị qua ranh giới kernel giữa host và thiết bị"
+
+[diagnostics.E1749]
+message = "không cho phép thực hiện thao tác này bên trong vùng thực thi trên thiết bị"
+help = "hãy đưa các thao tác chỉ dành cho host hoặc gây tác dụng phụ ra ngoài kernel thiết bị"
+
+[diagnostics.E1750]
+message = "khe gradient của bản ghi huấn luyện hiện chưa được hỗ trợ"
+help = "hãy dùng bố cục tham số được hỗ trợ cho gradient huấn luyện trên thiết bị"
+
+[diagnostics.E1751]
+message = "gói không chứa chương trình thiết bị nào để chạy"
+help = "hãy khai báo một kernel hoặc điểm vào của thiết bị, hoặc chạy trên đích host"
+
+[diagnostics.E1752]
+message = "thực thi đa phân vùng không được hỗ trợ trên thiết bị AMD này"
+help = "hãy chạy với một phân vùng duy nhất hoặc chọn thiết bị hỗ trợ phân vùng trải rộng"
+
+[diagnostics.E1753]
+message = "ứng dụng đã phân tích chưa hoàn chỉnh"
+help = "hãy khắc phục các lỗi phân tích gói trước đó rồi mới phát ra tạo phẩm"
+
+[diagnostics.E1754]
+message = "chữ ký giao diện được xuất không thể biểu diễn qua ranh giới mô-đun"
+help = "hãy thay thế các kiểu tham số hoặc giá trị trả về không biểu diễn được bằng các kiểu được xuất cụ thể"
+
+[diagnostics.E1755]
+message = "không thể phân giải thư mục gốc của thư viện"
+help = "hãy đặt đường dẫn thư mục gốc thư viện hoặc cài đặt các thư viện cần thiết"
+
+[diagnostics.E1756]
+message = "đoạn kernel chứa các hiệu ứng không thể hạ bậc"
+help = "hãy giữ các đoạn kernel thuần túy và chuyển tác dụng phụ sang bên gọi trên host"
+
+[diagnostics.E1757]
+message = "`--threads` chỉ được hỗ trợ trên thiết bị CPU"
+help = "hãy chọn `--device cpu` hoặc bỏ `--threads`"
+
+[diagnostics.E1758]
+message = "đơn vị kiểm thử bị thiếu trong gói đã phân tích"
+help = "hãy đảm bảo tệp mã nguồn kiểm thử nằm trong bố cục của gói"
+
+[diagnostics.E1759]
+message = "trình phát mã Go không hỗ trợ chuyển đổi trần trong ngữ cảnh có thể lỗi"
+help = "hãy xử lý lỗi chuyển đổi một cách tường minh trước khi dùng kết quả"
+
+[diagnostics.E1760]
+message = "trình phát mã Go không thể phân giải giá trị kích thước chưa được ràng buộc"
+help = "hãy truyền giá trị kích thước tường minh hoặc đơn hình hóa lời gọi tổng quát"
+
+[diagnostics.E1761]
+message = "trình phát mã Rust hiện chưa hỗ trợ chuyển đổi phân tích định kiểu có xử lý lỗi"
+help = "hãy phân tích thành giá trị thuần trước rồi chuyển đổi tường minh"
+
+[diagnostics.E1762]
+message = "hạ bậc song song cho kernel được phát ra không khả dụng trên đích này"
+help = "hãy dùng đích hỗ trợ hạ bậc kernel song song hoặc chạy tuần tự"
+
+[diagnostics.E1763]
+message = "đích sinh mã được yêu cầu không khả dụng trong bản dựng này"
+help = "hãy chọn đích sinh mã đã bật hoặc dựng lại với tính năng đích được bật"
+
+[diagnostics.E1764]
+message = "phát lớp bọc liên kết thư viện thất bại"
+help = "hãy kiểm tra khai báo liên kết thư viện và tính tương thích của đích"
+
+[diagnostics.E1765]
+message = "cấu trúc đích hiện chưa được hỗ trợ"
+help = "hãy viết lại cấu trúc bằng các phép toán được hỗ trợ hoặc chọn đích có cài đặt nó"
 
 [diagnostics.E1766]
 message = "`{donec}` phải đứng trước `{si}` trong phần đầu vòng lặp `{itera}`"
@@ -6779,9 +7335,69 @@ help = "dùng toán hạng `{copia}<T>` hoặc `{intervallum}<T>` với `{op}`, 
 message = "toán tử bao hàm `{op}` đòi hỏi kiểu toán hạng khớp nhau, kỳ vọng `{expected}`, nhưng gặp `{found}`"
 help = "so sánh hai giá trị `{copia}` có cùng kiểu phần tử hoặc hai giá trị `{intervallum}` có cùng kiểu cận"
 
+[diagnostics.E1775]
+message = "trình phát mã Swift hiện chưa hỗ trợ các trục kích thước chỉ có ở giá trị trả về"
+help = "hãy ràng buộc trục kích thước với một tham số đầu vào hoặc dùng đích khác"
+
+[diagnostics.E1776]
+message = "trình phát mã Swift hiện chưa hỗ trợ gọi hàm có trục kích thước chỉ có ở giá trị trả về"
+help = "hãy truyền đối số kích thước tường minh hoặc ràng buộc trục với tham số đầu vào"
+
+[diagnostics.E1777]
+message = "trình phát mã Swift hiện chưa hỗ trợ đối số CLI có trục kích thước chỉ có ở giá trị trả về"
+help = "hãy ràng buộc trục kích thước với một tham số đầu vào hoặc dùng đích khác"
+
+[diagnostics.E1778]
+message = "trình phát mã Swift hiện chưa hỗ trợ phương thức có trục kích thước chỉ có ở giá trị trả về"
+help = "hãy ràng buộc trục kích thước với một tham số phương thức hoặc dùng đích khác"
+
+[diagnostics.E1779]
+message = "chú thích lane của kernel bị thiếu giá trị tên lane"
+help = "hãy cung cấp tên lane dạng chuỗi trên chú thích kernel"
+
+[diagnostics.E1780]
+message = "giá trị chú thích lane của kernel phải là chuỗi hằng"
+help = "hãy viết tên lane của kernel dưới dạng chuỗi hằng nằm trong dấu ngoặc kép"
+
+[diagnostics.E1781]
+message = "cấu hình nhà cung cấp thiết bị không hợp lệ trong tệp kê khai gói"
+help = "hãy kiểm tra các mục nhà cung cấp thiết bị trong `faber.toml`"
+
+[diagnostics.E1782]
+message = "cấu hình các bước thiết bị của gói đã bị loại bỏ"
+help = "hãy xóa phần các bước thiết bị đã bị loại bỏ khỏi `faber.toml`"
+
+[diagnostics.E1783]
+message = "quá trình gộp gói Swift gặp xung đột ký hiệu"
+help = "hãy đổi tên ký hiệu bị xung đột hoặc tách nó sang một mô-đun riêng"
+
+[diagnostics.E1784]
+message = "thao tác ghi vào đích nhận không được hỗ trợ cho đích hoặc kiểu này"
+help = "hãy dùng bộ đệm đích tường minh hoặc kiểu đích nhận được hỗ trợ"
+
+[diagnostics.E1785]
+message = "tên lane kernel bị trùng và xung đột với một kernel khác"
+help = "hãy chọn tên lane riêng biệt cho mỗi kernel"
+
+[diagnostics.E1786]
+message = "xung đột các chú thích lane kernel trên cùng một khai báo"
+help = "hãy chỉ định tối đa một chú thích lane cho mỗi khai báo kernel"
+
+[diagnostics.E1787]
+message = "tên lane kernel không phải là định danh hợp lệ"
+help = "hãy dùng định danh ASCII cho tên lane kernel"
+
 [diagnostics.E1788]
 message = "phép chuyển đổi với tham số chính sách `{via}` không giới hạn không thể suy ra kênh lỗi bao quanh hay lỗ bẫy"
 help = "thêm giá trị khôi phục `⊥` nội tuyến hoặc đặt phép chuyển đổi trong kênh lỗi `⇥ E` hay `{cape}` có kiểu tường minh"
+
+[diagnostics.E1789]
+message = "không thể gán cho tham số kích thước"
+help = "tham số kích thước là hằng số tại thời điểm biên dịch; hãy ràng buộc một biến cục bộ khả biến để thay thế"
+
+[diagnostics.E1790]
+message = "hằng số nguyên nằm ngoài phạm vi của độ rộng từ mô-đun"
+help = "hãy dùng giá trị trong phạm vi độ rộng mô-đun hoặc chuyển đổi tường minh bằng `↦`"
 
 [diagnostics.E1791]
 message = "phép rút gọn hoặc quét với tham số chính sách `{via}` đòi hỏi kiểu kết quả kỳ vọng tường minh"
@@ -6855,6 +7471,90 @@ help = "hãy viết chú thích kiểu tường minh hoặc dùng `{sit} _`"
 message = "các thành viên của union không thể chỉ khác nhau ở chính sách lưu trữ hoặc phạm vi số nguyên"
 help = "hãy dùng các độ rộng khác nhau hoặc một thành viên số nguyên duy nhất kèm chính sách lưu trữ tại đích lưu"
 
+[diagnostics.E1809]
+message = "đối tượng khả gọi `{generis}` không thể cấp phát các giá trị `{family}`"
+help = "hãy dùng vô hướng, kiểu giá trị, hoặc tập hợp giới hạn có dung lượng tĩnh, hoặc bỏ `{generis}`"
+
+[diagnostics.E1810]
+message = "đối tượng khả gọi `{generis}` không thể gọi hàm, phương thức, hoặc closure không có `{generis}`"
+help = "hãy đánh dấu hàm được gọi là `{generis}` hoặc bỏ `{generis}` khỏi bên gọi"
+
+[diagnostics.E1811]
+message = "đối tượng khả gọi `{generis}` không thể dùng `{captura}` hoặc tạo closure có bắt biến"
+help = "hãy bỏ `{captura}` và truyền các giá trị được bắt qua tham số, hoặc bỏ `{generis}`"
+
+[diagnostics.E1812]
+message = "đối tượng khả gọi `{generis}` không thể là `{fiet}`"
+help = "hãy bỏ `{fiet}` hoặc bỏ `{generis}` khỏi đối tượng khả gọi này"
+
+[diagnostics.E1813]
+message = "{verba} có tham số kỳ vọng một số lượng từ trong ngoặc vuông, nhưng nhận {count}"
+help = "hãy viết `{verba}[N]` với một số lượng từ tĩnh trong `1..=2047`"
+
+[diagnostics.E1814]
+message = "{paginae} có tham số kỳ vọng một số lượng trang trong ngoặc vuông, nhưng nhận {count}"
+help = "hãy viết `{paginae}[N]` với một số lượng trang tĩnh trong `1..=65535`"
+
+[diagnostics.E1815]
+message = "cú pháp dấu ngoặc nhọn `{form}` đã bị loại bỏ"
+help = "hãy viết `{replacement}` với dấu ngoặc vuông"
+
+[diagnostics.E1816]
+message = "số lượng của {verba} có tham số phải là giá trị tĩnh"
+help = "hãy dùng hằng số nguyên, kích thước tĩnh của mô-đun, hoặc tham số kích thước tổng quát trong phạm vi"
+
+[diagnostics.E1817]
+message = "số lượng của {paginae} có tham số phải là giá trị tĩnh"
+help = "hãy dùng hằng số nguyên, kích thước tĩnh của mô-đun, hoặc tham số kích thước tổng quát trong phạm vi"
+
+[diagnostics.E1820]
+message = "không thể âm thầm bỏ qua một promise có thể thất bại"
+help = "hãy chờ, trả về, hoặc chuyển tiếp promise đó"
+
+[diagnostics.E1821]
+message = "chuyển đổi biến gắn kết rút gọn không được hỗ trợ trên đích {target}"
+help = "hãy thực hiện chuyển đổi trong thân phép rút gọn, hoặc chọn đích hỗ trợ hạ bậc chuyển đổi biến gắn kết rút gọn"
+
+[diagnostics.E1822]
+message = "ⅈ chỉ áp dụng cho giá trị số thực nhị phân có dấu hoặc số phức"
+help = "hãy áp dụng ⅈ cho giá trị số thực nhị phân có dấu hoặc số phức"
+
+[diagnostics.E1823]
+message = "`{dum}` phải đứng trước `{si}` trong phần đầu vòng lặp `{itera}`"
+help = "hãy viết `{dum} <cond>` trước `{si} <cond>` ở phần đầu vòng lặp"
+
+[diagnostics.E1824]
+message = "phần đầu vòng lặp `{itera}` chỉ cho phép tối đa một điều kiện bảo vệ `{dum}`"
+help = "hãy kết hợp các điều kiện tiếp tục bằng `{et}` trong một mệnh đề `{dum}`"
+
+[diagnostics.E1825]
+message = "phần đầu vòng lặp `{itera}` không thể kết hợp `{dum}` và `{donec}`"
+help = "hãy dùng một điều kiện bảo vệ tiếp tục `{dum}` hoặc một điều kiện bảo vệ dừng `{donec}` ở phần đầu vòng lặp"
+
+[diagnostics.E1826]
+message = "không cho phép `{dum}` ở phần đầu `{reducta}`"
+help = "phép rút gọn không nhận điều kiện bảo vệ tiếp tục `{dum}`; hãy dùng `{si}` để lọc phần tử, hoặc dùng `{reducta}` mang trạng thái với `{siste}`"
+
+[diagnostics.E1827]
+message = "không cho phép `{dum}` trong vòng lặp `{itera}` nhiều phần đầu ngăn cách bằng dấu phẩy"
+help = "hãy dùng các vòng lặp `{itera}` lồng nhau hoặc phần đầu `{itera}` đơn mệnh đề (hay `{cum}` đồng bộ)"
+
+[diagnostics.E1828]
+message = "không cho phép `{dum}` trong vòng lặp `{filum}`"
+help = "hãy bỏ `{dum}` khỏi vòng lặp `{filum}` hoặc chuyển phần kiểm tra tiếp tục sang vòng lặp tuần tự"
+
+[diagnostics.E1829]
+message = "các promise có thể thất bại được lưu trữ đòi hỏi vật mang lỗi trì hoãn hiện chưa được MIR hỗ trợ"
+help = "hãy chờ trực tiếp lời gọi bất đồng bộ có thể thất bại cho đến khi có hỗ trợ hạ bậc promise trì hoãn"
+
+[diagnostics.E1830]
+message = "hàm tạo gọi số phức {form} đã bị loại bỏ"
+help = "hãy dùng {replacement} để thay thế"
+
+[diagnostics.E1831]
+message = "cách viết `{word} -...` gây nhập nhằng sau từ toán học tiền tố `{word}`"
+help = "hãy viết `{word}(-...)` cho phép toán học, hoặc `{word} - ...` có khoảng trắng quanh `-` cho phép trừ"
+
 [diagnostics.I0001]
 message = "kernel `{kernel}` chạy tuần tự trên thiết bị {device}"
 help = "không cần thao tác gì; hãy chọn thiết bị song song hoặc loại bỏ các phụ thuộc tuần tự để chạy các lane đồng thời"
@@ -6906,6 +7606,22 @@ help = "khai báo ngôn ngữ bằng phần đầu `+++ locale = \"{detected}\" 
 [diagnostics.W0003]
 message = "định danh `{identifier}` trộn nhiều hệ chữ viết: {scripts}"
 help = "kiểm tra các ký tự trông giống nhau từ bảng chữ cái khác; tên này vẫn được chấp nhận như đã viết"
+
+[diagnostics.W0004]
+message = "dấu đánh dấu phần đã kích hoạt cảnh báo của trình định dạng"
+help = "hãy chuẩn hóa bố cục dấu đánh dấu phần hoặc tắt cảnh báo này nếu đúng chủ ý"
+
+[diagnostics.W0005]
+message = "dòng trong phần base64 vượt quá độ rộng khuyến nghị"
+help = "hãy ngắt các dòng trong phần base64 xuống tối đa 76 ký tự"
+
+[diagnostics.W0006]
+message = "phần base64 vượt quá giới hạn kích thước nhúng khuyến nghị"
+help = "hãy chuyển dữ liệu nhị phân lớn sang tệp ngoài hoặc xác nhận việc vượt giới hạn kích thước"
+
+[diagnostics.W0007]
+message = "kiểm tra nới lỏng đã hạ cấp các lỗi ngữ nghĩa xuống thành cảnh báo"
+help = "hãy sửa các lỗi ngữ nghĩa gốc trước khi dựng hoặc chạy"
 
 [diagnostics.W0008]
 message = "biến không được sử dụng"
@@ -7138,6 +7854,10 @@ help = "dùng `console.print(\"…\")`, `console.warn_line(\"…\")`, hoặc `co
 [diagnostics.W0065]
 message = "nên dùng `≡` khi kiểu của cả hai toán hạng đã khớp nhau"
 help = "dùng `≡` / `≢` khi cả hai toán hạng đã có cùng kiểu cụ thể"
+
+[diagnostics.W0066]
+message = "câu lệnh này không có tác dụng; giá trị của nó bị bỏ đi"
+help = "hãy gọi nó, ràng buộc giá trị của nó, hoặc xóa nó; để ghi một dòng hãy dùng `console.print(\"…\")` hoặc `console.out ⇇ \"…\\n\"`"
 
 [diagnostics.ERR001]
 message = "không tìm thấy tệp"
@@ -7494,7 +8214,8 @@ nominatus = "đặt_tên"
 munita = "thoát_ký_tự"
 
 [diagnostics.E1818]
-message = "the indexed tensor axis must be a literal"
+message = "trục tensor được đánh chỉ mục phải là hằng số"
+help = "hãy dùng hằng số nguyên cho trục tensor được đánh chỉ mục"
 
 [diagnostics.E1819]
 message = "`{spelling}` đã ngừng dùng làm cách viết giá trị NaN"
