@@ -312,8 +312,8 @@ A float reaches an integer only through a named rounding mode
 main {
     let float x ← 2.5
     let float y ← -2.5
-    print "§ § §"(x ↦ int via HalfEven, x ↦ int via Floor, x ↦ int via Ceil)
-    print "§ §"(y ↦ int via HalfEven, y ↦ int via Trunc)
+    print "§ § §"(x ↦ int via half_even, x ↦ int via floor, x ↦ int via ceil)
+    print "§ §"(y ↦ int via half_even, y ↦ int via trunc)
 
     let int parsed ← "4x" ↦ int ⊥ -1
     print parsed
@@ -401,7 +401,7 @@ comparison. Every negation glyph mirrors the glyph it negates (`≡`/`≢`, `≅
   `_` in the slot asks for inference (`PARSE010 binding_type_slot_required`
   otherwise). Nullability is a union (`string ∪ none`), not a sigil. Crossing
   number families requires `↦`, lossy conversions name their rounding
-  (`x ↦ int via Floor`), and fallible conversions take `⊥` or propagate on `⇥`.
+  (`x ↦ int via floor`), and fallible conversions take `⊥` or propagate on `⇥`.
 - **Math happens in the ether; width applies at the store.** Arithmetic is
   exact (or plain IEEE for floats) for the whole expression, and a width limit
   is applied once, where the value lands in a sized cell (`wrapping<u8>`,
