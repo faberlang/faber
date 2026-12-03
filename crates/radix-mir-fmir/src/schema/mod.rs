@@ -140,7 +140,8 @@ mod host_execution_project_test;
 // Version 27 unifies `words[N]` with `bits[32 * N]`, removes `Type::Words` / `MirAggregateKind::Words`, and adds `IndexExpr::Scale` (#5623).
 // Version 28 adds static-axis indexed gather and scatter collection operations.
 // Version 29 adds the internal `MirIntrinsic::TensorPermute` axis-permutation carrier.
-pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 29;
+// Version 30 records authored page-block widths in the type table snapshot.
+pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 30;
 
 /// The accepted artifact ABI/schema version of the `DeviceArtifact` packet:
 /// the exact-match admission set for an artifact's declared `abi_version`.

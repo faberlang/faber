@@ -3617,3 +3617,19 @@ fn parameterized_bits_widths_masks_ordering_and_symbolic_linear_equality() {
     assert_eq!(restored.first_non_byte_bits(), Some(BitsWidth::Width(4)));
     assert_eq!(restored.get(sym_sem), &Type::SymbolicBits { width: sem });
 }
+
+#[test]
+fn page_block_carrier_authorship_survives_snapshot_and_deduplication() {
+    for authored_first in [false, true] {
+        let mut types = TypeTable::new();
+        if authored_first {
+            types.bits(BitsWidth::Width(1024));
+        }
+        let carrier = types.page_block_carrier();
+        assert_eq!(types.authored_page_width(), authored_first);
+        let mut restored = TypeTable::from_snapshot(types.snapshot()).expect("snapshot");
+        assert_eq!(restored.authored_page_width(), authored_first);
+        assert_eq!(restored.bits(BitsWidth::Width(1024)), carrier);
+        assert!(restored.authored_page_width());
+    }
+}

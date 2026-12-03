@@ -414,7 +414,7 @@ impl TypeChecker<'_> {
                     index_span,
                 );
             }
-            return self.types.bits(radix_types::BitsWidth::Width(1024));
+            return self.types.page_block_carrier();
         }
         let kind = match resolved_kind {
             Type::Array(elem)

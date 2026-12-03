@@ -231,11 +231,14 @@ fn page_carrier_exception_does_not_hide_other_wide_bits_on_rust() {
     let mut pages_and_w32 = TypeTable::new();
     let one = pages_and_w32.intern_index(radix_types::IndexExpr::Literal(1));
     let _p1 = pages_and_w32.pages(one);
-    let _w32 = pages_and_w32.bits(BitsWidth::Width(1024));
+    let _w32 = pages_and_w32.page_block_carrier();
     assert!(
         reject_bits_type(&pages_and_w32, Target::HirRust).is_ok(),
         "pages + w32 page-block carrier is admitted on HirRust"
     );
+
+    let _authored = pages_and_w32.bits(BitsWidth::Width(1024));
+    assert!(reject_bits_type(&pages_and_w32, Target::HirRust).is_err());
 
     // Interning `bits[1024]` before another wide width (`b256` or `bits[2048]`)
     // must still refuse the unsupported width on `HirRust`.
@@ -246,7 +249,7 @@ fn page_carrier_exception_does_not_hide_other_wide_bits_on_rust() {
         let mut mixed = TypeTable::new();
         let count = mixed.intern_index(radix_types::IndexExpr::Literal(1));
         let _p1 = mixed.pages(count);
-        let _w32 = mixed.bits(BitsWidth::Width(1024));
+        let _w32 = mixed.page_block_carrier();
         let _other = mixed.bits(extra);
         let err = reject_bits_type(&mixed, Target::HirRust).expect_err(&format!(
             "expected HirRust to refuse {expected_marker} after w32"

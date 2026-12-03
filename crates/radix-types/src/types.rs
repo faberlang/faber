@@ -153,6 +153,7 @@ pub struct TypeTable {
     /// `bits[W]`, `W ∈ 1..=64`). The `lista<b8>` the `octeti` word names is seeded
     /// without setting a bit, so a module that never writes a raw-bits type has none.
     authored_bits: u64,
+    authored_page_width: bool,
     /// Inferred holes left without a type slot by a bare `{ field = value }`
     /// literal, which defaults to a record shaped by its fields.
     ///
@@ -231,6 +232,7 @@ pub struct TypeTableSnapshot {
     /// The arena alone cannot tell an authored `b8` from the seeded `octeti` byte
     /// list, so the fact travels beside it.
     authored_bits: u64,
+    authored_page_width: bool,
 }
 
 impl TypeTableSnapshot {
@@ -348,6 +350,7 @@ impl TypeTable {
             first_wide_bits: None,
             first_over_128_bits: None,
             authored_bits: 0,
+            authored_page_width: false,
             default_record_holes: FxHashSet::default(),
             default_empty_record_holes: FxHashSet::default(),
             variant_parent: FxHashMap::default(),
@@ -385,6 +388,7 @@ impl TypeTable {
     pub fn intern(&mut self, ty: Type) -> TypeId {
         if let Type::Bits(width) = &ty {
             self.authored_bits |= Self::bits_mask(*width);
+            self.authored_page_width |= *width == BitsWidth::Width(1024);
             if width.is_wide() && self.first_wide_bits.is_none() {
                 self.first_wide_bits = Some(*width);
             }
@@ -393,6 +397,17 @@ impl TypeTable {
             }
         }
         self.intern_unmarked(ty)
+    }
+
+    /// Whether the page-block width was interned through the authored path.
+    #[must_use]
+    pub fn authored_page_width(&self) -> bool {
+        self.authored_page_width
+    }
+
+    /// Intern the compiler-generated page-block carrier without marking it authored.
+    pub fn page_block_carrier(&mut self) -> TypeId {
+        self.intern_unmarked(Type::Bits(BitsWidth::Width(1024)))
     }
 
     // One `authored_bits` flag per raw-bits width `1..=64`: bit `W - 1`.
@@ -733,6 +748,7 @@ impl TypeTable {
             unspecified_shape: self.unspecified_shape,
             next_index_var: self.next_index_var,
             authored_bits: self.authored_bits,
+            authored_page_width: self.authored_page_width,
         }
     }
 
@@ -792,6 +808,7 @@ impl TypeTable {
         // The arena cannot tell an authored `b8` from the seeded `octeti` byte
         // list, so the snapshot carries which widths were authored.
         let authored_bits = snapshot.authored_bits;
+        let authored_page_width = snapshot.authored_page_width;
         for (index, ty) in snapshot.types.iter().enumerate() {
             // First occupancy wins — matches historical linear-scan first match.
             intern_map.entry(ty.clone()).or_insert(TypeId(index as u32));
@@ -858,6 +875,7 @@ impl TypeTable {
             first_wide_bits,
             first_over_128_bits,
             authored_bits,
+            authored_page_width,
             default_record_holes: FxHashSet::default(),
             default_empty_record_holes: FxHashSet::default(),
             variant_parent: FxHashMap::default(),

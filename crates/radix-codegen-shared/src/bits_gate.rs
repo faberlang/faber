@@ -122,7 +122,10 @@ pub fn reject_bits_type(types: &TypeTable, target: Target) -> Result<(), Codegen
             // even when `bits[1024]` was interned earlier in the same type table.
             let pages_present = types.first_authored_pages().is_some();
             let unsupported_wide = types.first_over_128_bits().and_then(|first| {
-                if !(pages_present && first == BitsWidth::Width(1024)) {
+                if !(pages_present
+                    && first == BitsWidth::Width(1024)
+                    && !types.authored_page_width())
+                {
                     return Some(first);
                 }
                 (0..types.type_count()).find_map(|index| {
