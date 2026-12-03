@@ -220,3 +220,54 @@ fn symbolic_rounding_defers_only_the_policy_presence_check() {
         Err(())
     );
 }
+
+fn kernel_rounding_diagnostics(statement: &str) -> Vec<crate::SemanticError> {
+    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("English locale pack"),
+    );
+    let source = format!(
+        "@ kernel\n@ public\nfn rounding(tensor<f32, [4]> x, mut tensor<i32, [4]> integers) → void {{\n\
+         for from x at [i] thread lane let v {{ {statement} }}\n}}\nmain {{}}"
+    );
+    test_support::analyze_source_with_config(&source, config)
+        .result
+        .diagnostics
+}
+
+#[test]
+fn host_kernel_typed_rounding_conversion_requires_handler() {
+    for method in ["round", "floor"] {
+        let binding = format!("let f32 rounded ← v.{method}()");
+        let handled = kernel_rounding_diagnostics(&format!(
+            "{binding}\nintegers[[i]] ← rounded ↦ i32 via half_even ⊥ 0"
+        ));
+        assert!(handled.iter().all(|e| !e.is_error()), "{handled:?}");
+        let unhandled = kernel_rounding_diagnostics(&format!(
+            "{binding}\nintegers[[i]] ← rounded ↦ i32 via half_even"
+        ));
+        assert!(
+            unhandled.iter().any(|e| e.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::FailableConversionRequiresHandler)),
+            "{unhandled:?}"
+        );
+    }
+}
+
+#[test]
+fn host_kernel_direct_rounding_conversion_is_rejected() {
+    for method in ["round", "floor"] {
+        for recovery in ["", " ⊥ 0"] {
+            let diagnostics = kernel_rounding_diagnostics(&format!(
+                "integers[[i]] ← v.{method}() ↦ i32 via half_even{recovery}"
+            ));
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|e| e.diagnostic_id == Some(UNKNOWN_HINT)),
+                "{method}{recovery}: {diagnostics:?}"
+            );
+        }
+    }
+}
