@@ -1882,7 +1882,18 @@ impl TypeChecker<'_> {
             // slot; the literal rule reports it (`number_literal_out_of_range`).
             return None;
         }
+        let preserve_authored = self.config.preserves_authored_hir()
+            || (site.compile_time
+                && site.kind == HirStoreKind::Declaration
+                && !slot.width.is_wide_int());
         if slot.holds_magnus(&exact) {
+            if slot.family != IntFamily::Plain && preserve_authored {
+                if Self::is_bare_slot_literal(expr, slot) {
+                    return None;
+                }
+                let ty = self.check_const_operand(expr);
+                return Some(self.wrap_implicit_store(expr, ty, slot_int_ty, site));
+            }
             // Typed named operands must be checked before replacing their expression.
             if slot.family != IntFamily::Plain
                 && super::integer_range::const_int_exact(expr).is_none()
@@ -1907,19 +1918,21 @@ impl TypeChecker<'_> {
         }
         // `saturating` or `wrapping` slot (compile-time `=` and runtime `←`
         // share the same destination store-policy law):
-        // - Outside the 64-bit carrier, or for compile-time field defaults /
-        //   class `const` members on non-source-preserving targets, fold the
-        //   policy directly to the target literal.
-        // - Otherwise wrap in an implicit store so `statics` folds module/local
-        //   `const` declarations while preserving `statica.authored`, and runtime
-        //   stores / `faber format` keep the authored tree.
+        // - For compile-time declarations within the `statics` scalar domain
+        //   and for source-preserving targets, wrap in an implicit store so
+        //   `statics` folds while preserving `statica.authored` and `faber
+        //   format` keeps the authored tree.
+        // - Otherwise, outside the 64-bit carrier or for compile-time field
+        //   defaults on non-source-preserving targets, fold the policy directly
+        //   to the target literal.
         let fold_field_default = site.compile_time
             && site.kind == HirStoreKind::Field
             && !self.config.preserves_authored_hir();
-        if fold_field_default
-            || !exact
-                .to_i128()
-                .is_some_and(|v| radix_types::numeric_range::fits_container((v, v)))
+        if !preserve_authored
+            && (fold_field_default
+                || !exact
+                    .to_i128()
+                    .is_some_and(|v| radix_types::numeric_range::fits_container((v, v))))
         {
             if super::integer_range::const_int_exact(expr).is_none() {
                 self.check_const_operand(expr);
@@ -2103,14 +2116,8 @@ impl TypeChecker<'_> {
     /// slot follow the ordinary path. A negated literal whose magnitude does
     /// not fit but whose value does (`-2⁶³` in `saturating<i64>`) is folded:
     /// the value is exact and the magnitude alone is not the slot's.
-    fn fold_word_slot_constant(
-        &mut self,
-        expr: &mut HirExpression,
-        value: &radix_types::Magnus,
-        slot_ty: TypeId,
-        slot: IntSlot,
-    ) -> Option<TypeId> {
-        let bare = match &expr.kind {
+    fn is_bare_slot_literal(expr: &HirExpression, slot: IntSlot) -> bool {
+        match &expr.kind {
             HirExpressionKind::Literal(_) => true,
             HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner) => match &inner.kind {
                 HirExpressionKind::Literal(HirLiteral::Int(magnitude)) => {
@@ -2123,8 +2130,17 @@ impl TypeChecker<'_> {
                 _ => false,
             },
             _ => false,
-        };
-        if slot.family == IntFamily::Plain || bare {
+        }
+    }
+
+    fn fold_word_slot_constant(
+        &mut self,
+        expr: &mut HirExpression,
+        value: &radix_types::Magnus,
+        slot_ty: TypeId,
+        slot: IntSlot,
+    ) -> Option<TypeId> {
+        if slot.family == IntFamily::Plain || Self::is_bare_slot_literal(expr, slot) {
             return None;
         }
         self.rewrite_as_slot_literal(expr, value, slot_ty)

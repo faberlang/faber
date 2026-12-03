@@ -234,7 +234,7 @@ fn fold_const_i128(op: HirBinOp, a: i128, b: i128) -> Option<i128> {
 /// operators and bignum arithmetic errors return `None` without diagnostics. A left
 /// shift requires a count representable as `u64`; a large right shift can collapse
 /// to zero or minus one without constructing a correspondingly large integer.
-fn fold_const_binary(op: HirBinOp, a: &Magnus, b: &Magnus) -> Option<Magnus> {
+pub(in crate::passes) fn fold_const_binary(op: HirBinOp, a: &Magnus, b: &Magnus) -> Option<Magnus> {
     if let (Some(x), Some(y)) = (a.to_i128(), b.to_i128())
         && let Some(folded) = fold_const_i128(op, x, y)
     {

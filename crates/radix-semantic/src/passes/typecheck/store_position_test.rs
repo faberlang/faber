@@ -1264,3 +1264,191 @@ main {
         );
     }
 }
+
+#[test]
+fn preserves_authored_hir_keeps_named_constants_in_policy_stores() {
+    use radix_hir::{HirExpressionKind, HirItemKind, HirStatementKind};
+
+    let source = "\
+fixum numerus K = 10
+fixum numerus A = 10000000000003
+fixum saturatus<u8> S = K
+fixum saturatus<u8> BIG_SAT = A * A * A
+fixum modulus<u8> BIG_WRAP = A * A * A
+genus G {
+    sit saturatus<u8> sat = K
+    sit saturatus<u8> big = A * A * A
+}
+incipit {
+    sit saturatus<u8> x ← K
+    sit saturatus<u8> y ← K + 1
+    sit modulus<u8> z ← A * A * A
+    nota x
+    nota y
+    nota z
+}
+";
+    let faber = test_support::analyze_source_for_target_la(source, radix_target::Target::HirFaber);
+    assert!(
+        faber.is_ok(),
+        "HirFaber diagnostics: {:?}",
+        faber.diagnostics
+    );
+    let hir = faber.hir.as_ref().expect("typed HIR");
+
+    fn unwrap_implicit(expr: &radix_hir::HirExpression) -> &radix_hir::HirExpression {
+        match &expr.kind {
+            HirExpressionKind::Conversion {
+                implicit: Some(_),
+                source,
+                ..
+            } => source.as_ref(),
+            _ => expr,
+        }
+    }
+
+    // Module `const S = K` preserves `Path(K)` in `statica.authored` on HirFaber.
+    let s_item = hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Constant(c) if faber.interner.resolve(c.name) == "S" => Some(c),
+            _ => None,
+        })
+        .expect("const S");
+    let s_authored = s_item
+        .statica
+        .as_ref()
+        .and_then(|s| s.authored.as_ref())
+        .expect("HirFaber const S statica.authored");
+    assert!(
+        matches!(unwrap_implicit(s_authored).kind, HirExpressionKind::Path(_)),
+        "expected Path(K) in HirFaber const S statica.authored, got {:?}",
+        s_authored.kind
+    );
+
+    // Class field default `sat = K` preserves `Path(K)` on HirFaber.
+    let g_field = hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Struct(s) if faber.interner.resolve(s.name) == "G" => {
+                s.fields.first().and_then(|f| f.init.as_ref())
+            }
+            _ => None,
+        })
+        .expect("G.sat default");
+    assert!(
+        matches!(unwrap_implicit(g_field).kind, HirExpressionKind::Path(_)),
+        "expected Path(K) on HirFaber G.sat, got {:?}",
+        g_field.kind
+    );
+
+    // Local runtime stores `x ← K`, `y ← K + 1`, `z ← A * A * A` preserve authored HIR on HirFaber.
+    let entry_body = hir.entry.as_ref().expect("entry");
+    let mut checked = 0;
+    for stmt in &entry_body.statements {
+        if let HirStatementKind::Local(local) = &stmt.kind
+            && let Some(init) = &local.init
+        {
+            let name = faber.interner.resolve(local.name);
+            let inner = unwrap_implicit(init);
+            match name {
+                "x" => {
+                    assert!(
+                        matches!(inner.kind, HirExpressionKind::Path(_)),
+                        "x must keep Path(K), got {:?}",
+                        inner.kind
+                    );
+                    checked += 1;
+                }
+                "y" => {
+                    assert!(
+                        matches!(inner.kind, HirExpressionKind::Binary(..)),
+                        "y must keep K + 1, got {:?}",
+                        inner.kind
+                    );
+                    checked += 1;
+                }
+                "z" => {
+                    assert!(
+                        matches!(inner.kind, HirExpressionKind::Binary(..)),
+                        "z must keep A * A * A, got {:?}",
+                        inner.kind
+                    );
+                    checked += 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    assert_eq!(checked, 3, "expected all three local policy stores checked");
+
+    // On execution targets, `const S = K`, `BIG_SAT = A * A * A`, and
+    // `BIG_WRAP = A * A * A` fold to their policy literals while preserving
+    // `statica.authored`.
+    let exec = test_support::analyze_source_for_target_la(source, radix_target::Target::HirRust);
+    assert!(exec.is_ok(), "HirRust diagnostics: {:?}", exec.diagnostics);
+    let exec_hir = exec.hir.as_ref().expect("typed HIR");
+    let find_exec_const = |name: &str| {
+        exec_hir
+            .items
+            .iter()
+            .find_map(|item| match &item.kind {
+                HirItemKind::Constant(c) if exec.interner.resolve(c.name) == name => Some(c),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("exec const {name}"))
+    };
+    let exec_s = find_exec_const("S");
+    assert!(
+        matches!(
+            exec_s.value.kind,
+            HirExpressionKind::Literal(radix_hir::HirLiteral::Int(10))
+        ),
+        "expected folded 10, got {:?}",
+        exec_s.value.kind
+    );
+    assert!(
+        exec_s
+            .statica
+            .as_ref()
+            .and_then(|s| s.authored.as_deref())
+            .is_some_and(|a| matches!(unwrap_implicit(a).kind, HirExpressionKind::Path(_))),
+        "const S must preserve Path(K) in statica.authored"
+    );
+    let exec_big_sat = find_exec_const("BIG_SAT");
+    assert!(
+        matches!(
+            exec_big_sat.value.kind,
+            HirExpressionKind::Literal(radix_hir::HirLiteral::Int(255))
+        ),
+        "expected folded 255, got {:?}",
+        exec_big_sat.value.kind
+    );
+    assert!(
+        exec_big_sat
+            .statica
+            .as_ref()
+            .and_then(|s| s.authored.as_deref())
+            .is_some_and(|a| matches!(unwrap_implicit(a).kind, HirExpressionKind::Binary(..))),
+        "const BIG_SAT must preserve A * A * A in statica.authored"
+    );
+    let exec_big_wrap = find_exec_const("BIG_WRAP");
+    assert!(
+        matches!(
+            exec_big_wrap.value.kind,
+            HirExpressionKind::Literal(radix_hir::HirLiteral::Int(27))
+        ),
+        "expected folded 27, got {:?}",
+        exec_big_wrap.value.kind
+    );
+    assert!(
+        exec_big_wrap
+            .statica
+            .as_ref()
+            .and_then(|s| s.authored.as_deref())
+            .is_some_and(|a| matches!(unwrap_implicit(a).kind, HirExpressionKind::Binary(..))),
+        "const BIG_WRAP must preserve A * A * A in statica.authored"
+    );
+}

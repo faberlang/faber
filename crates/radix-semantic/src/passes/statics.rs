@@ -448,6 +448,13 @@ fn fold_inner(
             evaluator.allow_nonfinite_float = evaluator.is_policy_float(slot_ty);
             let eval_res = evaluator.eval(eval_expr, interner);
             evaluator.allow_nonfinite_float = prev_nonfinite;
+            let eval_res = match eval_res {
+                Err(fault) if fault.issue == ISSUE_OVERFLOW => evaluator
+                    .eval_magnus(eval_expr, interner)
+                    .and_then(|exact| evaluator.fit_magnus_policy(&exact, slot_ty))
+                    .ok_or(fault),
+                other => other,
+            };
             match eval_res {
                 Err(fault)
                     if matches!(
@@ -781,6 +788,72 @@ impl Evaluator<'_> {
         result
     }
 
+    /// Apply a saturating or wrapping integer store policy to an exact
+    /// arbitrary-precision intermediate that overflowed the 64-bit carrier.
+    fn fit_magnus_policy(&self, exact: &radix_types::Magnus, slot_ty: TypeId) -> Option<Value> {
+        use radix_types::Magnus;
+        match self.class(Some(slot_ty)) {
+            Some(Class::Int {
+                policy: IntPolicy::Saturating,
+                lo,
+                hi,
+            }) => exact
+                .clone()
+                .clamp(Magnus::from_i128(lo), Magnus::from_i128(hi))
+                .to_i128()
+                .map(Value::Int),
+            Some(Class::Int {
+                policy: IntPolicy::Wrapping,
+                lo,
+                hi,
+            }) => {
+                let lo_m = Magnus::from_i128(lo);
+                let span = Magnus::from_i128(hi - lo + 1);
+                let offset = (exact - &lo_m).mod_floor(&span).ok()?;
+                (&lo_m + &offset).to_i128().map(Value::Int)
+            }
+            _ => None,
+        }
+    }
+
+    /// Evaluate an exact integer constant tree in arbitrary precision so
+    /// saturating and wrapping stores can fold out-of-64-bit intermediates
+    /// without discarding the authored HIR during typecheck.
+    fn eval_magnus(
+        &mut self,
+        expr: &HirExpression,
+        interner: &Interner,
+    ) -> Option<radix_types::Magnus> {
+        use radix_types::Magnus;
+        match &expr.kind {
+            HirExpressionKind::Literal(HirLiteral::Int(v)) => Some(Magnus::from_u64(*v)),
+            HirExpressionKind::Literal(HirLiteral::BigInt(digits)) => digits.parse::<Magnus>().ok(),
+            HirExpressionKind::Path(def_id) => match self.eval_static(*def_id, interner) {
+                Ok(Value::Int(v)) => Some(Magnus::from_i128(v)),
+                _ => None,
+            },
+            HirExpressionKind::Field(object, member) => {
+                match self.imported_value(object, *member) {
+                    Some(Value::Int(v)) => Some(Magnus::from_i128(v)),
+                    _ => None,
+                }
+            }
+            HirExpressionKind::Widen { operand, .. } => self.eval_magnus(operand, interner),
+            HirExpressionKind::Unary(HirUnOp::Neg, inner) => {
+                Some(-self.eval_magnus(inner, interner)?)
+            }
+            HirExpressionKind::Unary(HirUnOp::BitNot, inner) => {
+                Some(self.eval_magnus(inner, interner)?.bit_not())
+            }
+            HirExpressionKind::Binary(op, lhs, rhs) => {
+                let a = self.eval_magnus(lhs, interner)?;
+                let b = self.eval_magnus(rhs, interner)?;
+                super::typecheck::integer_range::fold_const_binary(*op, &a, &b)
+            }
+            _ => None,
+        }
+    }
+
     /// Apply a declared store's integer or float policy (`trapping`, `saturating`,
     /// `wrapping`) to an evaluated constant value.
     /// `None` or an unclassified type adds no check; other value kinds pass
@@ -989,8 +1062,14 @@ impl Evaluator<'_> {
                 self.allow_nonfinite_float = self.is_policy_float(*target);
                 let eval_res = self.eval(source, interner);
                 self.allow_nonfinite_float = prev_nonfinite;
-                let value = eval_res?;
-                self.fit_slot(value, Some(*target), expr.span)?
+                match eval_res {
+                    Ok(value) => self.fit_slot(value, Some(*target), expr.span)?,
+                    Err(fault) if fault.issue == ISSUE_OVERFLOW => self
+                        .eval_magnus(source, interner)
+                        .and_then(|exact| self.fit_magnus_policy(&exact, *target))
+                        .ok_or(fault)?,
+                    Err(fault) => return Err(fault),
+                }
             }
             // Widening evaluates the operand, but an unclassified result type
             // becomes opaque in `fit`; it does not enable arithmetic on `inf`.
