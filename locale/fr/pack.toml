@@ -2389,8 +2389,8 @@ message = "le champ `{field}` est un champ d'instance et ne peut pas être lu vi
 help = "lisez un champ d'instance via une instance ; seul un membre `{fixum}` se lit via le nom du type"
 
 [diagnostics.E0535]
-message = "`length` est une méthode, pas un champ"
-help = "appelez-la comme une méthode : `.length()`"
+message = "`{longitudo}` est une méthode, pas un champ"
+help = "appelez-la comme une méthode : `.{longitudo}()`"
 
 [diagnostics.E0536]
 message = "champ de structure requis manquant"

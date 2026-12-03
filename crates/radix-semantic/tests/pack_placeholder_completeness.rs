@@ -759,3 +759,25 @@ fn output_guidance_qualifies_console_print_in_translated_packs() {
         assert!(!help.contains("x.warn"), "{locale}: {help}");
     }
 }
+
+/// E0535 emits no args, so the French row must resolve `{longitudo}` from the
+/// pack's own intrinsic rows and name the French spelling `longueur`.
+#[test]
+fn french_length_is_method_row_names_the_french_intrinsic() {
+    let pack = load_pack("fr");
+    let diagnostic = Diagnostic::from_id_bridged(DiagnosticId::LengthIsMethod);
+    let rendered = pack
+        .render_diagnostic_text(&diagnostic)
+        .expect("diagnostic template")
+        .expect("E0535 row");
+    assert!(
+        rendered.message.contains("`longueur`") && !rendered.message.contains("length"),
+        "message should name the French intrinsic: {}",
+        rendered.message
+    );
+    let help = rendered.help.expect("help text");
+    assert!(
+        help.contains(".longueur()") && !help.contains("length"),
+        "help should spell the call: {help}"
+    );
+}
