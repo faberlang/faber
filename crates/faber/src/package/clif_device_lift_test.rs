@@ -758,3 +758,103 @@ fn complex_tensor_lift_bridge_multiplies_divides_and_broadcasts_a_complex_scalar
     // SAFETY: entry obeys the runtime ABI and retains no arena pointers.
     assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
 }
+
+#[test]
+fn complex_tensor_matmul_bridge_matrix_and_vector() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies the live arena.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("clif-complex-matmul-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let make = |values: Vec<Value>, shape: Vec<i64>| {
+            with_bridge(arena, |state| {
+                let tensor = TensorValue::try_contiguous_typed(
+                    DenseStorage::from_values_exact(values, None),
+                    shape,
+                )
+                .expect("tensor");
+                tensor_handle(state, &Rc::new(RefCell::new(tensor)))
+            })
+        };
+        let left = make(
+            vec![
+                Value::Complex(1.0, 1.0),
+                Value::Complex(2.0, 0.0),
+                Value::Complex(0.0, 1.0),
+                Value::Complex(1.0, -1.0),
+            ],
+            vec![2, 2],
+        );
+        let right = make(
+            vec![
+                Value::Complex(1.0, -1.0),
+                Value::Complex(0.0, 1.0),
+                Value::Complex(2.0, 0.0),
+                Value::Complex(1.0, 1.0),
+            ],
+            vec![2, 2],
+        );
+        let vector = make(
+            vec![Value::Complex(1.0, -1.0), Value::Complex(2.0, 0.0)],
+            vec![2],
+        );
+        let mut failures = 0;
+        for kind in [device::TENSOR_KIND_CF32, device::TENSOR_KIND_CF64] {
+            // SAFETY: the handles and arena belong to this bridge.
+            let matrix = unsafe { tensor_matmul(arena, left, right, kind) };
+            let (shape, values, backing) = read_tensor_values_and_shape(arena, matrix);
+            if shape != [2, 2]
+                || backing.is_some()
+                || values
+                    != vec![
+                        Value::Complex(6.0, 0.0),
+                        Value::Complex(1.0, 3.0),
+                        Value::Complex(3.0, -1.0),
+                        Value::Complex(1.0, 0.0),
+                    ]
+            {
+                failures += 1;
+            }
+            // SAFETY: the handles and arena belong to this bridge.
+            let result = unsafe { tensor_matmul(arena, left, vector, kind) };
+            let (shape, values, backing) = read_tensor_values_and_shape(arena, result);
+            if shape != [2]
+                || backing.is_some()
+                || values != vec![Value::Complex(6.0, 0.0), Value::Complex(3.0, -1.0)]
+            {
+                failures += 1;
+            }
+        }
+        // A narrow accumulation must round after each addition, not only at the end.
+        let wide_values = make(
+            vec![
+                Value::Complex(16777216.0, 0.0),
+                Value::Complex(1.0, 0.0),
+                Value::Complex(-16777216.0, 0.0),
+            ],
+            vec![1, 3],
+        );
+        let ones = make(vec![Value::Complex(1.0, 0.0); 3], vec![3]);
+        for (kind, expected) in [
+            (device::TENSOR_KIND_CF32, 0.0),
+            (device::TENSOR_KIND_CF64, 1.0),
+        ] {
+            // SAFETY: the handles and arena belong to this bridge.
+            let result = unsafe { tensor_matmul(arena, wide_values, ones, kind) };
+            let (shape, values, _) = read_tensor_values_and_shape(arena, result);
+            if shape != [1] || values != vec![Value::Complex(expected, 0.0)] {
+                failures += 1;
+            }
+        }
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        failures
+    }
+    // SAFETY: entry obeys the runtime ABI.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}

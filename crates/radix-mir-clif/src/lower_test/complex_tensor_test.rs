@@ -381,3 +381,121 @@ fn complex_tensor_gather_still_lowers() {
     let object = lower_program(&input).expect("complex gather lowers");
     assert!(names(&object, crate::abi::device::TENSOR_ROWS.name));
 }
+
+#[test]
+fn complex_tensor_matmul_and_real_neighbor_lower() {
+    let mut types = TypeTable::new();
+    let shape = types.intern_index(IndexExpr::Literal(2));
+    for width in [NumericWidth::F32, NumericWidth::F64] {
+        let float = types.sized_numeric(Primitive::Float, width);
+        let complex = types.complex(float);
+        for element in [complex, float] {
+            let tensor = MirType::semantic(types.intern(Type::Tensor(element, shape)));
+            let op = MirCollectionOp::TensorMatMul;
+            let mut program = single_function(FunctionShape {
+                params: vec![
+                    MirParam {
+                        local: MirLocalId(0),
+                        name: None,
+                        ty: tensor,
+                        mode: MirParamMode::Owned,
+                        span: sample_span(),
+                    },
+                    MirParam {
+                        local: MirLocalId(1),
+                        name: None,
+                        ty: tensor,
+                        mode: MirParamMode::Owned,
+                        span: sample_span(),
+                    },
+                ],
+                locals: vec![local(0, tensor), local(1, tensor), local(2, tensor)],
+                temps: Vec::new(),
+                statements: vec![runtime_call(
+                    MirIntrinsic::Collection(op),
+                    vec![
+                        MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                    ],
+                    Some(MirPlace::local(MirLocalId(2))),
+                    tensor,
+                )],
+                terminator: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(2),
+                )))),
+                return_ty: tensor,
+                error_ty: None,
+                is_async: false,
+                is_generator: false,
+            });
+            // The entry body is the operation itself: an entry function takes no parameters, so the
+            // operands are its own locals and the bridge call is emitted in the reachable body.
+            program.functions[0].params.clear();
+            program.functions[0].return_ty = ty(&types, Primitive::Void);
+            program.functions[0].blocks[0].terminator.kind = MirTerminatorKind::Return(None);
+            let interner = Interner::new();
+            let input = ProgramInput {
+                structs: &StructMeta::default(),
+                program: &program,
+                types: &types,
+                interner: &interner,
+                entry: Some(MirFunctionId(0)),
+                tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+                cli_help: None,
+                device: None,
+            };
+            let object = lower_program(&input).expect("complex and real tensor matmul lower");
+            assert!(names(&object, crate::abi::device::TENSOR_MATMUL.name));
+        }
+    }
+}
+
+#[test]
+fn complex_tensor_lane_binary_calls_complex_runtime() {
+    let mut types = TypeTable::new();
+    for width in [NumericWidth::F32, NumericWidth::F64] {
+        let component = types.sized_numeric(Primitive::Float, width);
+        let complex = MirType::semantic(types.complex(component));
+        for op in [MirBinOp::Add, MirBinOp::Sub, MirBinOp::Mul, MirBinOp::Div] {
+            let program = single_function(FunctionShape {
+                params: Vec::new(),
+                locals: vec![local(0, complex), local(1, complex), local(2, complex)],
+                temps: Vec::new(),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(2)),
+                        value: MirValue {
+                            id: MirValueId(0),
+                            kind: MirValueKind::Binary {
+                                op,
+                                lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                rhs: MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                            },
+                            ty: complex,
+                            span: sample_span(),
+                        },
+                    },
+                    span: sample_span(),
+                }],
+                terminator: MirTerminatorKind::Return(None),
+                return_ty: ty(&types, Primitive::Void),
+                error_ty: None,
+                is_async: false,
+                is_generator: false,
+            });
+            let interner = Interner::new();
+            let input = ProgramInput {
+                structs: &StructMeta::default(),
+                program: &program,
+                types: &types,
+                interner: &interner,
+                entry: Some(MirFunctionId(0)),
+                tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+                cli_help: None,
+                device: None,
+            };
+            let object = lower_program(&input).expect("complex lane binary lowers");
+            assert!(names(&object, crate::abi::COMPLEX_BINARY.name));
+        }
+    }
+}

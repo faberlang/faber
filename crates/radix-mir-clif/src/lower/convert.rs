@@ -1084,9 +1084,9 @@ pub(crate) fn tensor_integer_store(
 /// the widened backing every other tensor operation uses.
 pub(crate) fn tensor_store_kind_code(table: &TypeTable, element: TypeId) -> Option<i64> {
     match resolve(table, element) {
-        // A complex cell is one boxed runner value, not a storable dense element: the checked
-        // element/byte stores and the dot products keep refusing it by name, while the lift
-        // paths read `tensor_kind_code` directly.
+        // A complex cell is one boxed runner value, not a storable dense element: the
+        // checked element/byte stores keep refusing it by name, while the lift and
+        // contraction paths read `tensor_kind_code` directly.
         Type::Complex(_) => None,
         Type::SizedNumeric(Primitive::Int, NumericWidth::I8)
         | Type::ModularWord(NumericWidth::I8)

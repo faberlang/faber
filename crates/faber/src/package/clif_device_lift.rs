@@ -2261,6 +2261,47 @@ pub(super) unsafe extern "C" fn tensor_matmul(
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
     let kind_code = kind;
+    // Complex cells have no dense backing: the CF kind codes branch before the dense
+    // decode, which has no row for them and would trap. The contraction is plain
+    // multiply-accumulate without conjugation, every finished product and sum
+    // rounding under the declared component format, as the elementwise lifts do.
+    if let Some(format) = complex_kind_format(kind_code) {
+        let _roots = operand_roots(arena, &[left, right]);
+        let (l_shape, r_shape, l_values, r_values) = read_matmul_operands(arena, left, right);
+        return with_bridge(arena, move |state| {
+            let plan = matmul_plan(arena, &l_shape, &r_shape);
+            let left_values: Vec<(f64, f64)> = l_values
+                .iter()
+                .map(|value| value_as_complex(arena, value))
+                .collect();
+            let right_values: Vec<(f64, f64)> = r_values
+                .iter()
+                .map(|value| value_as_complex(arena, value))
+                .collect();
+            let data = matmul_boxed_batches(
+                arena,
+                &plan,
+                &left_values,
+                &right_values,
+                |acc, factor, rhs| {
+                    Ok(radix_types::complex_math::add(
+                        acc,
+                        radix_types::complex_math::mul(factor, rhs, format),
+                        format,
+                    ))
+                },
+                |value| Value::Complex(value.0, value.1),
+            );
+            let shape = plan.output_shape(&l_shape);
+            let tensor = match tensor_value_kind(data, None, shape, Span::default()) {
+                Ok(Value::Tensor(tensor)) => tensor,
+                Ok(_) => trap(arena, "tensor lift result carrier"),
+                Err(error) => trap(arena, &error.message),
+            };
+            collect_if_due(arena, state, &[left, right]);
+            tensor_handle(state, &tensor)
+        });
+    }
     let kind = kind_from_code(arena, kind_code);
     let _roots = operand_roots(arena, &[left, right]);
     if let Some(handle) = with_bridge(arena, |state| {

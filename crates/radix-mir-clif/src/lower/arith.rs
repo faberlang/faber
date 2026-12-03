@@ -1172,7 +1172,41 @@ impl FunctionLower<'_, '_> {
                         .ok_or_else(|| Decline::new("complex eq result"))?;
                     Ok((out, Rep::Bool))
                 }
-                _ => Err(Decline::new("unsupported binary op on complex")),
+                MirBinOp::Add | MirBinOp::Sub | MirBinOp::Mul | MirBinOp::Div => {
+                    // Plain complex arithmetic through the same runtime call
+                    // `MirIntrinsic::Complex` uses (call.rs); the operand's declared
+                    // component format selects f32 or f64 rounding.
+                    let format = [lhs, rhs].into_iter().find_map(|operand| {
+                        self.operand_type(operand).ok().and_then(|ty| {
+                            self.state
+                                .input
+                                .types
+                                .complex_float_format(ty.semantic_id())
+                        })
+                    });
+                    let format =
+                        format.ok_or_else(|| Decline::new("complex binary operand type"))?;
+                    let code = match op {
+                        MirBinOp::Add => 0,
+                        MirBinOp::Sub => 1,
+                        MirBinOp::Mul => 2,
+                        MirBinOp::Div => 3,
+                        _ => return Err(Decline::new("unexpected complex binary op")),
+                    };
+                    let code_val = self.builder.ins().iconst(types::I32, code);
+                    let fmt = self
+                        .builder
+                        .ins()
+                        .iconst(types::I32, Self::pack_float_format(format));
+                    let out = self
+                        .call_runtime(&abi::COMPLEX_BINARY, &[code_val, a, b, fmt])?
+                        .ok_or_else(|| Decline::new("complex binary result"))?;
+                    Ok((out, Rep::Complex))
+                }
+                _ => Err(crate::lower::decline_not_yet!(
+                    "complex_binary_operation",
+                    "binary operation on complex values"
+                )),
             },
             Rep::Char
             | Rep::Regex

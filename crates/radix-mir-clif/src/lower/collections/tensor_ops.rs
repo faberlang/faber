@@ -36,12 +36,21 @@ impl FunctionLower<'_, '_> {
         let Some(destination) = destination else {
             return Err(Decline::new("tensor matmul without destination"));
         };
-        // TARGET: every finished dot product is stored under the declared element
+        // TARGET: a dense finished dot product is stored under the declared element
         // width, not the collapsed cell carrier (see `tensor_store_kind_code`), so
         // the small widths cross under their own checked bridge codes and the host
         // matmul range-checks each completed cell, as the interpreter's per-element
-        // store does.
-        let kind = self.tensor_result_store_kind(call)?;
+        // store does. A complex result has no dense backing at all: it crosses under
+        // its boxed CF kind so the host keeps every cell as the runner's complex value.
+        let result_element = match self.state.input.types.get(call.return_ty.semantic_id()) {
+            Type::Tensor(element, _) => resolve(self.state.input.types, *element),
+            _ => return Err(Decline::new("tensor result type")),
+        };
+        let kind = if matches!(result_element, Type::Complex(_)) {
+            self.tensor_result_kind(call)?
+        } else {
+            self.tensor_result_store_kind(call)?
+        };
         let (left, left_rep) = self.scalar(left)?;
         if left_rep != Rep::Tensor {
             return Err(Decline::new("tensor matmul left operand"));
