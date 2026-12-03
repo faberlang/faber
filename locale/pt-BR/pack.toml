@@ -8032,7 +8032,7 @@ help = "escreva `i32` (ou outra largura inteira explícita)"
 
 [diagnostics.W0064]
 message = "esta forma de E/S está obsoleta"
-help = "use `console.print(\"…\")`, `console.warn_line(\"…\")` ou `console.read_line()` (`norma:console`) em vez disso"
+help = "Use `{replacement}` de `norma:console`; `console.out` não adiciona uma quebra de linha, mas `console.print` sim."
 
 [diagnostics.W0065]
 message = "prefira `≡` quando os tipos de ambos os operandos já coincidirem"

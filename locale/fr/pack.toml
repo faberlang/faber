@@ -8032,7 +8032,7 @@ help = "écrivez `i32` (ou une autre largeur d'entier explicite)"
 
 [diagnostics.W0064]
 message = "cette forme d'E/S est dépréciée"
-help = "utilisez plutôt `console.print(\"…\")`, `console.warn_line(\"…\")` ou `console.read_line()` (`norma:console`)"
+help = "Utilisez `{replacement}` de `norma:console` ; `console.out` n’ajoute pas de saut de ligne, contrairement à `console.print`."
 
 [diagnostics.W0065]
 message = "préférez `≡` lorsque les types des deux opérandes correspondent déjà"

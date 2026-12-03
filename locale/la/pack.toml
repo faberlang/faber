@@ -7815,7 +7815,7 @@ help = "scribe `i32` (vel aliam latitudinem integram expressam)"
 
 [diagnostics.W0064]
 message = "haec forma introitus vel exitus obsoleta est"
-help = "adhibe `console.print(\"…\")`, `console.warn_line(\"…\")`, aut `console.read_line()` ex `norma:console` pro hac forma"
+help = "Adhibe `{replacement}` ex `norma:console`; `console.out` lineam novam non addit, `console.print` addit."
 
 [diagnostics.W0065]
 message = "praefer `≡` cum ambo typi operandorum iam congruunt"

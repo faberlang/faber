@@ -2592,12 +2592,27 @@ impl Lowerer<'_> {
     /// constructs the call shape; it neither formats arguments nor writes output.
     fn lower_scribe(&mut self, stmt: &radix_syntax::OutputStmt) -> HirStatementKind {
         let span = self.current_span;
+        // At this stage only a string literal is known to be a string. Other
+        // expressions may need formatting, including single identifiers.
+        let string_literal = matches!(
+            stmt.args.as_slice(),
+            [radix_syntax::Expr {
+                kind: radix_syntax::ExprKind::Literal(radix_syntax::Literal::String(_)),
+                ..
+            }]
+        );
+        let argument = if string_literal {
+            "…".to_owned()
+        } else {
+            let slots = vec!["§"; stmt.args.len()].join(" ");
+            let args = vec!["…"; stmt.args.len()].join(", ");
+            format!("\"{slots}\"({args})")
+        };
         let replacement = match stmt.kind {
-            // Name a call that writes one line: `console.out` alone is a sink
-            // value, and `console.out "text"` is two discarded expressions.
-            radix_syntax::OutputKind::Print | radix_syntax::OutputKind::Write => "console.print(…)",
+            radix_syntax::OutputKind::Write => format!("console.out ⇇ {argument}"),
+            radix_syntax::OutputKind::Print => format!("console.print({argument})"),
             radix_syntax::OutputKind::Debug | radix_syntax::OutputKind::Warn => {
-                "console.warn_line(…)"
+                format!("console.warn_line({argument})")
             }
         };
         self.push_error(

@@ -8129,7 +8129,7 @@ help = "write `i32` (or another explicit integer width)"
 
 [diagnostics.W0064]
 message = "this I/O form is deprecated"
-help = "use `console.print(\"…\")`, `console.warn_line(\"…\")`, or `console.read_line()` from `norma:console` instead"
+help = "use `{replacement}` from `norma:console`; `console.out` adds no newline, while `console.print` does"
 
 [diagnostics.W0065]
 message = "prefer `≡` when both operand types already match"
