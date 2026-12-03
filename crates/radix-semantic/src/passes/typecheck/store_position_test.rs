@@ -197,6 +197,83 @@ fn word_ring_right_shift_keeps_a_computed_value_operand_exact() {
     assert!(!matches!(result.types.get(shift_ty), Type::ModularWord(_)));
 }
 
+/// One lane probe over a kernel's tensors, with `probe` in the device body.
+fn kernel_lane_source(decls: &str, probe: &str) -> String {
+    format!(
+        "@ nucleum\nfunctio k<magnitudo N>(tensor<u8, [N]> bytes, varia tensor<i32, [N]> out) → vacuum {{\n    {decls}\n    itera ex bytes apud [i] filum lane sit v {{\n        {probe}\n        out[[i]] ← r\n    }}\n}}\n"
+    )
+}
+
+/// The typed `op` expression of an accepted kernel probe, with its table type.
+fn kernel_op_type(source: &str, op: HirBinOp) -> Type {
+    let result = test_support::analyze_ok_la(source);
+    let mut collector = Collector::default();
+    walk_program(&mut collector, result.hir.as_ref().expect("hir"));
+    let ty = collector
+        .binary_ops
+        .iter()
+        .find_map(|(found, ty)| (*found == op).then_some(*ty).flatten())
+        .unwrap_or_else(|| panic!("{op:?} has a type"));
+    result.types.get(ty).clone()
+}
+
+#[test]
+fn kernel_word_ring_right_shift_keeps_a_computed_value_operand_exact() {
+    // The device-only right-shift mark walk marks only the shift's value node
+    // and never descends into it: a computed sum stays exact and is not
+    // reduced in the destination word before the shift.
+    // The u16 peer admits the sum 300 without reducing it to a u8 word.
+    let source = kernel_lane_source(
+        "sit modulus<u8> a ← 200\n    sit u16 b ← 100",
+        "sit modulus<u8> r ← (a + b) ⇒ 1",
+    );
+    assert_eq!(
+        kernel_op_type(&source, HirBinOp::Add),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U16),
+        "the computed value keeps its exact plain width"
+    );
+    assert_eq!(
+        kernel_op_type(&source, HirBinOp::Shr),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U16),
+        "a computed value is not the word, so the shift stays exact"
+    );
+}
+
+#[test]
+fn kernel_word_ring_right_shift_does_not_mark_a_nested_sum() {
+    let source = kernel_lane_source(
+        "sit modulus<u8> a ← 100\n    sit modulus<u8> b ← 20\n    sit u16 c ← 200",
+        "sit modulus<u8> r ← ((a + b) + c) ⇒ 1",
+    );
+    let result = test_support::analyze_ok_la(&source);
+    let mut collector = Collector::default();
+    walk_program(&mut collector, result.hir.as_ref().expect("hir"));
+    let adds: Vec<_> = collector
+        .binary_ops
+        .iter()
+        .filter_map(|(op, ty)| (*op == HirBinOp::Add).then_some(*ty).flatten())
+        .map(|ty| result.types.get(ty).clone())
+        .collect();
+    assert_eq!(
+        adds,
+        [
+            Type::SizedNumeric(Primitive::Int, NumericWidth::U16),
+            Type::SizedNumeric(Primitive::Int, NumericWidth::U8),
+        ]
+    );
+}
+
+#[test]
+fn kernel_word_ring_right_shift_of_a_word_value_stays_in_the_ring() {
+    // A neighbouring case: when the value operand is already the destination
+    // word, the device-only mark keeps the shift in the ring.
+    let source = kernel_lane_source("sit modulus<u8> a ← 200", "sit modulus<u8> r ← a ⇒ 1");
+    assert_eq!(
+        kernel_op_type(&source, HirBinOp::Shr),
+        Type::ModularWord(NumericWidth::U8)
+    );
+}
+
 #[test]
 fn word_ring_constant_fit_boundary_keeps_out_of_range_values_exact() {
     for (constant, expected_word) in [
