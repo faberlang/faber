@@ -1317,3 +1317,39 @@ fn bounded_view_store_latin_reports_e1832() {
         result.diagnostics
     );
 }
+
+#[test]
+fn bounded_view_store_mut_init_is_refused() {
+    for kind in &KINDS {
+        let source = scenario(kind, &[view_bind(kind), format!("mut {} c ← b", kind.ty)]);
+        let found = error_diagnostics(&source);
+        assert!(
+            found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeStore))),
+            "{}: {found:?}",
+            kind.label
+        );
+    }
+}
+
+#[test]
+fn bounded_view_store_user_method_mut_argument_is_refused() {
+    let source = "class Consumer {\n    fn take(mut list<int, size 4> xs) → void { xs[0] ← 3 }\n}\nmain {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    let Consumer consumer ← Consumer {}\n    consumer.take(mut b)\n}";
+    let found = error_diagnostics(source);
+    assert!(
+        found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeStore))),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn bounded_view_store_struct_literal_is_refused() {
+    let source = "class Holder { mut list<int, size 4> values }\nmain {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    let Holder h ← Holder { values = b }\n}";
+    let found = error_diagnostics(source);
+    assert!(
+        found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeStore))),
+        "{found:?}"
+    );
+    let control = "class Holder { mut list<int, size 4> values }\nmain {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    let Holder h ← Holder { values = [2] }\n    print h.values[0]\n}";
+    let found = error_diagnostics(control);
+    assert!(found.is_empty(), "{found:?}");
+}
