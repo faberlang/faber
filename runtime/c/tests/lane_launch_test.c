@@ -776,6 +776,25 @@ static void adaptive_kernel_keeps_chunk_ranges(void) {
     lane_test_clock_step = 0;
 }
 
+static void adaptive_small_kernel_keeps_chunk_ranges(void) {
+    inline_probe_case test = {7, 2, {0}};
+    size_t fault_lane;
+    void *fault_error;
+    for (int mode = 0; mode < 2; mode++) {
+        memset(test.seen, 0, sizeof test.seen);
+        atomic_store(&lane_test_creates, 0);
+        lane_test_clock = 0;
+        lane_test_clock_step = mode ? 100000 : 1;
+        assert(faber_lane_launch(test.lanes, test.workers, &test, NULL,
+                                 inline_probe_chunk, NULL, 0,
+                                 &fault_lane, &fault_error) == 0);
+        assert(atomic_load(&lane_test_creates) == mode);
+        for (size_t i = 0; i < 7; i++) assert(test.seen[i] == 1);
+        assert(fault_lane == 0 && fault_error == NULL);
+    }
+    lane_test_clock_step = 0;
+}
+
 static int inline_snapshot_fault(void *opaque, faber_arena *arena, size_t lo,
                                  size_t hi, faber_lane_log *log,
                                  size_t *fault_lane, void **fault_error) {
@@ -848,6 +867,7 @@ static void inline_kernel_splices_its_arena(void) {
 int main(void) {
     inline_kernel_splices_its_arena();
     inline_kernel_preserves_fault_prefix_and_overlap();
+    adaptive_small_kernel_keeps_chunk_ranges();
     adaptive_kernel_keeps_chunk_ranges();
     overlapping_host_launch_traps_are_isolated();
     host_launch_preserves_long_messages();

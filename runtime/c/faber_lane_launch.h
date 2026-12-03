@@ -616,10 +616,10 @@ faber_lane_launch_tail_body(void *opaque, faber_arena *arena, size_t chunk,
                            lo + tail->lane_offset, hi + tail->lane_offset);
 }
 
-/* Run the standard balanced chunks, probing larger launches inline before
+/* Run the standard balanced chunks, probing launches inline before
  * dispatching any expensive remainder through the launch-scoped pool.
- * Launches below the 64-lane probe grain retain pool dispatch. The probe
- * never publishes writes early.
+ * Two-lane launches retain pool dispatch for callbacks that synchronize
+ * across both chunks. The probe never publishes writes early.
  *
  * `root_arena` receives the worker arenas' chunks after every worker has joined;
  * it may be NULL only when callbacks do not allocate. `buffers` holds one
@@ -662,7 +662,7 @@ faber_lane_launch(size_t lanes, unsigned int workers, void *context,
         faber_lane_launch_release(&work);
         faber_trap("out of memory");
     }
-    if (lanes >= 64 && workers > 1) {
+    if (lanes > 2 && workers > 1) {
         size_t completed = 0;
         size_t done_chunks = 0;
         uint64_t started = faber_host_lane_now_ns();
