@@ -2685,6 +2685,11 @@ class Tag {
     let int level
 }
 
+@ annotation { target = field }
+class FieldTag {
+    let int level
+}
+
 class Box {
     let int a
     let int b
@@ -2727,8 +2732,13 @@ fn build(int x, list<b8> raw) → Box {
         panic!("expected faber output");
     };
     assert!(
-        faber.code.contains("@ annotation { target = functio }"),
+        faber.code.contains("@ annotation { target = fn }"),
         "compile-time annotation metadata keeps `=`:\n{}",
+        faber.code
+    );
+    assert!(
+        faber.code.contains("@ annotation { target = field }"),
+        "field attachment target keeps its English surface:\n{}",
         faber.code
     );
     assert!(

@@ -241,6 +241,23 @@ impl super::FaberCodegen<'_> {
                 } else {
                     None
                 };
+                // Attachment targets are compiler vocabulary, unlike arbitrary user symbols.
+                if self.interner.resolve(annotation.family)
+                    == radix_lexer::KeywordId::Annotatio.canonical_key()
+                    && self.interner.resolve(field.name)
+                        == radix_lexer::KeywordId::Target.canonical_key()
+                    && let HirAnnotationValue::Symbol(sym) = &field.value
+                    && let Some(spec) = lookup_keyword_spec(self.interner.resolve(*sym))
+                    && matches!(
+                        spec.id,
+                        radix_lexer::KeywordId::Functio | radix_lexer::KeywordId::Field
+                    )
+                {
+                    writer.write(&self.annotation_surface_spelling(field.name, surface));
+                    writer.write(" = ");
+                    writer.write(surface.contextual_keyword(spec.id));
+                    continue;
+                }
                 self.write_hir_annotation_field(
                     field,
                     owner,

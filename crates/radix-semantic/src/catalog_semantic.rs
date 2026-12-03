@@ -1879,22 +1879,22 @@ fn semantic_invalid_annotation_help(args: &[DiagnosticArg]) -> Option<String> {
                 .to_owned(),
         ),
         "annotatio_misplaced" | "annotatio_invalid_marker" | "annotatio_duplicate_marker" => {
-            Some("write `@ annotatio { target = functio }` immediately before a genus declaration".to_owned())
+            Some("write `@ annotation { target = fn }` immediately before a class declaration".to_owned())
         }
-        "annotatio_unknown_target" => Some("use `target = functio` in v1".to_owned()),
+        "annotatio_unknown_target" => Some("use `target = fn` in v1".to_owned()),
         "annotatio_invalid_field_type" | "annotatio_method_unsupported" => {
             Some("declare scalar fields only: `textus name`, `numerus n`, `fractus f`, or `bivalens flag`".to_owned())
         }
         "annotatio_unknown_contract" | "annotatio_not_a_contract" => {
-            Some("import or declare the contract genus with `@ annotatio` before applying it".to_owned())
+            Some("import or declare the contract class with `@ annotation` before applying it".to_owned())
         }
         "annotatio_unknown_field" | "annotatio_duplicate_field" | "annotatio_missing_field" => {
-            Some("match the braced payload fields to the contract genus field schema".to_owned())
+            Some("match the braced payload fields to the contract class field schema".to_owned())
         }
         "annotatio_invalid_payload" => {
             Some("use a string, number, boolean, or `nihil` literal matching the field type".to_owned())
         }
-        "annotatio_invalid_attachment" => Some("apply this contract only to `functio` declarations".to_owned()),
+        "annotatio_invalid_attachment" => Some("apply this contract only to `fn` declarations".to_owned()),
         "commune_on_non_union" => {
             Some("declare shared fields in a union `@ commune` region".to_owned())
         }
