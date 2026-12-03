@@ -49,6 +49,8 @@ pub mod capability;
 pub use radix_types::companion_abi;
 /// Checks that resolved references belong to a consumer's definition table.
 pub mod def_id_closure;
+/// Concrete operand classification for integer dot products.
+pub mod dot4;
 /// Driver-supplied embed contents/rejections and literal payload encoding.
 pub mod embed;
 /// Semantic diagnostic kinds, structured arguments, and warning severity policy.
