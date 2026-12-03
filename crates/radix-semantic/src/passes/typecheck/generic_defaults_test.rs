@@ -381,3 +381,41 @@ incipit {
     );
     rejects_with_id(&fixture, DiagnosticId::SemanticArgumentTypeMismatch);
 }
+
+#[test]
+fn caller_witness_direct_return_retains_call_type() {
+    let case = include_str!(
+        "../../../../../corpus/reference/operator-group/range/ranged-witness-caller-direct.fab"
+    );
+    let source = case
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("\n+++ ")
+        .unwrap()
+        .0;
+    let mut config = crate::PassConfig::for_target(radix_target::Target::MirClif);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap(),
+    );
+    let fixture = crate::test_support::analyze_source_with_config(source, config);
+    accepts(&fixture);
+    let hir = fixture.result.hir.as_ref().unwrap();
+    let radix_hir::HirItemKind::Function(function) = &hir.items[1].kind else {
+        panic!("expected function")
+    };
+    let radix_hir::HirStatementKind::Return(Some(expr)) =
+        &function.body.as_ref().unwrap().statements[0].kind
+    else {
+        panic!("expected return")
+    };
+    assert!(matches!(expr.kind, radix_hir::HirExpressionKind::Call(..)));
+    assert!(
+        matches!(
+            fixture.result.types.get(expr.ty.unwrap()),
+            radix_types::Type::WitnessRangedInt { .. }
+        ),
+        "call lost its witness type"
+    );
+}

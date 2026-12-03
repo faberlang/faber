@@ -1319,12 +1319,25 @@ impl TypeChecker<'_> {
                 .unwrap_or(resolved),
             _ => resolved,
         };
+        let synthesized_resolved = self.resolve_inferred_type(synthesized);
+        // A call produces its instantiated witness-ranged type even when its
+        // enclosing store widens that value to an assignable destination.
+        if matches!(expr.kind, HirExpressionKind::Call(..))
+            && ty != self.error_type
+            && resolved != synthesized_resolved
+            && matches!(
+                self.types.get(synthesized_resolved),
+                Type::WitnessRangedInt { .. }
+            )
+            && self.types.is_assignable(synthesized_resolved, resolved)
+        {
+            resolved = synthesized_resolved;
+        }
         // A text method call records the callee's own result type, not the slot it
         // widened into: the widening belongs to the store boundary (`⊥` default,
         // return, declaration), and the text intrinsic contract checks — here and
         // in MIR validation — read the node. A refused call keeps the slot type so
         // cascades stay suppressed.
-        let synthesized_resolved = self.resolve_inferred_type(synthesized);
         if matches!(expr.kind, HirExpressionKind::MethodCall(..))
             && ty != self.error_type
             && resolved != synthesized_resolved
