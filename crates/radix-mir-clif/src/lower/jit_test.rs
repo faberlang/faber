@@ -3484,6 +3484,60 @@ fn run_non_native_float_conversion_image(
     cell
 }
 
+#[test]
+fn non_native_float_wrapping_residues() {
+    let structs = crate::StructMeta::default();
+    let two64 = 18_446_744_073_709_551_616.0;
+    let two63 = 9_223_372_036_854_775_808.0;
+    for (width, value, expected) in [
+        (NumericWidth::UnsignedBits(8), two64, 0),
+        (NumericWidth::UnsignedBits(8), -2.0, 254),
+        (NumericWidth::UnsignedBits(8), -300.0, 212),
+        (NumericWidth::I64, two64, 0),
+        (NumericWidth::I64, two64 + 4096.0, 4096),
+        (NumericWidth::I64, two63, i64::MIN),
+        (
+            NumericWidth::I64,
+            -(two63 + 2048.0),
+            9_223_372_036_854_773_760,
+        ),
+        (NumericWidth::I64, -2.0, -2),
+        (NumericWidth::UnsignedBits(8), f64::INFINITY, 255),
+        (NumericWidth::UnsignedBits(8), f64::NEG_INFINITY, 0),
+        (NumericWidth::UnsignedBits(8), f64::NAN, 0),
+    ] {
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let cell = MirType::semantic(types.intern(radix_types::Type::ModularWord(width)));
+        for store in [false, true] {
+            let mut program = non_native_float_conversion_program(&types, cell, value);
+            if store {
+                let MirStatementKind::RuntimeCall { call, .. } =
+                    &mut program.functions[0].blocks[0].statements[0].kind
+                else {
+                    unreachable!()
+                };
+                let MirIntrinsic::Convert(conversion) = &mut call.intrinsic else {
+                    unreachable!()
+                };
+                conversion.store = Some(radix_hir::HirStoreSite {
+                    kind: radix_hir::HirStoreKind::Declaration,
+                    slot: None,
+                    inferred_from: None,
+                    inferred_text: None,
+                });
+            }
+            let result =
+                run_non_native_float_conversion_image(&types, &interner, &structs, &program);
+            assert_eq!(
+                result,
+                [crate::abi::TAG_INT, expected],
+                "{width:?}: {value}, store={store}"
+            );
+        }
+    }
+}
+
 /// A float truncating into a non-native integer keeps the interpreter's
 /// contract: finite values whose truncation toward zero lies in the exact
 /// K-bit range store the truncated value (`fractus ↦ numerus` rounds toward

@@ -5299,6 +5299,36 @@ impl FunctionLower<'_, '_> {
         Ok(converted)
     }
 
+    // For large finite integral floats, compute the low word before narrowing.
+    // Below 2^63 the signed conversion is exact; adding 2^64 to small
+    // negative residues would otherwise round away their low bits.
+    fn float_wrap_word_residue(&mut self, rounded: Value) -> Value {
+        let signed = self.builder.ins().fcvt_to_sint_sat(types::I64, rounded);
+        let magnitude = self.builder.ins().fabs(rounded);
+        let threshold = self.builder.ins().f64const(9223372036854775808.0);
+        let infinity = self.builder.ins().f64const(f64::INFINITY);
+        let big = self
+            .builder
+            .ins()
+            .fcmp(FloatCC::GreaterThanOrEqual, magnitude, threshold);
+        let finite = self
+            .builder
+            .ins()
+            .fcmp(FloatCC::LessThan, magnitude, infinity);
+        let use_residue = self.builder.ins().band(big, finite);
+        let modulus = self.builder.ins().f64const(18446744073709551616.0);
+        let quotient = self.builder.ins().fdiv(rounded, modulus);
+        let quotient = self.builder.ins().trunc(quotient);
+        let multiple = self.builder.ins().fmul(quotient, modulus);
+        let residue = self.builder.ins().fsub(rounded, multiple);
+        let zero = self.builder.ins().f64const(0.0);
+        let negative = self.builder.ins().fcmp(FloatCC::LessThan, residue, zero);
+        let positive = self.builder.ins().fadd(residue, modulus);
+        let residue = self.builder.ins().select(negative, positive, residue);
+        let word = self.builder.ins().fcvt_to_uint_sat(types::I64, residue);
+        self.builder.ins().select(use_residue, word, signed)
+    }
+
     /// `x ↦ int via <rounding>`: round, then check the result against the
     /// target's range; NaN and infinities fail.
     fn float_to_int(
@@ -5315,7 +5345,11 @@ impl FunctionLower<'_, '_> {
             Rounding::Trunc => self.builder.ins().trunc(value),
         };
         if to.policy != IntPolicy::Trap {
-            let integer = self.builder.ins().fcvt_to_sint_sat(types::I64, rounded);
+            let integer = if to.policy == IntPolicy::Wrap && !to.ranged {
+                self.float_wrap_word_residue(rounded)
+            } else {
+                self.builder.ins().fcvt_to_sint_sat(types::I64, rounded)
+            };
             let carrier = IntKind {
                 policy: IntPolicy::Trap,
                 width: NumericWidth::I64,
