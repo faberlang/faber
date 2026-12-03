@@ -99,33 +99,6 @@ fn load_with_faber_seams(
 }
 
 use radix::program::library::{LibraryResolveError, LibraryResolver, ResolvedLibraryModule};
-use radix::program::mir::test_support::{fmir_image_test_summary, fmir_text_image_test_summary};
-
-fn build_fmir_image_for_faber(
-    config: &Config,
-    input: &Path,
-    argumenta: &[String],
-) -> Result<radix::program::mir::PackageFmirImage, Vec<Diagnostic>> {
-    radix::program::mir::build_package_fmir_image(
-        config,
-        input,
-        argumenta,
-        &super::mir::faber_mir_seams(),
-    )
-}
-
-fn build_fmir_text_image_for_faber(
-    config: &Config,
-    input: &Path,
-    argumenta: &[String],
-) -> Result<radix::program::mir::PackageFmirTextImage, Vec<Diagnostic>> {
-    radix::program::mir::build_package_fmir_text_image(
-        config,
-        input,
-        argumenta,
-        &super::mir::faber_mir_seams(),
-    )
-}
 
 fn build_mir_artifact_for_faber(
     config: &Config,
@@ -138,35 +111,6 @@ fn build_mir_artifact_for_faber(
         argumenta,
         &super::mir::faber_mir_seams(),
     )
-}
-
-fn run_fmir_built_image_for_faber<H: Host + ?Sized>(
-    config: &Config,
-    input: &Path,
-    selection: radix::program::mir::DeviceSelection,
-    host: &mut H,
-) -> Result<(), Vec<Diagnostic>> {
-    radix::program::mir::run_package_fmir_built_image(
-        config,
-        input,
-        selection,
-        &super::mir::faber_mir_seams(),
-        host,
-    )
-}
-
-fn run_fmir_image_for_faber<H: Host + ?Sized>(
-    image: &radix::program::mir::PackageFmirImage,
-    host: &mut H,
-) -> Result<(), Vec<Diagnostic>> {
-    radix::program::mir::run_package_fmir_image(image, &super::mir::faber_mir_seams(), host)
-}
-
-fn run_fmir_text_image_for_faber<H: Host + ?Sized>(
-    image: &radix::program::mir::PackageFmirTextImage,
-    host: &mut H,
-) -> Result<(), Vec<Diagnostic>> {
-    radix::program::mir::run_package_fmir_text_image(image, &super::mir::faber_mir_seams(), host)
 }
 
 pub(super) fn run_mir_for_faber<H: Host + ?Sized>(
@@ -269,18 +213,18 @@ source = "src"
 entry = "main.fab"
 
 [build]
-target = "fmir"
+target = "scena"
 kind = "bin"
 "#,
     )
     .expect("manifest");
 
     // A default (HIR-direct) config resolves to the manifest target: the
-    // package's declared `fmir` is propagated to the analysis target.
+    // package's declared `scena` is propagated to the analysis target.
     assert_eq!(
         super::executed_lane_analysis_target(&Config::default(), dir.path()).unwrap(),
-        Target::MirFmirBinary,
-        "manifest `[build] target = \"fmir\"` must propagate to the analysis target"
+        Target::MirScena,
+        "manifest `[build] target = \"scena\"` must propagate to the analysis target"
     );
 
     // An explicit MIR-backed config target is authoritative (explicit `-t`).
@@ -294,8 +238,15 @@ kind = "bin"
         "explicit MIR-backed target must stay authoritative over the manifest"
     );
 
+    // Without a manifest the executed lane falls back to clif.
+    let no_manifest = test_temp_dir("lane-seam-no-manifest");
+    assert_eq!(
+        super::executed_lane_analysis_target(&Config::default(), no_manifest.path()).unwrap(),
+        Target::MirClif,
+        "only a missing manifest permits the executed-lane fallback"
+    );
+
     // A manifest with no explicit target still owns its implicit `fhir` default.
-    // The old `fmir` substitution disagreed with build/check for this manifest.
     let bare = test_temp_dir("lane-seam-bare");
     fs::create_dir_all(bare.join("src")).expect("src");
     fs::write(bare.join("src/main.fab"), "main {}\n").expect("source");
@@ -492,7 +443,7 @@ fn package_check_refuses_the_manifest_target_build_refuses() {
     // the manifest into an override of an intentional CLI target.
     fs::write(
         dir.join("faber.toml"),
-        "[package]\nname = \"valid-target\"\n[paths]\nentry = \"main.fab\"\n[build]\ntarget = \"fmir\"\n",
+        "[package]\nname = \"valid-target\"\n[paths]\nentry = \"main.fab\"\n[build]\ntarget = \"clif\"\n",
     )
     .expect("valid manifest");
     let output = Command::new(std::env::current_exe().expect("test executable"))
@@ -1453,115 +1404,6 @@ fn manifest_without_device_steps_reads() {
     let manifest = read_manifest(&manifest_path).expect("read manifest");
     validate_manifest(&manifest, &manifest_path).expect("manifest validates");
     assert!(manifest.device.steps.is_none());
-}
-
-// This package image entry point is available with `device-runtime`.
-#[cfg(feature = "device-runtime")]
-#[test]
-fn package_fmir_image_rejects_device_steps_on_single_run_program() {
-    // A single-run package is rejected at manifest read for the retired key.
-    let dir = test_temp_dir("package-device-steps-single");
-    fs::create_dir_all(dir.join("src")).expect("src dir");
-    fs::write(
-        dir.join("faber.toml"),
-        r#"
-[package]
-name = "device-steps-single"
-version = "0.1.0"
-edition = "balbus"
-
-[paths]
-source = "src"
-entry = "main.fab"
-
-[build]
-target = "fmir"
-kind = "bin"
-
-[device]
-device = "auto"
-steps = 250
-"#,
-    )
-    .expect("write manifest");
-    fs::write(
-        dir.join("src").join("main.fab"),
-        r"@ kernel
-fn summa(tf32[2] x) → f32 {
-    return x.sum()
-}
-",
-    )
-    .expect("write entry");
-    let entry = dir.join("src").join("main.fab");
-    let result = build_fmir_image_for_faber(
-        &Config::default().with_target(Target::MirFmirBinary),
-        &entry,
-        &[],
-    );
-    let diagnostics = result.expect_err("steps on a SingleRun device program must fail closed");
-    assert!(
-        diagnostics
-            .iter()
-            .any(|diag| diagnostic_has_id(diag, DiagnosticId::PackageDeviceStepsRetired))
-    );
-}
-
-/// `faber build` of a `[device]` package requires Metal-compatible kernels, so
-/// a kernel Metal's requirement row refuses (a `u32` product of up to 64 bits,
-/// past the signed 64-bit carrier) stops the build by name before any records.
-#[cfg(feature = "device-runtime")]
-#[test]
-fn package_fmir_image_refuses_a_kernel_the_metal_row_refuses() {
-    let dir = test_temp_dir("package-device-metal-row");
-    fs::create_dir_all(dir.join("src")).expect("src dir");
-    fs::write(
-        dir.join("faber.toml"),
-        r#"
-[package]
-name = "device-metal-row"
-version = "0.1.0"
-edition = "balbus"
-
-[paths]
-source = "src"
-entry = "main.fab"
-
-[build]
-target = "fmir"
-kind = "bin"
-
-[device]
-device = "auto"
-"#,
-    )
-    .expect("write manifest");
-    fs::write(
-        dir.join("src").join("main.fab"),
-        "+++\nlocale = \"en\"\n+++\n@ kernel
-@ public
-fn k_wide(tensor<u32, [8]> a, tensor<u32, [8]> b, mut tensor<u32, [8]> out) → void {
-    for from a at [i] thread lane let x {
-        out[[i]] ← (x * b[[i]]) / 4294967296
-    }
-}
-main {}
-",
-    )
-    .expect("write entry");
-    let entry = dir.join("src").join("main.fab");
-    let result = build_fmir_image_for_faber(
-        &Config::default().with_target(Target::MirFmirBinary),
-        &entry,
-        &[],
-    );
-    let diagnostics = result.expect_err("a kernel Metal refuses must not build a device section");
-    assert!(
-        diagnostics
-            .iter()
-            .any(|diag| diagnostic_has_id(diag, DiagnosticId::KernelTargetRequirementsNotMet)),
-        "{diagnostics:?}"
-    );
 }
 
 /// and the `return Err(format!(...))` a failable string `throw` lowers to in a

@@ -185,8 +185,6 @@ fn test_executed_lane_target(
             | Target::MirWgsl
             | Target::MirSexp
             | Target::MirScena
-            | Target::MirFmir
-            | Target::MirFmirBinary
     ) {
         return Ok(config.target);
     }

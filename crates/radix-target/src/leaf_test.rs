@@ -164,8 +164,6 @@ fn supported_leaves_other_emit_targets_refuse_every_leaf() {
             target,
             Target::HirRust
                 | Target::MirStepper
-                | Target::MirFmir
-                | Target::MirFmirBinary
                 | Target::HirFaber
                 | Target::HirFhir
                 | Target::HirGo

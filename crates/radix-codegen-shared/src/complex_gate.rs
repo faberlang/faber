@@ -3,9 +3,8 @@
 //! Scalar complex values require paired real/imaginary representation, Smith-scaled division,
 //! elementary complex math, and format-aware component rounding: `Target::HirFaber` (re-emission),
 //! `Target::HirFhir` (analyzed HIR artifact), `Target::MirClif` (JIT/AOT runtime),
-//! `Target::MirStepper` (MIR interpreter), and `Target::MirFmir` / `Target::MirFmirBinary` (FMIR
-//! images) admit them. Every other target refuses with `complex_type_target_unsupported_not_yet`
-//! instead of silently widening or dropping imaginary parts.
+//! `Target::MirStepper` (MIR interpreter) admit them. Every other target refuses with
+//! `complex_type_target_unsupported_not_yet` instead of silently widening or dropping imaginary parts.
 
 use crate::CodegenError;
 use radix_diagnostics::DiagnosticArg;
@@ -19,8 +18,6 @@ const COMPLEX_ADMITS: &[Target] = &[
     Target::HirFhir,
     Target::MirClif,
     Target::MirStepper,
-    Target::MirFmir,
-    Target::MirFmirBinary,
 ];
 
 fn target_admits_complex(target: Target) -> bool {

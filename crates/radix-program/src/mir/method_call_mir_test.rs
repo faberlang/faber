@@ -187,7 +187,7 @@ source = "src"
 entry = "main.fab"
 
 [build]
-target = "fmir"
+target = "clif"
 kind = "bin"
 
 [dependencies]
@@ -257,7 +257,7 @@ source = "src"
 
 [build]
 kind = "lib"
-targets = ["fmir"]
+targets = ["clif"]
 
 [locale]
 locale = "en"
@@ -436,7 +436,7 @@ source = "src"
 
 [build]
 kind = "lib"
-targets = ["fmir"]
+targets = ["clif"]
 
 [locale]
 locale = "en"

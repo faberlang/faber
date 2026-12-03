@@ -494,9 +494,6 @@ mod validate_enum_unit;
 mod visit_unit;
 
 #[cfg(test)]
-#[path = "fmir_target_delegation_test.rs"]
-mod fmir_target_delegation_tests;
-
 #[cfg(all(test, feature = "interpreter"))]
 #[path = "eligible_scope_test.rs"]
 mod eligible_scope_tests;

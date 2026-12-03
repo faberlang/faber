@@ -28,7 +28,7 @@ source = "src"
 entry = "main.fab"
 
 [build]
-target = "fmir"
+target = "clif"
 kind = "bin"
 
 [reader]

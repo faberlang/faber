@@ -103,8 +103,6 @@ pub fn from_target(target: Target) -> Option<HirCoverageTarget> {
         | Target::MirEvm
         | Target::MirBasic
         | Target::MirScena
-        | Target::MirFmir
-        | Target::MirFmirBinary
         | Target::HirFhir => None,
         Target::HirRust => Some(HirCoverageTarget::Rust),
         Target::HirTypeScript => Some(HirCoverageTarget::TypeScript),

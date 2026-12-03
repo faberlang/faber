@@ -649,7 +649,7 @@ entry = "main.fab"
 
 #[test]
 #[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
-fn plain_check_on_a_library_declaring_fmir_keeps_the_library_contract() {
+fn plain_check_on_a_library_declaring_clif_keeps_the_library_contract() {
     let root = tempfile::tempdir().expect("create fixture root");
     let package = root.path().join("gradi");
     std::fs::create_dir_all(package.join("src")).expect("create library source");
@@ -669,8 +669,8 @@ source = "src"
 
 [build]
 kind = "lib"
-target = "fmir"
-targets = ["fmir"]
+target = "clif"
+targets = ["clif"]
 
 [locale]
 locale = "en"

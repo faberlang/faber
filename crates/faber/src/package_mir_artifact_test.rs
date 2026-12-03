@@ -395,662 +395,6 @@ main {
 }
 
 #[test]
-fn package_fmir_text_image_runs_after_source_is_removed() {
-    let dir = test_temp_dir("package-fmir-text-source-independent");
-    let entry = dir.join("main.fab");
-    fs::write(
-        &entry,
-        r#"
-main {
-  print "Salve, Munde!"
-}
-"#,
-    )
-    .expect("write entry");
-
-    let image = build_fmir_text_image_for_faber(
-        &Config::default().with_target(Target::MirFmir),
-        &entry,
-        &[],
-    )
-    .expect("build fmir-text image");
-    let image_text = fs::read_to_string(&image.image_path).expect("read fmir text");
-
-    assert_eq!(
-        image.image_path,
-        dir.join("target/faber-mir/image.fmir.txt")
-    );
-    assert!(
-        image_text.contains("target = \"fmir-text\""),
-        "image:\n{image_text}"
-    );
-    assert!(image_text.contains("[program]"), "image:\n{image_text}");
-    assert!(
-        !image_text.contains("source_text"),
-        "image must not embed Faber source:\n{image_text}"
-    );
-    assert!(!dir.join("target/faber/Cargo.toml").exists());
-
-    fs::remove_file(&entry).expect("remove source after image build");
-
-    let mut host = BufferHost::default();
-    run_fmir_text_image_for_faber(&image, &mut host).expect("run fmir-text image without source");
-
-    assert_eq!(host.stdout_lines, vec!["Salve, Munde!".to_owned()]);
-    assert!(!dir.join("target/faber/Cargo.toml").exists());
-}
-
-#[test]
-fn package_fmir_text_image_multifile_is_deterministic_and_source_independent() {
-    let dir = test_temp_dir("package-fmir-text-multifile");
-    let entry = dir.join("main.fab");
-    let module = dir.join("message.fab");
-    fs::write(
-        &entry,
-        r#"
-import from "./message" message
-
-main {
-  print message.text()
-}
-"#,
-    )
-    .expect("write entry");
-    fs::write(
-        &module,
-        r#"
-@ public
-fn text() → string {
-  return "multi"
-}
-"#,
-    )
-    .expect("write module");
-
-    let config = Config::default().with_target(Target::MirFmir);
-    let first =
-        build_fmir_text_image_for_faber(&config, &entry, &[]).expect("first fmir-text build");
-    let first_image = fs::read_to_string(&first.image_path).expect("read first image");
-    let second =
-        build_fmir_text_image_for_faber(&config, &entry, &[]).expect("second fmir-text build");
-    let second_image = fs::read_to_string(&second.image_path).expect("read second image");
-
-    assert_eq!(first.image_path, second.image_path);
-    assert_eq!(first_image, second_image);
-    assert!(
-        first_image.contains("\"main.fab\""),
-        "image:\n{first_image}"
-    );
-    assert!(
-        first_image.contains("\"message.fab\""),
-        "image:\n{first_image}"
-    );
-
-    fs::write(&module, "fn text() → string { return \"changed\" }").expect("mutate module");
-    fs::write(&entry, "main { print \"changed\" }").expect("mutate entry");
-
-    let mut host = BufferHost::default();
-    run_fmir_text_image_for_faber(&first, &mut host).expect("run fmir-text image after mutation");
-
-    assert_eq!(host.stdout_lines, vec!["multi".to_owned()]);
-}
-
-#[test]
-fn package_fmir_text_image_records_source_hashes() {
-    let dir = test_temp_dir("package-fmir-text-source-hashes");
-    let entry = dir.join("main.fab");
-    let module = dir.join("message.fab");
-    fs::write(
-        &entry,
-        r#"
-import from "./message" message
-
-main {
-  print message.text()
-}
-"#,
-    )
-    .expect("write entry");
-    fs::write(
-        &module,
-        r#"
-@ public
-fn text() → string {
-  return "multi"
-}
-"#,
-    )
-    .expect("write module");
-
-    let image = build_fmir_text_image_for_faber(
-        &Config::default().with_target(Target::MirFmir),
-        &entry,
-        &[],
-    )
-    .expect("build fmir-text image");
-    let image_text = fs::read_to_string(&image.image_path).expect("read image");
-
-    assert!(
-        image_text.contains("[[sources.source]]"),
-        "image:\n{image_text}"
-    );
-    assert_eq!(
-        image_text.matches("hash = \"fnv64:").count(),
-        2,
-        "image:\n{image_text}"
-    );
-}
-
-#[test]
-fn package_mir_artifacts_preserve_quoted_source_paths() {
-    let dir = test_temp_dir("package-mir-quoted-source");
-    let entry = dir.join("main\"quoted.fab");
-    fs::write(&entry, "main { print \"quoted\" }").expect("write quoted entry");
-
-    let config = Config::default().with_target(Target::MirFmir);
-    let artifact = build_mir_artifact_for_faber(&config, &entry, &[]).expect("build manifest");
-    let manifest_text = fs::read_to_string(&artifact.manifest_path).expect("read manifest");
-    let manifest: toml::Value = toml::from_str(&manifest_text).expect("parse manifest");
-    assert_eq!(
-        manifest
-            .get("entry")
-            .and_then(toml::Value::as_str)
-            .expect("manifest entry"),
-        "main\"quoted.fab"
-    );
-
-    let image = build_fmir_text_image_for_faber(&config, &entry, &[]).expect("build fmir-text");
-    let image_text = fs::read_to_string(&image.image_path).expect("read image");
-    let image: toml::Value = toml::from_str(&image_text).expect("parse image");
-    let source_file = image
-        .get("sources")
-        .and_then(|sources| sources.get("source"))
-        .and_then(toml::Value::as_array)
-        .and_then(|sources| sources.first())
-        .and_then(|source| source.get("file"))
-        .and_then(toml::Value::as_str)
-        .expect("first source file");
-    assert_eq!(source_file, "main\"quoted.fab");
-}
-
-#[test]
-fn package_fmir_text_image_rejects_bad_version_without_source_fallback() {
-    let dir = test_temp_dir("package-fmir-text-bad-version");
-    let entry = dir.join("main.fab");
-    fs::write(&entry, "main { print \"must not run\" }").expect("write entry");
-
-    let image = build_fmir_text_image_for_faber(
-        &Config::default().with_target(Target::MirFmir),
-        &entry,
-        &[],
-    )
-    .expect("build fmir-text image");
-    let mut image_text = fs::read_to_string(&image.image_path).expect("read image");
-    image_text = rewrite_text_image_version(&image_text, 999);
-    fs::write(&image.image_path, image_text).expect("write corrupt image");
-    fs::remove_file(&entry).expect("remove source after corrupting image");
-
-    let mut host = BufferHost::default();
-    let diagnostics = run_fmir_text_image_for_faber(&image, &mut host)
-        .expect_err("bad version should fail closed");
-
-    assert!(diagnostics.iter().any(|diag| {
-        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
-            && diagnostic_has_arg(diag, "issue", "fmir_text_image_version_unsupported")
-            && diagnostic_has_arg(diag, "actual", "999")
-            && diagnostic_has_arg(diag, "expected", "12")
-    }));
-    assert_eq!(host.stdout_lines, [] as [String; 0]);
-}
-
-#[test]
-fn package_fmir_text_image_rejects_unknown_records_without_source_fallback() {
-    let dir = test_temp_dir("package-fmir-text-unknown-record");
-    let entry = dir.join("main.fab");
-    fs::write(&entry, "main { print \"must not run\" }").expect("write entry");
-
-    let image = build_fmir_text_image_for_faber(
-        &Config::default().with_target(Target::MirFmir),
-        &entry,
-        &[],
-    )
-    .expect("build fmir-text image");
-    let mut image_text = fs::read_to_string(&image.image_path).expect("read image");
-    image_text.push_str("\nunsupported = true\n");
-    fs::write(&image.image_path, image_text).expect("write image with unknown record");
-    fs::remove_file(&entry).expect("remove source after corrupting image");
-
-    let mut host = BufferHost::default();
-    let diagnostics = run_fmir_text_image_for_faber(&image, &mut host)
-        .expect_err("unknown fmir-text records should fail closed");
-
-    assert!(diagnostics.iter().any(|diag| {
-        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
-            && diagnostic_has_arg(diag, "issue", "fmir_text_image_parse_failed")
-    }));
-    assert_eq!(host.stdout_lines, [] as [String; 0]);
-}
-
-#[test]
-fn package_fmir_text_image_rejects_unknown_runtime_requirement_without_source_fallback() {
-    let dir = test_temp_dir("package-fmir-text-unknown-runtime-requirement");
-    let entry = dir.join("main.fab");
-    fs::write(&entry, "main { print \"must not run\" }").expect("write entry");
-
-    let image = build_fmir_text_image_for_faber(
-        &Config::default().with_target(Target::MirFmir),
-        &entry,
-        &[],
-    )
-    .expect("build fmir-text image");
-    let image_text = fs::read_to_string(&image.image_path).expect("read image");
-    let image_text = image_text.replacen(
-        r#"requirement = ["host:stdout"]"#,
-        r#"requirement = ["host:teleport"]"#,
-        1,
-    );
-    assert!(
-        image_text.contains(r#"requirement = ["host:teleport"]"#),
-        "runtime requirement replacement must affect image:\n{image_text}"
-    );
-    fs::write(&image.image_path, image_text).expect("write corrupt runtime requirement");
-    fs::remove_file(&entry).expect("remove source after corrupting image");
-
-    let mut host = BufferHost::default();
-    let diagnostics = run_fmir_text_image_for_faber(&image, &mut host)
-        .expect_err("unknown fmir-text runtime requirement should fail closed");
-
-    assert!(diagnostics.iter().any(|diag| {
-        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
-            && diagnostic_has_arg(diag, "issue", "fmir_runtime_requirement_unsupported")
-            && diagnostic_has_arg(diag, "format", "fmir-text")
-            && diagnostic_has_arg(diag, "requirement", "host:teleport")
-    }));
-    assert_eq!(host.stdout_lines, [] as [String; 0]);
-}
-
-#[test]
-fn package_fmir_text_image_rejects_bad_type_metadata_without_source_fallback() {
-    let dir = test_temp_dir("package-fmir-text-bad-type-metadata");
-    let entry = dir.join("main.fab");
-    fs::write(
-        &entry,
-        r#"
-@ cli "tool"
-@ operand string name
-main args args {
-  print args.name
-}
-"#,
-    )
-    .expect("write entry");
-
-    let image = build_fmir_text_image_for_faber(
-        &Config::default().with_target(Target::MirFmir),
-        &entry,
-        &["Ian".to_owned()],
-    )
-    .expect("build fmir-text image");
-    let image_text = fs::read_to_string(&image.image_path).expect("read image");
-    let image_text = image_text.replacen(r#"{ Primitive = "Textus" }"#, r"{ Struct = 999999 }", 1);
-    fs::write(&image.image_path, image_text).expect("write corrupt type metadata");
-    fs::remove_file(&entry).expect("remove source after image build");
-
-    let mut host = BufferHost::default();
-    let diagnostics = run_fmir_text_image_for_faber(&image, &mut host)
-        .expect_err("bad type metadata should fail closed");
-
-    assert!(diagnostics.iter().any(|diag| {
-        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
-            && diagnostic_has_arg(diag, "issue", "fmir_image_type_metadata_invalid")
-            && diagnostic_has_arg(diag, "format", "fmir-text")
-    }));
-    assert_eq!(host.stdout_lines, [] as [String; 0]);
-}
-
-#[test]
-fn package_fmir_text_image_cli_operand_uses_runtime_argument_after_source_is_removed() {
-    let dir = test_temp_dir("package-fmir-text-cli-runtime-operand");
-    let entry = dir.join("main.fab");
-    fs::write(
-        &entry,
-        r#"
-@ cli "tool"
-@ operand string name
-main args args {
-  print args.name
-}
-"#,
-    )
-    .expect("write entry");
-
-    let image = build_fmir_text_image_for_faber(
-        &Config::default().with_target(Target::MirFmir),
-        &entry,
-        &[],
-    )
-    .expect("build fmir-text image");
-    let image_text = fs::read_to_string(&image.image_path).expect("read image");
-    assert!(
-        !image_text.contains("runtime-value"),
-        "image must not bake runtime argv:\n{image_text}"
-    );
-    fs::remove_file(&entry).expect("remove source after image build");
-
-    let mut host = BufferHost::with_argumenta(vec!["runtime-value".to_owned()]);
-    run_fmir_text_image_for_faber(&image, &mut host).expect("run CLI fmir-text image");
-
-    assert_eq!(host.stdout_lines, vec!["runtime-value".to_owned()]);
-}
-
-#[test]
-fn package_fmir_text_image_cli_rest_text_operand_uses_runtime_arguments() {
-    let dir = test_temp_dir("package-fmir-text-cli-rest-operand");
-    let entry = dir.join("main.fab");
-    fs::write(
-        &entry,
-        r#"
-@ cli "tool"
-@ operand rest string files
-main args args {
-  let list<string> files ← args.files
-  print files.length()
-}
-"#,
-    )
-    .expect("write entry");
-
-    let image = build_fmir_text_image_for_faber(
-        &Config::default().with_target(Target::MirFmir),
-        &entry,
-        &[],
-    )
-    .expect("build fmir-text image");
-    let image_text = fs::read_to_string(&image.image_path).expect("read image");
-    assert!(
-        !image_text.contains("alpha"),
-        "image must not bake runtime rest argv:\n{image_text}"
-    );
-    fs::remove_file(&entry).expect("remove source after image build");
-
-    let mut host = BufferHost::with_argumenta(vec!["alpha".to_owned(), "beta".to_owned()]);
-    run_fmir_text_image_for_faber(&image, &mut host).expect("run rest CLI fmir-text image");
-
-    assert_eq!(host.stdout_lines, vec!["2".to_owned()]);
-}
-
-#[test]
-fn package_fmir_image_cli_operand_uses_runtime_argument_after_source_is_removed() {
-    let dir = test_temp_dir("package-fmir-cli-runtime-operand");
-    let entry = dir.join("main.fab");
-    fs::write(
-        &entry,
-        r#"
-@ cli "tool"
-@ operand string name
-main args args {
-  print args.name
-}
-"#,
-    )
-    .expect("write entry");
-
-    let image = build_fmir_image_for_faber(
-        &Config::default().with_target(Target::MirFmirBinary),
-        &entry,
-        &[],
-    )
-    .expect("build fmir image");
-    let image_bytes = fs::read(&image.image_path).expect("read image");
-    assert_eq!(image.image_path, dir.join("target/faber-mir/image.fmir"));
-    assert!(
-        !bytes_contain(&image_bytes, b"runtime-value"),
-        "image must not bake runtime argv"
-    );
-    fs::remove_file(&entry).expect("remove source after image build");
-
-    let mut host = BufferHost::with_argumenta(vec!["runtime-value".to_owned()]);
-    run_fmir_image_for_faber(&image, &mut host).expect("run CLI fmir image");
-
-    assert_eq!(host.stdout_lines, vec!["runtime-value".to_owned()]);
-}
-
-#[test]
-fn package_fmir_image_cli_rest_text_operand_uses_runtime_arguments() {
-    let dir = test_temp_dir("package-fmir-cli-rest-operand");
-    let entry = dir.join("main.fab");
-    fs::write(
-        &entry,
-        r#"
-@ cli "tool"
-@ operand rest string files
-main args args {
-  let list<string> files ← args.files
-  print files.length()
-}
-"#,
-    )
-    .expect("write entry");
-
-    let image = build_fmir_image_for_faber(
-        &Config::default().with_target(Target::MirFmirBinary),
-        &entry,
-        &[],
-    )
-    .expect("build fmir image");
-    let image_bytes = fs::read(&image.image_path).expect("read image");
-    assert!(
-        !bytes_contain(&image_bytes, b"alpha"),
-        "image must not bake runtime rest argv"
-    );
-    fs::remove_file(&entry).expect("remove source after image build");
-
-    let mut host = BufferHost::with_argumenta(vec!["alpha".to_owned(), "beta".to_owned()]);
-    run_fmir_image_for_faber(&image, &mut host).expect("run rest CLI fmir image");
-
-    assert_eq!(host.stdout_lines, vec!["2".to_owned()]);
-}
-
-#[test]
-fn package_fmir_built_image_cli_rest_text_operand_executes() {
-    let dir = test_temp_dir("package-fmir-built-cli-rest-operand");
-    let entry = dir.join("main.fab");
-    fs::write(
-        &entry,
-        r#"
-@ cli "tool"
-@ operand rest string files
-main args args {
-  let list<string> files ← args.files
-  print files.length()
-}
-"#,
-    )
-    .expect("write entry");
-
-    let mut host = BufferHost::with_argumenta(vec![
-        "alpha".to_owned(),
-        "beta".to_owned(),
-        "gamma".to_owned(),
-    ]);
-    run_fmir_built_image_for_faber(
-        &Config::default().with_target(Target::MirFmirBinary),
-        &entry,
-        radix::program::mir::DeviceSelection::Auto,
-        &mut host,
-    )
-    .expect("run source-built rest CLI fmir image");
-
-    assert_eq!(host.stdout_lines, vec!["3".to_owned()]);
-}
-
-#[test]
-fn package_fmir_text_image_preserves_fixed_cli_exit_code() {
-    let dir = test_temp_dir("package-fmir-text-fixed-exit");
-    let entry = dir.join("main.fab");
-    fs::write(
-        &entry,
-        r#"
-@ cli "tool"
-main args args exit 7 {
-  print "done"
-}
-"#,
-    )
-    .expect("write entry");
-
-    let image = build_fmir_text_image_for_faber(
-        &Config::default().with_target(Target::MirFmir),
-        &entry,
-        &[],
-    )
-    .expect("build fmir-text image");
-    let image_text = fs::read_to_string(&image.image_path).expect("read image");
-    assert!(
-        image_text.contains("exit_code = 7"),
-        "image must serialize fixed exit code:\n{image_text}"
-    );
-    fs::remove_file(&entry).expect("remove source after image build");
-
-    let mut host = ExitRecordingHost::default();
-    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        run_fmir_text_image_for_faber(&image, &mut host).expect("run fmir-text image");
-    }))
-    .expect_err("fixed CLI exit should call host.exit");
-
-    assert_eq!(
-        panic.downcast_ref::<ExitPanic>().map(|panic| panic.0),
-        Some(7)
-    );
-    assert_eq!(host.buffer.stdout_lines, vec!["done".to_owned()]);
-}
-
-#[test]
-fn package_fmir_image_preserves_fixed_cli_exit_code() {
-    let dir = test_temp_dir("package-fmir-fixed-exit");
-    let entry = dir.join("main.fab");
-    fs::write(
-        &entry,
-        r#"
-@ cli "tool"
-main args args exit 7 {
-  print "done"
-}
-"#,
-    )
-    .expect("write entry");
-
-    let image = build_fmir_image_for_faber(
-        &Config::default().with_target(Target::MirFmirBinary),
-        &entry,
-        &[],
-    )
-    .expect("build fmir image");
-    let bytes = fs::read(&image.image_path).expect("read image");
-    let summary = fmir_image_test_summary(&bytes, &image.image_path).expect("summarize fmir image");
-    assert_eq!(summary.exit_code, Some(7));
-    fs::remove_file(&entry).expect("remove source after image build");
-
-    let mut host = ExitRecordingHost::default();
-    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        run_fmir_image_for_faber(&image, &mut host).expect("run fmir image");
-    }))
-    .expect_err("fixed CLI exit should call host.exit");
-
-    assert_eq!(
-        panic.downcast_ref::<ExitPanic>().map(|panic| panic.0),
-        Some(7)
-    );
-    assert_eq!(host.buffer.stdout_lines, vec!["done".to_owned()]);
-}
-
-#[test]
-fn package_fmir_image_matches_text_image_core_facts() {
-    let dir = test_temp_dir("package-fmir-binary-text-parity");
-    let entry = dir.join("main.fab");
-    let module = dir.join("message.fab");
-    fs::write(
-        &entry,
-        r#"
-import from "./message" message
-
-@ cli "tool"
-@ operand string name
-main args args {
-  print message.text(args.name)
-}
-"#,
-    )
-    .expect("write entry");
-    fs::write(
-        &module,
-        r#"
-@ public
-fn text(string name) → string {
-  return "Salve, §!"(name)
-}
-"#,
-    )
-    .expect("write module");
-
-    let config = Config::default().with_target(Target::MirFmir);
-    let text_image =
-        build_fmir_text_image_for_faber(&config, &entry, &[]).expect("build fmir-text image");
-    let binary_image = build_fmir_image_for_faber(
-        &Config::default().with_target(Target::MirFmirBinary),
-        &entry,
-        &[],
-    )
-    .expect("build fmir image");
-    let text = fs::read_to_string(&text_image.image_path).expect("read text image");
-    let bytes = fs::read(&binary_image.image_path).expect("read binary image");
-
-    let text_summary =
-        fmir_text_image_test_summary(&text, &text_image.image_path).expect("summarize text image");
-    let binary_summary =
-        fmir_image_test_summary(&bytes, &binary_image.image_path).expect("summarize binary image");
-
-    assert_eq!(text_summary, binary_summary);
-    assert_eq!(text_summary.toolchain_version, env!("CARGO_PKG_VERSION"));
-}
-
-#[test]
-fn package_fmir_image_rejects_bad_version_without_source_fallback() {
-    let dir = test_temp_dir("package-fmir-bad-version");
-    let entry = dir.join("main.fab");
-    fs::write(&entry, "main { print \"must not run\" }").expect("write entry");
-
-    let image = build_fmir_image_for_faber(
-        &Config::default().with_target(Target::MirFmirBinary),
-        &entry,
-        &[],
-    )
-    .expect("build fmir image");
-    let mut image_bytes = fs::read(&image.image_path).expect("read image");
-    rewrite_binary_image_version(&mut image_bytes, 99);
-    fs::write(&image.image_path, image_bytes).expect("write corrupt image");
-    fs::remove_file(&entry).expect("remove source after corrupting image");
-
-    let mut host = BufferHost::default();
-    let diagnostics = run_fmir_image_for_faber(&image, &mut host)
-        .expect_err("bad fmir version should fail closed");
-
-    assert!(diagnostics.iter().any(|diag| {
-        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
-            && diagnostic_has_arg(diag, "issue", "fmir_image_version_unsupported")
-            && diagnostic_has_arg(diag, "actual", "99")
-            && diagnostic_has_arg(diag, "expected", "12")
-    }));
-    assert_eq!(host.stdout_lines, [] as [String; 0]);
-}
-
-fn bytes_contain(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack
-        .windows(needle.len())
-        .any(|window| window == needle)
-}
-
-#[test]
 fn package_mir_cli_root_text_operand_executes_without_rust_emit() {
     let dir = test_temp_dir("package-mir-cli-operand");
     let entry = dir.join("main.fab");
@@ -2780,812 +2124,6 @@ fn dupla(int n) → int {
     );
 }
 
-// ---------------------------------------------------------------------------
-// R0 red artifact contract: FMIR text/binary artifact version
-//
-// FMIR version 12 is the clean-break schema for eligibility, mode identity,
-// compiled device-function provenance, and word-origin division routes.
-// ---------------------------------------------------------------------------
-
-fn rewrite_text_image_version(text: &str, version: u32) -> String {
-    assert!(
-        text.contains("version = 12"),
-        "image text has no version 12 line:\n{text}"
-    );
-    text.replacen("version = 12", &format!("version = {version}"), 1)
-}
-
-fn rewrite_binary_image_version(bytes: &mut [u8], version: u8) {
-    assert_eq!(
-        bytes.first(),
-        Some(&12),
-        "binary image must start with artifact version 12"
-    );
-    bytes[0] = version;
-}
-
-#[test]
-fn package_fmir_text_image_is_artifact_version_12() {
-    let dir = test_temp_dir("package-fmir-text-v12");
-    let entry = dir.join("main.fab");
-    fs::write(&entry, "main { print \"v7\" }").expect("write entry");
-
-    let image = build_fmir_text_image_for_faber(
-        &Config::default().with_target(Target::MirFmir),
-        &entry,
-        &[],
-    )
-    .expect("build fmir-text image");
-    let image_text = fs::read_to_string(&image.image_path).expect("read image");
-
-    assert!(
-        image_text.contains("version = 12"),
-        "fmir-text image must declare artifact version 12:\n{image_text}"
-    );
-}
-
-#[test]
-fn package_fmir_image_is_artifact_version_12() {
-    let dir = test_temp_dir("package-fmir-v12");
-    let entry = dir.join("main.fab");
-    fs::write(&entry, "main { print \"v7\" }").expect("write entry");
-
-    let image = build_fmir_image_for_faber(
-        &Config::default().with_target(Target::MirFmirBinary),
-        &entry,
-        &[],
-    )
-    .expect("build fmir image");
-    let bytes = fs::read(&image.image_path).expect("read image");
-    let summary = fmir_image_test_summary(&bytes, &image.image_path).expect("summarize fmir image");
-
-    assert_eq!(
-        summary.version, 12,
-        "fmir image must declare artifact version 12"
-    );
-}
-
-#[test]
-fn package_fmir_text_image_rejects_version_2_images() {
-    let dir = test_temp_dir("package-fmir-text-v2-reject");
-    let entry = dir.join("main.fab");
-    fs::write(&entry, "main { print \"must not run\" }").expect("write entry");
-
-    let image = build_fmir_text_image_for_faber(
-        &Config::default().with_target(Target::MirFmir),
-        &entry,
-        &[],
-    )
-    .expect("build fmir-text image");
-    let image_text = fs::read_to_string(&image.image_path).expect("read image");
-    fs::write(
-        &image.image_path,
-        rewrite_text_image_version(&image_text, 2),
-    )
-    .expect("write version-2 image");
-    fs::remove_file(&entry).expect("remove source after rewriting image");
-
-    let mut host = BufferHost::default();
-    let diagnostics = run_fmir_text_image_for_faber(&image, &mut host)
-        .expect_err("version-2 fmir-text images must fail closed under the version-12 schema");
-
-    assert!(diagnostics.iter().any(|diag| {
-        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
-            && diagnostic_has_arg(diag, "issue", "fmir_text_image_version_unsupported")
-            && diagnostic_has_arg(diag, "actual", "2")
-            && diagnostic_has_arg(diag, "expected", "12")
-    }));
-    assert_eq!(host.stdout_lines, [] as [String; 0]);
-}
-
-#[test]
-fn package_fmir_text_image_rejects_future_versions() {
-    let dir = test_temp_dir("package-fmir-text-future-reject");
-    let entry = dir.join("main.fab");
-    fs::write(&entry, "main { print \"must not run\" }").expect("write entry");
-
-    let image = build_fmir_text_image_for_faber(
-        &Config::default().with_target(Target::MirFmir),
-        &entry,
-        &[],
-    )
-    .expect("build fmir-text image");
-    let image_text = fs::read_to_string(&image.image_path).expect("read image");
-    fs::write(
-        &image.image_path,
-        rewrite_text_image_version(&image_text, 999),
-    )
-    .expect("write future-version image");
-    fs::remove_file(&entry).expect("remove source after rewriting image");
-
-    let mut host = BufferHost::default();
-    let diagnostics = run_fmir_text_image_for_faber(&image, &mut host)
-        .expect_err("future fmir-text versions must fail closed");
-
-    assert!(diagnostics.iter().any(|diag| {
-        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
-            && diagnostic_has_arg(diag, "issue", "fmir_text_image_version_unsupported")
-            && diagnostic_has_arg(diag, "actual", "999")
-            && diagnostic_has_arg(diag, "expected", "12")
-    }));
-    assert_eq!(host.stdout_lines, [] as [String; 0]);
-}
-
-#[test]
-fn package_fmir_image_rejects_version_2_images() {
-    let dir = test_temp_dir("package-fmir-v2-reject");
-    let entry = dir.join("main.fab");
-    fs::write(&entry, "main { print \"must not run\" }").expect("write entry");
-
-    let image = build_fmir_image_for_faber(
-        &Config::default().with_target(Target::MirFmirBinary),
-        &entry,
-        &[],
-    )
-    .expect("build fmir image");
-    let mut image_bytes = fs::read(&image.image_path).expect("read image");
-    rewrite_binary_image_version(&mut image_bytes, 2);
-    fs::write(&image.image_path, image_bytes).expect("write version-2 image");
-    fs::remove_file(&entry).expect("remove source after rewriting image");
-
-    let mut host = BufferHost::default();
-    let diagnostics = run_fmir_image_for_faber(&image, &mut host)
-        .expect_err("version-2 fmir images must fail closed under the version-12 schema");
-
-    assert!(diagnostics.iter().any(|diag| {
-        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
-            && diagnostic_has_arg(diag, "issue", "fmir_image_version_unsupported")
-            && diagnostic_has_arg(diag, "actual", "2")
-            && diagnostic_has_arg(diag, "expected", "12")
-    }));
-    assert_eq!(host.stdout_lines, [] as [String; 0]);
-}
-
-#[test]
-fn package_fmir_image_rejects_future_versions() {
-    let dir = test_temp_dir("package-fmir-future-reject");
-    let entry = dir.join("main.fab");
-    fs::write(&entry, "main { print \"must not run\" }").expect("write entry");
-
-    let image = build_fmir_image_for_faber(
-        &Config::default().with_target(Target::MirFmirBinary),
-        &entry,
-        &[],
-    )
-    .expect("build fmir image");
-    let mut image_bytes = fs::read(&image.image_path).expect("read image");
-    rewrite_binary_image_version(&mut image_bytes, 99);
-    fs::write(&image.image_path, image_bytes).expect("write future-version image");
-    fs::remove_file(&entry).expect("remove source after rewriting image");
-
-    let mut host = BufferHost::default();
-    let diagnostics = run_fmir_image_for_faber(&image, &mut host)
-        .expect_err("future fmir versions must fail closed");
-
-    assert!(diagnostics.iter().any(|diag| {
-        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
-            && diagnostic_has_arg(diag, "issue", "fmir_image_version_unsupported")
-            && diagnostic_has_arg(diag, "actual", "99")
-            && diagnostic_has_arg(diag, "expected", "12")
-    }));
-    assert_eq!(host.stdout_lines, [] as [String; 0]);
-}
-
-#[test]
-fn package_fmir_text_image_round_trips_upper_half_u64_constants() {
-    // R0 red carrier proof at the artifact boundary: an unsigned 64-bit
-    // constant above i64::MAX must survive image build, source removal, and
-    // image execution with its exact value. Fails until R1 (literal carrier)
-    // and R2 (`MirConstant::UInt` + version 3) land.
-    let dir = test_temp_dir("package-fmir-text-u64-constants");
-    let entry = dir.join("main.fab");
-    fs::write(
-        &entry,
-        r"
-main {
-  let u64 max ← 18446744073709551615
-  let u64 sha ← 9223372036854775808
-  print max
-  print sha
-}
-",
-    )
-    .expect("write entry");
-
-    let image = build_fmir_text_image_for_faber(
-        &Config::default().with_target(Target::MirFmir),
-        &entry,
-        &[],
-    )
-    .expect("build fmir-text image with upper-half u64 constants");
-    fs::remove_file(&entry).expect("remove source after image build");
-
-    let mut host = BufferHost::default();
-    run_fmir_text_image_for_faber(&image, &mut host).expect("run fmir-text image without source");
-
-    assert_eq!(
-        host.stdout_lines,
-        vec![
-            "18446744073709551615".to_owned(),
-            "9223372036854775808".to_owned()
-        ]
-    );
-}
-
-#[test]
-fn package_fmir_image_round_trips_upper_half_u64_constants() {
-    let dir = test_temp_dir("package-fmir-u64-constants");
-    let entry = dir.join("main.fab");
-    fs::write(
-        &entry,
-        r"
-main {
-  let u64 max ← 18446744073709551615
-  let u64 sha ← 9223372036854775808
-  print max
-  print sha
-}
-",
-    )
-    .expect("write entry");
-
-    let image = build_fmir_image_for_faber(
-        &Config::default().with_target(Target::MirFmirBinary),
-        &entry,
-        &[],
-    )
-    .expect("build fmir image with upper-half u64 constants");
-    fs::remove_file(&entry).expect("remove source after image build");
-
-    let mut host = BufferHost::default();
-    run_fmir_image_for_faber(&image, &mut host).expect("run fmir image without source");
-
-    assert_eq!(
-        host.stdout_lines,
-        vec![
-            "18446744073709551615".to_owned(),
-            "9223372036854775808".to_owned()
-        ]
-    );
-}
-
-#[test]
-fn library_interface_exports_backward_companion() {
-    // SEM004: `@ radix backward` companions of a `@ public` function share
-    // its export tier (D5.1), so they must appear in the library file
-    // interface so consumers can call them across `importa` boundaries
-    // without a mirrored annotation. Covers both the parse-level export-name
-    // collection (program_export_names via package analysis) and the
-    // analyzed-program extractor (companion signature snapshot).
-    let dir = test_temp_dir("gradus-companion-export");
-    fs::create_dir_all(dir.join("src")).expect("create source");
-    fs::write(
-        dir.join("faber.toml"),
-        r#"[package]
-name = "testgrad"
-version = "0.1.0"
-edition = "balbus"
-
-[library]
-provider = "testgrad"
-
-[paths]
-source = "src"
-
-[build]
-kind = "lib"
-target = "fmir"
-targets = ["fmir"]
-"#,
-    )
-    .expect("write manifest");
-    fs::write(
-        dir.join("src/gradient.fab"),
-        r#"fn nil() → void {
-    pass
-}
-
-@ public
-@ radix lane "air"
-@ radix backward "loss_backward"
-fn simple_loss(
-    tensor<f32, [2,2]> x,
-    tensor<f32, [2,2]> w
-) → f32 {
-    let tensor<f32, [2,2]> product ← x ⊙ w
-    return product.mean()
-}
-"#,
-    )
-    .expect("write module");
-
-    let config = Config {
-        target: radix::module::codegen::Target::MirClif,
-        ..Config::default()
-    };
-    let package = analyze_with_faber_seams(&config, &dir).expect("analyze library package");
-    assert!(
-        !package
-            .diagnostics
-            .iter()
-            .any(radix::module::Diagnostic::is_error),
-        "expected no analysis errors, got {:?}",
-        package
-            .diagnostics
-            .iter()
-            .map(|diag| diag.diagnostic_id)
-            .collect::<Vec<_>>()
-    );
-
-    let gradient = package
-        .nodes
-        .values()
-        .find(|unit| unit.module_segments == vec!["gradient".to_owned()])
-        .expect("gradient unit");
-
-    assert!(
-        gradient.export_names.contains(&"loss_backward".to_owned()),
-        "expected companion name in export_names, got {:?}",
-        gradient.export_names
-    );
-
-    let interface = radix::program::file_interface::extract_file_interface_with_identity(
-        &gradient.analysis,
-        &gradient.export_names,
-        "gradient",
-        None,
-    )
-    .expect("extract file interface");
-
-    let export = interface
-        .exports
-        .get("loss_backward")
-        .expect("companion export present in interface");
-    let FileExportKind::Function(callable) = &export.kind else {
-        panic!(
-            "expected function export for companion, got {:?}",
-            export.kind
-        );
-    };
-    // Companion ABI: (tensor x, tensor w, vacuum residual, f32 upstream) → tuple.
-    assert_eq!(
-        callable.params.len(),
-        4,
-        "companion params: {:?}",
-        callable.params
-    );
-    assert!(
-        matches!(
-            callable.ret.as_ref(),
-            radix::module::file_interface::InterfaceTypeSnapshot::Tuple(_)
-        ),
-        "companion return should snapshot as a tuple, got {:?}",
-        callable.ret
-    );
-}
-
-#[cfg(feature = "device")]
-#[test]
-fn package_mir_runs_library_imported_companion_end_to_end() {
-    // SEM004 + LIB-MIR seam: a consumer importing `testgrad:gradient` calls
-    // the library's exported `@ radix backward` companion across the import
-    // boundary with no mirrored annotation, and the fmir run executes it.
-    let dir = test_temp_dir("package-mir-gradus-seam");
-    let lib_root = dir.join("lib");
-    fs::create_dir_all(lib_root.join("testgrad/src")).expect("create library");
-    fs::write(
-        lib_root.join("testgrad/faber.toml"),
-        r#"[package]
-name = "testgrad"
-version = "0.1.0"
-edition = "balbus"
-
-[library]
-provider = "testgrad"
-
-[paths]
-source = "src"
-
-[build]
-kind = "lib"
-target = "fmir"
-targets = ["fmir"]
-[reader]
-locale = "la"
-"#,
-    )
-    .expect("write library manifest");
-    fs::write(
-        lib_root.join("testgrad/src/gradient.fab"),
-        r#"+++
-locale = "la"
-+++
-@ publica
-functio nil() → vacuum {
-    tacet
-}
-
-@ publica
-@ radix lane "air"
-@ radix backward "loss_backward"
-functio simple_loss(
-    tensor<f32, [2,2]> x,
-    tensor<f32, [2,2]> w
-) → f32 {
-    sit tensor<f32, [2,2]> product ← x ⊙ w
-    redde product.mean()
-}
-"#,
-    )
-    .expect("write library module");
-
-    let entry = dir.join("main.fab");
-    fs::write(
-        &entry,
-        r#"
-import from "testgrad:gradient" gradient
-
-main {
-    let list<f32> data ← [1.0, 2.0, 3.0, 4.0]
-    let tensor<f32, [2,2]> x ← data ↦ tensor<f32, [2,2]>
-    let tensor<f32, [2,2]> w ← data ↦ tensor<f32, [2,2]>
-    let f32 loss ← gradient.simple_loss(x, w)
-    print loss
-    let f32 upstream ← 1.0
-    let _ grads ← gradient.loss_backward(x, w, gradient.nil(), upstream)
-    let [?, gw] ← grads
-    print gw
-}
-"#,
-    )
-    .expect("write entry");
-
-    let config = radix::module::driver::Config::default()
-        .with_target(radix::module::codegen::Target::MirClif)
-        .with_library_home(lib_root);
-    let mut host = BufferHost::default();
-    let result = run_mir_for_faber(&config, &entry, &mut host);
-
-    assert!(
-        result.is_ok(),
-        "library-imported companion should execute, got {:?}",
-        result
-            .err()
-            .unwrap_or_default()
-            .iter()
-            .map(|diag| (diag.diagnostic_id, diag.args.clone()))
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(
-        host.stdout_lines,
-        vec!["7.5".to_owned(), "[0.25, 0.5, 0.75, 1.0]".to_owned()]
-    );
-}
-
-#[test]
-fn package_mir_linking_fails_closed_on_unresolvable_companion() {
-    // codex-gap S1 U4 s1-companion-fail-closed: a declared `@ radix backward`
-    // companion with no resolvable symbol in the library analysis fails
-    // closed at link time with the stable `package_mir_companion_unresolved`
-    // identity instead of silently skipping the companion (which previously
-    // surfaced as an unstable runner-internal `missing MIR function` error).
-    // The primal here has no tensor parameter, so radix's reverse-AD snapshot
-    // pass skips it and no companion function is ever generated. The call
-    // follows the companion ABI (every primal param, then residual, then
-    // upstream) so it typechecks and the failure lands exactly at the link
-    // gate below.
-    let dir = test_temp_dir("package-mir-companion-unresolved");
-    let lib_root = dir.join("lib");
-    fs::create_dir_all(lib_root.join("testgrad/src")).expect("create library");
-    fs::write(
-        lib_root.join("testgrad/faber.toml"),
-        r#"[package]
-name = "testgrad"
-version = "0.1.0"
-edition = "balbus"
-
-[library]
-provider = "testgrad"
-
-[paths]
-source = "src"
-
-[build]
-kind = "lib"
-target = "fmir"
-targets = ["fmir"]
-[reader]
-locale = "la"
-"#,
-    )
-    .expect("write library manifest");
-    fs::write(
-        lib_root.join("testgrad/src/gradient.fab"),
-        r#"+++
-locale = "la"
-+++
-@ publica
-functio nil() → vacuum {
-    tacet
-}
-
-@ publica
-@ radix lane "air"
-@ radix backward "ghost"
-functio simple_add(i32 a, i32 b) → numerus {
-    redde a + b
-}
-"#,
-    )
-    .expect("write library module");
-
-    let entry = dir.join("main.fab");
-    fs::write(
-        &entry,
-        r#"
-import from "testgrad:gradient" gradient
-
-main {
-    let _ g ← gradient.ghost(1, 2, gradient.nil(), 5)
-    print "companion-ran"
-}
-"#,
-    )
-    .expect("write entry");
-
-    let config = radix::module::driver::Config::default()
-        .with_target(radix::module::codegen::Target::MirClif)
-        .with_library_home(lib_root);
-    let mut host = BufferHost::default();
-    let diagnostics = run_mir_for_faber(&config, &entry, &mut host)
-        .expect_err("unresolvable companion should fail closed at link time");
-
-    assert_eq!(host.stdout_lines, [] as [String; 0]);
-    assert!(
-        diagnostics.iter().any(|diag| {
-            diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
-                && diagnostic_has_arg(diag, "issue", "package_mir_companion_unresolved")
-                && diagnostic_has_arg(diag, "companion", "ghost")
-                && diagnostic_has_arg(diag, "import", "testgrad:gradient")
-        }),
-        "expected package_mir_companion_unresolved diagnostic, got {:?}",
-        diagnostics
-            .iter()
-            .map(|diag| diag.diagnostic_id)
-            .collect::<Vec<_>>()
-    );
-}
-
-#[cfg(feature = "device")]
-#[test]
-fn package_mir_runs_library_imported_companion_with_sub_companion() {
-    // LIB-MIR blocker regression: a library primal that calls an unannotated
-    // AIR-lane function generates an auto-named `__backward_callee_N`
-    // sub-companion interned only into the lowered interner. The library
-    // lowering must remap symbols from the post-lowering interner (no
-    // out-of-bounds panic) and give the sub-companion a synthetic source.
-    let dir = test_temp_dir("package-mir-gradus-subcompanion");
-    let lib_root = dir.join("lib");
-    fs::create_dir_all(lib_root.join("testgrad/src")).expect("create library");
-    fs::write(
-        lib_root.join("testgrad/faber.toml"),
-        r#"[package]
-name = "testgrad"
-version = "0.1.0"
-edition = "balbus"
-
-[library]
-provider = "testgrad"
-
-[paths]
-source = "src"
-
-[build]
-kind = "lib"
-target = "fmir"
-targets = ["fmir"]
-[reader]
-locale = "la"
-"#,
-    )
-    .expect("write library manifest");
-    fs::write(
-        lib_root.join("testgrad/src/gradient.fab"),
-        r#"+++
-locale = "la"
-+++
-@ radix lane "air"
-functio inner(tensor<f32, [2,2]> a, tensor<f32, [2,2]> b) → tensor<f32, [2,2]> {
-    redde a + b
-}
-
-@ publica
-functio nil() → vacuum {
-    tacet
-}
-
-@ publica
-@ radix lane "air"
-@ radix backward "loss_backward"
-functio simple_loss(
-    tensor<f32, [2,2]> x,
-    tensor<f32, [2,2]> w
-) → f32 {
-    sit tensor<f32, [2,2]> product ← x ⊙ inner(x, w)
-    redde product.mean()
-}
-"#,
-    )
-    .expect("write library module");
-
-    let entry = dir.join("main.fab");
-    fs::write(
-        &entry,
-        r#"
-import from "testgrad:gradient" gradient
-
-main {
-    let list<f32> data ← [1.0, 2.0, 3.0, 4.0]
-    let tensor<f32, [2,2]> x ← data ↦ tensor<f32, [2,2]>
-    let tensor<f32, [2,2]> w ← data ↦ tensor<f32, [2,2]>
-    let f32 loss ← gradient.simple_loss(x, w)
-    print loss
-    let f32 upstream ← 1.0
-    let _ grads ← gradient.loss_backward(x, w, gradient.nil(), upstream)
-    let [?, gw] ← grads
-    print gw
-}
-"#,
-    )
-    .expect("write entry");
-
-    let config = radix::module::driver::Config::default()
-        .with_target(radix::module::codegen::Target::MirClif)
-        .with_library_home(lib_root);
-    let mut host = BufferHost::default();
-    let result = run_mir_for_faber(&config, &entry, &mut host);
-
-    assert!(
-        result.is_ok(),
-        "library-imported companion with sub-companion should execute, got {:?}",
-        result
-            .err()
-            .unwrap_or_default()
-            .iter()
-            .map(|diag| (diag.diagnostic_id, diag.args.clone()))
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(
-        host.stdout_lines,
-        vec!["15.0".to_owned(), "[0.25, 0.5, 0.75, 1.0]".to_owned()]
-    );
-}
-
-#[cfg(feature = "device")]
-#[test]
-fn package_mir_runs_local_helper_backward_through_all_fmir_images() {
-    // GT01/E06: a backward-annotated function calling an unannotated local AIR
-    // helper generates an auto-named `__backward_callee_N` companion. Its name
-    // must survive the validated-context interner into every FMIR image format
-    // (source-built, text, binary), and the saved local-helper package must
-    // print the same numerical outputs as the inline model.
-    let dir = test_temp_dir("package-mir-local-helper");
-    fs::create_dir_all(dir.join("src")).expect("create source");
-    fs::write(
-        dir.join("faber.toml"),
-        r#"[package]
-name = "local-helper"
-version = "0.1.0"
-edition = "balbus"
-[paths]
-source = "src"
-entry = "main.fab"
-[build]
-target = "fmir"
-kind = "bin"
-"#,
-    )
-    .expect("write manifest");
-    fs::write(
-        dir.join("src/main.fab"),
-        r#"+++
-locale = "en"
-+++
-fn nil() → void { pass }
-
-@ radix { lane = "air" }
-@ radix backward "user_linear_backward"
-fn user_linear(tensor<f32, [2, 2]> x, tensor<f32, [2, 3]> w, tensor<f32, [3]> b, tensor<f32, [2, 3]> target) → f32 {
-    let _ y ← project_layer(x, w, b)
-    let _ r ← y - target
-    return (r ⊙ r).mean()
-}
-
-main {
-    let list<f32> x_data ← [1.0, 2.0, 3.0, 4.0]
-    let tensor<f32, [2, 2]> x ← x_data ↦ tensor<f32, [2, 2]>
-    let list<f32> w_data ← [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
-    let tensor<f32, [2, 3]> w ← w_data ↦ tensor<f32, [2, 3]>
-    let list<f32> b_data ← [0.1, -0.2, 0.3]
-    let tensor<f32, [3]> b ← b_data ↦ tensor<f32, [3]>
-    let list<f32> target_data ← [1.0, 0.0, 1.0, 0.0, 1.0, 0.0]
-    let tensor<f32, [2, 3]> target ← target_data ↦ tensor<f32, [2, 3]>
-    print user_linear(x, w, b, target)
-    let _ gs ← user_linear_backward(x, w, b, target, nil(), 1.0)
-    print gs[1] ↦ list<f32>
-    print gs[2] ↦ list<f32>
-}
-
-@ radix { lane = "air" }
-fn project_layer(tensor<f32, [2, 2]> x, tensor<f32, [2, 3]> w, tensor<f32, [3]> b) → tensor<f32, [2, 3]> {
-    return (x ⋅ w).added_bias(b)
-}
-"#,
-    )
-    .expect("write entry");
-    let entry = dir.join("src/main.fab");
-
-    let expected = vec![
-        "3.426667".to_owned(),
-        "[2.0, 1.7333333, 3.866667, 2.6666667, 2.5333333, 5.333334]".to_owned(),
-        "[0.6666667, 0.8, 1.4666668]".to_owned(),
-    ];
-
-    // 1. Source-built image execution.
-    let config = Config::default().with_target(Target::MirClif);
-    let mut host = BufferHost::default();
-    let result = run_mir_for_faber(&config, &entry, &mut host);
-    assert!(
-        result.is_ok(),
-        "local-helper backward package should execute from source, got {:?}",
-        result
-            .err()
-            .unwrap_or_default()
-            .iter()
-            .map(|diag| (diag.diagnostic_id, diag.args.clone()))
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(host.stdout_lines, expected);
-
-    // 2. fmir-text image round-trip.
-    let image = build_fmir_text_image_for_faber(
-        &Config::default().with_target(Target::MirClif),
-        &entry,
-        &[],
-    )
-    .expect("build fmir-text image");
-    let mut host = BufferHost::default();
-    let result = run_fmir_text_image_for_faber(&image, &mut host);
-    assert!(
-        result.is_ok(),
-        "local-helper backward package should execute from a fmir-text image, got {:?}",
-        result
-            .err()
-            .unwrap_or_default()
-            .iter()
-            .map(|diag| (diag.diagnostic_id, diag.args.clone()))
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(host.stdout_lines, expected);
-
-    // 3. Binary artifact round-trip.
-    let artifact = build_mir_artifact_for_faber(&Config::default(), &entry, &[])
-        .expect("build package MIR artifact");
-    let mut host = BufferHost::default();
-    let result = run_mir_artifact_for_faber(&Config::default(), &artifact, &mut host);
-    assert!(
-        result.is_ok(),
-        "local-helper backward package should execute from a binary image, got {:?}",
-        result
-            .err()
-            .unwrap_or_default()
-            .iter()
-            .map(|diag| (diag.diagnostic_id, diag.args.clone()))
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(host.stdout_lines, expected);
-}
-
 #[cfg(feature = "device")]
 fn write_en_library_package(lib_root: &Path, name: &str, module: &str, source: &str) {
     let pkg_root = lib_root.join(name);
@@ -3596,7 +2134,7 @@ fn write_en_library_package(lib_root: &Path, name: &str, module: &str, source: &
             "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n\
              [library]\nprovider = \"{name}\"\n\n\
              [paths]\nsource = \"src\"\n\n\
-             [build]\nkind = \"lib\"\ntarget = \"fmir\"\ntargets = [\"fmir\"]\n\n\
+             [build]\nkind = \"lib\"\ntarget = \"clif\"\ntargets = [\"clif\"]\n\n\
              [reader]\nlocale = \"en\"\n"
         ),
     )
@@ -3613,7 +2151,7 @@ fn write_en_bin_package(app_root: &Path, name: &str, source: &str) -> std::path:
         format!(
             "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n\
              [paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n\
-             [build]\ntarget = \"fmir\"\nkind = \"bin\"\n\n\
+             [build]\ntarget = \"clif\"\nkind = \"bin\"\n\n\
              [reader]\nlocale = \"en\"\n"
         ),
     )
@@ -3638,138 +2176,6 @@ fn run_mir_ok(config: &Config, entry: &Path, label: &str) -> Vec<String> {
             .collect::<Vec<_>>()
     );
     host.stdout_lines
-}
-
-#[cfg(feature = "device")]
-#[test]
-fn package_mir_runs_cross_package_ad_with_linear_and_gelu_end_to_end() {
-    let dir = test_temp_dir("package-mir-cross-pkg-linear-gelu");
-    let lib_root = dir.join("libhome");
-    write_en_library_package(
-        &lib_root,
-        "layers",
-        "nn",
-        r#"+++
-locale = "en"
-+++
-@ public
-@ radix { lane = "air" }
-fn linear(tensor<f32, [2, 2]> x, tensor<f32, [2, 3]> w, tensor<f32, [3]> b) → tensor<f32, [2, 3]> {
-    return (x ⋅ w).added_bias(b)
-}
-
-@ public
-@ radix { lane = "air" }
-fn gelu_layer(tensor<f32, [2, 3]> h) → tensor<f32, [2, 3]> {
-    return h.gelu()
-}
-"#,
-    );
-
-    let entry = write_en_bin_package(
-        &dir.join("app"),
-        "cross-pkg-ad",
-        r#"+++
-locale = "en"
-+++
-import from "layers:nn" nn
-
-fn nil() → void { pass }
-
-@ radix { lane = "air" }
-@ radix backward "user_mlp_backward"
-fn user_mlp(tensor<f32, [2, 2]> x, tensor<f32, [2, 3]> w, tensor<f32, [3]> b, tensor<f32, [2, 3]> target) → f32 {
-    let _ h ← nn.linear(x, w, b)
-    let _ act ← nn.gelu_layer(h)
-    let _ diff ← act - target
-    return (diff ⊙ diff).mean()
-}
-
-main {
-    let list<f32> x_data ← [1.0, 2.0, 3.0, 4.0]
-    let list<f32> w_data ← [0.5, -0.5, 1.0, 0.25, 0.5, -0.25]
-    let list<f32> b_data ← [0.1, 0.2, 0.3]
-    let list<f32> t_data ← [1.0, 0.0, 1.0, 0.0, 1.0, 0.0]
-    let tensor<f32, [2, 2]> x ← x_data ↦ tensor<f32, [2, 2]>
-    let tensor<f32, [2, 3]> w ← w_data ↦ tensor<f32, [2, 3]>
-    let tensor<f32, [3]> b ← b_data ↦ tensor<f32, [3]>
-    let tensor<f32, [2, 3]> target ← t_data ↦ tensor<f32, [2, 3]>
-    print user_mlp(x, w, b, target)
-    let _ gs ← user_mlp_backward(x, w, b, target, nil(), 1.0)
-    print gs[0] ↦ list<f32>
-    print gs[1] ↦ list<f32>
-    print gs[2] ↦ list<f32>
-}
-"#,
-    );
-
-    // Inline oracle in the same package to prove exact parity with the cross-package AD companion.
-    let inline_entry = write_en_bin_package(
-        &dir.join("inline_oracle"),
-        "inline-mlp-oracle",
-        r#"+++
-locale = "en"
-+++
-fn nil() → void { pass }
-
-@ radix { lane = "air" }
-@ radix backward "user_mlp_backward"
-fn user_mlp(tensor<f32, [2, 2]> x, tensor<f32, [2, 3]> w, tensor<f32, [3]> b, tensor<f32, [2, 3]> target) → f32 {
-    let _ h ← (x ⋅ w).added_bias(b)
-    let _ act ← h.gelu()
-    let _ diff ← act - target
-    return (diff ⊙ diff).mean()
-}
-
-main {
-    let list<f32> x_data ← [1.0, 2.0, 3.0, 4.0]
-    let list<f32> w_data ← [0.5, -0.5, 1.0, 0.25, 0.5, -0.25]
-    let list<f32> b_data ← [0.1, 0.2, 0.3]
-    let list<f32> t_data ← [1.0, 0.0, 1.0, 0.0, 1.0, 0.0]
-    let tensor<f32, [2, 2]> x ← x_data ↦ tensor<f32, [2, 2]>
-    let tensor<f32, [2, 3]> w ← w_data ↦ tensor<f32, [2, 3]>
-    let tensor<f32, [3]> b ← b_data ↦ tensor<f32, [3]>
-    let tensor<f32, [2, 3]> target ← t_data ↦ tensor<f32, [2, 3]>
-    print user_mlp(x, w, b, target)
-    let _ gs ← user_mlp_backward(x, w, b, target, nil(), 1.0)
-    print gs[0] ↦ list<f32>
-    print gs[1] ↦ list<f32>
-    print gs[2] ↦ list<f32>
-}
-"#,
-    );
-
-    let expected = run_mir_ok(
-        &Config::default().with_target(Target::MirClif),
-        &inline_entry,
-        "inline MLP oracle",
-    );
-    assert_eq!(expected.len(), 4);
-
-    // 1. Source-built image execution.
-    let cross_cfg = Config::default()
-        .with_target(Target::MirClif)
-        .with_library_home(lib_root);
-    let actual = run_mir_ok(&cross_cfg, &entry, "cross-package MLP source run");
-    assert_eq!(actual, expected);
-
-    // 2. fmir-text image round-trip.
-    let text_cfg = Config::default()
-        .with_target(Target::MirFmir)
-        .with_library_home(cross_cfg.library_home.clone().expect("libhome"));
-    let image = build_fmir_text_image_for_faber(&text_cfg, &entry, &[])
-        .expect("build cross-package fmir-text image");
-    let mut host = BufferHost::default();
-    run_fmir_text_image_for_faber(&image, &mut host).expect("run cross-package fmir-text image");
-    assert_eq!(host.stdout_lines, expected);
-
-    // 3. Binary artifact round-trip.
-    let artifact = build_mir_artifact_for_faber(&cross_cfg, &entry, &[])
-        .expect("build cross-pkg MIR artifact");
-    let mut host = BufferHost::default();
-    run_mir_artifact_for_faber(&cross_cfg, &artifact, &mut host)
-        .expect("run cross-package MIR binary artifact");
-    assert_eq!(host.stdout_lines, expected);
 }
 
 #[cfg(feature = "device")]
@@ -4471,13 +2877,442 @@ main {
     outcome.expect("probe image built");
 }
 
-/// A computed prefix, a transpose and a pointwise tail reach the FMIR text
-/// image's device section as the three staged kernels and launches the run
-/// route builds, rather than one fused transpose plan.
+#[test]
+fn library_interface_exports_backward_companion() {
+    // SEM004: `@ radix backward` companions of a `@ public` function share
+    // its export tier (D5.1), so they must appear in the library file
+    // interface so consumers can call them across `importa` boundaries
+    // without a mirrored annotation. Covers both the parse-level export-name
+    // collection (program_export_names via package analysis) and the
+    // analyzed-program extractor (companion signature snapshot).
+    let dir = test_temp_dir("gradus-companion-export");
+    fs::create_dir_all(dir.join("src")).expect("create source");
+    fs::write(
+        dir.join("faber.toml"),
+        r#"[package]
+name = "testgrad"
+version = "0.1.0"
+edition = "balbus"
+
+[library]
+provider = "testgrad"
+
+[paths]
+source = "src"
+
+[build]
+kind = "lib"
+target = "clif"
+targets = ["clif"]
+"#,
+    )
+    .expect("write manifest");
+    fs::write(
+        dir.join("src/gradient.fab"),
+        r#"fn nil() → void {
+    pass
+}
+
+@ public
+@ radix lane "air"
+@ radix backward "loss_backward"
+fn simple_loss(
+    tensor<f32, [2,2]> x,
+    tensor<f32, [2,2]> w
+) → f32 {
+    let tensor<f32, [2,2]> product ← x ⊙ w
+    return product.mean()
+}
+"#,
+    )
+    .expect("write module");
+
+    let config = Config {
+        target: radix::module::codegen::Target::MirClif,
+        ..Config::default()
+    };
+    let package = analyze_with_faber_seams(&config, &dir).expect("analyze library package");
+    assert!(
+        !package
+            .diagnostics
+            .iter()
+            .any(radix::module::Diagnostic::is_error),
+        "expected no analysis errors, got {:?}",
+        package
+            .diagnostics
+            .iter()
+            .map(|diag| diag.diagnostic_id)
+            .collect::<Vec<_>>()
+    );
+
+    let gradient = package
+        .nodes
+        .values()
+        .find(|unit| unit.module_segments == vec!["gradient".to_owned()])
+        .expect("gradient unit");
+
+    assert!(
+        gradient.export_names.contains(&"loss_backward".to_owned()),
+        "expected companion name in export_names, got {:?}",
+        gradient.export_names
+    );
+
+    let interface = radix::program::file_interface::extract_file_interface_with_identity(
+        &gradient.analysis,
+        &gradient.export_names,
+        "gradient",
+        None,
+    )
+    .expect("extract file interface");
+
+    let export = interface
+        .exports
+        .get("loss_backward")
+        .expect("companion export present in interface");
+    let FileExportKind::Function(callable) = &export.kind else {
+        panic!(
+            "expected function export for companion, got {:?}",
+            export.kind
+        );
+    };
+    // Companion ABI: (tensor x, tensor w, vacuum residual, f32 upstream) → tuple.
+    assert_eq!(
+        callable.params.len(),
+        4,
+        "companion params: {:?}",
+        callable.params
+    );
+    assert!(
+        matches!(
+            callable.ret.as_ref(),
+            radix::module::file_interface::InterfaceTypeSnapshot::Tuple(_)
+        ),
+        "companion return should snapshot as a tuple, got {:?}",
+        callable.ret
+    );
+}
+
 #[cfg(feature = "device")]
 #[test]
-fn package_fmir_text_image_carries_three_staged_transpose_kernels() {
-    let dir = test_temp_dir("package-fmir-staged-transpose");
+fn package_mir_runs_library_imported_companion_end_to_end() {
+    // SEM004 + LIB-MIR seam: a consumer importing `testgrad:gradient` calls
+    // the library's exported `@ radix backward` companion across the import
+    // boundary with no mirrored annotation, and the package MIR run executes it.
+    let dir = test_temp_dir("package-mir-gradus-seam");
+    let lib_root = dir.join("lib");
+    fs::create_dir_all(lib_root.join("testgrad/src")).expect("create library");
+    fs::write(
+        lib_root.join("testgrad/faber.toml"),
+        r#"[package]
+name = "testgrad"
+version = "0.1.0"
+edition = "balbus"
+
+[library]
+provider = "testgrad"
+
+[paths]
+source = "src"
+
+[build]
+kind = "lib"
+target = "clif"
+targets = ["clif"]
+[reader]
+locale = "la"
+"#,
+    )
+    .expect("write library manifest");
+    fs::write(
+        lib_root.join("testgrad/src/gradient.fab"),
+        r#"+++
+locale = "la"
++++
+@ publica
+functio nil() → vacuum {
+    tacet
+}
+
+@ publica
+@ radix lane "air"
+@ radix backward "loss_backward"
+functio simple_loss(
+    tensor<f32, [2,2]> x,
+    tensor<f32, [2,2]> w
+) → f32 {
+    sit tensor<f32, [2,2]> product ← x ⊙ w
+    redde product.mean()
+}
+"#,
+    )
+    .expect("write library module");
+
+    let entry = dir.join("main.fab");
+    fs::write(
+        &entry,
+        r#"
+import from "testgrad:gradient" gradient
+
+main {
+    let list<f32> data ← [1.0, 2.0, 3.0, 4.0]
+    let tensor<f32, [2,2]> x ← data ↦ tensor<f32, [2,2]>
+    let tensor<f32, [2,2]> w ← data ↦ tensor<f32, [2,2]>
+    let f32 loss ← gradient.simple_loss(x, w)
+    print loss
+    let f32 upstream ← 1.0
+    let _ grads ← gradient.loss_backward(x, w, gradient.nil(), upstream)
+    let [?, gw] ← grads
+    print gw
+}
+"#,
+    )
+    .expect("write entry");
+
+    let config = radix::module::driver::Config::default()
+        .with_target(radix::module::codegen::Target::MirClif)
+        .with_library_home(lib_root);
+    let mut host = BufferHost::default();
+    let result = run_mir_for_faber(&config, &entry, &mut host);
+
+    assert!(
+        result.is_ok(),
+        "library-imported companion should execute, got {:?}",
+        result
+            .err()
+            .unwrap_or_default()
+            .iter()
+            .map(|diag| (diag.diagnostic_id, diag.args.clone()))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        host.stdout_lines,
+        vec!["7.5".to_owned(), "[0.25, 0.5, 0.75, 1.0]".to_owned()]
+    );
+}
+
+#[test]
+fn package_mir_linking_fails_closed_on_unresolvable_companion() {
+    // codex-gap S1 U4 s1-companion-fail-closed: a declared `@ radix backward`
+    // companion with no resolvable symbol in the library analysis fails
+    // closed at link time with the stable `package_mir_companion_unresolved`
+    // identity instead of silently skipping the companion (which previously
+    // surfaced as an unstable runner-internal `missing MIR function` error).
+    // The primal here has no tensor parameter, so radix's reverse-AD snapshot
+    // pass skips it and no companion function is ever generated. The call
+    // follows the companion ABI (every primal param, then residual, then
+    // upstream) so it typechecks and the failure lands exactly at the link
+    // gate below.
+    let dir = test_temp_dir("package-mir-companion-unresolved");
+    let lib_root = dir.join("lib");
+    fs::create_dir_all(lib_root.join("testgrad/src")).expect("create library");
+    fs::write(
+        lib_root.join("testgrad/faber.toml"),
+        r#"[package]
+name = "testgrad"
+version = "0.1.0"
+edition = "balbus"
+
+[library]
+provider = "testgrad"
+
+[paths]
+source = "src"
+
+[build]
+kind = "lib"
+target = "clif"
+targets = ["clif"]
+[reader]
+locale = "la"
+"#,
+    )
+    .expect("write library manifest");
+    fs::write(
+        lib_root.join("testgrad/src/gradient.fab"),
+        r#"+++
+locale = "la"
++++
+@ publica
+functio nil() → vacuum {
+    tacet
+}
+
+@ publica
+@ radix lane "air"
+@ radix backward "ghost"
+functio simple_add(i32 a, i32 b) → numerus {
+    redde a + b
+}
+"#,
+    )
+    .expect("write library module");
+
+    let entry = dir.join("main.fab");
+    fs::write(
+        &entry,
+        r#"
+import from "testgrad:gradient" gradient
+
+main {
+    let _ g ← gradient.ghost(1, 2, gradient.nil(), 5)
+    print "companion-ran"
+}
+"#,
+    )
+    .expect("write entry");
+
+    let config = radix::module::driver::Config::default()
+        .with_target(radix::module::codegen::Target::MirClif)
+        .with_library_home(lib_root);
+    let mut host = BufferHost::default();
+    let diagnostics = run_mir_for_faber(&config, &entry, &mut host)
+        .expect_err("unresolvable companion should fail closed at link time");
+
+    assert_eq!(host.stdout_lines, [] as [String; 0]);
+    assert!(
+        diagnostics.iter().any(|diag| {
+            diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+                && diagnostic_has_arg(diag, "issue", "package_mir_companion_unresolved")
+                && diagnostic_has_arg(diag, "companion", "ghost")
+                && diagnostic_has_arg(diag, "import", "testgrad:gradient")
+        }),
+        "expected package_mir_companion_unresolved diagnostic, got {:?}",
+        diagnostics
+            .iter()
+            .map(|diag| diag.diagnostic_id)
+            .collect::<Vec<_>>()
+    );
+}
+
+#[cfg(feature = "device")]
+#[test]
+fn package_mir_runs_library_imported_companion_with_sub_companion() {
+    // LIB-MIR blocker regression: a library primal that calls an unannotated
+    // AIR-lane function generates an auto-named `__backward_callee_N`
+    // sub-companion interned only into the lowered interner. The library
+    // lowering must remap symbols from the post-lowering interner (no
+    // out-of-bounds panic) and give the sub-companion a synthetic source.
+    let dir = test_temp_dir("package-mir-gradus-subcompanion");
+    let lib_root = dir.join("lib");
+    fs::create_dir_all(lib_root.join("testgrad/src")).expect("create library");
+    fs::write(
+        lib_root.join("testgrad/faber.toml"),
+        r#"[package]
+name = "testgrad"
+version = "0.1.0"
+edition = "balbus"
+
+[library]
+provider = "testgrad"
+
+[paths]
+source = "src"
+
+[build]
+kind = "lib"
+target = "clif"
+targets = ["clif"]
+[reader]
+locale = "la"
+"#,
+    )
+    .expect("write library manifest");
+    fs::write(
+        lib_root.join("testgrad/src/gradient.fab"),
+        r#"+++
+locale = "la"
++++
+@ radix lane "air"
+functio inner(tensor<f32, [2,2]> a, tensor<f32, [2,2]> b) → tensor<f32, [2,2]> {
+    redde a + b
+}
+
+@ publica
+functio nil() → vacuum {
+    tacet
+}
+
+@ publica
+@ radix lane "air"
+@ radix backward "loss_backward"
+functio simple_loss(
+    tensor<f32, [2,2]> x,
+    tensor<f32, [2,2]> w
+) → f32 {
+    sit tensor<f32, [2,2]> product ← x ⊙ inner(x, w)
+    redde product.mean()
+}
+"#,
+    )
+    .expect("write library module");
+
+    let entry = dir.join("main.fab");
+    fs::write(
+        &entry,
+        r#"
+import from "testgrad:gradient" gradient
+
+main {
+    let list<f32> data ← [1.0, 2.0, 3.0, 4.0]
+    let tensor<f32, [2,2]> x ← data ↦ tensor<f32, [2,2]>
+    let tensor<f32, [2,2]> w ← data ↦ tensor<f32, [2,2]>
+    let f32 loss ← gradient.simple_loss(x, w)
+    print loss
+    let f32 upstream ← 1.0
+    let _ grads ← gradient.loss_backward(x, w, gradient.nil(), upstream)
+    let [?, gw] ← grads
+    print gw
+}
+"#,
+    )
+    .expect("write entry");
+
+    let config = radix::module::driver::Config::default()
+        .with_target(radix::module::codegen::Target::MirClif)
+        .with_library_home(lib_root);
+    let mut host = BufferHost::default();
+    let result = run_mir_for_faber(&config, &entry, &mut host);
+
+    assert!(
+        result.is_ok(),
+        "library-imported companion with sub-companion should execute, got {:?}",
+        result
+            .err()
+            .unwrap_or_default()
+            .iter()
+            .map(|diag| (diag.diagnostic_id, diag.args.clone()))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        host.stdout_lines,
+        vec!["15.0".to_owned(), "[0.25, 0.5, 0.75, 1.0]".to_owned()]
+    );
+}
+
+#[test]
+fn package_mir_artifacts_preserve_quoted_source_paths() {
+    let dir = test_temp_dir("package-mir-quoted-source");
+    let entry = dir.join("main\"quoted.fab");
+    fs::write(&entry, "main { print \"quoted\" }").expect("write quoted entry");
+
+    let artifact =
+        build_mir_artifact_for_faber(&Config::default(), &entry, &[]).expect("build manifest");
+    let manifest_text = fs::read_to_string(&artifact.manifest_path).expect("read manifest");
+    let manifest: toml::Value = toml::from_str(&manifest_text).expect("parse manifest");
+    assert_eq!(
+        manifest
+            .get("entry")
+            .and_then(toml::Value::as_str)
+            .expect("manifest entry"),
+        "main\"quoted.fab"
+    );
+}
+
+/// A computed prefix, transpose and pointwise tail build three staged kernels and launches.
+#[cfg(feature = "device")]
+#[test]
+fn package_device_program_carries_three_staged_transpose_kernels() {
+    let dir = test_temp_dir("package-staged-transpose");
     let source_dir = dir.join("src");
     fs::create_dir_all(&source_dir).expect("src dir");
     fs::write(
@@ -4493,7 +3328,7 @@ source = "src"
 entry = "main.fab"
 
 [build]
-target = "fmir"
+target = "clif"
 kind = "bin"
 
 [device]
@@ -4528,24 +3363,35 @@ main {
     .expect("write entry");
     let entry = source_dir.join("main.fab");
 
-    let image = build_fmir_text_image_for_faber(
-        &Config::default().with_target(Target::MirFmir),
+    let mut host = BufferHost::default();
+    radix::program::mir::with_interpreted_bound_package_mir(
+        &Config::default(),
         &entry,
-        &[],
+        &mut host,
+        &mir::faber_mir_seams(),
+        |lowered, _validated, _exit, _host| {
+            let options = radix_kir_lower::device_program::DeviceProgramBuildOptions {
+                shared_input_gemv: true,
+                resident_transposes: false,
+                split_recipes: true,
+            };
+            let (program, _, _) =
+                crate::package::device::program::device_program_for_lowered_with_options(
+                    &lowered.validated,
+                    &lowered.interner,
+                    &lowered.companions,
+                    &lowered.device_function_metadata,
+                    &options,
+                )?
+                .expect("device program");
+            assert_eq!(
+                program.kernels.len(),
+                3,
+                "prefix, transpose and tail are three kernels"
+            );
+            assert_eq!(program.launches.len(), 3, "each stage is one launch");
+            Ok(())
+        },
     )
-    .expect("build fmir-text image");
-    let text = fs::read_to_string(&image.image_path).expect("read fmir text");
-    let decoded = radix_mir_fmir::decode_text_image(&text, env!("CARGO_PKG_VERSION"))
-        .expect("decode fmir-text image");
-    let device = decoded.device.expect("the device payload is carried");
-    assert_eq!(
-        device.device_program.program.kernels.len(),
-        3,
-        "prefix, transpose and tail are three kernels"
-    );
-    assert_eq!(
-        device.device_program.program.launches.len(),
-        3,
-        "each stage is one launch"
-    );
+    .expect("device program built");
 }

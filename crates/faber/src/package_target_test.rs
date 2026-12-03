@@ -5,8 +5,6 @@ fn use_package_compiler_keeps_rust_and_metal_fab_on_package_path() {
     let fab = Path::new("main.fab");
     assert!(use_package_compiler(Target::HirRust, fab, false));
     assert!(use_package_compiler(Target::MirScena, fab, false));
-    assert!(use_package_compiler(Target::MirFmir, fab, false));
-    assert!(use_package_compiler(Target::MirFmirBinary, fab, false));
     assert!(use_package_compiler(Target::HirFhir, fab, false));
     assert!(use_package_compiler(Target::MirMetal, fab, false));
     assert!(!use_package_compiler(Target::MirWgsl, fab, false));

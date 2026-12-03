@@ -44,7 +44,7 @@ source = "src"
 
 [build]
 kind = "lib"
-targets = ["fmir"]
+targets = ["clif"]
 
 [locale]
 locale = "en"

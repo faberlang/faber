@@ -448,8 +448,6 @@ pub fn format_generated_code(target: Target, code: &str) -> Result<String, Strin
         | Target::MirEvm
         | Target::MirBasic
         | Target::MirScena
-        | Target::MirFmir
-        | Target::MirFmirBinary
         | Target::MirAmd => Ok(code.to_string()),
         Target::HirTypeScript => format_typescript_code(code),
     }
@@ -492,8 +490,6 @@ pub fn lint_generated_code(target: Target, code: &str) -> Result<String, String>
         | Target::MirEvm
         | Target::MirBasic
         | Target::MirScena
-        | Target::MirFmir
-        | Target::MirFmirBinary
         | Target::MirAmd => Ok(code.to_string()),
         Target::HirTypeScript => lint_typescript_code(code),
     }

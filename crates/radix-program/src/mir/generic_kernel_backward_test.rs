@@ -118,7 +118,7 @@ fn unspecialized_generic_backward_wrapper_links_from_imported_library() {
     fs::create_dir_all(&mylib_src).expect("create library src");
     fs::write(
         libhome.join("mylib").join("faber.toml"),
-        "[package]\nname = \"mylib\"\nversion = \"1.0.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"fmir\"]\n\n[library]\nprovider = \"mylib\"\n",
+        "[package]\nname = \"mylib\"\nversion = \"1.0.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"clif\"]\n\n[library]\nprovider = \"mylib\"\n",
     )
     .expect("write library faber.toml");
     fs::write(

@@ -457,54 +457,6 @@ pub fn cmd_build(
         }
     }
 
-    if is_package && target == Target::MirFmir {
-        #[cfg(not(feature = "run"))]
-        exit_runner_feature_unavailable();
-        #[cfg(feature = "run")]
-        {
-            let image = match radix::program::mir::build_package_fmir_text_image(
-                &config,
-                &input_path,
-                &[],
-                &super::mir::faber_mir_seams(),
-            ) {
-                Ok(image) => image,
-                Err(diagnostics) => report_diagnostics_and_exit_mode(
-                    &diagnostics,
-                    locale_pack.as_ref(),
-                    "fmir-text image build failed",
-                    command.diagnostic_mode,
-                ),
-            };
-            println!("{}", image.image_path.display());
-            return;
-        }
-    }
-
-    if is_package && target == Target::MirFmirBinary {
-        #[cfg(not(feature = "run"))]
-        exit_runner_feature_unavailable();
-        #[cfg(feature = "run")]
-        {
-            let image = match radix::program::mir::build_package_fmir_image(
-                &config,
-                &input_path,
-                &[],
-                &super::mir::faber_mir_seams(),
-            ) {
-                Ok(image) => image,
-                Err(diagnostics) => report_diagnostics_and_exit_mode(
-                    &diagnostics,
-                    locale_pack.as_ref(),
-                    "fmir image build failed",
-                    command.diagnostic_mode,
-                ),
-            };
-            println!("{}", image.image_path.display());
-            return;
-        }
-    }
-
     if is_package && target == Target::HirFhir {
         #[cfg(not(feature = "hir-fhir"))]
         exit_target_feature_unavailable(Target::HirFhir);
@@ -1199,8 +1151,6 @@ pub fn use_package_compiler_with_locale(
             target,
             Target::HirRust
                 | Target::MirScena
-                | Target::MirFmir
-                | Target::MirFmirBinary
                 | Target::HirFhir
                 | Target::MirWasm
                 | Target::MirMetal

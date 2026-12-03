@@ -128,8 +128,8 @@ Common flows:
   Package-aware check/emit (directory or faber.toml):
     faber check path/to/pkg
     faber emit -t rust path/to/pkg
-    faber build -t fmir-text path/to/pkg
-    faber build -t fmir path/to/pkg
+    faber build -t clif path/to/pkg
+    faber build -t scena path/to/pkg
 
   Inspect phases without a package (developer tools):
     faber debug lex corpus/reference/keyword/incipit/salve-munde.fab

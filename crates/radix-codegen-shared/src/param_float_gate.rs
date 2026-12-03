@@ -5,8 +5,7 @@
 //! float paths. Non-standard parameterized widths (`NumericWidth::FloatBits(_)`) and unspecialized
 //! `Type::SymbolicFloat` require format-aware rounding, bitcasts, and packed storage: only
 //! `Target::HirFaber` (re-emission), `Target::HirFhir` (analyzed HIR artifact), `Target::MirClif`
-//! (JIT/AOT runtime), `Target::MirStepper` (MIR interpreter), and `Target::MirFmir` /
-//! `Target::MirFmirBinary` (FMIR images) admit them. Every other target refuses with
+//! (JIT/AOT runtime), `Target::MirStepper` (MIR interpreter) admit them. Every other target refuses with
 //! `param_float_width_target_unsupported_not_yet` instead of silently lowering to `f64`/`float64`.
 
 use crate::CodegenError;
@@ -21,8 +20,6 @@ const PARAM_FLOAT_ADMITS: &[Target] = &[
     Target::HirFhir,
     Target::MirClif,
     Target::MirStepper,
-    Target::MirFmir,
-    Target::MirFmirBinary,
 ];
 
 fn target_admits_param_float(target: Target) -> bool {

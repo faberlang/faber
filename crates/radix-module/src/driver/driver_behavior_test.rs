@@ -10,8 +10,6 @@ fn compile_refuses_routes_owned_by_package_or_artifact_workflows() {
     let refused_targets = [
         (Target::MirStepper, "stepper_not_codegen_target"),
         (Target::MirScena, "package_artifact_route_required"),
-        (Target::MirFmir, "package_artifact_route_required"),
-        (Target::MirFmirBinary, "package_artifact_route_required"),
         (Target::HirFhir, "fhir_serialization_dispatch_only"),
     ];
 

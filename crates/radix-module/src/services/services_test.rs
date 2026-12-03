@@ -110,36 +110,6 @@ fn cmd_targets_rust_scena_typescript_capabilities() {
 }
 
 #[test]
-fn cmd_targets_fmir_delegated_capabilities() {
-    let fmir_text = target_capabilities(crate::codegen::Target::MirFmir);
-    assert!(!fmir_text.package);
-    assert!(!fmir_text.build);
-    assert!(!fmir_text.run);
-    assert!(
-        fmir_text
-            .note
-            .contains("delegated to `faber build --target fmir-text`"),
-        "unexpected fmir-text note: {}",
-        fmir_text.note
-    );
-    assert_eq!(target_name(crate::codegen::Target::MirFmir), "fmir-text");
-    assert_eq!(target_extension(crate::codegen::Target::MirFmir), "fmir.txt");
-
-    let fmir = target_capabilities(crate::codegen::Target::MirFmirBinary);
-    assert!(!fmir.package);
-    assert!(!fmir.build);
-    assert!(!fmir.run);
-    assert!(
-        fmir.note
-            .contains("delegated to `faber build --target fmir`"),
-        "unexpected fmir note: {}",
-        fmir.note
-    );
-    assert_eq!(target_name(crate::codegen::Target::MirFmirBinary), "fmir");
-    assert_eq!(target_extension(crate::codegen::Target::MirFmirBinary), "fmir");
-}
-
-#[test]
 fn cmd_targets_wasm_family_capabilities() {
     let target = crate::codegen::Target::MirWasm;
     let caps = target_capabilities(target);
@@ -263,7 +233,7 @@ fn llvm_text_and_llvm_host_are_neither_discoverable_nor_parseable() {
         .copied()
         .map(target_name)
         .collect::<Vec<_>>();
-    for removed in ["llvm-text", "llvm-host", "llvm", "llvm-ir"] {
+    for removed in ["llvm-text", "llvm-host", "llvm", "llvm-ir", "fmir", "fmir-text"] {
         assert!(
             !names.contains(&removed),
             "{removed} is removed and must not be discoverable: {names:?}"
@@ -276,34 +246,6 @@ fn llvm_text_and_llvm_host_are_neither_discoverable_nor_parseable() {
 }
 
 #[test]
-fn cmd_targets_keeps_faber_package_capabilities_off_sqrt_surface() {
-    for (target, delegated_note) in [
-        (crate::codegen::Target::MirFmir, "delegated to `faber build --target fmir-text`"),
-        (
-            crate::codegen::Target::MirFmirBinary,
-            "delegated to `faber build --target fmir`",
-        ),
-    ] {
-        let radix = target_capabilities_for_surface(TargetCommandSurface::Radix, target);
-        let faber = target_capabilities_for_surface(TargetCommandSurface::Faber, target);
-
-        assert!(radix.check);
-        assert!(!radix.build);
-        assert!(!radix.run);
-        assert!(!radix.package);
-        assert!(radix.note.contains(delegated_note), "unexpected Radix note: {}", radix.note);
-        assert!(faber.build);
-        assert!(!faber.run);
-        assert!(faber.package);
-        assert!(
-            faber.note.contains("via `faber build --target"),
-            "unexpected Faber note: {}",
-            faber.note
-        );
-    }
-}
-
-#[test]
 fn cmd_targets_discovery_hides_legacy_scena() {
     let names = discoverable_targets()
         .iter()
@@ -311,8 +253,6 @@ fn cmd_targets_discovery_hides_legacy_scena() {
         .map(target_name)
         .collect::<Vec<_>>();
 
-    assert!(!names.contains(&"fmir-text"));
-    assert!(!names.contains(&"fmir"));
     assert!(!names.contains(&"scena"), "scena must stay hidden from target discovery");
     assert!(names.contains(&"fhir"), "fhir must remain discoverable");
 }
@@ -323,8 +263,8 @@ fn discoverable_targets_equal_universe_minus_hidden() {
     // universe, never an independent enumeration. The delta must be
     // exactly the deliberately hidden variants — MirAmd (internal; its
     // emit leaf is deleted and an AMD launch goes only through KIR),
-    // MirScena (hidden legacy runtime), the retired FMIR CLI targets, and
-    // MirStepper (no CLI spelling exists; S10-12 removed it
+    // MirScena (hidden legacy runtime), and MirStepper (no CLI spelling
+    // exists; S10-12 removed it
     // from discovery, its capability note keeps steering users at
     // `faber script`/`faber test`). A variant added to `Target::ALL` fails
     // this test until it joins the row list or is named hidden here: a new
@@ -337,11 +277,7 @@ fn discoverable_targets_equal_universe_minus_hidden() {
         .filter(|target| {
             !matches!(
                 target,
-                crate::codegen::Target::MirAmd
-                    | crate::codegen::Target::MirScena
-                    | crate::codegen::Target::MirStepper
-                    | crate::codegen::Target::MirFmir
-                    | crate::codegen::Target::MirFmirBinary
+                crate::codegen::Target::MirAmd | crate::codegen::Target::MirScena | crate::codegen::Target::MirStepper
             )
         })
         .collect();
@@ -381,11 +317,7 @@ fn target_name_table_matches_display() {
 #[test]
 fn rust_runner_and_go_declare_the_n2_leaves() {
     use crate::codegen::Leaf;
-    for target in [
-        crate::codegen::Target::HirRust,
-        crate::codegen::Target::MirFmir,
-        crate::codegen::Target::MirFmirBinary,
-    ] {
+    for target in [crate::codegen::Target::HirRust, crate::codegen::Target::MirStepper] {
         assert_eq!(target_leaves(target), Leaf::ALL, "{target} must declare N2 leaves");
     }
     // Go deliberately declares only implemented runtime families; FS joins stdio, process,
@@ -1720,30 +1652,6 @@ fn emit_faber_file_preserves_namespace_qualified_type_references() {
     assert!(output.code.contains("importa ex \"./types\" T"));
     assert!(output.code.contains("sit T.Box box"));
     assert!(!output.code.contains("genus Box"));
-}
-
-#[test]
-fn emit_fmir_target_rejection_preserves_delegation_message() {
-    let result = compile_cli_source("main.fab", &la("functio salve() {}"), crate::codegen::Target::MirFmir);
-
-    assert!(!result.success());
-    let diagnostic = result
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.diagnostic_id == Some(DiagnosticId::CodegenSourceReemissionFailed))
-        .expect("FMIR emit rejection should surface as codegen diagnostic");
-    let rendered = crate::diagnostics::render_plain(diagnostic);
-
-    // ALLOW_DIAGNOSTIC_RENDER_TEXT: this test verifies the plain rendered delegation text.
-    assert!(
-        rendered.contains(DiagnosticId::CodegenSourceReemissionFailed.code()),
-        "{rendered}"
-    );
-    assert!(
-        rendered.contains("fmir-text package images must be built through"),
-        "{rendered}"
-    );
-    assert!(rendered.contains("faber build --target fmir-text"), "{rendered}");
 }
 
 #[test]

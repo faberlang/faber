@@ -606,9 +606,7 @@ pub fn generate_from_analyzed_with_host(
         | Target::MirSexp
         | Target::MirEvm
         | Target::MirBasic
-        | Target::MirScena
-        | Target::MirFmir
-        | Target::MirFmirBinary => Err(mir_backed_requires_driver()),
+        | Target::MirScena => Err(mir_backed_requires_driver()),
     }
 }
 

@@ -214,12 +214,8 @@ fn build_target_maps_supported_spellings() {
         Target::MirScena
     );
     assert_eq!(
-        manifest_build_target(Some("fmir-text"), Path::new("faber.toml")).expect("fmir-text"),
-        Target::MirFmir
-    );
-    assert_eq!(
-        manifest_build_target(Some("fmir"), Path::new("faber.toml")).expect("fmir"),
-        Target::MirFmirBinary
+        manifest_build_target(Some("clif"), Path::new("faber.toml")).expect("clif"),
+        Target::MirClif
     );
     assert!(manifest_build_target(Some("llvm-host"), Path::new("faber.toml")).is_err());
     assert!(manifest_build_target(Some("llvm-text"), Path::new("faber.toml")).is_err());
@@ -250,7 +246,6 @@ fn build_target_rejects_unsupported_spelling() {
     // spelling must tell the declarer what the manifest does accept.
     let accepted = accepted_arg(&err);
     assert!(accepted.split(", ").any(|spelling| spelling == "go"));
-    assert!(accepted.split(", ").any(|spelling| spelling == "fmir"));
 }
 
 fn accepted_arg(err: &radix_module::diagnostics::Diagnostic) -> &str {

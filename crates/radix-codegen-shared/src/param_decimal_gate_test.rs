@@ -13,8 +13,6 @@ fn param_decimal_gate_admits_format_aware_targets_and_refuses_source_emitters() 
         Target::HirFhir,
         Target::MirClif,
         Target::MirStepper,
-        Target::MirFmir,
-        Target::MirFmirBinary,
     ] {
         assert!(
             reject_param_decimal_type(&types, admitted).is_ok(),

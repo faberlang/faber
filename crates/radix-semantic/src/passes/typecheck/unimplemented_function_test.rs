@@ -134,12 +134,7 @@ incipit {
 
 #[test]
 fn a_gate_without_a_target_refuses_on_every_target() {
-    for target in [
-        Target::HirRust,
-        Target::HirTypeScript,
-        Target::HirGo,
-        Target::MirFmir,
-    ] {
+    for target in [Target::HirRust, Target::HirTypeScript, Target::HirGo] {
         let result = test_support::analyze_source_for_target_la(DIRECT_CALL, target);
         assert_eq!(
             refusals(&result).len(),

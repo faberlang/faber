@@ -217,7 +217,7 @@ source = "src"
 entry = "main.fab"
 
 [build]
-target = "fmir"
+target = "clif"
 kind = "bin"
 
 [dependencies]
@@ -253,7 +253,7 @@ source = "src"
 entry = "main.fab"
 
 [build]
-target = "fmir"
+target = "clif"
 kind = "bin"
 
 [reader]
@@ -292,7 +292,7 @@ source = "src"
 
 [build]
 kind = "lib"
-targets = ["fmir"]
+targets = ["clif"]
 
 [reader]
 locale = "en"
@@ -566,7 +566,7 @@ source = "src"
 entry = "main.fab"
 
 [build]
-target = "fmir"
+target = "clif"
 kind = "bin"
 
 [reader]
@@ -714,7 +714,7 @@ source = "src"
 entry = "main.fab"
 
 [build]
-target = "fmir"
+target = "clif"
 kind = "bin"
 
 [dependencies]
@@ -1194,7 +1194,7 @@ source = "src"
 entry = "main.fab"
 
 [build]
-target = "fmir"
+target = "clif"
 kind = "bin"
 
 [reader]

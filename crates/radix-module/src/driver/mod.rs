@@ -1134,22 +1134,6 @@ fn generate_output(
             ],
         }
         .into()),
-        Target::MirFmir => Err(codegen::CodegenError {
-            message: "fmir-text package images must be built through `faber build --target fmir-text`".to_owned(),
-            args: vec![
-                DiagnosticArg::new("issue", "package_artifact_route_required"),
-                DiagnosticArg::new("target", "fmir-text"),
-            ],
-        }
-        .into()),
-        Target::MirFmirBinary => Err(codegen::CodegenError {
-            message: "fmir package images must be built through `faber build --target fmir`".to_owned(),
-            args: vec![
-                DiagnosticArg::new("issue", "package_artifact_route_required"),
-                DiagnosticArg::new("target", "fmir"),
-            ],
-        }
-        .into()),
         Target::HirFhir => Err(codegen::CodegenError {
             message: "Target::HirFhir is a serialization dispatch, not a codegen backend. Use the emit workflow."
                 .to_owned(),
@@ -3522,8 +3506,6 @@ fn collect_target_policy_diagnostics(target: Target, program: &Program, name: &s
         | Target::HirFaber
         | Target::HirFhir
         | Target::MirStepper
-        | Target::MirFmirBinary
-        | Target::MirFmir
         | Target::MirClif
         | Target::MirAmd
         | Target::MirMetal

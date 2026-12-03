@@ -319,8 +319,8 @@ source = "src"
 
 [build]
 kind = "lib"
-target = "fmir"
-targets = ["fmir"]
+target = "clif"
+targets = ["clif"]
 "#,
     )
     .unwrap();

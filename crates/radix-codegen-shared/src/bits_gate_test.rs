@@ -131,8 +131,6 @@ fn non_byte_bits_are_admitted_on_native_and_ir_targets_and_refused_elsewhere() {
     for admitted in [
         Target::HirFaber,
         Target::MirStepper,
-        Target::MirFmir,
-        Target::MirFmirBinary,
         Target::MirClif,
         Target::MirMetal,
     ] {
@@ -177,8 +175,6 @@ fn wide_bits_admitted_on_host_and_128_on_rust_but_refused_on_metal_and_secondary
         Target::HirFaber,
         Target::HirRust,
         Target::MirStepper,
-        Target::MirFmir,
-        Target::MirFmirBinary,
         Target::MirClif,
     ] {
         assert!(

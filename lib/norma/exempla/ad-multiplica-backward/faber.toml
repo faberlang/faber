@@ -8,7 +8,7 @@ source = "src"
 entry = "main.fab"
 
 [build]
-target = "fmir-text"
+target = "clif"
 kind = "bin"
 
 [locale]

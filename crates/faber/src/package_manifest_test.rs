@@ -1326,7 +1326,7 @@ provider = "lib-target"
 
 #[test]
 fn discover_package_accepts_manifest_package_mir_targets() {
-    for target in ["rust", "scena", "fmir-text", "fmir"] {
+    for target in ["rust", "scena", "clif"] {
         let dir = test_temp_dir(&format!("manifest-target-{}", target.replace('-', "_")));
         let src = dir.join("src");
         fs::create_dir_all(&src).expect("create src");

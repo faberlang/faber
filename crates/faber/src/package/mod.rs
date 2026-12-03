@@ -393,8 +393,6 @@ fn is_mir_backed_target(target: Target) -> bool {
             | Target::MirSexp
             | Target::MirBasic
             | Target::MirScena
-            | Target::MirFmir
-            | Target::MirFmirBinary
     )
 }
 

@@ -5,8 +5,7 @@
 //! parameterized decimal widths (`NumericWidth::DecimalBits(_)`) and unspecialized
 //! `Type::SymbolicDecimal` require width/scale-aware store bounds, literals, and bitcasts: only
 //! `Target::HirFaber` (re-emission), `Target::HirFhir` (analyzed HIR artifact), `Target::MirClif`
-//! (JIT/AOT runtime), `Target::MirStepper` (MIR interpreter), and `Target::MirFmir` /
-//! `Target::MirFmirBinary` (FMIR images) admit them. Every other target refuses with
+//! (JIT/AOT runtime), `Target::MirStepper` (MIR interpreter) admit them. Every other target refuses with
 //! `param_decimal_width_target_unsupported_not_yet` instead of silently widening to `d64`.
 
 use crate::CodegenError;
@@ -21,8 +20,6 @@ const PARAM_DECIMAL_ADMITS: &[Target] = &[
     Target::HirFhir,
     Target::MirClif,
     Target::MirStepper,
-    Target::MirFmir,
-    Target::MirFmirBinary,
 ];
 
 fn target_admits_param_decimal(target: Target) -> bool {

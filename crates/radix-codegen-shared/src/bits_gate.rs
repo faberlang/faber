@@ -39,11 +39,7 @@ enum BitsAdmission {
 /// interpreter route does not use HIR source emission.
 fn target_bits_admission(target: Target) -> BitsAdmission {
     match target {
-        Target::HirFaber
-        | Target::MirStepper
-        | Target::MirFmir
-        | Target::MirFmirBinary
-        | Target::MirClif => BitsAdmission::All,
+        Target::HirFaber | Target::MirStepper | Target::MirClif => BitsAdmission::All,
         Target::MirMetal => BitsAdmission::UpTo64,
         Target::HirRust => BitsAdmission::ByteAlignedUpTo128,
         Target::HirTypeScript

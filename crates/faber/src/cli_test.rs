@@ -2112,13 +2112,8 @@ fn test_timeout_zero_is_rejected_fail_closed() {
 #[test]
 fn manifest_build_target_vocabulary_matches_the_cli() {
     // S09-7: the manifest's `[build] target` vocabulary is exactly the CLI's
-    // `-t` vocabulary over canonical spellings — the manifest cannot know
-    // less than `faber build`. The retired `fmir`/`fmir-text` spellings are
-    // the one split: `-t` no longer selects them, while a manifest already
-    // declaring one keeps resolving its package MIR build route until that
-    // route itself retires.
+    // `-t` vocabulary over canonical spellings.
     use clap::ValueEnum;
-    use radix::module::codegen::Target;
     use radix::program::manifest::manifest_build_target;
 
     for target in radix::module::codegen::Target::ALL {
@@ -2126,14 +2121,8 @@ fn manifest_build_target_vocabulary_matches_the_cli() {
         let manifest_accepts =
             manifest_build_target(Some(&spelling), std::path::Path::new("faber.toml")).is_ok();
         let cli_accepts = FaberCliTarget::from_str(&spelling, false).is_ok();
-        let retired_from_the_cli = matches!(target, Target::MirFmir | Target::MirFmirBinary);
-        let agrees = if retired_from_the_cli {
-            manifest_accepts && !cli_accepts
-        } else {
-            manifest_accepts == cli_accepts
-        };
         assert!(
-            agrees,
+            manifest_accepts == cli_accepts,
             "manifest and `-t` disagree on '{spelling}': \
              manifest accepts {manifest_accepts}, `-t` accepts {cli_accepts}"
         );

@@ -250,8 +250,8 @@ source = "src"
 
 [build]
 kind = "lib"
-target = "fmir"
-targets = ["fmir"]
+target = "clif"
+targets = ["clif"]
 
 [reader]
 locale = "la"

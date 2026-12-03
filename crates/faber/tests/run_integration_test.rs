@@ -396,78 +396,69 @@ fn assert_no_generated_rust(package: &Path) {
     );
 }
 
+/// A manifest naming a retired package-MIR target spelling is refused at manifest
+/// target resolution, before any route or artifact work.
 #[test]
-fn manifest_fmir_text_build_target_is_used_without_cli_target() {
-    let package = write_basic_package("manifest-fmir-text", "main { print \"manifest\" }");
-    fs::write(
-        package.join("faber.toml"),
-        r#"
-[package]
-name = "manifest-fmir-text"
-
-[paths]
-source = "src"
-entry = "main.fab"
-
-[build]
-target = "fmir-text"
-"#,
-    )
-    .expect("write manifest");
-
-    let (stdout, stderr, ok) = run_faber(&["build", package.to_str().expect("utf8 package path")]);
-
-    assert!(ok, "manifest fmir-text build failed:\n{stderr}");
-    assert_eq!(
-        PathBuf::from(stdout.trim()),
-        package.join("target/faber-mir/image.fmir.txt")
-    );
-    assert_no_generated_rust(&package);
-}
-
-/// `faber run` takes source, never a built image: a `.fmir` / `.fmir.txt`
-/// file is refused by name (never read as Faber source), and the package it
-/// was built from still runs.
-#[test]
-fn run_refuses_built_fmir_images_by_name() {
-    let package = write_basic_package("run-fmir-image", "main { print \"hi\" }");
+fn manifest_retired_fmir_target_is_refused() {
+    let package = write_basic_package("manifest-retired-fmir", "main { print \"manifest\" }");
     let package_arg = package.to_str().expect("utf8 package path");
 
-    for (target, image) in [
-        ("fmir", "target/faber-mir/image.fmir"),
-        ("fmir-text", "target/faber-mir/image.fmir.txt"),
-    ] {
+    for target in ["fmir", "fmir-text"] {
         fs::write(
             package.join("faber.toml"),
             format!(
                 r#"
 [package]
-name = "run-fmir-image"
+name = "manifest-retired-fmir"
+
 [paths]
 source = "src"
 entry = "main.fab"
+
 [build]
 target = "{target}"
 "#
             ),
         )
         .expect("write manifest");
-        let (_, stderr, ok) = run_faber(&["build", package_arg]);
-        assert!(ok, "{target} build failed:\n{stderr}");
-        let image_path = package.join(image);
-        assert!(image_path.is_file(), "missing built image {image_path:?}");
+
+        let (stdout, stderr, ok) = run_faber(&["build", package_arg]);
+        assert!(!ok, "retired {target} build must fail:\n{stderr}");
+        assert!(stdout.is_empty(), "refused build printed:\n{stdout}");
+        assert!(
+            stderr.contains(&format!("build.target '{target}' is not a build target")),
+            "expected the manifest target refusal for {target}, got:\n{stderr}"
+        );
+        assert!(!package.join("target/faber-mir").exists());
+    }
+    assert_no_generated_rust(&package);
+}
+
+/// `faber run` takes source, never a built image: a `.fmir` / `.fmir.txt`
+/// file is refused by name (never read as Faber source), and the package it
+/// sits beside still runs.
+#[test]
+fn run_refuses_fmir_image_names() {
+    let package = write_basic_package("run-fmir-image", "main { print \"hi\" }");
+    let package_arg = package.to_str().expect("utf8 package path");
+
+    for image in ["image.fmir", "image.fmir.txt"] {
+        let image_path = package.join("target/faber-mir").join(image);
+        fs::create_dir_all(image_path.parent().expect("image parent"))
+            .expect("create artifact dir");
+        fs::write(&image_path, b"not a faber source file").expect("write image-named file");
 
         let (stdout, stderr, status) =
             run_faber_status(&["run", image_path.to_str().expect("utf8 image path")]);
-        assert!(!status.success(), "{target} image must be refused");
+        assert!(!status.success(), "{image} must be refused");
         assert!(stdout.is_empty(), "refused run printed:\n{stdout}");
         assert!(
             stderr.contains("not a runnable input for `faber run`"),
-            "expected the refusal message, got:\n{stderr}"
+            "expected the refusal message for {image}, got:\n{stderr}"
         );
         assert!(
             !stderr.contains("__fmir-run"),
-            "removed image-runner hint for {target}:\n{stderr}"
+            "removed image-runner hint for {image}:\n{stderr}"
         );
         assert!(
             !stderr.contains("UTF-8"),

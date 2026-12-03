@@ -160,19 +160,19 @@ fn check_consumer_nested_in_provider_resolves_library_through_flag() {
     );
 }
 
-/// The `scripta/check-compile` manifest shape: a `fmir`-declaring `bin` consumer whose
+/// The `scripta/check-compile` manifest shape: a `clif`-declaring `bin` consumer whose
 /// manifest selects `[locale] locale` (the analysis target and reader selection the real
 /// consumers declare), nested inside a provider checkout that itself declares `[paths]
-/// library_home`, a `cista.toml` beside its `faber.toml`, and `[locale]` + fmir build rows.
+/// library_home`, a `cista.toml` beside its `faber.toml`, and `[locale]` + MIR build rows.
 /// The flag's home must still resolve the provider imports through that analysis lane.
 #[test]
-fn check_fmir_declaring_consumer_resolves_library_through_flag() {
-    let work = TempDir::new("faber-libhome-fmir-consumer", "dispatch");
+fn check_clif_declaring_consumer_resolves_library_through_flag() {
+    let work = TempDir::new("faber-libhome-clif-consumer", "dispatch");
     let home = work.join("vendor");
     let provider = home.join("gradus");
     write(
         &provider.join("faber.toml"),
-        "[package]\nname = \"gradus\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[library]\nprovider = \"gradus\"\n\n[paths]\nsource = \"src\"\nlibrary_home = \"..\"\n\n[build]\nkind = \"lib\"\ntarget = \"fmir\"\ntargets = [\"fmir\", \"rust\"]\n\n[locale]\nlocale = \"en\"\n",
+        "[package]\nname = \"gradus\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[library]\nprovider = \"gradus\"\n\n[paths]\nsource = \"src\"\nlibrary_home = \"..\"\n\n[build]\nkind = \"lib\"\ntarget = \"clif\"\ntargets = [\"clif\", \"rust\"]\n\n[locale]\nlocale = \"en\"\n",
     );
     // A source-only cista manifest beside the Faber manifest, as the real checkout carries.
     write(
@@ -190,7 +190,7 @@ fn check_fmir_declaring_consumer_resolves_library_through_flag() {
     let consumer = provider.join("exempla/gradient-seam");
     write(
         &consumer.join("faber.toml"),
-        "[package]\nname = \"gradient-seam\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\ntarget = \"fmir\"\nkind = \"bin\"\n\n[locale]\nlocale = \"en\"\n",
+        "[package]\nname = \"gradient-seam\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\ntarget = \"clif\"\nkind = \"bin\"\n\n[locale]\nlocale = \"en\"\n",
     );
     write(
         &consumer.join("src/main.fab"),
@@ -210,7 +210,7 @@ fn check_fmir_declaring_consumer_resolves_library_through_flag() {
             .unwrap_or_else(|err| panic!("check {target} with --library-home: {err}"));
         assert!(
             output.status.success(),
-            "check {target} must resolve provider imports for the fmir-declaring consumer: {}",
+            "check {target} must resolve provider imports for the clif-declaring consumer: {}",
             String::from_utf8_lossy(&output.stderr)
         );
     }

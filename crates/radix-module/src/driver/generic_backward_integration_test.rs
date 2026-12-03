@@ -907,7 +907,7 @@ incipit {
 }
 "
     );
-    let session = test_session_la(Target::MirFmirBinary);
+    let session = test_session_la(Target::MirClif);
     let mut analysis = analyze_source(
         &session,
         "fmir_generic_primal_and_companion.fab",

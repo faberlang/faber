@@ -11,7 +11,7 @@ source = "src"
 
 [build]
 kind = "lib"
-targets = ["rust", "fhir", "fmir"]
+targets = ["rust", "fhir", "clif"]
 
 [locale]
 locale = "en"

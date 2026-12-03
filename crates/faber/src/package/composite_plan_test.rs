@@ -260,7 +260,7 @@ fn pristine_plan_preserves_all_five_identity_domains() {
     let package = empty_package("exec-01-m2-pristine");
     let facts = fixture_facts();
     let source = fixture_identity_source();
-    let plan = assemble_composite_plan(&package, Target::MirFmir, facts, &source)
+    let plan = assemble_composite_plan(&package, Target::MirClif, facts, &source)
         .expect("a plan assembled from its typed sources verifies");
     assert_eq!(plan.model_identity, source.model);
     assert_eq!(plan.backend_selection, source.backend);
@@ -278,7 +278,7 @@ fn mutated_model_digest_rejects_with_model_domain() {
     let source = fixture_identity_source();
     let mut facts = fixture_facts();
     facts.model_identity.content.digestio = format!("sha256:{}", "b".repeat(64));
-    let error = assemble_composite_plan(&package, Target::MirFmir, facts, &source).unwrap_err();
+    let error = assemble_composite_plan(&package, Target::MirClif, facts, &source).unwrap_err();
     assert_first_domain(&error, "model");
 }
 
@@ -294,7 +294,7 @@ fn swapped_tensor_descriptor_rejects_with_buffer_domain() {
     let weights_version = resources[0].version.clone();
     resources[0].version = resources[1].version.clone();
     resources[1].version = weights_version;
-    let error = assemble_composite_plan(&package, Target::MirFmir, facts, &source).unwrap_err();
+    let error = assemble_composite_plan(&package, Target::MirClif, facts, &source).unwrap_err();
     assert_first_domain(&error, "buffer");
 }
 
@@ -304,7 +304,7 @@ fn missing_backend_artifact_rejects_with_backend_domain() {
     let source = fixture_identity_source();
     let mut facts = fixture_facts();
     facts.device_artifacts = Vec::new();
-    let error = assemble_composite_plan(&package, Target::MirFmir, facts, &source).unwrap_err();
+    let error = assemble_composite_plan(&package, Target::MirClif, facts, &source).unwrap_err();
     assert_first_domain(&error, "backend");
 }
 
@@ -314,7 +314,7 @@ fn stale_source_revision_rejects_with_source_domain() {
     let source = fixture_identity_source();
     let mut facts = fixture_facts();
     facts.source_revisions.radix = Some("stale0000".to_owned());
-    let error = assemble_composite_plan(&package, Target::MirFmir, facts, &source).unwrap_err();
+    let error = assemble_composite_plan(&package, Target::MirClif, facts, &source).unwrap_err();
     assert_first_domain(&error, "source");
 }
 
@@ -324,7 +324,7 @@ fn altered_buffer_version_rejects_with_buffer_domain() {
     let source = fixture_identity_source();
     let mut facts = fixture_facts();
     facts.device_program.kernels[0].resources[0].version.version = 2;
-    let error = assemble_composite_plan(&package, Target::MirFmir, facts, &source).unwrap_err();
+    let error = assemble_composite_plan(&package, Target::MirClif, facts, &source).unwrap_err();
     assert_first_domain(&error, "buffer");
 }
 
@@ -334,7 +334,7 @@ fn renamed_kernel_entry_rejects_with_kernel_domain() {
     let source = fixture_identity_source();
     let mut facts = fixture_facts();
     facts.device_program.kernels[0].entry = "renamed".to_owned();
-    let error = assemble_composite_plan(&package, Target::MirFmir, facts, &source).unwrap_err();
+    let error = assemble_composite_plan(&package, Target::MirClif, facts, &source).unwrap_err();
     assert_first_domain(&error, "kernel");
 }
 
@@ -347,7 +347,7 @@ fn mutated_artifact_digest_is_rejected_not_repaired() {
     let source = fixture_identity_source();
     let mut facts = fixture_facts();
     facts.device_artifacts[0].content_sha256 = format!("sha256:{}", "c".repeat(64));
-    let error = assemble_composite_plan(&package, Target::MirFmir, facts, &source).unwrap_err();
+    let error = assemble_composite_plan(&package, Target::MirClif, facts, &source).unwrap_err();
     assert_first_domain(&error, "backend");
     let detail = error
         .iter()
@@ -370,7 +370,7 @@ fn mutated_artifact_digest_is_rejected_not_repaired() {
 fn typed_error_names_the_first_failing_domain() {
     let package = empty_package("exec-01-m2-typed-error");
     let source = fixture_identity_source();
-    let plan = assemble_composite_plan(&package, Target::MirFmir, fixture_facts(), &source)
+    let plan = assemble_composite_plan(&package, Target::MirClif, fixture_facts(), &source)
         .expect("pristine plan assembles");
     let mut divergent = plan.clone();
     divergent.model_identity.content.longitudo = -1;
@@ -398,7 +398,7 @@ fn non_canonical_model_algorithm_rejects_even_when_sources_agree() {
     let mut facts = fixture_facts();
     source.model.content.algorithm = "sha-512".to_owned();
     facts.model_identity.content.algorithm = "sha-512".to_owned();
-    let error = assemble_composite_plan(&package, Target::MirFmir, facts, &source).unwrap_err();
+    let error = assemble_composite_plan(&package, Target::MirClif, facts, &source).unwrap_err();
     assert_first_domain(&error, "model");
 }
 
@@ -409,7 +409,7 @@ fn non_canonical_model_digest_rejects_even_when_sources_agree() {
     let mut facts = fixture_facts();
     source.model.content.digestio = "sha256:not-a-canonical-digest".to_owned();
     facts.model_identity.content.digestio = "sha256:not-a-canonical-digest".to_owned();
-    let error = assemble_composite_plan(&package, Target::MirFmir, facts, &source).unwrap_err();
+    let error = assemble_composite_plan(&package, Target::MirClif, facts, &source).unwrap_err();
     assert_first_domain(&error, "model");
 }
 
@@ -421,7 +421,7 @@ fn mutated_packet_digest_is_rejected_not_repaired() {
     let source = fixture_identity_source();
     let mut facts = fixture_facts();
     facts.device_artifacts[0].packet_sha256 = format!("sha256:{}", "d".repeat(64));
-    let error = assemble_composite_plan(&package, Target::MirFmir, facts, &source).unwrap_err();
+    let error = assemble_composite_plan(&package, Target::MirClif, facts, &source).unwrap_err();
     assert_first_domain(&error, "backend");
     let detail = error
         .iter()
@@ -449,7 +449,7 @@ fn reserved_buffer_version_zero_rejects_with_buffer_domain() {
     let mut facts = fixture_facts();
     facts.device_program.kernels[0].resources[0].version.version = 0;
     source.buffers[0].versions[0].version = 0;
-    let error = assemble_composite_plan(&package, Target::MirFmir, facts, &source).unwrap_err();
+    let error = assemble_composite_plan(&package, Target::MirClif, facts, &source).unwrap_err();
     assert_first_domain(&error, "buffer");
 }
 
@@ -457,7 +457,7 @@ fn reserved_buffer_version_zero_rejects_with_buffer_domain() {
 fn prepared_region_partition_rules_fail_closed() {
     let package = empty_package("exec-01-m2-region-partition");
     let source = fixture_identity_source();
-    let plan = assemble_composite_plan(&package, Target::MirFmir, fixture_facts(), &source)
+    let plan = assemble_composite_plan(&package, Target::MirClif, fixture_facts(), &source)
         .expect("pristine plan assembles");
 
     // A region member that is not a declared launch.
@@ -502,7 +502,7 @@ fn prepared_region_partition_rules_fail_closed() {
 fn rendered_document_is_deterministic_and_carries_identity_facts_only() {
     let package = empty_package("exec-01-m2-render");
     let source = fixture_identity_source();
-    let plan = assemble_composite_plan(&package, Target::MirFmir, fixture_facts(), &source)
+    let plan = assemble_composite_plan(&package, Target::MirClif, fixture_facts(), &source)
         .expect("pristine plan assembles");
     let first = render_composite_plan_v1(&plan).expect("plan renders");
     let second = render_composite_plan_v1(&plan).expect("plan renders again");

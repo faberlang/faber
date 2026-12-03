@@ -86,7 +86,7 @@ fn device_range_acceptance_source() -> &'static str {
 #[test]
 fn kernel_range_return_materializes_a_local_tensor_view() {
     let source = device_range_acceptance_source();
-    for target in [radix_target::Target::HirRust, radix_target::Target::MirFmir] {
+    for target in [radix_target::Target::HirRust, radix_target::Target::MirClif] {
         let result = analyze_en_for_target(source, target);
         assert!(
             result.is_ok(),

@@ -30,7 +30,7 @@ source = "src"
 
 [build]
 kind = "lib"
-targets = ["fmir"]
+targets = ["clif"]
 
 [reader]
 locale = "en"

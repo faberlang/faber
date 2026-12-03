@@ -13,8 +13,6 @@ fn admits_non_native_int_on_faber_fhir_rust_and_mir_execution_and_rejects_other_
     // Phase 2 wave 2 (#2666): the interpreter and the FMIR package images carry
     // the widths end to end.
     assert!(reject_non_native_int_type(&types, Target::MirStepper).is_ok());
-    assert!(reject_non_native_int_type(&types, Target::MirFmir).is_ok());
-    assert!(reject_non_native_int_type(&types, Target::MirFmirBinary).is_ok());
 
     for target in [
         Target::MirClif,
@@ -95,8 +93,6 @@ fn wide_int_gate_admits_host_all_and_rust_up_to_128_and_refuses_other_targets() 
         Target::HirFhir,
         Target::HirRust,
         Target::MirStepper,
-        Target::MirFmir,
-        Target::MirFmirBinary,
         Target::MirClif,
     ] {
         assert!(

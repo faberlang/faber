@@ -21,7 +21,7 @@ const WIDE_INT_ISSUE: &str = "wide_int_width_target_unsupported_not_yet";
 /// Reject a wide static integer width (`65..=65535`) on a target that lacks a carrier.
 ///
 /// Artifact targets (`HirFaber`, `HirFhir`) and the host MIR backends (`MirStepper`,
-/// `MirFmir`, `MirFmirBinary`, `MirClif`) admit all widths up to 65535. `HirRust`
+/// `MirClif`) admit all widths up to 65535. `HirRust`
 /// admits up to 128 bits (`i128`/`u128`/`signed[65..=127]`/`unsigned[65..=127]`) and
 /// refuses wider widths by name. Every other target refuses widths above 64 bits.
 ///

@@ -64,7 +64,6 @@ fn gate_admits_fhir_faber_and_mir_targets() {
     assert!(reject_carried_reduce(&hir, Target::HirFhir).is_ok());
     assert!(reject_carried_reduce(&hir, Target::HirFaber).is_ok());
     assert!(reject_carried_reduce(&hir, Target::MirClif).is_ok());
-    assert!(reject_carried_reduce(&hir, Target::MirFmir).is_ok());
     assert!(reject_carried_reduce(&hir, Target::MirWasm).is_ok());
 }
 

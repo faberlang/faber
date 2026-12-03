@@ -52,7 +52,6 @@ fn rust_and_runner_admit_the_n2_leaves() {
     for target in [
         Target::HirRust,
         Target::MirStepper,
-        Target::MirFmir,
         Target::HirFaber,
         Target::HirFhir,
     ] {

@@ -52,7 +52,7 @@ const RUNNER_FEATURE: &str = "run";
 
 /// Report this binary's product feature gate for `target`, without probing external tools.
 ///
-/// The stepper needs the `interpreter` feature; Scena and both FMIR encodings use `run`. Other variants
+/// The stepper needs the `interpreter` feature; Scena uses `run`. Other variants
 /// use their required feature, with missing or unknown feature names refused. `true` is not a
 /// promise of command-route support or acceptance of a particular program. This query is
 /// independent of the feature-name bucket used to select diagnostic help; that bucket is not
@@ -63,9 +63,7 @@ const RUNNER_FEATURE: &str = "run";
 pub fn target_compiled_in(target: Target) -> bool {
     match target {
         Target::MirStepper => cfg!(feature = "interpreter"),
-        Target::MirScena | Target::MirFmir | Target::MirFmirBinary => {
-            cfg!(feature = "run")
-        }
+        Target::MirScena => cfg!(feature = "run"),
         Target::HirRust
         | Target::HirTypeScript
         | Target::HirGo

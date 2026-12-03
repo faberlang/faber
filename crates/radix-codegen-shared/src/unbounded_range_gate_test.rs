@@ -79,7 +79,6 @@ fn gate_admits_fhir_faber_rust_c_python_and_mir_targets() {
         Target::HirC,
         Target::HirPython,
         Target::MirClif,
-        Target::MirFmir,
         Target::MirWasm,
     ] {
         assert!(

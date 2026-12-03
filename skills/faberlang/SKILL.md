@@ -101,7 +101,7 @@ the root, and clippy pedantic is denied workspace-wide.
 | `radix-hir` | HIR nodes and visitors |
 | `radix-mir`, `radix-mir-lower` | MIR model and validation; HIR to MIR lowering |
 | `radix-mir-interpreter` | the in-process MIR interpreter behind `faber run --device interpreter` (`faber test` runs on the Cranelift JIT, one process per case); its program-execution gate is closed for every other command |
-| `radix-mir-fmir` | the portable MIR package image (FMIR) |
+| `radix-mir-fmir` | the portable MIR package image codec (FMIR) the package artifact and device sections encode against; no CLI target reaches it |
 | `radix-hir-fhir` | the portable analyzed-HIR artifact (FHIR) |
 | `radix-hir-faber` | the HIR-backed Faber source emitter used by `format` and `convert` |
 | `radix-hir-rust`, `radix-hir-ts`, `radix-hir-go`, `radix-hir-swift`, `radix-hir-python`, `radix-hir-haskell`, `radix-hir-odin`, `radix-hir-cobol`, `radix-hir-pascal`, `radix-hir-fortran`, `radix-hir-c` | HIR source emitters for the listed target languages |
@@ -156,8 +156,7 @@ sequences it.
 After analysis the work splits into two paths. The source-emission path takes
 HIR (the typed, resolved program) and writes source text; this repository
 carries the Faber re-emitter and the C emitter. The MIR path feeds the
-in-process runner behind `faber run`, the portable package images (FMIR, in
-text and binary form) and the native Cranelift backend. `faber targets` lists
+in-process runner behind `faber run` and the native Cranelift backend. `faber targets` lists
 what the current build supports. Target identity lives in `radix-target`: its
 enum variants are prefixed by lowering family (`Hir…` for HIR source backends,
 `Mir…` for MIR backends), while the names users pass to `faber` flags are

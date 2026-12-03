@@ -127,16 +127,6 @@ pub enum Target {
     /// Its builder prepares package MIR, but stores source metadata and recompiles when run;
     /// ordinary module codegen refuses this package-only route.
     MirScena,
-
-    /// Portable package MIR text image (`fmir-text`), ungated in this crate.
-    /// Package assembly writes a TOML envelope; loading reconstructs and validates runner state.
-    /// Ordinary module codegen refuses this package-only route.
-    MirFmir,
-
-    /// Portable package MIR binary image (`fmir`), ungated in this crate.
-    /// Shares preparation with [`Target::MirFmir`], but encodes a postcard envelope.
-    /// Ordinary module codegen refuses this package-only route.
-    MirFmirBinary,
 }
 
 /// Static integer width admission policy for non-native (`< 64`) and wide (`> 64`) widths.
@@ -156,16 +146,12 @@ pub enum IntWidthAdmission {
 ///
 /// [`Target::package_mir_artifact_route`] returns this selector so product checking uses the same
 /// preparation gates as the corresponding builder, rather than the generic artifact planner.
-/// The selector does not prepare MIR, write artifacts, or certify runner admission. Text and
-/// binary FMIR share preparation, so the route does not distinguish their output encodings.
+/// The selector does not prepare MIR, write artifacts, or certify runner admission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PackageMirArtifactRoute {
     /// Prepare `scena` with immediate parsed CLI planning, using the supplied arguments.
     /// The product check route supplies empty arguments, which can reject required operands.
     Scena,
-    /// Prepare both `fmir-text` and `fmir` with deferred runtime CLI operand binding.
-    /// The historical variant name identifies preparation policy, not a text-only artifact.
-    FmirText,
 }
 
 /// Source-emission intent for entry points and exported declarations.
@@ -221,8 +207,6 @@ impl Target {
             Target::MirBasic => "basic",
             Target::MirEvm => "evm",
             Target::MirScena => "scena",
-            Target::MirFmir => "fmir-text",
-            Target::MirFmirBinary => "fmir",
         }
     }
 
@@ -262,12 +246,7 @@ impl Target {
     pub const fn supports_cross_module_numeric_specialize(self) -> bool {
         matches!(
             self,
-            Self::HirRust
-                | Self::MirClif
-                | Self::MirStepper
-                | Self::MirFmir
-                | Self::MirFmirBinary
-                | Self::MirScena
+            Self::HirRust | Self::MirClif | Self::MirStepper | Self::MirScena
         )
     }
 
@@ -382,8 +361,6 @@ impl Target {
             Target::MirBasic => &["basic", "bas"],
             Target::MirEvm => &["evm"],
             Target::MirScena => &["scena"],
-            Target::MirFmir => &["fmir-text"],
-            Target::MirFmirBinary => &["fmir"],
         }
     }
 
@@ -418,8 +395,6 @@ impl Target {
         Target::MirBasic,
         Target::MirEvm,
         Target::MirScena,
-        Target::MirFmir,
-        Target::MirFmirBinary,
     ];
 
     /// Device policy targets in kernel-requirement report order: AMD, Metal, WGSL.
@@ -480,15 +455,13 @@ impl Target {
 
     /// Select package MIR preparation for runner-artifact checks, if applicable.
     ///
-    /// Returns the immediate-CLI route for `scena` and the deferred-runtime-CLI route for both
-    /// FMIR encodings. `None` means no runner-artifact override, not proof of generic package
-    /// support: Metal and unsupported package targets also return `None`. This lookup neither
-    /// prepares a package nor checks product features such as `runner`.
+    /// Returns the immediate-CLI route for `scena`. `None` means no runner-artifact override, not
+    /// proof of generic package support: Metal and unsupported package targets also return `None`.
+    /// This lookup neither prepares a package nor checks product features such as `runner`.
     #[must_use]
     pub fn package_mir_artifact_route(self) -> Option<PackageMirArtifactRoute> {
         match self {
             Self::MirScena => Some(PackageMirArtifactRoute::Scena),
-            Self::MirFmir | Self::MirFmirBinary => Some(PackageMirArtifactRoute::FmirText),
             _ => None,
         }
     }
@@ -504,13 +477,12 @@ impl Target {
 
     /// Whether semantic checking admits the conversation `resource_id` operation.
     ///
-    /// Admitted on the Faber/Rust/interpreter group and on FHIR/FMIR preservation paths. Other
+    /// Admitted on the Faber/Rust/interpreter group and on the FHIR preservation path. Other
     /// targets receive `sermo_resource_target_unsupported` from typechecking. A positive answer
     /// does not authenticate a resource kind, retained lease, or live host handle.
     #[must_use]
     pub fn supports_resource_identity(self) -> bool {
-        self.is_faber_execution_target()
-            || matches!(self, Self::HirFhir | Self::MirFmir | Self::MirFmirBinary)
+        self.is_faber_execution_target() || matches!(self, Self::HirFhir)
     }
 
     /// Static integer width admission policy for non-native (`< 64`) and wide (`> 64`) widths.
@@ -520,11 +492,7 @@ impl Target {
     #[must_use]
     pub const fn int_width_admission(self) -> IntWidthAdmission {
         match self {
-            Self::HirFaber
-            | Self::HirFhir
-            | Self::MirStepper
-            | Self::MirFmir
-            | Self::MirFmirBinary => IntWidthAdmission::All,
+            Self::HirFaber | Self::HirFhir | Self::MirStepper => IntWidthAdmission::All,
             Self::HirRust => IntWidthAdmission::UpTo128,
             Self::MirClif => IntWidthAdmission::NativeAndWide,
             Self::HirTypeScript
@@ -626,11 +594,7 @@ impl Target {
             // arms here is a compile error, never a silent `None`. No feature
             // gates the AMD row either (its emitter leaf is deleted); it joins
             // this group while `is_available` stays false.
-            Target::MirStepper
-            | Target::MirAmd
-            | Target::MirScena
-            | Target::MirFmir
-            | Target::MirFmirBinary => None,
+            Target::MirStepper | Target::MirAmd | Target::MirScena => None,
         }
     }
 
@@ -674,7 +638,7 @@ impl Target {
             Target::MirClif => cfg!(feature = "mir-clif"),
             // Ungated variants, named (no `_`) so a future variant without
             // arms here is a compile error, never a silent `true`.
-            Target::MirStepper | Target::MirScena | Target::MirFmir | Target::MirFmirBinary => true,
+            Target::MirStepper | Target::MirScena => true,
         }
     }
 
@@ -709,9 +673,7 @@ impl Target {
             | Target::MirWgsl
             | Target::MirEvm
             | Target::MirBasic
-            | Target::MirScena
-            | Target::MirFmir
-            | Target::MirFmirBinary => false,
+            | Target::MirScena => false,
             // These backends emit their own CLI argument/dispatch surface around module code.
         }
     }
@@ -729,8 +691,8 @@ impl Target {
     /// Return whole native effect families declared for target admission.
     ///
     /// Empty means no families in the [`Leaf`] vocabulary are declared. [`Leaf::ALL`] means the
-    /// complete vocabulary, not all runtime routes. Faber/FHIR preserve calls and FMIR carries
-    /// them for later execution; declaring support need not mean this target executes effects.
+    /// complete vocabulary, not all runtime routes. Faber/FHIR preserve calls; declaring support
+    /// need not mean this target executes effects.
     /// These declarations are static and are not filtered by [`Target::is_available`].
     ///
     /// The shared leaf gate rejects a collected route with `leaf_unsupported_on_target` when
@@ -740,12 +702,7 @@ impl Target {
     #[must_use]
     pub fn supported_leaves(self) -> &'static [Leaf] {
         match self {
-            Target::HirRust
-            | Target::MirStepper
-            | Target::MirFmir
-            | Target::MirFmirBinary
-            | Target::HirFaber
-            | Target::HirFhir => Leaf::ALL,
+            Target::HirRust | Target::MirStepper | Target::HirFaber | Target::HirFhir => Leaf::ALL,
             Target::HirGo => &[
                 Leaf::Fs,
                 Leaf::Stdio,

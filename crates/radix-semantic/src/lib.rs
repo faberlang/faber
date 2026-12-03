@@ -1188,8 +1188,6 @@ pub fn analyze_with_cli(
                 | Target::MirWgsl
                 | Target::MirSexp
                 | Target::MirScena
-                | Target::MirFmir
-                | Target::MirFmirBinary
         )
     {
         let air_report =

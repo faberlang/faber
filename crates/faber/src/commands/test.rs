@@ -277,11 +277,10 @@ pub(super) fn cmd_test(args: &TestArgs) {
 
     // Execution does not emit the manifest's target, but analysis still needs its target policy.
     // Preserve the manifest selection (including its implicit FHIR default); only an input with no
-    // manifest receives the executed-route FMIR default. A placeholder HIR target would wrongly
+    // manifest receives the executed-route MIR default. A placeholder HIR target would wrongly
     // reject a package whose lane requires a MIR-backed target before it reaches the interpreter.
     let analysis_target = if args.routing.no_package {
-        radix::module::codegen::Target::from_spelling("fmir")
-            .unwrap_or_else(|| package::product_locale_base().target)
+        radix::module::codegen::Target::MirClif
     } else {
         match package::executed_lane_analysis_target(&package::product_locale_base(), &input_path) {
             Ok(target) => target,

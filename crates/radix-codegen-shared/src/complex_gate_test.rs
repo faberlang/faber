@@ -13,8 +13,6 @@ fn complex_gate_admits_supported_targets_and_refuses_others() {
         Target::HirFhir,
         Target::MirClif,
         Target::MirStepper,
-        Target::MirFmir,
-        Target::MirFmirBinary,
     ] {
         assert!(
             reject_complex_type(&types, admitted).is_ok(),

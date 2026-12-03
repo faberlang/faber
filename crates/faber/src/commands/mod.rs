@@ -1132,7 +1132,7 @@ fn check_target_refusals_with_routing(
             return;
         }
         // The artifact-family routes compile through their own prepare (the
-        // stage `faber build -t scena` / `-t fmir` / `-t fmir-text` runs
+        // stage `faber build -t scena` runs
         // before writing an image), not the plan-driven package compiler,
         // which has no artifact plan for them. The route comes from the
         // target capability tables, never a private variant name.
@@ -1152,9 +1152,6 @@ fn check_target_refusals_with_routing(
             let route_check = match route {
                 radix::module::codegen::PackageMirArtifactRoute::Scena => {
                     radix::program::mir::check_package_scena_route
-                }
-                radix::module::codegen::PackageMirArtifactRoute::FmirText => {
-                    radix::program::mir::check_package_fmir_route
                 }
             };
             if let Err(diagnostics) =

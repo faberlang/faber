@@ -117,8 +117,6 @@ pub fn target_extension(target: crate::codegen::Target) -> &'static str {
         crate::codegen::Target::MirBasic => "bas",
         crate::codegen::Target::MirEvm => "evm",
         crate::codegen::Target::MirScena => "scena",
-        crate::codegen::Target::MirFmir => "fmir.txt",
-        crate::codegen::Target::MirFmirBinary => "fmir",
         crate::codegen::Target::HirFhir => "fhir",
     }
 }
@@ -326,20 +324,6 @@ fn radix_target_capabilities(target: crate::codegen::Target) -> TargetCapabiliti
             package: false,
             note: "hidden legacy package runtime delegated to `faber build --target scena`; radix emit rejects this target",
         },
-        crate::codegen::Target::MirFmir => TargetCapabilities {
-            check: true,
-            build: false,
-            run: false,
-            package: false,
-            note: "delegated to `faber build --target fmir-text`; radix emit rejects package MIR image targets",
-        },
-        crate::codegen::Target::MirFmirBinary => TargetCapabilities {
-            check: true,
-            build: false,
-            run: false,
-            package: false,
-            note: "delegated to `faber build --target fmir`; radix emit rejects package MIR image targets",
-        },
         crate::codegen::Target::HirFhir => TargetCapabilities {
             check: true,
             build: true,
@@ -366,21 +350,7 @@ fn faber_target_capabilities(target: crate::codegen::Target) -> TargetCapabiliti
             build: true,
             run: false,
             package: true,
-            note: "hidden legacy source-backed MIR package runtime; use `fmir-text` or `fmir` for package MIR artifacts",
-        },
-        crate::codegen::Target::MirFmir => TargetCapabilities {
-            check: true,
-            build: true,
-            run: false,
-            package: true,
-            note: "source-independent package MIR image via `faber build --target fmir-text`; `faber run` does not take the image",
-        },
-        crate::codegen::Target::MirFmirBinary => TargetCapabilities {
-            check: true,
-            build: true,
-            run: false,
-            package: true,
-            note: "compact package MIR binary image via `faber build --target fmir`; `faber run` does not take the image",
+            note: "hidden legacy source-backed MIR package runtime",
         },
         crate::codegen::Target::HirGo => TargetCapabilities {
             check: true,

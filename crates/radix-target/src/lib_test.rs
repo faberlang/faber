@@ -29,8 +29,6 @@ fn universe_spelling(target: Target) -> &'static str {
         Target::MirBasic => "basic",
         Target::MirEvm => "evm",
         Target::MirScena => "scena",
-        Target::MirFmir => "fmir-text",
-        Target::MirFmirBinary => "fmir",
     }
 }
 
@@ -65,8 +63,6 @@ fn all_is_exactly_the_variant_set() {
         "basic",
         "evm",
         "scena",
-        "fmir-text",
-        "fmir",
     ]
     .into();
     let all: Vec<&'static str> = Target::ALL
@@ -214,15 +210,13 @@ fn merged_consumer_package_compile_is_metal_text_only() {
     }
 }
 
-/// The package-MIR artifact routes are exactly the runner artifact family:
-/// `scena` on its own route, the two `fmir` image spellings sharing the
-/// `fmir-text` route, and no other target preparing an artifact.
+/// The package-MIR artifact route is exactly `scena`; no other target prepares
+/// an artifact.
 #[test]
 fn package_mir_artifact_routes_are_the_runner_artifact_family() {
     for target in Target::ALL {
         let expected = match target {
             Target::MirScena => Some(PackageMirArtifactRoute::Scena),
-            Target::MirFmir | Target::MirFmirBinary => Some(PackageMirArtifactRoute::FmirText),
             _ => None,
         };
         assert_eq!(
@@ -319,8 +313,6 @@ fn resource_identity_is_supported_only_on_owned_resource_execution_paths() {
             Target::HirRust,
             Target::HirFaber,
             Target::HirFhir,
-            Target::MirFmir,
-            Target::MirFmirBinary,
         ]
     );
 }
@@ -346,7 +338,6 @@ fn import_words_name_source_languages_only() {
         "faber",
         "fhir",
         "stepper",
-        "fmir",
         "wasm-text",
         "metal-text",
         "sexp",
