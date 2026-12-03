@@ -366,6 +366,10 @@ fn lockstep_entry_scope_cases_lower_through_the_pipeline() {
     }
 }
 
+/// A later dynamic step is checked even when an earlier implied range is empty:
+/// the lowered case evaluates `bound`/`step` in source order, prints exactly the
+/// oracle's four lines, and aborts with the range-step trap before the body's
+/// `print "unreachable"` runs.
 #[test]
 fn later_dynamic_step_after_empty_range_lowers_with_a_trap() {
     for (source, locale) in [
@@ -378,14 +382,24 @@ fn later_dynamic_step_after_empty_range_lowers_with_a_trap() {
             "la",
         ),
     ] {
-        let body = source
+        let (body, oracle) = source
             .split_once("+++ faber\n")
-            .and_then(|(_, body)| body.split_once("\n+++ "))
-            .map(|(body, _)| body)
-            .unwrap();
-        with_lowered_case(body, locale, |validated| {
-            assert!(format!("{:?}", validated.program()).contains("Panic"));
+            .and_then(|(_, rest)| rest.split_once("\n+++ text stdout\n"))
+            .expect("case declares its Faber source and stdout");
+        let mut host = radix_mir_interpreter::BufferHost::default();
+        let outcome = with_lowered_case(body, locale, |validated| {
+            catch_unwind(AssertUnwindSafe(|| radix_mir_interpreter::run_entry(validated, &mut host)))
         });
+        assert!(
+            outcome.is_err(),
+            "the later dynamic step must trap before the body runs ({locale})"
+        );
+        assert_eq!(format!("{}\n", host.stdout_lines.join("\n")), oracle, "{locale}");
+        assert_eq!(
+            host.last_abort.as_deref(),
+            Some(radix_runtime_contract::trap::text::RANGE_STEP),
+            "{locale}"
+        );
     }
 }
 
@@ -398,10 +412,10 @@ fn invalid_lockstep_stride_does_not_suppress_dynamic_axis_in_pipeline() {
  for exclusive 0 step -2 with exclusive 3 step n let a with b { print a, b } }",
     ] {
         with_lowered_case_allow_empty(source, "en", |validated| {
-            assert!(
-                format!("{:?}", validated.program()).contains("Panic"),
-                "invalid stride must trap"
-            );
+            let mut host = radix_mir_interpreter::BufferHost::default();
+            let outcome = catch_unwind(AssertUnwindSafe(|| radix_mir_interpreter::run_entry(validated, &mut host)));
+            assert!(outcome.is_err(), "invalid stride must trap");
+            assert_eq!(host.last_abort.as_deref(), Some(radix_runtime_contract::trap::text::RANGE_STEP));
         });
     }
 }
