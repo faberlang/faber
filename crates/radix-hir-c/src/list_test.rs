@@ -87,3 +87,108 @@ fn a_bounded_queue_stays_refused_by_name() {
         "queue or stack type"
     );
 }
+
+#[test]
+fn a_constant_append_initialization_loop_becomes_one_pre_sized_fill() {
+    let code = emitted(
+        "main {\n    let int limit ← 4\n    mut list<bool> composite ← []\n    for exclusive limit {\n        composite.append(false)\n    }\n    print composite.length()\n}",
+    );
+    assert!(
+        code.contains("composite = faber_list_bool_new(faber_a, faber_c"),
+        "{code}"
+    );
+    assert!(code.contains("memset("), "{code}");
+    assert!(!code.contains("faber_list_bool_push"), "{code}");
+    assert!(!code.contains("faber_range_advance_i64"), "{code}");
+    assert_eq!(
+        run_c(
+            "main {\n    let int limit ← 4\n    mut list<bool> composite ← []\n    for exclusive limit {\n        composite.append(false)\n    }\n    print composite.length()\n    print composite[3]\n}"
+        ),
+        "4\nfalse\n"
+    );
+}
+
+#[test]
+fn a_nonzero_constant_append_initialization_loop_fills_with_a_tight_loop() {
+    let output = run_c(
+        "main {\n    let int limit ← 4\n    mut list<int> xs ← []\n    for exclusive limit {\n        xs.append(7)\n    }\n    print xs.length()\n    print xs[0]\n    print xs[3]\n}",
+    );
+    assert_eq!(output, "4\n7\n7\n");
+    let code = emitted(
+        "main {\n    let int limit ← 4\n    mut list<int> xs ← []\n    for exclusive limit {\n        xs.append(7)\n    }\n    print xs.length()\n}",
+    );
+    assert!(!code.contains("memset("), "{code}");
+    assert!(!code.contains("faber_list_i64_push"), "{code}");
+}
+
+#[test]
+fn a_negative_constant_append_bound_fills_nothing() {
+    let output = run_c(
+        "main {\n    let int limit ← -4\n    mut list<int> xs ← []\n    for exclusive limit {\n        xs.append(7)\n    }\n    print xs.length()\n}",
+    );
+    assert_eq!(output, "0\n");
+}
+
+#[test]
+fn two_fresh_lists_fill_from_one_counted_loop() {
+    let code = emitted(
+        "main {\n    let int limit ← 3\n    mut list<int> ones ← []\n    mut list<bool> flags ← []\n    for exclusive limit {\n        ones.append(1)\n        flags.append(true)\n    }\n    print ones.length()\n}",
+    );
+    assert!(!code.contains("faber_list_i64_push"), "{code}");
+    assert!(!code.contains("faber_list_bool_push"), "{code}");
+    assert_eq!(
+        run_c(
+            "main {\n    let int limit ← 3\n    mut list<int> ones ← []\n    mut list<bool> flags ← []\n    for exclusive limit {\n        ones.append(1)\n        flags.append(true)\n    }\n    print ones.length(), flags.length(), flags[2]\n}"
+        ),
+        "3 3 true\n"
+    );
+}
+
+#[test]
+fn a_nonempty_target_keeps_the_append_loop() {
+    let code = emitted(
+        "main {\n    let int limit ← 3\n    mut list<int> xs ← [1]\n    for exclusive limit {\n        xs.append(2)\n    }\n    print xs.length()\n}",
+    );
+    assert!(code.contains("faber_list_i64_push"), "{code}");
+    assert!(!code.contains("memset("), "{code}");
+}
+
+#[test]
+fn an_aliased_target_keeps_the_append_loop() {
+    // The alias must observe the appends, so replacing the target with a fresh
+    // filled list would leave it empty. Only a fresh binding immediately before
+    // the loop may be filled.
+    let body = "main {\n    let int limit ← 3\n    mut list<int> xs ← []\n    let list<int> alias ← xs\n    for exclusive limit {\n        xs.append(2)\n    }\n    print xs.length(), alias.length()\n}";
+    let code = emitted(body);
+    assert!(code.contains("faber_list_i64_push"), "{code}");
+    assert_eq!(run_c(body), "3 3\n");
+}
+
+#[test]
+fn a_computed_append_value_keeps_the_append_loop() {
+    let code = emitted(
+        "main {\n    let int limit ← 3\n    let int value ← 2\n    mut list<int> xs ← []\n    for exclusive limit {\n        xs.append(value)\n    }\n    print xs.length()\n}",
+    );
+    assert!(code.contains("faber_list_i64_push"), "{code}");
+}
+
+#[test]
+fn an_explicit_zero_based_range_fills_by_its_magnitude() {
+    // An explicit walk keeps its direction: `for range 0 .. -3` visits three
+    // members, so the pre-sized fill counts their magnitude.
+    let output = run_c(
+        "main {\n    let int limit ← -3\n    mut list<int> xs ← []\n    for range 0 ‥ limit let i {\n        xs.append(5)\n    }\n    print xs.length()\n}",
+    );
+    assert_eq!(output, "3\n");
+}
+
+#[test]
+fn a_one_argument_extend_keeps_its_own_lowering() {
+    // The typed catalog row, not the argument count, selects the fill: a
+    // neighbouring one-argument list method still runs once per iteration.
+    let body = "main {\n    let int limit ← 3\n    let list<int> source ← [1, 2]\n    mut list<int> xs ← []\n    for exclusive limit {\n        xs.extend(source)\n    }\n    print xs.length()\n}";
+    let code = emitted(body);
+    assert!(!code.contains("memset("), "{code}");
+    assert!(code.contains("faber_list_i64_push_all("), "{code}");
+    assert_eq!(run_c(body), "6\n");
+}

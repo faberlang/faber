@@ -30,8 +30,8 @@ use crate::{Emitter, Local};
 use radix_codegen_shared::CodegenError;
 use radix_codegen_shared::names::prefixed_binding_name;
 use radix_hir::{
-    HirBlock, HirCatch, HirExpression, HirExpressionKind, HirForMode, HirGuard, HirLocal,
-    HirOutputKind, HirStatement, HirStatementKind,
+    HirBlock, HirCatch, HirExpression, HirExpressionKind, HirForMode, HirGuard, HirLiteral,
+    HirLocal, HirOutputKind, HirRangeKind, HirStatement, HirStatementKind,
 };
 use radix_lexer::Symbol;
 use radix_types::{BitsWidth, Primitive, Type};
@@ -60,8 +60,8 @@ impl Emitter<'_> {
     /// returning a value must use the expression emitter instead. An absent tail
     /// emits nothing; a present but unsupported statement expression returns an error.
     fn block_contents(&mut self, out: &mut String, block: &HirBlock) -> Result<(), CodegenError> {
-        for statement in &block.statements {
-            self.statement(out, statement)?;
+        for (index, statement) in block.statements.iter().enumerate() {
+            self.sequence_statement(out, &block.statements[..index], statement)?;
         }
         // Else/elif and plain block tails still execute in effect position.
         // Value-producing conditional arms are read by `Emitter::conditional`
@@ -82,10 +82,242 @@ impl Emitter<'_> {
         statements: &[HirStatement],
     ) -> Result<(), CodegenError> {
         self.depth += 1;
-        for statement in statements {
-            self.statement(out, statement)?;
+        for (index, statement) in statements.iter().enumerate() {
+            self.sequence_statement(out, &statements[..index], statement)?;
         }
         self.depth -= 1;
+        Ok(())
+    }
+
+    /// Emit one statement of a lexical sequence, preferring the bulk list fill.
+    ///
+    /// Detection needs the statements already emitted in this sequence, because
+    /// the filled lists must be the fresh empty bindings immediately preceding
+    /// the loop. Every other statement keeps the ordinary dispatch.
+    fn sequence_statement(
+        &mut self,
+        out: &mut String,
+        preceding: &[HirStatement],
+        statement: &HirStatement,
+    ) -> Result<(), CodegenError> {
+        if self.counted_list_fill(out, preceding, statement)? {
+            return Ok(());
+        }
+        self.statement(out, statement)
+    }
+
+    /// Lower a constant-append initialization loop to a pre-sized list fill.
+    ///
+    /// The recognized shape is a zero-based exclusive range loop whose body
+    /// appends one scalar literal to each empty mutable list declared
+    /// immediately before it:
+    ///
+    /// ```faber
+    /// mut list<bool> composite ← []
+    /// for exclusive limit { composite.append(false) }
+    /// ```
+    ///
+    /// Each target is rebuilt at its final length with one arena allocation and
+    /// one fill, so the generated program runs no per-element push, no capacity
+    /// growth and no abandoned growth buffer. A negative implied bound holds no
+    /// member and produces the same empty list. Anything not proved here (an
+    /// inclusive or stepped range, a noncontiguous or non-empty declaration, an
+    /// aliased or captured target, a non-scalar or effectful value, a generator
+    /// frame) keeps the ordinary append loop. Returns whether `statement` was
+    /// emitted this way.
+    fn counted_list_fill(
+        &mut self,
+        out: &mut String,
+        preceding: &[HirStatement],
+        statement: &HirStatement,
+    ) -> Result<bool, CodegenError> {
+        let Some((end, implied, body)) = counted_list_fill_shape(statement) else {
+            return Ok(false);
+        };
+        if self.frame.is_some() || body.expr.is_some() || body.statements.is_empty() {
+            return Ok(false);
+        }
+        // A generator frame stores the bound as a struct field, and the fill
+        // below holds it as a plain C temporary.
+        if end
+            .ty
+            .is_some_and(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::Inf)))
+        {
+            return Ok(false);
+        }
+        let mut fresh: Vec<&HirLocal> = Vec::new();
+        for previous in preceding.iter().rev() {
+            let HirStatementKind::Local(local) = &previous.kind else {
+                break;
+            };
+            if !fresh_empty_mutable_list(local, self) {
+                break;
+            }
+            fresh.push(local);
+        }
+        if fresh.len() != body.statements.len() {
+            return Ok(false);
+        }
+        fresh.reverse();
+        let mut fills: Vec<(&HirLocal, &HirExpression, Elem)> = Vec::with_capacity(fresh.len());
+        for append_stmt in &body.statements {
+            let HirStatementKind::Expr(append) = &append_stmt.kind else {
+                return Ok(false);
+            };
+            let HirExpressionKind::MethodCall(receiver, method, _, args, _) = &append.kind else {
+                return Ok(false);
+            };
+            let HirExpressionKind::Path(def_id) = receiver.kind else {
+                return Ok(false);
+            };
+            // The typed catalog row, not a spelling, identifies the append: a
+            // neighbouring one-argument list method must keep its own lowering.
+            let appended = args.len() == 1
+                && receiver.ty.is_some_and(|receiver_ty| {
+                    radix_intrinsics::lookup_method_for_type_id(
+                        receiver_ty,
+                        self.types,
+                        self.names.resolve_symbol(*method),
+                        args.len(),
+                    )
+                    .is_some_and(|entry| {
+                        matches!(
+                            entry.mir_kind,
+                            radix_intrinsics::IntrinsicMirKind::Collection(
+                                radix_types::MirCollectionOp::Append
+                            )
+                        )
+                    })
+                });
+            if !appended {
+                return Ok(false);
+            }
+            let Some(&local) = fresh.iter().find(|local| local.def_id == def_id) else {
+                return Ok(false);
+            };
+            if fills.iter().any(|(already, _, _)| already.def_id == def_id) {
+                return Ok(false);
+            }
+            let Some((elem, element_ty)) = fill_element(local, self) else {
+                return Ok(false);
+            };
+            let value = &args[0].expr;
+            // Repeated bulk storage is limited to scalar literals: they are
+            // Copy, loop-invariant, and cannot trap when the count is zero.
+            let value_ty = value.ty;
+            if !matches!(value.kind, HirExpressionKind::Literal(_))
+                || !value_ty.is_some_and(|ty| self.types.equals(ty, element_ty))
+                || !matches!(
+                    elem,
+                    Elem::Int
+                        | Elem::Bool
+                        | Elem::Float
+                        | Elem::Float32
+                        | Elem::Sized(_)
+                        | Elem::Modular(_)
+                        | Elem::Saturating(_)
+                        | Elem::Bits(_)
+                )
+            {
+                return Ok(false);
+            }
+            fills.push((local, value, elem));
+        }
+        if fills.len() != fresh.len()
+            || fills.iter().any(|(local, _, _)| {
+                self.captured_cells.contains(&local.def_id)
+                    || !self.locals.contains_key(&local.def_id)
+            })
+        {
+            return Ok(false);
+        }
+        let saved_decls = std::mem::take(&mut self.stmt_stack_decls);
+        let mut stmt_out = String::new();
+        let result = self.emit_counted_list_fill(&mut stmt_out, &fills, end, implied);
+        let decls = std::mem::replace(&mut self.stmt_stack_decls, saved_decls);
+        result.map_err(|error| located(error, statement.span.start))?;
+        for decl in decls {
+            self.line(out, &decl);
+        }
+        out.push_str(&stmt_out);
+        Ok(true)
+    }
+
+    /// Append one pre-sized fill block for the lists `fills` names.
+    ///
+    /// The far bound is held once, exactly as the ordinary range loop holds it,
+    /// and the count is its magnitude: an implied zero start only ever ascends,
+    /// so a negative endpoint counts nothing. The count is stored through the
+    /// same checked `int64_t` conversion the loop binder uses, so a bound beyond
+    /// the countable range traps instead of wrapping into a short list. Each
+    /// target then receives one allocation at its final length and a byte fill
+    /// when the literal's stored bits are all zero, otherwise a tight scalar
+    /// fill.
+    fn emit_counted_list_fill(
+        &mut self,
+        out: &mut String,
+        fills: &[(&HirLocal, &HirExpression, Elem)],
+        end: &HirExpression,
+        implied: bool,
+    ) -> Result<(), CodegenError> {
+        let serial = self.temps;
+        self.temps += 1;
+        let bound = self.expr(end)?;
+        if !matches!(bound.value, Value::Int | Value::Exact) {
+            return Err(unsupported("range bound that is not an integer"));
+        }
+        let end_name = format!("faber_e{serial}");
+        let count = format!("faber_c{serial}");
+        self.support.need_ints();
+        self.support.need(Helper::StoreI64);
+        self.line(out, "{");
+        self.depth += 1;
+        let held = self.hold_c_type("faber_i128", &end_name);
+        self.line(out, &format!("const {held} = {};", bound.text));
+        let extent = if implied {
+            format!("({end_name} < (faber_i128)0 ? (faber_i128)0 : {end_name})")
+        } else {
+            format!("{end_name} < (faber_i128)0 ? -{end_name} : {end_name}")
+        };
+        self.line(
+            out,
+            &format!("const int64_t {count} = faber_store_i64({extent}, \"list fill count\");"),
+        );
+        for (local, value, elem) in fills {
+            let Some(target) = self.locals.get(&local.def_id) else {
+                return Err(unsupported("filled list without a C binding"));
+            };
+            let target = target.name.clone();
+            let item = self.element(value, *elem)?;
+            let suffix = self.elem_suffix(*elem)?;
+            self.support.need(Helper::List(*elem, ListOp::New));
+            self.line(
+                out,
+                &format!("{target} = faber_list_{suffix}_new(faber_a, {count});"),
+            );
+            if zero_bit_literal(value) && !item.effect {
+                self.line(
+                    out,
+                    &format!(
+                        "if ({count} > 0) {{ memset({target}->items, 0, (size_t){count} * sizeof *{target}->items); }}"
+                    ),
+                );
+            } else {
+                let index_serial = self.temps;
+                self.temps += 1;
+                let index = format!("faber_k{index_serial}");
+                self.line(
+                    out,
+                    &format!(
+                        "{{ int64_t {index}; for ({index} = 0; {index} < {count}; {index}++) {{ {target}->items[{index}] = {}; }} }}",
+                        item.text
+                    ),
+                );
+            }
+            self.line(out, &format!("{target}->len = {count};"));
+        }
+        self.depth -= 1;
+        self.line(out, "}");
         Ok(())
     }
 
@@ -2920,6 +3152,102 @@ fn bits_display_spec(width: BitsWidth) -> &'static str {
         BitsWidth::B16 => "0x%04\" PRIx16 \"",
         BitsWidth::B32 => "0x%08\" PRIx32 \"",
         BitsWidth::B64 | BitsWidth::Width(_) => "0x%016\" PRIx64 \"",
+    }
+}
+
+/// The fill shape of one statement: the exclusive loop's far bound, whether its
+/// zero start was implied (`for exclusive n` rather than `for range 0 .. n`), and
+/// the loop body. Anything else, including a guard, filter, coordinate binding,
+/// written stride, inclusive bound or nonzero start, has no bulk fill.
+fn counted_list_fill_shape(statement: &HirStatement) -> Option<(&HirExpression, bool, &HirBlock)> {
+    let HirStatementKind::Expr(loop_expr) = &statement.kind else {
+        return None;
+    };
+    let HirExpressionKind::For {
+        mode: HirForMode::Range,
+        coordinates,
+        guard: None,
+        filter: None,
+        filum: None,
+        iter,
+        body,
+        ..
+    } = &loop_expr.kind
+    else {
+        return None;
+    };
+    if !coordinates.is_empty() {
+        return None;
+    }
+    let HirExpressionKind::Range {
+        start,
+        end,
+        step: None,
+        kind: HirRangeKind::Exclusive,
+        implied_start,
+    } = &iter.kind
+    else {
+        return None;
+    };
+    if !matches!(start.kind, HirExpressionKind::Literal(HirLiteral::Int(0)))
+        || !matches!(
+            end.kind,
+            HirExpressionKind::Literal(HirLiteral::Int(_)) | HirExpressionKind::Path(_)
+        )
+    {
+        return None;
+    }
+    Some((end, *implied_start, body))
+}
+
+/// Whether `local` is a fresh empty mutable list binding the fill may replace.
+///
+/// Its initializer must be an empty list value (`[]` or the untyped empty
+/// literal), its class must be a list, and it must not be a runtime-provided
+/// binding. The caller additionally requires it to be the statement immediately
+/// before the loop, so nothing can have aliased it in between.
+fn fresh_empty_mutable_list(local: &HirLocal, emitter: &Emitter<'_>) -> bool {
+    local.mutable
+        && !local.runtime_provided
+        && local.init.as_ref().is_some_and(|init| {
+            matches!(init.kind, HirExpressionKind::Empty)
+                || matches!(&init.kind, HirExpressionKind::Array(elements) if elements.is_empty())
+        })
+        && fill_element(local, emitter).is_some()
+}
+
+/// The list element class and element type of a filled target, or `None` when the
+/// binding is not an unbounded list. Aliases and access markers are transparent; a
+/// bounded array is excluded because its carrier is fixed and a push at capacity
+/// must keep trapping, which the growable fill could not reproduce.
+fn fill_element(local: &HirLocal, emitter: &Emitter<'_>) -> Option<(Elem, radix_types::TypeId)> {
+    let ty = local.ty?;
+    let (_, ty) = emitter.types.peel_access_marker(ty);
+    let mut raw = ty;
+    while let Type::Alias(_, inner) = emitter.types.get(raw) {
+        raw = *inner;
+    }
+    let element = match emitter.types.get(raw) {
+        Type::Array(element) => *element,
+        _ => return None,
+    };
+    let Ty::List(elem) = classify(emitter.type_view(), ty).ok()? else {
+        return None;
+    };
+    Some((elem, element))
+}
+
+/// Whether `value` is a literal whose stored bytes are all zero, so a byte fill
+/// reproduces it exactly for the scalar element families the fill admits.
+fn zero_bit_literal(value: &HirExpression) -> bool {
+    match &value.kind {
+        HirExpressionKind::Literal(HirLiteral::Int(0))
+        | HirExpressionKind::Literal(HirLiteral::Bool(false)) => true,
+        HirExpressionKind::Literal(HirLiteral::Float(value))
+        | HirExpressionKind::Literal(HirLiteral::FloatText { value, .. }) => {
+            *value == 0.0 && value.is_sign_positive()
+        }
+        _ => false,
     }
 }
 
