@@ -1086,10 +1086,10 @@ impl MirMathFunction {
         }
     }
 
-    /// Resolve an exact canonical Latin method key to its function identity.
+    /// Resolve an exact canonical catalog key to its function identity.
     ///
-    /// Returns `None` for unknown names, empty input, English labels, or differently cased
-    /// keys; no trimming, normalization, or locale-alias lookup is performed.
+    /// Returns `None` for unknown names, empty input, or differently cased keys;
+    /// no trimming, normalization, or locale-alias lookup is performed.
     #[must_use]
     pub fn from_latin_name(name: &str) -> Option<Self> {
         Self::ALL
