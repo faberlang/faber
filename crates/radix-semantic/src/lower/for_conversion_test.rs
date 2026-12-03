@@ -167,6 +167,153 @@ fn head_tail_float_to_integer_requires_rounding_like_the_body_form() {
     assert_eq!(head_diag.args, body_diag.args);
 }
 
+/// The boundary corpus program lowers head and body conversions to the same
+/// conversion target over integer loop binders. Runtime rounding is checked by
+/// the corpus case.
+#[test]
+fn boundary_head_conversion_lowers_like_the_ordinary_body_conversion() {
+    // The exact source of the corpus case's two boundary loops. The body
+    // form must keep the ordinary conversion at the use site: under balbus a
+    // parenthesized `print (j ↦ f32)` parses as a user call and is refused
+    // with WriteCallee, so the print argument stays the unparenthesized
+    // conversion, as in `int-to-float-rounding.fab`.
+    const SOURCE: &str = "main {\n    for range 16777216 … 16777220 let j ↦ f32 {\n        print j\n    }\n\n    for range 16777216 … 16777220 let j {\n        print j ↦ f32\n    }\n}";
+    let mut config = PassConfig::for_target(Target::HirRust);
+    config.locale_pack = Some(
+        LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("load English locale pack"),
+    );
+    let unit = analyze_source_with_config(SOURCE, config);
+    assert!(unit.is_ok(), "diagnostics: {:?}", unit.diagnostics);
+    let entry = unit
+        .hir
+        .as_ref()
+        .expect("hir")
+        .entry
+        .as_ref()
+        .expect("entry");
+    let loops: Vec<&HirExpression> = entry
+        .statements
+        .iter()
+        .filter_map(|stmt| match &stmt.kind {
+            HirStatementKind::Expr(expr) => match &expr.kind {
+                HirExpressionKind::For { .. } => Some(expr),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    assert_eq!(loops.len(), 2, "both boundary loops lower");
+    let [head, plain] = [loops[0], loops[1]];
+
+    let HirExpressionKind::For {
+        binding: head_raw,
+        binding_name: head_raw_name,
+        binding_ty: head_raw_ty,
+        guard_prelude_len: head_prelude,
+        body: head_body,
+        ..
+    } = &head.kind
+    else {
+        panic!("head form lowers through For");
+    };
+    let HirExpressionKind::For {
+        binding: plain_raw,
+        binding_name: plain_name,
+        binding_ty: plain_raw_ty,
+        guard_prelude_len: plain_prelude,
+        body: plain_body,
+        ..
+    } = &plain.kind
+    else {
+        panic!("body form lowers through For");
+    };
+    assert_eq!(unit.interner.resolve(*head_raw_name), "__itera_element_0");
+    assert_eq!(unit.interner.resolve(*plain_name), "j");
+
+    // Stepping stays integer in the head form: the hidden binder carries
+    // exactly the raw element type the plain form binds.
+    assert_eq!(
+        head_raw_ty, plain_raw_ty,
+        "both loops iterate the same raw element type"
+    );
+    let raw_ty = head_raw_ty.expect("typed element binder");
+    let raw = unit.result.types.get(raw_ty);
+    assert!(
+        matches!(
+            raw,
+            radix_types::Type::Primitive(radix_types::Primitive::Int)
+                | radix_types::Type::SizedNumeric(radix_types::Primitive::Int, _)
+        ),
+        "the boundary binder stays integer-stepped, got {raw:?}"
+    );
+
+    // The head form's authored `j` receives the ordinary conversion of the
+    // hidden binder as a leading head-binding local.
+    let first = head_body.statements.first().expect("head body statements");
+    let HirStatementKind::Local(local) = &first.kind else {
+        panic!("expected a leading Local, got {:?}", first.kind);
+    };
+    assert_eq!(unit.interner.resolve(local.name), "j");
+    let init = local.init.as_ref().expect("conversion init");
+    let HirExpressionKind::Conversion {
+        target: head_target,
+        ..
+    } = &init.kind
+    else {
+        panic!("expected a Conversio init, got {:?}", init.kind);
+    };
+    let radix_hir::HirConversionTarget::Type(head_target_ty) = head_target;
+    assert!(*head_prelude >= 1, "the conversion local is a head binding");
+    assert_witness(&unit, head, *head_raw, first.id);
+
+    // The plain form keeps its conversion in the body, over its own raw
+    // binder, with the same target: identical nodes round identically.
+    assert_eq!(*plain_prelude, 0, "the plain body carries no head bindings");
+
+    /// Collect every `Conversion` whose source is a `Path`, as
+    /// `(source def, target type)`.
+    #[derive(Default)]
+    struct Conversions(Vec<(radix_types::DefId, radix_types::TypeId)>);
+    impl radix_hir::visit::HirVisitor for Conversions {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if let HirExpressionKind::Conversion { source, target, .. } = &expr.kind {
+                if let (HirExpressionKind::Path(id), radix_hir::HirConversionTarget::Type(ty)) =
+                    (&source.kind, target)
+                {
+                    self.0.push((*id, *ty));
+                }
+            }
+            radix_hir::visit::walk_expr(self, expr);
+        }
+    }
+
+    let mut head_sites = Conversions::default();
+    radix_hir::visit::HirVisitor::visit_block(&mut head_sites, head_body);
+    assert_eq!(
+        head_sites.0,
+        vec![(*head_raw, *head_target_ty)],
+        "the head form converts the hidden binder exactly once"
+    );
+    let mut plain_sites = Conversions::default();
+    radix_hir::visit::HirVisitor::visit_block(&mut plain_sites, plain_body);
+    assert_eq!(
+        plain_sites.0,
+        vec![(*plain_raw, *head_target_ty)],
+        "the body form runs the same conversion over its raw binder"
+    );
+    let conv_ty = unit.result.types.get(*head_target_ty);
+    assert!(
+        matches!(
+            conv_ty,
+            radix_types::Type::Primitive(radix_types::Primitive::Float)
+                | radix_types::Type::SizedNumeric(radix_types::Primitive::Float, _)
+                | radix_types::Type::PolicyFloat(..)
+        ),
+        "the boundary conversion targets the authored f32, got {conv_ty:?}"
+    );
+}
+
 fn assert_witness(
     unit: &AnalyzedFixture,
     expr: &HirExpression,

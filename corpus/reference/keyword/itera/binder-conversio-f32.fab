@@ -21,7 +21,7 @@ main {
     }
 
     for range 16777216 … 16777220 let j {
-        print (j ↦ f32)
+        print j ↦ f32
     }
 }
 
