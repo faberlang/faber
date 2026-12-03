@@ -1533,7 +1533,11 @@ explicit-value acquisition rule does not change `paginae`, loop or match binders
   frozen while the view is live: a write to the source is `SEM052`
   `write_while_borrowed` and an `own` move of it is `SEM053`
   `cannot_move_while_borrowed`. The source is released after the view's last
-  use.
+  use. A bounded view cannot escape its source by return or storage; returning
+  it is allowed only when all roots are parameters and the return is marked
+  `ref`. Closure capture of a bounded view is currently always refused, since
+  closure escape is not analyzed. Store escape diagnostics are not yet
+  implemented.
 - `↢` is the await-directed initializer for an ordinary run-time declaration:
   `varia T name ↢ future` or `sit T name ↢ future`. It awaits a `promissum<T>`
   or `promissum<T ⇥ E>`, binds the resolved `T`, and propagates a compatible

@@ -1133,3 +1133,15 @@ fn loop_carried_bounded_ref_repoint_freezes_propagated_source_and_refuses_escape
         [("SEM052", Some(DiagnosticId::WriteWhileBorrowed))]
     );
 }
+
+#[test]
+fn unbounded_and_class_ref_captures_are_not_bounded_view_escapes() {
+    let sources = [
+        "fn inspect(ref list<int> b) → void {\n    let () capture → void read ← () capture → void ∴ do { print b.length() }\n    read()\n}\nmain {}\n",
+        "class Cell {\n    mut int value\n}\nfn inspect(ref Cell b) → void {\n    let () capture → void read ← () capture → void ∴ do { print b.value }\n    read()\n}\nmain {}\n",
+    ];
+    for source in sources {
+        let found = error_diagnostics(source);
+        assert!(found.is_empty(), "{found:?}");
+    }
+}
