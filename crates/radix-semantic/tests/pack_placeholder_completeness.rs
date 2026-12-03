@@ -606,6 +606,25 @@ fn declaration_parse_messages_use_the_pack_keyword() {
 }
 
 #[test]
+fn pt_br_length_diagnostics_render_localized_method() {
+    let pack = load_pack("pt-BR");
+    for id in [
+        DiagnosticId::LengthIsMethod,
+        DiagnosticId::IntervalLongitudoBound,
+    ] {
+        let rendered = pack
+            .render_diagnostic_text(&Diagnostic::from_id_bridged(id))
+            .unwrap()
+            .unwrap();
+        assert!(rendered.message.contains("`comprimento`"), "{id:?}");
+        assert!(
+            rendered.help.unwrap().contains("`.comprimento()`"),
+            "{id:?}"
+        );
+    }
+}
+
+#[test]
 fn bounded_named_place_and_capture_render_localized_guidance() {
     for locale in ["en", "la"] {
         let pack = load_pack(locale);

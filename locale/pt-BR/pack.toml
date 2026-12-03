@@ -2389,8 +2389,8 @@ message = "o campo `{field}` é um campo de instância e não pode ser lido por 
 help = "leia um campo de instância por meio de uma instância; apenas um membro `{fixum}` é lido por meio do nome do tipo"
 
 [diagnostics.E0535]
-message = "`length` é um método, não um campo"
-help = "chame-o como um método: `.length()`"
+message = "`{longitudo}` é um método, não um campo"
+help = "chame-o como um método: `.{longitudo}()`"
 
 [diagnostics.E0536]
 message = "campo obrigatório da estrutura ausente"
