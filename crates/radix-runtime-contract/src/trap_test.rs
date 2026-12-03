@@ -675,6 +675,18 @@ fn conversion_fault_display_uses_registry_codes_and_site_types() {
             "[ERR017] text to integer conversion out of range",
         ),
         (
+            ConversionTrap::failed("lista", "verba"),
+            "[ERR016] list to words conversion failed",
+        ),
+        (
+            ConversionTrap::failed("lista", "paginae"),
+            "[ERR016] list to pages conversion failed",
+        ),
+        (
+            ConversionTrap::out_of_range("lista", "paginae"),
+            "[ERR017] list to pages conversion out of range",
+        ),
+        (
             ConversionTrap::out_of_range("numerus", "numerus"),
             "[ERR017] integer conversion out of range",
         ),
