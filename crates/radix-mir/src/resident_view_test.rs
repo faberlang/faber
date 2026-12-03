@@ -199,3 +199,63 @@ fn static_resident_view_requires_equal_concrete_counts() {
         .push(MirOperand::Place(MirPlace::local(MirLocalId(0))));
     assert!(static_resident_views(&function, &validation).is_empty());
 }
+
+#[test]
+fn symbolic_shape_count_proof_is_conservative() {
+    use crate::resident_view::symbolic_shape_counts_equal;
+    use radix_lexer::Symbol;
+    use radix_types::{IndexExpr, IndexVar, RuntimeExtentId};
+
+    let mut types = TypeTable::new();
+    let d = types.intern_index(IndexExpr::Param(Symbol(1)));
+    let e = types.intern_index(IndexExpr::Param(Symbol(2)));
+    let one = types.intern_index(IndexExpr::Literal(1));
+    let zero = types.intern_index(IndexExpr::Literal(0));
+    let two = types.intern_index(IndexExpr::Literal(2));
+    let three = types.intern_index(IndexExpr::Literal(3));
+    let too_wide = types.intern_index(IndexExpr::Literal(i64::MAX as u64 + 1));
+    let largest_axis = types.intern_index(IndexExpr::Literal(i64::MAX as u64));
+    let infer = types.intern_index(IndexExpr::Infer(IndexVar(0)));
+    let runtime = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarParameter {
+        parameter: 0,
+    }));
+    let other_runtime = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarParameter {
+        parameter: 1,
+    }));
+    let affine = types.intern_index(IndexExpr::Affine { base: d, offset: 0 });
+    let src = types.intern_index(IndexExpr::Tuple(vec![d]));
+    let equal = types.intern_index(IndexExpr::Tuple(vec![one, d]));
+    let other = types.intern_index(IndexExpr::Tuple(vec![one, e]));
+    let repeated = types.intern_index(IndexExpr::Tuple(vec![d, d]));
+    let mixed = types.intern_index(IndexExpr::Tuple(vec![d, e]));
+    let overflow = types.intern_index(IndexExpr::Tuple(vec![largest_axis, three]));
+    let large_product = types.intern_index(IndexExpr::Tuple(vec![largest_axis, two]));
+    let zero_with_wide_axis = types.intern_index(IndexExpr::Tuple(vec![zero, too_wide]));
+    let runtime_view = types.intern_index(IndexExpr::Tuple(vec![one, runtime]));
+    let reordered = types.intern_index(IndexExpr::Tuple(vec![e, d]));
+    assert!(symbolic_shape_counts_equal(src, equal, &types));
+    assert!(!symbolic_shape_counts_equal(src, other, &types));
+    assert!(!symbolic_shape_counts_equal(repeated, mixed, &types));
+    assert!(!symbolic_shape_counts_equal(infer, infer, &types));
+    assert!(!symbolic_shape_counts_equal(overflow, overflow, &types));
+    assert!(symbolic_shape_counts_equal(
+        large_product,
+        large_product,
+        &types
+    ));
+    assert!(!symbolic_shape_counts_equal(too_wide, too_wide, &types));
+    assert!(!symbolic_shape_counts_equal(
+        zero_with_wide_axis,
+        zero_with_wide_axis,
+        &types
+    ));
+    assert!(symbolic_shape_counts_equal(
+        largest_axis,
+        largest_axis,
+        &types
+    ));
+    assert!(symbolic_shape_counts_equal(runtime, runtime_view, &types));
+    assert!(!symbolic_shape_counts_equal(runtime, other_runtime, &types));
+    assert!(symbolic_shape_counts_equal(mixed, reordered, &types));
+    assert!(!symbolic_shape_counts_equal(affine, affine, &types));
+}

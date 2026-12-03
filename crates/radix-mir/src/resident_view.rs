@@ -101,6 +101,56 @@ pub fn resident_views(function: &MirFunction) -> Vec<ResidentView> {
         .collect()
 }
 
+/// Prove equal element counts using literal factors and identical symbolic axes.
+///
+/// This conservative helper does not itself admit a view. Arithmetic expressions,
+/// inference holes, and products that overflow are not proofs.
+#[must_use]
+pub fn symbolic_shape_counts_equal(
+    left: radix_types::IndexId,
+    right: radix_types::IndexId,
+    types: &radix_types::TypeTable,
+) -> bool {
+    fn factors(
+        shape: radix_types::IndexId,
+        types: &radix_types::TypeTable,
+    ) -> Option<(u64, Vec<radix_types::IndexExpr>)> {
+        use radix_types::IndexExpr;
+        let axes = match types.get_index(shape) {
+            IndexExpr::Tuple(axes) => axes.clone(),
+            _ => vec![shape],
+        };
+        let mut product = 1u64;
+        let mut symbols = Vec::new();
+        for axis in axes {
+            match types.get_index(axis) {
+                IndexExpr::Literal(n) => {
+                    // Tensor dimensions must also fit the signed runtime shape representation.
+                    i64::try_from(*n).ok()?;
+                    product = product.checked_mul(*n)?;
+                }
+                term @ (IndexExpr::Param(_) | IndexExpr::Runtime(_)) => symbols.push(term.clone()),
+                _ => return None,
+            }
+        }
+        Some((product, symbols))
+    }
+    let (Some((a, mut left)), Some((b, right))) = (factors(left, types), factors(right, types))
+    else {
+        return false;
+    };
+    if a != b || left.len() != right.len() {
+        return false;
+    }
+    for symbol in right {
+        let Some(index) = left.iter().position(|item| *item == symbol) else {
+            return false;
+        };
+        left.swap_remove(index);
+    }
+    true
+}
+
 /// Structural views whose source and result have the same element type and a
 /// provably equal, representable static element count. This is still not an
 /// admission proof: dominance, aliasing, layout and consumer support remain
