@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+term = "store-policy"
+kind = "reject"
+grammar = ["fab_file", "program", "block_stmt", "incipit_stmt", "sit_decl", "type_annotation", "concrete_type"]
+category = "binding"
+canonical = false
+summary = "List element types remain invariant under store policy: list<saturating<u8>> cannot initialize list<u8>."
+syntax = "let list<u8> xs ← sat_list"
+related = ["saturatus", "store-policy"]
+diagnostics = ["E0877", "E0900"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let list<saturating<u8>> sat_list ← [10]
+    let list<u8> xs ← sat_list
+}

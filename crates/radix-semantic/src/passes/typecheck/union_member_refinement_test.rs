@@ -215,6 +215,36 @@ fn is_member_absent_from_union_warns() {
     );
 }
 
+#[test]
+fn policy_member_type_test_matches_declared_type_only() {
+    // Ruling 51: pattern/type tests match the declared type, including store policy.
+    // `v est u8` against `saturatus<u8> ∪ nihil` warns W0041 (`type_test_member_absent`),
+    // while `v est saturatus<u8>` matches the declared member without warning.
+    let dead = test_support::analyze_source_la(
+        "functio f(saturatus<u8> ∪ nihil v) → bivalens { redde v est u8 }",
+    );
+    assert!(dead.is_ok(), "{:?}", dead.diagnostics);
+    let warn = dead
+        .diagnostics
+        .iter()
+        .find(|d| {
+            !d.is_error()
+                && d.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::WarnTypeTestMemberAbsent023)
+        })
+        .unwrap_or_else(|| panic!("expected W0041 warning, got {:?}", dead.diagnostics));
+    assert!(warn.args.iter().any(|arg| arg.name == "type"));
+    assert!(warn.args.iter().any(|arg| arg.name == "union"));
+
+    let matched = test_support::analyze_source_la(
+        "functio f(saturatus<u8> ∪ nihil v) → bivalens { redde v est saturatus<u8> }",
+    );
+    assert!(matched.is_ok(), "{:?}", matched.diagnostics);
+    assert!(!matched.diagnostics.iter().any(|d| {
+        d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WarnTypeTestMemberAbsent023)
+    }));
+}
+
 // ---------------------------------------------------------------------------
 // ∪-of-nominal guardrails (1, 3, 4 at annotation sites)
 // ---------------------------------------------------------------------------

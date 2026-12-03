@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+term = "store-policy"
+kind = "reject"
+grammar = ["fab_file", "program", "block_stmt", "incipit_stmt", "sit_decl", "type_annotation", "concrete_type"]
+category = "binding"
+canonical = false
+summary = "Number families stay separate under ruling 51: a policy integer cannot initialize a float slot without conversion."
+syntax = "let f64 f ← s"
+related = ["saturatus", "store-policy"]
+diagnostics = ["E0877", "E0900"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let saturating<u8> s ← 10
+    let f64 f ← s
+}

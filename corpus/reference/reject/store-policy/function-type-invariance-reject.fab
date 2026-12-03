@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+term = "store-policy"
+kind = "reject"
+grammar = ["fab_file", "program", "functio_decl", "param_list", "parameter", "block_stmt", "incipit_stmt", "sit_decl", "type_annotation", "function_type"]
+category = "binding"
+canonical = false
+summary = "Function types remain invariant under store policy: (saturating<u8>) → u8 cannot initialize (u8) → u8."
+syntax = "let (u8) → u8 g ← take_sat"
+related = ["saturatus", "store-policy"]
+diagnostics = ["E0877", "E0900"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn take_sat(saturating<u8> x) → u8 {
+    return x
+}
+
+main {
+    let (u8) → u8 g ← take_sat
+}
