@@ -27,6 +27,7 @@ fn field_modifiers(source: &str) -> Vec<Option<FieldModifier>> {
         .iter()
         .filter_map(|member| match &member.kind {
             ClassMemberKind::Field(field) => Some(field.modifier),
+            ClassMemberKind::ConstSize { .. } => None,
             ClassMemberKind::Method(_) => None,
         })
         .collect()
@@ -317,6 +318,7 @@ fn sponte_on_generic_typed_fields_is_accepted() {
         .iter()
         .filter_map(|member| match &member.kind {
             ClassMemberKind::Field(field) => Some(field.sponte),
+            ClassMemberKind::ConstSize { .. } => None,
             ClassMemberKind::Method(_) => None,
         })
         .collect();
@@ -342,4 +344,58 @@ fn interface_assoc_size_arrow_initializer_is_refused() {
     assert_eq!(interface.methods.len(), 1);
     // The refused row is still recorded so recovery keeps the declaration.
     assert_eq!(interface.sizes.len(), 1);
+}
+
+#[test]
+fn class_const_size_supply_parses_literal_and_forwarded_initializers() {
+    let source = "genus Tabula<magnitudo M> implet Forma {\n    fixum magnitudo N = M\n    varia numerus pondus\n}\n\ngenus Arca implet Forma {\n    fixum magnitudo CAP = 8\n}";
+    let parsed = parse_ok_la(source);
+    let StmtKind::Class(tabula) = &parsed.program.as_ref().unwrap().statements[0].kind else {
+        panic!("expected class");
+    };
+    let ClassMemberKind::ConstSize { name, init } = &tabula.members[0].kind else {
+        panic!(
+            "expected const size supply, got {:?}",
+            tabula.members[0].kind
+        );
+    };
+    assert_eq!(parsed.interner.resolve(name.name), "N");
+    assert!(init.is_some());
+    let StmtKind::Class(arca) = &parsed.program.as_ref().unwrap().statements[1].kind else {
+        panic!("expected second class");
+    };
+    let ClassMemberKind::ConstSize { name, .. } = &arca.members[0].kind else {
+        panic!("expected const size supply");
+    };
+    assert_eq!(parsed.interner.resolve(name.name), "CAP");
+}
+
+#[test]
+fn class_const_size_supply_requires_an_equal_initializer() {
+    let missing = "genus Tabula implet Forma {\n    fixum magnitudo N\n}";
+    assert_eq!(
+        issue_count(
+            missing,
+            radix_diagnostics::DiagnosticId::ConstMemberRequiresInitializer
+        ),
+        1
+    );
+    let arrow = "genus Tabula implet Forma {\n    fixum magnitudo N ← 3\n}";
+    assert_eq!(
+        issue_count(
+            arrow,
+            radix_diagnostics::DiagnosticId::ConstMemberAssignInitializer
+        ),
+        1
+    );
+    // An ordinary const field keeps its own diagnostics: the size form does
+    // not claim `fixum numerus CAP = 1`.
+    let plain = "genus Arca {\n    fixum numerus CAP = 1\n}";
+    assert_eq!(
+        issue_count(
+            plain,
+            radix_diagnostics::DiagnosticId::ConstMemberRequiresInitializer
+        ),
+        0
+    );
 }

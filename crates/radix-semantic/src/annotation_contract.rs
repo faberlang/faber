@@ -709,6 +709,9 @@ fn contract_fields_from_class(
                     fields.push(contract_field);
                 }
             }
+            // A const size supply is a compile-time fact, not payload data;
+            // the schema carries only authored instance fields.
+            ClassMemberKind::ConstSize { .. } => {}
             ClassMemberKind::Method(method) => {
                 // A contract schema is pure data: methods cannot be payload
                 // fields, so their presence is an error rather than a skip.

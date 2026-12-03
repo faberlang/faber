@@ -2799,6 +2799,7 @@ fn collect_member_deprecations_from_stmt(
                 };
                 let member_name = match &member.kind {
                     ClassMemberKind::Field(field) => interner.resolve(field.name.name),
+                    ClassMemberKind::ConstSize { name, .. } => interner.resolve(name.name),
                     ClassMemberKind::Method(method) => interner.resolve(method.name.name),
                 };
                 interface

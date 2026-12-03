@@ -566,6 +566,7 @@ fn class_members(
             };
             let (kind, name, end) = match &member.kind {
                 ClassMemberKind::Field(field) => ("field", field.name.name, member.span.end),
+                ClassMemberKind::ConstSize { name, .. } => ("field", name.name, member.span.end),
                 ClassMemberKind::Method(method) => (
                     "method",
                     method.name.name,

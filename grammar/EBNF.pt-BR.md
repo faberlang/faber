@@ -155,7 +155,7 @@ genus_member ::= annotation* (genus_field_decl | functio_method_decl) | kernel_d
 # [072] nondum_method_decl
 nondum_method_decl ::= annotation* nondum_annotation annotation* 'função' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause?
 # [073] genus_field_decl
-genus_field_decl ::= (('seja' | 'mutável') type_annotation IDENTIFIER 'opcional'? ('=' const_init)?) | genus_const_decl
+genus_field_decl ::= (('seja' | 'mutável') type_annotation IDENTIFIER 'opcional'? ('=' const_init)?) | genus_const_decl | 'constante' 'tamanho' IDENTIFIER '=' const_init
 # [074] genus_const_decl
 genus_const_decl ::= 'constante' type_annotation IDENTIFIER '=' const_init
 # [075] field_decl

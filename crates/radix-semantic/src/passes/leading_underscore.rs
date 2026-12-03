@@ -241,6 +241,9 @@ impl Checker<'_> {
                 for member in &decl.members {
                     match &member.kind {
                         ClassMemberKind::Field(field) => self.field(field),
+                        ClassMemberKind::ConstSize { name, .. } => {
+                            self.ident(name, DeclarationKind::Field);
+                        }
                         ClassMemberKind::Method(method) => self.function(method),
                     }
                 }

@@ -301,6 +301,19 @@ fn resolve_class_decl(
                     resolve_expr(resolver, interner, init, errors);
                 }
             }
+            radix_syntax::ClassMemberKind::ConstSize { name, init } => {
+                define_symbol(
+                    resolver,
+                    name.name,
+                    name.span,
+                    SymbolKind::Field,
+                    false,
+                    errors,
+                );
+                if let Some(init) = init {
+                    resolve_expr(resolver, interner, init, errors);
+                }
+            }
             radix_syntax::ClassMemberKind::Method(method) => {
                 resolve_class_method(resolver, interner, method, errors);
             }

@@ -155,7 +155,7 @@ genus_member ::= annotation* (genus_field_decl | functio_method_decl) | kernel_d
 # [072] nondum_method_decl
 nondum_method_decl ::= annotation* nondum_annotation annotation* '函数' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause?
 # [073] genus_field_decl
-genus_field_decl ::= (('设' | '变量') type_annotation IDENTIFIER '可选'? ('=' const_init)?) | genus_const_decl
+genus_field_decl ::= (('设' | '变量') type_annotation IDENTIFIER '可选'? ('=' const_init)?) | genus_const_decl | '常量' '维度' IDENTIFIER '=' const_init
 # [074] genus_const_decl
 genus_const_decl ::= '常量' type_annotation IDENTIFIER '=' const_init
 # [075] field_decl

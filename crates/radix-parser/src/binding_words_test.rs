@@ -470,6 +470,7 @@ fn field_modifiers(result: &ParseResult) -> Vec<Option<radix_syntax::FieldModifi
         .iter()
         .filter_map(|member| match &member.kind {
             radix_syntax::ClassMemberKind::Field(field) => Some(field.modifier),
+            radix_syntax::ClassMemberKind::ConstSize { .. } => None,
             radix_syntax::ClassMemberKind::Method(_) => None,
         })
         .collect()

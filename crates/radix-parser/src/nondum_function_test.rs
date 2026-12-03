@@ -112,6 +112,7 @@ fn only_method(result: &ParseResult, index: usize) -> &radix_syntax::FuncDecl {
         .filter_map(|member| match &member.kind {
             radix_syntax::ClassMemberKind::Method(method) => Some(method),
             radix_syntax::ClassMemberKind::Field(_) => None,
+            radix_syntax::ClassMemberKind::ConstSize { .. } => None,
         })
         .collect();
     methods[index]

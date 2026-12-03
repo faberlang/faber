@@ -247,3 +247,16 @@ fn runtime_size_affine_extent_checks() {
         result.diagnostics
     );
 }
+
+#[test]
+fn class_assoc_size_supplies_remain_refused_until_specialization_is_available() {
+    for source in [
+        "genus P { fixum magnitudo N = 4 }",
+        "genus P<magnitudo M> { fixum magnitudo N = M }",
+    ] {
+        crate::test_support::assert_rejects_with_id_la(
+            source,
+            radix_diagnostics::DiagnosticId::InterfaceAssocSizeUnsupportedNotYet,
+        );
+    }
+}

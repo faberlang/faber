@@ -263,6 +263,12 @@ pub fn walk_stmt<V: Visitor>(visitor: &mut V, stmt: &Stmt) {
                             visitor.visit_expr(init);
                         }
                     }
+                    ClassMemberKind::ConstSize { name, init } => {
+                        visitor.visit_ident(name);
+                        if let Some(init) = init {
+                            visitor.visit_expr(init);
+                        }
+                    }
                     ClassMemberKind::Method(method) => walk_func_decl(visitor, method),
                 }
             }

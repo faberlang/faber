@@ -621,6 +621,12 @@ pub struct ClassMember {
 pub enum ClassMemberKind {
     /// Field or type-level constant declaration.
     Field(FieldDecl),
+    /// Associated const size supply (`fixum magnitudo N = init`) for a
+    /// declared contract size; the value is a compile-time fact of type Int.
+    ConstSize {
+        name: Ident,
+        init: Option<Box<Expr>>,
+    },
     /// Function declaration as a method of the enclosing type.
     Method(FuncDecl),
 }

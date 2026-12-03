@@ -49,6 +49,10 @@ impl DeprecationUseChecker<'_> {
                 for member in &decl.members {
                     match &member.kind {
                         ClassMemberKind::Field(field) => self.walk_type_expr(&field.ty),
+                        // A const size supply has no authored type; its
+                        // initializer is a compile-time fact, checked where
+                        // field defaults are checked.
+                        ClassMemberKind::ConstSize { .. } => {}
                         ClassMemberKind::Method(method) => {
                             for param in &method.params {
                                 self.walk_type_expr(&param.ty);

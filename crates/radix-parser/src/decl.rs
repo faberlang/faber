@@ -2134,6 +2134,39 @@ impl Parser {
             let (func, head, _) = self.parse_kernel_decl(false)?;
             annotations = self.merge_kernel_head_annotation(annotations, head);
             ClassMemberKind::Method(func)
+        } else if self.check_keyword_ident(TokenKind::Fixum)
+            && self.keyword_ident_at(1) == Some(TokenKind::Magnitudo)
+            && matches!(self.peek_at(2).kind, TokenKind::Ident(_))
+        {
+            // An associated const size supply (`fixum magnitudo N = init`):
+            // the value is a compile-time fact of type Int, supplied for a
+            // contract's declared size or forwarded from the genus's own
+            // `<magnitudo P>` parameter. The initializer rules mirror a const
+            // field: missing is `PARSE010 const_member_requires_initializer`,
+            // the run-time arrow is `PARSE010 const_member_assign_initializer`.
+            self.check_kernel_tier_target(&annotations);
+            self.advance(); // const
+            self.advance(); // size
+            let name = self.parse_decl_name()?;
+            let init = if self.eat(&TokenKind::Eq) {
+                Some(Box::new(self.parse_expression()?))
+            } else if self.check(&TokenKind::Assign) {
+                self.errors.push(ParseError::from_id(
+                    DiagnosticId::ConstMemberAssignInitializer,
+                    ParseErrorKind::DeclarationInvalid,
+                    self.current_span(),
+                ));
+                self.advance();
+                Some(Box::new(self.parse_expression()?))
+            } else {
+                self.errors.push(ParseError::from_id(
+                    DiagnosticId::ConstMemberRequiresInitializer,
+                    ParseErrorKind::DeclarationInvalid,
+                    name.span,
+                ));
+                None
+            };
+            ClassMemberKind::ConstSize { name, init }
         } else {
             self.check_kernel_tier_target(&annotations);
             let field_start = self.current_span();

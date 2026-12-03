@@ -915,6 +915,43 @@ impl Lowerer<'_> {
                     });
                     field_ordinal += 1;
                 }
+                ClassMemberKind::ConstSize { name, init } => {
+                    // Do not admit supplies until conformance and specialization preserve them.
+                    self.push_error(
+                        radix_diagnostics::DiagnosticId::InterfaceAssocSizeUnsupportedNotYet,
+                        crate::SemanticErrorKind::LoweringError,
+                        Vec::new(),
+                        member.span,
+                    );
+                    let annotations = self.lower_annotations(&member.annotations);
+                    // An associated size supply lowers to a `const` field of
+                    // type Int: it reuses compile-time initializer checking,
+                    // static-const pickup, destructure exclusion, and gives
+                    // contract conformance a name-lookup target.
+                    let init = init
+                        .as_ref()
+                        .map(|expr| self.lower_compile_time_initializer(expr));
+                    let def_id = self.next_def_id();
+                    let member_trivia = Self::hir_trivia(&member.leading_trivia);
+                    if !member_trivia.is_empty() {
+                        self.register_attachment(
+                            HirTriviaOwnerKind::Member,
+                            Some(HirOwnerRef::Def(def_id)),
+                            member_trivia,
+                        );
+                    }
+                    fields.push(HirField {
+                        def_id,
+                        name: name.name,
+                        ty: self.types.primitive(Primitive::Int),
+                        modifier: Some(radix_syntax::FieldModifier::Const),
+                        sponte: false,
+                        annotations,
+                        init,
+                        span: member.span,
+                    });
+                    field_ordinal += 1;
+                }
                 ClassMemberKind::Method(method) => {
                     methods.push(self.lower_gens_method(def_id, member, method));
                 }

@@ -1373,7 +1373,7 @@ nondum_method_decl := annotation* nondum_annotation annotation* 'functio' IDENTI
 # `insere_expr`, or a `praefixum { … }` block. The retired `generis` (en
 # `static`) member word is PARSE010 `static_member_retired` and `de` (en `ref`)
 # is `ref_field_refused`.
-genus_field_decl := (('sit' | 'varia') type_annotation IDENTIFIER 'sponte'? ('=' const_init)?) | genus_const_decl
+genus_field_decl := (('sit' | 'varia') type_annotation IDENTIFIER 'sponte'? ('=' const_init)?) | genus_const_decl | 'fixum' 'magnitudo' IDENTIFIER '=' const_init
 # `genus_const_decl` (operator ruling 2026-10-15): the type-level member, one per
 # type, read through the type name (`Tab.X`) and never stored to
 # (`SEM020 assignment_to_const_member`). It is the same compile-time fact as a
@@ -1381,6 +1381,13 @@ genus_field_decl := (('sit' | 'varia') type_annotation IDENTIFIER 'sponte'? ('='
 # (`PARSE010 const_member_requires_initializer`) and `←` is
 # `PARSE010 const_member_assign_initializer`; the initializer is `const_init`.
 genus_const_decl := 'fixum' type_annotation IDENTIFIER '=' const_init
+# The trailing `'fixum' 'magnitudo' IDENTIFIER '=' const_init` alternative on
+# `genus_field_decl` (issue #7040) is the associated const size supply for a
+# declared contract size (`implendum_size_decl`). Its value is a compile-time
+# fact of type Int: a natural literal, or the genus's own size parameter
+# forwarded (`genus Tabula<magnitudo M> … fixum magnitudo N = M`). The same
+# initializer diagnostics as `genus_const_decl` apply. It exists only in the
+# `genus` member position; the `discretio` shared-field form does not take it.
 # `field_decl` is the `discretio` shared-field form, where the modifier stays
 # optional (F7 held); `genus_field_decl` above is the `genus` form.
 field_decl    := (('sit' | 'varia')? type_annotation IDENTIFIER 'sponte'? ('=' const_init)?) | genus_const_decl
