@@ -719,6 +719,142 @@ functio walk(numerus m, numerus n) → vacuum {
 }
 
 #[test]
+fn joined_range_source_order_and_binder_alignment() {
+    let unit = test_support::analyze_ok_la(
+        r"
+functio walk() → vacuum {
+    itera ante 4 cum usque 3 sit i cum j {
+        sit numerus first ← i
+        sit numerus second ← j
+    }
+}
+",
+    );
+    let HirStatementKind::Expr(expr) = &function_body(&unit).statements[0].kind else {
+        panic!("expected loop");
+    };
+    let HirExpressionKind::ForLockstep {
+        sources,
+        bindings,
+        body,
+        ..
+    } = &expr.kind
+    else {
+        panic!("expected lockstep");
+    };
+    assert_eq!(sources.len(), 2);
+    assert_eq!(bindings.len(), 2);
+    assert_eq!(unit.interner.resolve(bindings[0].1), "i");
+    assert_eq!(unit.interner.resolve(bindings[1].1), "j");
+    assert!(matches!(
+        sources[0].kind,
+        HirExpressionKind::Range {
+            kind: radix_hir::HirRangeKind::Exclusive,
+            ..
+        }
+    ));
+    assert!(matches!(
+        sources[1].kind,
+        HirExpressionKind::Range {
+            kind: radix_hir::HirRangeKind::Inclusive,
+            ..
+        }
+    ));
+    for (statement, (binding, _)) in body.statements.iter().zip(bindings) {
+        let HirStatementKind::Local(local) = &statement.kind else {
+            panic!("expected local")
+        };
+        assert!(
+            matches!(local.init.as_ref().map(|init| &init.kind), Some(HirExpressionKind::Path(id)) if id == binding)
+        );
+    }
+    assert_eq!(body.statements.len(), 2);
+    assert_eq!(bindings.len(), 2);
+}
+
+#[test]
+fn explicit_joined_range_source_order_and_binder_alignment() {
+    let unit = test_support::analyze_ok_la(
+        r"
+functio walk() → vacuum {
+    itera ab 3‥0 cum 0‥3 sit i cum j {
+        sit numerus first ← i
+        sit numerus second ← j
+    }
+}
+",
+    );
+    let HirStatementKind::Expr(expr) = &function_body(&unit).statements[0].kind else {
+        panic!("expected loop");
+    };
+    let HirExpressionKind::ForLockstep {
+        sources,
+        bindings,
+        body,
+        ..
+    } = &expr.kind
+    else {
+        panic!("expected lockstep");
+    };
+    assert_eq!(sources.len(), 2);
+    for (source, expected) in sources.iter().zip([3, 0]) {
+        let HirExpressionKind::Range {
+            start,
+            implied_start: false,
+            ..
+        } = &source.kind
+        else {
+            panic!("expected explicit range");
+        };
+        assert!(
+            matches!(start.kind, HirExpressionKind::Literal(radix_hir::HirLiteral::Int(n)) if n == expected)
+        );
+    }
+    assert_eq!(bindings.len(), 2);
+    assert_eq!(unit.interner.resolve(bindings[0].1), "i");
+    assert_eq!(unit.interner.resolve(bindings[1].1), "j");
+    assert_eq!(body.statements.len(), 2);
+    for (statement, (binding, _)) in body.statements.iter().zip(bindings) {
+        let HirStatementKind::Local(local) = &statement.kind else {
+            panic!("expected local")
+        };
+        assert!(
+            matches!(local.init.as_ref().map(|init| &init.kind), Some(HirExpressionKind::Path(id)) if id == binding)
+        );
+    }
+}
+
+#[test]
+fn nested_joined_range_sources_capture_outer_binder() {
+    let unit = test_support::analyze_ok_la(
+        r"
+functio walk() → vacuum {
+    itera ante 4, ante i cum usque i sit i, j cum k { nota j, k }
+}
+",
+    );
+    let HirStatementKind::Expr(outer) = &function_body(&unit).statements[0].kind else {
+        panic!("expected outer loop");
+    };
+    let HirExpressionKind::For { binding, body, .. } = &outer.kind else {
+        panic!("expected ordinary outer loop");
+    };
+    let HirStatementKind::Expr(inner) = &body.statements[0].kind else {
+        panic!("expected inner loop");
+    };
+    let HirExpressionKind::ForLockstep { sources, .. } = &inner.kind else {
+        panic!("expected inner lockstep");
+    };
+    assert_eq!(sources.len(), 2);
+    for source in sources {
+        let HirExpressionKind::Range { end, .. } = &source.kind else {
+            panic!("expected range source");
+        };
+        assert!(matches!(end.kind, HirExpressionKind::Path(id) if id == *binding));
+    }
+}
+
+#[test]
 fn joined_range_lockstep_checks_lengths_and_binder_scope() {
     let diagnostics = test_support::analyze_and_get_diagnostics_la(
         r"
