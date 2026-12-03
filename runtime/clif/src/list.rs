@@ -1,6 +1,6 @@
 //! Arena-backed runtime lists, borrowed byte-list views, sorting, and reductions.
 
-use radix_runtime_contract::clif_shapes::FaberClifListHeader;
+use radix_runtime_contract::clif_shapes::{FaberClifListCell, FaberClifListHeader};
 use radix_runtime_contract::trap::text::{self as trap_text, window_inside};
 use radix_runtime_contract::trap::{Trap, TrapKind};
 
@@ -29,8 +29,13 @@ pub struct List {
     pub(crate) wide_storage: ArenaBuf<u64>,
 }
 
-// Pin the two buffer headers independently of the as-yet unconverted tuple cells.
+// Pin the contract and the two buffer headers independently of the as-yet unconverted tuple cells.
 const _: () = {
+    assert!(std::mem::size_of::<FaberClifListCell>() == 16);
+    assert!(std::mem::align_of::<FaberClifListCell>() == 8);
+    assert!(std::mem::offset_of!(FaberClifListCell, tag) == 0);
+    assert!(std::mem::offset_of!(FaberClifListCell, _pad) == 4);
+    assert!(std::mem::offset_of!(FaberClifListCell, bits) == 8);
     assert!(std::mem::size_of::<List>() == std::mem::size_of::<FaberClifListHeader>());
     assert!(
         std::mem::offset_of!(List, items) + std::mem::offset_of!(ArenaBuf<(i32, i64)>, items)

@@ -1,6 +1,39 @@
 use super::*;
 
 #[test]
+fn list_header_tracks_cell_and_wide_buffer_growth() {
+    let arena = crate::test_arena_ptr();
+    let list = __faber_clif_v1_list_new_wide(arena, 1, 1);
+    let mut wide = [0_u64; 5];
+    // SAFETY: the slot has room for a 256-bit value and both buffers outlive the calls.
+    unsafe {
+        crate::wide_limbs::__faber_clif_v1_wide_limbs_from_u64(
+            std::ptr::null(),
+            wide.as_mut_ptr().cast(),
+            123,
+            256,
+            0,
+            0,
+        );
+        __faber_clif_v1_list_push_wide(arena, list, TAG_WIDE_INT, wide.as_ptr().cast(), 256);
+        __faber_clif_v1_list_push(arena, list, TAG_INT, 9);
+
+        // Read the header only: tuple cells are not yet the contract cell type.
+        let header = &*list.cast::<FaberClifListHeader>();
+        let runtime = &*list;
+        assert_eq!(header.items.cast::<(i32, i64)>(), runtime.items.items);
+        assert_eq!(header.len, 2);
+        assert_eq!(header.capacity, runtime.items.capacity);
+        assert_eq!(header.wide_storage, runtime.wide_storage.items);
+        assert_eq!(header.wide_len, runtime.wide_storage.length);
+        assert!(header.wide_len > 1);
+        assert_eq!(header.wide_capacity, runtime.wide_storage.capacity);
+        assert_eq!(__faber_clif_v1_list_tag(arena, list, 0), TAG_WIDE_INT);
+        assert_eq!(__faber_clif_v1_list_get(arena, list, 1), 9);
+    }
+}
+
+#[test]
 fn prefilled_list_preserves_handles_and_rejects_negative_counts() {
     let arena = crate::test_arena_ptr();
     let before = unsafe { &*arena }.allocations();
