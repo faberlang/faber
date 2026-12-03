@@ -2,7 +2,7 @@
 //!
 //! The ten conversion policy words (`le`, `be`, `hex`, `bin`, `oct`, `code`,
 //! `floor`, `ceil`, `trunc`, `half_even`) are tokenless `[keywords]` rows across
-//! all eight installed packs. The `locale_pack_completeness` prefix puts these
+//! all installed packs. The `locale_pack_completeness` prefix puts these
 //! tests under `scripta/check-reader-pack-completeness`.
 
 use crate::diagnostics::DiagnosticId;
@@ -127,6 +127,30 @@ fn diagnostic_row_field<'a>(pack: &'a toml::Value, locale: &str, id: DiagnosticI
         .and_then(|v| v.get(field))
         .and_then(toml::Value::as_str)
         .unwrap_or_else(|| panic!("{locale}: missing [diagnostics.{code}].{field} ({id:?})"))
+}
+
+#[test]
+fn locale_pack_completeness_unknown_hint_help_names_policy_words_without_title_case() {
+    for locale in installed_locale_registry().all_ids() {
+        let pack = owned_installed_pack(locale);
+        let raw_pack = owned_installed_pack_toml(locale);
+        let help = diagnostic_row_field(&raw_pack, locale, DiagnosticId::ConversionViaUnknownHint, "help");
+        for &key in POLICY_KEYS {
+            let surface = keyword(&pack, locale, key);
+            assert!(
+                help.contains(surface) || contains_ascii_word(help, key),
+                "{locale}: unknown hint help lacks `{key}`: {help:?}"
+            );
+        }
+        for retired in [
+            "Le", "Be", "Hex", "Bin", "Oct", "Code", "Floor", "Ceil", "Trunc", "HalfEven",
+        ] {
+            assert!(
+                !contains_ascii_word(help, retired),
+                "{locale}: unknown hint help contains `{retired}`: {help:?}"
+            );
+        }
+    }
 }
 
 #[test]
