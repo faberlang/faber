@@ -5397,3 +5397,22 @@ incipit {{
         );
     }
 }
+
+/// The migrated JSON parser's unbounded loops no longer meet the shared
+/// unbounded-range target gate on the Python target. Any remaining refusal
+/// names a different construct; this pins the loop admission against the
+/// real Norma source rather than the synthetic emitter fixture.
+#[test]
+fn norma_json_parser_unbounded_loops_pass_the_python_target_gate() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/norma/src/json/solve.fab");
+    let result = super::compile_cli_path(&path, false, crate::codegen::Target::HirPython);
+    assert!(
+        !result.diagnostics.iter().any(|d| {
+            d.args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == "unbounded_range_loop_target_unsupported_not_yet")
+        }),
+        "solve.fab must pass the Python unbounded-range gate: {:?}",
+        result.diagnostics
+    );
+}
