@@ -2071,7 +2071,8 @@ fn v17_repeating_step_payload_is_rejected_before_decoding_lifetime() {
     let text = toml::to_string(&value).unwrap();
     assert!(text.contains("repeating-step = 7"));
     // The same old representation with a current version must not bypass parsing.
-    value["device"]["device_program"]["v"] = toml::Value::Integer(18);
+    value["device"]["device_program"]["v"] =
+        toml::Value::Integer(i64::from(WIRE_DEVICE_PROGRAM_VERSION));
     let malformed_current = toml::to_string(&value).unwrap();
     assert!(matches!(
         decode_text_image(&malformed_current, TOOLCHAIN),
@@ -2141,7 +2142,7 @@ fn v17_device_program_section_is_rejected_before_field_validation() {
         matches!(
             decode_binary_image(&bytes, TOOLCHAIN),
             Err(FmirImageError::DeviceProgramVersionMismatch { actual, expected })
-                if actual == 17 && expected == 18
+                if actual == 17 && expected == WIRE_DEVICE_PROGRAM_VERSION
         ),
         "the binary codec must reject the mixed-version payload with the same focused diagnostic"
     );
