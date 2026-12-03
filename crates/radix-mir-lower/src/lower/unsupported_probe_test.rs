@@ -10,45 +10,13 @@ use radix_semantic::{
 };
 use radix_target::Target;
 
-fn lower_source(source: &str) -> Result<(), Vec<MirError>> {
-    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("la")).expect("load Latin locale pack");
-    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
-    assert!(parsed.errors.is_empty(), "source parse failed: {:?}", parsed.errors);
-    let program = parsed.program.as_ref().expect("parsed source");
-    let mut config = PassConfig::for_target(Target::MirClif);
-    config.locale_pack = Some(pack);
-    let analysis = radix_semantic::analyze(program, &config, &mut parsed.interner);
-    assert!(analysis.success(), "semantic analysis failed: {:?}", analysis.diagnostics);
-    let hir = analysis.hir.as_ref().expect("analyzed HIR");
-    let libraries = LibraryRegistry::default();
-    let function_facts = FunctionFactTable::default();
-    let resolved_uses = ResolvedUseIndex::default();
-    let qualified_identities = QualifiedIdentityTable::default();
-    let provenance = FunctionProvenanceTable::default();
-    let display_tokens = DisplayTokens::latin();
-    let view = AnalyzedModuleApplicationView {
-        stamp: AnalysisStamp::from_persisted(1),
-        hir,
-        types: &analysis.types,
-        shape_obligations: &analysis.shape_obligations,
-        kernel_requirements: &analysis.kernel_requirements,
-        kernel_eligibility: &analysis.kernel_eligibility,
-        tensor_edge_policies: &analysis.tensor_edge_policies,
-        resolver: &analysis.resolver,
-        annotation_contracts: &analysis.annotation_contracts,
-        libraries: &libraries,
-        function_facts: &function_facts,
-        resolved_uses: &resolved_uses,
-        qualified_identities: &qualified_identities,
-        package_import_identities: None,
-        provenance: &provenance,
-        radix_lanes: &analysis.radix_lanes,
-        gpu_builtins: &analysis.gpu_builtins,
-        cli_program: None,
-        display_tokens: &display_tokens,
-        interner: &parsed.interner,
-    };
-    lower_analyzed_unit(view, MirLoweringOptions::default()).map(|_| ())
+/// Lower one source, panicking when analysis refuses it.
+fn lower_source(source: &str) -> Result<(), Vec<String>> {
+    match probe_source(source) {
+        ProbeOutcome::Lowered => Ok(()),
+        ProbeOutcome::Lowering(errors) => Err(errors),
+        ProbeOutcome::Semantic(errors) => panic!("semantic analysis failed: {errors:?}"),
+    }
 }
 
 fn assert_semantic_aggregate_refusal(source: &str) {
@@ -324,6 +292,167 @@ fn unsupported_probe_ignotum_sources_reach_aggregate_lowering() {
             panic!("{target}: expected a MIR refusal");
         };
         assert_eq!(errors.len(), 1, "{target}: {errors:?}");
-        assert_eq!(errors[0].issue, issue, "{target}");
+        assert_eq!(errors[0], issue, "{target}");
     }
+}
+
+/// Outcome of lowering one checked source, used to classify a refusal site.
+#[derive(Debug)]
+enum ProbeOutcome {
+    Lowered,
+    /// Semantic analysis refused it; each entry is `code:issue`.
+    Semantic(Vec<String>),
+    /// Semantic analysis accepted and MIR lowering refused it; each entry is its issue id.
+    Lowering(Vec<String>),
+}
+
+fn probe_source(source: &str) -> ProbeOutcome {
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("la")).expect("load Latin locale pack");
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+    assert!(parsed.errors.is_empty(), "source parse failed: {:?}", parsed.errors);
+    let program = parsed.program.as_ref().expect("parsed source");
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(program, &config, &mut parsed.interner);
+    if !analysis.success() {
+        return ProbeOutcome::Semantic(
+            analysis
+                .diagnostics
+                .iter()
+                .filter(|diagnostic| diagnostic.is_error())
+                .map(|diagnostic| {
+                    format!(
+                        "{}:{}",
+                        radix_semantic::semantic_spec(diagnostic.kind).code,
+                        diagnostic.issue().unwrap_or("<none>")
+                    )
+                })
+                .collect(),
+        );
+    }
+    let hir = analysis.hir.as_ref().expect("analyzed HIR");
+    let libraries = LibraryRegistry::default();
+    let function_facts = FunctionFactTable::default();
+    let resolved_uses = ResolvedUseIndex::default();
+    let qualified_identities = QualifiedIdentityTable::default();
+    let provenance = FunctionProvenanceTable::default();
+    let display_tokens = DisplayTokens::latin();
+    let view = AnalyzedModuleApplicationView {
+        stamp: AnalysisStamp::from_persisted(1),
+        hir,
+        types: &analysis.types,
+        shape_obligations: &analysis.shape_obligations,
+        kernel_requirements: &analysis.kernel_requirements,
+        kernel_eligibility: &analysis.kernel_eligibility,
+        tensor_edge_policies: &analysis.tensor_edge_policies,
+        resolver: &analysis.resolver,
+        annotation_contracts: &analysis.annotation_contracts,
+        libraries: &libraries,
+        function_facts: &function_facts,
+        resolved_uses: &resolved_uses,
+        qualified_identities: &qualified_identities,
+        package_import_identities: None,
+        provenance: &provenance,
+        radix_lanes: &analysis.radix_lanes,
+        gpu_builtins: &analysis.gpu_builtins,
+        cli_program: None,
+        display_tokens: &display_tokens,
+        interner: &parsed.interner,
+    };
+    match lower_analyzed_unit(view, MirLoweringOptions::default()) {
+        Ok(_) => ProbeOutcome::Lowered,
+        Err(errors) => ProbeOutcome::Lowering(errors.into_iter().map(|error| error.issue).collect()),
+    }
+}
+
+/// A JSON object literal ascribed to a map lowers; the map branch's
+/// non-object refusal is therefore never reached from a parsed root literal.
+#[test]
+fn unsupported_probe_json_object_to_map_lowers() {
+    assert!(matches!(
+        probe_source("incipit { sit _ m ← { \"k\": 1 } ∷ tabula<textus, numerus> }"),
+        ProbeOutcome::Lowered
+    ));
+}
+
+/// A JSON object literal declared as `json` lowers through the document branch.
+#[test]
+fn unsupported_probe_json_object_to_document_lowers() {
+    assert!(matches!(
+        probe_source("incipit { sit json j ← { \"k\": 1 } }"),
+        ProbeOutcome::Lowered
+    ));
+}
+
+/// An object literal ascribed to a list is refused by the aggregate shape guard
+/// before MIR lowering, so the array branch's non-array refusal stays internal.
+#[test]
+fn unsupported_probe_json_object_to_list_refuses_in_semantics() {
+    let outcome = probe_source("incipit { sit _ x ← { \"k\": 1 } ∷ lista<numerus> }");
+    let ProbeOutcome::Semantic(errors) = outcome else {
+        panic!("expected a semantic refusal, got {outcome:?}");
+    };
+    assert_eq!(errors, vec!["SEM011:verte_source_not_constructor".to_owned()]);
+}
+
+/// An object literal ascribed to `textus` lowers, so the fallback refusal for
+/// a JSON literal without an aggregate target type is never reached here.
+#[test]
+fn unsupported_probe_json_object_to_text_lowers() {
+    assert!(matches!(
+        probe_source("incipit { sit _ x ← { \"k\": 1 } ∷ textus }"),
+        ProbeOutcome::Lowered
+    ));
+}
+
+/// Non-aggregate and wrapper targets give a JSON object literal no unhandled
+/// type: an alias and `numerus` lower, `valor` is refused by the valor
+/// ascription law (SEM010), and a collection is refused by the aggregate shape
+/// guard (SEM011). The fallback refusal therefore stays internal.
+#[test]
+fn unsupported_probe_json_object_other_targets() {
+    assert!(matches!(
+        probe_source("typus Doc = json incipit { sit Doc d ← { \"k\": 1 } }"),
+        ProbeOutcome::Lowered
+    ));
+    assert!(matches!(
+        probe_source("incipit { sit _ x ← { \"k\": 1 } ∷ numerus }"),
+        ProbeOutcome::Lowered
+    ));
+    let ProbeOutcome::Semantic(valor) = probe_source("incipit { sit valor v ← { \"k\": 1 } }") else {
+        panic!("valor target must refuse in semantics");
+    };
+    assert!(!valor.is_empty(), "{valor:?}");
+    let ProbeOutcome::Semantic(collection) = probe_source("incipit { sit _ x ← { \"k\": 1 } ∷ copia<textus> }")
+    else {
+        panic!("set target must refuse in semantics");
+    };
+    assert_eq!(collection, vec!["SEM011:verte_source_not_constructor".to_owned()]);
+}
+
+/// A payload variant named as a bare path is a checked source that reaches the
+/// path lowering refusal, so that site is reachable, not internal.
+#[test]
+fn unsupported_probe_payload_variant_path_reaches_path_lowering() {
+    let outcome =
+        probe_source("discretio Porta { PortaNumerus { numerus numerus } } incipit { sit _ x ← Porta.PortaNumerus }");
+    let ProbeOutcome::Lowering(errors) = outcome else {
+        panic!("expected a MIR refusal, got {outcome:?}");
+    };
+    assert_eq!(
+        errors[0],
+        "unsupported_mir_lowering_payload_enum_variant_path_without_constructor_call"
+    );
+}
+
+/// `discretio` requires at least one variant: an empty one parses but is
+/// refused by analysis (SEM001), so an enum type with no variants never
+/// reaches zero-value lowering.
+#[test]
+fn unsupported_probe_empty_discretio_refuses_in_semantics() {
+    let outcome = probe_source("discretio Vana {} incipit { sit Vana v ← Vana }");
+    let ProbeOutcome::Semantic(errors) = outcome else {
+        panic!("expected a semantic refusal, got {outcome:?}");
+    };
+    assert_eq!(errors, vec!["SEM001:<none>".to_owned()]);
 }
