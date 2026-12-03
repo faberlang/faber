@@ -1453,6 +1453,9 @@ fn homoglyph_suggestion(c: char) -> Option<&'static str> {
         // Heavy dingbat variants are not the exact conditional operator scalars.
         '✔' => Some("✓"),
         '✘' => Some("✗"),
+        // U+22EF MIDLINE HORIZONTAL ELLIPSIS looks like the closed range glyph
+        // `…` (U+2026) and is commonly produced by math/CJK PDF text extraction.
+        '⋯' => Some("…"),
         _ => None,
     }
 }

@@ -2005,6 +2005,7 @@ define_diagnostic_registry! {
     (ForLoopWhileThreadRefused, "E1828", Error),
     (AsyncValueCarrierNotYet, "E1829", Error),
     (ComplexCallConstructorRetired, "E1830", Error),
+    (MathWordTightMinus, "E1831", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

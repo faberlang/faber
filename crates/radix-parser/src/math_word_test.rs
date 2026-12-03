@@ -141,20 +141,72 @@ fn a_parenthesis_on_the_next_line_is_not_an_operand() {
 
 #[test]
 fn a_possible_binary_operator_keeps_the_word_a_name() {
-    let result = parse_source("sin - x");
-    assert!(result.errors.is_empty(), "{:?}", result.errors);
-    let ExprKind::Binary(binary) = first_expr(&result) else {
-        panic!("expected a subtraction: {:?}", first_expr(&result));
-    };
-    assert_eq!(binary.op, BinOp::Sub);
-    assert!(matches!(binary.lhs.kind, ExprKind::Ident(_)));
+    for source in ["sin - x", "sin-x"] {
+        let result = parse_source(source);
+        assert!(result.errors.is_empty(), "{source}: {:?}", result.errors);
+        let ExprKind::Binary(binary) = first_expr(&result) else {
+            panic!(
+                "expected a subtraction for {source}: {:?}",
+                first_expr(&result)
+            );
+        };
+        assert_eq!(binary.op, BinOp::Sub, "{source}");
+        assert!(matches!(binary.lhs.kind, ExprKind::Ident(_)), "{source}");
+    }
+}
 
-    // `sin -x` reads the same way; the math form is `sin (-x)`.
-    let result = parse_source("sin -x");
+#[test]
+fn tight_minus_after_math_word_is_rejected() {
+    for (source, expected_word) in [
+        ("sin -x", "sin"),
+        ("cos -1", "cos"),
+        ("exp -(x + 1)", "exp"),
+        ("tan -π", "tan"),
+        ("ln -√ x", "ln"),
+        ("sigmoid -x", "sigmoid"),
+        ("rsqrt -x", "rsqrt"),
+    ] {
+        let result = parse_source(source);
+        assert_eq!(
+            result.errors.len(),
+            1,
+            "{source}: expected one E1831 diagnostic, got {:?}",
+            result.errors
+        );
+        let err = &result.errors[0];
+        assert_eq!(
+            err.diagnostic_id,
+            Some(radix_diagnostics::DiagnosticId::MathWordTightMinus),
+            "{source}: {err:?}"
+        );
+        assert!(
+            err.args
+                .iter()
+                .any(|arg| arg.name == "word" && arg.value == expected_word),
+            "{source}: expected word={expected_word}, got {:?}",
+            err.args
+        );
+    }
+
+    // All 17 prefix math words reject `<word> -x`.
+    for word in radix_lexer::MATH_PREFIX_KEYS {
+        let source = format!("{word} -x");
+        let result = parse_source(&source);
+        assert!(
+            result.errors.iter().any(|err| {
+                err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::MathWordTightMinus)
+            }),
+            "{source}: expected MathWordTightMinus, got {:?}",
+            result.errors
+        );
+    }
+
+    // A newline between the word and `-x` is not a tight-minus collision.
+    let multiline = parse_source("incipit {\n    sit _ a ← sin\n    -x\n}");
     assert!(
-        matches!(first_expr(&result), ExprKind::Binary(binary) if binary.op == BinOp::Sub),
-        "{:?}",
-        first_expr(&result)
+        multiline.errors.is_empty(),
+        "newline-separated `-x` should not trigger MathWordTightMinus: {:?}",
+        multiline.errors
     );
 }
 

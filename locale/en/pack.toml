@@ -8337,3 +8337,7 @@ help = "await the failable async call directly until deferred promise lowering i
 [diagnostics.E1830]
 message = "complex call constructor {form} is retired"
 help = "use {replacement} instead"
+
+[diagnostics.E1831]
+message = "ambiguous `{word} -...` after prefix math word `{word}`"
+help = "write `{word}(-...)` for the math operation, or `{word} - ...` with spaces around `-` for subtraction"

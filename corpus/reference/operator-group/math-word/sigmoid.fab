@@ -26,7 +26,7 @@ locale = "en"
 #
 # Common mistakes:
 #   • hand-writing `1.0 / (1.0 + (-v).exp())` — the word is the definition
-#   • `sigmoid -x` — that is `sigmoid - x`; write `sigmoid (-x)`
+#   • `sigmoid -x` — refused as ambiguous (`E1831`); write `sigmoid(-x)` or `sigmoid - x`
 #
 # See also: fractus-trig, fractus-math, math-word, tensor
 # =============================================================================

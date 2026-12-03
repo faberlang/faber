@@ -1279,7 +1279,64 @@ impl Parser {
             return self.parse_rounding_glyph();
         }
 
+        self.reject_math_word_tight_minus();
+
         self.parse_postfix_inner()
+    }
+
+    /// Reject `<math_word> -<adjacent-operand>` (e.g., `sin -x`).
+    ///
+    /// A prefix math word is never reserved, so `sin - x` remains binary
+    /// subtraction for a binding named `sin` while `sin(-x)` / `sin (-x)` is
+    /// the math prefix. Writing `sin -x` (whitespace before `-`, none after
+    /// `-`) visually collides with unary negation of the math operand and would
+    /// silently evaluate subtraction when `sin` is bound; fail closed and point
+    /// the author to the unambiguous spellings.
+    fn reject_math_word_tight_minus(&mut self) {
+        let current = self.peek();
+        let TokenKind::Ident(sym) = current.kind else {
+            return;
+        };
+        let word = self.interner.resolve(sym);
+        if !self.reader_math_prefix_keys.contains_key(word) {
+            return;
+        }
+        let next = self.peek_at(1);
+        if next.kind != TokenKind::Minus
+            || next.span.start <= current.span.end
+            || !self.operand_starts_same_line()
+        {
+            return;
+        }
+        let after = self.peek_at(2);
+        if after.span.start > next.span.end {
+            return;
+        }
+        let starts_operand = match after.kind {
+            TokenKind::Ident(after_sym) => self
+                .keyword_claim_key(after_sym)
+                .and_then(lookup_keyword_spec)
+                .is_none(),
+            ref kind => Self::token_starts_operand_only(kind),
+        };
+        if !starts_operand {
+            return;
+        }
+        let span = current.span.merge(after.span);
+        let word = word.to_owned();
+        if !self.errors.iter().any(|err| {
+            err.span == span && err.diagnostic_id == Some(DiagnosticId::MathWordTightMinus)
+        }) {
+            self.errors.push(
+                ParseError::from_id(
+                    DiagnosticId::MathWordTightMinus,
+                    ParseErrorKind::ExpressionInvalid,
+                    span,
+                )
+                .with_arg("issue", "math_word_tight_minus")
+                .with_arg("word", word),
+            );
+        }
     }
 
     /// The canonical key when the current word is a math prefix word (`sin x`).
@@ -1292,10 +1349,11 @@ impl Parser {
     /// non-keyword identifier, a number, a math atom (`π`), `(`, a radical or
     /// a rounding opener.
     /// A token that could also be a binary operator (`-`, `+`) never counts,
-    /// so `sin -x` stays `sin - x` for a binding named `sin`; the math form is
-    /// `sin (-x)`. The word is never reserved; when a binding with the same
-    /// spelling is in scope, the prefix form (including `sin(x)`) is refused.
-    /// Operand uses resolve to the binding.
+    /// so `sin - x` stays subtraction for a binding named `sin` and the math
+    /// form is `sin(-x)` / `sin (-x)`; the ambiguous tight form `sin -x` is
+    /// rejected with `E1831` (`MathWordTightMinus`). The word is never reserved;
+    /// when a binding with the same spelling is in scope, the prefix form
+    /// (including `sin(x)`) is refused. Operand uses resolve to the binding.
     fn math_prefix_word(&self) -> Option<&'static str> {
         let current = self.peek();
         let TokenKind::Ident(sym) = current.kind else {

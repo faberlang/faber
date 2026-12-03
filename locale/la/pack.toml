@@ -8022,3 +8022,7 @@ help = "exspecta vocationem erroriferam directe donec vector promissi praesto si
 [diagnostics.E1830]
 message = "Constructor complexus per vocationem {form} abrogatus est."
 help = "Utere {replacement} potius."
+
+[diagnostics.E1831]
+message = "forma ambigua `{word} -...` post verbum mathematicum `{word}`"
+help = "scribe `{word}(-...)` pro operatione mathematica, aut `{word} - ...` cum spatiis circum `-` pro subtractione"

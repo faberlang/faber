@@ -2773,6 +2773,12 @@ fn heavy_ballot_lookalike_suggests_ballot_x() {
 }
 
 #[test]
+fn midline_ellipsis_lookalike_suggests_closed_range_ellipsis() {
+    // U+22EF MIDLINE HORIZONTAL ELLIPSIS gets "did you mean `…`?".
+    assert_homoglyph_did_you_mean("0 ⋯ 1", "⋯", "…");
+}
+
+#[test]
 fn lexes_reduction_glyph_heads() {
     let result = lex("∑ ∏ ∀ ∃ ∴");
     assert!(result.errors.is_empty(), "{:?}", result.errors);

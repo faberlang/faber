@@ -2476,17 +2476,21 @@ naming it (refusal is partial). Between integers of any width and policy `≡`/`
 across number families they are unchanged. A comparison stores nothing, so the family-crossing rule
 does not reach it.
 
-**Whole-aggregate square comparisons.** The square lattice glyphs `⊏` (`U+228F`),
-`⊑` (`U+2291`), `⊐` (`U+2290`), and `⊒` (`U+2292`) sit at the comparison tier
-alongside `≺ ≻ ≼ ≽ ∈ ∉` and are backed 1-for-1 by the zero-underscore methods
-`below`, `beloweq`, `above`, and `aboveeq` on numeric `tensor`, `vector`, and
-`matrix`. Each tests whether every element satisfies `<`, `<=`, `>`, or `>=`
-(all-strict, not Pareto) and returns a single scalar `bool` through a fused
-boolean reduction without allocating an intermediate mask buffer. Operands are
-either two equal-shape aggregates from the same family with matching numeric
-element type, or one numeric shaped aggregate and a matching scalar (both
-broadcast directions for glyphs; same-shape or scalar argument for methods). Any
-floating-point `NaN` yields `false`; empty shapes evaluate vacuously to `true`.
+**Whole-aggregate square comparisons.** The universal all-element square comparison
+glyphs `⊏` (`U+228F`), `⊑` (`U+2291`), `⊐` (`U+2290`), and `⊒` (`U+2292`) sit at the
+comparison tier alongside `≺ ≻ ≼ ≽ ∈ ∉` and are backed 1-for-1 by the zero-underscore
+methods `below`, `beloweq`, `above`, and `aboveeq` on numeric `tensor`, `vector`, and
+`matrix`. Each tests whether every coordinate satisfies `<`, `<=`, `>`, or `>=`
+(universal all-strict quantification, not Pareto product order) and returns a single
+scalar `bool` through a fused boolean reduction without allocating an intermediate
+mask buffer. In particular, tied coordinates and empty shapes follow universal
+quantification rather than strict partial-order laws: for `a = [1, 2]` and `b = [1, 3]`,
+`a ⊑ b` is `true` and `a ≢ b`, yet `a ⊏ b` is `false` (coordinate 0 ties); for any
+empty shape `[0]`, all four operators—including `empty ⊏ empty`—evaluate vacuously to
+`true`. Operands are either two equal-shape aggregates from the same family with
+matching numeric element type, or one numeric shaped aggregate and a matching scalar
+(both broadcast directions for glyphs; same-shape or scalar argument for methods). Any
+floating-point `NaN` yields `false`.
 Non-shaped operands (sets, ranges, lists, strings, scalar pairs), cross-family
 pairs, non-numeric elements, shape mismatches, and element-type mismatches are
 rejected with structured diagnostics.
@@ -3017,8 +3021,10 @@ can only start an operand: a non-keyword name, a number, `(`, a radical or a
 rounding opener. Whitespace is required except before `(`, so `sonstwenn(x)` and
 `sonstwenn (x)` are both prefixes. The word is never reserved, but a shadowing
 binding causes its prefix forms to be refused with `SEM001.math_word_shadowed`.
-Operand uses still refer to the binding: `sonstwenn -x` is `sonstwenn - x` (write
-`sonstwenn(-x)` for the math form). Multi-operand elementary math stays in method
+Operand uses still refer to the binding: `sonstwenn - x` is subtraction, `sonstwenn(-x)` /
+`sonstwenn (-x)` is the math form, and the ambiguous tight form `sonstwenn -x` (whitespace
+before `-`, none after `-`) is rejected at parse time with `E1831`
+(`math_word_tight_minus`). Multi-operand elementary math stays in method
 form: `y.atan2(x)`, `y.hypot(x)`, `x.ldexp(k)`, fused multiply-add `a.fma(b, c)`
 (single rounding in the receiver's float format; never expanded to separate
 multiply and add), and linear interpolation `a.lerp(b, t)` (`a + (b - a) * t`,
@@ -3070,7 +3076,7 @@ and `-`, left-associative: `a ⊔ b ⊓ c` is `(a ⊔ b) ⊓ c`.
 
 **Into (`⇇`):** `target ⇇ value` is the one into-operator, and the pair `(value, target)` decides what it does. When `target` is writable tensor storage, every value of `value` is copied into that existing storage, and the storage of `target` keeps its identity: `←` only ever rebinds a name, and `⇇` is the one way to write into a tensor that already exists (a `mut` parameter, a `var` local, a field of a writable root). `⇇` binds above assignment and below ternary, so every binary operator, postfix call, and conversion on the right finishes first: `output ⇇ (q ⋅ kt) ⊙ s` copies the whole product. The left side must be writable tensor storage: a `const` or a non-`mut` parameter is `copy_into_target_immutable`; a view is currently `copy_into_target_view`. The ruled contiguous-window form is not yet admitted: a leading-axis scalar index, sized tensor slice, or `view<_>()` of writable storage is to be a target rooted in that storage; strided views and two-argument slices remain `copy_into_target_view`. Same-root windows are conservatively aliases (`copy_into_alias`), and a value-position `view<_>()` remains a fresh value. Both sides have the same element type and shape. A static mismatch is a compile error (`copy_into_type_mismatch` for the element type, `incompatible_tensor_index` for the shape); extents known only at run time stop the program with `tensor copy into shape mismatch`, not a recoverable error value, and a generic shape compares in declared-symbol space. The right side may be any tensor expression, including a view, but it must not alias the left: a view of the target, the target itself, or a `←` alias of either is `copy_into_alias`. A host function may rebind a `mut` tensor parameter whole with a plain `←`; that is the ordinary rebind. Inside a kernel a parameter is a device buffer with no binding to rebind, so a plain `←` of a whole tensor into a `mut` tensor parameter is rejected there (`mut_tensor_param_rebind`) and `⇇` is the one write.
 
-When `target` is a `Sink<T>` — a type that declares the sinking contract, or a list, set or channel send view that sinks — `target ⇇ item` adds one item to the sink, and is the operator form of the method call `target.sink(item)`. They differ when the write fails: the method checks and reports, while the operator dies. The item must be exactly the sink's element type `T`, with no implicit conversion, so after `import from "norma:console"`, `console.out ⇇ "§"(n)` and `console.err.sink("warning: §\n"(name))` are legal while `console.out ⇇ n` is not. A sink writes exactly what it is given; no sink adds a newline or any other framing. An `⇇` into a sink reached through a `let` name is refused, exactly as a mutating method call on that name is; an `⇇` into a collection inside a loop over that same collection is `loop_collection_shape_change`, the same as `append`. A channel's send view implements `Sink<T>`, so `m ⇇ "ping"` is legal.
+When `target` is a `Sink<T>` — a type that declares the sinking contract, or a list, set or channel send view that sinks — `target ⇇ item` adds one item to the sink, and is the trapping operator counterpart to `target.sink(item)` (not failure-preserving sugar: `target.sink(item)` checks and reports on `⇥ E`, while `target ⇇ item` traps on write failure; do not rewrite one into the other when failure handling matters). The item must be exactly the sink's element type `T`, with no implicit conversion, so after `import from "norma:console"`, `console.out ⇇ "§"(n)` and `console.err.sink("warning: §\n"(name))` are legal while `console.out ⇇ n` is not. A sink writes exactly what it is given; no sink adds a newline or any other framing. An `⇇` into a sink reached through a `let` name is refused, exactly as a mutating method call on that name is; an `⇇` into a collection inside a loop over that same collection is `loop_collection_shape_change`, the same as `append`. A channel's send view implements `Sink<T>`, so `m ⇇ "ping"` is legal.
 
 A pair that is neither tensor storage nor a sink is `into_pair_undefined`; a scalar, list, matrix, or vector target is written by `←`, not `⇇`. `⇇` is a statement and its result is `vacuum`, so it cannot be chained or used as a value (`a ⇇ b ⇇ c` is `copy_into_chain`; `x ← a ⇇ b` is `copy_into_value_used`). The earlier callable-sink form `sink ⇇ payload` is retired: a callable on the left is `transfer_sink_retired`. The retired sink-only glyph `⇜` is `sink_into_glyph_retired`, with help to write `⇇`; it still lexes so that a file keeps parsing, and a chain that mixes `⇜` with `⇇` is `copy_into_chain`.
 

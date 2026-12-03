@@ -1764,10 +1764,10 @@ comparison := format_expr (('≺' | '≻' | '≼' | '≽' | '∈' | '∉' | '⊂
 # set inclusion uses the curved glyphs `⊂`/`⊆`/`⊃`/`⊇` (strict subset, subset
 # or equal, strict superset, superset or equal), backed 1-to-1 by the set
 # intrinsic methods `subset`, `subseteq`, `supset`, and `supseteq`;
-# fused whole-aggregate shaped comparisons use the square lattice glyphs
-# `⊏`/`⊑`/`⊐`/`⊒` on numeric `tensor`, `vector`, and `matrix` (returning a
-# single scalar `bool` without allocating a boolean mask; backed 1-for-1 by the
-# methods `below`, `beloweq`, `above`, `aboveeq`). One membership operator
+# fused whole-aggregate shaped comparisons use the universal all-element square
+# comparison glyphs `⊏`/`⊑`/`⊐`/`⊒` on numeric `tensor`, `vector`, and `matrix`
+# (returning a single scalar `bool` without allocating a boolean mask; backed
+# 1-for-1 by the methods `below`, `beloweq`, `above`, `aboveeq`). One membership operator
 # covers collection membership and range containment; the semantic pass
 # dispatches on the right operand's type, not on the spelling. `∉` is the
 # first-class negation (not sugar over `non`), and there is no ASCII spelling.
