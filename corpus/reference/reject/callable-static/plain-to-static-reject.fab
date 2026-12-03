@@ -1,0 +1,25 @@
++++ toml
+term = "generis"
+kind = "reject"
+grammar = ["fab_file", "program"]
+category = "function"
+canonical = false
+summary = "A plain callable cannot be passed where a static function type is expected."
+syntax = "apply(plain, 5) — rejected"
+related = ["generis"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E0825"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn apply((int) static → int f, int x) → int {
+    return f(x)
+}
+
+main {
+    let (int) → int plain ← int x → int ∴ x + 1
+    print apply(plain, 5)
+}
