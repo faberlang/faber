@@ -382,6 +382,7 @@ fn locale_pack_standard_math_names_are_untranslated_in_every_pack() {
     for locale in crate::locale::installed_locale_registry().non_latin_ids() {
         let pack = owned_installed_pack(locale);
         for name in STANDARD_NAME_UNTRANSLATED {
+            assert!(pack.intrinsics.contains_key(*name), "{locale} must own a row for `{name}`");
             assert_eq!(pack.intrinsic_surface(name), *name, "{locale} must ship `{name}` untranslated");
         }
     }
