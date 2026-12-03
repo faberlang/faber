@@ -913,8 +913,9 @@ fn clif_jit_stats_file_refuses_no_package_inputs_without_artifact() {
     let entry = dir.join("main.fab");
     let stats = dir.join("stats.json");
     std::fs::write(&entry, "main { print \"must-not-run\" }\n").expect("write source");
-    let diagnostic =
-        crate::engine_route::host_interpreter_diagnostic(&crate::engine_route::HostFallback::Stats);
+    let diagnostic = faber_cli::engine_route::host_interpreter_diagnostic(
+        &faber_cli::engine_route::HostFallback::Stats,
+    );
     for compact in [false, true] {
         let mut command = Command::new(crate::commands::format_test::faber_binary());
         command
@@ -935,11 +936,10 @@ fn clif_jit_stats_file_refuses_no_package_inputs_without_artifact() {
             .expect("run faber binary");
         assert!(!output.status.success());
         let expected = if compact {
-            crate::postprocess::render_normal(&diagnostic, None)
+            // Normal mode with no pack renders the refusal through the engine route.
+            faber_cli::engine_route::render(&diagnostic)
         } else {
-            radix::module::diagnostics::render_expanded_diagnostics(std::slice::from_ref(
-                &diagnostic,
-            ))
+            faber_cli::postprocess::render_expanded_host_refusal(&diagnostic, None)
         };
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains(&expected), "{stderr}");

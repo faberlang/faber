@@ -143,3 +143,86 @@ fn missing_host_template_falls_back_and_lane_help_is_unchanged() {
         radix::module::diagnostics::render_plain_with_pack(&lane, &pack).ok()
     );
 }
+
+#[test]
+fn expanded_host_refusals_keep_phase_span_and_build_guidance_in_every_locale() {
+    for locale in ["en", "la", "fr"] {
+        let pack = crate::package::embedded_conversion_locale_pack(locale).expect("locale");
+        let diag =
+            host_interpreter_diagnostic(&HostFallback::JitDeclined("invalid MIR".to_owned()));
+        let rendered = render_expanded_with_pack(&diag, &pack).expect("expanded refusal");
+        assert!(rendered.contains("phase: tool"), "{locale}: {rendered}");
+        assert!(rendered.contains("span: <none>"), "{locale}: {rendered}");
+        assert!(rendered.contains("invalid MIR"), "{locale}: {rendered}");
+        assert!(
+            rendered.starts_with("error[E0051] tool"),
+            "{locale}: {rendered}"
+        );
+        assert!(
+            rendered.contains(host_interpreter_guidance()),
+            "{locale}: {rendered}"
+        );
+        assert!(
+            !rendered.contains("if this build includes the interpreter"),
+            "{locale}: {rendered}"
+        );
+        if !cfg!(feature = "interpreter") {
+            assert!(
+                !rendered.contains("--device interpreter"),
+                "{locale}: {rendered}"
+            );
+        }
+    }
+}
+
+#[test]
+fn expanded_host_refusal_preserves_fix_records() {
+    use radix::module::diagnostics::{DiagnosticFix, FixApplicability};
+    use radix::module::lexer::Span;
+
+    for locale in ["en", "la", "fr"] {
+        let pack = crate::package::embedded_conversion_locale_pack(locale).expect("locale");
+        let diag = host_interpreter_diagnostic(&HostFallback::Stats)
+            .with_file("main.fab")
+            .with_span(Span::new(3, 6))
+            .with_fix(DiagnosticFix::single(
+                FixApplicability::MachineApplicable,
+                Span::new(3, 6),
+                "batch",
+            ))
+            .with_fix(DiagnosticFix::single(
+                FixApplicability::MaybeIncorrect,
+                Span::new(7, 9),
+                "other",
+            ));
+        let original = radix::module::diagnostics::render_expanded_with_pack(&diag, &pack)
+            .expect("original expanded refusal");
+        let fixes = &original[original.find("\nfix (").expect("fix records")..];
+        let rendered = render_expanded_with_pack(&diag, &pack).expect("expanded refusal");
+        assert!(rendered.contains("main.fab"), "{locale}: {rendered}");
+        assert!(rendered.contains("3..6"), "{locale}: {rendered}");
+        assert!(
+            rendered.contains(host_interpreter_guidance()),
+            "{locale}: {rendered}"
+        );
+        assert!(rendered.ends_with(fixes), "{locale}: {rendered}");
+        assert_eq!(
+            rendered.matches("\nfix (").count(),
+            2,
+            "{locale}: {rendered}"
+        );
+    }
+}
+
+#[test]
+fn expanded_rowless_host_pack_is_none_and_lane_record_is_unchanged() {
+    let mut pack = crate::package::embedded_conversion_locale_pack("en").expect("locale");
+    pack.diagnostics.remove("E0051");
+    let host = host_interpreter_diagnostic(&HostFallback::Stats);
+    assert!(render_expanded_with_pack(&host, &pack).is_none());
+    let lane = lane_interpreter_diagnostic("step", "unsupported");
+    assert_eq!(
+        render_expanded_with_pack(&lane, &pack),
+        radix::module::diagnostics::render_expanded_with_pack(&lane, &pack).ok()
+    );
+}

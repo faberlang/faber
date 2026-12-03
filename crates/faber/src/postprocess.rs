@@ -182,6 +182,24 @@ pub(crate) fn render_normal(
     radix::module::diagnostics::render_plain(diag)
 }
 
+/// One host refusal in diagnostics mode: the expanded developer record (phase, file, span, and
+/// fix ownership) with the pack's static help replaced by guidance for the binary actually
+/// rendering them. Without a supplied pack the embedded English pack renders it, mirroring the
+/// compact engine-route fallback. A pack without the host row keeps the compact rendering
+/// rather than dropping the refusal detail.
+pub fn render_expanded_host_refusal(
+    diag: &radix::module::diagnostics::Diagnostic,
+    pack: Option<&radix::module::locale::LocalePack>,
+) -> String {
+    let expanded = match pack {
+        Some(pack) => crate::engine_route::render_expanded_with_pack(diag, pack),
+        None => crate::package::embedded_conversion_locale_pack("en")
+            .ok()
+            .and_then(|pack| crate::engine_route::render_expanded_with_pack(diag, &pack)),
+    };
+    expanded.unwrap_or_else(|| render_normal(diag, pack))
+}
+
 /// Print diagnostics using Faber-owned presentation.
 ///
 /// Writes stderr in input order. Normal mode uses compact identities, except package refusals
@@ -193,8 +211,10 @@ pub(crate) fn render_normal(
 ///
 /// Expanded mode renders the batch, then considers its first error for an explain footer. At
 /// most one footer is printed per process, not per invocation. An empty batch prints nothing.
-/// A supplied pack that fails expanded rendering prints an error and terminates the process
-/// (`exit_software`); normal rendering falls back to compact text instead.
+/// A host refusal in the batch renders as the expanded engine-route record (embedded English
+/// pack when none is supplied, feature-aware help); the rest of the batch keeps the expanded
+/// rendering above. A supplied pack that fails expanded rendering prints an error and terminates
+/// the process (`exit_software`); normal rendering falls back to compact text instead.
 pub fn print_diagnostics(
     diagnostics: &[radix::module::diagnostics::Diagnostic],
     mode: DiagnosticMode,
@@ -203,7 +223,10 @@ pub fn print_diagnostics(
     if mode == DiagnosticMode::Diagnostics && diagnostics.iter().any(is_host_refusal) {
         for diag in diagnostics {
             if is_host_refusal(diag) {
-                eprintln!("{}", render_normal(diag, diagnostics_locale_pack));
+                eprintln!(
+                    "{}",
+                    render_expanded_host_refusal(diag, diagnostics_locale_pack)
+                );
             } else {
                 print_diagnostics(std::slice::from_ref(diag), mode, diagnostics_locale_pack);
             }

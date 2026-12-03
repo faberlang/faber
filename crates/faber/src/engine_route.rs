@@ -217,6 +217,40 @@ pub(crate) fn render_with_pack(diagnostic: &Diagnostic, pack: &LocalePack) -> Op
     }
 }
 
+/// Expanded diagnostics-mode record for one engine refusal: phase, file, span, and fix
+/// ownership with the pack's static help replaced by guidance for the binary actually
+/// rendering them (the same rule as [`render_with_pack`]). A pack without the host row
+/// keeps that function's `None` policy.
+pub(crate) fn render_expanded_with_pack(
+    diagnostic: &Diagnostic,
+    pack: &LocalePack,
+) -> Option<String> {
+    let is_host =
+        diagnostic.diagnostic_id == Some(radix::module::diagnostics::DiagnosticId::EngineRefused);
+    if is_host && !pack.diagnostics.contains_key("E0051") {
+        return None;
+    }
+    let rendered = radix::module::diagnostics::render_expanded_with_pack(diagnostic, pack).ok()?;
+    if is_host {
+        // Render without fixes to identify the complete help text, including any newlines,
+        // without mistaking fix records for part of the help.
+        let mut without_fixes = diagnostic.clone();
+        without_fixes.fixes.clear();
+        let head =
+            radix::module::diagnostics::render_expanded_with_pack(&without_fixes, pack).ok()?;
+        let fixes = rendered.strip_prefix(&head)?;
+        let head = head
+            .split_once("\nhelp: ")
+            .map_or(head.as_str(), |(head, _)| head);
+        Some(format!(
+            "{head}\nhelp: {}{fixes}",
+            host_interpreter_guidance()
+        ))
+    } else {
+        Some(rendered)
+    }
+}
+
 /// Refuse a host route that would run on the MIR interpreter: print `ENGINE001` and exit with the
 /// unavailable status before any program code runs.
 pub fn refuse_host_interpreter(reason: &HostFallback) -> ! {

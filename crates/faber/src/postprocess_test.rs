@@ -1,4 +1,6 @@
-use super::{parse_eslint_output, render_normal, write_temp_rust_project_in};
+use super::{
+    parse_eslint_output, render_expanded_host_refusal, render_normal, write_temp_rust_project_in,
+};
 
 /// A preplanted directory or symlink at a candidate temp-root name must be
 /// neither written through nor clobbered: the lint temp root is created
@@ -275,6 +277,58 @@ fn normal_host_refusal_preserves_feature_guidance() {
         assert!(
             rendered.contains("pass `--device interpreter`"),
             "{rendered}"
+        );
+    }
+}
+
+#[test]
+fn diagnostics_mode_host_refusal_renders_expanded_with_feature_guidance() {
+    let diag = crate::engine_route::host_interpreter_diagnostic(
+        &crate::engine_route::HostFallback::JitDeclined("external definition call".into()),
+    );
+    let rendered = render_expanded_host_refusal(&diag, None);
+    assert!(rendered.contains("phase: tool"), "{rendered}");
+    assert!(rendered.contains("span: <none>"), "{rendered}");
+    assert!(rendered.contains("external definition call"), "{rendered}");
+    assert!(
+        !rendered.contains("if this build includes the interpreter"),
+        "{rendered}"
+    );
+    if !cfg!(feature = "interpreter") {
+        assert!(
+            rendered.contains("this faber build has no interpreter"),
+            "{rendered}"
+        );
+        assert!(!rendered.contains("--device interpreter"), "{rendered}");
+    } else {
+        assert!(
+            rendered.contains("pass `--device interpreter`"),
+            "{rendered}"
+        );
+    }
+}
+
+#[test]
+fn diagnostics_mode_host_refusal_rowless_pack_keeps_compact_rendering() {
+    let mut pack = crate::package::embedded_conversion_locale_pack("en").expect("locale");
+    pack.diagnostics.remove("E0051");
+    let diag =
+        crate::engine_route::host_interpreter_diagnostic(&crate::engine_route::HostFallback::Stats);
+    let rendered = render_expanded_host_refusal(&diag, Some(&pack));
+    assert_eq!(rendered, render_normal(&diag, Some(&pack)));
+    let supplied = crate::package::embedded_conversion_locale_pack("la").expect("locale");
+    let localized = render_expanded_host_refusal(&diag, Some(&supplied));
+    assert!(localized.contains("phase: tool"), "{localized}");
+    assert!(localized.contains("--stats"), "{localized}");
+    if !cfg!(feature = "interpreter") {
+        assert!(
+            localized.contains("this faber build has no interpreter"),
+            "{localized}"
+        );
+    } else {
+        assert!(
+            localized.contains("pass `--device interpreter`"),
+            "{localized}"
         );
     }
 }
