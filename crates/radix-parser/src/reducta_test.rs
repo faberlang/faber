@@ -512,6 +512,29 @@ fn three_lockstep_sources_end_before_the_next_operator() {
 }
 
 #[test]
+fn parenthesized_additive_range_bounds_bind_the_reduction_body() {
+    let result = parse_ok_en("reduce via sum from (a + 1) ‥ (b + 1) let k { return k }");
+    let ExprKind::Reduce(reduction) = &expression_statement(&result).kind else {
+        panic!("expected a reduction");
+    };
+    assert!(reduction.body.is_some());
+    let ExprKind::Range(range) = &reduction.source.kind else {
+        panic!("expected a range source");
+    };
+    assert!(matches!(range.kind, radix_syntax::RangeKind::Exclusive));
+    assert!(range.step.is_none());
+    for bound in [&range.start, &range.end] {
+        let ExprKind::Paren(inner) = &bound.kind else {
+            panic!("expected a parenthesized bound");
+        };
+        let ExprKind::Binary(sum) = &inner.kind else {
+            panic!("expected an additive bound");
+        };
+        assert_eq!(sum.op, radix_syntax::BinOp::Add);
+    }
+}
+
+#[test]
 fn a_tight_reduction_source_still_leaves_the_following_operator() {
     let result = parse_ok_en("reduce via sum from xs + 1");
     let ExprKind::Binary(sum) = &expression_statement(&result).kind else {

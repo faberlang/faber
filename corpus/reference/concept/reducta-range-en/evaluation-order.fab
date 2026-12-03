@@ -32,7 +32,7 @@ main {
     }
 
     print "composite"
-    print reduce via sum from mark("start", 0) + 1 ‥ mark("end", 3) + 1 let k {
+    print reduce via sum from (mark("start", 0) + 1) ‥ (mark("end", 3) + 1) let k {
         return k
     }
 
