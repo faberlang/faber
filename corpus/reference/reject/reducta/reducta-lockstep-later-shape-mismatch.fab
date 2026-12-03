@@ -1,0 +1,20 @@
++++ toml
+embed = true
+term = "reducta"
+kind = "reject"
+grammar = ["reducta_expr", "reducta_op", "reducta_source", "reducta_body"]
+category = "reduction"
+summary = "A later lockstep source with unequal extent is refused before lowering."
+syntax = "reducta via <op> ex <tensor> cum <tensor> cum <tensor> sit x cum y cum z { redde term }"
+related = ["reducta", "cum", "sit"]
+locale = "la"
+diagnostics = ["E1015"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+functio total(tensor<numerus, [4]> a, tensor<numerus, [4]> b, tensor<numerus, [5]> c) → numerus {
+    redde reducta via summa ex a cum b cum c sit x cum y cum z { redde x * y * z }
+}
