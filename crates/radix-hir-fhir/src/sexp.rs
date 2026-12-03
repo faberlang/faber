@@ -583,7 +583,7 @@ pub fn encode_type_table_snapshot(
             node("authored-bits", [encode_u64(snapshot.authored_bits())]),
             node(
                 "authored-page-width",
-                [Sexp::Bool(snapshot.authored_page_width())],
+                [Sexp::ShortBool(snapshot.authored_page_width())],
             ),
             node("indices", indices),
             node("types", types),
@@ -610,8 +610,8 @@ pub fn decode_type_table(
     };
     let bits = decode_u64(&children(&args[2], "authored-bits", 1)?[0])?;
     let page = match &children(&args[3], "authored-page-width", 1)?[0] {
-        Sexp::Bool(value) => *value,
-        _ => return Err(invalid("expected authored page width boolean")),
+        Sexp::ShortBool(value) => *value,
+        _ => return Err(invalid("expected the #t/#f authored page width atom")),
     };
     let (tag, indices) = index_tag(&args[4])?;
     if tag != "indices" {

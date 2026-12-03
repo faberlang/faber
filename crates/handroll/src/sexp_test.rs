@@ -106,6 +106,8 @@ fn every_atom_kind_round_trips_exactly() {
         sym("Σ"),
         Sexp::Bool(true),
         Sexp::Bool(false),
+        Sexp::ShortBool(true),
+        Sexp::ShortBool(false),
         Sexp::Nil,
         Sexp::List(vec![
             sym("define-shape"),
@@ -117,6 +119,17 @@ fn every_atom_kind_round_trips_exactly() {
     for value in &values {
         round_trip(value);
     }
+}
+
+#[test]
+fn short_booleans_are_distinct_atoms() {
+    assert_eq!(parse("#t"), Ok(Sexp::ShortBool(true)));
+    assert_eq!(parse("#f"), Ok(Sexp::ShortBool(false)));
+    assert_ne!(parse("#t"), parse("#true"));
+    assert_ne!(parse("#f"), parse("#false"));
+    // A bar-quoted symbol keeps the same text a bare short boolean would carry.
+    assert_eq!(parse("|#t|"), Ok(sym("#t")));
+    refused("#tx", "unknown `#` atom");
 }
 
 #[test]

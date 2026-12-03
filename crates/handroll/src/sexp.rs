@@ -21,7 +21,8 @@
 //! The reader accepts whitespace, `;` line comments, double-quoted strings with `\\`, `\"`,
 //! `\n`, `\r`, `\t`, and `\xNN` escapes (raw control characters are refused), symbols written
 //! bare or bar-quoted `|like this|`, exact integers, floats (whose spelling must contain a `.`
-//! or an exponent), the boolean atoms `#true` and `#false`, `#nil`, and the float spellings
+//! or an exponent), the boolean atoms `#true` and `#false`, the short boolean atoms `#t` and
+//! `#f`, `#nil`, and the float spellings
 //! `+nan.0`, `+nan.0x` followed by 16 hexadecimal bits encoding a NaN, `+inf.0`, and `-inf.0`. A bare atom is any run of non-control, non-delimiter
 //! characters that does not shape like one of those reserved forms; anything else — including a
 //! symbol that starts with `+++` — must be bar-quoted. Nesting deeper than [`MAX_DEPTH`] is
@@ -48,6 +49,9 @@ pub enum Sexp {
     Float(f64),
     /// `#true` or `#false`.
     Bool(bool),
+    /// `#t` or `#f`: the short boolean atom. It is a value distinct from [`Sexp::Bool`] so a
+    /// codec can accept exactly one boolean spelling per field and keep a single wire form.
+    ShortBool(bool),
     /// `#nil`.
     Nil,
 }
@@ -286,6 +290,8 @@ impl Parser<'_> {
         match text.as_str() {
             "#true" => Ok(Sexp::Bool(true)),
             "#false" => Ok(Sexp::Bool(false)),
+            "#t" => Ok(Sexp::ShortBool(true)),
+            "#f" => Ok(Sexp::ShortBool(false)),
             "#nil" => Ok(Sexp::Nil),
             _ => Err(self.error("unknown `#` atom")),
         }
@@ -527,6 +533,8 @@ impl Sexp {
             Sexp::Float(value) => out.push_str(&print_float(*value)),
             Sexp::Bool(true) => out.push_str("#true"),
             Sexp::Bool(false) => out.push_str("#false"),
+            Sexp::ShortBool(true) => out.push_str("#t"),
+            Sexp::ShortBool(false) => out.push_str("#f"),
             Sexp::Nil => out.push_str("#nil"),
         }
     }

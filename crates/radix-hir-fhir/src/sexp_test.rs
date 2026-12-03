@@ -556,6 +556,7 @@ fn sexp_width_and_policy_leaves() {
         "(bits-width 65536)",
         "(bits-width +1)",
         "(signed-bits 4)",
+        "(float-bits #t 8 23)",
         "b9",
         "8",
     ] {
@@ -1194,6 +1195,71 @@ fn sexp_type_table_snapshot_roundtrip() {
 }
 
 #[test]
+fn sexp_type_table_envelope_canonical_form() {
+    use radix_types::{BitsWidth, IndexExpr, Primitive, Type, TypeTable};
+    // The envelope is hand written in the documented field order. The page-width
+    // flag is the `#t`/`#f` short boolean of the format sketch: a handroll atom
+    // distinct from the `#true`/`#false` booleans of the type codec, so the
+    // envelope has exactly one wire spelling and refuses the long one.
+    let mut table = TypeTable::new();
+    table.bits(BitsWidth::B8);
+    table.bits(BitsWidth::Width(1024));
+    let var = table.fresh_index_infer_var();
+    table.intern_index(IndexExpr::Infer(var));
+    let text = encode_type_table_snapshot(&table.snapshot(), &Interner::new())
+        .unwrap()
+        .to_string_compact();
+    let documented = concat!(
+        "(type-table (next-index-var 1) (unspecified-shape #nil) (authored-bits 128) ",
+        "(authored-page-width #t) (indices (infer 0)) (types",
+        " (primitive string) (primitive int) (primitive float) (primitive bool)",
+        " (primitive none) (primitive void) (primitive never) (primitive unknown)",
+        " (primitive bytes) (primitive regex) (primitive match) (primitive json)",
+        " (primitive value) (primitive ascii) (primitive char) (primitive instant)",
+        " (primitive signed) (primitive unsigned) (primitive decimal)",
+        " (bits b8) (bits (bits-width 1024))))"
+    );
+    assert_eq!(text, documented);
+    let bare = encode_type_table_snapshot(&TypeTable::new().snapshot(), &Interner::new())
+        .unwrap()
+        .to_string_compact();
+    assert!(bare.contains("(authored-page-width #f)"));
+    let rebuilt = decode_type_table(&parse(documented).unwrap(), &mut Interner::new()).unwrap();
+    // The arena carries no symbols, so source and rebuilt TypeIds compare
+    // directly: every slot of the source arena survives the rebuild in place.
+    assert_eq!(rebuilt.type_count(), table.type_count());
+    for slot in 0..table.type_count() {
+        let id = radix_types::TypeId(slot as u32);
+        assert_eq!(rebuilt.get(id), table.get(id));
+    }
+    assert_eq!(rebuilt.types()[0], Type::Primitive(Primitive::String));
+    assert_eq!(rebuilt.types()[19], Type::Bits(BitsWidth::B8));
+    assert_eq!(rebuilt.types()[20], Type::Bits(BitsWidth::Width(1024)));
+    let indices = rebuilt.get_index(radix_types::IndexId(0));
+    assert_eq!(rebuilt.index_count(), 1);
+    assert_eq!(*indices, IndexExpr::Infer(var));
+    let restored = rebuilt.snapshot();
+    assert_eq!(restored.authored_bits(), 128);
+    assert!(restored.authored_page_width());
+    assert_eq!(restored.unspecified_shape(), None);
+    assert_eq!(restored.next_index_var(), 1);
+    assert_eq!(
+        encode_type_table_snapshot(&restored, &Interner::new())
+            .unwrap()
+            .to_string_compact(),
+        documented
+    );
+    // The long `#true`/`#false` spelling parses but is not the envelope's atom:
+    // the decoder refuses it, so the spelling cannot drift.
+    let long_spelling = documented.replace("#t", "#true");
+    assert!(parse(&long_spelling).is_ok());
+    assert!(matches!(
+        decode_type_table(&parse(&long_spelling).unwrap(), &mut Interner::new()),
+        Err(HirArtifactError::MalformedSnapshot { kind: "sexp", .. })
+    ));
+}
+
+#[test]
 fn sexp_type_table_tamper_matrix() {
     use radix_types::{IndexExpr, TypeTable};
     let mut table = TypeTable::new();
@@ -1212,7 +1278,10 @@ fn sexp_type_table_tamper_matrix() {
         (2, "(unspecified-shape 9999)"),
         (2, "(unspecified-shape 1)"),
         (3, "(authored-bits #false)"),
+        (3, "(authored-bits #f)"),
         (4, "(authored-page-width 1)"),
+        (4, "(authored-page-width #true)"),
+        (4, "(authored-page-width word)"),
         (5, "(unknown)"),
         (6, "(unknown)"),
         (5, "(indices (bad))"),
