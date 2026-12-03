@@ -8,3 +8,11 @@ emit = "pascal"
 extension = "pas"
 build = ["fpc", "-v0", "-o{artifact}", "{source}"]
 run = ["{artifact}"]
+
+[targets.haskell]
+runtime_tool = "ghc"
+mode = "external"
+emit = "haskell"
+extension = "hs"
+build = ["ghc", "-XHaskell2010", "-XBangPatterns", "-XStrictData", "-o", "{artifact}", "{source}"]
+run = ["{artifact}"]
