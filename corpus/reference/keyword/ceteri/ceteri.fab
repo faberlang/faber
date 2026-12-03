@@ -40,13 +40,7 @@ locale = "en"
 #   none
 
 fn summa(list<int> numeri) → int {
-    mut _ total ← 0
-
-    for from numeri let n {
-        total ← total + n
-    }
-
-    return total
+    return numeri.reduce((int acc, int n) ∴ acc + n, 0)
 }
 
 main {
