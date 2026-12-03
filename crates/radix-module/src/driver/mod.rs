@@ -2099,6 +2099,9 @@ pub struct AnalyzedModule {
     /// Resolver metadata produced by semantic analysis.
     pub resolver: Resolver,
 
+    /// Manifest-resolved graphics stage roots for post-specialization widening.
+    pub graphics_stage_roots: handroll::FxHashSet<crate::hir::DefId>,
+
     /// Lowered program consumed by backend code generators.
     pub hir: HirModule,
 
@@ -2277,6 +2280,7 @@ impl AnalyzedModule {
     ) -> Self {
         Self {
             analysis_stamp,
+            graphics_stage_roots: handroll::FxHashSet::default(),
             interner,
             types,
             shape_obligations: semantic::ShapeObligationTable::default(),
@@ -3998,6 +4002,7 @@ fn analyzed_unit_from_semantic(
         collect_graphics_source_facts(&fields.hir, &fields.types, &interner, &fields.resolver, name, diagnostics);
     Ok(AnalyzedModule {
         analysis_stamp: fields.stamp,
+        graphics_stage_roots: handroll::FxHashSet::default(),
         interner,
         types: fields.types,
         shape_obligations,

@@ -111,6 +111,8 @@ pub mod exhaustive;
 pub mod float_literal_fold;
 /// Compute narrow-float host arithmetic in `f64` and round once at the store.
 pub mod float_widen;
+/// Report ordinary functions a device body may execute, from HIR reachability alone.
+pub mod helper_demand;
 /// Reject malformed parsed import specifiers using caller-supplied path templates.
 pub mod import_path;
 /// Classify declaration importability across caller-described package boundaries.

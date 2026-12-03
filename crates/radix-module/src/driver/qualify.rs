@@ -27,7 +27,7 @@ mod qualify_lockstep;
 use crate::codegen::Target;
 use crate::diagnostics::{Diagnostic, DiagnosticConvert};
 use crate::driver::{AnalyzedModule, Config, praefixum};
-use crate::semantic::passes::{float_literal_fold, float_widen, import_target};
+use crate::semantic::passes::{float_literal_fold, float_widen, helper_demand, import_target};
 
 // Numeric specialization assigns fresh expression IDs. Until expression-keyed shape
 // obligations are remapped, do not admit runtime-size clones that would lose checks.
@@ -288,6 +288,18 @@ pub fn qualify_for_target(
             .map(|error| Diagnostic::from_semantic_error(name, body, error))
             .collect());
     }
+    // Retain resolved roots for package gates which re-run widening after specialization.
+    unit.graphics_stage_roots.clear();
+    #[cfg(feature = "mir-wgsl")]
+    if let Ok(stages) = crate::driver::target_bindings::wgsl_stage_bindings(
+        &config.target_bindings,
+        &unit.hir,
+        &unit.resolver,
+        &unit.interner,
+    ) {
+        unit.graphics_stage_roots
+            .extend(stages.stages.keys().copied());
+    }
     // Authored-form emission keeps a target-native import's binding: the target word is
     // part of the authored source re-emitted verbatim. Compiling targets still refuse a
     // mismatching import below and keep the lockstep refusal after it.
@@ -315,27 +327,24 @@ pub fn qualify_for_target(
         // the AIR subset, which carries no runtime conversion, so a widened tree's
         // `↦ f64` lifts and `↦ f32` store could never lower. Keeping their authored
         // per-operation rounding is the only form the lane can execute.
-        let mut device_callables = helpers;
-        device_callables.extend(
-            unit.radix_lanes
-                .iter()
-                .filter(|(_, lane)| *lane == crate::driver::RadixLane::Air)
-                .map(|(def_id, _)| def_id),
-        );
-        // A manifest-bound graphics stage is dispatchable device code: its body lowers for a
-        // device backend, so it keeps per-operation rounding like a kernel. The pass stays
-        // manifest-blind and the driver supplies the stage definitions. A malformed stage
-        // binding is reported by the strict re-check in WGSL output, never here, so a
-        // non-WGSL target neither fails nor depends on the contents of `wgsl.toml`.
-        #[cfg(feature = "mir-wgsl")]
-        if let Ok(stages) = crate::driver::target_bindings::wgsl_stage_bindings(
-            &config.target_bindings,
-            &unit.hir,
-            &unit.resolver,
-            &unit.interner,
-        ) {
-            device_callables.extend(stages.stages.keys().copied());
-        }
+        let mut device_roots: handroll::FxHashSet<_> = unit
+            .radix_lanes
+            .iter()
+            .filter(|(_, lane)| *lane == crate::driver::RadixLane::Air)
+            .map(|(def_id, _)| def_id)
+            .collect();
+        device_roots.extend(unit.graphics_stage_roots.iter().copied());
+        // Proven helpers are device callables only where a device body demands them. A helper
+        // called plainly from host code never gets a device variant, so it belongs to the
+        // widened set. A unit with no entry has no host-scope root to tell a plain call from a
+        // consumer's device call, so its proved helpers keep per-operation rounding.
+        let mut device_callables = if unit.hir.entry.is_some() {
+            let demanded = helper_demand::demanded(&unit.hir, &device_roots);
+            helpers.intersection(&demanded).copied().collect()
+        } else {
+            helpers
+        };
+        device_callables.extend(device_roots);
         float_widen::widen(&mut unit.hir, &mut unit.types, &unit.interner, &device_callables);
     }
     praefixum::evaluate(unit, name, body, config.defer_imported_praefixum)

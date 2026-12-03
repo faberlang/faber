@@ -28,8 +28,9 @@
 //! as one) are rewritten. Negation and `absolutum` are exact and never force a rewrite.
 //!
 //! Left alone by design: functions that may be lowered for a device (kernel entries, composition
-//! fragments, shader stages, and, when helper admission is on, proven eligible helpers) keep
-//! per-operation rounding; trees whose operands are `trapping`/`saturating`/`wrapping` float
+//! fragments, shader stages, and the proven eligible helpers a device body demands) keep
+//! per-operation rounding, because a device variant lowers its body at the declared width; trees
+//! whose operands are `trapping`/`saturating`/`wrapping` float
 //! cells; and callables generic over the float type, whose arithmetic is typed by a parameter here
 //! and only becomes `f32` at instantiation. Callers decide which targets run the pass: Faber
 //! re-emission and FHIR serialization keep authored expressions.
@@ -45,10 +46,13 @@ use radix_types::{MirMathFunction, NumericWidth, Primitive, Type, TypeId, TypeTa
 
 /// Rewrite narrow-float host arithmetic in `hir` to compute in `f64` and round once.
 ///
-/// `device_callables` are definitions that may also be lowered as device callables: proven
-/// eligible helpers under helper admission, AIR-lane functions, and manifest-bound graphics
-/// stages the driver resolves from the target's binding manifest. Their bodies keep
-/// per-operation rounding. This pass inspects no manifest; kernel entries are recognized from
+/// `device_callables` are definitions that may also be lowered as device callables: the proven
+/// eligible helpers a device body demands, AIR-lane functions, and manifest-bound graphics stages
+/// the driver resolves from the target's binding manifest. Their bodies keep per-operation
+/// rounding; a proven helper no device body demands is widened like any host function, and a
+/// helper MIR's representation guard leaves without a device variant keeps per-operation rounding
+/// as the residual of this HIR-only view. This pass inspects no manifest; kernel entries are
+/// recognized from
 /// the function flags. The caller must supply successfully typechecked HIR with its own arenas,
 /// and must not call this for
 /// source-preserving targets. Only expression kinds change; ids of rewritten roots and operands

@@ -314,3 +314,110 @@ fn float_generic_template_is_untouched_on_faber_and_widened_on_executable_target
     assert_eq!(visitor.f64_binary_ops, 2, "both + and * compute in f64");
     assert_eq!(visitor.f32_stores, 1, "single rounding store to f32");
 }
+
+#[test]
+fn a_host_only_helper_widens_while_a_device_demanded_one_keeps_per_operation_rounding() {
+    #[derive(Default)]
+    struct Counts {
+        f64_binary: usize,
+        f32_binary: usize,
+        f32_stores: usize,
+    }
+    struct Count<'a> {
+        types: &'a crate::semantic::TypeTable,
+        counts: Counts,
+    }
+    impl HirVisitor for Count<'_> {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            match &expr.kind {
+                HirExpressionKind::Binary(..) => {
+                    match expr
+                        .ty
+                        .and_then(|ty| radix_types::effective_width(self.types, ty))
+                    {
+                        Some(radix_types::NumericWidth::F64) => self.counts.f64_binary += 1,
+                        Some(radix_types::NumericWidth::F32) => self.counts.f32_binary += 1,
+                        _ => {}
+                    }
+                }
+                HirExpressionKind::Conversion { .. } => {
+                    if expr
+                        .ty
+                        .and_then(|ty| radix_types::effective_width(self.types, ty))
+                        == Some(radix_types::NumericWidth::F32)
+                    {
+                        self.counts.f32_stores += 1;
+                    }
+                }
+                _ => {}
+            }
+            radix_hir::visit::walk_expr(self, expr);
+        }
+    }
+    let helper = "functio catena(f32 a, f32 b) → f32 {\n    redde a + b - a\n}\n";
+    for (label, source) in [
+        (
+            "plain host call",
+            format!(
+                "{helper}\nincipit {{\n    sit f32 a ← 16777216.0 + 0.0\n    sit f32 unus ← 1.0 + 0.0\n    \
+                 nota catena(a, unus)\n}}\n"
+            ),
+        ),
+        (
+            "eligible region",
+            format!(
+                "{helper}\nincipit {{\n    sit f32 a ← 16777216.0 + 0.0\n    sit f32 unus ← 1.0 + 0.0\n    \
+                 fac idonea {{\n        nota catena(a, unus)\n    }}\n}}\n"
+            ),
+        ),
+        ("entry-less unit", helper.to_owned()),
+    ] {
+        let mut unit = analyze(Target::HirFhir, &source).expect("analyze neutral");
+        qualify_for_target(&mut unit, &config(Target::HirRust), "qualify.fab", &source).expect("qualify for rust");
+        let (def_id, function) = unit
+            .hir
+            .items
+            .iter()
+            .find_map(|item| match &item.kind {
+                crate::hir::HirItemKind::Function(function) if unit.interner.resolve(function.name) == "catena" => {
+                    Some((item.def_id, function.as_ref()))
+                }
+                _ => None,
+            })
+            .expect("helper survives qualification");
+        assert!(
+            unit.kernel_eligibility.eligible_helpers().contains(&def_id),
+            "{label}: the helper must be proven eligible, or widening would skip it for the wrong reason"
+        );
+        let mut count = Count { types: &unit.types, counts: Counts::default() };
+        count.visit_function(function);
+        match label {
+            // `a + b - a` computes in f64 at both operations and rounds once into the return slot.
+            "plain host call" => {
+                assert_eq!(count.counts.f64_binary, 2, "{label}: both + and - compute in f64");
+                assert_eq!(count.counts.f32_stores, 1, "{label}: single rounding store to f32");
+            }
+            // A device body executes its own body, so the same helper keeps its declared width.
+            "eligible region" => {
+                assert_eq!(
+                    count.counts.f64_binary, 0,
+                    "{label}: a demanded helper keeps per-operation rounding"
+                );
+                assert_eq!(
+                    count.counts.f32_stores, 0,
+                    "{label}: no conversion is inserted into a device body"
+                );
+                assert_eq!(count.counts.f32_binary, 2, "{label}: the authored f32 operations stay");
+            }
+            // With no entry there is no host-scope root to tell a plain call from a consumer's
+            // device call, so a proved helper keeps per-operation rounding.
+            _ => {
+                assert_eq!(
+                    count.counts.f64_binary, 0,
+                    "{label}: an entry-less unit keeps proved helpers at width"
+                );
+                assert_eq!(count.counts.f32_binary, 2, "{label}: the authored f32 operations stay");
+            }
+        }
+    }
+}

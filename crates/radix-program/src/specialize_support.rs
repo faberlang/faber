@@ -490,14 +490,32 @@ pub(crate) fn run_numeric_concrete_gates(
             &analysis.types,
             &analysis.interner,
         );
-        let mut device_callables = helpers;
-        device_callables.extend(
-            analysis
-                .radix_lanes
-                .iter()
-                .filter(|(_, lane)| *lane == RadixLane::Air)
-                .map(|(def_id, _)| def_id),
-        );
+        // Proven helpers are device callables only where a device body demands them; a helper
+        // called plainly from host code never gets a device variant. A unit with no entry has no
+        // host-scope root to tell a plain call from a consumer's device call, so its proved
+        // helpers keep per-operation rounding.
+        let mut device_roots: handroll::FxHashSet<_> = analysis
+            .radix_lanes
+            .iter()
+            .filter(|(_, lane)| *lane == RadixLane::Air)
+            .map(|(def_id, _)| def_id)
+            .collect();
+        device_roots.extend(analysis.graphics_stage_roots.iter().copied());
+        for (key, instance) in &report.instance_defs {
+            if analysis.graphics_stage_roots.contains(&key.template) {
+                device_roots.insert(*instance);
+            }
+        }
+        let mut device_callables = if analysis.hir.entry.is_some() {
+            let demanded = radix_module::semantic::passes::helper_demand::demanded(
+                &analysis.hir,
+                &device_roots,
+            );
+            helpers.intersection(&demanded).copied().collect()
+        } else {
+            helpers
+        };
+        device_callables.extend(device_roots);
         radix_module::semantic::passes::float_widen::widen(
             &mut analysis.hir,
             &mut analysis.types,
@@ -1187,3 +1205,7 @@ pub(crate) fn index_contains_symbolic(index: IndexId, types: &TypeTable) -> bool
         IndexExpr::Literal(_) | IndexExpr::LengthRange { .. } => false,
     }
 }
+
+#[cfg(test)]
+#[path = "specialize_support_test.rs"]
+mod tests;

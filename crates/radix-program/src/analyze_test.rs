@@ -1326,3 +1326,101 @@ fn discarded_console_out_text_warns_with_real_norma_console() {
         assert_eq!(discarded(&diagnostics), 0, "{body}: {diagnostics:?}");
     }
 }
+
+#[cfg(feature = "mir-wgsl")]
+#[test]
+fn package_numeric_gate_preserves_manifest_stage_helper_rounding() {
+    use radix_module::hir::visit::HirVisitor;
+    use radix_module::hir::{HirExpression, HirExpressionKind, HirItemKind};
+    let dir = temp_root("numeric-stage-demand");
+    let lib = dir.join("triga");
+    fs::create_dir_all(lib.join("src")).unwrap();
+    fs::write(lib.join("faber.toml"), "[package]\nname = \"triga\"\n[library]\nprovider = \"triga\"\n[paths]\nsource = \"src\"\n[build]\nkind = \"lib\"\ntargets = [\"wgsl-text\", \"rust\"]\n").unwrap();
+    fs::write(
+        lib.join("src/shader.fab"),
+        "+++\nlocale = \"en\"\n+++\n@ public\n@ annotation { target = fn }\nclass Vertex {}\n",
+    )
+    .unwrap();
+    let app = dir.join("app.fab");
+    fs::write(&app, "+++\nlocale = \"en\"\n+++\nimport from \"triga:shader\"\n\nfn chain(f32 a, f32 b) → f32 { return a + b - a }\n@ Vertex\nfn stage(f32 a, f32 b) → f32 { return chain(a, b) }\nmain { print 0 }\n").unwrap();
+    let resolver = LibraryResolver::with_optional_home(Some(dir.clone()));
+    let spec = discover_package(&app).unwrap();
+    for bound in [true, false] {
+        let mut bindings = radix_module::driver::TargetBindings::default();
+        if bound {
+            bindings
+                .annotations
+                .insert("triga:shader.Vertex".into(), "vertex".into());
+        }
+        let config = Config::default()
+            .with_target(radix_module::codegen::Target::HirRust)
+            .with_target_bindings(bindings);
+        let mut package =
+            analyze_package_spec(&config, spec.clone(), &resolver, false, None, &test_seams())
+                .expect("package analysis");
+        let unit = &mut package
+            .nodes
+            .values_mut()
+            .find(|node| node.path == app)
+            .unwrap()
+            .analysis;
+        let id = unit
+            .hir
+            .items
+            .iter()
+            .find_map(|item| match &item.kind {
+                HirItemKind::Function(f) if unit.interner.resolve(f.name) == "chain" => {
+                    Some(item.def_id)
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert!(unit.kernel_eligibility.eligible_helpers().contains(&id));
+        assert_eq!(!unit.graphics_stage_roots.is_empty(), bound);
+        let mut errors = Vec::new();
+        crate::specialize_support::run_numeric_concrete_gates(
+            &app,
+            unit,
+            &radix_module::semantic::passes::air_specialize::AirSpecializationReport::default(),
+            radix_types::DeviceMode::Explicit,
+            false,
+            None,
+            &mut errors,
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        #[derive(Default)]
+        struct Count(usize);
+        impl HirVisitor for Count {
+            fn visit_expr(&mut self, expr: &HirExpression) {
+                if matches!(expr.kind, HirExpressionKind::Conversion { .. }) {
+                    self.0 += 1;
+                }
+                radix_module::hir::visit::walk_expr(self, expr);
+            }
+        }
+        let function = unit
+            .hir
+            .items
+            .iter()
+            .find_map(|item| match &item.kind {
+                HirItemKind::Function(f) if item.def_id == id => Some(f),
+                _ => None,
+            })
+            .unwrap();
+        let mut count = Count::default();
+        count.visit_function(function);
+        if bound {
+            assert_eq!(count.0, 0, "stage helper must remain narrow");
+            let unbound = Config::default().with_target(radix_module::codegen::Target::HirRust);
+            radix_module::driver::qualify_for_target(unit, &unbound, "app.fab", "")
+                .expect("requalification without stage binding");
+            assert!(
+                unit.graphics_stage_roots.is_empty(),
+                "requalification clears old roots"
+            );
+        } else {
+            assert!(count.0 > 0, "unbound helper must widen");
+        }
+    }
+    let _ = fs::remove_dir_all(dir);
+}
