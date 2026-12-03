@@ -3,6 +3,18 @@ id = "zh-Hans"
 schema_version = 2
 
 [keywords]
+binding = "binding"
+param = "param"
+allowed = "allowed"
+methodus = "methodus"
+forma = "forma"
+route = "route"
+tier = "tier"
+since = "since"
+note = "note"
+replace = "replace"
+retired = "retired"
+ratio = "ratio"
 discretio = "判别"
 fixum = "常量"
 functio = "函数"

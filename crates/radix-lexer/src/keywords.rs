@@ -1120,6 +1120,30 @@ pub enum KeywordId {
     Temporis,
     /// Canonical registry key `brevis`.
     Brevis,
+    /// Canonical registry key `binding`.
+    Binding,
+    /// Canonical registry key `param`.
+    Param,
+    /// Canonical registry key `allowed`.
+    Allowed,
+    /// Canonical registry key `methodus`.
+    Methodus,
+    /// Canonical registry key `forma`.
+    Template,
+    /// Canonical registry key `route`.
+    Route,
+    /// Canonical registry key `tier`.
+    Tier,
+    /// Canonical registry key `since`.
+    Since,
+    /// Canonical registry key `note`.
+    Note,
+    /// Canonical registry key `replace`.
+    Replace,
+    /// Canonical registry key `retired`.
+    Retired,
+    /// Canonical registry key `ratio`.
+    Ratio,
     /// Canonical registry key `target`.
     Target,
     /// Canonical registry key `field`.
@@ -1184,7 +1208,7 @@ pub enum KeywordId {
 
 impl KeywordId {
     /// Every canonical keyword identity in [`KEYWORD_SPECS`] declaration order.
-    pub const ALL: [Self; 196] = [
+    pub const ALL: [Self; 208] = [
         Self::Discretio,
         Self::Fixum,
         Self::Functio,
@@ -1351,6 +1375,18 @@ impl KeywordId {
         Self::Tag,
         Self::Temporis,
         Self::Brevis,
+        Self::Binding,
+        Self::Param,
+        Self::Allowed,
+        Self::Methodus,
+        Self::Template,
+        Self::Route,
+        Self::Tier,
+        Self::Since,
+        Self::Note,
+        Self::Replace,
+        Self::Retired,
+        Self::Ratio,
         Self::Target,
         Self::Field,
         Self::Annotatio,
@@ -1553,6 +1589,18 @@ impl KeywordId {
             Self::Tag => "tag",
             Self::Temporis => "temporis",
             Self::Brevis => "brevis",
+            Self::Binding => "binding",
+            Self::Param => "param",
+            Self::Allowed => "allowed",
+            Self::Methodus => "methodus",
+            Self::Template => "forma",
+            Self::Route => "route",
+            Self::Tier => "tier",
+            Self::Since => "since",
+            Self::Note => "note",
+            Self::Replace => "replace",
+            Self::Retired => "retired",
+            Self::Ratio => "ratio",
             Self::Target => "target",
             Self::Field => "field",
             Self::Annotatio => "annotatio",
@@ -3092,6 +3140,90 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         id: KeywordId::Brevis,
         text: "brevis",
         token_kind: Some(TokenKind::Brevis),
+        scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::Binding,
+        text: "binding",
+        token_kind: None,
+        scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::Param,
+        text: "param",
+        token_kind: None,
+        scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::Allowed,
+        text: "allowed",
+        token_kind: None,
+        scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::Methodus,
+        text: "methodus",
+        token_kind: None,
+        scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::Template,
+        text: "forma",
+        token_kind: None,
+        scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::Route,
+        text: "route",
+        token_kind: None,
+        scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::Tier,
+        text: "tier",
+        token_kind: None,
+        scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::Since,
+        text: "since",
+        token_kind: None,
+        scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::Note,
+        text: "note",
+        token_kind: None,
+        scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::Replace,
+        text: "replace",
+        token_kind: None,
+        scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::Retired,
+        text: "retired",
+        token_kind: None,
+        scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::Ratio,
+        text: "ratio",
+        token_kind: None,
         scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
         category: KeywordKind::Annotation,
     },

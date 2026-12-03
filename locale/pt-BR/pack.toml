@@ -3,6 +3,18 @@ id = "pt-BR"
 schema_version = 2
 
 [keywords]
+binding = "binding"
+param = "param"
+allowed = "allowed"
+methodus = "methodus"
+forma = "forma"
+route = "route"
+tier = "tier"
+since = "since"
+note = "note"
+replace = "replace"
+retired = "retired"
+ratio = "ratio"
 ab = "faixa"
 ad = "chame"
 adfirma = "afirme"

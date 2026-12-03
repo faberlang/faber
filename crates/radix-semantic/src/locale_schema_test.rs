@@ -769,3 +769,83 @@ exemplars = ["example"]
     assert_eq!(member.replacement, "hash_digest");
     assert_eq!(member.retired, Some(Edition::Hyginus));
 }
+
+#[test]
+fn installed_annotation_record_keys_and_foreign_surface_table_agree() {
+    use radix_lexer::{FOREIGN_ANNOTATION_FIELD_SURFACES, KeywordId};
+    let root = super::workspace_locale_root();
+    let mut actual = BTreeSet::new();
+    for entry in std::fs::read_dir(root).unwrap() {
+        let path = entry.unwrap().path().join("pack.toml");
+        if !path.is_file() {
+            continue;
+        }
+        let pack = LocalePack::from_toml_path(&path)
+            .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        for id in [
+            KeywordId::Binding,
+            KeywordId::Param,
+            KeywordId::Allowed,
+            KeywordId::Methodus,
+            KeywordId::Template,
+            KeywordId::Route,
+            KeywordId::Tier,
+            KeywordId::Since,
+            KeywordId::Note,
+            KeywordId::Replace,
+            KeywordId::Retired,
+            KeywordId::Ratio,
+        ] {
+            let key = id.canonical_key();
+            assert_eq!(
+                pack.keywords
+                    .get(key)
+                    .unwrap_or_else(|| panic!("{}: {key}", path.display()))
+                    .canonical,
+                key
+            );
+            assert_eq!(pack.keyword_latin_key(key), Some(key));
+        }
+        for id in [
+            KeywordId::Nomen,
+            KeywordId::Typus,
+            KeywordId::Brevis,
+            KeywordId::Longum,
+            KeywordId::Descriptio,
+            KeywordId::Ubique,
+            KeywordId::Vel,
+            KeywordId::Ceteri,
+            KeywordId::Lane,
+        ] {
+            let key = id.canonical_key();
+            if let Some(row) = pack.keywords.get(key)
+                && row.canonical != key
+            {
+                actual.insert((row.canonical.clone(), key));
+            }
+        }
+    }
+    let expected = FOREIGN_ANNOTATION_FIELD_SURFACES
+        .iter()
+        .map(|(surface, id)| ((*surface).to_owned(), id.canonical_key()))
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn record_type_placeholder_survives_annotation_key_collision() {
+    let en = LocalePack::from_toml_str(include_str!("../../../locale/en/pack.toml")).unwrap();
+    let la = LocalePack::from_toml_str(include_str!("../../../locale/la/pack.toml")).unwrap();
+    assert_eq!(
+        en.template_placeholder_spelling("ratio").as_deref(),
+        Some("record")
+    );
+    assert_eq!(
+        la.template_placeholder_spelling("ratio").as_deref(),
+        Some("ratio")
+    );
+    assert_eq!(
+        en.contextual_keyword_surface(radix_lexer::KeywordId::Ratio.canonical_key()),
+        "ratio"
+    );
+}

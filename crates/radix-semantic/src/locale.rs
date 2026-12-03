@@ -1007,7 +1007,8 @@ impl LocalePack {
     /// `Ok(None)` means the diagnostic has no code or the pack has no row for it.
     ///
     /// Required placeholders resolve from the first named diagnostic argument,
-    /// then keyword rows, type rows, then registered intrinsic spellings.
+    /// then keyword rows, type rows, then registered intrinsic spellings. The record-type
+    /// placeholder `ratio` resolves through types before the annotation keyword.
     /// Optional fragments omit prefix, value, and suffix together when unresolved;
     /// an empty but present argument still counts as present. No diagnostics are
     /// emitted and the supplied diagnostic is not mutated.
@@ -1207,7 +1208,8 @@ impl LocalePack {
     /// spelling, so it is projected through this pack's keyword rows before
     /// substitution; a value with no row keyed by it (an already-localized
     /// surface) stays as authored. Keyword/type fallbacks use row keys, not
-    /// aliases; only intrinsic fallback can return an undeclared canonical
+    /// aliases. The record-type placeholder `ratio` prefers the type row;
+    /// only intrinsic fallback can return an undeclared canonical
     /// spelling from the static registry.
     fn placeholder_value(&self, args: &[DiagnosticArg], placeholder: &str) -> Option<String> {
         if let Some(arg) = args.iter().find(|arg| arg.name == placeholder) {
@@ -1221,6 +1223,13 @@ impl LocalePack {
                     .map(|binding| binding.canonical.clone())
                     .unwrap_or_else(|| arg.value.clone()),
             );
+        }
+        // `{ratio}` in diagnostic templates names the record type, not the
+        // identically keyed annotation field. Keep type projection for that collision.
+        if placeholder == radix_lexer::KeywordId::Ratio.canonical_key()
+            && let Some(binding) = self.types.get(placeholder)
+        {
+            return Some(binding.canonical.clone());
         }
         self.keywords
             .get(placeholder)

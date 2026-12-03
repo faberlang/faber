@@ -4487,6 +4487,30 @@ impl Parser {
                         .with_arg("expected", "identifier"));
                     }
                 };
+                let foreign_expected = [
+                    ("since", radix_lexer::KeywordId::Ex.canonical_key()),
+                    ("note", AnnotationFieldKey::Reason.canonical_name()),
+                    ("replace", radix_lexer::KeywordId::Pro.canonical_key()),
+                    ("retired", radix_lexer::ANNOTATION_FIELD_FINIS),
+                ]
+                .into_iter()
+                .find_map(|(english, latin)| {
+                    let (foreign, expected) = if is_latin {
+                        (english, latin)
+                    } else {
+                        (latin, english)
+                    };
+                    (raw_key == foreign).then_some(expected)
+                });
+                if let Some(expected) = foreign_expected {
+                    return Err(ParseError::from_id(
+                        DiagnosticId::WrongLocaleAnnotationField,
+                        ParseErrorKind::AnnotationInvalid,
+                        key_span,
+                    )
+                    .with_arg("field", raw_key.as_str())
+                    .with_arg("expected", expected));
+                }
                 self.expect_issue(&TokenKind::Eq, DiagnosticId::AnnotationFieldValueSeparator)?;
                 let value_expr = self.parse_expression()?;
                 let value_span = value_expr.span;

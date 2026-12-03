@@ -753,3 +753,50 @@ fn interface_member_trivia_and_availability_roundtrip() {
     let reparsed = radix_parser::parse(radix_lexer::lex(&output));
     assert!(reparsed.success(), "{:?}\n{output}", reparsed.errors);
 }
+
+#[test]
+fn availability_record_keys_follow_output_surface() {
+    struct Projected;
+    impl KeywordSurface for Projected {
+        fn keyword(&self, kind: TokenKind) -> &str {
+            TestSurface.keyword(kind)
+        }
+        fn type_surface(&self, kind: TypeBindingKind) -> &str {
+            TestSurface.type_surface(kind)
+        }
+        fn contextual_keyword(&self, id: radix_lexer::KeywordId) -> &str {
+            match id {
+                radix_lexer::KeywordId::Target => "projected_target",
+                radix_lexer::KeywordId::Ratio => "projected_reason",
+                _ => id.canonical_key(),
+            }
+        }
+    }
+    for (fields, expected) in [
+        (
+            "target = rs, ratio = \"later\"",
+            "projected_target = rs, projected_reason = \"later\"",
+        ),
+        ("ratio = \"later\"", "projected_reason = \"later\""),
+    ] {
+        let source = format!(
+            "implendum Forma {{\n @ nondum {{ {fields} }}\n functio metire() → vacuum\n}}\n"
+        );
+        let mut parsed = radix_parser::parse(radix_lexer::lex(&source));
+        assert!(parsed.success(), "{:?}", parsed.errors);
+        let program = parsed.program.take().unwrap();
+        let mut interner = parsed.interner;
+        let analysis =
+            radix_semantic::analyze(&program, &radix_semantic::PassConfig::base(), &mut interner);
+        assert!(analysis.success(), "{:?}", analysis.diagnostics);
+        let output = FaberCodegen::new(&analysis.types, &interner)
+            .generate(
+                analysis.hir.as_ref().unwrap(),
+                &analysis.presentation,
+                &Projected,
+            )
+            .unwrap()
+            .code;
+        assert!(output.contains(expected), "{output}");
+    }
+}

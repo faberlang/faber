@@ -23,6 +23,9 @@ impl KeywordPack for EnAnnotationPack {
 
     fn keyword_latin_key(&self, text: &str) -> Option<&str> {
         match text {
+            "deprecated" => Some("obsoletum"),
+            "faber" => Some("faber"),
+            "option" => Some("optio"),
             "fn" => Some("functio"),
             "name" => Some("nomen"),
             "short" => Some("brevis"),
@@ -38,10 +41,10 @@ impl KeywordPack for EnAnnotationPack {
             "public" => Some("publica"),
             "true" => Some("verum"),
             "false" => Some("falsum"),
+            "binding" => Some("binding"),
             "target" => Some("target"),
             "field" => Some("field"),
             "null" => Some("nulla"),
-            "option" => Some("optio"),
             "operand" => Some("operandus"),
             "coalesce" => Some("vel"),
             "global" => Some("ubique"),
@@ -51,6 +54,9 @@ impl KeywordPack for EnAnnotationPack {
 
     fn keyword_spelling(&self, latin_key: &str) -> Option<&str> {
         match latin_key {
+            "obsoletum" => Some("deprecated"),
+            "faber" => Some("faber"),
+            "optio" => Some("option"),
             "functio" => Some("fn"),
             "nomen" => Some("name"),
             "brevis" => Some("short"),
@@ -62,12 +68,12 @@ impl KeywordPack for EnAnnotationPack {
             "fragment" => Some("fragment"),
             "lane" => Some("lane"),
             "publica" => Some("public"),
+            "binding" => Some("binding"),
             "target" => Some("target"),
             "field" => Some("field"),
             "verum" => Some("true"),
             "falsum" => Some("false"),
             "nulla" => Some("null"),
-            "optio" => Some("option"),
             "operandus" => Some("operand"),
             "vel" => Some("coalesce"),
             "ubique" => Some("global"),
@@ -420,7 +426,7 @@ fn en_annotation_field_keys_are_locale_sealed() {
         "short",
     );
     // User-defined contract keys retain authored symbols, even when claimed by the pack.
-    for spelling in ["name", "nomen", "nombre"] {
+    for spelling in ["name", "nomen", "nombre", "binding", "target"] {
         let source = format!("@ MyAnnot {{ {spelling} = 1 }}\nfn probe() {{ }}\n");
         let result = parse_en(&source);
         assert!(result.success(), "{:?}", result.errors);
@@ -464,6 +470,53 @@ fn en_annotation_target_word_keeps_the_canonical_identity_for_the_shared_decoder
     };
     assert!(params.is_empty());
     assert_eq!(result.interner.resolve(name.name), "functio");
+}
+
+#[test]
+fn deprecated_braced_fields_are_family_scoped_and_locale_sealed() {
+    assert!(parse_en("@ faber deprecated { since = \"1\", note = \"n\", replace = \"r\", retired = \"2\" }\nfn probe() {}\n").success());
+    assert!(parse(radix_lexer::lex("@ faber obsoletum { ex = \"1\", ratio = \"n\", pro = \"r\", finis = \"2\" }\nfunctio probe() {}\n")).success());
+    for (foreign, expected) in [
+        ("ex", "since"),
+        ("ratio", "note"),
+        ("pro", "replace"),
+        ("finis", "retired"),
+    ] {
+        let source = format!("@ faber deprecated {{ {foreign} = \"x\" }}\nfn probe() {{}}\n");
+        assert_wrong_locale_annotation_field(&parse_en(&source), foreign, expected);
+    }
+    for (foreign, expected) in [
+        ("since", "ex"),
+        ("note", "ratio"),
+        ("replace", "pro"),
+        ("retired", "finis"),
+    ] {
+        let source = format!("@ faber obsoletum {{ {foreign} = \"x\" }}\nfunctio probe() {{}}\n");
+        assert_wrong_locale_annotation_field(&parse(radix_lexer::lex(&source)), foreign, expected);
+    }
+}
+
+#[test]
+fn short_field_keys_follow_reader_locale_in_both_directions() {
+    assert!(parse_en("@ option { short = \"v\" }\nfn probe() {}\n").success());
+    assert_wrong_locale_annotation_field(
+        &parse_en("@ option { brevis = \"v\" }\nfn probe() {}\n"),
+        "brevis",
+        "short",
+    );
+    assert!(
+        parse(radix_lexer::lex(
+            "@ optio { brevis = \"v\" }\nfunctio probe() {}\n"
+        ))
+        .success()
+    );
+    assert_wrong_locale_annotation_field(
+        &parse(radix_lexer::lex(
+            "@ optio { short = \"v\" }\nfunctio probe() {}\n",
+        )),
+        "short",
+        "brevis",
+    );
 }
 
 #[test]

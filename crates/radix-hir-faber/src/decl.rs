@@ -1101,8 +1101,8 @@ impl super::FaberCodegen<'_> {
     /// No target means no target field; no reason means no reason field. When both are absent,
     /// the marker stays bare. Absence of a target is not a claim of availability: this is the
     /// retained unavailable-on-all-targets marker. This projects metadata without validating
-    /// target names; the family is localized, while record keys use fixed `target` and `ratio`
-    /// spellings. A reason uses the shared text-literal policy, not bare symbol spelling.
+    /// target names; family and record keys are projected through the active surface.
+    /// A reason uses the shared text-literal policy, not bare symbol spelling.
     fn write_availability(
         &self,
         availability: &HirAvailability,
@@ -1125,14 +1125,16 @@ impl super::FaberCodegen<'_> {
                 }
                 writer.write(" { ");
                 if let Some(target) = target {
-                    writer.write("target = ");
+                    writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Target));
+                    writer.write(" = ");
                     writer.write(&self.symbol_to_string(*target));
                 }
                 if target.is_some() && reason.is_some() {
                     writer.write(", ");
                 }
                 if let Some(reason) = reason {
-                    writer.write("ratio = ");
+                    writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Ratio));
+                    writer.write(" = ");
                     self.write_text_literal(*reason, writer);
                 }
                 writer.writeln(" }");

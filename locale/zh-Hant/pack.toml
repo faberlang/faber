@@ -3,6 +3,18 @@ id = "zh-Hant"
 schema_version = 2
 
 [keywords]
+binding = "binding"
+param = "param"
+allowed = "allowed"
+methodus = "methodus"
+forma = "forma"
+route = "route"
+tier = "tier"
+since = "since"
+note = "note"
+replace = "replace"
+retired = "retired"
+ratio = "ratio"
 discretio = "分支聯集"
 fixum = "定值"
 functio = "函式"

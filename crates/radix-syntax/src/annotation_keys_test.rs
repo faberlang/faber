@@ -51,3 +51,29 @@ fn target_field_key_has_keyword_identity() {
     );
     assert_eq!(AnnotationFieldKey::from_canonical_name("field"), None);
 }
+
+#[test]
+fn compiler_record_field_identities_are_registered() {
+    use radix_lexer::KeywordId;
+    for (field, id) in [
+        (AnnotationFieldKey::Binding, KeywordId::Binding),
+        (AnnotationFieldKey::Param, KeywordId::Param),
+        (AnnotationFieldKey::Allowed, KeywordId::Allowed),
+        (AnnotationFieldKey::Method, KeywordId::Methodus),
+        (AnnotationFieldKey::Template, KeywordId::Template),
+        (AnnotationFieldKey::Route, KeywordId::Route),
+        (AnnotationFieldKey::Tier, KeywordId::Tier),
+        (AnnotationFieldKey::Since, KeywordId::Since),
+        (AnnotationFieldKey::Note, KeywordId::Note),
+        (AnnotationFieldKey::Replace, KeywordId::Replace),
+        (AnnotationFieldKey::Retired, KeywordId::Retired),
+        (AnnotationFieldKey::Reason, KeywordId::Ratio),
+    ] {
+        assert_eq!(field.keyword_id(), Some(id));
+        assert_eq!(
+            AnnotationFieldKey::from_canonical_name(id.canonical_key()),
+            Some(field)
+        );
+        assert!(radix_lexer::lookup_keyword_spec(id.canonical_key()).is_some());
+    }
+}

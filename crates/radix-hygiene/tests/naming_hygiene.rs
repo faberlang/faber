@@ -1835,7 +1835,17 @@ fn seam2_vocab(root: &Path) -> (BTreeSet<String>, BTreeSet<String>) {
             .find(|(en_section, en_key, _)| en_section == section && en_key == key)
         {
             all_la.insert(la_spelling.clone());
-            all_en.insert(en_spelling.clone());
+            // The identity annotation key `ratio` must not erase the translated type
+            // of the same name from the existing type-literal inventory.
+            let translated_type = key == "ratio"
+                && section == "keywords"
+                && la_spelling == en_spelling
+                && en_rows
+                    .iter()
+                    .any(|(s, k, value)| s == "types" && k == key && value != key);
+            if !translated_type {
+                all_en.insert(en_spelling.clone());
+            }
             if la_spelling != en_spelling {
                 distinct_la.insert(la_spelling.clone());
                 distinct_en.insert(en_spelling.clone());

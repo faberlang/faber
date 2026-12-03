@@ -370,19 +370,19 @@ impl AnnotationFieldKey {
             Self::Rest => Some(KeywordId::Ceteri),
             Self::Lane => Some(KeywordId::Lane),
             Self::Target => Some(KeywordId::Target),
-            Self::Binding
-            | Self::Reason
-            | Self::Param
-            | Self::Allowed
-            | Self::Method
-            | Self::Template
-            | Self::Route
-            | Self::Role
-            | Self::Tier
-            | Self::Since
-            | Self::Note
-            | Self::Replace
-            | Self::Retired => None,
+            Self::Binding => Some(KeywordId::Binding),
+            Self::Reason => Some(KeywordId::Ratio),
+            Self::Param => Some(KeywordId::Param),
+            Self::Allowed => Some(KeywordId::Allowed),
+            Self::Method => Some(KeywordId::Methodus),
+            Self::Template => Some(KeywordId::Template),
+            Self::Route => Some(KeywordId::Route),
+            Self::Tier => Some(KeywordId::Tier),
+            Self::Since => Some(KeywordId::Since),
+            Self::Note => Some(KeywordId::Note),
+            Self::Replace => Some(KeywordId::Replace),
+            Self::Retired => Some(KeywordId::Retired),
+            Self::Role => None,
         }
     }
 
@@ -431,23 +431,23 @@ impl AnnotationFieldKey {
                 KeywordId::Ceteri => Some(Self::Rest),
                 KeywordId::Lane => Some(Self::Lane),
                 KeywordId::Target => Some(Self::Target),
+                KeywordId::Binding => Some(Self::Binding),
+                KeywordId::Ratio => Some(Self::Reason),
+                KeywordId::Param => Some(Self::Param),
+                KeywordId::Allowed => Some(Self::Allowed),
+                KeywordId::Methodus => Some(Self::Method),
+                KeywordId::Template => Some(Self::Template),
+                KeywordId::Route => Some(Self::Route),
+                KeywordId::Tier => Some(Self::Tier),
+                KeywordId::Since => Some(Self::Since),
+                KeywordId::Note => Some(Self::Note),
+                KeywordId::Replace => Some(Self::Replace),
+                KeywordId::Retired => Some(Self::Retired),
                 _ => None,
             };
         }
         match name {
-            "binding" => Some(Self::Binding),
-            ANNOTATION_FIELD_RATIO => Some(Self::Reason),
-            "param" => Some(Self::Param),
-            "allowed" => Some(Self::Allowed),
-            ANNOTATION_FIELD_METHODUS => Some(Self::Method),
-            ANNOTATION_FIELD_FORMA => Some(Self::Template),
-            "route" => Some(Self::Route),
             "role" => Some(Self::Role),
-            "tier" => Some(Self::Tier),
-            "since" => Some(Self::Since),
-            "note" => Some(Self::Note),
-            "replace" => Some(Self::Replace),
-            "retired" => Some(Self::Retired),
             _ => None,
         }
     }

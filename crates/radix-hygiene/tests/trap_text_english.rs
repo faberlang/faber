@@ -792,7 +792,9 @@ fn typescript_template_prose_is_not_a_quoted_literal() {
 fn typescript_runtime_messages_are_english() {
     let root = workspace_root();
     let pack = fs::read_to_string(root.join("locale/en/pack.toml")).unwrap();
-    let words = pack_words(&pack);
+    let mut words = pack_words(&pack);
+    // `route` is an English identity key, not Latin runtime prose.
+    words.remove("route");
     let sermo = fs::read_to_string(root.join("runtime/typescript/sermo.ts")).unwrap();
     let sermo_literals: Vec<String> = quoted_literals(&sermo, Language::TypeScript)
         .into_iter()
