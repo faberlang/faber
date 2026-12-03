@@ -420,6 +420,72 @@ fn wide_aggregate_repeated_overwrites_allocate_zero_arena_bytes() {
     }
 }
 
+#[test]
+fn list_get_opt_snapshot_survives_in_place_wide_overwrite() {
+    use crate::list::{
+        __faber_clif_v1_list_get, __faber_clif_v1_list_get_opt, __faber_clif_v1_list_new_wide,
+        __faber_clif_v1_list_push_wide, __faber_clif_v1_list_set_wide,
+    };
+    use crate::wide_limbs::{
+        __faber_clif_v1_wide_limbs_from_dec, __faber_clif_v1_wide_limbs_from_u64,
+    };
+
+    let arena = Arena::new();
+    let arena_ptr = &raw const arena;
+    let list = __faber_clif_v1_list_new_wide(arena_ptr, 1, 5);
+
+    let mut initial = TestWideSlot::<4>::zeroed();
+    let mut replacement = TestWideSlot::<4>::zeroed();
+    let dec_initial = b"340282366920938463463374607431768211556"; // 2^128 + 100
+    unsafe {
+        __faber_clif_v1_wide_limbs_from_dec(
+            std::ptr::null(),
+            initial.as_mut_ptr(),
+            dec_initial.as_ptr(),
+            i64::try_from(dec_initial.len()).unwrap_or(0),
+            256,
+            0,
+            0,
+        );
+        __faber_clif_v1_wide_limbs_from_u64(
+            std::ptr::null(),
+            replacement.as_mut_ptr(),
+            99,
+            256,
+            0,
+            0,
+        );
+        __faber_clif_v1_list_push_wide(arena_ptr, list, TAG_WIDE_INT, initial.as_ptr(), 256);
+    }
+
+    unsafe {
+        // Snapshot the element as an optional before any mutation: the present cell
+        // must own a copy of the wide limbs, not alias the list's wide storage.
+        let snapshot = __faber_clif_v1_list_get_opt(arena_ptr, list, 0);
+        assert!(!snapshot.is_null());
+        let snap_cell = optional_cell(snapshot).expect("present snapshot");
+        assert_eq!(snap_cell.0, TAG_WIDE_INT);
+        assert_eq!(
+            crate::wide_limbs::text(snap_cell.1 as *const u8),
+            "340282366920938463463374607431768211556"
+        );
+
+        // Overwrite the slot in place and verify the snapshot is unchanged.
+        __faber_clif_v1_list_set_wide(arena_ptr, list, 0, TAG_WIDE_INT, replacement.as_ptr(), 256);
+        assert_eq!(
+            crate::wide_limbs::text(snap_cell.1 as *const u8),
+            "340282366920938463463374607431768211556",
+            "get_opt snapshot must not alias List.wide_storage"
+        );
+        let overwritten = __faber_clif_v1_list_get(arena_ptr, list, 0) as *const u8;
+        assert_eq!(crate::wide_limbs::text(overwritten), "99");
+
+        // Out-of-range reads are none.
+        assert!(__faber_clif_v1_list_get_opt(arena_ptr, list, 1).is_null());
+        assert!(__faber_clif_v1_list_get_opt(arena_ptr, list, -1).is_null());
+    }
+}
+
 #[inline(never)]
 unsafe fn build_wide_map_and_set_on_stack(arena_ptr: *const Arena) -> (*mut Map, *mut Map) {
     use crate::map::{__faber_clif_v1_map_new_wide, __faber_clif_v1_map_set_wide};

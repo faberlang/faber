@@ -1142,13 +1142,10 @@ pub unsafe extern "C" fn __faber_clif_v1_list_get_opt(
     index: i64,
 ) -> *const Present {
     let list = unsafe { list_ref(list) };
-    match usize::try_from(index)
+    let item = usize::try_from(index)
         .ok()
-        .and_then(|at| list.items.get(at))
-    {
-        Some((tag, bits)) => arena.put(Present { tag, bits }),
-        None => std::ptr::null(),
-    }
+        .and_then(|at| list.items.get(at));
+    present_box(arena, item)
 }
 
 /// A new list with one element appended.
