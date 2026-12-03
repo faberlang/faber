@@ -5086,7 +5086,8 @@ pub struct ResolvedGenericBinding {
 ///
 /// Recorded by the typecheck binder so downstream specialization never has to
 /// repeat inference or guess which defaults fired. Rows accumulate in call
-/// checking order; the span identifies the call site within the source module.
+/// checking order; the call expression `HirId` identifies the call site within
+/// the source module.
 /// The optional call expression `HirId` is recorded for identity-based consumers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResolvedGenericCall {
@@ -5123,30 +5124,21 @@ impl ResolvedGenericCall {
     }
 }
 
-/// Find the generic binding row associated with a call span and optional callee.
+/// Find the generic binding row recorded for one call expression and optional callee.
 ///
-/// Rows are searched newest first. A row beginning at the call start wins over
-/// nested rows; otherwise the earliest recorded contained row is the fallback.
+/// Rows are identified by the call expression `HirId`, never by span: a row written
+/// before ids were recorded (`call_id: None`) never matches, and a nested call that
+/// merely shares or sits inside the caller's span is not the caller's row. Rows are
+/// searched newest first and a differing recorded callee filters the row out.
 pub fn find_resolved_generic_call(
     rows: &[ResolvedGenericCall],
     callee: Option<DefId>,
-    span: radix_lexer::Span,
+    call_id: HirId,
 ) -> Option<&ResolvedGenericCall> {
-    let mut fallback = None;
-    for row in rows.iter().rev() {
-        if callee.is_some() && row.callee.is_some() && row.callee != callee {
-            continue;
-        }
-        if row.call_span == span
-            || (row.call_span.start == span.start && row.call_span.end <= span.end)
-        {
-            return Some(row);
-        }
-        if span.start <= row.call_span.start && row.call_span.end <= span.end {
-            fallback = Some(row);
-        }
-    }
-    fallback
+    rows.iter().rev().find(|row| {
+        row.call_id == Some(call_id)
+            && !(callee.is_some() && row.callee.is_some() && row.callee != callee)
+    })
 }
 
 /// Type and passing policy for one function parameter.

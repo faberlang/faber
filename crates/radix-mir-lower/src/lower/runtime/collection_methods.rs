@@ -156,7 +156,7 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         if self
-            .collection_method_op(receiver, method, args, expr.span)
+            .collection_method_op(receiver, method, args, expr.id, expr.span)
             .is_none()
         {
             self.errors.push(MirError::not_yet(
@@ -165,7 +165,7 @@ impl FunctionBuilder<'_> {
             ));
             return None;
         }
-        let (op, deferred_policy) = match self.resolve_rope_layout_policy(generic_args, expr.span)? {
+        let (op, deferred_policy) = match self.resolve_rope_layout_policy(generic_args, expr.id, expr.span)? {
             super::TensorRopeLayout::Interleaved => (MirCollectionOp::TensorRope, None),
             super::TensorRopeLayout::Half => (MirCollectionOp::TensorRopeHalf, None),
             super::TensorRopeLayout::Forwarded(policy_param) => (MirCollectionOp::TensorRope, Some(policy_param)),
@@ -833,7 +833,7 @@ impl FunctionBuilder<'_> {
             return None;
         }
 
-        let Some(direction) = self.resolve_list_sort_direction(receiver, generic_args, expr.span) else {
+        let Some(direction) = self.resolve_list_sort_direction(generic_args, expr.id, expr.span) else {
             return Some(Err(()));
         };
         let Some(collection_ty) = self.expr_ty(receiver) else {

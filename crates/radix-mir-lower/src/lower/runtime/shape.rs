@@ -42,7 +42,7 @@ impl FunctionBuilder<'_> {
         span: Span,
         callee: Option<DefId>,
     ) -> Option<()> {
-        let substitution = CallWitnessSubstitution { site, callee, span, parameter_offset: callee_parameter_offset };
+        let substitution = CallWitnessSubstitution { site, callee, parameter_offset: callee_parameter_offset };
         let saved = self.scopes.call_witness_substitution.replace(substitution);
         let checked = self.emit_checked_call_shape_check(site, arguments, callee_parameter_offset, span, callee);
         self.scopes.call_witness_substitution = saved;
@@ -339,20 +339,14 @@ impl FunctionBuilder<'_> {
         substitution: CallWitnessSubstitution,
     ) -> Result<MirShapeExpr, String> {
         let is_callee_param = self
-            .call_resolved_generic_row(substitution.callee, substitution.span)
+            .call_resolved_generic_row(substitution.callee, substitution.site)
             .is_some_and(|row| {
                 row.bindings.iter().any(|binding| {
                     binding.name == symbol && matches!(binding.witness, radix_types::GenericWitness::Size(_))
                 })
             });
         if is_callee_param {
-            match self.call_witness_for_symbol(
-                symbol,
-                index,
-                substitution.site,
-                substitution.callee,
-                substitution.span,
-            )? {
+            match self.call_witness_for_symbol(symbol, index, substitution.site, substitution.callee)? {
                 radix_types::GenericWitness::Size(witness) => {
                     self.lower_bound_call_witness(witness, arguments, expression_value, substitution.parameter_offset)
                 }

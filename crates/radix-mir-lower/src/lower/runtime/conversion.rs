@@ -612,7 +612,7 @@ impl FunctionBuilder<'_> {
         match self.types.get_index(index).clone() {
             IndexExpr::Param(symbol) => {
                 let is_callee_param = self
-                    .call_resolved_generic_row(callee, span)
+                    .call_resolved_generic_row(callee, site_call)
                     .is_some_and(|row| {
                         row.bindings.iter().any(|binding| {
                             binding.name == symbol && matches!(binding.witness, radix_types::GenericWitness::Size(_))
@@ -621,7 +621,7 @@ impl FunctionBuilder<'_> {
                 if !is_callee_param {
                     return self.lower_bound_call_witness(index, arguments, None, callee_parameter_offset);
                 }
-                let witness = self.call_witness_for_symbol(symbol, index, site_call, callee, span)?;
+                let witness = self.call_witness_for_symbol(symbol, index, site_call, callee)?;
                 match witness {
                     radix_types::GenericWitness::Size(witness) => {
                         self.lower_bound_call_witness(witness, arguments, None, callee_parameter_offset)
@@ -668,10 +668,9 @@ impl FunctionBuilder<'_> {
         index: IndexId,
         site_call: radix_hir::HirId,
         callee: Option<DefId>,
-        span: Span,
     ) -> Result<radix_types::GenericWitness, String> {
         let row = self
-            .call_resolved_generic_row(callee, span)
+            .call_resolved_generic_row(callee, site_call)
             .ok_or_else(|| "runtime shape relation retains an unbound generic dimension".to_owned())?;
         let Some(ordinal) = row.bindings.iter().position(|binding| {
             binding.name == symbol && matches!(binding.witness, radix_types::GenericWitness::Size(_))
@@ -706,13 +705,14 @@ impl FunctionBuilder<'_> {
         Ok(binding.witness)
     }
 
-    /// Resolve the generic-call row for this call site, preferring an exact callee identity.
+    /// Resolve the generic-call row for the call expression `call_id`, preferring an exact
+    /// callee identity.
     pub(super) fn call_resolved_generic_row(
         &self,
         callee: Option<DefId>,
-        span: Span,
+        call_id: radix_hir::HirId,
     ) -> Option<&radix_types::ResolvedGenericCall> {
-        radix_types::find_resolved_generic_call(&self.types.resolved_generic_calls, callee, span)
+        radix_types::find_resolved_generic_call(&self.types.resolved_generic_calls, callee, call_id)
     }
 
     /// Join a deferred recovery tail to its conversion; eager or absent recoveries require no

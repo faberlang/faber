@@ -3515,8 +3515,6 @@ pub(super) struct CallWitnessSubstitution {
     site: HirId,
     /// Resolved callee when the call named a definition directly.
     callee: Option<DefId>,
-    /// Source span of the call, matching the resolved generic row's span.
-    span: Span,
     /// Argument ordinals skip an implicit receiver when mapping call terms.
     parameter_offset: u32,
 }

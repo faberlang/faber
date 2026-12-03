@@ -1,13 +1,13 @@
 use crate::{
-    DefId, GenericBindingSource, GenericPolicyArg, GenericWitness, ResolvedGenericBinding,
+    DefId, GenericBindingSource, GenericPolicyArg, GenericWitness, HirId, ResolvedGenericBinding,
     ResolvedGenericCall, TypeId, find_resolved_generic_call,
 };
 use radix_lexer::Span;
 
-fn row(start: u32, end: u32, callee: Option<DefId>) -> ResolvedGenericCall {
+fn row(start: u32, end: u32, id: Option<HirId>, callee: Option<DefId>) -> ResolvedGenericCall {
     ResolvedGenericCall {
         call_span: Span::new(start, end),
-        call_id: None,
+        call_id: id,
         callee,
         bindings: Vec::new(),
     }
@@ -21,7 +21,7 @@ fn resolved_generic_call_policy_argument_preserves_forwarding_and_other_sorts() 
     let payload = interner.intern("payload");
     let descending = interner.intern("descendens");
     let forwarded = interner.intern("Dir");
-    let mut call = row(0, 10, None);
+    let mut call = row(0, 10, Some(HirId(1)), None);
     call.bindings = vec![
         ResolvedGenericBinding {
             name: direction,
@@ -52,40 +52,57 @@ fn resolved_generic_call_policy_argument_preserves_forwarding_and_other_sorts() 
 }
 
 #[test]
-fn resolved_generic_call_prefers_matching_start_and_filters_callee() {
+fn resolved_generic_call_matches_the_call_id_and_filters_callee() {
     let rows = [
-        row(0, 4, Some(DefId(1))),
-        row(3, 5, None),
-        row(0, 6, Some(DefId(2))),
+        row(0, 4, Some(HirId(1)), Some(DefId(1))),
+        row(3, 5, Some(HirId(2)), None),
+        row(0, 6, Some(HirId(3)), Some(DefId(2))),
     ];
     assert_eq!(
-        find_resolved_generic_call(&rows, Some(DefId(1)), Span::new(0, 10)),
+        find_resolved_generic_call(&rows, Some(DefId(1)), HirId(1)),
         Some(&rows[0])
     );
     assert_eq!(
-        find_resolved_generic_call(&rows, Some(DefId(2)), Span::new(0, 10)),
+        find_resolved_generic_call(&rows, Some(DefId(2)), HirId(3)),
         Some(&rows[2])
     );
     assert_eq!(
-        find_resolved_generic_call(&rows, Some(DefId(3)), Span::new(0, 10)),
+        find_resolved_generic_call(&rows, None, HirId(2)),
         Some(&rows[1])
     );
     assert_eq!(
-        find_resolved_generic_call(&rows, None, Span::new(11, 12)),
+        find_resolved_generic_call(&rows, Some(DefId(3)), HirId(1)),
+        None
+    );
+    assert_eq!(find_resolved_generic_call(&rows, None, HirId(9)), None);
+}
+
+#[test]
+fn resolved_generic_call_never_matches_a_row_without_a_call_id() {
+    let rows = [row(0, 10, None, None), row(0, 10, None, Some(DefId(1)))];
+    assert_eq!(find_resolved_generic_call(&rows, None, HirId(1)), None);
+    assert_eq!(
+        find_resolved_generic_call(&rows, Some(DefId(1)), HirId(1)),
         None
     );
 }
 
 #[test]
-fn resolved_generic_call_fallback_prefers_earliest_recorded_contained_row() {
-    let rows = [row(2, 8, None), row(3, 5, None)];
+fn resolved_generic_call_ignores_span_equality_and_containment() {
+    let rows = [
+        row(0, 10, Some(HirId(1)), None),
+        row(3, 5, Some(HirId(2)), None),
+    ];
+    // The caller's exact span does not identify a nested call's row.
     assert_eq!(
-        find_resolved_generic_call(&rows, None, Span::new(0, 10)),
-        Some(&rows[0])
-    );
-    assert_eq!(
-        find_resolved_generic_call(&rows, None, Span::new(3, 5)),
+        find_resolved_generic_call(&rows, None, HirId(2)),
         Some(&rows[1])
+    );
+    // A row whose span merely contains the queried call is never a fallback.
+    assert_eq!(find_resolved_generic_call(&rows, None, HirId(3)), None);
+    assert_eq!(
+        find_resolved_generic_call(&[row(0, 10, Some(HirId(4)), None)], None, HirId(5)),
+        None
     );
 }
 

@@ -891,7 +891,7 @@ impl FunctionBuilder<'_> {
         closure: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        let descending = self.resolve_list_sort_descending(receiver, generic_args, expr.span)?;
+        let descending = self.resolve_list_sort_descending(generic_args, expr.id, expr.span)?;
         // WHY: a local bound by `← copy` (or `own`/`ref`/`mut`) carries its
         // access marker on the type; the carrier is the payload under it.
         let receiver_ty = self.method_receiver_payload_id(receiver.ty?);

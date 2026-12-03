@@ -33,10 +33,10 @@ fn store_site() -> radix_hir::HirStoreSite {
     }
 }
 
-fn resolved_call(span: Span, witness: IndexId) -> radix_types::ResolvedGenericCall {
+fn resolved_call(span: Span, call_id: radix_hir::HirId, witness: IndexId) -> radix_types::ResolvedGenericCall {
     radix_types::ResolvedGenericCall {
         call_span: span,
-        call_id: None,
+        call_id: Some(call_id),
         callee: Some(CALLEE),
         bindings: vec![radix_types::ResolvedGenericBinding {
             name: SIZE,
@@ -95,7 +95,9 @@ fn deferred_argument_store_carries_value_lo_and_the_sibling_axis_hi() {
     let size = types.intern_index(IndexExpr::Param(SIZE));
     let row_ty = types.witness_ranged_int(radix_types::IntPolicy::Trapping, NumericWidth::I32, zero, size);
     let sibling = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::CallArgumentAxis { argument: 1, axis: 0 }));
-    types.resolved_generic_calls.push(resolved_call(span, zero));
+    types
+        .resolved_generic_calls
+        .push(resolved_call(span, radix_hir::HirId(7), zero));
     let source_ty = MirType::semantic(source_ty_id);
     let mut builder = base(&types, source_ty);
     builder.context.shapes_mut().call_size_bindings.insert(
@@ -162,7 +164,9 @@ fn shadowed_callee_size_uses_the_call_binding() {
     let size = types.intern_index(IndexExpr::Param(SIZE));
     let row = types.witness_ranged_int(radix_types::IntPolicy::Trapping, NumericWidth::I32, zero, size);
     let sibling = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::CallArgumentAxis { argument: 1, axis: 0 }));
-    types.resolved_generic_calls.push(resolved_call(span, zero));
+    types
+        .resolved_generic_calls
+        .push(resolved_call(span, radix_hir::HirId(7), zero));
     let mut builder = base(&types, MirType::semantic(source_ty));
     builder.signature.size_params.insert(DefId(99), SIZE);
     builder.context.shapes_mut().call_size_bindings.insert(
@@ -200,7 +204,7 @@ fn a_parameter_low_end_also_binds_at_the_call_site() {
         .resolved_generic_calls
         .push(radix_types::ResolvedGenericCall {
             call_span: span,
-            call_id: None,
+            call_id: Some(radix_hir::HirId(7)),
             callee: Some(CALLEE),
             bindings: vec![
                 radix_types::ResolvedGenericBinding {
@@ -274,7 +278,9 @@ fn explicit_literal_size_binding_folds_the_high_end() {
     let size = types.intern_index(IndexExpr::Param(SIZE));
     let four = types.intern_index(IndexExpr::Literal(4));
     let row_ty = types.witness_ranged_int(radix_types::IntPolicy::Trapping, NumericWidth::I32, zero, size);
-    types.resolved_generic_calls.push(resolved_call(span, four));
+    types
+        .resolved_generic_calls
+        .push(resolved_call(span, radix_hir::HirId(7), four));
     let source_ty = MirType::semantic(source_ty_id);
     let mut builder = base(&types, source_ty);
 
@@ -338,7 +344,9 @@ fn a_method_receiver_offset_places_the_deferred_store_in_its_abi_slot() {
     let size = types.intern_index(IndexExpr::Param(SIZE));
     let row_ty = types.witness_ranged_int(radix_types::IntPolicy::Trapping, NumericWidth::I32, zero, size);
     let sibling = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::CallArgumentAxis { argument: 0, axis: 0 }));
-    types.resolved_generic_calls.push(resolved_call(span, zero));
+    types
+        .resolved_generic_calls
+        .push(resolved_call(span, radix_hir::HirId(7), zero));
     let source_ty = MirType::semantic(source_ty_id);
     let mut builder = base(&types, source_ty);
     builder.context.shapes_mut().call_size_bindings.insert(

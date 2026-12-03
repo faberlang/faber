@@ -861,7 +861,7 @@ impl FunctionBuilder<'_> {
             }
         }
 
-        let Some(mut op) = self.collection_method_op(receiver, method, args, expr.span) else {
+        let Some(mut op) = self.collection_method_op(receiver, method, args, expr.id, expr.span) else {
             self.errors
                 .push(MirError::not_yet(expr.span, "method call before runtime/provider MIR lowering"));
             return None;
@@ -869,7 +869,7 @@ impl FunctionBuilder<'_> {
 
         let mut deferred_tensor_policy = None;
         if op == MirCollectionOp::TensorSoftmax {
-            match self.resolve_softmax_mask_policy(generic_args, expr.span)? {
+            match self.resolve_softmax_mask_policy(generic_args, expr.id, expr.span)? {
                 TensorSoftmaxMask::Full => {}
                 TensorSoftmaxMask::Causal => op = MirCollectionOp::TensorCausalMaskedSoftmax,
                 TensorSoftmaxMask::Forwarded(policy_param) => {
@@ -889,7 +889,7 @@ impl FunctionBuilder<'_> {
         }
         let expr_ty = self.expr_ty(expr)?;
         if op == MirCollectionOp::Sort {
-            match self.resolve_list_sort_direction(receiver, generic_args, expr.span)? {
+            match self.resolve_list_sort_direction(generic_args, expr.id, expr.span)? {
                 ListSortDirection::Descending => {
                     let reversed = self.runtime_call_value(
                         MirIntrinsic::Collection(MirCollectionOp::Reverse),
@@ -1622,6 +1622,7 @@ impl FunctionBuilder<'_> {
         receiver: &HirExpression,
         method: Symbol,
         args: &[HirCallArg],
+        call_id: radix_hir::HirId,
         span: Span,
     ) -> Option<MirCollectionOp> {
         let Some(receiver_ty) = receiver.ty else {
@@ -1655,7 +1656,7 @@ impl FunctionBuilder<'_> {
         };
         let op = radix_intrinsics::mir_collection_op(entry)?;
         if op == MirCollectionOp::TensorBatchedAttention {
-            if let Err(parameter) = self.resolved_catalog_policy_word(span, "mask", "full") {
+            if let Err(parameter) = self.resolved_catalog_policy_word(call_id, "mask", "full") {
                 let parameter = self.unresolved_catalog_policy_operand(parameter);
                 self.errors
                     .push(forwarded_attention_policy_error(span, &parameter));
@@ -1675,6 +1676,7 @@ impl FunctionBuilder<'_> {
     pub(super) fn resolve_rope_layout_policy(
         &mut self,
         generic_args: &[TypeId],
+        call_id: radix_hir::HirId,
         span: Span,
     ) -> Option<TensorRopeLayout> {
         if let Some(interner) = self.context.interner {
@@ -1690,7 +1692,7 @@ impl FunctionBuilder<'_> {
                 }
             }
         }
-        match self.resolved_catalog_policy_word(span, "layout", "interleaved") {
+        match self.resolved_catalog_policy_word(call_id, "layout", "interleaved") {
             Ok(word) => match rope_layout_op(&word) {
                 Some(MirCollectionOp::TensorRope) => Some(TensorRopeLayout::Interleaved),
                 Some(MirCollectionOp::TensorRopeHalf) => Some(TensorRopeLayout::Half),
@@ -1718,6 +1720,7 @@ impl FunctionBuilder<'_> {
     pub(super) fn resolve_softmax_mask_policy(
         &mut self,
         generic_args: &[TypeId],
+        call_id: radix_hir::HirId,
         span: Span,
     ) -> Option<TensorSoftmaxMask> {
         if let Some(interner) = self.context.interner {
@@ -1733,7 +1736,7 @@ impl FunctionBuilder<'_> {
                 }
             }
         }
-        match self.resolved_catalog_policy_word(span, "mask", "full") {
+        match self.resolved_catalog_policy_word(call_id, "mask", "full") {
             Ok(word) => match softmax_mask_op(&word, MirCollectionOp::TensorSoftmax) {
                 Some(MirCollectionOp::TensorSoftmax) => Some(TensorSoftmaxMask::Full),
                 Some(MirCollectionOp::TensorCausalMaskedSoftmax) => Some(TensorSoftmaxMask::Causal),
@@ -1792,13 +1795,13 @@ impl FunctionBuilder<'_> {
     /// Read the concrete policy word bound to one catalog generic at this call.
     ///
     /// The semantic generic binder records defaulted and explicit witnesses by
-    /// parameter name. A forwarded enclosing `<via V>` parameter is not a
-    /// concrete word yet; `Err(Some(symbol))` returns it so the caller can refuse
-    /// the specialization by name instead of guessing. An unsolved `via _` hole
-    /// returns `Err(None)` and is refused the same way.
+    /// parameter name for the call expression `call_id`. A forwarded enclosing
+    /// `<via V>` parameter is not a concrete word yet; `Err(Some(symbol))` returns
+    /// it so the caller can refuse the specialization by name instead of guessing.
+    /// An unsolved `via _` hole returns `Err(None)` and is refused the same way.
     fn resolved_catalog_policy_word(
         &self,
-        span: Span,
+        call_id: radix_hir::HirId,
         parameter: &str,
         fallback: &str,
     ) -> Result<String, Option<Symbol>> {
@@ -1806,7 +1809,7 @@ impl FunctionBuilder<'_> {
             return Ok(fallback.to_owned());
         };
         if let Some(policy) = self
-            .call_resolved_generic_row(None, span)
+            .call_resolved_generic_row(None, call_id)
             .and_then(|row| row.policy_argument(interner, parameter))
         {
             return match policy {
@@ -1818,13 +1821,14 @@ impl FunctionBuilder<'_> {
         Ok(fallback.to_owned())
     }
 
-    /// Resolve the sort direction for a list `ordina` / `ordinata` call, allowing a
-    /// forwarded enclosing `via Dir` parameter inside a generic template to defer
-    /// direction expansion until monomorphization or package instantiation.
+    /// Resolve the sort direction for the list `ordina` / `ordinata` call expression
+    /// `call_id`, allowing a forwarded enclosing `via Dir` parameter inside a generic
+    /// template to defer direction expansion until monomorphization or package
+    /// instantiation.
     pub(super) fn resolve_list_sort_direction(
         &mut self,
-        receiver: &HirExpression,
         generic_args: &[TypeId],
+        call_id: radix_hir::HirId,
         span: Span,
     ) -> Option<ListSortDirection> {
         if let Some(interner) = self.context.interner {
@@ -1841,7 +1845,7 @@ impl FunctionBuilder<'_> {
             }
         }
         let default_asc = radix_lexer::KeywordId::Ascendens.canonical_key();
-        match self.resolved_catalog_policy_word_for_method(receiver.span, span, "direction", default_asc) {
+        match self.resolved_catalog_policy_word(call_id, "direction", default_asc) {
             Ok(word) => match radix_lexer::KeywordId::from_canonical_key(&word) {
                 Some(radix_lexer::KeywordId::Ascendens) => Some(ListSortDirection::Ascending),
                 Some(radix_lexer::KeywordId::Descendens) => Some(ListSortDirection::Descending),
@@ -1893,20 +1897,20 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    /// Resolve whether a list `ordina` / `ordinata` call sorts descending.
+    /// Resolve whether the list `ordina` / `ordinata` call expression `call_id` sorts
+    /// descending.
     ///
     /// Specialized clones carry their substituted canonical policy word directly in
     /// `generic_args` even when multiple clones share the template's source span.
-    /// Direct calls fall back to the recorded `resolved_generic_calls` witness keyed
-    /// by `receiver.span` (then `span`), failing closed if a forwarded parameter was
-    /// not specialized.
+    /// Direct calls fall back to the `resolved_generic_calls` witness recorded for
+    /// `call_id`, failing closed if a forwarded parameter was not specialized.
     pub(super) fn resolve_list_sort_descending(
         &mut self,
-        receiver: &HirExpression,
         generic_args: &[TypeId],
+        call_id: radix_hir::HirId,
         span: Span,
     ) -> Option<bool> {
-        match self.resolve_list_sort_direction(receiver, generic_args, span)? {
+        match self.resolve_list_sort_direction(generic_args, call_id, span)? {
             ListSortDirection::Ascending => Some(false),
             ListSortDirection::Descending => Some(true),
             ListSortDirection::Forwarded(param) => {
@@ -1918,29 +1922,6 @@ impl FunctionBuilder<'_> {
                 None
             }
         }
-    }
-
-    fn resolved_catalog_policy_word_for_method(
-        &self,
-        receiver_span: Span,
-        call_span: Span,
-        parameter: &str,
-        fallback: &str,
-    ) -> Result<String, Option<Symbol>> {
-        let Some(interner) = self.context.interner else {
-            return Ok(fallback.to_owned());
-        };
-        let row = self
-            .call_resolved_generic_row(None, receiver_span)
-            .or_else(|| self.call_resolved_generic_row(None, call_span));
-        if let Some(policy) = row.and_then(|row| row.policy_argument(interner, parameter)) {
-            return match policy {
-                radix_types::GenericPolicyArg::Policy(symbol) => Ok(interner.resolve(symbol).to_owned()),
-                radix_types::GenericPolicyArg::Param(symbol) => Err(Some(symbol)),
-                radix_types::GenericPolicyArg::Infer(_) => Err(None),
-            };
-        }
-        Ok(fallback.to_owned())
     }
 
     /// Spell one unresolved catalog policy operand for a refusal diagnostic.
