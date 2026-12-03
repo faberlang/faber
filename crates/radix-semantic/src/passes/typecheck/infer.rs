@@ -877,6 +877,9 @@ impl TypeChecker<'_> {
                 return self.types.symbolic_float(sign, exp, mant);
             }
             (Type::SymbolicSigned { width: wa }, Type::SymbolicSigned { width: wb }) => {
+                if matches!(policy, UnifyPolicy::Assign) && self.types.is_assignable(left, right) {
+                    return right;
+                }
                 let Ok(width) = super::tensor_index::unify_tensor_shape_indices(self, wa, wb, span)
                 else {
                     return self.error_type;
@@ -884,6 +887,9 @@ impl TypeChecker<'_> {
                 return self.types.symbolic_signed(width);
             }
             (Type::SymbolicUnsigned { width: wa }, Type::SymbolicUnsigned { width: wb }) => {
+                if matches!(policy, UnifyPolicy::Assign) && self.types.is_assignable(left, right) {
+                    return right;
+                }
                 let Ok(width) = super::tensor_index::unify_tensor_shape_indices(self, wa, wb, span)
                 else {
                     return self.error_type;

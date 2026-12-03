@@ -424,6 +424,34 @@ pub fn index_terms_linear_equal(a: IndexId, b: IndexId, types: &crate::TypeTable
     net.into_iter().all(|(_, coeff)| coeff == 0)
 }
 
+/// Return the constant difference when all symbolic linear terms cancel.
+#[must_use]
+pub fn index_terms_linear_const_delta(
+    a: IndexId,
+    b: IndexId,
+    types: &crate::TypeTable,
+) -> Option<i128> {
+    let mut terms = Vec::new();
+    let mut constant = 0_i128;
+    if !collect_linear_terms(a, 1, types, &mut terms, &mut constant)
+        || !collect_linear_terms(b, -1, types, &mut terms, &mut constant)
+    {
+        return None;
+    }
+    let mut net: Vec<(IndexId, i128)> = Vec::new();
+    for (id, coeff) in terms {
+        if let Some((_, value)) = net
+            .iter_mut()
+            .find(|(other, _)| types.index_equals(*other, id))
+        {
+            *value = value.checked_add(coeff)?;
+        } else {
+            net.push((id, coeff));
+        }
+    }
+    net.iter().all(|(_, coeff)| *coeff == 0).then_some(constant)
+}
+
 fn add_linear_coeff(
     terms: &mut Vec<(IndexId, i128)>,
     id: IndexId,
@@ -476,8 +504,11 @@ fn collect_linear_terms(
                 && collect_linear_terms(*rhs, sign, types, terms, constant)
         }
         IndexExpr::Subtract { lhs, rhs } => {
+            let Some(opposite) = sign.checked_neg() else {
+                return false;
+            };
             collect_linear_terms(*lhs, sign, types, terms, constant)
-                && collect_linear_terms(*rhs, -sign, types, terms, constant)
+                && collect_linear_terms(*rhs, opposite, types, terms, constant)
         }
         IndexExpr::Scale { base, factor } => {
             let Some(scaled) = i128::from(*factor).checked_mul(sign) else {
@@ -815,3 +846,7 @@ pub fn parse_spelled_shape(name: &str) -> Option<Vec<u64>> {
         .map(parse_natural_capacity)
         .collect::<Option<Vec<_>>>()
 }
+
+#[cfg(test)]
+#[path = "index_linear_test.rs"]
+mod linear_tests;

@@ -2751,7 +2751,9 @@ common names, and a tensor, sparsa, vector or matrix element may not be `inf`).
 Parameterized integers are written `चिह्नित[W]` / `अचिह्नित[W]` (en
 `signed[W]` / `unsigned[W]`). Their static size width is in `2..=65535` for
 signed and `1..=65535` for unsigned; static size expressions and size generics are
-accepted. `i2`..`i64`, `u1`..`u64`, and the power-of-two wide shorthands
+accepted. Assignments allow symbolic integer widening when the target width is
+provably at least the source width in the same family, or strictly greater when
+an unsigned value flows into a signed slot. `i2`..`i64`, `u1`..`u64`, and the power-of-two wide shorthands
 `i128`/`u128`, `i256`/`u256`, and `i512`/`u512` are canonical aliases for the
 corresponding widths. Bare `signed` and `unsigned` default to `i64` and `u64`
 on the host, but are refused in kernel signatures and bodies and as witnesses

@@ -2032,7 +2032,7 @@ impl TypeTable {
 
     /// Allocate a symbolic parameterized signed integer (`signed[W]` when the width
     /// depends on a generic `size` parameter). If `width` evaluates to a concrete valid
-    /// signed integer width (`2..=64`), canonicalizes to `Type::SizedNumeric`.
+    /// signed integer width (`2..=65535`), canonicalizes to `Type::SizedNumeric`.
     pub fn symbolic_signed(&mut self, width: IndexId) -> TypeId {
         if let Ok(Some(resolved)) = NumericWidth::parameterized_integer_index(width, true, self) {
             return self.sized_numeric(Primitive::Int, resolved);
@@ -2042,7 +2042,7 @@ impl TypeTable {
 
     /// Allocate a symbolic parameterized unsigned integer (`unsigned[W]` when the width
     /// depends on a generic `size` parameter). If `width` evaluates to a concrete valid
-    /// unsigned integer width (`1..=64`), canonicalizes to `Type::SizedNumeric`.
+    /// unsigned integer width (`1..=65535`), canonicalizes to `Type::SizedNumeric`.
     pub fn symbolic_unsigned(&mut self, width: IndexId) -> TypeId {
         if let Ok(Some(resolved)) = NumericWidth::parameterized_integer_index(width, false, self) {
             return self.sized_numeric(Primitive::Int, resolved);
@@ -2804,9 +2804,14 @@ impl TypeTable {
                     && self.index_equals(*a_e, *b_e)
                     && self.index_equals(*a_m, *b_m)
             }
+            // As for concrete integer widening, these flows are lossless and node-free.
             (Type::SymbolicSigned { width: a }, Type::SymbolicSigned { width: b })
             | (Type::SymbolicUnsigned { width: a }, Type::SymbolicUnsigned { width: b }) => {
-                crate::index_terms_linear_equal(*a, *b, self)
+                crate::index_terms_linear_const_delta(*a, *b, self).is_some_and(|delta| delta <= 0)
+                    || crate::index_terms_linear_equal(*a, *b, self)
+            }
+            (Type::SymbolicUnsigned { width: a }, Type::SymbolicSigned { width: b }) => {
+                crate::index_terms_linear_const_delta(*a, *b, self).is_some_and(|delta| delta < 0)
             }
             (Type::SymbolicBits { width: a }, Type::SymbolicBits { width: b }) => {
                 crate::index_terms_linear_equal(*a, *b, self)

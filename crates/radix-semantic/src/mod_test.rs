@@ -915,3 +915,86 @@ fn conversion_via_slots_admit_only_enclosing_policy_params() {
         assert_eq!(fixture.interner.resolve(params[0]), expected);
     }
 }
+
+#[test]
+fn generic_widen_accept_and_reject() {
+    use radix_hir::visit::{HirVisitor, walk_expr};
+    struct ImplicitConversions(usize);
+    impl HirVisitor for ImplicitConversions {
+        fn visit_expr(&mut self, expr: &radix_hir::HirExpression) {
+            if matches!(
+                expr.kind,
+                radix_hir::HirExpressionKind::Conversion {
+                    implicit: Some(_),
+                    ..
+                }
+            ) {
+                self.0 += 1;
+            }
+            walk_expr(self, expr);
+        }
+    }
+    for (source, expected) in [
+        (
+            include_str!("../../../corpus/behavior/param-int/generic-widen/main.fab"),
+            None,
+        ),
+        (
+            include_str!(
+                "../../../corpus/behavior/param-int/reject-generic-widen-narrowing/main.fab"
+            ),
+            Some(radix_diagnostics::DiagnosticId::IncompatibleTensorIndex),
+        ),
+        (
+            include_str!("../../../corpus/behavior/param-int/reject-generic-widen-family/main.fab"),
+            Some(radix_diagnostics::DiagnosticId::ExpressionTypeMismatch),
+        ),
+        (
+            include_str!(
+                "../../../corpus/behavior/param-int/reject-generic-widen-unrelated/main.fab"
+            ),
+            Some(radix_diagnostics::DiagnosticId::IncompatibleTensorIndex),
+        ),
+    ] {
+        let source = source
+            .split_once("+++ faber\n")
+            .unwrap()
+            .1
+            .split("\n+++ ")
+            .next()
+            .unwrap();
+        let mut config = PassConfig::for_target(Target::MirClif);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        let fixture = crate::test_support::analyze_source_with_config(source, config);
+        if let Some(id) = expected {
+            assert!(
+                fixture
+                    .result
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.diagnostic_id == Some(id)),
+                "{:?}",
+                fixture.result.diagnostics
+            );
+            assert!(
+                fixture.result.diagnostics.iter().any(|d| d.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::ReturnTypeMismatch))
+            );
+        } else {
+            assert!(fixture.result.success(), "{:?}", fixture.result.diagnostics);
+            assert!(
+                fixture.result.diagnostics.is_empty(),
+                "{:?}",
+                fixture.result.diagnostics
+            );
+            let mut conversions = ImplicitConversions(0);
+            conversions.visit_program(fixture.result.hir.as_ref().unwrap());
+            assert_eq!(conversions.0, 0);
+        }
+    }
+}

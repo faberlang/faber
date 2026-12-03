@@ -82,6 +82,16 @@ fn build_comprehensive_table() -> (TypeTable, Vec<TypeId>) {
         ids.push(t.sized_numeric(Primitive::Float, w));
     }
 
+    let width = t.intern_index(IndexExpr::Param(radix_lexer::Symbol(123)));
+    let next_width = t.intern_index(IndexExpr::Affine {
+        base: width,
+        offset: 1,
+    });
+    ids.push(t.symbolic_signed(width));
+    ids.push(t.symbolic_signed(next_width));
+    ids.push(t.symbolic_unsigned(width));
+    ids.push(t.symbolic_unsigned(next_width));
+
     // ── Sized instans ────────────────────────────────────────────────────
     for p in [
         InstansPrecision::Millis,
@@ -619,4 +629,25 @@ impl TypeName for Type {
             Type::Error => "error",
         }
     }
+}
+
+#[test]
+fn lattice_property_symbolic_integer_widening() {
+    let mut t = TypeTable::new();
+    let w = t.intern_index(IndexExpr::Param(radix_lexer::Symbol(123)));
+    let next = t.intern_index(IndexExpr::Affine { base: w, offset: 1 });
+    let other = t.intern_index(IndexExpr::Param(radix_lexer::Symbol(124)));
+    let sw = t.symbolic_signed(w);
+    let sn = t.symbolic_signed(next);
+    let uw = t.symbolic_unsigned(w);
+    let un = t.symbolic_unsigned(next);
+    let uother = t.symbolic_unsigned(other);
+    assert!(t.is_assignable(uw, un));
+    assert!(t.is_assignable(sw, sn));
+    assert!(t.is_assignable(uw, sn));
+    assert!(!t.is_assignable(un, uw));
+    assert!(!t.is_assignable(uw, sw));
+    assert!(!t.is_assignable(sw, un));
+    assert!(!t.is_assignable(uw, uother));
+    assert!(!t.equals(uw, un));
 }
