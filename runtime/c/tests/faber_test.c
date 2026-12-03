@@ -1209,6 +1209,35 @@ int main(int argc, char **argv) {
                   memcmp(list->items, control->items, sizeof unordered), 0);
     }
 
+    /* Exercise empty and singleton lists, equal keys, and all radix bytes. */
+    {
+        faber_list_i64 *empty = faber_list_i64_new(&arena, 0);
+        const int64_t one[] = {INT64_MIN};
+        faber_list_i64 *single = faber_list_i64_of(&arena, 1, one);
+        int64_t equal[257];
+        int64_t random_values[8193];
+        int64_t expected[8193];
+        uint64_t state = UINT64_C(0x123456789abcdef0);
+        faber_list_i64_sort(empty);
+        faber_list_i64_sort(single);
+        check_int("i64 empty sort", empty->len, 0);
+        check_int("i64 singleton sort", single->items[0], INT64_MIN);
+        for (index = 0; index < 257; index++) equal[index] = -7;
+        faber_list_i64_sort_items(equal, 257);
+        for (index = 0; index < 257; index++) check_int("i64 equal sort", equal[index], -7);
+        for (index = 0; index < 8193; index++) {
+            state = state * UINT64_C(6364136223846793005) + 1;
+            memcpy(&random_values[index], &state, sizeof state);
+        }
+        random_values[0] = INT64_MIN;
+        random_values[1] = INT64_MAX;
+        random_values[2] = INT64_MIN;
+        memcpy(expected, random_values, sizeof expected);
+        qsort(expected, 8193, sizeof *expected, faber_list_i64_compare);
+        faber_list_i64_sort_items(random_values, 8193);
+        check_int("i64 random sort matches qsort", memcmp(random_values, expected, sizeof expected), 0);
+    }
+
     /* `push_all` reserves once and copies in bulk; a spread of a list into
      * itself duplicates the elements instead of walking forever. */
     {

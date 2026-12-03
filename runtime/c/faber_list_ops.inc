@@ -28,46 +28,53 @@ static inline int32_t faber_f32_total_key(float value) {
 #define FABER_LIST_QSORT(LIST, COMPARE)                                                 \
     qsort((LIST)->items, (size_t)(LIST)->len, sizeof *(LIST)->items, COMPARE)
 
-/* Direct comparisons avoid qsort's indirect comparator on hot integer lists.
- * Recurse into the smaller partition so even a bad pivot needs logarithmic stack. */
+/* Stable byte passes on the sign-bit-flipped key give signed ascending order.
+ * Keep insertion sort for tiny slices, where allocating a buffer costs more. */
 static inline void faber_list_i64_sort_items(int64_t *items, int64_t len) {
-    while (len > 16) {
-        int64_t pivot = items[len / 2];
-        int64_t low = 0;
-        int64_t high = len - 1;
-        while (low <= high) {
-            while (items[low] < pivot) {
-                low++;
+    if (len <= 16) {
+        for (int64_t at = 1; at < len; at++) {
+            int64_t item = items[at];
+            int64_t position = at;
+            while (position > 0 && item < items[position - 1]) {
+                items[position] = items[position - 1];
+                position--;
             }
-            while (items[high] > pivot) {
-                high--;
-            }
-            if (low <= high) {
-                int64_t swap = items[low];
-                items[low] = items[high];
-                items[high] = swap;
-                low++;
-                high--;
-            }
+            items[position] = item;
         }
-        if (high + 1 < len - low) {
-            faber_list_i64_sort_items(items, high + 1);
-            items += low;
-            len -= low;
-        } else {
-            faber_list_i64_sort_items(items + low, len - low);
-            len = high + 1;
-        }
+        return;
     }
-    for (int64_t at = 1; at < len; at++) {
-        int64_t item = items[at];
-        int64_t position = at;
-        while (position > 0 && item < items[position - 1]) {
-            items[position] = items[position - 1];
-            position--;
-        }
-        items[position] = item;
+    if ((uint64_t)len > SIZE_MAX / sizeof *items) {
+        faber_trap("collection allocation size overflow");
     }
+    size_t count = (size_t)len;
+    int64_t *buffer = malloc(count * sizeof *buffer);
+    if (buffer == NULL) {
+        faber_trap("out of memory");
+    }
+    int64_t *from = items;
+    int64_t *to = buffer;
+    for (unsigned int pass = 0; pass < 8; pass++) {
+        size_t offsets[256] = {0};
+        unsigned int shift = pass * 8;
+        for (size_t i = 0; i < count; i++) {
+            uint64_t key = (uint64_t)from[i] ^ (UINT64_C(1) << 63);
+            offsets[(key >> shift) & 255]++;
+        }
+        size_t sum = 0;
+        for (size_t bucket = 0; bucket < 256; bucket++) {
+            size_t n = offsets[bucket];
+            offsets[bucket] = sum;
+            sum += n;
+        }
+        for (size_t i = 0; i < count; i++) {
+            uint64_t key = (uint64_t)from[i] ^ (UINT64_C(1) << 63);
+            to[offsets[(key >> shift) & 255]++] = from[i];
+        }
+        int64_t *swap = from;
+        from = to;
+        to = swap;
+    }
+    free(buffer);
 }
 
 #define FABER_LIST_I64_SORT(LIST, COMPARE)                                              \
