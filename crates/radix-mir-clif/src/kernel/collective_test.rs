@@ -85,6 +85,15 @@ fn with_request<T>(
     wide: bool,
     finish: impl FnOnce(&LaneKernelRequest<'_>) -> T,
 ) -> T {
+    with_request_ids_width(probe, wide, NumericWidth::I32, finish)
+}
+
+fn with_request_ids_width<T>(
+    probe: Probe,
+    wide: bool,
+    ids_width: NumericWidth,
+    finish: impl FnOnce(&LaneKernelRequest<'_>) -> T,
+) -> T {
     let span = Span::default();
     let mut types = TypeTable::new();
     let (width, codec) = if wide {
@@ -155,10 +164,10 @@ fn with_request<T>(
         .collect();
     let ids_shape = types.intern_index(IndexExpr::Tuple(ids_axes));
     let gather_ids = MirType::semantic(types.tensor_with_shape(ids_element, ids_shape));
-    // The plain gather probe takes a signed 32-bit id vector (MIR validation
-    // admits i32/u32 ids only).
-    let ids_i32 = types.sized_numeric(Primitive::Int, NumericWidth::I32);
-    let gather_ids_i32 = MirType::semantic(types.tensor_with_shape(ids_i32, ids_shape));
+    // The plain gather probe normally takes i32 ids; alternate widths exercise
+    // the validator before a kernel request can be constructed.
+    let ids_element = types.sized_numeric(Primitive::Int, ids_width);
+    let gather_probe_ids = MirType::semantic(types.tensor_with_shape(ids_element, ids_shape));
     // The row fill operand: rank-one rows of the receiver's last axis, or one
     // rank-zero cell expanding across a rank-one receiver.
     let fill_tensor = if let Probe::FillTensor { scalar_rows, .. } = probe {
@@ -204,7 +213,7 @@ fn with_request<T>(
     let second_ty = match probe {
         Probe::FillTensor { .. } => fill_tensor,
         Probe::GatherBroadcast => gather_ids,
-        Probe::Gather { .. } => gather_ids_i32,
+        Probe::Gather { .. } => gather_probe_ids,
         Probe::BroadcastSelect(
             BroadcastRole::ZeroYes | BroadcastRole::ZeroNo | BroadcastRole::MixedMask,
         ) => point,
@@ -566,7 +575,7 @@ fn with_request<T>(
             source: None,
             name: None,
             params: if let Probe::Gather { exp } = probe {
-                let mut params = vec![param(0, gather_table), param(1, gather_ids_i32)];
+                let mut params = vec![param(0, gather_table), param(1, gather_probe_ids)];
                 if exp {
                     params.push(param(3, tensor));
                 }
@@ -604,7 +613,7 @@ fn with_request<T>(
                     MirLocal {
                         id: MirLocalId(1),
                         name: None,
-                        ty: gather_ids_i32,
+                        ty: gather_probe_ids,
                         mutable: false,
                         span,
                     },
@@ -1124,6 +1133,27 @@ fn fast_loop_blocks(ir: &str) -> Vec<String> {
                 .expect("a fast loop block")
         })
         .collect()
+}
+
+#[test]
+fn gather_rank_two_f32_rejects_64_bit_ids_before_lowering() {
+    for width in [NumericWidth::I64, NumericWidth::U64] {
+        let result = std::panic::catch_unwind(|| {
+            with_request_ids_width(Probe::Gather { exp: false }, false, width, |_| {
+                panic!("64-bit gather ids reached lowering")
+            });
+        });
+        let payload = result.expect_err("64-bit ids must be refused");
+        let message = payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied())
+            .expect("validation panic message");
+        assert!(
+            message.contains("gather ids is not a tensor<i32 | u32, [n]>"),
+            "unexpected refusal for {width:?}: {message}"
+        );
+    }
 }
 
 #[test]
