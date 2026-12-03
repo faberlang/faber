@@ -1277,14 +1277,31 @@ fn bounded_view_store_conversion_aggregate_and_parameter_name() {
             .unwrap(),
         );
         let result = analyze_source_with_config(source, config);
+        let diagnostic = result
+            .diagnostics
+            .iter()
+            .find(|d| d.diagnostic_id == Some(DiagnosticId::RefViewEscapeStore))
+            .unwrap_or_else(|| panic!("{source}: {:?}", result.diagnostics));
         assert!(
-            result.diagnostics.iter().any(|d| d.diagnostic_id
-                == Some(DiagnosticId::RefViewEscapeStore)
-                && d.args
-                    .iter()
-                    .any(|arg| arg.name == "name" && arg.value == "b")),
-            "{source}: {:?}",
-            result.diagnostics
+            diagnostic
+                .args
+                .iter()
+                .any(|arg| arg.name == "name" && arg.value == "b")
+        );
+        assert_eq!(
+            diagnostic.issue(),
+            Some("ref_view_escape_store"),
+            "{source}"
+        );
+        assert_eq!(
+            crate::catalog_semantic::semantic_help_for_id(
+                diagnostic.diagnostic_id,
+                diagnostic.kind,
+                &diagnostic.args,
+            )
+            .as_deref(),
+            Some("keep the view in a local ref binding instead of storing it"),
+            "{source}"
         );
     }
 }

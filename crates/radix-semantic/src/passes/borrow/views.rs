@@ -231,7 +231,8 @@ impl BorrowChecker<'_> {
                     crate::SemanticErrorKind::LifetimeMismatch,
                     expr.span,
                 )
-                .with_arg("name", name),
+                .with_arg("name", name)
+                .with_arg("issue", "ref_view_escape_store"),
             );
         }
     }
