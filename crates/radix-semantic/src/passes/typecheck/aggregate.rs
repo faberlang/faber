@@ -143,7 +143,7 @@ impl TypeChecker<'_> {
                         .named(*name)
                         .optional_slot(field_info.optional);
                     let site = if self.field_equals.contains(&value.id) {
-                        site.compile_time()
+                        site.construction_fact()
                     } else {
                         site
                     };

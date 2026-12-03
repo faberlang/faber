@@ -1254,11 +1254,24 @@ fn f64_value_stored_in_f32_gets_implicit_conversion() {
 fn construction_fields_apply_destination_policy_and_reject_trapping_misfit() {
     let prefix = "genus Arca {\n    sit saturatus<u8> a\n}\n";
     let eq_fold = format!("{prefix}incipit {{\nsit Arca b ← Arca {{ a = 250 + 10 }}\n}}\n");
-    assert!(kinds(&eq_fold).is_empty());
+    assert_id(
+        &eq_fold,
+        radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
+    );
+    let huge =
+        format!("{prefix}incipit {{\nsit Arca b ← Arca {{ a = 18446744073709551616 }}\n}}\n");
+    assert_id(
+        &huge,
+        radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
+    );
     let arrow = format!("{prefix}incipit {{\nsit Arca b ← Arca {{ a ← 250 + 10 }}\n}}\n");
     assert!(kinds(&arrow).contains(&HirStoreKind::Field));
     let fits = format!("{prefix}incipit {{\nsit Arca b ← Arca {{ a = 250 }}\n}}\n");
     assert!(kinds(&fits).is_empty());
+    let runtime = format!(
+        "{prefix}incipit {{\nsit numerus n ← 250 + 10\nsit Arca b ← Arca {{ a = n }}\n}}\n"
+    );
+    assert!(kinds(&runtime).contains(&HirStoreKind::Field));
 
     let trap_prefix = "genus TrappingArca {\n    sit u8 a\n}\n";
     let trap_eq = format!(
@@ -1274,7 +1287,10 @@ fn construction_fields_apply_destination_policy_and_reject_trapping_misfit() {
 fn variant_fields_apply_destination_policy_and_reject_trapping_misfit() {
     let prefix = "discretio Forma {\n    Plena { saturatus<u8> res }\n}\n";
     let eq_fold = format!("{prefix}incipit {{\nsit Forma f ← finge Plena {{ res = 300 }}\n}}\n");
-    assert!(kinds(&eq_fold).is_empty());
+    assert_id(
+        &eq_fold,
+        radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
+    );
     let arrow = format!("{prefix}incipit {{\nsit Forma f ← finge Plena {{ res ← 300 }}\n}}\n");
     assert!(kinds(&arrow).contains(&HirStoreKind::Field));
 
@@ -1290,7 +1306,18 @@ fn variant_fields_apply_destination_policy_and_reject_trapping_misfit() {
 #[test]
 fn record_fields_apply_destination_policy_and_reject_trapping_misfit() {
     let eq_fold = "main {\n let record<x: saturating<u8>> r ← { x = 300 }\n print r\n}\n";
-    assert!(kinds_en(eq_fold).is_empty());
+    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap(),
+    );
+    let result = test_support::analyze_source_with_config(eq_fold, config);
+    assert!(
+        result.diagnostics.iter().any(|d| d.is_error()
+            && d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::StoreConstantOutOfRange)),
+        "{:?}",
+        result.diagnostics
+    );
     let arrow = "main {\n let record<x: saturating<u8>> r ← { x ← 300 }\n print r\n}\n";
     assert!(kinds_en(arrow).contains(&HirStoreKind::Field));
 
@@ -1319,7 +1346,10 @@ fn positional_arguments_remain_policy_stores() {
 #[test]
 fn wrapping_construction_field_applies_policy_to_named_constant() {
     let eq_fold = "fixum numerus N = 300\ngenus Arca {\n sit modulus<u8> a\n}\nincipit {\n sit Arca b ← Arca { a = N }\n}\n";
-    assert!(kinds(eq_fold).is_empty());
+    assert_id(
+        eq_fold,
+        radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
+    );
     let arrow = "fixum numerus N = 300\ngenus Arca {\n sit modulus<u8> a\n}\nincipit {\n sit Arca b ← Arca { a ← N }\n}\n";
     assert!(kinds(arrow).contains(&HirStoreKind::Field));
     let trap = "fixum numerus N = 300\ngenus Arca {\n sit u8 a\n}\nincipit {\n sit Arca b ← Arca { a = N }\n}\n";

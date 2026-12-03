@@ -3193,7 +3193,7 @@ impl TypeChecker<'_> {
                     };
                     let site = StoreSite::new(HirStoreKind::Field).named(*name);
                     let site = if self.field_equals.contains(&value.id) {
-                        site.compile_time()
+                        site.construction_fact()
                     } else {
                         site
                     };

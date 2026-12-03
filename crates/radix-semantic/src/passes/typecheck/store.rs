@@ -53,9 +53,10 @@ pub(super) struct StoreSite {
     /// Span of the expression from which a receiving slot's type was inferred.
     /// `None` means no inference-origin span was supplied; it is independent of `slot`.
     pub(super) inferred_from: Option<radix_lexer::Span>,
-    /// Require a known integer constant to fit even for wrapping/saturating policy.
-    /// This flag does not by itself prove that the expression is a compile-time constant.
+    /// The store is in a compile-time position; this does not prove the value is constant.
     pub(super) compile_time: bool,
+    /// An authored construction fact must fit regardless of integer policy.
+    pub(super) construction_fact: bool,
     /// The receiving slot is a `sponte` parameter or field: it is an optional
     /// target, so an optional value stored into it is not an unwrap.
     pub(super) optional_slot: bool,
@@ -77,6 +78,7 @@ impl StoreSite {
             slot: None,
             inferred_from: None,
             compile_time: false,
+            construction_fact: false,
             optional_slot: false,
             hole_decl: false,
             mutable_hole: false,
@@ -111,10 +113,15 @@ impl StoreSite {
         self
     }
 
-    /// Mark an `=` position: a constant that does not fit is a compile error
-    /// whatever the slot's policy.
+    /// Mark a compile-time store position.
     pub(super) fn compile_time(mut self) -> Self {
         self.compile_time = true;
+        self
+    }
+    /// Mark an authored construction `=` field.
+    pub(super) fn construction_fact(mut self) -> Self {
+        self.compile_time = true;
+        self.construction_fact = true;
         self
     }
 }
@@ -1948,9 +1955,8 @@ impl TypeChecker<'_> {
     /// `None` declines to the ordinary path: no exact value/unique integer target, a fitting
     /// constant not needing a fold, or a big literal whose literal checker owns the refusal.
     /// `Some` means this store was handled, not necessarily accepted: it may carry a diagnostic,
-    /// an implicit node, or a folded literal typed as the slot. Under #5632, compile-time `=`
-    /// and runtime `←` share the same destination store-policy law: trapping/plain rejects
-    /// out-of-range constants while `saturating` clamps and `wrapping` reduces.
+    /// an implicit node, or a folded literal typed as the slot. Construction `=` facts
+    /// must fit; other stores apply the destination policy.
     fn constant_store(
         &mut self,
         expr: &mut HirExpression,
@@ -1972,7 +1978,7 @@ impl TypeChecker<'_> {
                 &expr.kind,
                 HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner) if big_literal(inner)
             );
-        if literal_shaped && !slot.width.is_wide_int() {
+        if literal_shaped && !slot.width.is_wide_int() && !site.construction_fact {
             // A (negated) literal beyond `u64` fits no <=64-bit bounded
             // slot; the literal rule reports it (`number_literal_out_of_range`).
             return None;
@@ -1997,7 +2003,7 @@ impl TypeChecker<'_> {
             }
             return self.fold_word_slot_constant(expr, &exact, slot_int_ty, slot);
         }
-        if slot.family == IntFamily::Plain {
+        if slot.family == IntFamily::Plain || site.construction_fact {
             self.check_const_operand(expr);
             self.errors.push(
                 SemanticError::from_id(
@@ -2011,8 +2017,7 @@ impl TypeChecker<'_> {
             expr.ty = Some(slot_int_ty);
             return Some(slot_int_ty);
         }
-        // `saturating` or `wrapping` slot (compile-time `=` and runtime `←`
-        // share the same destination store-policy law):
+        // `saturating` or `wrapping` slot outside a construction fact:
         // - For compile-time declarations within the `statics` scalar domain
         //   and for source-preserving targets, wrap in an implicit store so
         //   `statics` folds while preserving `statica.authored` and `faber

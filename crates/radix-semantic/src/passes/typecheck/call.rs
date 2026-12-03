@@ -2334,7 +2334,7 @@ impl TypeChecker<'_> {
             if let Some(field_ty) = field_types.get(index).copied() {
                 let site = StoreSite::new(HirStoreKind::Field).named(name);
                 let site = if self.field_equals.contains(&arg.expr.id) {
-                    site.compile_time()
+                    site.construction_fact()
                 } else {
                     site
                 };
