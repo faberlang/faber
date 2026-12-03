@@ -20,5 +20,5 @@ fn abs(f64 value) → f64 {
 }
 
 main {
-    print abs(1.0)
+    let f64 result ← abs(1.0)
 }
