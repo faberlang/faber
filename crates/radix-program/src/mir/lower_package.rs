@@ -1210,6 +1210,26 @@ pub(crate) fn lower_package_units<'a>(
     Ok(merged)
 }
 
+// Restrict source rewrites to linked constants: initializers and defaults must not
+// acquire references to linked functions through the shared source map.
+fn linked_const_path_rewrites(links: &PackageMirLinks) -> HashMap<&PathBuf, HashMap<DefId, DefId>> {
+    let const_members: HashSet<DefId> = links
+        .data_members
+        .iter()
+        .map(|member| member.synthetic)
+        .collect();
+    let mut rewrites: HashMap<&PathBuf, HashMap<DefId, DefId>> = HashMap::new();
+    for ((source_path, def_id), synthetic) in &links.sources {
+        if const_members.contains(synthetic) {
+            rewrites
+                .entry(source_path)
+                .or_default()
+                .insert(*def_id, *synthetic);
+        }
+    }
+    rewrites
+}
+
 /// Inject linked constant bindings into a reader analysis before single-module lowering.
 ///
 /// Every linked member from another source is considered, not just members read by this unit.
@@ -1232,25 +1252,7 @@ fn inject_package_data_members<'a>(
 ) -> Result<(), Vec<Diagnostic>> {
     let others = others.into_iter().collect::<Vec<_>>();
     let mut diagnostics = Vec::new();
-    // Const-to-const references inside linked initializers (`ELEMENTS ← N *
-    // K`) rewrite through the linked-const entries of `links.sources`. The
-    // map keeps only synthetic ids that belong to a transplanted const data
-    // member — `links.sources` also rewrites linked functions, and a const
-    // initializer must not silently reference one of those.
-    let const_members: HashSet<DefId> = links
-        .data_members
-        .iter()
-        .map(|member| member.synthetic)
-        .collect();
-    let mut const_path_rewrites: HashMap<&PathBuf, HashMap<DefId, DefId>> = HashMap::new();
-    for ((source_path, def_id), synthetic) in &links.sources {
-        if const_members.contains(synthetic) {
-            const_path_rewrites
-                .entry(source_path)
-                .or_default()
-                .insert(*def_id, *synthetic);
-        }
-    }
+    let const_path_rewrites = linked_const_path_rewrites(links);
     let no_rewrites = HashMap::new();
     for member in &links.data_members {
         if member.source_path == target_path {
@@ -1372,20 +1374,7 @@ fn imported_function_params_for_caller<'a>(
     targets.sort_by(|((_, lhs_def, lhs_name), _), ((_, rhs_def, rhs_name), _)| {
         (lhs_def.0, lhs_name).cmp(&(rhs_def.0, rhs_name))
     });
-    let const_members: HashSet<DefId> = links
-        .data_members
-        .iter()
-        .map(|member| member.synthetic)
-        .collect();
-    let mut const_path_rewrites: HashMap<&PathBuf, HashMap<DefId, DefId>> = HashMap::new();
-    for ((source_path, def_id), synthetic) in &links.sources {
-        if const_members.contains(synthetic) {
-            const_path_rewrites
-                .entry(source_path)
-                .or_default()
-                .insert(*def_id, *synthetic);
-        }
-    }
+    let const_path_rewrites = linked_const_path_rewrites(links);
     let no_rewrites = HashMap::new();
     let mut parameters = HashMap::new();
     let mut diagnostics = Vec::new();
