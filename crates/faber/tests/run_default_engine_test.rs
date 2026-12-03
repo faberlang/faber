@@ -725,10 +725,7 @@ fn every_interpreter_landing_is_refused_with_its_reason() {
             .find(|line| line.starts_with("error[E0051]"))
             .unwrap_or_else(|| panic!("{name}: the refusal line: {}", result.stderr));
         assert!(refusal.contains(argument), "{name}: {refusal}");
-        assert!(
-            refusal.contains("--device interpreter"),
-            "{name}: {refusal}"
-        );
+        assert_host_guidance(&result.stderr);
     }
 
     let accepted = outcome(faber().args(["run"]).arg(&hello));
@@ -744,6 +741,42 @@ fn every_interpreter_landing_is_refused_with_its_reason() {
     );
 }
 
+/// A real external-call decline must report the gap and guidance for this build.
+#[test]
+fn external_call_refusal_uses_available_interpreter_guidance() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let source = dir.path().join("sink.fab");
+    fs::write(&source, "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"norma:console\"\n\nmain {\n    console.out ⇇ \"hello-sink\\n\"\n}\n").expect("fixture");
+    let result = outcome(faber().args(["run", "--device", "cpu"]).arg(&source));
+    assert_eq!(result.status, Some(69), "{result:?}");
+    assert!(result.stdout.is_empty(), "{result:?}");
+    assert!(result.stderr.starts_with("error[E0051]"), "{result:?}");
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
+    assert!(
+        result.stderr.contains("external definition call"),
+        "{result:?}"
+    );
+    assert_host_guidance(&result.stderr);
+}
+
+fn assert_host_guidance(stderr: &str) {
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
+    if cfg!(feature = "interpreter") {
+        assert!(
+            stderr.contains("pass `--device interpreter` to run on the interpreter"),
+            "{stderr}"
+        );
+    } else {
+        assert!(
+            stderr.contains(
+                "this faber build has no interpreter; rebuild with feature `interpreter`"
+            ),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("--device interpreter"), "{stderr}");
+    }
+}
+
 /// Command strings and the REPL run only on the MIR interpreter, so they run only with
 /// `--device interpreter`; without it they are refused before any source is evaluated.
 #[test]
@@ -752,11 +785,11 @@ fn command_strings_and_the_repl_need_the_reference_device() {
     assert_eq!(refused.status, Some(69), "{refused:?}");
     assert!(refused.stdout.is_empty(), "{refused:?}");
     assert!(
-        refused.stderr.starts_with("error[E0051]")
-            && refused.stderr.contains("--device interpreter"),
+        refused.stderr.starts_with("error[E0051]"),
         "{}",
         refused.stderr
     );
+    assert_host_guidance(&refused.stderr);
     let accepted = outcome(faber().args(["--device", "interpreter", "-c", "print 1"]));
     assert_eq!(accepted.status, Some(0), "{accepted:?}");
     assert_eq!(accepted.stdout, b"1\n");
@@ -1695,7 +1728,7 @@ main {{
             .contains("clif-jit declined the host half of this kernel program"),
         "{result:?}"
     );
-    assert!(result.stderr.contains("--device interpreter"), "{result:?}");
+    assert_host_guidance(&result.stderr);
     assert!(
         host_notes(&result.stderr).is_empty(),
         "an error, not a note"
