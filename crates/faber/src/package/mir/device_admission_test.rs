@@ -11,7 +11,7 @@ fn constructor_abi_refusal_carries_kernel_argument_and_unavailable_class() {
         "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ kernel\n@ public\nfn narrowed(i32 n) → i16 {\n    return n ↦ i16 ⊥ 0\n}\n",
     )
     .expect("write package");
-    let config = Config::default().with_target(Target::MirFmirBinary);
+    let config = Config::default().with_target(Target::MirClif);
 
     let diagnostics = with_lowered_package_mir(&config, &input, |lowered| {
         cpu_proba::open_case_dispatcher(&input, lowered, None)

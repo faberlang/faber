@@ -164,7 +164,7 @@ pub fn test_analysis_seams() -> AnalysisSeams {
 
 // Package-MIR callbacks are absent when the test build omits `package-mir`.
 
-/// Keep the explicitly enumerated MIR targets; otherwise choose binary FMIR.
+/// Keep the explicitly enumerated MIR targets; otherwise choose clif.
 ///
 /// The input path is deliberately ignored: no manifest target is consulted.
 /// This is an allowlist of enum variants, not a compiled-backend availability
@@ -190,9 +190,9 @@ fn test_executed_lane_target(
     ) {
         return Ok(config.target);
     }
-    // Use the image route as the fixture fallback without requiring a manifest
-    // target or selecting an execution backend during analysis.
-    Ok(radix_module::codegen::Target::MirFmirBinary)
+    // Use the host-native route as the fixture fallback without requiring a
+    // manifest target or selecting a device backend during analysis.
+    Ok(radix_module::codegen::Target::MirClif)
 }
 
 /// Construct a resolver with only the caller's optional home configured.

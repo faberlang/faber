@@ -16,8 +16,7 @@ main {
 "#;
 
 fn config() -> radix::module::driver::Config {
-    radix::module::driver::Config::default()
-        .with_target(radix::module::codegen::Target::MirFmirBinary)
+    radix::module::driver::Config::default().with_target(radix::module::codegen::Target::MirClif)
 }
 
 fn entry_for(source: &str) -> (tempfile::TempDir, PathBuf) {

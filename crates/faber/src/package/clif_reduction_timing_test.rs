@@ -15,7 +15,7 @@ fn reduction_phase_timings() {
         .join("../..")
         .join(&case);
     let (config, pack) = crate::package::config_with_locale(
-        radix::module::codegen::Target::MirFmirBinary,
+        radix::module::codegen::Target::MirClif,
         &input,
         None,
         None,

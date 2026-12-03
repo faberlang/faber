@@ -482,7 +482,7 @@ main {
 "#;
 
 fn config() -> Config {
-    Config::default().with_target(radix::module::codegen::Target::MirFmirBinary)
+    Config::default().with_target(radix::module::codegen::Target::MirClif)
 }
 
 fn entry_for(source: &str) -> (tempfile::TempDir, std::path::PathBuf) {

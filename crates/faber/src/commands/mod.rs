@@ -486,7 +486,7 @@ fn cmd_device_kernels(args: &crate::cli::DeviceKernelsArgs) {
     {
         let input = vec![args.input.to_string_lossy().into_owned()];
         let config = single_file_locale_config(&input)
-            .with_target(radix::module::codegen::Target::MirFmirBinary);
+            .with_target(radix::module::codegen::Target::MirStepper);
         match package::device_kernels::inspect(&config, &args.input) {
             Ok(text) => print!("{text}"),
             Err(diagnostics) => {

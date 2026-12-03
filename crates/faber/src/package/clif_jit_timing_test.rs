@@ -9,7 +9,7 @@ fn route_selection_timing_reaches_host_stats() {
     let entry = dir.path().join("main.fab");
     std::fs::write(&entry, "main { print \"hello\" }").expect("write source");
     let config = radix::module::driver::Config::default()
-        .with_target(radix::module::codegen::Target::MirFmirBinary);
+        .with_target(radix::module::codegen::Target::MirClif);
     let route_timing = std::cell::Cell::new(None);
     let wall_started = std::time::Instant::now();
     let result = try_kernel_route(
@@ -97,7 +97,7 @@ kind = "bin"
     .expect("manifest");
     let entry = dir.path().join("src/main.fab");
     let config = radix::module::driver::Config::default()
-        .with_target(radix::module::codegen::Target::MirFmirBinary);
+        .with_target(radix::module::codegen::Target::MirClif);
     let rendering = FailureRendering {
         mode: radix::services::DiagnosticMode::Normal,
         pack: None,

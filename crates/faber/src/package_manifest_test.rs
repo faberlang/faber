@@ -1298,7 +1298,7 @@ provider = "lib-target"
     );
 
     let explicit_lane_err = super::executed_lane_analysis_target(
-        &Config::default().with_target(Target::MirFmir),
+        &Config::default().with_target(Target::MirClif),
         dir.path(),
     )
     .expect_err("an explicit executed target must not hide a manifest error");
@@ -1320,7 +1320,7 @@ provider = "lib-target"
     );
     assert_eq!(
         super::executed_lane_analysis_target(&Config::default(), bare.path()).expect("no manifest"),
-        Target::MirFmirBinary
+        Target::MirClif
     );
 }
 

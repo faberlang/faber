@@ -353,7 +353,7 @@ pub fn cache_dir() -> PathBuf {
 ///
 /// A MIR-backed `config.target` wins; otherwise an existing manifest supplies
 /// its explicit or implicit build target. Only an input without a manifest
-/// falls back to `MirFmirBinary`. A manifest default can therefore select a HIR
+/// falls back to `MirClif`. A manifest default can therefore select a HIR
 /// artifact target: this function resolves policy, not executable capability or
 /// backend availability. The caller must still admit the selected route.
 ///
@@ -374,7 +374,7 @@ pub fn executed_lane_analysis_target(
     }
     match manifest_target {
         Some(target) => Ok(target),
-        None => Ok(Target::MirFmirBinary),
+        None => Ok(Target::MirClif),
     }
 }
 

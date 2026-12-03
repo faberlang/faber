@@ -3100,7 +3100,7 @@ fn simple_loss(
     .expect("write module");
 
     let config = Config {
-        target: radix::module::codegen::Target::MirFmirBinary,
+        target: radix::module::codegen::Target::MirClif,
         ..Config::default()
     };
     let package = analyze_with_faber_seams(&config, &dir).expect("analyze library package");
@@ -3241,7 +3241,7 @@ main {
     .expect("write entry");
 
     let config = radix::module::driver::Config::default()
-        .with_target(radix::module::codegen::Target::MirFmirBinary)
+        .with_target(radix::module::codegen::Target::MirClif)
         .with_library_home(lib_root);
     let mut host = BufferHost::default();
     let result = run_mir_for_faber(&config, &entry, &mut host);
@@ -3334,7 +3334,7 @@ main {
     .expect("write entry");
 
     let config = radix::module::driver::Config::default()
-        .with_target(radix::module::codegen::Target::MirFmirBinary)
+        .with_target(radix::module::codegen::Target::MirClif)
         .with_library_home(lib_root);
     let mut host = BufferHost::default();
     let diagnostics = run_mir_for_faber(&config, &entry, &mut host)
@@ -3440,7 +3440,7 @@ main {
     .expect("write entry");
 
     let config = radix::module::driver::Config::default()
-        .with_target(radix::module::codegen::Target::MirFmirBinary)
+        .with_target(radix::module::codegen::Target::MirClif)
         .with_library_home(lib_root);
     let mut host = BufferHost::default();
     let result = run_mir_for_faber(&config, &entry, &mut host);
@@ -3532,7 +3532,7 @@ fn project_layer(tensor<f32, [2, 2]> x, tensor<f32, [2, 3]> w, tensor<f32, [3]> 
     ];
 
     // 1. Source-built image execution.
-    let config = Config::default().with_target(Target::MirFmirBinary);
+    let config = Config::default().with_target(Target::MirClif);
     let mut host = BufferHost::default();
     let result = run_mir_for_faber(&config, &entry, &mut host);
     assert!(
@@ -3549,7 +3549,7 @@ fn project_layer(tensor<f32, [2, 2]> x, tensor<f32, [2, 3]> w, tensor<f32, [3]> 
 
     // 2. fmir-text image round-trip.
     let image = build_fmir_text_image_for_faber(
-        &Config::default().with_target(Target::MirFmir),
+        &Config::default().with_target(Target::MirClif),
         &entry,
         &[],
     )
@@ -3740,7 +3740,7 @@ main {
     );
 
     let expected = run_mir_ok(
-        &Config::default().with_target(Target::MirFmirBinary),
+        &Config::default().with_target(Target::MirClif),
         &inline_entry,
         "inline MLP oracle",
     );
@@ -3748,7 +3748,7 @@ main {
 
     // 1. Source-built image execution.
     let cross_cfg = Config::default()
-        .with_target(Target::MirFmirBinary)
+        .with_target(Target::MirClif)
         .with_library_home(lib_root);
     let actual = run_mir_ok(&cross_cfg, &entry, "cross-package MLP source run");
     assert_eq!(actual, expected);
@@ -3887,7 +3887,7 @@ main {
     );
 
     let expected = run_mir_ok(
-        &Config::default().with_target(Target::MirFmirBinary),
+        &Config::default().with_target(Target::MirClif),
         &inline_entry,
         "inline generic two-size oracle",
     );
@@ -3895,7 +3895,7 @@ main {
     assert_eq!(expected[0], "3.426667");
 
     let cross_cfg = Config::default()
-        .with_target(Target::MirFmirBinary)
+        .with_target(Target::MirClif)
         .with_library_home(lib_root);
     let actual = run_mir_ok(&cross_cfg, &entry, "cross-package generic two-size AD");
     assert_eq!(actual, expected);
@@ -4035,12 +4035,12 @@ main {
     );
 
     let expected = run_mir_ok(
-        &Config::default().with_target(Target::MirFmirBinary),
+        &Config::default().with_target(Target::MirClif),
         &inline_entry,
         "inline transitive oracle",
     );
     let cross_cfg = Config::default()
-        .with_target(Target::MirFmirBinary)
+        .with_target(Target::MirClif)
         .with_library_home(lib_root);
     let actual = run_mir_ok(&cross_cfg, &entry, "transitive cross-package AD");
     assert_eq!(actual, expected);
@@ -4156,7 +4156,7 @@ fn package_mir_runs_corpus_product_cross_package_ad() {
         .map(str::to_owned)
         .collect();
     let config = Config::default()
-        .with_target(Target::MirFmirBinary)
+        .with_target(Target::MirClif)
         .with_library_home(case_root.join("libhome"));
     let actual = run_mir_ok(&config, &entry, "corpus/product/cross-package-ad");
     assert_eq!(actual, expected);

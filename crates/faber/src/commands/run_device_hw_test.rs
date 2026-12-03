@@ -38,8 +38,7 @@ fn entry_for(name: &str, source: &str) -> PathBuf {
 }
 
 fn config() -> radix::module::driver::Config {
-    radix::module::driver::Config::default()
-        .with_target(radix::module::codegen::Target::MirFmirBinary)
+    radix::module::driver::Config::default().with_target(radix::module::codegen::Target::MirClif)
 }
 
 const MULTI_KERNEL: &str = r#"@ kernel

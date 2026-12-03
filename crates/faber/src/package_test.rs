@@ -251,7 +251,7 @@ fn diagnostic_has_arg(diag: &Diagnostic, name: &'static str, value: impl Into<St
 fn executed_lane_analysis_target_seam_is_single_valued() {
     // TARGETLANE001 / BUG-F585D081: single-valued precedence is explicit
     // MIR-backed config target > manifest target (including its implicit
-    // default) > executed-lane `fmir` only without a manifest. Analysis and
+    // default) > executed-lane `clif` only without a manifest. Analysis and
     // execution must consume the same fact.
     let dir = test_temp_dir("lane-seam");
     fs::create_dir_all(dir.join("src")).expect("src");
@@ -286,11 +286,11 @@ kind = "bin"
     // An explicit MIR-backed config target is authoritative (explicit `-t`).
     assert_eq!(
         super::executed_lane_analysis_target(
-            &Config::default().with_target(Target::MirFmir),
+            &Config::default().with_target(Target::MirClif),
             dir.path()
         )
         .unwrap(),
-        Target::MirFmir,
+        Target::MirClif,
         "explicit MIR-backed target must stay authoritative over the manifest"
     );
 

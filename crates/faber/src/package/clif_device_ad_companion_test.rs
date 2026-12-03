@@ -56,7 +56,7 @@ fn cross_package_ad_case() -> (std::path::PathBuf, Config) {
     let case = root.join("corpus/product/cross-package-ad");
     let entry = case.join("src/main.fab");
     let config = Config::default()
-        .with_target(Target::MirFmirBinary)
+        .with_target(Target::MirClif)
         .with_library_home(case.join("libhome"));
     (entry, config)
 }
