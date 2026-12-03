@@ -68,7 +68,7 @@ nucleum integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia
         varia i32 gradus ← 0
         varia f32 murus ← 0.0
 
-        dum gradus ≺ summa_graduum et murus ≼ 0.0 {
+        itera ∞ dum gradus ≺ summa_graduum et murus ≼ 0.0 {
             sit f32 r ← (x * x + y * y).sqrt()
             sit f32 qr ← ((r - 2.0) * 16.0).maximus(0.0).minimus(32.0)
             sit f32 qz ← ((z + 1.0) * 16.0).maximus(0.0).minimus(32.0)
