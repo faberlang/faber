@@ -176,6 +176,10 @@ fn group_nested_lane_site(body: &HirBlock) -> Option<(Span, &'static str)> {
             if self.0.is_none() && matches!(&expr.kind, HirExpressionKind::Reduction { filum: true, .. }) {
                 self.0 = Some((expr.span, "thread group region containing a nested lane reduction"));
             }
+            // Scans always carry an implicit lane directive in HIR.
+            if self.0.is_none() && matches!(&expr.kind, HirExpressionKind::Scan { .. }) {
+                self.0 = Some((expr.span, "thread group region containing a nested lane scan"));
+            }
             radix_hir::visit::walk_expr(self, expr);
         }
     }

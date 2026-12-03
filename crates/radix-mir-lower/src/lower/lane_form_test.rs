@@ -1557,6 +1557,23 @@ fn group_region_refuses_nested_lane_sites_before_lowering() {
     let empty = HirBlock::simple(Vec::new(), None, span);
     let nested_loop = make_loop(Some(lane), empty.clone());
     let nested_reduction = fixture.reduction(Vec::new(), None);
+    let nested_scan = HirExpression {
+        id: HirId(33),
+        kind: HirExpressionKind::Scan {
+            op: radix_hir::HirReductionOp::Count,
+            total: radix_hir::HirScanTotal::Inclusive,
+            source: Box::new(source.clone()),
+            coordinates: vec![],
+            group: None,
+            group_domain: None,
+            order: radix_hir::HirSortDirection::Ascending,
+            binding: (DefId(93), Symbol(5)),
+            body: empty.clone(),
+        },
+        ty: None,
+        span,
+    };
+    let hidden_scan = make_loop(None, block(nested_scan.clone()));
     let mut ordinary_reduction = nested_reduction.clone();
     if let HirExpressionKind::Reduction { filum, .. } = &mut ordinary_reduction.kind {
         *filum = false;
@@ -1576,6 +1593,14 @@ fn group_region_refuses_nested_lane_sites_before_lowering() {
         (
             nested_reduction,
             "unsupported_mir_lowering_thread_group_region_containing_a_nested_lane_reduction_not_yet",
+        ),
+        (
+            nested_scan,
+            "unsupported_mir_lowering_thread_group_region_containing_a_nested_lane_scan_not_yet",
+        ),
+        (
+            hidden_scan,
+            "unsupported_mir_lowering_thread_group_region_containing_a_nested_lane_scan_not_yet",
         ),
         (
             hidden,
