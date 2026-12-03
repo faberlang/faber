@@ -565,6 +565,34 @@ fn record_gradient_type_makes_unselected_float_leaves_nihil() {
 }
 
 #[test]
+fn record_gradient_type_empty_selection_freezes_all_float_leaves() {
+    let mut f = Fixture::new();
+    let schema = f.schema().expect("model schema");
+    let selection = schema.select(&[], &f.types).expect("empty selection");
+    let gradient = schema
+        .gradient_type(&selection, &mut f.types)
+        .expect("gradient record");
+    let observed = RecordLeafSchema::extract(DefId(300), gradient, &f.types, &f.names)
+        .expect("gradient leaves");
+    assert_eq!(schema.leaves().len(), observed.leaves().len());
+    for (source, output) in schema.leaves().iter().zip(observed.leaves()) {
+        assert_eq!(source.key.path, output.key.path);
+        if source
+            .is_floating(&f.types)
+            .expect("floating classification")
+        {
+            assert!(matches!(
+                f.types.get(output.ty),
+                Type::Primitive(Primitive::None)
+            ));
+            assert!(!f.types.equals(source.ty, output.ty));
+        } else {
+            assert!(f.types.equals(source.ty, output.ty));
+        }
+    }
+}
+
+#[test]
 fn companion_gradient_slot_keeps_differentiates_tensor_only() {
     let mut f = Fixture::new();
     let shape = f.types.intern_index(IndexExpr::Literal(2));
