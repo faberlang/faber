@@ -1819,3 +1819,83 @@ main {
         }
     }
 }
+
+#[test]
+fn generic_same_width_non_byte_list_bits_bitcasts_are_refused() {
+    let en_pack =
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("en pack");
+
+    let cases = [
+        (
+            "u4_to_bits4_list",
+            r#"
+fn cast_list<bits B, unsigned U>(list<U> xs) → list<B> {
+    return xs ↦ list<B>
+}
+main {
+    let list<u4> xs ← [1, 2]
+    let list<bits[4]> ys ← cast_list<bits[4], u4>(xs)
+    print ys
+}
+"#,
+        ),
+        (
+            "bits4_to_bits4_list",
+            r#"
+fn id_bits_list<bits B>(list<B> xs) → list<B> {
+    return xs ↦ list<B>
+}
+main {
+    let list<bits[4]> xs ← []
+    let list<bits[4]> ys ← id_bits_list<bits[4]>(xs)
+    print ys
+}
+"#,
+        ),
+        (
+            "bits4_to_bits4_list_with_via",
+            r#"
+fn id_bits_list_be<bits B>(list<B> xs) → list<B> {
+    return xs ↦ list<B> via be
+}
+main {
+    let list<bits[4]> xs ← []
+    let list<bits[4]> ys ← id_bits_list_be<bits[4]>(xs)
+    print ys
+}
+"#,
+        ),
+    ];
+
+    for (label, source) in cases {
+        let mut config = PassConfig::for_target(Target::MirClif);
+        config.locale_pack = Some(en_pack.clone());
+        let mut fixture = crate::test_support::analyze_source_with_config(source, config);
+        assert!(
+            fixture.success(),
+            "{label}: template analysis failed: {:?}",
+            fixture.diagnostics
+        );
+        let errors = super::specialize_with_options_and_locale(
+            &mut fixture.hir.take().expect("typed HIR"),
+            &fixture.resolver,
+            &mut fixture.radix_lanes.clone(),
+            &mut fixture.types.clone(),
+            &mut fixture.interner.clone(),
+            true,
+            false,
+            true,
+            Some(&en_pack),
+        )
+        .expect_err(label);
+        assert!(
+            errors.iter().any(|err| {
+                matches!(err.kind, SemanticErrorKind::ConversionInvalid)
+                    && err.diagnostic_id
+                        == Some(radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch)
+            }),
+            "{label}: expected BitsConversionWidthMismatch, got {errors:?}"
+        );
+    }
+}

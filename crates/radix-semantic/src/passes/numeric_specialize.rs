@@ -407,7 +407,7 @@ impl InstanceConstantStoreChecker<'_> {
                 };
                 let byte_aligned =
                     matches!(from, 8 | 16 | 32 | 64) && matches!(to, 8 | 16 | 32 | 64);
-                if !byte_aligned && from != to {
+                if !byte_aligned {
                     self.push(
                         SemanticErrorKind::ConversionInvalid,
                         ISSUE_BITS_CONVERSION_WIDTH_MISMATCH,
