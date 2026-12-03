@@ -829,10 +829,24 @@ fn custom_edge_matmul_roots_peer_during_callback_collection() {
 
 #[test]
 fn tensor_rows_roots_peers_during_custom_edge_collection() {
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+    // Collections counter observed at the end of the first `remap` completion,
+    // i.e. inside the callback window of `tensor_rows`.
+    static CALLBACK_AFTER: AtomicU64 = AtomicU64::new(0);
+    static CALLBACK_AFTER_SET: AtomicBool = AtomicBool::new(false);
+
     unsafe extern "C" fn remap(arena: *const Arena, _env: i64, _receiver: i64, _coord: i64) -> i64 {
         // Reenter enough times to force a collection after tensor_rows' initial collection.
         for _ in 0..256 {
             unsafe { super::cells::tensor_empty(arena) };
+        }
+        if !CALLBACK_AFTER_SET.swap(true, Ordering::Relaxed) {
+            // SAFETY: generated code passes its live root arena.
+            let collections = with_bridge(unsafe { &*arena }, |state| {
+                state.tensors.stats().collections
+            });
+            CALLBACK_AFTER.store(collections, Ordering::Relaxed);
         }
         let list = faber_rt_clif::__faber_clif_v1_list_new(arena);
         unsafe { push_cell(&*arena, list, abi::TAG_INT as i32, 0) };
@@ -841,6 +855,9 @@ fn tensor_rows_roots_peers_during_custom_edge_collection() {
 
     unsafe fn run(pointer: *const std::ffi::c_void, custom_gamma: bool) -> i32 {
         let arena = unsafe { &*pointer.cast::<Arena>() };
+        // Each variant (source and gamma) needs a fresh callback window.
+        CALLBACK_AFTER.store(0, Ordering::Relaxed);
+        CALLBACK_AFTER_SET.store(false, Ordering::Relaxed);
         install_host_tensors(
             Vec::new(),
             PathBuf::from("tensor-row-root-test"),
@@ -898,6 +915,16 @@ fn tensor_rows_roots_peers_during_custom_edge_collection() {
             assert_eq!(state.roots.words().count(), 0, "operand frame must close");
             state.tensors.stats().collections
         });
+        assert!(
+            CALLBACK_AFTER_SET.load(Ordering::Relaxed),
+            "remap never ran"
+        );
+        let callback_after = CALLBACK_AFTER.load(Ordering::Relaxed);
+        assert!(
+            callback_after > before,
+            "collection fired inside callback resolution"
+        );
+        assert!(after >= callback_after);
         assert!(after > before, "callback must trigger collection");
         let result = with_bridge(arena, |state| lookup_tensor(arena, state, result));
         let snapshot = result.borrow().clone();
