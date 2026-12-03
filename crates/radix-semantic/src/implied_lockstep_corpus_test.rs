@@ -14,7 +14,11 @@ const LOCKSTEP_CASE: &str =
     include_str!("../../../corpus/reference/concept/range-head-sugar-en/mir-implied-lockstep.fab");
 
 fn parse_case_fixture() -> ParseResult {
-    let source = LOCKSTEP_CASE
+    parse_fixture(LOCKSTEP_CASE)
+}
+
+fn parse_fixture(fixture: &str) -> ParseResult {
+    let source = fixture
         .split_once("+++ faber\n")
         .expect("faber section")
         .1
@@ -23,6 +27,45 @@ fn parse_case_fixture() -> ParseResult {
         .0;
     let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).expect("load en pack");
     parse(lex_with_locale_pack(source, &pack))
+}
+
+#[test]
+fn aligned_versus_product_corpus_preserves_head_structure() {
+    let fixture = include_str!(
+        "../../../corpus/reference/concept/range-head-sugar-en/aligned-versus-product.fab"
+    );
+    let result = parse_fixture(fixture);
+    assert!(result.success(), "case parse errors: {:?}", result.errors);
+    let program = result.program.as_ref().expect("parsed program");
+    let entry = program
+        .statements
+        .iter()
+        .find_map(|stmt| match &stmt.kind {
+            StmtKind::Entry(entry) => Some(entry),
+            _ => None,
+        })
+        .expect("entry");
+    let IfBody::Block(body) = &entry.body else {
+        panic!("entry block")
+    };
+    let loops: Vec<_> = body
+        .statements
+        .iter()
+        .filter_map(|stmt| match &stmt.kind {
+            StmtKind::For(loop_stmt) => Some(loop_stmt),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(loops.len(), 2);
+    assert_eq!(loops[0].clauses.len(), 1);
+    assert_eq!(loops[0].clauses[0].sources.len(), 2);
+    assert_eq!(loops[1].clauses.len(), 2);
+    assert!(
+        loops[1]
+            .clauses
+            .iter()
+            .all(|clause| clause.sources.len() == 1)
+    );
 }
 
 #[test]
