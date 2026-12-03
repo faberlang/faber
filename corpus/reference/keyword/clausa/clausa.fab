@@ -50,18 +50,8 @@ main {
     let (int, int) → int adde ← (int a, int b) → int ∴ a + b
     print adde(3, 4)
     let list<int, size 3> numeri ← [1, 2, 3]
-    mut list<int> duplicati ← empty
-    # predicate closure
-    let (int) → bool paritas ← int x → bool ∴ x % 2 ≡ 0
-    mut list<int> pares ← empty
-
-    for from numeri let n {
-        duplicati.append(duplica(n))
-
-        if paritas(n) {
-            pares.append(n)
-        }
-    }
+    let list<int> duplicati ← numeri.map(int n ∴ n * 2)
+    let list<int> pares ← numeri.filter(int n ∴ n % 2 ≡ 0)
 
     print duplicati.length()
     print duplicati[0]
