@@ -161,6 +161,16 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("index of a non-tensor"));
         };
         let element = *element;
+        // The bridge's runner complex carrier does not preserve narrow display metadata.
+        if matches!(resolve(self.state.input.types, element), Type::Complex(_))
+            && self.state.input.types.complex_float_format(element)
+                != Some(radix_types::FloatFormat::F64)
+        {
+            return Err(crate::lower::decline_not_yet!(
+                "complex_tensor_read",
+                "complex tensor element read"
+            ));
+        }
         // A vector element of dense scalar lanes reads as a fresh list of its lane cells,
         // the register-vector representation; any other element without a dense or
         // packed carrier has no host read.

@@ -82,6 +82,7 @@ mod numeric;
 mod text;
 mod values;
 
+pub use complex::*;
 pub use dynamic::*;
 pub use interval::*;
 pub use list::*;

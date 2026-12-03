@@ -42,3 +42,104 @@ fn b16_tensor_keeps_typed_dense_storage_across_create_store_and_read() {
     // SAFETY: entry obeys the runtime's C ABI and does not retain its arena.
     assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
 }
+
+#[test]
+fn complex_cell_decodes_to_the_runner_complex_value() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live arena to this entry.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("complex-cell-decode-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        // SAFETY: the arena is live for this entry; the pair is the runtime's own layout.
+        let pair = unsafe {
+            faber_rt_clif::__faber_clif_v1_complex_new(arena, 1.5, -2.5, (1 << 16) | (11 << 8) | 52)
+        };
+        let decoded = with_bridge(arena, |state| {
+            cell_value(
+                arena,
+                state,
+                i32::try_from(abi::TAG_COMPLEX).expect("complex tag fits i32"),
+                pair as i64,
+            )
+        });
+        let ok = decoded == Value::Complex(1.5, -2.5);
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        i32::from(!ok)
+    }
+    // SAFETY: entry obeys the runtime's C ABI and does not retain its arena.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
+
+#[test]
+fn complex_f64_tensor_reads_and_flatten_encode_runtime_cells() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live arena to this entry.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("complex-tensor-cell-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let shape = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        let index = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        let complex_tag = abi::TAG_COMPLEX as i32;
+        let pair = faber_rt_clif::__faber_clif_v1_complex_new(
+            arena,
+            1.0000000000000002,
+            -2.5,
+            (1 << 16) | (11 << 8) | 52,
+        );
+        // SAFETY: lists, complex pair, and tensor handles remain live for the entry.
+        unsafe {
+            faber_rt_clif::__faber_clif_v1_list_push(arena, shape, abi::TAG_INT as i32, 2);
+            faber_rt_clif::__faber_clif_v1_list_push(arena, index, abi::TAG_INT as i32, 1);
+            let tensor = tensor_create(
+                arena,
+                complex_tag,
+                pair as i64,
+                shape,
+                device::TENSOR_KIND_CF64,
+            );
+            let other = faber_rt_clif::__faber_clif_v1_complex_new(
+                arena,
+                -3.5,
+                4.25,
+                (1 << 16) | (11 << 8) | 52,
+            );
+            tensor_set(arena, tensor, index, complex_tag, other as i64);
+            let check = |bits: i64, re: f64, im: f64| {
+                let decoded =
+                    with_bridge(arena, |state| cell_value(arena, state, complex_tag, bits));
+                assert_eq!(decoded, Value::Complex(re, im));
+            };
+            check(tensor_get(arena, tensor, index), -3.5, 4.25);
+            check(tensor_get_rank1(arena, tensor, 0), 1.0000000000000002, -2.5);
+            check(tensor_index(arena, tensor, 1), -3.5, 4.25);
+            let optional = tensor_get_opt(arena, tensor, index);
+            let (tag, bits) =
+                faber_rt_clif::optional_cell(optional as *const faber_rt_clif::Present)
+                    .expect("in-range optional read");
+            assert_eq!(tag, complex_tag);
+            check(bits, -3.5, 4.25);
+            let cells = list_cells(arena, tensor_flatten(arena, tensor, complex_tag));
+            assert_eq!(cells.len(), 2);
+            assert_eq!(cells[0].0, complex_tag);
+            assert_eq!(cells[1].0, complex_tag);
+            check(cells[0].1, 1.0000000000000002, -2.5);
+            check(cells[1].1, -3.5, 4.25);
+        }
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
+    // SAFETY: entry obeys the runtime's C ABI and does not retain its arena.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}

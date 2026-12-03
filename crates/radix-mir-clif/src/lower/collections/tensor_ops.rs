@@ -809,6 +809,15 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("tensor math without destination"));
         };
         let kind = self.tensor_result_kind(call)?;
+        if matches!(
+            kind,
+            abi::device::TENSOR_KIND_CF32 | abi::device::TENSOR_KIND_CF64
+        ) {
+            return Err(crate::lower::decline_not_yet!(
+                "complex_tensor_math",
+                "complex tensor math"
+            ));
+        }
         let (tag, bits) = self.tensor_lift_cell(operand, false)?;
         let zero_tag = self.builder.ins().iconst(types::I32, 0);
         let zero_bits = self.builder.ins().iconst(types::I64, 0);
@@ -872,6 +881,26 @@ impl FunctionLower<'_, '_> {
             crate::lower::decline_not_yet!("tensor_lift_operator", "tensor lift operator")
         })?;
         let symbol = tensor_lift_symbol(&call.intrinsic, op_code);
+        let complex_operand = args.iter().try_fold(false, |found, operand| {
+            let ty = self.operand_type(operand)?.semantic_id();
+            let types = self.state.input.types;
+            let element = match resolve(types, ty) {
+                Type::Tensor(element, _) => *element,
+                _ => ty,
+            };
+            Ok::<_, Decline>(found || matches!(resolve(types, element), Type::Complex(_)))
+        })?;
+        if complex_operand
+            && (!matches!(
+                kind,
+                abi::device::TENSOR_KIND_CF32 | abi::device::TENSOR_KIND_CF64
+            ) || !matches!(op_code, 0..=3 | 5))
+        {
+            return Err(crate::lower::decline_not_yet!(
+                "complex_tensor_lift_operator",
+                "complex tensor lift operator"
+            ));
+        }
         let op = self.builder.ins().iconst(types::I64, op_code);
         let kind = self.builder.ins().iconst(types::I64, kind);
         let (left_tag, left_bits) = self.tensor_lift_cell(left, logic)?;
@@ -902,6 +931,15 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("tensor select without destination"));
         };
         let kind = self.tensor_result_kind(call)?;
+        if matches!(
+            kind,
+            abi::device::TENSOR_KIND_CF32 | abi::device::TENSOR_KIND_CF64
+        ) {
+            return Err(crate::lower::decline_not_yet!(
+                "complex_tensor_select",
+                "complex tensor select"
+            ));
+        }
         let (mask_value, mask_rep) = self.scalar(mask)?;
         if mask_rep != Rep::Tensor {
             return Err(Decline::new("tensor select mask"));
@@ -931,7 +969,7 @@ impl FunctionLower<'_, '_> {
     fn tensor_lift_cell(&mut self, operand: &MirOperand, logic: bool) -> Lowered<(Value, Value)> {
         let (value, rep) = self.scalar(operand)?;
         match rep {
-            Rep::Tensor | Rep::Int | Rep::Float => {}
+            Rep::Tensor | Rep::Int | Rep::Float | Rep::Complex => {}
             Rep::Bool if logic => {}
             _ => {
                 return Err(crate::lower::decline_not_yet!(

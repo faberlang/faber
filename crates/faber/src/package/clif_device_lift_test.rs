@@ -648,3 +648,113 @@ fn tensor_map_tanh_keeps_mir_unary_carrier_and_tensor_math_rounds() {
     // SAFETY: entry obeys the runtime ABI and retains no arena pointers.
     assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
 }
+
+#[test]
+fn complex_tensor_lift_bridge_multiplies_divides_and_broadcasts_a_complex_scalar() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies the live arena for this invocation.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("clif-device-lift-complex-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let tensor = with_bridge(arena, |state| {
+            let value = TensorValue::try_contiguous_typed(
+                DenseStorage::from_values_exact(
+                    vec![Value::Complex(1.0, 2.0), Value::Complex(3.0, -1.0)],
+                    None,
+                ),
+                vec![2],
+            )
+            .expect("contiguous tensor");
+            tensor_handle(state, &Rc::new(RefCell::new(value)))
+        });
+        // SAFETY: the arena is live for this entry; the pair is the runtime's own layout.
+        let scalar = unsafe {
+            faber_rt_clif::__faber_clif_v1_complex_new(
+                arena,
+                1.0,
+                1.0,
+                // The lowering's packed format for `f64`: sign, exponent, mantissa bits.
+                (1 << 16) | (11 << 8) | 52,
+            )
+        };
+        let tensor_tag = abi::TAG_TENSOR as i32;
+        let complex_tag = i32::try_from(abi::TAG_COMPLEX).expect("complex tag fits i32");
+        let scalar_bits = scalar as i64;
+        let mut failures = 0;
+        // SAFETY: the arena and tensor handle belong to this installed bridge.
+        unsafe {
+            let quotient = tensor_arithmetic(
+                arena,
+                3,
+                tensor_tag,
+                tensor,
+                complex_tag,
+                scalar_bits,
+                device::TENSOR_KIND_CF64,
+            );
+            let (shape, values, _) = read_tensor_values_and_shape(arena, quotient);
+            if shape != [2] || values != vec![Value::Complex(1.5, 0.5), Value::Complex(1.0, -2.0)] {
+                failures += 1;
+            }
+            let negated =
+                tensor_arithmetic(arena, 5, tensor_tag, tensor, 0, 0, device::TENSOR_KIND_CF64);
+            let (shape, values, _) = read_tensor_values_and_shape(arena, negated);
+            if shape != [2] || values != vec![Value::Complex(-1.0, -2.0), Value::Complex(-3.0, 1.0)]
+            {
+                failures += 1;
+            }
+            let product = tensor_lift(
+                arena,
+                2,
+                tensor_tag,
+                tensor,
+                complex_tag,
+                scalar_bits,
+                device::TENSOR_KIND_CF64,
+            );
+            let (shape, values, kind) = read_tensor_values_and_shape(arena, product);
+            if shape != [2]
+                || kind.is_some()
+                || values != vec![Value::Complex(-1.0, 3.0), Value::Complex(4.0, 2.0)]
+            {
+                failures += 1;
+            }
+            let quotient = tensor_method(
+                arena,
+                3,
+                tensor_tag,
+                tensor,
+                complex_tag,
+                scalar_bits,
+                device::TENSOR_KIND_CF64,
+            );
+            let (shape, values, _) = read_tensor_values_and_shape(arena, quotient);
+            if shape != [2] || values != vec![Value::Complex(1.5, 0.5), Value::Complex(1.0, -2.0)] {
+                failures += 1;
+            }
+            let scale = tensor_method(
+                arena,
+                2,
+                complex_tag,
+                scalar_bits,
+                tensor_tag,
+                tensor,
+                device::TENSOR_KIND_CF64,
+            );
+            let (shape, values, _) = read_tensor_values_and_shape(arena, scale);
+            if shape != [2] || values != vec![Value::Complex(-1.0, 3.0), Value::Complex(4.0, 2.0)] {
+                failures += 1;
+            }
+        }
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        failures
+    }
+    // SAFETY: entry obeys the runtime ABI and retains no arena pointers.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}

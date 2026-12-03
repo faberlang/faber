@@ -42,6 +42,18 @@ impl FunctionLower<'_, '_> {
         args: &[MirOperand],
     ) -> Lowered<()> {
         self.note_byte_list_valor(destination, conversion, args);
+        // A complex tensor's bytes are the element codecs' job, not the dense byte image: the
+        // lift kinds have no byte decoder kind, so the route stays refused by name.
+        if super::complex::complex_tensor_bytes_pair(
+            self.state.input.types,
+            conversion.source_ty.semantic_id(),
+            conversion.target_ty.semantic_id(),
+        ) {
+            return Err(crate::lower::decline_not_yet!(
+                "complex_tensor_bytes",
+                "complex tensor byte conversion"
+            ));
+        }
         // A second operand carries the run-time extents of a byte image read as a tensor.
         // A witness-ended store instead carries its inclusive lo/hi ends as two operands.
         let (argument, shape, witness_bounds) = match args {
@@ -538,16 +550,6 @@ impl FunctionLower<'_, '_> {
             )
         {
             return self.complex_convert(plan, destination, conversion, argument);
-        }
-        if super::complex::complex_tensor_bytes_pair(
-            self.state.input.types,
-            conversion.source_ty.semantic_id(),
-            conversion.target_ty.semantic_id(),
-        ) {
-            return Err(crate::lower::decline_not_yet!(
-                "complex_tensor_bytes",
-                "complex tensor byte conversion"
-            ));
         }
         // An exact `u64` converted to a trapping integer checks its range in full; every other
         // integer operand narrows to the `i64` carrier as it is read.

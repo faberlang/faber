@@ -82,6 +82,17 @@ impl FunctionLower<'_, '_> {
         let kind = tensor_kind_code(self.state.input.types, element).ok_or_else(|| {
             crate::lower::decline_not_yet!("tensor_sum_element", "tensor sum element")
         })?;
+        // A complex cell is one boxed runner value; the bridge's dense sum reads numeric cells
+        // only, so the route declines by name instead of trapping on the first element.
+        if matches!(
+            kind,
+            abi::device::TENSOR_KIND_CF32 | abi::device::TENSOR_KIND_CF64
+        ) {
+            return Err(crate::lower::decline_not_yet!(
+                "complex_tensor_sum",
+                "complex tensor sum"
+            ));
+        }
         let kind = self.builder.ins().iconst(types::I64, kind);
         let bits = self
             .call_runtime(&abi::device::TENSOR_SUM, &[handle, kind])?
@@ -278,6 +289,17 @@ impl FunctionLower<'_, '_> {
     }
 
     fn tensor_cell_list(&mut self, handle: Value, element: TypeId) -> Lowered<Value> {
+        // Runner complex values have no component-width metadata, so only binary64
+        // tensor cells can cross back without losing narrow display semantics.
+        if matches!(resolve(self.state.input.types, element), Type::Complex(_))
+            && self.state.input.types.complex_float_format(element)
+                != Some(radix_types::FloatFormat::F64)
+        {
+            return Err(crate::lower::decline_not_yet!(
+                "complex_tensor_flatten",
+                "complex tensor flatten"
+            ));
+        }
         if Self::element_is_param_decimal(self.state.input.types, element) {
             return Err(crate::lower::decline_not_yet!(
                 "param_decimal_tensor_flat",
@@ -629,6 +651,17 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("tensor get index operand"));
         }
         let element = self.tensor_element_type(receiver)?;
+        // Runner complex values have no component-width metadata, so only binary64
+        // tensor cells can cross back without losing narrow display semantics.
+        if matches!(resolve(self.state.input.types, element), Type::Complex(_))
+            && self.state.input.types.complex_float_format(element)
+                != Some(radix_types::FloatFormat::F64)
+        {
+            return Err(crate::lower::decline_not_yet!(
+                "complex_tensor_read",
+                "complex tensor element read"
+            ));
+        }
         // A vector element reads as a fresh list of its lane cells; only lanes the
         // bridge can carry as dense scalars qualify, and an optional read stays
         // declined.

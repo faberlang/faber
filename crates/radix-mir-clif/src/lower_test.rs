@@ -6821,13 +6821,11 @@ fn complex_tensor_bytes_declines_by_name() {
             is_async: false,
             is_generator: false,
         });
-        let mut entry = program.functions[0].clone();
-        entry.id = MirFunctionId(1);
-        entry.params.clear();
-        entry.return_ty = ty(&types, Primitive::Void);
-        entry.blocks[0].statements.clear();
-        entry.blocks[0].terminator.kind = MirTerminatorKind::Return(None);
-        program.functions.push(entry);
+        // The entry body is the conversion itself: an entry function takes no parameters, so the
+        // operand is its own local and the byte route is exercised in the reachable body.
+        program.functions[0].params.clear();
+        program.functions[0].return_ty = ty(&types, Primitive::Void);
+        program.functions[0].blocks[0].terminator.kind = MirTerminatorKind::Return(None);
         let interner = Interner::new();
         let structs = StructMeta::default();
         let input = ProgramInput {
@@ -6835,13 +6833,13 @@ fn complex_tensor_bytes_declines_by_name() {
             program: &program,
             types: &types,
             interner: &interner,
-            entry: Some(MirFunctionId(1)),
+            entry: Some(MirFunctionId(0)),
             tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
             cli_help: None,
             device: None,
         };
         let error = lower_program(&input).expect_err("complex tensor byte conversion must decline");
-        assert_eq!(error.slug, Some("clif_complex_tensor_carrier_not_yet"));
+        assert_eq!(error.slug, Some("clif_complex_tensor_bytes_not_yet"));
         assert!(!crate::capability::classify_with_types(&program, &types).is_capable());
     }
 }

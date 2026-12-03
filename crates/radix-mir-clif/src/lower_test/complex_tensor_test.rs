@@ -1,9 +1,34 @@
-//! Fail-closed CLIF lowering tests for complex tensor operations before #5166.
+//! CLIF lowering tests for complex tensor edge operations.
 
 use super::*;
 
 #[test]
-fn complex_tensor_glyph_lifts_decline_by_name() {
+fn complex_tensor_kind_refuses_half_width_components() {
+    let mut types = TypeTable::new();
+    for (width, expected) in [
+        (NumericWidth::F16, None),
+        (NumericWidth::BF16, None),
+        (
+            NumericWidth::F32,
+            Some(crate::abi::device::TENSOR_KIND_CF32),
+        ),
+        (
+            NumericWidth::F64,
+            Some(crate::abi::device::TENSOR_KIND_CF64),
+        ),
+    ] {
+        let component = types.sized_numeric(Primitive::Float, width);
+        let complex = types.complex(component);
+        assert_eq!(
+            crate::lower::tensor_kind_code(&types, complex),
+            expected,
+            "{width:?}"
+        );
+    }
+}
+
+#[test]
+fn complex_tensor_glyph_lifts_lower_under_a_complex_kind() {
     let mut types = TypeTable::new();
     let shape = types.intern_index(IndexExpr::Literal(2));
     let float = types.sized_numeric(Primitive::Float, NumericWidth::F64);
@@ -46,26 +71,204 @@ fn complex_tensor_glyph_lifts_decline_by_name() {
             is_async: false,
             is_generator: false,
         });
-        let mut entry = program.functions[0].clone();
-        entry.id = MirFunctionId(1);
-        entry.params.clear();
-        entry.return_ty = ty(&types, Primitive::Void);
-        entry.blocks[0].statements.clear();
-        entry.blocks[0].terminator.kind = MirTerminatorKind::Return(None);
-        program.functions.push(entry);
+        // The entry body is the operation itself: an entry function takes no parameters, so the
+        // operands are its own locals and the bridge call is emitted in the reachable body.
+        program.functions[0].params.clear();
+        program.functions[0].return_ty = ty(&types, Primitive::Void);
+        program.functions[0].blocks[0].terminator.kind = MirTerminatorKind::Return(None);
         let interner = Interner::new();
         let input = ProgramInput {
             structs: &StructMeta::default(),
             program: &program,
             types: &types,
             interner: &interner,
-            entry: Some(MirFunctionId(1)),
+            entry: Some(MirFunctionId(0)),
             tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
             cli_help: None,
             device: None,
         };
-        let error = lower_program(&input).expect_err("complex tensor glyph lift must fail closed");
-        assert_eq!(error.slug, Some("clif_complex_tensor_carrier_not_yet"));
-        assert!(!crate::capability::classify_with_types(&program, &types).is_capable());
+        let object = lower_program(&input).expect("complex tensor glyph lifts lower");
+        assert!(names(&object, crate::abi::device::TENSOR_METHOD.name));
+        assert_eq!(
+            crate::lower::tensor_kind_code(&types, complex),
+            Some(crate::abi::device::TENSOR_KIND_CF64)
+        );
+    }
+}
+
+#[test]
+fn complex_tensor_select_and_unsupported_lift_decline_by_name() {
+    let mut types = TypeTable::new();
+    let float = types.sized_numeric(Primitive::Float, NumericWidth::F64);
+    let complex = types.complex(float);
+    let flag = types.primitive(Primitive::Bool);
+    let extent = types.intern_index(IndexExpr::Literal(2));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![extent]));
+    let tensor = MirType::semantic(types.intern(Type::Tensor(complex, shape)));
+    let mask = MirType::semantic(types.intern(Type::Tensor(flag, shape)));
+    for (op, args, result, slug) in [
+        (
+            MirLiftOp::Select,
+            vec![0, 1, 2],
+            tensor,
+            "clif_complex_tensor_select_not_yet",
+        ),
+        (
+            MirLiftOp::Eq,
+            vec![1, 2],
+            mask,
+            "clif_complex_tensor_lift_operator_not_yet",
+        ),
+    ] {
+        let statement = runtime_call(
+            MirIntrinsic::TensorLift(op),
+            args.into_iter()
+                .map(|i| MirOperand::Place(MirPlace::local(MirLocalId(i))))
+                .collect(),
+            Some(MirPlace::local(MirLocalId(3))),
+            result,
+        );
+        let program = single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![
+                local(0, mask),
+                local(1, tensor),
+                local(2, tensor),
+                local(3, result),
+            ],
+            temps: Vec::new(),
+            statements: vec![statement],
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: ty(&types, Primitive::Void),
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        });
+        let interner = Interner::new();
+        let input = ProgramInput {
+            structs: &StructMeta::default(),
+            program: &program,
+            types: &types,
+            interner: &interner,
+            entry: Some(MirFunctionId(0)),
+            tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            cli_help: None,
+            device: None,
+        };
+        let error = lower_program(&input).expect_err("unsupported complex tensor operation");
+        assert_eq!(error.slug, Some(slug));
+    }
+}
+
+#[test]
+fn narrow_complex_tensor_reads_and_flatten_decline_but_f64_and_real_neighbors_lower() {
+    for width in [NumericWidth::F32, NumericWidth::F64] {
+        for complex_element in [true, false] {
+            let mut types = TypeTable::new();
+            let float = types.sized_numeric(Primitive::Float, width);
+            let element = if complex_element {
+                let complex = types.complex(float);
+                types.intern(Type::Alias(radix_hir::DefId(42), complex))
+            } else {
+                float
+            };
+            let extent = types.intern_index(IndexExpr::Literal(2));
+            let tensor = MirType::semantic(types.intern(Type::Tensor(element, extent)));
+            let scalar = MirType::semantic(element);
+            let list = MirType::semantic(types.array(element));
+            let int = types.primitive(Primitive::Int);
+            let index_list = MirType::semantic(types.array(int));
+            let optional = MirType::semantic(types.intern(Type::Option(element)));
+            for route in 0..4 {
+                let result = match route {
+                    0 => scalar,
+                    1 => optional,
+                    2 => list,
+                    _ => scalar,
+                };
+                let statement = match route {
+                    0 | 1 => runtime_call(
+                        MirIntrinsic::Collection(MirCollectionOp::TensorGet),
+                        vec![
+                            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                            MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                        ],
+                        Some(MirPlace::local(MirLocalId(2))),
+                        result,
+                    ),
+                    2 => runtime_call(
+                        MirIntrinsic::Collection(MirCollectionOp::TensorFlatten),
+                        vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                        Some(MirPlace::local(MirLocalId(2))),
+                        result,
+                    ),
+                    _ => MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(2)),
+                            value: MirValue {
+                                id: MirValueId(0),
+                                kind: MirValueKind::Operand(MirOperand::Place(MirPlace {
+                                    base: MirPlaceBase::Local(MirLocalId(0)),
+                                    projections: vec![MirProjection::Index(MirOperand::Constant(
+                                        MirConstant::Int(0),
+                                    ))],
+                                })),
+                                ty: scalar,
+                                span: sample_span(),
+                            },
+                        },
+                        span: sample_span(),
+                    },
+                };
+                let program = single_function(FunctionShape {
+                    params: Vec::new(),
+                    locals: vec![local(0, tensor), local(1, index_list), local(2, result)],
+                    temps: Vec::new(),
+                    statements: vec![statement],
+                    terminator: MirTerminatorKind::Return(None),
+                    return_ty: ty(&types, Primitive::Void),
+                    error_ty: None,
+                    is_async: false,
+                    is_generator: false,
+                });
+                let interner = Interner::new();
+                let input = ProgramInput {
+                    structs: &StructMeta::default(),
+                    program: &program,
+                    types: &types,
+                    interner: &interner,
+                    entry: Some(MirFunctionId(0)),
+                    tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+                    cli_help: None,
+                    device: None,
+                };
+                let lowered = lower_program(&input);
+                if complex_element && width == NumericWidth::F32 {
+                    let slug = if route == 2 {
+                        "clif_complex_tensor_flatten_not_yet"
+                    } else {
+                        "clif_complex_tensor_read_not_yet"
+                    };
+                    assert_eq!(
+                        lowered.expect_err("complex read must decline").slug,
+                        Some(slug),
+                        "{width:?} route {route}"
+                    );
+                } else {
+                    let object = lowered
+                        .expect("binary64 complex and ordinary float tensor reads still lower");
+                    let symbol = match route {
+                        0 => crate::abi::device::TENSOR_GET.name,
+                        1 => crate::abi::device::TENSOR_GET_OPT.name,
+                        2 => crate::abi::device::TENSOR_FLATTEN.name,
+                        _ => crate::abi::device::TENSOR_INDEX.name,
+                    };
+                    assert!(
+                        names(&object, symbol),
+                        "{width:?} route {route}: missing {symbol}"
+                    );
+                }
+            }
+        }
     }
 }

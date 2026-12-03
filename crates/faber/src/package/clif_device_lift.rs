@@ -2,6 +2,115 @@
 
 use super::*;
 
+/// Complex element kind code's component format, or `None` for every other kind code.
+pub(super) fn complex_kind_format(code: i64) -> Option<radix_types::FloatFormat> {
+    if code == device::TENSOR_KIND_CF32 {
+        Some(radix_types::FloatFormat::F32)
+    } else if code == device::TENSOR_KIND_CF64 {
+        Some(radix_types::FloatFormat::F64)
+    } else {
+        None
+    }
+}
+
+/// One runner value as a complex pair; a real numeric cell broadcasts as its real part.
+fn value_as_complex(arena: &Arena, value: &Value) -> (f64, f64) {
+    match value {
+        Value::Complex(re, im) => (*re, *im),
+        Value::Float(float) => (*float, 0.0),
+        Value::Int(bits) => (*bits as f64, 0.0),
+        Value::UInt(bits) => (*bits as f64, 0.0),
+        _ => trap(arena, "tensor lift element type mismatch"),
+    }
+}
+
+/// One operand's complex series, broadcast when the operand is a scalar cell.
+fn lift_complexes(arena: &Arena, operand: &LiftOperand, count: usize) -> Vec<(f64, f64)> {
+    match operand {
+        LiftOperand::Scalar(value) => vec![value_as_complex(arena, value); count],
+        LiftOperand::Tensor { values, .. } => values
+            .iter()
+            .map(|value| value_as_complex(arena, value))
+            .collect(),
+    }
+}
+
+/// Apply one elementwise complex operator (`0=add..3=div`, `5=neg`) over the two series.
+fn complex_lift_values(
+    left: &[(f64, f64)],
+    right: &[(f64, f64)],
+    op: i64,
+    format: radix_types::FloatFormat,
+) -> Vec<Value> {
+    left.iter()
+        .zip(right)
+        .map(|(left, right)| {
+            let value = match op {
+                0 => radix_types::complex_math::add(*left, *right, format),
+                1 => radix_types::complex_math::sub(*left, *right, format),
+                2 => radix_types::complex_math::mul(*left, *right, format),
+                3 => radix_types::complex_math::div(*left, *right, format),
+                _ => radix_types::complex_math::neg(*left, format),
+            };
+            Value::Complex(value.0, value.1)
+        })
+        .collect()
+}
+
+/// `(handle, op, ...)` -> handle for elementwise complex arithmetic, the boxed path's
+/// counterpart: shapes must agree (or one side broadcasts a scalar), and every finished cell
+/// is the runner's complex value under the declared `.cf32`/`.cf64` kind.
+unsafe fn complex_tensor_lift(
+    arena: &Arena,
+    op: i64,
+    left_tag: i32,
+    left_bits: i64,
+    right_tag: i32,
+    right_bits: i64,
+    format: radix_types::FloatFormat,
+) -> i64 {
+    if !matches!(op, 0..=3 | 5) {
+        trap(arena, "device bridge tensor lift operator");
+    }
+    let _roots = operand_roots(
+        arena,
+        &tagged_roots(&[(left_tag, left_bits), (right_tag, right_bits)]),
+    );
+    let left = lift_operand(arena, left_tag, left_bits);
+    let right = if op == 5 {
+        LiftOperand::Scalar(Value::Complex(0.0, 0.0))
+    } else {
+        lift_operand(arena, right_tag, right_bits)
+    };
+    with_bridge(arena, move |state| {
+        let (left, right) = rank_extend_pair(arena, left, right);
+        let shape = match (&left, &right) {
+            (LiftOperand::Tensor { shape: left, .. }, LiftOperand::Tensor { shape: right, .. }) => {
+                if left != right {
+                    trap(arena, "tensor method shape mismatch");
+                }
+                left.clone()
+            }
+            (LiftOperand::Tensor { shape, .. }, _) | (_, LiftOperand::Tensor { shape, .. }) => {
+                shape.clone()
+            }
+            _ => trap(arena, "tensor method has no tensor operand"),
+        };
+        let count = tensor_shape_element_count(&shape)
+            .unwrap_or_else(|| trap(arena, "tensor method shape is invalid"));
+        let left = lift_complexes(arena, &left, count);
+        let right = lift_complexes(arena, &right, count);
+        let data = complex_lift_values(&left, &right, op, format);
+        let tensor = match tensor_value_kind(data, None, shape, Span::default()) {
+            Ok(Value::Tensor(tensor)) => tensor,
+            Ok(_) => trap(arena, "tensor lift result carrier"),
+            Err(error) => trap(arena, &error.message),
+        };
+        collect_if_due(arena, state, &[left_bits, right_bits]);
+        tensor_handle(state, &tensor)
+    })
+}
+
 /// One bridge lift operand: a broadcast scalar cell, or a tensor's owned logical data.
 enum LiftOperand {
     Scalar(Value),
@@ -1002,6 +1111,14 @@ pub(super) unsafe extern "C" fn tensor_method(
     right_bits: i64,
     kind: i64,
 ) -> i64 {
+    if let Some(format) = complex_kind_format(kind) {
+        // SAFETY: the method's operands obey the identical lift ABI; the arena is live.
+        return unsafe {
+            complex_tensor_lift(
+                &*arena, op, left_tag, left_bits, right_tag, right_bits, format,
+            )
+        };
+    }
     if !matches!(kind, device::DENSE_KIND_F32 | device::DENSE_KIND_F64) {
         // SAFETY: the method's operands obey the identical lift ABI.
         return unsafe {
@@ -1544,6 +1661,14 @@ pub(super) unsafe extern "C" fn tensor_lift(
 ) -> i64 {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
+    if let Some(format) = complex_kind_format(kind) {
+        // SAFETY: the lift operands obey the identical ABI; the arena is live.
+        return unsafe {
+            complex_tensor_lift(
+                arena, op, left_tag, left_bits, right_tag, right_bits, format,
+            )
+        };
+    }
     let kind_code = kind;
     let kind = kind_from_code(arena, kind_code);
     if !matches!(op, 0..=3) || (op == 3 && !matches!(kind, DenseKind::F32 | DenseKind::F64)) {
@@ -1635,6 +1760,14 @@ pub(super) unsafe extern "C" fn tensor_arithmetic(
 ) -> i64 {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
+    if let Some(format) = complex_kind_format(kind) {
+        // SAFETY: the operands use the same lift ABI and the arena is live.
+        return unsafe {
+            complex_tensor_lift(
+                arena, op, left_tag, left_bits, right_tag, right_bits, format,
+            )
+        };
+    }
     let kind_code = kind;
     let kind = kind_from_code(arena, kind_code);
     if !matches!(op, 3..=20) {

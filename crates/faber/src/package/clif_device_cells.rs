@@ -30,6 +30,8 @@ pub(super) fn tensor_kind_from_code(arena: &Arena, code: i64) -> Option<DenseKin
             | device::TENSOR_KIND_BF16
             | device::TENSOR_KIND_TEXT
             | device::TENSOR_KIND_OPT
+            | device::TENSOR_KIND_CF32
+            | device::TENSOR_KIND_CF64
     ) {
         None
     } else {
@@ -324,6 +326,17 @@ pub(super) fn cell_value(arena: &Arena, state: &BridgeState, tag: i32, bits: i64
             Value::Str(radix_mir_values::value::Text::new(read_text_cell(bits)))
         }
         t if t == abi::TAG_TENSOR as i32 => Value::Tensor(lookup_tensor(arena, state, bits)),
+        // A complex cell is the runtime's arena pair; both components read back as binary64.
+        t if t == abi::TAG_COMPLEX as i32 => {
+            // SAFETY: a `TAG_COMPLEX` payload is a live arena pair from the runtime.
+            let handle = bits as *const u8;
+            unsafe {
+                Value::Complex(
+                    faber_rt_clif::__faber_clif_v1_complex_re(arena as *const Arena, handle),
+                    faber_rt_clif::__faber_clif_v1_complex_im(arena as *const Arena, handle),
+                )
+            }
+        }
         t if t == abi::TAG_UNIT as i32 => Value::Unit,
         // An optional cell is the none optional (null bits) or a present box around
         // its inner carrier cell, the same decode the runtime's own display walks.
@@ -452,6 +465,23 @@ fn aggregate_tensor_roots(
             break;
         };
         list = next;
+    }
+}
+
+/// Encode a tensor cell. Complex tensor reads are admitted only for binary64: runner
+/// complex values carry no component width, which the runtime needs for narrow display.
+fn tensor_value_cell(arena: &Arena, state: &mut BridgeState, value: &Value) -> (i32, i64) {
+    if let Value::Complex(re, im) = value {
+        const F64_PACKED_FORMAT: i32 = (1 << 16) | (11 << 8) | 52;
+        let pair = faber_rt_clif::__faber_clif_v1_complex_new(
+            arena as *const Arena,
+            *re,
+            *im,
+            F64_PACKED_FORMAT,
+        );
+        (abi::TAG_COMPLEX as i32, pair as i64)
+    } else {
+        value_cell(arena, state, value)
     }
 }
 
@@ -1184,7 +1214,7 @@ pub(super) unsafe extern "C" fn tensor_flatten(
                 unsafe { push_cell(arena, list, tag, handle as i64) };
                 continue;
             }
-            let (_, bits) = value_cell(arena, state, value);
+            let (_, bits) = tensor_value_cell(arena, state, value);
             // SAFETY: fresh live list handle.
             unsafe { push_cell(arena, list, tag, bits) };
         }
@@ -1286,7 +1316,7 @@ pub(super) unsafe extern "C" fn tensor_get(
     };
     let value = bridge_read(arena, &snapshot, offset);
     with_bridge(arena, |state| match value {
-        Some(value) => value_cell(arena, state, &value).1,
+        Some(value) => tensor_value_cell(arena, state, &value).1,
         None => match snapshot.take_residency_error() {
             Some(error) => fail_run(arena, state, &error),
             None => trap(arena, ERR_ACCIPE_INVALID_INDEX),
@@ -1316,7 +1346,7 @@ pub(super) unsafe extern "C" fn tensor_get_rank1(
     let index = usize::try_from(index).unwrap_or_else(|_| trap(arena, ERR_ACCIPE_INVALID_INDEX));
     let value = bridge_read(arena, &snapshot, index);
     with_bridge(arena, |state| match value {
-        Some(value) => value_cell(arena, state, &value).1,
+        Some(value) => tensor_value_cell(arena, state, &value).1,
         None => match snapshot.take_residency_error() {
             Some(error) => fail_run(arena, state, &error),
             None => trap(arena, ERR_ACCIPE_INVALID_INDEX),
@@ -1339,7 +1369,7 @@ pub(super) unsafe extern "C" fn tensor_index(arena: *const Arena, handle: i64, i
     let snapshot = tensor.borrow().clone();
     let value = bridge_read(arena, &snapshot, index);
     with_bridge(arena, |state| match value {
-        Some(value) => value_cell(arena, state, &value).1,
+        Some(value) => tensor_value_cell(arena, state, &value).1,
         None => match snapshot.take_residency_error() {
             Some(error) => fail_run(arena, state, &error),
             None => trap(arena, ERR_INDEX_OUT_OF_BOUNDS),
@@ -1375,7 +1405,7 @@ pub(super) unsafe extern "C" fn tensor_get_opt(
             }
             return 0;
         };
-        let (tag, bits) = value_cell(arena, state, &value);
+        let (tag, bits) = tensor_value_cell(arena, state, &value);
         faber_rt_clif::__faber_clif_v1_opt_some(arena as *const Arena, tag, bits) as i64
     })
 }

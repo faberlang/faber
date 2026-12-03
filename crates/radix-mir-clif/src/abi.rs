@@ -2674,11 +2674,15 @@ pub mod device {
     pub const TENSOR_KIND_RECORD: i64 = 14;
     /// Boxed, already-rounded F16 float cells; not a typed dense backing or byte decoder kind.
     pub const TENSOR_KIND_F16: i64 = 15;
+    /// Boxed binary32 complex cells (`cf32`), carried as the runner's complex value.
+    pub const TENSOR_KIND_CF32: i64 = 16;
+    /// Boxed binary64 complex cells (`cf64`), carried as the runner's complex value.
+    pub const TENSOR_KIND_CF64: i64 = 17;
 
     /// First packed element-kind code, above every sparse code: the dense and boxed kinds own
-    /// `0..=15`, so no packed code can collide with a sparse member and the sparse admission
+    /// `0..=17`, so no packed code can collide with a sparse member and the sparse admission
     /// table stays untouched.
-    pub const PACKED_KIND_BASE: i64 = 16;
+    pub const PACKED_KIND_BASE: i64 = 18;
 
     /// Packed element-kind code for a non-native bit-packed integer element
     /// (`tensor<uK|iK, …>`): `PACKED_KIND_BASE + 2·bits + signed`. Width and signedness ride
@@ -2729,8 +2733,8 @@ pub mod device {
         }
     }
 
-    /// First packed-float element-kind code, above all dense/boxed (`0..=15`) and packed-integer
-    /// (`16..=143`) codes. Encodes `(sign_bits, exp_bits, mant_bits)` as
+    /// First packed-float element-kind code, above all dense/boxed (`0..=17`) and packed-integer
+    /// (`18..=145`) codes. Encodes `(sign_bits, exp_bits, mant_bits)` as
     /// `PACKED_FLOAT_KIND_BASE + ((s << 10) | (e << 6) | m)`.
     pub const PACKED_FLOAT_KIND_BASE: i64 = 256;
 

@@ -578,9 +578,6 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         // are one dense scalar is also a bridge handle: the storage keeps boxed vectors, as
         // the interpreter's construction does. Sparse tensors use the same scalar-cell
         // carrier as the runner; atomic values keep falling through.
-        Type::Tensor(element, _) if table.complex_component(*element).is_some() => Err(
-            crate::lower::decline_not_yet!("complex_tensor_carrier", "complex tensor carrier"),
-        ),
         Type::Tensor(element, _)
             if tensor_kind_code(table, *element).is_some()
                 || dense_vector_lanes(table, *element).is_some()
@@ -627,6 +624,13 @@ pub(crate) fn dense_vector_lanes(table: &TypeTable, element: TypeId) -> Option<(
 /// F16 or BF16 is F32 or F64 would silently consume the wrong number of bytes.
 pub(crate) fn tensor_kind_code(table: &TypeTable, element: TypeId) -> Option<i64> {
     match resolve(table, element) {
+        // Float-backed complex cells stay boxed, as the runner's complex value; the code names
+        // the component width rather than a dense backing.
+        Type::Complex(_) => match table.complex_float_format(element)? {
+            radix_types::FloatFormat::F32 => Some(abi::device::TENSOR_KIND_CF32),
+            radix_types::FloatFormat::F64 => Some(abi::device::TENSOR_KIND_CF64),
+            _ => None,
+        },
         Type::Primitive(Primitive::String) => Some(abi::device::TENSOR_KIND_TEXT),
         // Signed narrow cells are range-checked at MIR stores; keep the sign-extended
         // integer carrier so reductions can widen every term before accumulating.
