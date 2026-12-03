@@ -1715,9 +1715,33 @@ const TRAP_LITERAL_EXCEPTIONS: &[(&str, &str, &str)] = &[
 ];
 
 // Exact (file, literal, word) triples still in the tree, compared by
-// occurrence count. Genuine non-trap strings only: no Latin trap text is
+// occurrence count. Genuine non-trap strings, and canonical-label projection
+// inputs passed to the trap text module. No unmapped Latin trap text is
 // exempted. See the groups below for the categories.
 const EXCEPTIONS: &[(&str, &str, &str)] = &[
+    // Canonical conversion labels carried by callers and projected to English
+    // by `text::type_word` (verba → words, paginae → pages); two occurrences
+    // each (`type_word` arm + `CALLER_LABELS` row).
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "verba",
+        "verba",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "verba",
+        "verba",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "paginae",
+        "paginae",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "paginae",
+        "paginae",
+    ),
     // Stable leaf runtime wire identifiers, not user-facing trap text.
     ("runtime/go/leaf_fs_path.go", "solum:crea", "crea"),
     ("runtime/go/leaf_fs_path.go", "solum:crea", "crea"),
@@ -1735,8 +1759,9 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "muta",
     ),
     // Exact (file, literal, word) triples still in the tree, compared by
-    // occurrence count. Genuine non-trap strings only: no Latin trap text is
-    // exempted. Categories, in order: contract trap translator tables and
+    // occurrence count. Genuine non-trap strings, and canonical-label
+    // projection inputs to the trap text module. No unmapped Latin trap text
+    // is exempted. Categories, in order: contract trap translator tables and
     // Latin fault-type names; la display tokens emitted in la mode;
     // solum:/processus:/consolum:/machina: wire identifiers, route names, and
     // module paths naming la-named modules; runtime formatter labels; and

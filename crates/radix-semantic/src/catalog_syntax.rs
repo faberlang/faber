@@ -364,12 +364,14 @@ pub fn lex_message(kind: LexErrorKind, args: &[DiagnosticArg]) -> Option<String>
     }
 }
 
-/// Quote a supplied keyword argument, or the Latin spelling when that argument is absent.
+/// Quote a supplied keyword argument, or the English spelling when that argument is absent.
 ///
 /// Empty supplied values remain empty inside quotes. This helper performs no locale lookup;
 /// the pack renderer resolves keyword bindings separately from these direct English messages.
-fn keyword_or_latin(args: &[DiagnosticArg], keyword: &str) -> String {
-    quote_arg(args, keyword).unwrap_or_else(|| format!("'{keyword}'"))
+/// The `english` fallback is the English pack's spelling of the canonical keyword, so
+/// registry-direct renders match the localized render for a pack lacking the row.
+fn keyword_or_english(args: &[DiagnosticArg], keyword: &str, english: &str) -> String {
+    quote_arg(args, keyword).unwrap_or_else(|| format!("'{english}'"))
 }
 
 /// Render optional direct English message text from a parser category and named facts.
@@ -377,8 +379,8 @@ fn keyword_or_latin(args: &[DiagnosticArg], keyword: &str) -> String {
 /// Supply the kind and facts from the same parser finding. Many categories require a recognized
 /// `issue` and its interpolation arguments; others return category-level text without facts.
 /// Argument lookup uses the first exact name match and accepts empty strings without escaping.
-/// Declaration messages use Latin keywords when an explicit keyword argument is absent; this
-/// is not locale selection.
+/// Declaration messages use English keyword spellings when an explicit keyword argument is
+/// absent; this is not locale selection.
 ///
 /// `None` means no message is provided for this input, including missing required facts. The
 /// lexer bridge and parameter-invalid categories always return `None`. A typed lexer bridge
@@ -406,7 +408,7 @@ fn keyword_or_latin(args: &[DiagnosticArg], keyword: &str) -> String {
 /// | `PatternInvalid` without `issue` | Quoted `wildcard` and unquoted `identifier` description. |
 ///
 /// The function/class name/body categories use their `functio` or `genus` fact when present and
-/// otherwise the corresponding Latin spelling. Other interpolation requirements belong to the
+/// otherwise the corresponding English spelling. Other interpolation requirements belong to the
 /// selected issue, not merely to its broad category.
 #[must_use]
 pub fn parse_message(kind: ParseErrorKind, args: &[DiagnosticArg]) -> Option<String> {
@@ -422,19 +424,19 @@ pub fn parse_message(kind: ParseErrorKind, args: &[DiagnosticArg]) -> Option<Str
         ParseErrorKind::AnnotationInvalid => invalid_annotation_message(args),
         ParseErrorKind::FunctionNameAbsent => Some(format!(
             "expected function name after {}",
-            keyword_or_latin(args, "functio")
+            keyword_or_english(args, "functio", "fn")
         )),
         ParseErrorKind::FunctionBodyAbsent => Some(format!(
             "expected function body for {} declaration",
-            keyword_or_latin(args, "functio")
+            keyword_or_english(args, "functio", "fn")
         )),
         ParseErrorKind::ClassNameAbsent => Some(format!(
             "expected class name after {}",
-            keyword_or_latin(args, "genus")
+            keyword_or_english(args, "genus", "class")
         )),
         ParseErrorKind::ClassBodyAbsent => Some(format!(
             "expected class body after {} declaration",
-            keyword_or_latin(args, "genus")
+            keyword_or_english(args, "genus", "class")
         )),
         ParseErrorKind::ParameterInvalid => invalid_parameter_message(args),
         ParseErrorKind::TypeParameterInvalid => invalid_type_parameter_message(args),
@@ -479,13 +481,13 @@ pub fn parse_message(kind: ParseErrorKind, args: &[DiagnosticArg]) -> Option<Str
 /// Supply the kind and named facts from the same parser finding. `Some` owns help for a
 /// supported category/issue; `None` means no help arm or a missing required fact, not that the
 /// finding is invalid. The first duplicate name wins, empty values count as present, and
-/// interpolated values are not escaped. Some declaration keywords fall back to Latin, not to
-/// a selected reader locale.
+/// interpolated values are not escaped. Some declaration keywords fall back to the English
+/// pack's spelling, not to a selected reader locale.
 ///
 /// This lookup does not merge [`parse_spec`]'s generic help, render a message, emit diagnostics,
 /// or consult a locale pack. In particular, message availability does not imply help
 /// availability, and an unknown statement/pattern issue does not use the issue-less fallback.
-/// For example, a function-body message can use its Latin keyword fallback, while its help
+/// For example, a function-body message can use its English keyword fallback, while its help
 /// requires a `block` fact. A caller wanting generic spec help after `None` must select it
 /// explicitly; this function never makes that policy decision.
 /// Look up parse help using the typed [`DiagnosticId`].
@@ -520,7 +522,7 @@ pub fn parse_help(kind: ParseErrorKind, args: &[DiagnosticArg]) -> Option<String
         ParseErrorKind::Unexpected => unexpected_help(args),
         ParseErrorKind::AnnotationInvalid => invalid_annotation_help(args),
         ParseErrorKind::FunctionNameAbsent => {
-            let functio = keyword_or_latin(args, "functio");
+            let functio = keyword_or_english(args, "functio", "fn");
             Some(format!("add a function name after {functio}"))
         }
         ParseErrorKind::FunctionBodyAbsent => {
@@ -528,11 +530,11 @@ pub fn parse_help(kind: ParseErrorKind, args: &[DiagnosticArg]) -> Option<String
             Some(format!("add a {block} to the function declaration"))
         }
         ParseErrorKind::ClassNameAbsent => {
-            let genus = keyword_or_latin(args, "genus");
+            let genus = keyword_or_english(args, "genus", "class");
             Some(format!("add a class name after {genus}"))
         }
         ParseErrorKind::ClassBodyAbsent => {
-            let genus = keyword_or_latin(args, "genus");
+            let genus = keyword_or_english(args, "genus", "class");
             Some(format!("add a block after the {genus} declaration header"))
         }
         ParseErrorKind::ParameterInvalid => invalid_parameter_help(args),
@@ -594,7 +596,7 @@ fn invalid_statement_message(args: &[DiagnosticArg]) -> Option<String> {
     }
     let statement = arg_value(args, "statement")?;
     match statement {
-        "ad" => Some("ad is only valid in expression position".to_owned()),
+        "ad" => Some("call is only valid in expression position".to_owned()),
         _ => quote_arg(args, "statement")
             .map(|statement| format!("{statement} is not a valid statement form")),
     }

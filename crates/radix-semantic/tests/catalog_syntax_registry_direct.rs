@@ -143,3 +143,76 @@ fn retired_fragment_diagnostic_names_both_alternatives() {
         Some("use `kernel` for a dispatchable entry or `fn` for a shared helper")
     );
 }
+
+#[test]
+fn declaration_keyword_fallbacks_render_english_without_the_argument() {
+    // The parser passes no `functio`/`genus` argument on these arms, so the
+    // direct-English fallback is the reachable registry-direct render. It
+    // spells the English pack's keyword, not the canonical Latin label.
+    let functio = &args(&[]);
+    assert_eq!(
+        parse_message(ParseErrorKind::FunctionNameAbsent, functio).as_deref(),
+        Some("expected function name after 'fn'")
+    );
+    assert_eq!(
+        parse_message(ParseErrorKind::FunctionBodyAbsent, functio).as_deref(),
+        Some("expected function body for 'fn' declaration")
+    );
+    assert_eq!(
+        radix_semantic::catalog_syntax::parse_help(ParseErrorKind::FunctionNameAbsent, functio)
+            .as_deref(),
+        Some("add a function name after 'fn'")
+    );
+    assert_eq!(
+        parse_message(ParseErrorKind::ClassNameAbsent, functio).as_deref(),
+        Some("expected class name after 'class'")
+    );
+    assert_eq!(
+        parse_message(ParseErrorKind::ClassBodyAbsent, functio).as_deref(),
+        Some("expected class body after 'class' declaration")
+    );
+    assert_eq!(
+        radix_semantic::catalog_syntax::parse_help(ParseErrorKind::ClassNameAbsent, functio)
+            .as_deref(),
+        Some("add a class name after 'class'")
+    );
+    assert_eq!(
+        radix_semantic::catalog_syntax::parse_help(ParseErrorKind::ClassBodyAbsent, functio)
+            .as_deref(),
+        Some("add a block after the 'class' declaration header")
+    );
+}
+
+#[test]
+fn declaration_keyword_argument_still_wins_over_the_english_fallback() {
+    let supplied = &args(&[("functio", "functio"), ("genus", "genus")]);
+    assert_eq!(
+        parse_message(ParseErrorKind::FunctionNameAbsent, supplied).as_deref(),
+        Some("expected function name after 'functio'")
+    );
+    assert_eq!(
+        parse_message(ParseErrorKind::ClassNameAbsent, supplied).as_deref(),
+        Some("expected class name after 'genus'")
+    );
+}
+
+#[test]
+fn statement_ad_fallback_renders_english_with_identity_preserved() {
+    // Registry-direct render of the issue-less StatementInvalid `ad` arm.
+    let ad = &args(&[("statement", "ad")]);
+    assert_eq!(
+        parse_message(ParseErrorKind::StatementInvalid, ad).as_deref(),
+        Some("call is only valid in expression position")
+    );
+    // The pack row for the same identity (E0358) spells the same English;
+    // the parser keeps `statement="ad"` and `DiagnosticId::AdExpressionOnly`
+    // (identity pinned in radix-parser's mod_test).
+    let with_issue = &args(&[
+        ("statement", "ad"),
+        ("issue", "discerne_subject_comma_retired"),
+    ]);
+    assert_eq!(
+        parse_message(ParseErrorKind::StatementInvalid, with_issue).as_deref(),
+        Some("a comma no longer separates match subjects; separate them with 'with'")
+    );
+}

@@ -6,14 +6,14 @@ mixed_pair_identifiers_public_floor = 84
 # declaration; that adds one rowless-Latin identifier to the repository-wide Rust scan.
 rowless_latin_identifiers = 220
 rowless_latin_identifiers_public_floor = 143
-# Reviewed short-stem `ad` debt: locale/en/pack.toml lines 2012, 2172, 2173,
+# Reviewed short-stem `ad` debt: locale/en/pack.toml lines 2172, 2173,
 # 3883, 3891, 6892, 6940. Line 6892 is the English acronym AD, a counted
 # false positive. Remediation tracked by Seam 2 epic #6223.
-en_message_strings = 7
+en_message_strings = 6
 # Rust-built lexer/parser message text (catalog_syntax.rs, NAMING R3.4) is held
-# to the same rule. Reviewed `ad` debt: lines 597, 872, 982, 1041, 1357,
+# to the same rule. Reviewed `ad` debt: lines 872, 982, 1041, 1357,
 # 1428; remediation tracked by Seam 2 epic #6223.
-rust_catalog_syntax_strings = 6
+rust_catalog_syntax_strings = 5
 # The en explain text (corpus/reference exempla summary/syntax/prose and legacy
 # redirect messages) is scanned after the reader projection, so bare Latin that
 # `faber explain` would render is what counts.
@@ -22,10 +22,10 @@ en_explain_strings = 0
 # type, or intrinsic string literals (ordinary and raw strings) across English
 # Zone crates (`crates/*` excluding `radix-lexer`), except the separately
 # counted zone_latin_boundary_literals files.
-zone_latin_string_literals = 1637
-# Exact public-export count measured on the exported tree, which omits
-# private backend crates; it is lower than the private ceiling.
-zone_latin_string_literals_public = 714
+zone_latin_string_literals = 1647
+# Public baseline 718 plus eight composite labels in exported files (see
+# 2026-12-02-remediation-slice-1.tsv); the export scan must verify this delta.
+zone_latin_string_literals_public = 726
 # Seam 2: Latin words embedded inside otherwise-English string literals in
 # English Zone production Rust. Stems are canonical Latin spellings that are a
 # single word of at least five characters, excluding the product name `proba`.

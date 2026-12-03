@@ -250,10 +250,28 @@ not evidence that an entire source file should be exempt. A third table,
 [`2026-11-30-conversion-traps.tsv`](../../../crates/radix-hygiene/audits/2026-11-30-conversion-traps.tsv),
 classifies 123 conversion-path occurrences: 116 inputs to the diagnostic
 projection, one stable fault identity, and six unlocalized outputs. In the six,
-`type_word` passes the canonical `verba` or `paginae` through unchanged, so the
-trap can render those words instead of English `words` or `pages`. The scanner
-also misses the composite literal `ranged lista`, showing why these totals do
-not prove complete coverage.
+`type_word` passed the canonical `verba` or `paginae` through unchanged, so the
+trap could render those words instead of English `words` or `pages`. The
+2026-12-02 remediation slice
+([`2026-12-02-remediation-slice-1.tsv`](../../../crates/radix-hygiene/audits/2026-12-02-remediation-slice-1.tsv))
+repaired them: `type_word` now maps `verba` → `words` and `paginae` → `pages`,
+`CALLER_LABELS` carries both, and `corpus/behavior/words/trap-list-to-words-text`
+and `corpus/behavior/pages/trap-list-to-pages-text` pin the English renders
+end to end. The same slice widened the scanner to composite literals of at most
+two tokens whose trailing token is an la-only `[types]` spelling (the label
+shape `"ranged lista"`); the six `ranged lista` projection sites and two
+`faber perf` `"geomean ratio"` report labels it exposed are classified in the
+slice table. These eight occurrences also remain in the independent fragment
+ratchet; the private raw-literal count rose by eight, and the same public delta
+is derived from the export path policy pending an export scan. Composite
+literals ending in an la-only *keyword* spelling stay
+uncounted by that rule (for example `opaque genus`-shaped strings whose final
+word is a keyword row), a recorded boundary rather than a silently narrowed
+one. The slice also removed the dead `binop_to_rust` `intra`/`inter` token arms
+in `radix-hir-rust` (membership routes to dedicated emitters before the token
+map) and recorded the four stale `reads_list_end` `intrinsic-dispatch-leak`
+rows as fixed upstream by the typed `IntrinsicId::from_canonical_key`
+predicate.
 
 [`2026-11-30-dispatch-and-diagnostics.tsv`](../../../crates/radix-hygiene/audits/2026-11-30-dispatch-and-diagnostics.tsv)
 classifies 176 more occurrences: 155 intrinsic-dispatch leaks, 12 Python

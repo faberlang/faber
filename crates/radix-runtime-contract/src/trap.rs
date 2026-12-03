@@ -93,7 +93,8 @@ pub fn trap_line_with_code(code: &str, text: &str) -> String {
 /// no route may reword, re-case, or append to one.
 pub mod text {
     /// Translate Faber scalar type labels into the English words used in traps.
-    /// Unknown labels are already caller-owned English and pass through unchanged.
+    /// Known canonical labels project to English; unknown labels are
+    /// caller-owned English and pass through unchanged.
     #[must_use]
     pub fn type_word(label: &str) -> &str {
         match label {
@@ -106,6 +107,8 @@ pub mod text {
             "decimal" => "decimal",
             "valor" => "value",
             "lista" => "list",
+            "verba" => "words",
+            "paginae" => "pages",
             "ranged lista" => "ranged list",
             "tabula" => "map",
             "genus" => "record",
@@ -133,6 +136,7 @@ pub mod text {
         "matrix",
         "nihil",
         "numerus",
+        "paginae",
         "ranged lista",
         "sermo",
         "tabula",
@@ -141,6 +145,7 @@ pub mod text {
         "textus",
         "valor",
         "vector",
+        "verba",
     ];
 
     /// A value that cannot be converted `from` one type `to` another.

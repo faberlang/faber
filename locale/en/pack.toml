@@ -2009,7 +2009,7 @@ message = "invalid statement"
 help = "use a valid statement form"
 
 [diagnostics.E0358]
-message = "ad is only valid in expression position"
+message = "call is only valid in expression position"
 help = "use {replacement}"
 
 [diagnostics.E0359]

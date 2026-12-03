@@ -194,6 +194,8 @@ fn scalar_type_words_and_conversion_messages_are_english() {
         ("decimal", "decimal"),
         ("valor", "value"),
         ("lista", "list"),
+        ("verba", "words"),
+        ("paginae", "pages"),
         ("tabula", "map"),
         ("genus", "record"),
         ("nihil", "none"),
@@ -208,6 +210,18 @@ fn scalar_type_words_and_conversion_messages_are_english() {
     for label in ["matrix", "bounded ascii", "bits", "target"] {
         assert_eq!(super::text::type_word(label), label);
     }
+    assert_eq!(
+        super::text::conversion_failed("lista", "verba"),
+        "list to words conversion failed"
+    );
+    assert_eq!(
+        super::text::conversion_failed("textus", "verba"),
+        "text to words conversion failed"
+    );
+    assert_eq!(
+        super::text::conversion_failed("lista", "paginae"),
+        "list to pages conversion failed"
+    );
     assert_eq!(
         super::text::conversion_out_of_range("numerus", "numerus"),
         "integer conversion out of range"
@@ -225,7 +239,7 @@ fn conversion_caller_labels_render_without_latin_scalar_words() {
         ] {
             for latin in [
                 "numerus", "fractus", "textus", "bivalens", "instans", "littera", "valor", "lista",
-                "tabula", "genus", "sermo", "nihil",
+                "tabula", "genus", "sermo", "nihil", "verba", "paginae",
             ] {
                 assert!(!rendered.contains(latin), "{label:?} rendered {rendered:?}");
             }

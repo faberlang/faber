@@ -46,20 +46,43 @@ fn boundary_role(path: &str) -> Option<&'static str> {
         .map(|(_, role)| *role)
 }
 
-fn count_zone_latin_exact_matches(
+fn count_zone_latin_inventory_matches(
     source: &str,
     path: &str,
     vocab: &BTreeSet<String>,
+    types: &BTreeSet<String>,
 ) -> (usize, usize) {
     let count = rust_string_literals_with_spans(source)
         .iter()
-        .filter(|(_, literal, _, _)| vocab.contains(literal))
+        .filter(|(_, literal, _, _)| seam2_inventory_literal(literal, vocab, types))
         .count();
     if boundary_role(path).is_some() {
         (0, count)
     } else {
         (count, 0)
     }
+}
+
+// Composite labels are restricted to two tokens ending in a distinct Latin type.
+fn seam2_inventory_literal(
+    literal: &str,
+    vocab: &BTreeSet<String>,
+    types: &BTreeSet<String>,
+) -> bool {
+    if vocab.contains(literal) {
+        return true;
+    }
+    let mut parts = literal.split_whitespace();
+    matches!((parts.next(), parts.next(), parts.next()), (Some(_), Some(last), None) if types.contains(last))
+}
+
+fn seam2_latin_types(root: &Path, la_only: &BTreeSet<String>) -> BTreeSet<String> {
+    pack_rows(&root.join("locale/la/pack.toml"))
+        .into_iter()
+        .filter_map(|(section, _, spelling)| {
+            (section == "types" && la_only.contains(&spelling)).then_some(spelling)
+        })
+        .collect()
 }
 
 /// Latin words that are also product or compatibility names, so a fragment
@@ -458,6 +481,47 @@ fn seam2_raw_string_scanner_matches_exact_latin_literals_only() {
 }
 
 #[test]
+fn seam2_composite_literal_rule_flags_label_shapes() {
+    let root = workspace_root();
+    let (la_only, _) = seam2_vocab(&root);
+    let types = seam2_latin_types(&root, &la_only);
+    let stems = seam2_literal_fragment_stems(&la_only);
+    assert!(literal_contains_latin_word("ranged lista", &stems));
+    assert!(literal_contains_latin_word(
+        "sermo host call after the banner",
+        &stems
+    ));
+    assert!(literal_contains_latin_word("…a genus variable", &stems));
+    assert!(literal_contains_latin_word(
+        "args must be lista<textus>",
+        &stems
+    ));
+    assert!(!literal_contains_latin_word("list", &stems));
+    let source = r#"let a = "ranged lista"; let b = "geomean ratio";
+        let c = "genus parameter binding"; let d = "args must be lista<textus>";
+        let e = "sermo host call"; let f = "opaque genus"; let g = "lista";"#;
+    let hits: Vec<_> = rust_string_literals(source)
+        .into_iter()
+        .map(|(_, literal)| literal)
+        .filter(|literal| seam2_inventory_literal(literal, &la_only, &types))
+        .collect();
+    assert_eq!(hits, ["ranged lista", "geomean ratio", "lista"]);
+    assert_eq!(
+        count_zone_latin_inventory_matches(source, "crates/example/src/lib.rs", &la_only, &types),
+        (3, 0)
+    );
+    assert_eq!(
+        count_zone_latin_inventory_matches(
+            source,
+            "crates/radix-semantic/src/locale.rs",
+            &la_only,
+            &types
+        ),
+        (0, 3)
+    );
+}
+
+#[test]
 fn seam2_mixed_enum_detector_flags_mixed_and_ignores_uniform_enums() {
     let root = workspace_root();
     let (la_only, en_only) = seam2_vocab(&root);
@@ -608,13 +672,16 @@ fn seam2_boundary_counts_and_export_ratchet() {
     let vocab = BTreeSet::from(["lista".to_owned()]);
     let source = r#"let x = "lista"; let y = "other";"#;
     let path = "crates/radix-semantic/src/catalog_syntax.rs";
-    assert_eq!(count_zone_latin_exact_matches(source, path, &vocab), (0, 1));
+    assert_eq!(
+        count_zone_latin_inventory_matches(source, path, &vocab, &vocab),
+        (0, 1)
+    );
     assert_eq!(
         literal_inventory_category(boundary_role(path), ""),
         "literal-boundary-catalog"
     );
     assert_eq!(
-        count_zone_latin_exact_matches(source, "crates/example/src/lib.rs", &vocab),
+        count_zone_latin_inventory_matches(source, "crates/example/src/lib.rs", &vocab, &vocab),
         (1, 0)
     );
     assert_eq!(
@@ -711,6 +778,7 @@ fn seam2_gates_publish_exact_private_and_public_budgets() {
 fn english_zone_latin_string_literals_follow_seam2_ratchet() {
     let root = workspace_root();
     let (la_only, _) = seam2_vocab(&root);
+    let types = seam2_latin_types(&root, &la_only);
     let files = collect_english_zone_production_rust_files(&root);
     assert!(
         !files.is_empty(),
@@ -730,7 +798,7 @@ fn english_zone_latin_string_literals_follow_seam2_ratchet() {
             let mut occurrences = BTreeMap::new();
             let categories = literal_occurrence_categories(&source, &spans, boundary_role(&rel));
             for ((line, literal, _, _), category) in spans.iter().zip(categories) {
-                if la_only.contains(literal) {
+                if seam2_inventory_literal(literal, &la_only, &types) {
                     let ordinal = occurrences
                         .entry((*line, literal.as_str()))
                         .or_insert(0_usize);
@@ -739,7 +807,8 @@ fn english_zone_latin_string_literals_follow_seam2_ratchet() {
                 }
             }
         }
-        let (count, boundary_count) = count_zone_latin_exact_matches(&source, &rel, &la_only);
+        let (count, boundary_count) =
+            count_zone_latin_inventory_matches(&source, &rel, &la_only, &types);
         boundary_observed += boundary_count;
         if count > 0 {
             observed += count;
