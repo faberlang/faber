@@ -87,3 +87,13 @@ fn resolved_generic_call_fallback_prefers_earliest_recorded_contained_row() {
         Some(&rows[1])
     );
 }
+
+#[test]
+fn hir_id_serialization_preserves_unit_local_identity() {
+    let ids = [crate::HirId(0), crate::HirId(42), crate::HirId(u32::MAX)];
+    let encoded = serde_json::to_string(&ids).unwrap();
+    assert_eq!(encoded, "[0,42,4294967295]");
+    let decoded: Vec<crate::HirId> = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(decoded, ids);
+    assert_ne!(decoded[0], decoded[1]);
+}

@@ -19,6 +19,19 @@
 //! panic on invalid ones. There is no file/process I/O here; per-table interning and memoized
 //! queries can allocate or mutate local state. Public re-exports below identify each owner.
 
+/// Stable identity for an annotatable HIR node.
+///
+/// Analysis tables use this ID to attach type facts, flow facts, and diagnostics
+/// to statements and expressions without making those facts fields on every HIR
+/// variant.
+///
+/// IDs come from one per-unit counter during AST-to-HIR lowering, and an
+/// analysis that rewrites a node keeps its ID so existing tables stay valid.
+/// A few synthesized nodes use sentinel values near `u32::MAX` (see
+/// `HirLocal::await_store_init`), which the lowering counter never reaches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct HirId(pub u32);
+
 /// Exact large-integer literal parsing and the shared bignum re-export.
 pub mod big_literal;
 mod capability;

@@ -116,17 +116,7 @@ pub struct HirShapedConversionAssign {
 pub use radix_types::DefId;
 
 /// Stable identity for an annotatable HIR node.
-///
-/// Analysis tables use this ID to attach type facts, flow facts, and diagnostics
-/// to statements and expressions without making those facts fields on every HIR
-/// variant.
-///
-/// IDs come from one per-unit counter during AST-to-HIR lowering, and an
-/// analysis that rewrites a node keeps its ID so existing tables stay valid.
-/// A few synthesized nodes use sentinel values near `u32::MAX` (see
-/// [`HirLocal::await_store_init`]), which the lowering counter never reaches.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct HirId(pub u32);
+pub use radix_types::HirId;
 
 // ---------------------------------------------------------------------------
 // Program and library surface

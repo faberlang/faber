@@ -470,3 +470,12 @@ fn width_constant_rewrite_preserves_values_and_identity() {
     };
     assert_eq!(value.to_bits(), 0x7ff8_0000_0000_0000);
 }
+
+#[test]
+fn hir_id_reexport_is_the_shared_identity() {
+    let from_hir = super::HirId(42);
+    let from_types: radix_types::HirId = from_hir;
+    assert_eq!(serde_json::to_string(&from_types).unwrap(), "42");
+    let decoded: super::HirId = serde_json::from_str("42").unwrap();
+    assert_eq!(decoded, from_hir);
+}
