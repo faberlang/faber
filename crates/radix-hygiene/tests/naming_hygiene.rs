@@ -685,6 +685,29 @@ fn seam2_ratchet_enforces_public_budget_as_ceiling_and_floor() {
 }
 
 #[test]
+fn seam2_gates_publish_exact_private_and_public_budgets() {
+    for name in [
+        "zone_latin_string_literals",
+        "zone_latin_boundary_literals",
+        "zone_latin_literal_fragments",
+        "mixed_language_enums",
+        "mixed_language_enums_private",
+        "latin_only_enums",
+    ] {
+        let private = budget(name);
+        let public = budget(&format!("{name}_public"));
+        assert!(
+            private > 0 && public > 0,
+            "{name} must ratchet measured private and public counts, not seed zero"
+        );
+        assert!(
+            !BUDGETS.contains(&format!("{name}_public_floor")),
+            "{name} uses an exact *_public budget; a seeded *_public_floor would be unbounded above"
+        );
+    }
+}
+
+#[test]
 fn english_zone_latin_string_literals_follow_seam2_ratchet() {
     let root = workspace_root();
     let (la_only, _) = seam2_vocab(&root);
@@ -725,7 +748,12 @@ fn english_zone_latin_string_literals_follow_seam2_ratchet() {
     }
 
     println!("zone_latin_boundary_literals baseline: {boundary_observed}");
-    assert_ratchet("zone_latin_boundary_literals", boundary_observed, &root);
+    assert_seam2_ratchet(
+        "zone_latin_boundary_literals",
+        boundary_observed,
+        &root,
+        "keep projection, spec and catalog boundary literals at their measured private and public counts",
+    );
     println!("zone_latin_string_literals baseline: {observed}");
     let mut ranked: Vec<(String, usize)> = per_file.into_iter().collect();
     ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
@@ -783,7 +811,12 @@ fn english_zone_latin_literal_fragments_follow_seam2_ratchet() {
     }
 
     println!("zone_latin_literal_fragments baseline: {observed}");
-    assert_ratchet("zone_latin_literal_fragments", observed, &root);
+    assert_seam2_ratchet(
+        "zone_latin_literal_fragments",
+        observed,
+        &root,
+        "remove Latin words embedded in English literals; keep the private and public counts exact",
+    );
 }
 
 fn numbered_literals(literals: &[(usize, String)]) -> Vec<(usize, usize, &str)> {
@@ -921,7 +954,12 @@ fn english_zone_private_enums_follow_mixed_language_ratchet() {
 
     let observed = mixed.len();
     println!("mixed_language_enums_private baseline: {observed}");
-    assert_ratchet("mixed_language_enums_private", observed, &root);
+    assert_seam2_ratchet(
+        "mixed_language_enums_private",
+        observed,
+        &root,
+        "keep every English Zone private enum uniformly English per skills/faberlang/references/naming.md",
+    );
 }
 
 #[test]
@@ -961,7 +999,12 @@ fn english_zone_latin_only_enums_follow_seam2_ratchet() {
 
     let observed = candidates.len();
     println!("latin_only_enums baseline: {observed}");
-    assert_ratchet("latin_only_enums", observed, &root);
+    assert_seam2_ratchet(
+        "latin_only_enums",
+        observed,
+        &root,
+        "give entirely Latin enums an English identity or a named boundary; keep both counts exact",
+    );
 }
 
 /// The identity-word to reader-spelling map the explain projection builds from

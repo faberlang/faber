@@ -23,9 +23,9 @@ en_explain_strings = 0
 # Zone crates (`crates/*` excluding `radix-lexer`), except the separately
 # counted zone_latin_boundary_literals files.
 zone_latin_string_literals = 1637
-# Public-export floor for the exact-literal scan; the exported tree omits
-# private backend crates, so it is lower than the private ceiling.
-zone_latin_string_literals_public = 529
+# Exact public-export count measured on the exported tree, which omits
+# private backend crates; it is lower than the private ceiling.
+zone_latin_string_literals_public = 714
 # Seam 2: Latin words embedded inside otherwise-English string literals in
 # English Zone production Rust. Stems are canonical Latin spellings that are a
 # single word of at least five characters, excluding the product name `proba`.
@@ -36,31 +36,28 @@ zone_latin_string_literals_public = 529
 # Increased from 2900 to include 326 previously uncounted boundary-file
 # fragments; `proba` composites remain excluded, including "proba dispatch".
 zone_latin_literal_fragments = 3226
-# Export floor is seeded low because the private checkout cannot measure the
-# exported tree; raise it when the export is measured.
-zone_latin_literal_fragments_public_floor = 0
+# Exact count on the exported tree, measured with the same test.
+zone_latin_literal_fragments_public = 1858
 # Seam 2: production `pub enum` definitions across English Zone crates
 # (`crates/*` excluding `radix-lexer`) whose variants mix Latin and English
 # construct spellings.
 mixed_language_enums = 56
-mixed_language_enums_public = 32
+mixed_language_enums_public = 36
 # Seam 2: non-`pub` production enums whose variants mix Latin and English
 # construct spellings. Augments `mixed_language_enums`, whose scanner keeps the
 # public/private split. Measured 2026-12-02; remediation tracked by Seam 2 epic
 # #6223.
 mixed_language_enums_private = 21
-# Export floor is seeded low because the private checkout cannot measure the
-# exported tree; raise it when the export is measured.
-mixed_language_enums_private_public_floor = 0
+# Exact count on the exported tree, measured with the same test.
+mixed_language_enums_private_public = 8
 # Seam 2: production enums whose variants are entirely canonical Latin, apart
 # from the explicit `FrameTypeKind` locale-projection boundary in
 # `crates/radix-semantic/src/locale.rs`. Wire-sensitive enums (for example
 # `radix-hir-fhir/src/artifact.rs`) remain counted as remediation debt for epic
 # #6223 rather than silently exempted.
 latin_only_enums = 10
-# Export floor is seeded low because the private checkout cannot measure the
-# exported tree; raise it when the export is measured.
-latin_only_enums_public_floor = 0
+# Exact count on the exported tree, measured with the same test.
+latin_only_enums_public = 9
 # Previously uncounted boundary files, measured separately (2026-12-03):
 # locale.rs: locale-projection; registry.rs: intrinsic-catalog-boundary;
 # types.rs: locale-projection; faults.rs: stable-fault-identity;
@@ -70,4 +67,5 @@ latin_only_enums_public_floor = 0
 # See crates/radix-hygiene/audits/2026-11-30-allowlisted-files.tsv; locate by
 # file and literal, since snapshot line numbers have changed.
 zone_latin_boundary_literals = 458
-zone_latin_boundary_literals_public_floor = 0
+# Exact count on the exported tree; every boundary file is exported.
+zone_latin_boundary_literals_public = 458

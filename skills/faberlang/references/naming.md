@@ -134,6 +134,10 @@ Check each symbol and literal against its zone:
 | `rust_catalog_syntax_strings` | Hard-coded `la` spellings outside placeholders in `catalog_syntax.rs` (`6`) |
 | `en_explain_strings` | Bare `la` spellings rendered in `en` explain text (`0`) |
 
+Each literal and enum key above has an exact `*_public` companion: the private
+checkout is held to the private ceiling, and the exported tree (which omits
+private crates) is held to the measured `*_public` count.
+
 The Seam 2 production scans cover Rust under `crates/*/src`, excluding
 `radix-lexer` and test, example, and bench files. The exact literal scan
 compares complete literal values against vocabulary derived from selected locale rows.
@@ -149,11 +153,10 @@ entirely Latin enums; the only enum boundary is `FrameTypeKind` in `locale.rs`.
 The identifier ratchets scan a broader workspace, including tests and runtime,
 and count declarations rather than unique names. They therefore cannot be
 compared directly with the production scans. Public-export and private-tree
-budgets are distinct: the older literal and enum scans compare the export
-against an exact `*_public` count, while the boundary and three newer gates use a measured
-private ceiling and a seeded `*_public_floor`, because a pre-merge checkout
-cannot measure the export's count. The floor is raised when the export is
-measured.
+budgets are distinct: every Seam 2 gate compares the private checkout with its
+exact private ceiling and the exported tree with an exact `*_public` count.
+The public counts are measured by running the same test in an exported tree;
+both sides ratchet in both directions, so a count that falls must be lowered.
 
 To reproduce the detailed candidates on the current checkout:
 
