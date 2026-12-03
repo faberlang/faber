@@ -1,14 +1,50 @@
 //! Companion unit tests for pure tensor operation code and symbol selection tables.
 
-use radix_mir::{MirBuiltinEdgePolicy, MirCollectionOp, MirIntrinsic, MirLiftOp};
+use radix_mir::{
+    MirBuiltinEdgePolicy, MirCollectionOp, MirConstant, MirIntrinsic, MirLiftOp, MirOperand,
+};
 use radix_types::{MirBinaryMathFunction, MirMathFunction};
 
 use crate::abi;
 
 use super::{
-    tensor_binary_op_code, tensor_edge_policy_code, tensor_lift_op_code, tensor_lift_symbol,
-    tensor_row_op_code, tensor_unary_op_code,
+    indexed_row_constants, tensor_binary_op_code, tensor_edge_policy_code, tensor_lift_op_code,
+    tensor_lift_symbol, tensor_row_op_code, tensor_unary_op_code,
 };
+
+#[test]
+fn indexed_row_constants_require_valid_axis_and_policy() {
+    let c = |n| MirOperand::Constant(MirConstant::Int(n));
+    assert_eq!(indexed_row_constants(10, &[c(0), c(0), c(2)]), Some((2, 0)));
+    for policy in 0..=4 {
+        assert_eq!(
+            indexed_row_constants(11, &[c(0), c(0), c(0), c(1), c(policy)]),
+            Some((1, policy))
+        );
+    }
+    assert_eq!(indexed_row_constants(10, &[c(0), c(0), c(-1)]), None);
+    assert_eq!(
+        indexed_row_constants(11, &[c(0), c(0), c(0), c(1), c(5)]),
+        None
+    );
+    assert_eq!(
+        indexed_row_constants(11, &[c(0), c(0), c(0), c(1), c(-1)]),
+        None
+    );
+    assert_eq!(
+        indexed_row_constants(11, &[c(0), c(0), c(0), c(-1), c(0)]),
+        None
+    );
+    assert_eq!(
+        indexed_row_constants(
+            10,
+            &[c(0), c(0), MirOperand::Constant(MirConstant::Bool(true))]
+        ),
+        None
+    );
+    assert_eq!(indexed_row_constants(10, &[c(0), c(0)]), None);
+    assert_eq!(indexed_row_constants(9, &[c(0), c(0), c(1)]), None);
+}
 
 #[test]
 fn tensor_row_op_codes_validate_operation_and_arity() {

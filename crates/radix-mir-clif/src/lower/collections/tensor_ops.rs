@@ -133,9 +133,37 @@ impl FunctionLower<'_, '_> {
             2 | 3 => self.pack_tensor_norm_args(args, &mut packed)?,
             4 | 6 => self.pack_tensor_peer_args(args, &mut packed)?,
             7 | 8 => self.pack_tensor_rope_args(args, &mut packed)?,
+            10 | 11 => self.pack_tensor_indexed_args(code, args, &mut packed)?,
             _ => {}
         }
         Ok(packed)
+    }
+
+    // Indexed opcodes remain undispatched until the host bridge implements them.
+    fn pack_tensor_indexed_args(
+        &mut self,
+        code: i64,
+        args: &[MirOperand],
+        packed: &mut TensorRowArgs,
+    ) -> Lowered<()> {
+        let (axis, policy) = indexed_row_constants(code, args)
+            .ok_or_else(|| Decline::new("tensor indexed axis or policy"))?;
+        let (ids, ids_rep) = self.scalar(&args[1])?;
+        if ids_rep != Rep::Tensor {
+            return Err(Decline::new("tensor indexed ids"));
+        }
+        packed.axis = self.builder.ins().iconst(types::I64, axis);
+        packed.gamma = ids;
+        if code == 11 {
+            let (updates, updates_rep) = self.scalar(&args[2])?;
+            if updates_rep != Rep::Tensor {
+                return Err(Decline::new("tensor indexed updates"));
+            }
+            packed.beta = updates;
+            // The otherwise-unused floating slot carries the small policy code exactly.
+            packed.epsilon = self.builder.ins().f64const(policy as f64);
+        }
+        Ok(())
     }
 
     fn pack_tensor_sum_axis_args(
@@ -1032,6 +1060,26 @@ impl FunctionLower<'_, '_> {
             crate::lower::decline_not_yet!("tensor_result_element", "tensor result element")
         })
     }
+}
+
+/// Extract the compile-time axis and policy before packing indexed bridge operands.
+fn indexed_row_constants(code: i64, args: &[MirOperand]) -> Option<(i64, i64)> {
+    use radix_mir::MirConstant;
+    let (axis, policy) = match (code, args) {
+        (10, [_, _, MirOperand::Constant(MirConstant::Int(axis))]) => (*axis, 0),
+        (
+            11,
+            [
+                _,
+                _,
+                _,
+                MirOperand::Constant(MirConstant::Int(axis)),
+                MirOperand::Constant(MirConstant::Int(policy)),
+            ],
+        ) => (*axis, *policy),
+        _ => return None,
+    };
+    (axis >= 0 && (0..=4).contains(&policy)).then_some((axis, policy))
 }
 
 /// Bridge operation code for a row-level tensor operation and its argument count.
