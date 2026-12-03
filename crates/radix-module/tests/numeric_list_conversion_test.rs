@@ -93,3 +93,87 @@ fn corpus_numeric_list_case_runs_under_node() {
         "[0]\n[0, 0]\n[1, 2]\n[1.0, 2.0]\n[1.0, 2.0]\n[1, 2]\n[13, 17, 11, 12, 16, 14, 10, 15]\n[1, -2, 127]\n[1, -2, 127]\n[9]\n[9007199254740992]\n[9007199254740992]\n[7]\n[8]\n"
     );
 }
+
+fn compile_inf_case() -> String {
+    let source = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../corpus/reference/operator-group/conversion/conversio-lista-inf.fab"
+    ));
+    let compiled = radix_module::program::compile_cli_source(
+        "conversio-lista-inf.fab",
+        source,
+        radix_module::codegen::Target::HirTypeScript,
+    );
+    assert!(
+        compiled.success(),
+        "{:?}",
+        compiled
+            .diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.diagnostic_id)
+            .collect::<Vec<_>>()
+    );
+    let Some(radix_module::Output::TypeScript(output)) = compiled.output else {
+        panic!("expected TypeScript output");
+    };
+    output.code
+}
+
+/// The production pipeline stores `inf` list elements as the exact `bigint`
+/// carrier: an integer source widens with `BigInt(..)` and a float source
+/// truncates toward zero behind a finiteness check, never `Number(..)`.
+#[test]
+fn corpus_inf_list_case_emits_bigint_elements() {
+    let code = compile_inf_case();
+    for line in code.lines().filter(|line| line.contains("Array<bigint>")) {
+        assert!(
+            !line.contains("=> Number("),
+            "an inf list element was narrowed to number: {line}"
+        );
+    }
+    // `[1, -7] ↦ list<inf>`: the integer carrier widens.
+    assert!(code.contains("Array.from(l_small, (value) => BigInt(value))"), "{code}");
+    // `list<f64>`/`list<f32>` rows truncate toward zero before the bigint.
+    assert!(code.contains("Number.isFinite(__v) ? BigInt(Math.trunc(__v))"), "{code}");
+    // The bounded `⊥` rows keep the bigint zero literal.
+    assert!(code.contains("[0n]"), "{code}");
+}
+
+/// The emitted corpus case type-checks under `tsc` with the in-tree runtime
+/// (the regression was a number/bigint type error, not a runtime value).
+#[allow(clippy::format_push_string)]
+#[test]
+#[ignore = "toolchain test: spawns tsc; run with scripta/toolchain-tests"]
+fn corpus_inf_list_case_typechecks_under_tsc() {
+    if Command::new("tsc").arg("--version").output().is_err() {
+        eprintln!("skipped: no tsc on PATH");
+        return;
+    }
+    let code = compile_inf_case();
+    let root = std::env::temp_dir().join(format!("faber-ts-inf-case-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("create case directory");
+    std::fs::write(root.join("main.ts"), &code).expect("write emitted TypeScript");
+    let runtime = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../runtime/typescript")
+        .canonicalize()
+        .expect("resolve the in-tree TypeScript runtime");
+    let tsconfig = format!(
+        "{{\"compilerOptions\":{{\"strict\":true,\"noEmit\":true,\"target\":\"ES2022\",\"module\":\"ESNext\",\"moduleResolution\":\"Bundler\",\"allowImportingTsExtensions\":true,\"baseUrl\":\".\",\"paths\":{{\"@faber/runtime\":[{:?}],\"@faber/runtime/*\":[{:?}]}}}},\"files\":[\"main.ts\"]}}",
+        runtime.join("index.ts").to_string_lossy(),
+        runtime.join("*").to_string_lossy()
+    );
+    std::fs::write(root.join("tsconfig.json"), tsconfig).expect("write TypeScript config");
+    let result = Command::new("tsc")
+        .args(["-p", "tsconfig.json"])
+        .current_dir(&root)
+        .output()
+        .expect("run tsc on the emitted case");
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(
+        result.status.success(),
+        "emitted inf case failed tsc:\n{}\n{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
