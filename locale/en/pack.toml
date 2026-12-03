@@ -4858,7 +4858,7 @@ help = "end the sort body with `{redde} <key>`"
 
 [diagnostics.E1061]
 message = "the sort key has no natural order"
-help = "`{redde}` a number, text or bool from the sort body; a key is never a comparison"
+help = "`{redde}` a number, text, bool, or nonempty bracket tuple of orderable keys from the sort body; a key is never a comparison"
 
 [diagnostics.E1062]
 message = "`{de}` sorts the keys of a map, so the source must be a map"

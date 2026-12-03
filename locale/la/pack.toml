@@ -4544,7 +4544,7 @@ help = "corpus ordinationis per `{redde} <clavis>` claude"
 
 [diagnostics.E1061]
 message = "clavis ordinationis ordinem naturalem non habet"
-help = "numerum, textum aut bivalens ex corpore ordinationis per `{redde}` redde; clavis numquam comparatio est"
+help = "numerum, textum, bivalens aut iunctam non vacuam clavium ordinabilium inter uncinos ex corpore ordinationis per `{redde}` redde; clavis numquam comparatio est"
 
 [diagnostics.E1062]
 message = "`{de}` claves tabulae ordinat, itaque fons tabula esse debet"
