@@ -3153,6 +3153,26 @@ fn prelaunch_barrier_corpus_reports_only_expected_error() {
 }
 
 #[test]
+fn wrapping_u64_splitmix_round_corpus_case_is_admitted() {
+    // The lane value's right shift, xor and multiply stay in the destination
+    // wrapping word, so the splitmix round is not an unproven extent.
+    let case = include_str!(
+        "../../../../corpus/behavior/kernel-wide-integer/wrapping-u64-splitmix-round-is-ring-arithmetic/main.fab"
+    );
+    let source = case.split_once("+++ faber\n").unwrap().1;
+    let source = source.split_once("+++ text stdout").unwrap().0;
+    let fixture = analyze_en(source);
+    assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
+    assert!(
+        !has_diagnostic_identity(&fixture, "SEM008", DiagnosticId::KernelExtentUnproven),
+        "{:?}",
+        fixture.diagnostics
+    );
+    let metal = target_row(&fixture, "k_mix", Target::MirMetal);
+    assert!(metal.admitted, "{:?}", metal.failures);
+}
+
+#[test]
 fn size_generic_lane_hash_proves_its_thread_lane_extent() {
     let case = include_str!("../../../../corpus/reference/kernel/wrapping-u32-lane-hash.fab");
     let faber = case

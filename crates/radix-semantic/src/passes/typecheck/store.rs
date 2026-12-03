@@ -1228,8 +1228,10 @@ impl TypeChecker<'_> {
     /// Recursion of `mark_word_ring`: record `expr`'s first operand and
     /// foldable constant expressions against `word` while walking only the operators whose
     /// per-step reduction is unobservable. `Shl` walks only its value operand;
-    /// shift counts and right shifts remain exact. Division and remainder stop
-    /// traversal entirely, so their value intermediates are not marked by this walk.
+    /// shift counts remain exact. A right shift marks only its value operand,
+    /// never descending into it, so the shift can stay in the ring only when
+    /// that operand is already the word. Division and remainder stop traversal
+    /// entirely, so their value intermediates are not marked by this walk.
     fn mark_word_ring_node(&mut self, expr: &HirExpression, word: TypeId) {
         use radix_hir::{HirBinOp, HirUnOp};
         // A compound constant must be discoverable by constant_joins_word_ring,
@@ -1252,6 +1254,14 @@ impl TypeChecker<'_> {
                 HirBinOp::Shl => {
                     self.store_state.word_ring.insert(lhs.id, word);
                     self.mark_word_ring_node(lhs, word);
+                }
+                HirBinOp::Shr if self.body.posture.is_device_function() => {
+                    // A kernel right shift may observe bits an earlier
+                    // reduction dropped, so its value tree stays exact.
+                    // Marking only its value node lets the shift itself stay
+                    // in the destination ring when that value is already the
+                    // word; host arithmetic keeps its exact-intermediate cap.
+                    self.store_state.word_ring.insert(lhs.id, word);
                 }
                 _ => {}
             },
@@ -1335,12 +1345,15 @@ impl TypeChecker<'_> {
         })
     }
 
-    /// The destination word of a ring left shift whose value is already that
+    /// The destination word of a ring shift whose value is already that
     /// word. The count stays exact at its own width — the exact sum of two
     /// word operands can exceed the word — so it need not match the word, and
     /// the shifted result reduces in the word like every other ring operator.
-    /// A right shift's value can observe bits that reduction dropped, so it is
-    /// never a ring shift.
+    /// A kernel right shift's value can observe bits that reduction dropped,
+    /// so it is a ring shift only when its value operand is already the
+    /// destination word: the mark walk never descends through a right shift,
+    /// so a wider operand tree stays exact. Host arithmetic keeps the exact
+    /// intermediate cap and never uses a right-shift ring.
     pub(super) fn word_ring_shift(
         &self,
         op: radix_hir::HirBinOp,
@@ -1348,7 +1361,10 @@ impl TypeChecker<'_> {
         lhs_ty: TypeId,
         rhs_ty: TypeId,
     ) -> Option<TypeId> {
-        if op != radix_hir::HirBinOp::Shl {
+        let right_shift = op == radix_hir::HirBinOp::Shr;
+        if op != radix_hir::HirBinOp::Shl
+            && !(right_shift && self.body.posture.is_device_function())
+        {
             return None;
         }
         let &word = self.store_state.word_ring.get(&first.id)?;

@@ -1231,6 +1231,9 @@ impl TypeChecker<'_> {
     }
 
     /// Select a host integer result type for AND, OR, XOR, and arithmetic shifts.
+    ///
+    /// A destination ring whose operand pair already matches its word keeps
+    /// that word, so the store reduces each step like arithmetic does.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn bitwise_range_type(
         &mut self,
@@ -1247,7 +1250,7 @@ impl TypeChecker<'_> {
             && self.types.equals(self.resolve_inferred_type(lhs_ty), word)
             && self.types.equals(self.resolve_inferred_type(rhs_ty), word)
         {
-            return None;
+            return Some(word);
         }
         let (l, r) = self.range_operands(lhs, rhs, lhs_ty, rhs_ty)?;
         if let Some(inf) = self.inf_join(&l, &r) {

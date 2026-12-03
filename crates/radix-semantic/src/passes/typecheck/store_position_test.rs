@@ -168,6 +168,36 @@ fn word_ring_remainder_keeps_its_value_operand_exact() {
 }
 
 #[test]
+fn word_ring_right_shift_keeps_a_computed_value_operand_exact() {
+    // A kernel right-shift ring never descends into a wider operand tree, and
+    // host arithmetic keeps its exact cap: a computed sum stays exact and is
+    // not reduced before the shift.
+    let source = "incipit {\nvaria modulus<u8> a ← 200\nvaria modulus<u8> b ← 100\nsit modulus<u8> r ← (a + b) ⇒ 1\nnota r\n}\n";
+    let result = test_support::analyze_ok_la(source);
+    let mut collector = Collector::default();
+    walk_program(&mut collector, result.hir.as_ref().expect("hir"));
+    let sum_ty = collector
+        .binary_ops
+        .iter()
+        .find_map(|(op, ty)| (*op == HirBinOp::Add).then_some(*ty).flatten())
+        .expect("sum has a type");
+    assert!(matches!(
+        result.types.get(sum_ty),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U16)
+    ));
+    let shift_ty = collector
+        .binary_ops
+        .iter()
+        .find_map(|(op, ty)| (*op == HirBinOp::Shr).then_some(*ty).flatten())
+        .expect("right shift has a type");
+    assert!(matches!(
+        result.types.get(shift_ty),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U16)
+    ));
+    assert!(!matches!(result.types.get(shift_ty), Type::ModularWord(_)));
+}
+
+#[test]
 fn word_ring_constant_fit_boundary_keeps_out_of_range_values_exact() {
     for (constant, expected_word) in [
         ("255", true),
