@@ -951,3 +951,18 @@ fn region_borrowed_local_bindings_of_shared_storage_fields_are_rejected() {
         DiagnosticId::MutableBorrowConflict,
     );
 }
+
+#[test]
+fn field_assignment_creating_shared_storage_conflicts_in_call() {
+    pair_rejects(
+        "    mut Pair p ← Pair { a = t, b = u }\n    p.b ← t\n    f(mut p.a, mut p.b)",
+        DiagnosticId::MutableBorrowConflict,
+    );
+}
+
+#[test]
+fn field_assignment_restoring_disjoint_storage_allows_call() {
+    let found =
+        pair_errors("    mut Pair p ← Pair { a = t, b = t }\n    p.b ← u\n    f(mut p.a, mut p.b)");
+    assert!(found.is_empty(), "{found:?}");
+}
