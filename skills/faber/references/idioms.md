@@ -539,9 +539,8 @@ Before writing any loop, check whether a dedicated construct states the intent:
   `argmin()` mirrors `argmax()` for the least value.
 - Empty-source fallback for a max → `reduce via max from xs at [i] coalesce -∞`.
   Use `-∞`, not `0.0`, when the result feeds a further max: `max(x, -∞) = x`. The
-  fallback is used only for an empty source either way. For finite/NaN detection,
-  read the bit fields through `x ↦ b32 ↦ u32`
-  (`corpus/reference/conversio/finite/finite-nan.fab`), not `x ≢ x`.
+  fallback is used only for an empty source either way. For float classification,
+  use `x.finite()`, `x.infinite()`, or `x.nan()`.
 - Dot/matmul/outer/elementwise → the tensor glyphs (`⋅` `⊗` `⊙` `⊘` `×`, see the
   table above). Never hand-compose nested loops for these — including in
   device bodies, where the glyphs lower through plan recipes.
