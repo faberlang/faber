@@ -290,6 +290,15 @@ main {
     print reduce via min inclusive negative_bound step 2
 
     print "empty reduction body identities"
+    print reduce via all exclusive negative_bound let k {
+        return false
+    }
+    print reduce via any inclusive negative_bound let k {
+        return true
+    }
+    print reduce via first exclusive negative_bound let k {
+        return true
+    }
     print reduce via product inclusive negative_bound let k {
         return k + 1
     }
@@ -449,6 +458,9 @@ none
 none
 none
 empty reduction body identities
+true
+false
+none
 1
 0
 none
