@@ -31,6 +31,9 @@ main {
     let tensor<int, [4]> left ↤ [2, 5, 1, 8]
     let tensor<int, [4]> right ↤ [3, 4, 6, 8]
 
+    let int three ← ∑ from a with b with left let x with y with z ∴ x + y + z
+    print three
+
     let int matched ← reduce via count from left with right let x with y ∴ x ≺ y and x + y ≻ 4
     print matched
 
@@ -51,6 +54,7 @@ main {
 
 +++ text stdout
 300
+126
 2
 220
 496

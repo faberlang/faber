@@ -31,6 +31,9 @@ incipit {
     sit tensor<numerus, [4]> sinistra ↤ [2, 5, 1, 8]
     sit tensor<numerus, [4]> dextra ↤ [3, 4, 6, 8]
 
+    sit numerus tria ← ∑ ex a cum b cum sinistra sit x cum y cum z ∴ x + y + z
+    nota tria
+
     sit numerus congrua ← reducta via numeratio ex sinistra cum dextra sit x cum y ∴ x ≺ y et x + y ≻ 4
     nota congrua
 
@@ -51,6 +54,7 @@ incipit {
 
 +++ text stdout
 300
+126
 2
 220
 496
