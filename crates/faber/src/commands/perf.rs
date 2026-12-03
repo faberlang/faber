@@ -546,6 +546,7 @@ fn run_perf(args: &PerfArgs) -> Result<(), String> {
 /// One discovered scenario manifest with its size table entry and the variants selected for this
 /// run; shared by the preflight gate and the run loop so both see the same scenario set.
 struct SelectedScenario {
+    #[allow(dead_code)]
     manifest_path: PathBuf,
     scenario_root: PathBuf,
     manifest: Manifest,

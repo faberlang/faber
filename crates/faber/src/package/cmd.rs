@@ -2580,6 +2580,7 @@ fn metal_text_kir_source(
 /// Requirement-row refusals remain errors before printing; only per-entry KIR refusals are
 /// returned alongside partial text. This helper does not alter the user-facing emitter contract.
 #[cfg(feature = "run")]
+#[allow(dead_code)]
 pub(crate) fn metal_text_kir_library(
     lowered: &radix::module::mir::LoweredMirUnit<'_>,
     input_path: &Path,

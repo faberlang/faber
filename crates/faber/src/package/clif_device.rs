@@ -79,6 +79,9 @@ mod lift;
 #[path = "clif_device_views.rs"]
 mod views;
 
+// The `cells`, `lift` and `views` re-imports are read only by the in-crate
+// device test modules, so a shipping (non-test) build sees them as unused.
+#[allow(unused_imports)]
 use cells::{
     cell_value, collect_if_due, frame_enter, frame_leave, genus_struct_value, integer_cell_value,
     kind_from_code, list_cells, lookup_tensor, push_cell, read_text_cell, shape_argument_value,
@@ -89,12 +92,14 @@ use cells::{
     tensor_index, tensor_kind_from_code, tensor_length, tensor_pin, tensor_rank, tensor_set,
     tensor_sum, text_cell, value_cell,
 };
+#[allow(unused_imports)]
 use lift::{
     lift_result_tensor, lift_result_value, lift_values, narrow_f64, tensor_arithmetic,
     tensor_float_extremum, tensor_fma, tensor_ldexp_scalar, tensor_ldexp_tensor, tensor_lift,
     tensor_map, tensor_map2, tensor_matmul, tensor_method, tensor_narrow_checked,
     tensor_narrow_failure, tensor_select, tensor_store, value_as_float,
 };
+#[allow(unused_imports)]
 use views::{
     duplicate_tensor_value, reshape_tensor_view, slice_tensor_view, tensor_duplicate,
     tensor_expand, tensor_extent, tensor_limes_builtin, tensor_limes_custom, tensor_materialize,
@@ -1850,6 +1855,7 @@ fn build_dispatch_value_specs(
     }
 }
 
+#[allow(dead_code)]
 fn genus_cell_specs(
     validated: &radix_mir::ValidatedMir<'_>,
     targets: &handroll::FxHashSet<radix_mir::MirFunctionId>,
@@ -1999,6 +2005,7 @@ fn install_host_tensors_with_record_specs(
 }
 
 /// Install a tensor bridge with no device session; kernel-free tensor work is host execution.
+#[allow(dead_code)]
 fn install_host_tensors(args: Vec<String>, input: PathBuf, rendering: FailureRendering) {
     install_bridge(
         None,

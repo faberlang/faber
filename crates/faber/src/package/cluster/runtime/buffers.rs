@@ -440,7 +440,7 @@ impl ClusterRuntime {
         partition: u32,
         worker: usize,
         start: u64,
-        end: u64,
+        _end: u64,
         needed: u64,
         width: u64,
         old: &[Physical],

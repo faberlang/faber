@@ -245,6 +245,7 @@ pub(super) fn cmd_cost(_args: &CostArgs) {
 /// linking, specialization, device configuration, or MIR lowering/validation. Reads package
 /// sources and may evaluate compile-time expressions, but does not print or execute the entry.
 #[cfg(feature = "run")]
+#[allow(dead_code)]
 pub(crate) fn cost_report_for_input(
     input: &Path,
     locale: Option<&str>,

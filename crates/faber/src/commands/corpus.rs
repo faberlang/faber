@@ -316,6 +316,7 @@ struct CaseSpec {
     dir: PathBuf,
     /// True when the input was selected through a suite `input_root`: the case then always has an
     /// oracle (default exit 0), and its working directory is the input's own.
+    #[allow(dead_code)]
     rooted: bool,
     /// True for a case that is its own input file (a suite file or a bare input). Such a case
     /// may leave everything unasserted and falls back to an ordinary `pass` pin.
@@ -2461,6 +2462,7 @@ fn append_device_mode_args(args: &mut Vec<String>, case: &Case) {
 /// use `case_error` and do not carry a command. The fallback records its command/exit separately,
 /// and its time is included in `compare`, not `run`. This returns a JSON value without printing
 /// or exiting; rejected pins are relabelled after known-failure judging.
+#[allow(dead_code)]
 fn run_case(case: &Case, faber: &Path) -> Value {
     run_case_with_library_home(case, faber, None)
 }

@@ -129,6 +129,7 @@ struct TensorBinding {
 struct HoistedBinding {
     read_base: Value,
     write_base: Value,
+    #[allow(dead_code)]
     codec: CellCodec,
     total: Value,
 }

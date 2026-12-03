@@ -112,7 +112,7 @@ unsafe fn complex_tensor_lift(
 }
 
 /// One bridge lift operand: a broadcast scalar cell, or a tensor's owned logical data.
-enum LiftOperand {
+pub(super) enum LiftOperand {
     Scalar(Value),
     Tensor { shape: Vec<i64>, values: Vec<Value> },
 }

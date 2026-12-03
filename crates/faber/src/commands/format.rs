@@ -52,6 +52,7 @@ pub(crate) enum FormatDoc {
 
 impl FormatDoc {
     /// The complete document this outcome carries, whatever its class.
+    #[allow(dead_code)]
     pub(super) fn into_document(self) -> String {
         match self {
             Self::Full(document) | Self::HeaderOnly { document, .. } => document,
@@ -530,6 +531,7 @@ impl RewriteTally {
 /// emission output or failed frontmatter reconstruction returns `DATA_ERROR`. Re-emission warnings
 /// are printed but do not themselves prevent output.
 #[cfg(feature = "hir-faber")]
+#[allow(dead_code)]
 pub(super) fn convert_single_doc(
     path: &Path,
     to: &str,
@@ -748,6 +750,7 @@ pub(super) fn convert_single_doc(
 /// validation, or frontmatter reconstruction. These refusals return no replacement document to
 /// the write loop.
 #[cfg(feature = "hir-faber")]
+#[allow(dead_code)]
 pub(super) fn format_single_doc(
     path: &Path,
     source: &str,

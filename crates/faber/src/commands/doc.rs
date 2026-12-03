@@ -266,6 +266,7 @@ pub fn cmd_doc(command: &DocCommand) {
 /// Returns diagnostics for a missing input, required package/manifest discovery, source loading,
 /// locale resolution, lexing, or parsing. Files are loaded before the accumulated error check;
 /// any error discards the entire report. Warnings alone are not returned on success.
+#[allow(dead_code)]
 pub(crate) fn document_input(input: &Path) -> Result<Vec<DocFile>, Vec<Diagnostic>> {
     document_input_with_config(input, &faber_cli::package::product_locale_base())
         .map(|(files, _)| files)

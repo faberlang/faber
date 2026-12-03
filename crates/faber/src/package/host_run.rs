@@ -51,6 +51,7 @@ fn scratch() -> tempfile::TempDir {
         })
 }
 
+#[allow(dead_code)]
 fn launch(program: &str, path: &Path, args: &[String], cwd: &Path) -> ! {
     match Command::new(program)
         .arg(path)

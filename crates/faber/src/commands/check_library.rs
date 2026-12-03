@@ -298,6 +298,7 @@ fn check_target(
 /// and locale setup failures return a one-element vector; resolver and analysis failures retain
 /// their diagnostic vectors. No diagnostics are printed here, and warnings remain non-fatal for
 /// the command's later decision.
+#[allow(dead_code)]
 pub(crate) fn check_dev_library(checkout: &DevLibraryCheckout) -> Vec<Diagnostic> {
     check_dev_library_with_policy(
         checkout,

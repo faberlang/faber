@@ -133,7 +133,7 @@ impl FunctionLower<'_, '_> {
                 let ordinary = self
                     .call_runtime(&abi::TEXT_FROM_RECORD, &[value])?
                     .ok_or_else(|| Decline::new("record display result"))?;
-                let is_fault = self.builder.ins().icmp_imm(IntCC::NotEqual, fault, 0);
+                let is_fault = self.builder.ins().icmp_imm_s(IntCC::NotEqual, fault, 0);
                 Some(self.builder.ins().select(is_fault, fault, ordinary))
             }
             Rep::Opt => {

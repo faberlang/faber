@@ -272,7 +272,7 @@ pub(super) unsafe extern "C" fn tensor_duplicate(arena: *const Arena, handle: i6
     let copied = duplicate_tensor_value(&snapshot)
         .unwrap_or_else(|error| with_bridge(arena, |state| fail_run(arena, state, &error)));
     let Value::Tensor(tensor) = copied else {
-        with_bridge(arena, |state| {
+        with_bridge(arena, |_state| {
             trap(arena, "tensor duplicate result carrier")
         })
     };
@@ -429,7 +429,7 @@ impl JitEdgeCallbacks {
         // SAFETY: the arena is the run's live root arena for this read.
         let arena = unsafe { &*self.arena };
         // SAFETY: the runtime owns the fresh list storage.
-        let list = unsafe { faber_rt_clif::__faber_clif_v1_list_new(arena as *const Arena) };
+        let list = faber_rt_clif::__faber_clif_v1_list_new(arena as *const Arena);
         for coordinate in coordinates {
             // SAFETY: `list` is live for the call.
             unsafe { push_cell(arena, list, abi::TAG_INT as i32, *coordinate) };
@@ -639,6 +639,7 @@ pub(super) unsafe extern "C" fn tensor_shape(arena: *const Arena, handle: i64) -
     })
 }
 
+#[allow(dead_code)]
 pub(super) fn reshape_tensor_view(
     tensor: &TensorValue,
     shape: Vec<i64>,

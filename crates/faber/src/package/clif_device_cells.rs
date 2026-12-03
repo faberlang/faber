@@ -330,12 +330,10 @@ pub(super) fn cell_value(arena: &Arena, state: &BridgeState, tag: i32, bits: i64
         t if t == abi::TAG_COMPLEX as i32 => {
             // SAFETY: a `TAG_COMPLEX` payload is a live arena pair from the runtime.
             let handle = bits as *const u8;
-            unsafe {
-                Value::Complex(
-                    faber_rt_clif::__faber_clif_v1_complex_re(arena as *const Arena, handle),
-                    faber_rt_clif::__faber_clif_v1_complex_im(arena as *const Arena, handle),
-                )
-            }
+            Value::Complex(
+                faber_rt_clif::__faber_clif_v1_complex_re(arena as *const Arena, handle),
+                faber_rt_clif::__faber_clif_v1_complex_im(arena as *const Arena, handle),
+            )
         }
         t if t == abi::TAG_UNIT as i32 => Value::Unit,
         // An optional cell is the none optional (null bits) or a present box around

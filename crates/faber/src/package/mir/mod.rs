@@ -2516,7 +2516,7 @@ pub enum MetalSpan {
 /// Driver probing/opening can touch system libraries and hardware before later session admission.
 #[cfg(all(feature = "run", feature = "device-runtime"))]
 pub fn system_device_registry_spanning(
-    metal_span: MetalSpan,
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))] metal_span: MetalSpan,
     cuda_partitions: u32,
 ) -> radix_device_core::registry::DeviceRegistry {
     let mut registry = radix_device_core::registry::DeviceRegistry::new();
