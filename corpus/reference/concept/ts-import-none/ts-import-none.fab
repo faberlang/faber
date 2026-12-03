@@ -1,0 +1,56 @@
++++ toml
+embed = true
+locale = "en"
+term = "ts_import_none"
+kind = "concept"
+category = "package"
+canonical = false
+summary = "TypeScript nullish values behave as native optionals."
+grammar = ["fab_file", "program", "statement", "expression"]
+
+[build]
+target = "ts"
+
++++ faber
+# node:process exports env; FABER_TS_NONE_PROBE must be unset in the test
+# environment. A set variable is a fixture failure. This tests native
+# optionals, not tagged valor values.
+import ts "node:process" let p
+
+main {
+    let f64 ∪ none hit ← p.env.FABER_TS_NONE_PROBE ↦ f64 ∪ none
+    print hit is none
+    print hit not is none
+    print hit ≡ null
+    print hit ≢ null
+    print hit coalesce (-1.0)
+    print p.env.FABER_TS_NONE_PROBE ≡ null
+    print null ≡ p.env.FABER_TS_NONE_PROBE
+    let f64 ∪ none absent ← null
+    print absent is none
+    print absent not is none
+    print absent ≡ null
+    print absent ≢ null
+    print absent coalesce (-1.0)
+    let f64 ∪ none present ← 2.0
+    print present ≡ null
+    print present ≢ null
+    print present coalesce (-1.0)
+}
+
++++ text stdout
+true
+false
+true
+false
+-1.0
+true
+true
+true
+false
+true
+false
+-1.0
+false
+true
+2.0
