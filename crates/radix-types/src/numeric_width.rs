@@ -2968,10 +2968,11 @@ pub fn tensor_media_width(types: &TypeTable, elem: TypeId) -> Option<NumericWidt
 
 /// Whether a type is numeric for tensor arithmetic and the element-width lattice.
 ///
-/// Admits bare or sized `numerus`/`fractus`, including `d64`, but rejects sized `inf`
-/// because it has no device layout. Aliases are peeled; raw bits, policy/ranged cells,
-/// access wrappers, and other types return `false`. This is not the construction gate
-/// for every tensor family and does not establish a target's arithmetic support.
+/// Admits bare or sized `numerus`/`fractus` (including `d64`), as well as `Type::Complex(c)`
+/// when `c` satisfies [`is_tensor_float_element`], while rejecting sized `inf` because it has
+/// no device layout. Aliases are peeled; raw bits, policy/ranged cells, access wrappers, and
+/// other types return `false`. This is not the construction gate for every tensor family and
+/// does not establish a target's arithmetic support.
 ///
 /// # Panics
 ///
@@ -2990,6 +2991,7 @@ pub fn is_tensor_numeric_element(types: &TypeTable, ty: TypeId) -> bool {
             | Primitive::Decimal,
         ) => true,
         Type::SizedNumeric(Primitive::Int | Primitive::Float, _) => true,
+        Type::Complex(component) => is_tensor_float_element(types, *component),
         Type::Alias(_, inner) => is_tensor_numeric_element(types, *inner),
         _ => false,
     }

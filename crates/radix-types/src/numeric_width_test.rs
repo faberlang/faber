@@ -2008,3 +2008,48 @@ fn constant_marker_recognizes_only_ruled_widths() {
     assert!(W::from_marker("i128", crate::Primitive::Int).is_ok());
     assert!(W::from_marker("u128", crate::Primitive::Int).is_ok());
 }
+
+#[test]
+fn tensor_complex_element_admission() {
+    use crate::{FloatFormat, NumericWidth, Primitive, Type, TypeTable};
+
+    let mut types = TypeTable::new();
+    let f16_ty = types.sized_numeric(Primitive::Float, NumericWidth::F16);
+    let bf16_ty = types.sized_numeric(Primitive::Float, NumericWidth::BF16);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let f64_ty = types.sized_numeric(Primitive::Float, NumericWidth::F64);
+    let fp8_ty = types.sized_numeric(
+        Primitive::Float,
+        NumericWidth::FloatBits(FloatFormat::new(true, 4, 3).expect("float[4,3]")),
+    );
+
+    for component in [f16_ty, bf16_ty, f32_ty, f64_ty, fp8_ty] {
+        let complex = types.complex(component);
+        assert!(
+            super::is_tensor_numeric_element(&types, complex),
+            "expected complex component {component:?} to be admitted"
+        );
+        assert!(
+            !super::is_tensor_float_element(&types, complex),
+            "float-only gate must stay float-only for complex {component:?}"
+        );
+    }
+
+    let cf64_ty = types.complex(f64_ty);
+    let alias_cf64 = types.intern(Type::Alias(crate::DefId(1), cf64_ty));
+    assert!(super::is_tensor_numeric_element(&types, alias_cf64));
+    assert!(!super::is_tensor_float_element(&types, alias_cf64));
+
+    let int_ty = types.primitive(Primitive::Int);
+    let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let sat_u8 = types.intern(Type::SaturatingWord(NumericWidth::U8));
+    let sat_f32 = types.intern(Type::SaturatingWord(NumericWidth::F32));
+    for invalid_component in [int_ty, i32_ty, sat_u8, sat_f32] {
+        let complex = types.complex(invalid_component);
+        assert!(
+            !super::is_tensor_numeric_element(&types, complex),
+            "expected non-float/policy complex component {invalid_component:?} to be refused"
+        );
+        assert!(!super::is_tensor_float_element(&types, complex));
+    }
+}

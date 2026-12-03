@@ -2141,7 +2141,24 @@ fn tensor_float_element_allowed(
             | radix_intrinsics::IntrinsicReceiver::Matrix
     ) && entry.mir_kind == IntrinsicMirKind::CodegenOnly
         && entry.faber_name == "lerp");
-    if !float_only {
+    let complex_lifted_abs = matches!(
+        entry.receiver,
+        radix_intrinsics::IntrinsicReceiver::Tensor
+            | radix_intrinsics::IntrinsicReceiver::Vector
+            | radix_intrinsics::IntrinsicReceiver::Matrix
+    ) && matches!(
+        entry.mir_kind,
+        IntrinsicMirKind::Collection(radix_types::MirCollectionOp::TensorMath(
+            radix_types::MirMathFunction::Abs
+        )) | IntrinsicMirKind::RegisterMath(radix_types::MirMathFunction::Abs)
+    ) && inner.is_some_and(|inner| {
+        let (_, mut payload) = checker.types.peel_access_marker(inner);
+        while let Type::Alias(_, next) = checker.types.get(payload) {
+            payload = *next;
+        }
+        matches!(checker.types.get(payload), Type::Complex(_))
+    });
+    if !float_only && !complex_lifted_abs {
         return true;
     }
     if inner.is_some_and(|inner| checker.is_tensor_float_element(inner)) {

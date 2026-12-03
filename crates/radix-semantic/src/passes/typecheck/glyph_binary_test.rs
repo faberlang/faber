@@ -468,3 +468,43 @@ fn glyph_imaginary_rejects_invalid_operands_with_e1822() {
         "SEM011"
     );
 }
+
+#[test]
+fn complex_tensor_glyph_identities_and_float_only_lifts() {
+    accepts(
+        r"functio prod(tensor<cf64, [2]> a, tensor<cf64, [2]> b) → tensor<cf64, [2]> {
+    redde a ⊙ b
+}",
+    );
+    accepts(
+        r"functio quot(tensor<cf32, [2]> a, tensor<cf32, [2]> b) → tensor<cf32, [2]> {
+    redde a ⊘ b
+}",
+    );
+    accepts(
+        r"functio matmul(tensor<cf64, [2, 3]> a, tensor<cf64, [3, 4]> b) → tensor<cf64, [2, 4]> {
+    redde a ⋅ b
+}",
+    );
+    rejects_with_id(
+        r"functio mixed(tensor<cf32, [2]> a, tensor<cf64, [2]> b) → tensor<cf64, [2]> {
+    redde a ⊙ b
+}",
+        DiagnosticId::GlyphElementTypeMismatch,
+        "⊙",
+    );
+    for method in ["abs", "exp"] {
+        let source = format!(
+            "functio lifted(tensor<cf64, [2]> a) → tensor<cf64, [2]> {{\n    redde a.{method}()\n}}"
+        );
+        let result = crate::test_support::analyze_source_la(&source);
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| { d.diagnostic_id == Some(DiagnosticId::TensorMathFloatElementRequired) }),
+            "expected TensorMathFloatElementRequired for complex tensor `.{method}()`, got: {:?}",
+            result.diagnostics
+        );
+    }
+}

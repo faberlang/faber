@@ -1547,6 +1547,9 @@ fn byte_view_lowers_to_a_checked_byte_view_without_a_list_copy() {
 #[path = "lower_test/byte_view_conversion_test.rs"]
 mod byte_view_conversion_test;
 
+#[path = "lower_test/complex_tensor_test.rs"]
+mod complex_tensor_test;
+
 #[test]
 fn vector_tensor_index_projection_reads_a_fresh_lane_list() {
     let mut types = TypeTable::new();
