@@ -5464,6 +5464,18 @@ incipit {{
 fn norma_json_parser_unbounded_loops_pass_the_python_target_gate() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/norma/src/json/solve.fab");
     let result = super::compile_cli_path(&path, false, crate::codegen::Target::HirPython);
+    // Reading, import discovery, or an earlier compiler phase can fail before
+    // loop admission runs; require emission or a later codegen refusal so the
+    // negative check below cannot pass on an early failure.
+    assert!(
+        result.success()
+            || result
+                .diagnostics
+                .iter()
+                .any(|d| d.phase == crate::diagnostics::DiagnosticPhase::Codegen),
+        "solve.fab must emit or reach codegen before the Python unbounded-range gate is checked: {:?}",
+        result.diagnostics
+    );
     assert!(
         !result.diagnostics.iter().any(|d| {
             d.args
