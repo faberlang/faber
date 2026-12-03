@@ -8036,3 +8036,7 @@ help = "scribe `{word}(-...)` pro operatione mathematica, aut `{word} - ...` cum
 [diagnostics.E1832]
 message = "visus referentiae finitus{?name| `|`} ultra fontem suum servari non potest"
 help = "visum in vinculo referentiae locali tene pro eo servando"
+
+[diagnostics.E1833]
+message = "sectio IR expressionis symbolicae vacua est"
+help = "adde IR expressionis symbolicae sectioni"

@@ -157,3 +157,14 @@ fn eot_driver_legacy_source_baseline_preserves_output_and_input_forms() {
     assert_eq!(file.raw_content, source);
     assert_eq!(file.body_byte_offset, 0);
 }
+
+#[test]
+fn empty_sexp_ir_section_diagnostic_identity() {
+    let error = FrontmatterError::EmptySexpIrSection { line: 4 };
+    assert_eq!(error.issue(), "empty_sexp_ir_section");
+    assert!(error.facts().is_empty());
+    let diag = source_load_diagnostic("ir.fab", &SourceLoadError::Frontmatter("ir.fab".into(), error));
+    assert_eq!(diag.diagnostic_id, Some(DiagnosticId::EmptySexpIrSection));
+    assert_eq!(diag.line, Some(4));
+    assert_eq!(diag.phase, DiagnosticPhase::Parse);
+}

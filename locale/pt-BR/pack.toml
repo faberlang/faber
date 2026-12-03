@@ -7734,6 +7734,10 @@ help = "escreva `{word}(-...)` para a operação matemática, ou `{word} - ...` 
 message = "a visão de referência limitada{?name| `|`} não pode ser armazenada além da vida útil de sua origem"
 help = "mantenha a visão em uma associação de referência local em vez de armazená-la"
 
+[diagnostics.E1833]
+message = "a seção de IR de expressões simbólicas está vazia"
+help = "adicione IR de expressões simbólicas à seção"
+
 [diagnostics.I0001]
 message = "o kernel `{kernel}` executa de forma serializada no dispositivo {device}"
 help = "nenhuma ação necessária; selecione um dispositivo paralelo ou remova dependências seriais para executar as lanes simultaneamente"

@@ -702,3 +702,17 @@ fn shebang_followed_by_blank_line_rejects_toml_header_on_line_three() {
     let source = "#!/usr/bin/env fsh\n\n+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {}\n";
     assert_eq!(split_error(source), FrontmatterError::TomlNotFirstLine { line: 3 });
 }
+
+#[test]
+fn sexp_marker_errors_distinguish_tier_and_digest() {
+    assert_eq!(
+        super::parse_sexp_marker("+++ sexp lir", 3),
+        Err(FrontmatterError::UnknownName { line: 3, format: "sexp".into(), name: "lir".into() })
+    );
+    for text in ["+++ sexp hir sha256:abc", "+++ sexp mir extra word", "+++ sexp  hir"] {
+        assert_eq!(
+            super::parse_sexp_marker(text, 7),
+            Err(FrontmatterError::MalformedMarker { line: 7, marker: text.into() })
+        );
+    }
+}

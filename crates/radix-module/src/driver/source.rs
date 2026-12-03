@@ -132,6 +132,7 @@ fn frontmatter_error_diagnostic_id(error: &FrontmatterError) -> crate::diagnosti
         FrontmatterError::MissingProgram => DiagnosticId::MissingFaberSection,
         FrontmatterError::EmptyProgram { .. } => DiagnosticId::EmptyFaberSection,
         FrontmatterError::EmptyTest { .. } => DiagnosticId::EmptyFaberTestSection,
+        FrontmatterError::EmptySexpIrSection { .. } => DiagnosticId::EmptySexpIrSection,
         FrontmatterError::Base64HashMissing { .. } => DiagnosticId::Base64HashMissing,
         FrontmatterError::Base64HashMismatch { .. } => DiagnosticId::Base64HashMismatch,
         FrontmatterError::InvalidBase64 { .. } => DiagnosticId::InvalidBase64,

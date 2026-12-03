@@ -7734,6 +7734,10 @@ help = "schreibe `{word}(-...)` für die mathematische Operation oder `{word} - 
 message = "begrenzte Referenzansicht{?name| `|`} kann nicht über die Lebensdauer ihrer Quelle hinaus gespeichert werden"
 help = "behalte die Ansicht in einer lokalen Referenzbindung, statt sie zu speichern"
 
+[diagnostics.E1833]
+message = "s-expression-IR-Abschnitt ist leer"
+help = "füge dem Abschnitt S-expression-IR hinzu"
+
 [diagnostics.I0001]
 message = "Kernel `{kernel}` läuft serialisiert auf dem Gerät {device}"
 help = "keine Maßnahme erforderlich; wähle ein paralleles Gerät oder entferne serielle Abhängigkeiten, um Lanes nebenläufig auszuführen"

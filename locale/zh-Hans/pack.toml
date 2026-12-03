@@ -7561,6 +7561,10 @@ help = "数学运算请写作 `{word}(-...)`，减法请在 `-` 两侧加空格�
 message = "有界引用视图{?name| `|`}不能存储到超出其源的生命周期"
 help = "请将视图保留在局部引用绑定中，而不是存储它"
 
+[diagnostics.E1833]
+message = "S 表达式 IR 节为空"
+help = "向该节添加 S 表达式 IR"
+
 [diagnostics.I0001]
 message = "内核 `{kernel}` 在 {device} 设备上串行运行"
 help = "无需操作；如需并发运行各个通道，请选择并行设备或移除串行依赖"

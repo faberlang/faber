@@ -8351,3 +8351,7 @@ help = "write `{word}(-...)` for the math operation, or `{word} - ...` with spac
 [diagnostics.E1832]
 message = "bounded ref view{?name| `|`} cannot be stored beyond its source"
 help = "keep the view in a local ref binding instead of storing it"
+
+[diagnostics.E1833]
+message = "s-expression IR section is empty"
+help = "add S-expression IR to the section"

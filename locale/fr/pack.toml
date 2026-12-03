@@ -7734,6 +7734,10 @@ help = "écrivez `{word}(-...)` pour l'opération mathématique ou `{word} - ...
 message = "la vue de référence bornée{?name| `|`} ne peut pas être stockée au-delà de la durée de vie de sa source"
 help = "conservez la vue dans une liaison de référence locale au lieu de la stocker"
 
+[diagnostics.E1833]
+message = "la section IR en expressions symboliques est vide"
+help = "ajoutez de l’IR en expressions symboliques à la section"
+
 [diagnostics.I0001]
 message = "le noyau `{kernel}` s'exécute de manière sérialisée sur le périphérique {device}"
 help = "aucune action requise ; sélectionnez un périphérique parallèle ou supprimez les dépendances sérielles pour exécuter les voies simultanément"

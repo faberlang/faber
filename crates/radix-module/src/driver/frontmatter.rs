@@ -97,22 +97,33 @@ impl SexpIrKind {
     /// This only classifies the marker; it does not admit IR sections in a source file.
     #[must_use]
     pub fn parse_marker(text: &str) -> Option<(Self, Option<&str>)> {
-        let mut words = text.strip_prefix("+++ sexp ")?.split(' ');
-        let kind = match words.next()? {
-            "hir" => Self::Hir,
-            "mir" => Self::Mir,
-            "kir" => Self::Kir,
-            _ => return None,
-        };
-        let digest = match words.next() {
-            Some(word) => Some(sha256_digest(word)?),
-            None => None,
-        };
-        if words.next().is_some() {
-            return None;
-        }
-        Some((kind, digest))
+        parse_sexp_marker(text, 0).ok()
     }
+}
+
+/// Classify an IR marker without admitting it as a source section.
+fn parse_sexp_marker(text: &str, line: usize) -> Result<(SexpIrKind, Option<&str>), FrontmatterError> {
+    let malformed = || FrontmatterError::MalformedMarker { line, marker: text.to_owned() };
+    let rest = text.strip_prefix("+++ sexp ").ok_or_else(malformed)?;
+    let mut words = rest.split(' ');
+    let name = words.next().unwrap_or("");
+    if name.is_empty() || name.contains('\t') {
+        return Err(malformed());
+    }
+    let kind = match name {
+        "hir" => SexpIrKind::Hir,
+        "mir" => SexpIrKind::Mir,
+        "kir" => SexpIrKind::Kir,
+        _ => return Err(FrontmatterError::UnknownName { line, format: "sexp".to_owned(), name: name.to_owned() }),
+    };
+    let digest = match words.next() {
+        Some(word) => Some(sha256_digest(word).ok_or_else(malformed)?),
+        None => None,
+    };
+    if words.next().is_some() {
+        return Err(malformed());
+    }
+    Ok((kind, digest))
 }
 
 /// How a stream section's payload is written, and so how it is fed or compared.
@@ -287,6 +298,8 @@ pub enum FrontmatterError {
     EmptyProgram { line: usize },
     /// The `+++ faber test` section holds only whitespace. `line` is its marker line.
     EmptyTest { line: usize },
+    /// An S-expression IR section holds only whitespace.
+    EmptySexpIrSection { line: usize },
     /// A `base64` marker has no `sha256:` digest; `actual` is the payload's digest.
     Base64HashMissing { line: usize, actual: String },
     /// A `base64` marker's digest does not match the decoded payload's, `actual`.
@@ -314,6 +327,7 @@ impl FrontmatterError {
             Self::MissingProgram => "missing_faber_section",
             Self::EmptyProgram { .. } => "empty_faber_section",
             Self::EmptyTest { .. } => "empty_faber_test_section",
+            Self::EmptySexpIrSection { .. } => "empty_sexp_ir_section",
             Self::Base64HashMissing { .. } => "base64_hash_missing",
             Self::Base64HashMismatch { .. } => "base64_hash_mismatch",
             Self::InvalidBase64 { .. } => "invalid_base64",
@@ -334,6 +348,7 @@ impl FrontmatterError {
             | Self::TomlClosedByBareMarker { line }
             | Self::EmptyProgram { line }
             | Self::EmptyTest { line }
+            | Self::EmptySexpIrSection { line }
             | Self::Base64HashMissing { line, .. }
             | Self::Base64HashMismatch { line, .. }
             | Self::InvalidBase64 { line, .. } => Some(*line),
@@ -362,7 +377,8 @@ impl FrontmatterError {
             | Self::TomlClosedByBareMarker { .. }
             | Self::MissingProgram
             | Self::EmptyProgram { .. }
-            | Self::EmptyTest { .. } => Vec::new(),
+            | Self::EmptyTest { .. }
+            | Self::EmptySexpIrSection { .. } => Vec::new(),
         }
     }
 
@@ -401,6 +417,7 @@ impl FrontmatterError {
             }
             Self::EmptyProgram { .. } => "add Faber source to the program section".to_owned(),
             Self::EmptyTest { .. } => "add Faber test source to the test section".to_owned(),
+            Self::EmptySexpIrSection { .. } => "add S-expression IR to the section".to_owned(),
             Self::Base64HashMissing { actual, .. } | Self::Base64HashMismatch { actual, .. } => {
                 format!("end the marker with the payload's digest: sha256:{actual}")
             }
@@ -440,6 +457,7 @@ impl std::fmt::Display for FrontmatterError {
             }
             Self::EmptyProgram { line } => write!(f, "line {line}: the program section is empty"),
             Self::EmptyTest { line } => write!(f, "line {line}: the test section is empty"),
+            Self::EmptySexpIrSection { line } => write!(f, "line {line}: the S-expression IR section is empty"),
             Self::Base64HashMissing { line, .. } => write!(f, "line {line}: base64 section has no sha256 digest"),
             Self::Base64HashMismatch { line, .. } => {
                 write!(f, "line {line}: base64 section digest does not match its payload")

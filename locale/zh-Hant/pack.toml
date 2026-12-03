@@ -7561,6 +7561,10 @@ help = "若為數學運算請寫作 `{word}(-...)`，若為減法請在 `-` 兩�
 message = "有界參照視圖{?name| `|`}不能儲存至超出其來源的生命週期"
 help = "請將視圖保留在區域參照繫結中，而不是儲存它"
 
+[diagnostics.E1833]
+message = "S 表達式 IR 節為空"
+help = "向該節新增 S 表達式 IR"
+
 [diagnostics.I0001]
 message = "核心 `{kernel}` 在 {device} 裝置上循序執行"
 help = "無需採取行動；若需並行執行通道，請選擇平行裝置或移除循序相依性"
