@@ -197,3 +197,266 @@ pub fn decode_def_id(value: &Sexp) -> Result<DefId, HirArtifactError> {
 #[cfg(test)]
 #[path = "sexp_test.rs"]
 mod tests;
+
+fn index_number(value: &Sexp) -> Result<u32, HirArtifactError> {
+    u32::try_from(decode_u64(value)?).map_err(|_| invalid("index number overflow"))
+}
+
+fn index_tag(value: &Sexp) -> Result<(&str, &[Sexp]), HirArtifactError> {
+    match value {
+        Sexp::List(items) => match items.split_first() {
+            Some((Sexp::Symbol(tag), rest)) => Ok((tag, rest)),
+            _ => Err(invalid("expected tagged index node")),
+        },
+        _ => Err(invalid("expected tagged index node")),
+    }
+}
+
+/// Encode an index expression, retaining arena offsets and symbol text.
+///
+/// # Errors
+/// Rejects invalid definition identities in runtime extents.
+pub fn encode_index(
+    value: &radix_types::IndexExpr,
+    interner: &Interner,
+) -> Result<Sexp, HirArtifactError> {
+    use radix_types::IndexExpr as I;
+    let n = |v: u32| encode_u64(u64::from(v));
+    Ok(match value {
+        I::Literal(v) => node("literal", [encode_u64(*v)]),
+        I::Param(v) => node("param", [encode_symbol(*v, interner)]),
+        I::Runtime(v) => node("runtime", [encode_runtime(v, interner)?]),
+        I::LengthRange {
+            min,
+            max,
+            inclusive,
+        } => node(
+            "length-range",
+            [
+                encode_u64(*min),
+                max.map_or(Sexp::Nil, encode_u64),
+                Sexp::Bool(*inclusive),
+            ],
+        ),
+        I::Affine { base, offset } => node("affine", [n(base.0), encode_i128(*offset)]),
+        I::Divide { numerator, divisor } => node("divide", [n(numerator.0), encode_u64(*divisor)]),
+        I::Tuple(values) => node("tuple", values.iter().map(|v| n(v.0))),
+        I::Infer(v) => node("infer", [n(v.0)]),
+        I::Unspecified => node("unspecified", []),
+        I::Add { lhs, rhs } => node("add", [n(lhs.0), n(rhs.0)]),
+        I::Subtract { lhs, rhs } => node("subtract", [n(lhs.0), n(rhs.0)]),
+        I::Scale { base, factor } => node("scale", [n(base.0), encode_u64(*factor)]),
+    })
+}
+
+/// Decode an index expression. Arena references remain offsets in the source table;
+/// callers must validate them against the reconstructed arena.
+///
+/// # Errors
+/// Rejects unknown tags, wrong arity, and malformed atoms.
+pub fn decode_index(
+    value: &Sexp,
+    interner: &mut Interner,
+) -> Result<radix_types::IndexExpr, HirArtifactError> {
+    use radix_types::{IndexExpr as I, IndexId, IndexVar};
+    let id = |v: &Sexp| index_number(v).map(IndexId);
+    let (tag, args) = index_tag(value)?;
+    Ok(match (tag, args) {
+        ("literal", [v]) => I::Literal(decode_u64(v)?),
+        ("param", [v]) => I::Param(decode_symbol(v, interner)?),
+        ("runtime", [v]) => I::Runtime(decode_runtime(v, interner)?),
+        ("length-range", [min, max, Sexp::Bool(inclusive)]) => I::LengthRange {
+            min: decode_u64(min)?,
+            max: if matches!(max, Sexp::Nil) {
+                None
+            } else {
+                Some(decode_u64(max)?)
+            },
+            inclusive: *inclusive,
+        },
+        ("affine", [base, offset]) => I::Affine {
+            base: id(base)?,
+            offset: decode_i128(offset)?,
+        },
+        ("divide", [numerator, divisor]) => I::Divide {
+            numerator: id(numerator)?,
+            divisor: decode_u64(divisor)?,
+        },
+        ("tuple", values) => I::Tuple(values.iter().map(id).collect::<Result<_, _>>()?),
+        ("infer", [v]) => I::Infer(IndexVar(index_number(v)?)),
+        ("unspecified", []) => I::Unspecified,
+        ("add", [lhs, rhs]) => I::Add {
+            lhs: id(lhs)?,
+            rhs: id(rhs)?,
+        },
+        ("subtract", [lhs, rhs]) => I::Subtract {
+            lhs: id(lhs)?,
+            rhs: id(rhs)?,
+        },
+        ("scale", [base, factor]) => I::Scale {
+            base: id(base)?,
+            factor: decode_u64(factor)?,
+        },
+        _ => return Err(invalid("unexpected index tag or arity")),
+    })
+}
+
+fn encode_runtime(
+    value: &radix_types::RuntimeExtentId,
+    interner: &Interner,
+) -> Result<Sexp, HirArtifactError> {
+    use radix_types::RuntimeExtentId as R;
+    let n = |v: u32| encode_u64(u64::from(v));
+    Ok(match value {
+        R::ScalarBinding(v) => node("scalar-binding", [encode_def_id(*v)?]),
+        R::ScalarParameter { parameter } => node("scalar-parameter", [n(*parameter)]),
+        R::TensorBindingAxis { binding, axis } => {
+            node("tensor-binding-axis", [encode_def_id(*binding)?, n(*axis)])
+        }
+        R::TensorFieldAxis {
+            binding,
+            fields,
+            axis,
+        } => node(
+            "tensor-field-axis",
+            [
+                encode_def_id(*binding)?,
+                node("fields", fields.iter().map(|s| encode_symbol(*s, interner))),
+                n(*axis),
+            ],
+        ),
+        R::ScalarExpression { expression } => node("scalar-expression", [n(*expression)]),
+        R::ExpressionAxis { expression, axis } => {
+            node("expression-axis", [n(*expression), n(*axis)])
+        }
+        R::ExpressionFieldAxis {
+            expression,
+            fields,
+            axis,
+        } => node(
+            "expression-field-axis",
+            [
+                n(*expression),
+                node("fields", fields.iter().map(|s| encode_symbol(*s, interner))),
+                n(*axis),
+            ],
+        ),
+        R::CallArgumentAxis { argument, axis } => {
+            node("call-argument-axis", [n(*argument), n(*axis)])
+        }
+        R::CallArgumentElementAxis { argument, axis } => {
+            node("call-argument-element-axis", [n(*argument), n(*axis)])
+        }
+        R::CallArgumentFieldAxis {
+            argument,
+            fields,
+            axis,
+        } => node(
+            "call-argument-field-axis",
+            [
+                n(*argument),
+                node("fields", fields.iter().map(|s| encode_symbol(*s, interner))),
+                n(*axis),
+            ],
+        ),
+        R::FunctionParameterAxis { parameter, axis } => {
+            node("function-parameter-axis", [n(*parameter), n(*axis)])
+        }
+        R::FunctionParameterFieldAxis {
+            parameter,
+            fields,
+            axis,
+        } => node(
+            "function-parameter-field-axis",
+            [
+                n(*parameter),
+                node("fields", fields.iter().map(|s| encode_symbol(*s, interner))),
+                n(*axis),
+            ],
+        ),
+        R::FunctionParameterElementAxis { parameter, axis } => {
+            node("function-parameter-element-axis", [n(*parameter), n(*axis)])
+        }
+        R::TensorBindingElementAxis { binding, axis } => node(
+            "tensor-binding-element-axis",
+            [encode_def_id(*binding)?, n(*axis)],
+        ),
+    })
+}
+
+fn decode_runtime(
+    value: &Sexp,
+    interner: &mut Interner,
+) -> Result<radix_types::RuntimeExtentId, HirArtifactError> {
+    use radix_types::RuntimeExtentId as R;
+    let (tag, args) = index_tag(value)?;
+    Ok(match (tag, args) {
+        ("scalar-binding", [v]) => R::ScalarBinding(decode_def_id(v)?),
+        ("scalar-parameter", [v]) => R::ScalarParameter {
+            parameter: index_number(v)?,
+        },
+        ("tensor-binding-axis", [v, axis]) => R::TensorBindingAxis {
+            binding: decode_def_id(v)?,
+            axis: index_number(axis)?,
+        },
+        ("tensor-field-axis", [v, fields, axis]) => R::TensorFieldAxis {
+            binding: decode_def_id(v)?,
+            fields: decode_fields(fields, interner)?,
+            axis: index_number(axis)?,
+        },
+        ("scalar-expression", [v]) => R::ScalarExpression {
+            expression: index_number(v)?,
+        },
+        ("expression-axis", [v, axis]) => R::ExpressionAxis {
+            expression: index_number(v)?,
+            axis: index_number(axis)?,
+        },
+        ("expression-field-axis", [v, fields, axis]) => R::ExpressionFieldAxis {
+            expression: index_number(v)?,
+            fields: decode_fields(fields, interner)?,
+            axis: index_number(axis)?,
+        },
+        ("call-argument-axis", [v, axis]) => R::CallArgumentAxis {
+            argument: index_number(v)?,
+            axis: index_number(axis)?,
+        },
+        ("call-argument-element-axis", [v, axis]) => R::CallArgumentElementAxis {
+            argument: index_number(v)?,
+            axis: index_number(axis)?,
+        },
+        ("call-argument-field-axis", [v, fields, axis]) => R::CallArgumentFieldAxis {
+            argument: index_number(v)?,
+            fields: decode_fields(fields, interner)?,
+            axis: index_number(axis)?,
+        },
+        ("function-parameter-axis", [v, axis]) => R::FunctionParameterAxis {
+            parameter: index_number(v)?,
+            axis: index_number(axis)?,
+        },
+        ("function-parameter-field-axis", [v, fields, axis]) => R::FunctionParameterFieldAxis {
+            parameter: index_number(v)?,
+            fields: decode_fields(fields, interner)?,
+            axis: index_number(axis)?,
+        },
+        ("function-parameter-element-axis", [v, axis]) => R::FunctionParameterElementAxis {
+            parameter: index_number(v)?,
+            axis: index_number(axis)?,
+        },
+        ("tensor-binding-element-axis", [v, axis]) => R::TensorBindingElementAxis {
+            binding: decode_def_id(v)?,
+            axis: index_number(axis)?,
+        },
+        _ => return Err(invalid("unexpected runtime extent tag or arity")),
+    })
+}
+
+fn decode_fields(value: &Sexp, interner: &mut Interner) -> Result<Vec<Symbol>, HirArtifactError> {
+    let (tag, fields) = index_tag(value)?;
+    if tag != "fields" {
+        return Err(invalid("expected fields node"));
+    }
+    fields
+        .iter()
+        .map(|field| decode_symbol(field, interner))
+        .collect()
+}

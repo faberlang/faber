@@ -141,3 +141,159 @@ fn sexp_node_and_reader_errors() {
         );
     }
 }
+
+#[test]
+fn sexp_index_variants_and_runtime_origins() {
+    use radix_types::{IndexExpr as I, IndexId as Id, IndexVar, RuntimeExtentId as R};
+    let mut source = Interner::new();
+    let a = source.intern_raw("field\nα");
+    let b = source.intern_raw("other");
+    let fields = vec![a, b];
+    let def = DefId(USER_DEF_ID_BASE);
+    let origins = vec![
+        R::ScalarBinding(def),
+        R::ScalarParameter { parameter: 1 },
+        R::TensorBindingAxis {
+            binding: def,
+            axis: 2,
+        },
+        R::TensorFieldAxis {
+            binding: def,
+            fields: fields.clone(),
+            axis: 3,
+        },
+        R::ScalarExpression { expression: 4 },
+        R::ExpressionAxis {
+            expression: 5,
+            axis: 6,
+        },
+        R::ExpressionFieldAxis {
+            expression: 7,
+            fields: fields.clone(),
+            axis: 8,
+        },
+        R::CallArgumentAxis {
+            argument: 9,
+            axis: 10,
+        },
+        R::CallArgumentElementAxis {
+            argument: 11,
+            axis: 12,
+        },
+        R::CallArgumentFieldAxis {
+            argument: 13,
+            fields: fields.clone(),
+            axis: 14,
+        },
+        R::FunctionParameterAxis {
+            parameter: 15,
+            axis: 16,
+        },
+        R::FunctionParameterFieldAxis {
+            parameter: 17,
+            fields,
+            axis: 18,
+        },
+        R::FunctionParameterElementAxis {
+            parameter: 19,
+            axis: 20,
+        },
+        R::TensorBindingElementAxis {
+            binding: def,
+            axis: 21,
+        },
+    ];
+    let mut values = vec![
+        I::Literal(u64::MAX),
+        I::Param(a),
+        I::LengthRange {
+            min: 0,
+            max: None,
+            inclusive: false,
+        },
+        I::LengthRange {
+            min: 1,
+            max: Some(u64::MAX),
+            inclusive: true,
+        },
+        I::Affine {
+            base: Id(2),
+            offset: i128::MIN,
+        },
+        I::Divide {
+            numerator: Id(3),
+            divisor: 7,
+        },
+        I::Tuple(vec![]),
+        I::Tuple(vec![Id(1), Id(u32::MAX)]),
+        I::Infer(IndexVar(u32::MAX)),
+        I::Unspecified,
+        I::Add {
+            lhs: Id(1),
+            rhs: Id(2),
+        },
+        I::Subtract {
+            lhs: Id(3),
+            rhs: Id(4),
+        },
+        I::Scale {
+            base: Id(5),
+            factor: 9,
+        },
+    ];
+    values.extend(origins.into_iter().map(I::Runtime));
+    let mut destination = Interner::new();
+    destination.intern_raw("unrelated");
+    for value in values {
+        let encoded = encode_index(&value, &source).unwrap();
+        let decoded = decode_index(&text_roundtrip(encoded.clone()), &mut destination).unwrap();
+        let mut expected = value.clone();
+        let mut remap = |symbol| destination.intern_raw(source.resolve(symbol));
+        match &mut expected {
+            I::Param(symbol) => *symbol = remap(*symbol),
+            I::Runtime(
+                R::TensorFieldAxis { fields, .. }
+                | R::ExpressionFieldAxis { fields, .. }
+                | R::CallArgumentFieldAxis { fields, .. }
+                | R::FunctionParameterFieldAxis { fields, .. },
+            ) => {
+                fields
+                    .iter_mut()
+                    .for_each(|symbol| *symbol = remap(*symbol));
+            }
+            _ => {}
+        }
+        assert_eq!(decoded, expected, "{value:?}");
+    }
+    assert_ne!(a, destination.intern_raw("field\nα"));
+}
+
+#[test]
+fn sexp_index_rejects_tampering() {
+    let mut interner = Interner::new();
+    for text in [
+        "(unknown)",
+        "(literal)",
+        "(literal 1 2)",
+        "(literal +1)",
+        "(param word)",
+        "(affine 0 1)",
+        "(affine 4294967296 +1)",
+        "(length-range 0 #nil 1)",
+        "(unspecified 0)",
+        "(tuple +1)",
+        "(runtime (unknown))",
+        "(runtime (scalar-binding (def mystery 0)))",
+        "(runtime (expression-field-axis 1 (fields word) 0))",
+        "(runtime (expression-field-axis 1 (other \"x\") 0))",
+        "(runtime (scalar-parameter 1 2))",
+    ] {
+        assert!(
+            matches!(
+                decode_index(&parse(text).unwrap(), &mut interner),
+                Err(HirArtifactError::MalformedSnapshot { kind: "sexp", .. })
+            ),
+            "{text}"
+        );
+    }
+}
