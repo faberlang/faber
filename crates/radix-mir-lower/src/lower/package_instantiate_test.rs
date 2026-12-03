@@ -134,6 +134,15 @@ fn package_intersection_bound_reference_instantiation() {
 /// Lower the imported fixture through parsing and analysis and retain its source-less site.
 #[test]
 fn imported_map_policy_helper_specializes_in_package() {
+    check_imported_map_policy_helper(false);
+}
+
+#[test]
+fn forwarded_map_policy_helper_specializes_in_package() {
+    check_imported_map_policy_helper(true);
+}
+
+fn check_imported_map_policy_helper(forwarded: bool) {
     use radix_hir::LibraryRegistry;
     use radix_runtime_contract::display_tokens::DisplayTokens;
     use radix_semantic::locale::{LocalePack, workspace_locale_pack_path};
@@ -257,9 +266,104 @@ fn imported_map_policy_helper_specializes_in_package() {
         });
     }
     program.functions.push(caller);
+    let mut templates = lowered.generic_templates.clone();
+    if forwarded {
+        // Insert two concrete source-less forwarding helpers between the template and site.
+        let mut wrapper = program
+            .functions
+            .iter()
+            .find(|f| f.id == sites[0].helper)
+            .unwrap()
+            .clone();
+        wrapper.blocks.truncate(1);
+        wrapper.blocks[0].statements.clear();
+        let destination = radix_mir::MirTempId(
+            wrapper
+                .temps
+                .iter()
+                .map(|temp| temp.id.0)
+                .max()
+                .unwrap_or(0)
+                + 1,
+        );
+        wrapper
+            .temps
+            .push(radix_mir::MirTemp { id: destination, ty: wrapper.return_ty, span: wrapper.span });
+        let args = wrapper
+            .params
+            .iter()
+            .map(|param| radix_mir::MirOperand::Place(radix_mir::MirPlace::local(param.local)))
+            .collect();
+        wrapper.blocks[0].statements.push(radix_mir::MirStatement {
+            kind: MirStatementKind::Call {
+                destination: Some(radix_mir::MirPlace::temp(destination)),
+                callee: MirCallee::Function(sites[0].helper),
+                args,
+            },
+            span: wrapper.span,
+        });
+        wrapper.blocks[0].terminator.kind = MirTerminatorKind::Return(Some(radix_mir::MirOperand::Temp(destination)));
+        assert!(!super::monomorphize::function_contains_param(&types, &wrapper));
+        wrapper.id = MirFunctionId(10001);
+        program.functions.push(wrapper.clone());
+        wrapper.id = MirFunctionId(10002);
+        if let MirStatementKind::Call { callee, .. } = &mut wrapper.blocks[0].statements[0].kind {
+            *callee = MirCallee::Function(MirFunctionId(10001));
+        }
+        // A TryCall edge also propagates eligibility; an unrelated self-cycle remains
+        // ineligible. These bodies only exercise the graph classifier.
+        let mut try_wrapper = wrapper.clone();
+        try_wrapper.id = MirFunctionId(10003);
+        try_wrapper.blocks[0].statements.clear();
+        try_wrapper.blocks[0].terminator.kind = MirTerminatorKind::TryCall {
+            destination: Some(radix_mir::MirPlace::temp(destination)),
+            callee: MirCallee::Function(MirFunctionId(10002)),
+            args: vec![],
+            ok_block: radix_mir::MirBlockId(0),
+            error_place: radix_mir::MirPlace::temp(destination),
+            error_block: radix_mir::MirBlockId(0),
+        };
+        let mut cycle = wrapper.clone();
+        cycle.id = MirFunctionId(10004);
+        if let MirStatementKind::Call { callee, .. } = &mut cycle.blocks[0].statements[0].kind {
+            *callee = MirCallee::Function(cycle.id);
+        }
+        let mut eligible = handroll::FxHashSet::default();
+        eligible.insert(sites[0].helper);
+        let inner = program
+            .functions
+            .iter()
+            .find(|f| f.id == MirFunctionId(10001))
+            .unwrap();
+        package_instantiate::propagate_synthetic_helper_eligibility(
+            &[&try_wrapper, &wrapper, inner, &cycle],
+            &mut eligible,
+        );
+        assert!(eligible.contains(&try_wrapper.id));
+        assert!(eligible.contains(&wrapper.id));
+        assert!(eligible.contains(&inner.id));
+        assert!(!eligible.contains(&cycle.id));
+        // Exercise clone reuse on a recursive edge in a separate, unreachable block.
+        let mut recursive_block = wrapper.blocks[0].clone();
+        recursive_block.id = radix_mir::MirBlockId(1);
+        if let MirStatementKind::Call { callee, .. } = &mut recursive_block.statements[0].kind {
+            *callee = MirCallee::Function(wrapper.id);
+        }
+        wrapper.blocks.push(recursive_block);
+        program.functions.push(wrapper);
+        let template = templates
+            .iter_mut()
+            .find(|t| t.source == Some(source))
+            .unwrap();
+        if let MirStatementKind::Call { callee, .. } =
+            &mut template.blocks[helper_block].statements[helper_statement].kind
+        {
+            *callee = MirCallee::Function(MirFunctionId(10002));
+        }
+    }
     let (instances, _) = package_instantiate::instantiate_merged_generic_calls_with_tensor_edge_policy(
         &mut program,
-        &lowered.generic_templates,
+        &templates,
         &lowered.generic_params,
         &mut types,
         &interner,
@@ -272,6 +376,13 @@ fn imported_map_policy_helper_specializes_in_package() {
         true,
     )
     .expect("package instantiation must resolve both policies");
+    assert_eq!(
+        lowered
+            .tensor_edge_policy_metadata
+            .generic_tensor_policy_helpers
+            .len(),
+        1
+    );
     let context = context.with_types(&types);
     radix_mir::validate::validate_program(&program, &context).expect("package-instantiated MIR validates");
     assert_eq!(instances.len(), 2);
@@ -308,7 +419,27 @@ fn imported_map_policy_helper_specializes_in_package() {
         else {
             panic!("instance must call its specialized helper");
         };
-        let helper_id = *helper_id;
+        let mut helper_id = *helper_id;
+        if forwarded {
+            for original in [MirFunctionId(10002), MirFunctionId(10001)] {
+                assert_ne!(helper_id, original, "forwarder must be cloned");
+                let wrapper = program
+                    .functions
+                    .iter()
+                    .find(|f| f.id == helper_id)
+                    .unwrap();
+                if original == MirFunctionId(10002) {
+                    assert!(matches!(&wrapper.blocks[1].statements[0].kind,
+                        MirStatementKind::Call { callee: MirCallee::Function(id), .. } if *id == helper_id));
+                }
+                let MirStatementKind::Call { callee: MirCallee::Function(next), .. } =
+                    &wrapper.blocks[0].statements[0].kind
+                else {
+                    panic!("forwarder call")
+                };
+                helper_id = *next;
+            }
+        }
         assert_ne!(helper_id, sites[0].helper, "the generic helper must be cloned");
         let helper = program
             .functions

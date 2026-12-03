@@ -51,6 +51,31 @@ use radix_semantic::{IndexExpr, IndexId, Primitive, Type, TypeId, TypeTable};
 use radix_types::RuntimeExtentId;
 use std::collections::HashMap;
 
+/// Add source-less callers of eligible helpers until the call graph reaches a fixed point.
+pub(super) fn propagate_synthetic_helper_eligibility(
+    helpers: &[&MirFunction],
+    eligible: &mut FxHashSet<MirFunctionId>,
+) {
+    loop {
+        let mut changed = false;
+        for function in helpers {
+            let calls_eligible = function.blocks.iter().any(|block| {
+                block.statements.iter().any(|statement| matches!(
+                    &statement.kind, MirStatementKind::Call { callee: MirCallee::Function(id), .. } if eligible.contains(id)
+                )) || matches!(&block.terminator.kind, MirTerminatorKind::TryCall {
+                    callee: MirCallee::Function(id), ..
+                } if eligible.contains(id))
+            });
+            if calls_eligible && eligible.insert(function.id) {
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+}
+
 /// Shared diagnostic for shape constants still present after the final pass over new functions.
 const UNRESOLVED_SHAPE_SIZE_SURVIVOR: &str = "unresolved shape-size constant survives monomorphization";
 /// Stable issue for a signature-only device import: a role alone cannot supply a composable body.
@@ -510,25 +535,28 @@ pub fn instantiate_merged_generic_calls_with_existing_monomorphizations(
             Some((source, prelaunch))
         })
         .collect();
-    // Source-less synthetic functions that still carry generic params are
-    // collected before `state` borrows `types`, so later passes can key them
-    // without re-scanning the program. A helper whose only generic dependence is
-    // a forwarded tensor policy also needs cloning, so its exported sites keep
-    // it eligible.
-    let tensor_policy_helper_ids: FxHashSet<MirFunctionId> = tensor_edge_policy_metadata
+    // Include source-less callers of eligible helpers, including multi-hop forwarding chains.
+    let helpers: Vec<&MirFunction> = program
+        .functions
+        .iter()
+        .chain(templates.iter())
+        .filter(|function| function.source.is_none())
+        .collect();
+    let mut eligible: FxHashSet<MirFunctionId> = tensor_edge_policy_metadata
         .generic_tensor_policy_helpers
         .iter()
         .map(|site| site.helper)
         .collect();
-    let synthetic_templates: FxHashMap<MirFunctionId, MirFunction> = program
-        .functions
-        .iter()
-        .chain(templates.iter())
-        .filter(|function| {
-            function.source.is_none()
-                && (super::monomorphize::function_contains_param(&*types, function)
-                    || tensor_policy_helper_ids.contains(&function.id))
-        })
+    eligible.extend(
+        helpers
+            .iter()
+            .filter(|function| super::monomorphize::function_contains_param(&*types, function))
+            .map(|function| function.id),
+    );
+    propagate_synthetic_helper_eligibility(&helpers, &mut eligible);
+    let synthetic_templates: FxHashMap<MirFunctionId, MirFunction> = helpers
+        .into_iter()
+        .filter(|function| eligible.contains(&function.id))
         .map(|function| (function.id, function.clone()))
         .collect();
     let mut state = PackageInstantiate {
@@ -1966,10 +1994,9 @@ impl PackageInstantiate<'_> {
 
     /// Specialize direct calls to parameter-bearing synthetic helpers (`source == None`).
     /// Ordinary substitution leaves function-ID callees untouched, which could leave a concrete
-    /// parent calling a helper whose conversion still names a type parameter. A per-body map
-    /// reuses repeated direct targets while each helper clone recursively specializes its own
-    /// callees. Original generic helpers remain in the program. This recursive walk has no
-    /// in-progress cycle guard; acyclicity of generated helper graphs is not verified.
+    /// parent calling a helper whose conversion still names a type parameter. A per-instance map
+    /// reuses clones and breaks cycles while recursively specializing their callees.
+    /// Original generic helpers remain in the program.
     fn specialize_synthetic_callees(
         &mut self,
         function: &mut MirFunction,
@@ -1978,16 +2005,27 @@ impl PackageInstantiate<'_> {
         span: Span,
     ) -> bool {
         let mut specialized: FxHashMap<MirFunctionId, MirFunctionId> = FxHashMap::default();
+        self.specialize_synthetic_callees_inner(function, bindings, policy_bindings, span, &mut specialized)
+    }
+
+    fn specialize_synthetic_callees_inner(
+        &mut self,
+        function: &mut MirFunction,
+        bindings: &MirGenericBindings,
+        policy_bindings: &MirPolicyBindings,
+        span: Span,
+        specialized: &mut FxHashMap<MirFunctionId, MirFunctionId>,
+    ) -> bool {
         for block in &mut function.blocks {
             for statement in &mut block.statements {
                 if let MirStatementKind::Call { callee, .. } = &mut statement.kind
-                    && !self.specialize_synthetic_callee(callee, bindings, policy_bindings, span, &mut specialized)
+                    && !self.specialize_synthetic_callee(callee, bindings, policy_bindings, span, specialized)
                 {
                     return false;
                 }
             }
             if let MirTerminatorKind::TryCall { callee, .. } = &mut block.terminator.kind
-                && !self.specialize_synthetic_callee(callee, bindings, policy_bindings, span, &mut specialized)
+                && !self.specialize_synthetic_callee(callee, bindings, policy_bindings, span, specialized)
             {
                 return false;
             }
@@ -1997,8 +2035,8 @@ impl PackageInstantiate<'_> {
 
     /// Redirect one direct helper call, cloning and finalizing the helper when not yet cached.
     /// Other callee kinds and functions absent from `synthetic_templates` need no rewrite. The
-    /// cache is populated after recursion succeeds, and shape bindings here are empty rather than
-    /// inherited.
+    /// cache is populated before recursion to break cycles; shape bindings here are empty rather
+    /// than inherited.
     fn specialize_synthetic_callee(
         &mut self,
         callee: &mut MirCallee,
@@ -2022,10 +2060,11 @@ impl PackageInstantiate<'_> {
         let id = self.next_id;
         self.next_id = MirFunctionId(self.next_id.0 + 1);
         clone.id = id;
+        specialized.insert(helper, id);
         if !self.substitute_function_with_policies(&mut clone, bindings, policy_bindings, span) {
             return false;
         }
-        if !self.specialize_synthetic_callees(&mut clone, bindings, policy_bindings, span) {
+        if !self.specialize_synthetic_callees_inner(&mut clone, bindings, policy_bindings, span, specialized) {
             return false;
         }
         if !self.resolve_helper_tensor_policies(helper, policy_bindings, &mut clone, span) {
@@ -2047,7 +2086,6 @@ impl PackageInstantiate<'_> {
             return false;
         }
         self.created.push(clone);
-        specialized.insert(helper, id);
         *callee = MirCallee::Function(id);
         true
     }
