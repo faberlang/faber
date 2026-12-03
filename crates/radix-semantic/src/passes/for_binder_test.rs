@@ -855,6 +855,55 @@ functio walk() → vacuum {
 }
 
 #[test]
+fn nested_explicit_joined_ranges_retain_product_scope() {
+    let unit = test_support::analyze_ok_la(
+        r"
+functio walk() → vacuum {
+    itera ante 2, ab 3‥1 cum 0‥2 sit outer, x cum y { nota outer, x, y }
+}
+",
+    );
+    let HirStatementKind::Expr(outer) = &function_body(&unit).statements[0].kind else {
+        panic!("expected outer loop");
+    };
+    let HirExpressionKind::For { body, .. } = &outer.kind else {
+        panic!("expected product outer loop");
+    };
+    let HirStatementKind::Expr(inner) = &body.statements[0].kind else {
+        panic!("expected inner loop");
+    };
+    let HirExpressionKind::ForLockstep {
+        sources, bindings, ..
+    } = &inner.kind
+    else {
+        panic!("expected inner lockstep");
+    };
+    assert_eq!(bindings.len(), 2);
+    assert_eq!(unit.interner.resolve(bindings[0].1), "x");
+    assert_eq!(unit.interner.resolve(bindings[1].1), "y");
+    assert_eq!(sources.len(), 2);
+    let HirExpressionKind::Range {
+        start,
+        implied_start: false,
+        ..
+    } = &sources[0].kind
+    else {
+        panic!("expected explicit range");
+    };
+    assert!(matches!(
+        start.kind,
+        HirExpressionKind::Literal(radix_hir::HirLiteral::Int(3))
+    ));
+    assert!(matches!(
+        sources[1].kind,
+        HirExpressionKind::Range {
+            implied_start: false,
+            ..
+        }
+    ));
+}
+
+#[test]
 fn joined_range_lockstep_checks_lengths_and_binder_scope() {
     let diagnostics = test_support::analyze_and_get_diagnostics_la(
         r"
