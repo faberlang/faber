@@ -386,3 +386,59 @@ fn sexp_alias_distinct_and_checked() {
         );
     }
 }
+
+#[test]
+fn sexp_closed_semantic_leaves() {
+    macro_rules! check {
+        ($encode:ident, $decode:ident, $ty:ty, [$($variant:ident => $text:literal),+ $(,)?]) => {{
+            $(
+                let value = <$ty>::$variant;
+                let encoded = $encode(value);
+                assert_eq!(encoded.to_string_compact(), $text);
+                assert_eq!($decode(&text_roundtrip(encoded)).unwrap(), value);
+            )+
+            for bad in [Sexp::Symbol("not-a-variant".into()), Sexp::Str("owned".into()), Sexp::List(vec![])] {
+                assert!(matches!($decode(&bad), Err(HirArtifactError::MalformedSnapshot { kind: "sexp", .. })));
+            }
+        }};
+    }
+    use radix_types::*;
+    check!(encode_primitive, decode_primitive, Primitive, [Ascii => "ascii", String => "string", Int => "int", Float => "float", Bool => "bool", None => "none", Void => "void", Never => "never", Unknown => "unknown", Bytes => "bytes", Regex => "regex", Match => "match", Json => "json", Value => "value", Instant => "instant", Char => "char", Signed => "signed", Unsigned => "unsigned", Decimal => "decimal"]);
+    check!(encode_int_policy, decode_int_policy, IntPolicy, [Trapping => "trapping", Wrapping => "wrapping", Saturating => "saturating"]);
+    check!(encode_float_policy, decode_float_policy, FloatPolicy, [Trapping => "trapping", Saturating => "saturating"]);
+    check!(encode_instans_precision, decode_instans_precision, InstansPrecision, [Millis => "millis", Micros => "micros", Nanos => "nanos"]);
+    check!(encode_semantic_mutability, decode_semantic_mutability, SemanticMutability, [Immutable => "immutable", Mutable => "mutable", Own => "own", Copy => "copy"]);
+    check!(encode_marker_family, decode_marker_family, MarkerFamily, [Wrapping => "wrapping", Saturating => "saturating", Instant => "instant"]);
+    check!(encode_builtin_tensor_edge_policy, decode_builtin_tensor_edge_policy, BuiltinTensorEdgePolicy, [Clamp => "clamp", Reflect => "reflect", Wrap => "wrap"]);
+    check!(encode_generic_param_sort, decode_generic_param_sort, GenericParamSort, [Type => "type", Size => "size", Policy => "policy"]);
+    check!(encode_semantic_param_mode, decode_semantic_param_mode, SemanticParamMode, [Owned => "owned", Ref => "ref", MutRef => "mut-ref", Move => "move"]);
+}
+
+#[test]
+fn sexp_inference_variable_atoms() {
+    use radix_types::{IndexVar, InferVar};
+    for n in [0, 1, u32::MAX] {
+        assert_eq!(
+            decode_infer_var(&text_roundtrip(encode_infer_var(InferVar(n)))).unwrap(),
+            InferVar(n)
+        );
+        assert_eq!(
+            decode_index_var(&text_roundtrip(encode_index_var(IndexVar(n)))).unwrap(),
+            IndexVar(n)
+        );
+    }
+    for bad in [
+        Sexp::Uint(u64::from(u32::MAX) + 1),
+        Sexp::Int(1),
+        Sexp::Symbol("1".into()),
+    ] {
+        assert!(matches!(
+            decode_infer_var(&bad),
+            Err(HirArtifactError::MalformedSnapshot { kind: "sexp", .. })
+        ));
+        assert!(matches!(
+            decode_index_var(&bad),
+            Err(HirArtifactError::MalformedSnapshot { kind: "sexp", .. })
+        ));
+    }
+}
