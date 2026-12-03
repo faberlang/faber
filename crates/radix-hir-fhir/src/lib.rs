@@ -55,6 +55,8 @@ mod msgpack;
 /// The live named-field format uses [`encode_package_msgpack`] and [`decode_package_msgpack`];
 /// package-envelope acceptance remains distinct from unit reconstruction and compiler admission.
 pub mod package;
+/// Canonical S-expression primitives for portable HIR values.
+pub mod sexp;
 mod shape;
 
 #[cfg(test)]
