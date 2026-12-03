@@ -426,7 +426,7 @@ fn en_annotation_field_keys_are_locale_sealed() {
         "short",
     );
     // User-defined contract keys retain authored symbols, even when claimed by the pack.
-    for spelling in ["name", "nomen", "nombre", "binding", "target"] {
+    for spelling in ["name", "nomen", "nombre", "binding", "target", "role"] {
         let source = format!("@ MyAnnot {{ {spelling} = 1 }}\nfn probe() {{ }}\n");
         let result = parse_en(&source);
         assert!(result.success(), "{:?}", result.errors);

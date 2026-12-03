@@ -382,7 +382,7 @@ impl AnnotationFieldKey {
             Self::Note => Some(KeywordId::Note),
             Self::Replace => Some(KeywordId::Replace),
             Self::Retired => Some(KeywordId::Retired),
-            Self::Role => None,
+            Self::Role => Some(KeywordId::Role),
         }
     }
 
@@ -438,6 +438,7 @@ impl AnnotationFieldKey {
                 KeywordId::Methodus => Some(Self::Method),
                 KeywordId::Template => Some(Self::Template),
                 KeywordId::Route => Some(Self::Route),
+                KeywordId::Role => Some(Self::Role),
                 KeywordId::Tier => Some(Self::Tier),
                 KeywordId::Since => Some(Self::Since),
                 KeywordId::Note => Some(Self::Note),
@@ -446,10 +447,7 @@ impl AnnotationFieldKey {
                 _ => None,
             };
         }
-        match name {
-            "role" => Some(Self::Role),
-            _ => None,
-        }
+        None
     }
 
     /// Resolve an interned field-name symbol to its typed [`AnnotationFieldKey`].

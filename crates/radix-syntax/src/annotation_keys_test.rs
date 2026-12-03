@@ -62,6 +62,7 @@ fn compiler_record_field_identities_are_registered() {
         (AnnotationFieldKey::Method, KeywordId::Methodus),
         (AnnotationFieldKey::Template, KeywordId::Template),
         (AnnotationFieldKey::Route, KeywordId::Route),
+        (AnnotationFieldKey::Role, KeywordId::Role),
         (AnnotationFieldKey::Tier, KeywordId::Tier),
         (AnnotationFieldKey::Since, KeywordId::Since),
         (AnnotationFieldKey::Note, KeywordId::Note),

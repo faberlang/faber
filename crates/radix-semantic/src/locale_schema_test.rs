@@ -789,6 +789,7 @@ fn installed_annotation_record_keys_and_foreign_surface_table_agree() {
             KeywordId::Methodus,
             KeywordId::Template,
             KeywordId::Route,
+            KeywordId::Role,
             KeywordId::Tier,
             KeywordId::Since,
             KeywordId::Note,

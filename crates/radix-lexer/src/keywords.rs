@@ -1137,6 +1137,8 @@ pub enum KeywordId {
     Template,
     /// Canonical registry key `route`.
     Route,
+    /// Canonical registry key `role`.
+    Role,
     /// Canonical registry key `tier`.
     Tier,
     /// Canonical registry key `since`.
@@ -1213,7 +1215,7 @@ pub enum KeywordId {
 
 impl KeywordId {
     /// Every canonical keyword identity in [`KEYWORD_SPECS`] declaration order.
-    pub const ALL: [Self; 209] = [
+    pub const ALL: [Self; 210] = [
         Self::Discretio,
         Self::Fixum,
         Self::Functio,
@@ -1387,6 +1389,7 @@ impl KeywordId {
         Self::Methodus,
         Self::Template,
         Self::Route,
+        Self::Role,
         Self::Tier,
         Self::Since,
         Self::Note,
@@ -1602,6 +1605,7 @@ impl KeywordId {
             Self::Methodus => "methodus",
             Self::Template => "forma",
             Self::Route => "route",
+            Self::Role => "role",
             Self::Tier => "tier",
             Self::Since => "since",
             Self::Note => "note",
@@ -3196,6 +3200,13 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     KeywordSpec {
         id: KeywordId::Route,
         text: "route",
+        token_kind: None,
+        scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::Role,
+        text: "role",
         token_kind: None,
         scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
         category: KeywordKind::Annotation,
