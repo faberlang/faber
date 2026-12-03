@@ -150,3 +150,17 @@ fn three_flat_literals_with_distinct_shapes_lower_through_tensor_from_flat() {
         "the public kernel must keep all three whole-tensor reductions"
     );
 }
+
+#[test]
+fn caller_witness_call_cases_lower() {
+    for case in [
+        include_str!("../../../../corpus/reference/operator-group/range/ranged-witness-caller-callable.fab"),
+        include_str!("../../../../corpus/reference/operator-group/range/ranged-witness-caller-generic.fab"),
+        include_str!("../../../../corpus/reference/operator-group/range/ranged-witness-caller-generic-trap.fab"),
+        include_str!("../../../../corpus/reference/operator-group/range/ranged-witness-caller-type-shadow.fab"),
+        include_str!("../../../../corpus/reference/operator-group/range/ranged-witness-call-shadow.fab"),
+        include_str!("../../../../corpus/reference/operator-group/range/ranged-witness-call-shadow-trap.fab"),
+    ] {
+        lower_case(case);
+    }
+}

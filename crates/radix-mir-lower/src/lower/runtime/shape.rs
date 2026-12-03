@@ -340,7 +340,11 @@ impl FunctionBuilder<'_> {
     ) -> Result<MirShapeExpr, String> {
         let is_callee_param = self
             .call_resolved_generic_row(substitution.callee, substitution.span)
-            .is_some_and(|row| row.bindings.iter().any(|binding| binding.name == symbol));
+            .is_some_and(|row| {
+                row.bindings.iter().any(|binding| {
+                    binding.name == symbol && matches!(binding.witness, radix_types::GenericWitness::Size(_))
+                })
+            });
         if is_callee_param {
             match self.call_witness_for_symbol(
                 symbol,

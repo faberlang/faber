@@ -1,0 +1,32 @@
++++ toml
+embed = true
+term = "caller size at type generic call trap"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "type_annotation", "expression"]
+category = "arithmetic"
+canonical = false
+summary = "An out-of-range generic argument traps against the enclosing size witness."
+syntax = "id<trapping<i32, 0 ‥ N>>(5)"
+related = ["trapping<W, lo ‥ hi>"]
+locale = "en"
+no_expected = "prints-nothing"
+
+[case.expect]
+exit = 70
+stderr_contains = "5 does not fit in `trapping<i32, witness range>` (argument `x`)"
+
++++ faber
+fn id<T>(T x) → T {
+    return x
+}
+
+fn use_table<size N>(tensor<f32, [N]> table) → i32 {
+    let trapping<i32, 0 ‥ N> result ← id<trapping<i32, 0 ‥ N>>(5)
+    return result
+}
+
+main {
+    let tensor<f32, [4]> table ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    print use_table(table)
+}
+

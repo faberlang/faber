@@ -604,6 +604,16 @@ impl FunctionBuilder<'_> {
     ) -> Result<MirShapeExpr, String> {
         match self.types.get_index(index).clone() {
             IndexExpr::Param(symbol) => {
+                let is_callee_param = self
+                    .call_resolved_generic_row(callee, span)
+                    .is_some_and(|row| {
+                        row.bindings.iter().any(|binding| {
+                            binding.name == symbol && matches!(binding.witness, radix_types::GenericWitness::Size(_))
+                        })
+                    });
+                if !is_callee_param {
+                    return self.lower_bound_call_witness(index, arguments, None, callee_parameter_offset);
+                }
                 let witness = self.call_witness_for_symbol(symbol, index, site_call, callee, span)?;
                 match witness {
                     radix_types::GenericWitness::Size(witness) => {
@@ -656,11 +666,9 @@ impl FunctionBuilder<'_> {
         let row = self
             .call_resolved_generic_row(callee, span)
             .ok_or_else(|| "runtime shape relation retains an unbound generic dimension".to_owned())?;
-        let Some(ordinal) = row
-            .bindings
-            .iter()
-            .position(|binding| binding.name == symbol)
-        else {
+        let Some(ordinal) = row.bindings.iter().position(|binding| {
+            binding.name == symbol && matches!(binding.witness, radix_types::GenericWitness::Size(_))
+        }) else {
             return Err("runtime shape relation retains an unbound generic dimension".to_owned());
         };
         let ordinal =

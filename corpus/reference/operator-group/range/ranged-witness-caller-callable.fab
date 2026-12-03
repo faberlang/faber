@@ -1,0 +1,28 @@
++++ toml
+embed = true
+term = "caller size at callable value"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "type_annotation", "expression"]
+category = "arithmetic"
+canonical = false
+summary = "A callable argument uses the enclosing size witness."
+syntax = "check(1)"
+related = ["trapping<W, lo ‥ hi>"]
+locale = "en"
+
++++ faber
+fn apply<size N>(tensor<f32, [N]> table, (trapping<i32, 0 ‥ N>) → i32 check) → i32 {
+    return check(1)
+}
+
+fn use_table<size N>(tensor<f32, [N]> table) → i32 {
+    return apply(table, (trapping<i32, 0 ‥ N> x) ∴ x)
+}
+
+main {
+    let tensor<f32, [4]> table ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    print use_table(table)
+}
+
++++ text stdout
+1

@@ -1,0 +1,29 @@
++++ toml
+embed = true
+term = "caller size sharing callee type name"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "type_annotation", "expression"]
+category = "arithmetic"
+canonical = false
+summary = "A callee type parameter does not shadow the caller size witness."
+syntax = "id<trapping<i32, 0 ‥ T>>(1)"
+related = ["trapping<W, lo ‥ hi>"]
+locale = "en"
+
++++ faber
+fn id<T>(T x) → T {
+    return x
+}
+
+fn use_table<size T>(tensor<f32, [T]> table) → i32 {
+    let trapping<i32, 0 ‥ T> result ← id<trapping<i32, 0 ‥ T>>(1)
+    return result
+}
+
+main {
+    let tensor<f32, [4]> table ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    print use_table(table)
+}
+
++++ text stdout
+1
