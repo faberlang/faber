@@ -96,6 +96,43 @@ fn range_lockstep_walks_lower_through_the_pipeline() {
 }
 
 #[test]
+fn aligned_versus_product_corpus_lowers_through_the_pipeline() {
+    let source = include_str!("../../../../corpus/reference/concept/range-head-sugar-en/aligned-versus-product.fab");
+    let body = source
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("\n+++ ")
+        .unwrap()
+        .0;
+    with_lowered_case(body, "en", |validated| {
+        let dump = dump_program(validated.program());
+        // Both aligned binders are derived from the same index before the
+        // product's outer and inner cursor loops are entered.
+        assert!(dump.contains("%1 = _0 * const int 1"), "{dump}");
+        assert!(dump.contains("%3 = _0 * const int 1"), "{dump}");
+        assert!(dump.contains("%4 = const int 3 - %3"), "{dump}");
+        assert!(dump.contains("%10 = _3 < _4"), "{dump}");
+        assert!(dump.contains("%17 = _6 < _7"), "{dump}");
+        assert!(dump.contains("%16 = _6 > _7"), "{dump}");
+    });
+}
+
+#[test]
+fn dynamic_aligned_versus_product_corpus_lowers_through_the_pipeline() {
+    let source =
+        include_str!("../../../../corpus/reference/concept/range-head-sugar-en/dynamic-aligned-versus-product.fab");
+    let body = source
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("\n+++ ")
+        .unwrap()
+        .0;
+    lower_case(body, "en");
+}
+
+#[test]
 fn range_head_sugar_english_lowers_through_the_pipeline() {
     let source = include_str!("../../../../corpus/reference/concept/range-head-sugar-en/range-head-sugar-en.fab");
     let body = source

@@ -1,0 +1,53 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range", "range_expr"]
+canonical = false
+summary = "Dynamic aligned ranges evaluate entry expressions once, unlike a nested product."
+syntax = "for exclusive <end> with <range> let <i> with <j> { ... }"
+related = ["for", "exclusive", "inclusive"]
+
++++ faber
+fn bound(int n) → int {
+    print "bound", n
+    return n
+}
+
+fn stride(int n) → int {
+    print "step", n
+    return n
+}
+
+main {
+    print "aligned"
+
+    for inclusive bound(4) step stride(2) with 9 … bound(7) let i with j {
+        print i, j
+    }
+
+    print "product"
+
+    for exclusive bound(2), range 2 ‥ bound(0) let i, j {
+        print i, j
+    }
+}
+
++++ text stdout
+aligned
+bound 4
+step 2
+bound 7
+0 9
+2 8
+4 7
+product
+bound 2
+bound 0
+0 2
+0 1
+bound 0
+1 2
+1 1
