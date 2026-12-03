@@ -1098,3 +1098,54 @@ main {
     let analyzed = crate::test_support::analyze_source_with_config(source, config);
     assert!(analyzed.is_ok(), "{:?}", analyzed.diagnostics);
 }
+
+#[test]
+fn finite_recursive_reapplication_preserves_tensor_field_witness() {
+    let source = r#"
+class Carrier<T, size N> {
+    let Carrier<tensor<f32, [N]>, N> next optional
+    let T value
+}
+@ public
+fn use_carrier<size N>(Carrier<f32, N> carrier) → void {}
+"#;
+    let mut config = crate::PassConfig::for_target(Target::HirRust);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("English locale pack"),
+    );
+    let analyzed = crate::test_support::analyze_source_with_config(source, config);
+    assert!(analyzed.is_ok(), "{:?}", analyzed.diagnostics);
+    let def = analyzed
+        .hir
+        .as_ref()
+        .unwrap()
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            radix_hir::HirItemKind::Function(func)
+                if analyzed.interner.resolve(func.name) == "use_carrier" =>
+            {
+                Some(item.def_id)
+            }
+            _ => None,
+        })
+        .unwrap();
+    let bindings = analyzed
+        .result
+        .shape_obligations
+        .function_size_bindings
+        .get(&def)
+        .expect("nested tensor supplies N");
+    assert_eq!(bindings.len(), 1);
+    match analyzed.types.get_index(bindings[0].witness) {
+        IndexExpr::Runtime(RuntimeExtentId::FunctionParameterFieldAxis { fields, .. }) => {
+            let names: Vec<_> = fields
+                .iter()
+                .map(|name| analyzed.interner.resolve(*name))
+                .collect();
+            assert_eq!(names, ["next", "value"]);
+        }
+        witness => panic!("unexpected witness: {witness:?}"),
+    }
+}

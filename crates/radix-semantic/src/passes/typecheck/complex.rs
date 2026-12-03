@@ -642,10 +642,20 @@ impl TypeChecker<'_> {
         seen: &mut FxHashSet<TypeId>,
     ) -> bool {
         let resolved = self.resolve_inferred_type(ty);
+        // Applied aliases must still expand; only nominal struct re-entry is a cycle.
+        if let Type::Applied(base, _) = self.types.get(resolved)
+            && matches!(self.types.get(self.resolve_inferred_type(*base)), Type::Struct(_))
+            && seen.iter().any(|prior| {
+                matches!(self.types.get(*prior), Type::Applied(prior_base, _) if self.resolve_inferred_type(*prior_base) == self.resolve_inferred_type(*base))
+                    && self.types.equals(*prior, resolved)
+            })
+        {
+            return false;
+        }
         if !seen.insert(resolved) {
             return false;
         }
-        match self.types.get(resolved).clone() {
+        let result = match self.types.get(resolved).clone() {
             Type::Complex(raw_component) => {
                 let mut component = self.resolve_inferred_type(raw_component);
                 component = self.normalize_applied_alias(component);
@@ -657,9 +667,10 @@ impl TypeChecker<'_> {
                 }
                 if let Err(issue) = radix_types::validate_complex_component(self.types, component) {
                     self.emit_complex_component_error(issue, span);
-                    return true;
+                    true
+                } else {
+                    false
                 }
-                false
             }
             Type::SymbolicDecimal { width, scale } => {
                 let width = self.resolve_index(width);
@@ -685,9 +696,10 @@ impl TypeChecker<'_> {
                             span,
                         ));
                     }
-                    return true;
+                    true
+                } else {
+                    false
                 }
-                false
             }
             Type::Alias(_, inner)
             | Type::Array(inner)
@@ -743,9 +755,32 @@ impl TypeChecker<'_> {
             }
             Type::Applied(base, args) => {
                 let mut err = false;
+                // Distinct substitutions can grow forever (e.g. Carrier<array<T>>).
+                // Bound nominal expansion on this path, but still inspect the arguments.
+                const MAX_NOMINAL_REENTRIES: usize = 64;
+                let reentries = seen.iter().filter(|prior| {
+                    matches!(self.types.get(**prior), Type::Applied(prior_base, _)
+                        if matches!(self.types.get(self.resolve_inferred_type(*prior_base)), Type::Struct(_)))
+                }).count();
                 let expanded = self.normalize_applied_alias(resolved);
                 if expanded != resolved {
                     err |= self.validate_complex_types_in_inner(expanded, span, seen);
+                } else if reentries > MAX_NOMINAL_REENTRIES
+                    && matches!(self.types.get(self.resolve_inferred_type(base)), Type::Struct(_))
+                {
+                    // Do not silently accept fields we could not validate. MIR uses the
+                    // same bound for applied-class field materialization.
+                    let id = radix_diagnostics::DiagnosticId::InvalidMirAppliedClassFieldMaterializationLimitExceeded;
+                    if !self.errors.iter().any(|error| error.diagnostic_id == Some(id) && error.span == span) {
+                        self.errors.push(SemanticError::from_id(id, SemanticErrorKind::LoweringError, span));
+                    }
+                    err = true;
+                } else if self.errors.iter().any(|error| {
+                    error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::InvalidMirAppliedClassFieldMaterializationLimitExceeded)
+                        && error.span == span
+                }) {
+                    // Once refused, do not expand sibling recursive branches exponentially.
+                    err = true;
                 } else if let Type::Struct(def) = self.types.get(self.resolve_inferred_type(base)) {
                     let def = *def;
                     err |= self.validate_applied_struct_complex_fields(def, &args, span, seen);
@@ -758,7 +793,9 @@ impl TypeChecker<'_> {
                 err
             }
             _ => false,
-        }
+        };
+        seen.remove(&resolved);
+        result
     }
 
     fn validate_applied_struct_complex_fields(

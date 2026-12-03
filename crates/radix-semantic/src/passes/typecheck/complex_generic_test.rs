@@ -270,3 +270,55 @@ fn real_complex_arithmetic_and_refusals() {
         result.diagnostics
     );
 }
+
+#[test]
+fn recursive_reapplication_validates_nested_complex_component() {
+    expect_sem008(
+        r"class Carrier<T, size N> {
+    let Carrier<tensor<f32, [N]>, N> next optional
+    let complex<T> value
+}
+
+fn take<size N>(Carrier<f32, N> carrier) → void {}",
+        DiagnosticId::ComplexComponentNotBinaryFloat,
+    );
+}
+
+#[test]
+fn recursive_reapplication_accepts_valid_complex_component() {
+    expect_ok(
+        r"class Carrier<T, size N> {
+    let Carrier<tensor<f32, [N]>, N> next optional
+    let complex<f32> value
+}
+
+fn take<size N>(Carrier<f32, N> carrier) → void {}",
+    );
+}
+
+#[test]
+fn growing_recursive_reapplication_terminates_and_validates_sibling() {
+    expect_sem008(
+        r"class Carrier<T> {
+    let Carrier<list<T>> next optional
+    let complex<T> value
+}
+
+fn take(Carrier<f32> carrier) → void {}",
+        DiagnosticId::ComplexComponentNotBinaryFloat,
+    );
+}
+
+#[test]
+fn growing_recursive_reapplication_refuses_unvalidated_fields() {
+    expect_sem008(
+        r"class Carrier<T> {
+    let Carrier<list<T>> next optional
+    let Carrier<list<T>> other optional
+    let complex<f32> value
+}
+
+fn take(Carrier<f32> carrier) → void {}",
+        DiagnosticId::InvalidMirAppliedClassFieldMaterializationLimitExceeded,
+    );
+}

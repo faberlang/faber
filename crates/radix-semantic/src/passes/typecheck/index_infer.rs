@@ -934,6 +934,34 @@ impl TypeChecker<'_> {
     ) {
         let (parameter, span, optional) = site;
         let ty = self.resolve_inferred_type(ty);
+        // Substitution can rebuild equal index expressions with fresh IDs. Compare
+        // applied types semantically as well as by ID to detect a stable re-entry.
+        if let Type::Applied(base, _) = self.types.get(ty)
+            && matches!(self.types.get(self.resolve_inferred_type(*base)), Type::Struct(_))
+            && seen.iter().any(|prior| {
+                matches!(self.types.get(*prior), Type::Applied(prior_base, _) if self.resolve_inferred_type(*prior_base) == self.resolve_inferred_type(*base))
+                    && self.types.equals(*prior, ty)
+            })
+        {
+            return;
+        }
+        if let Type::Applied(base, _) = self.types.get(ty)
+            && matches!(self.types.get(self.resolve_inferred_type(*base)), Type::Struct(_))
+            && (seen.iter().filter(|prior| {
+                matches!(self.types.get(**prior), Type::Applied(prior_base, _)
+                    if matches!(self.types.get(self.resolve_inferred_type(*prior_base)), Type::Struct(_)))
+            }).count() >= 64 || self.errors.iter().any(|error| {
+                error.span == span && error.diagnostic_id == Some(
+                    radix_diagnostics::DiagnosticId::InvalidMirAppliedClassFieldMaterializationLimitExceeded)
+            }))
+        {
+            // Refuse rather than silently drop witnesses when expansion does not close.
+            let id = radix_diagnostics::DiagnosticId::InvalidMirAppliedClassFieldMaterializationLimitExceeded;
+            if !self.errors.iter().any(|error| error.span == span && error.diagnostic_id == Some(id)) {
+                self.errors.push(SemanticError::from_id(id, SemanticErrorKind::LoweringError, span));
+            }
+            return;
+        }
         if !seen.insert(ty) {
             return;
         }
@@ -1369,3 +1397,7 @@ fn collect_value_parameter_extents_in_index(
         _ => {}
     }
 }
+
+#[cfg(test)]
+#[path = "index_infer_recursive_test.rs"]
+mod recursive_shape_tests;
