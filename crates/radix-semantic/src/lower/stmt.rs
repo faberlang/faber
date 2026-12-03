@@ -2539,7 +2539,7 @@ impl Lowerer<'_> {
     /// `negate` selects failure on false rather than true. Both source expressions
     /// are lowered once, but the error payload remains inside the taken branch's
     /// `Throw`, so runtime evaluation is conditional. The synthetic `Si` has no
-    /// else arm or local catch. Its own expression ID is recorded in `guard_si_ids`
+    /// else arm or local catch. Its own expression ID is recorded as a `GuardIf` mark
     /// so re-emission can distinguish a guard from an authored conditional.
     fn lower_guard_desugar(
         &mut self,
@@ -3469,16 +3469,17 @@ impl Lowerer<'_> {
         let expr = if let Some(cond) = &stmt.while_ {
             let cond = self.lower_expr(cond);
             self.attach_continuation_trivia(&stmt.while_leading_trivia, Some(cond.id), cond.span);
+            let cond_span = cond.span;
             let negate_cond = HirExpression {
                 id: self.next_hir_id(),
-                kind: HirExpressionKind::Unary(radix_hir::HirUnOp::Not, Box::new(cond.clone())),
+                kind: HirExpressionKind::Unary(radix_hir::HirUnOp::Not, Box::new(cond)),
                 ty: None,
-                span: cond.span,
+                span: cond_span,
             };
             let break_stmt = HirStatement {
                 id: self.next_hir_id(),
                 kind: HirStatementKind::Break,
-                span: cond.span,
+                span: cond_span,
             };
             // The authored `fac` body boundary owns one structural end already
             // recorded by `block_end_for`; carry it onto the loop wrapper so
@@ -3494,14 +3495,14 @@ impl Lowerer<'_> {
                             id: self.next_hir_id(),
                             kind: HirExpressionKind::If {
                                 cond: Box::new(negate_cond),
-                                then_block: HirBlock::simple(vec![break_stmt], None, cond.span),
+                                then_block: HirBlock::simple(vec![break_stmt], None, cond_span),
                                 then_catch: None,
                                 else_block: None,
                             },
                             ty: None,
-                            span: cond.span,
+                            span: cond_span,
                         }),
-                        span: cond.span,
+                        span: cond_span,
                     }))
                     .collect(),
                 None,
