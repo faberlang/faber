@@ -571,7 +571,7 @@ fn bounded_ref_parameter_closure_capture_reports_name() {
             result.diagnostics
         );
     }
-    let source = "fn inspect(ref list<int> b) → void {\n    let () → void read ← () → void ∴ do { print b.length() }\n    read()\n}\nmain {}\n";
+    let source = "fn inspect(ref list<int> b) → void {\n    let () capture → void read ← () capture → void ∴ do { print b.length() }\n    read()\n}\nmain {}\n";
     let found = error_diagnostics(source);
     assert!(found.is_empty(), "{found:?}");
 }
@@ -610,7 +610,7 @@ fn nested_closure_captures_bounded_ref_closure_parameter() {
             result.diagnostics
         );
     }
-    let unbounded = "main {\n    let _ outer ← (ref list<int> b) → void ∴ do {\n        let () → void inner ← () → void ∴ do { print b.length() }\n        inner()\n    }\n}\n";
+    let unbounded = "main {\n    let _ outer ← (ref list<int> b) → void ∴ do {\n        let () capture → void inner ← () capture → void ∴ do { print b.length() }\n        inner()\n    }\n}\n";
     let unbounded_found = error_diagnostics(unbounded);
     assert!(unbounded_found.is_empty(), "{unbounded_found:?}");
     let direct =
