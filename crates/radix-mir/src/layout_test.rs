@@ -1105,6 +1105,35 @@ fn strided_view_composes_permutations_and_checks_addresses() {
 }
 
 #[test]
+fn strided_view_resolved_permute_preserves_axis_identity() {
+    use crate::{MirStridedView, MirTensorPermute};
+
+    let swap = MirTensorPermute::from_usizes(&[1, 0]).unwrap();
+    let square = MirStridedView::resolved_permute(vec![4, 4], &swap, 7).unwrap();
+    assert_eq!(square.dims(), &[4, 4]);
+    assert_eq!(square.strides(), &[1, 4]);
+    assert_eq!(square.element_offset(&[2, 3]), Some(21));
+    assert_eq!(
+        square.permute(&swap).unwrap(),
+        MirStridedView::contiguous(vec![4, 4], 7).unwrap()
+    );
+
+    let first = MirTensorPermute::from_usizes(&[1, 2, 0]).unwrap();
+    let second = MirTensorPermute::from_usizes(&[2, 0, 1]).unwrap();
+    let view = MirStridedView::resolved_permute(vec![2, 3, 4], &first, 5).unwrap();
+    assert_eq!(view.dims(), &[3, 4, 2]);
+    assert_eq!(view.strides(), &[4, 1, 12]);
+    assert_eq!(
+        view.permute(&second).unwrap(),
+        MirStridedView::contiguous(vec![2, 3, 4], 5).unwrap()
+    );
+    assert!(MirStridedView::resolved_permute(vec![2, 3], &first, 0).is_none());
+    assert!(MirStridedView::resolved_permute(vec![2, u64::MAX, 2], &first, 0).is_none());
+    let overflow = MirStridedView::resolved_permute(vec![2, 2], &swap, u64::MAX).unwrap();
+    assert_eq!(overflow.element_offset(&[1, 0]), None);
+}
+
+#[test]
 fn strided_view_linear_offsets_follow_logical_order() {
     use crate::{MirStridedView, MirTensorPermute};
 

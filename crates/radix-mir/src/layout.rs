@@ -301,6 +301,16 @@ impl MirStridedView {
         })
     }
 
+    /// Construct a row-major backing view and apply an already resolved axis map.
+    #[must_use]
+    pub fn resolved_permute(
+        source_dims: Vec<u64>,
+        permutation: &crate::MirTensorPermute,
+        offset: u64,
+    ) -> Option<Self> {
+        Self::contiguous(source_dims, offset)?.permute(permutation)
+    }
+
     /// Construct a view when shape and element-stride ranks agree.
     #[must_use]
     pub fn new(dims: Vec<u64>, strides: Vec<u64>, offset: u64) -> Option<Self> {
