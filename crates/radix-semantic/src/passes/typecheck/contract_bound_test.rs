@@ -274,3 +274,19 @@ fn interface_assoc_size_instance_field_is_not_supply() {
         ],
     );
 }
+
+#[test]
+fn interface_assoc_size_missing_from_second_contract_reports_its_owner() {
+    let source = "implendum Forma { fixum magnitudo N } implendum Mensura { fixum magnitudo M } genus P implet Forma, Mensura { varia numerus M }";
+    for (contract, size) in [("Forma", "N"), ("Mensura", "M")] {
+        test_support::assert_rejects_with_id_and_args_la(
+            source,
+            radix_diagnostics::DiagnosticId::ImplementsMissingAssocSize,
+            &[
+                DiagnosticArg::new("genus", "P"),
+                DiagnosticArg::new("contract", contract),
+                DiagnosticArg::new("size", size),
+            ],
+        );
+    }
+}
