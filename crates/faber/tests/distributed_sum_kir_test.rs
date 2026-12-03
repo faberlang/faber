@@ -1,6 +1,7 @@
 //! End-to-end KIR lowering, cross-target printing, and CPU/Metal execution for
 //! declared distributed sums (`MirFilumForm::Declared` / `CollectionKernelPlan::DistributedSum`),
-//! plus `faber debug device-kernels` coverage for `summa-proof.fab`.
+//! plus `faber debug device-kernels` coverage for `summa-proof.fab` and the
+//! original declared-sum corpus cells (`corpus/reference/concept/summa/`).
 
 #![cfg(all(feature = "device-runtime", feature = "run", feature = "mir-clif"))]
 
@@ -65,6 +66,17 @@ fn run_faber(args: &[&str], file: &Path) -> Output {
         .stdin(Stdio::null())
         .output()
         .expect("run faber")
+}
+
+/// The original declared distributed-sum corpus cells.
+const ORIGINAL_SUMMA_CELLS: [&str; 3] = ["filum.fab", "filum-rank2.fab", "summa-en.fab"];
+
+/// The entry of the first device kernel the dump states.
+fn first_kernel_entry(dump: &str) -> &str {
+    dump.lines()
+        .find_map(|line| line.strip_prefix("kernel "))
+        .map(str::trim)
+        .unwrap_or_else(|| panic!("no device kernel stated in:\n{dump}"))
 }
 
 fn target_section<'a>(dump: &'a str, target_id: &str) -> &'a str {
@@ -159,6 +171,72 @@ fn declared_distributed_sum_direct_and_tail_run_on_metal() {
         "Metal run failed:\nstdout={stdout}\nstderr={stderr}"
     );
     assert_eq!(stdout.trim(), "ok", "stderr={stderr}");
+}
+
+#[test]
+fn original_summa_cells_lower_and_print_across_targets() {
+    for cell in ORIGINAL_SUMMA_CELLS {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/reference/concept/summa")
+            .join(cell);
+        let output = run_faber(&["debug", "device-kernels"], &path);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "debug device-kernels failed on {cell}:\nstdout={stdout}\nstderr={stderr}"
+        );
+        assert!(
+            !stdout.contains("distributed sum` is not lowered"),
+            "{cell} must not refuse its declared distributed sum:\n{stdout}"
+        );
+        let entry = first_kernel_entry(&stdout);
+        for (target, printer_compiled) in [
+            ("metal", cfg!(feature = "mir-metal")),
+            ("nvptx-sm80", cfg!(feature = "kir-ptx")),
+            ("amdgcn-gfx942", cfg!(feature = "kir-amdgcn")),
+            ("wgsl", cfg!(feature = "mir-wgsl")),
+            ("cranelift", cfg!(feature = "mir-clif")),
+        ] {
+            let section = target_section(&stdout, target);
+            assert!(
+                section.contains(&format!("kernel {entry}\n")),
+                "{cell} `{entry}` should reach {target} as a device unit:\n{section}"
+            );
+            assert!(
+                !section.contains("KIR refused"),
+                "{cell} `{entry}` was refused on {target}:\n{section}"
+            );
+            if printer_compiled {
+                assert!(
+                    !section.contains(&format!("printer refused {target}")),
+                    "{target} printer refused {cell} `{entry}`:\n{section}"
+                );
+            }
+        }
+        // The Cranelift printer renames each stage to `kir_<stage>`, so a
+        // grid reduction prints `launch kir_<entry>_partials` for stage one
+        // and `launch kir_<entry>_combine` for stage two, above the CLIF text.
+        let clif = target_section(&stdout, "cranelift");
+        assert!(
+            clif.contains("; Generated from KIR by the Cranelift printer. Do not edit."),
+            "{cell} should print the Cranelift artifact header:\n{clif}"
+        );
+        let partials = format!("launch kir_{entry}_partials");
+        let launch = clif
+            .lines()
+            .find(|line| line.starts_with(&partials))
+            .unwrap_or_else(|| panic!("{cell} should launch `{partials}` on cranelift:\n{clif}"));
+        assert!(
+            launch.contains("workgroup="),
+            "{cell} cranelift launch for `{entry}` should state its workgroup:\n{launch}"
+        );
+        assert!(
+            clif.lines()
+                .any(|line| line.starts_with(&format!("launch kir_{entry}_combine"))),
+            "{cell} should launch the second grid stage on cranelift:\n{clif}"
+        );
+    }
 }
 
 #[test]
