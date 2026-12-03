@@ -45,7 +45,9 @@ fn reader_accepts_ir_sections_before_formatting() {
 #[cfg(feature = "hir-faber")]
 #[test]
 fn formatter_preserves_dual_source_and_ir() {
-    let source = "+++ faber\nmain {}\n\n+++ sexp kir\n(kir)\n";
+    // The body must already be canonical: a rewritten body drops the IR sections
+    // as stale, so a non-canonical `main {}` fixture would test the drop instead.
+    let source = "+++ faber\nmain {\n}\n\n+++ sexp kir\n(kir)\n";
     let result = super::super::format::format_single_doc(
         std::path::Path::new("ir-probe.fab"),
         source,

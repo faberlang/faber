@@ -2,7 +2,7 @@
 
 use radix::module::driver::faber_format::test_gate::assert_canonical_reparses_with;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -184,6 +184,34 @@ fn run_faber_command(args: &[&str]) -> String {
         String::from_utf8_lossy(&output.stderr)
     );
     String::from_utf8(output.stdout).expect("faber stdout is utf8")
+}
+
+/// Run one `faber` invocation with optional stdin, capturing exit status and both streams.
+fn run_faber_capture(args: &[&str], stdin: Option<&str>) -> std::process::Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn faber");
+    {
+        let mut pipe = child.stdin.take().expect("stdin");
+        if let Some(text) = stdin {
+            pipe.write_all(text.as_bytes()).expect("write stdin");
+        }
+    }
+    child.wait_with_output().expect("wait for faber")
+}
+
+/// (stdout, stderr, success) for one `faber` invocation fed a stdin document.
+fn run_faber_capture_stdout(args: &[&str], stdin: &str) -> (String, String, bool) {
+    let output = run_faber_capture(args, Some(stdin));
+    (
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+        output.status.success(),
+    )
 }
 
 #[test]
@@ -449,4 +477,94 @@ fn convert_round_trips_via_hint_exemplar_en_la_vi_en() {
         en_back, en_baseline,
         "en → la → vi → en convert round-trip of via-hint.fab must match canonical en output"
     );
+}
+
+const WIDTH_SOURCE: &str = "functio f(textus alpha, textus beta, textus gamma, textus delta) → textus {\n    redde alpha\n}\n";
+
+/// IR-only documents: `format --write` keeps the bytes identical and refuses
+/// with the header-only `DATA_ERROR`, `convert` refuses cleanly, and invalid
+/// IR sections are refused rather than layout-rewritten.
+#[test]
+fn ir_only_cli_format_and_convert() {
+    const DATA_ERROR: i32 = 65;
+    let source = "#!/usr/bin/env fsh\r\n+++ sexp kir\r\n(kir)\r\n";
+    let temp_root = TempDir::new("faber-format", "ir-only-cli");
+    let path = temp_root.join("ir.fab");
+    fs::write(&path, source).expect("write IR-only fixture");
+    let output = run_faber_capture(
+        &["format", "--write", path.to_str().expect("utf8 path")],
+        None,
+    );
+    assert_eq!(output.status.code(), Some(DATA_ERROR));
+    assert_eq!(fs::read(&path).expect("read fixture"), source.as_bytes());
+
+    let (stdout, stderr, success) =
+        run_faber_capture_stdout(&["convert", "--from", "en", "--to", "la", "-"], source);
+    assert!(!success, "IR-only convert unexpectedly succeeded");
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(
+        stderr.contains("cannot convert an IR-only document"),
+        "{stderr}"
+    );
+
+    for marker in [
+        "+++ sexp unknown\n(x)",
+        "+++ sexp hir\n",
+        "+++ sexp hir\n(x)\n\n+++ sexp hir\n(y)",
+    ] {
+        let invalid = format!("+++ faber\nmain {{}}\n\n{marker}\n");
+        fs::write(&path, &invalid).expect("write invalid IR fixture");
+        let output = run_faber_capture(
+            &["format", "--write", path.to_str().expect("utf8 path")],
+            None,
+        );
+        assert!(!output.status.success(), "invalid IR accepted: {marker}");
+        assert_eq!(fs::read(&path).expect("read fixture"), invalid.as_bytes());
+    }
+}
+
+/// A rewritten `+++ faber` body drops every `+++ sexp` tier and reports exactly
+/// one `W0004` formatter-section warning under `format`, `convert`, and
+/// wrapping; `--deny-warnings` refuses before anything is written.
+#[test]
+fn ir_sections_report_one_stale_warning() {
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ sexp hir\n(hir)\n\n+++ faber\nmain {\n  print 1\n}\n\n+++ sexp kir\n(kir)\n";
+    for args in [
+        &["format", "-"][..],
+        &["convert", "--from", "en", "--to", "la", "-"][..],
+    ] {
+        let (stdout, stderr, success) = run_faber_capture_stdout(args, source);
+        assert!(success, "{stderr}");
+        assert!(!stdout.contains("+++ sexp"), "{stdout}");
+        assert_eq!(stderr.matches("W0004").count(), 1, "{stderr}");
+    }
+    let wide = format!(
+        "+++ toml\nlocale = \"la\"\n\n+++ sexp hir\n(hir)\n\n+++ faber\n{WIDTH_SOURCE}\n+++ sexp mir\n(mir)\n"
+    );
+    let (stdout, stderr, success) =
+        run_faber_capture_stdout(&["format", "--width", "40", "-"], &wide);
+    assert!(success, "{stderr}");
+    assert!(!stdout.contains("+++ sexp"), "{stdout}");
+    assert_eq!(stderr.matches("W0004").count(), 1, "{stderr}");
+
+    let temp_root = TempDir::new("faber-format", "stale-ir-deny");
+    let path = temp_root.join("stale.fab");
+    fs::write(&path, source).expect("write stale IR fixture");
+    let output = run_faber_capture(
+        &[
+            "format",
+            "--deny-warnings",
+            "--write",
+            path.to_str().expect("utf8 path"),
+        ],
+        None,
+    );
+    assert!(
+        !output.status.success(),
+        "deny-warnings must refuse the write"
+    );
+    assert_eq!(fs::read(&path).expect("read fixture"), source.as_bytes());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    // The explain footer repeats the code, so count the promoted error label itself.
+    assert_eq!(stderr.matches("error[W0004]").count(), 1, "{stderr}");
 }

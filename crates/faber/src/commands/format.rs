@@ -659,8 +659,18 @@ pub(crate) fn convert_single_doc_with_pack(
         }
         return Err(exit_status::DATA_ERROR);
     };
-    match converted_source_for_write(path, source, &output.code, to) {
-        Ok(converted) => Ok(converted),
+    match converted_source_for_write_with_diagnostics(path, source, &output.code, to) {
+        Ok((converted, mut warnings)) => {
+            radix::module::apply_diagnostic_policy(&mut warnings, &effective_policy);
+            faber_cli::postprocess::print_diagnostics(&warnings, diagnostic_mode, diagnostics_pack);
+            if warnings
+                .iter()
+                .any(radix::module::diagnostics::Diagnostic::is_error)
+            {
+                return Err(exit_status::status_for_diagnostics(&warnings));
+            }
+            Ok(converted)
+        }
         Err(message) => {
             eprintln!("error: {message}");
             Err(exit_status::DATA_ERROR)
@@ -1007,8 +1017,18 @@ pub(crate) fn format_single_doc_with_pack(
         }
     };
 
-    match formatted_source_for_write(path, source, &body) {
-        Ok(formatted) => Ok(FormatDoc::Full(formatted)),
+    match formatted_source_for_write_with_diagnostics(path, source, &body) {
+        Ok((formatted, mut warnings)) => {
+            radix::module::apply_diagnostic_policy(&mut warnings, &effective_policy);
+            faber_cli::postprocess::print_diagnostics(&warnings, diagnostic_mode, diagnostics_pack);
+            if warnings
+                .iter()
+                .any(radix::module::diagnostics::Diagnostic::is_error)
+            {
+                return Err(exit_status::status_for_diagnostics(&warnings));
+            }
+            Ok(FormatDoc::Full(formatted))
+        }
         Err(message) => {
             eprintln!("error: {message}");
             Err(exit_status::DATA_ERROR)
@@ -1062,7 +1082,8 @@ fn wrap_preserves_program(
     wrapped: &str,
 ) -> bool {
     let context_path = format_context_path(path);
-    let Ok(wrapped_source) = formatted_source_for_write_impl(path, source, wrapped, false) else {
+    let Ok((wrapped_source, _)) = formatted_source_for_write_impl(path, source, wrapped, false)
+    else {
         return false;
     };
     let name = context_path.display().to_string();
@@ -1175,11 +1196,26 @@ fn source_locale_id(session: &Session) -> &str {
 /// # Errors
 ///
 /// Returns a path-prefixed message when the raw sections cannot be split; prints nothing.
+#[allow(dead_code)]
 pub(super) fn formatted_source_for_write(
     path: &Path,
     raw: &str,
     formatted_body: &str,
 ) -> Result<String, String> {
+    formatted_source_for_write_impl(path, raw, formatted_body, true).map(|(document, _)| document)
+}
+
+/// [`formatted_source_for_write`] keeping the section diagnostics it raised.
+///
+/// # Errors
+///
+/// Same splitting contract as [`formatted_source_for_write`]; also returns the
+/// stale-IR drop warning so the caller can apply diagnostic policy before writing.
+pub(super) fn formatted_source_for_write_with_diagnostics(
+    path: &Path,
+    raw: &str,
+    formatted_body: &str,
+) -> Result<(String, Vec<radix::module::diagnostics::Diagnostic>), String> {
     formatted_source_for_write_impl(path, raw, formatted_body, true)
 }
 
@@ -1188,7 +1224,7 @@ fn formatted_source_for_write_impl(
     raw: &str,
     formatted_body: &str,
     report: bool,
-) -> Result<String, String> {
+) -> Result<(String, Vec<radix::module::diagnostics::Diagnostic>), String> {
     let name = path.display().to_string();
     let split = split_frontmatter(raw).map_err(|error| format!("{name}: {error}"))?;
     let body = normalize_trailing_newline(formatted_body);
@@ -1202,10 +1238,18 @@ fn formatted_source_for_write_impl(
     // Rebuild the complete document first; the sibling section writer then canonicalizes every
     // boundary and orders opaque section blocks without changing their payload bytes.
     let document = format!("{prefix}{body}{suffix}");
+    let mut warnings = Vec::new();
     let document = if body != split.body && !split.ir.is_empty() {
         if report {
-            eprintln!(
-                "warning: {name}: dropping stale S-expression IR sections because the program changed"
+            warnings.push(
+                radix::module::diagnostics::Diagnostic::from_id_bridged_with_message(
+                    radix::module::diagnostics::DiagnosticId::FormatterSectionWarning,
+                    format!(
+                        "{name}: dropping stale S-expression IR sections because the program changed"
+                    ),
+                )
+                .with_phase(radix::module::diagnostics::DiagnosticPhase::Parse)
+                .with_file(name.clone()),
             );
         }
         super::format_sections::drop_ir_sections(&document)
@@ -1218,7 +1262,7 @@ fn formatted_source_for_write_impl(
             "warning: {name}: formatter does not know section kind `{marker}`; leaving it in place"
         );
     }
-    Ok(document)
+    Ok((document, warnings))
 }
 
 /// Re-label a legacy bare `+++` … `+++` header pair as `+++ toml` … `+++ faber`.
@@ -1652,14 +1696,33 @@ pub(super) fn header_only_source_for_write(path: &Path, raw: &str) -> Result<Str
 /// # Errors
 ///
 /// Returns reconstruction/splitting messages without printing if frontmatter is malformed.
+#[allow(dead_code)]
 pub(super) fn converted_source_for_write(
     path: &Path,
     raw: &str,
     formatted_body: &str,
     target_locale: &str,
 ) -> Result<String, String> {
-    let formatted = formatted_source_for_write(path, raw, formatted_body)?;
-    rewrite_frontmatter_locale(&formatted, target_locale)
+    converted_source_for_write_with_diagnostics(path, raw, formatted_body, target_locale)
+        .map(|(document, _)| document)
+}
+
+/// [`converted_source_for_write`] keeping the section diagnostics it raised.
+///
+/// # Errors
+///
+/// Same splitting contract as [`converted_source_for_write`]; also returns the
+/// stale-IR drop warning so the caller can apply diagnostic policy before writing.
+pub(super) fn converted_source_for_write_with_diagnostics(
+    path: &Path,
+    raw: &str,
+    formatted_body: &str,
+    target_locale: &str,
+) -> Result<(String, Vec<radix::module::diagnostics::Diagnostic>), String> {
+    let (formatted, warnings) =
+        formatted_source_for_write_with_diagnostics(path, raw, formatted_body)?;
+    let converted = rewrite_frontmatter_locale(&formatted, target_locale)?;
+    Ok((converted, warnings))
 }
 
 /// Textually replace top-level-looking `locale =` lines, or insert a locale line/block.
