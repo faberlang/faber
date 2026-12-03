@@ -74,10 +74,11 @@ const _: () = {
 };
 
 /// Arena-owned descriptor for a checked, non-owning window into a byte list.
-/// The view's length is carried by its static type, not by this record.
+/// Its length is also retained for use as an immutable byte-list carrier.
 pub struct ByteView {
     source: *const List,
     start: usize,
+    len: usize,
 }
 
 impl ByteView {
@@ -114,7 +115,11 @@ pub unsafe extern "C" fn __faber_clif_v1_byte_view(
     if start > len || size > len - start {
         return std::ptr::null();
     }
-    arena.put(ByteView { source, start })
+    arena.put(ByteView {
+        source,
+        start,
+        len: size,
+    })
 }
 
 /// Read a byte from a checked view.
@@ -166,8 +171,7 @@ pub unsafe extern "C" fn __faber_clif_v1_byte_view_read_scalar(
 }
 
 /// Copy the checked window into a fresh owned byte list; the view→owned
-/// `list<b8>` copy-out. The static length rides the call so the record itself
-/// stays independent of length.
+/// `list<b8>` copy-out. The static length rides the call.
 ///
 /// # Safety
 /// `view` must be live and `size` must equal the view's static length.
@@ -197,6 +201,7 @@ pub(crate) struct ByteListCarrier {
 impl ByteListCarrier {
     pub(crate) const LIST: i64 = 0;
     pub(crate) const TEXT: i64 = 1;
+    pub(crate) const WINDOW: i64 = 2;
 
     /// Decode a valid live backing handle. Unknown kinds and null handles are rejected.
     ///
@@ -211,6 +216,10 @@ impl ByteListCarrier {
         match self.kind {
             Self::LIST => Some(ByteListView::List(unsafe { &*self.handle.cast::<List>() })),
             Self::TEXT => Some(ByteListView::Text(unsafe { text_bytes(self.handle) })),
+            Self::WINDOW => {
+                let view = unsafe { &*self.handle.cast::<ByteView>() };
+                Some(ByteListView::Window(view.window_items(view.len)))
+            }
             _ => None,
         }
     }
@@ -222,6 +231,7 @@ impl ByteListCarrier {
 pub(crate) enum ByteListView<'a> {
     List(&'a List),
     Text(&'a [u8]),
+    Window(&'a [(i32, i64)]),
 }
 
 #[allow(dead_code)]
@@ -230,6 +240,7 @@ impl ByteListView<'_> {
         match self {
             Self::List(list) => list.items.len(),
             Self::Text(bytes) => bytes.len(),
+            Self::Window(items) => items.len(),
         }
     }
 
@@ -238,6 +249,7 @@ impl ByteListView<'_> {
         match self {
             Self::List(list) => list.items.get(index).map(|(_, bits)| bits),
             Self::Text(bytes) => bytes.get(index).copied().map(i64::from),
+            Self::Window(items) => items.get(index).map(|(_, bits)| *bits),
         }
     }
 
@@ -246,6 +258,7 @@ impl ByteListView<'_> {
         (0..self.len()).map(|index| match self {
             Self::List(list) => list.items[index].1,
             Self::Text(bytes) => i64::from(bytes[index]),
+            Self::Window(items) => items[index].1,
         })
     }
 
@@ -278,6 +291,7 @@ impl ByteListView<'_> {
         let (start, end) = clamp_range(start, end, self.len());
         match self {
             Self::List(list) => list_new_from(arena, &list.items[start..end]),
+            Self::Window(items) => list_new_from(arena, &items[start..end]),
             Self::Text(bytes) => {
                 let mut items = ArenaBuf::with_capacity(arena, end - start);
                 for &byte in &bytes[start..end] {

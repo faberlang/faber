@@ -32,7 +32,7 @@ fn byte_list_carrier_decodes_without_owning_backing() {
     assert!(
         unsafe {
             ByteListCarrier {
-                kind: 2,
+                kind: 99,
                 handle: text,
             }
             .view()
@@ -3047,4 +3047,34 @@ fn float_print_formats_tanh_and_neg_cells_at_declared_width() {
     }
     assert_eq!(super::float_text(-0.0, 1), "-0.0");
     assert_eq!(super::float_text(-1.0, 0), "-1.0");
+}
+
+#[test]
+fn byte_list_window_carrier_respects_window_and_empty_end() {
+    let arena = crate::test_arena_ptr();
+    let list = list_new_from(
+        arena,
+        &[(TAG_BITS, 9), (TAG_BITS, 2), (TAG_BITS, 3), (TAG_BITS, 8)],
+    );
+    unsafe {
+        let window = __faber_clif_v1_byte_view(arena, list, 1, 2);
+        assert!(!window.is_null());
+        let kind = ByteListCarrier::WINDOW;
+        let handle = window.cast::<u8>();
+        assert_eq!(__faber_clif_v1_byte_list_len(arena, kind, handle), 2);
+        assert_eq!(__faber_clif_v1_byte_list_get(arena, kind, handle, 0), 2);
+        assert_eq!(__faber_clif_v1_byte_list_get(arena, kind, handle, 1), 3);
+        assert!(__faber_clif_v1_byte_list_get_opt(arena, kind, handle, 2).is_null());
+        let view = ByteListCarrier { kind, handle }.view().unwrap();
+        assert!(view.contains(2));
+        assert!(!view.contains(9));
+        assert_eq!(
+            list_ref(view.slice(arena, 0, 2)).items.as_slice(),
+            &[(TAG_BITS, 2), (TAG_BITS, 3)]
+        );
+        let empty = __faber_clif_v1_byte_view(arena, list, 4, 0);
+        assert_eq!(__faber_clif_v1_byte_list_len(arena, kind, empty.cast()), 0);
+        assert!(__faber_clif_v1_byte_view(arena, list, 4, 1).is_null());
+        assert!(__faber_clif_v1_byte_view(arena, list, -1, 0).is_null());
+    }
 }
