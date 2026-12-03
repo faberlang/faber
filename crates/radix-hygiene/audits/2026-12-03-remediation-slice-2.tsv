@@ -27,3 +27,6 @@ crates/radix-hir-go/src/expr/ops.rs	4839	1	non	fixed-diagnostic-output-leak	Engl
 crates/radix-hir-go/src/expr/ops.rs	4855	1	non	fixed-diagnostic-output-leak	English lift refusal; snapshot location from 2026-11-30-identity-and-loss-output.tsv
 crates/radix-hir-swift/src/expr/tensor_lift.rs	446	1	et	fixed-diagnostic-output-leak	English lift refusal; snapshot location from 2026-11-30-diagnostics-and-boundaries.tsv
 crates/radix-hir-swift/src/expr/tensor_lift.rs	447	1	aut	fixed-diagnostic-output-leak	English lift refusal; snapshot location from 2026-11-30-diagnostics-and-boundaries.tsv
+crates/radix-hir-python/src/convert.rs	1414	1	conversio	fixed-diagnostic-output-leak	English policy-word recovery refusal; snapshot location from 2026-11-30-reports-and-typecheck.tsv
+crates/radix-hir-python/src/convert.rs	1643	1	conversio	fixed-diagnostic-output-leak	English missing tensor target type refusal; snapshot location from 2026-11-30-reports-and-typecheck.tsv
+crates/radix-hir-python/src/convert.rs	2506	1	conversio	fixed-diagnostic-output-leak	English unsupported text conversion refusal; snapshot location from 2026-11-30-reports-and-typecheck.tsv
