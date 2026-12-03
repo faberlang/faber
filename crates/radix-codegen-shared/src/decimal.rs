@@ -298,8 +298,9 @@ pub fn decimal_extremum_operands<'a>(
 
 /// Whether `expr` can evaluate to an unrounded decimal intermediate: decimal
 /// `+ - * / ÷ %` or unary `-`, a decimal extremum selecting one such operand,
-/// or a branch expression whose tails carry one. Mirrors the store-analysis
-/// gate in `radix-semantic`; `÷` over decimal operands shares its rule.
+/// a decimal `sqrt`/`abs` over one, or a branch expression whose tails carry
+/// one. Mirrors the store-analysis gate in `radix-semantic`; `÷` over decimal
+/// operands shares its rule.
 fn carries_exact_decimal(expr: &HirExpression, types: &TypeTable, interner: &Interner) -> bool {
     if !matches!(exact_decimal(expr, types), ExactDecimal::Leaf(_)) {
         return true;
@@ -313,7 +314,7 @@ fn carries_exact_decimal(expr: &HirExpression, types: &TypeTable, interner: &Int
         && decimal_expr_width(receiver, types).is_some()
         && matches!(
             radix_intrinsics::IntrinsicId::from_canonical_key(interner.resolve(*name)),
-            Some(radix_intrinsics::IntrinsicId::Sqrt)
+            Some(radix_intrinsics::IntrinsicId::Sqrt | radix_intrinsics::IntrinsicId::Abs)
         )
     {
         return carries_exact_decimal(receiver, types, interner);

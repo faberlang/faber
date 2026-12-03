@@ -363,6 +363,70 @@ fn extremum_selecting_an_exact_operand_carries_the_exact_decimal() {
     assert!(matches!(arg.kind, HirExpressionKind::Path(_)));
 }
 
+fn zero_arg_method(
+    interner: &mut Interner,
+    name: &str,
+    receiver: HirExpression,
+    ty: TypeId,
+) -> HirExpression {
+    let symbol = interner.intern(name);
+    typed(
+        5,
+        ty,
+        HirExpressionKind::MethodCall(Box::new(receiver), symbol, Vec::new(), Vec::new(), None),
+    )
+}
+
+#[test]
+fn abs_over_an_exact_receiver_carries_the_exact_decimal() {
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let (d64, int) = decimal_test_types(&mut types);
+
+    // `abs` keeps the receiver's exact pair (the sign flips the carrier), so a
+    // product receiver makes the abs itself an unstored intermediate.
+    let exact = zero_arg_method(&mut interner, "abs", mul(10, d64), d64);
+    assert!(is_decimal_computation(&exact, &types, &interner));
+    // abs of a stored leaf stays stored.
+    let stored = zero_arg_method(&mut interner, "abs", path(10, d64), d64);
+    assert!(!is_decimal_computation(&stored, &types, &interner));
+    // A nondecimal receiver or another zero-argument method is not an exact abs.
+    let nondecimal = zero_arg_method(&mut interner, "abs", path(10, int), d64);
+    let other_name = zero_arg_method(&mut interner, "modulus", mul(10, d64), d64);
+    assert!(!is_decimal_computation(&nondecimal, &types, &interner));
+    assert!(!is_decimal_computation(&other_name, &types, &interner));
+}
+
+#[test]
+fn abs_tail_with_an_exact_receiver_yields_an_exact_decimal_tail() {
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let (d64, int) = decimal_test_types(&mut types);
+
+    // `cond ✓ a ✗ (a * r).abs()`: the abs tail keeps a product exact, so the
+    // enclosing construct counts as exact branching.
+    let tail = zero_arg_method(&mut interner, "abs", mul(10, d64), d64);
+    assert!(yields_exact_decimal_tail(
+        &conditional_expression(d64, path(11, d64), tail),
+        &types,
+        &interner
+    ));
+    // An abs of stored leaves in every tail stays stored.
+    let stored_tail = zero_arg_method(&mut interner, "abs", path(10, d64), d64);
+    assert!(!yields_exact_decimal_tail(
+        &conditional_expression(d64, stored_tail, path(12, d64)),
+        &types,
+        &interner
+    ));
+    // Not itself decimal-typed.
+    let nondecimal_tail = zero_arg_method(&mut interner, "abs", path(10, int), d64);
+    assert!(!yields_exact_decimal_tail(
+        &conditional_expression(d64, nondecimal_tail, path(12, d64)),
+        &types,
+        &interner
+    ));
+}
+
 #[test]
 fn extremum_tail_with_an_exact_operand_yields_an_exact_decimal_tail() {
     let mut interner = Interner::new();
