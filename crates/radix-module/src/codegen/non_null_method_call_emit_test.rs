@@ -120,7 +120,13 @@ fn swift_emits_the_assertion_through_the_unwrap_property() {
     let code = emit(Target::HirSwift);
     assert!(code.contains("l_xs.faberUnwrapped.append(3)"), "{code}");
     assert!(code.contains("l_xs.faberUnwrapped.count"), "{code}");
-    assert!(code.contains("l_xs![0]"), "{code}");
+    assert!(code.contains("l_xs![faberChecked: 0]"), "{code}");
+    assert!(
+        code.contains(
+            "subscript(faberChecked index: Int) -> Element {\n        get {\n            guard index >= 0 && index < count else { faberFail(\"array index out of bounds\", 70) }\n            return self[index]\n        }\n        _modify {\n            guard index >= 0 && index < count else { faberFail(\"array index out of bounds\", 70) }"
+        ),
+        "{code}"
+    );
     assert!(code.contains("l_t.faberUnwrapped.unicodeScalars.count"), "{code}");
     assert!(code.contains("var faberUnwrapped: Wrapped"), "{code}");
     assert!(code.contains("_modify"), "{code}");

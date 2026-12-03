@@ -124,6 +124,12 @@ fn rust_list_element_inc_dec_is_one_checked_store() {
 #[test]
 fn swift_list_element_inc_dec_binds_the_index_once() {
     let code = emit(Target::HirSwift, INC_DEC);
-    assert!(code.contains("let _fabidx = idx();"), "{code}");
-    assert!(code.contains("l_xs[_fabidx] = faberXStore(Int128(l_xs[_fabidx]) + 1"), "{code}");
+    let main = code.split("static func main()").nth(1).expect("main");
+    assert_eq!(main.matches("idx()").count(), 1, "{main}");
+    assert!(
+        main.contains(
+            "let _fabidx = idx(); l_xs[faberChecked: _fabidx] = faberXStore(Int128(l_xs[faberChecked: _fabidx]) + 1"
+        ),
+        "{main}"
+    );
 }
