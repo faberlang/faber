@@ -483,6 +483,15 @@ functio empty_implied_unequal() → vacuum {
         crate::SemanticErrorKind::TypeMismatch,
         DiagnosticId::ForLoopLockstepLengthMismatch,
     );
+    // The empty-implied admission needs constant bounds and step on every
+    // range source; a dynamic companion keeps the known unequal lengths.
+    assert_diagnostic_kind(
+        r#"functio dynamic_mismatch(numerus n) → vacuum {
+    itera ante 0 cum usque 2 cum 0 ‥ n sit x cum y cum z { nota x, y, z }
+}"#,
+        crate::SemanticErrorKind::TypeMismatch,
+        DiagnosticId::ForLoopLockstepLengthMismatch,
+    );
 }
 
 #[test]
