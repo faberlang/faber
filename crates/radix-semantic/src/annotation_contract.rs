@@ -76,6 +76,23 @@ pub enum AnnotationAttachmentTarget {
 }
 
 impl AnnotationAttachmentTarget {
+    /// Decode a canonical bare attachment target from annotation syntax.
+    #[must_use]
+    pub fn from_field_value(value: &AnnotationFieldValue, interner: &Interner) -> Option<Self> {
+        match value {
+            AnnotationFieldValue::Expr(expr) => match &expr.kind {
+                ExprKind::Ident(ident) => Self::parse(interner.resolve(ident.name)),
+                _ => None,
+            },
+            AnnotationFieldValue::Type(ty) => match &ty.kind {
+                TypeExprKind::Named(name, params) if params.is_empty() => {
+                    Self::parse(interner.resolve(name.name))
+                }
+                _ => None,
+            },
+        }
+    }
+
     /// Canonical spelling, shared by diagnostics and the `target = …` payload
     /// of the `@ annotatio` marker itself.
     #[must_use]
@@ -653,7 +670,7 @@ fn parse_braced_annotatio_target(
             continue;
         }
         saw_target = true;
-        match target_from_field_value(&field.value, interner) {
+        match AnnotationAttachmentTarget::from_field_value(&field.value, interner) {
             Some(parsed) => target = parsed,
             None => {
                 errors.push(
@@ -664,31 +681,6 @@ fn parse_braced_annotatio_target(
         }
     }
     target
-}
-
-fn target_from_field_value(
-    value: &AnnotationFieldValue,
-    interner: &Interner,
-) -> Option<AnnotationAttachmentTarget> {
-    // The annotation surface admits three spellings of a target: a bare
-    // identifier, a string literal, and a bare type name.
-    match value {
-        AnnotationFieldValue::Expr(expr) => match &expr.kind {
-            ExprKind::Ident(ident) => {
-                AnnotationAttachmentTarget::parse(interner.resolve(ident.name))
-            }
-            ExprKind::Literal(Literal::String(sym)) => {
-                AnnotationAttachmentTarget::parse(interner.resolve(*sym))
-            }
-            _ => None,
-        },
-        AnnotationFieldValue::Type(ty) => match &ty.kind {
-            TypeExprKind::Named(name, params) if params.is_empty() => {
-                AnnotationAttachmentTarget::parse(interner.resolve(name.name))
-            }
-            _ => None,
-        },
-    }
 }
 
 /// Keep names and strings in target diagnostics; complex expressions use a neutral label.

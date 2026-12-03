@@ -3466,6 +3466,64 @@ incipit {
 // ---------------------------------------------------------------------------
 
 #[test]
+fn interface_annotation_target_uses_shared_decoder_and_default() {
+    let (program, interner) = super::parse_program_for_namespace_exports(
+        "producer.fab",
+        r#"+++
+locale = "la"
++++
+@ publica
+@ annotatio { target = field }
+genus FieldTag { }
+@ publica
+@ annotatio
+genus DefaultTag { }
+@ publica
+@ annotatio { target = functio }
+genus FunctionTag { }
+"#,
+        Some(&la_locale_pack()),
+    )
+    .expect("parse annotation declarations");
+    let interface = super::file_interface_for_program(&program, &interner, None);
+    for (name, expected) in [
+        ("FieldTag", "field"),
+        ("DefaultTag", "functio"),
+        ("FunctionTag", "functio"),
+    ] {
+        let crate::file_interface::FileExportKind::Struct(export) = &interface.exports[name].kind else {
+            panic!("expected struct export for {name}");
+        };
+        assert_eq!(
+            export
+                .annotation_contract
+                .as_ref()
+                .expect("contract")
+                .target,
+            expected
+        );
+    }
+    let (program, interner) = super::parse_program_for_namespace_exports(
+        "english.fab",
+        "+++\nlocale = \"en\"\n+++\n@ public\n@ annotation { target = fn }\nclass EnglishTag { }\n",
+        Some(&en_locale_pack()),
+    )
+    .expect("parse English annotation");
+    let interface = super::file_interface_for_program(&program, &interner, None);
+    let crate::file_interface::FileExportKind::Struct(export) = &interface.exports["EnglishTag"].kind else {
+        panic!("expected English struct export");
+    };
+    assert_eq!(
+        export
+            .annotation_contract
+            .as_ref()
+            .expect("contract")
+            .target,
+        "functio"
+    );
+}
+
+#[test]
 fn interface_snapshot_does_not_widen_scoped_policy_parameters() {
     let (program, interner) = super::parse_program_for_namespace_exports(
         "producer.fab",

@@ -52,8 +52,8 @@ use crate::semantic::numeric_width::BitsWidth;
 use crate::semantic::passes::visibility_annotation::{VisibilityTier, member_visibility};
 use crate::semantic::{ContractFieldType, InstansPrecision, NumericWidth, Primitive, SemanticParamMode, Type};
 use crate::syntax::{
-    Annotation, AnnotationFieldValue, AnnotationKind, AstParamMode, ClassDecl, ClassMemberKind, ExprKind, Literal,
-    Program, ShapeExpr, Stmt, StmtKind, TypeExpr, TypeExprKind,
+    Annotation, AnnotationFieldKey, AnnotationKind, AstParamMode, ClassDecl, ClassMemberKind, Program, ShapeExpr, Stmt,
+    StmtKind, TypeExpr, TypeExprKind,
 };
 use handroll::FxHashMap;
 use std::collections::{BTreeMap, BTreeSet};
@@ -4296,26 +4296,13 @@ fn annotatio_target(annotation: &Annotation, interner: &crate::lexer::Interner) 
         AnnotationKind::Braced(braced) => braced
             .fields
             .iter()
-            .find(|field| interner.resolve(field.name.name) == "target")
-            .and_then(|field| annotatio_target_field_value(&field.value, interner))
+            .find(|field| {
+                AnnotationFieldKey::from_symbol(field.name.name, interner) == Some(AnnotationFieldKey::Target)
+            })
+            .and_then(|field| radix_semantic::AnnotationAttachmentTarget::from_field_value(&field.value, interner))
+            .map(|target| target.as_str().to_owned())
             .or_else(|| Some("functio".to_owned())),
         _ => None,
-    }
-}
-
-/// Accept an annotation target as an identifier, string literal, or unapplied named type.
-/// Other expressions/types have no spelling-level target representation and return `None`.
-fn annotatio_target_field_value(value: &AnnotationFieldValue, interner: &crate::lexer::Interner) -> Option<String> {
-    match value {
-        AnnotationFieldValue::Expr(expr) => match &expr.kind {
-            ExprKind::Ident(ident) => Some(interner.resolve(ident.name).to_owned()),
-            ExprKind::Literal(Literal::String(sym)) => Some(interner.resolve(*sym).to_owned()),
-            _ => None,
-        },
-        AnnotationFieldValue::Type(ty) => match &ty.kind {
-            TypeExprKind::Named(name, params) if params.is_empty() => Some(interner.resolve(name.name).to_owned()),
-            _ => None,
-        },
     }
 }
 

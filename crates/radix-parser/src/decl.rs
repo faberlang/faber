@@ -4139,7 +4139,7 @@ impl Parser {
     /// Parse `@ annotatio { target = … }` values.
     ///
     /// Bare targets, including keyword `functio`, become unparameterized named-type values;
-    /// string-started values use expression syntax. This gives schema consumers an attachment
+    /// string-started values are rejected. This gives schema consumers an attachment
     /// target without treating a keyword as an ordinary expression. Unknown target names are
     /// not rejected here; only tokens outside these shapes return `annotatio_unknown_target`.
     fn parse_annotation_target_value(&mut self) -> Result<AnnotationFieldValue, ParseError> {
@@ -4153,9 +4153,7 @@ impl Parser {
             self.peek().kind,
             TokenKind::String(_) | TokenKind::AsciiString(_)
         ) {
-            return Ok(AnnotationFieldValue::Expr(Box::new(
-                self.parse_expression()?,
-            )));
+            return Err(self.invalid_annotation_error(DiagnosticId::ParseAnnotatioUnknownTarget));
         }
         if matches!(
             self.peek().kind,

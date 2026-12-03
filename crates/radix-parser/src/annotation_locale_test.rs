@@ -262,3 +262,25 @@ fn en_cli_metadata_family_spellings_are_sealed() {
     assert_wrong_locale_annotation("@ versio \"1.0.0\"\nfn probe() { }\n", "version");
     assert_wrong_locale_annotation("@ imperia \"jobs\" ex jobs\nfn probe() { }\n", "commands");
 }
+
+#[test]
+fn attachment_target_strings_are_rejected_but_user_payloads_remain_strings() {
+    for result in [
+        parse_en("@ annotation { target = \"fn\" }\nclass Meta { }\n"),
+        parse_en("@ annotation { target = 'fn' }\nclass Meta { }\n"),
+        parse(radix_lexer::lex(
+            "@ annotatio { target = \"functio\" }\ngenus Meta { }\n",
+        )),
+    ] {
+        assert!(
+            result.errors.iter().any(|error| error.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::ParseAnnotatioUnknownTarget)),
+            "{:?}",
+            result.errors
+        );
+    }
+    let result = parse_en("@ MyAnnot { target = \"fn\" }\nfn probe() { }\n");
+    assert!(result.success(), "{:?}", result.errors);
+    let contract = parse_en("@ contract { target = \"evm\" }\nclass Arithmetic { }\n");
+    assert!(contract.success(), "{:?}", contract.errors);
+}

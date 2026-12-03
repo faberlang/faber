@@ -42,28 +42,6 @@ use radix_syntax::{
     nondum_from_stmt, radix_lane_from_stmt, verte_from_stmt,
 };
 
-/// The attachment target an `@ annotatio` marker field names, in any of its three spellings.
-fn marker_target(
-    value: &AnnotationFieldValue,
-    interner: &Interner,
-) -> Option<crate::annotation_contract::AnnotationAttachmentTarget> {
-    use crate::annotation_contract::AnnotationAttachmentTarget as Target;
-    use radix_syntax::{ExprKind, Literal, TypeExprKind};
-    match value {
-        AnnotationFieldValue::Expr(expr) => match &expr.kind {
-            ExprKind::Ident(ident) => Target::parse(interner.resolve(ident.name)),
-            ExprKind::Literal(Literal::String(sym)) => Target::parse(interner.resolve(*sym)),
-            _ => None,
-        },
-        AnnotationFieldValue::Type(ty) => match &ty.kind {
-            TypeExprKind::Named(name, params) if params.is_empty() => {
-                Target::parse(interner.resolve(name.name))
-            }
-            _ => None,
-        },
-    }
-}
-
 /// Copy a contract pass's constant payload without introducing executable expressions.
 /// Symbols keep their original interner identity; no parsing or type validation occurs here.
 fn lower_contract_payload(value: &ContractPayloadValue) -> HirAnnotationValue {
@@ -300,7 +278,12 @@ impl Lowerer<'_> {
                 if field.key != Some(AnnotationFieldKey::Target) {
                     continue;
                 }
-                let Some(target) = marker_target(&field.value, self.interner) else {
+                let Some(target) =
+                    crate::annotation_contract::AnnotationAttachmentTarget::from_field_value(
+                        &field.value,
+                        self.interner,
+                    )
+                else {
                     continue;
                 };
                 fields.push(HirAnnotationField {
