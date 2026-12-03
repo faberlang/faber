@@ -167,6 +167,21 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         args: &[MirOperand],
         span: Span,
     ) -> Result<CallOutcome, RunnerError> {
+        self.invoke_call_with_values(callee, args, None, span)
+    }
+
+    /// Invoke using previously evaluated argument values when supplied. The original
+    /// operands still describe mutable places for aliasing and write-back.
+    ///
+    /// This is not yet used by host lane dispatch: projected capture addresses must
+    /// first be fixed for the lifetime of a launch.
+    pub(crate) fn invoke_call_with_values(
+        &mut self,
+        callee: &MirCallee,
+        args: &[MirOperand],
+        values: Option<Vec<Value>>,
+        span: Span,
+    ) -> Result<CallOutcome, RunnerError> {
         let (func_id, closure_environment) = match callee {
             MirCallee::Closure(closure) => {
                 let Some(environment) = self
@@ -262,10 +277,14 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                     .filter(|(_, mode)| !(skip_lane_args && *mode == MirParamMode::Lane))
                     .collect()
             };
-        let arg_values = args
-            .iter()
-            .map(|arg| self.eval_operand(arg, span))
-            .collect::<Result<Vec<_>, _>>()?;
+        let arg_values = match values {
+            Some(values) if values.len() == args.len() => values,
+            Some(_) => return Err(RunnerError::internal(span, "call argument count mismatch")),
+            None => args
+                .iter()
+                .map(|arg| self.eval_operand(arg, span))
+                .collect::<Result<Vec<_>, _>>()?,
+        };
         if param_modes.len() != arg_values.len() {
             return Err(RunnerError::internal(span, "call argument count mismatch"));
         }

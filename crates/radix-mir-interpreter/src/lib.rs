@@ -114,6 +114,9 @@ mod calls;
 mod constants;
 mod extents;
 mod frames;
+mod host_lane;
+#[cfg(test)]
+mod host_lane_test;
 mod kernel_calls;
 mod operand_facts;
 mod operators;
