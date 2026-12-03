@@ -4333,6 +4333,13 @@ pub(crate) fn validate_referential_integrity(
     let mut requirement_kernels = FxHashSet::default();
     for kernel in &artifact.kernel_requirements.kernels {
         checks.check_def(kernel.def_id)?;
+        // Block-level range bindings have no HIR node; the producer reserves this
+        // sentinel for their diagnostic-only reports. All other sites must exist.
+        for &site in &kernel.carried_intermediates {
+            if site != radix_hir::HirId(u32::MAX - 2) {
+                checks.check_hir(site)?;
+            }
+        }
         if !requirement_kernels.insert(kernel.def_id) {
             return Err(HirArtifactError::MalformedSnapshot {
                 kind: "kernel requirements",

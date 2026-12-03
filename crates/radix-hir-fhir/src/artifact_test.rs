@@ -11,6 +11,69 @@ fn hir_artifact_round_trip() {
 }
 
 #[test]
+fn carried_intermediate_ids_round_trip_and_reject_dangling_sites() {
+    use radix_hir::{
+        HirBlock, HirExpression, HirExpressionKind, HirId, HirLiteral, HirStatement,
+        HirStatementKind,
+    };
+
+    let mut artifact = stub_artifact();
+    let radix_hir::HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
+        panic!("stub function");
+    };
+    function.body = Some(HirBlock::simple(
+        vec![HirStatement {
+            id: HirId(1),
+            kind: HirStatementKind::Expr(HirExpression {
+                id: HirId(3),
+                kind: HirExpressionKind::Literal(HirLiteral::Int(1)),
+                ty: None,
+                span: Span::default(),
+            }),
+            span: Span::default(),
+        }],
+        None,
+        Span::default(),
+    ));
+    let sites = vec![HirId(1), HirId(3), HirId(u32::MAX - 2)];
+    artifact
+        .kernel_requirements
+        .kernels
+        .push(KernelRequirementWire {
+            def_id: radix_types::DefId(0),
+            name: "main".into(),
+            target_reports: vec![],
+            carried_intermediates: sites.clone(),
+        });
+    let bytes = crate::encode(&artifact).unwrap();
+    let decoded = crate::decode(&bytes).expect("postcard validates carried sites");
+    assert_eq!(
+        decoded.kernel_requirements.kernels[0].carried_intermediates,
+        sites
+    );
+    let bytes = crate::msgpack::encode_msgpack(&artifact).unwrap();
+    let decoded = crate::msgpack::decode_msgpack(&bytes).expect("msgpack validates carried sites");
+    assert_eq!(
+        decoded.kernel_requirements.kernels[0].carried_intermediates,
+        sites
+    );
+
+    // An in-range hole is not a HIR identity, even when it is below an existing ID.
+    artifact.kernel_requirements.kernels[0].carried_intermediates = vec![HirId(2)];
+    let bytes = crate::encode(&artifact).unwrap();
+    assert!(matches!(
+        crate::decode(&bytes),
+        Err(crate::HirArtifactError::DanglingIndex {
+            kind: "HirId",
+            index: 2,
+            ..
+        })
+    ));
+    let bytes = crate::msgpack::encode_msgpack(&artifact).unwrap();
+    assert!(crate::msgpack::decode_msgpack(&bytes).is_err());
+}
+
+#[test]
 fn block_discipline_round_trips_through_fhir() {
     for discipline in [
         radix_syntax::DoDiscipline {
