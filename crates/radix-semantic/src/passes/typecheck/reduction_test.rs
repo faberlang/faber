@@ -617,6 +617,36 @@ fn lockstep_tensor_checks_each_extra_source_before_binding() {
 }
 
 #[test]
+fn lockstep_tensor_compares_each_source_to_first() {
+    let source = "functio total(tensor<numerus, [4]> a, tensor<numerus, [5]> b, tensor<numerus, [5]> c) → numerus { redde reducta via summa ex a cum b cum c sit x cum y cum z { redde x } }";
+    let result = crate::test_support::analyze_source_la(source);
+    let errors: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|e| {
+            e.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ReductionLockstepShapeUnproven)
+        })
+        .collect();
+    assert_eq!(errors.len(), 2, "{:?}", result.diagnostics);
+    for (error, expected_source) in errors.iter().zip(["b", "c"]) {
+        assert_eq!(
+            crate::catalog_semantic::semantic_spec(error.kind).code,
+            "SEM010"
+        );
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|arg| arg.name == "reason" && arg.value == "extent_mismatch")
+        );
+        assert_eq!(
+            &source[error.span.start as usize..error.span.end as usize],
+            expected_source
+        );
+    }
+}
+
+#[test]
 fn lockstep_tensor_shared_coordinate_is_in_scope() {
     let result = crate::test_support::analyze_source_la(
         "functio total(tensor<numerus, [4]> a, tensor<numerus, [4]> b) → numerus { redde reducta via summa ex a cum b apud [i] sit x cum y { redde x + y + i } }",
