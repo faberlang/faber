@@ -30,3 +30,28 @@ fn via_slot_types_preserve_words_and_parameter_identity() {
         SortOrder::Word(SortDirection::Descending)
     ));
 }
+
+#[test]
+fn field_map_shape_retains_coordinate_clause_presence_and_binder_order() {
+    let ident = |n| Ident {
+        name: Symbol(n),
+        span: Span::new(n, n + 1),
+    };
+    let mut map = MapExpr {
+        sources: vec![],
+        apud: None,
+        binders: vec![ident(1), ident(2)],
+        conversion: None,
+        body: BlockStmt {
+            statements: vec![],
+            end_trivia: vec![],
+            opener_comment: None,
+            span: Span::new(4, 6),
+        },
+    };
+    assert!(map.apud.is_none());
+    map.apud = Some(vec![]);
+    assert!(matches!(&map.apud, Some(names) if names.is_empty()));
+    assert_eq!(map.binders[0].name, Symbol(1));
+    assert_eq!(map.binders[1].name, Symbol(2));
+}

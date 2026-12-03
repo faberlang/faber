@@ -1796,6 +1796,21 @@ pub struct CopyIntoExpr {
     pub value: Box<Expr>,
 }
 
+/// Source-owned clauses for a field map, pending parser and semantic support.
+#[derive(Debug)]
+pub struct MapExpr {
+    /// Source expressions in lockstep order.
+    pub sources: Vec<Expr>,
+    /// Coordinate clause, including an explicitly empty clause when present.
+    pub apud: Option<Vec<Ident>>,
+    /// Field value binders in source order.
+    pub binders: Vec<Ident>,
+    /// Uniform result field type, when explicitly requested.
+    pub conversion: Option<TypeExpr>,
+    /// Body evaluated for each field.
+    pub body: BlockStmt,
+}
+
 /// Source-owned clauses for the closed contextual reduction family.
 #[derive(Debug)]
 pub struct ReduceExpr {
