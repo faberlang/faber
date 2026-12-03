@@ -741,3 +741,30 @@ fn policy_float_const_does_not_leak_nonfinite_allowance_to_plain_float_consts() 
         f64::from(f32::MAX).to_bits()
     );
 }
+
+#[test]
+fn const_saturating_narrow_float_overflow_literals_fold_to_bounds() {
+    let (f32_hi, _) = static_const("fixum saturatus<f32> K = 1.0e39\n", "K");
+    assert_eq!(
+        float_value(&f32_hi.value).to_bits(),
+        f64::from(f32::MAX).to_bits()
+    );
+    assert!(
+        f32_hi
+            .statica
+            .as_ref()
+            .is_some_and(|s| s.authored.is_some())
+    );
+
+    let (f32_lo, _) = static_const("fixum saturatus<f32> K = -1.0e39\n", "K");
+    assert_eq!(
+        float_value(&f32_lo.value).to_bits(),
+        f64::from(-f32::MAX).to_bits()
+    );
+
+    let (f16_hi, _) = static_const("fixum saturatus<f16> K = 100000.0\n", "K");
+    assert_eq!(float_value(&f16_hi.value).to_bits(), 65504.0_f64.to_bits());
+
+    let (ranged, _) = static_const("fixum saturatus<f32, 0.0 … 1.0> K = 1.0e39\n", "K");
+    assert_eq!(float_value(&ranged.value).to_bits(), 1.0_f64.to_bits());
+}

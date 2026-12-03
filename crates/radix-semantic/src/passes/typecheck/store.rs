@@ -1988,11 +1988,12 @@ impl TypeChecker<'_> {
                     return Some(self.rewrite_as_float_slot_literal(expr, folded, slot_float_ty));
                 }
                 if value.is_infinite() || folded.to_bits() != value.to_bits() {
-                    let bare_ty = self
-                        .numeric_shape(slot_float_ty)
-                        .and_then(|s| s.width)
-                        .map_or(slot_float_ty, |w| self.bare_float_type(w));
-                    let ty = self.check_expr_with_expected(expr, Some(bare_ty));
+                    // Check saturating overflow operands against the wide `f64`
+                    // carrier so narrow slots (`f32`/`f16`/`bf16`) do not reject
+                    // finite overflow literals with `float_constant_out_of_range`
+                    // before the implicit store clamps them.
+                    let wide_ty = self.float_type();
+                    let ty = self.check_expr_with_expected(expr, Some(wide_ty));
                     return Some(self.wrap_implicit_store(expr, ty, slot_float_ty, site));
                 }
                 None

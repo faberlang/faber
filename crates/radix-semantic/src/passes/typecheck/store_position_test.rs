@@ -1221,3 +1221,46 @@ fn wrapping_construction_field_applies_policy_to_named_constant() {
         radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
     );
 }
+
+#[test]
+fn saturating_narrow_float_const_and_field_default_accept_overflow_literals() {
+    let source = "\
+const saturating<f32> K = 1.0e39
+const saturating<f32> NEG = -1.0e39
+const saturating<f16> H = 100000.0
+const saturating<f32, 0.0 … 1.0> R = 1.0e39
+
+class C {
+    let saturating<f32> v = 1.0e39
+    let saturating<f16> h = 100000.0
+}
+
+main {
+    let C c ← C {}
+    print K
+    print NEG
+    print H
+    print R
+    print c.v
+    print c.h
+}
+";
+    for target in [
+        radix_target::Target::HirRust,
+        radix_target::Target::HirFaber,
+    ] {
+        let mut config = crate::PassConfig::for_target(target);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        let result = test_support::analyze_source_with_config(source, config);
+        assert!(
+            result.is_ok(),
+            "saturating narrow-width overflow literals should pass on {target:?}: {:?}",
+            result.diagnostics
+        );
+    }
+}
