@@ -432,3 +432,36 @@ main {
         DiagnosticId::ExpressionTypeMismatch,
     );
 }
+
+#[test]
+fn optional_policy_call_and_await_stores() {
+    analyze_ok_en(
+        "\
+fn get_opt() → saturating<u8> ∪ none { return 200 }
+fn id<T>(T x) → T { return x }
+class Source {
+    fn get() → saturating<u8> ∪ none { return 201 }
+}
+fn fetch() async → saturating<u8> ∪ none { return 202 }
+fn fetch_none() async → saturating<u8> ∪ none { return null }
+main async {
+    let saturating<u8> ∪ none present ← 200
+    let Source source ← Source {}
+    let u8 ∪ none a ← get_opt()
+    let u8 ∪ none b ← id(present)
+    let u8 ∪ none c ← source.get()
+    let u8 ∪ none d ↢ fetch()
+    let u8 ∪ none e ↢ fetch_none()
+    print a, b, c, d, e
+}
+",
+    );
+    for source in [
+        "fn get() → saturating<u8> ∪ none { return 200 } main { let trapping<u8, 0 ‥ 10> ∪ none x ← get() }",
+        "fn get() → trapping<u16, 0 … 255> ∪ none { return 100 } main { let u8 ∪ none x ← get() }",
+        "fn get() → u8 ∪ string { return 5 } main { let u8 ∪ none x ← get() }",
+        "fn get() → saturating<u8> ∪ none { return 200 } fn bad<size N>() → void { let trapping<u8, 0 ‥ N> ∪ none x ← get() }",
+    ] {
+        assert_rejects_en(source, DiagnosticId::ExpressionTypeMismatch);
+    }
+}

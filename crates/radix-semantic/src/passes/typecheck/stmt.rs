@@ -893,10 +893,13 @@ impl TypeChecker<'_> {
         };
 
         let local_ty = if let Some(ty) = local.ty {
-            // The awaited value is a store into the slot. A narrowing
-            // integer result is checked under the slot's policy after the
-            // await; the store rides the local (the awaited value has no node).
-            if self.store_narrowing_target(awaited, ty).is_some() {
+            // The awaited value is a store into the slot. A compatible
+            // optional policy store needs no scalar conversion node.
+            if self.optional_int_policy_store(awaited, ty).is_some() {
+                ty
+            } else if self.store_narrowing_target(awaited, ty).is_some() {
+                // A narrowing integer result is checked under the slot's
+                // policy after the await; the store rides the local.
                 let site = StoreSite::new(HirStoreKind::AwaitBinding).named(local.name);
                 local.await_store = Some(self.hir_store_site(site));
                 ty

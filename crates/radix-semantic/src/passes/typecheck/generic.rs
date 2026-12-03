@@ -488,6 +488,7 @@ impl TypeChecker<'_> {
         // (`int` into `u8`) is not a mismatch: the caller applies that store.
         if let Some(expected) = expected
             && self.store_narrowing_target(sig.ret, expected).is_none()
+            && self.optional_int_policy_store(sig.ret, expected).is_none()
         {
             // A return-only shape param leaves the return type's whole
             // shape as the callee's own unbound inference hole. Binding it
