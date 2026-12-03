@@ -321,6 +321,7 @@ pub(crate) use state::{
     IntervallumMode, ReturnChannel, ScopeStack, ShapeBoundaryKind, ShapeParamSources,
     ShapeSiteState, SizeParamContext, StoreCheckState, SyntheticIds,
 };
+use state::{FlowEdgeFrame, FlowEdgeState};
 
 /// Conversation types inferred from visible route declarations.
 pub mod channel_route;

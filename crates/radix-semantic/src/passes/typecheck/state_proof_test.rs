@@ -6,14 +6,16 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use handroll::FxHashMap;
+use handroll::{FxHashMap, FxHashSet};
 use radix_hir::DefId;
 use radix_lexer::Symbol;
 
+use super::flow_range::{BoundKey, Endpoint, IntRange, RangeFlow, RangeSnapshot};
 use super::state::{
-    AssertRefinementStack, BodyFrame, BodyPosture, CallDefaultCheckpoint, CallableSuspension,
-    ErrorSink, FailableCallTracker, IntervallumMode, ReturnChannel, ScopeStack, ShapeBoundaryKind,
-    ShapeSiteState, SizeParamContext,
+    AssertRefinementStack, BindingJoinOutcome, BodyFrame, BodyPosture, CallDefaultCheckpoint,
+    CallableSuspension, ErrorSink, FailableCallTracker, FlowEdgeFrame, IntervallumMode,
+    JoinEdgeFact, ReturnChannel, ScopeStack, ShapeBoundaryKind, ShapeSiteState, SizeParamContext,
+    join_binding_fact, join_single_edge_bindings,
 };
 
 // ── Proof 1: BodyFrame + ErrorSink + FailableCallTracker lockstep BFS ──────
@@ -1174,4 +1176,550 @@ fn width_parameter_scopes_restore_outer_identities() {
     assert_eq!(outer.generics.width_params, root);
     outer.enter_width_params(empty);
     assert!(outer.generics.width_params.is_empty());
+}
+
+// ── Proof 4: FlowEdgeFrame capture/pop round-trip BFS ─────────────────────
+
+/// Branch-body mutation ops applied between a frame capture and its pop.
+#[derive(Debug, Clone, Copy)]
+enum FrameOp {
+    PushScope,
+    PopScope,
+    Insert(u8, u8),
+    SetCurrent(u8, u8),
+    Override(u8, u8),
+    Rewrite(u8, u8),
+    AssumeRange(u8, i128),
+    DropRange(u8),
+}
+
+const FRAME_OPS: [FrameOp; 24] = [
+    FrameOp::PushScope,
+    FrameOp::PopScope,
+    FrameOp::Insert(0, 1),
+    FrameOp::Insert(0, 2),
+    FrameOp::Insert(1, 1),
+    FrameOp::Insert(1, 2),
+    FrameOp::SetCurrent(0, 1),
+    FrameOp::SetCurrent(0, 2),
+    FrameOp::SetCurrent(1, 1),
+    FrameOp::SetCurrent(1, 2),
+    FrameOp::Override(0, 1),
+    FrameOp::Override(0, 2),
+    FrameOp::Override(1, 1),
+    FrameOp::Override(1, 2),
+    FrameOp::Rewrite(0, 1),
+    FrameOp::Rewrite(0, 2),
+    FrameOp::Rewrite(1, 1),
+    FrameOp::Rewrite(1, 2),
+    FrameOp::AssumeRange(0, 0),
+    FrameOp::AssumeRange(0, 3),
+    FrameOp::AssumeRange(1, 0),
+    FrameOp::AssumeRange(1, 3),
+    FrameOp::DropRange(0),
+    FrameOp::DropRange(1),
+];
+
+/// Materialize a fresh range engine holding exactly `snapshot`.
+fn range_flow_of(snapshot: &RangeSnapshot) -> RangeFlow {
+    let mut range_flow = RangeFlow::default();
+    range_flow.restore(snapshot);
+    range_flow
+}
+
+/// Assert the frame pop restores exactly the captured edge: shadow map, each
+/// binding's nearest owning scope, and interval facts.
+fn assert_frame_round_trip(
+    frame: &FlowEdgeFrame<u8, u8>,
+    scopes: &mut ScopeStack<u8, u8>,
+    range_flow: &mut RangeFlow,
+    captured_ranges: &RangeSnapshot,
+) {
+    frame.restore_scopes(scopes);
+    range_flow.restore(frame.ranges());
+    let captured = frame.captured_bindings();
+    assert_eq!(scopes.shadow(), captured, "pop must restore the shadow map");
+    for (def_id, expected) in captured {
+        // The pop repairs every surviving owning scope to the captured value.
+        // A scope the branch body popped is not resurrected — that is the
+        // documented `restore_snapshot` semantics the frame reproduces.
+        let nearest = scopes
+            .raw_scopes()
+            .iter()
+            .rev()
+            .find(|scope| scope.contains_key(def_id))
+            .and_then(|scope| scope.get(def_id))
+            .copied();
+        if let Some(nearest) = nearest {
+            assert_eq!(
+                nearest, *expected,
+                "pop must restore the nearest owning scope of binding {def_id}"
+            );
+        }
+    }
+    assert_eq!(
+        range_flow.snapshot(),
+        *captured_ranges,
+        "pop must restore the captured intervals"
+    );
+}
+
+#[test]
+fn flow_edge_frame_pop_restores_captured_edge_bfs() {
+    // Captured entry: two scopes, two bindings, two interval facts.
+    let mut scopes = ScopeStack::<u8, u8>::default();
+    scopes.push_scope();
+    scopes.insert(0, 1);
+    scopes.insert(1, 2);
+    scopes.push_scope();
+    scopes.set_current(1, 1);
+    let mut range_flow = RangeFlow::default();
+    range_flow.assume(DefId(0), &IntRange::exact(BoundKey::Const(3)));
+    range_flow.assume(DefId(1), &IntRange::exact(BoundKey::Const(0)));
+
+    let frame = FlowEdgeFrame::capture(scopes.shadow().clone(), range_flow.snapshot());
+    let captured_ranges = range_flow.snapshot();
+
+    let mut visited = 0usize;
+    let mut queue: VecDeque<(u8, ScopeStack<u8, u8>, RangeSnapshot)> = VecDeque::new();
+    queue.push_back((0, scopes.clone(), range_flow.snapshot()));
+    while let Some((depth, node_scopes, node_ranges)) = queue.pop_front() {
+        // From every reachable interleaving, the pop must land on the captured edge.
+        let mut branch_scopes = node_scopes.clone();
+        let mut branch_ranges = range_flow_of(&node_ranges);
+        assert_frame_round_trip(
+            &frame,
+            &mut branch_scopes,
+            &mut branch_ranges,
+            &captured_ranges,
+        );
+        visited += 1;
+        if depth >= 3 {
+            continue;
+        }
+        for op in FRAME_OPS {
+            let (mut next_scopes, mut next_ranges) = (node_scopes.clone(), node_ranges.clone());
+            match op {
+                FrameOp::PushScope => next_scopes.push_scope(),
+                FrameOp::PopScope => next_scopes.pop_scope(),
+                FrameOp::Insert(def_id, value) => next_scopes.insert(def_id, value),
+                FrameOp::SetCurrent(def_id, value) => next_scopes.set_current(def_id, value),
+                FrameOp::Override(def_id, value) => {
+                    next_scopes.override_visible(def_id, |original| {
+                        if original == 1 { value } else { original }
+                    });
+                }
+                FrameOp::Rewrite(def_id, value) => next_scopes.rewrite_owning_scopes(def_id, value),
+                FrameOp::AssumeRange(def_id, bound) => {
+                    let mut flow = range_flow_of(&next_ranges);
+                    flow.assume(
+                        DefId(u32::from(def_id)),
+                        &IntRange::exact(BoundKey::Const(bound)),
+                    );
+                    next_ranges = flow.snapshot();
+                }
+                FrameOp::DropRange(def_id) => {
+                    let mut flow = range_flow_of(&next_ranges);
+                    flow.drop_subject(DefId(u32::from(def_id)));
+                    next_ranges = flow.snapshot();
+                }
+            }
+            queue.push_back((depth + 1, next_scopes, next_ranges));
+        }
+    }
+    assert!(
+        visited > 1000,
+        "BFS should explore branch-body interleavings, got {visited}"
+    );
+}
+
+// ── Proof 5: join_binding_fact lattice laws, bounded enumeration ──────────
+
+/// A model binding fact: the member set (bitmask over atoms 0/1) plus a
+/// non-type payload tag mirroring the real invariant that edge facts for one
+/// binding differ only in type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FactModel {
+    set: u8,
+    tag: u8,
+}
+
+const FACT_SETS: [u8; 4] = [0b00, 0b01, 0b10, 0b11];
+
+fn members_of(set: u8) -> Vec<u8> {
+    [0u8, 1]
+        .into_iter()
+        .filter(|atom| set & (1 << atom) != 0)
+        .collect()
+}
+
+/// The fact a join outcome installs for the binding.
+fn joined_fact(
+    outcome: &BindingJoinOutcome<FactModel, u8>,
+    incoming: FactModel,
+    base: Option<FactModel>,
+) -> FactModel {
+    match outcome {
+        BindingJoinOutcome::Keep | BindingJoinOutcome::ResetIncoming => incoming,
+        BindingJoinOutcome::ResetBase(base) => *base,
+        BindingJoinOutcome::Narrow(candidate, member) => FactModel {
+            set: 1u8 << *member,
+            tag: candidate.tag,
+        },
+        BindingJoinOutcome::Agree(candidate) => *candidate,
+    }
+}
+
+fn fact_set_of_outcome(
+    outcome: &BindingJoinOutcome<FactModel, u8>,
+    incoming: FactModel,
+    base: Option<FactModel>,
+) -> u8 {
+    joined_fact(outcome, incoming, base).set
+}
+
+/// Build the kernel input for one edge: the fact and its expanded members.
+fn edge_of(fact: Option<FactModel>) -> JoinEdgeFact<FactModel, u8> {
+    JoinEdgeFact {
+        fact,
+        members: fact.map_or_else(Vec::new, |f| members_of(f.set)),
+    }
+}
+
+/// Decide one bounded world.
+fn decide(
+    incoming: FactModel,
+    edges: &[Option<FactModel>],
+    base: Option<FactModel>,
+    assigned: &[bool],
+) -> BindingJoinOutcome<FactModel, u8> {
+    let inputs: Vec<JoinEdgeFact<FactModel, u8>> =
+        edges.iter().map(|fact| edge_of(*fact)).collect();
+    join_binding_fact(
+        incoming,
+        &inputs,
+        base,
+        assigned.iter().any(|assigned| *assigned),
+        |left, right| left.set == right.set,
+        |left, right| left == right,
+    )
+}
+
+#[test]
+fn join_binding_fact_laws_bounded_enumeration() {
+    let base_options: [Option<FactModel>; 5] = [
+        None,
+        Some(FactModel { set: 0b01, tag: 0 }),
+        Some(FactModel { set: 0b10, tag: 0 }),
+        Some(FactModel { set: 0b11, tag: 0 }),
+        Some(FactModel { set: 0b01, tag: 1 }),
+    ];
+    let edge_options: [Option<FactModel>; 10] = [
+        None,
+        Some(FactModel { set: 0b00, tag: 0 }),
+        Some(FactModel { set: 0b01, tag: 0 }),
+        Some(FactModel { set: 0b10, tag: 0 }),
+        Some(FactModel { set: 0b11, tag: 0 }),
+        Some(FactModel { set: 0b00, tag: 1 }),
+        Some(FactModel { set: 0b01, tag: 1 }),
+        Some(FactModel { set: 0b10, tag: 1 }),
+        Some(FactModel { set: 0b11, tag: 1 }),
+        Some(FactModel { set: 0b01, tag: 7 }),
+    ];
+
+    let mut worlds = 0usize;
+    for incoming_set in FACT_SETS {
+        for edge_a in edge_options {
+            for edge_b in edge_options {
+                for assigned_a in [false, true] {
+                    for assigned_b in [false, true] {
+                        for base in base_options {
+                            let incoming = FactModel {
+                                set: incoming_set,
+                                tag: 0,
+                            };
+                            let edges = [edge_a, edge_b];
+                            let assigned = [assigned_a, assigned_b];
+                            let outcome = decide(incoming, &edges, base, &assigned);
+                            worlds += 1;
+
+                            // Determinism: the decision is a total function.
+                            let again = decide(incoming, &edges, base, &assigned);
+                            assert_eq!(outcome, again, "decision must be deterministic");
+
+                            // Kill dominance: a store on any edge forces a
+                            // reset, unless the candidate edge already lost
+                            // the binding (the incoming fact stays).
+                            if (assigned_a || assigned_b) && edge_a.is_some() {
+                                assert!(
+                                    matches!(
+                                        outcome,
+                                        BindingJoinOutcome::ResetBase(_)
+                                            | BindingJoinOutcome::ResetIncoming
+                                    ),
+                                    "assigned edges must force a reset: {outcome:?} \
+                                     edges {edges:?} assigned {assigned:?}"
+                                );
+                                continue;
+                            }
+
+                            // Edge consistency: a selected member lies in
+                            // every continuing edge's member set.
+                            if let BindingJoinOutcome::Narrow(_, member) = &outcome {
+                                for fact in [&edge_a, &edge_b] {
+                                    let Some(fact) = fact else {
+                                        continue;
+                                    };
+                                    assert!(
+                                        members_of(fact.set).contains(member),
+                                        "selected member {member} must lie in edge {fact:?}"
+                                    );
+                                }
+                            }
+                            // Edge consistency: an agreed fact equals every
+                            // later edge's fact.
+                            if let BindingJoinOutcome::Agree(candidate) = &outcome {
+                                assert_eq!(
+                                    edge_b.map(|fact| fact.set),
+                                    Some(candidate.set),
+                                    "agreement requires equal edge sets"
+                                );
+                            }
+                            // Soundness against the incoming fact: when every
+                            // edge fact refines the incoming fact, the outcome
+                            // must refine it too.
+                            let refines_incoming = [&edge_a, &edge_b]
+                                .iter()
+                                .all(|fact| fact.is_none_or(|f| incoming.set & f.set == f.set));
+                            if refines_incoming {
+                                assert!(
+                                    fact_set_of_outcome(&outcome, incoming, base) & incoming.set
+                                        == fact_set_of_outcome(&outcome, incoming, base),
+                                    "outcome must refine incoming under the producer \
+                                     invariant: {outcome:?} incoming {incoming:?}"
+                                );
+                            }
+
+                            // Idempotence: joining the joined fact with the
+                            // same edges reproduces it.
+                            let joined = joined_fact(&outcome, incoming, base);
+                            let outcome2 = decide(joined, &edges, base, &assigned);
+                            assert_eq!(
+                                joined_fact(&outcome2, joined, base),
+                                joined,
+                                "join must be idempotent: {outcome:?} edges {edges:?}"
+                            );
+
+                            // Monotonicity up to the conservative retreat:
+                            // shrinking edge member sets can only shrink the
+                            // outcome fact or fall back to Keep/reset.
+                            for shrunk_a in FACT_SETS {
+                                if edge_a.is_none_or(|f| shrunk_a & !f.set != 0) {
+                                    continue;
+                                }
+                                for shrunk_b in FACT_SETS {
+                                    if edge_b.is_none_or(|f| shrunk_b & !f.set != 0) {
+                                        continue;
+                                    }
+                                    let shrunk = decide(
+                                        incoming,
+                                        &[
+                                            edge_a.map(|f| FactModel { set: shrunk_a, ..f }),
+                                            edge_b.map(|f| FactModel { set: shrunk_b, ..f }),
+                                        ],
+                                        base,
+                                        &assigned,
+                                    );
+                                    let retreated = matches!(
+                                        shrunk,
+                                        BindingJoinOutcome::Keep
+                                            | BindingJoinOutcome::ResetBase(_)
+                                            | BindingJoinOutcome::ResetIncoming
+                                    );
+                                    assert!(
+                                        retreated
+                                            || fact_set_of_outcome(&shrunk, incoming, base)
+                                                & fact_set_of_outcome(&outcome, incoming, base)
+                                                == fact_set_of_outcome(&shrunk, incoming, base),
+                                        "shrinking edges must not widen the outcome: \
+                                         {outcome:?} -> {shrunk:?} under \
+                                         [{shrunk_a:#b}, {shrunk_b:#b}]"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(worlds, 8_000, "bounded worlds explored");
+
+    // Commutativity: when every continuing edge carries the binding (the
+    // premise of the narrowing gate) and every edge fact carries the same
+    // non-type payload, permuting the edges keeps the installed fact. The
+    // installed fact, not the variant, is compared: `Keep` and
+    // `ResetIncoming` both leave the incoming fact in place.
+    let tag = 7u8;
+    for incoming_set in FACT_SETS {
+        let incoming = FactModel {
+            set: incoming_set,
+            tag,
+        };
+        for edge_a in edge_options.iter().take(5).skip(1) {
+            for edge_b in edge_options.iter().take(5).skip(1) {
+                for edge_c in edge_options.iter().take(5).skip(1) {
+                    for (assigned_a, assigned_b, assigned_c) in [
+                        (false, false, false),
+                        (true, false, false),
+                        (false, true, false),
+                        (false, false, true),
+                    ] {
+                        let retag = |fact: &Option<FactModel>| fact.map(|f| FactModel { tag, ..f });
+                        let edges = [retag(edge_a), retag(edge_b), retag(edge_c)];
+                        let assigned = [assigned_a, assigned_b, assigned_c];
+                        for base in base_options {
+                            let installed = |edges: [Option<FactModel>; 3], assigned: [bool; 3]| {
+                                let outcome = decide(incoming, &edges, base, &assigned);
+                                joined_fact(&outcome, incoming, base)
+                            };
+                            let first = installed(edges, assigned);
+                            for order in
+                                [[1usize, 0, 2], [2, 1, 0], [0, 2, 1], [1, 2, 0], [2, 0, 1]]
+                            {
+                                let permuted = [edges[order[0]], edges[order[1]], edges[order[2]]];
+                                let permuted_assigned =
+                                    [assigned[order[0]], assigned[order[1]], assigned[order[2]]];
+                                assert_eq!(
+                                    installed(permuted, permuted_assigned),
+                                    first,
+                                    "edge permutation must not change the joined fact: \
+                                     {first:?} edges {permuted:?} base {base:?}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ── Proof 6: join_single_edge_bindings kill invalidation ──────────────────
+
+#[test]
+fn join_single_edge_bindings_resets_assigned_to_base() {
+    let value_options = [None, Some(1u8), Some(2u8)];
+    let base_options = [None, Some(1u8), Some(2u8), Some(3u8)];
+    for v0 in value_options {
+        for v1 in value_options {
+            let bindings: FxHashMap<u8, u8> = [v0.map(|v| (0u8, v)), v1.map(|v| (1u8, v))]
+                .into_iter()
+                .flatten()
+                .collect();
+            for invalidated0 in [false, true] {
+                for invalidated1 in [false, true] {
+                    let mut invalidated = FxHashSet::default();
+                    if invalidated0 {
+                        invalidated.insert(0u8);
+                    }
+                    if invalidated1 {
+                        invalidated.insert(1u8);
+                    }
+                    for base0 in base_options {
+                        for base1 in base_options {
+                            let bases = FxHashMap::from_iter([(0u8, base0), (1u8, base1)]);
+                            let joined = join_single_edge_bindings(
+                                bindings.clone(),
+                                &invalidated,
+                                |def_id| bases.get(def_id).copied().flatten(),
+                            );
+                            for def_id in [0u8, 1u8] {
+                                let expected = match (
+                                    invalidated.contains(&def_id),
+                                    bases.get(&def_id).copied().flatten(),
+                                ) {
+                                    (true, Some(base)) => Some(base),
+                                    (_, original) => bindings.get(&def_id).copied(),
+                                };
+                                assert_eq!(
+                                    joined.get(&def_id),
+                                    expected.as_ref(),
+                                    "binding {def_id} join mismatch: invalidated \
+                                     {invalidated:?} bases {bases:?}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ── Proof 7: IntRange hull lattice laws over a bounded Const universe ─────
+
+fn hull_universe() -> Vec<IntRange> {
+    let sides: [Option<(i128, bool)>; 5] = [
+        None,
+        Some((0, false)),
+        Some((0, true)),
+        Some((3, false)),
+        Some((3, true)),
+    ];
+    let endpoint = |side: Option<(i128, bool)>| {
+        side.map(|(value, strict)| Endpoint::new(BoundKey::Const(value), strict))
+    };
+    sides
+        .into_iter()
+        .flat_map(|lo| {
+            sides.into_iter().map(move |hi| IntRange {
+                lo: endpoint(lo),
+                hi: endpoint(hi),
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn int_range_hull_lattice_laws() {
+    let universe = hull_universe();
+    let probes = [
+        (BoundKey::Const(0), false),
+        (BoundKey::Const(0), true),
+        (BoundKey::Const(3), false),
+        (BoundKey::Const(3), true),
+    ];
+    for a in &universe {
+        // Idempotence: hulling a range with itself reproduces it (the empty
+        // hull of an unbounded range is dropped).
+        let self_hull = a.hull(a);
+        if a.is_unbounded() {
+            assert_eq!(self_hull, None, "unbounded {a:?} hulls to nothing");
+        } else {
+            assert_eq!(self_hull, Some(a.clone()), "hull({a:?}, {a:?}) == {a:?}");
+        }
+        for b in &universe {
+            // Commutativity.
+            assert_eq!(a.hull(b), b.hull(a), "hull must commute: {a:?} vs {b:?}");
+            // Weakening soundness: whatever the hull proves, both operands
+            // prove. The join never claims a fact an edge lacks.
+            let joined = a.hull(b);
+            let Some(joined) = joined else { continue };
+            for (key, strict) in &probes {
+                if joined.proves_at_least(key, *strict) {
+                    assert!(
+                        a.proves_at_least(key, *strict) && b.proves_at_least(key, *strict),
+                        "hull({a:?}, {b:?}) over-proves at-least {key:?} strict {strict}"
+                    );
+                }
+                if joined.proves_at_most(key, *strict) {
+                    assert!(
+                        a.proves_at_most(key, *strict) && b.proves_at_most(key, *strict),
+                        "hull({a:?}, {b:?}) over-proves at-most {key:?} strict {strict}"
+                    );
+                }
+            }
+        }
+    }
 }

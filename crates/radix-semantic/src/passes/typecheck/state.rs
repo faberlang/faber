@@ -22,6 +22,10 @@
 //!   scope entry across push, pop, insert, refinement override, snapshot restore,
 //!   and owning-scope rewrites, while `AssertRefinementStack` keeps binding-type
 //!   and interval/equal-length undo records in a single synchronized stack.
+//! - `FlowEdgeState`, `FlowEdgeFrame`, and `join_binding_fact` carry one
+//!   control-flow edge's binding facts, restore a branch-entry frame
+//!   atomically, and decide the per-binding normal-edge join; store kills
+//!   dominate narrowing, and every transition is total.
 //!
 //! Bounded BFS model checks in `state_proof_test.rs` verify these coupled state
 //! machines across their full transition alphabets.
@@ -808,6 +812,227 @@ impl<D: Copy + Eq, B: Copy, R, P, C> AssertRefinementStack<D, B, R, P, C> {
     pub(crate) fn depth(&self) -> usize {
         self.frames.len()
     }
+}
+
+/// One control-flow edge's visible binding state with its assignment marks.
+///
+/// The edge observation that branch checking captures and the normal-edge flow
+/// join consumes. Pure data: the checker driver fills it from the scope stack
+/// and the range engine, and every transition is a total, side-effect-free
+/// update. The binding half joins through [`join_binding_fact`]; the interval
+/// half joins by hull through the range engine.
+#[derive(Debug, Clone, Default)]
+pub(super) struct FlowEdgeState<D = DefId, B = BindingInfo, R = flow_range::RangeSnapshot> {
+    /// The visible binding state a read on this edge would see: declared
+    /// types, plus any refinement this edge proves.
+    pub(super) bindings: FxHashMap<D, B>,
+    /// Bindings syntactically assigned on this edge, including nested stores.
+    /// Captures start empty; the branch checker adds its store inventory
+    /// before the join. The join resets these IDs to the recorded base
+    /// instead of retaining a fact that may predate the store.
+    pub(super) invalidated: FxHashSet<D>,
+    /// Integer interval facts and mutation versions at this edge. Joined by
+    /// interval hull, independently of the type facts in `bindings`.
+    pub(super) ranges: R,
+}
+
+impl<D: Copy + Eq + Hash, B: Copy, R> FlowEdgeState<D, B, R> {
+    /// Capture one edge observation from the visible bindings and intervals.
+    /// Assignment marks start empty: the branch checker adds its store
+    /// inventory after the body is checked.
+    pub(super) fn capture(bindings: FxHashMap<D, B>, ranges: R) -> Self {
+        Self {
+            bindings,
+            invalidated: FxHashSet::default(),
+            ranges,
+        }
+    }
+
+    /// Mark every listed binding as assigned on this edge.
+    pub(super) fn mark_all_invalidated(&mut self, def_ids: impl IntoIterator<Item = D>) {
+        self.invalidated.extend(def_ids);
+    }
+
+    /// Replace the edge's interval facts, e.g. after the branch condition ran
+    /// and its calls killed interval knowledge.
+    pub(super) fn set_ranges(&mut self, ranges: R) {
+        self.ranges = ranges;
+    }
+}
+
+/// Captured entry state of one branch edge, restored atomically on scope exit.
+///
+/// A branch body or guarded-loop body runs inside this frame. The pop rewrites
+/// the shadow map, every binding's nearest owning lexical scope, and the
+/// interval engine to the captured edge in one step, so no early exit or
+/// nested mutation can leave half of the entry state behind. Assignment marks
+/// are deliberately not captured: they belong to the edge result, not to
+/// entry restoration.
+#[derive(Debug, Clone)]
+pub(super) struct FlowEdgeFrame<D = DefId, B = BindingInfo, R = flow_range::RangeSnapshot> {
+    bindings: FxHashMap<D, B>,
+    ranges: R,
+}
+
+impl<D: Copy + Eq + Hash, B: Copy, R: Clone> FlowEdgeFrame<D, B, R> {
+    /// Capture the entry state to restore after the branch body.
+    pub(super) fn capture(bindings: FxHashMap<D, B>, ranges: R) -> Self {
+        Self { bindings, ranges }
+    }
+
+    /// Replace the captured intervals, e.g. after loop-entry kills ran
+    /// between the capture and the body.
+    pub(super) fn set_ranges(&mut self, ranges: R) {
+        self.ranges = ranges;
+    }
+
+    /// Restore the captured bindings into the scope stack: the shadow map and
+    /// each binding's nearest owning scope, so a later scope exit cannot
+    /// resurrect a pre-edge type.
+    pub(super) fn restore_scopes(&self, scopes: &mut ScopeStack<D, B>) {
+        scopes.restore_snapshot(&self.bindings);
+    }
+
+    /// Borrow the captured intervals for the range engine's restore.
+    pub(super) fn ranges(&self) -> &R {
+        &self.ranges
+    }
+
+    /// Read-only view of the captured bindings for proof verification.
+    #[cfg(test)]
+    #[must_use]
+    pub(super) fn captured_bindings(&self) -> &FxHashMap<D, B> {
+        &self.bindings
+    }
+}
+
+/// One continuing edge's per-binding join input, prepared by the driver.
+///
+/// Member sets are expanded by the driver in edge order (expansion may intern
+/// types), so this kernel itself never touches the type arena.
+#[derive(Debug, Clone, Default)]
+pub(super) struct JoinEdgeFact<B = BindingInfo, M = TypeId> {
+    /// The edge's visible fact for the binding; `None` when the edge lost it.
+    pub(super) fact: Option<B>,
+    /// The fact type's expanded member set; empty when `fact` is `None`.
+    pub(super) members: Vec<M>,
+}
+
+/// Per-binding outcome of a flow join over two or more continuing edges.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum BindingJoinOutcome<B = BindingInfo, M = TypeId> {
+    /// Keep the incoming fact unchanged: the candidate edge lost the binding,
+    /// an edge kept the incoming type, or the member intersection and the
+    /// agreement check both declined.
+    Keep,
+    /// A store invalidated the fact on some edge; restore the recorded base.
+    ResetBase(B),
+    /// A store invalidated the fact and no base is recorded; the incoming
+    /// fact stays, so the driver leaves the joined map untouched.
+    ResetIncoming,
+    /// Exactly one member survives the cross-edge intersection; the first
+    /// edge's fact is re-typed to it.
+    Narrow(B, M),
+    /// Every continuing edge after the first carries a fact whose type equals
+    /// the first edge's; retain the first edge's fact (an empty expansion is
+    /// kept, not replaced by the original type).
+    Agree(B),
+}
+
+/// Decide one binding's outcome in a flow join of two or more continuing edges.
+///
+/// Pure policy core of the checker's normal-edge flow join; the interval half
+/// joins by hull in the range engine. `edges` holds every continuing edge in
+/// caller order, and the first entry is the candidate edge whose fact a
+/// `Narrow` or `Agree` outcome retains. `fact_ty_eq` is the checker's
+/// alias-transparent fact-type equality; `member_eq` compares expanded
+/// members with the same predicate. Nothing is mutated, no types are
+/// interned, and no diagnostics are produced, so `state_proof_test.rs`
+/// model-checks the decision over bounded inputs.
+///
+/// Proved laws (bounded enumeration in `state_proof_test.rs`):
+/// - kill dominance: `any_assigned` forces a reset outcome regardless of the
+///   member sets;
+/// - idempotence: joining the joined fact with the same edges reproduces it;
+/// - commutativity: permuting the edges keeps the outcome when every edge
+///   fact for the binding carries the same non-type payload;
+/// - soundness: a selected member lies in every edge's member set, an agreed
+///   fact equals every later edge's fact, and — given the producer invariant
+///   that edge facts refine the incoming fact — every outcome fact refines
+///   the incoming fact;
+/// - monotonicity up to the conservative retreat: shrinking edge member sets
+///   can only shrink the outcome fact or fall back to `Keep`/reset.
+pub(super) fn join_binding_fact<B: Copy, M: Clone>(
+    incoming: B,
+    edges: &[JoinEdgeFact<B, M>],
+    base: Option<B>,
+    any_assigned: bool,
+    fact_ty_eq: impl Fn(&B, &B) -> bool,
+    member_eq: impl Fn(&M, &M) -> bool,
+) -> BindingJoinOutcome<B, M> {
+    // A binding the candidate edge lost keeps the incoming fact; assignment
+    // marks on later edges cannot resurrect it.
+    let Some(candidate) = edges.first().and_then(|edge| edge.fact) else {
+        return BindingJoinOutcome::Keep;
+    };
+    // Kill invalidation dominates: a store may re-point the binding, so no
+    // refinement survives it. The recorded base replaces the fact; without
+    // one, the incoming fact stays.
+    if any_assigned {
+        return match base {
+            Some(base) => BindingJoinOutcome::ResetBase(base),
+            None => BindingJoinOutcome::ResetIncoming,
+        };
+    }
+    // Narrowing is considered only when every continuing edge re-typed the
+    // binding away from its incoming type. An edge that lost the binding
+    // fails this gate and keeps the incoming fact.
+    let all_changed = edges
+        .iter()
+        .all(|edge| edge.fact.is_some_and(|fact| !fact_ty_eq(&incoming, &fact)));
+    if !all_changed {
+        return BindingJoinOutcome::Keep;
+    }
+    // Intersect the edge member sets in edge order. Past the gate every edge
+    // carries a fact, so the sets here are complete.
+    let mut common = edges[0].members.clone();
+    for edge in &edges[1..] {
+        common.retain(|member| edge.members.iter().any(|other| member_eq(member, other)));
+    }
+    match common.as_slice() {
+        // One member survives: select it on the candidate edge's fact.
+        [member] => BindingJoinOutcome::Narrow(candidate, member.clone()),
+        // Identical edge types are retained even when their expansion is
+        // empty; no new intersection type is constructed.
+        _ if edges[1..]
+            .iter()
+            .all(|edge| edge.fact.is_some_and(|fact| fact_ty_eq(&candidate, &fact))) =>
+        {
+            BindingJoinOutcome::Agree(candidate)
+        }
+        // Disagreeing edges keep the incoming type.
+        _ => BindingJoinOutcome::Keep,
+    }
+}
+
+/// Resolve one continuing edge's binding map for the flow join.
+///
+/// A single normal edge supplies its own state; only bindings it assigned fall
+/// back to the recorded base, since a refined fact may predate the store.
+/// Kill invalidation law proved in `state_proof_test.rs`: every assigned
+/// binding with a recorded base ends at that base, and nothing else changes.
+pub(super) fn join_single_edge_bindings<D: Copy + Eq + Hash, B: Copy>(
+    bindings: FxHashMap<D, B>,
+    invalidated: &FxHashSet<D>,
+    base_of: impl Fn(&D) -> Option<B>,
+) -> FxHashMap<D, B> {
+    let mut joined = bindings;
+    for def_id in invalidated {
+        if let Some(base) = base_of(def_id) {
+            joined.insert(*def_id, base);
+        }
+    }
+    joined
 }
 
 /// Checkpoint captured on entry to a `call ⊥ default` body for nested dead-default accounting.

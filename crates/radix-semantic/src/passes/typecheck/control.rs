@@ -46,6 +46,9 @@
 //! HIR-to-MIR lowering; this module does not itself authorize code generation.
 
 use super::flow_range::{Endpoint, FactValue, IntRange, RangeSnapshot};
+use super::state::{
+    BindingJoinOutcome, JoinEdgeFact, join_binding_fact, join_single_edge_bindings,
+};
 use super::store::StoreSite;
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
@@ -57,26 +60,13 @@ use radix_hir::visit::{HirVisitor, walk_expr, walk_stmt};
 
 /// A snapshot of the visible binding state at one control-flow edge.
 ///
-/// The map is deliberately keyed by bindings, not types as an algebraic
-/// lattice. Assignment markers are kept separately so a branch that writes a
-/// binding cannot accidentally rejoin with a stale fact from another edge.
-/// All identities are local to the checker; field facts and lexical ownership
-/// are deliberately outside this snapshot.
-#[derive(Clone, Default)]
-struct FlowState {
-    /// The visible binding state a read on this edge would see: declared
-    /// types, plus any refinement this edge proves.
-    bindings: FxHashMap<DefId, BindingInfo>,
-    /// Bindings syntactically assigned on this edge, including nested stores.
-    /// Snapshots start with an empty set; the branch checker adds its store
-    /// inventory before cleanup. The type join resets these IDs to a saved
-    /// base instead of retaining a fact that may predate the store.
-    invalidated: FxHashSet<DefId>,
-    /// Integer interval facts and mutation versions at this edge. Joined by
-    /// interval hull, independently of the type facts in `bindings`.
-    ranges: RangeSnapshot,
-}
-
+/// The edge state type itself is the pure [`FlowEdgeState`] machine in
+/// `state.rs`; the checker fills it from the scope stack and range engine and
+/// the join decision runs through [`join_binding_fact`]. Assignment markers
+/// are kept separately so a branch that writes a binding cannot accidentally
+/// rejoin with a stale fact from another edge. All identities are local to
+/// the checker; field facts and lexical ownership are deliberately outside
+/// the edge state.
 /// One leaf condition's `(then_fact, else_fact)` pair.
 ///
 /// Null probes, nominal member tests, and integer guards produce optional
@@ -413,6 +403,8 @@ impl TypeChecker<'_> {
                         arm.span,
                     );
                     result_const = match (result_const, body_const) {
+                        // A constant range survives only when both joined
+                        // results are constant; any non-constant arm drops it.
                         (Some(a), Some(b)) => Some(radix_types::numeric_range::hull(a, b)),
                         _ => None,
                     };
@@ -492,6 +484,8 @@ impl TypeChecker<'_> {
                         arm.span,
                     );
                     result_const = match (result_const, body_const) {
+                        // A constant range survives only when both joined
+                        // results are constant; any non-constant arm drops it.
                         (Some(a), Some(b)) => Some(radix_types::numeric_range::hull(a, b)),
                         _ => None,
                     };
@@ -722,7 +716,7 @@ impl TypeChecker<'_> {
         // The condition is checked once against the incoming facts. Both edge
         // refinements must be computed before either branch can mutate the
         // visible binding map.
-        let mut incoming = self.snapshot_flow_state();
+        let mut incoming = self.capture_flow_edge_state();
         self.remember_flow_bases(&incoming);
         // A `tensor<bivalens, S>` condition is the mask of the `✓ ✗` select,
         // not a branch condition: both branches are evaluated.
@@ -730,7 +724,7 @@ impl TypeChecker<'_> {
         // The condition runs on every path: a call inside it kills interval
         // facts before either edge starts, so both edges begin from the facts
         // that survive it, not from the pre-condition snapshot.
-        incoming.ranges = self.range_flow.snapshot();
+        incoming.set_ranges(self.range_flow.snapshot());
         if let Some(mask_ty) = mask {
             if then_catch.is_some() {
                 self.report_mask_not_truth_value(mask_ty, cond.span);
@@ -749,26 +743,26 @@ impl TypeChecker<'_> {
         let catch_diverges = then_catch
             .as_ref()
             .is_none_or(|catch| self.block_diverges(&catch.body));
-        let (then_ty, then_state) = if let Some(catch) = then_catch {
-            let err_ty = self.fresh_infer();
-            let result = self.with_error_sink(Some(ErrorSink::Local(err_ty)), |tc| {
+        let (then_ty, then_state, then_diverges) = self.with_flow_frame(|tc| {
+            let (ty, state) = if let Some(catch) = then_catch {
+                let err_ty = tc.fresh_infer();
+                let result = tc.with_error_sink(Some(ErrorSink::Local(err_ty)), |tc| {
+                    tc.check_block_with_refinement(then_block, block_expected, then_refine)
+                });
+                tc.check_cape(catch, err_ty);
+                result
+            } else {
                 tc.check_block_with_refinement(then_block, block_expected, then_refine)
-            });
-            self.check_cape(catch, err_ty);
-            result
-        } else {
-            self.check_block_with_refinement(then_block, block_expected, then_refine)
-        };
-        let then_diverges = self.block_diverges(then_block);
+            };
+            let diverges = tc.block_diverges(then_block);
+            (ty, state, diverges)
+        });
 
-        // Restore the incoming edge before checking the fallthrough. A missing
-        // else is still a real normal edge: it carries the incoming facts plus
-        // any refinement proven by the negated condition.
-        self.restore_flow_state(&incoming);
-        // A diverging then edge leaves the statement's continuation
-        // post-dominated by the fallthrough: its immutable-field facts,
-        // rooted at immutable bindings, are armed for the continuation and
-        // end at any later call or store into the root.
+        // The then frame pop restored the incoming edge before the
+        // fallthrough. A diverging then edge leaves the statement's
+        // continuation post-dominated by the fallthrough: its immutable-field
+        // facts, rooted at immutable bindings, are armed for the continuation
+        // and end at any later call or store into the root.
         let mut condition_effects = AssignmentTargetCollector::default();
         condition_effects.visit_expr(cond);
         if then_diverges
@@ -779,20 +773,28 @@ impl TypeChecker<'_> {
         {
             self.arm_persistent_field_facts(&else_refine);
         }
-        let (else_ty, else_state, else_diverges) = if let Some(block) = else_block {
-            let (ty, state) = self.check_block_with_refinement(block, block_expected, else_refine);
-            (ty, state, self.block_diverges(block))
-        } else {
-            let state = self.state_with_refinement(else_refine);
-            (self.vacuum_type(), state, false)
-        };
+        // A missing else is still a real normal edge: it carries the incoming
+        // facts plus any refinement proven by the negated condition.
+        let (else_ty, else_state, else_diverges) = self.with_flow_frame(|tc| match else_block {
+            Some(block) => {
+                let (ty, state) =
+                    tc.check_block_with_refinement(block, block_expected, else_refine);
+                let diverges = tc.block_diverges(block);
+                (ty, state, diverges)
+            }
+            None => (
+                tc.vacuum_type(),
+                tc.state_with_refinement(else_refine),
+                false,
+            ),
+        });
 
-        // Apply the normal-edge join to the statement's continuation. Diverging
+        // Apply the normal-edge join to the statement's continuation. The
+        // second frame pop already restored the incoming edge. Diverging
         // edges do not contribute; selected member sets and intervals use the
         // separate policies in `join_flow_states` and the range-flow table.
-        self.restore_flow_state(&incoming);
         if !(then_diverges && else_diverges) {
-            let normal_states: Vec<&FlowState> = [
+            let normal_states: Vec<&FlowEdgeState> = [
                 (!then_diverges).then_some(&then_state),
                 (!else_diverges).then_some(&else_state),
             ]
@@ -873,6 +875,10 @@ impl TypeChecker<'_> {
                 let (then_facts, else_facts) = self.condition_refinement(inner);
                 (else_facts, then_facts)
             }
+            // Every other condition shape is a leaf: `leaf_refinement` decides
+            // whether its probe proves a fact, and compound shapes are never
+            // introduced here, so newly added expression kinds fall through to
+            // the leaf policy instead of a silent arm.
             _ => {
                 let (then_fact, else_fact) = self.leaf_refinement(cond);
                 let mut then_facts: Facts = then_fact.into_iter().collect();
@@ -912,6 +918,8 @@ impl TypeChecker<'_> {
         let equality_on_true = match op {
             HirBinOp::Eq | HirBinOp::StrictEq => true,
             HirBinOp::NotEq | HirBinOp::StrictNotEq => false,
+            // Only equality comparisons prove two live lengths equal; other
+            // operators compare values, not collection lengths.
             _ => return None,
         };
         let left = self.immutable_length_source(lhs)?;
@@ -933,6 +941,8 @@ impl TypeChecker<'_> {
         let equality_on_true = match op {
             HirBinOp::Eq | HirBinOp::StrictEq => true,
             HirBinOp::NotEq | HirBinOp::StrictNotEq => false,
+            // Only equality comparisons prove two count products equal; other
+            // operators compare values, not normalized size terms.
             _ => return None,
         };
         let left = self.size_param_product(lhs)?;
@@ -970,6 +980,8 @@ impl TypeChecker<'_> {
                 factors.push(self.size_param_symbol(*def_id)?);
                 Some(())
             }
+            // Only `*`-chains of bare size-parameter paths form a count term;
+            // literals, calls, and other leaves decline rather than guess.
             _ => None,
         }
     }
@@ -1042,7 +1054,10 @@ impl TypeChecker<'_> {
             .iter()
             .filter_map(|(key, _)| match key {
                 FactKey::EqualLengths { left, right } => Some([*left, *right]),
-                _ => None,
+                // Length sources exist only for equal-length facts: binding
+                // and field facts have no live-length identity, and count
+                // terms name immutable size parameters no store can kill.
+                FactKey::Binding(_) | FactKey::Field { .. } | FactKey::EqualCounts { .. } => None,
             })
             .flatten()
             .collect();
@@ -1127,6 +1142,8 @@ impl TypeChecker<'_> {
         if let Some(equals) = match op {
             HirBinOp::Eq | HirBinOp::StrictEq => Some(true),
             HirBinOp::NotEq | HirBinOp::StrictNotEq => Some(false),
+            // Only equality comparisons spell the null probe as a value test;
+            // other operators are ordinary binary conditions.
             _ => None,
         } {
             let is_nil = |expr: &HirExpression| {
@@ -1414,6 +1431,8 @@ impl TypeChecker<'_> {
         match remaining.len() {
             0 => None,
             1 => Some(remaining.remove(0)),
+            // Two or more survivors stay a union; the slice-shape match is
+            // total over 0/1/n≥2 members, so no domain variant is dropped.
             _ => {
                 remaining.sort_unstable_by_key(|candidate| candidate.0);
                 Some(self.types.intern(Type::Union(remaining)))
@@ -1443,7 +1462,7 @@ impl TypeChecker<'_> {
         block: &mut HirBlock,
         expected: Option<TypeId>,
         refine: Facts,
-    ) -> (TypeId, FlowState) {
+    ) -> (TypeId, FlowEdgeState) {
         let mut saved: Vec<(DefId, Option<BindingInfo>)> = Vec::new();
         let mut field_saved: Vec<(DefId, Vec<Symbol>)> = Vec::new();
         // Interval facts are scoped to the branch the same way: whatever the
@@ -1483,8 +1502,8 @@ impl TypeChecker<'_> {
         } else {
             self.vacuum_type()
         };
-        let mut state = self.snapshot_flow_state();
-        state.invalidated.extend(assignment_targets_in_block(block));
+        let mut state = self.capture_flow_edge_state();
+        state.mark_all_invalidated(assignment_targets_in_block(block));
         self.pop_assert_refinement_frame();
         self.pop_scope();
         self.range_flow.restore(&ranges_at_entry);
@@ -1564,91 +1583,94 @@ impl TypeChecker<'_> {
         // Facts armed before the loop do not survive re-entry: the body runs
         // again after its own effects, which the kill above already ended.
         let persistent_at_entry = self.persistent_field_facts.clone();
-        let at_entry_ranges = self.range_flow.snapshot();
-        let incoming = self.snapshot_flow_state();
+        // The frame captures the post-kill entry: loop kills decide what the
+        // continuation resumes from, and the pop restores bindings and
+        // intervals atomically after the body, guard, and filter are checked.
+        let incoming = self.capture_flow_edge_state();
         self.remember_flow_bases(&incoming);
+        let mut frame = self.capture_flow_frame();
+        frame.set_ranges(self.range_flow.snapshot());
+        self.with_captured_flow_frame(frame, |tc| {
+            let mut saved: Vec<(DefId, Option<BindingInfo>)> = Vec::new();
+            let mut field_saved: Vec<(DefId, Vec<Symbol>, Option<TypeId>)> = Vec::new();
 
-        let mut saved: Vec<(DefId, Option<BindingInfo>)> = Vec::new();
-        let mut field_saved: Vec<(DefId, Vec<Symbol>, Option<TypeId>)> = Vec::new();
+            tc.push_scope();
+            tc.push_assert_refinement_frame();
 
-        self.push_scope();
-        self.push_assert_refinement_frame();
+            let prelude_end = guard_prelude_len.min(block.statements.len());
+            for stmt in &mut block.statements[..prelude_end] {
+                tc.check_stmt(stmt);
+            }
 
-        let prelude_end = guard_prelude_len.min(block.statements.len());
-        for stmt in &mut block.statements[..prelude_end] {
-            self.check_stmt(stmt);
-        }
-
-        if let Some(guard) = guard {
-            self.check_condition(&mut guard.cond);
-            let (true_facts, false_facts) = self.condition_refinement(&guard.cond);
-            let entry_facts = match guard.polarity {
-                radix_hir::HirLoopGuardPolarity::While => true_facts,
-                radix_hir::HirLoopGuardPolarity::Until => false_facts,
-            };
-            for (key, value) in entry_facts {
-                self.assume_range_fact(&key, &value);
-                let Some(ty) = value.ty else { continue };
-                match key {
-                    FactKey::Binding(def_id) => {
-                        saved.push((def_id, self.override_binding(def_id, ty)));
+            if let Some(guard) = guard {
+                tc.check_condition(&mut guard.cond);
+                let (true_facts, false_facts) = tc.condition_refinement(&guard.cond);
+                let entry_facts = match guard.polarity {
+                    radix_hir::HirLoopGuardPolarity::While => true_facts,
+                    radix_hir::HirLoopGuardPolarity::Until => false_facts,
+                };
+                for (key, value) in entry_facts {
+                    tc.assume_range_fact(&key, &value);
+                    let Some(ty) = value.ty else { continue };
+                    match key {
+                        FactKey::Binding(def_id) => {
+                            saved.push((def_id, tc.override_binding(def_id, ty)));
+                        }
+                        FactKey::Field { base, path } => {
+                            let prev = tc.field_facts.insert((base, path.clone()), ty);
+                            field_saved.push((base, path, prev));
+                        }
+                        FactKey::EqualLengths { .. } | FactKey::EqualCounts { .. } => {}
                     }
-                    FactKey::Field { base, path } => {
-                        let prev = self.field_facts.insert((base, path.clone()), ty);
-                        field_saved.push((base, path, prev));
-                    }
-                    FactKey::EqualLengths { .. } | FactKey::EqualCounts { .. } => {}
                 }
             }
-        }
-        if let Some(filter_expr) = filter {
-            self.check_condition(filter_expr);
-            let (true_facts, _) = self.condition_refinement(filter_expr);
-            for (key, value) in true_facts {
-                self.assume_range_fact(&key, &value);
-                let Some(ty) = value.ty else { continue };
-                match key {
-                    FactKey::Binding(def_id) => {
-                        saved.push((def_id, self.override_binding(def_id, ty)));
+            if let Some(filter_expr) = filter {
+                tc.check_condition(filter_expr);
+                let (true_facts, _) = tc.condition_refinement(filter_expr);
+                for (key, value) in true_facts {
+                    tc.assume_range_fact(&key, &value);
+                    let Some(ty) = value.ty else { continue };
+                    match key {
+                        FactKey::Binding(def_id) => {
+                            saved.push((def_id, tc.override_binding(def_id, ty)));
+                        }
+                        FactKey::Field { base, path } => {
+                            let prev = tc.field_facts.insert((base, path.clone()), ty);
+                            field_saved.push((base, path, prev));
+                        }
+                        FactKey::EqualLengths { .. } | FactKey::EqualCounts { .. } => {}
                     }
-                    FactKey::Field { base, path } => {
-                        let prev = self.field_facts.insert((base, path.clone()), ty);
-                        field_saved.push((base, path, prev));
-                    }
-                    FactKey::EqualLengths { .. } | FactKey::EqualCounts { .. } => {}
                 }
             }
-        }
 
-        for stmt in &mut block.statements[prelude_end..] {
-            self.check_stmt(stmt);
-        }
-        if let Some(expr) = &mut block.expr {
-            self.check_expr(expr);
-        }
+            for stmt in &mut block.statements[prelude_end..] {
+                tc.check_stmt(stmt);
+            }
+            if let Some(expr) = &mut block.expr {
+                tc.check_expr(expr);
+            }
 
-        self.pop_assert_refinement_frame();
-        for (def_id, original) in saved.into_iter().rev() {
-            if let Some(original) = original {
-                self.restore_binding(def_id, original);
+            tc.pop_assert_refinement_frame();
+            for (def_id, original) in saved.into_iter().rev() {
+                if let Some(original) = original {
+                    tc.restore_binding(def_id, original);
+                }
             }
-        }
-        for (base, path, prev) in field_saved.into_iter().rev() {
-            if let Some(prev) = prev {
-                self.field_facts.insert((base, path), prev);
-            } else {
-                self.field_facts.remove(&(base, path));
+            for (base, path, prev) in field_saved.into_iter().rev() {
+                if let Some(prev) = prev {
+                    tc.field_facts.insert((base, path), prev);
+                } else {
+                    tc.field_facts.remove(&(base, path));
+                }
             }
-        }
-        self.pop_scope();
-        self.restore_flow_state(&incoming);
+            tc.pop_scope();
+        });
         // Facts armed before the loop do not survive re-entry once the body
         // can write (the entry kill above already ended them), and a body
         // store into a root ends armed facts for the continuation too: only
         // entry keys still alive survive, exactly like an ordinary block.
         self.persistent_field_facts
             .retain(|key, _| persistent_at_entry.contains_key(key));
-        self.range_flow.restore(&at_entry_ranges);
     }
 
     /// Check a `dum` body using an already-checked condition's taken-edge facts.
@@ -1665,8 +1687,13 @@ impl TypeChecker<'_> {
     /// false-edge condition facts are applied to the continuation. Diagnostics
     /// and HIR changes survive these checker-state restorations.
     pub fn check_dum_block(&mut self, cond: &HirExpression, block: &mut HirBlock) {
-        let incoming = self.snapshot_flow_state();
+        // The frame captures the pre-kill entry bindings: the incoming
+        // binding snapshot is what the continuation restores. Intervals use
+        // the post-invalidation snapshot, so the set_ranges below runs after
+        // the loop-entry kills.
+        let incoming = self.capture_flow_edge_state();
         self.remember_flow_bases(&incoming);
+        let mut frame = self.capture_flow_frame();
         // Loop-entry policy: facts proven before the loop are dropped
         // for bindings the body touches — the body may re-point one, and the
         // next iteration's reads would see a stale fact.
@@ -1675,40 +1702,53 @@ impl TypeChecker<'_> {
             self.invalidate_flow_fact(def_id);
         }
         self.kill_ranges_for_loop_effects(block);
-        let at_entry = self.range_flow.snapshot();
+        frame.set_ranges(self.range_flow.snapshot());
         // The condition is re-tested before every iteration, so its
         // then-facts hold at body entry each time and are seeded fresh; a
         // re-point inside the body ends them for the rest of that iteration
         // (the store restores the flow base), and the next test re-arms them.
         let (then_facts, _) = self.condition_refinement(cond);
-        self.check_block_with_refinement(block, None, then_facts);
-        self.restore_flow_state(&incoming);
-        // Intervals use the post-invalidation snapshot: the body may have
-        // written their sources even though it can also run zero times.
-        self.range_flow.restore(&at_entry);
+        self.with_captured_flow_frame(frame, |tc| {
+            tc.check_block_with_refinement(block, None, then_facts);
+        });
     }
 
-    /// Copy visible bindings and interval state, with no recorded assignments.
+    /// Capture the visible edge state as pure join-ready data.
     ///
-    /// Scope ownership, field facts, assertion undo frames, and flow bases are
-    /// not included. This is an edge observation, not a full checker rollback.
-    fn snapshot_flow_state(&self) -> FlowState {
-        FlowState {
-            bindings: self.scopes.shadow().clone(),
-            invalidated: FxHashSet::default(),
-            ranges: self.range_flow.snapshot(),
-        }
+    /// Assignment marks start empty; the branch checker adds its store
+    /// inventory after the body is checked. Scope ownership, field facts,
+    /// assertion undo frames, and flow bases are not included: this is an
+    /// edge observation, not a full checker rollback.
+    fn capture_flow_edge_state(&self) -> FlowEdgeState {
+        FlowEdgeState::capture(self.scopes.shadow().clone(), self.range_flow.snapshot())
     }
 
-    /// Restore a visible state without changing lexical scope ownership.
+    /// Capture the branch-edge entry frame (visible bindings and intervals).
+    fn capture_flow_frame(&self) -> FlowEdgeFrame {
+        FlowEdgeFrame::capture(self.scopes.shadow().clone(), self.range_flow.snapshot())
+    }
+
+    /// Run `body` inside a freshly captured edge frame.
     ///
-    /// Both copies of the binding are rewritten — the shadow map that
-    /// lookups read, and the owning lexical scope that `pop_scope` reads
-    /// when it rebuilds the shadow — so a later scope exit cannot resurrect
-    /// the pre-edge type.
-    fn restore_flow_state(&mut self, state: &FlowState) {
-        self.scopes.restore_snapshot(&state.bindings);
-        self.range_flow.restore(&state.ranges);
+    /// The pop restores the captured bindings (shadow map and nearest owning
+    /// scopes) and intervals in one step on every exit path, so a branch body
+    /// cannot leak its facts into the following code.
+    fn with_flow_frame<T>(&mut self, body: impl FnOnce(&mut Self) -> T) -> T {
+        let frame = self.capture_flow_frame();
+        self.with_captured_flow_frame(frame, body)
+    }
+
+    /// Run `body` inside the given (possibly range-patched) edge frame and
+    /// restore the captured edge atomically afterward.
+    fn with_captured_flow_frame<T>(
+        &mut self,
+        frame: FlowEdgeFrame,
+        body: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let result = body(self);
+        frame.restore_scopes(&mut self.scopes);
+        self.range_flow.restore(frame.ranges());
+        result
     }
 
     /// Save a base for each visible binding that has no base recorded yet.
@@ -1716,7 +1756,7 @@ impl TypeChecker<'_> {
     /// Prefer the latest saved assertion override when one exists, otherwise
     /// use the incoming binding. Existing entries are never overwritten, so a
     /// later nested join cannot redefine the base used by store invalidation.
-    fn remember_flow_bases(&mut self, state: &FlowState) {
+    fn remember_flow_bases(&mut self, state: &FlowEdgeState) {
         for (&def_id, &info) in &state.bindings {
             if self.flow_bases.contains_key(&def_id) {
                 continue;
@@ -1732,7 +1772,7 @@ impl TypeChecker<'_> {
     /// branch-local definitions are skipped. Other `BindingInfo` properties
     /// alone do not trigger an update. The caller has restored incoming state
     /// before this overlay is installed in the current lexical scope.
-    fn apply_flow_state(&mut self, incoming: &FlowState, joined: &FlowState) {
+    fn apply_flow_state(&mut self, incoming: &FlowEdgeState, joined: &FlowEdgeState) {
         self.range_flow.restore(&joined.ranges);
         for (&def_id, &info) in &joined.bindings {
             let Some(before) = incoming.bindings.get(&def_id) else {
@@ -1755,11 +1795,17 @@ impl TypeChecker<'_> {
     /// all other cases keep the incoming type. No new intersection type is
     /// constructed. This policy is distinct from joining expression values.
     ///
-    /// Intervals join independently by hull through `range_flow.join`, which
-    /// also handles mutation versions. Field facts are absent from snapshots.
-    /// Callers, not this helper, decide which edges diverge. Member expansion
-    /// can intern types; this helper does not append diagnostics.
-    fn join_flow_states(&mut self, incoming: &FlowState, states: &[&FlowState]) -> FlowState {
+    /// The per-binding decision runs in the pure [`join_binding_fact`] kernel
+    /// and is matched exhaustively here; interval facts join independently by
+    /// hull through `range_flow.join`, which also handles mutation versions.
+    /// Field facts are absent from snapshots. Callers, not this helper, decide
+    /// which edges diverge. Member expansion can intern types; this helper
+    /// does not append diagnostics.
+    fn join_flow_states(
+        &mut self,
+        incoming: &FlowEdgeState,
+        states: &[&FlowEdgeState],
+    ) -> FlowEdgeState {
         let Some(first) = states.first() else {
             return incoming.clone();
         };
@@ -1771,70 +1817,74 @@ impl TypeChecker<'_> {
             // assigned fall back to the declared base, since the refined fact
             // may predate the store.
             let mut joined = (*first).clone();
-            for def_id in &first.invalidated {
-                if let Some(base) = self.flow_bases.get(def_id).copied() {
-                    joined.bindings.insert(*def_id, base);
-                }
-            }
+            joined.bindings =
+                join_single_edge_bindings(joined.bindings, &joined.invalidated, |def_id| {
+                    self.flow_bases.get(def_id).copied()
+                });
             joined.ranges = ranges;
             return joined;
         }
         let mut joined = incoming.clone();
         joined.ranges = ranges;
         for (&def_id, &before) in &incoming.bindings {
-            let Some(candidate) = first.bindings.get(&def_id).copied() else {
-                continue;
-            };
-            if states
-                .iter()
-                .any(|state| state.invalidated.contains(&def_id))
-            {
-                if let Some(base) = self.flow_bases.get(&def_id).copied() {
-                    joined.bindings.insert(def_id, base);
-                } else {
-                    joined.bindings.insert(def_id, before);
-                }
+            let candidate_present = first.bindings.contains_key(&def_id);
+            if !candidate_present {
                 continue;
             }
-            let changed_edges = states.iter().all(|state| {
+            let any_assigned = states
+                .iter()
+                .any(|state| state.invalidated.contains(&def_id));
+            // Kill invalidation is decided before the narrowing gate: a store
+            // on any continuing edge re-points the binding even when another
+            // edge retains the incoming type, so the gate must not skip the
+            // kernel for an assigned binding. The kernel never reads member
+            // sets on the kill path, so assigned bindings skip expansion.
+            let reaches_narrowing = states.iter().all(|state| {
                 state
                     .bindings
                     .get(&def_id)
                     .is_some_and(|info| !self.member_type_equals(before.ty, info.ty))
             });
-            if !changed_edges {
+            if !any_assigned && !reaches_narrowing {
                 continue;
             }
-            let mut common = self.flow_members(candidate.ty);
-            for state in &states[1..] {
-                let Some(other) = state.bindings.get(&def_id) else {
-                    common.clear();
-                    break;
-                };
-                let members = self.flow_members(other.ty);
-                common.retain(|member| {
-                    members
-                        .iter()
-                        .copied()
-                        .any(|other| self.member_type_equals(*member, other))
-                });
-            }
-            match common.as_slice() {
-                [member] => {
+            // Expand member sets in edge order; on the narrowing path every
+            // edge carries a fact, so the prepared inputs are complete. The
+            // kill path carries bare facts and empty member sets.
+            let edges: Vec<JoinEdgeFact> = states
+                .iter()
+                .map(|state| {
+                    let fact = state.bindings.get(&def_id).copied();
+                    let members = if any_assigned {
+                        Vec::new()
+                    } else {
+                        fact.map_or(Vec::new(), |info| self.flow_members(info.ty))
+                    };
+                    JoinEdgeFact { fact, members }
+                })
+                .collect();
+            let base = self.flow_bases.get(&def_id).copied();
+            let outcome = join_binding_fact(
+                before,
+                &edges,
+                base,
+                any_assigned,
+                |left, right| self.member_type_equals(left.ty, right.ty),
+                |left, right| self.member_type_equals(*left, *right),
+            );
+            match outcome {
+                BindingJoinOutcome::Keep | BindingJoinOutcome::ResetIncoming => {}
+                BindingJoinOutcome::ResetBase(base) => {
+                    joined.bindings.insert(def_id, base);
+                }
+                BindingJoinOutcome::Narrow(candidate, member) => {
                     let mut refined = candidate;
-                    refined.ty = *member;
+                    refined.ty = member;
                     joined.bindings.insert(def_id, refined);
                 }
-                _ if states[1..].iter().all(|state| {
-                    state
-                        .bindings
-                        .get(&def_id)
-                        .is_some_and(|other| self.member_type_equals(candidate.ty, other.ty))
-                }) =>
-                {
+                BindingJoinOutcome::Agree(candidate) => {
                     joined.bindings.insert(def_id, candidate);
                 }
-                _ => {}
             }
         }
         joined
@@ -1854,28 +1904,22 @@ impl TypeChecker<'_> {
     /// Capture an implicit fallthrough edge after applying its condition facts.
     ///
     /// No block is checked. Only binding types and binding-keyed intervals are
-    /// applied; field keys do not enter the snapshot. Saved type overrides and
-    /// the entry interval state are restored before returning the captured edge.
-    fn state_with_refinement(&mut self, refine: Facts) -> FlowState {
-        let mut saved: Vec<(DefId, Option<BindingInfo>)> = Vec::new();
-        let ranges_at_entry = self.range_flow.snapshot();
-        for (key, value) in refine {
-            self.assume_range_fact(&key, &value);
-            // Field facts are not carried on the implicit fallthrough edge:
-            // only binding facts reach the edge state.
-            let (FactKey::Binding(def_id), Some(ty)) = (key, value.ty) else {
-                continue;
-            };
-            saved.push((def_id, self.override_binding(def_id, ty)));
-        }
-        let state = self.snapshot_flow_state();
-        for (def_id, original) in saved.into_iter().rev() {
-            if let Some(original) = original {
-                self.restore_binding(def_id, original);
+    /// applied; field keys do not enter the snapshot. The entry frame restores
+    /// saved type overrides and the entry interval state atomically before
+    /// returning the captured edge.
+    fn state_with_refinement(&mut self, refine: Facts) -> FlowEdgeState {
+        self.with_flow_frame(|tc| {
+            for (key, value) in refine {
+                tc.assume_range_fact(&key, &value);
+                // Field facts are not carried on the implicit fallthrough edge:
+                // only binding facts reach the edge state.
+                let (FactKey::Binding(def_id), Some(ty)) = (key, value.ty) else {
+                    continue;
+                };
+                tc.override_binding(def_id, ty);
             }
-        }
-        self.range_flow.restore(&ranges_at_entry);
-        state
+            tc.capture_flow_edge_state()
+        })
     }
 
     /// Check the right conjunct of `et` under the left conjunct's taken facts.
@@ -2292,7 +2336,15 @@ impl TypeChecker<'_> {
             | HirStatementKind::Break
             | HirStatementKind::Continue => true,
             HirStatementKind::Expr(expr) => self.expression_diverges(expr),
-            _ => false,
+            // Every other statement kind completes normally relative to the
+            // current branch, so its edge stays in the local flow join. Listed
+            // exhaustively so a new statement kind cannot silently absorb
+            // into a default.
+            HirStatementKind::Local(_)
+            | HirStatementKind::Pass
+            | HirStatementKind::IncDec(_)
+            | HirStatementKind::Guard(_)
+            | HirStatementKind::UnsupportedReduceStop => false,
         }
     }
 
@@ -2326,6 +2378,8 @@ impl TypeChecker<'_> {
             HirExpressionKind::Handled { body, catch } => {
                 self.block_diverges(body) && self.block_diverges(&catch.body)
             }
+            // Every other expression kind completes normally: only the
+            // multi-edge forms above can diverge on all of their edges.
             _ => false,
         }
     }
@@ -2351,6 +2405,8 @@ pub(super) fn field_path_key(expr: &HirExpression) -> Option<(DefId, Vec<Symbol>
                 names.reverse();
                 return Some((*def_id, names));
             }
+            // Only field chains rooted at a binding path name a flow-fact
+            // subject; any other leaf ends the walk without a key.
             _ => return None,
         }
     }
@@ -2453,6 +2509,8 @@ impl HirVisitor for AssignmentTargetCollector<'_> {
             HirExpressionKind::Call(..)
             | HirExpressionKind::CopyInto { .. }
             | HirExpressionKind::SinkInto { .. } => self.kills_ranges = true,
+            // Every other expression kind cannot mutate through an alias:
+            // literals, paths, and pure operators kill no interval facts.
             _ => {}
         }
         walk_expr(self, expr);

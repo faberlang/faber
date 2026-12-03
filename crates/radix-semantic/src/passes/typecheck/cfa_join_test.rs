@@ -64,3 +64,22 @@ fn member_subset_intersection_keeps_a_fact_common_to_both_edges() {
     );
     test_support::assert_accepts_la(&source);
 }
+
+#[test]
+fn an_assigned_edge_kills_the_fact_an_untouched_edge_retains() {
+    // The then edge stores `r`, so the join must reset the binding to its
+    // recorded base even though the else edge still carries the incoming
+    // `Errata` fact: the kill dominates the narrowing gate.
+    let source = format!(
+        "{decls}functio f(Errata ∪ Bonum r, bivalens c) → textus {{\n\
+             adfirma r est Errata\n\
+             si c {{ r ← Bonum {{ fructus = \"y\" }} }} secus {{ nota \"t\" }}\n\
+             redde r.nuntius\n\
+         }}",
+        decls = nominal_union(),
+    );
+    test_support::assert_rejects_with_id_la(
+        &source,
+        radix_diagnostics::DiagnosticId::UnionMemberNotCommon,
+    );
+}
