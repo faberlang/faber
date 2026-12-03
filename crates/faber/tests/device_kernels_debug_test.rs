@@ -160,6 +160,13 @@ main {
         if target.id.to_string() == "metal" {
             assert_eq!(section.matches("kernel void").count(), 3, "{section}");
             assert!(!section.contains("printer refused"), "{section}");
+            // Printed programs follow the same order as the three staged units.
+            // The middle unit is the tiled transpose, not either pointwise pass.
+            let transpose = section.split("kernel void").nth(2).unwrap();
+            assert!(
+                transpose.contains("threadgroup_barrier(mem_flags::mem_threadgroup);"),
+                "{transpose}"
+            );
         }
     }
 }
