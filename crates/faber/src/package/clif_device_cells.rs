@@ -297,6 +297,19 @@ pub(super) fn integer_cell_value(tag: i32, bits: i64) -> Option<Value> {
     }
 }
 
+/// Normalize a raw-bits cell value (`b8`/`b16`/`b32`) to the signed integer carrier
+/// that `DenseKind::I64`/`U8`/`U32` typed storage expects, keeping `tensor<b16, ...>`
+/// and sibling narrow-bits tensors on typed dense backing rather than falling back to
+/// boxed `Value::UInt` cells.
+fn dense_storage_value(kind: Option<DenseKind>, value: Value) -> Value {
+    match (kind, value) {
+        (Some(DenseKind::I64 | DenseKind::U8 | DenseKind::U32), Value::UInt(bits)) => {
+            i64::try_from(bits).map_or(Value::UInt(bits), Value::Int)
+        }
+        (_, value) => value,
+    }
+}
+
 /// Decode one tagged cell into a runner value; a tensor cell needs the registry.
 pub(super) fn cell_value(arena: &Arena, state: &BridgeState, tag: i32, bits: i64) -> Value {
     if let Some(value) = integer_cell_value(tag, bits) {
@@ -689,6 +702,7 @@ pub(super) unsafe extern "C" fn tensor_create(
             return tensor_handle(state, &Rc::new(RefCell::new(tensor)));
         }
         let kind = tensor_kind_from_code(arena, kind);
+        let fill = dense_storage_value(kind, fill);
         match tensor_value_filled(fill, kind, count, shape, Span::default()) {
             Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
             Ok(_) => trap(arena, "tensor create result carrier"),
@@ -892,7 +906,7 @@ pub(super) unsafe extern "C" fn tensor_from_flat(
             .unwrap_or_else(|| trap(arena, ERR_ELEMENT_COUNT_OVERFLOW));
         let mut data: Vec<Value> = cells
             .iter()
-            .map(|&(tag, bits)| flat_cell_value(arena, state, tag, bits))
+            .map(|&(tag, bits)| dense_storage_value(kind, flat_cell_value(arena, state, tag, bits)))
             .collect();
         if flags & 1 != 0 {
             if data.len() > count {
@@ -901,7 +915,8 @@ pub(super) unsafe extern "C" fn tensor_from_flat(
                     radix_mir::list_tensor_conversion::LIST_TO_TENSOR_STRUCTA_COUNT_MSG,
                 );
             }
-            let fill = flat_cell_value(arena, state, fill_tag, fill_bits);
+            let fill =
+                dense_storage_value(kind, flat_cell_value(arena, state, fill_tag, fill_bits));
             data.resize(count, fill);
         } else if data.len() != count {
             state.flat_failure = Some((count, data.len()));
@@ -1383,7 +1398,7 @@ pub(super) unsafe extern "C" fn tensor_set(
     let index = shape_from_list(arena, index, ERR_PONDE_INVALID_INDEX);
     with_bridge(arena, move |state| {
         let tensor = lookup_tensor(arena, state, handle);
-        let (offset, record_def) = {
+        let (offset, record_def, dense_kind) = {
             let borrow = tensor.borrow();
             let Some(offset) = tensor_flat_offset(&borrow.shape, &index) else {
                 trap(arena, ERR_PONDE_INVALID_INDEX);
@@ -1396,7 +1411,7 @@ pub(super) unsafe extern "C" fn tensor_set(
             } else {
                 None
             };
-            (offset, def)
+            (offset, def, borrow.data.kind())
         };
         let value = if let Some(def) = record_def {
             if value_tag != abi::TAG_STRUCT as i32 {
@@ -1407,7 +1422,7 @@ pub(super) unsafe extern "C" fn tensor_set(
             };
             record_tensor_struct_value(arena, state, &spec, value_bits)
         } else {
-            cell_value(arena, state, value_tag, value_bits)
+            dense_storage_value(dense_kind, cell_value(arena, state, value_tag, value_bits))
         };
         let borrow = tensor.borrow();
         if borrow.set_value_at(offset, value).is_none() {
@@ -1437,8 +1452,11 @@ pub(super) unsafe extern "C" fn tensor_fill(
     with_bridge(arena, |state| {
         collect_if_due(arena, state, &[handle]);
         let tensor = lookup_tensor(arena, state, handle);
-        let value = cell_value(arena, state, value_tag, value_bits);
         let snapshot = tensor.borrow().clone();
+        let value = dense_storage_value(
+            snapshot.data.kind(),
+            cell_value(arena, state, value_tag, value_bits),
+        );
         let count = snapshot
             .logical_len()
             .unwrap_or_else(|| trap(arena, "tensor fill input layout is invalid"));
@@ -1741,3 +1759,7 @@ pub(super) unsafe extern "C" fn tensor_extremum(
         i64::from_ne_bytes(result.to_bits().to_ne_bytes()),
     )
 }
+
+#[cfg(test)]
+#[path = "clif_device_cells_test.rs"]
+mod b16_dense_tests;

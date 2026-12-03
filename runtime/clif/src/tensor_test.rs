@@ -2969,3 +2969,29 @@ fn tensor_shaped_compare_covers_all_ops_strict_nan_empty_broadcasts_and_zero_all
     let count_after = unsafe { host(arena) }.entries.len();
     assert_eq!(count_after, count_before + 1);
 }
+
+#[test]
+fn b16_tensor_create_store_and_load_under_u16_kind() {
+    let arena = arena();
+    let tag_b16 = crate::values::TAG_BITS + 1;
+    // SAFETY: live arena and shape list; kind 12 is `abi::device::TENSOR_KIND_U16`
+    // used by CLIF lowering for both `u16` and `b16` tensors.
+    let handle =
+        unsafe { __faber_clif_v1_tensor_create(arena, tag_b16, 0, shape_list(arena, &[4]), 12) };
+    unsafe {
+        __faber_clif_v1_tensor_set(arena, handle, shape_list(arena, &[0]), tag_b16, 1024);
+        __faber_clif_v1_tensor_set(arena, handle, shape_list(arena, &[3]), tag_b16, 0xffff);
+        assert_eq!(
+            __faber_clif_v1_tensor_get(arena, handle, shape_list(arena, &[0])),
+            1024
+        );
+        assert_eq!(
+            __faber_clif_v1_tensor_get(arena, handle, shape_list(arena, &[1])),
+            0
+        );
+        assert_eq!(
+            __faber_clif_v1_tensor_get(arena, handle, shape_list(arena, &[3])),
+            0xffff
+        );
+    }
+}

@@ -1091,7 +1091,7 @@ impl Tensor {
             DenseKind::I32 if tag == TAG_INT => i32::try_from(bits)
                 .map(|narrow| u64::from(narrow as u32))
                 .map_err(|_| NUMERUS_OVERFLOW.to_owned()),
-            DenseKind::I64 if tag == TAG_INT => Ok(bits as u64),
+            DenseKind::I64 if tag == TAG_INT || crate::values::is_bits_tag(tag) => Ok(bits as u64),
             DenseKind::U64
                 if tag == TAG_U64 || tag == TAG_INT || crate::values::is_bits_tag(tag) =>
             {
@@ -1521,8 +1521,13 @@ unsafe fn allocator(arena: *const Arena) -> RegionAllocator {
 /// under widened `i64` backing, and their finished stores check the declared
 /// width through [`narrow_store`].
 fn kind_from_code(code: i64) -> DenseKind {
-    DenseKind::from_code(code)
-        .unwrap_or_else(|| exit_trap(trap_text::clif::TENSOR_ELEMENT_KIND, TrapKind::ProgramLogic))
+    match code {
+        // `abi::device::TENSOR_KIND_I8 / I16 / U16`
+        10..=12 => DenseKind::I64,
+        _ => DenseKind::from_code(code).unwrap_or_else(|| {
+            exit_trap(trap_text::clif::TENSOR_ELEMENT_KIND, TrapKind::ProgramLogic)
+        }),
+    }
 }
 
 /// The op-104 integer target as its backing kind, inclusive range, and whether the target is the
