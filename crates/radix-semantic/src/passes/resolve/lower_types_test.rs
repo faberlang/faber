@@ -380,6 +380,20 @@ fn param_int_pipeline_preserves_concrete_and_bare_types() {
 }
 
 #[test]
+fn bare_signed_and_int_interoperate_in_pipeline() {
+    let mut config = crate::PassConfig::base();
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("English locale pack"),
+    );
+    let fixture = crate::test_support::analyze_source_with_config(
+        "fn to_signed(int x) → signed { return x }\nfn to_int(signed x) → int { return x }",
+        config,
+    );
+    assert!(fixture.success(), "{:?}", fixture.result.diagnostics);
+}
+
+#[test]
 fn param_int_width_names_still_require_resolution() {
     let mut config = crate::PassConfig::base();
     config.locale_pack = Some(
