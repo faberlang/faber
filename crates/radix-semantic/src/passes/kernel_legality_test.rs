@@ -1208,6 +1208,7 @@ fn kernel_param_int_host_only_families() {
         );
     }
     assert_accepts_la("@ nucleum\nfunctio k(signatus[32] v) → signatus[32] { redde v }");
+    assert_accepts_la("@ nucleum\nfunctio k(insignatus[32] v) → insignatus[32] { redde v }");
 }
 
 #[test]
