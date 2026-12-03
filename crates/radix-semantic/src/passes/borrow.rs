@@ -812,7 +812,8 @@ impl<'a> BorrowChecker<'a> {
                         SemanticErrorKind::LifetimeMismatch,
                         value.span,
                     )
-                    .with_arg("name", name),
+                    .with_arg("name", name)
+                    .with_arg("issue", "ref_view_escape_return"),
                 );
             }
             return;

@@ -1370,3 +1370,63 @@ fn bounded_view_store_struct_literal_is_refused() {
     let found = error_diagnostics(control);
     assert!(found.is_empty(), "{found:?}");
 }
+
+#[test]
+fn bounded_view_escapes_carry_the_catalog_issue_discriminator() {
+    let cases = [
+        (
+            "main {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    mut list<int, size 4> c ← [2]\n    c ← b\n}\n",
+            DiagnosticId::RefViewEscapeStore,
+            "ref_view_escape_store",
+            "keep the view in a local ref binding instead of storing it",
+        ),
+        (
+            "fn make() → ref list<int, size 4> {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    return b\n}\nmain {}\n",
+            DiagnosticId::RefViewEscapeReturn,
+            "ref_view_escape_return",
+            "return a ref view only when its roots are parameters",
+        ),
+        (
+            "main {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    let () → void read ← () → void ∴ do { print b[0] }\n    read()\n}\n",
+            DiagnosticId::RefViewEscapeClosure,
+            "ref_view_escape_closure",
+            "pass the source to the closure instead of capturing the view",
+        ),
+    ];
+    for (source, id, issue, help) in cases {
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        let result = analyze_source_with_config(source, config);
+        let diagnostic = result
+            .diagnostics
+            .iter()
+            .find(|d| d.diagnostic_id == Some(id))
+            .unwrap_or_else(|| panic!("{issue}: {:?}", result.diagnostics));
+        assert!(
+            diagnostic
+                .args
+                .iter()
+                .any(|arg| arg.name == "name" && arg.value == "b"),
+            "{issue}: {:?}",
+            diagnostic.args
+        );
+        assert!(
+            diagnostic
+                .args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == issue),
+            "{issue}: {:?}",
+            diagnostic.args
+        );
+        assert_eq!(
+            crate::catalog_semantic::semantic_help(diagnostic.kind, &diagnostic.args).as_deref(),
+            Some(help),
+            "{issue}"
+        );
+    }
+}

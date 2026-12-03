@@ -542,7 +542,8 @@ impl BorrowChecker<'_> {
                     SemanticErrorKind::LifetimeMismatch,
                     span,
                 )
-                .with_arg("name", name),
+                .with_arg("name", name)
+                .with_arg("issue", "ref_view_escape_closure"),
             );
         }
         self.check_bounded_buffer_captures(body, span);
