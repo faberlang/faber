@@ -2063,6 +2063,42 @@ fn go_output_supports_unicode_text_index_and_range_slice() {
     crate::backend_smoke::assert_hir_emitted_smoke(Target::HirGo, &output.code, "go-textus-slice");
 }
 
+/// The annotation exemplar imports `norma:console` whole-module and writes
+/// through `console.out`. The Go route has no namespace binding for the
+/// library's constants, so the dispatch seam must lower the sink write to the
+/// raw stdout write instead of emitting an undeclared `console.out`.
+#[test]
+fn imported_console_sink_annotation_case_emits_raw_go_write() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/annotation/faber/faber.fab");
+    let result = crate::program::compile_cli_path(&path, false, Target::HirGo);
+
+    assert!(result.success(), "Go emission failed: {:?}", result.diagnostics);
+    let Some(crate::Output::Go(output)) = result.output else {
+        panic!("expected Go output");
+    };
+    assert!(output.code.contains("fmt.Print("), "{}", output.code);
+    assert!(!output.code.contains("console."), "{}", output.code);
+    assert!(!output.code.contains(".Sink("), "{}", output.code);
+}
+
+/// The stderr sibling of the annotation exemplar: `console.err ⇇ item` lowers
+/// to the raw stderr write, never the unbound namespace receiver.
+#[test]
+fn imported_console_stderr_sink_behavior_case_emits_raw_go_write() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/behavior/textus/runner-runs-mone-to-stderr-buffer/main.fab");
+    let result = crate::program::compile_cli_path(&path, false, Target::HirGo);
+
+    assert!(result.success(), "Go emission failed: {:?}", result.diagnostics);
+    let Some(crate::Output::Go(output)) = result.output else {
+        panic!("expected Go output");
+    };
+    assert!(output.code.contains("fmt.Fprint(os.Stderr,"), "{}", output.code);
+    assert!(!output.code.contains("console."), "{}", output.code);
+    assert!(!output.code.contains(".Sink("), "{}", output.code);
+}
+
 #[ignore = "slow: spawns external toolchain smoke (cargo/go/tsc); run with --ignored"]
 #[test]
 fn hir_smoke_regression_guard_rust_rejects_mangled_emit() {

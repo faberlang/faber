@@ -1671,12 +1671,28 @@ fn go_console_sinks(
     hir: &HirModule,
 ) -> handroll::FxHashMap<(crate::hir::DefId, crate::lexer::Symbol), go::ConsoleSink> {
     use crate::hir::HirExpressionKind;
+    use crate::hir::HirItemKind;
     use crate::hir::visit::HirVisitor;
     use go::ConsoleSink;
+
+    /// The source import specifier that introduced `module` as a namespace.
+    fn import_path_for_module(hir: &HirModule, module: crate::hir::DefId) -> Option<crate::lexer::Symbol> {
+        hir.items.iter().find_map(|item| {
+            let HirItemKind::Import(import) = &item.kind else {
+                return None;
+            };
+            import
+                .items
+                .iter()
+                .any(|entry| entry.def_id == module)
+                .then_some(import.path)
+        })
+    }
 
     /// Record console sink constants reached as a `SinkInto` receiver.
     struct Reads<'u> {
         analysis: &'u dyn CodegenAnalysis,
+        hir: &'u HirModule,
         found: handroll::FxHashMap<(crate::hir::DefId, crate::lexer::Symbol), ConsoleSink>,
     }
     impl HirVisitor for Reads<'_> {
@@ -1686,8 +1702,9 @@ fn go_console_sinks(
                 && let HirExpressionKind::Path(module) = &object.kind
                 && let Some(namespace) = self.analysis.resolver().get_symbol(*module)
                 && namespace.kind == crate::semantic::SymbolKind::Module
+                && let Some(import_path) = import_path_for_module(self.hir, *module)
                 && is_console_module(
-                    self.analysis.interner().resolve(namespace.name),
+                    self.analysis.interner().resolve(import_path),
                     self.analysis
                         .resolver()
                         .namespace_file_identity(namespace.name),
@@ -1716,7 +1733,7 @@ fn go_console_sinks(
             crate::hir::visit::walk_expr(self, expr);
         }
     }
-    let mut reads = Reads { analysis, found: handroll::FxHashMap::default() };
+    let mut reads = Reads { analysis, hir, found: handroll::FxHashMap::default() };
     crate::hir::visit::walk_program(&mut reads, hir);
     reads.found
 }
