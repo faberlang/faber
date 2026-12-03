@@ -11,5 +11,5 @@ entry = "main.fab"
 locale = "la"
 
 [build]
-target = "rust"
+target = "clif"
 kind = "bin"
