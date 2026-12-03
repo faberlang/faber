@@ -4470,3 +4470,82 @@ main {
     );
     outcome.expect("probe image built");
 }
+
+/// A computed prefix, a transpose and a pointwise tail reach the FMIR text
+/// image's device section as the three staged kernels and launches the run
+/// route builds, rather than one fused transpose plan.
+#[cfg(feature = "device")]
+#[test]
+fn package_fmir_text_image_carries_three_staged_transpose_kernels() {
+    let dir = test_temp_dir("package-fmir-staged-transpose");
+    let source_dir = dir.join("src");
+    fs::create_dir_all(&source_dir).expect("src dir");
+    fs::write(
+        dir.join("faber.toml"),
+        r#"
+[package]
+name = "staged-transpose"
+version = "0.1.0"
+edition = "balbus"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[build]
+target = "fmir"
+kind = "bin"
+
+[device]
+device = "auto"
+
+[device.inputs]
+a = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+b = [2.0, 2.0, 2.0, 2.0, 2.0, 2.0]
+"#,
+    )
+    .expect("write manifest");
+    fs::write(
+        source_dir.join("main.fab"),
+        r#"
+@ public
+kernel staged(tensor<f32, [2, 3]> a, tensor<f32, [2, 3]> b, mut tensor<f32, [3, 2]> o) → void {
+    let _ t ← a ⊙ b
+    let _ f ← t.transpose()
+    o ⇇ f ⊙ f
+}
+main {
+    let list<f32> av ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    let list<f32> bv ← [2.0, 2.0, 2.0, 2.0, 2.0, 2.0]
+    let tensor<f32, [2, 3]> a ← av ↦ tensor<f32, [2, 3]>
+    let tensor<f32, [2, 3]> b ← bv ↦ tensor<f32, [2, 3]>
+    mut tensor<f32, [3, 2]> o ← tf32[3, 2] {}
+    staged(a, b, mut o)
+    print o[[0, 0]]
+}
+"#,
+    )
+    .expect("write entry");
+    let entry = source_dir.join("main.fab");
+
+    let image = build_fmir_text_image_for_faber(
+        &Config::default().with_target(Target::MirFmir),
+        &entry,
+        &[],
+    )
+    .expect("build fmir-text image");
+    let text = fs::read_to_string(&image.image_path).expect("read fmir text");
+    let decoded = radix_mir_fmir::decode_text_image(&text, env!("CARGO_PKG_VERSION"))
+        .expect("decode fmir-text image");
+    let device = decoded.device.expect("the device payload is carried");
+    assert_eq!(
+        device.device_program.program.kernels.len(),
+        3,
+        "prefix, transpose and tail are three kernels"
+    );
+    assert_eq!(
+        device.device_program.program.launches.len(),
+        3,
+        "each stage is one launch"
+    );
+}

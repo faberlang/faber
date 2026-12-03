@@ -112,7 +112,12 @@ fn device_section_builder(
             &lowered.interner,
             &lowered.companions,
             &lowered.device_function_metadata,
-            &radix_kir_lower::device_program::DeviceProgramBuildOptions::default(),
+            &radix_kir_lower::device_program::DeviceProgramBuildOptions {
+                // A product or row operation launches bare (the KIR recipes): the computation
+                // fused around it is its own kernel, matching the run route's image.
+                split_recipes: true,
+                ..radix_kir_lower::device_program::DeviceProgramBuildOptions::default()
+            },
             None,
         )
         .map_err(|mut diagnostics| {
