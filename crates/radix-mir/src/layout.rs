@@ -282,6 +282,25 @@ pub struct MirStridedView {
 }
 
 impl MirStridedView {
+    /// Construct row-major element strides for a statically shaped backing store.
+    /// Refuses shapes whose strides cannot be represented in `u64`.
+    #[must_use]
+    pub fn contiguous(dims: Vec<u64>, offset: u64) -> Option<Self> {
+        let mut strides = vec![0; dims.len()];
+        let mut stride = 1u64;
+        for axis in (0..dims.len()).rev() {
+            strides[axis] = stride;
+            if axis > 0 {
+                stride = stride.checked_mul(dims[axis])?;
+            }
+        }
+        Some(Self {
+            dims,
+            strides,
+            offset,
+        })
+    }
+
     /// Construct a view when shape and element-stride ranks agree.
     #[must_use]
     pub fn new(dims: Vec<u64>, strides: Vec<u64>, offset: u64) -> Option<Self> {

@@ -1143,3 +1143,26 @@ fn strided_view_linear_offsets_follow_logical_order() {
         None
     );
 }
+
+#[test]
+fn strided_view_contiguous_strides_support_permuted_addressing() {
+    use crate::{MirStridedView, MirTensorPermute};
+
+    let source = MirStridedView::contiguous(vec![2, 3, 4], 5).unwrap();
+    assert_eq!(source.strides(), &[12, 4, 1]);
+    let view = source
+        .permute(&MirTensorPermute::from_usizes(&[2, 0, 1]).unwrap())
+        .unwrap();
+    assert_eq!(view.dims(), &[4, 2, 3]);
+    assert_eq!(view.linear_element_offset(16), Some(23));
+    assert_eq!(view.element_offset(&[2, 1, 2]), Some(27));
+    assert_eq!(view.linear_element_offset(24), None);
+
+    let scalar = MirStridedView::contiguous(vec![], 7).unwrap();
+    assert_eq!(scalar.linear_element_offset(0), Some(7));
+    assert_eq!(scalar.linear_element_offset(1), None);
+    let empty = MirStridedView::contiguous(vec![3, 0, 4], 0).unwrap();
+    assert_eq!(empty.strides(), &[0, 4, 1]);
+    assert_eq!(empty.linear_element_offset(0), None);
+    assert!(MirStridedView::contiguous(vec![2, u64::MAX, 2], 0).is_none());
+}
