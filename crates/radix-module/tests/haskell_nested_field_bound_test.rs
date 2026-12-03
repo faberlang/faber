@@ -189,6 +189,12 @@ functio iterum(Mensura m, numerus n) {
         nota reducta via summa ante accipe(m).limitem(argumentum(n))
     }
 }
+functio inclusum(Mensura m, numerus n) {
+    nota 1
+    nota reducta via summa usque accipe(m).limitem(argumentum(n))
+    nota reducta via factum usque accipe(m).limitem(argumentum(n))
+    nota 2
+}
 "#;
     let session = Session::new(Config::default().with_latin_locale());
     let analysis = analyze_source(&session, "method.fab", source, AnalyzeRequest::default()).expect("analyze");
@@ -207,6 +213,9 @@ functio iterum(Mensura m, numerus n) {
         ("tempta (Mensura 0) (-3) 1", "1\n10\n20\n30\n0\n2\n", false),
         ("tempta (Mensura 0) (-3) (-2)", "1\n10\n20\n30\n", true),
         ("iterum (Mensura 0) 2", "5\n10\n20\n30\n1\n5\n10\n20\n30\n1\n", false),
+        ("inclusum (Mensura 0) 2", "1\n10\n20\n30\n3\n10\n20\n30\n0\n2\n", false),
+        ("inclusum (Mensura 0) (-1)", "1\n10\n20\n30\n0\n10\n20\n30\n1\n2\n", false),
+        ("inclusum (Mensura 0) 0", "1\n10\n20\n30\n0\n10\n20\n30\n0\n2\n", false),
     ] {
         let dir = tempfile::tempdir().expect("tempdir");
         let hs = dir.path().join("Main.hs");
