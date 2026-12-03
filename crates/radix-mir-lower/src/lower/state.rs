@@ -35,6 +35,7 @@ impl CfgFrontier {
     }
 
     /// Most recently terminated block since construction or last `reset`.
+    #[cfg(test)]
     pub(super) const fn last_terminated(&self) -> Option<MirBlockId> {
         self.last_terminated
     }
