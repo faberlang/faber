@@ -346,8 +346,8 @@ fn row_override(key: &str, dtype: &Dtype) -> Option<(Option<String>, Vec<String>
         // f32 K/V [kv, T, D] and an explicit f32 scale; the generic peer probe
         // would pair the receiver with itself and miss every axis contract.
         "Tensor.attention/3" => (
-            Some("tf32[2, 4, 3, 8] r, tf32[2, 5, 8] k, tf32[2, 5, 8] v, f32 scale".to_string()),
-            vec!["k".into(), "v".into(), "scale".into()],
+            Some("tf32[2, 2, 4, 8] r, tf32[2, 4, 8] k, tf32[2, 4, 8] v".to_string()),
+            vec!["k".into(), "v".into(), "0.5".into()],
         ),
         // Matrix-vector application takes a conformable vector operand.
         "Matrix.applica/1" => (Some("matrix<fractus, [2, 2]> r, vf64[2] v".to_string()), vec!["v".into()]),
@@ -509,6 +509,25 @@ fn probe_source(row: &crate::intrinsics::MethodIntrinsic, dtype: &Dtype, mutable
     let _ = writeln!(src, "    nota 1");
     let _ = writeln!(src, "}}");
     src
+}
+
+#[test]
+fn attention_probe_uses_fused_shape_and_literal_scale() {
+    let row = INTRINSICS
+        .iter()
+        .find(|row| row_key(row) == "Tensor.attention/3")
+        .unwrap();
+    let rope = INTRINSICS
+        .iter()
+        .find(|row| row_key(row) == "Tensor.rope/2")
+        .unwrap();
+    let dtype = &dtypes_for(IntrinsicReceiver::Tensor)[0];
+    let source = probe_source(row, dtype, false);
+    assert!(source.contains("tf32[2, 2, 4, 8] r, tf32[2, 4, 8] k, tf32[2, 4, 8] v"));
+    assert!(source.contains("r.attention<via causal>(k, v, 0.5)"));
+    let rope_source = probe_source(rope, dtype, false);
+    assert!(rope_source.contains("via interleaved"));
+    assert!(rope_source.contains(">(0, r)"));
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
