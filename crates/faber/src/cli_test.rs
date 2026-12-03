@@ -27,6 +27,41 @@ fn cli_long_help_includes_llm_guidance_and_output_contract() {
 }
 
 #[test]
+fn cli_help_opens_with_an_llm_getting_started_step_that_names_real_commands() {
+    let help = Cli::command().render_long_help().to_string();
+    let start = help
+        .find("New to Faber?")
+        .expect("faber --help carries a getting-started step");
+    let first_group = help.find("Package & Execution:").expect("command groups");
+    let guidance = help.find("LLM Guidance:").expect("LLM Guidance section");
+    assert!(
+        start < first_group,
+        "getting-started step must precede the command list:\n{help}"
+    );
+    let step = &help[start..first_group];
+    for command in [
+        "faber skill read faber",
+        "faber explain",
+        "faber corpus list",
+    ] {
+        assert!(step.contains(command), "missing `{command}`:\n{step}");
+    }
+    assert!(
+        help[guidance..].contains("New to Faber?"),
+        "LLM Guidance must point back to the getting-started step:\n{help}"
+    );
+
+    // The named commands must parse as written, so the help cannot drift from the CLI.
+    for argv in [
+        ["faber", "skill", "read", "faber"].as_slice(),
+        ["faber", "explain", "fn"].as_slice(),
+        ["faber", "corpus", "list"].as_slice(),
+    ] {
+        Cli::try_parse_from(argv).unwrap_or_else(|error| panic!("{argv:?} must parse: {error}"));
+    }
+}
+
+#[test]
 fn cli_debug_group_is_hidden_from_root_commands_but_has_a_help_entry() {
     let mut command = Cli::command();
     let root_help = command.render_long_help().to_string();

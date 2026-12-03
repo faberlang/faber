@@ -1,4 +1,8 @@
 LLM Guidance:
+  0. New to Faber? Do the "New to Faber?" step at the top of this help first:
+     `faber skill read faber` for the language guide, `faber explain` for any
+     term, glyph or diagnostic code, and `faber corpus list` for verified
+     examples. Run these before writing code.
   1. Use `faber` for packages and day-to-day workflows; use `faber debug` for
      single-file compiler phase inspection and low-level compiler tooling.
      `faber run` compiles and executes source in memory on the Cranelift JIT

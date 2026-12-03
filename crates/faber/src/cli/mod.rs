@@ -353,6 +353,11 @@ const ROOT_HELP_TEMPLATE: &str = "\
 {before-help}{about-with-newline}
 {usage-heading} {usage}
 
+New to Faber? LLM agents, run these before writing code:
+  faber skill read faber           Language guide: syntax, idioms, examples
+  faber explain <term|glyph|code>  Any keyword, glyph (`==` → `≡`) or diagnostic code
+  faber corpus list                Verified examples (`search <query>`, `show <id>`)
+
 Package & Execution:
   init       Create a new Faber package
   check      Run semantic analysis on a file or package
