@@ -547,6 +547,55 @@ fn nested_method_calls_across_modules_build_and_run_on_ts() {
 }
 
 #[test]
+fn imported_generic_edge_policy_emits_policy_arguments_on_ts() {
+    let package_dir = corpus_product("imported-generic-edge-policy");
+    let config = Config::default().with_target(radix::module::codegen::Target::HirTypeScript);
+    let plan = radix::program::emit::package_rust_runtime_plan(
+        &config,
+        &package_dir,
+        &super::super::faber_analysis_seams(),
+        |package, _| Ok(generate_ts_project_files(package, None)),
+    )
+    .expect("package plan")
+    .expect("ts project files");
+    let util = plan
+        .files
+        .iter()
+        .find(|file| file.path.ends_with("util.ts"))
+        .expect("util.ts present");
+    let entry = plan
+        .files
+        .iter()
+        .find(|file| file.path == plan.entry)
+        .expect("entry file present");
+    assert!(
+        util.code
+            .contains("function resolve_shift(P: tensor.TensorEdgePolicy,"),
+        "util.ts must carry the imported policy as a leading run-time parameter:\n{}",
+        util.code
+    );
+    assert!(
+        util.code.contains(".limes(P).flatten()"),
+        "util.ts must forward the parameter to the edge resolution and flatten it:\n{}",
+        util.code
+    );
+    assert!(
+        entry
+            .code
+            .contains("utilModule.resolve_shift({ kind: \"clamp\" }, l_source)"),
+        "main.ts must pass the built-in clamp policy at its own call site:\n{}",
+        entry.code
+    );
+    assert!(
+        entry
+            .code
+            .contains("utilModule.resolve_shift(new ZeroGhost(), l_source)"),
+        "main.ts must pass the custom policy instance at its own call site:\n{}",
+        entry.code
+    );
+}
+
+#[test]
 fn imported_symbolic_pin_emits_unbound_return_axis_size_param_across_modules() {
     let package_dir = corpus_product("imported-symbolic-pin-at-the-declared-shape");
     let config = Config::default().with_target(radix::module::codegen::Target::HirTypeScript);
