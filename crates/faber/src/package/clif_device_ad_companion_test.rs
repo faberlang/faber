@@ -91,9 +91,17 @@ fn corpus_stdout(entry: &Path) -> Vec<Vec<f64>> {
 #[test]
 fn clif_jit_cross_package_ad_backward_executes() {
     const CHILD: &str = "FABER_AD_COMPANION_CHILD";
+    const BEGIN: &str = "FABER_AD_PROGRAM_STDOUT_BEGIN";
+    const END: &str = "FABER_AD_PROGRAM_STDOUT_END";
     let (entry, config) = cross_package_ad_case();
     if std::env::var_os(CHILD).is_some() {
-        assert_eq!(run_case(&entry, &config), 0);
+        use std::io::Write;
+        println!("{BEGIN}");
+        std::io::stdout().flush().expect("flush stdout marker");
+        let status = run_case(&entry, &config);
+        std::io::stdout().flush().expect("flush program stdout");
+        println!("{END}");
+        assert_eq!(status, 0);
         return;
     }
     let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
@@ -110,9 +118,21 @@ fn clif_jit_cross_package_ad_backward_executes() {
         .expect("run AD companion child");
     assert!(output.status.success(), "child run failed: {output:?}");
     let stdout = String::from_utf8(output.stdout).expect("UTF-8 stdout");
-    let printed: Vec<(&str, Vec<f64>)> = stdout
+    let program_stdout = stdout
+        .split_once(&format!("{BEGIN}\n"))
+        .expect("program stdout start marker")
+        .1
+        .split_once(&format!("{END}\n"))
+        .expect("program stdout end marker")
+        .0;
+    let printed: Vec<(&str, Vec<f64>)> = program_stdout
         .lines()
-        .filter_map(|line| printed_values(line).map(|values| (line.trim(), values)))
+        .map(|line| {
+            (
+                line,
+                printed_values(line).expect("unexpected program stdout line"),
+            )
+        })
         .collect();
     let expected = corpus_stdout(&entry);
     assert_eq!(printed.len(), expected.len(), "printed lines: {stdout:?}");
