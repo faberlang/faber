@@ -619,6 +619,13 @@ pub const BYTE_LIST_LEN: RuntimeSymbol = RuntimeSymbol {
     params: &[I64, Ptr],
     ret: Some(I64),
 };
+/// Decode a scalar from a borrowed byte-list carrier: (kind, handle, width, flags).
+/// The caller checks length; flags match [`LIST_READ_SCALAR`].
+pub const BYTE_LIST_READ_SCALAR: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_byte_list_read_scalar",
+    params: &[I64, Ptr, I32, I32],
+    ret: Some(I64),
+};
 /// Read a byte from a carrier, trapping on an invalid index.
 pub const BYTE_LIST_GET: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_byte_list_get",
@@ -3869,6 +3876,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     BYTE_VIEW_READ_SCALAR,
     BYTE_VIEW_BYTES,
     BYTE_LIST_LEN,
+    BYTE_LIST_READ_SCALAR,
     BYTE_LIST_GET,
     BYTE_LIST_GET_OPT,
     BYTE_LIST_SLICE,

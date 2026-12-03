@@ -1,6 +1,48 @@
 use super::*;
 
 #[test]
+fn byte_list_read_scalar_decodes_each_backing_and_only_the_window() {
+    let arena = crate::test_arena_ptr();
+    let list = list_new_from(
+        arena,
+        &[
+            (TAG_BITS, 0x99),
+            (TAG_BITS, 0xfe),
+            (TAG_BITS, 0xff),
+            (TAG_BITS, 0x77),
+        ],
+    );
+    let text = text_new(arena, &[0xfe, 0xff]);
+    let window = unsafe { __faber_clif_v1_byte_view(arena, list, 1, 2) };
+    assert!(!window.is_null());
+    for (kind, handle) in [
+        (
+            ByteListCarrier::LIST,
+            list_new_from(arena, &[(TAG_BITS, 0xfe), (TAG_BITS, 0xff)]).cast::<u8>() as *const u8,
+        ),
+        (ByteListCarrier::TEXT, text),
+        (ByteListCarrier::WINDOW, window.cast::<u8>()),
+    ] {
+        assert_eq!(
+            unsafe { __faber_clif_v1_byte_list_read_scalar(arena, kind, handle, 2, 0) },
+            0xfffe
+        );
+        assert_eq!(
+            unsafe { __faber_clif_v1_byte_list_read_scalar(arena, kind, handle, 2, 1) },
+            0xfeff
+        );
+        assert_eq!(
+            unsafe { __faber_clif_v1_byte_list_read_scalar(arena, kind, handle, 2, 2) },
+            -2
+        );
+        assert_eq!(
+            unsafe { __faber_clif_v1_byte_list_read_scalar(arena, kind, handle, 1, 0) },
+            0xfe
+        );
+    }
+}
+
+#[test]
 fn byte_list_carrier_decodes_without_owning_backing() {
     let arena = crate::test_arena_ptr();
     let list = list_new_from(arena, &[(TAG_BITS, 0), (TAG_BITS, 255)]);

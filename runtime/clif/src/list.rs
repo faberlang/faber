@@ -330,6 +330,31 @@ pub unsafe extern "C" fn __faber_clif_v1_byte_list_len(
     i64::try_from(view.len()).unwrap_or(i64::MAX)
 }
 
+/// Decode a scalar from a borrowed byte-list carrier without materializing a list.
+/// Width and flags have the same contract as `__faber_clif_v1_list_read_scalar`;
+/// the caller checks the source length before decoding.
+///
+/// # Safety
+/// `kind` and `handle` must identify a live immutable byte-list backing.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_byte_list_read_scalar(
+    _arena: *const Arena,
+    kind: i64,
+    handle: *const u8,
+    width: i32,
+    flags: i32,
+) -> i64 {
+    let Some(view) = (unsafe { ByteListCarrier { kind, handle }.view() }) else {
+        exact_trap("invalid byte-list carrier");
+    };
+    let width = usize::try_from(width).unwrap_or(0).min(8);
+    let mut bytes = [0_u8; 8];
+    for (slot, bits) in bytes.iter_mut().zip(view.bytes()).take(width) {
+        *slot = bits.to_le_bytes()[0];
+    }
+    crate::numeric::decode_scalar_pattern(&bytes[..width], flags)
+}
+
 /// Read a byte, using the same index traps as a list read.
 ///
 /// # Safety

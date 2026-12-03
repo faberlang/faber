@@ -81,6 +81,11 @@ fn byte_view_signatures_match_runtime() {
     for (name, params, ret) in [
         ("__faber_clif_v1_byte_view", &[Ptr, I64, I64][..], Ptr),
         ("__faber_clif_v1_byte_view_get", &[Ptr, I64][..], I64),
+        (
+            "__faber_clif_v1_byte_list_read_scalar",
+            &[I64, Ptr, AbiTy::I32, AbiTy::I32][..],
+            I64,
+        ),
     ] {
         let symbol = RUNTIME_SYMBOLS
             .iter()
