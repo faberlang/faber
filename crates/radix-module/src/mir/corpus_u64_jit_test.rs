@@ -211,3 +211,47 @@ fn u64_shift_result_store_regressions_compile_through_clif() {
         );
     }
 }
+
+/// A comma head is nested: each inner entry evaluates its bound and stride,
+/// and can depend on the enclosing binder.
+#[cfg(feature = "mir-clif")]
+#[test]
+fn implied_range_nested_entry_effects_execute_clif_jit() {
+    use std::sync::Mutex;
+
+    static PRINTED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    unsafe extern "C" fn print_int(_: *const std::ffi::c_void, _: i32, value: i64) {
+        PRINTED.lock().unwrap().push(value.to_string());
+    }
+    let case = include_str!("../../../../corpus/behavior/implied-range/nested-entry-effects/main.fab");
+    let (source, expected) = case.split_once("+++ text stdout\n").unwrap();
+    faber_cli::package::register_clif_runtime();
+    let mut symbols = crate::installed_clif_runtime().unwrap().symbols();
+    for (name, address) in &mut symbols {
+        if *name == "__faber_clif_v1_print_i64" {
+            *address = print_int as *const u8;
+        }
+    }
+    let session = crate::Session::new(
+        crate::Config::default()
+            .with_target(crate::Target::MirClif)
+            .with_latin_locale()
+            .with_dev_locale_root()
+            .with_clif_engine(crate::ClifEngine::Jit(crate::ClifRuntimeTable::new(symbols))),
+    );
+    let result = crate::driver::compile(&session, "nested.fab", source, crate::driver::ModuleCompileRequest::default());
+    assert!(result.success(), "compile failed: {:?}", result.diagnostics);
+    let Some(crate::Output::ClifJit(output)) = result.output else {
+        panic!("no JIT image");
+    };
+    PRINTED.lock().unwrap().clear();
+    let mut status = None;
+    // SAFETY: the registered runtime supplies the arena used by this live JIT image.
+    unsafe {
+        (crate::installed_clif_host_ops().unwrap().run_with_arena)(Vec::new(), &mut |arena| {
+            status = Some((output.program.incipit())(arena.cast_mut()));
+        });
+    }
+    assert_eq!(status, Some(0));
+    assert_eq!(PRINTED.lock().unwrap().join("\n"), expected.trim());
+}
