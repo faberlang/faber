@@ -3045,6 +3045,29 @@ fn ir_sections_format_and_convert_pipeline() {
 }
 
 #[test]
+fn ir_only_cli_format_and_convert() {
+    let source = "#!/usr/bin/env fsh\r\n+++ sexp kir\r\n(kir)\r\n";
+    let dir = tempfile::tempdir().expect("fixture directory");
+    let path = dir.path().join("ir.fab");
+    fs::write(&path, source).expect("write IR-only fixture");
+    let output = run_faber_capture(
+        &["format", "--write", path.to_str().expect("utf8 path")],
+        None,
+    );
+    assert_eq!(output.status.code(), Some(exit_status::DATA_ERROR));
+    assert_eq!(fs::read(&path).expect("read fixture"), source.as_bytes());
+
+    let (stdout, stderr, success) =
+        run_faber_capture_stdout(&["convert", "--from", "en", "--to", "la", "-"], source);
+    assert!(!success, "IR-only convert unexpectedly succeeded");
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(
+        stderr.contains("cannot convert an IR-only document"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn ir_sections_report_one_stale_warning() {
     let source = "+++ toml\nlocale = \"en\"\n\n+++ sexp hir\n(hir)\n\n+++ faber\nmain {\n  print 1\n}\n\n+++ sexp kir\n(kir)\n";
     for args in [
