@@ -1324,14 +1324,23 @@ fn bounded_view_store_does_not_reject_scalar_reads_or_unbounded_refs() {
 fn bounded_view_store_latin_reports_e1832() {
     let source = "incipit {\n    sit lista<numerus, magnitudo 4> a ← [1]\n    de lista<numerus, magnitudo 4> b ← a\n    varia lista<numerus, magnitudo 4> c ← [2]\n    c ← b\n}";
     let result = crate::test_support::analyze_source_la(source);
+    let diagnostic = result
+        .diagnostics
+        .iter()
+        .find(|d| d.diagnostic_id == Some(DiagnosticId::RefViewEscapeStore))
+        .unwrap_or_else(|| panic!("{:?}", result.diagnostics));
     assert!(
-        result.diagnostics.iter().any(|d| d.diagnostic_id
-            == Some(DiagnosticId::RefViewEscapeStore)
-            && d.args
-                .iter()
-                .any(|arg| arg.name == "name" && arg.value == "b")),
+        diagnostic
+            .args
+            .iter()
+            .any(|arg| arg.name == "name" && arg.value == "b"),
         "{:?}",
-        result.diagnostics
+        diagnostic.args
+    );
+    assert_eq!(diagnostic.issue(), Some("ref_view_escape_store"));
+    assert_eq!(
+        crate::catalog_semantic::semantic_help(diagnostic.kind, &diagnostic.args).as_deref(),
+        Some("keep the view in a local ref binding instead of storing it")
     );
 }
 
