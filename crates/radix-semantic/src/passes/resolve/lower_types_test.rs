@@ -1,4 +1,3 @@
-use super::super::ISSUE_PRIMITIVE_PARAMS;
 use super::*;
 use radix_types::{IndexExpr, NumericWidth};
 
