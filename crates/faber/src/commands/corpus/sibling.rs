@@ -246,7 +246,9 @@ fn resolve_module_with_fallback(
 /// but only the entry file. Local siblings resolve beside their importer; the
 /// repository's `norma:<module>` imports resolve under `lib/norma/src` and stage
 /// as the `norma` package the emitted imports name. Dependencies are visited
-/// recursively and deduplicated by dotted module path.
+/// recursively and deduplicated by dotted module path; two importers that
+/// resolve one module path to different files are a collision, not a
+/// deduplication.
 ///
 /// # Errors
 ///
@@ -318,7 +320,14 @@ where
             else {
                 continue;
             };
-            if staged.contains_key(&module_path) {
+            if let Some(previous) = staged.get(&module_path) {
+                if previous != &imported_path {
+                    return Err(format!(
+                        "Python module `{module_path}` resolves to both {} and {}",
+                        previous.display(),
+                        imported_path.display()
+                    ));
+                }
                 continue;
             }
             if !imported_path.is_file() {

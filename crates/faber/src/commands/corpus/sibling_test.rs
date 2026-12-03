@@ -229,6 +229,41 @@ fn python_sibling_staging_writes_local_norma_and_nested_module_files() {
     );
 }
 
+#[test]
+fn python_sibling_staging_rejects_one_module_name_from_two_files() {
+    let dir = tempfile::tempdir().expect("directory");
+    let entry = dir.path().join("main.fab");
+    let first_dir = dir.path().join("first");
+    let second_dir = dir.path().join("second");
+    std::fs::create_dir_all(&first_dir).expect("first directory");
+    std::fs::create_dir_all(&second_dir).expect("second directory");
+    let first = first_dir.join("other.fab");
+    let second = second_dir.join("other.fab");
+    std::fs::write(&entry, "").expect("entry");
+    std::fs::write(first_dir.join("one.fab"), "import from \"./other\"\n").expect("one");
+    std::fs::write(second_dir.join("two.fab"), "import from \"./other\"\n").expect("two");
+    std::fs::write(&first, "").expect("first other");
+    std::fs::write(&second, "").expect("second other");
+
+    let emit = |_path: &Path| -> Result<Vec<u8>, String> { Ok(Vec::new()) };
+    let error = super::stage_python_modules_with(
+        None,
+        &entry,
+        "import from \"./first/one\"\nimport from \"./second/two\"\n",
+        dir.path(),
+        emit,
+    )
+    .expect_err("one Python module name from two files collides");
+    assert_eq!(
+        error,
+        format!(
+            "Python module `other` resolves to both {} and {}",
+            first.display(),
+            second.display()
+        )
+    );
+}
+
 #[cfg(feature = "hir-python")]
 #[test]
 fn python_corpus_importa_cases_run_with_staged_modules() {
