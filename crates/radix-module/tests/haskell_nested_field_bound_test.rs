@@ -433,3 +433,52 @@ functio tempta(Mensura m) ⇥ numerus {
         "{errors:?}"
     );
 }
+
+#[test]
+fn haskell_counted_worker_discarded_division_traps() {
+    let source = r#"
+functio tempta(numerus end, inf n) {
+    varia numerus total ← 0
+    itera ante end sit i {
+        total ← i
+        n / n
+    }
+    nota total
+}
+"#;
+    let session = Session::new(Config::default().with_latin_locale());
+    let analysis = analyze_source(&session, "worker.fab", source, AnalyzeRequest::default()).expect("analyze");
+    let latin = latin_locale_pack();
+    let surface = KeywordSurface::new(&latin);
+    let radix_module::Output::Haskell(output) =
+        generate_from_analyzed(Target::HirHaskell, &analysis, &surface).expect("Haskell emit")
+    else {
+        panic!("expected Haskell output")
+    };
+    let module = output
+        .code
+        .replacen("module Faber.Romanus.Module (", "module Main (main, ", 1);
+    let dir = tempfile::tempdir().expect("tempdir");
+    let hs = dir.path().join("Main.hs");
+    let exe = dir.path().join("main");
+    for (end, divisor, expected, traps) in [(0, 0, "0\n", false), (2, 1, "1\n", false), (3, 0, "", true)] {
+        std::fs::write(&hs, format!("{module}\nmain = tempta {end} {divisor}\n")).unwrap();
+        let ghc = std::env::var("FABER_HS5_GHC").unwrap_or_else(|_| "ghc".into());
+        let built = std::process::Command::new(ghc)
+            .arg("-fforce-recomp")
+            .arg("-o")
+            .arg(&exe)
+            .arg(&hs)
+            .output()
+            .expect("run GHC");
+        assert!(built.status.success(), "{}\n{module}", String::from_utf8_lossy(&built.stderr));
+        let result = std::process::Command::new(&exe)
+            .output()
+            .expect("run program");
+        assert_eq!(result.status.success(), !traps);
+        assert_eq!(result.stdout, expected.as_bytes());
+        if traps {
+            assert!(String::from_utf8_lossy(&result.stderr).contains("divide by zero"));
+        }
+    }
+}
