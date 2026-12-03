@@ -1,8 +1,9 @@
 //! End-to-end host-tensor clif-jit run of reverse-AD backward companions.
 //!
-//! The cross-package AD case prints its primal loss and three gradient lines. CLIF-JIT executes
-//! the package through real stdout, so the parent test re-runs this test in a child process and
-//! asserts the exact printed block, the same way the fill-row JIT test captures output.
+//! Each corpus case of the reverse-AD backward-companion regression (cross-package AD,
+//! relu-gelu, sqrt) prints gradient lines. CLIF-JIT executes the programs through real
+//! stdout, so each parent test re-runs itself in a child process and asserts the exact
+//! printed block, the same way the fill-row JIT test captures output.
 
 use super::*;
 use crate::package::mir::faber_mir_seams;
@@ -48,17 +49,18 @@ fn run_case(entry: &Path, config: &Config) -> i32 {
     .expect("cross-package AD execution")
 }
 
-fn cross_package_ad_case() -> (std::path::PathBuf, Config) {
+/// One corpus case's entry file and clif-jit analysis config. A package case carries its
+/// library home; lone behavior files need none.
+fn ad_case(entry_rel: &str, library_home: Option<&str>) -> (std::path::PathBuf, Config) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
         .expect("repository root");
-    let case = root.join("corpus/product/cross-package-ad");
-    let entry = case.join("src/main.fab");
-    let config = Config::default()
-        .with_target(Target::MirClif)
-        .with_library_home(case.join("libhome"));
-    (entry, config)
+    let mut config = Config::default().with_target(Target::MirClif);
+    if let Some(home) = library_home {
+        config = config.with_library_home(root.join(home));
+    }
+    (root.join(entry_rel), config)
 }
 
 /// The corpus case's `+++ text stdout` lines, unchanged.
@@ -70,17 +72,17 @@ fn corpus_stdout(entry: &Path) -> String {
     block.to_owned()
 }
 
-#[test]
-fn clif_jit_cross_package_ad_backward_executes() {
+/// Re-run `test` in a child process and assert its captured program stdout equals the case's
+/// unchanged `+++ text stdout` block: markers included, nothing trimmed or filtered.
+fn assert_exact_program_stdout(test: &str, entry: &Path, config: &Config) {
     const CHILD: &str = "FABER_AD_COMPANION_CHILD";
     const BEGIN: &str = "FABER_AD_PROGRAM_STDOUT_BEGIN";
     const END: &str = "FABER_AD_PROGRAM_STDOUT_END";
-    let (entry, config) = cross_package_ad_case();
     if std::env::var_os(CHILD).is_some() {
         use std::io::Write;
         println!("{BEGIN}");
         std::io::stdout().flush().expect("flush stdout marker");
-        let status = run_case(&entry, &config);
+        let status = run_case(entry, config);
         std::io::stdout().flush().expect("flush program stdout");
         println!("{END}");
         assert_eq!(status, 0);
@@ -90,7 +92,7 @@ fn clif_jit_cross_package_ad_backward_executes() {
         .args([
             "--exact",
             &format!(
-                "{}::clif_jit_cross_package_ad_backward_executes",
+                "{}::{test}",
                 module_path!().split_once("::").expect("crate module").1
             ),
             "--nocapture",
@@ -109,7 +111,46 @@ fn clif_jit_cross_package_ad_backward_executes() {
         .0;
     assert_eq!(
         program_stdout,
-        corpus_stdout(&entry),
+        corpus_stdout(entry),
         "program stdout: {stdout:?}"
+    );
+}
+
+#[test]
+fn clif_jit_cross_package_ad_backward_executes() {
+    let (entry, config) = ad_case(
+        "corpus/product/cross-package-ad/src/main.fab",
+        Some("corpus/product/cross-package-ad/libhome"),
+    );
+    assert_exact_program_stdout(
+        "clif_jit_cross_package_ad_backward_executes",
+        &entry,
+        &config,
+    );
+}
+
+#[test]
+fn clif_jit_relu_gelu_backward_gradients_exact_stdout() {
+    let (entry, config) = ad_case(
+        "corpus/behavior/ad-activation/relu-gelu-backward-gradients/main.fab",
+        None,
+    );
+    assert_exact_program_stdout(
+        "clif_jit_relu_gelu_backward_gradients_exact_stdout",
+        &entry,
+        &config,
+    );
+}
+
+#[test]
+fn clif_jit_sqrt_backward_gradients_exact_stdout() {
+    let (entry, config) = ad_case(
+        "corpus/behavior/ad-activation/sqrt-backward-gradients/main.fab",
+        None,
+    );
+    assert_exact_program_stdout(
+        "clif_jit_sqrt_backward_gradients_exact_stdout",
+        &entry,
+        &config,
     );
 }
