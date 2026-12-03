@@ -186,6 +186,22 @@ fn resolve_module(
     specifier: &str,
     library_home: Option<&Path>,
 ) -> Result<Option<(String, PathBuf)>, String> {
+    resolve_module_with_fallback(
+        importing_path,
+        specifier,
+        library_home,
+        radix::program::norma_fallback_library_home_setting().as_deref(),
+    )
+}
+
+/// Resolve an import against the explicit home, the installed Norma fallback, and
+/// finally the build-time source tree.
+fn resolve_module_with_fallback(
+    importing_path: &Path,
+    specifier: &str,
+    library_home: Option<&Path>,
+    norma_fallback: Option<&Path>,
+) -> Result<Option<(String, PathBuf)>, String> {
     let (path, base) = if let Some(relative) = specifier.strip_prefix("./") {
         (
             PathBuf::from(relative),
@@ -194,19 +210,15 @@ fn resolve_module(
                 .unwrap_or_else(|| Path::new("."))
                 .to_path_buf(),
         )
-    } else if let Some(module) = specifier.strip_prefix("norma:") {
-        if let Some(home) = library_home.filter(|home| home.join("norma").is_dir()) {
-            let resolved = radix::program::library::LibraryResolver::new(home)
-                .resolve(specifier)
-                .map_err(|error| format!("cannot resolve {specifier}: {error:?}"))?
-                .ok_or_else(|| format!("cannot resolve {specifier}"))?;
-            (resolved.interface_path, PathBuf::new())
-        } else {
-            (
-                PathBuf::from(module),
-                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/norma/src"),
-            )
-        }
+    } else if specifier.starts_with("norma:") {
+        let resolved = radix::program::library::LibraryResolver::with_optional_home(
+            library_home.map(Path::to_path_buf),
+        )
+        .with_norma_fallback_home(norma_fallback.map(Path::to_path_buf))
+        .resolve(specifier)
+        .map_err(|error| format!("cannot resolve {specifier}: {error:?}"))?
+        .ok_or_else(|| format!("cannot resolve {specifier}"))?;
+        (resolved.interface_path, PathBuf::new())
     } else {
         return Ok(None);
     };
@@ -250,6 +262,50 @@ pub(super) fn stage_python_modules(
     timeout: Duration,
     format: bool,
 ) -> Result<(), String> {
+    stage_python_modules_with(
+        library_home,
+        entry_path,
+        entry_source,
+        working_dir,
+        |imported_path| {
+            let mut command = Command::new(faber);
+            command.args(["emit", "-t", "python"]);
+            if format {
+                command.arg("--format");
+            }
+            command.arg(imported_path).current_dir(working_dir);
+            if let Some(home) = library_home {
+                command.arg("--library-home").arg(home);
+            }
+            let output = run_bounded(&mut command, Stdio::null(), timeout)
+                .map_err(|error| error.describe("Python sibling emit"))?;
+            if !output.status.success() {
+                return Err(format!(
+                    "Python sibling emit failed for {}: {}",
+                    imported_path.display(),
+                    String::from_utf8_lossy(&output.stderr).trim()
+                ));
+            }
+            Ok(output.stdout)
+        },
+    )
+}
+
+/// Stage Python modules through a caller-supplied emitter.
+///
+/// Discovery, resolution, recursive dependency traversal, package `__init__.py`
+/// creation, and destination naming are shared with [`stage_python_modules`];
+/// the emitter only turns one resolved source path into the bytes to write.
+fn stage_python_modules_with<F>(
+    library_home: Option<&Path>,
+    entry_path: &Path,
+    entry_source: &str,
+    working_dir: &Path,
+    mut emit: F,
+) -> Result<(), String>
+where
+    F: FnMut(&Path) -> Result<Vec<u8>, String>,
+{
     let mut staged = BTreeMap::<String, PathBuf>::new();
     let mut queue = VecDeque::from([(entry_path.to_path_buf(), entry_source.to_owned())]);
 
@@ -277,24 +333,7 @@ pub(super) fn stage_python_modules(
                     imported_path.display()
                 )
             })?;
-            let mut command = Command::new(faber);
-            command.args(["emit", "-t", "python"]);
-            if format {
-                command.arg("--format");
-            }
-            command.arg(&imported_path).current_dir(working_dir);
-            if let Some(home) = library_home {
-                command.arg("--library-home").arg(home);
-            }
-            let output = run_bounded(&mut command, Stdio::null(), timeout)
-                .map_err(|error| error.describe("Python sibling emit"))?;
-            if !output.status.success() {
-                return Err(format!(
-                    "Python sibling emit failed for {}: {}",
-                    imported_path.display(),
-                    String::from_utf8_lossy(&output.stderr).trim()
-                ));
-            }
+            let emitted = emit(&imported_path)?;
             let relative = module_path.replace('.', "/") + ".py";
             let destination = working_dir.join(&relative);
             if let Some(parent) = destination.parent() {
@@ -302,7 +341,7 @@ pub(super) fn stage_python_modules(
                     .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
                 write_python_package_inits(working_dir, parent)?;
             }
-            fs::write(&destination, output.stdout)
+            fs::write(&destination, emitted)
                 .map_err(|error| format!("cannot write {}: {error}", destination.display()))?;
             staged.insert(module_path, imported_path.clone());
             queue.push_back((imported_path, imported_source));

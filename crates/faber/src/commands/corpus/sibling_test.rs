@@ -1,6 +1,6 @@
 use super::{
     defines_module_inline, publish_module_items, references_module, resolve_module,
-    valid_module_name,
+    resolve_module_with_fallback, valid_module_name,
 };
 use std::path::Path;
 
@@ -52,6 +52,31 @@ fn resolves_relative_siblings_and_norma_sources() -> Result<(), Box<dyn std::err
         resolve_module(entry, "norma:console", None)?.ok_or("a built-in module resolves")?;
     assert_eq!(name, "console");
     assert!(path.ends_with("lib/norma/src/console.fab"));
+    Ok(())
+}
+
+#[test]
+fn resolves_norma_from_the_installed_fallback_before_the_source_tree()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fallback = tempfile::tempdir()?;
+    let norma = fallback.path().join("norma/src");
+    std::fs::create_dir_all(&norma)?;
+    std::fs::write(norma.join("console.fab"), "")?;
+    let entry = Path::new("case/main.fab");
+    let (name, path) =
+        resolve_module_with_fallback(entry, "norma:console", None, Some(fallback.path()))?
+            .ok_or("the installed fallback resolves a Norma module")?;
+    assert_eq!(name, "console");
+    assert_eq!(path, norma.join("console.fab"));
+    let other = tempfile::tempdir()?;
+    let (_, path) = resolve_module_with_fallback(
+        entry,
+        "norma:console",
+        Some(other.path()),
+        Some(fallback.path()),
+    )?
+    .ok_or("a home without Norma defers to the installed fallback")?;
+    assert_eq!(path, norma.join("console.fab"));
     Ok(())
 }
 
@@ -202,4 +227,72 @@ fn python_sibling_staging_writes_local_norma_and_nested_module_files() {
         std::fs::read_to_string(dir.path().join("local.py")).expect("local code"),
         "def value():\n    return 1\n"
     );
+}
+
+#[cfg(feature = "hir-python")]
+#[test]
+fn python_corpus_importa_cases_run_with_staged_modules() {
+    use radix::module::codegen::{OutputMode, Target};
+
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let corpus = workspace.join("corpus/reference/keyword/importa");
+    let locale_base = crate::commands::emit::emit_locale_base();
+    let emit = |path: &Path| -> Result<Vec<u8>, String> {
+        let result = radix::services::compile_cli_input_with_locale_pack(
+            &[path.display().to_string()],
+            false,
+            Target::HirPython,
+            None,
+            OutputMode::Application,
+            None,
+            Some(&locale_base),
+        );
+        result
+            .output
+            .map(radix::services::output_code)
+            .map(String::into_bytes)
+            .ok_or_else(|| {
+                let ids: Vec<_> = result
+                    .diagnostics
+                    .iter()
+                    .map(|diagnostic| diagnostic.diagnostic_id)
+                    .collect();
+                format!("Python emission of {} reported {ids:?}", path.display())
+            })
+    };
+
+    for name in ["public.fab", "braced-wildcard-la.fab"] {
+        let entry = corpus.join(name);
+        let source = std::fs::read_to_string(&entry).expect("read importa case");
+        let oracle = crate::commands::corpus::fixture::read_input_sections(&entry)
+            .expect("read case sections")
+            .stdout
+            .expect("every importa case pins stdout");
+        let work = tempfile::tempdir().expect("case working directory");
+        super::stage_python_modules_with(None, &entry, &source, work.path(), &emit)
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        std::fs::write(
+            work.path().join("main.py"),
+            emit(&entry).expect("emit entry"),
+        )
+        .expect("write entry");
+        let output = std::process::Command::new("python3")
+            .arg(work.path().join("main.py"))
+            .current_dir(work.path())
+            .output()
+            .expect("run emitted Python");
+        assert!(
+            output.status.success(),
+            "{name}: Python exited with {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let mismatch = oracle.read().stdout_mismatch(&output.stdout);
+        assert!(
+            mismatch.is_none(),
+            "{name}: {} (stdout: {:?})",
+            mismatch.unwrap_or_default(),
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
 }
