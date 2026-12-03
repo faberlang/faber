@@ -1,6 +1,7 @@
 //! Whole-row tensor operations for the JIT bridge. These operate on logical cells directly;
 //! they do not invoke the MIR interpreter or dispatch extra kernels.
 
+use super::tensor_indexed::{indexed_gather, indexed_scatter};
 use super::{
     Arena, DenseKind, Span, Value, collect_if_due, device, lookup_tensor, tensor_handle,
     tensor_value_kind, trap, with_bridge,
@@ -121,8 +122,8 @@ pub(super) unsafe extern "C" fn tensor_rows(
     // SAFETY: the generated caller supplies its live root arena.
     let arena = unsafe { &*arena };
     let roots: &[i64] = match operation {
-        2 | 3 => &[handle, gamma, beta],
-        4 | 6 | 7 | 8 => &[handle, gamma],
+        2 | 3 | 11 => &[handle, gamma, beta],
+        4 | 6 | 7 | 8 | 10 => &[handle, gamma],
         _ => &[handle],
     };
     let _roots = with_bridge(arena, |state| {
@@ -151,12 +152,12 @@ pub(super) unsafe extern "C" fn tensor_rows(
             super::views::view_logical_values(arena, &tensor, "tensor row peer layout is invalid"),
         )
     };
-    let gamma_values = if matches!(operation, 2 | 3 | 4 | 6 | 7 | 8) && gamma != 0 {
+    let gamma_values = if matches!(operation, 2 | 3 | 4 | 6 | 7 | 8 | 10 | 11) && gamma != 0 {
         Some(read_peer(gamma))
     } else {
         None
     };
-    let beta_values = if matches!(operation, 2 | 3) && beta != 0 {
+    let beta_values = if matches!(operation, 2 | 3 | 11) && beta != 0 {
         Some(read_peer(beta))
     } else {
         None
@@ -179,6 +180,36 @@ pub(super) unsafe extern "C" fn tensor_rows(
                     gamma_values
                         .as_ref()
                         .unwrap_or_else(|| trap(arena, "tensor gather ids missing")),
+                );
+            }
+            10 => {
+                return indexed_gather(
+                    arena,
+                    state,
+                    &shape,
+                    &values,
+                    kind,
+                    axis,
+                    gamma_values
+                        .as_ref()
+                        .unwrap_or_else(|| trap(arena, "tensor gather ids missing")),
+                );
+            }
+            11 => {
+                return indexed_scatter(
+                    arena,
+                    state,
+                    &shape,
+                    values,
+                    kind,
+                    axis,
+                    epsilon,
+                    gamma_values
+                        .as_ref()
+                        .unwrap_or_else(|| trap(arena, "tensor gather ids missing")),
+                    beta_values
+                        .as_ref()
+                        .unwrap_or_else(|| trap(arena, "tensor scatter updates missing")),
                 );
             }
             7 | 8 => {
@@ -432,7 +463,7 @@ fn rope(
 }
 
 /// Register a result tensor of the source's dense kind.
-fn result_handle(
+pub(super) fn result_handle(
     arena: &Arena,
     state: &mut super::BridgeState,
     values: Vec<Value>,

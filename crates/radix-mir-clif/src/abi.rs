@@ -3157,7 +3157,10 @@ pub mod device {
     /// softmax, 2 RMS normalization, 3 layer normalization, 4 cross entropy, 5 Euclidean
     /// norm (binary64 bits), 6 row gather (`gamma` is the id tensor), 7 and 8 rotary
     /// embedding of consecutive and half-split pairs (`axis` is the rotated width, `gamma`
-    /// the cosine/sine table).
+    /// the cosine/sine table), 9 axis sum (`beta` is the result kind code), 10 indexed
+    /// gather on any static axis (`axis` is the axis, `gamma` the id tensor), 11 indexed
+    /// scatter (`axis` is the axis, `epsilon` the policy code, `gamma` the id tensor,
+    /// `beta` the updates).
     pub const TENSOR_ROWS: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_rows",
         params: &[I64, I64, I64, F64, I64, I64],

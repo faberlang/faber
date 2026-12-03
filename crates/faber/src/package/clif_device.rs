@@ -70,6 +70,9 @@ use super::mir::{AdmittedDeviceSession, CpuDeviceShape, DeviceGpuTiming, DeviceR
 #[path = "clif_tensor_rows.rs"]
 mod tensor_rows;
 
+#[path = "clif_tensor_indexed.rs"]
+mod tensor_indexed;
+
 #[path = "clif_device_cells.rs"]
 mod cells;
 

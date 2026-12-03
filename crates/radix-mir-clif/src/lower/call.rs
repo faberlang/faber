@@ -1695,6 +1695,8 @@ impl FunctionLower<'_, '_> {
                 | MirCollectionOp::TensorCruxEntropia
                 | MirCollectionOp::TensorNorm
                 | MirCollectionOp::TensorGather
+                | MirCollectionOp::TensorIndexedGather
+                | MirCollectionOp::TensorIndexedScatter
                 | MirCollectionOp::TensorSumAxis
                 | MirCollectionOp::TensorRope
                 | MirCollectionOp::TensorRopeHalf),

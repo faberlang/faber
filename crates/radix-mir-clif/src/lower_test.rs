@@ -1553,6 +1553,9 @@ mod byte_view_conversion_test;
 #[path = "lower_test/complex_tensor_test.rs"]
 mod complex_tensor_test;
 
+#[path = "lower_test/indexed_rows_test.rs"]
+mod indexed_rows_test;
+
 #[test]
 fn vector_tensor_index_projection_reads_a_fresh_lane_list() {
     let mut types = TypeTable::new();

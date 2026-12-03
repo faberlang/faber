@@ -78,14 +78,16 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("tensor row receiver"));
         };
         let receiver_ty = self.operand_type(receiver)?;
-        // Gather copies cells without interpreting them; the arithmetic row operations do not.
-        if op != MirCollectionOp::TensorGather
-            && matches!(
-                resolve(self.state.input.types, receiver_ty.semantic_id()),
-                Type::Tensor(element, _)
-                    if matches!(resolve(self.state.input.types, *element), Type::Complex(_))
-            )
-        {
+        // Gather copies cells without interpreting them, on any axis; the arithmetic row
+        // operations (including scatter's policies) do not.
+        if !matches!(
+            op,
+            MirCollectionOp::TensorGather | MirCollectionOp::TensorIndexedGather
+        ) && matches!(
+            resolve(self.state.input.types, receiver_ty.semantic_id()),
+            Type::Tensor(element, _)
+                if matches!(resolve(self.state.input.types, *element), Type::Complex(_))
+        ) {
             return Err(crate::lower::decline_not_yet!(
                 "complex_tensor_row_operation",
                 "complex tensor row operation"
@@ -139,7 +141,8 @@ impl FunctionLower<'_, '_> {
         Ok(packed)
     }
 
-    // Indexed opcodes remain undispatched until the host bridge implements them.
+    // The indexed opcodes pack axis and policy constants plus the id and update handles; the
+    // host bridge implements the row semantics for both.
     fn pack_tensor_indexed_args(
         &mut self,
         code: i64,
@@ -1099,8 +1102,8 @@ pub(super) fn tensor_row_op_code(op: MirCollectionOp, arg_count: usize) -> Optio
         MirCollectionOp::TensorRope if arg_count == 4 => Some(7),
         MirCollectionOp::TensorRopeHalf if arg_count == 4 => Some(8),
         MirCollectionOp::TensorSumAxis if arg_count == 2 => Some(9),
-        // Reserved for the indexed bridge; dispatch remains disabled until its
-        // argument packing and runtime implementation are available.
+        // The indexed bridge: gather takes (receiver, ids, axis); scatter adds updates and
+        // a trailing policy constant (0 overwrite, 1 sum, 2 product, 3 max, 4 min).
         MirCollectionOp::TensorIndexedGather if arg_count == 3 => Some(10),
         MirCollectionOp::TensorIndexedScatter if arg_count == 5 => Some(11),
         _ => None,
