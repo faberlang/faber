@@ -494,6 +494,8 @@ Collections and buffers:
 non-hashable map key or set element is a named diagnostic (`E1072`,
 `E0862`).
 
+A sort-expression selector may return a nonempty bracket tuple key, including nested tuples, e.g. `sort via asc from ps let p { return [p.age, [p.rank]] }`. Components must be recursively orderable; comparisons are lexicographic and ties remain stable. Parenthesized comma keys are not admitted. Selector returns must cover all paths.
+
 Type forms:
 
 - nullable values: `T ∪ none` (la `T ∪ nihil`; not `T?`). The null *type* and null *value* are different words: type `none` (la `nihil`), value `null` (la `nulla`); `T ∪ null` is `E0427`, and `is`/`not is` (la `est`/`non est`) tests a type (`x is none`); float classification uses `.finite()`, `.infinite()`, or `.nan()`; `x is true` is `E1133` (use `≡`)
