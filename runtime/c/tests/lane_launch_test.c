@@ -795,6 +795,64 @@ static void adaptive_small_kernel_keeps_chunk_ranges(void) {
     lane_test_clock_step = 0;
 }
 
+/* The lanes-small launch shape: repeated 100-lane, 8-worker kernels whose
+ * lanes each write one disjoint f64 element. With a fast clock the adaptive
+ * probe must run every launch inline (no thread creation at all); with a slow
+ * clock the probe hands the remainder to the pool. Both paths must agree with
+ * the sequential oracle: after N launches lane i holds N + i. */
+enum { WORKLOAD_LANES = 100, WORKLOAD_WORKERS = 8, WORKLOAD_LAUNCHES = 300 };
+
+typedef struct workload_state {
+    double seed;
+    double out[WORKLOAD_LANES];
+} workload_state;
+
+static int workload_element_chunk(void *opaque, faber_arena *arena, size_t lo,
+                                  size_t hi, faber_lane_log *log,
+                                  size_t *fault_lane, void **fault_error) {
+    workload_state *state = opaque;
+    size_t lane;
+    (void)arena;
+    (void)fault_lane;
+    (void)fault_error;
+    for (lane = lo; lane < hi; lane++) {
+        double value = state->seed + (double)lane;
+        faber_lane_log_write(log, 0, lane, sizeof value, &value);
+    }
+    return 0;
+}
+
+static void repeated_small_launches_avoid_threads_and_match_the_oracle(void) {
+    workload_state state;
+    void *buffers[1];
+    size_t fault_lane;
+    void *fault_error;
+    int mode;
+    size_t launch;
+    for (mode = 0; mode < 2; mode++) {
+        memset(state.out, 0, sizeof state.out);
+        atomic_store(&lane_test_creates, 0);
+        lane_test_clock = 0;
+        lane_test_clock_step = mode ? 100000 : 1;
+        for (launch = 1; launch <= WORKLOAD_LAUNCHES; launch++) {
+            state.seed = (double)launch;
+            buffers[0] = state.out;
+            fault_error = (void *)1;
+            assert(faber_lane_launch(WORKLOAD_LANES, WORKLOAD_WORKERS, &state,
+                                     NULL, workload_element_chunk, buffers, 1,
+                                     &fault_lane, &fault_error) == 0);
+            assert(fault_error == NULL);
+        }
+        if (mode == 0) assert(atomic_load(&lane_test_creates) == 0);
+        else assert(atomic_load(&lane_test_creates) > 0);
+        for (size_t lane = 0; lane < WORKLOAD_LANES; lane++) {
+            double expected = (double)WORKLOAD_LAUNCHES + (double)lane;
+            assert(state.out[lane] == expected);
+        }
+    }
+    lane_test_clock_step = 0;
+}
+
 static int inline_snapshot_fault(void *opaque, faber_arena *arena, size_t lo,
                                  size_t hi, faber_lane_log *log,
                                  size_t *fault_lane, void **fault_error) {
@@ -869,6 +927,7 @@ int main(void) {
     inline_kernel_preserves_fault_prefix_and_overlap();
     adaptive_small_kernel_keeps_chunk_ranges();
     adaptive_kernel_keeps_chunk_ranges();
+    repeated_small_launches_avoid_threads_and_match_the_oracle();
     overlapping_host_launch_traps_are_isolated();
     host_launch_preserves_long_messages();
     host_launch_partitions_in_place();
