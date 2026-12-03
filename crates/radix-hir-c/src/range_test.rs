@@ -540,6 +540,12 @@ fn lockstep_dynamic_direct_ranges_walk_to_shortest_from_source() {
 }
 
 #[test]
+fn lockstep_dynamic_direct_ranges_evaluate_bounds_once_in_order() {
+    let source = "fn first() → int { print 10\n return 2 }\nfn second() → int { print 20\n return 3 }\nmain {\n for exclusive first() with exclusive second() let a with b { print a, b }\n}";
+    assert_eq!(run_c(source), "10\n20\n0 0\n1 1\n");
+}
+
+#[test]
 fn lockstep_dynamic_empty_range_validates_later_step_from_source() {
     let source = "fn walk(int n, int stride) {\n for exclusive n with exclusive 3 step stride let a with b { print a, b }\n}\nmain { walk(0, -1) }";
     let run = crate::test_support::run_c_output(&crate::test_support::program(
