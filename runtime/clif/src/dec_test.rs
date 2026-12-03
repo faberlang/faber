@@ -456,3 +456,85 @@ fn dec_sqrt_rounds_half_even_at_operand_scale_including_high_scales_and_big_valu
     assert!(sqrt_exact_checked(&Num::Small(-729, 48)).is_none());
     assert!(sqrt_exact_checked(&Num::Big(-big_root, 0)).is_none());
 }
+
+#[test]
+fn dec_to_bits_ws_traps_on_carrier_overflow_and_invalid_descriptor() {
+    let arena = crate::test_arena_ptr();
+
+    // In-range decimal[8, 2]: -0.01 (carrier -1) -> 0xff; 1.27 (carrier 127) -> 0x7f.
+    let neg_cent = make(arena, -1, 2);
+    assert_eq!(
+        unsafe { __faber_clif_v1_dec_to_bits_ws(arena, neg_cent, 8, 2) },
+        0xff
+    );
+    let max_8_2 = make(arena, 127, 2);
+    assert_eq!(
+        unsafe { __faber_clif_v1_dec_to_bits_ws(arena, max_8_2, 8, 2) },
+        0x7f
+    );
+
+    const CHILD: &str = "FABER_TEST_DEC_TO_BITS_TRAP";
+    if let Ok(case) = std::env::var(CHILD) {
+        match case.as_str() {
+            "narrow_overflow" => {
+                // 1.00 + 0.50 = 1.50 (carrier 150 > 127 for decimal[8, 2]).
+                let a = make(arena, 100, 2);
+                let b = make(arena, 50, 2);
+                let sum = binary(0, a, b);
+                unsafe { __faber_clif_v1_dec_to_bits_ws(arena, sum, 8, 2) };
+            }
+            "d64_overflow" => {
+                let over = make(arena, i128::from(i64::MAX) + 1, 8);
+                unsafe { __faber_clif_v1_dec_to_bits_ws(arena, over, 64, 8) };
+            }
+            "invalid_bits" => {
+                let v = make(arena, 0, 0);
+                unsafe { __faber_clif_v1_dec_to_bits_ws(arena, v, 0, 0) };
+            }
+            "invalid_bits_1" => {
+                let v = make(arena, 0, 0);
+                unsafe { __faber_clif_v1_dec_to_bits_ws(arena, v, 1, 0) };
+            }
+            "invalid_scale_negative" => {
+                let v = make(arena, 0, 0);
+                unsafe { __faber_clif_v1_dec_to_bits_ws(arena, v, 8, -1) };
+            }
+            "invalid_scale_exceeds_width" => {
+                // 10^3 = 1000 > 2^7 - 1 = 127: invalid even for value 0.
+                let v = make(arena, 0, 0);
+                unsafe { __faber_clif_v1_dec_to_bits_ws(arena, v, 8, 3) };
+            }
+            other => panic!("unknown child case: {other}"),
+        }
+        panic!("expected __faber_clif_v1_dec_to_bits_ws to trap for {case}");
+    }
+
+    for (case, expected_text) in [
+        ("narrow_overflow", "1.5"),
+        ("d64_overflow", "conversion"),
+        ("invalid_bits", "conversion"),
+        ("invalid_bits_1", "conversion"),
+        ("invalid_scale_negative", "conversion"),
+        ("invalid_scale_exceeds_width", "conversion"),
+    ] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "dec::dec_test::dec_to_bits_ws_traps_on_carrier_overflow_and_invalid_descriptor",
+            ])
+            .env(CHILD, case)
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(70),
+            "{case}: expected trap exit 70, stderr={}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains(expected_text),
+            "{case}: expected stderr containing {expected_text:?}, got {stderr:?}"
+        );
+    }
+}

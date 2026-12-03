@@ -211,7 +211,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             };
         }
         // Bit reinterpretation must keep the pattern rather than take a numeric cast.
-        if let Some(reinterpreted) = self.reinterpret_bits(&value, source_ty, &target) {
+        if let Some(reinterpreted) = self.reinterpret_bits(&value, source_ty, &target, span)? {
             return Ok(reinterpreted);
         }
         // Complex scalar casts and `via le|be` byte codecs.
@@ -707,21 +707,31 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     /// Callers rely on typechecking for equal widths; signed-integer arms do not recheck that
     /// relation here. `None` means no matching carrier/type row, leaving ordinary dispatch in
     /// charge. Float helpers explicitly restrict supported width pairs.
-    fn reinterpret_bits(&self, value: &Value, source_ty: TypeId, target: &Type) -> Option<Value> {
+    fn reinterpret_bits(
+        &self,
+        value: &Value,
+        source_ty: TypeId,
+        target: &Type,
+        span: Span,
+    ) -> Result<Option<Value>, RunnerError> {
         let source = self.types.get(self.resolve_conversion_target(source_ty));
-        match (source, target) {
+        let reinterpreted = match (source, target) {
             (Type::Bits(width), Type::SizedNumeric(Primitive::Int, signed))
                 if is_signed_width(*signed) =>
             {
                 if width.is_wide() {
-                    let m = crate::inf::to_magnus(value)?;
+                    let Some(m) = crate::inf::to_magnus(value) else {
+                        return Ok(None);
+                    };
                     let limbs =
                         handroll::wide_limbs::limbs_from_magnus_wrapping(&m, width.bits_u16());
                     let signed_val =
                         handroll::wide_limbs::limbs_to_magnus_signed(&limbs, width.bits_u16());
                     Some(crate::inf::from_magnus(signed_val))
                 } else {
-                    let pattern = bits_pattern(value)?;
+                    let Some(pattern) = bits_pattern(value) else {
+                        return Ok(None);
+                    };
                     let shift = 64 - width.bits();
                     Some(Value::Int((pattern << shift).cast_signed() >> shift))
                 }
@@ -729,16 +739,34 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             (Type::Bits(width), Type::SizedNumeric(Primitive::Int, decimal))
                 if decimal.decimal_bit_width() == u8::try_from(width.bits()).ok() =>
             {
-                let pattern = bits_pattern(value)?;
+                let Some(pattern) = bits_pattern(value) else {
+                    return Ok(None);
+                };
                 let shift = 64 - width.bits();
                 let carrier = (pattern << shift).cast_signed() >> shift;
                 Some(crate::decimal::stored_value(carrier, *decimal))
             }
+            (Type::Bits(radix_types::BitsWidth::B64), Type::Primitive(Primitive::Decimal)) => {
+                let Some(pattern) = bits_pattern(value) else {
+                    return Ok(None);
+                };
+                Some(crate::decimal::stored_value(
+                    pattern.cast_signed(),
+                    NumericWidth::D64,
+                ))
+            }
             (Type::SizedNumeric(Primitive::Int, decimal), Type::Bits(width))
                 if decimal.decimal_bit_width() == u8::try_from(width.bits()).ok() =>
             {
-                let (carrier, scale) = crate::decimal::parts(value)?;
-                let stored = crate::decimal::store_carrier_for_width(carrier, scale, *decimal)?;
+                let Some(display) = crate::decimal::format_value(value) else {
+                    return Ok(None);
+                };
+                let Some(stored) = crate::decimal::store_value_for_width(value, *decimal) else {
+                    return Err(RunnerError::internal(
+                        span,
+                        format!("{display}{}", trap_text::d64_store_suffix("conversion")),
+                    ));
+                };
                 let mask = if width.bits() == 64 {
                     u64::MAX
                 } else {
@@ -746,17 +774,38 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 };
                 Some(Value::UInt(stored.cast_unsigned() & mask))
             }
+            (Type::Primitive(Primitive::Decimal), Type::Bits(radix_types::BitsWidth::B64)) => {
+                let Some(display) = crate::decimal::format_value(value) else {
+                    return Ok(None);
+                };
+                let Some(stored) = crate::decimal::store_value_for_width(value, NumericWidth::D64)
+                else {
+                    return Err(RunnerError::internal(
+                        span,
+                        format!("{display}{}", trap_text::d64_store_suffix("conversion")),
+                    ));
+                };
+                Some(Value::UInt(stored.cast_unsigned()))
+            }
             (Type::Bits(width), Type::SizedNumeric(Primitive::Float, float)) => {
-                float_from_pattern(bits_pattern(value)?, *width, *float)
+                let Some(pattern) = bits_pattern(value) else {
+                    return Ok(None);
+                };
+                float_from_pattern(pattern, *width, *float)
             }
             (Type::Bits(width), Type::Primitive(Primitive::Float)) => {
-                float_from_pattern(bits_pattern(value)?, *width, NumericWidth::F64)
+                let Some(pattern) = bits_pattern(value) else {
+                    return Ok(None);
+                };
+                float_from_pattern(pattern, *width, NumericWidth::F64)
             }
             (Type::SizedNumeric(Primitive::Int, signed), Type::Bits(width))
                 if is_signed_width(*signed) =>
             {
                 if width.is_wide() {
-                    let m = crate::inf::to_magnus(value)?;
+                    let Some(m) = crate::inf::to_magnus(value) else {
+                        return Ok(None);
+                    };
                     let limbs =
                         handroll::wide_limbs::limbs_from_magnus_wrapping(&m, width.bits_u16());
                     if limbs.iter().skip(1).all(|&w| w == 0) {
@@ -770,7 +819,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         )))
                     }
                 } else {
-                    let Value::Int(v) = value else { return None };
+                    let Value::Int(v) = value else {
+                        return Ok(None);
+                    };
                     let mask = if width.bits() == 64 {
                         u64::MAX
                     } else {
@@ -786,7 +837,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 pattern_from_float(value, NumericWidth::F64, *width)
             }
             _ => None,
-        }
+        };
+        Ok(reinterpreted)
     }
 
     /// Whether `ty` is `lista<b8>` (aliases looked through).

@@ -123,3 +123,77 @@ fn runner_decimal_helper_symbols_agree_with_the_shared_crate() {
         );
     }
 }
+
+#[test]
+fn decimal_to_bits_bitcast_traps_on_carrier_overflow() {
+    use radix_types::BitsWidth;
+
+    let run_dec_to_bits = |value: Value,
+                           dec_width: NumericWidth,
+                           bits_width: BitsWidth|
+     -> Result<Value, RunnerError> {
+        let mut types = TypeTable::new();
+        let source_ty = types.intern(Type::SizedNumeric(Primitive::Int, dec_width));
+        let target_ty = types.intern(Type::Bits(bits_width));
+        let interner = Interner::new();
+        let context = MirValidationContext::new(&types);
+        let mut program = MirProgram::new();
+        program.functions.push(MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![],
+            locals: vec![],
+            temps: vec![],
+            blocks: vec![],
+            return_ty: MirType::semantic(target_ty),
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: Span::default(),
+        });
+        let mut host = crate::host::BufferHost::default();
+        let mut runner = Runner::new(&program, &context, &types, &interner, &mut host);
+        runner.push_frame(MirFunctionId(0), MirBlockId(0));
+        let conversion = MirConversion {
+            store: None,
+            flavor: MirConversionFlavor::Runtime,
+            source_ty: MirType::semantic(source_ty),
+            target_ty: MirType::semantic(target_ty),
+            params: vec![],
+            recovery: None,
+            recovery_block: None,
+            struct_defaults: vec![],
+        };
+        runner.eval_runtime_convert(&conversion, value, Span::default())
+    };
+
+    let dec8_2 = NumericWidth::decimal_bits(8, 2).expect("decimal[8, 2]");
+    // In-range: -0.01 (carrier -1) -> 0xff in b8.
+    let ok_b8 = run_dec_to_bits(Value::Dec(-1, 2), dec8_2, BitsWidth::B8).expect("in-range b8");
+    assert_eq!(ok_b8, Value::UInt(0xff));
+
+    // Overflowing unstored intermediate: 1.00 + 0.50 = 1.50 (carrier 150 > 127) must trap cleanly.
+    let err_b8 = run_dec_to_bits(Value::Dec(150, 2), dec8_2, BitsWidth::B8)
+        .expect_err("1.50 -> b8 must trap on carrier overflow");
+    assert_eq!(err_b8.code, radix_mir_values::RUNNER_CODE_INTERNAL);
+
+    // Overflowing d64 intermediate (narrow i128 and wide Magnus) -> b64 must trap cleanly.
+    let err_d64_narrow = run_dec_to_bits(
+        Value::Dec(i128::from(i64::MAX) + 1, 8),
+        NumericWidth::D64,
+        BitsWidth::B64,
+    )
+    .expect_err("i64::MAX + 1 at scale 8 -> b64 must trap");
+    assert_eq!(err_d64_narrow.code, radix_mir_values::RUNNER_CODE_INTERNAL);
+
+    let big = handroll::Magnus::from_i128(i128::MAX) * handroll::Magnus::from_i128(i128::MAX);
+    let err_d64_wide = run_dec_to_bits(
+        Value::DecWide(std::rc::Rc::new(big), 0),
+        NumericWidth::D64,
+        BitsWidth::B64,
+    )
+    .expect_err("wide Magnus decimal -> b64 must trap");
+    assert_eq!(err_d64_wide.code, radix_mir_values::RUNNER_CODE_INTERNAL);
+}

@@ -1237,20 +1237,53 @@ pub unsafe extern "C" fn __faber_clif_v1_dec_from_text_ws(
     from_carrier_scaled(arena, text_carrier_ws(&source, bits, scale), target_scale)
 }
 
+/// Whether `(bits, scale)` is a valid `decimal[W, S]` descriptor: `2 <= bits <= 64`,
+/// `scale >= 0`, and `10^scale <= 2^(bits - 1) - 1`.
+fn valid_decimal_descriptor(bits: i32, scale: i32) -> Option<u32> {
+    if !(2..=64).contains(&bits) {
+        return None;
+    }
+    let target_scale = u32::try_from(scale).ok()?;
+    let max_carrier = (1_u128 << (bits - 1)) - 1;
+    let factor = 10_u128.checked_pow(target_scale)?;
+    (factor <= max_carrier).then_some(target_scale)
+}
+
 /// Reinterpret a `decimal[bits, scale]` stored carrier as its low `bits` raw bit pattern.
+/// Traps through [`__faber_clif_v1_dec_trap_store`] when the value does not fit the
+/// declared `(bits, scale)` carrier or the descriptor is out of range.
 ///
 /// # Safety
 ///
 /// `value` came from this module.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_dec_to_bits_ws(
-    _arena: *const super::Arena,
+    arena: *const super::Arena,
     value: *const u8,
     bits: i32,
     scale: i32,
 ) -> i64 {
-    let target_scale = u32::try_from(scale).unwrap_or(STORED_SCALE);
-    let stored = unsafe { stored_handle_ws(value, bits, target_scale) }.unwrap_or(0);
+    let suffix = radix_runtime_contract::trap::text::d64_store_suffix("conversion");
+    let Some(target_scale) = valid_decimal_descriptor(bits, scale) else {
+        unsafe {
+            __faber_clif_v1_dec_trap_store(
+                arena,
+                value,
+                suffix.as_ptr(),
+                i64::try_from(suffix.len()).unwrap_or(0),
+            )
+        }
+    };
+    let Some(stored) = (unsafe { stored_handle_ws(value, bits, target_scale) }) else {
+        unsafe {
+            __faber_clif_v1_dec_trap_store(
+                arena,
+                value,
+                suffix.as_ptr(),
+                i64::try_from(suffix.len()).unwrap_or(0),
+            )
+        }
+    };
     let mask = if bits >= 64 {
         u64::MAX
     } else {
