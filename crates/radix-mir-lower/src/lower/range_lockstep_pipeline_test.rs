@@ -887,3 +887,26 @@ fn descending_range_computed_list_index_validates() {
         .expect("Faber source section");
     lower_case(body, "en");
 }
+
+#[test]
+fn implied_range_reductions_and_explicit_descending_lower_through_pipeline() {
+    let source = include_str!("../../../../corpus/reference/concept/range-head-sugar-en/mir-implied-ranges.fab");
+    let body = source
+        .split_once("+++ faber\n")
+        .and_then(|(_, body)| body.split_once("\n+++ text stdout\n"))
+        .expect("case declares source and stdout")
+        .0;
+    with_lowered_case(body, "en", |validated| {
+        let dump = dump_program(validated.program());
+        // Entry validates the authored step before the ascending admission test.
+        assert!(dump.contains("%2 = _2 > const int 0: ty#3\n    branch %2 bb3 bb4"), "{dump}");
+        assert!(dump.contains("bb4:\n    runtime panic"), "{dump}");
+        assert!(dump.contains("%4 = _0 < _1: ty#3\n    branch %4 bb5 bb7"), "{dump}");
+        // The inclusive product folds only on admission and starts at identity 1.
+        assert!(dump.contains("%44 = const int 1: ty#35"), "{dump}");
+        assert!(dump.contains("%49 = _29 <= _30: ty#3\n    branch %49 bb51 bb53"), "{dump}");
+        assert!(dump.contains("%44 = %44 * %50"), "{dump}");
+        // The authored two-bound walk retains its descending comparison.
+        assert!(dump.contains("%145 = _62 >= _63: ty#3\n    branch %145 bb137 bb139"), "{dump}");
+    });
+}
