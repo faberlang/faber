@@ -70,7 +70,7 @@ For command-line applications, prefer:
 - one clear `main` or `main args args` entry surface (la `incipit` / `incipit argumenta args`)
 - command functions with typed parameters and direct names
 - explicit validation before work begins
-- predictable `write`, `warn`, `debug`, `print`, or sink output (`console.out ⇇ "§\n"(x)`, `console.err.sink("warning: §\n"(name))` after `import from "norma:console"`; la `scribe`, `mone`, `vide`, `nota`) instead of hidden side effects; `print` of a `class` (la `genus`) shows its construction literal (`Click { x = 1, y = "hello" }`), and formatting goes through `"Total: §"(value ¶ ".2")`
+- Prefer `console.print(...)` / `console.warn_line(...)` from `norma:console`, or explicit sink output (`console.out ⇇ "§\n"(x)`, `console.err.sink("warning: §\n"(name))`). `console.out "text"` writes nothing and warns `W0066`: `console.out` is a sink value, not a print call. `print` of a `class` (la `genus`) shows its construction literal (`Click { x = 1, y = "hello" }`), and formatting goes through `"Total: §"(value ¶ ".2")`
 - a failable `↦` needs `⊥ default`, a catch, or an enclosing `⇥ E`; `main` is exempt and panics
 - small modules imported through canonical `import` forms (la `importa`)
 - concrete error paths using `do` / `catch`, `throw`, and `panic` (la `fac` / `cape`, `iace`, `mori`)
