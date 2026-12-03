@@ -3030,3 +3030,21 @@ fn byte_list_appended_materializes_without_changing_backing() {
     );
     assert_eq!(unsafe { text_bytes(text) }, &[0, 255]);
 }
+
+#[test]
+fn float_print_formats_tanh_and_neg_cells_at_declared_width() {
+    for (value, expected) in [
+        (0.761_594_2_f32, "0.7615942"),
+        (-0.964_027_6_f32, "-0.9640276"),
+        (-1.0_f32, "-1.0"),
+        (2.0_f32, "2.0"),
+        (0.419_974_33_f32, "0.41997433"),
+        (0.070_650_816_f32, "0.070650816"),
+        (-1.0_f32, "-1.0"),
+        (-1.0_f32, "-1.0"),
+    ] {
+        assert_eq!(super::float_text(f64::from(value), 1), expected);
+    }
+    assert_eq!(super::float_text(-0.0, 1), "-0.0");
+    assert_eq!(super::float_text(-1.0, 0), "-1.0");
+}
