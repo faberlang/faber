@@ -126,6 +126,7 @@ impl TypeChecker<'_> {
             }
             let resolved_call = ResolvedGenericCall {
                 call_span: call.span,
+                call_id: call.call_id,
                 callee: call.callee,
                 bindings,
             };

@@ -74,6 +74,82 @@ fn carried_intermediate_ids_round_trip_and_reject_dangling_sites() {
 }
 
 #[test]
+fn generic_call_ids_round_trip_and_reject_dangling_sites() {
+    use radix_hir::{
+        HirBlock, HirExpression, HirExpressionKind, HirId, HirLiteral, HirStatement,
+        HirStatementKind,
+    };
+
+    let mut artifact = stub_artifact();
+    let radix_hir::HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
+        panic!("stub function");
+    };
+    function.body = Some(HirBlock::simple(
+        vec![HirStatement {
+            id: HirId(1),
+            kind: HirStatementKind::Expr(HirExpression {
+                id: HirId(3),
+                kind: HirExpressionKind::Literal(HirLiteral::Int(1)),
+                ty: None,
+                span: Span::default(),
+            }),
+            span: Span::default(),
+        }],
+        None,
+        Span::default(),
+    ));
+    artifact
+        .resolved_generic_calls
+        .push(radix_types::ResolvedGenericCall {
+            call_span: Span::new(4, 9),
+            call_id: Some(HirId(3)),
+            callee: None,
+            bindings: vec![],
+        });
+    let bytes = crate::encode(&artifact).unwrap();
+    let decoded = crate::decode(&bytes).expect("postcard validates generic call ids");
+    assert_eq!(
+        decoded.resolved_generic_calls[0].call_id,
+        Some(HirId(3)),
+        "the call identity survives the round trip"
+    );
+    let bytes = crate::msgpack::encode_msgpack(&artifact).unwrap();
+    let decoded =
+        crate::msgpack::decode_msgpack(&bytes).expect("msgpack validates generic call ids");
+    assert_eq!(decoded.resolved_generic_calls[0].call_id, Some(HirId(3)));
+
+    // An in-range hole is not a HIR identity, even when it is below an existing ID.
+    artifact.resolved_generic_calls[0].call_id = Some(HirId(2));
+    let bytes = crate::encode(&artifact).unwrap();
+    assert!(matches!(
+        crate::decode(&bytes),
+        Err(crate::HirArtifactError::DanglingIndex {
+            kind: "HirId",
+            index: 2,
+            ..
+        })
+    ));
+    let bytes = crate::msgpack::encode_msgpack(&artifact).unwrap();
+    assert!(crate::msgpack::decode_msgpack(&bytes).is_err());
+
+    // No identity is permitted for producers that cannot supply a call node.
+    artifact.resolved_generic_calls[0].call_id = None;
+    let bytes = crate::encode(&artifact).unwrap();
+    assert_eq!(
+        crate::decode(&bytes).unwrap().resolved_generic_calls[0].call_id,
+        None
+    );
+    let bytes = crate::msgpack::encode_msgpack(&artifact).unwrap();
+    assert_eq!(
+        crate::msgpack::decode_msgpack(&bytes)
+            .unwrap()
+            .resolved_generic_calls[0]
+            .call_id,
+        None
+    );
+}
+
+#[test]
 fn block_discipline_round_trips_through_fhir() {
     for discipline in [
         radix_syntax::DoDiscipline {
@@ -103,7 +179,7 @@ fn block_discipline_round_trips_through_fhir() {
         ));
         let bytes = crate::encode(&artifact).expect("encode");
         let decoded = crate::decode(&bytes).expect("decode");
-        assert_eq!(decoded.schema_version, 135);
+        assert_eq!(decoded.schema_version, 136);
         assert_eq!(decoded.hir, artifact.hir);
         let bytes = crate::msgpack::encode_msgpack(&artifact).expect("msgpack encode");
         let decoded = crate::msgpack::decode_msgpack(&bytes).expect("msgpack decode");

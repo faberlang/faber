@@ -63,6 +63,7 @@
 //! sites; MIR and backends treat that boundary as an upstream invariant.
 
 use crate::DefId;
+use crate::HirId;
 use crate::index::{IndexExpr, IndexId};
 use crate::instant_precision::{InstansPrecision, is_instans_assignable};
 use crate::numeric_width::{BitsWidth, NumericWidth, WidthLowerIssue, is_numeric_assignable};
@@ -5086,10 +5087,15 @@ pub struct ResolvedGenericBinding {
 /// Recorded by the typecheck binder so downstream specialization never has to
 /// repeat inference or guess which defaults fired. Rows accumulate in call
 /// checking order; the span identifies the call site within the source module.
+/// The optional call expression `HirId` is recorded for identity-based consumers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResolvedGenericCall {
     /// Source span of the call site.
     pub call_span: radix_lexer::Span,
+    /// Identity of the checked call expression. Rows written before ids were
+    /// recorded omit it.
+    #[serde(default)]
+    pub call_id: Option<HirId>,
     /// Resolved declaration identity when the call was a direct named call.
     /// Older artifact readers may omit this field; the span remains useful for
     /// diagnostics and for callers that do not need instance planning.

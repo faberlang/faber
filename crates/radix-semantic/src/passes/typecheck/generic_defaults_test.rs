@@ -419,3 +419,33 @@ fn caller_witness_direct_return_retains_call_type() {
         "call lost its witness type"
     );
 }
+
+#[test]
+fn nested_generic_calls_record_distinct_expression_ids() {
+    use radix_hir::visit::{HirVisitor, walk_expr};
+    use radix_hir::{HirExpression, HirExpressionKind, HirId};
+
+    #[derive(Default)]
+    struct Calls(Vec<HirId>);
+    impl HirVisitor for Calls {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if matches!(expr.kind, HirExpressionKind::Call(..)) {
+                self.0.push(expr.id);
+            }
+            walk_expr(self, expr);
+        }
+    }
+    let fixture = compile(
+        r"functio pick<T>(T x) → T { redde x }
+incipit { sit _ n ← pick(pick(1)) }",
+    );
+    accepts(&fixture);
+    let mut calls = Calls::default();
+    calls.visit_program(fixture.result.hir.as_ref().expect("typed HIR"));
+    assert_eq!(calls.0.len(), 2);
+    let rows = &fixture.result.types.resolved_generic_calls;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].call_id, Some(calls.0[1]));
+    assert_eq!(rows[1].call_id, Some(calls.0[0]));
+    assert_ne!(rows[0].call_id, rows[1].call_id);
+}

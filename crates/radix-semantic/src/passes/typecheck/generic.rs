@@ -105,6 +105,9 @@ pub(super) struct PendingPolicyHole {
 /// call and binding constraints have unified.
 pub(super) struct PendingPolicyCall {
     pub(super) span: radix_lexer::Span,
+    /// The checked call expression's `HirId`, carried so the row recorded once
+    /// the hole resolves retains the checked call identity.
+    pub(super) call_id: Option<radix_hir::HirId>,
     pub(super) caller: Option<DefId>,
     pub(super) callee: Option<DefId>,
     pub(super) policy_callee: Option<DefId>,
@@ -474,6 +477,7 @@ impl TypeChecker<'_> {
             if !pending_policy_holes.is_empty() {
                 self.pending_policy_calls.push(PendingPolicyCall {
                     span,
+                    call_id: self.shape_site.call,
                     caller: self.fn_scope.def_id,
                     callee,
                     policy_callee,
@@ -571,6 +575,7 @@ impl TypeChecker<'_> {
             if pending_policy_holes.is_empty() {
                 let resolved_call = ResolvedGenericCall {
                     call_span: span,
+                    call_id: self.shape_site.call,
                     callee,
                     bindings,
                 };
@@ -592,6 +597,7 @@ impl TypeChecker<'_> {
         if !pending_policy_holes.is_empty() {
             self.pending_policy_calls.push(PendingPolicyCall {
                 span,
+                call_id: self.shape_site.call,
                 caller: self.fn_scope.def_id,
                 callee,
                 policy_callee,

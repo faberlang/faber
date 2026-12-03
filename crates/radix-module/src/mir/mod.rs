@@ -64,6 +64,10 @@ mod corpus_u64_jit_test;
 mod corpus_euler_jit_test;
 
 #[cfg(test)]
+#[path = "fmir_target_delegation_test.rs"]
+mod fmir_target_delegation_test;
+
+#[cfg(test)]
 #[path = "float_literal_receiver_test.rs"]
 mod float_literal_receiver_test;
 #[cfg(test)]

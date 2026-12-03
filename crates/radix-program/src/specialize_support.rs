@@ -278,6 +278,7 @@ pub(crate) fn infer_concrete_call(
     }
     Some(ResolvedGenericCall {
         call_span,
+        call_id: None,
         callee: Some(target_def),
         bindings,
     })

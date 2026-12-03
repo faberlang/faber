@@ -7,6 +7,7 @@ use radix_lexer::Span;
 fn row(start: u32, end: u32, callee: Option<DefId>) -> ResolvedGenericCall {
     ResolvedGenericCall {
         call_span: Span::new(start, end),
+        call_id: None,
         callee,
         bindings: Vec::new(),
     }

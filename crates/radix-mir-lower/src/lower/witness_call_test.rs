@@ -36,6 +36,7 @@ fn store_site() -> radix_hir::HirStoreSite {
 fn resolved_call(span: Span, witness: IndexId) -> radix_types::ResolvedGenericCall {
     radix_types::ResolvedGenericCall {
         call_span: span,
+        call_id: None,
         callee: Some(CALLEE),
         bindings: vec![radix_types::ResolvedGenericBinding {
             name: SIZE,
@@ -199,6 +200,7 @@ fn a_parameter_low_end_also_binds_at_the_call_site() {
         .resolved_generic_calls
         .push(radix_types::ResolvedGenericCall {
             call_span: span,
+            call_id: None,
             callee: Some(CALLEE),
             bindings: vec![
                 radix_types::ResolvedGenericBinding {

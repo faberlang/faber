@@ -4123,15 +4123,22 @@ pub(crate) fn validate_referential_integrity(
         Ok(())
     }
 
-    /// Check generic binding names and kind-tagged type/size witnesses.
+    /// Check generic binding names, kind-tagged type/size witnesses, and the
+    /// recorded call identity.
     ///
-    /// The optional callee identity, call span, binding order, and duplicate rows
-    /// are not checked here; empty bindings need no arena data.
+    /// A row's `call_id` must name a node of this artifact's HIR tree, so a row
+    /// cannot point at a call site the decoded unit does not contain. A row
+    /// without an id (written before ids were recorded) is skipped rather than
+    /// refused. The optional callee identity, call span, binding order, and
+    /// duplicate rows are not checked here; empty bindings need no arena data.
     fn validate_generic_calls(
         calls: &[radix_types::ResolvedGenericCall],
         checks: &IntegrityChecks<'_>,
     ) -> Result<(), HirArtifactError> {
         for row in calls {
+            if let Some(call_id) = row.call_id {
+                checks.check_hir(call_id)?;
+            }
             for binding in &row.bindings {
                 checks.check_symbol(binding.name)?;
                 match binding.witness {
