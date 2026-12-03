@@ -44,11 +44,12 @@ test "scan converts integer binders before the prefix sum" {
     assert result[[2]] ≡ 6.0
     assert result[[3]] ≡ 10.0
 
-    let tensor<i32, [4]> tie_even ← [16777217, 0, 0, 0] ↦ tensor<i32, [4]>
+    let tensor<i32, [4]> tie_even ← [16777217, 1, 0, 0] ↦ tensor<i32, [4]>
     let tensor<i32, [4]> tie_odd ← [16777219, 0, 0, 0] ↦ tensor<i32, [4]>
     let tensor<f32, [4]> even_result ← integer_prefixes(tie_even)
     let tensor<f32, [4]> odd_result ← integer_prefixes(tie_odd)
     assert even_result[[0]] ≡ 16777216.0
+    assert even_result[[1]] ≡ 16777216.0
     assert odd_result[[0]] ≡ 16777220.0
 }
 
