@@ -8,6 +8,7 @@ use radix_semantic::{
     FunctionFactTable, PassConfig, QualifiedIdentityTable, ResolvedUseIndex, capability::FunctionProvenanceTable,
 };
 use radix_target::Target;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// Lower one behavior case body through parse, semantic analysis, MIR lowering,
 /// and MIR validation, then hand the validated program to `inspect`. Requires an
@@ -133,6 +134,50 @@ fn range_head_sugar_latin_reference_case_prints_its_declared_stdout() {
         host.stdout_lines
     });
     assert_eq!(format!("{}\n", printed.join("\n")), oracle);
+}
+
+/// The English dynamic-lockstep reference case runs through the shared MIR
+/// interpreter and prints exactly the stdout its corpus oracle declares: each
+/// head calls its bound functions once per axis in source order, even on empty
+/// walks, and unproven dynamic heads zip to the shortest range.
+#[test]
+fn effectful_loop_bounds_prints_its_declared_stdout() {
+    let source = include_str!("../../../../corpus/reference/concept/range-head-sugar-en/effectful-loop-bounds.fab");
+    let (body, oracle) = source
+        .split_once("+++ faber\n")
+        .and_then(|(_, rest)| rest.split_once("\n+++ text stdout\n"))
+        .expect("case declares its Faber source and stdout");
+    let printed = with_lowered_case(body, "en", |validated| {
+        let mut host = radix_mir_interpreter::BufferHost::default();
+        radix_mir_interpreter::run_entry(validated, &mut host)
+            .unwrap_or_else(|errors| panic!("the effectful-loop-bounds case failed: {errors:?}"));
+        host.stdout_lines
+    });
+    assert_eq!(format!("{}\n", printed.join("\n")), oracle);
+}
+
+/// The invalid-step reduction concept case evaluates its entry expressions in
+/// source order (`bound`, then `step`) and aborts with the range-step trap
+/// before any reduction body member runs: the body's division would trap on
+/// its zero denominator first if the empty walk ever reached it.
+#[test]
+fn invalid_body_reduction_step_traps_before_any_body_member() {
+    let source =
+        include_str!("../../../../corpus/reference/concept/range-head-sugar-en/invalid-body-reduction-step.fab");
+    let (body, oracle) = source
+        .split_once("+++ faber\n")
+        .and_then(|(_, rest)| rest.split_once("\n+++ text stdout\n"))
+        .expect("case declares its Faber source and stdout");
+    let mut host = radix_mir_interpreter::BufferHost::default();
+    let outcome = with_lowered_case(body, "en", |validated| {
+        catch_unwind(AssertUnwindSafe(|| radix_mir_interpreter::run_entry(validated, &mut host)))
+    });
+    assert!(
+        outcome.is_err(),
+        "an invalid reduction step must trap before any body member, not return"
+    );
+    assert_eq!(format!("{}\n", host.stdout_lines.join("\n")), oracle);
+    assert_eq!(host.last_abort.as_deref(), Some(radix_runtime_contract::trap::text::RANGE_STEP));
 }
 
 #[test]

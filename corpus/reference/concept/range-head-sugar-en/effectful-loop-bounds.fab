@@ -121,6 +121,7 @@ high
 0 0
 0 1
 0 2
+high
 1 0
 1 1
 1 2
@@ -136,7 +137,6 @@ zero
 stride
 product zero walk
 zero
-low
 lockstep empty walk
 below
 stride
