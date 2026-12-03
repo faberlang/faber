@@ -1,12 +1,12 @@
 //! C tensor carrier operations for indexing and row-major iteration.
 //!
-//! The carrier owns a flat, shape-carrying heap buffer. Empty construction, element count,
+//! The carrier holds a shape-carrying buffer or a shared strided view. Empty construction, element count,
 //! rank and shape queries, full-coordinate reads and writes, checked `accipe`/`ponde`,
 //! `reple`, flatten, iteration, float-family elementwise arithmetic and rank-two matmul,
 //! integer-element arithmetic under the store-time range rule, unary float math and integer
 //! absolute value, elementwise extrema, materialized rank-two transpose and materialize, and
 //! the whole-tensor reductions `summa` (exact float and checked integer), `mean`, `norm`, and float extrema
-//! use that carrier. Immediately materialized reshapes also copy; other reshapes, all slices,
+//! use that carrier. Reshape and axis-zero slice share storage through strided views;
 //! integer extrema, axis reductions, and other tensor methods remain named refusals.
 
 use crate::Emitter;
@@ -1092,95 +1092,11 @@ impl Emitter<'_> {
         Ok(Operand::new(text, Value::Tensor(elem)).with_effect(effect))
     }
 
-    /// Fuse a reshape whose view is consumed immediately into its materialized copy.
-    fn tensor_materialized_reshape(
-        &mut self,
-        source: &HirExpression,
-        shape: &HirExpression,
-        elem: TensorElem,
-        dropped: bool,
-    ) -> Result<Operand, CodegenError> {
-        let tensor = self.expr(source)?;
-        if tensor.value != Value::Tensor(elem) {
-            return Err(unsupported("tensor receiver element family mismatch"));
-        }
-        let shape = self.expr(shape)?;
-        if shape.value != Value::List(Elem::Int) {
-            return Err(unsupported("tensor extents that are not an integer list"));
-        }
-        self.support.need(Helper::Tensor(elem.family()));
-        self.support.need(Helper::Trap);
-        let marker = elem.marker();
-        let src = format!("faber_t{}", self.temps);
-        self.temps += 1;
-        let dims = format!("faber_t{}", self.temps);
-        self.temps += 1;
-        let out = format!("faber_t{}", self.temps);
-        self.temps += 1;
-        let release = u8::from(is_fresh_tensor(source, self.names, self.types));
-        let trap = crate::trap::c_trap_lit(
-            radix_runtime_contract::tensor::ERR_FORMA_ELEMENT_COUNT,
-            radix_runtime_contract::trap::TrapKind::ProgramLogic,
-        );
-        let invalid_shape = crate::trap::c_trap_lit(
-            radix_runtime_contract::tensor::ERR_FORMA_RESHAPE_COUNT,
-            radix_runtime_contract::trap::TrapKind::ProgramLogic,
-        );
-        let overflow = crate::trap::c_trap_lit(
-            radix_runtime_contract::tensor::ERR_ELEMENT_COUNT_OVERFLOW,
-            radix_runtime_contract::trap::TrapKind::ProgramLogic,
-        );
-        let layout = crate::trap::c_trap_lit(
-            "tensor reshape requires a layout-preserving view",
-            radix_runtime_contract::trap::TrapKind::ProgramLogic,
-        );
-        let finish = if dropped {
-            format!("faber_tensor_{marker}_release(&{out}); (void)0;")
-        } else {
-            format!("{out};")
-        };
-        let text = format!(
-            "(__extension__ ({{ faber_tensor_{marker} {src} = ({}); \
-             faber_list_i64 *{dims} = ({}); \
-             if ({src}.storage == NULL) faber_trap(\"tensor reshape missing storage\"); \
-             for (int64_t axis = 0; axis < {dims}->len; ++axis) \
-                 if ({dims}->items[axis] < 0) {invalid_shape}; \
-             size_t count = 1; \
-             for (int64_t axis = 0; axis < {dims}->len; ++axis) {{ \
-                 uint64_t dimension = (uint64_t){dims}->items[axis]; \
-                 if ((uint64_t)(size_t)dimension != dimension || \
-                     (dimension != 0 && count > SIZE_MAX / (size_t)dimension)) {overflow}; \
-                 count *= (size_t)dimension; \
-             }} \
-             if (count != {src}.storage->data_length) {trap}; \
-             size_t stride = 1; \
-             for (int64_t axis = {dims}->len; axis > 0; --axis) {{ \
-                 uint64_t dimension = (uint64_t){dims}->items[axis - 1]; \
-                 if (dimension > PTRDIFF_MAX || \
-                     (dimension != 0 && stride > (size_t)PTRDIFF_MAX / (size_t)dimension)) {layout}; \
-                 stride *= (size_t)dimension; \
-             }} \
-             faber_tensor_{marker} {out} = faber_tensor_{marker}_from(\
-             (int64_t){src}.storage->data_length, {src}.storage->data, {dims}->len, {dims}->items); \
-             if ({release}u) {{ faber_tensor_{marker}_release(&{src}); }} {finish} }}))",
-            tensor.text, shape.text
-        );
-        Ok(Operand::new(
-            text,
-            if dropped {
-                Value::Void
-            } else {
-                Value::Tensor(elem)
-            },
-        )
-        .with_effect(tensor.effect || shape.effect))
-    }
-
     /// Lower the catalogued count, shape, `accipe`, `ponde`, `reple`, flatten, and rank-two transpose methods.
     /// Elementwise float math and integer absolute value are supported; the whole-tensor
     /// reductions `summa`, `mean`, `norm`, and float extrema lower through per-family helpers.
-    /// Materialize copies the dense carrier into independent storage. An immediately materialized
-    /// reshape is fused into a checked copy; escaping views and unsupported methods refuse.
+    /// Reshape shares storage via a checked view; materialize copies logical cells.
+    /// Axis-zero slice also creates a shared, strided view.
     pub(crate) fn tensor_method(
         &mut self,
         receiver: &HirExpression,
@@ -1217,46 +1133,6 @@ impl Emitter<'_> {
             .any(|arg| arg.name.is_some() || arg.spread || arg.marker.is_some())
         {
             return Err(not_yet("named, spread, or marked tensor method argument"));
-        }
-        // A view consumed immediately by materialize cannot escape: copy only after
-        // evaluating its shape, while retaining the refusal for observable aliases.
-        if matches!(
-            entry.mir_kind,
-            IntrinsicMirKind::Collection(MirCollectionOp::TensorMaterialize)
-        ) && args.is_empty()
-        {
-            if let HirExpressionKind::MethodCall(source, method, _, shape_args, _) = &receiver.kind
-            {
-                let is_reshape = source
-                    .ty
-                    .and_then(|ty| {
-                        radix_intrinsics::lookup_method_for_type_id(
-                            ty,
-                            self.types,
-                            self.names.resolve_symbol(*method),
-                            shape_args.len(),
-                        )
-                    })
-                    .is_some_and(|entry| {
-                        matches!(
-                            entry.mir_kind,
-                            IntrinsicMirKind::Collection(MirCollectionOp::TensorReshape)
-                        )
-                    });
-                if is_reshape
-                    && shape_args.len() == 1
-                    && shape_args[0].name.is_none()
-                    && !shape_args[0].spread
-                    && shape_args[0].marker.is_none()
-                {
-                    return self.tensor_materialized_reshape(
-                        source,
-                        &shape_args[0].expr,
-                        elem,
-                        result_dropped,
-                    );
-                }
-            }
         }
         let tensor = self.expr(receiver)?;
         if tensor.value != Value::Tensor(elem) {
@@ -1337,14 +1213,118 @@ impl Emitter<'_> {
                     Ok(Operand::new(text, Value::Tensor(elem)).with_effect(effect))
                 }
             }
-            // Both operations return storage-sharing views in the runner. A dense
-            // snapshot here would hide writes through the source or the view.
-            IntrinsicMirKind::Collection(MirCollectionOp::TensorReshape) => {
-                Err(not_yet("tensor reshape requires an aliasing view carrier"))
+            IntrinsicMirKind::Collection(MirCollectionOp::TensorReshape) if args.len() == 1 => {
+                let shape = self.expr(&args[0].expr)?;
+                if shape.value != Value::List(Elem::Int) {
+                    return Err(unsupported("tensor extents that are not an integer list"));
+                }
+                let marker = elem.marker();
+                let source = format!("faber_t{}", self.temps);
+                self.temps += 1;
+                let dims = format!("faber_t{}", self.temps);
+                self.temps += 1;
+                let out = format!("faber_t{}", self.temps);
+                self.temps += 1;
+                let release = u8::from(is_fresh_tensor(receiver, self.names, self.types));
+                let finish = if result_dropped {
+                    format!("faber_tensor_{marker}_release(&{out}); (void)0;")
+                } else {
+                    format!("{out};")
+                };
+                Ok(Operand::new(
+                    format!(
+                        "(__extension__ ({{ faber_tensor_{marker} {source} = ({}); \
+                         faber_list_i64 *{dims} = ({}); \
+                         faber_tensor_{marker} {out} = faber_tensor_{marker}_reshape_view(\
+                             {source}, {dims}->len, {dims}->items); \
+                         if ({release}u) faber_tensor_{marker}_release(&{source}); {finish} }}))",
+                        tensor.text, shape.text
+                    ),
+                    if result_dropped {
+                        Value::Void
+                    } else {
+                        Value::Tensor(elem)
+                    },
+                )
+                .with_effect(tensor.effect || shape.effect))
             }
-            IntrinsicMirKind::Collection(MirCollectionOp::TensorSlice) => {
-                Err(not_yet("tensor slice requires an aliasing view carrier"))
+            IntrinsicMirKind::Collection(MirCollectionOp::TensorReshape) => Err(not_yet(
+                "tensor reshape signature outside the C carrier subset",
+            )),
+            IntrinsicMirKind::Collection(MirCollectionOp::TensorSlice)
+                if (2..=3).contains(&args.len()) =>
+            {
+                let mut bounds = Vec::new();
+                for arg in args {
+                    let value = self.expr(&arg.expr)?;
+                    if value.value == Value::Exact {
+                        return Err(not_yet("tensor slice wide integer bounds"));
+                    }
+                    if value.value != Value::Int {
+                        return Err(unsupported("tensor slice bound that is not an integer"));
+                    }
+                    bounds.push(value);
+                }
+                self.support.need(Helper::Join);
+                self.support.need(Helper::IntText);
+                let marker = elem.marker();
+                let source = format!("faber_t{}", self.temps);
+                self.temps += 1;
+                let start = format!("faber_w{}", self.temps);
+                self.temps += 1;
+                let end = format!("faber_w{}", self.temps);
+                self.temps += 1;
+                let step = format!("faber_w{}", self.temps);
+                self.temps += 1;
+                let len = format!("faber_w{}", self.temps);
+                self.temps += 1;
+                let out = format!("faber_t{}", self.temps);
+                self.temps += 1;
+                let opening = self.text_literal("slice_out_of_range ")?;
+                let space = self.text_literal(" ")?;
+                let payload = format!(
+                    "faber_join(faber_a, 6, {opening}, faber_int_text(faber_a, {start}), {space}, faber_int_text(faber_a, {end}), {space}, faber_int_text(faber_a, {len}))"
+                );
+                let route = self.fault_route(&payload);
+                let release = u8::from(is_fresh_tensor(receiver, self.names, self.types));
+                let finish = if result_dropped {
+                    format!("faber_tensor_{marker}_release(&{out}); (void)0;")
+                } else {
+                    format!("{out};")
+                };
+                let step_expr = bounds.get(2).map_or("1", |v| v.text.as_str());
+                let negative_step = "expected non-negative integer index";
+                let text = format!(
+                    "(__extension__ ({{ faber_tensor_{marker} {source} = ({}); \
+                     int64_t {start} = (int64_t)({}); int64_t {end} = (int64_t)({}); \
+                     int64_t {step} = (int64_t)({step_expr}); \
+                     if ({source}.storage == NULL) faber_trap(\"tensor slice missing storage\"); \
+                     if ({step} < 0) faber_trap(\"{negative_step}\"); \
+                     if ({step} == 0) faber_trap(\"tensor slice step must be positive\"); \
+                     int64_t {len} = {source}.storage->rank == 0 ? 0 : {source}.storage->shape[0]; \
+                     faber_tensor_{marker} {out} = {{ NULL }}; \
+                     if (!({start} >= 0 && {start} <= {end} && {end} <= {len})) {{ \
+                         if ({release}u) faber_tensor_{marker}_release(&{source}); {route} \
+                     }} else {{ \
+                         if ({source}.storage->rank == 0) faber_trap(\"tensor slice requires rank at least one\"); \
+                         {out} = faber_tensor_{marker}_slice_view({source}, (size_t){start}, (size_t){end}, (size_t){step}); \
+                         if ({release}u) faber_tensor_{marker}_release(&{source}); \
+                     }} {finish} }}))",
+                    tensor.text, bounds[0].text, bounds[1].text
+                );
+                Ok(Operand::new(
+                    text,
+                    if result_dropped {
+                        Value::Void
+                    } else {
+                        Value::Tensor(elem)
+                    },
+                )
+                .with_effect(true))
             }
+            IntrinsicMirKind::Collection(MirCollectionOp::TensorSlice) => Err(not_yet(
+                "tensor slice signature outside the C carrier subset",
+            )),
             IntrinsicMirKind::Collection(MirCollectionOp::TensorMaterialize) if args.is_empty() => {
                 let marker = elem.marker();
                 let source = format!("faber_t{}", self.temps);
@@ -2895,7 +2875,8 @@ impl Emitter<'_> {
                 "{prelude}{{ size_t {offset}; {cell} {logged} = ({cell})({item}); \
                  if (!faber_tensor_{}_offset({tensor}, {rank}, {indices}, &{offset}) || \
                  {offset} >= ({tensor}).storage->data_length) faber_trap(\"tensor set invalid index\"); \
-                 faber_lane_log_write(log, {ordinal}, {offset}, sizeof {logged}, &{logged}); }}",
+                 faber_lane_log_write(log, {ordinal}, (size_t)(faber_tensor_{}_cell(({tensor}).storage, {offset}) - ({tensor}).storage->data), sizeof {logged}, &{logged}); }}",
+                elem.marker(),
                 elem.marker(),
                 item = item.text
             ));
@@ -3435,6 +3416,8 @@ pub(crate) fn is_fresh_tensor(
                         entry.mir_kind,
                         IntrinsicMirKind::Collection(
                             MirCollectionOp::TensorTranspose
+                                | MirCollectionOp::TensorReshape
+                                | MirCollectionOp::TensorSlice
                                 | MirCollectionOp::TensorMaterialize
                                 | MirCollectionOp::TensorMath(_)
                         )

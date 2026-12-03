@@ -320,6 +320,98 @@
         result.storage = view;                                                        \
         return result;                                                                \
     }                                                                                 \
+    /* Reshape shares storage; unchanged shapes preserve even strided layouts. */       \
+    FABER_TENSOR_INLINE faber_tensor_##NAME faber_tensor_##NAME##_reshape_view(      \
+        faber_tensor_##NAME source, int64_t rank, const int64_t *shape) {             \
+        faber_tensor_##NAME##_storage *s = source.storage;                            \
+        size_t count, axis, stride = 1;                                               \
+        size_t *strides;                                                              \
+        bool same;                                                                    \
+        faber_tensor_##NAME result;                                                   \
+        if (s == NULL) faber_trap("tensor reshape missing storage");                \
+        if (rank < 0 || (rank > 0 && shape == NULL))                                 \
+            faber_trap("tensor reshape element count mismatch");                    \
+        for (axis = 0; axis < (size_t)rank; axis++)                                  \
+            if (shape[axis] < 0) faber_trap("tensor reshape element count mismatch"); \
+        count = faber_tensor_##NAME##_shape_count(rank, shape);                        \
+        if (count != s->length) faber_trap("tensor reshape element count mismatch"); \
+        if ((size_t)rank > SIZE_MAX / sizeof(size_t))                                \
+            faber_trap("tensor reshape requires a layout-preserving view");          \
+        same = (size_t)rank == s->rank;                                               \
+        for (axis = 0; same && axis < s->rank; axis++)                               \
+            if (shape[axis] != s->shape[axis]) same = false;                          \
+        if (!same && s->strides != NULL && s->length != 0) {                         \
+            for (axis = s->rank; axis > 0; axis--) {                                 \
+                size_t i = axis - 1, dimension = (size_t)s->shape[i];                \
+                if ((dimension > 1 && s->strides[i] != stride) ||                   \
+                    (dimension != 0 && stride > (size_t)PTRDIFF_MAX / dimension))    \
+                    faber_trap("tensor reshape requires a layout-preserving view");  \
+                stride *= dimension;                                                  \
+            }                                                                         \
+        }                                                                             \
+        strides = rank == 0 ? NULL : malloc((size_t)rank * sizeof *strides);          \
+        if (rank != 0 && strides == NULL) faber_trap("out of memory");              \
+        stride = 1;                                                                   \
+        for (axis = (size_t)rank; axis > 0; axis--) {                                \
+            size_t i = axis - 1, dimension = (size_t)shape[i];                       \
+            strides[i] = same && s->strides != NULL ? s->strides[i] : stride;      \
+            if ((!same || s->strides == NULL) && dimension != 0 &&                  \
+                stride > (size_t)PTRDIFF_MAX / dimension)                            \
+                faber_trap("tensor reshape requires a layout-preserving view");      \
+            if (!same || s->strides == NULL) stride *= dimension;                    \
+        }                                                                             \
+        result = faber_tensor_##NAME##_view_from(source, rank, shape, strides,         \
+                                                   s->offset);                        \
+        free(strides);                                                                \
+        return result;                                                                \
+    }                                                                                 \
+    /* Build a validated axis-zero view; callers validate bounds and positive step. */ \
+    FABER_TENSOR_INLINE faber_tensor_##NAME faber_tensor_##NAME##_slice_view(        \
+        faber_tensor_##NAME source, size_t start, size_t end, size_t step) {          \
+        faber_tensor_##NAME##_storage *s = source.storage;                            \
+        int64_t *shape;                                                               \
+        size_t *strides, axis, stride = 1, length, offset;                            \
+        faber_tensor_##NAME result;                                                   \
+        if (s == NULL || s->rank == 0) faber_trap("tensor slice requires rank at least one"); \
+        if (step == 0) faber_trap("tensor slice step must be positive");            \
+        if (start > end || end > (size_t)s->shape[0])                                \
+            faber_trap("tensor slice invalid bounds");                               \
+        if (s->rank > SIZE_MAX / sizeof(size_t) ||                                   \
+            s->rank > SIZE_MAX / sizeof(int64_t)) faber_trap("tensor slice shape overflow"); \
+        shape = malloc(s->rank * sizeof *shape);                                       \
+        strides = malloc(s->rank * sizeof *strides);                                 \
+        if (shape == NULL || strides == NULL) {                                      \
+            free(shape); free(strides); faber_trap("out of memory");                 \
+        }                                                                             \
+        memcpy(shape, s->shape, s->rank * sizeof *shape);                             \
+        for (axis = s->rank; axis > 0; axis--) {                                     \
+            size_t i = axis - 1, dimension = (size_t)s->shape[i];                    \
+            strides[i] = s->strides == NULL ? stride : s->strides[i];                \
+            if (s->strides == NULL) {                                                 \
+                if (dimension != 0 && stride > (size_t)PTRDIFF_MAX / dimension)      \
+                    faber_trap("tensor slice stride overflow");                     \
+                stride *= dimension;                                                  \
+            }                                                                         \
+        }                                                                             \
+        if (start != end && end - start > SIZE_MAX - (step - 1))                    \
+            faber_trap("tensor slice shape overflow");                              \
+        length = (end - start) / step + ((end - start) % step != 0);                 \
+        shape[0] = (int64_t)length;                                                   \
+        offset = s->offset;                                                           \
+        if (length != 0) {                                                            \
+            if (start != 0 && strides[0] > ((size_t)PTRDIFF_MAX - offset) / start)  \
+                faber_trap("tensor slice offset overflow");                         \
+            offset += start * strides[0];                                             \
+        }                                                                             \
+        if (step > (size_t)PTRDIFF_MAX ||                                            \
+            (step != 0 && strides[0] > (size_t)PTRDIFF_MAX / step))                 \
+            faber_trap("tensor slice stride overflow");                             \
+        strides[0] *= step;                                                          \
+        result = faber_tensor_##NAME##_view_from(source, (int64_t)s->rank, shape,     \
+                                                   strides, offset);                  \
+        free(shape); free(strides);                                                   \
+        return result;                                                                \
+    }                                                                                 \
     FABER_TENSOR_INLINE void faber_tensor_##NAME##_release(                           \
         faber_tensor_##NAME *tensor) {                                                \
         if (tensor != NULL && tensor->storage != NULL) {                             \
@@ -622,9 +714,17 @@
                     dst.storage->rank * sizeof(int64_t)) != 0)) {                     \
             faber_trap("tensor copy into shape mismatch");                            \
         }                                                                             \
-        if (dst.storage->data != src.storage->data) {                                 \
-            memmove(dst.storage->data, src.storage->data,                             \
-                dst.storage->length * sizeof(ELEM));                                  \
+        {                                                                             \
+            size_t index, count = dst.storage->length;                                 \
+            ELEM *snapshot;                                                           \
+            if (count > SIZE_MAX / sizeof(ELEM)) faber_trap("tensor element count overflow"); \
+            snapshot = count == 0 ? NULL : malloc(count * sizeof(ELEM));              \
+            if (count != 0 && snapshot == NULL) faber_trap("out of memory");          \
+            for (index = 0; index < count; index++)                                  \
+                snapshot[index] = *faber_tensor_##NAME##_cell(src.storage, index);    \
+            for (index = 0; index < count; index++)                                  \
+                *faber_tensor_##NAME##_cell(dst.storage, index) = snapshot[index];    \
+            free(snapshot);                                                           \
         }                                                                             \
         if ((release & 1u) != 0) {                                                    \
             faber_tensor_##NAME##_release(&src);                                      \

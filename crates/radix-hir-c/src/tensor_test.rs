@@ -1822,36 +1822,6 @@ fn vector_methods_outside_norm_and_length_keep_their_refusal() {
 }
 
 #[test]
-fn tensor_view_methods_refuse_observable_aliases() {
-    for (name, expression, view_type, refusal) in [
-        (
-            "reshape",
-            "value.reshape([1, 2])",
-            "tf32[1, 2]",
-            "tensor reshape requires an aliasing view carrier",
-        ),
-        (
-            "slice",
-            "value.slice(0, 1)",
-            "tf32[1, 1]",
-            "tensor slice requires an aliasing view carrier",
-        ),
-        (
-            "slice_step",
-            "value.slice(0, 2, 2)",
-            "tf32[1, 1]",
-            "tensor slice requires an aliasing view carrier",
-        ),
-    ] {
-        let source = format!(
-            "main {{\n    mut tf32[2, 1] value ← empty\n    let {view_type} view ← {expression}\n    value.fill(7.0)\n    print view.materialize().flatten()\n}}"
-        );
-        let issue = rejected_construct(&format!("tensor_{name}_view.fab"), &source);
-        assert!(issue.contains(refusal), "{name}: {issue}");
-    }
-}
-
-#[test]
 fn tensor_flatten_and_materialize_gather_logical_cells() {
     let body = "main {
     let tf32[2] value ← [2.0, 7.0] ↦ tf32[2]
@@ -1994,7 +1964,7 @@ fn tensor_materialized_reshape_copies_and_checks_count() {
     let tf32[3] copied ← value.reshape(dims).materialize()
     print copied.flatten()
 }";
-    assert!(run_c_failure(body).contains("tensor forma element count mismatch"));
+    assert!(run_c_failure(body).contains(radix_runtime_contract::tensor::ERR_FORMA_ELEMENT_COUNT));
 }
 
 #[test]
@@ -2033,7 +2003,7 @@ main {
     let list<int> dims ← [3]
     value.reshape(dims).materialize()
 }";
-    assert!(run_c_failure(body).contains("tensor forma element count mismatch"));
+    assert!(run_c_failure(body).contains(radix_runtime_contract::tensor::ERR_FORMA_ELEMENT_COUNT));
 }
 
 #[test]
@@ -2173,4 +2143,308 @@ int main(void) {{
             );
         }
     }
+}
+
+#[test]
+fn tensor_runtime_slice_view_shares_strided_rows_and_empty_offset() {
+    let code = r#"
+#include "faber.h"
+FABER_TENSOR(i64, int64_t)
+int main(void) {
+    int64_t shape[] = {4, 2}, values[] = {0, 1, 2, 3, 4, 5, 6, 7};
+    faber_tensor_i64 source = faber_tensor_i64_from(8, values, 2, shape);
+    faber_tensor_i64 view = faber_tensor_i64_slice_view(source, 1, 4, 2);
+    faber_tensor_i64 empty = faber_tensor_i64_slice_view(view, 2, 2, 1);
+    int64_t index[] = {1, 0};
+    faber_tensor_i64_set(view, 2, index, 42);
+    printf("%" PRId64 " %" PRId64 " %" PRId64 "\n",
+        faber_tensor_i64_flat_at(view, 0), faber_tensor_i64_flat_at(source, 6),
+        faber_tensor_i64_length(empty));
+    faber_tensor_i64_release(&source);
+    faber_tensor_i64_release(&view);
+    faber_tensor_i64_release(&empty);
+    return 0;
+}
+"#;
+    assert_eq!(run_c_code(code), "2 42 0\n");
+}
+
+#[test]
+fn tensor_runtime_slice_view_rejects_zero_step_and_bad_bounds() {
+    for (start, end, step, message) in [
+        (0, 1, 0, "tensor slice step must be positive"),
+        (0, 3, 1, "tensor slice invalid bounds"),
+    ] {
+        let code = format!(
+            r#"
+#include "faber.h"
+FABER_TENSOR(i64, int64_t)
+int main(void) {{
+    int64_t shape[] = {{2}}, values[] = {{1, 2}};
+    faber_tensor_i64 source = faber_tensor_i64_from(2, values, 1, shape);
+    (void)faber_tensor_i64_slice_view(source, {start}, {end}, {step});
+    return 0;
+}}
+"#
+        );
+        let output = crate::test_support::run_c_output(&code);
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains(message));
+    }
+}
+
+#[test]
+fn tensor_runtime_reshape_view_preserves_aliases_and_strides() {
+    let code = r#"
+#include "faber.h"
+FABER_TENSOR(i64, int64_t)
+int main(void) {
+    int64_t shape[] = {4}, values[] = {0, 1, 2, 3}, two[] = {2}, matrix[] = {2, 1};
+    faber_tensor_i64 source = faber_tensor_i64_from(4, values, 1, shape);
+    faber_tensor_i64 slice = faber_tensor_i64_slice_view(source, 0, 4, 2);
+    faber_tensor_i64 same = faber_tensor_i64_reshape_view(slice, 1, two);
+    int64_t index[] = {1};
+    faber_tensor_i64_set(same, 1, index, 9);
+    faber_tensor_i64 contiguous = faber_tensor_i64_slice_view(source, 1, 3, 1);
+    faber_tensor_i64 reshaped = faber_tensor_i64_reshape_view(contiguous, 2, matrix);
+    faber_tensor_i64_release(&source);
+    printf("%" PRId64 " %" PRId64 " %" PRId64 "\n", faber_tensor_i64_flat_at(same, 1),
+        faber_tensor_i64_flat_at(reshaped, 0), faber_tensor_i64_flat_at(reshaped, 1));
+    faber_tensor_i64_release(&same); faber_tensor_i64_release(&slice);
+    faber_tensor_i64_release(&contiguous); faber_tensor_i64_release(&reshaped);
+    return 0;
+}
+"#;
+    assert_eq!(run_c_code(code), "9 1 9\n");
+}
+
+#[test]
+fn tensor_runtime_reshape_view_rejects_noncontiguous_changed_shape() {
+    let code = r#"
+#include "faber.h"
+FABER_TENSOR(i64, int64_t)
+int main(void) {
+    int64_t shape[] = {4}, values[] = {0, 1, 2, 3}, target[] = {2, 1};
+    faber_tensor_i64 source = faber_tensor_i64_from(4, values, 1, shape);
+    faber_tensor_i64 slice = faber_tensor_i64_slice_view(source, 0, 4, 2);
+    (void)faber_tensor_i64_reshape_view(slice, 2, target);
+    return 0;
+}
+"#;
+    let output = crate::test_support::run_c_output(code);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("tensor reshape requires a layout-preserving view")
+    );
+}
+
+#[test]
+fn tensor_reshape_view_aliases_in_both_directions() {
+    let body = "main {
+    mut tf32[2] value ← [1.0, 2.0] ↦ tensor<f32, [2]>
+    let tf32[1, 2] view ← value.reshape([1, 2])
+    value.fill(7.0)
+    print view.materialize().flatten()
+    view.fill(9.0)
+    print value.flatten()
+}";
+    assert_eq!(crate::test_support::run_c(body), "[7.0, 7.0]\n[9.0, 9.0]\n");
+}
+
+#[test]
+fn tensor_slice_view_aliases_and_materializes() {
+    let body = "main {
+    mut tf32[4] value ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    let tf32[2] view ← value.slice(0, 4, 2)
+    print view.materialize().flatten()
+    value.fill(7.0)
+    print view.flatten()
+    view.fill(9.0)
+    print value.flatten()
+}";
+    assert_eq!(
+        crate::test_support::run_c(body),
+        "[1.0, 3.0]\n[7.0, 7.0]\n[9.0, 7.0, 9.0, 7.0]\n"
+    );
+}
+
+#[test]
+fn tensor_slice_views_get_and_reshape_layout() {
+    let body = "main {
+    let tf32[4] value ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    let tf32[2] view ← value.slice(0, 4, 2)
+    print view.get([1])
+    print view.reshape([2]).materialize().flatten()
+    let tf32[2] mapped ← view + 1.0
+    print mapped.flatten()
+    let tf64[2] converted ← view ↦ tensor<f64, [2]>
+    print converted.flatten()
+}";
+    assert_eq!(
+        crate::test_support::run_c(body),
+        "3.0\n[1.0, 3.0]\n[2.0, 4.0]\n[1.0, 3.0]\n"
+    );
+    let body = "main {
+    let tf32[4] value ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    let tf32[2] view ← value.slice(0, 4, 2)
+    print view.reshape([1, 2]).materialize().flatten()
+}";
+    assert!(run_c_failure(body).contains("tensor reshape requires a layout-preserving view"));
+}
+
+#[test]
+fn tensor_slice_view_traps_invalid_step() {
+    for (step, message) in [
+        (-1, "expected non-negative integer index"),
+        (0, "tensor slice step must be positive"),
+    ] {
+        let body = format!(
+            "main {{\n    let tf32[2] value ← [1.0, 2.0] ↦ tensor<f32, [2]>\n    let int step ← {step}\n    value.slice(0, 2, step)\n}}"
+        );
+        assert!(run_c_failure(&body).contains(message));
+    }
+}
+
+#[test]
+fn tensor_slice_invalid_step_precedes_catchable_bounds_fault() {
+    let source = include_str!(
+        "../../../corpus/behavior/tensor/tensor-slice-out-of-range-reaches-catch/main.fab"
+    );
+    for (step, message) in [
+        (-1, "expected non-negative integer index"),
+        (0, "tensor slice step must be positive"),
+    ] {
+        let source = source.replace("grid.sectio(0, 5)", &format!("grid.sectio(0, 5, {step})"));
+        let code = crate::test_support::program("tensor_slice_step_fault.fab", &source);
+        let output = crate::test_support::run_c_output(&code);
+        assert!(
+            !output.status.success(),
+            "bounds fault was caught instead of trapping"
+        );
+        assert!(String::from_utf8_lossy(&output.stderr).contains(message));
+        assert!(output.stdout.is_empty());
+    }
+}
+
+#[test]
+fn tensor_slice_view_bounds_route_to_catch() {
+    let source = include_str!(
+        "../../../corpus/behavior/tensor/tensor-slice-out-of-range-reaches-catch/main.fab"
+    );
+    let code = crate::test_support::program("tensor_slice_fault.fab", source);
+    assert_eq!(run_c_code(&code), "slice_out_of_range 0 5 2\n");
+}
+
+#[test]
+fn tensor_shape_fixture_runs_on_c() {
+    let source =
+        include_str!("../../../corpus/behavior/tensor/runner-runs-tensor-shape-fixture/main.fab");
+    let code = crate::test_support::program("tensor_shape_fixture.fab", source);
+    assert_eq!(run_c_code(&code), "6\n[2, 3]\n6\n9.0\n3\n");
+}
+
+#[test]
+fn tensor_slice_dropped_view_releases_owner_reference() {
+    let body = "main {
+    let tf32[2] value ← [1.0, 2.0] ↦ tensor<f32, [2]>
+    value.slice(0, 1)
+    value.reshape([1, 2])
+    print value.flatten()
+}";
+    let code = crate::test_support::emitted(body);
+    assert!(
+        code.contains("faber_tensor_f32_release(&faber_discarded_math)"),
+        "{code}"
+    );
+    assert_eq!(run_c_code(&code), "[1.0, 2.0]\n");
+}
+
+#[test]
+fn tensor_slice_copy_into_reads_logical_cells() {
+    let body = "main {
+    let tf32[4] source ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    let tf32[2] view ← source.slice(0, 4, 2)
+    mut tf32[2] target ← empty
+    target ⇇ view
+    print target.flatten()
+}";
+    assert_eq!(crate::test_support::run_c(body), "[1.0, 3.0]\n");
+}
+
+#[test]
+fn tensor_runtime_copy_into_snapshots_overlapping_views() {
+    let code = r#"
+#include "faber.h"
+FABER_TENSOR(i64, int64_t)
+FABER_TENSOR_COPY(i64, int64_t)
+int main(void) {
+    int64_t shape[] = {4}, values[] = {1, 2, 3, 4};
+    faber_tensor_i64 source = faber_tensor_i64_from(4, values, 1, shape);
+    faber_tensor_i64 a = faber_tensor_i64_slice_view(source, 0, 3, 1);
+    faber_tensor_i64 b = faber_tensor_i64_slice_view(source, 1, 4, 1);
+    faber_tensor_i64_copy_into(b, a, 0);
+    printf("%" PRId64 " %" PRId64 " %" PRId64 " %" PRId64 "\n",
+        faber_tensor_i64_flat_at(source, 0), faber_tensor_i64_flat_at(source, 1),
+        faber_tensor_i64_flat_at(source, 2), faber_tensor_i64_flat_at(source, 3));
+    faber_tensor_i64_release(&a); faber_tensor_i64_release(&b);
+    faber_tensor_i64_release(&source);
+    return 0;
+}
+"#;
+    assert_eq!(run_c_code(code), "1 1 2 3\n");
+}
+
+#[test]
+fn tensor_lane_writes_still_commit() {
+    let body = "@ public
+kernel lanes(mut tensor<f32, [2]> out) → void {
+    for from out at [i] thread lane let x { out[[i]] ← x + 1.0 }
+}
+main {
+    mut tf32[2] out ← [1.0, 2.0] ↦ tensor<f32, [2]>
+    lanes(mut out)
+    print out.flatten()
+}";
+    let code = crate::test_support::emitted(body);
+    assert!(code.contains("faber_tensor_f32_cell("), "{code}");
+    assert_eq!(run_c_code(&code), "[2.0, 3.0]\n");
+}
+
+#[test]
+fn tensor_slice_evaluates_receiver_and_arguments_in_order() {
+    let body = "fn step() → int {
+    print 1
+    return 1
+}
+fn source() → tf32[2] {
+    print 2
+    return [1.0, 2.0] ↦ tensor<f32, [2]>
+}
+fn bound() → int {
+    print 3
+    return 0
+}
+main {
+    print source().slice(bound(), 2, step()).materialize().flatten()
+}";
+    assert_eq!(crate::test_support::run_c(body), "2\n3\n1\n[1.0, 2.0]\n");
+}
+
+#[test]
+fn tensor_slice_rank_zero_traps() {
+    let code = r#"
+#include "faber.h"
+FABER_TENSOR(i64, int64_t)
+int main(void) {
+    faber_tensor_i64 source = faber_tensor_i64_empty();
+    (void)faber_tensor_i64_slice_view(source, 0, 0, 1);
+    return 0;
+}
+"#;
+    let output = crate::test_support::run_c_output(code);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("tensor slice requires rank at least one")
+    );
 }

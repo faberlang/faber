@@ -793,6 +793,8 @@ impl Emitter<'_> {
                     entry.mir_kind,
                     radix_intrinsics::IntrinsicMirKind::Collection(
                         radix_types::MirCollectionOp::TensorMath(_)
+                            | radix_types::MirCollectionOp::TensorReshape
+                            | radix_types::MirCollectionOp::TensorSlice
                     )
                 )
             })
