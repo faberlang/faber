@@ -3210,6 +3210,28 @@ fn wrapping_u64_splitmix_round_corpus_case_is_admitted() {
 }
 
 #[test]
+fn wide_integer_corpus_cases_analyze_for_clif() {
+    for case in [
+        include_str!(
+            "../../../../corpus/behavior/kernel-wide-integer/wrapping-u64-splitmix-round-is-ring-arithmetic/main.fab"
+        ),
+        include_str!(
+            "../../../../corpus/behavior/kernel-wide-integer/u64-product-beyond-i64-computes-in-ulong-lanes/main.fab"
+        ),
+    ] {
+        let source = case.split_once("+++ faber\n").unwrap().1;
+        let source = source.split_once("+++ text stdout").unwrap().0;
+        let mut config = PassConfig::for_target(Target::MirClif);
+        config.locale_pack = Some(
+            LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+                .expect("load English locale pack"),
+        );
+        let fixture = analyze_source_with_config(source, config);
+        assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
+    }
+}
+
+#[test]
 fn size_generic_lane_hash_proves_its_thread_lane_extent() {
     let case = include_str!("../../../../corpus/reference/kernel/wrapping-u32-lane-hash.fab");
     let faber = case
