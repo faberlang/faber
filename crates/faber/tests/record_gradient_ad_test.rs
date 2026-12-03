@@ -49,4 +49,32 @@ fn sparse_record_gradient_refuses_with_package_envelope() {
         stderr.lines().any(|line| line.starts_with("error[E0470]")),
         "{stderr}"
     );
+
+    // The CLI renders the package envelope, not its structured arguments.
+    // Inspect the same fixture at the production AIR preparation boundary.
+    let source = std::fs::read_to_string(case("sparse-record-gradient-rejects"))
+        .expect("read sparse corpus case");
+    let session = radix::module::driver::Session::new(
+        radix::module::driver::Config::default()
+            .with_target(radix::module::codegen::Target::MirClif),
+    );
+    let mut analysis = radix::module::driver::analyze_source(
+        &session,
+        "main.fab",
+        &source,
+        radix::module::driver::AnalyzeRequest::default(),
+    )
+    .expect("sparse fixture must reach backward preparation");
+    let error = match radix::module::driver::prepare_air_backward_bundle(&mut analysis) {
+        Err(error) => error,
+        Ok(_) => panic!("sparse record gradient must be refused"),
+    };
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|arg| arg.name == "issue" && arg.value == "record_gradient_sparse_unsettled"),
+        "unexpected structured arguments: {:?}",
+        error.args
+    );
 }

@@ -405,3 +405,40 @@ fn lookup(list<f32> a, int i, int k, int q) → f32 {{
         }
     }
 }
+
+#[test]
+fn sparse_record_fixture_refuses_with_structured_issue() {
+    use crate::driver::{Config, Session, prepare_air_backward_bundle};
+    let source = include_str!("../../../../corpus/behavior/ad-record-gradient/sparse-record-gradient-rejects/main.fab");
+    let session = Session::new(Config::default().with_target(Target::MirClif));
+    let mut analysis = analyze_source(&session, "main.fab", source, AnalyzeRequest::default())
+        .expect("sparse fixture must reach backward preparation");
+    let error = match prepare_air_backward_bundle(&mut analysis) {
+        Err(error) => error,
+        Ok(_) => panic!("sparse record gradient must be refused"),
+    };
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|arg| arg.name == "issue" && arg.value == "record_gradient_sparse_unsettled"),
+        "unexpected structured arguments: {:?}",
+        error.args
+    );
+}
+
+#[test]
+fn dense_record_fixture_reaches_backward_preparation() {
+    use crate::driver::{Config, Session, prepare_air_backward_bundle};
+    let source = include_str!(
+        "../../../../corpus/behavior/ad-record-gradient/record-backward-forwards-non-tensor-fields/main.fab"
+    );
+    let session = Session::new(Config::default().with_target(Target::MirClif));
+    let mut analysis =
+        analyze_source(&session, "main.fab", source, AnalyzeRequest::default()).expect("dense fixture must analyze");
+    match prepare_air_backward_bundle(&mut analysis) {
+        Ok(Some(_)) => {}
+        Ok(None) => panic!("dense fixture must prepare a backward bundle"),
+        Err(error) => panic!("dense fixture refused: {}", error.message),
+    }
+}
