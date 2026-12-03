@@ -76,6 +76,28 @@ fn every_family_word_is_a_prefix() {
 }
 
 #[test]
+fn renamed_math_prefix_keys_are_the_standard_names() {
+    for key in ["exp", "ln", "abs"] {
+        assert!(
+            radix_lexer::MATH_PREFIX_KEYS.contains(&key),
+            "{key} must be a math prefix key"
+        );
+    }
+    for retired in [
+        "radix_cubica",
+        "exponentia",
+        "logarithmus",
+        "logarithmus_decimalis",
+        "absolutum",
+    ] {
+        assert!(
+            !radix_lexer::MATH_PREFIX_KEYS.contains(&retired),
+            "retired identity {retired} must not be a math prefix key"
+        );
+    }
+}
+
+#[test]
 fn math_word_binds_like_unary_minus() {
     let result = parse_source("sin x * y");
     assert!(result.errors.is_empty(), "{:?}", result.errors);
