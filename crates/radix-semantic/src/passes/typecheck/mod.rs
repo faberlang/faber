@@ -856,9 +856,16 @@ pub(crate) struct TypeChecker<'a> {
 
     /// Field-path narrowing facts in force for the current branch body:
     /// (base binding, root-to-leaf path) -> narrowed type. Inserted
-    /// by `check_block_with_refinement`, removed at block exit; joins and the
-    /// implicit fallthrough never carry them.
+    /// by `check_block_with_refinement`, removed at block exit. Persistent
+    /// post-guard facts live separately in `persistent_field_facts`.
     pub(crate) field_facts: FxHashMap<(DefId, Vec<Symbol>), TypeId>,
+
+    /// Field-path narrowing facts armed by a diverging guard's fallthrough:
+    /// (base binding, root-to-leaf path) -> narrowed type. Only immutable
+    /// fields rooted at immutable bindings are armed; any call or store into
+    /// the root ends them, and block exit drops facts armed inside while
+    /// keeping the kills made inside.
+    pub(crate) persistent_field_facts: FxHashMap<(DefId, Vec<Symbol>), TypeId>,
 
     /// Integer interval facts in force at the current point, with the mutation
     /// versions of the sources their bounds name. Snapshotted,
@@ -1234,6 +1241,7 @@ impl<'a> TypeChecker<'a> {
             error_type,
             flow_bases: FxHashMap::default(),
             field_facts: FxHashMap::default(),
+            persistent_field_facts: FxHashMap::default(),
             range_flow: flow_range::RangeFlow::default(),
             ad_routes: FxHashMap::default(),
             other_module_structs: FxHashSet::default(),
@@ -2025,6 +2033,9 @@ mod member_privacy_test;
 #[cfg(test)]
 #[path = "optional_into_plain_test.rs"]
 mod optional_into_plain_test;
+#[cfg(test)]
+#[path = "persistent_field_guard_test.rs"]
+mod persistent_field_guard_test;
 
 #[cfg(test)]
 #[path = "numeric_value_equality_test.rs"]

@@ -315,7 +315,13 @@ impl TypeChecker<'_> {
         // as stable (such as immutable scalar bindings and tensor extents), then restore the
         // outer snapshot after checking the deferred body.
         let ranges_outside = self.range_flow.snapshot();
+        // The body runs when the closure is called, not here: a persistent
+        // field fact proven at the definition site may already be dead then,
+        // so the deferred body is checked without them and they return for
+        // the continuation, like the interval snapshot above.
+        let persistent_outside = self.persistent_field_facts.clone();
         self.kill_mutable_source_ranges();
+        self.kill_persistent_field_facts();
 
         self.push_scope();
         for (idx, param) in params.iter().enumerate() {
@@ -403,6 +409,7 @@ impl TypeChecker<'_> {
 
         self.pop_scope();
         self.range_flow.restore(&ranges_outside);
+        self.persistent_field_facts = persistent_outside;
 
         let qualifiers = self.resolver.clausura_qualifiers(hir_id);
         let sig = FuncSig {

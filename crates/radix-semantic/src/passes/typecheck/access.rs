@@ -1737,14 +1737,21 @@ impl TypeChecker<'_> {
         // Branch facts are keyed by a root binding plus its field-name path,
         // not just by the final name. Consult them only after the namespace,
         // static-field, and tensor-edge rules. A hit returns before ordinary
-        // field visibility/projection, and is never used for a write.
+        // field visibility/projection, and is never used for a write. The
+        // persistent table holds the same key shape for facts a diverging
+        // guard armed for the continuation.
         if !write && let Some((base, path)) = super::control::field_path_key(object) {
             let mut key_path = path;
             key_path.push(name);
-            if !key_path.is_empty()
-                && let Some(&ty) = self.field_facts.get(&(base, key_path))
-            {
-                return ty;
+            if !key_path.is_empty() {
+                let key = (base, key_path);
+                if let Some(&ty) = self
+                    .field_facts
+                    .get(&key)
+                    .or_else(|| self.persistent_field_facts.get(&key))
+                {
+                    return ty;
+                }
             }
         }
         self.check_field_access_from_type(obj_ty, name, object.span, access)

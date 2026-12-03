@@ -115,6 +115,7 @@ impl TypeChecker<'_> {
                 // A call may write any mutable source it can reach;
                 // arguments were evaluated first.
                 self.kill_mutable_source_ranges();
+                self.kill_persistent_field_facts();
                 ty
             }
             HirExpressionKind::Gradient { .. } => {
@@ -138,11 +139,13 @@ impl TypeChecker<'_> {
                     }
                 };
                 self.kill_mutable_source_ranges();
+                self.kill_persistent_field_facts();
                 ty
             }
             HirExpressionKind::SinkInto { sink, item } => {
                 let ty = self.check_sink_into(sink, item, expr.span);
                 self.kill_mutable_source_ranges();
+                self.kill_persistent_field_facts();
                 ty
             }
             HirExpressionKind::Format { value, spec } => {
@@ -166,6 +169,7 @@ impl TypeChecker<'_> {
                 if !self.is_read_only_intrinsic_call(receiver, *name, args.len()) {
                     self.kill_mutable_source_ranges();
                 }
+                self.kill_persistent_field_facts();
                 ty
             }
             HirExpressionKind::Field(object, name) => self.check_field(object, *name),

@@ -26,7 +26,9 @@
 //! only one would let a later scope pop resurrect a stale type. Branch snapshots
 //! capture binding types, assignment markers, and interval state, but not field
 //! facts. Selected binding facts can persist through a normal-edge join; field
-//! facts are branch-local, and assertion frames retain only binding types.
+//! facts are branch-local, except the immutable-field facts a diverging guard
+//! arms for its fallthrough, which persist until a call or store into the root
+//! ends them. Assertion frames retain only binding types.
 //! Interval restoration and mutation-version handling are separate from lexical
 //! scope cleanup. The helpers below specify which parts each boundary restores;
 //! these are syntax-directed rules, not a general control-flow fixed-point pass.
@@ -91,7 +93,8 @@ type Facts = Vec<(FactKey, FactValue)>;
 
 /// A flow fact's subject in this checker's definition and symbol namespaces.
 ///
-/// Field-type facts are applied only inside their proving branch. Joins,
+/// Field-type facts are applied only inside their proving branch, except the
+/// immutable-field facts a diverging guard arms for its fallthrough. Joins,
 /// short-circuit RHS checks, and assertion frames carry binding facts only.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum FactKey {
@@ -743,6 +746,9 @@ impl TypeChecker<'_> {
             .as_deref()
             .and_then(|block| block.expr.as_deref())
             .and_then(Self::const_join_range);
+        let catch_diverges = then_catch
+            .as_ref()
+            .is_none_or(|catch| self.block_diverges(&catch.body));
         let (then_ty, then_state) = if let Some(catch) = then_catch {
             let err_ty = self.fresh_infer();
             let result = self.with_error_sink(Some(ErrorSink::Local(err_ty)), |tc| {
@@ -759,6 +765,20 @@ impl TypeChecker<'_> {
         // else is still a real normal edge: it carries the incoming facts plus
         // any refinement proven by the negated condition.
         self.restore_flow_state(&incoming);
+        // A diverging then edge leaves the statement's continuation
+        // post-dominated by the fallthrough: its immutable-field facts,
+        // rooted at immutable bindings, are armed for the continuation and
+        // end at any later call or store into the root.
+        let mut condition_effects = AssignmentTargetCollector::default();
+        condition_effects.visit_expr(cond);
+        if then_diverges
+            && catch_diverges
+            && !condition_effects.kills_ranges
+            && condition_effects.targets.is_empty()
+            && condition_effects.field_roots.is_empty()
+        {
+            self.arm_persistent_field_facts(&else_refine);
+        }
         let (else_ty, else_state, else_diverges) = if let Some(block) = else_block {
             let (ty, state) = self.check_block_with_refinement(block, block_expected, else_refine);
             (ty, state, self.block_diverges(block))
@@ -1151,9 +1171,11 @@ impl TypeChecker<'_> {
             return (None, None);
         };
         for index in 1..=path.len() {
+            let prefix = (base, path[..index].to_vec());
             let known = self
                 .field_facts
-                .get(&(base, path[..index].to_vec()))
+                .get(&prefix)
+                .or_else(|| self.persistent_field_facts.get(&prefix))
                 .copied();
             if let Some(known) = known {
                 ty = known;
@@ -1234,6 +1256,84 @@ impl TypeChecker<'_> {
                 Some((FactKey::Binding(*def_id), FactValue::ty(member))),
             )
         }
+    }
+
+    /// Arm post-guard field facts proven by a diverging guard's fallthrough.
+    ///
+    /// Only field facts whose whole path is immutable fields rooted at an
+    /// immutable binding are armed: a mutable root or field can be re-pointed
+    /// by a store, so its narrowing stays branch-local. Arming happens before
+    /// the fallthrough body is checked, so calls and stores inside that body
+    /// end the fact; block exit drops facts armed inside while keeping the
+    /// kills made inside, mirroring how a join-installed binding fact ends
+    /// with its scope.
+    fn arm_persistent_field_facts(&mut self, facts: &Facts) {
+        for (key, value) in facts {
+            let FactKey::Field { base, path } = key else {
+                continue;
+            };
+            let Some(ty) = value.ty else {
+                continue;
+            };
+            if self.field_path_is_persistently_immutable(*base, path) {
+                self.persistent_field_facts
+                    .insert((*base, path.clone()), ty);
+            }
+        }
+    }
+
+    /// Whether every hop of a field path is an immutable field of an
+    /// immutable binding, so only a call or a store into the root can change
+    /// the path's value. Known field facts, branch-local or persistent, are
+    /// consulted while walking, mirroring the null probe's projection walk.
+    fn field_path_is_persistently_immutable(&mut self, base: DefId, path: &[Symbol]) -> bool {
+        let Some(binding) = self.lookup_binding(base) else {
+            return false;
+        };
+        let mut ty = binding.ty;
+        if binding.mutable {
+            return false;
+        }
+        for (index, name) in path.iter().enumerate() {
+            let prefix = (base, path[..index].to_vec());
+            if let Some(known) = self
+                .field_facts
+                .get(&prefix)
+                .or_else(|| self.persistent_field_facts.get(&prefix))
+            {
+                ty = *known;
+            }
+            let immutable_field = self
+                .struct_def_from_type(ty)
+                .and_then(|def| self.structs.get(&def))
+                .and_then(|info| info.fields.get(name))
+                .is_some_and(|field| field.modifier == Some(radix_syntax::FieldModifier::Let));
+            if !immutable_field {
+                return false;
+            }
+            let Some(next) = self.try_genus_field_type(ty, *name) else {
+                return false;
+            };
+            ty = next;
+        }
+        true
+    }
+
+    /// Drop every persistent field fact: a call or other writing effect can
+    /// re-point any place a fact names, so a guarded narrowing ends there.
+    pub(crate) fn kill_persistent_field_facts(&mut self) {
+        for key in self.persistent_field_facts.keys() {
+            self.field_facts.remove(key);
+        }
+        self.persistent_field_facts.clear();
+    }
+
+    /// Remove both branch-local and persistent field facts rooted at a
+    /// binding: a store into the root re-points the whole place.
+    fn drop_field_facts_rooted_at(&mut self, root: DefId) {
+        self.field_facts.retain(|(base, _), _| *base != root);
+        self.persistent_field_facts
+            .retain(|(base, _), _| *base != root);
     }
 
     /// Warn when a type-test target is absent from a union-like operand.
@@ -1333,7 +1433,9 @@ impl TypeChecker<'_> {
     /// This mirrors `check_block` rather than calling it because ordinary
     /// cleanup would discard precisely the facts the join needs to observe.
     /// Entry intervals and saved binding overrides are restored afterward;
-    /// field entries installed for this branch are removed, not snapshotted.
+    /// field entries installed for this branch are removed, not snapshotted,
+    /// and persistent field facts armed inside die with the branch while
+    /// ones killed inside stay dead.
     /// Diagnostics and HIR/inference changes are retained. The caller owns
     /// the surrounding flow snapshot and any active error sink.
     fn check_block_with_refinement(
@@ -1346,8 +1448,11 @@ impl TypeChecker<'_> {
         let mut field_saved: Vec<(DefId, Vec<Symbol>)> = Vec::new();
         // Interval facts are scoped to the branch the same way: whatever the
         // block establishes or kills is captured in `state` below, and the
-        // entry facts return at block exit.
+        // entry facts return at block exit. Persistent field facts armed
+        // inside the branch die with it, and ones killed inside (a call or
+        // store in the branch) stay dead: only entry keys still alive survive.
         let ranges_at_entry = self.range_flow.snapshot();
+        let persistent_at_entry = self.persistent_field_facts.clone();
         for (key, value) in refine {
             self.assume_range_fact(&key, &value);
             let Some(ty) = value.ty else { continue };
@@ -1383,6 +1488,8 @@ impl TypeChecker<'_> {
         self.pop_assert_refinement_frame();
         self.pop_scope();
         self.range_flow.restore(&ranges_at_entry);
+        self.persistent_field_facts
+            .retain(|key, _| persistent_at_entry.contains_key(key));
 
         for (def_id, original) in saved.into_iter().rev() {
             if let Some(original) = original {
@@ -1454,6 +1561,9 @@ impl TypeChecker<'_> {
             filter.as_deref(),
             block,
         );
+        // Facts armed before the loop do not survive re-entry: the body runs
+        // again after its own effects, which the kill above already ended.
+        let persistent_at_entry = self.persistent_field_facts.clone();
         let at_entry_ranges = self.range_flow.snapshot();
         let incoming = self.snapshot_flow_state();
         self.remember_flow_bases(&incoming);
@@ -1532,6 +1642,12 @@ impl TypeChecker<'_> {
         }
         self.pop_scope();
         self.restore_flow_state(&incoming);
+        // Facts armed before the loop do not survive re-entry once the body
+        // can write (the entry kill above already ended them), and a body
+        // store into a root ends armed facts for the continuation too: only
+        // entry keys still alive survive, exactly like an ordinary block.
+        self.persistent_field_facts
+            .retain(|key, _| persistent_at_entry.contains_key(key));
         self.range_flow.restore(&at_entry_ranges);
     }
 
@@ -1847,7 +1963,7 @@ impl TypeChecker<'_> {
         // A store rooted at this binding re-points the whole place, so every
         // field fact rooted here is dropped too. Sibling-field facts go with
         // it: conservative over-invalidation, and sound.
-        self.field_facts.retain(|(base, _), _| *base != def_id);
+        self.drop_field_facts_rooted_at(def_id);
     }
 
     /// Reinstall a binding type temporarily while checking a store's value.
@@ -1878,12 +1994,16 @@ impl TypeChecker<'_> {
         match field_path_key(target) {
             Some((base, path)) if path.is_empty() => self.invalidate_flow_fact(base),
             Some((base, _)) => {
-                self.field_facts.retain(|(root, _), _| *root != base);
+                self.drop_field_facts_rooted_at(base);
                 self.kill_mutable_source_ranges();
             }
             // An indexed or dereferenced place: a store through a projection
-            // may reach any mutable source through an alias.
-            None => self.kill_mutable_source_ranges(),
+            // may reach any mutable source through an alias, and re-point what
+            // a persistent field fact names.
+            None => {
+                self.kill_mutable_source_ranges();
+                self.kill_persistent_field_facts();
+            }
         }
     }
 
@@ -1901,7 +2021,7 @@ impl TypeChecker<'_> {
             self.invalidate_flow_fact(def_id);
         }
         for base in effects.field_roots {
-            self.field_facts.retain(|(root, _), _| *root != base);
+            self.drop_field_facts_rooted_at(base);
         }
         // Calls and projected stores were already killed where they were
         // checked (`kills_ranges` serves the loop-entry scan only).
@@ -1986,6 +2106,18 @@ impl TypeChecker<'_> {
         }
         collector.visit_block(block);
         let kills = collector.kills_ranges;
+        let mut field_effects = AssignmentTargetCollector::default();
+        if let Some(guard_cond) = guard_cond {
+            field_effects.visit_expr(guard_cond);
+        }
+        if let Some(filter) = filter {
+            field_effects.visit_expr(filter);
+        }
+        field_effects.visit_block(block);
+        if field_effects.kills_ranges {
+            // A call ends the fact even when it is a read-only intrinsic.
+            self.kill_persistent_field_facts();
+        }
         if kills {
             self.kill_mutable_source_ranges();
         }

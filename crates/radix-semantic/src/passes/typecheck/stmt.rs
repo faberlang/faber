@@ -1164,7 +1164,9 @@ impl TypeChecker<'_> {
     /// invented for control-flow statements. The block opens a
     /// lexical scope and an assert-refinement frame, both popped after the
     /// tail expression is checked, so refinements earned inside do not leak
-    /// past the block. All statements are visited in order, including those after a return.
+    /// past the block; persistent field facts armed inside are dropped at
+    /// the same boundary, while ones killed inside (a call or store in the
+    /// block) stay dead for the continuation. All statements are visited in order, including those after a return.
     /// The returned type belongs to this checker's arena and can coexist with diagnostics;
     /// the block itself has no type field to populate. Child HIR IDs and types must belong to
     /// this analysis, and scope exit does not erase definition-keyed provenance side tables.
@@ -1173,6 +1175,7 @@ impl TypeChecker<'_> {
     ///
     /// Panics if a type ID inspected while checking belongs outside this checker's type table.
     pub fn check_block(&mut self, block: &mut HirBlock, expected: Option<TypeId>) -> TypeId {
+        let persistent_at_entry = self.persistent_field_facts.clone();
         self.push_scope();
         self.push_assert_refinement_frame();
         for stmt in &mut block.statements {
@@ -1185,6 +1188,8 @@ impl TypeChecker<'_> {
         };
         self.pop_assert_refinement_frame();
         self.pop_scope();
+        self.persistent_field_facts
+            .retain(|key, _| persistent_at_entry.contains_key(key));
         ty
     }
 }
