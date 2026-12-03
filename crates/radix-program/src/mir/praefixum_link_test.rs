@@ -91,6 +91,20 @@ fn struct_def(node: &AnalyzedProgramNode, expression: &HirExpression) -> DefId {
 }
 
 #[test]
+fn prefix_link_reference_cross_module_folds_both_initializers() {
+    let dir = test_temp_dir("praefixum-link-reference-cross-module");
+    let dir = dir.as_ref();
+    let reference =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/keyword/praefixum");
+    fs::copy(reference.join("cross-module.fab"), dir.join("main.fab")).unwrap();
+    fs::copy(reference.join("numeri.fab"), dir.join("numeri.fab")).unwrap();
+    let package = analyze(dir);
+    let (_, node) = package.node_by_path(&dir.join("main.fab")).unwrap();
+    assert_eq!(int_literal(constant(node, "A")), 6);
+    assert_eq!(int_literal(constant(node, "B")), 7);
+}
+
+#[test]
 fn prefix_link_evaluates_imported_constant() {
     let dir = test_temp_dir("praefixum-link-const");
     let dir = dir.as_ref();
