@@ -1119,6 +1119,7 @@ fn stage_and_build(
             faber,
             &case.input,
             &raw_source,
+            &emitted.code,
             case_dir,
             case.setup_timeout(),
             false,

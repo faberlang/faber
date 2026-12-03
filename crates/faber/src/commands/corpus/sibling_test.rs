@@ -196,7 +196,7 @@ fn python_sibling_staging_writes_local_norma_and_nested_module_files() {
     let compiler = dir.path().join("compiler");
     std::fs::write(
         &compiler,
-        "#!/bin/sh\nprintf 'def value():\\n    return 1\\n'\n",
+        "#!/bin/sh\nprintf 'import other as other\nimport norma.console as console\ndef value():\\n    return 1\\n'\n",
     )
     .expect("script");
     std::fs::set_permissions(&compiler, std::fs::Permissions::from_mode(0o755)).expect("chmod");
@@ -206,6 +206,7 @@ fn python_sibling_staging_writes_local_norma_and_nested_module_files() {
         &compiler,
         &entry,
         "import from \"./local\"\nimport from \"norma:console\"\n",
+        "import local as local\nimport norma.console as console\n",
         dir.path(),
         std::time::Duration::from_secs(5),
         false,
@@ -225,8 +226,84 @@ fn python_sibling_staging_writes_local_norma_and_nested_module_files() {
     }
     assert_eq!(
         std::fs::read_to_string(dir.path().join("local.py")).expect("local code"),
-        "def value():\n    return 1\n"
+        "import other as other\nimport norma.console as console\ndef value():\n    return 1\n"
     );
+}
+
+#[test]
+fn python_sibling_staging_skips_imports_the_emitted_python_never_names() {
+    let dir = tempfile::tempdir().expect("directory");
+    let entry = dir.path().join("main.fab");
+    let local = dir.path().join("local.fab");
+    let home = dir.path().join("providers");
+    let norma = home.join("norma/src");
+    std::fs::create_dir_all(&norma).expect("norma source");
+    std::fs::write(
+        &entry,
+        "import from \"norma:json\"\nimport from \"norma:crypto\"\nimport from \"./ghost\"\nimport from \"./local\"\nimport from \"norma:console\"\n",
+    )
+    .expect("entry");
+    std::fs::write(&local, "").expect("local");
+    // The bridge-covered Norma modules exist, so only the reference filter
+    // (not a resolution failure) can explain their absence below. `ghost.fab`
+    // does not exist at all: an unfiltered stager would fail on it.
+    std::fs::write(norma.join("json.fab"), "").expect("norma json");
+    std::fs::write(norma.join("crypto.fab"), "").expect("norma crypto");
+    std::fs::write(norma.join("console.fab"), "").expect("norma console");
+
+    // The emitted entry bridges `norma:json` and `norma:crypto` inline and
+    // never names `ghost`; only `local` and `norma.console` are spelled.
+    let entry_python = "import json as _faber_norma_json_stdlib\nimport hashlib as _faber_norma_crypto_hashlib\nclass _FaberNormaJson:\n    pass\nimport local as local\nimport norma.console as console\n";
+
+    let emitted_paths = std::cell::RefCell::new(Vec::new());
+    let mut emit = |imported_path: &Path| -> Result<Vec<u8>, String> {
+        emitted_paths.borrow_mut().push(imported_path.to_path_buf());
+        Ok(b"def value():\n    return 1\n".to_vec())
+    };
+    super::stage_python_modules_with(
+        Some(&home),
+        &entry,
+        &std::fs::read_to_string(&entry).expect("entry source"),
+        entry_python,
+        dir.path(),
+        &mut emit,
+    )
+    .expect("stage");
+
+    assert_eq!(
+        emitted_paths.borrow().as_slice(),
+        [local.as_path(), norma.join("console.fab").as_path()],
+        "only the imports the emitted Python names may be emitted"
+    );
+    assert!(dir.path().join("local.py").is_file());
+    assert!(dir.path().join("norma/console.py").is_file());
+    assert!(!dir.path().join("norma/json.py").exists());
+    assert!(!dir.path().join("norma/crypto.py").exists());
+    assert!(!dir.path().join("ghost.py").exists());
+}
+
+#[test]
+fn detects_only_exact_python_import_statements() {
+    let code = "import norma.console as console\nfrom norma.crypto import digest__sha256\n";
+    assert!(super::references_python_module(code, "norma.console"));
+    assert!(super::references_python_module(code, "norma.crypto"));
+    assert!(!super::references_python_module(code, "norma"));
+    assert!(!super::references_python_module(code, "norma.consol"));
+    assert!(!super::references_python_module(code, "console"));
+    // The inlined bridge imports only the host stdlib module, never the
+    // staged dotted path, and a comment is not a statement.
+    assert!(!super::references_python_module(
+        "import json as _faber_norma_json_stdlib\n",
+        "norma.json",
+    ));
+    assert!(!super::references_python_module(
+        "# import norma.console as console\n",
+        "norma.console",
+    ));
+    assert!(super::references_python_module(
+        "    from norma.math import PI\n",
+        "norma.math",
+    ));
 }
 
 #[test]
@@ -245,11 +322,13 @@ fn python_sibling_staging_rejects_one_module_name_from_two_files() {
     std::fs::write(&first, "").expect("first other");
     std::fs::write(&second, "").expect("second other");
 
-    let emit = |_path: &Path| -> Result<Vec<u8>, String> { Ok(Vec::new()) };
+    let emit =
+        |_path: &Path| -> Result<Vec<u8>, String> { Ok(b"import other as other\n".to_vec()) };
     let error = super::stage_python_modules_with(
         None,
         &entry,
         "import from \"./first/one\"\nimport from \"./second/two\"\n",
+        "import first.one as one\nimport second.two as two\n",
         dir.path(),
         emit,
     )
@@ -304,13 +383,11 @@ fn python_corpus_importa_cases_run_with_staged_modules() {
             .stdout
             .expect("every importa case pins stdout");
         let work = tempfile::tempdir().expect("case working directory");
-        super::stage_python_modules_with(None, &entry, &source, work.path(), &emit)
+        let entry_python =
+            String::from_utf8(emit(&entry).expect("emit entry")).expect("UTF-8 entry emission");
+        super::stage_python_modules_with(None, &entry, &source, &entry_python, work.path(), &emit)
             .unwrap_or_else(|error| panic!("{name}: {error}"));
-        std::fs::write(
-            work.path().join("main.py"),
-            emit(&entry).expect("emit entry"),
-        )
-        .expect("write entry");
+        std::fs::write(work.path().join("main.py"), entry_python).expect("write entry");
         let output = std::process::Command::new("python3")
             .arg(work.path().join("main.py"))
             .current_dir(work.path())

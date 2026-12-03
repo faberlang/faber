@@ -245,10 +245,12 @@ fn resolve_module_with_fallback(
 /// A single-stream `faber emit -t python` writes the entry's `import` statements
 /// but only the entry file. Local siblings resolve beside their importer; the
 /// repository's `norma:<module>` imports resolve under `lib/norma/src` and stage
-/// as the `norma` package the emitted imports name. Dependencies are visited
-/// recursively and deduplicated by dotted module path; two importers that
-/// resolve one module path to different files are a collision, not a
-/// deduplication.
+/// as the `norma` package the emitted imports name. Only imports the emitted
+/// Python actually spells (`import <dotted>`/`from <dotted> import`) stage: the
+/// single-file emitter inlines the small `norma:` bridges and drops unused
+/// imports. Dependencies are visited recursively and deduplicated by dotted
+/// module path; two importers that resolve one module path to different files
+/// are a collision, not a deduplication.
 ///
 /// # Errors
 ///
@@ -260,6 +262,7 @@ pub(super) fn stage_python_modules(
     faber: &Path,
     entry_path: &Path,
     entry_source: &str,
+    entry_python: &str,
     working_dir: &Path,
     timeout: Duration,
     format: bool,
@@ -268,6 +271,7 @@ pub(super) fn stage_python_modules(
         library_home,
         entry_path,
         entry_source,
+        entry_python,
         working_dir,
         |imported_path| {
             let mut command = Command::new(faber);
@@ -298,10 +302,13 @@ pub(super) fn stage_python_modules(
 /// Discovery, resolution, recursive dependency traversal, package `__init__.py`
 /// creation, and destination naming are shared with [`stage_python_modules`];
 /// the emitter only turns one resolved source path into the bytes to write.
+/// The emitting module's Python travels with its source, so a candidate import
+/// the emitted Python never names is skipped before source resolution probes it.
 fn stage_python_modules_with<F>(
     library_home: Option<&Path>,
     entry_path: &Path,
     entry_source: &str,
+    entry_python: &str,
     working_dir: &Path,
     mut emit: F,
 ) -> Result<(), String>
@@ -309,13 +316,25 @@ where
     F: FnMut(&Path) -> Result<Vec<u8>, String>,
 {
     let mut staged = BTreeMap::<String, PathBuf>::new();
-    let mut queue = VecDeque::from([(entry_path.to_path_buf(), entry_source.to_owned())]);
+    let mut queue = VecDeque::from([(
+        entry_path.to_path_buf(),
+        entry_source.to_owned(),
+        entry_python.to_owned(),
+    )]);
 
-    while let Some((source_path, raw_source)) = queue.pop_front() {
+    while let Some((source_path, raw_source, emitted_python)) = queue.pop_front() {
         for import in source_imports(&source_path, &raw_source)? {
             let Some(module_path) = python_module_path(&import) else {
                 continue;
             };
+            // The single-file emitter inlines the small `norma:` bridges and
+            // only spells the imports the program runs, so staging a source
+            // import the emitted Python never names would add a sibling file
+            // and its resolution/emission failure path to an otherwise
+            // self-contained program.
+            if !references_python_module(&emitted_python, &module_path) {
+                continue;
+            }
             let Some((_name, imported_path)) = resolve_module(&source_path, &import, library_home)?
             else {
                 continue;
@@ -350,10 +369,14 @@ where
                     .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
                 write_python_package_inits(working_dir, parent)?;
             }
-            fs::write(&destination, emitted)
+            fs::write(&destination, &emitted)
                 .map_err(|error| format!("cannot write {}: {error}", destination.display()))?;
             staged.insert(module_path, imported_path.clone());
-            queue.push_back((imported_path, imported_source));
+            queue.push_back((
+                imported_path,
+                imported_source,
+                String::from_utf8_lossy(&emitted).into_owned(),
+            ));
         }
     }
     Ok(())
@@ -457,6 +480,27 @@ fn references_module(rust_code: &str, module: &str) -> bool {
             .as_bytes()
             .get(start + prefix.len())
             .is_some_and(|next| *next == b':' || *next == b';' || next.is_ascii_whitespace())
+    })
+}
+
+/// Whether emitted Python already names a dotted module path in an `import`
+/// or `from ... import` statement, the only two shapes the emitter spells.
+/// A bridge inlined for `norma:json`, `norma:tensor`, `norma:math`, or
+/// `norma:crypto` imports none of them, and an identifier merely prefixed by
+/// the module path is not a reference to it.
+fn references_python_module(python_code: &str, module: &str) -> bool {
+    let namespace = format!("import {module}");
+    let selective = format!("from {module}");
+    python_code.lines().any(|line| {
+        let line = line.trim_start();
+        [namespace.as_str(), selective.as_str()]
+            .iter()
+            .any(|prefix| {
+                line.starts_with(prefix)
+                    && !line[prefix.len()..].starts_with(|next: char| {
+                        next.is_alphanumeric() || next == '_' || next == '.'
+                    })
+            })
     })
 }
 
