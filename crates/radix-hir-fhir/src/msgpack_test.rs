@@ -98,6 +98,64 @@ fn stub_artifact_round_trips_through_msgpack() {
 }
 
 #[test]
+fn air_param_modes_keep_their_wire_labels_through_an_artifact_round_trip() {
+    use radix_hir::{HirItemKind, HirParam, HirParamMode};
+
+    let mut artifact = stub_artifact();
+    let HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
+        panic!("stub artifact item must be a function");
+    };
+    function.params = [
+        HirParamMode::Owned,
+        HirParamMode::Ref,
+        HirParamMode::Mut,
+        HirParamMode::From,
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, mode)| HirParam {
+        def_id: radix_types::DefId(index as u32 + 1),
+        name: Symbol(0),
+        ty: radix_types::TypeId(0),
+        mode,
+        optional: false,
+        sponte: false,
+        default: None,
+        span: radix_lexer::Span::default(),
+    })
+    .collect();
+
+    let bytes = encode_msgpack(&artifact).expect("encode");
+    let value = parse(&bytes);
+    let params = get(&value, &["hir", "items"])
+        .and_then(|value| match value {
+            Value::Array(items) => items.first(),
+            _ => None,
+        })
+        .and_then(|item| get(item, &["kind", "value", "params"]))
+        .and_then(|value| match value {
+            Value::Array(items) => Some(items),
+            _ => None,
+        })
+        .expect("function params in wire");
+    let labels: Vec<_> = params
+        .iter()
+        .map(|param| get(param, &["mode", "tag"]))
+        .collect();
+    assert_eq!(
+        labels,
+        vec![
+            Some(&Value::Str("Owned".into())),
+            Some(&Value::Str("De".into())),
+            Some(&Value::Str("In".into())),
+            Some(&Value::Str("Ex".into())),
+        ]
+    );
+    let decoded = decode_msgpack(&bytes).expect("decode");
+    assert_eq!(decoded, artifact);
+}
+
+#[test]
 fn msgpack_function_signature_missing_static_defaults_without_accepting_invalid_values() {
     use radix_types::{FuncSig, Primitive, Type, TypeTable};
 

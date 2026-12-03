@@ -997,6 +997,14 @@ impl<'a> ClifCapability<'a> {
                 self.kind_name(conversion.source_ty),
                 self.kind_name(conversion.target_ty),
             ),
+            MirIntrinsic::Channel(op) => {
+                // The family label is the operation type's own name without its
+                // Rust wrapper affixes, so it stays the serialized `Sermo`.
+                let family = stringify!(MirSermoOp);
+                let family = family.strip_prefix("Mir").unwrap_or(family);
+                let family = family.strip_suffix("Op").unwrap_or(family);
+                format!("{family}({op:?})")
+            }
             other => {
                 let debug = format!("{other:?}");
                 let end = debug.find(['{', ' ']).unwrap_or(debug.len());

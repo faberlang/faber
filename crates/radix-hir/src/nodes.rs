@@ -831,15 +831,19 @@ pub struct HirParam {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum HirParamMode {
     /// Default value-passing mode when no ownership marker is written.
+    #[serde(rename = "Owned")]
     Owned,
 
     /// `de`: shared reference parameter.
+    #[serde(rename = "De")]
     Ref,
 
     /// `in`: mutable reference parameter.
+    #[serde(rename = "In")]
     Mut,
 
     /// `ex`: explicit move parameter.
+    #[serde(rename = "Ex")]
     From,
 
     /// `axis`: an owned number that names an axis. Passed by value like

@@ -331,7 +331,11 @@ fn namespace_function_used_as_a_value_keeps_its_imported_signature() {
 functio apply((textus) → textus f) → textus {
     redde f("x")
 }
-incipit { nota apply(mod.now) }"#,
+incipit {
+    si apply(mod.now) ≡ "x" {
+        tacet
+    }
+}"#,
         Vec::new(),
     );
     assert!(
