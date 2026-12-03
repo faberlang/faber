@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "annotation"
 canonical = true
 summary = "Braced canonical @ nondum availability record."
-syntax = "@ nondum { target = rs, ratio = \"…\" }"
+syntax = "@ unstable { target = rs, ratio = \"…\" }"
 related = ["nondum", "annotation-sugar"]
 locale = "en"
 
@@ -18,7 +18,7 @@ locale = "en"
 # What this teaches:
 #   • Unimplemented marker — `@ nondum` annotates a declaration as not yet
 #     implemented for a specific backend target
-#   • Braced annotation syntax — `@ nondum { target = rs, ratio = "…" }`
+#   • Braced annotation syntax — `@ unstable { target = rs, ratio = "…" }`
 #     provides the target backend and a rationale string
 #
 # Common mistakes:
