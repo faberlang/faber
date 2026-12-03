@@ -212,3 +212,58 @@ fn equality_comparability_checks_anonymous_record_fields() {
     let result = crate::test_support::analyze_source_with_config(&good, config());
     assert!(result.is_ok(), "{:?}", result.diagnostics);
 }
+
+/// English `MirClif` configuration, matching the corpus case's declared locale and lane.
+fn mir_clif_english() -> crate::PassConfig {
+    let mut config = crate::PassConfig::for_target(radix_target::Target::MirClif);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("English locale pack"),
+    );
+    config
+}
+
+/// A non-unit upstream gradient reaches companions whose unused arguments are `void`.
+#[test]
+fn nonunit_upstream_gradient_corpus_analyzes_at_mir_clif() {
+    let corpus = include_str!(
+        "../../../../../../corpus/behavior/ad-activation/backward-nonunit-gradient/main.fab"
+    );
+    let source = corpus
+        .split_once("+++ faber\n")
+        .expect("corpus faber section")
+        .1
+        .split_once("\n+++ text stdout")
+        .expect("corpus stdout section")
+        .0;
+    let result = crate::test_support::analyze_source_with_config(source, mir_clif_english());
+    assert!(
+        result.is_ok(),
+        "non-unit upstream gradient corpus refused: {:?}",
+        result.diagnostics
+    );
+}
+
+/// The refusal control: `≡` still rejects a `void` operand, including two equal unit types.
+#[test]
+fn equality_with_void_operand_still_refuses() {
+    for source in [
+        "main {\n    print nil() ≡ 0.0\n}\nfn nil() → void { pass }\n",
+        "main {\n    print nil() ≡ nil()\n}\nfn nil() → void { pass }\n",
+    ] {
+        let result = crate::test_support::analyze_source_with_config(source, mir_clif_english());
+        assert!(
+            !result.is_ok(),
+            "expected void equality operand to be rejected: {source}"
+        );
+        assert!(
+            result.diagnostics.iter().any(|diag| {
+                diag.is_error()
+                    && diag.diagnostic_id
+                        == Some(radix_diagnostics::DiagnosticId::EqualityExactTypesRequired)
+            }),
+            "expected an exact-equality type mismatch, got {:?}",
+            result.diagnostics
+        );
+    }
+}

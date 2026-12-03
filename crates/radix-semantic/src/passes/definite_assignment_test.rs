@@ -1121,3 +1121,59 @@ functio pick(bivalens cond) → numerus {
         DiagnosticId::PossiblyUninitialized,
     );
 }
+
+/// English `MirClif` configuration, matching the corpus case's declared locale and lane.
+fn mir_clif_english() -> crate::PassConfig {
+    let mut config = crate::PassConfig::for_target(radix_target::Target::MirClif);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("English locale pack"),
+    );
+    config
+}
+
+/// A `copy`-initialized `mut` binding is mutable, so its element store is not a second write.
+#[test]
+fn copy_initialized_mutable_binding_accepts_element_store() {
+    let corpus =
+        include_str!("../../../../corpus/behavior/bounded-value/copy-independence/main.fab");
+    let source = corpus
+        .split_once("+++ faber\n")
+        .expect("corpus faber section")
+        .1
+        .split_once("\n+++ text stdout")
+        .expect("corpus stdout section")
+        .0;
+    let result = crate::test_support::analyze_source_with_config(source, mir_clif_english());
+    assert!(
+        result.is_ok(),
+        "copy-initialized mut binding refused: {:?}",
+        result.diagnostics
+    );
+}
+
+/// The refusal control: the same store through a genuinely immutable copied binding raises
+/// `ImmutableSecondAssignment`.
+#[test]
+fn copy_initialized_immutable_binding_rejects_element_store() {
+    let result = crate::test_support::analyze_source_with_config(
+        r"
+main {
+    let list<int, size 4> a ← [1, 2, 3, 4]
+    let list<int, size 4> b ← copy a
+    b[0] ← 9
+    print b[0]
+}
+",
+        mir_clif_english(),
+    );
+    assert!(
+        !result.is_ok(),
+        "expected immutable copied binding store to be rejected"
+    );
+    expect_structured_error(
+        &result.diagnostics,
+        SemanticErrorKind::ImmutableAssignment,
+        DiagnosticId::ImmutableSecondAssignment,
+    );
+}
