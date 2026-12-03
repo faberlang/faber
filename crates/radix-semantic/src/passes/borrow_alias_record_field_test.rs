@@ -199,6 +199,24 @@ fn shared_mixed_record_siblings_collide_at_ref_and_kernel_call() {
 }
 
 #[test]
+fn constructor_with_aliased_arguments_remains_conservative_at_calls() {
+    let functions = r"
+fn make_pair(tf32[2, 2] a, tf32[2, 2] b) → Pair {
+    return Pair { a = a, b = b }
+}
+";
+    assert_accepts(functions, "    mut Pair p ← make_pair(t, t)");
+    assert_rejects_kernel(
+        functions,
+        "    mut Pair p ← make_pair(t, t)\n    k_two_mut(src, mut p.a, mut p.b)",
+    );
+    assert_rejects_borrow(
+        functions,
+        "    mut Pair p ← make_pair(t, t)\n    take_two_mut(mut p.a, mut p.b)",
+    );
+}
+
+#[test]
 fn aliased_local_in_literal_collides_at_call() {
     assert_rejects_borrow(
         "",
