@@ -148,3 +148,24 @@ fn sort_via_rejects_operator_glyph() {
         radix_diagnostics::DiagnosticId::ParseSortUnknownDirection,
     );
 }
+
+#[test]
+fn sort_key_brackets_stay_arrays_and_parenthesized_commas_stay_refused() {
+    let (program, _) = first_sort(
+        "functio t(lista<Persona> ps) → lista<Persona> { ordinata via ascendens ex ps sit p { redde [p.nomen, p.aetas] } }",
+    );
+    let sort = sort_of(&program);
+    let body = sort.body.as_ref().expect("key body");
+    let StmtKind::Return(statement) = &body.statements[0].kind else {
+        panic!("expected return");
+    };
+    let ExprKind::Array(array) = &statement.value.as_ref().expect("return value").kind else {
+        panic!("expected array-shaped bracket key");
+    };
+    assert_eq!(array.elements.len(), 2);
+
+    assert_parse_error_id_la(
+        "functio t(lista<Persona> ps) → lista<Persona> { ordinata via ascendens ex ps sit p { redde (p.nomen, p.aetas) } }",
+        radix_diagnostics::DiagnosticId::ParenthesizedExpressionEnd,
+    );
+}

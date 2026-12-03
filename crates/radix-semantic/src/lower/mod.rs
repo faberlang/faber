@@ -139,8 +139,11 @@ pub(super) enum BodyFrame {
     Loop,
     /// Plain breakable `do { ... }` block: owns `rumpe`, transparent to `perge`/`siste`/`redde`.
     Breakable,
-    /// Term/key body of `reduce via`, `scan via`, or `sort via`: owns its own `redde` and forbids `siste`.
+    /// Term/key body of `reduce via` or `scan via`: owns its own `redde` and forbids `siste`.
     TermBody,
+    /// Key body of `sort via`: owns its own `redde`, forbids `siste`, and marks
+    /// a bracketed return value as a lexicographic tuple key.
+    SortKey,
 }
 
 /// Nominal fields used while synthesizing a destructured remainder.

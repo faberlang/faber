@@ -8,9 +8,10 @@
 //! dedicated refusal; other unsupported types, including vectors, use the non-collection error.
 //!
 //! A selector's explicit `redde` statements infer its key type; a block tail alone is not a
-//! key. Without a selector, the ordered term is the key. Keys use the local numeric/text/bool
-//! predicate, not general ordering-contract conformance. Direction does not affect typing and
-//! remains on the enclosing HIR node for consumers.
+//! key. Without a selector, the ordered term is the key. Selector keys use the local
+//! numeric/text/bool predicate recursively through nonempty tuples; unkeyed terms use only the
+//! scalar predicate. Neither consults general ordering-contract conformance. Direction does
+//! not affect typing and remains on the enclosing HIR node for consumers.
 //!
 //! Success returns an interned unbounded list of terms, never a list of selector keys. The
 //! source and body are typed in place, and selector checking restores the enclosing return
@@ -128,7 +129,7 @@ pub(super) fn check_sort_expr(
         let key = checker.resolve_inferred_type(key);
         // The error type is exempt: the body's own diagnostic already
         // explains the key, and repeating it as "unordered" would mislead.
-        if key != checker.error_type && !is_sort_orderable(checker, key) {
+        if key != checker.error_type && !is_sort_key_orderable(checker, key) {
             checker.error_id(
                 SemanticErrorKind::TypeMismatch,
                 radix_diagnostics::DiagnosticId::SortKeyUnordered,
@@ -178,11 +179,28 @@ pub(super) fn check_sort_expr(
     result
 }
 
-/// The sort-expression key predicate: numeric, text, or boolean by the checker's helpers.
+/// The unkeyed sort-term predicate: numeric, text, or boolean by the checker's helpers.
 ///
 /// This predicate does not consult the general `Orderable` contract, unwrap optional keys,
 /// or synthesize a comparison function. Composite and user-defined keys do not pass merely
 /// because another ordering operation can compare them.
 pub(super) fn is_sort_orderable(checker: &TypeChecker<'_>, ty: TypeId) -> bool {
     checker.is_numeric(ty) || checker.is_text(ty) || checker.is_bool(ty)
+}
+
+/// The selector-key predicate: a nonempty tuple of recursively orderable keys, or one
+/// scalar accepted by [`is_sort_orderable`].
+///
+/// An empty tuple and a tuple with a struct, array, or other unsupported member are not
+/// orderable keys, so they keep the `SortKeyUnordered` refusal. Unkeyed sort terms stay on
+/// the scalar predicate.
+fn is_sort_key_orderable(checker: &TypeChecker<'_>, ty: TypeId) -> bool {
+    let ty = checker.resolve_inferred_type(ty);
+    let (_, payload) = checker.types.peel_access_marker(ty);
+    match checker.types.get(payload) {
+        Type::Tuple(elements) if !elements.is_empty() => elements
+            .iter()
+            .all(|element| is_sort_key_orderable(checker, *element)),
+        _ => is_sort_orderable(checker, ty),
+    }
 }

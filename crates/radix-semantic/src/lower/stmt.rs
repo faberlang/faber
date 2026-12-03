@@ -2382,9 +2382,11 @@ impl Lowerer<'_> {
     /// Lower `redde` against the innermost control-flow frame.
     ///
     /// Inside a carried reduction body, a valued `redde v` becomes `ReduceNext(v)`
-    /// and a bare `redde` is refused as `reducta_carry_bare_return`. Nested
-    /// closures, term bodies, and thread loops retain ordinary `Redde`.
+    /// and a bare `redde` is refused as `reducta_carry_bare_return`. A return
+    /// owned by a sort key body converts a bracketed value into a tuple key.
+    /// Nested closures, term bodies, and thread loops retain ordinary `Redde`.
     fn lower_redde(&mut self, ret: &radix_syntax::ReturnStmt) -> HirStatementKind {
+        let mut sort_key = false;
         for frame in self.body_frames.iter().rev() {
             match frame {
                 BodyFrame::Loop | BodyFrame::Breakable => {}
@@ -2402,10 +2404,20 @@ impl Lowerer<'_> {
                         }
                     };
                 }
+                BodyFrame::SortKey => {
+                    sort_key = true;
+                    break;
+                }
                 BodyFrame::Closure | BodyFrame::TermBody | BodyFrame::Thread => break,
             }
         }
-        let value = ret.value.as_ref().map(|e| self.lower_expr(e));
+        let value = ret.value.as_ref().map(|e| {
+            if sort_key {
+                self.lower_sort_key_value(e)
+            } else {
+                self.lower_expr(e)
+            }
+        });
         HirStatementKind::Return(value)
     }
 
@@ -2415,7 +2427,7 @@ impl Lowerer<'_> {
             match frame {
                 BodyFrame::Loop | BodyFrame::Breakable => {}
                 BodyFrame::Carried => return HirStatementKind::ReduceStop,
-                BodyFrame::Closure | BodyFrame::TermBody => {
+                BodyFrame::Closure | BodyFrame::TermBody | BodyFrame::SortKey => {
                     self.push_error(
                         radix_diagnostics::DiagnosticId::ReductionStopInClosure,
                         SemanticErrorKind::TypeMismatch,
@@ -2473,7 +2485,7 @@ impl Lowerer<'_> {
                     );
                     return HirStatementKind::Pass;
                 }
-                BodyFrame::Closure | BodyFrame::TermBody => break,
+                BodyFrame::Closure | BodyFrame::TermBody | BodyFrame::SortKey => break,
             }
         }
         HirStatementKind::Continue

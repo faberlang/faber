@@ -612,7 +612,7 @@ fn lower_sort(lowerer: &mut Lowerer, sort: &radix_syntax::SortExpr) -> HirExpres
         (id, ident.name)
     });
     let body = sort.body.as_ref().map(|body| {
-        lowerer.body_frames.push(super::BodyFrame::TermBody);
+        lowerer.body_frames.push(super::BodyFrame::SortKey);
         let lowered = lowerer.lower_block(body);
         lowerer.body_frames.pop();
         lowered
@@ -2387,6 +2387,43 @@ impl Lowerer<'_> {
         }
 
         HirExpressionKind::Array(elements)
+    }
+
+    /// Lower a sort selector return value, converting a plain bracketed list
+    /// into a lexicographic tuple key.
+    ///
+    /// Conversion is recursive, so nested bracket lists become nested tuples.
+    /// Spread elements, inference holes, and marked elements keep their array
+    /// shape; typecheck then refuses that key as unordered. Any other
+    /// expression lowers normally.
+    pub(super) fn lower_sort_key_value(&mut self, expr: &radix_syntax::Expr) -> HirExpression {
+        if let radix_syntax::ExprKind::Array(array) = &expr.kind
+            && let Some(elements) = self.lower_sort_key_tuple_elements(array)
+        {
+            return HirExpression {
+                id: self.next_hir_id(),
+                kind: HirExpressionKind::Tuple(elements, None),
+                ty: None,
+                span: expr.span,
+            };
+        }
+        lower_expr(self, expr)
+    }
+
+    /// Lower the elements of a bracketed sort key, or return `None` when an
+    /// element shape has no tuple-key analogue.
+    fn lower_sort_key_tuple_elements(
+        &mut self,
+        array: &radix_syntax::ArrayExpr,
+    ) -> Option<Vec<HirExpression>> {
+        let mut elements = Vec::with_capacity(array.elements.len());
+        for element in &array.elements {
+            let radix_syntax::ArrayElement::Expr { marker: None, expr } = element else {
+                return None;
+            };
+            elements.push(self.lower_sort_key_value(expr));
+        }
+        Some(elements)
     }
 
     /// Lower iuncta tuple construction: `iuncta<A, B> [a, b]`.

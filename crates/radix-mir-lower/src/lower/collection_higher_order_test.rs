@@ -164,3 +164,31 @@ fn sort_key_probe_visits_return_value_before_enclosing_return() {
     probe.visit_block(&body);
     assert_eq!(probe.ty, Some(boolean));
 }
+
+#[test]
+fn sort_key_probe_keeps_a_tuple_key_type() {
+    let mut types = TypeTable::new();
+    let integer = types.primitive(Primitive::Int);
+    let key = types.intern(Type::Tuple(vec![integer, integer]));
+    let span = Span::default();
+    let literal = |id| HirExpression {
+        id: HirId(id),
+        kind: HirExpressionKind::Literal(HirLiteral::Int(1)),
+        ty: Some(integer),
+        span,
+    };
+    let tuple = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Tuple(vec![literal(2), literal(3)], None),
+        ty: Some(key),
+        span,
+    };
+    let body = HirBlock::simple(
+        vec![HirStatement { id: HirId(4), kind: HirStatementKind::Return(Some(tuple)), span }],
+        None,
+        span,
+    );
+    let mut probe = SortKeyType { ty: None, nested_bodies: Vec::new() };
+    probe.visit_block(&body);
+    assert_eq!(probe.ty, Some(key));
+}
