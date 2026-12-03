@@ -303,9 +303,9 @@ mod packed_tensor_jit_real_bridge {
         types: &mut TypeTable,
     ) -> MirProgram {
         let width = if case.signed {
-            NumericWidth::SignedBits(case.bits)
+            NumericWidth::SignedBits(case.bits.into())
         } else {
-            NumericWidth::UnsignedBits(case.bits)
+            NumericWidth::UnsignedBits(case.bits.into())
         };
         let element = types.sized_numeric(Primitive::Int, width);
         let element_ty = radix_mir::MirType::semantic(element);
