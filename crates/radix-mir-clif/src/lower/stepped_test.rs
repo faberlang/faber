@@ -99,23 +99,58 @@ unsafe extern "C" fn trap(_: *const c_void, _: *const u8, _: i64) {}
 unsafe extern "C" fn print_i64(_: *const c_void, _: i32, value: i64) {
     PRINTED.lock().unwrap().push(value);
 }
-unsafe extern "C" fn list_new(_: *const c_void) -> *mut c_void {
-    Box::into_raw(Box::new(Vec::<i64>::new())).cast()
+/// A test list whose prefix is the shared `FaberClifListHeader` layout, so inline
+/// element access reads the same bytes a runtime list holds.
+#[repr(C)]
+struct TestList {
+    header: radix_runtime_contract::clif_shapes::FaberClifListHeader,
+    backing: Vec<radix_runtime_contract::clif_shapes::FaberClifListCell>,
 }
-unsafe extern "C" fn list_push(_: *const c_void, list: *mut c_void, _: i32, bits: i64) {
+
+impl TestList {
+    fn new_boxed() -> *mut Self {
+        let mut list = Box::new(Self {
+            header: radix_runtime_contract::clif_shapes::FaberClifListHeader {
+                items: std::ptr::null_mut(),
+                len: 0,
+                capacity: 0,
+                wide_storage: std::ptr::null_mut(),
+                wide_len: 0,
+                wide_capacity: 0,
+            },
+            backing: Vec::new(),
+        });
+        list.sync();
+        Box::into_raw(list)
+    }
+
+    fn sync(&mut self) {
+        self.header.items = self.backing.as_mut_ptr();
+        self.header.len = self.backing.len();
+        self.header.capacity = self.backing.capacity();
+    }
+}
+
+unsafe extern "C" fn list_new(_: *const c_void) -> *mut c_void {
+    TestList::new_boxed().cast()
+}
+unsafe extern "C" fn list_push(_: *const c_void, list: *mut c_void, tag: i32, bits: i64) {
     // SAFETY: the handle came from `list_new` in this same call.
-    unsafe { (*list.cast::<Vec<i64>>()).push(bits) };
+    let list = unsafe { &mut *list.cast::<TestList>() };
+    list.backing
+        .push(radix_runtime_contract::clif_shapes::FaberClifListCell { tag, _pad: 0, bits });
+    list.sync();
     COUNTS.lock().unwrap().pushes += 1;
 }
 unsafe extern "C" fn list_get(_: *const c_void, list: *mut c_void, index: i64) -> i64 {
     // SAFETY: the handle came from `list_new` in this same call.
-    let list = unsafe { &*list.cast::<Vec<i64>>() };
-    list[usize::try_from(index).expect("list index")]
+    let list = unsafe { &*list.cast::<TestList>() };
+    list.backing[usize::try_from(index).expect("negative list index")].bits
 }
 unsafe extern "C" fn list_len(_: *const c_void, list: *mut c_void) -> i64 {
     // SAFETY: the handle came from `list_new` in this same call.
-    let list = unsafe { &*list.cast::<Vec<i64>>() };
-    i64::try_from(list.len()).unwrap_or(i64::MAX)
+    let list = unsafe { &*list.cast::<TestList>() };
+    i64::try_from(list.backing.len()).unwrap_or(i64::MAX)
 }
 
 unsafe extern "C" fn producer_start(_: *const c_void, body: Option<Body>, env: *mut c_void) -> i64 {

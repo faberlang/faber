@@ -23,19 +23,29 @@ use crate::{
 
 /// A runtime list: tagged 64-bit elements (see `abi::TAG_*` in the generator),
 /// plus list-owned contiguous wide-limb storage for fixed-width elements (`W > 64`).
+///
+/// The leading `items` buffer is the [`FaberClifListHeader`] prefix generated code
+/// reads to load and store cells inline; the tuple cells below carry the
+/// [`FaberClifListCell`] layout, pinned by the assertions in this module.
 #[repr(C)]
 pub struct List {
     pub(crate) items: ArenaBuf<(i32, i64)>,
     pub(crate) wide_storage: ArenaBuf<u64>,
 }
 
-// Pin the contract and the two buffer headers independently of the as-yet unconverted tuple cells.
+// Pin the contract, the tuple cells the runtime stores, and the two buffer headers.
 const _: () = {
     assert!(std::mem::size_of::<FaberClifListCell>() == 16);
     assert!(std::mem::align_of::<FaberClifListCell>() == 8);
     assert!(std::mem::offset_of!(FaberClifListCell, tag) == 0);
     assert!(std::mem::offset_of!(FaberClifListCell, _pad) == 4);
     assert!(std::mem::offset_of!(FaberClifListCell, bits) == 8);
+    // The runtime stores `(i32, i64)` cells; their layout must stay byte-identical
+    // to the contract cell so generated code can read `bits` at its fixed offset.
+    assert!(std::mem::size_of::<(i32, i64)>() == std::mem::size_of::<FaberClifListCell>());
+    assert!(std::mem::align_of::<(i32, i64)>() == std::mem::align_of::<FaberClifListCell>());
+    assert!(std::mem::offset_of!((i32, i64), 0) == std::mem::offset_of!(FaberClifListCell, tag));
+    assert!(std::mem::offset_of!((i32, i64), 1) == std::mem::offset_of!(FaberClifListCell, bits));
     assert!(std::mem::size_of::<List>() == std::mem::size_of::<FaberClifListHeader>());
     assert!(
         std::mem::offset_of!(List, items) + std::mem::offset_of!(ArenaBuf<(i32, i64)>, items)

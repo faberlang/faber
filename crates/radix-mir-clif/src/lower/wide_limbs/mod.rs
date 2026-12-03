@@ -162,7 +162,7 @@ impl FunctionLower<'_, '_> {
             self.call_runtime(&abi::LIST_SET_WIDE, &[list, index, tag, value, bits_val])?;
         } else {
             let bits = self.element_bits(value, rep);
-            self.call_runtime(&abi::LIST_SET, &[list, index, tag, bits])?;
+            self.inline_list_set(list, index, tag, bits)?;
         }
         Ok(())
     }

@@ -148,8 +148,11 @@ pub struct FaberClifRecordHeader {
     pub capacity: usize,
 }
 
-/// Reserved C-compatible list cell shape. The runtime still stores Rust tuples;
-/// generated code must not use this shape until that storage is converted.
+/// One cell of a CLIF runtime list's contiguous cell buffer.
+///
+/// The runtime stores `(i32, i64)` cells; the compile-time assertions in
+/// `runtime/clif/src/list.rs` pin those tuples to this shape's size, alignment
+/// and offsets, so generated code may read `bits` at the offset below.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct FaberClifListCell {
@@ -161,8 +164,11 @@ pub struct FaberClifListCell {
     pub bits: i64,
 }
 
-/// C-compatible list buffer header, including owned wide-limb storage.
-/// The cell pointer is reserved until the runtime cell representation is converted.
+/// Prefix header of a CLIF runtime list (`List` in `runtime/clif`), including
+/// owned wide-limb storage.
+///
+/// Matches the leading `ArenaBuf<cell>` and `ArenaBuf<u64>` of `List` so generated
+/// Cranelift code can bounds-check and access cells inline without an FFI call.
 #[repr(C)]
 pub struct FaberClifListHeader {
     /// Contiguous cell storage.

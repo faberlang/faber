@@ -569,9 +569,41 @@ struct TestWideRecord {
     wide_storage: Vec<u64>,
 }
 
+#[repr(C)]
 struct TestWideList {
+    header: radix_runtime_contract::clif_shapes::FaberClifListHeader,
     items: Vec<(i32, i64)>,
     wide_storage: Vec<u64>,
+}
+
+impl TestWideList {
+    fn new(item_cap: usize, words: usize) -> Self {
+        let mut list = Self {
+            header: radix_runtime_contract::clif_shapes::FaberClifListHeader {
+                items: std::ptr::null_mut(),
+                len: 0,
+                capacity: 0,
+                wide_storage: std::ptr::null_mut(),
+                wide_len: 0,
+                wide_capacity: 0,
+            },
+            items: Vec::with_capacity(item_cap),
+            wide_storage: Vec::with_capacity(words),
+        };
+        list.sync();
+        list
+    }
+
+    /// Republish the buffer pointers after a growth step, so inline element access
+    /// reads the same bytes the runtime list holds.
+    fn sync(&mut self) {
+        self.header.items = self.items.as_mut_ptr().cast();
+        self.header.len = self.items.len();
+        self.header.capacity = self.items.capacity();
+        self.header.wide_storage = self.wide_storage.as_mut_ptr();
+        self.header.wide_len = self.wide_storage.len();
+        self.header.wide_capacity = self.wide_storage.capacity();
+    }
 }
 
 #[derive(Default)]
@@ -766,10 +798,7 @@ unsafe extern "C" fn agg_list_new_wide(
     let probe = unsafe { &mut *arena.cast::<WideAggregateProbe>() };
     let cap = usize::try_from(item_cap).unwrap_or(0);
     let words = usize::try_from(wide_words).unwrap_or(0);
-    let mut list = Box::new(TestWideList {
-        items: Vec::with_capacity(cap),
-        wide_storage: Vec::with_capacity(words),
-    });
+    let mut list = Box::new(TestWideList::new(cap, words));
     let ptr = &raw mut *list;
     probe.lists.push(list);
     ptr
@@ -805,6 +834,7 @@ unsafe extern "C" fn agg_list_push_wide(
         )
     };
     list.items.push((tag, slot_ptr as i64));
+    list.sync();
 }
 
 unsafe extern "C" fn agg_list_set_wide(
@@ -821,17 +851,20 @@ unsafe extern "C" fn agg_list_set_wide(
     let dst_bits = u16::try_from(bits).expect("bits");
     let (h, limbs) = unsafe { test_wide_read(src) };
     let limbs_copy = limbs.to_vec();
-    let existing = list.items.get_mut(idx).expect("in-bounds list index");
-    unsafe {
-        test_wide_write(
-            existing.1 as *mut u8,
-            dst_bits,
-            h.signed != 0,
-            h.is_bits != 0,
-            &limbs_copy,
-        );
+    {
+        let existing = list.items.get_mut(idx).expect("in-bounds list index");
+        unsafe {
+            test_wide_write(
+                existing.1 as *mut u8,
+                dst_bits,
+                h.signed != 0,
+                h.is_bits != 0,
+                &limbs_copy,
+            );
+        }
+        existing.0 = tag;
     }
-    existing.0 = tag;
+    list.sync();
     probe.in_place_list_overwrites += 1;
 }
 

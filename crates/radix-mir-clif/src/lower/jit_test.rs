@@ -10,13 +10,13 @@ use cranelift_module::{Linkage, Module, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use radix_lexer::{Interner, Span};
 use radix_mir::{
-    MirAggregate, MirAggregateFields, MirAggregateKind, MirBinOp, MirBlock, MirBlockId, MirCallee,
-    MirCaptureMode, MirClosureCapture, MirClosureEnvironment, MirClosureEnvironmentId,
-    MirClosureValue, MirCollectionOp, MirConstant, MirConversion, MirConversionFlavor, MirFunction,
-    MirFunctionId, MirIntrinsic, MirLocal, MirLocalId, MirNamedOperand, MirOperand, MirParam,
-    MirParamMode, MirPlace, MirPlaceBase, MirProgram, MirProjection, MirRuntimeCall, MirStatement,
-    MirStatementKind, MirTemp, MirTempId, MirTerminator, MirTerminatorKind, MirType, MirUnOp,
-    MirValue, MirValueId, MirValueKind,
+    MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinOp, MirBlock,
+    MirBlockId, MirCallee, MirCaptureMode, MirClosureCapture, MirClosureEnvironment,
+    MirClosureEnvironmentId, MirClosureValue, MirCollectionOp, MirConstant, MirConversion,
+    MirConversionFlavor, MirFunction, MirFunctionId, MirIntrinsic, MirLocal, MirLocalId,
+    MirNamedOperand, MirOperand, MirParam, MirParamMode, MirPlace, MirPlaceBase, MirProgram,
+    MirProjection, MirRuntimeCall, MirStatement, MirStatementKind, MirTemp, MirTempId,
+    MirTerminator, MirTerminatorKind, MirType, MirUnOp, MirValue, MirValueId, MirValueKind,
 };
 use radix_types::{MirMathFunction, NumericWidth, Primitive, TypeTable};
 use std::process::Command;
@@ -629,17 +629,65 @@ unsafe extern "C" fn trap_store_wide_value(
 ) {
     panic!("unexpected wide store trap")
 }
+/// A test list whose prefix is the shared [`radix_runtime_contract::clif_shapes::FaberClifListHeader`]
+/// layout, so inline element access reads the same bytes a runtime list holds.
+#[repr(C)]
+struct TestList {
+    header: radix_runtime_contract::clif_shapes::FaberClifListHeader,
+    backing: Vec<radix_runtime_contract::clif_shapes::FaberClifListCell>,
+}
+
+impl TestList {
+    fn new_boxed() -> *mut Self {
+        let mut list = Box::new(Self {
+            header: radix_runtime_contract::clif_shapes::FaberClifListHeader {
+                items: std::ptr::null_mut(),
+                len: 0,
+                capacity: 0,
+                wide_storage: std::ptr::null_mut(),
+                wide_len: 0,
+                wide_capacity: 0,
+            },
+            backing: Vec::new(),
+        });
+        list.sync();
+        Box::into_raw(list)
+    }
+
+    fn sync(&mut self) {
+        self.header.items = self.backing.as_mut_ptr();
+        self.header.len = self.backing.len();
+        self.header.capacity = self.backing.capacity();
+    }
+
+    fn push(&mut self, tag: i32, bits: i64) {
+        self.backing
+            .push(radix_runtime_contract::clif_shapes::FaberClifListCell { tag, _pad: 0, bits });
+        self.sync();
+    }
+
+    fn get(&self, index: i64) -> i64 {
+        self.backing[usize::try_from(index).expect("negative list index")].bits
+    }
+
+    fn set(&mut self, index: i64, tag: i32, bits: i64) {
+        self.backing[usize::try_from(index).expect("negative list index")] =
+            radix_runtime_contract::clif_shapes::FaberClifListCell { tag, _pad: 0, bits };
+        self.sync();
+    }
+}
+
 unsafe extern "C" fn list_new_value(_arena: *mut std::ffi::c_void) -> *mut std::ffi::c_void {
-    Box::into_raw(Box::new(Vec::<i64>::new())).cast()
+    TestList::new_boxed().cast()
 }
 unsafe extern "C" fn list_push_value(
     _arena: *mut std::ffi::c_void,
     list: *mut std::ffi::c_void,
-    _tag: i32,
+    tag: i32,
     bits: i64,
 ) {
     // SAFETY: the handle came from `list_new_value` in this same call.
-    unsafe { (*list.cast::<Vec<i64>>()).push(bits) };
+    unsafe { &mut *list.cast::<TestList>() }.push(tag, bits);
 }
 unsafe extern "C" fn list_get_value(
     _arena: *mut std::ffi::c_void,
@@ -647,8 +695,17 @@ unsafe extern "C" fn list_get_value(
     index: i64,
 ) -> i64 {
     // SAFETY: the handle came from `list_new_value` in this same call.
-    let list = unsafe { &*list.cast::<Vec<i64>>() };
-    list[usize::try_from(index).expect("list index")]
+    unsafe { &*list.cast::<TestList>() }.get(index)
+}
+unsafe extern "C" fn list_set_value(
+    _arena: *mut std::ffi::c_void,
+    list: *mut std::ffi::c_void,
+    index: i64,
+    tag: i32,
+    bits: i64,
+) {
+    // SAFETY: the handle came from `list_new_value` in this same call.
+    unsafe { &mut *list.cast::<TestList>() }.set(index, tag, bits);
 }
 #[repr(C)]
 struct TestRecord {
@@ -772,6 +829,7 @@ fn run_unit_parameter_image(
         (crate::abi::LIST_NEW.name, list_new_value as *const u8),
         (crate::abi::LIST_PUSH.name, list_push_value as *const u8),
         (crate::abi::LIST_GET.name, list_get_value as *const u8),
+        (crate::abi::LIST_SET.name, list_set_value as *const u8),
         (crate::abi::RECORD_NEW.name, record_new_value as *const u8),
         (crate::abi::RECORD_SET.name, record_set_value as *const u8),
         (crate::abi::RECORD_GET.name, record_get_value as *const u8),
@@ -5649,6 +5707,265 @@ fn inline_record_field_read_and_write_bypass_runtime_calls() {
     assert_eq!(
         probe.record_get_calls, 0,
         "field reads run inline without calling RECORD_GET"
+    );
+}
+
+#[derive(Default)]
+struct InlineListProbe {
+    list_get_calls: usize,
+    list_set_calls: usize,
+}
+
+unsafe extern "C" fn counting_list_get(
+    arena: *mut std::ffi::c_void,
+    list: *const std::ffi::c_void,
+    index: i64,
+) -> i64 {
+    unsafe { &mut *arena.cast::<InlineListProbe>() }.list_get_calls += 1;
+    // SAFETY: the handle came from `list_new_value` in this same call.
+    unsafe { &*list.cast::<TestList>() }
+        .backing
+        .get(index as usize)
+        .map_or(0, |cell| cell.bits)
+}
+
+unsafe extern "C" fn counting_list_set(
+    arena: *mut std::ffi::c_void,
+    list: *mut std::ffi::c_void,
+    index: i64,
+    tag: i32,
+    bits: i64,
+) {
+    unsafe { &mut *arena.cast::<InlineListProbe>() }.list_set_calls += 1;
+    // SAFETY: the handle came from `list_new_value` in this same call.
+    let list = unsafe { &mut *list.cast::<TestList>() };
+    if let Some(cell) = list.backing.get_mut(index as usize) {
+        *cell = radix_runtime_contract::clif_shapes::FaberClifListCell { tag, _pad: 0, bits };
+    }
+}
+
+#[test]
+fn test_list_rejects_invalid_get_and_set_indexes() {
+    let mut list = unsafe { Box::from_raw(TestList::new_boxed()) };
+    list.push(0, 42);
+    assert_eq!(list.get(0), 42);
+    for index in [-1, 1] {
+        assert!(std::panic::catch_unwind(|| list.get(index)).is_err());
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| list.set(index, 0, 7)))
+                .is_err()
+        );
+    }
+    assert_eq!(list.get(0), 42);
+}
+
+/// Build a two-element list local, read/write it through index projections, and
+/// return `first + second`.
+fn lower_index_program(
+    int_ty: MirType,
+    list_ty: MirType,
+    reads: [(u32, MirOperand); 2],
+    write: Option<(MirOperand, i64)>,
+) -> MirProgram {
+    let span = Span::default();
+    let mut statements = vec![MirStatement {
+        kind: MirStatementKind::Construct {
+            destination: MirPlace::local(MirLocalId(0)),
+            aggregate: MirAggregate {
+                kind: MirAggregateKind::Array,
+                ty: list_ty,
+                fields: MirAggregateFields::Ordered(vec![
+                    MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(10))),
+                    MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(20))),
+                ]),
+            },
+        },
+        span,
+    }];
+    let mut value_id = 0_u32;
+    let mut assign = |statements: &mut Vec<MirStatement>, place, operand: MirOperand| {
+        statements.push(MirStatement {
+            kind: MirStatementKind::Assign {
+                place,
+                value: MirValue {
+                    id: MirValueId(value_id),
+                    ty: int_ty,
+                    kind: MirValueKind::Operand(operand),
+                    span,
+                },
+            },
+            span,
+        });
+        value_id += 1;
+    };
+    if let Some((index, value)) = write {
+        assign(
+            &mut statements,
+            MirPlace {
+                base: MirPlaceBase::Local(MirLocalId(0)),
+                projections: vec![MirProjection::Index(index)],
+            },
+            MirOperand::Constant(MirConstant::Int(value)),
+        );
+    }
+    for (local, index) in reads {
+        assign(
+            &mut statements,
+            MirPlace::local(MirLocalId(local)),
+            MirOperand::Place(MirPlace {
+                base: MirPlaceBase::Local(MirLocalId(0)),
+                projections: vec![MirProjection::Index(index)],
+            }),
+        );
+    }
+    statements.push(MirStatement {
+        kind: MirStatementKind::Assign {
+            place: MirPlace::temp(MirTempId(0)),
+            value: MirValue {
+                id: MirValueId(value_id),
+                ty: int_ty,
+                kind: MirValueKind::Binary {
+                    op: MirBinOp::Add,
+                    lhs: MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                    rhs: MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                },
+                span,
+            },
+        },
+        span,
+    });
+    MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: Vec::new(),
+            locals: vec![
+                MirLocal {
+                    id: MirLocalId(0),
+                    name: None,
+                    ty: list_ty,
+                    mutable: true,
+                    span,
+                },
+                integer_local(1, int_ty),
+                integer_local(2, int_ty),
+            ],
+            temps: vec![MirTemp {
+                id: MirTempId(0),
+                ty: int_ty,
+                span,
+            }],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements,
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+                    span,
+                },
+                span,
+            }],
+            return_ty: int_ty,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span,
+        }],
+    }
+}
+
+fn run_index_program(
+    program: &MirProgram,
+    types: &TypeTable,
+    interner: &Interner,
+) -> (i64, usize, usize) {
+    let symbols = [
+        (
+            crate::abi::SET_DISPLAY_TOKENS.name,
+            bare_int_set_tokens as *const u8,
+        ),
+        (
+            crate::abi::CALL_ENTER.name,
+            call_boundary_value as *const u8,
+        ),
+        (
+            crate::abi::CALL_LEAVE.name,
+            call_boundary_value as *const u8,
+        ),
+        (crate::abi::LIST_NEW.name, list_new_value as *const u8),
+        (crate::abi::LIST_PUSH.name, list_push_value as *const u8),
+        (crate::abi::LIST_GET.name, counting_list_get as *const u8),
+        (crate::abi::LIST_SET.name, counting_list_set as *const u8),
+        (crate::abi::TRAP.name, trap_value as *const u8),
+    ];
+    let structs = crate::StructMeta::default();
+    let input = ProgramInput {
+        structs: &structs,
+        program,
+        types,
+        interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: None,
+    };
+    let jit = lower_program_jit_value(&input, &symbols).expect("index projection program lowers");
+    let mut probe = InlineListProbe::default();
+    let mut cell = [0_i64; 2];
+    // SAFETY: `probe` lives for the duration of the JIT call.
+    let status = unsafe { (jit.value_entry())((&raw mut probe).cast(), cell.as_mut_ptr()) };
+    assert_eq!(status, 0);
+    (cell[1], probe.list_get_calls, probe.list_set_calls)
+}
+
+#[test]
+fn inline_list_element_read_and_write_bypass_runtime_calls() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let int_id = types.primitive(Primitive::Int);
+    let int_ty = MirType::semantic(int_id);
+    let list_ty = MirType::semantic(types.array(int_id));
+    let program = lower_index_program(
+        int_ty,
+        list_ty,
+        [
+            (1, MirOperand::Constant(MirConstant::Int(1))),
+            (2, MirOperand::Constant(MirConstant::Int(0))),
+        ],
+        Some((MirOperand::Constant(MirConstant::Int(0)), 35)),
+    );
+    let (result, get_calls, set_calls) = run_index_program(&program, &types, &interner);
+    assert_eq!(result, 55, "20 is read before the slot is rewritten to 35");
+    assert_eq!(
+        (get_calls, set_calls),
+        (0, 0),
+        "in-range element reads and writes run inline without runtime calls"
+    );
+}
+
+#[test]
+fn out_of_range_list_indexes_take_the_runtime_fallback() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let int_id = types.primitive(Primitive::Int);
+    let int_ty = MirType::semantic(int_id);
+    let list_ty = MirType::semantic(types.array(int_id));
+    let program = lower_index_program(
+        int_ty,
+        list_ty,
+        [
+            (1, MirOperand::Constant(MirConstant::Int(5))),
+            (2, MirOperand::Constant(MirConstant::Int(-1))),
+        ],
+        None,
+    );
+    let (result, get_calls, set_calls) = run_index_program(&program, &types, &interner);
+    assert_eq!(result, 0);
+    assert_eq!(
+        (get_calls, set_calls),
+        (2, 0),
+        "past-the-end and negative indexes branch to the trapping runtime read"
     );
 }
 

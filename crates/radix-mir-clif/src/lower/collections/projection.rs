@@ -2,7 +2,9 @@
 
 use std::mem::{offset_of, size_of};
 
-use radix_runtime_contract::clif_shapes::{FaberClifRecordField, FaberClifRecordHeader};
+use radix_runtime_contract::clif_shapes::{
+    FaberClifListCell, FaberClifListHeader, FaberClifRecordField, FaberClifRecordHeader,
+};
 
 use crate::abi::{self, RuntimeSymbol};
 use crate::lower::{
@@ -83,7 +85,7 @@ impl FunctionLower<'_, '_> {
             }
             MirProjection::MatrixCell { row, column } => {
                 let index = self.matrix_cell_index(ty, *row, *column)?;
-                self.call_runtime(&abi::LIST_GET, &[current, index])?
+                Some(self.inline_list_get(current, index)?)
             }
         };
         bits.ok_or_else(|| Decline::new("projection result"))
@@ -112,7 +114,7 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("cell projection of a non-cell"));
         }
         let zero = self.builder.ins().iconst(types::I64, 0);
-        self.call_runtime(&abi::LIST_GET, &[current, zero])
+        self.inline_list_get(current, zero).map(Some)
     }
 
     fn read_vector_lane_projection(
@@ -125,7 +127,7 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("lane of a non-vector"));
         }
         let lane = self.builder.ins().iconst(types::I64, i64::from(lane));
-        self.call_runtime(&abi::LIST_GET, &[current, lane])
+        self.inline_list_get(current, lane).map(Some)
     }
 
     fn read_complex_part_projection(
@@ -262,7 +264,7 @@ impl FunctionLower<'_, '_> {
                 0,
             )));
         }
-        self.call_runtime(&abi::LIST_GET, &[current, index])
+        self.inline_list_get(current, index).map(Some)
     }
 
     fn read_field_projection(
@@ -362,6 +364,138 @@ impl FunctionLower<'_, '_> {
 
         self.builder.switch_to_block(done);
         Ok(self.builder.block_params(done)[0])
+    }
+
+    /// Byte displacements inside [`FaberClifListHeader`] and [`FaberClifListCell`]:
+    /// the items pointer, the length, the cell stride shift and the payload offset.
+    /// `None` when the host pointer width is not 64-bit or the stride is not a power
+    /// of two, in which case the caller keeps the runtime helper.
+    fn list_slot_displacements(&self) -> Option<(i32, i32, u32, i32, i32)> {
+        if self.state.pointer != types::I64 || size_of::<usize>() != 8 {
+            return None;
+        }
+        let stride = size_of::<FaberClifListCell>();
+        if !stride.is_power_of_two() {
+            return None;
+        }
+        Some((
+            i32::try_from(offset_of!(FaberClifListHeader, items)).ok()?,
+            i32::try_from(offset_of!(FaberClifListHeader, len)).ok()?,
+            stride.trailing_zeros(),
+            i32::try_from(offset_of!(FaberClifListCell, tag)).ok()?,
+            i32::try_from(offset_of!(FaberClifListCell, bits)).ok()?,
+        ))
+    }
+
+    /// Address of cell `index` in the list's contiguous cell buffer.
+    fn list_cell_address(
+        &mut self,
+        list: Value,
+        index: Value,
+        items_disp: i32,
+        stride_shift: u32,
+    ) -> Value {
+        let items = self
+            .builder
+            .ins()
+            .load(types::I64, MemFlagsData::new(), list, items_disp);
+        let offset = self
+            .builder
+            .ins()
+            .ishl_imm_u(index, i64::from(stride_shift));
+        self.builder.ins().iadd(items, offset)
+    }
+
+    /// Load element `index`'s bits inline from a runtime `List`, branching to
+    /// `__faber_clif_v1_list_get` for the cold out-of-bounds trap. The unsigned
+    /// compare against the length rejects both negative and past-the-end indices,
+    /// exactly as `usize::try_from(index)` plus `get` does in the runtime helper.
+    pub(in crate::lower) fn inline_list_get(
+        &mut self,
+        list: Value,
+        index: Value,
+    ) -> Lowered<Value> {
+        let Some((items_disp, len_disp, stride_shift, _, bits_disp)) =
+            self.list_slot_displacements()
+        else {
+            return self
+                .call_runtime(&abi::LIST_GET, &[list, index])?
+                .ok_or_else(|| Decline::new("list get result"));
+        };
+        let len = self
+            .builder
+            .ins()
+            .load(types::I64, MemFlagsData::new(), list, len_disp);
+        let in_bounds = self.builder.ins().icmp(IntCC::UnsignedLessThan, index, len);
+
+        let hit = self.builder.create_block();
+        let miss = self.builder.create_block();
+        let done = self.builder.create_block();
+        self.builder.set_cold_block(miss);
+        self.builder.append_block_param(done, types::I64);
+        self.builder.ins().brif(in_bounds, hit, &[], miss, &[]);
+
+        self.builder.switch_to_block(hit);
+        let cell = self.list_cell_address(list, index, items_disp, stride_shift);
+        let bits = self
+            .builder
+            .ins()
+            .load(types::I64, MemFlagsData::new(), cell, bits_disp);
+        self.builder.ins().jump(done, &[BlockArg::Value(bits)]);
+
+        self.builder.switch_to_block(miss);
+        let bits = self
+            .call_runtime(&abi::LIST_GET, &[list, index])?
+            .ok_or_else(|| Decline::new("list get result"))?;
+        self.builder.ins().jump(done, &[BlockArg::Value(bits)]);
+
+        self.builder.switch_to_block(done);
+        Ok(self.builder.block_params(done)[0])
+    }
+
+    /// Store `(tag, bits)` into element `index` inline, branching to
+    /// `__faber_clif_v1_list_set` for the cold out-of-bounds trap.
+    pub(in crate::lower) fn inline_list_set(
+        &mut self,
+        list: Value,
+        index: Value,
+        tag: Value,
+        bits: Value,
+    ) -> Lowered<()> {
+        let Some((items_disp, len_disp, stride_shift, tag_disp, bits_disp)) =
+            self.list_slot_displacements()
+        else {
+            self.call_runtime(&abi::LIST_SET, &[list, index, tag, bits])?;
+            return Ok(());
+        };
+        let len = self
+            .builder
+            .ins()
+            .load(types::I64, MemFlagsData::new(), list, len_disp);
+        let in_bounds = self.builder.ins().icmp(IntCC::UnsignedLessThan, index, len);
+
+        let hit = self.builder.create_block();
+        let miss = self.builder.create_block();
+        let done = self.builder.create_block();
+        self.builder.set_cold_block(miss);
+        self.builder.ins().brif(in_bounds, hit, &[], miss, &[]);
+
+        self.builder.switch_to_block(hit);
+        let cell = self.list_cell_address(list, index, items_disp, stride_shift);
+        self.builder
+            .ins()
+            .store(MemFlagsData::new(), tag, cell, tag_disp);
+        self.builder
+            .ins()
+            .store(MemFlagsData::new(), bits, cell, bits_disp);
+        self.builder.ins().jump(done, &[]);
+
+        self.builder.switch_to_block(miss);
+        self.call_runtime(&abi::LIST_SET, &[list, index, tag, bits])?;
+        self.builder.ins().jump(done, &[]);
+
+        self.builder.switch_to_block(done);
+        Ok(())
     }
 
     /// Store `(tag, bits)` inline into an already-initialized `Record` field slot,
