@@ -4140,7 +4140,7 @@ impl Parser {
             } else if Self::braced_annotation_field_uses_type(family, field_key) {
                 AnnotationFieldValue::Type(self.parse_type()?)
             } else {
-                if matches!(
+                if (matches!(
                     family,
                     Some(AnnotationFamily::Option | AnnotationFamily::Operand)
                 ) && matches!(
@@ -4150,7 +4150,9 @@ impl Parser {
                             | AnnotationFieldKey::Global
                             | AnnotationFieldKey::Rest
                     )
-                ) {
+                )) || (family == Some(AnnotationFamily::Contract)
+                    && field_key == Some(AnnotationFieldKey::Target))
+                {
                     self.seal_annotation_value_word()?;
                 }
                 AnnotationFieldValue::Expr(Box::new(self.parse_expression()?))

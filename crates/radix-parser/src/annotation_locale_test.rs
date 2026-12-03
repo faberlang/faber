@@ -717,3 +717,64 @@ fn deprecated_payload_value_words_are_locale_sealed() {
     );
     assert!(parse_en("@ faber deprecated { note = verum() }\nfn probe() {}\n").success());
 }
+
+#[test]
+fn contract_target_values_are_locale_sealed() {
+    for (source, authored, expected, en) in [
+        (
+            "@ contract { target = verum }\nfn probe() {}\n",
+            "verum",
+            "true",
+            true,
+        ),
+        (
+            "@ contract { target = falsum }\nfn probe() {}\n",
+            "falsum",
+            "false",
+            true,
+        ),
+        (
+            "@ contract { target = true }\nfunctio probe() {}\n",
+            "true",
+            "verum",
+            false,
+        ),
+        (
+            "@ contract { target = false }\nfunctio probe() {}\n",
+            "false",
+            "falsum",
+            false,
+        ),
+    ] {
+        let result = if en {
+            parse_en(source)
+        } else {
+            parse(radix_lexer::lex(source))
+        };
+        let error = result
+            .errors
+            .iter()
+            .find(|e| e.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WrongLocaleKeyword))
+            .unwrap_or_else(|| panic!("{source}: {:?}", result.errors));
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|a| a.name == "keyword" && a.value == authored)
+        );
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|a| a.name == "expected" && a.value == expected)
+        );
+    }
+    assert!(parse_en("@ contract { target = \"evm\" }\nfn probe() {}\n").success());
+    assert!(
+        parse(radix_lexer::lex(
+            "@ contract { target = \"evm\" }\nfunctio probe() {}\n"
+        ))
+        .success()
+    );
+    assert!(parse_en("@ custom { target = verum }\nfn probe() {}\n").success());
+}
