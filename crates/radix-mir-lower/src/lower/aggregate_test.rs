@@ -643,3 +643,56 @@ fn alias_named_collection_identity_ascription_and_incompatible_refusal() {
         }
     }
 }
+
+#[test]
+fn record_copy_with_changes_duplicates_bounded_fields_but_not_ref_views() {
+    use radix_types::AccessMarker;
+    for marked in [false, true] {
+        let mut types = TypeTable::new();
+        let int = types.primitive(Primitive::Int);
+        let n = types.intern_index(IndexExpr::Literal(2));
+        let bounded = types.bounded_array(int, n);
+        let field_ty = if marked {
+            types.access_marker(AccessMarker::Ref, bounded)
+        } else {
+            bounded
+        };
+        let tag = Symbol(1);
+        let buf = Symbol(2);
+        let record_ty = types.record([(tag, int), (buf, field_ty)]);
+        let span = Span::default();
+        let mut builder = FunctionBuilder::new(&types);
+        let entry = builder.fresh_block(span);
+        builder.switch_to(entry);
+        let def = DefId(17);
+        let local = builder.add_test_binding(def, MirType::semantic(record_ty), false);
+        let source = HirExpression { id: HirId(1), kind: HirExpressionKind::Path(def), ty: Some(record_ty), span };
+        let override_value =
+            HirExpression { id: HirId(2), kind: HirExpressionKind::Literal(HirLiteral::Int(9)), ty: Some(int), span };
+        let entries = vec![
+            HirObjectField { key: HirObjectKey::Ident(tag), value: Some(override_value) },
+            HirObjectField { key: HirObjectKey::Spread(source.clone()), value: None },
+        ];
+        let expr = HirExpression {
+            id: HirId(3),
+            kind: HirExpressionKind::Ascribe {
+                source: Box::new(source.clone()),
+                target: record_ty,
+                entries: Some(entries.clone()),
+            },
+            ty: Some(record_ty),
+            span,
+        };
+        builder
+            .lower_verte(&source, record_ty, Some(&entries), &expr)
+            .expect("record copy lowers");
+        assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+        let duplicated = builder.blocks.iter().flat_map(|block| &block.statements).any(|statement| {
+            matches!(&statement.kind, MirStatementKind::RuntimeCall { call, .. }
+                if call.intrinsic == MirIntrinsic::Duplicate
+                && matches!(call.args.first(), Some(MirOperand::Place(place))
+                    if place.base == MirPlaceBase::Local(local) && place.projections == vec![MirProjection::Field(buf)]))
+        });
+        assert_eq!(duplicated, !marked);
+    }
+}

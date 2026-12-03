@@ -1024,9 +1024,8 @@ impl FunctionBuilder<'_> {
     /// Lower record copy-with-changes (`record { … } ex source`).
     ///
     /// Explicit entries evaluate first, then the source is lowered to a
-    /// projectable place. Every omitted label projects directly from that place,
-    /// so unchanged collection and tensor fields share the source storage rather
-    /// than passing through `Duplicate` as genus copy-with-changes does.
+    /// projectable place. Omitted bounded value fields are duplicated; other
+    /// fields retain their existing projection semantics.
     fn lower_record_update_fields(
         &mut self,
         field_tys: &FxHashMap<Symbol, TypeId>,
@@ -1044,7 +1043,18 @@ impl FunctionBuilder<'_> {
             }
             let mut place = base.clone();
             place.projections.push(MirProjection::Field(name));
-            fields.push(MirNamedOperand { name, value: MirOperand::Place(place) });
+            let mut value = MirOperand::Place(place);
+            let ty = field_tys[&name];
+            let mut bare = ty;
+            while let Type::Alias(_, inner) | Type::Option(inner) = self.types.get(bare) {
+                bare = *inner;
+            }
+            let (marker, bare) = self.types.peel_access_marker(bare);
+            if marker.is_none() && self.types.is_explicit_value(bare) {
+                value =
+                    self.runtime_call_value(MirIntrinsic::Duplicate, vec![value], MirType::semantic(ty), source.span);
+            }
+            fields.push(MirNamedOperand { name, value });
         }
         Some(fields)
     }
