@@ -4512,6 +4512,7 @@ impl Parser {
                     .with_arg("expected", expected));
                 }
                 self.expect_issue(&TokenKind::Eq, DiagnosticId::AnnotationFieldValueSeparator)?;
+                self.seal_annotation_value_word()?;
                 let value_expr = self.parse_expression()?;
                 let value_span = value_expr.span;
                 let field_span = field_start.merge(value_span);
@@ -5050,7 +5051,7 @@ impl Parser {
         ParseError::from_id(id, ParseErrorKind::AnnotationInvalid, self.current_span())
     }
 
-    /// Seal keyword values in compiler-owned CLI payload slots, without reserving
+    /// Seal keyword values in compiler-owned payload slots, without reserving
     /// these spellings in ordinary expressions or extension annotation fields.
     fn seal_annotation_value_word(&self) -> Result<(), ParseError> {
         let TokenKind::Ident(sym) = self.peek().kind else {

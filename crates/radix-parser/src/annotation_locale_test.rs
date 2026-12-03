@@ -657,3 +657,63 @@ fn cli_annotation_value_words_are_locale_sealed() {
         .success()
     );
 }
+
+#[test]
+fn deprecated_payload_value_words_are_locale_sealed() {
+    for (source, authored, expected, en) in [
+        (
+            "@ faber deprecated { note = verum }\nfn probe() {}\n",
+            "verum",
+            "true",
+            true,
+        ),
+        (
+            "@ faber deprecated { retired = falsum }\nfn probe() {}\n",
+            "falsum",
+            "false",
+            true,
+        ),
+        (
+            "@ faber obsoletum { ratio = true }\nfunctio probe() {}\n",
+            "true",
+            "verum",
+            false,
+        ),
+        (
+            "@ faber obsoletum { finis = false }\nfunctio probe() {}\n",
+            "false",
+            "falsum",
+            false,
+        ),
+    ] {
+        let result = if en {
+            parse_en(source)
+        } else {
+            parse(radix_lexer::lex(source))
+        };
+        let error = result
+            .errors
+            .iter()
+            .find(|e| e.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WrongLocaleKeyword))
+            .unwrap_or_else(|| panic!("{source}: {:?}", result.errors));
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|a| a.name == "keyword" && a.value == authored)
+        );
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|a| a.name == "expected" && a.value == expected)
+        );
+    }
+    assert!(
+        parse(radix_lexer::lex(
+            "@ Custom { note = true }\nfunctio probe() {}\n"
+        ))
+        .success()
+    );
+    assert!(parse_en("@ faber deprecated { note = verum() }\nfn probe() {}\n").success());
+}
