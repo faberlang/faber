@@ -293,10 +293,20 @@ pub(super) fn loop_guards(expr: &HirExpression) -> (usize, Option<&radix_hir::Hi
     }
 }
 
+/// One prevalidated aligned range axis, with a signed stride.
+struct RangeLockstepExtra {
+    binding: DefId,
+    name: Symbol,
+    start: i64,
+    stride: i64,
+}
+
 /// One inline numeric range, with an analyzed binder and source-ordered bound expressions.
 /// The counter carrier comes from typed body uses or bound/step types; `mutable`
 /// changes binder storage, not the hidden counter's progression.
 struct RangeIteraLowering<'a> {
+    /// Prevalidated aligned axes; currently no production caller supplies these.
+    extras: &'a [RangeLockstepExtra],
     binding: Option<DefId>,
     name: Option<Symbol>,
     /// Copy the counter into a body-local binder so assignment cannot steer the loop.
@@ -702,6 +712,7 @@ impl FunctionBuilder<'_> {
             HirForMode::Range => {
                 if let HirExpressionKind::Range { start, end, step, kind, implied_start, .. } = &iter.kind {
                     self.lower_range_itera(&RangeIteraLowering {
+                        extras: &[],
                         binding: Some(binding),
                         name: Some(name),
                         mutable,

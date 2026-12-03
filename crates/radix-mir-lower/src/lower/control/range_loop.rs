@@ -15,6 +15,17 @@ impl FunctionBuilder<'_> {
     /// carrier from bounds. Mutable binders copy the counter; continue increments, break exits.
     /// Failed bound/step/identity lowering stops before constructing the loop body.
     pub(super) fn lower_range_itera(&mut self, range: &RangeIteraLowering<'_>) -> Option<RangeIteraOutcome> {
+        if !range.extras.is_empty()
+            && (radix_hir::unbounded_range_direction(range.end).is_some()
+                || range.binding.is_none()
+                || range.body.is_none())
+        {
+            self.errors.push(MirError::not_yet(
+                range.span,
+                "lockstep extras on unbounded or binderless range",
+            ));
+            return None;
+        }
         if let Some(direction) = radix_hir::unbounded_range_direction(range.end) {
             return self.lower_unbounded_range_itera(range, direction);
         }
@@ -50,6 +61,42 @@ impl FunctionBuilder<'_> {
                 return None;
             }
         };
+
+        // Callers supplying extras must prove that the ordinal and every scaled
+        // offset fit the counter carrier. No production caller supplies them yet.
+        let ordinal = if range.extras.is_empty() {
+            None
+        } else {
+            let local = self.next_local_id();
+            self.storage.locals.push(MirLocalDecl {
+                id: local,
+                name: None,
+                ty: index_ty,
+                mutable: true,
+                span: range.span,
+            });
+            self.assign(
+                MirPlace::local(local),
+                MirOperand::Constant(MirConstant::Int(0)),
+                index_ty,
+                range.span,
+            );
+            Some(local)
+        };
+        let mut extra_locals = Vec::with_capacity(range.extras.len());
+        for extra in range.extras {
+            let local = self.next_local_id();
+            self.storage.locals.push(MirLocalDecl {
+                id: local,
+                name: Some(extra.name),
+                ty: index_ty,
+                mutable: true,
+                span: range.span,
+            });
+            self.bindings
+                .insert(extra.binding, LocalBinding { local, ty: index_ty });
+            extra_locals.push(local);
+        }
 
         let end_local = self.next_local_id();
         self.storage.locals.push(MirLocalDecl {
@@ -167,6 +214,25 @@ impl FunctionBuilder<'_> {
             builder.with_first_reduction_element(index, |builder| match (binder, range.body) {
                 (Some(binder), Some(body)) => {
                     builder.copy_range_binder(binder, index, index_ty, range.span);
+                    if let Some(ordinal) = ordinal {
+                        for (extra, local) in range.extras.iter().zip(&extra_locals) {
+                            let scaled = builder.binary_temp(
+                                MirBinOp::Mul,
+                                MirOperand::Place(MirPlace::local(ordinal)),
+                                MirOperand::Constant(MirConstant::Int(extra.stride)),
+                                index_ty,
+                                range.span,
+                            );
+                            let member = builder.binary_temp(
+                                MirBinOp::Add,
+                                MirOperand::Constant(MirConstant::Int(extra.start)),
+                                scaled,
+                                index_ty,
+                                range.span,
+                            );
+                            builder.assign(MirPlace::local(*local), member, index_ty, range.span);
+                        }
+                    }
                     // A binder-conversion prelude runs once per iteration, after the raw
                     // counter lands in the binder copy and before the filter reads the
                     // converted binder: each statement initializes one local, and the
@@ -208,6 +274,16 @@ impl FunctionBuilder<'_> {
         self.terminate_open_current(MirTerminatorKind::Goto(increment_id), range.span);
 
         self.switch_to(increment_id);
+        if let Some(ordinal) = ordinal {
+            let next = self.binary_temp(
+                MirBinOp::Add,
+                MirOperand::Place(MirPlace::local(ordinal)),
+                MirOperand::Constant(MirConstant::Int(1)),
+                index_ty,
+                range.span,
+            );
+            self.assign(MirPlace::local(ordinal), next, index_ty, range.span);
+        }
         self.lower_guarded_range_increment(
             index,
             step_local,

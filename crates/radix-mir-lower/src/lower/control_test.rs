@@ -3612,6 +3612,7 @@ fn nested_range_keeps_the_enclosing_first_element() {
     );
     builder
         .lower_range_itera(&RangeIteraLowering {
+            extras: &[],
             binding: Some(BINDER),
             name: Some(ITEM),
             mutable: false,
@@ -3647,6 +3648,132 @@ fn nested_range_keeps_the_enclosing_first_element() {
             value: MirValue { kind: MirValueKind::Operand(MirOperand::Place(MirPlace { base: MirPlaceBase::Local(local), .. })), .. }, ..
         } if *temp == bucket.accumulator && *local == outer_element
     )), "nested range must retain the enclosing reduction element");
+}
+
+#[test]
+fn lockstep_range_extra_building_block_binds_signed_stride() {
+    let types = TypeTable::new();
+    let integer = types.primitive(Primitive::Int);
+    let mut builder = FunctionBuilder::new(&types);
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    let start = int_literal(3, integer, HirId(1));
+    let end = int_literal(0, integer, HirId(2));
+    let body = HirBlock::simple(Vec::new(), None, Span::default());
+    let extras = [RangeLockstepExtra { binding: DefId(91), name: Symbol(91), start: 7, stride: -2 }];
+    builder
+        .lower_range_itera(&RangeIteraLowering {
+            extras: &extras,
+            binding: Some(BINDER),
+            name: Some(ITEM),
+            mutable: false,
+            start: &start,
+            end: &end,
+            step: None,
+            identity: None,
+            implied_start: false,
+            kind: HirRangeKind::Exclusive,
+            guard_prelude_len: 0,
+            guard: None,
+            filter: None,
+            body: Some(&body),
+            prelude: None,
+            fold_counter: false,
+            hir_id: None,
+            span: Span::default(),
+        })
+        .expect("aligned walk builds");
+    let binding = builder
+        .bindings
+        .get(&DefId(91))
+        .expect("extra binder installed");
+    assert_eq!(binding.ty, MirType::semantic(integer));
+    let statements: Vec<_> = builder
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .collect();
+    assert!(
+        statements.iter().any(|s| matches!(
+            &s.kind,
+            MirStatementKind::Assign {
+                value: MirValue {
+                    kind: MirValueKind::Binary {
+                        op: MirBinOp::Mul,
+                        rhs: MirOperand::Constant(MirConstant::Int(-2)),
+                        ..
+                    },
+                    ..
+                },
+                ..
+            }
+        )),
+        "ordinal is scaled by the extra's signed stride"
+    );
+    assert!(
+        statements.iter().any(|s| matches!(
+            &s.kind,
+            MirStatementKind::Assign {
+                value: MirValue {
+                    kind: MirValueKind::Binary {
+                        op: MirBinOp::Add,
+                        lhs: MirOperand::Constant(MirConstant::Int(7)),
+                        ..
+                    },
+                    ..
+                },
+                ..
+            }
+        )),
+        "the scaled offset is added to the extra's start"
+    );
+    assert!(
+        statements.iter().any(|s| matches!(&s.kind,
+            MirStatementKind::Assign { place: MirPlace { base: MirPlaceBase::Local(local), .. }, .. }
+                if *local == binding.local
+        )),
+        "the extra's local is assigned"
+    );
+}
+
+#[test]
+fn lockstep_range_extra_building_block_refuses_binderless_walk() {
+    let types = TypeTable::new();
+    let integer = types.primitive(Primitive::Int);
+    let mut builder = FunctionBuilder::new(&types);
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    let start = int_literal(0, integer, HirId(1));
+    let end = int_literal(2, integer, HirId(2));
+    let extras = [RangeLockstepExtra { binding: DefId(91), name: Symbol(91), start: 0, stride: 1 }];
+    let result = builder.lower_range_itera(&RangeIteraLowering {
+        extras: &extras,
+        binding: None,
+        name: None,
+        mutable: false,
+        start: &start,
+        end: &end,
+        step: None,
+        identity: None,
+        implied_start: true,
+        kind: HirRangeKind::Exclusive,
+        guard_prelude_len: 0,
+        guard: None,
+        filter: None,
+        body: None,
+        prelude: None,
+        fold_counter: true,
+        hir_id: None,
+        span: Span::default(),
+    });
+    assert!(result.is_none());
+    assert!(!builder.errors.is_empty());
+    assert!(
+        builder
+            .blocks
+            .iter()
+            .all(|block| block.statements.is_empty())
+    );
 }
 
 #[test]
@@ -4092,6 +4219,7 @@ fn range_facts_use_guard_ceilings_for_widened_coordinate_starts() {
     };
     builder
         .lower_range_itera(&RangeIteraLowering {
+            extras: &[],
             binding: Some(BINDER),
             name: Some(ITEM),
             mutable: false,

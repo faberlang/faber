@@ -737,6 +737,7 @@ impl FunctionBuilder<'_> {
         };
         let lowered = self.with_return_target(super::super::ReturnTarget::ReductionFold(Box::new(fold)), |builder| {
             builder.lower_range_itera(&RangeIteraLowering {
+                extras: &[],
                 // With a binder conversion the counter copy carries the raw binder's
                 // definition; the prelude locals in the walk's leaf rebind the authored
                 // binder before the filter and term run. An extras-only prelude keeps
