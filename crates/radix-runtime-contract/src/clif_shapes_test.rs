@@ -1,9 +1,9 @@
 use std::mem::{align_of, offset_of, size_of};
 
 use super::{
-    FaberClifLeafFault, FaberClifRawSlice, FaberClifRecordField, FaberClifRecordHeader,
-    FaberClifReplyAggregate, FaberClifReplyField, FaberClifReplyRecord, FaberClifReplyValue,
-    FaberClifTextHandle,
+    FaberClifLeafFault, FaberClifListCell, FaberClifListHeader, FaberClifRawSlice,
+    FaberClifRecordField, FaberClifRecordHeader, FaberClifReplyAggregate, FaberClifReplyField,
+    FaberClifReplyRecord, FaberClifReplyValue, FaberClifTextHandle,
 };
 
 #[test]
@@ -49,4 +49,21 @@ fn clif_shapes_have_expected_64_bit_layout() {
     assert_eq!(offset_of!(FaberClifRecordHeader, fields), 0);
     assert_eq!(offset_of!(FaberClifRecordHeader, len), 8);
     assert_eq!(offset_of!(FaberClifRecordHeader, capacity), 16);
+}
+
+#[test]
+fn clif_list_shapes_have_expected_64_bit_layout() {
+    assert_eq!(size_of::<FaberClifListCell>(), 16);
+    assert_eq!(align_of::<FaberClifListCell>(), 8);
+    assert_eq!(offset_of!(FaberClifListCell, tag), 0);
+    assert_eq!(offset_of!(FaberClifListCell, _pad), 4);
+    assert_eq!(offset_of!(FaberClifListCell, bits), 8);
+    assert_eq!(size_of::<FaberClifListHeader>(), 48);
+    assert_eq!(align_of::<FaberClifListHeader>(), 8);
+    assert_eq!(offset_of!(FaberClifListHeader, items), 0);
+    assert_eq!(offset_of!(FaberClifListHeader, len), 8);
+    assert_eq!(offset_of!(FaberClifListHeader, capacity), 16);
+    assert_eq!(offset_of!(FaberClifListHeader, wide_storage), 24);
+    assert_eq!(offset_of!(FaberClifListHeader, wide_len), 32);
+    assert_eq!(offset_of!(FaberClifListHeader, wide_capacity), 40);
 }

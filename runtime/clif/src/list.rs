@@ -1,5 +1,6 @@
 //! Arena-backed runtime lists, borrowed byte-list views, sorting, and reductions.
 
+use radix_runtime_contract::clif_shapes::FaberClifListHeader;
 use radix_runtime_contract::trap::text::{self as trap_text, window_inside};
 use radix_runtime_contract::trap::{Trap, TrapKind};
 
@@ -22,10 +23,40 @@ use crate::{
 
 /// A runtime list: tagged 64-bit elements (see `abi::TAG_*` in the generator),
 /// plus list-owned contiguous wide-limb storage for fixed-width elements (`W > 64`).
+#[repr(C)]
 pub struct List {
     pub(crate) items: ArenaBuf<(i32, i64)>,
     pub(crate) wide_storage: ArenaBuf<u64>,
 }
+
+// Pin the two buffer headers independently of the as-yet unconverted tuple cells.
+const _: () = {
+    assert!(std::mem::size_of::<List>() == std::mem::size_of::<FaberClifListHeader>());
+    assert!(
+        std::mem::offset_of!(List, items) + std::mem::offset_of!(ArenaBuf<(i32, i64)>, items)
+            == std::mem::offset_of!(FaberClifListHeader, items)
+    );
+    assert!(
+        std::mem::offset_of!(List, items) + std::mem::offset_of!(ArenaBuf<(i32, i64)>, length)
+            == std::mem::offset_of!(FaberClifListHeader, len)
+    );
+    assert!(
+        std::mem::offset_of!(List, items) + std::mem::offset_of!(ArenaBuf<(i32, i64)>, capacity)
+            == std::mem::offset_of!(FaberClifListHeader, capacity)
+    );
+    assert!(
+        std::mem::offset_of!(List, wide_storage) + std::mem::offset_of!(ArenaBuf<u64>, items)
+            == std::mem::offset_of!(FaberClifListHeader, wide_storage)
+    );
+    assert!(
+        std::mem::offset_of!(List, wide_storage) + std::mem::offset_of!(ArenaBuf<u64>, length)
+            == std::mem::offset_of!(FaberClifListHeader, wide_len)
+    );
+    assert!(
+        std::mem::offset_of!(List, wide_storage) + std::mem::offset_of!(ArenaBuf<u64>, capacity)
+            == std::mem::offset_of!(FaberClifListHeader, wide_capacity)
+    );
+};
 
 /// Arena-owned descriptor for a checked, non-owning window into a byte list.
 /// The view's length is carried by its static type, not by this record.

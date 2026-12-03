@@ -148,6 +148,37 @@ pub struct FaberClifRecordHeader {
     pub capacity: usize,
 }
 
+/// Reserved C-compatible list cell shape. The runtime still stores Rust tuples;
+/// generated code must not use this shape until that storage is converted.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct FaberClifListCell {
+    /// CLIF runtime value tag.
+    pub tag: i32,
+    /// Reserved padding.
+    pub _pad: i32,
+    /// Scalar bits or encoded handle.
+    pub bits: i64,
+}
+
+/// C-compatible list buffer header, including owned wide-limb storage.
+/// The cell pointer is reserved until the runtime cell representation is converted.
+#[repr(C)]
+pub struct FaberClifListHeader {
+    /// Contiguous cell storage.
+    pub items: *mut FaberClifListCell,
+    /// Number of initialized cells.
+    pub len: usize,
+    /// Cell capacity.
+    pub capacity: usize,
+    /// Contiguous wide-limb storage.
+    pub wide_storage: *mut u64,
+    /// Number of initialized limbs.
+    pub wide_len: usize,
+    /// Limb capacity.
+    pub wide_capacity: usize,
+}
+
 #[cfg(test)]
 #[path = "clif_shapes_test.rs"]
 mod tests;
