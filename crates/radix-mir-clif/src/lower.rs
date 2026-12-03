@@ -1360,6 +1360,7 @@ impl FunctionLower<'_, '_> {
                                 | NumericWidth::I16
                                 | NumericWidth::I32
                                 | NumericWidth::I64
+                                | NumericWidth::SignedBits(_)
                         )
                     );
                     self.extend_pattern(computed, width, signed)

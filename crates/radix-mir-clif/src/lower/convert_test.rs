@@ -3249,3 +3249,122 @@ fn decimal_d64_bits_bitcast_plans_require_exact_64_bit_width() {
     assert_eq!(numeric_conversion(&f.types, b32, d64), None);
     assert_eq!(numeric_conversion(&f.types, d64, bits4), None);
 }
+
+#[test]
+fn bits_assign_into_signed_bits_slot_sign_extends() {
+    let mut types = TypeTable::new();
+    let bits4 = MirType::semantic(types.intern(Type::Bits(BitsWidth::Width(4))));
+    let i4_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(4)));
+    let int_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let place = |id| MirPlace::local(MirLocalId(id));
+    let operand = |id| MirOperand::Place(place(id));
+
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![],
+            locals: vec![
+                MirLocal {
+                    id: MirLocalId(0),
+                    name: None,
+                    ty: bits4,
+                    mutable: false,
+                    span: Span::default(),
+                },
+                MirLocal {
+                    id: MirLocalId(1),
+                    name: None,
+                    ty: i4_ty,
+                    mutable: false,
+                    span: Span::default(),
+                },
+            ],
+            temps: vec![],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: place(0),
+                            value: MirValue {
+                                id: MirValueId(0),
+                                kind: MirValueKind::Operand(MirOperand::Constant(
+                                    MirConstant::Int(0xf),
+                                )),
+                                ty: bits4,
+                                span: Span::default(),
+                            },
+                        },
+                        span: Span::default(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: place(1),
+                            value: MirValue {
+                                id: MirValueId(1),
+                                kind: MirValueKind::Operand(operand(0)),
+                                ty: bits4,
+                                span: Span::default(),
+                            },
+                        },
+                        span: Span::default(),
+                    },
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(operand(1))),
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            }],
+            return_ty: int_ty,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: Span::default(),
+        }],
+    };
+    let interner = Interner::new();
+    let input = ProgramInput {
+        structs: &StructMeta::default(),
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: None,
+    };
+    unsafe extern "C" fn boundary(_: *const std::ffi::c_void) {}
+    unsafe extern "C" fn set_tokens(
+        _: *const std::ffi::c_void,
+        _: *const u8,
+        _: u64,
+        _: *const u8,
+        _: u64,
+        _: *const u8,
+        _: u64,
+        _: *const u8,
+        _: u64,
+    ) {
+    }
+    unsafe extern "C" fn trap(_: *const std::ffi::c_void, _: *const u8, _: u64) -> ! {
+        panic!("unexpected trap");
+    }
+    let runtime = [
+        (abi::SET_DISPLAY_TOKENS.name, set_tokens as *const u8),
+        (abi::CALL_ENTER.name, boundary as *const u8),
+        (abi::CALL_LEAVE.name, boundary as *const u8),
+        (abi::TRAP.name, trap as *const u8),
+    ];
+    let jit = lower_program_jit_value(&input, &runtime).expect("bits[4] -> i4 lowers");
+    let mut out = [0_i64; 2];
+    // SAFETY: entry returns the sign-extended i64 value without touching the null arena.
+    assert_eq!(
+        unsafe { (jit.value_entry())(std::ptr::null(), out.as_mut_ptr()) },
+        0
+    );
+    assert_eq!(out, [abi::TAG_INT, -1]);
+}
