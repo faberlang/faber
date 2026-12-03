@@ -7585,6 +7585,10 @@ help = "对于此文件的读取器语言环境，请使用 `{expected}`"
 message = "携带记录的字段 `{field}` 有无界轨迹"
 help = "为携带的列表指定有限的最大长度"
 
+[diagnostics.E1836]
+message = "dot4 的操作数必须是四元素 i8 或 u8 向量"
+help = "对两个操作数使用四元素字节整数向量"
+
 [diagnostics.I0001]
 message = "内核 `{kernel}` 在 {device} 设备上串行运行"
 help = "无需操作；如需并发运行各个通道，请选择并行设备或移除串行依赖"

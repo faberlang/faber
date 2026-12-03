@@ -2016,6 +2016,7 @@ define_diagnostic_registry! {
     (EmptySexpIrSection, "E1833", Error),
     (WrongLocaleAnnotationField, "E1834", Error),
     (ReductionCarryUnboundedTrace, "E1835", Error),
+    (Dot4OperandsUnsupported, "E1836", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

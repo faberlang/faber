@@ -7758,6 +7758,10 @@ help = "use `{expected}` para a localidade de leitura deste arquivo"
 message = "o campo `{field}` do registro carregado tem um rastreamento ilimitado"
 help = "defina um comprimento máximo finito para a lista carregada"
 
+[diagnostics.E1836]
+message = "os operandos de dot4 devem ser vetores de quatro elementos i8 ou u8"
+help = "use vetores inteiros de um byte com quatro elementos para ambos os operandos"
+
 [diagnostics.I0001]
 message = "o kernel `{kernel}` executa de forma serializada no dispositivo {device}"
 help = "nenhuma ação necessária; selecione um dispositivo paralelo ou remova dependências seriais para executar as lanes simultaneamente"

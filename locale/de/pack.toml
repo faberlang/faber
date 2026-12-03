@@ -7758,6 +7758,10 @@ help = "`{expected}` für die Reader-Locale dieser Datei verwenden"
 message = "das getragene Datensatzfeld `{field}` hat eine unbegrenzte Ablaufspur"
 help = "geben Sie der getragenen Liste eine endliche Maximallänge"
 
+[diagnostics.E1836]
+message = "dot4-Operanden müssen vier Elemente vom Typ i8 oder u8 enthalten"
+help = "verwende für beide Operanden vierteilige Byte-Ganzzahlvektoren"
+
 [diagnostics.I0001]
 message = "Kernel `{kernel}` läuft serialisiert auf dem Gerät {device}"
 help = "keine Maßnahme erforderlich; wähle ein paralleles Gerät oder entferne serielle Abhängigkeiten, um Lanes nebenläufig auszuführen"

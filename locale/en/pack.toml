@@ -8375,3 +8375,7 @@ help = "use `{expected}` for this file's reader locale"
 [diagnostics.E1835]
 message = "carried record field `{field}` has an unbounded trace"
 help = "give the carried list a finite maximum length"
+
+[diagnostics.E1836]
+message = "dot4 operands must be four-lane i8 or u8 vectors"
+help = "use four-lane byte integer vectors for both operands"

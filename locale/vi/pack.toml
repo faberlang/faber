@@ -7585,6 +7585,10 @@ help = "hãy dùng `{expected}` cho ngôn ngữ đọc của tệp này"
 message = "trường `{field}` của bản ghi được truyền có vết không giới hạn"
 help = "đặt độ dài tối đa hữu hạn cho danh sách được truyền"
 
+[diagnostics.E1836]
+message = "toán hạng dot4 phải là vectơ i8 hoặc u8 có bốn phần tử"
+help = "dùng vectơ số nguyên một byte có bốn phần tử cho cả hai toán hạng"
+
 [diagnostics.I0001]
 message = "kernel `{kernel}` chạy tuần tự trên thiết bị {device}"
 help = "không cần thao tác gì; hãy chọn thiết bị song song hoặc loại bỏ các phụ thuộc tuần tự để chạy các lane đồng thời"

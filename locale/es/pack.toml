@@ -7758,6 +7758,10 @@ help = "usa `{expected}` para la configuración regional de lectura de este arch
 message = "el campo `{field}` del registro acumulado tiene una traza ilimitada"
 help = "asigne a la lista acumulada una longitud máxima finita"
 
+[diagnostics.E1836]
+message = "los operandos de dot4 deben ser vectores de cuatro elementos i8 o u8"
+help = "usa vectores de enteros de un byte con cuatro elementos para ambos operandos"
+
 [diagnostics.I0001]
 message = "el kernel `{kernel}` se ejecuta serializado en el dispositivo {device}"
 help = "no se requiere ninguna acción; selecciona un dispositivo paralelo o elimina las dependencias en serie para ejecutar carriles de forma concurrente"

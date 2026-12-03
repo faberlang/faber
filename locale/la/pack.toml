@@ -8059,3 +8059,7 @@ help = "utere `{expected}` pro lingua lectoris huius fasciculi"
 [diagnostics.E1835]
 message = "campus recordi portati `{field}` vestigium infinitum habet"
 help = "da lista portatae longitudinem maximam finitam"
+
+[diagnostics.E1836]
+message = "operandi dot4 vectores quattuor elementorum i8 aut u8 esse debent"
+help = "utere vectoribus quattuor elementorum integrorum byte pro utroque operando"

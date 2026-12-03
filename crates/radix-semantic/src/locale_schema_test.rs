@@ -850,3 +850,20 @@ fn record_type_placeholder_survives_annotation_key_collision() {
         "ratio"
     );
 }
+
+#[test]
+fn dot4_diagnostic_and_neighbor_have_localized_messages_and_help() {
+    let code = radix_diagnostics::DiagnosticId::Dot4OperandsUnsupported.code();
+    assert_eq!(code, "E1836");
+    for source in [
+        include_str!("../../../locale/en/pack.toml"),
+        include_str!("../../../locale/la/pack.toml"),
+    ] {
+        let pack = LocalePack::from_toml_str(source).expect("valid locale pack");
+        for key in [code, "E1835"] {
+            let template = &pack.diagnostics[key];
+            assert!(!template.message.is_empty());
+            assert!(template.help.as_ref().is_some_and(|help| !help.is_empty()));
+        }
+    }
+}

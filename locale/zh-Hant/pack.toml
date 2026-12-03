@@ -7585,6 +7585,10 @@ help = "請依此檔案的讀取器語系使用 `{expected}`"
 message = "攜帶記錄的欄位 `{field}` 有無界軌跡"
 help = "為攜帶的清單指定有限的最大長度"
 
+[diagnostics.E1836]
+message = "dot4 的運算元必須是四元素 i8 或 u8 向量"
+help = "對兩個運算元使用四元素位元組整數向量"
+
 [diagnostics.I0001]
 message = "核心 `{kernel}` 在 {device} 裝置上循序執行"
 help = "無需採取行動；若需並行執行通道，請選擇平行裝置或移除循序相依性"

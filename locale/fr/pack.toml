@@ -7758,6 +7758,10 @@ help = "utilisez `{expected}` pour la locale de lecture de ce fichier"
 message = "le champ `{field}` du registre porté a une trace non bornée"
 help = "donnez à la liste portée une longueur maximale finie"
 
+[diagnostics.E1836]
+message = "les opérandes de dot4 doivent être des vecteurs de quatre éléments i8 ou u8"
+help = "utiliser des vecteurs entiers sur un octet à quatre éléments pour les deux opérandes"
+
 [diagnostics.I0001]
 message = "le noyau `{kernel}` s'exécute de manière sérialisée sur le périphérique {device}"
 help = "aucune action requise ; sélectionnez un périphérique parallèle ou supprimez les dépendances sérielles pour exécuter les voies simultanément"
