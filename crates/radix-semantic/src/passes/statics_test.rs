@@ -550,7 +550,7 @@ fn const_saturating_and_wrapping_integer_fold_at_compile_time() {
     let (ranged_wrap, _) = static_const("fixum modulus<u8, 10 ‥ 20> K = 25\n", "K");
     assert_eq!(int_value(&ranged_wrap.value), 15);
     assert_rejects_with_id_la(
-        "fixum capiens<u8, 10 … 200> K = 250\n",
+        "fixum exactus<u8, 10 … 200> K = 250\n",
         radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
     );
 }
@@ -588,11 +588,11 @@ fn const_float_store_policy_clamps_saturating_and_rejects_nan_and_trapping_overf
         radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
     );
     assert_rejects_with_id_la(
-        "fixum capiens<f32> K = ∞\n",
+        "fixum exactus<f32> K = ∞\n",
         radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
     );
     assert_rejects_with_id_la(
-        "fixum capiens<f32, 0.0 … 1.0> K = 2.5\n",
+        "fixum exactus<f32, 0.0 … 1.0> K = 2.5\n",
         radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
     );
 }

@@ -1853,8 +1853,9 @@ impl TypeChecker<'_> {
     /// `None` declines to the ordinary path: no exact value/unique integer target, a fitting
     /// constant not needing a fold, or a big literal whose literal checker owns the refusal.
     /// `Some` means this store was handled, not necessarily accepted: it may carry a diagnostic,
-    /// an implicit node, or a folded literal typed as the slot. A compile-time site always
-    /// rejects an out-of-range constant instead of applying wrapping/saturating policy.
+    /// an implicit node, or a folded literal typed as the slot. Under #5632, compile-time `=`
+    /// and runtime `←` share the same destination store-policy law: trapping/plain rejects
+    /// out-of-range constants while `saturating` clamps and `wrapping` reduces.
     fn constant_store(
         &mut self,
         expr: &mut HirExpression,
@@ -1890,7 +1891,7 @@ impl TypeChecker<'_> {
             }
             return self.fold_word_slot_constant(expr, &exact, slot_int_ty, slot);
         }
-        if site.compile_time || slot.family == IntFamily::Plain {
+        if slot.family == IntFamily::Plain {
             self.check_const_operand(expr);
             self.errors.push(
                 SemanticError::from_id(
@@ -1904,14 +1905,21 @@ impl TypeChecker<'_> {
             expr.ty = Some(slot_int_ty);
             return Some(slot_int_ty);
         }
-        // `saturating` or `wrapping` runtime slot:
-        // - Outside the 64-bit carrier, fold the policy directly to the target literal.
+        // `saturating` or `wrapping` slot (compile-time `=` and runtime `←`
+        // share the same destination store-policy law):
+        // - Outside the 64-bit carrier, or for compile-time field defaults /
+        //   class `const` members on non-source-preserving targets, fold the
+        //   policy directly to the target literal.
         // - Otherwise wrap in an implicit store so `statics` folds module/local
         //   `const` declarations while preserving `statica.authored`, and runtime
         //   stores / `faber format` keep the authored tree.
-        if !exact
-            .to_i128()
-            .is_some_and(|v| radix_types::numeric_range::fits_container((v, v)))
+        let fold_field_default = site.compile_time
+            && site.kind == HirStoreKind::Field
+            && !self.config.preserves_authored_hir();
+        if fold_field_default
+            || !exact
+                .to_i128()
+                .is_some_and(|v| radix_types::numeric_range::fits_container((v, v)))
         {
             if super::integer_range::const_int_exact(expr).is_none() {
                 self.check_const_operand(expr);
