@@ -300,7 +300,7 @@ message = "đích Go không thể phát mã cho tensor rỗng hoặc hình dạn
 help = "hãy dùng một hình dạng được hỗ trợ cho đích Go"
 
 [diagnostics.E0007]
-message = "đích Go không thể phát mã cho vector không có độ rộng không phải literal"
+message = "đích Go không thể phát mã cho vector số không với độ rộng không phải literal"
 help = "hãy dùng độ rộng vector dạng literal cho đích Go"
 
 [diagnostics.E0008]
