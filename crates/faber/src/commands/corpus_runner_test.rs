@@ -1226,6 +1226,26 @@ fn a_malformed_header_diagnostics_key_is_a_load_error() {
 }
 
 #[test]
+fn behavior_suite_headers_load_for_clif_jit() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/behavior");
+    let loaded = super::load_suite(&root, "clif-jit")
+        .unwrap_or_else(|error| panic!("behavior suite: {error}"));
+    for id in [
+        "ad-activation/backward-nonunit-gradient/main.fab",
+        "ad-serve/a-prelaunch-throw-in-a-launched-kernel-is-the-handlers-error/main.fab",
+        "bounded-value/copy-independence/main.fab",
+        "byte-slice-view/byte-slice-view-fails-alternate-exit/main.fab",
+        "byte-slice-view/byte-slice-view-valid-offset/main.fab",
+        "tensor-lift/a-wide-scalar-rounds-to-the-element-width-before-the-operation/main.fab",
+    ] {
+        assert!(
+            loaded.cases.iter().any(|case| case.id == id),
+            "missing behavior case {id}"
+        );
+    }
+}
+
+#[test]
 fn the_legacy_header_pair_carries_a_case_table_too() {
     let source = "+++\n[case]\nargs = [\"payload\"]\n+++\nmain {}\n";
     let case = load_source(source, "interpreter").expect("legacy header loads");
