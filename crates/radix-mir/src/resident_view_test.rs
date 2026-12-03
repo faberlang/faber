@@ -153,7 +153,7 @@ fn resident_view_rejects_try_call_writes() {
 }
 
 #[test]
-fn static_resident_view_requires_equal_concrete_counts() {
+fn static_resident_view_requires_provably_equal_counts() {
     use crate::resident_view::static_resident_views;
     use radix_types::{IndexExpr, NumericWidth, Type};
     let mut types = TypeTable::new();
@@ -172,6 +172,15 @@ fn static_resident_view_requires_equal_concrete_counts() {
     let overflow = tensor(&[i64::MAX as u64, 3]);
     let dynamic_shape = types.intern_index(IndexExpr::Infer(radix_types::IndexVar(0)));
     let dynamic = MirType::semantic(types.intern(Type::Tensor(element, dynamic_shape)));
+    let d = types.intern_index(IndexExpr::Param(radix_lexer::Symbol(1)));
+    let e = types.intern_index(IndexExpr::Param(radix_lexer::Symbol(2)));
+    let one = types.intern_index(IndexExpr::Literal(1));
+    let source_shape = types.intern_index(IndexExpr::Tuple(vec![d]));
+    let same_shape = types.intern_index(IndexExpr::Tuple(vec![one, d]));
+    let other_shape = types.intern_index(IndexExpr::Tuple(vec![one, e]));
+    let symbolic_source = MirType::semantic(types.intern(Type::Tensor(element, source_shape)));
+    let symbolic_same = MirType::semantic(types.intern(Type::Tensor(element, same_shape)));
+    let symbolic_other = MirType::semantic(types.intern(Type::Tensor(element, other_shape)));
     let mut function = fixture();
     function.params[0].ty = source;
     let set_result = |function: &mut MirFunction, ty| {
@@ -198,6 +207,23 @@ fn static_resident_view_requires_equal_concrete_counts() {
     call.args
         .push(MirOperand::Place(MirPlace::local(MirLocalId(0))));
     assert!(static_resident_views(&function, &validation).is_empty());
+
+    // Matching symbolic factors prove the count, but different symbols do not.
+    let mut symbolic = fixture();
+    symbolic.params[0].ty = symbolic_source;
+    set_result(&mut symbolic, symbolic_same);
+    assert_eq!(static_resident_views(&symbolic, &validation).len(), 1);
+    set_result(&mut symbolic, symbolic_other);
+    assert!(static_resident_views(&symbolic, &validation).is_empty());
+    // Even a provably equal count does not admit an explicit runtime shape operand.
+    set_result(&mut symbolic, symbolic_same);
+    let MirStatementKind::RuntimeCall { call, .. } = &mut symbolic.blocks[0].statements[0].kind
+    else {
+        unreachable!()
+    };
+    call.args
+        .push(MirOperand::Place(MirPlace::local(MirLocalId(0))));
+    assert!(static_resident_views(&symbolic, &validation).is_empty());
 }
 
 #[test]

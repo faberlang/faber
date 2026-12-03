@@ -152,8 +152,8 @@ pub fn symbolic_shape_counts_equal(
 }
 
 /// Structural views whose source and result have the same element type and a
-/// provably equal, representable static element count. This is still not an
-/// admission proof: dominance, aliasing, layout and consumer support remain
+/// provably equal, representable element count, including identical symbolic factors.
+/// This is still not an admission proof: dominance, aliasing, layout and consumer support remain
 /// the caller's responsibility.
 #[must_use]
 pub fn static_resident_views(
@@ -206,7 +206,14 @@ pub fn static_resident_views(
                         count.checked_mul(u64::try_from(dim).ok()?)
                     })
             };
-            matches!((count(*source_shape), count(*result_shape)), (Some(a), Some(b)) if a == b)
+            match (count(*source_shape), count(*result_shape)) {
+                (Some(a), Some(b)) => a == b,
+                _ => symbolic_shape_counts_equal(
+                    *source_shape,
+                    *result_shape,
+                    validation.types.as_table(),
+                ),
+            }
         })
         .collect()
 }
