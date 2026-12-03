@@ -536,6 +536,8 @@ pub fn pure_static_scalar_f32_helpers(
     selected
 }
 
+pub use super::kernel_eligibility_pure_static::pure_static_helpers;
+
 /// Work counters for testing closure complexity without timing-dependent assertions.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 // WHY: the shared `checks` postfix names one family of counters; dropping it
@@ -665,7 +667,7 @@ fn tensor_type(types: &TypeTable, ty: TypeId) -> bool {
 }
 
 /// Recognize only the direct unit-like result accepted for store-through tensor helpers.
-fn vacuum(types: &TypeTable, ty: TypeId) -> bool {
+pub(super) fn vacuum(types: &TypeTable, ty: TypeId) -> bool {
     matches!(types.get(ty), Type::Primitive(Primitive::Void))
 }
 

@@ -121,6 +121,7 @@ pub mod import_seam;
 pub mod import_target;
 /// Infer device-eligibility evidence for helpers without changing authored kernel roles.
 pub mod kernel_eligibility;
+mod kernel_eligibility_pure_static;
 /// Check host-free kernel bodies and kernel/host calls, independently of target support.
 pub mod kernel_legality;
 /// Implement the shared recursive host-free body checks used by kernel admission.

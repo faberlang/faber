@@ -1,7 +1,7 @@
 //! Bounded proof cases, including unknown graph edges and immutable input HIR.
 use super::kernel_eligibility::{
     EligibilityReason, EligibilityStatus, FunctionEligibility, KernelEligibilityReport, infer,
-    pure_static_scalar_f32_helpers, scalar_f32_helpers,
+    pure_static_helpers, pure_static_scalar_f32_helpers, scalar_f32_helpers,
 };
 use crate::test_support::{AnalyzedFixture, analyze_ok_la, analyze_source_la};
 use radix_hir::{HirExpressionKind, HirItemKind, HirStatementKind};
@@ -180,6 +180,55 @@ functio inferred_chain(f32 x) purus generis → f32 { redde inferred_leaf(x) }
         })
         .collect();
     assert_eq!(names, ["both", "chain"]);
+}
+
+#[test]
+fn pure_static_helpers_admit_bit_math_and_vector_leaves() {
+    let fixture = analyze_ok_la(
+        r"
+functio bits(i32 x, i32 y) purus generis → i32 { redde x ⊻ y }
+functio halfwidth(f16 x) purus generis → f16 { redde x * 2.0 }
+functio lane(vf32[4] v) purus generis → f32 { redde v[0] }
+functio unmarked(i32 x) → i32 { redde x ∧ 1 }
+functio pure_only(i32 x) purus → i32 { redde x ∧ 1 }
+functio static_only(i32 x) generis → i32 { redde x ∧ 1 }
+functio chain(i32 x, i32 y) purus generis → i32 { redde bits(x, y) + unmarked(x) }
+functio marks_only(i32 x) purus generis → i32 { redde unmarked(x) }
+",
+    );
+    let proof = report(&fixture);
+    let selected = pure_static_helpers(fixture.hir.as_ref().expect("hir"), &fixture.types, &proof);
+    let names: Vec<_> = fixture
+        .hir
+        .as_ref()
+        .expect("hir")
+        .items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            HirItemKind::Function(function) if selected.contains(&item.def_id) => {
+                Some(fixture.interner.resolve(function.name))
+            }
+            _ => None,
+        })
+        .collect();
+    // `chain` and `marks_only` call the unmarked helper, so the dependency
+    // closure removes them even though they carry both marks themselves.
+    assert_eq!(names, ["bits", "halfwidth", "lane"]);
+}
+
+#[test]
+fn pure_static_helpers_refuse_non_leaf_signatures_and_unsized_ints() {
+    // A `purus` body with a host effect is a hard error, so this fixture is
+    // analyzed without the no-error assertion: the projection reads the HIR.
+    let fixture = analyze_source_la(
+        r"
+functio tensor_param(tensor<f32, [4]> t) purus generis → f32 { redde t[0] }
+functio body_gap(i32 x) purus generis → i32 { scribe x redde x }
+",
+    );
+    let proof = report(&fixture);
+    let selected = pure_static_helpers(fixture.hir.as_ref().expect("hir"), &fixture.types, &proof);
+    assert!(selected.is_empty(), "selected: {selected:?}");
 }
 
 #[test]
