@@ -798,6 +798,25 @@ fn gather_rejects_a_list_ids_operand() {
 }
 
 #[test]
+fn gather_rejects_64_bit_ids() {
+    for width in [
+        radix_types::NumericWidth::I64,
+        radix_types::NumericWidth::U64,
+    ] {
+        let mut types = TypeTable::new();
+        let ids = gather_ids_mty(&mut types, width, &[2]);
+        let program = gather_program_with_ids(&mut types, ids);
+        let errors = validate(&program, &types);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("gather ids is not a tensor<i32 | u32, [n]>")),
+            "expected the gather ids tensor error for {width:?}, got: {errors:?}"
+        );
+    }
+}
+
+#[test]
 fn gather_accepts_signed_ids_and_rejects_non_rank_one_ids() {
     let mut types = TypeTable::new();
     let signed = gather_ids_mty(&mut types, radix_types::NumericWidth::I32, &[2]);
