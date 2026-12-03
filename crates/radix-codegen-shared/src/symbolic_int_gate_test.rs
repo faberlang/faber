@@ -14,6 +14,15 @@ fn rooted_symbolic_integers_ignore_unused_and_follow_nested_types() {
     assert_eq!(symbolic_int_in_types(&types, []), None);
     assert_eq!(symbolic_int_in_types(&types, [plain]), None);
     assert_eq!(symbolic_int_in_types(&types, [signed]), Some("signed[W]"));
+    // The earliest root wins even when a later root has a different family.
+    assert_eq!(
+        symbolic_int_in_types(&types, [signed, unsigned]),
+        Some("signed[W]")
+    );
+    assert_eq!(
+        symbolic_int_in_types(&types, [unsigned, signed]),
+        Some("unsigned[W]")
+    );
     assert_eq!(
         symbolic_int_in_types(&types, [unsigned]),
         Some("unsigned[W]")
@@ -54,6 +63,33 @@ fn module_with_alias(name: Symbol, ty: TypeId) -> HirModule {
         entry_annotations: Vec::new(),
         entry_args_name: None,
         entry_is_async: false,
+    }
+}
+
+#[test]
+fn symbolic_integer_gate_reports_first_declaration_family() {
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let width = types.intern_index(IndexExpr::Param(interner.intern("W")));
+    let signed = types.symbolic_signed(width);
+    let unsigned = types.symbolic_unsigned(width);
+    let nested = types.intern(Type::Option(unsigned));
+    let mut hir = module_with_alias(interner.intern("First"), nested);
+    hir.items
+        .extend(module_with_alias(interner.intern("Second"), signed).items);
+
+    for (expected, target) in [
+        ("unsigned[W]", Target::HirRust),
+        ("signed[W]", Target::HirTypeScript),
+    ] {
+        let err = reject_symbolic_int_type(&hir, &types, target)
+            .expect_err("symbolic type must be refused");
+        assert!(
+            err.args
+                .iter()
+                .any(|arg| arg.name == "type" && arg.value == expected)
+        );
+        hir.items.reverse();
     }
 }
 

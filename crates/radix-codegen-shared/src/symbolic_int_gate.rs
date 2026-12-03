@@ -230,6 +230,8 @@ pub fn symbolic_int_in_types(
 ) -> Option<&'static str> {
     let mut seen = HashSet::new();
     let mut pending: Vec<_> = roots.into_iter().collect();
+    // The stack pops from the end, but HIR roots arrive in visitor order.
+    pending.reverse();
     while let Some(id) = pending.pop() {
         if !seen.insert(id) {
             continue;
