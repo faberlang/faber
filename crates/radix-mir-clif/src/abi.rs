@@ -2864,8 +2864,12 @@ pub mod device {
     };
     /// Build a packed tensor from a row-padded `list<b32>` word stream: (word
     /// list, shape list of `TAG_INT` cells, element width, signed flag) -> handle.
-    /// The word count must match the shape's padded layout exactly, and the
-    /// trailing padding bits of every inner row are zeroed on import.
+    /// The bridge returns the zero handle when the word count is not the shape's
+    /// padded layout, and generated code routes that as the conversion's
+    /// recoverable failure; a bad shape, a non-`b32` carrier or a shape with no
+    /// representable packed layout ends the run. The trailing padding bits of
+    /// every inner row are zeroed on import. The arena-registry variant in
+    /// `runtime/clif` keeps trapping on a count mismatch.
     pub const PACKED_TENSOR_FROM_WORDS: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_packed_tensor_from_words",
         params: &[Ptr, Ptr, I64, I32],
@@ -2873,7 +2877,8 @@ pub mod device {
     };
     /// Copy a packed tensor's row-padded 32-bit words into a fresh `list<b32>`,
     /// logical row order, every row's trailing padding bits zero: (handle) ->
-    /// list handle.
+    /// list handle. The export has no failure mode: the handle names a packed
+    /// tensor and the words are taken at its snapshot shape.
     pub const PACKED_TENSOR_TO_WORDS: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_packed_tensor_to_words",
         params: &[I64],
@@ -2881,8 +2886,12 @@ pub mod device {
     };
     /// Build a packed tensor from a byte stream: (byte list, shape list of
     /// `TAG_INT` cells, element width, signed flag, big-endian flag) -> handle.
-    /// The byte count must be `4 * word_count` exactly and each word is decoded
-    /// in the hinted byte order; the row padding is zeroed on import.
+    /// The bridge returns the zero handle when the byte count is not
+    /// `4 * word_count`; a bad shape, a non-`b8` carrier or a shape with no
+    /// representable packed layout ends the run. Each word is decoded in the
+    /// hinted byte order and the row padding is zeroed on import. The
+    /// arena-registry variant in `runtime/clif` keeps trapping on a count
+    /// mismatch.
     pub const PACKED_TENSOR_FROM_BYTES: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_packed_tensor_from_bytes",
         params: &[Ptr, Ptr, I64, I32, I32],
@@ -2890,7 +2899,8 @@ pub mod device {
     };
     /// Copy a packed tensor's row-padded words into a fresh `list<b8>`, each
     /// word encoded in the hinted byte order: (handle, big-endian flag) -> list
-    /// handle.
+    /// handle. The export has no failure mode: the handle names a packed tensor
+    /// and the bytes are taken at its snapshot shape.
     pub const PACKED_TENSOR_TO_BYTES: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_packed_tensor_to_bytes",
         params: &[I64, I32],

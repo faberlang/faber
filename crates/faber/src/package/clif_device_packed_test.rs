@@ -1018,3 +1018,465 @@ mod packed_tensor_jit_write_traps {
         }
     }
 }
+
+/// The bridge's packed word and byte images: exports carry the snapshot's row-padded words in
+/// both byte orders, imports build the same shared storage the codec does (zeroing multi-row
+/// padding), zero extents cross as empty lists, and a word, byte or dim mismatch returns the
+/// zero handle.
+#[test]
+fn packed_tensor_bridge_image_round_trips_the_shared_codec() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live arena to this entry.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("packed-tensor-bridge-image-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        // SAFETY: fresh arena-owned lists and tensors belong to this run's registry.
+        unsafe {
+            let shape = |dims: &[i64]| {
+                let list = faber_rt_clif::__faber_clif_v1_list_new(arena);
+                for dim in dims {
+                    push_cell(arena, list, abi::TAG_INT as i32, *dim);
+                }
+                list
+            };
+            let word_list = |words: &[u32]| {
+                let list = faber_rt_clif::__faber_clif_v1_list_new(arena);
+                for word in words {
+                    push_cell(
+                        arena,
+                        list,
+                        i32::try_from(abi::TAG_BITS + 2).expect("b32 tag"),
+                        i64::from(*word),
+                    );
+                }
+                list
+            };
+            let byte_list = |bytes: &[u8]| {
+                let list = faber_rt_clif::__faber_clif_v1_list_new(arena);
+                for byte in bytes {
+                    push_cell(
+                        arena,
+                        list,
+                        i32::try_from(abi::TAG_BITS).expect("b8 tag"),
+                        i64::from(*byte),
+                    );
+                }
+                list
+            };
+            let words_of = |list: *mut List| {
+                list_cells(arena, list)
+                    .into_iter()
+                    .map(|(tag, bits)| {
+                        assert_eq!(
+                            tag,
+                            i32::try_from(abi::TAG_BITS + 2).expect("b32 tag"),
+                            "a word export carries list<b32> cells"
+                        );
+                        u32::try_from(bits).expect("word payload")
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let bytes_of = |list: *mut List| {
+                list_cells(arena, list)
+                    .into_iter()
+                    .map(|(tag, bits)| {
+                        assert_eq!(
+                            tag,
+                            i32::try_from(abi::TAG_BITS).expect("b8 tag"),
+                            "a byte export carries list<b8> cells"
+                        );
+                        u8::try_from(bits).expect("byte payload")
+                    })
+                    .collect::<Vec<_>>()
+            };
+            // The shared codec's expected images for one shape and its row-major writes.
+            let codec = |bits: u8, signed: bool, dims: &[i64], writes: &[(usize, i64)]| {
+                let u64_dims: Vec<u64> = dims.iter().map(|dim| *dim as u64).collect();
+                let storage = DenseStorage::packed_zeros(bits, signed, &u64_dims)
+                    .expect("packed codec storage");
+                let tensor = TensorValue::try_contiguous_typed(storage, dims.to_vec())
+                    .expect("codec tensor");
+                for (at, value) in writes {
+                    tensor
+                        .set_value_at(*at, Value::Int(*value))
+                        .expect("codec store");
+                }
+                (
+                    tensor
+                        .data
+                        .with_words_b32(|words| words.to_vec())
+                        .expect("codec words"),
+                    tensor
+                        .data
+                        .to_bytes_le_be(false)
+                        .expect("codec little-endian bytes"),
+                    tensor
+                        .data
+                        .to_bytes_le_be(true)
+                        .expect("codec big-endian bytes"),
+                )
+            };
+            let created = |dims: &[i64], bits: u8, signed: bool| {
+                let code = device::packed_kind_code(bits, signed).expect("packed kind");
+                let handle = tensor_create(arena, abi::TAG_INT as i32, 0, shape(dims), code);
+                assert_ne!(handle, 0);
+                handle
+            };
+            let stored = |dims: &[i64], handle: i64, at: usize, value: i64| {
+                let mut remaining = at;
+                let mut coordinates = vec![0_i64; dims.len()];
+                for (coordinate, dim) in coordinates.iter_mut().zip(dims).rev() {
+                    let extent = usize::try_from(*dim).expect("positive extent");
+                    *coordinate = i64::try_from(remaining % extent).expect("coordinate");
+                    remaining /= extent;
+                }
+                assert_eq!(remaining, 0, "ordinal inside the shape");
+                let index = faber_rt_clif::__faber_clif_v1_list_new(arena);
+                for coordinate in coordinates {
+                    push_cell(arena, index, abi::TAG_INT as i32, coordinate);
+                }
+                tensor_set(arena, handle, index, abi::TAG_INT as i32, value);
+            };
+            let storage_of = |handle: i64| {
+                with_bridge(arena, |state| {
+                    let tensor = lookup_tensor(arena, state, handle);
+                    let tensor = tensor.borrow();
+                    (
+                        tensor.shape.clone(),
+                        tensor
+                            .data
+                            .with_words_b32(|words| words.to_vec())
+                            .expect("packed words"),
+                    )
+                })
+            };
+
+            // `u3` over two rows of 11 elements: each inner row is two words with 31 trailing
+            // padding bits, so an import's normalization is visible in the exported image.
+            let u3_dims = [2_i64, 11];
+            let u3_writes = [(0_usize, 5_i64), (10, 7), (11, 2), (21, 4)];
+            let u3 = created(&u3_dims, 3, false);
+            for (at, value) in u3_writes {
+                stored(&u3_dims, u3, at, value);
+            }
+            let (u3_words, u3_le, u3_be) = codec(3, false, &u3_dims, &u3_writes);
+            assert_eq!(u3_words.len(), 4, "two padded rows of two words");
+            assert_eq!(words_of(packed_tensor_to_words(arena, u3)), u3_words);
+            assert_eq!(bytes_of(packed_tensor_to_bytes(arena, u3, 0)), u3_le);
+            assert_eq!(bytes_of(packed_tensor_to_bytes(arena, u3, 1)), u3_be);
+            // A dirty word image with every padding bit set imports to the codec's image.
+            let mut dirty_words = u3_words.clone();
+            for row in dirty_words.chunks_exact_mut(2) {
+                row[1] |= !1_u32;
+            }
+            let u3_from_words =
+                packed_tensor_from_words(arena, word_list(&dirty_words), shape(&u3_dims), 3, 0);
+            assert_ne!(u3_from_words, 0);
+            assert_eq!(
+                storage_of(u3_from_words),
+                (u3_dims.to_vec(), u3_words.clone())
+            );
+            assert_eq!(
+                words_of(packed_tensor_to_words(arena, u3_from_words)),
+                u3_words,
+                "import zeroes the row padding"
+            );
+            // A dirty little-endian byte image imports to the same zeroed words.
+            let dirty_le: Vec<u8> = dirty_words
+                .iter()
+                .flat_map(|word| word.to_le_bytes())
+                .collect();
+            let u3_from_bytes =
+                packed_tensor_from_bytes(arena, byte_list(&dirty_le), shape(&u3_dims), 3, 0, 0);
+            assert_ne!(u3_from_bytes, 0);
+            assert_eq!(
+                storage_of(u3_from_bytes),
+                (u3_dims.to_vec(), u3_words.clone())
+            );
+            assert_eq!(
+                bytes_of(packed_tensor_to_bytes(arena, u3_from_bytes, 0)),
+                u3_le,
+                "import zeroes the row padding"
+            );
+            // The big-endian decoder reads the same words in the hinted order.
+            let u3_from_be =
+                packed_tensor_from_bytes(arena, byte_list(&u3_be), shape(&u3_dims), 3, 0, 1);
+            assert_ne!(u3_from_be, 0);
+            assert_eq!(storage_of(u3_from_be), (u3_dims.to_vec(), u3_words.clone()));
+            assert_eq!(
+                bytes_of(packed_tensor_to_bytes(arena, u3_from_be, 1)),
+                u3_be
+            );
+
+            // `i63` over three rows of two elements: signed extrema survive both images.
+            let i63_dims = [3_i64, 2];
+            let i63_min = -4_611_686_018_427_387_904_i64;
+            let i63_max = 4_611_686_018_427_387_903_i64;
+            let i63_writes = [(0_usize, i63_min), (1, 0), (3, 1), (5, i63_max)];
+            let i63 = created(&i63_dims, 63, true);
+            for (at, value) in i63_writes {
+                stored(&i63_dims, i63, at, value);
+            }
+            let (i63_words, i63_le, i63_be) = codec(63, true, &i63_dims, &i63_writes);
+            assert_eq!(words_of(packed_tensor_to_words(arena, i63)), i63_words);
+            assert_eq!(bytes_of(packed_tensor_to_bytes(arena, i63, 0)), i63_le);
+            assert_eq!(bytes_of(packed_tensor_to_bytes(arena, i63, 1)), i63_be);
+            let i63_round =
+                packed_tensor_from_words(arena, word_list(&i63_words), shape(&i63_dims), 63, 1);
+            assert_eq!(
+                storage_of(i63_round),
+                (i63_dims.to_vec(), i63_words.clone())
+            );
+            for (image, endian) in [(&i63_le, 0), (&i63_be, 1)] {
+                let handle = packed_tensor_from_bytes(
+                    arena,
+                    byte_list(image),
+                    shape(&i63_dims),
+                    63,
+                    1,
+                    endian,
+                );
+                assert_ne!(handle, 0);
+                assert_eq!(storage_of(handle), (i63_dims.to_vec(), i63_words.clone()));
+            }
+
+            // Zero extents export empty lists and import back to a real empty handle.
+            let empty_dims = [0_i64, 8];
+            let empty = created(&empty_dims, 3, false);
+            let empty_words = packed_tensor_to_words(arena, empty);
+            assert_eq!(words_of(empty_words), Vec::<u32>::new());
+            assert_eq!(
+                bytes_of(packed_tensor_to_bytes(arena, empty, 0)),
+                Vec::<u8>::new()
+            );
+            let empty_round =
+                packed_tensor_from_words(arena, empty_words, shape(&empty_dims), 3, 0);
+            assert_ne!(empty_round, 0);
+            assert_eq!(storage_of(empty_round), (empty_dims.to_vec(), Vec::new()));
+            let empty_bytes_round =
+                packed_tensor_from_bytes(arena, byte_list(&[]), shape(&empty_dims), 3, 0, 1);
+            assert_ne!(empty_bytes_round, 0);
+            assert_eq!(
+                storage_of(empty_bytes_round),
+                (empty_dims.to_vec(), Vec::new())
+            );
+
+            // A word, byte or dim mismatch returns the zero handle; nothing traps.
+            assert_eq!(
+                packed_tensor_from_words(arena, word_list(&u3_words[..3]), shape(&u3_dims), 3, 0),
+                0
+            );
+            assert_eq!(
+                packed_tensor_from_words(arena, word_list(&[0_u32; 5]), shape(&u3_dims), 3, 0),
+                0
+            );
+            assert_eq!(
+                packed_tensor_from_bytes(arena, byte_list(&u3_le[..15]), shape(&u3_dims), 3, 0, 0),
+                0
+            );
+            assert_eq!(
+                packed_tensor_from_words(arena, word_list(&u3_words), shape(&[2_i64, 10]), 3, 0),
+                0,
+                "a dim mismatch against the word count is recoverable"
+            );
+        }
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
+    // SAFETY: entry obeys the runtime's C ABI and does not retain its arena.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
+
+/// The packed image imports end the run on a bad carrier and on a shape with no representable
+/// packed layout, instead of returning the recoverable zero handle. Each case runs in a
+/// subprocess of this test executable and the parent asserts the program-logic exit class and
+/// the trap line.
+#[test]
+fn packed_tensor_bridge_image_traps_bad_carrier_and_unrepresentable_dim() {
+    /// Re-exec selector: the parent spawns this test with the env var naming the case index.
+    const TRAP_CASE: &str = "FABER_PACKED_IMAGE_TRAP_CASE";
+
+    fn run_trap_case(selection: usize) {
+        unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+            // SAFETY: run_program supplies its live arena to this entry.
+            let arena = unsafe { &*pointer.cast::<Arena>() };
+            install_host_tensors(
+                Vec::new(),
+                PathBuf::from("packed-tensor-image-trap-test"),
+                FailureRendering {
+                    mode: radix::services::DiagnosticMode::Normal,
+                    pack: None,
+                },
+            );
+            let selection: usize = std::env::var(TRAP_CASE)
+                .expect("trap case selector")
+                .parse()
+                .expect("trap case index");
+            // SAFETY: fresh arena-owned lists belong to this run's registry.
+            unsafe {
+                let list = |cells: &[(i64, i64)]| {
+                    let list = faber_rt_clif::__faber_clif_v1_list_new(arena);
+                    for (tag, bits) in cells {
+                        push_cell(arena, list, i32::try_from(*tag).expect("cell tag"), *bits);
+                    }
+                    list
+                };
+                let shape = |dims: &[i64]| {
+                    let list = faber_rt_clif::__faber_clif_v1_list_new(arena);
+                    for dim in dims {
+                        push_cell(arena, list, abi::TAG_INT as i32, *dim);
+                    }
+                    list
+                };
+                match selection {
+                    // One expected word, carried as an integer cell: a non-list<b32> word image.
+                    0 => {
+                        let words = list(&[(abi::TAG_INT, 0)]);
+                        packed_tensor_from_words(arena, words, shape(&[1]), 3, 0);
+                    }
+                    // Four expected bytes, carried as integer cells: a non-list<b8> byte image.
+                    1 => {
+                        let bytes = list(&[
+                            (abi::TAG_INT, 0),
+                            (abi::TAG_INT, 0),
+                            (abi::TAG_INT, 0),
+                            (abi::TAG_INT, 0),
+                        ]);
+                        packed_tensor_from_bytes(arena, bytes, shape(&[1]), 3, 0, 0);
+                    }
+                    // Wrong count must not hide an invalid tag or payload.
+                    2 => {
+                        let words = list(&[(abi::TAG_INT, 0), (abi::TAG_BITS + 2, 0)]);
+                        packed_tensor_from_words(arena, words, shape(&[1]), 3, 0);
+                    }
+                    3 => {
+                        let bytes = list(&[(abi::TAG_INT, 0)]);
+                        packed_tensor_from_bytes(arena, bytes, shape(&[1]), 3, 0, 0);
+                    }
+                    4 => {
+                        let words = list(&[(abi::TAG_BITS + 2, -1), (abi::TAG_BITS + 2, 0)]);
+                        packed_tensor_from_words(arena, words, shape(&[1]), 3, 0);
+                    }
+                    5 => {
+                        let bytes = list(&[(abi::TAG_BITS, 256)]);
+                        packed_tensor_from_bytes(arena, bytes, shape(&[1]), 3, 0, 0);
+                    }
+                    6 => {
+                        let words = list(&[]);
+                        packed_tensor_from_words(arena, words, shape(&[-1]), 3, 0);
+                    }
+                    7 => {
+                        let bytes = list(&[]);
+                        packed_tensor_from_bytes(
+                            arena,
+                            bytes,
+                            list(&[(abi::TAG_BITS, 1)]),
+                            3,
+                            0,
+                            0,
+                        );
+                    }
+                    // A shape whose padded word count no u64 can hold: no packed layout exists.
+                    _ => {
+                        let words = list(&[]);
+                        packed_tensor_from_words(arena, words, shape(&[i64::MAX, i64::MAX]), 3, 0);
+                    }
+                }
+            }
+            BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+            0
+        }
+        // SAFETY: entry obeys the runtime's C ABI and does not retain its arena.
+        let status = unsafe { faber_rt_clif::run_program(Vec::new(), entry) };
+        panic!("packed image case {selection} must trap, not return {status}");
+    }
+
+    if let Ok(selection) = std::env::var(TRAP_CASE) {
+        run_trap_case(selection.parse::<usize>().expect("trap case index"));
+    }
+    let child_name = format!(
+        "{}::packed_tensor_bridge_image_traps_bad_carrier_and_unrepresentable_dim",
+        module_path!()
+            .split_once("::")
+            .expect("harness crate prefix")
+            .1
+    );
+    let expected = [
+        radix_runtime_contract::trap::trap_line("list<b32> element is not a word"),
+        radix_runtime_contract::trap::trap_line("list<b8> element is not a byte"),
+        radix_runtime_contract::trap::trap_line("list<b32> element is not a word"),
+        radix_runtime_contract::trap::trap_line("list<b8> element is not a byte"),
+        radix_runtime_contract::trap::trap_line("list<b32> element is not a word"),
+        radix_runtime_contract::trap::trap_line("list<b8> element is not a byte"),
+        radix_runtime_contract::trap::trap_line("size lift must be non-negative: -1"),
+        radix_runtime_contract::trap::trap_line("tensor shape element is not integer"),
+        radix_runtime_contract::trap::trap_line(ERR_ELEMENT_COUNT_OVERFLOW),
+    ];
+    for (index, expected_line) in expected.iter().enumerate() {
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args(["--exact", &child_name, "--nocapture"])
+            .env(TRAP_CASE, index.to_string())
+            .output()
+            .expect("run packed image trap child");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            output.status.code(),
+            Some(i32::from(radix_runtime_contract::trap::exit_class(
+                radix_runtime_contract::trap::TrapKind::ProgramLogic
+            ))),
+            "case {index}: exit {}, stderr {stderr:?}",
+            output.status
+        );
+        assert!(
+            stderr.contains(expected_line),
+            "case {index}: expected {expected_line:?}, stderr {stderr:?}"
+        );
+    }
+}
+
+#[test]
+fn packed_tensor_bridge_image_symbols_shadow_runtime() {
+    let bridge = bridge_symbols();
+    let mut symbols = faber_rt_clif::runtime_symbols();
+    symbols.extend(bridge.iter().copied());
+    for (name, expected) in [
+        (
+            device::PACKED_TENSOR_TO_WORDS.name,
+            packed_tensor_to_words as *const u8,
+        ),
+        (
+            device::PACKED_TENSOR_FROM_WORDS.name,
+            packed_tensor_from_words as *const u8,
+        ),
+        (
+            device::PACKED_TENSOR_TO_BYTES.name,
+            packed_tensor_to_bytes as *const u8,
+        ),
+        (
+            device::PACKED_TENSOR_FROM_BYTES.name,
+            packed_tensor_from_bytes as *const u8,
+        ),
+        (device::TENSOR_FLATTEN.name, tensor_flatten as *const u8),
+    ] {
+        assert_eq!(
+            bridge.iter().filter(|(key, _)| *key == name).count(),
+            1,
+            "{name}"
+        );
+        assert_eq!(
+            symbols
+                .iter()
+                .rev()
+                .find(|(key, _)| *key == name)
+                .map(|(_, address)| *address),
+            Some(expected),
+            "{name}"
+        );
+    }
+}

@@ -903,7 +903,7 @@ fn decode_small_tensor(
 }
 
 /// Read a shape list as extents: every cell a nonnegative integer, or the run ends.
-fn extents_from_list(arena: &Arena, shape: *mut List) -> Vec<i64> {
+pub(super) fn extents_from_list(arena: &Arena, shape: *mut List) -> Vec<i64> {
     // SAFETY: caller holds the shape list live for the call.
     unsafe { list_cells(arena, shape) }
         .into_iter()

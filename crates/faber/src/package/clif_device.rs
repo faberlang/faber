@@ -73,6 +73,9 @@ mod tensor_rows;
 #[path = "clif_device_cells.rs"]
 mod cells;
 
+#[path = "clif_device_packed_image.rs"]
+mod packed_image;
+
 #[path = "clif_device_lift.rs"]
 mod lift;
 
@@ -98,6 +101,10 @@ use lift::{
     tensor_float_extremum, tensor_fma, tensor_ldexp_scalar, tensor_ldexp_tensor, tensor_lift,
     tensor_map, tensor_map2, tensor_matmul, tensor_method, tensor_narrow_checked,
     tensor_narrow_failure, tensor_select, tensor_store, value_as_float,
+};
+use packed_image::{
+    packed_tensor_from_bytes, packed_tensor_from_words, packed_tensor_to_bytes,
+    packed_tensor_to_words,
 };
 #[allow(unused_imports)]
 use views::{
@@ -2133,6 +2140,22 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
             tensor_narrow_failure as *const u8,
         ),
         (device::TENSOR_FLATTEN.name, tensor_flatten as *const u8),
+        (
+            device::PACKED_TENSOR_TO_WORDS.name,
+            packed_tensor_to_words as *const u8,
+        ),
+        (
+            device::PACKED_TENSOR_FROM_WORDS.name,
+            packed_tensor_from_words as *const u8,
+        ),
+        (
+            device::PACKED_TENSOR_TO_BYTES.name,
+            packed_tensor_to_bytes as *const u8,
+        ),
+        (
+            device::PACKED_TENSOR_FROM_BYTES.name,
+            packed_tensor_from_bytes as *const u8,
+        ),
         (device::TENSOR_LENGTH.name, tensor_length as *const u8),
         (device::TENSOR_GET.name, tensor_get as *const u8),
         (device::TENSOR_GET_RANK1.name, tensor_get_rank1 as *const u8),
