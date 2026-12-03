@@ -129,6 +129,10 @@ mod kernel_throw_test;
 #[path = "kernel_assert_test.rs"]
 mod kernel_assert_test;
 
+#[cfg(test)]
+#[path = "literal_row_guard_test.rs"]
+mod literal_row_guard_test;
+
 #[cfg(all(
     test,
     feature = "mir-sexp",
