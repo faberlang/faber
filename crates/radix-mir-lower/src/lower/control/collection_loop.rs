@@ -340,6 +340,34 @@ impl FunctionBuilder<'_> {
         }
     }
 
+    // Structural equality is evidence only for definite axes, never holes or
+    // ranges that merely describe independent possible extents.
+    fn device_lockstep_shape_is_definite(&self, shape: IndexId) -> bool {
+        fn axis(types: &radix_types::TypeTable, id: IndexId) -> bool {
+            use radix_types::IndexExpr;
+            if radix_types::evaluate_index_dimension(id, types).is_err() {
+                return false;
+            }
+            match types.get_index(id) {
+                IndexExpr::Literal(_) | IndexExpr::Param(_) | IndexExpr::Runtime(_) => true,
+                IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => axis(types, *base),
+                IndexExpr::Divide { numerator, divisor } => *divisor != 0 && axis(types, *numerator),
+                IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
+                    axis(types, *lhs) && axis(types, *rhs)
+                }
+                _ => false,
+            }
+        }
+        match self.types.get_index(shape) {
+            radix_types::IndexExpr::Tuple(dims) => !dims.is_empty() && dims.iter().all(|id| axis(self.types, *id)),
+            radix_types::IndexExpr::Literal(_)
+            | radix_types::IndexExpr::Runtime(_)
+            | radix_types::IndexExpr::Affine { .. }
+            | radix_types::IndexExpr::Divide { .. } => axis(self.types, shape),
+            _ => false,
+        }
+    }
+
     /// Produce tensor bounds, folding a literal shape or reading `TensorShape` once.
     ///
     /// A literal slice is returned in full: callers must ensure its length is `rank`.
@@ -919,10 +947,50 @@ impl FunctionBuilder<'_> {
                 return None;
             }
         }
+        // Device loops cannot perform the host mismatch trap. Require explicit,
+        // matching extent evidence before evaluating any source.
+        if self.is_device_lowering() {
+            let mut first_shape = None;
+            for source in sources {
+                let source_ty = source.ty?;
+                let semantic = match self.normalized_type(source_ty) {
+                    Type::Ref(_, inner) => *inner,
+                    _ => source_ty,
+                };
+                let Type::Tensor(_, shape) = self.types.get(semantic) else {
+                    self.errors
+                        .push(MirError::not_yet(source.span, "device lockstep source before MIR lowering"));
+                    return None;
+                };
+                if !self.device_lockstep_shape_is_definite(*shape) {
+                    self.errors.push(MirError::not_yet(
+                        source.span,
+                        "device lockstep tensor rank before MIR lowering",
+                    ));
+                    return None;
+                }
+                if let Some(first) = first_shape {
+                    if !self.types.index_equals(first, *shape) {
+                        self.errors.push(MirError::not_yet(
+                            source.span,
+                            "device lockstep equal lengths before MIR lowering",
+                        ));
+                        return None;
+                    }
+                } else {
+                    first_shape = Some(*shape);
+                }
+            }
+        }
         let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
         let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
 
         let mut collections = Vec::with_capacity(sources.len());
+        // A device body has no `Length` or `TensorFlatten` lane form. A tensor source's element
+        // count is the product of its axis extents instead, and its cells are read through one
+        // linear `Index` projection, so no flatten copy is needed. Sources that are not tensors,
+        // or whose rank is unknown or zero, are refused by name before any host intrinsic emits.
+        let mut device_counts: Option<Vec<MirOperand>> = self.is_device_lowering().then(Vec::new);
         for source in sources {
             let Some(source_ty) = source.ty else {
                 self.errors
@@ -933,15 +1001,37 @@ impl FunctionBuilder<'_> {
                 Type::Ref(_, inner) => *inner,
                 _ => source_ty,
             };
-            let (element, needs_flatten) = match self.types.get(semantic) {
+            if device_counts.is_some() && !matches!(self.types.get(semantic), Type::Tensor(..)) {
+                self.errors
+                    .push(MirError::not_yet(source.span, "device lockstep source before MIR lowering"));
+                return None;
+            }
+            let (element, needs_flatten, literal_shape, rank) = match self.types.get(semantic) {
                 Type::Array(inner)
                 | Type::BoundedArray { element: inner, .. }
-                | Type::RangedArray { element: inner, .. } => (*inner, false),
+                | Type::RangedArray { element: inner, .. } => (*inner, false, None, None),
                 Type::Tensor(inner, shape) => {
-                    let rank = i64s_from_literal_index(*shape, self.types)
-                        .map(|dims| dims.len())
+                    let literal_shape = i64s_from_literal_index(*shape, self.types);
+                    let rank = literal_shape
+                        .as_ref()
+                        .map(Vec::len)
                         .or_else(|| self.tensor_shape_rank(*shape));
-                    (*inner, rank != Some(1))
+                    if device_counts.is_some() {
+                        // The extent product and the linear tensor read both need a known,
+                        // non-empty rank; rank zero has no product and no cell read.
+                        match rank {
+                            Some(rank) if rank > 0 => (*inner, false, literal_shape, Some(rank)),
+                            _ => {
+                                self.errors.push(MirError::not_yet(
+                                    source.span,
+                                    "device lockstep tensor rank before MIR lowering",
+                                ));
+                                return None;
+                            }
+                        }
+                    } else {
+                        (*inner, rank != Some(1), literal_shape, rank)
+                    }
                 }
                 _ => {
                     self.errors
@@ -970,21 +1060,39 @@ impl FunctionBuilder<'_> {
                 (collection, MirType::semantic(semantic))
             };
             let place = self.materialize_operand_place(collection, collection_ty, source.span);
+            if let Some(counts) = device_counts.as_mut() {
+                let Some(rank) = rank else {
+                    return None;
+                };
+                let bounds = self.tensor_axis_bounds(&place, literal_shape.as_deref(), rank, source.span)?;
+                let mut count = bounds[0].clone();
+                for bound in &bounds[1..] {
+                    count = self.binary_temp(MirBinOp::Mul, count, bound.clone(), numerus, source.span);
+                }
+                counts.push(count);
+            }
             collections.push((place, MirType::semantic(element)));
         }
 
-        let first_length = self.runtime_call_value(
-            MirIntrinsic::Collection(MirCollectionOp::Length),
-            vec![MirOperand::Place(collections[0].0.clone())],
-            numerus,
-            expr.span,
-        );
+        let first_length = match &device_counts {
+            Some(counts) => counts[0].clone(),
+            None => self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Length),
+                vec![MirOperand::Place(collections[0].0.clone())],
+                numerus,
+                expr.span,
+            ),
+        };
         if !self.current_is_open() {
             return None;
         }
         let mismatch_message =
             MirOperand::Constant(MirConstant::String(self.context.diagnostics.lockstep_length_mismatch));
-        for (place, _) in &collections[1..] {
+        for (place, _) in if device_counts.is_some() {
+            &collections[0..0]
+        } else {
+            &collections[1..]
+        } {
             let length = self.runtime_call_value(
                 MirIntrinsic::Collection(MirCollectionOp::Length),
                 vec![MirOperand::Place(place.clone())],

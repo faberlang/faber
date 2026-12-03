@@ -3220,8 +3220,8 @@ message = "argumentum typi elementi `{ratio}` `∪` non sustinetur"
 help = "utere `_` pro cavo monomorpho aut typo unionis concreto"
 
 [diagnostics.E0733]
-message = "demissio reductionis cum statu translato nondum efficitur"
-help = "reductio cum statu translato usque ad HIR probatur sed ad MIR nondum demitti potest; subsidium demissionis MIR exspecta"
+message = "reductio cum statu translato hac via non demittitur"
+help = "corpora nuclei MIR reductiones cum statu translato demittunt; via AIR et scopi emittentes fontis eas adhuc recusant"
 
 [diagnostics.E0734]
 message = "haec forma reductionis simultaneae a scopo electo non sustinetur"

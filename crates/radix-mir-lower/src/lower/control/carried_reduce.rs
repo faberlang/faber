@@ -77,16 +77,9 @@ impl FunctionBuilder<'_> {
         let HirExpressionKind::CarriedReduce { .. } = &expr.kind else {
             return None;
         };
-        let span = expr.span;
-        // The device route has no carried-fold admission: its loop body branches on device
-        // data and the decomposition only follows compile-time control. Refuse by name before
-        // emitting the inline host CFG, so the missing device admission is identifiable at
-        // lowering instead of surfacing as a later generic decomposition refusal.
-        if self.is_device_lowering() {
-            self.errors
-                .push(MirError::not_yet(span, "carried_reduce_device_not_lowered"));
-            return None;
-        }
+        // Device bodies lower the same inline fold: a single-lane kernel branches on device
+        // data serially, and lockstep sources read their elements through one linear tensor
+        // index, so the fold needs no separate device admission.
         self.lower_carried_reduce_fold(expr)
     }
 

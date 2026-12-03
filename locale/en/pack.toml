@@ -3527,8 +3527,8 @@ message = "{ratio} element type argument ∪ is unsupported"
 help = "use _ for a monomorphic hole or a concrete union type"
 
 [diagnostics.E0733]
-message = "carried-state reduction lowering is not implemented"
-help = "the carried reduction checks to HIR but cannot yet lower to MIR; wait for MIR lowering support"
+message = "carried-state reduction is not lowered on this route"
+help = "MIR kernel bodies lower carried reductions; the AIR lane and source-emitter targets still refuse them"
 
 [diagnostics.E0734]
 message = "this lockstep reduction shape is not supported by the selected target"

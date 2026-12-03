@@ -305,22 +305,59 @@ fn carried_reduce_joined_range_lockstep_head_uses_shortest_axis() {
     );
 }
 
-/// A carried fold in a device body is refused by name at lowering: the device route cannot
-/// admit a loop whose body branches on device data, so it must not emit the inline host CFG.
+/// A carried fold in a device body lowers through the same inline CFG as the host route.
+/// The state slot is initialized once, `ReduceNext` stores to it, and the loop exits to the
+/// reduction exit with the state read, so device admission is the real fold and not a refusal.
 #[test]
-fn carried_reduce_is_refused_by_name_in_device_lowering() {
+fn carried_reduce_lowers_inline_fold_in_device_lowering() {
     let types = TypeTable::new();
     let numerus = types.primitive(Primitive::Int);
+    let vacuum = types.primitive(Primitive::Void);
     let carry_def = DefId(711);
-
-    // The refusal precedes nest inspection; a plain literal keeps this test about the device
-    // guard rather than about a particular carried body shape.
-    let nest = int_lit(50, 0, numerus);
+    let range = HirExpression {
+        id: HirId(712),
+        kind: HirExpressionKind::Range {
+            start: Box::new(int_lit(713, 0, numerus)),
+            end: Box::new(int_lit(714, 3, numerus)),
+            step: None,
+            kind: HirRangeKind::Exclusive,
+            implied_start: false,
+        },
+        ty: None,
+        span: Span::default(),
+    };
+    let nest = HirExpression {
+        id: HirId(715),
+        kind: HirExpressionKind::For {
+            mode: HirForMode::Range,
+            coordinates: Vec::new(),
+            filum: None,
+            binding: DefId(716),
+            binding_name: Symbol(716),
+            binding_ty: Some(numerus),
+            mutable: false,
+            iter: Box::new(range),
+            guard_prelude_len: 0,
+            guard: None,
+            filter: None,
+            body: HirBlock::simple(
+                vec![HirStatement {
+                    id: HirId(717),
+                    kind: HirStatementKind::ReduceNext(int_lit(718, 9, numerus)),
+                    span: Span::default(),
+                }],
+                None,
+                Span::default(),
+            ),
+        },
+        ty: Some(vacuum),
+        span: Span::default(),
+    };
     let carried = HirExpression {
-        id: HirId(60),
+        id: HirId(719),
         kind: HirExpressionKind::CarriedReduce {
-            init: Box::new(int_lit(61, 0, numerus)),
-            carry: (carry_def, Symbol(60)),
+            init: Box::new(int_lit(720, 7, numerus)),
+            carry: (carry_def, Symbol(720)),
             state_ty: Some(numerus),
             levels: 1,
             nest: Box::new(nest),
@@ -328,29 +365,28 @@ fn carried_reduce_is_refused_by_name_in_device_lowering() {
         ty: Some(numerus),
         span: Span::default(),
     };
-
     let mut builder = FunctionBuilder::new(&types);
     builder.device.role = Some(MirDeviceRole::Kernel);
     builder.context.kernel_lowering = KernelLowering::Device;
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
-
     let result = builder.lower_carried_reduce_expr(&carried);
-    assert!(result.is_none(), "device carried reduce must not lower");
+    assert!(result.is_some(), "device carried reduce must lower");
+    assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+    let state = builder.bindings.get(&carry_def).expect("carry bound").local;
+    assert_eq!(result, Some(MirOperand::Place(MirPlace::local(state))));
+    let stores = builder
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .filter(|stmt| matches!(&stmt.kind, MirStatementKind::Assign { place, .. } if *place == MirPlace::local(state)))
+        .count();
+    assert_eq!(stores, 2, "the initial state and one next replacement");
     assert!(
-        builder
-            .errors
-            .iter()
-            .any(|error| error.issue == "unsupported_mir_lowering_carried_reduce_device_not_lowered_not_yet"),
-        "expected the named carried-reduction refusal, got {:?}",
-        builder.errors
-    );
-    assert!(
-        builder
-            .blocks
-            .iter()
-            .all(|block| block.statements.is_empty()),
-        "the refusal must not emit a partial fold"
+        builder.blocks.iter().any(
+            |block| matches!(&block.terminator, Some(term) if matches!(term.kind, MirTerminatorKind::Branch { .. }))
+        ),
+        "the fold must emit a loop condition"
     );
 }
 
@@ -463,14 +499,30 @@ fn carried_reduce_device_fold_builder_handles_range_and_stop() {
     }
 }
 
-/// Lockstep fold construction must bind both sources before lowering a state update.
-/// Device admission remains guarded until the executable route is verified.
+/// Lockstep fold construction must bind both tensor sources before lowering a state update.
+/// The device form counts elements from axis extents and reads cells linearly, so no host
+/// `Length` or `TensorFlatten` call may be emitted.
 #[test]
 fn carried_reduce_device_fold_builder_handles_lockstep() {
+    check_device_lockstep(false);
+    check_device_lockstep(true);
+}
+
+fn check_device_lockstep(dynamic: bool) {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Int);
     let vacuum = types.primitive(Primitive::Void);
-    let array = types.intern(Type::Array(numerus));
+    let lit = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let dimensions = if dynamic {
+        let extent = types.intern_index(radix_types::IndexExpr::Runtime(radix_types::RuntimeExtentId::ScalarBinding(
+            DefId(999),
+        )));
+        vec![extent, lit]
+    } else {
+        vec![lit]
+    };
+    let shape = types.intern_index(radix_types::IndexExpr::Tuple(dimensions));
+    let tensor = types.intern(Type::Tensor(numerus, shape));
     let mut builder = FunctionBuilder::new(&types);
     builder.device.role = Some(MirDeviceRole::Kernel);
     builder.context.kernel_lowering = KernelLowering::Device;
@@ -480,7 +532,7 @@ fn carried_reduce_device_fold_builder_handles_lockstep() {
     for id in [901, 902] {
         let def = DefId(id);
         let local = builder.next_local_id();
-        let ty = MirType::semantic(array);
+        let ty = MirType::semantic(tensor);
         builder.storage.locals.push(MirLocalDecl {
             id: local,
             name: Some(Symbol(id)),
@@ -492,7 +544,7 @@ fn carried_reduce_device_fold_builder_handles_lockstep() {
         sources.push(HirExpression {
             id: HirId(id),
             kind: HirExpressionKind::Path(def),
-            ty: Some(array),
+            ty: Some(tensor),
             span: Span::default(),
         });
     }
@@ -586,6 +638,250 @@ fn carried_reduce_device_fold_builder_handles_lockstep() {
             }),
         "the update must read the second source binder"
     );
+    assert!(
+        builder
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .all(|stmt| !matches!(
+                &stmt.kind,
+                MirStatementKind::RuntimeCall { call, .. }
+                    if matches!(
+                        call.intrinsic,
+                        MirIntrinsic::Collection(MirCollectionOp::Length | MirCollectionOp::TensorFlatten)
+                    )
+            )),
+        "the device lockstep form may not emit host Length or TensorFlatten calls"
+    );
+    assert!(
+        builder
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .all(|stmt| !matches!(
+                &stmt.kind,
+                MirStatementKind::RuntimeCall { call, .. } if matches!(call.intrinsic, MirIntrinsic::Panic)
+            )),
+        "a proven device lockstep must not emit a mismatch panic"
+    );
+    if dynamic {
+        let statements: Vec<_> = builder
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .collect();
+        for source in [901, 902] {
+            let local = builder.bindings.get(&DefId(source)).unwrap().local;
+            for axis in [0, 1] {
+                assert!(statements.iter().any(|stmt| matches!(
+                    &stmt.kind,
+                    MirStatementKind::Assign { value: MirValue { kind: MirValueKind::TensorExtent { tensor: MirOperand::Place(place), axis: found }, .. }, .. }
+                        if *place == MirPlace::local(local) && *found == axis
+                )), "each source must read each dynamic axis");
+            }
+        }
+        assert_eq!(
+            statements
+                .iter()
+                .filter(|stmt| matches!(
+                    &stmt.kind,
+                    MirStatementKind::Assign {
+                        value: MirValue { kind: MirValueKind::Binary { op: MirBinOp::Mul, .. }, .. },
+                        ..
+                    }
+                ))
+                .count(),
+            2,
+            "each rank-two source needs an extent product"
+        );
+        assert!(statements.iter().all(|stmt| !matches!(
+            &stmt.kind,
+            MirStatementKind::RuntimeCall { call, .. } if matches!(call.intrinsic, MirIntrinsic::Collection(MirCollectionOp::TensorShape))
+        )), "dynamic extents must not use host tensor shape calls");
+        return;
+    }
+    assert!(
+        builder
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .any(|stmt| matches!(
+                &stmt.kind,
+                MirStatementKind::Assign {
+                    value: MirValue {
+                        kind: MirValueKind::Binary {
+                            op: MirBinOp::Lt,
+                            rhs: MirOperand::Constant(MirConstant::Int(4)),
+                            ..
+                        },
+                        ..
+                    },
+                    ..
+                }
+            )),
+        "the literal axis extent is the loop bound"
+    );
+}
+
+/// A device lockstep source that is not a tensor keeps the host-only surface refused by name
+/// instead of falling through to `Length`/`TensorFlatten`.
+#[test]
+fn carried_reduce_device_lockstep_refuses_non_tensor_sources() {
+    let mut types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Int);
+    let vacuum = types.primitive(Primitive::Void);
+    let array = types.intern(Type::Array(numerus));
+    let mut builder = FunctionBuilder::new(&types);
+    builder.device.role = Some(MirDeviceRole::Kernel);
+    builder.context.kernel_lowering = KernelLowering::Device;
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    let mut sources = Vec::new();
+    for id in [911, 912] {
+        let def = DefId(id);
+        let local = builder.next_local_id();
+        let ty = MirType::semantic(array);
+        builder.storage.locals.push(MirLocalDecl {
+            id: local,
+            name: Some(Symbol(id)),
+            ty,
+            mutable: false,
+            span: Span::default(),
+        });
+        builder.bindings.insert(def, LocalBinding { local, ty });
+        sources.push(HirExpression {
+            id: HirId(id),
+            kind: HirExpressionKind::Path(def),
+            ty: Some(array),
+            span: Span::default(),
+        });
+    }
+    let nest = HirExpression {
+        id: HirId(913),
+        kind: HirExpressionKind::ForLockstep {
+            sources,
+            coordinates: vec![],
+            bindings: vec![(DefId(914), Symbol(914)), (DefId(915), Symbol(915))],
+            guard_prelude_len: 0,
+            guard: None,
+            filter: None,
+            body: HirBlock::simple(vec![], None, Span::default()),
+            mutable: false,
+        },
+        ty: Some(vacuum),
+        span: Span::default(),
+    };
+    let carried = HirExpression {
+        id: HirId(916),
+        kind: HirExpressionKind::CarriedReduce {
+            init: Box::new(int_lit(917, 0, numerus)),
+            carry: (DefId(918), Symbol(918)),
+            state_ty: Some(numerus),
+            levels: 1,
+            nest: Box::new(nest),
+        },
+        ty: Some(numerus),
+        span: Span::default(),
+    };
+    assert!(builder.lower_carried_reduce_fold(&carried).is_none());
+    assert!(
+        builder
+            .errors
+            .iter()
+            .any(|error| error.issue == "unsupported_mir_lowering_device_lockstep_source_before_mir_lowering_not_yet"),
+        "expected the named device lockstep refusal, got {:?}",
+        builder.errors
+    );
+    assert!(
+        builder
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .all(|stmt| !matches!(
+                &stmt.kind,
+                MirStatementKind::RuntimeCall { call, .. }
+                    if matches!(
+                        call.intrinsic,
+                        MirIntrinsic::Collection(MirCollectionOp::Length | MirCollectionOp::TensorFlatten)
+                    )
+            )),
+        "the refusal must not fall through to host length or flatten calls"
+    );
+}
+
+/// A device lockstep tensor with unknown or rank-zero shape is refused by name: neither has a
+/// non-empty extent product or a linear cell read.
+#[test]
+fn carried_reduce_device_lockstep_refuses_unranked_tensor_sources() {
+    for shape in [
+        radix_types::IndexExpr::LengthRange { min: 1, max: None, inclusive: false },
+        radix_types::IndexExpr::Tuple(vec![]),
+    ] {
+        let mut types = TypeTable::new();
+        let numerus = types.primitive(Primitive::Int);
+        let vacuum = types.primitive(Primitive::Void);
+        let shape = types.intern_index(shape);
+        let tensor = types.intern(Type::Tensor(numerus, shape));
+        let mut builder = FunctionBuilder::new(&types);
+        builder.device.role = Some(MirDeviceRole::Kernel);
+        builder.context.kernel_lowering = KernelLowering::Device;
+        let entry = builder.fresh_block(Span::default());
+        builder.switch_to(entry);
+        let mut sources = Vec::new();
+        for id in [921, 922] {
+            let def = DefId(id);
+            let local = builder.next_local_id();
+            let ty = MirType::semantic(tensor);
+            builder.storage.locals.push(MirLocalDecl {
+                id: local,
+                name: Some(Symbol(id)),
+                ty,
+                mutable: false,
+                span: Span::default(),
+            });
+            builder.bindings.insert(def, LocalBinding { local, ty });
+            sources.push(HirExpression {
+                id: HirId(id),
+                kind: HirExpressionKind::Path(def),
+                ty: Some(tensor),
+                span: Span::default(),
+            });
+        }
+        let nest = HirExpression {
+            id: HirId(923),
+            kind: HirExpressionKind::ForLockstep {
+                sources,
+                coordinates: vec![],
+                bindings: vec![(DefId(924), Symbol(924)), (DefId(925), Symbol(925))],
+                guard_prelude_len: 0,
+                guard: None,
+                filter: None,
+                body: HirBlock::simple(vec![], None, Span::default()),
+                mutable: false,
+            },
+            ty: Some(vacuum),
+            span: Span::default(),
+        };
+        let carried = HirExpression {
+            id: HirId(926),
+            kind: HirExpressionKind::CarriedReduce {
+                init: Box::new(int_lit(927, 0, numerus)),
+                carry: (DefId(928), Symbol(928)),
+                state_ty: Some(numerus),
+                levels: 1,
+                nest: Box::new(nest),
+            },
+            ty: Some(numerus),
+            span: Span::default(),
+        };
+        assert!(builder.lower_carried_reduce_fold(&carried).is_none());
+        assert!(
+            builder.errors.iter().any(|error| error.issue
+                == "unsupported_mir_lowering_device_lockstep_tensor_rank_before_mir_lowering_not_yet"),
+            "expected the named device rank refusal, got {:?}",
+            builder.errors
+        );
+    }
 }
 
 /// Malformed nests must fail before allocating a carried-state slot, even on the
@@ -742,4 +1038,69 @@ fn source_shaped_carried_stop_is_refused_by_name() {
         "expected the source-shaped stop refusal, got {:?}",
         builder.errors
     );
+}
+
+#[test]
+fn carried_reduce_device_lockstep_refuses_unproven_equal_lengths() {
+    for dynamic in [false, true] {
+        let mut types = TypeTable::new();
+        let int = types.primitive(Primitive::Int);
+        let vacuum = types.primitive(Primitive::Void);
+        let shapes = if dynamic {
+            [901, 902].map(|id| {
+                types.intern_index(radix_types::IndexExpr::Runtime(radix_types::RuntimeExtentId::ScalarBinding(
+                    DefId(id),
+                )))
+            })
+        } else {
+            [4, 5].map(|n| types.intern_index(radix_types::IndexExpr::Literal(n)))
+        };
+        let tensors = shapes.map(|shape| types.intern(Type::Tensor(int, shape)));
+        let mut builder = FunctionBuilder::new(&types);
+        builder.device.role = Some(MirDeviceRole::Kernel);
+        builder.context.kernel_lowering = KernelLowering::Device;
+        let entry = builder.fresh_block(Span::default());
+        builder.switch_to(entry);
+        let sources: Vec<_> = tensors
+            .into_iter()
+            .enumerate()
+            .map(|(i, ty)| HirExpression {
+                id: HirId(900 + i as u32),
+                kind: HirExpressionKind::Path(DefId(900 + i as u32)),
+                ty: Some(ty),
+                span: Span::default(),
+            })
+            .collect();
+        let expr = HirExpression {
+            id: HirId(910),
+            kind: HirExpressionKind::Path(DefId(910)),
+            ty: Some(vacuum),
+            span: Span::default(),
+        };
+        let body = HirBlock::simple(vec![], None, Span::default());
+        assert!(
+            builder
+                .lower_itera_lockstep_expr(
+                    &sources,
+                    &[],
+                    &[(DefId(911), Symbol(911)), (DefId(912), Symbol(912))],
+                    &body,
+                    &expr
+                )
+                .is_none()
+        );
+        assert!(
+            builder.errors.iter().any(|error| error.issue
+                == "unsupported_mir_lowering_device_lockstep_equal_lengths_before_mir_lowering_not_yet"),
+            "{:?}",
+            builder.errors
+        );
+        assert!(
+            builder
+                .blocks
+                .iter()
+                .all(|block| block.statements.is_empty()),
+            "refusal must precede source evaluation"
+        );
+    }
 }
