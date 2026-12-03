@@ -42,6 +42,46 @@ fn assert_plain_render_contract(rendered: &str, header: &str) {
     assert!(rendered.contains(BIDI_ISOLATE_END));
 }
 
+/// Assert that a locale fault fixture names the suggested spelling a reader must
+/// see: the diagnostic carries both `spelling` and `suggestion`, and its rendered
+/// text shows the suggestion under the expected header.
+fn assert_fault_suggestion(
+    diags: &[Diagnostic],
+    pack: &LocalePack,
+    locale: &str,
+    fixture: &str,
+    spelling: &str,
+    suggestion: &str,
+    header: &str,
+) -> String {
+    let diag = diags
+        .iter()
+        .find(|diag| diagnostic_has_arg(diag, "spelling", spelling))
+        .unwrap_or_else(|| {
+            panic!("expected {locale} {fixture} to name spelling `{spelling}`, got: {diags:?}")
+        });
+    assert!(
+        diagnostic_has_arg(diag, "suggestion", suggestion),
+        "expected {locale} {fixture} to suggest `{suggestion}` for `{spelling}`, got: {diag:?}"
+    );
+    let rendered = render_plain(diag, pack);
+    assert_plain_render_contract(&rendered, header);
+    let rendered_suggestion = if header == "warning[W0001]" {
+        let quoted = format!("`{suggestion}`");
+        // A spelling alone must not satisfy the check, even when it contains
+        // the suggestion as a prefix or suffix.
+        assert!(!format!("`{spelling}`").contains(&quoted));
+        quoted
+    } else {
+        suggestion.to_owned()
+    };
+    assert!(
+        rendered.contains(&rendered_suggestion),
+        "expected rendered {locale} {fixture} suggestion to name `{suggestion}`, got: {rendered}"
+    );
+    rendered
+}
+
 /// Assert that a locale's reader pack loads and contains the expected diagnostic template.
 #[expect(
     dead_code,
@@ -691,9 +731,11 @@ fn pt_br_reader_locale_sample_exemplar_and_faults_check_and_render() {
     );
 
     // Verify all 6 fault fixtures emit their expected diagnostics and render through the pt-BR pack.
-    // The semantic-name fixture also names the suggested spelling, so a lost
-    // `número` suggestion on its E0510 fails here instead of passing on the code alone.
-    let fault_expectations: &[(&str, DiagnosticId, &str, Option<&str>)] = &[
+    // The suggestion column names the misspelling and the suggestion a fixture
+    // must carry, so a lost or wrong suggestion fails here instead of passing on
+    // the diagnostic code alone.
+    let resolve_header = format!("error[{}]", DiagnosticId::UnknownIdentifier.code());
+    let fault_expectations: &[(&str, DiagnosticId, &str, Option<(&str, &str, &str)>)] = &[
         (
             "faults/undefined-variable.fab",
             DiagnosticId::UndefinedName,
@@ -716,19 +758,19 @@ fn pt_br_reader_locale_sample_exemplar_and_faults_check_and_render() {
             "faults/keyword-edit-distance.fab",
             DiagnosticId::LocaleKeywordSuggestion,
             "warning[W0001]",
-            None,
+            Some(("funçãoo", "função", "warning[W0001]")),
         ),
         (
             "faults/keyword-suggestion.fab",
             DiagnosticId::LocaleKeywordSuggestion,
             "warning[W0001]",
-            None,
+            Some(("ffunção", "função", "warning[W0001]")),
         ),
         (
             "faults/semantic-name-suggestion.fab",
             DiagnosticId::UndefinedName,
             "error[E0768]",
-            Some("número"),
+            Some(("numero", "número", resolve_header.as_str())),
         ),
     ];
     for (rel, expected_id, expected_header, expected_suggestion) in fault_expectations {
@@ -745,23 +787,17 @@ fn pt_br_reader_locale_sample_exemplar_and_faults_check_and_render() {
             .find(|d| diagnostic_has_id(d, *expected_id))
             .unwrap_or_else(|| panic!("expected {expected_id:?} on pt-BR {rel}, got: {diags:?}"));
         assert_plain_render_contract(&render_plain(matched, &pack), expected_header);
-        if let Some(suggestion) = expected_suggestion {
-            let resolve_diag = diags
-                .iter()
-                .find(|d| diagnostic_has_id(d, DiagnosticId::UnknownIdentifier))
-                .unwrap_or_else(|| {
-                    panic!("expected E0510 unknown identifier on pt-BR {rel}, got: {diags:?}")
-                });
-            assert!(
-                resolve_diag
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "suggestion" && arg.value == *suggestion),
-                "expected E0510 on pt-BR {rel} to suggest `{suggestion}`: {diags:?}"
-            );
-            assert!(
-                render_plain(resolve_diag, &pack).contains(*suggestion),
-                "expected rendered E0510 on pt-BR {rel} to name `{suggestion}`: {diags:?}"
+        if let Some((spelling, suggestion, suggestion_header)) = expected_suggestion {
+            // The keyword suggestion rides W0001; the suggested spelling rides
+            // the resolver's E0510 diagnostic.
+            assert_fault_suggestion(
+                &diags,
+                &pack,
+                "pt-BR",
+                rel,
+                spelling,
+                suggestion,
+                suggestion_header,
             );
         }
     }
@@ -844,39 +880,49 @@ fn de_reader_locale_sample_exemplar_and_faults_check_and_render() {
     );
 
     // Verify all 6 fault fixtures emit their expected diagnostics and render through the de pack.
-    let fault_expectations: &[(&str, DiagnosticId, &str)] = &[
+    // The suggestion column names the misspelling and the suggestion a fixture
+    // must carry, so a lost or wrong suggestion fails here instead of passing on
+    // the diagnostic code alone.
+    let resolve_header = format!("error[{}]", DiagnosticId::UnknownIdentifier.code());
+    let fault_expectations: &[(&str, DiagnosticId, &str, Option<(&str, &str, &str)>)] = &[
         (
             "faults/undefined-variable.fab",
             DiagnosticId::UndefinedName,
             "error[E0768]",
+            None,
         ),
         (
             "faults/type-mismatch.fab",
             DiagnosticId::InitializerAnnotationMismatch,
             "error[E0900]",
+            None,
         ),
         (
             "faults/non-ascii-number.fab",
             DiagnosticId::UnexpectedCharacter,
             "error[E0080]",
+            None,
         ),
         (
             "faults/keyword-edit-distance.fab",
             DiagnosticId::LocaleKeywordSuggestion,
             "warning[W0001]",
+            Some(("funktionn", "funktion", "warning[W0001]")),
         ),
         (
             "faults/keyword-suggestion.fab",
             DiagnosticId::LocaleKeywordSuggestion,
             "warning[W0001]",
+            Some(("ffunktion", "funktion", "warning[W0001]")),
         ),
         (
             "faults/semantic-name-suggestion.fab",
             DiagnosticId::UndefinedName,
             "error[E0768]",
+            Some(("losung", "lösung", resolve_header.as_str())),
         ),
     ];
-    for (rel, expected_id, expected_header) in fault_expectations {
+    for (rel, expected_id, expected_header, expected_suggestion) in fault_expectations {
         let fault = locale_fault_path("de", rel);
         let (fault_config, _) =
             config_with_locale(Target::HirRust, &fault, Some("de"), None).expect("fault config");
@@ -890,27 +936,25 @@ fn de_reader_locale_sample_exemplar_and_faults_check_and_render() {
             .find(|d| diagnostic_has_id(d, *expected_id))
             .unwrap_or_else(|| panic!("expected {expected_id:?} on de {rel}, got: {diags:?}"));
         assert_plain_render_contract(&render_plain(matched, &pack), expected_header);
-
-        if *rel == "faults/semantic-name-suggestion.fab" {
-            // The suggested spelling rides the resolver's E0510 diagnostic; the
-            // lowering E0768 repeats the miss without named args.
-            let suggestion = diags
-                .iter()
-                .find(|d| diagnostic_has_arg(d, "spelling", "losung"))
-                .unwrap_or_else(|| panic!("expected de spelling `losung`, got: {diags:?}"));
-            assert!(
-                diagnostic_has_arg(suggestion, "suggestion", "lösung"),
-                "expected de suggestion for `losung` to be `lösung`, got: {suggestion:?}"
+        if let Some((spelling, suggestion, suggestion_header)) = expected_suggestion {
+            // The keyword suggestion rides W0001; the suggested spelling rides
+            // the resolver's E0510 diagnostic, which the lowering E0768 repeats
+            // without named args.
+            let rendered = assert_fault_suggestion(
+                &diags,
+                &pack,
+                "de",
+                rel,
+                spelling,
+                suggestion,
+                suggestion_header,
             );
-            let rendered = render_plain(suggestion, &pack);
-            assert_plain_render_contract(
-                &rendered,
-                &format!("error[{}]", DiagnosticId::UnknownIdentifier.code()),
-            );
-            assert!(
-                rendered.contains("meintest du lösung"),
-                "expected rendered de suggestion to name `lösung`, got: {rendered}"
-            );
+            if *rel == "faults/semantic-name-suggestion.fab" {
+                assert!(
+                    rendered.contains("meintest du lösung"),
+                    "expected rendered de suggestion to name `lösung` in the pack phrasing, got: {rendered}"
+                );
+            }
         }
     }
 }
@@ -992,39 +1036,49 @@ fn fr_reader_locale_sample_exemplar_and_faults_check_and_render() {
     );
 
     // Verify all 6 fault fixtures emit their expected diagnostics and render through the fr pack.
-    let fault_expectations: &[(&str, DiagnosticId, &str)] = &[
+    // The suggestion column names the misspelling and the suggestion a fixture
+    // must carry, so a lost or wrong suggestion fails here instead of passing on
+    // the diagnostic code alone.
+    let resolve_header = format!("error[{}]", DiagnosticId::UnknownIdentifier.code());
+    let fault_expectations: &[(&str, DiagnosticId, &str, Option<(&str, &str, &str)>)] = &[
         (
             "faults/undefined-variable.fab",
             DiagnosticId::UndefinedName,
             "error[E0768]",
+            None,
         ),
         (
             "faults/type-mismatch.fab",
             DiagnosticId::InitializerAnnotationMismatch,
             "error[E0900]",
+            None,
         ),
         (
             "faults/non-ascii-number.fab",
             DiagnosticId::UnexpectedCharacter,
             "error[E0080]",
+            None,
         ),
         (
             "faults/keyword-edit-distance.fab",
             DiagnosticId::LocaleKeywordSuggestion,
             "warning[W0001]",
+            Some(("fonctionn", "fonction", "warning[W0001]")),
         ),
         (
             "faults/keyword-suggestion.fab",
             DiagnosticId::LocaleKeywordSuggestion,
             "warning[W0001]",
+            Some(("ffonction", "fonction", "warning[W0001]")),
         ),
         (
             "faults/semantic-name-suggestion.fab",
             DiagnosticId::UndefinedName,
             "error[E0768]",
+            Some(("donnee", "donnée", resolve_header.as_str())),
         ),
     ];
-    for (rel, expected_id, expected_header) in fault_expectations {
+    for (rel, expected_id, expected_header, expected_suggestion) in fault_expectations {
         let fault = locale_fault_path("fr", rel);
         let (fault_config, _) =
             config_with_locale(Target::HirRust, &fault, Some("fr"), None).expect("fault config");
@@ -1038,6 +1092,19 @@ fn fr_reader_locale_sample_exemplar_and_faults_check_and_render() {
             .find(|d| diagnostic_has_id(d, *expected_id))
             .unwrap_or_else(|| panic!("expected {expected_id:?} on fr {rel}, got: {diags:?}"));
         assert_plain_render_contract(&render_plain(matched, &pack), expected_header);
+        if let Some((spelling, suggestion, suggestion_header)) = expected_suggestion {
+            // The keyword suggestion rides W0001; the suggested spelling rides
+            // the resolver's E0510 diagnostic.
+            assert_fault_suggestion(
+                &diags,
+                &pack,
+                "fr",
+                rel,
+                spelling,
+                suggestion,
+                suggestion_header,
+            );
+        }
     }
 }
 
@@ -1118,39 +1185,49 @@ fn ru_reader_locale_sample_exemplar_and_faults_check_and_render() {
     );
 
     // Verify all 6 fault fixtures emit their expected diagnostics and render through the ru pack.
-    let fault_expectations: &[(&str, DiagnosticId, &str)] = &[
+    // The suggestion column names the misspelling and the suggestion a fixture
+    // must carry, so a lost or wrong suggestion fails here instead of passing on
+    // the diagnostic code alone.
+    let resolve_header = format!("error[{}]", DiagnosticId::UnknownIdentifier.code());
+    let fault_expectations: &[(&str, DiagnosticId, &str, Option<(&str, &str, &str)>)] = &[
         (
             "faults/undefined-variable.fab",
             DiagnosticId::UndefinedName,
             "error[E0768]",
+            None,
         ),
         (
             "faults/type-mismatch.fab",
             DiagnosticId::InitializerAnnotationMismatch,
             "error[E0900]",
+            None,
         ),
         (
             "faults/non-ascii-number.fab",
             DiagnosticId::UnexpectedCharacter,
             "error[E0080]",
+            None,
         ),
         (
             "faults/keyword-edit-distance.fab",
             DiagnosticId::LocaleKeywordSuggestion,
             "warning[W0001]",
+            Some(("функцияя", "функция", "warning[W0001]")),
         ),
         (
             "faults/keyword-suggestion.fab",
             DiagnosticId::LocaleKeywordSuggestion,
             "warning[W0001]",
+            Some(("ффункция", "функция", "warning[W0001]")),
         ),
         (
             "faults/semantic-name-suggestion.fab",
             DiagnosticId::UndefinedName,
             "error[E0768]",
+            Some(("расчет", "расчёт", resolve_header.as_str())),
         ),
     ];
-    for (rel, expected_id, expected_header) in fault_expectations {
+    for (rel, expected_id, expected_header, expected_suggestion) in fault_expectations {
         let fault = locale_fault_path("ru", rel);
         let (fault_config, _) =
             config_with_locale(Target::HirRust, &fault, Some("ru"), None).expect("fault config");
@@ -1164,6 +1241,19 @@ fn ru_reader_locale_sample_exemplar_and_faults_check_and_render() {
             .find(|d| diagnostic_has_id(d, *expected_id))
             .unwrap_or_else(|| panic!("expected {expected_id:?} on ru {rel}, got: {diags:?}"));
         assert_plain_render_contract(&render_plain(matched, &pack), expected_header);
+        if let Some((spelling, suggestion, suggestion_header)) = expected_suggestion {
+            // The keyword suggestion rides W0001; the suggested spelling rides
+            // the resolver's E0510 diagnostic.
+            assert_fault_suggestion(
+                &diags,
+                &pack,
+                "ru",
+                rel,
+                spelling,
+                suggestion,
+                suggestion_header,
+            );
+        }
     }
 }
 
