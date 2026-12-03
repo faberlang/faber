@@ -4969,14 +4969,8 @@ fn validate_presentation_attachments(
 fn validate_presentation_structural_ends(
     presentation: &radix_hir::HirPresentation,
 ) -> Result<(), HirArtifactError> {
-    // Structural ends (block ends + program end) must be anchor-consistent
-    // with the owners registry. Lowering allocates every anchor from one
-    // arena, so end ids are unique and never shared with a non-end owner;
-    // an end that carries trivia is registered as an end owner. ProgramEnd
-    // owners must match the program end; BlockEnd owners are checked against
-    // the combined end-ID set. Trivia-free ends legitimately have no owner record
-    // (owners are registered only when trivia exists), so an end id absent
-    // from the registry is legal.
+    // Lowering allocates all anchors from one arena; only ends with trivia
+    // are registered as owners.
     let mut end_ids: FxHashSet<u32> = FxHashSet::default();
     for end in &presentation.trivia.block_ends {
         if !end_ids.insert(end.id.0) {
