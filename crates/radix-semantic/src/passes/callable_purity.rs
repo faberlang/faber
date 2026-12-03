@@ -512,6 +512,9 @@ impl PurityChecker<'_> {
         method: Symbol,
         arg_count: usize,
     ) -> bool {
+        if self.interner.resolve(method) == "__faber_glyph_imaginary" && arg_count == 0 {
+            return true;
+        }
         let Some(ty) = receiver.ty else {
             return false;
         };

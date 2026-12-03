@@ -1032,6 +1032,21 @@ fn readonly_rejects_parameter_and_receiver_writes_but_allows_locals() {
 }
 
 #[test]
+fn readonly_imaginary_marker_accepts_real_and_complex_parameters() {
+    let mut config = crate::PassConfig::base();
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap(),
+    );
+    let result = crate::test_support::analyze_source_with_config(
+        "fn imaginary(f64 x) readonly → cf64 { return x ⅈ } fn rotate(cf64 z) readonly → cf64 { return z ⅈ }",
+        config,
+    );
+    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
 fn readonly_rejects_forwarding_and_mutating_calls_in_english() {
     fn analyze(source: &str) -> Vec<SemanticError> {
         let mut config = crate::PassConfig::base();
