@@ -33,8 +33,7 @@ const LOGITS: [f64; ROWS * COLS] = [
     0.9, -0.4, 1.8, // row 3
 ];
 
-/// Dense (non-one-hot) targets; every row sums to one, the form the
-/// `CruxEntropia` VJP rule is exact for.
+/// Dense (non-one-hot) targets; every row sums to one.
 const TARGETS: [f64; ROWS * COLS] = [
     0.5, 0.3, 0.2, // row 0
     0.2, 0.5, 0.3, // row 1
@@ -275,5 +274,27 @@ fn bool_result_objective_fails_closed() {
             .contains(&DiagnosticArg::new("issue", "air_companion_generation_failed")),
         "expected the companion-generation refusal identity, got args {:?}",
         error.args
+    );
+}
+
+#[test]
+fn cross_entropy_backward_corpus_compiles() {
+    let source = include_str!("../../../../corpus/behavior/ad-activation/cross-entropy-backward-gradients/main.fab");
+    let pack = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+        .expect("English locale");
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::MirClif)
+            .with_latin_locale()
+            .with_locale_pack(pack),
+    );
+    let result = super::compile(&session, "main.fab", source, super::ModuleCompileRequest::default());
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == crate::diagnostics::Severity::Error),
+        "{:?}",
+        result.diagnostics
     );
 }
