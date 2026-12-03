@@ -80,6 +80,41 @@ impl StreamSection<'_> {
     }
 }
 
+/// The compiler tier carried by an S-expression IR section.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SexpIrKind {
+    /// High-level IR.
+    Hir,
+    /// Mid-level IR.
+    Mir,
+    /// Kernel IR.
+    Kir,
+}
+
+impl SexpIrKind {
+    /// Parse a complete marker line (without its line ending), returning its optional digest hex.
+    ///
+    /// This only classifies the marker; it does not admit IR sections in a source file.
+    #[must_use]
+    pub fn parse_marker(text: &str) -> Option<(Self, Option<&str>)> {
+        let mut words = text.strip_prefix("+++ sexp ")?.split(' ');
+        let kind = match words.next()? {
+            "hir" => Self::Hir,
+            "mir" => Self::Mir,
+            "kir" => Self::Kir,
+            _ => return None,
+        };
+        let digest = match words.next() {
+            Some(word) => Some(sha256_digest(word)?),
+            None => None,
+        };
+        if words.next().is_some() {
+            return None;
+        }
+        Some((kind, digest))
+    }
+}
+
 /// How a stream section's payload is written, and so how it is fed or compared.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SectionFormat {

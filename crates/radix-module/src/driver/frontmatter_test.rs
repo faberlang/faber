@@ -4,7 +4,7 @@
 //! every structural failure is a named [`FrontmatterError`] variant.
 
 use super::{
-    BASE64_SECTION_CAP, FrontmatterError, SectionFormat, SectionStream, SectionWarning, SplitFrontmatter,
+    BASE64_SECTION_CAP, FrontmatterError, SectionFormat, SectionStream, SectionWarning, SexpIrKind, SplitFrontmatter,
     split_frontmatter, stream_section_text,
 };
 
@@ -16,6 +16,33 @@ fn assert_program_addresses_source(source: &str, split: &SplitFrontmatter<'_>) {
 
 fn split_error(source: &str) -> FrontmatterError {
     split_frontmatter(source).expect_err("source should be rejected")
+}
+
+#[test]
+fn sexp_ir_marker_classification() {
+    for (tier, kind) in [
+        ("hir", SexpIrKind::Hir),
+        ("mir", SexpIrKind::Mir),
+        ("kir", SexpIrKind::Kir),
+    ] {
+        let bare = format!("+++ sexp {tier}");
+        assert_eq!(SexpIrKind::parse_marker(&bare), Some((kind, None)));
+        let hex = "a1".repeat(32);
+        let signed = format!("{bare} sha256:{hex}");
+        assert_eq!(SexpIrKind::parse_marker(&signed), Some((kind, Some(hex.as_str()))));
+    }
+    for invalid in [
+        "+++ sexp hir ",
+        "+++  sexp hir",
+        "+++ sexp\thir",
+        "+++ sexp lir",
+        "+++ sexp hir sha256:abc",
+        "+++ sexp hir sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "+++ sexp mir sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa extra",
+        "+++ sexp kir\n",
+    ] {
+        assert_eq!(SexpIrKind::parse_marker(invalid), None, "{invalid:?}");
+    }
 }
 
 #[test]
