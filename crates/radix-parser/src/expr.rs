@@ -2654,7 +2654,7 @@ impl Parser {
                 let conversion = if self.check(&TokenKind::Conversio) {
                     let arrow_span = self.current_span();
                     self.advance();
-                    Some(self.parse_conversion_tail(arrow_span)?)
+                    Some(self.with_block_brace_barred(|p| p.parse_conversion_tail(arrow_span))?)
                 } else {
                     None
                 };
@@ -2838,7 +2838,7 @@ impl Parser {
         let binding_conversion = if self.check_keyword(&TokenKind::Conversio) {
             let arrow = self.current_span();
             self.advance();
-            Some(self.parse_conversion_tail(arrow)?)
+            Some(self.with_block_brace_barred(|p| p.parse_conversion_tail(arrow))?)
         } else {
             None
         };

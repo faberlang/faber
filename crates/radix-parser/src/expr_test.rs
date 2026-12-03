@@ -2666,3 +2666,78 @@ incipit {
     assert!(matches!(body.statements[3].kind, StmtKind::For(_)));
     assert!(matches!(body.statements[4].kind, StmtKind::Switch(_)));
 }
+
+#[test]
+fn entry_exitus_and_reduce_scan_conversion_tails_bar_typed_constructor_braces() {
+    let entry_src = "\
+incipit exitus code {
+    x ← 1
+}
+";
+    let parsed_entry = parse_ok_la(entry_src);
+    let StmtKind::Entry(entry) = &parsed_entry.program.as_ref().unwrap().statements[0].kind else {
+        panic!("expected entry statement");
+    };
+    assert!(
+        matches!(
+            entry.exitus.as_deref().map(|e| &e.kind),
+            Some(ExprKind::Ident(_))
+        ),
+        "entry exitus must stay an identifier, got {:?}",
+        entry.exitus
+    );
+    let radix_syntax::IfBody::Block(body) = &entry.body else {
+        panic!("expected block body");
+    };
+    assert_eq!(body.statements.len(), 1);
+
+    let reduce_src = "\
+incipit {
+    sit numerus s ← reducta via summa ex xs sit v ↦ numerus ⊥ fallback {
+        x ← v
+        redde x
+    }
+}
+";
+    let parsed_reduce = parse_ok_la(reduce_src);
+    let StmtKind::Entry(entry) = &parsed_reduce.program.as_ref().unwrap().statements[0].kind else {
+        panic!("expected entry statement");
+    };
+    let radix_syntax::IfBody::Block(body) = &entry.body else {
+        panic!("expected block body");
+    };
+    let StmtKind::Var(var) = &body.statements[0].kind else {
+        panic!("expected var binding");
+    };
+    let ExprKind::Reduce(reduce) = &var.init.as_deref().unwrap().kind else {
+        panic!("expected reduce expression");
+    };
+    assert!(reduce.body.is_some(), "reduce body block must be parsed");
+
+    let scan_src = "\
+incipit {
+    sit tensor<i32, [4]> s ← scan via summa ex xs apud [i] filum lane sit v ↦ i32 ⊥ fallback {
+        x ← v
+        redde x
+    }
+}
+";
+    let parsed_scan = parse_ok_la(scan_src);
+    let StmtKind::Entry(entry) = &parsed_scan.program.as_ref().unwrap().statements[0].kind else {
+        panic!("expected entry statement");
+    };
+    let radix_syntax::IfBody::Block(body) = &entry.body else {
+        panic!("expected block body");
+    };
+    let StmtKind::Var(var) = &body.statements[0].kind else {
+        panic!("expected var binding");
+    };
+    let ExprKind::Scan(scan) = &var.init.as_deref().unwrap().kind else {
+        panic!("expected scan expression");
+    };
+    assert_eq!(
+        scan.body.statements.len(),
+        2,
+        "scan body block must be parsed"
+    );
+}

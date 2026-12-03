@@ -1520,7 +1520,7 @@ impl Parser {
         };
 
         let exitus = if self.eat_keyword_ident(TokenKind::Exitus) {
-            Some(Box::new(self.parse_expression()?))
+            Some(Box::new(self.parse_expression_before_block()?))
         } else {
             None
         };
