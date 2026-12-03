@@ -1718,6 +1718,11 @@ const TRAP_LITERAL_EXCEPTIONS: &[(&str, &str, &str)] = &[
         "throw __faberRaise(\"non-exhaustive match\",70,false);",
         "non",
     ),
+    (
+        "crates/radix-hir-ts/src/expr/control.rs",
+        "((__s, __i) => { const __c = Array.from(__s); if (__i < 0) throw __faberRaise(\"expected non-negative integer index\",70,false); if (__i >= __c.length) throw __faberRaise(\"text index out of bounds\",70,false); return __c[__i]; })(",
+        "non",
+    ),
     // crates/radix-hir-ts/src/expr/convert.rs
     (
         "crates/radix-hir-ts/src/expr/convert.rs",

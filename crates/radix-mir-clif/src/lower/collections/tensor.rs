@@ -355,7 +355,7 @@ impl FunctionLower<'_, '_> {
             MirCollectionOp::TensorGet | MirCollectionOp::SparseGet => {
                 self.tensor_get(destination, call, args)
             }
-            MirCollectionOp::TensorSet | MirCollectionOp::SparseSet => self.tensor_set(args),
+            MirCollectionOp::TensorSet | MirCollectionOp::SparseSet => self.tensor_set(op, args),
             MirCollectionOp::TensorFill => self.tensor_fill(destination, args),
             MirCollectionOp::TensorFlatten => self.tensor_flatten(destination, call, args),
             MirCollectionOp::TensorFromFlat => self.tensor_from_flat(destination, call, args),
@@ -705,7 +705,7 @@ impl FunctionLower<'_, '_> {
         self.define_result(destination, Some(value), rep)
     }
 
-    fn tensor_set(&mut self, args: &[MirOperand]) -> Lowered<()> {
+    fn tensor_set(&mut self, op: MirCollectionOp, args: &[MirOperand]) -> Lowered<()> {
         let [receiver, index, value] = args else {
             return Err(Decline::new("tensor set arity"));
         };
@@ -718,7 +718,71 @@ impl FunctionLower<'_, '_> {
         if index_rep != Rep::List {
             return Err(Decline::new("tensor set index operand"));
         }
+        // WHY: a sparse store is its own operation; its coordinate failure keeps
+        // the sparse text (`sparse index out of bounds`), not the dense store's
+        // (`tensor set invalid index`). The check runs before the shared store,
+        // so the dense runtime setter never reports a sparse failure and a
+        // successful sparse write still lands in the same storage.
+        if op == MirCollectionOp::SparseSet {
+            self.validate_sparse_coordinates(handle, index)?;
+        }
         self.call_runtime(&abi::device::TENSOR_SET, &[handle, index, tag, bits])?;
+        Ok(())
+    }
+
+    /// Check a sparse store's coordinate list against the receiver's run-time
+    /// shape, raising the sparse contract failures: a rank that differs from
+    /// the shape's rank, a negative coordinate, or one at or past its axis
+    /// extent.
+    fn validate_sparse_coordinates(&mut self, handle: Value, coordinates: Value) -> Lowered<()> {
+        use crate::lower::BlockArg;
+        let shape = self
+            .call_runtime(&abi::device::TENSOR_SHAPE, &[handle])?
+            .ok_or_else(|| Decline::new("sparse store shape"))?;
+        let rank = self
+            .call_runtime(&abi::LIST_LEN, &[coordinates])?
+            .ok_or_else(|| Decline::new("sparse store rank"))?;
+        let axes = self
+            .call_runtime(&abi::LIST_LEN, &[shape])?
+            .ok_or_else(|| Decline::new("sparse store axis count"))?;
+        let rank_mismatch = self.builder.ins().icmp(IntCC::NotEqual, rank, axes);
+        self.trap_if(
+            rank_mismatch,
+            radix_runtime_contract::sparsa::ERR_RANK_MISMATCH,
+        )?;
+        let header = self.builder.create_block();
+        self.builder.append_block_param(header, types::I64);
+        let body = self.builder.create_block();
+        let done = self.builder.create_block();
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        self.builder.ins().jump(header, &[BlockArg::Value(zero)]);
+        self.builder.switch_to_block(header);
+        let axis = self.builder.block_params(header)[0];
+        let more = self.builder.ins().icmp(IntCC::SignedLessThan, axis, rank);
+        self.builder.ins().brif(more, body, &[], done, &[]);
+        self.builder.switch_to_block(body);
+        let coordinate = self
+            .call_runtime(&abi::LIST_GET, &[coordinates, axis])?
+            .ok_or_else(|| Decline::new("sparse store coordinate"))?;
+        let negative = self
+            .builder
+            .ins()
+            .icmp_imm_s(IntCC::SignedLessThan, coordinate, 0);
+        self.trap_if(negative, radix_runtime_contract::sparsa::ERR_NEGATIVE_INDEX)?;
+        let extent = self
+            .call_runtime(&abi::LIST_GET, &[shape, axis])?
+            .ok_or_else(|| Decline::new("sparse store extent"))?;
+        let outside = self
+            .builder
+            .ins()
+            .icmp(IntCC::SignedGreaterThanOrEqual, coordinate, extent);
+        self.trap_if(
+            outside,
+            radix_runtime_contract::sparsa::ERR_INDEX_OUT_OF_BOUNDS,
+        )?;
+        let next = self.builder.ins().iadd_imm_s(axis, 1);
+        self.builder.ins().jump(header, &[BlockArg::Value(next)]);
+        self.builder.switch_to_block(done);
         Ok(())
     }
 

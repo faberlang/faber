@@ -357,3 +357,81 @@ fn param_decimal_tensor_get_and_index_projection_use_scaled_decoder() {
         crate::abi::DEC_STORED.name
     );
 }
+
+/// A sparse coordinate store is its own operation: its bounds check raises the
+/// sparse contract text, while a dense store keeps the shared runtime setter's
+/// dense text. Both still call the same store symbol.
+#[test]
+fn sparse_set_checks_coordinates_with_the_sparse_contract_text() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let unit_ty = MirType::semantic(types.primitive(Primitive::Void));
+    let int_id = types.primitive(Primitive::Int);
+    let shape = types.intern_index(IndexExpr::Literal(4));
+    let index_ty = MirType::semantic(types.array(int_id));
+    let sparse_ty = MirType::semantic(types.intern(Type::Sparse(int_id, shape)));
+    let dense_ty = MirType::semantic(types.intern(Type::Tensor(int_id, shape)));
+    for (op, receiver_ty, sparse) in [
+        (MirCollectionOp::SparseSet, sparse_ty, true),
+        (MirCollectionOp::TensorSet, dense_ty, false),
+    ] {
+        let receiver = MirLocalId(0);
+        let index = MirLocalId(1);
+        let program = tensor_call_program(
+            vec![
+                MirLocal {
+                    id: receiver,
+                    name: None,
+                    ty: receiver_ty,
+                    mutable: true,
+                    span: Span::default(),
+                },
+                MirLocal {
+                    id: index,
+                    name: None,
+                    ty: index_ty,
+                    mutable: false,
+                    span: Span::default(),
+                },
+            ],
+            None,
+            op,
+            vec![
+                MirOperand::Place(MirPlace::local(receiver)),
+                MirOperand::Place(MirPlace::local(index)),
+                MirOperand::Constant(MirConstant::Int(1)),
+            ],
+            unit_ty,
+            unit_ty,
+        );
+        let route = DeviceRoute::default();
+        let input = ProgramInput {
+            structs: &StructMeta::default(),
+            program: &program,
+            types: &types,
+            interner: &interner,
+            entry: Some(MirFunctionId(0)),
+            tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            cli_help: None,
+            device: Some(&route),
+        };
+        let bytes =
+            lower_program(&input).unwrap_or_else(|error| panic!("{op:?} must lower: {error:?}"));
+        let embeds = |needle: &str| {
+            let needle = needle.as_bytes();
+            bytes.windows(needle.len()).any(|window| window == needle)
+        };
+        assert!(
+            embeds(crate::abi::device::TENSOR_SET.name),
+            "{op:?} must store through {}",
+            crate::abi::device::TENSOR_SET.name
+        );
+        for message in [
+            radix_runtime_contract::sparsa::ERR_RANK_MISMATCH,
+            radix_runtime_contract::sparsa::ERR_NEGATIVE_INDEX,
+            radix_runtime_contract::sparsa::ERR_INDEX_OUT_OF_BOUNDS,
+        ] {
+            assert_eq!(embeds(message), sparse, "{op:?} and {message:?}");
+        }
+    }
+}

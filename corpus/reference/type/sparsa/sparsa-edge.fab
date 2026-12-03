@@ -12,7 +12,7 @@ locale = "en"
 
 [case.expect]
 exit = 70
-stderr_contains = "tensor set invalid index"
+stderr_contains = "sparse index out of bounds"
 
 +++ faber
 # =============================================================================
