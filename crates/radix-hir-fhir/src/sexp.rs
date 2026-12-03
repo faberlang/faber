@@ -460,3 +460,75 @@ fn decode_fields(value: &Sexp, interner: &mut Interner) -> Result<Vec<Symbol>, H
         .map(|field| decode_symbol(field, interner))
         .collect()
 }
+
+/// Encode record fields in bytewise symbol-text order, independent of symbol IDs
+/// and hash-map iteration order. Type references remain source arena offsets.
+///
+/// # Panics
+/// Panics if a field symbol is absent from `interner`.
+pub fn encode_record_fields<'a>(
+    fields: impl IntoIterator<Item = (&'a Symbol, &'a radix_types::TypeId)>,
+    interner: &Interner,
+) -> Sexp {
+    let mut fields: Vec<_> = fields.into_iter().collect();
+    fields.sort_unstable_by(|(a, _), (b, _)| interner.resolve(**a).cmp(interner.resolve(**b)));
+    node(
+        "record",
+        fields.into_iter().map(|(name, ty)| {
+            node(
+                "field",
+                [encode_symbol(*name, interner), encode_u64(u64::from(ty.0))],
+            )
+        }),
+    )
+}
+
+/// Decode record fields, interning names in the destination interner.
+///
+/// # Errors
+/// Rejects malformed fields, duplicate names, and type offsets outside u32.
+/// The caller must validate offsets against the reconstructed type arena.
+pub fn decode_record_fields(
+    value: &Sexp,
+    interner: &mut Interner,
+) -> Result<Vec<(Symbol, radix_types::TypeId)>, HirArtifactError> {
+    let (tag, fields) = index_tag(value)?;
+    if tag != "record" {
+        return Err(invalid("expected record node"));
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut result = Vec::with_capacity(fields.len());
+    for field in fields {
+        let args = children(field, "field", 2)?;
+        let name = decode_symbol(&args[0], interner)?;
+        if !seen.insert(name) {
+            return Err(invalid("duplicate record field"));
+        }
+        result.push((name, radix_types::TypeId(index_number(&args[1])?)));
+    }
+    Ok(result)
+}
+
+/// Encode a resolved alias without conflating it with its target type.
+///
+/// # Errors
+/// Rejects invalid definition identities.
+pub fn encode_alias(def: DefId, target: radix_types::TypeId) -> Result<Sexp, HirArtifactError> {
+    Ok(node(
+        "alias",
+        [encode_def_id(def)?, encode_u64(u64::from(target.0))],
+    ))
+}
+
+/// Decode an alias identity and its source-arena target offset.
+///
+/// # Errors
+/// Rejects malformed nodes and identities or offsets outside their representable range.
+/// The caller must validate the target against the reconstructed type arena.
+pub fn decode_alias(value: &Sexp) -> Result<(DefId, radix_types::TypeId), HirArtifactError> {
+    let args = children(value, "alias", 2)?;
+    Ok((
+        decode_def_id(&args[0])?,
+        radix_types::TypeId(index_number(&args[1])?),
+    ))
+}

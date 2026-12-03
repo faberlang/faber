@@ -297,3 +297,92 @@ fn sexp_index_rejects_tampering() {
         );
     }
 }
+
+#[test]
+fn sexp_record_fields_canonical_and_remapped() {
+    use radix_types::TypeId;
+    let mut source = Interner::new();
+    let z = source.intern_raw("z");
+    let a = source.intern_raw("a\nα");
+    let fields = [(z, TypeId(3)), (a, TypeId(u32::MAX))];
+    let reversed = [(a, TypeId(u32::MAX)), (z, TypeId(3))];
+    let encoded = encode_record_fields(fields.iter().map(|(a, b)| (a, b)), &source);
+    assert_eq!(
+        encoded,
+        encode_record_fields(reversed.iter().map(|(a, b)| (a, b)), &source)
+    );
+    let mut dest = Interner::new();
+    dest.intern_raw("unrelated");
+    dest.intern_raw("another");
+    let decoded = decode_record_fields(&text_roundtrip(encoded), &mut dest).unwrap();
+    assert_eq!(
+        decoded
+            .iter()
+            .map(|(s, t)| (dest.resolve(*s), *t))
+            .collect::<Vec<_>>(),
+        vec![("a\nα", TypeId(u32::MAX)), ("z", TypeId(3))]
+    );
+    assert_ne!(decoded[0].0, a);
+    assert!(
+        decode_record_fields(
+            &text_roundtrip(encode_record_fields(
+                [].iter().map(|(a, b)| (a, b)),
+                &source
+            )),
+            &mut dest
+        )
+        .unwrap()
+        .is_empty()
+    );
+}
+
+#[test]
+fn sexp_record_fields_reject_tampering() {
+    let mut interner = Interner::new();
+    for text in [
+        "(other)",
+        "(record (field \"a\" 1) (field \"a\" 2))",
+        "(record (field \"a\"))",
+        "(record (field \"a\" 1 2))",
+        "(record (unknown \"a\" 1))",
+        "(record (field a 1))",
+        "(record (field \"a\" 4294967296))",
+        "(record (field \"a\" +1))",
+    ] {
+        assert!(
+            matches!(
+                decode_record_fields(&parse(text).unwrap(), &mut interner),
+                Err(HirArtifactError::MalformedSnapshot { kind: "sexp", .. })
+            ),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn sexp_alias_distinct_and_checked() {
+    use radix_types::TypeId;
+    let value = encode_alias(DefId(USER_DEF_ID_BASE), TypeId(u32::MAX)).unwrap();
+    assert_eq!(
+        decode_alias(&text_roundtrip(value)).unwrap(),
+        (DefId(USER_DEF_ID_BASE), TypeId(u32::MAX))
+    );
+    assert!(encode_alias(DefId::INVALID, TypeId(0)).is_err());
+    for text in [
+        "(alias)",
+        "(alias (def user 0))",
+        "(alias (def user 0) 1 2)",
+        "(array (def user 0) 1)",
+        "(alias (def mystery 0) 1)",
+        "(alias (def user 0) 4294967296)",
+        "(alias (def user 0) +1)",
+    ] {
+        assert!(
+            matches!(
+                decode_alias(&parse(text).unwrap()),
+                Err(HirArtifactError::MalformedSnapshot { kind: "sexp", .. })
+            ),
+            "{text}"
+        );
+    }
+}
