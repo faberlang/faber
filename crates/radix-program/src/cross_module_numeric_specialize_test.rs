@@ -1122,7 +1122,8 @@ fn package_cross_module_numeric_kernel_corpus_lowers() {
             let attempt = run_cpu_jit_case(&package_dir, lowered, main_id);
             assert!(
                 matches!(attempt.verdict, AttemptVerdict::Completed),
-                "CPU JIT run of the cross-module numeric kernel package did not complete: \nstdout: {:?}\nstderr: {:?}",
+                "CPU JIT run of the cross-module numeric kernel package did not complete: {:?}\nstdout: {:?}\nstderr: {:?}",
+                attempt.verdict,
                 attempt.stdout,
                 attempt.stderr
             );
