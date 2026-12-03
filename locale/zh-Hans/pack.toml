@@ -8255,3 +8255,11 @@ help = "请为被索引的张量轴使用整数字面量"
 [diagnostics.E1819]
 message = "`{spelling}` 已不再用作 NaN 值的拼写"
 help = "请改写为 `NaN`；NaN 值在所有语言包中统一写作 `NaN`"
+
+[diagnostics.E1837]
+message = "map 头部不允许逗号"
+help = "使用 `且` 连接源或绑定"
+
+[diagnostics.E1838]
+message = "字段映射的降级尚未实现"
+help = "等待实现字段映射降级"

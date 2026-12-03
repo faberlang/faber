@@ -8255,3 +8255,11 @@ help = "hãy dùng hằng số nguyên cho trục tensor được đánh chỉ m
 [diagnostics.E1819]
 message = "`{spelling}` đã ngừng dùng làm cách viết giá trị NaN"
 help = "hãy viết `NaN`; giá trị NaN được viết là `NaN` trong mọi gói ngôn ngữ"
+
+[diagnostics.E1837]
+message = "không cho phép dấu phẩy trong phần đầu map"
+help = "nối nguồn hoặc tên bằng `và`"
+
+[diagnostics.E1838]
+message = "hạ cấp ánh xạ trường chưa được triển khai"
+help = "đợi triển khai hạ cấp ánh xạ trường"

@@ -8221,3 +8221,11 @@ help = "verwende ein Ganzzahlliteral für die indizierte Tensor-Achse"
 [diagnostics.E1819]
 message = "`{spelling}` ist als Schreibweise für den NaN-Wert veraltet"
 help = "schreibe `NaN`; der NaN-Wert wird in jedem Sprachpaket `NaN` geschrieben"
+
+[diagnostics.E1837]
+message = "ein Komma im map-Kopf ist nicht erlaubt"
+help = "verbinde Quellen oder Bindungen mit `und`"
+
+[diagnostics.E1838]
+message = "die Absenkung der Feldabbildung ist noch nicht implementiert"
+help = "warte auf die Implementierung der Feldabbildung"

@@ -8063,3 +8063,11 @@ help = "da lista portatae longitudinem maximam finitam"
 [diagnostics.E1836]
 message = "operandi dot4 vectores quattuor elementorum i8 aut u8 esse debent"
 help = "utere vectoribus quattuor elementorum integrorum byte pro utroque operando"
+
+[diagnostics.E1837]
+message = "virgula in capite mapae non admittitur"
+help = "iunge fontes vel nomina per `et`"
+
+[diagnostics.E1838]
+message = "mapa agrorum nondum demitti potest"
+help = "exspecta dum demissio mapae impleatur"

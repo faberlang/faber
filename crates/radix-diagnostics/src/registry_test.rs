@@ -405,3 +405,15 @@ fn async_value_carrier_refines_package_error() {
     );
     assert_eq!(diagnostic.code, Some("E1829"));
 }
+
+#[test]
+fn field_map_diagnostics_round_trip_through_registry() {
+    for (id, code) in [
+        (DiagnosticId::MapHeadCommaRefused, "E1837"),
+        (DiagnosticId::MapFieldsLoweringNotYet, "E1838"),
+    ] {
+        assert_eq!(id.code(), code);
+        assert_eq!(lookup_by_code(code).map(|entry| entry.id), Some(id));
+        assert_eq!(id.severity(), Severity::Error);
+    }
+}

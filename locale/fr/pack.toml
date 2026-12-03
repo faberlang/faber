@@ -8221,3 +8221,11 @@ help = "utilisez un littéral entier pour l'axe de tenseur indexé"
 [diagnostics.E1819]
 message = "`{spelling}` est retiré comme écriture de la valeur NaN"
 help = "écrivez `NaN` ; la valeur NaN s'écrit `NaN` dans tous les packs de langue"
+
+[diagnostics.E1837]
+message = "une virgule est interdite dans l’en-tête de map"
+help = "reliez les sources ou les noms avec `et`"
+
+[diagnostics.E1838]
+message = "l’abaissement du map de champs n’est pas encore implémenté"
+help = "attendez l’implémentation de l’abaissement du map de champs"

@@ -8221,3 +8221,11 @@ help = "usa un literal entero para el eje del tensor indexado"
 [diagnostics.E1819]
 message = "`{spelling}` está retirado como escritura del valor NaN"
 help = "escribe `NaN`; el valor NaN se escribe `NaN` en todos los paquetes de idioma"
+
+[diagnostics.E1837]
+message = "no se permite una coma en la cabecera del mapa"
+help = "une las fuentes o los nombres con `y`"
+
+[diagnostics.E1838]
+message = "la reducción del mapa de campos aún no está implementada"
+help = "espera a que se implemente la reducción del mapa de campos"

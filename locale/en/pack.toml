@@ -8379,3 +8379,11 @@ help = "give the carried list a finite maximum length"
 [diagnostics.E1836]
 message = "dot4 operands must be four-lane i8 or u8 vectors"
 help = "use four-lane byte integer vectors for both operands"
+
+[diagnostics.E1837]
+message = "a comma is not allowed in a map head"
+help = "join sources or bindings with `and`"
+
+[diagnostics.E1838]
+message = "field map lowering is not yet implemented"
+help = "wait for field map lowering to be implemented"
