@@ -265,6 +265,33 @@ fn implied_lockstep_length_mismatch_refused_in_both_locales() {
 }
 
 #[test]
+fn stepped_descending_lockstep_length_mismatch_is_refused() {
+    let source = include_str!(
+        "../../../../corpus/reference/concept/range-head-sugar-en/invalid-lockstep-descending-step-mismatch.fab"
+    );
+    let body = source.split_once("+++ faber\n").unwrap().1;
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).unwrap();
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(body, &pack));
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(parsed.program.as_ref().unwrap(), &config, &mut parsed.interner);
+    assert!(
+        analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::ForLoopLockstepLengthMismatch)),
+        "{:?}",
+        analysis.diagnostics
+    );
+    lower_case(
+        "main { for range 10 … 0 step 5 with 0 … 10 step 5 let i with j { print i, j } }",
+        "en",
+    );
+}
+
+#[test]
 fn range_head_sugar_lockstep_control_flow_reaches_clif_capability() {
     let source = include_str!("../../../../corpus/reference/concept/range-head-sugar-en/mir-implied-lockstep.fab");
     let body = source
