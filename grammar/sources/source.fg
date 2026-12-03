@@ -860,6 +860,7 @@ tree_sitter_missing = []
 # | Expression | `pro` | grouped reduction clause (en `per`; contextual) |
 # | Expression | `quilibet` | any reduction operator (en `any`; contextual) |
 # | Expression | `reducta` | reduction expression head (en `reduce`; contextual) |
+# | Expression | `mapa` | field map expression head (en `map`; contextual; not yet implemented) |
 # | Expression | `cum` | lockstep pairing and multi-subject match separator (en `with`; contextual) |
 # | Expression | `fer` | carried-reduction initializer introducer (en `carry`; contextual) |
 # | Statement | `siste` | carried-reduction stop statement (en `stop`; contextual) |
@@ -1904,7 +1905,7 @@ regex_literal := REGEX_TYPE_WORD REGEX_BODY | '_' REGEX_BODY
 primary := IDENTIFIER | literal | regex_literal | 'ego'
          | array_literal | json_literal | typed_constructor | iuncta_expr
          | ad_expr | clausura_expr | praefixum_expr | scriptum_expr | lege_expr
-         | reducta_expr | carried_reducta_expr
+         | reducta_expr | carried_reducta_expr | mapa_expr
          | scan_expr
          | sort_expr
          | capta_expr
@@ -1994,6 +1995,12 @@ qualified_ident := IDENTIFIER ('.' IDENTIFIER)*
 praefixum_expr := 'praefixum' block_stmt
 scriptum_expr  := 'scriptum' '(' STRING (',' expression)* ')'
 lege_expr      := 'lege' 'lineam'?
+# Field map syntax is ruled but not yet implemented by the compiler. `et`
+# joins lockstep sources and binders; comma heads are refused. The initial
+# implementation will accept one record source and refuse `et`, `apud`, and
+# `→` until those clauses are supported.
+@status planned
+mapa_expr := 'mapa' 'ex' expression ('et' expression)* apud_clause? ('sit' IDENTIFIER ('et' IDENTIFIER)*)? ('→' type_annotation)? block_stmt
 # General shaped-source reduction. `via` is mandatory; the operator is one of
 # the ten locale-pack words below. Grouping is contextual.
 # The first source is tight (ruling 2026-11-16): one operand, a parenthesized

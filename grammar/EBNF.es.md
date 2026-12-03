@@ -513,7 +513,7 @@ literal ::= NUMBER | STRING | ASCII_STRING | BACKTICK_STRING | OCTETI_STRING | '
 # [251] regex_literal
 regex_literal ::= REGEX_TYPE_WORD REGEX_BODY | '_' REGEX_BODY
 # [252] primary
-primary ::= IDENTIFIER | literal | regex_literal | 'propio' | array_literal | json_literal | typed_constructor | iuncta_expr | ad_expr | clausura_expr | praefixum_expr | scriptum_expr | lege_expr | reducta_expr | carried_reducta_expr | scan_expr | sort_expr | capta_expr | '(' expression ')'
+primary ::= IDENTIFIER | literal | regex_literal | 'propio' | array_literal | json_literal | typed_constructor | iuncta_expr | ad_expr | clausura_expr | praefixum_expr | scriptum_expr | lege_expr | reducta_expr | carried_reducta_expr | mapa_expr | scan_expr | sort_expr | capta_expr | '(' expression ')'
 # [253] ad_expr
 ad_expr ::= 'llamar' ASCII_STRING ad_opener?
 # [254] ad_opener
@@ -560,141 +560,143 @@ praefixum_expr ::= 'compilación' block_stmt
 scriptum_expr ::= 'formatear' '(' STRING (',' expression)* ')'
 # [275] lege_expr
 lege_expr ::= 'leer' 'línea'?
-# [276] reducta_head
+# [276] mapa_expr
+mapa_expr ::= 'transformar' 'desde' expression ('y' expression)* apud_clause? ('sea' IDENTIFIER ('y' IDENTIFIER)*)? ('→' type_annotation)? block_stmt
+# [277] reducta_head
 reducta_head ::= 'reducir' 'vía' reducta_op | '∑' | '∏' | '∀' | '∃'
-# [277] reducta_expr
+# [278] reducta_expr
 reducta_expr ::= reducta_head ('desde' reducta_source | implied_range_tight) ('con' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
-# [278] reducta_op
+# [279] reducta_op
 reducta_op ::= 'suma' | 'producto' | 'máximo' | 'mínimo' | 'argmáx' | 'argmín' | 'todos' | 'alguno' | 'conteo' | 'primero' | IDENTIFIER
-# [279] reducta_source
+# [280] reducta_source
 reducta_source ::= vel_rhs | implied_range_tight
-# [280] implied_range_tight
+# [281] implied_range_tight
 implied_range_tight ::= ('excluyente' | 'incluyente') unary_expr ('paso' unary_expr)?
-# [281] reducta_group
+# [282] reducta_group
 reducta_group ::= 'por' (group_key | '[' expression (',' expression)* ']')
-# [282] group_key
+# [283] group_key
 group_key ::= unary_expr
-# [283] reducta_body
+# [284] reducta_body
 reducta_body ::= ('sea' | 'mutable') IDENTIFIER conversio_expr? ('con' IDENTIFIER conversio_expr?)* ('si' expression)* (block_stmt | '∴' expression)
-# [284] carried_reducta_expr
+# [285] carried_reducta_expr
 carried_reducta_expr ::= 'reducir' (itera_clause (',' itera_clause)* | 'ref' expression) apud_clause? 'llevar' expression 'como' IDENTIFIER (('mutable' | 'sea') itera_binding)? ('si' expression)* (block_stmt | '∴' expression)
-# [285] scan_expr
+# [286] scan_expr
 scan_expr ::= 'escanear' 'vía' scan_op ('total' ('incluyente' | 'excluyente'))? 'desde' expression apud_clause scan_group? scan_order_clause? filum_clause 'sea' IDENTIFIER conversio_tail? block_stmt
-# [286] scan_op
+# [287] scan_op
 scan_op ::= 'suma' | 'producto' | 'máximo' | 'mínimo' | 'argmáx' | 'argmín' | 'primero' | 'todos' | 'alguno' | 'conteo' | IDENTIFIER
-# [287] scan_group
+# [288] scan_group
 scan_group ::= 'por' expression
-# [288] scan_order_clause
+# [289] scan_order_clause
 scan_order_clause ::= 'orden' ('ascendente' | 'descendente')
-# [289] sort_expr
+# [290] sort_expr
 sort_expr ::= 'ordenar' 'vía' sort_direction ('desde' | 'ref') expression sort_body?
-# [290] sort_direction
+# [291] sort_direction
 sort_direction ::= 'ascendente' | 'descendente' | IDENTIFIER
-# [291] sort_body
+# [292] sort_body
 sort_body ::= ('sea' | 'mutable') IDENTIFIER block_stmt
-# [292] filum_clause
+# [293] filum_clause
 filum_clause ::= 'hilo' ('lane' | 'group')
-# [293] capta_expr
+# [294] capta_expr
 capta_expr ::= 'atrapar' block_stmt
-# [294] object_pattern
+# [295] object_pattern
 object_pattern ::= '{' pattern_property (',' pattern_property)* '}'
-# [295] pattern_property
+# [296] pattern_property
 pattern_property ::= 'resto'? IDENTIFIER ('como' IDENTIFIER)?
-# [296] array_pattern
+# [297] array_pattern
 array_pattern ::= '[' array_pattern_element (',' array_pattern_element)* ']'
-# [297] array_pattern_element
+# [298] array_pattern_element
 array_pattern_element ::= '?' | 'resto'? name_slot
-# [298] nota_stmt
+# [299] nota_stmt
 nota_stmt ::= ('imprimir' | 'depurar' | 'advertir' | 'escribir') expression (',' expression)*
-# [299] entry_header
+# [300] entry_header
 entry_header ::= ('argumentos' IDENTIFIER)? 'asíncrono'? ('salir' expression)?
-# [300] incipit_stmt
+# [301] incipit_stmt
 incipit_stmt ::= 'inicio' entry_header block_stmt
-# [301] probandum_decl
+# [302] probandum_decl
 probandum_decl ::= 'describir' STRING proba_modifier* '{' probandum_body '}'
-# [302] probandum_body
+# [303] probandum_body
 probandum_body ::= (praepara_block | probandum_decl | proba_stmt)*
-# [303] proba_stmt
+# [304] proba_stmt
 proba_stmt ::= 'prueba' STRING proba_modifier* block_stmt
-# [304] proba_modifier
+# [305] proba_modifier
 proba_modifier ::= 'fallará' | 'omitir' STRING | 'pendiente' STRING | 'solo' | 'etiqueta' STRING | 'plazo' NATURAL | 'medir' | 'repetir' NATURAL | 'frágil' NATURAL | 'únicamente' STRING
-# [305] praepara_block
+# [306] praepara_block
 praepara_block ::= ('preparar' | 'preparará' | 'desmontar' | 'desmontará') 'todos'? 'asíncrono'? block_stmt
-# [306] fac_stmt
+# [307] fac_stmt
 fac_stmt ::= 'hacer' fac_modifier* block_stmt cape_clause? ('mientras' expression)?
-# [307] fac_modifier
+# [308] fac_modifier
 fac_modifier ::= 'todos' | 'lote' | 'dispositivo' | 'elegible' | 'puro' | 'inmutable' | 'estático'
-# [308] sexp_ir_section
+# [309] sexp_ir_section
 sexp_ir_section ::= (SEXP_HIR_MARKER | SEXP_MIR_MARKER | SEXP_KIR_MARKER) NEWLINE SEXP_IR_LINES
-# [309] IDENTIFIER
+# [310] IDENTIFIER
 IDENTIFIER ::=
-# [310] MATH_WORD
+# [311] MATH_WORD
 MATH_WORD ::=
-# [311] NUMBER
+# [312] NUMBER
 NUMBER ::=
-# [312] NATURAL
+# [313] NATURAL
 NATURAL ::=
-# [313] STRING
+# [314] STRING
 STRING ::=
-# [314] ASCII_STRING
+# [315] ASCII_STRING
 ASCII_STRING ::=
-# [315] BACKTICK_STRING
+# [316] BACKTICK_STRING
 BACKTICK_STRING ::=
-# [316] OCTETI_STRING
+# [317] OCTETI_STRING
 OCTETI_STRING ::=
-# [317] REGEX_TYPE_WORD
+# [318] REGEX_TYPE_WORD
 REGEX_TYPE_WORD ::=
-# [318] REGEX_BODY
+# [319] REGEX_BODY
 REGEX_BODY ::=
-# [319] NEWLINE
+# [320] NEWLINE
 NEWLINE ::=
-# [320] WIDTH_MARKER
+# [321] WIDTH_MARKER
 WIDTH_MARKER ::=
-# [321] WORDS_SUGAR
+# [322] WORDS_SUGAR
 WORDS_SUGAR ::=
-# [322] PAGES_SUGAR
+# [323] PAGES_SUGAR
 PAGES_SUGAR ::=
-# [323] COMPLEX_WIDTH_SUGAR
+# [324] COMPLEX_WIDTH_SUGAR
 COMPLEX_WIDTH_SUGAR ::=
-# [324] LISTA_WIDTH_SUGAR
+# [325] LISTA_WIDTH_SUGAR
 LISTA_WIDTH_SUGAR ::=
-# [325] TENSOR_WIDTH_SUGAR
+# [326] TENSOR_WIDTH_SUGAR
 TENSOR_WIDTH_SUGAR ::=
-# [326] SPARSA_WIDTH_SUGAR
+# [327] SPARSA_WIDTH_SUGAR
 SPARSA_WIDTH_SUGAR ::=
-# [327] VECTOR_WIDTH_SUGAR
+# [328] VECTOR_WIDTH_SUGAR
 VECTOR_WIDTH_SUGAR ::=
-# [328] MATRIX_WIDTH_SUGAR
+# [329] MATRIX_WIDTH_SUGAR
 MATRIX_WIDTH_SUGAR ::=
-# [329] FRONTMATTER_DELIMITER
+# [330] FRONTMATTER_DELIMITER
 FRONTMATTER_DELIMITER ::=
-# [330] TOML_LINES
+# [331] TOML_LINES
 TOML_LINES ::=
-# [331] TOML_MARKER
+# [332] TOML_MARKER
 TOML_MARKER ::=
-# [332] FABER_MARKER
+# [333] FABER_MARKER
 FABER_MARKER ::=
-# [333] FABER_TEST_MARKER
+# [334] FABER_TEST_MARKER
 FABER_TEST_MARKER ::=
-# [334] STREAM_MARKER
+# [335] STREAM_MARKER
 STREAM_MARKER ::=
-# [335] STREAM_LINES
+# [336] STREAM_LINES
 STREAM_LINES ::=
-# [336] SEXP_HIR_MARKER
+# [337] SEXP_HIR_MARKER
 SEXP_HIR_MARKER ::=
-# [337] SEXP_MIR_MARKER
+# [338] SEXP_MIR_MARKER
 SEXP_MIR_MARKER ::=
-# [338] SEXP_KIR_MARKER
+# [339] SEXP_KIR_MARKER
 SEXP_KIR_MARKER ::=
-# [339] SEXP_IR_LINES
+# [340] SEXP_IR_LINES
 SEXP_IR_LINES ::=
-# [340] ANNOTATION_NAME
+# [341] ANNOTATION_NAME
 ANNOTATION_NAME ::=
-# [341] ANNOTATION_FIELD_NAME
+# [342] ANNOTATION_FIELD_NAME
 ANNOTATION_FIELD_NAME ::=
-# [342] NON_NEWLINE_TOKEN
+# [343] NON_NEWLINE_TOKEN
 NON_NEWLINE_TOKEN ::=
-# [343] NO_NEWLINE
+# [344] NO_NEWLINE
 NO_NEWLINE ::=
 ```
 
@@ -1012,6 +1014,7 @@ NO_NEWLINE ::=
 | [`praefixum_expr`](#praefixum-expr) | `#praefixum-expr` | live |
 | [`scriptum_expr`](#scriptum-expr) | `#scriptum-expr` | live |
 | [`lege_expr`](#lege-expr) | `#lege-expr` | live |
+| [`mapa_expr`](#mapa-expr) | `#mapa-expr` | planned |
 | [`reducta_head`](#reducta-head) | `#reducta-head` | live |
 | [`reducta_expr`](#reducta-expr) | `#reducta-expr` | live |
 | [`reducta_op`](#reducta-op) | `#reducta-op` | live |
@@ -1176,6 +1179,7 @@ productions. It is not a second keyword authority.
 | Builtin | `línea` | line |
 | Control | `dispositivo` | device region modifier after `hacer` (en `device`); contextual |
 | Declarations | `tamaño` | size/index generic parameter |
+| Expression | `transformar` | field map expression head (en `map`; contextual; not yet implemented) |
 | Expression | `máximo` | maximum reduction operator (en `max`) |
 | Testing | `medir` | benchmark |
 | Expression | `mínimo` | minimum reduction operator (en `min`) |

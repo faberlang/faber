@@ -25,6 +25,12 @@ Latin (`itera`, `summa`, `dum`, `si`), so a Latin file must say
 spellings inside one file is always a defect. Any Latin sample needs
 `locale = "la"` to run as written.
 
+Ruled syntax, not yet implemented:
+
+| en spelling | Canonical (la) | Status |
+| --- | --- | --- |
+| `map from r let x { return x }` | `mapa ex r sit x { redde x }` | First stage targets one record source; lockstep `and`/`et`, `at`/`apud`, and `→` are deferred. |
+
 The en forms writers most often need (all probed against the built binary):
 
 | en spelling | Canonical (la) | Use |
