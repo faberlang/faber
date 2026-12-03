@@ -1397,3 +1397,28 @@ functio mala() → numerus { redde applica(auxilium) }
         fixture.diagnostics
     );
 }
+
+#[test]
+fn do_block_static_scope() {
+    for source in [
+        "incipit { fac generis { sit textus s ← \"salve\" } }",
+        "incipit { fac generis { sit textus s ← \"salve\" } dum falsum }",
+        "incipit { fac generis { fac purus { sit textus s ← \"salve\" } } }",
+    ] {
+        assert_has_only_id_la(source, DiagnosticId::StaticAllocationForbidden);
+    }
+    assert_accepts_la("incipit { fac generis { tacet } sit textus s ← \"salve\" }");
+    assert_accepts_la("incipit { fac generis { sit () → textus f ← () → textus ∴ \"salve\" } }");
+}
+
+#[test]
+fn do_block_static_rejects_call_and_capture() {
+    assert_has_only_id_la(
+        "functio voca((numerus) → numerus f) → vacuum { fac generis { sit numerus x ← f(1) } }",
+        DiagnosticId::StaticCallForbidden,
+    );
+    assert_has_only_id_la(
+        "incipit { sit numerus x ← 1 fac generis { sit () captura → numerus f ← () captura → numerus ∴ x } }",
+        DiagnosticId::StaticCaptureForbidden,
+    );
+}

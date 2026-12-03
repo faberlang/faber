@@ -4521,11 +4521,11 @@ message = "`{purus}` closure cannot mutate a binding captured from an enclosing 
 help = "mutate a local of the closure itself, pass the value as a parameter, or remove `{purus}`"
 
 [diagnostics.E0981]
-message = "`{purus}` callable cannot perform I/O or ambient host effects"
-help = "remove `{purus}` or move host I/O outside the pure callable"
+message = "`{purus}` callable or block cannot perform I/O or ambient host effects"
+help = "remove `{purus}` or move host I/O outside the pure callable or block"
 
 [diagnostics.E0982]
-message = "`{purus}` callable cannot call an impure function or closure"
+message = "`{purus}` callable or block cannot call an impure function or closure"
 help = "mark the callee `{purus}` or remove `{purus}` from the caller"
 
 [diagnostics.E0983]
@@ -4549,7 +4549,7 @@ message = "`{immutata}` callable cannot have a mutable parameter"
 help = "remove the mutable parameter marker or remove `{immutata}`"
 
 [diagnostics.E0988]
-message = "`{immutata}` callable cannot mutate a parameter, receiver, or captured binding"
+message = "`{immutata}` callable or block cannot mutate an outer binding, parameter, or receiver"
 help = "mutate a local binding instead or remove `{immutata}`"
 
 [diagnostics.E0989]
@@ -7799,15 +7799,15 @@ message = "union members cannot differ only in integer store policy or range"
 help = "use distinct widths or a single integer member with the store policy at the destination"
 
 [diagnostics.E1809]
-message = "`{generis}` callable cannot allocate `{family}` values"
+message = "`{generis}` callable or block cannot allocate `{family}` values"
 help = "use scalars, value types, or bounded collections with a static capacity, or remove `{generis}`"
 
 [diagnostics.E1810]
-message = "`{generis}` callable cannot call a non-`{generis}` function, method, or closure"
+message = "`{generis}` callable or block cannot call a non-`{generis}` function, method, or closure"
 help = "mark the callee `{generis}` or remove `{generis}` from the caller"
 
 [diagnostics.E1811]
-message = "`{generis}` callable cannot use `{captura}` or form a capturing closure"
+message = "`{generis}` callable or block cannot use `{captura}` or form a capturing closure"
 help = "remove `{captura}` and pass captured values as parameters, or remove `{generis}`"
 
 [diagnostics.E1812]

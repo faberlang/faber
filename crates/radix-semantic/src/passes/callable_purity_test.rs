@@ -1916,3 +1916,43 @@ fn pure_local_wrapper_uses_imported_receiver_summary() {
         }
     }
 }
+
+#[test]
+fn do_block_purity_and_readonly_scopes() {
+    for source in [
+        "incipit { fac purus { scribe 1 } }",
+        "incipit { fac purus { scribe 1 } dum falsum }",
+        "incipit { fac purus { fac immutata { scribe 1 } } }",
+    ] {
+        assert_diagnostic_la(source, DiagnosticId::PureHostEffectForbidden);
+    }
+    assert_diagnostic_la(
+        "incipit { varia numerus x ← 1 fac immutata { x ↑ } }",
+        DiagnosticId::ReadonlyMutationForbidden,
+    );
+    assert_ok_la(
+        "incipit { varia numerus x ← 1 fac immutata { varia numerus y ← 1 y ↑ fac immutata { tacet } } x ↑ }",
+    );
+    assert_ok_la("incipit { fac purus { sit () → vacuum f ← () → vacuum ∴ fac { scribe 1 } } }");
+}
+
+#[test]
+fn do_block_pure_rejects_impure_call() {
+    assert_diagnostic_la(
+        "functio voca((numerus) → numerus f) → vacuum { fac purus { sit numerus x ← f(1) } }",
+        DiagnosticId::PureImpureCallForbidden,
+    );
+}
+
+#[test]
+fn do_block_readonly_nested_restores_outer_snapshot() {
+    assert_diagnostic_la(
+        "incipit { varia numerus x ← 1 fac immutata { fac immutata { tacet } x ↑ } }",
+        DiagnosticId::ReadonlyMutationForbidden,
+    );
+    assert_diagnostic_la(
+        "incipit { varia numerus x ← 1 fac immutata { x ↑ } dum falsum }",
+        DiagnosticId::ReadonlyMutationForbidden,
+    );
+    assert_ok_la("incipit { fac purus { tacet } cape err { scribe 1 } }");
+}

@@ -4214,11 +4214,11 @@ message = "clausura `{purus}` ligamen ex ambitu includente captum mutare non pot
 help = "locale ipsius clausurae muta, valorem ut parametrum trade, aut `{purus}` remove"
 
 [diagnostics.E0981]
-message = "vocabile `{purus}` operationes I/O aut effectus hospitis ambientes exercere non potest"
-help = "`{purus}` remove aut operationes I/O hospitis extra vocabile purum move"
+message = "vocabile aut blocum `{purus}` operationes I/O aut effectus hospitis ambientes exercere non potest"
+help = "`{purus}` remove aut operationes I/O hospitis extra vocabile aut blocum purum move"
 
 [diagnostics.E0982]
-message = "vocabile `{purus}` functionem aut clausuram impuram vocare non potest"
+message = "vocabile aut blocum `{purus}` functionem aut clausuram impuram vocare non potest"
 help = "vocatum `{purus}` nota aut `{purus}` a vocante remove"
 
 [diagnostics.E0983]
@@ -4242,7 +4242,7 @@ message = "vocabile `{immutata}` parametrum mutabilem habere non potest"
 help = "notam parametri mutabilis aut `{immutata}` remove"
 
 [diagnostics.E0988]
-message = "vocabile `{immutata}` parametrum, receptorem aut ligamen captum mutare non potest"
+message = "vocabile aut blocum `{immutata}` parametrum, receptorem aut ligamen externum mutare non potest"
 help = "ligamen locale potius muta aut `{immutata}` remove"
 
 [diagnostics.E0989]
@@ -7486,15 +7486,15 @@ message = "membra unionis sola regula aut intervallo integri differre non possun
 help = "utere latitudinibus distinctis aut uno membro integro cum regula in destinatione"
 
 [diagnostics.E1809]
-message = "vocabile `{generis}` valores familiae `{family}` allocare non potest"
+message = "vocabile aut blocum `{generis}` valores familiae `{family}` allocare non potest"
 help = "utere scalaribus, typis valoris, aut collectionibus terminatis capacitate statica, aut `{generis}` remove"
 
 [diagnostics.E1810]
-message = "vocabile `{generis}` functionem, methodum, aut clausuram non `{generis}` vocare non potest"
+message = "vocabile aut blocum `{generis}` functionem, methodum, aut clausuram non `{generis}` vocare non potest"
 help = "vocatum `{generis}` nota aut `{generis}` a vocante remove"
 
 [diagnostics.E1811]
-message = "vocabile `{generis}` `{captura}` adhibere aut clausuram capientem formare non potest"
+message = "vocabile aut blocum `{generis}` `{captura}` adhibere aut clausuram capientem formare non potest"
 help = "`{captura}` remove et valores captos ut parametra transmitte, aut `{generis}` remove"
 
 [diagnostics.E1812]

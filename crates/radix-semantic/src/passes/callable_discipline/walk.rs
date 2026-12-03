@@ -5,11 +5,20 @@ use super::alloc::{
     StaticExprAction, classify_static_expr, func_sig_from_type, unmarked_copy_local_type,
 };
 use radix_diagnostics::DiagnosticId;
-use radix_hir::visit::{HirVisitor, walk_expr, walk_local, walk_stmt};
-use radix_hir::{HirExpression, HirExpressionKind, HirLocal, HirStatement, HirStatementKind};
+use radix_hir::visit::{HirVisitor, walk_block, walk_expr, walk_local, walk_stmt};
+use radix_hir::{
+    HirBlock, HirExpression, HirExpressionKind, HirLocal, HirStatement, HirStatementKind,
+};
 use radix_lexer::Span;
 
 impl HirVisitor for StaticVerifier<'_> {
+    fn visit_block(&mut self, block: &HirBlock) {
+        let prev_static = self.in_static;
+        self.in_static |= block.discipline.r#static;
+        walk_block(self, block);
+        self.in_static = prev_static;
+    }
+
     fn visit_local(&mut self, local: &HirLocal) {
         if let Some(local_ty) = local.ty {
             self.binding_types.insert(local.def_id, local_ty);

@@ -659,9 +659,22 @@ impl HirVisitor for PurityChecker<'_> {
     }
 
     fn visit_block(&mut self, block: &HirBlock) {
+        let prev_pure = self.in_pure;
+        self.in_pure |= block.discipline.pure;
+        let readonly_snapshot = block.discipline.readonly.then(|| {
+            let roots = self.readonly_roots.clone();
+            let aliases = self.readonly_aliases.clone();
+            self.readonly_roots.extend(self.declared.keys().copied());
+            (roots, aliases)
+        });
         self.block_depth += 1;
         walk_block(self, block);
         self.block_depth -= 1;
+        if let Some((roots, aliases)) = readonly_snapshot {
+            self.readonly_roots = roots;
+            self.readonly_aliases = aliases;
+        }
+        self.in_pure = prev_pure;
     }
 
     fn visit_expr(&mut self, expr: &HirExpression) {
