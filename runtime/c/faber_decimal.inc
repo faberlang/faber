@@ -26,16 +26,54 @@ static inline faber_dec faber_dec_int(faber_i128 value) {
     return faber_dec_make(value, 0);
 }
 
-/* 10^digits, or false when it leaves `faber_i128` (the checked carrier). */
+/* 10^0 through 10^38, the powers representable by the carrier. */
+static const faber_i128 faber_dec_powers[] = {
+    (faber_i128)1ULL,
+    (faber_i128)10ULL,
+    (faber_i128)100ULL,
+    (faber_i128)1000ULL,
+    (faber_i128)10000ULL,
+    (faber_i128)100000ULL,
+    (faber_i128)1000000ULL,
+    (faber_i128)10000000ULL,
+    (faber_i128)100000000ULL,
+    (faber_i128)1000000000ULL,
+    (faber_i128)10000000000ULL,
+    (faber_i128)100000000000ULL,
+    (faber_i128)1000000000000ULL,
+    (faber_i128)10000000000000ULL,
+    (faber_i128)100000000000000ULL,
+    (faber_i128)1000000000000000ULL,
+    (faber_i128)10000000000000000ULL,
+    (faber_i128)100000000000000000ULL,
+    (faber_i128)1000000000000000000ULL,
+    (faber_i128)10000000000000000000ULL,
+    ((faber_i128)10ULL * (faber_i128)10000000000000000000ULL),
+    ((faber_i128)100ULL * (faber_i128)10000000000000000000ULL),
+    ((faber_i128)1000ULL * (faber_i128)10000000000000000000ULL),
+    ((faber_i128)10000ULL * (faber_i128)10000000000000000000ULL),
+    ((faber_i128)100000ULL * (faber_i128)10000000000000000000ULL),
+    ((faber_i128)1000000ULL * (faber_i128)10000000000000000000ULL),
+    ((faber_i128)10000000ULL * (faber_i128)10000000000000000000ULL),
+    ((faber_i128)100000000ULL * (faber_i128)10000000000000000000ULL),
+    ((faber_i128)1000000000ULL * (faber_i128)10000000000000000000ULL),
+    ((faber_i128)10000000000ULL * (faber_i128)10000000000000000000ULL),
+    ((faber_i128)100000000000ULL * (faber_i128)10000000000000000000ULL),
+    ((faber_i128)1000000000000ULL * (faber_i128)10000000000000000000ULL),
+    ((faber_i128)10000000000000ULL * (faber_i128)10000000000000000000ULL),
+    ((faber_i128)100000000000000ULL * (faber_i128)10000000000000000000ULL),
+    ((faber_i128)1000000000000000ULL * (faber_i128)10000000000000000000ULL),
+    ((faber_i128)10000000000000000ULL * (faber_i128)10000000000000000000ULL),
+    ((faber_i128)100000000000000000ULL * (faber_i128)10000000000000000000ULL),
+    ((faber_i128)1000000000000000000ULL * (faber_i128)10000000000000000000ULL),
+    ((faber_i128)10000000000000000000ULL * (faber_i128)10000000000000000000ULL)
+};
+
 static inline bool faber_dec_pow10_try(uint32_t digits, faber_i128 *out) {
-    faber_i128 factor = 1;
-    uint32_t at;
-    for (at = 0; at < digits; at++) {
-        if (__builtin_mul_overflow(factor, (faber_i128)10, &factor)) {
-            return false;
-        }
+    if (digits >= 39) {
+        return false;
     }
-    *out = factor;
+    *out = faber_dec_powers[digits];
     return true;
 }
 
@@ -71,13 +109,54 @@ static inline faber_i128 faber_dec_mul_carrier(faber_i128 a, faber_i128 b, const
     return out;
 }
 
-/* A decimal whose scale is above 8 loses trailing zeros (the shortest
- * carrier for arithmetic results), as the runner's `norm` does. */
+/* Divide by 2^k, then by 5^k via its inverse modulo 2^128. The
+ * quotient bound rules out a wrapped product for nonmultiples of 5^k. */
+static inline bool faber_dec_reduce(faber_u128 *mag, unsigned k, faber_u128 inverse,
+                                    faber_u128 limit) {
+    if ((*mag & (((faber_u128)1 << k) - 1)) != 0) {
+        return false;
+    }
+    faber_u128 q = (*mag >> k) * inverse;
+    if (q > limit) {
+        return false;
+    }
+    *mag = q;
+    return true;
+}
+
+/* A decimal whose scale is above 8 loses trailing zeros. */
 static inline faber_dec faber_dec_norm(faber_dec value) {
-    while (value.scale > 8 && value.carrier % 10 == 0) {
-        value.carrier /= 10;
+    if (value.scale <= 8) {
+        return value;
+    }
+    if (value.carrier == 0) {
+        value.scale = 8;
+        return value;
+    }
+    bool negative = value.carrier < 0;
+    faber_u128 mag = negative ? (faber_u128)0 - (faber_u128)value.carrier
+                              : (faber_u128)value.carrier;
+    while (value.scale - 8 >= 8 &&
+        faber_dec_reduce(&mag, 8, (((faber_u128)17540238603657894520ULL << 64) | 14368461155438497313ULL),
+                         (((faber_u128)47223664828696ULL << 64) | 8340454787385052590ULL))) {
+        value.scale -= 8;
+    }
+    if (value.scale - 8 >= 4 &&
+        faber_dec_reduce(&mag, 4, (((faber_u128)5283147502710415582ULL << 64) | 15170602326218735249ULL),
+                         (((faber_u128)29514790517935282ULL << 64) | 10802413329564313426ULL))) {
+        value.scale -= 4;
+    }
+    if (value.scale - 8 >= 2 &&
+        faber_dec_reduce(&mag, 2, (((faber_u128)2951479051793528258ULL << 64) | 10330176681277348905ULL),
+                         (((faber_u128)737869762948382064ULL << 64) | 11805916207174113034ULL))) {
+        value.scale -= 2;
+    }
+    if (value.scale > 8 &&
+        faber_dec_reduce(&mag, 1, (((faber_u128)14757395258967641292ULL << 64) | 14757395258967641293ULL),
+                         (((faber_u128)3689348814741910323ULL << 64) | 3689348814741910323ULL))) {
         value.scale -= 1;
     }
+    value.carrier = (faber_i128)(negative ? (faber_u128)0 - mag : mag);
     return value;
 }
 
@@ -183,6 +262,9 @@ static inline faber_dec faber_dec_neg(faber_dec a) {
 /* Three-way comparison: -1, 0 or 1. An operand too large to align compares
  * by its sign, as the runner's `cmp` does. */
 static inline int faber_dec_cmp(faber_dec a, faber_dec b) {
+    if (a.scale == b.scale) {
+        return a.carrier < b.carrier ? -1 : a.carrier > b.carrier ? 1 : 0;
+    }
     uint32_t scale = a.scale > b.scale ? a.scale : b.scale;
     faber_i128 x = 0;
     faber_i128 y = 0;

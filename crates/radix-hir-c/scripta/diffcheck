@@ -171,6 +171,21 @@ if [ "$overflow_rc" -ne 70 ] \
   exit 1
 fi
 echo "ok   runtime (collection allocation overflow traps by name)"
+for mode in --decimal-align-overflow --decimal-power-overflow; do
+  if "$work/faber_test" "$mode" >"$work/decimal_overflow.out" 2>&1; then
+    overflow_rc=0
+  else
+    overflow_rc=$?
+  fi
+  if [ "$overflow_rc" -ne 70 ] \
+    || ! grep -qx 'error: integer overflow' "$work/decimal_overflow.out" \
+    || grep -qE 'runtime error:|ERROR: AddressSanitizer' "$work/decimal_overflow.out"; then
+    echo "FAIL runtime: $mode did not trap cleanly"
+    head -n 12 "$work/decimal_overflow.out"
+    exit 1
+  fi
+done
+echo "ok   runtime (decimal alignment overflow traps by name)"
 (cd "$radix" && cargo build -q -p faber --features mir-basic,hir-pascal,hir-cobol,hir-fortran,hir-odin,hir-c 2>"$work/cargo.err") || {
   echo "FAIL: could not build faber with the novelty features" >&2
   tail -n 30 "$work/cargo.err" >&2

@@ -6,6 +6,7 @@
 #include "faber.h"
 #include "faber_regex.h"
 
+#include <assert.h>
 #include <locale.h>
 
 FABER_TENSOR(f32, float)
@@ -72,7 +73,36 @@ static faber_text regex_counting_replacer(faber_arena *arena, void *environment,
     return faber_text_make(arena, "-", 1, 1);
 }
 
+static void decimal_norm_test(void) {
+    const faber_i128 max = (faber_i128)(((faber_u128)1 << 127) - 1);
+    const faber_i128 min = -max - 1;
+    const faber_i128 values[] = {0, 1, -1, 10, -10, 100, -100,
+        (faber_i128)1000000000000000000LL, -(faber_i128)1000000000000000000LL,
+        min, max, max - max % 10};
+    for (size_t i = 0; i < sizeof values / sizeof values[0]; ++i) {
+        for (uint32_t scale = 0; scale <= 55; ++scale) {
+            faber_dec expected = faber_dec_make(values[i], scale);
+            while (expected.scale > 8 && expected.carrier % 10 == 0) {
+                expected.carrier /= 10;
+                --expected.scale;
+            }
+            faber_dec actual = faber_dec_norm(faber_dec_make(values[i], scale));
+            assert(actual.carrier == expected.carrier && actual.scale == expected.scale);
+        }
+    }
+    faber_dec zero = faber_dec_norm(faber_dec_make(0, UINT32_MAX));
+    assert(zero.carrier == 0 && zero.scale == 8);
+    assert(faber_dec_cmp(faber_dec_make(min, 8), faber_dec_make(max, 8)) == -1);
+    faber_i128 power = 1, got;
+    for (uint32_t i = 0; i <= 38; ++i) {
+        assert(faber_dec_pow10_try(i, &got) && got == power);
+        if (i != 38) power *= 10;
+    }
+    assert(!faber_dec_pow10_try(39, &got));
+}
+
 int main(int argc, char **argv) {
+    decimal_norm_test();
     faber_arena arena = {0};
     char buffer[41];
     int overflow = 0;
@@ -97,6 +127,15 @@ int main(int argc, char **argv) {
         (void)faber_regex_split(&arena, invalid, "a");
         return 0;
     }
+    if (argc == 2 && strcmp(argv[1], "--decimal-align-overflow") == 0) {
+        faber_i128 max = (faber_i128)(((faber_u128)1 << 127) - 1);
+        (void)faber_dec_add(faber_dec_make(max, 0), faber_dec_make(1, 1));
+        return 0;
+    }
+    if (argc == 2 && strcmp(argv[1], "--decimal-power-overflow") == 0) {
+        (void)faber_dec_add(faber_dec_make(1, 0), faber_dec_make(1, 39));
+        return 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--overflow-capacity") == 0) {
         (void)faber_list_i64_new(&arena, INT64_C(2305843009213693952));
         return 0;
@@ -111,7 +150,7 @@ int main(int argc, char **argv) {
         faber_trap_class("runtime class test", (int)exit_class);
     }
     if (argc != 1) {
-        fprintf(stderr, "usage: faber_test [--nul-char-text | --invalid-regex-find | --invalid-regex-split | --overflow-capacity | --trap-class N]\n");
+        fprintf(stderr, "usage: faber_test [--nul-char-text | --invalid-regex-find | --invalid-regex-split | --overflow-capacity | --decimal-align-overflow | --decimal-power-overflow | --trap-class N]\n");
         return 2;
     }
 
