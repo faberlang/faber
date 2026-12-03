@@ -1,0 +1,14 @@
++++ toml
+embed = true
+term = "lockstep-and-retired-reduce-bodyless-en"
+kind = "reject"
+category = "reduction"
+grammar = ["reducta_expr"]
+locale = "en"
+diagnostics = ["E0194"]
+
+[case.expect]
+check_only = true
+
++++ faber
+reduce via sum from a and b

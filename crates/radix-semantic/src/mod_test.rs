@@ -321,7 +321,7 @@ fn carried_reduction_lowers_and_checks_cleanly() {
 fn lockstep_reduction_with_equal_shapes_typechecks() {
     // Equal-shaped tensor sources retain their separate binders.
     let diagnostics = lowering_diagnostics(
-        "functio t(tensor<numerus, [4]> a, tensor<numerus, [4]> b) → numerus { redde reducta via summa ex a et b sit x et y { redde x * y } }",
+        "functio t(tensor<numerus, [4]> a, tensor<numerus, [4]> b) → numerus { redde reducta via summa ex a cum b sit x cum y { redde x * y } }",
     );
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
 }

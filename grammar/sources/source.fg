@@ -1979,11 +1979,11 @@ lege_expr      := 'lege' 'lineam'?
 # the ten locale-pack words below. Grouping is contextual.
 # The first source is tight (ruling 2026-11-16): one operand, a parenthesized
 # expression, a written range with operand bounds, or a zero-start range word.
-# `et` joins lockstep sources; every other operator applies to the reduction's
+# `cum` joins lockstep sources; every other operator applies to the reduction's
 # result, so a logical AND on a result needs parentheses. A lockstep head needs
 # a body and one binder per source, written `('sit' | 'varia') IDENTIFIER
-# ('et' IDENTIFIER)* block_stmt`; a comma clause is refused. Range joins have
-# target restrictions; locale-backed parsing of reduction joins remains inconsistent.
+# ('cum' IDENTIFIER)* block_stmt`; a comma clause is refused. Range joins have
+# target restrictions.
 # Lockstep with `pro` or `filum` is refused.
 # A following operator applies to the reduction's result.
 # A body binder can carry a conversion tail, including each lockstep binder.

@@ -6,7 +6,7 @@ kind = "concept"
 category = "reduction"
 grammar = ["carried_reducta_expr"]
 canonical = false
-summary = "Carried-state reduction supports lockstep `and` heads, nested comma heads, combined lockstep-and-comma heads, and `stop` exiting all nested layers."
+summary = "Carried-state reduction supports lockstep `with` heads, nested comma heads, combined lockstep-and-comma heads, and `stop` exiting all nested layers."
 syntax = "reduce from xs with ys, from zs carry 0 as acc let x with y, z { return acc + x * y + z }"
 related = ["reduce", "for"]
 

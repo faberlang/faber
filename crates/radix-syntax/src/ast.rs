@@ -1185,7 +1185,7 @@ pub struct WhileStmt {
 pub struct ForClause {
     /// Source iteration category selected by `ex`, `de`, or `ab`.
     pub mode: ForMode,
-    /// Source expressions joined by `and` within this clause.
+    /// Source expressions joined by `with` within this clause.
     pub sources: Vec<Expr>,
 }
 
@@ -1782,7 +1782,7 @@ pub struct ReduceExpr {
     pub op: ReductionOperator,
     /// Reduction input expression.
     pub source: Box<Expr>,
-    /// Additional lockstep sources joined by `et`; empty for a single-source reduction.
+    /// Additional lockstep sources joined by `with`; empty for a single-source reduction.
     pub lockstep: Vec<Expr>,
     /// Coordinate binders in source order; empty when no coordinate clause was written.
     pub apud: Vec<Ident>,
@@ -1795,7 +1795,7 @@ pub struct ReduceExpr {
     pub mutability: AstMutability,
     /// Optional per-element binder; parser construction pairs it with `body`.
     pub binding: Option<Ident>,
-    /// Additional lockstep binders joined by `et`, in source order after `binding`.
+    /// Additional lockstep binders joined by `with`, in source order after `binding`.
     pub lockstep_bindings: Vec<Ident>,
     /// Conversion tail on the primary binder, or `None` when unwritten.
     pub binding_conversion: Option<ConversionTail>,

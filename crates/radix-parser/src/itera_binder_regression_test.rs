@@ -987,6 +987,10 @@ fn retired_lockstep_and_loop() {
             .iter()
             .any(|arg| arg.name == "replacement" && arg.value == "with")
     );
+    assert_parse_error_matches_la(
+        "itera ex a et b varia x et y { }",
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::LockstepAndRetired),
+    );
     let latin = parse_program_la("itera ex a et b sit x et y { }");
     let error = latin
         .errors

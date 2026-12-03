@@ -26,6 +26,8 @@ impl KeywordPack for ReductionEnPack {
             "reduce" => Some("reducta"),
             "via" => Some("via"),
             "sum" => Some("summa"),
+            "max" => Some("maxima"),
+            "coalesce" => Some("vel"),
             "all" => Some("omnia"),
             "from" => Some("ex"),
             "and" => Some("et"),
@@ -475,7 +477,7 @@ fn a_logical_and_on_a_reduction_result_stays_a_binary_operator() {
         &ReductionEnPack,
     ));
     assert!(unparenthesized.errors.iter().any(|error| {
-        error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ReductionLockstepRequiresBody)
+        error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::LockstepAndRetired)
     }));
 
     let result = parse_ok_en("(reduce via all from f) and r");
@@ -908,6 +910,38 @@ fn reduction_binder_type_before_name_is_refused() {
 
 #[test]
 fn retired_lockstep_and_reduction() {
+    for source in [
+        "reduce via sum from a and b",
+        "reduce via sum exclusive 4 and xs",
+        "reduce via sum exclusive -4 and xs",
+    ] {
+        let result = parse(lex_with_locale_pack(source, &ReductionEnPack));
+        assert!(
+            result.errors.iter().any(|error| error.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::LockstepAndRetired)),
+            "{source}: {:?}",
+            result.errors
+        );
+    }
+    assert_parse_error_id_la(
+        "reducta via summa ex a et b",
+        radix_diagnostics::DiagnosticId::LockstepAndRetired,
+    );
+    assert_parse_error_id_la(
+        "reducta via summa ex a cum b varia x et y { redde x }",
+        radix_diagnostics::DiagnosticId::LockstepAndRetired,
+    );
+    for source in [
+        "reduce via sum from xs + 1 and ready",
+        "reduce via max from xs coalesce 0 and ready",
+        "reduce via sum from xs ≡ 1 and ready",
+    ] {
+        let parsed = parse_ok_en(source);
+        let ExprKind::Binary(and) = &expression_statement(&parsed).kind else {
+            panic!("expected result-AND: {source}");
+        };
+        assert_eq!(and.op, radix_syntax::BinOp::And);
+    }
     for source in [
         "reduce via sum from a and b let x and y { return x }",
         "reduce via sum from a and b and c let x and y and z { return x }",

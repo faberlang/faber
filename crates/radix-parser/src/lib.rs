@@ -1210,9 +1210,9 @@ impl Parser {
     /// Nested boolean expressions are not lockstep separators.
     ///
     /// `source_join_retired` marks the reduction head, whose tight source
-    /// cannot absorb a boolean conjunction: there a depth-0 `et` before `sit`
-    /// is necessarily the retired lockstep join. A loop head may carry one as
-    /// a nested boolean source, so there a retired `et` binder join must
+    /// cannot absorb a boolean conjunction: its caller scans at a parsed
+    /// source boundary or binder head, so a depth-0 `et` is retired. A loop
+    /// head may carry one as a nested boolean source, so there a retired `et` binder join must
     /// corroborate it before the old joined head is diagnosed.
     fn retired_lockstep_and(
         &mut self,
@@ -1232,8 +1232,26 @@ impl Parser {
                 TokenKind::LParen | TokenKind::LBracket => depth += 1,
                 TokenKind::RParen | TokenKind::RBracket if depth == 0 => return None,
                 TokenKind::RParen | TokenKind::RBracket => depth -= 1,
-                _ if depth == 0 && self.keyword_ident_at(i) == Some(TokenKind::Sit) => break,
+                _ if depth == 0
+                    && matches!(
+                        self.keyword_ident_at(i),
+                        Some(TokenKind::Sit | TokenKind::Varia)
+                    ) =>
+                {
+                    break;
+                }
                 _ if depth == 0 && self.keyword_ident_at(i) == Some(TokenKind::Et) => {
+                    if source_join_retired {
+                        return Some(
+                            ParseError::from_id(
+                                DiagnosticId::LockstepAndRetired,
+                                ParseErrorKind::Expected,
+                                token.span,
+                            )
+                            .with_arg("old", self.keyword_surface(KeywordId::Et))
+                            .with_arg("replacement", self.keyword_surface(KeywordId::Cum)),
+                        );
+                    }
                     first_and.get_or_insert(token.span);
                 }
                 _ => {}

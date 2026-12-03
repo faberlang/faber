@@ -1195,7 +1195,7 @@ fn implied_lockstep_reduction_bounds_and_steps_evaluate_once() {
     use radix_hir::{HirExpressionKind as E, HirStatementKind as S};
     use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
 
-    let source = "fn bound() → int { print 7\n return 3 }\nfn stride() → int { print 8\n return 1 }\nmain { let int end ← bound()\n let int step ← stride()\n print reduce via sum exclusive 3 and exclusive 3 let i and j { return i + j } }";
+    let source = "fn bound() → int { print 7\n return 3 }\nfn stride() → int { print 8\n return 1 }\nmain { let int end ← bound()\n let int step ← stride()\n print reduce via sum exclusive 3 with exclusive 3 let i with j { return i + j } }";
     let session = Session::new(
         Config::default()
             .with_dev_locale_root()

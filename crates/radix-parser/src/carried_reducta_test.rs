@@ -190,7 +190,7 @@ fn carried_reduction_parser_refusals_have_named_issues() {
             radix_diagnostics::DiagnosticId::ReductionCarryViaExclusive,
         ),
         (
-            "reduce via sum from xs and ys carry 0 as total",
+            "reduce via sum from xs with ys carry 0 as total",
             radix_diagnostics::DiagnosticId::ReductionCarryViaExclusive,
         ),
     ] {

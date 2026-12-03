@@ -61,7 +61,7 @@ fn local(
     }
 }
 
-/// `reduce via sum from xs and ys let a and b { return a * b }` as planted HIR,
+/// `reduce via sum from xs with ys let a with b { return a * b }` as planted HIR,
 /// with the term body reading the second binder.
 fn lockstep_reduction(ys_init: Option<HirExpression>, integer: radix_types::TypeId) -> HirModule {
     let body = HirBlock::simple(

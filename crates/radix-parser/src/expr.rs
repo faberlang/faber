@@ -2612,23 +2612,27 @@ impl Parser {
         // The source is tight (ruling 2026-11-16): one operand, a parenthesized expression, or
         // a written range with operand bounds. A following operator, including `vel`, applies to
         // the reduction's result, so `reducta via summa ex xs + 1` is `(… ex xs) + 1`.
-        if self.check_keyword_ident(TokenKind::Ex)
-            && let Some(error) = self.retired_lockstep_and(1, true)
+        let source = self.parse_reduce_source(true)?;
+        if !body_barred
+            && self.check_keyword_ident(TokenKind::Et)
+            && let Some(error) = self.retired_lockstep_and(0, true)
         {
             return Err(error);
         }
-        let source = self.parse_reduce_source(true)?;
         // `cum` joins lockstep sources; the canonical old `et` spelling is
         // reported above as retired. A loop-head depth belongs to the enclosing
         // clause, which owns its own joins.
         let joins_allowed = !body_barred;
         let mut lockstep = Vec::new();
         if joins_allowed {
-            while self.eat_identifier_text(radix_lexer::KeywordId::Cum)
-                || self.eat_keyword_ident(TokenKind::Et)
-            {
+            while self.eat_identifier_text(radix_lexer::KeywordId::Cum) {
                 let extra = self.parse_reduce_source(false)?;
                 lockstep.push(extra);
+                if self.check_keyword_ident(TokenKind::Et)
+                    && let Some(error) = self.retired_lockstep_and(0, true)
+                {
+                    return Err(error);
+                }
             }
         }
         if self.is_keyword_key(radix_lexer::KeywordId::Fer) {
@@ -2674,6 +2678,12 @@ impl Parser {
         } else {
             None
         };
+        if !body_barred
+            && self.binder_head_word_at(0)
+            && let Some(error) = self.retired_lockstep_and(0, true)
+        {
+            return Err(error);
+        }
         let has_body = !body_barred && self.inline_lockstep_body_head();
         if !body_barred
             && !has_body
@@ -2717,9 +2727,7 @@ impl Parser {
                     None
                 };
                 conversions.push(conversion);
-                if !self.eat_identifier_text(radix_lexer::KeywordId::Cum)
-                    && !self.eat_keyword_ident(TokenKind::Et)
-                {
+                if !self.eat_identifier_text(radix_lexer::KeywordId::Cum) {
                     break;
                 }
             }
@@ -3150,7 +3158,7 @@ impl Parser {
     }
 
     /// Whether a binder-mutability word, one or more `IDENTIFIER` binders joined
-    /// by `cum` (the retired `et` still parses here so its own refusal can fire),
+    /// by `cum`,
     /// and `{` or `∴` start at the cursor.
     ///
     /// A lockstep reduction body binds one name per source; the caller keeps
@@ -3184,8 +3192,7 @@ impl Parser {
                         {
                             return true;
                         }
-                        if (self.keyword_ident_at(offset) == Some(TokenKind::Et)
-                            || self.is_keyword_key_at(offset, radix_lexer::KeywordId::Cum))
+                        if self.is_keyword_key_at(offset, radix_lexer::KeywordId::Cum)
                             && matches!(self.peek_at(offset + 1).kind, TokenKind::Ident(_))
                         {
                             offset += 2;
@@ -3216,8 +3223,7 @@ impl Parser {
                 }
                 continue;
             }
-            if !(self.keyword_ident_at(offset) == Some(TokenKind::Et)
-                || self.is_keyword_key_at(offset, radix_lexer::KeywordId::Cum))
+            if !self.is_keyword_key_at(offset, radix_lexer::KeywordId::Cum)
                 || !matches!(self.peek_at(offset + 1).kind, TokenKind::Ident(_))
             {
                 return false;
