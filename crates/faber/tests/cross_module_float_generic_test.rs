@@ -51,10 +51,12 @@ main {
     print scale(b, fb)
     print mid.twice(a)
     print mid.twice(b)
+    print math.affine<f64>(b, fb)
+    print mid.twice<f64>(b)
 }
 "#;
 
-const EXPECTED_STDOUT: &str = "3.0\n999.0\n10.0\n3.75\n3.5\n3.0\n10.0\n3.0\n5.0\n";
+const EXPECTED_STDOUT: &str = "3.0\n999.0\n10.0\n3.75\n3.5\n3.0\n10.0\n3.0\n5.0\n10.5\n5.0\n";
 
 fn write_cross_module_package(root: &Path) {
     let src = root.join("src");
@@ -127,6 +129,7 @@ fn cross_module_float_generic_package_emits_clean_rust() {
         "fn scale__f32__1(",
         "fn scale__f64(",
         "fn affine__f32(",
+        "fn affine__f64(",
         "fn twice__f32(",
         "fn twice__f64(",
     ] {
