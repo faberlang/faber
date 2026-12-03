@@ -1295,7 +1295,9 @@ impl TypeChecker<'_> {
                 expected
             }
             (Some(expected), Some(site)) => self.coerce_store(expr, ty, expected, site),
-            (Some(expected), None) => self.unify_expected(ty, expected, expr.span),
+            (Some(expected), None) => self
+                .coerce_callable_discipline(expr, ty, expected)
+                .unwrap_or_else(|| self.unify_expected(ty, expected, expr.span)),
             (None, _) => ty,
         };
         self.expr_handoff.pending_conversion = saved_conversion;
@@ -2071,7 +2073,11 @@ impl TypeChecker<'_> {
     /// Equal matching members are not deduplicated; a nested group with no
     /// unique match is tested as a whole. This is not a general flattening
     /// operation or inference-solving pass, and does not peel an outer alias.
-    fn single_slot_member(&self, slot: TypeId, admits: fn(&Type) -> bool) -> Option<TypeId> {
+    pub(super) fn single_slot_member(
+        &self,
+        slot: TypeId,
+        admits: fn(&Type) -> bool,
+    ) -> Option<TypeId> {
         let members: Vec<TypeId> = match self.types.get(slot) {
             Type::Option(inner) => vec![*inner],
             Type::Union(members) => members.clone(),

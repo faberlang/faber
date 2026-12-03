@@ -1164,3 +1164,236 @@ functio usa() → numerus {
         "expected exactly authored + inferred static closures, got: {static_closures:?}"
     );
 }
+
+fn analyze_en(source: &str) -> crate::test_support::AnalyzedFixture {
+    let mut config = crate::PassConfig::base();
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap(),
+    );
+    crate::test_support::analyze_source_with_config(source, config)
+}
+
+#[test]
+fn higher_order_coercion_admits_unlabeled_closures_and_same_module_fns() {
+    let fixture = analyze_en(
+        r#"
+type PureOp = (f32) pure static → f32
+
+class BoxedOp {
+    let (f32) pure static → f32 op
+}
+
+fn leaf(f32 x) → f32 {
+    return x + 1.0
+}
+
+fn inc(f32 x) → f32 {
+    return leaf(x)
+}
+
+fn apply((f32) pure static → f32 f, f32 x) pure static → f32 {
+    return f(x)
+}
+
+fn pick_fn(bool flag) → (f32) pure static → f32 {
+    if flag {
+        return inc
+    }
+    return (f32 x) → f32 ∴ x + 2.0
+}
+
+fn run_capture(() capture pure → int f) → int {
+    return f()
+}
+
+fn use_all(f32 x) → f32 {
+    let (f32) pure static → f32 b1 ← inc
+    let (f32) pure static → f32 b2 ← (f32 y) → f32 ∴ y + 3.0
+    let (f32) pure static → f32 b3 ← (f32 y) pure → f32 ∴ y + 4.0
+    let (f32) pure static → f32 b4 ← (f32 y) static → f32 ∴ y + 5.0
+    mut (f32) pure static → f32 m ← inc
+    m ← (f32 y) → f32 ∴ y + 6.0
+    let BoxedOp h1 ← BoxedOp { op ← inc }
+    let BoxedOp h2 ← BoxedOp { op ← (f32 y) → f32 ∴ y + 7.0 }
+    let PureOp ∪ none maybe ← inc
+    let int bias ← 10
+    let int cap ← run_capture(() capture → int ∴ bias + 1)
+    let f32 chosen ← pick_fn(true)(x)
+    let f32 maybe_val ← maybe is none ✓ 0.0 ✗ 1.0
+    return apply(inc, x)
+        + apply((f32 y) → f32 ∴ y + 1.0, x)
+        + b1(x) + b2(x) + b3(x) + b4(x) + m(x)
+        + h1.op(x) + h2.op(x)
+        + chosen + (cap ↦ f32) + maybe_val
+}
+"#,
+    );
+    let errors: Vec<_> = fixture
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .collect();
+    assert!(
+        errors.is_empty(),
+        "expected clean analysis, got: {errors:?}"
+    );
+}
+
+#[test]
+fn unannotated_mut_binding_keeps_plain_function_type_and_refuses_pure_static_slots() {
+    // Reassigning an unannotated `mut` closure binding to an impure/allocating callable stays valid.
+    let ok = analyze_en(
+        r#"
+fn noisy(int x) → int {
+    print x
+    return x
+}
+
+fn check() → int {
+    mut _ f ← (int x) → int ∴ x + 1
+    f ← noisy
+    return f(4)
+}
+"#,
+    );
+    let errors: Vec<_> = ok.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(
+        errors.is_empty(),
+        "expected clean analysis, got: {errors:?}"
+    );
+
+    // Passing that unannotated `mut` binding (or a plain parameter) into a `pure`/`static` slot is rejected.
+    for source in [
+        r#"
+fn apply_static((int) static → int f, int x) → int { return f(x) }
+fn bad() → int {
+    mut _ f ← (int x) → int ∴ x + 1
+    return apply_static(f, 1)
+}
+"#,
+        r#"
+fn apply_pure((int) pure → int f, int x) → int { return f(x) }
+fn bad((int) → int p) → int {
+    return apply_pure(p, 1)
+}
+"#,
+    ] {
+        let fixture = analyze_en(source);
+        assert!(
+            fixture
+                .diagnostics
+                .iter()
+                .any(|d| d.is_error()
+                    && d.diagnostic_id == Some(DiagnosticId::ExpressionTypeMismatch)),
+            "expected ExpressionTypeMismatch for:\n{source}\ngot: {:?}",
+            fixture.diagnostics
+        );
+    }
+}
+
+#[test]
+fn higher_order_coercion_rejects_impure_allocating_mutating_capture_and_readonly() {
+    // Impure closure/fn and allocating closure/fn are rejected when coerced.
+    for source in [
+        r#"
+fn apply_pure((f32) pure → f32 f, f32 x) → f32 { return f(x) }
+fn noisy(f32 x) → f32 { print x return x }
+fn bad(f32 x) → f32 { return apply_pure(noisy, x) }
+"#,
+        r#"
+fn apply_pure((f32) pure → f32 f, f32 x) → f32 { return f(x) }
+fn bad(f32 x) → f32 { return apply_pure((f32 y) → f32 ∴ do { print y return y }, x) }
+"#,
+        r#"
+fn apply_static((string) static → string f, string s) → string { return f(s) }
+fn alloc(string s) → string { return s.trim() }
+fn bad(string s) → string { return apply_static(alloc, s) }
+"#,
+        r#"
+fn apply_static((string) static → string f, string s) → string { return f(s) }
+fn bad(string s) → string { return apply_static((string t) → string ∴ t.trim(), s) }
+"#,
+        // `readonly` is explicit-only and never inferred on unlabeled closures.
+        r#"
+fn apply_ro(() capture readonly → int f) → int { return f() }
+fn bad(int x) → int { return apply_ro(() capture → int ∴ x + 1) }
+"#,
+    ] {
+        let fixture = analyze_en(source);
+        assert!(
+            fixture
+                .diagnostics
+                .iter()
+                .any(|d| d.is_error()
+                    && d.diagnostic_id == Some(DiagnosticId::ExpressionTypeMismatch)),
+            "expected ExpressionTypeMismatch for:\n{source}\ngot: {:?}",
+            fixture.diagnostics
+        );
+    }
+
+    // Unlabeled capturing closure mutating outer binding is rejected when coerced to `capture pure`.
+    let capture_mut = analyze_en(
+        r#"
+fn run_capture(() capture pure → int f) → int { return f() }
+fn bad() → int {
+    mut int x ← 1
+    return run_capture(() capture → int ∴ do { x ↑ return x })
+}
+"#,
+    );
+    assert!(
+        capture_mut
+            .diagnostics
+            .iter()
+            .any(|d| d.is_error()
+                && d.diagnostic_id == Some(DiagnosticId::PureCaptureMutationForbidden)),
+        "expected PureCaptureMutationForbidden, got: {:?}",
+        capture_mut.diagnostics
+    );
+}
+
+#[test]
+fn higher_order_coercion_does_not_infer_across_imported_plain_functions() {
+    let callable = InterfaceCallable {
+        mutates_receiver: Some(false),
+        type_params: vec![],
+        tensor_edge_policy_requirements: vec![],
+        params: vec![],
+        ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Int)),
+        err: None,
+        is_async: false,
+        is_generator: false,
+        eligibility: None,
+        device: None,
+        is_capturing: false,
+        is_pure: false,
+        is_readonly: false,
+        is_static: false,
+    };
+    let mut interface = FileInterface::new();
+    interface.insert(FileExport {
+        name: "auxilium".into(),
+        kind: FileExportKind::Function(callable),
+    });
+    let fixture = analyze_source_with_import_contract_la(
+        r#"
+importa ex "./lib" sit { auxilium }
+functio applica(() generis → numerus f) → numerus { redde f() }
+functio mala() → numerus { redde applica(auxilium) }
+"#,
+        BTreeMap::from([(
+            "lib".into(),
+            BTreeMap::from([("auxilium".into(), VisibilityTier::Publica)]),
+        )]),
+        BTreeMap::from([("lib".into(), interface)]),
+    );
+    assert!(
+        fixture
+            .diagnostics
+            .iter()
+            .any(|d| d.is_error() && d.diagnostic_id == Some(DiagnosticId::ExpressionTypeMismatch)),
+        "expected imported plain fn to be rejected, got: {:?}",
+        fixture.diagnostics
+    );
+}

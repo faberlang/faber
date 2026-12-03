@@ -654,6 +654,7 @@ functio inner_de(lista<numerus> xs) → vacuum {
         let mut shape_obligations = crate::ShapeObligationTable::default();
         let mut tensor_edge_policies = crate::TensorEdgePolicyTable::default();
         let mut dead_call_defaults = Vec::new();
+        let mut callable_coercions = Vec::new();
         let Err(errors) = crate::passes::typecheck::typecheck_with_config(
             &mut lowered.hir,
             &resolver,
@@ -668,6 +669,7 @@ functio inner_de(lista<numerus> xs) → vacuum {
             &mut shape_obligations,
             &mut tensor_edge_policies,
             &mut dead_call_defaults,
+            &mut callable_coercions,
         ) else {
             panic!("expected de comma head with apud to be rejected");
         };

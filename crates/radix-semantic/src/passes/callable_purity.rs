@@ -54,6 +54,7 @@ pub(crate) fn check(
     types: &TypeTable,
     interner: &Interner,
     report: &CallableDisciplineReport,
+    coerced_pure_closures: &FxHashSet<radix_hir::HirId>,
 ) -> Vec<SemanticError> {
     let mut func_purity: FxHashMap<DefId, bool> = FxHashMap::default();
     let mut method_readonly: FxHashSet<(DefId, Symbol)> = FxHashSet::default();
@@ -144,6 +145,7 @@ pub(crate) fn check(
         interface_method_purity,
         field_types,
         mutating_methods,
+        coerced_pure_closures,
         diagnostics: Vec::new(),
         declared: FxHashMap::default(),
         capture_aliases: FxHashMap::default(),
@@ -213,6 +215,7 @@ struct PurityChecker<'a> {
     interface_method_purity: FxHashMap<(DefId, Symbol), bool>,
     field_types: FxHashMap<(DefId, Symbol), TypeId>,
     mutating_methods: MutatingMethods,
+    coerced_pure_closures: &'a FxHashSet<radix_hir::HirId>,
     diagnostics: Vec<SemanticError>,
     declared: FxHashMap<DefId, u32>,
     capture_aliases: FxHashMap<DefId, u32>,
@@ -685,7 +688,7 @@ impl HirVisitor for PurityChecker<'_> {
         if let HirExpressionKind::Closure(params, _, _, body) = &expr.kind {
             let qualifiers = self.resolver.clausura_qualifiers(expr.id);
             let prev_pure = self.in_pure;
-            self.in_pure = qualifiers.is_pure;
+            self.in_pure = qualifiers.is_pure || self.coerced_pure_closures.contains(&expr.id);
             self.closure_depth += 1;
             self.closure_blocks.push(self.block_depth + 1);
             if !qualifiers.is_capturing {

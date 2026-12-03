@@ -460,6 +460,7 @@ main {}"#,
                 &fixture.types,
                 &fixture.interner,
                 &report,
+                &handroll::FxHashSet::default(),
             );
             assert!(
                 diagnostics

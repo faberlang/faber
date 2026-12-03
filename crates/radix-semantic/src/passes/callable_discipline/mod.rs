@@ -38,6 +38,55 @@ use radix_hir::visit::HirVisitor;
 use radix_hir::{DefId, HirFunction, HirId, HirItemKind, HirModule};
 use radix_lexer::{Interner, Span};
 
+/// Deferred discipline check recorded when typecheck admits an unlabeled closure or
+/// same-module function into an expected `pure`/`static` function type.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CallableCoercionObligation {
+    pub key: CallableKey,
+    pub require_pure: bool,
+    pub require_static: bool,
+    pub span: Span,
+    pub issue: DiagnosticId,
+}
+
+/// Discharge deferred higher-order `{is_pure, is_static}` coercions against the settled
+/// module discipline report.
+///
+/// Returns diagnostics for callables whose settled flags do not satisfy the expected
+/// function type, plus the set of coerced closures that require `pure` verification
+/// (for outer-capture mutation checks in `callable_purity`).
+#[must_use]
+pub(crate) fn verify_coercions(
+    obligations: &[CallableCoercionObligation],
+    report: &CallableDisciplineReport,
+) -> (Vec<SemanticError>, FxHashSet<HirId>) {
+    let mut diagnostics = Vec::new();
+    let mut coerced_pure_closures = FxHashSet::default();
+    for obligation in obligations {
+        let settled = report.get(&obligation.key).map_or(
+            Discipline {
+                is_pure: false,
+                is_static: false,
+            },
+            |entry| entry.settled,
+        );
+        if (obligation.require_pure && !settled.is_pure)
+            || (obligation.require_static && !settled.is_static)
+        {
+            diagnostics.push(SemanticError::from_id(
+                obligation.issue,
+                SemanticErrorKind::TypeMismatch,
+                obligation.span,
+            ));
+        } else if obligation.require_pure
+            && let CallableKey::Closure(hir_id) = obligation.key
+        {
+            coerced_pure_closures.insert(hir_id);
+        }
+    }
+    (diagnostics, coerced_pure_closures)
+}
+
 /// Collect `DefId`s of same-module functions and struct methods whose settled discipline is `static`.
 ///
 /// Covers both explicitly authored `static` (`generis`) declarations and unlabeled same-module

@@ -658,9 +658,88 @@ impl TypeChecker<'_> {
             self.wrap_implicit_store(expr, ty, target, site)
         } else if let Some(landed) = self.import_store_door(expr, ty, slot_ty, site) {
             landed
+        } else if let Some(landed) = self.coerce_callable_discipline(expr, ty, slot_ty) {
+            landed
         } else {
             self.unify_expected(ty, slot_ty, expr.span)
         }
+    }
+
+    /// Admit an unlabeled closure or same-module `fn` whose settled `{is_pure, is_static}`
+    /// flags may satisfy an expected function type, recording a deferred discipline check.
+    ///
+    /// Local bindings (including unannotated `mut` bindings), parameters, and imported
+    /// functions are excluded so plain function values never silently coerce to `pure`/`static`.
+    /// `capture` and `readonly` remain explicit-only and are never inferred here.
+    pub(super) fn coerce_callable_discipline(
+        &mut self,
+        expr: &HirExpression,
+        ty: TypeId,
+        expected: TypeId,
+    ) -> Option<TypeId> {
+        let key = match &expr.kind {
+            HirExpressionKind::Closure(..) => {
+                crate::passes::callable_discipline::CallableKey::Closure(expr.id)
+            }
+            HirExpressionKind::Path(def_id) if self.local_body_functions.contains(def_id) => {
+                crate::passes::callable_discipline::CallableKey::Function(*def_id)
+            }
+            _ => return None,
+        };
+        let peel = |checker: &Self, id: TypeId| {
+            let id = checker.resolve_inferred_type(id);
+            let id = checker.types.peel_access_marker(id).1;
+            checker.peel_nominal_aliases(id)
+        };
+        let src_sig = match self.types.get(peel(self, ty)) {
+            Type::Func(sig) => sig.clone(),
+            _ => return None,
+        };
+        let dst_ty = peel(self, expected);
+        let dst_func_ty = match self.types.get(dst_ty) {
+            Type::Func(_) => dst_ty,
+            Type::Option(_) | Type::Union(_) => {
+                self.single_slot_member(dst_ty, |t| matches!(t, Type::Func(_)))?
+            }
+            _ => return None,
+        };
+        let dst_sig = match self.types.get(peel(self, dst_func_ty)) {
+            Type::Func(sig) => sig.clone(),
+            _ => return None,
+        };
+        let require_pure = !src_sig.is_pure && dst_sig.is_pure;
+        let require_static = !src_sig.is_static && dst_sig.is_static;
+        if !(require_pure || require_static) {
+            return None;
+        }
+        if (src_sig.is_capturing && !dst_sig.is_capturing)
+            || (!src_sig.is_readonly && dst_sig.is_readonly)
+            || src_sig.is_async != dst_sig.is_async
+            || src_sig.is_generator != dst_sig.is_generator
+            || src_sig.params.len() != dst_sig.params.len()
+        {
+            return None;
+        }
+        let mut promoted = src_sig;
+        promoted.is_pure |= dst_sig.is_pure;
+        promoted.is_static |= dst_sig.is_static;
+        let promoted_ty = self.types.function(promoted);
+        let errors_before = self.errors.len();
+        let unified = self.unify_expected(promoted_ty, expected, expr.span);
+        if self.errors.len() == errors_before
+            && self.resolve_inferred_type(unified) != self.error_type
+        {
+            self.callable_coercions.push(
+                crate::passes::callable_discipline::CallableCoercionObligation {
+                    key,
+                    require_pure,
+                    require_static,
+                    span: expr.span,
+                    issue: radix_diagnostics::DiagnosticId::ExpressionTypeMismatch,
+                },
+            );
+        }
+        Some(unified)
     }
 
     /// Node-free store of an optional bounded-integer value (`saturating<u8> ∪ none`)

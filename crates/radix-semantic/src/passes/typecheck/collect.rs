@@ -672,6 +672,9 @@ impl TypeChecker<'_> {
                     let sig = self.function_signature(func);
                     self.record_axis_params(item.def_id, func);
                     self.functions.insert(item.def_id, sig);
+                    if func.body.is_some() {
+                        self.local_body_functions.insert(item.def_id);
+                    }
                     self.record_function_availability(item.def_id, &item.annotations);
                     if func.is_kernel {
                         self.kernel_defs.insert(item.def_id);

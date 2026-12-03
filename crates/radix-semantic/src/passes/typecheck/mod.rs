@@ -562,6 +562,15 @@ pub(crate) struct TypeChecker<'a> {
     /// checked regardless of declaration order.
     pub functions: FxHashMap<DefId, FuncSig>,
 
+    /// Same-module top-level functions with bodies; eligible for higher-order
+    /// `{is_pure, is_static}` coercion against expected function types.
+    pub local_body_functions: FxHashSet<DefId>,
+
+    /// Deferred higher-order `{is_pure, is_static}` coercions recorded during typecheck
+    /// and discharged once `callable_discipline::infer` settles module flags.
+    pub(crate) callable_coercions:
+        Vec<crate::passes::callable_discipline::CallableCoercionObligation>,
+
     /// Nucleus roles keyed by function/method `DefId`. Call legality belongs to MIR
     /// instantiation/composition rather than rejection of fragment calls during typecheck.
     pub kernel_defs: FxHashSet<DefId>,
@@ -906,6 +915,7 @@ pub(crate) fn typecheck_with_interner(
     let mut shape_obligations = crate::ShapeObligationTable::default();
     let mut tensor_edge_policies = crate::TensorEdgePolicyTable::default();
     let mut dead_call_defaults = Vec::new();
+    let mut callable_coercions = Vec::new();
     typecheck_with_config(
         hir,
         resolver,
@@ -920,6 +930,7 @@ pub(crate) fn typecheck_with_interner(
         &mut shape_obligations,
         &mut tensor_edge_policies,
         &mut dead_call_defaults,
+        &mut callable_coercions,
     )
 }
 
@@ -968,6 +979,7 @@ pub(crate) fn typecheck_with_config(
     shape_obligations: &mut crate::ShapeObligationTable,
     tensor_edge_policies: &mut crate::TensorEdgePolicyTable,
     dead_call_defaults: &mut Vec<Span>,
+    callable_coercions: &mut Vec<crate::passes::callable_discipline::CallableCoercionObligation>,
 ) -> Result<(), Vec<SemanticError>> {
     let mut checker = TypeChecker::new(resolver, types, interner, config.target);
     checker.config.check_backend = !config.defer_backend_checks;
@@ -1077,6 +1089,7 @@ pub(crate) fn typecheck_with_config(
     shape_obligations.clone_from(&checker.shape_obligations);
     tensor_edge_policies.clone_from(&checker.tensor_edge_policies);
     dead_call_defaults.clone_from(&checker.failable_calls.dead_defaults);
+    callable_coercions.clone_from(&checker.callable_coercions);
 
     if checker.errors.is_empty() {
         Ok(())
@@ -1139,6 +1152,8 @@ impl<'a> TypeChecker<'a> {
             const_locals: FxHashSet::default(),
             read_only_param_roots: FxHashSet::default(),
             functions: FxHashMap::default(),
+            local_body_functions: FxHashSet::default(),
+            callable_coercions: Vec::new(),
             kernel_defs: FxHashSet::default(),
             inlinable_kernels: FxHashSet::default(),
             axis_params: FxHashMap::default(),

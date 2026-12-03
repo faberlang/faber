@@ -982,6 +982,7 @@ pub fn analyze_with_cli(
     let mut shape_obligations = ShapeObligationTable::default();
     let mut tensor_edge_policies = TensorEdgePolicyTable::default();
     let mut dead_call_defaults = Vec::new();
+    let mut callable_coercions = Vec::new();
     match passes::typecheck::typecheck_with_config(
         &mut hir,
         &resolver,
@@ -996,6 +997,7 @@ pub fn analyze_with_cli(
         &mut shape_obligations,
         &mut tensor_edge_policies,
         &mut dead_call_defaults,
+        &mut callable_coercions,
     ) {
         Ok(()) => {
             // Embeds need the expected slot type to select text versus bytes;
@@ -1044,12 +1046,19 @@ pub fn analyze_with_cli(
     passes::ledger_gate::replace_cascades(&mut diagnostics, refusals);
     let callable_discipline_report =
         passes::callable_discipline::infer(&hir, &resolver, &types, interner);
+    let (coercion_diagnostics, coerced_pure_closures) =
+        passes::callable_discipline::verify_coercions(
+            &callable_coercions,
+            &callable_discipline_report,
+        );
+    diagnostics.extend(coercion_diagnostics);
     diagnostics.extend(passes::callable_purity::check(
         &hir,
         &resolver,
         &types,
         interner,
         &callable_discipline_report,
+        &coerced_pure_closures,
     ));
     diagnostics.extend(passes::callable_discipline::verify(
         &hir,
