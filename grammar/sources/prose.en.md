@@ -1770,7 +1770,7 @@ a prefix only in a unary operand slot, before a token on the same line that
 can only start an operand: a non-keyword name, a number, `(`, a radical or a
 rounding opener. Whitespace is required except before `(`, so `sin(x)` and
 `sin (x)` are both prefixes. The word is never reserved, but a shadowing
-binding causes its prefix forms to be refused with `SEM001.math_word_shadowed`.
+binding causes its prefix forms to be refused with `E0504`.
 Operand uses still refer to the binding: `sin - x` is subtraction, `sin(-x)` /
 `sin (-x)` is the math form, and the ambiguous tight form `sin -x` (whitespace
 before `-`, none after `-`) is rejected at parse time with `E1831`
