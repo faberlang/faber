@@ -418,6 +418,46 @@ fn approximate_comparison_over_a_register_returns_bool_for_pairs_and_rejects_sca
 }
 
 #[test]
+fn a_tensor_approximate_comparison_against_a_scalar_is_the_whole_value_rejection() {
+    // `≈ ≉` take the same tensor/scalar route as `≡ ≢`, so the diagnostic that
+    // names the refusal covers every equality glyph, not one of them.
+    for op in ["≈", "≉"] {
+        rejects(
+            &function(&format!("{T} a"), "bivalens", &format!("a {op} 2.0")),
+            SemanticErrorKind::OperandTypesInvalid,
+            DiagnosticId::AggregateEqualityScalarOperand,
+            &[("kind", "tensor")],
+        );
+        rejects(
+            &function(&format!("{T} a"), "bivalens", &format!("2.0 {op} a")),
+            SemanticErrorKind::OperandTypesInvalid,
+            DiagnosticId::AggregateEqualityScalarOperand,
+            &[("kind", "tensor")],
+        );
+    }
+}
+
+#[test]
+fn a_list_equality_against_a_scalar_is_the_whole_value_rejection() {
+    // A `lista` has no `.eq`/`.neq` mask, so whole-value equality is the only
+    // reported path and the diagnostic names `list`.
+    for op in ["≡", "≢"] {
+        rejects(
+            &function("lista<f32> a", "bivalens", &format!("a {op} 2.0")),
+            SemanticErrorKind::OperandTypesInvalid,
+            DiagnosticId::AggregateEqualityScalarOperand,
+            &[("kind", "list")],
+        );
+        rejects(
+            &function("lista<numerus> a", "bivalens", &format!("2 {op} a")),
+            SemanticErrorKind::OperandTypesInvalid,
+            DiagnosticId::AggregateEqualityScalarOperand,
+            &[("kind", "list")],
+        );
+    }
+}
+
+#[test]
 fn a_literal_beside_a_register_float_comparison_takes_the_element_type() {
     for op in ["≺", "≼", "≻", "≽"] {
         assert_literal_is_f32(&function(
