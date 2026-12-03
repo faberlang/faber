@@ -222,6 +222,17 @@ fn build_target_maps_supported_spellings() {
 }
 
 #[test]
+fn build_target_rejects_retired_fmir_spellings() {
+    for spelling in ["fmir", "fmir-text"] {
+        let err = manifest_build_target(Some(spelling), Path::new("faber.toml"))
+            .expect_err("retired target must be rejected");
+        assert_eq!(err.diagnostic_id, Some(DiagnosticId::PackageBuildFailed));
+        assert_eq!(err.issue(), Some("package_build_target_unsupported"));
+        assert!(!accepted_arg(&err).split(", ").any(|s| s == spelling));
+    }
+}
+
+#[test]
 fn build_target_trims_spelling() {
     assert_eq!(
         manifest_build_target(Some("  rust  "), Path::new("faber.toml")).expect("trimmed"),
