@@ -4883,3 +4883,24 @@ fn check(list<str_old> xs, str_old needle, bool ∪ none fallback) → bool {
         var_res.diagnostics
     );
 }
+
+#[test]
+fn annotation_foreign_functio_surfaces_match_installed_packs() {
+    use radix_lexer::{FOREIGN_ANNOTATION_FUNCTIO_SURFACES, KeywordId, lookup_foreign_annotation_surface};
+    let actual: BTreeSet<_> = crate::locale::installed_locale_registry()
+        .all_ids()
+        .into_iter()
+        .filter(|locale| *locale != "la")
+        .map(|locale| owned_pack(locale).keywords["functio"].canonical.clone())
+        .collect();
+    let expected: BTreeSet<_> = FOREIGN_ANNOTATION_FUNCTIO_SURFACES
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+    assert_eq!(actual, expected);
+    for surface in actual {
+        assert_eq!(lookup_foreign_annotation_surface(&surface), Some(KeywordId::Functio));
+    }
+    assert_eq!(lookup_foreign_annotation_surface("functio"), None);
+    assert_eq!(lookup_foreign_annotation_surface("field"), None);
+}

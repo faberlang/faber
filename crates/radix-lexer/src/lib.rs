@@ -57,9 +57,10 @@ pub use glyphs::{
 };
 /// Canonical keyword metadata and queries, defined in `keywords.rs`.
 pub use keywords::{
-    KeywordGroupSpec, KeywordId, KeywordKind, KeywordOwner, KeywordScope, KeywordSpec,
-    is_retired_nan_value_spelling, keyword_allowed_as_ident, keyword_group_specs, keyword_specs,
-    keyword_spelling_for_token, keyword_token_kind, lookup_keyword_spec, lookup_keyword_spec_by_id,
+    FOREIGN_ANNOTATION_FUNCTIO_SURFACES, KeywordGroupSpec, KeywordId, KeywordKind, KeywordOwner,
+    KeywordScope, KeywordSpec, is_retired_nan_value_spelling, keyword_allowed_as_ident,
+    keyword_group_specs, keyword_specs, keyword_spelling_for_token, keyword_token_kind,
+    lookup_foreign_annotation_surface, lookup_keyword_spec, lookup_keyword_spec_by_id,
 };
 /// Language edition identity from `radix-diagnostics`.
 pub use radix_diagnostics::Edition;

@@ -30,6 +30,31 @@ use handroll::FxHashMap;
 
 use super::token::TokenKind;
 
+/// Non-Latin installed pack spellings of the annotation attachment word `functio`.
+/// Kept separate from canonical registry lookup so these words are not globally claimed.
+pub const FOREIGN_ANNOTATION_FUNCTIO_SURFACES: &[&str] = &[
+    "fn",
+    "funktion",
+    "función",
+    "fonction",
+    "função",
+    "دالة",
+    "ฟังก์ชัน",
+    "функция",
+    "फलन",
+    "函式",
+    "函数",
+    "hàm",
+];
+
+/// Recognize an installed foreign attachment-target spelling without claiming it globally.
+#[must_use]
+pub fn lookup_foreign_annotation_surface(word: &str) -> Option<KeywordId> {
+    FOREIGN_ANNOTATION_FUNCTIO_SURFACES
+        .contains(&word)
+        .then_some(KeywordId::Functio)
+}
+
 /// Ownership metadata for one registry spelling, not a scanner reservation.
 ///
 /// Consumers must interpret this together with the row's identity and grammar
