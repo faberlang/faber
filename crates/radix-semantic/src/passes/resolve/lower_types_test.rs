@@ -394,6 +394,20 @@ fn bare_signed_and_int_interoperate_in_pipeline() {
 }
 
 #[test]
+fn bare_integer_defaults_interoperate_with_64_bit_aliases_in_pipeline() {
+    let mut config = crate::PassConfig::base();
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("English locale pack"),
+    );
+    let fixture = crate::test_support::analyze_source_with_config(
+        "fn signed_default(i64 x) → signed { return x }\nfn signed_alias(signed x) → i64 { return x }\nfn unsigned_default(u64 x) → unsigned { return x }\nfn unsigned_alias(unsigned x) → u64 { return x }",
+        config,
+    );
+    assert!(fixture.success(), "{:?}", fixture.result.diagnostics);
+}
+
+#[test]
 fn param_int_width_names_still_require_resolution() {
     let mut config = crate::PassConfig::base();
     config.locale_pack = Some(
