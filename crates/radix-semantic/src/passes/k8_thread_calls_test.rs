@@ -454,6 +454,33 @@ functio leaky(f32 x) → f32 { redde host_effect(x) }
 }
 
 #[test]
+fn non_thread_lockstep_inside_lane_is_declined() {
+    rejected(
+        r"
+@ nucleum
+@ publica
+functio k(in tensor<f32, [4]> out, de tensor<f32, [4]> src, de tensor<f32, [4]> other) → vacuum {
+    itera ex src apud [i] filum lane sit value {
+        itera ex src cum other apud [j] sit a cum b { out[i] ← a + b }
+    }
+}
+",
+        "unproved_loop_form",
+    );
+}
+
+#[test]
+fn aliased_lockstep_sources_inside_lane_are_declined() {
+    rejected(
+        &kernel(
+            "",
+            "itera ex src cum src apud [j] sit a cum b { out[i] ← a + b }",
+        ),
+        "source_alias",
+    );
+}
+
+#[test]
 fn helper_with_a_parallel_loop_is_declined() {
     let looped = r"
 @ nucleum
