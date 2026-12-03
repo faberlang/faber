@@ -1181,6 +1181,13 @@ fn bounded_view_store_assignment_is_refused_but_repoint_is_allowed() {
             "{}: {found:?}",
             kind.label
         );
+        assert!(
+            !found
+                .iter()
+                .any(|(_, id)| *id == Some(DiagnosticId::ExplicitValueNeedsMarker)),
+            "{}: {found:?}",
+            kind.label
+        );
         let repoint = scenario(
             kind,
             &[
@@ -1193,6 +1200,35 @@ fn bounded_view_store_assignment_is_refused_but_repoint_is_allowed() {
         let found = error_diagnostics(&repoint);
         assert!(found.is_empty(), "{}: {found:?}", kind.label);
     }
+}
+
+#[test]
+fn bounded_view_store_field_and_parameter_use_escape_diagnostic() {
+    let sources = [
+        "class Holder { mut list<int, size 4> values }\nmain {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    mut Holder h ← Holder { values = [2] }\n    h.values ← b\n}",
+        "fn use_view(ref list<int, size 4> b) → void {\n    mut list<int, size 4> dst ← [2]\n    dst ← b\n}\nmain {}",
+    ];
+    for source in sources {
+        let found = error_diagnostics(source);
+        assert!(
+            found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeStore))),
+            "{found:?}"
+        );
+        assert!(
+            !found
+                .iter()
+                .any(|(_, id)| *id == Some(DiagnosticId::ExplicitValueNeedsMarker)),
+            "{found:?}"
+        );
+    }
+    let ordinary = "main {\n    let list<int, size 4> a ← [1]\n    mut list<int, size 4> dst ← [2]\n    dst ← a\n}";
+    let found = error_diagnostics(ordinary);
+    assert!(
+        found
+            .iter()
+            .any(|(_, id)| *id == Some(DiagnosticId::ExplicitValueNeedsMarker)),
+        "{found:?}"
+    );
 }
 
 #[test]
