@@ -218,15 +218,16 @@
 # E1829: deferred-error promise carrier refusal message and help.
 # E1830: retired complex call constructor message and help.
 # E1831: ambiguous tight-minus after prefix math word message and help.
+# W0066: discarded pure expression statement warning message and help.
 [budget]
-ar = 359
-hi = 359
-"th-TH" = 359
-vi = 359
-"zh-Hans" = 359
-"zh-Hant" = 359
-es = 359
-"pt-BR" = 359
-de = 359
-fr = 359
-ru = 359
+ar = 361
+hi = 361
+"th-TH" = 361
+vi = 361
+"zh-Hans" = 361
+"zh-Hant" = 361
+es = 361
+"pt-BR" = 361
+de = 361
+fr = 361
+ru = 361

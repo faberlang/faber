@@ -7133,7 +7133,7 @@ help = "請寫為 `i32`（或其他明確的整數寬度）"
 
 [diagnostics.W0064]
 message = "此 I/O 形式已棄用"
-help = "請改用 `console.out`、`console.err` 或 `console.read_line()`"
+help = "請改用 `console.print(\"…\")`、`console.warn_line(\"…\")` 或 `console.read_line()` (`norma:console`)"
 
 [diagnostics.W0065]
 message = "當兩個運算元的型別已相符時，建議使用 `≡`"

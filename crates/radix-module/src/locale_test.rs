@@ -74,12 +74,23 @@ fn installed_packs_render_io_deprecation_replacements() {
         assert_diagnostic_template(&pack, DiagnosticId::IoFormDeprecated);
         let diagnostic = diagnostic_with_id(DiagnosticId::IoFormDeprecated, vec![]);
         let rendered = pack.render_diagnostic_text(&diagnostic).unwrap().unwrap();
-        for replacement in ["console.out", "console.err", "console.read_line()"] {
+        // Each named form must write or read on its own; `console.out` alone is
+        // a sink value, so the help must not offer it (#8596).
+        for replacement in [
+            "console.print(\"…\")",
+            "console.warn_line(\"…\")",
+            "console.read_line()",
+            "norma:console",
+        ] {
             assert!(
                 rendered.help.as_deref().unwrap().contains(replacement),
                 "{locale}: {rendered:?}"
             );
         }
+        assert!(
+            !rendered.help.as_deref().unwrap().contains("`console.out`"),
+            "{locale}: {rendered:?}"
+        );
         assert!(!rendered.message.contains("locale pack missing row"), "{locale}: {rendered:?}");
     }
 }

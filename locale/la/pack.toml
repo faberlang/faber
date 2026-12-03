@@ -7813,11 +7813,15 @@ help = "scribe `i32` (vel aliam latitudinem integram expressam)"
 
 [diagnostics.W0064]
 message = "haec forma introitus vel exitus obsoleta est"
-help = "adhibe `console.out`, `console.err`, aut `console.read_line()` pro hac forma"
+help = "adhibe `console.print(\"…\")`, `console.warn_line(\"…\")`, aut `console.read_line()` ex `norma:console` pro hac forma"
 
 [diagnostics.W0065]
 message = "praefer `≡` cum ambo typi operandorum iam congruunt"
 help = "utere `≡` / `≢` cum ambo operandi eundem typum concretum iam habent"
+
+[diagnostics.W0066]
+message = "haec sententia nihil efficit; valor eius abicitur"
+help = "voca eam, valorem eius liga, aut remove; ad lineam scribendam adhibe `console.print(\"…\")` aut `console.out ⇇ \"…\\n\"`"
 
 [diagnostics.ERR001]
 message = "tabula non inventa"

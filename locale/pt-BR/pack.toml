@@ -7306,7 +7306,7 @@ help = "escreva `i32` (ou outra largura inteira explícita)"
 
 [diagnostics.W0064]
 message = "esta forma de E/S está obsoleta"
-help = "use `console.out`, `console.err` ou `console.read_line()` em vez disso"
+help = "use `console.print(\"…\")`, `console.warn_line(\"…\")` ou `console.read_line()` (`norma:console`) em vez disso"
 
 [diagnostics.W0065]
 message = "prefira `≡` quando os tipos de ambos os operandos já coincidirem"

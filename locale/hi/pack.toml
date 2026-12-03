@@ -7133,7 +7133,7 @@ help = "`i32` (या कोई अन्य स्पष्ट पूर्ण�
 
 [diagnostics.W0064]
 message = "यह I/O रूप अप्रचलित है"
-help = "इसके बजाय `console.out`, `console.err`, या `console.read_line()` का उपयोग करें"
+help = "इसके बजाय `console.print(\"…\")`, `console.warn_line(\"…\")`, या `console.read_line()` (`norma:console`) का उपयोग करें"
 
 [diagnostics.W0065]
 message = "जब दोनों ऑपरेंड प्रकार पहले से मेल खाते हों तो `≡` को प्राथमिकता दें"

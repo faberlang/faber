@@ -7133,7 +7133,7 @@ help = "viết `i32` (hoặc một độ rộng số nguyên tường minh khác
 
 [diagnostics.W0064]
 message = "dạng vào/ra này đã lỗi thời"
-help = "dùng `console.out`, `console.err`, hoặc `console.read_line()` thay thế"
+help = "dùng `console.print(\"…\")`, `console.warn_line(\"…\")`, hoặc `console.read_line()` (`norma:console`) thay thế"
 
 [diagnostics.W0065]
 message = "nên dùng `≡` khi kiểu của cả hai toán hạng đã khớp nhau"

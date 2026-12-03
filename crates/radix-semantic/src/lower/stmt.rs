@@ -2593,8 +2593,12 @@ impl Lowerer<'_> {
     fn lower_scribe(&mut self, stmt: &radix_syntax::OutputStmt) -> HirStatementKind {
         let span = self.current_span;
         let replacement = match stmt.kind {
-            radix_syntax::OutputKind::Print | radix_syntax::OutputKind::Write => "console.out",
-            radix_syntax::OutputKind::Debug | radix_syntax::OutputKind::Warn => "console.err",
+            // Name a call that writes one line: `console.out` alone is a sink
+            // value, and `console.out "text"` is two discarded expressions.
+            radix_syntax::OutputKind::Print | radix_syntax::OutputKind::Write => "console.print(…)",
+            radix_syntax::OutputKind::Debug | radix_syntax::OutputKind::Warn => {
+                "console.warn_line(…)"
+            }
         };
         self.push_error(
             radix_diagnostics::DiagnosticId::IoFormDeprecated,

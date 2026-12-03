@@ -7306,7 +7306,7 @@ help = "écrivez `i32` (ou une autre largeur d'entier explicite)"
 
 [diagnostics.W0064]
 message = "cette forme d'E/S est dépréciée"
-help = "utilisez plutôt `console.out`, `console.err` ou `console.read_line()`"
+help = "utilisez plutôt `console.print(\"…\")`, `console.warn_line(\"…\")` ou `console.read_line()` (`norma:console`)"
 
 [diagnostics.W0065]
 message = "préférez `≡` lorsque les types des deux opérandes correspondent déjà"

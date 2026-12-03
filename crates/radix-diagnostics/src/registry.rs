@@ -2081,6 +2081,7 @@ define_diagnostic_registry! {
     (KernelUntypedIntLiteral, "W0063", Warning),
     (IoFormDeprecated, "W0064", Warning),
     (RedundantValueEquality, "W0065", Warning),
+    (DiscardedPureExpression, "W0066", Warning),
 }
 
 impl DiagnosticId {

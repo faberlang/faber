@@ -7306,7 +7306,7 @@ help = "schreibe `i32` (oder eine andere explizite Ganzzahlbreite)"
 
 [diagnostics.W0064]
 message = "diese E/A-Form ist veraltet"
-help = "verwende stattdessen `console.out`, `console.err` oder `console.read_line()`"
+help = "verwende stattdessen `console.print(\"…\")`, `console.warn_line(\"…\")` oder `console.read_line()` (`norma:console`)"
 
 [diagnostics.W0065]
 message = "bevorzuge `≡`, wenn beide Operandentypen bereits übereinstimmen"

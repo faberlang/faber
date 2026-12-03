@@ -7306,7 +7306,7 @@ help = "напишите `i32` (или другую явную целочисл�
 
 [diagnostics.W0064]
 message = "эта форма ввода-вывода устарела"
-help = "используйте вместо этого `console.out`, `console.err` или `console.read_line()`"
+help = "используйте вместо этого `console.print(\"…\")`, `console.warn_line(\"…\")` или `console.read_line()` (`norma:console`)"
 
 [diagnostics.W0065]
 message = "предпочитайте `≡`, когда типы обоих операндов уже совпадают"

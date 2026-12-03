@@ -134,6 +134,7 @@ pub(crate) const WARNING_KINDS: &[WarningKind] = &[
     WarningKind::BatchHostSync,
     WarningKind::NucleumUntypedIntLiteral,
     WarningKind::RedundantValueEquality,
+    WarningKind::DiscardedPureExpression,
     WarningKind::IoFormDeprecated,
     WarningKind::DeprecatedSpelling,
     WarningKind::DeprecatedApiUse,
@@ -2073,11 +2074,19 @@ fn warning_spec(kind: WarningKind) -> DiagnosticSpec {
         },
         WarningKind::IoFormDeprecated => DiagnosticSpec {
             code: "WARN041",
-            help: Some("use `console.out`, `console.err`, or `console.read_line()` instead"),
+            help: Some(
+                "use `console.print(\"…\")`, `console.warn_line(\"…\")`, or `console.read_line()` from `norma:console` instead",
+            ),
         },
         WarningKind::NucleumUntypedIntLiteral => DiagnosticSpec {
             code: "WARN040",
             help: Some("write `i32` (or another explicit integer width)"),
+        },
+        WarningKind::DiscardedPureExpression => DiagnosticSpec {
+            code: "WARN045",
+            help: Some(
+                "call it, bind its value, or remove it; to write a line use `console.print(\"…\")` or `console.out ⇇ \"…\\n\"`",
+            ),
         },
         WarningKind::RedundantValueEquality => DiagnosticSpec {
             code: "WARN042",

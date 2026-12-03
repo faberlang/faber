@@ -4,10 +4,10 @@ use crate::{SemanticErrorKind, WarningKind};
 #[test]
 fn io_form_deprecated_warning_identity_and_replacement() {
     for (statement, replacement) in [
-        ("nota 1, 2", "console.out"),
-        ("scribe 1", "console.out"),
-        ("mone 1", "console.err"),
-        ("vide 1", "console.err"),
+        ("nota 1, 2", "console.print(…)"),
+        ("scribe 1", "console.print(…)"),
+        ("mone 1", "console.warn_line(…)"),
+        ("vide 1", "console.warn_line(…)"),
         ("sit _ x ← lege lineam", "console.read_line()"),
     ] {
         let source = format!("incipit {{ {statement} }}");
@@ -86,10 +86,10 @@ fn repeated_io_forms_each_report_their_own_replacement() {
     assert_eq!(
         replacements,
         [
-            "console.out",
-            "console.out",
-            "console.err",
-            "console.err",
+            "console.print(…)",
+            "console.print(…)",
+            "console.warn_line(…)",
+            "console.warn_line(…)",
             "console.read_line()"
         ]
     );
@@ -211,10 +211,10 @@ fn io_form_deprecated_replacements_in_each_locale() {
             .collect();
         assert_eq!(warnings.len(), 5, "{locale}");
         for (warning, expected) in warnings.iter().zip([
-            "console.out",
-            "console.out",
-            "console.err",
-            "console.err",
+            "console.print(…)",
+            "console.print(…)",
+            "console.warn_line(…)",
+            "console.warn_line(…)",
             "console.read_line()",
         ]) {
             assert_eq!(
@@ -249,7 +249,7 @@ fn io_form_deprecated_warning_with_local_console_binding() {
                 .as_str()
         })
         .collect();
-    assert_eq!(replacements, ["console.out", "console.read_line()"]);
+    assert_eq!(replacements, ["console.print(…)", "console.read_line()"]);
 }
 
 #[test]

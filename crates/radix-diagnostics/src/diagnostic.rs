@@ -371,6 +371,9 @@ pub enum WarningKind {
     IoFormDeprecated,
     /// `≅` / `≇` was used where both operands already share the same concrete type.
     RedundantValueEquality,
+    /// A non-final block statement is a literal or a plain member path whose
+    /// value is discarded without effect (for example `console.out "text"`).
+    DiscardedPureExpression,
     /// A deprecated or retired reader-locale spelling (keyword, type, intrinsic, or library member).
     DeprecatedSpelling,
     /// Use of a declaration marked with `@ faber deprecated` (`@ faber obsoletum`).

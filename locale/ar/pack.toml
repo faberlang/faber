@@ -7133,7 +7133,7 @@ help = "اكتب `i32` (أو عرضًا صحيحًا صريحًا آخر)"
 
 [diagnostics.W0064]
 message = "صيغة الإدخال والإخراج هذه مهجورة"
-help = "استخدم `console.out` أو `console.err` أو `console.read_line()` بدلًا منها"
+help = "استخدم `console.print(\"…\")` أو `console.warn_line(\"…\")` أو `console.read_line()` (`norma:console`) بدلًا منها"
 
 [diagnostics.W0065]
 message = "فضّل `≡` عندما يكون نوعا المعاملين متطابقين بالفعل"

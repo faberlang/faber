@@ -8127,11 +8127,15 @@ help = "write `i32` (or another explicit integer width)"
 
 [diagnostics.W0064]
 message = "this I/O form is deprecated"
-help = "use `console.out`, `console.err`, or `console.read_line()` instead"
+help = "use `console.print(\"…\")`, `console.warn_line(\"…\")`, or `console.read_line()` from `norma:console` instead"
 
 [diagnostics.W0065]
 message = "prefer `≡` when both operand types already match"
 help = "use `≡` / `≢` when both operands already have the same concrete type"
+
+[diagnostics.W0066]
+message = "this statement has no effect; its value is discarded"
+help = "call it, bind its value, or remove it; to write a line use `console.print(\"…\")` or `console.out ⇇ \"…\\n\"`"
 
 # MIR-lowering refusal row. An issue'd PKG001 diagnostic renders its message
 # only through its own issue row, so a refusal whose message the corpus oracle

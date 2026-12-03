@@ -263,6 +263,7 @@ fn warning_codes_are_stable() {
         (WarningKind::NarrowingAnnotationGuard, "WARN039"),
         (WarningKind::NucleumUntypedIntLiteral, "WARN040"),
         (WarningKind::IoFormDeprecated, "WARN041"),
+        (WarningKind::DiscardedPureExpression, "WARN045"),
     ];
     for (kind, expected_code) in &cases {
         let spec = semantic_spec(SemanticErrorKind::Warning(*kind));

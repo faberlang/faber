@@ -1505,7 +1505,11 @@ impl<'a> Lowerer<'a> {
         let mut stmts = Vec::new();
         self.push_scope();
 
-        for stmt in &block.statements {
+        let last = block.statements.len().saturating_sub(1);
+        for (index, stmt) in block.statements.iter().enumerate() {
+            if index < last {
+                self.warn_discarded_pure_expression(stmt);
+            }
             let lowered = stmt::lower_stmt_expanded(self, stmt);
             self.attach_stmt_trivia(stmt, &lowered);
             stmts.extend(lowered);
@@ -1522,9 +1526,50 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// Warn when a non-final block statement is a literal or a plain member
+    /// path (`console.out`): evaluating it has no effect and its value is
+    /// dropped. Block statements need no separator, so `console.out "hi"`
+    /// parses as two such statements and would otherwise check clean and do
+    /// nothing (#8596). The final statement is skipped because expression
+    /// lowering may still take it as the block's tail value; bare names are
+    /// skipped as well.
+    fn warn_discarded_pure_expression(&mut self, stmt: &radix_syntax::Stmt) {
+        let radix_syntax::StmtKind::Expr(expr_stmt) = &stmt.kind else {
+            return;
+        };
+        if !is_pure_discarded_expr(&expr_stmt.expr) {
+            return;
+        }
+        self.push_error(
+            DiagnosticId::DiscardedPureExpression,
+            SemanticErrorKind::Warning(crate::WarningKind::DiscardedPureExpression),
+            Vec::new(),
+            expr_stmt.expr.span,
+        );
+    }
+
     /// Forwarder for sibling modules: expression lowering lives in `expr`.
     fn lower_expr(&mut self, expr: &radix_syntax::Expr) -> HirExpression {
         expr::lower_expr(self, expr)
+    }
+}
+
+/// A literal, or a member path rooted at a name (`a.b`, `a.b.c`), whose
+/// evaluation as a statement has no effect. Calls, operators, assignments and
+/// every other form may act, so they never qualify.
+fn is_pure_discarded_expr(expr: &radix_syntax::Expr) -> bool {
+    match &expr.kind {
+        radix_syntax::ExprKind::Literal(_) => true,
+        radix_syntax::ExprKind::Member(member) => is_member_path(&member.object),
+        _ => false,
+    }
+}
+
+fn is_member_path(expr: &radix_syntax::Expr) -> bool {
+    match &expr.kind {
+        radix_syntax::ExprKind::Ident(_) => true,
+        radix_syntax::ExprKind::Member(member) => is_member_path(&member.object),
+        _ => false,
     }
 }
 
@@ -1821,6 +1866,9 @@ mod signed_pattern_test;
 #[path = "pattern_import_test.rs"]
 mod pattern_import_test;
 
+#[cfg(test)]
+#[path = "discarded_pure_expression_test.rs"]
+mod discarded_pure_expression_test;
 #[cfg(test)]
 #[path = "import_clause_retired_test.rs"]
 mod import_clause_retired_test;

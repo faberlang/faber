@@ -7133,7 +7133,7 @@ help = "请写出 `i32`（或其他显式整数位宽）"
 
 [diagnostics.W0064]
 message = "此 I/O 形式已弃用"
-help = "请改用 `console.out`、`console.err` 或 `console.read_line()`"
+help = "请改用 `console.print(\"…\")`、`console.warn_line(\"…\")` 或 `console.read_line()` (`norma:console`)"
 
 [diagnostics.W0065]
 message = "当两个操作数类型已经匹配时，建议优先使用 `≡`"

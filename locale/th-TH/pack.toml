@@ -7133,7 +7133,7 @@ help = "เขียน `i32` (หรือความกว้างจำน�
 
 [diagnostics.W0064]
 message = "รูปแบบ I/O นี้เลิกใช้แล้ว"
-help = "ใช้ `console.out`, `console.err` หรือ `console.read_line()` แทน"
+help = "ใช้ `console.print(\"…\")`, `console.warn_line(\"…\")` หรือ `console.read_line()` (`norma:console`) แทน"
 
 [diagnostics.W0065]
 message = "ควรใช้ `≡` เมื่อชนิดของตัวถูกดำเนินการทั้งสองตรงกันอยู่แล้ว"

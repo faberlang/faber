@@ -1275,3 +1275,54 @@ test "private reach is refused" {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// #8596: with the real `norma:console`, `console.out "hi"` (a sink value and
+/// a string, two statements that write nothing) checks with W0066, while the
+/// forms W0064 recommends check clean.
+#[test]
+fn discarded_console_out_text_warns_with_real_norma_console() {
+    let seams = crate::test_support::test_mir_seams();
+    let library_home = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let analyze = |label: &str, body: &str| {
+        let dir = temp_root(label);
+        fs::write(
+            dir.join("main.fab"),
+            format!(
+                "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"norma:console\"\n\nmain {{\n    {body}\n}}\n"
+            ),
+        )
+        .expect("write entry");
+        let config = Config::default()
+            .with_target((seams.executed_lane_target)(&Config::default(), &dir).unwrap())
+            .with_library_home(library_home.clone());
+        analyze_package(&config, &dir, &seams.analysis)
+            .unwrap_or_else(|diagnostics| panic!("{body}: {diagnostics:?}"))
+            .diagnostics
+    };
+    let discarded = |diagnostics: &[Diagnostic]| {
+        diagnostics
+            .iter()
+            .filter(|d| d.diagnostic_id == Some(DiagnosticId::DiscardedPureExpression))
+            .count()
+    };
+
+    let diagnostics = analyze("console-out-text", "console.out \"hi\"");
+    assert!(
+        !diagnostics.iter().any(Diagnostic::is_error),
+        "{diagnostics:?}"
+    );
+    assert_eq!(discarded(&diagnostics), 1, "{diagnostics:?}");
+
+    for (label, body) in [
+        ("console-print", "console.print(\"hi\")"),
+        ("console-out-sink", "console.out ⇇ \"hi\\n\""),
+        ("console-warn-line", "console.warn_line(\"hi\")"),
+    ] {
+        let diagnostics = analyze(label, body);
+        assert!(
+            !diagnostics.iter().any(Diagnostic::is_error),
+            "{body}: {diagnostics:?}"
+        );
+        assert_eq!(discarded(&diagnostics), 0, "{body}: {diagnostics:?}");
+    }
+}
