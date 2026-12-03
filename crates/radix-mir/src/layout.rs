@@ -272,6 +272,80 @@ pub struct MirDeviceViewLayout {
     pub length: Option<u64>,
 }
 
+/// Static element-addressing facts for a tensor view. This is a lowering
+/// building block; it is not attached to MIR values or a wire format yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MirStridedView {
+    dims: Vec<u64>,
+    strides: Vec<u64>,
+    offset: u64,
+}
+
+impl MirStridedView {
+    /// Construct a view when shape and element-stride ranks agree.
+    #[must_use]
+    pub fn new(dims: Vec<u64>, strides: Vec<u64>, offset: u64) -> Option<Self> {
+        (dims.len() == strides.len()).then_some(Self {
+            dims,
+            strides,
+            offset,
+        })
+    }
+
+    /// Logical extents in view-axis order.
+    #[must_use]
+    pub fn dims(&self) -> &[u64] {
+        &self.dims
+    }
+
+    /// Element strides in view-axis order.
+    #[must_use]
+    pub fn strides(&self) -> &[u64] {
+        &self.strides
+    }
+
+    /// Base offset in elements from the backing store.
+    #[must_use]
+    pub fn offset(&self) -> u64 {
+        self.offset
+    }
+
+    /// Reorder logical axes without changing the backing storage or offset.
+    #[must_use]
+    pub fn permute(&self, permutation: &crate::MirTensorPermute) -> Option<Self> {
+        if permutation.rank() != self.dims.len() {
+            return None;
+        }
+        let axes = permutation.as_slice();
+        Some(Self {
+            dims: axes.iter().map(|&axis| self.dims[axis as usize]).collect(),
+            strides: axes
+                .iter()
+                .map(|&axis| self.strides[axis as usize])
+                .collect(),
+            offset: self.offset,
+        })
+    }
+
+    /// Return the element offset for an in-bounds logical coordinate, refusing
+    /// rank mismatches, out-of-bounds coordinates, and arithmetic overflow.
+    #[must_use]
+    pub fn element_offset(&self, indices: &[u64]) -> Option<u64> {
+        if indices.len() != self.dims.len() {
+            return None;
+        }
+        indices.iter().zip(&self.dims).zip(&self.strides).try_fold(
+            self.offset,
+            |offset, ((&index, &dim), &stride)| {
+                if index >= dim {
+                    return None;
+                }
+                offset.checked_add(index.checked_mul(stride)?)
+            },
+        )
+    }
+}
+
 /// The backing store a view reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MirTensorStorageLayout {

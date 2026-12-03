@@ -216,9 +216,9 @@ pub use layout::{
     MirAggregateCarrier, MirAggregateFamily, MirAggregateLayout, MirAtomicLayout,
     MirDeviceMatrixLayout, MirDeviceVectorLayout, MirDeviceViewElement, MirDeviceViewLayout,
     MirLayout, MirLayoutError, MirLayoutKind, MirLayoutTable, MirPackedBitOrder,
-    MirPackedNumericFormat, MirPackedNumericLayout, MirScalarLayout, MirTensorLocusLayout,
-    MirTensorStorageLayout, MirTensorStrideLayout, MirTensorViewLayout, non_native_int_carrier,
-    non_native_int_element_width, non_native_int_width,
+    MirPackedNumericFormat, MirPackedNumericLayout, MirScalarLayout, MirStridedView,
+    MirTensorLocusLayout, MirTensorStorageLayout, MirTensorStrideLayout, MirTensorViewLayout,
+    non_native_int_carrier, non_native_int_element_width, non_native_int_width,
 };
 // Naming ledger shared by the text emitters.
 pub use names::{

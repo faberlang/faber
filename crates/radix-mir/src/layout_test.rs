@@ -1064,3 +1064,42 @@ fn record_element_tensor_resolves_device_view_with_record_element() {
     assert_eq!(view.element.scalar(), None);
     assert_eq!(view.rank, 1);
 }
+
+#[test]
+fn strided_view_composes_permutations_and_checks_addresses() {
+    use crate::{MirStridedView, MirTensorPermute};
+    let view = MirStridedView::new(vec![2, 3, 4], vec![12, 4, 1], 5).unwrap();
+    let first = MirTensorPermute::from_usizes(&[1, 2, 0]).unwrap();
+    let second = MirTensorPermute::from_usizes(&[2, 0, 1]).unwrap();
+    let transposed = view.permute(&first).unwrap();
+    assert_eq!(transposed.dims(), &[3, 4, 2]);
+    assert_eq!(transposed.strides(), &[4, 1, 12]);
+    assert_eq!(transposed.offset(), 5);
+    assert_eq!(transposed.element_offset(&[2, 3, 1]), Some(28));
+    assert_eq!(transposed.element_offset(&[3, 0, 0]), None);
+    assert_eq!(transposed.element_offset(&[0, 0]), None);
+    assert_eq!(transposed.permute(&second).unwrap(), view);
+    assert!(
+        view.permute(&MirTensorPermute::from_usizes(&[1, 0]).unwrap())
+            .is_none()
+    );
+    assert!(MirStridedView::new(vec![2], vec![], 0).is_none());
+    assert_eq!(
+        MirStridedView::new(vec![0], vec![1], 0)
+            .unwrap()
+            .element_offset(&[0]),
+        None
+    );
+    assert_eq!(
+        MirStridedView::new(vec![2], vec![u64::MAX], 1)
+            .unwrap()
+            .element_offset(&[1]),
+        None
+    );
+    assert_eq!(
+        MirStridedView::new(vec![3], vec![u64::MAX], 0)
+            .unwrap()
+            .element_offset(&[2]),
+        None
+    );
+}
