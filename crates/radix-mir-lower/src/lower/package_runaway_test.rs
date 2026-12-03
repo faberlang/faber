@@ -300,8 +300,7 @@ fn tensor_permute_axis_correspondence_survives_package_specialization() {
     );
 }
 
-/// A source-less helper's deferred rope site resolves from its parent instance's policy
-/// bindings when package instantiation clones it.
+/// Source-less helper policy sites resolve from the parent instance when cloned.
 #[test]
 fn synthetic_helper_tensor_policy_resolves_from_parent_bindings() {
     use radix_mir::{
@@ -309,102 +308,123 @@ fn synthetic_helper_tensor_policy_resolves_from_parent_bindings() {
         MirTerminator,
     };
 
-    let mut types = TypeTable::new();
-    let mut interner = Interner::new();
-    let layout = interner.intern("Layout");
-    let half = interner.intern("half");
-    let span = Span::default();
-    let unit_ty = types.primitive(Primitive::Void);
-    let value_ty = MirType::semantic(unit_ty);
-    let destination = MirTempId(0);
-    let helper = MirFunction {
-        id: MirFunctionId(1),
-        source: None,
-        name: None,
-        params: vec![],
-        locals: vec![],
-        temps: vec![MirTemp { id: destination, ty: value_ty, span }],
-        blocks: vec![MirBlock {
-            id: MirBlockId(0),
-            span,
-            statements: vec![MirStatement {
-                kind: MirStatementKind::RuntimeCall {
-                    destination: Some(MirPlace::temp(destination)),
-                    call: MirRuntimeCall {
-                        intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorRope),
-                        args: vec![],
-                        return_ty: value_ty,
-                    },
-                },
+    for (word, policy_op, placeholder, expected) in [
+        (
+            "half",
+            MirTensorPolicyOp::RopeLayout,
+            MirCollectionOp::TensorRope,
+            MirCollectionOp::TensorRopeHalf,
+        ),
+        (
+            "full",
+            MirTensorPolicyOp::SoftmaxMask,
+            MirCollectionOp::TensorSoftmax,
+            MirCollectionOp::TensorSoftmax,
+        ),
+        (
+            "causal",
+            MirTensorPolicyOp::SoftmaxMask,
+            MirCollectionOp::TensorSoftmax,
+            MirCollectionOp::TensorCausalMaskedSoftmax,
+        ),
+    ] {
+        let mut types = TypeTable::new();
+        let mut interner = Interner::new();
+        let layout = interner.intern("Layout");
+        let policy = interner.intern(word);
+        let span = Span::default();
+        let unit_ty = types.primitive(Primitive::Void);
+        let value_ty = MirType::semantic(unit_ty);
+        let destination = MirTempId(0);
+        let helper = MirFunction {
+            id: MirFunctionId(1),
+            source: None,
+            name: None,
+            params: vec![],
+            locals: vec![],
+            temps: vec![MirTemp { id: destination, ty: value_ty, span }],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
                 span,
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::temp(destination)),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Collection(placeholder),
+                            args: vec![],
+                            return_ty: value_ty,
+                        },
+                    },
+                    span,
+                }],
+                terminator: MirTerminator { kind: MirTerminatorKind::Return(None), span },
             }],
-            terminator: MirTerminator { kind: MirTerminatorKind::Return(None), span },
-        }],
-        return_ty: value_ty,
-        error_ty: None,
-        is_async: false,
-        is_generator: false,
-        shader_stage: None,
-        span,
-    };
-    let helper_id = helper.id;
-    let mut state = PackageInstantiate {
-        types: &mut types,
-        type_index: ExistingTypeIndex::default(),
-        interner: &interner,
-        struct_metadata: None,
-        templates: Default::default(),
-        synthetic_templates: FxHashMap::from_iter([(helper_id, helper)]),
-        prelaunch_templates: Default::default(),
-        template_prelaunch_by_source: Default::default(),
-        instantiated_prelaunches: Default::default(),
-        generic_params: Default::default(),
-        tensor_limes_templates: Default::default(),
-        sort_direction_templates: vec![],
-        tensor_policy_templates: vec![],
-        tensor_policy_helper_templates: vec![MirTensorPolicyHelperTemplate {
-            helper: helper_id,
-            destination,
-            policy_param: layout,
-            op: MirTensorPolicyOp::RopeLayout,
-        }],
-        tensor_edge_policy_providers: vec![],
-        function_ids_by_source: Default::default(),
-        require_tensor_edge_resolution: false,
-        instance_index: Default::default(),
-        new_instance_count: 0,
-        monomorphizations: vec![],
-        next_id: MirFunctionId(2),
-        errors: vec![],
-        created: vec![],
-        imported_devices: ImportedDeviceIndex::from_routes([]),
-        device_registrations: vec![],
-        registered_device_keys: Default::default(),
-    };
-    let mut policy_bindings = MirPolicyBindings::default();
-    policy_bindings.insert(layout, half);
-    let mut callee = MirCallee::Function(helper_id);
-    let mut specialized = FxHashMap::default();
-    assert!(state.specialize_synthetic_callee(
-        &mut callee,
-        &MirGenericBindings::default(),
-        &policy_bindings,
-        span,
-        &mut specialized,
-    ));
-    assert!(state.errors.is_empty(), "unexpected errors: {:?}", state.errors);
-    let clone = state.created.first().expect("one cloned helper");
-    let op = clone
-        .blocks
-        .iter()
-        .flat_map(|block| &block.statements)
-        .find_map(|statement| match &statement.kind {
-            MirStatementKind::RuntimeCall { call, .. } => match call.intrinsic {
-                MirIntrinsic::Collection(op) => Some(op),
+            return_ty: value_ty,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span,
+        };
+        let helper_id = helper.id;
+        let mut state = PackageInstantiate {
+            types: &mut types,
+            type_index: ExistingTypeIndex::default(),
+            interner: &interner,
+            struct_metadata: None,
+            templates: Default::default(),
+            synthetic_templates: FxHashMap::from_iter([(helper_id, helper)]),
+            prelaunch_templates: Default::default(),
+            template_prelaunch_by_source: Default::default(),
+            instantiated_prelaunches: Default::default(),
+            generic_params: Default::default(),
+            tensor_limes_templates: Default::default(),
+            sort_direction_templates: vec![],
+            tensor_policy_templates: vec![],
+            tensor_policy_helper_templates: vec![MirTensorPolicyHelperTemplate {
+                helper: helper_id,
+                destination,
+                policy_param: layout,
+                op: policy_op,
+            }],
+            tensor_edge_policy_providers: vec![],
+            function_ids_by_source: Default::default(),
+            require_tensor_edge_resolution: false,
+            instance_index: Default::default(),
+            new_instance_count: 0,
+            monomorphizations: vec![],
+            next_id: MirFunctionId(2),
+            errors: vec![],
+            created: vec![],
+            imported_devices: ImportedDeviceIndex::from_routes([]),
+            device_registrations: vec![],
+            registered_device_keys: Default::default(),
+        };
+        let mut policy_bindings = MirPolicyBindings::default();
+        policy_bindings.insert(layout, policy);
+        let mut callee = MirCallee::Function(helper_id);
+        let mut specialized = FxHashMap::default();
+        assert!(state.specialize_synthetic_callee(
+            &mut callee,
+            &MirGenericBindings::default(),
+            &policy_bindings,
+            span,
+            &mut specialized,
+        ));
+        assert!(state.errors.is_empty(), "unexpected errors: {:?}", state.errors);
+        let clone = state.created.first().expect("one cloned helper");
+        let op = clone
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .find_map(|statement| match &statement.kind {
+                MirStatementKind::RuntimeCall { call, .. } => match call.intrinsic {
+                    MirIntrinsic::Collection(op) => Some(op),
+                    _ => None,
+                },
                 _ => None,
-            },
-            _ => None,
-        })
-        .expect("helper keeps its collection call");
-    assert_eq!(op, MirCollectionOp::TensorRopeHalf);
+            })
+            .expect("helper keeps its collection call");
+        assert_eq!(op, expected, "policy {word}");
+    }
 }
