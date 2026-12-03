@@ -44,7 +44,6 @@ fn every_host_fallback_has_a_distinct_one_line_detail() {
         HostFallback::KernelHostDeclined("provider call Y".to_owned()),
         HostFallback::Unrequested,
         HostFallback::Script,
-        HostFallback::FmirImage,
     ];
     let details: Vec<String> = reasons.iter().map(HostFallback::detail).collect();
     for detail in &details {
@@ -70,7 +69,6 @@ fn every_host_route_to_the_interpreter_is_refused_with_reference_guidance() {
         HostFallback::KernelHostDeclined("unsupported host call".to_owned()),
         HostFallback::Unrequested,
         HostFallback::Script,
-        HostFallback::FmirImage,
     ] {
         let refusal = host_interpreter_diagnostic(&reason);
         assert_eq!(refusal.severity, Severity::Error);

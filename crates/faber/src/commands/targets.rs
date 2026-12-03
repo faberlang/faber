@@ -182,7 +182,7 @@ fn faber_surface_capabilities(
             build: true,
             run: false,
             package: true,
-            note: "faber package MIR image target: `faber build --target fmir`; `faber run` refuses the image, the hidden `faber __fmir-run` executes it",
+            note: "faber package MIR image target: `faber build --target fmir`; `faber run` refuses the image",
         },
         _ => capabilities,
     }

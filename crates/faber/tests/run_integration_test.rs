@@ -445,9 +445,9 @@ fn run_refuses_built_fmir_images_by_name() {
     let package = write_basic_package("run-fmir-image", "main { print \"hi\" }");
     let package_arg = package.to_str().expect("utf8 package path");
 
-    for (target, image, runner_hint) in [
-        ("fmir", "target/faber-mir/image.fmir", true),
-        ("fmir-text", "target/faber-mir/image.fmir.txt", false),
+    for (target, image) in [
+        ("fmir", "target/faber-mir/image.fmir"),
+        ("fmir-text", "target/faber-mir/image.fmir.txt"),
     ] {
         let (_, stderr, ok) = run_faber(&["build", "--target", target, package_arg]);
         assert!(ok, "{target} build failed:\n{stderr}");
@@ -462,10 +462,9 @@ fn run_refuses_built_fmir_images_by_name() {
             stderr.contains("not a runnable input for `faber run`"),
             "expected the refusal message, got:\n{stderr}"
         );
-        assert_eq!(
-            stderr.contains("faber __fmir-run"),
-            runner_hint,
-            "image-runner hint mismatch for {target}:\n{stderr}"
+        assert!(
+            !stderr.contains("__fmir-run"),
+            "removed image-runner hint for {target}:\n{stderr}"
         );
         assert!(
             !stderr.contains("UTF-8"),

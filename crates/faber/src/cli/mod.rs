@@ -500,10 +500,6 @@ pub enum Command {
     /// Run test cases on the Cranelift JIT (no Cargo / rustc on the package)
     Test(TestArgs),
 
-    /// Internal FMIR image runner used by generated executable bundles
-    #[command(name = "__fmir-run", hide = true)]
-    FmirRun(FmirRunArgs),
-
     /// Hidden compiler and runtime inspection commands.
     #[command(hide = true)]
     Debug(DebugArgs),
@@ -1757,26 +1753,6 @@ pub struct WorkerArgs {
     /// Worker membership, device budgets and mutual TLS identity
     #[arg(long, value_name = "FILE")]
     pub config: PathBuf,
-}
-
-/// Arguments for the hidden FMIR image runner, not the source `run` command.
-///
-/// The handler loads an image and its execution context before running it; a parsed path is not
-/// proof of a valid image or available device. No source compilation is requested by this record.
-#[derive(clap::Args, Debug)]
-pub struct FmirRunArgs {
-    /// FMIR image path to execute.
-    pub image: PathBuf,
-
-    /// Device selection override for the image-runner route. When
-    /// omitted, the image's declared `device.selection` wins; otherwise
-    /// `auto` applies.
-    #[arg(long = "device", value_enum, value_name = "DEVICE")]
-    pub device: Option<DeviceChoice>,
-
-    /// Arguments passed to the FMIR program.
-    #[arg(allow_hyphen_values = true, last = true)]
-    pub args: Vec<String>,
 }
 
 /// Arguments for `faber test`, whose handler runs each selected case on the Cranelift JIT.

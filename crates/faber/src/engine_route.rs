@@ -71,8 +71,6 @@ pub enum HostFallback {
     Unrequested,
     /// `faber -c` and `faber repl` evaluate source on the MIR interpreter.
     Script,
-    /// A built FMIR image runs on the MIR interpreter.
-    FmirImage,
 }
 
 impl HostFallback {
@@ -110,7 +108,6 @@ impl HostFallback {
                     .to_owned()
             }
             Self::Script => "command strings and the REPL run on the MIR interpreter".to_owned(),
-            Self::FmirImage => "FMIR images run on the MIR interpreter".to_owned(),
         }
     }
 }

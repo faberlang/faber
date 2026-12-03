@@ -286,8 +286,8 @@ fn cli_parses_test_filter_long_flag() {
 }
 
 #[test]
-fn cli_parses_hidden_fmir_run_with_forwarded_args() {
-    let cli = Cli::try_parse_from([
+fn cli_rejects_the_removed_fmir_run_subcommand() {
+    let error = Cli::try_parse_from([
         "faber",
         "__fmir-run",
         "target/faber-mir/exe/run",
@@ -295,15 +295,8 @@ fn cli_parses_hidden_fmir_run_with_forwarded_args() {
         "--flag",
         "value",
     ])
-    .expect("parse hidden fmir runner");
-    let Some(crate::cli::Command::FmirRun(args)) = cli.command else {
-        panic!("expected hidden fmir runner subcommand");
-    };
-    assert_eq!(
-        args.image,
-        std::path::PathBuf::from("target/faber-mir/exe/run")
-    );
-    assert_eq!(args.args, vec!["--flag".to_owned(), "value".to_owned()]);
+    .expect_err("the hidden fmir runner is gone");
+    assert_eq!(error.kind(), clap::error::ErrorKind::UnknownArgument);
 }
 
 #[test]
@@ -2239,14 +2232,14 @@ fn device_eligibility_json_cli_accepts_device_and_preserves_air_exclusion() {
 }
 
 #[test]
-fn device_eligibility_compiled_image_runner_rejects_compilation_mode_override() {
+fn device_eligibility_removed_image_runner_is_rejected() {
     let error = Cli::try_parse_from([
         "faber",
         "__fmir-run",
         "program.fmir",
         "--device-mode=eligible",
     ])
-    .expect_err("a compiled image keeps its embedded admission policy");
+    .expect_err("the hidden fmir runner is gone");
     assert_eq!(error.kind(), clap::error::ErrorKind::UnknownArgument);
 }
 

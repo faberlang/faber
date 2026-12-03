@@ -153,7 +153,7 @@ use perf::cmd_perf;
 #[cfg(feature = "run")]
 use run::cmd_run;
 #[cfg(feature = "interpreter")]
-use run::{cmd_eval, cmd_fmir_run_image, cmd_repl};
+use run::{cmd_eval, cmd_repl};
 use source::read_source;
 use targets::cmd_targets;
 #[cfg(feature = "run")]
@@ -622,10 +622,6 @@ fn dispatch(command: Command) {
         }
         #[cfg(not(feature = "device-runtime"))]
         Command::Worker(_) => exit_device_runtime_feature_unavailable("worker"),
-        #[cfg(feature = "interpreter")]
-        Command::FmirRun(args) => cmd_fmir_run_image(args),
-        #[cfg(not(feature = "interpreter"))]
-        Command::FmirRun(_) => exit_interpreter_feature_unavailable("__fmir-run"),
         #[cfg(feature = "interpreter")]
         Command::Repl(args) => cmd_repl(args),
         #[cfg(not(feature = "interpreter"))]

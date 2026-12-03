@@ -33,12 +33,11 @@
 //! Diagnostics go to stderr and failures generally exit through `faber_cli::exit_status`. Reporting
 //! statistics is diagnostic measurement, not a performance guarantee. Archive guards need explicit
 //! drops before process exit; some early/fatal paths bypass cleanup. `crate::script` owns
-//! interpreted exit/abort trapping and always serves `-c` and the REPL. Built images instead enter
-//! through `cmd_fmir_run_image` and the package image services.
+//! interpreted exit/abort trapping and always serves `-c` and the REPL; built images are refused.
 
-use crate::cli::RunArgs;
 #[cfg(feature = "interpreter")]
-use crate::cli::{FmirRunArgs, ReplArgs};
+use crate::cli::ReplArgs;
+use crate::cli::RunArgs;
 #[cfg(feature = "interpreter")]
 use crate::script::{
     interpret_source, interpret_source_or_exit, print_run_source_error, raw_exit_code,
@@ -778,8 +777,8 @@ fn enable_device_counter_report(debug: bool) {
 /// Return source-run refusal guidance for existing files ending in `.fmir` or `.fmir.txt`.
 ///
 /// This is a case-sensitive name check, not an image parser. `None` means the path is not a file,
-/// has no UTF-8 filename, or has neither suffix; it does not prove runnable source. Binary images
-/// name the hidden `faber __fmir-run` loader, while text images only recommend running source.
+/// has no UTF-8 filename, or has neither suffix; it does not prove runnable source. Both image
+/// forms recommend running the package source instead.
 pub(super) fn fmir_image_input_error(path: &Path) -> Option<String> {
     if !path.is_file() {
         return None;
@@ -788,7 +787,7 @@ pub(super) fn fmir_image_input_error(path: &Path) -> Option<String> {
     let shown = path.display();
     if name.ends_with(".fmir") {
         Some(format!(
-            "`{shown}` is a built FMIR image, not a runnable input for `faber run`; run the package source with `faber run <package>`, or execute the image with `faber __fmir-run {shown}`"
+            "`{shown}` is a built FMIR image, not a runnable input for `faber run`; run the package source with `faber run <package>`"
         ))
     } else if name.ends_with(".fmir.txt") {
         Some(format!(
@@ -1977,55 +1976,6 @@ pub(super) fn cmd_repl(args: ReplArgs) {
         if let Err(error) = interpret_source("repl", &buffer, &mut host) {
             print_run_source_error(&error);
         }
-    }
-}
-
-#[cfg(feature = "interpreter")]
-/// Load and run a binary FMIR image through the hidden image-specific command.
-///
-/// Image route discovery supplies the declared device selection unless the CLI overrides it.
-/// Package services own image reconstruction/validation and host-device routing; this command
-/// supplies argv and prints stable route diagnostics plus load/execution failure context before
-/// exiting. It does not treat an image as source or try another engine after a refusal.
-///
-/// Successful execution returns unless the program/host exits the process itself.
-pub(super) fn cmd_fmir_run_image(args: FmirRunArgs) {
-    // Read the image route before choosing the host path; filename shape alone cannot establish
-    // whether an image carries a device program or which selection it recorded.
-    let decision = match radix::program::mir::fmir_image_route_decision(
-        &args.image,
-        &package::mir::faber_mir_seams(),
-    ) {
-        Ok(decision) => decision,
-        Err(diagnostics) => {
-            eprint_route_diagnostics(&diagnostics);
-            eprintln!("fmir image load failed");
-            exit_status::exit_for_run_diagnostics(&diagnostics);
-        }
-    };
-    let selection = args
-        .device
-        .map_or(decision.declared_selection, DeviceChoice::selection);
-    // An FMIR image runs only on the MIR interpreter: the image or the command line must select
-    // the reference device by name.
-    if selection != DeviceSelection::Interpreter {
-        faber_cli::engine_route::refuse_host_interpreter(
-            &faber_cli::engine_route::HostFallback::FmirImage,
-        );
-    }
-    open_interpreter();
-    let mut host = StdioHost::with_argumenta(args.args);
-    // Leave device-bearing versus host-only reconstruction to the image service so a CLI override
-    // cannot accidentally bypass image admission/validation by constructing a different host here.
-    if let Err(diagnostics) = radix::program::mir::run_fmir_image_path_with_selection(
-        &args.image,
-        Some(selection),
-        &package::mir::faber_mir_seams(),
-        &mut host,
-    ) {
-        eprint_route_diagnostics(&diagnostics);
-        eprintln!("fmir image execution failed");
-        exit_status::exit_for_run_diagnostics(&diagnostics);
     }
 }
 

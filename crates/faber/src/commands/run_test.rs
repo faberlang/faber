@@ -1634,7 +1634,7 @@ main {
 }
 
 #[test]
-fn fmir_image_input_error_names_the_image_runner_for_binary_images() {
+fn fmir_image_input_error_refuses_both_image_forms_without_runner_hint() {
     let dir = temp_dir("fmir-image-input");
     let binary = dir.join("image.fmir");
     let text = dir.join("image.fmir.txt");
@@ -1642,12 +1642,12 @@ fn fmir_image_input_error_names_the_image_runner_for_binary_images() {
     for path in [&binary, &text, &source] {
         std::fs::write(path, b"x").expect("write file");
     }
-    let message = fmir_image_input_error(&binary).expect("binary image refused");
-    assert!(message.contains("not a runnable input for `faber run`"));
-    assert!(message.contains("faber __fmir-run"));
-    let message = fmir_image_input_error(&text).expect("text image refused");
-    assert!(message.contains("not a runnable input for `faber run`"));
-    assert!(!message.contains("__fmir-run"));
+    for image in [&binary, &text] {
+        let message = fmir_image_input_error(image).expect("image refused");
+        assert!(message.contains("not a runnable input for `faber run`"));
+        assert!(message.contains("faber run <package>"));
+        assert!(!message.contains("__fmir-run"));
+    }
     assert!(fmir_image_input_error(&source).is_none());
     assert!(fmir_image_input_error(&dir.join("missing.fmir")).is_none());
 }
