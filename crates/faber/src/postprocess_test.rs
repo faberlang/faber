@@ -256,3 +256,25 @@ fn normal_mode_keeps_rowless_and_non_package_diagnostics_compact() {
         radix::module::diagnostics::render_plain(&diag)
     );
 }
+
+#[test]
+fn normal_host_refusal_preserves_feature_guidance() {
+    let pack = crate::package::embedded_conversion_locale_pack("fr").expect("locale");
+    let diag = crate::engine_route::host_interpreter_diagnostic(
+        &crate::engine_route::HostFallback::JitDeclined("external definition call".into()),
+    );
+    let rendered = render_normal(&diag, Some(&pack));
+    assert!(rendered.contains("external definition call"), "{rendered}");
+    if !cfg!(feature = "interpreter") {
+        assert!(
+            rendered.contains("this faber build has no interpreter"),
+            "{rendered}"
+        );
+        assert!(!rendered.contains("--device interpreter"), "{rendered}");
+    } else {
+        assert!(
+            rendered.contains("pass `--device interpreter`"),
+            "{rendered}"
+        );
+    }
+}

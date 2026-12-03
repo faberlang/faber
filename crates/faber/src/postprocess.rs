@@ -160,10 +160,19 @@ pub fn is_package_diagnostic(diag: &radix::module::diagnostics::Diagnostic) -> b
         .is_some_and(radix::module::diagnostics::DiagnosticId::is_package_diagnostic)
 }
 
+fn is_host_refusal(diag: &radix::module::diagnostics::Diagnostic) -> bool {
+    diag.diagnostic_id() == Some(radix::module::diagnostics::DiagnosticId::EngineRefused)
+}
+
 pub(crate) fn render_normal(
     diag: &radix::module::diagnostics::Diagnostic,
     pack: Option<&radix::module::locale::LocalePack>,
 ) -> String {
+    if is_host_refusal(diag) {
+        return pack
+            .and_then(|pack| crate::engine_route::render_with_pack(diag, pack))
+            .unwrap_or_else(|| crate::engine_route::render(diag));
+    }
     if let Some(pack) = pack
         && is_package_diagnostic(diag)
         && let Ok(rendered) = radix::module::diagnostics::render_plain_with_pack(diag, pack)
@@ -191,6 +200,16 @@ pub fn print_diagnostics(
     mode: DiagnosticMode,
     diagnostics_locale_pack: Option<&radix::module::locale::LocalePack>,
 ) {
+    if mode == DiagnosticMode::Diagnostics && diagnostics.iter().any(is_host_refusal) {
+        for diag in diagnostics {
+            if is_host_refusal(diag) {
+                eprintln!("{}", render_normal(diag, diagnostics_locale_pack));
+            } else {
+                print_diagnostics(std::slice::from_ref(diag), mode, diagnostics_locale_pack);
+            }
+        }
+        return;
+    }
     if mode != DiagnosticMode::Diagnostics {
         for diag in diagnostics {
             eprintln!("{}", render_normal(diag, diagnostics_locale_pack));

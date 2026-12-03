@@ -778,7 +778,7 @@ help = "ensure semantic analysis completed before running code emission"
 [diagnostics.E0051]
 message = "refusing to run on the MIR interpreter: {detail}"
 
-help = "pass `--device interpreter` to run on the MIR interpreter"
+help = "if this build includes the interpreter, pass `--device interpreter` to run on it; otherwise rebuild with feature `interpreter`"
 
 [diagnostics.E0052]
 message = "refusing to run kernel `{kernel}` on the interpreted lane engine: {detail}"

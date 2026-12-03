@@ -86,6 +86,16 @@ fn every_host_route_to_the_interpreter_is_refused_with_reference_guidance() {
 }
 
 #[test]
+fn host_interpreter_guidance_matches_build_features() {
+    let expected = if cfg!(feature = "interpreter") {
+        "pass `--device interpreter` to run on the interpreter"
+    } else {
+        "this faber build has no interpreter; rebuild with feature `interpreter`"
+    };
+    assert_eq!(host_interpreter_guidance(), expected);
+}
+
+#[test]
 fn a_declined_lane_kernel_is_refused_naming_the_kernel_and_the_decline() {
     let lane = lane_interpreter_diagnostic("step", "kernel body runtime call");
     assert_eq!(lane.severity, Severity::Error);
@@ -95,5 +105,43 @@ fn a_declined_lane_kernel_is_refused_naming_the_kernel_and_the_decline() {
     assert_eq!(
         exit_status::status_for_run_diagnostic(&lane),
         exit_status::UNAVAILABLE
+    );
+}
+
+#[test]
+fn rendered_host_refusals_use_build_guidance_in_every_locale() {
+    for locale in ["en", "la", "fr"] {
+        let pack = crate::package::embedded_conversion_locale_pack(locale).expect("locale");
+        for reason in [
+            HostFallback::JitDeclined("external definition call".to_owned()),
+            HostFallback::KernelHostDeclined("tensor display".to_owned()),
+        ] {
+            let rendered = render_with_pack(&host_interpreter_diagnostic(&reason), &pack)
+                .expect("rendered refusal");
+            assert!(rendered.contains(&reason.detail()), "{locale}: {rendered}");
+            assert!(
+                rendered.contains(host_interpreter_guidance()),
+                "{locale}: {rendered}"
+            );
+            if !cfg!(feature = "interpreter") {
+                assert!(
+                    !rendered.contains("--device interpreter"),
+                    "{locale}: {rendered}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn missing_host_template_falls_back_and_lane_help_is_unchanged() {
+    let mut pack = crate::package::embedded_conversion_locale_pack("en").expect("locale");
+    pack.diagnostics.remove("E0051");
+    let host = host_interpreter_diagnostic(&HostFallback::JitDeclined("invalid MIR".into()));
+    assert!(render_with_pack(&host, &pack).is_none());
+    let lane = lane_interpreter_diagnostic("step", "unsupported");
+    assert_eq!(
+        render_with_pack(&lane, &pack),
+        radix::module::diagnostics::render_plain_with_pack(&lane, &pack).ok()
     );
 }

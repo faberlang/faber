@@ -143,13 +143,20 @@ pub fn one_line(text: &str) -> String {
 #[must_use]
 pub fn host_interpreter_diagnostic(reason: &HostFallback) -> Diagnostic {
     let detail = reason.detail();
+    let guidance = host_interpreter_guidance();
     refusal(Diagnostic::from_id_bridged_with_message(
         radix::module::diagnostics::DiagnosticId::EngineRefused,
-        format!(
-            "refusing to run on the MIR interpreter: {detail}; pass `--device interpreter` to run on the interpreter"
-        ),
+        format!("refusing to run on the MIR interpreter: {detail}; {guidance}"),
     ))
     .with_arg("detail", detail)
+}
+
+fn host_interpreter_guidance() -> &'static str {
+    if cfg!(feature = "interpreter") {
+        "pass `--device interpreter` to run on the interpreter"
+    } else {
+        "this faber build has no interpreter; rebuild with feature `interpreter`"
+    }
 }
 
 /// The `ENGINE002` refusal for one kernel the native lane compiler does not run.
@@ -177,12 +184,10 @@ fn refusal(diagnostic: Diagnostic) -> Diagnostic {
 #[must_use]
 pub fn render(diagnostic: &Diagnostic) -> String {
     let rendered = match PACK.get().and_then(Option::as_ref) {
-        Some(pack) => radix::module::diagnostics::render_plain_with_pack(diagnostic, pack).ok(),
+        Some(pack) => render_with_pack(diagnostic, pack),
         None => crate::package::embedded_conversion_locale_pack("en")
             .ok()
-            .and_then(|pack| {
-                radix::module::diagnostics::render_plain_with_pack(diagnostic, &pack).ok()
-            }),
+            .and_then(|pack| render_with_pack(diagnostic, &pack)),
     };
     rendered.unwrap_or_else(|| {
         format!(
@@ -191,6 +196,28 @@ pub fn render(diagnostic: &Diagnostic) -> String {
             diagnostic.message
         )
     })
+}
+
+// Locale help is static (and older translations may recommend an unavailable interpreter).
+// Replace it only for host refusals with guidance for the binary actually rendering them.
+pub(crate) fn render_with_pack(diagnostic: &Diagnostic, pack: &LocalePack) -> Option<String> {
+    let is_host =
+        diagnostic.diagnostic_id == Some(radix::module::diagnostics::DiagnosticId::EngineRefused);
+    if is_host && !pack.diagnostics.contains_key("E0051") {
+        return None;
+    }
+    let rendered = radix::module::diagnostics::render_plain_with_pack(diagnostic, pack).ok()?;
+    if is_host {
+        let message = rendered
+            .split_once("\n  = help:")
+            .map_or(rendered.as_str(), |(message, _)| message);
+        Some(format!(
+            "{message}\n  = help: {}",
+            host_interpreter_guidance()
+        ))
+    } else {
+        Some(rendered)
+    }
 }
 
 /// Refuse a host route that would run on the MIR interpreter: print `ENGINE001` and exit with the
