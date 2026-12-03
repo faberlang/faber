@@ -2499,3 +2499,16 @@ fn gelu_single_gradient_tuple_case_analyzes() {
         panic!("GELU gradient case: {diagnostics:?}");
     }
 }
+
+#[cfg(feature = "mir-clif")]
+#[test]
+fn omitted_optional_parameter_nil_equality_compiles_on_clif() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/behavior/optional/omitted-parameter-nil-equality/main.fab");
+    let result = crate::program::compile_cli_path(&path, false, crate::codegen::Target::MirClif);
+    assert!(
+        result.success(),
+        "omitted optional parameter nil equality must compile on clif: {:?}",
+        result.diagnostics
+    );
+}
