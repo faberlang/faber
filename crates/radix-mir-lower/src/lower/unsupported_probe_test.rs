@@ -77,6 +77,53 @@ macro_rules! aggregate_probe {
     };
 }
 
+/// A non-constructor source ascribed to a ledger is refused, never left
+/// silent for MIR. The ledger gate owns ledger ascriptions and replaces the
+/// shape guard's narrower diagnostic for that span, so the named refusal is
+/// `ledger_operation_not_implemented` (SEM010, E0938).
+#[test]
+fn unsupported_probe_list_source_to_ledger_refuses() {
+    let source = "incipit { sit lista<numerus> xs ← [1] sit _ x ← xs ∷ tabulae<textus, numerus> }";
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("la")).expect("load Latin locale pack");
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+    assert!(parsed.errors.is_empty(), "source parse failed: {:?}", parsed.errors);
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(parsed.program.as_ref().unwrap(), &config, &mut parsed.interner);
+    let errors: Vec<_> = analysis
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(radix_semantic::semantic_spec(errors[0].kind).code, "SEM010");
+    assert_eq!(
+        errors[0].diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::LedgerOperationNotImplemented)
+    );
+}
+
+/// An error-typed source stays silent for the aggregate shape guard: the
+/// analysis keeps exactly the source's own diagnostics and no SEM011.
+#[test]
+fn unsupported_probe_error_source_stays_silent() {
+    let source = "genus Punctum { sit numerus g } incipit { sit Punctum p ← Punctum { g = 1 } sit _ x ← p.nihil ∷ lista<numerus> }";
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("la")).expect("load Latin locale pack");
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+    assert!(parsed.errors.is_empty(), "source parse failed: {:?}", parsed.errors);
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(parsed.program.as_ref().unwrap(), &config, &mut parsed.interner);
+    assert!(!analysis.success());
+    let codes: Vec<_> = analysis
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .map(|d| radix_semantic::semantic_spec(d.kind).code)
+        .collect();
+    assert!(!codes.iter().any(|code| *code == "SEM011"), "{codes:?}");
+}
+
 aggregate_probe!(unsupported_probe_array_source, "incipit { sit _ x ← 1 ∷ lista<numerus> }");
 aggregate_probe!(unsupported_probe_record, "incipit { sit _ x ← 1 ∷ ratio<g: numerus> }");
 aggregate_probe!(unsupported_probe_map, "incipit { sit _ x ← 1 ∷ tabula<textus, numerus> }");
@@ -91,14 +138,53 @@ aggregate_probe!(
     unsupported_probe_struct,
     "genus Punctum { sit numerus g } incipit { sit _ x ← 1 ∷ Punctum }"
 );
+aggregate_probe!(
+    unsupported_probe_call_to_list,
+    "functio f() → numerus { redde 1 } incipit { sit _ x ← f() ∷ lista<numerus> }"
+);
+aggregate_probe!(
+    unsupported_probe_call_to_record,
+    "functio f() → numerus { redde 1 } incipit { sit _ x ← f() ∷ ratio<g: numerus> }"
+);
+aggregate_probe!(
+    unsupported_probe_call_to_complex,
+    "functio f() → f32 { redde 1.0 } incipit { sit _ x ← f() ∷ complexus<f32> }"
+);
+aggregate_probe!(
+    unsupported_probe_text_to_list,
+    "incipit { sit _ x ← \"quinque\" ∷ lista<numerus> }"
+);
+aggregate_probe!(
+    unsupported_probe_variant_call_to_non_enum_target,
+    "discretio Color { ruber } incipit { sit _ x ← finge Color.ruber {} ∷ ratio<g: numerus> }"
+);
+aggregate_probe!(
+    unsupported_probe_param_source_to_list,
+    "functio f<T>(T x) → lista<numerus> { redde x ∷ lista<numerus> }"
+);
 
+/// A nested ascription carrying object entries gets no blanket exemption:
+/// pointed at a foreign genus, the entries check refuses by name (SEM010)
+/// instead of staying silent for MIR.
 #[test]
-fn unsupported_probe_enum_non_variant_call() {
-    let source = "discretio Color { ruber } functio f() → numerus { redde 1 } incipit { sit _ x ← f() ∷ Color }";
-    let errors = lower_source(source).unwrap_err();
+fn unsupported_probe_nested_constructor_to_other_target() {
+    let source = "genus Punctum { sit numerus g } genus Altera { sit textus t } incipit { sit _ x ← ({ g = 1 } ∷ Punctum) ∷ Altera }";
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("la")).expect("load Latin locale pack");
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+    assert!(parsed.errors.is_empty(), "source parse failed: {:?}", parsed.errors);
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(parsed.program.as_ref().unwrap(), &config, &mut parsed.interner);
+    let errors: Vec<_> = analysis
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(radix_semantic::semantic_spec(errors[0].kind).code, "SEM010");
     assert_eq!(
-        errors[0].issue,
-        "unsupported_mir_lowering_enum_construction_from_non_variant_call_before_aggregate_mir_lowering"
+        errors[0].diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::ExpressionTypeMismatch)
     );
 }
 
@@ -106,4 +192,77 @@ fn unsupported_probe_enum_non_variant_call() {
 fn unsupported_probe_existing_list_value_is_identity() {
     lower_source("incipit { sit lista<numerus> xs ← [1, 2] sit _ ys ← xs ∷ lista<numerus> }")
         .unwrap_or_else(|errors| panic!("identity ascription failed: {errors:?}"));
+}
+
+#[test]
+fn unsupported_probe_array_literal_accepts() {
+    lower_source("incipit { sit _ x ← [1, 2] ∷ lista<numerus> }")
+        .unwrap_or_else(|errors| panic!("array literal ascription failed: {errors:?}"));
+}
+
+#[test]
+fn unsupported_probe_array_literal_to_map_keeps_cross_kind_law() {
+    // An array-family source ascribed to a map is owned by the
+    // array_ascription_to_map law (SEM016), not the aggregate shape guard.
+    let source = "incipit { sit _ x ← [1] ∷ tabula<textus, numerus> }";
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("la")).expect("load Latin locale pack");
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+    assert!(parsed.errors.is_empty(), "source parse failed: {:?}", parsed.errors);
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(parsed.program.as_ref().unwrap(), &config, &mut parsed.interner);
+    let errors: Vec<_> = analysis
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(radix_semantic::semantic_spec(errors[0].kind).code, "SEM016");
+    assert_eq!(
+        errors[0].diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::ArrayAscriptionToMap)
+    );
+}
+
+#[test]
+fn unsupported_probe_json_object_accepts_for_map() {
+    lower_source("incipit { sit _ m ← { \"k\": 1 } ∷ tabula<textus, numerus> }")
+        .unwrap_or_else(|errors| panic!("json object ascription failed: {errors:?}"));
+}
+
+#[test]
+fn unsupported_probe_generic_call_refines_list_target() {
+    lower_source("functio mk<T>(T v) → lista<T> { redde [v] } incipit { sit _ x ← mk(1) ∷ lista<numerus> }")
+        .unwrap_or_else(|errors| panic!("generic refinement failed: {errors:?}"));
+}
+
+#[test]
+fn unsupported_probe_variant_call_to_own_enum_accepts() {
+    lower_source("discretio Color { ruber } incipit { sit _ x ← finge Color.ruber {} ∷ Color }")
+        .unwrap_or_else(|errors| panic!("variant construction failed: {errors:?}"));
+}
+
+#[test]
+fn unsupported_probe_narrowed_variant_ascribes_to_parent_enum() {
+    lower_source(
+        "genus Detalia { varia textus corpus } \
+         discretio Porta { DetaliaPorta { Detalia detalia }, TextusPorta { textus textus } } \
+         functio proba(Porta p) → Porta { adfirma p est DetaliaPorta redde p ∷ Porta }",
+    )
+    .unwrap_or_else(|errors| panic!("narrowed variant ascription failed: {errors:?}"));
+}
+
+#[test]
+fn unsupported_probe_wrong_target_variant_call_is_refused() {
+    // A variant call to a non-matching nominal target is refused during the
+    // source check (expected-target mismatch), never left silent for MIR.
+    let source =
+        "discretio Color { ruber } genus Altera { sit numerus g } incipit { sit _ x ← finge Color.ruber {} ∷ Altera }";
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("la")).expect("load Latin locale pack");
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+    assert!(parsed.errors.is_empty(), "source parse failed: {:?}", parsed.errors);
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(parsed.program.as_ref().unwrap(), &config, &mut parsed.interner);
+    assert!(!analysis.success(), "wrong-target variant call must refuse");
 }

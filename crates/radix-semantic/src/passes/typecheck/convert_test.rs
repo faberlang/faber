@@ -1915,3 +1915,190 @@ fn verte_integer_literal_rejects_aggregate_targets() {
     }
     test_support::assert_accepts_la("incipit { sit _ x ← [1, 2] ∷ lista<numerus> }");
 }
+
+fn verte_error_signatures(source: &str) -> Vec<(String, Option<DiagnosticId>)> {
+    let result = test_support::analyze_source_la(source);
+    result
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .map(|d| {
+            (
+                crate::semantic_spec(d.kind).code.to_owned(),
+                d.diagnostic_id,
+            )
+        })
+        .collect()
+}
+
+/// A definite-typed non-constructor source ascribed to an aggregate target is
+/// refused by name (SEM011 `verte_source_not_constructor`): only object
+/// entries, a variant/constructor call for the target, a JSON object for a
+/// map or ledger, a list literal for a list-family target, a 2-tuple for a
+/// complex, or a value the target already has may construct it.
+#[test]
+fn verte_non_constructor_source_rejects_aggregate_targets() {
+    for source in [
+        // plain call -> record / list / set / vector / complex / enum
+        "functio f() → numerus { redde 1 } incipit { sit _ x ← f() ∷ ratio<g: numerus> }",
+        "functio f() → numerus { redde 1 } incipit { sit _ x ← f() ∷ lista<numerus> }",
+        "functio f() → numerus { redde 1 } incipit { sit _ x ← f() ∷ copia<numerus> }",
+        "functio f() → f32 { redde 1.0 } incipit { sit _ x ← f() ∷ vector<f32, magnitudo 2> }",
+        "functio f() → f32 { redde 1.0 } incipit { sit _ x ← f() ∷ complexus<f32> }",
+        "discretio Color { ruber } functio f() → numerus { redde 1 } incipit { sit _ x ← f() ∷ Color }",
+        // float and text literals are not aggregate constructors either
+        "incipit { sit _ x ← 1.0 ∷ complexus<f32> }",
+        "incipit { sit _ x ← \"quinque\" ∷ lista<numerus> }",
+        // a variant-constructor call is accepted only for its own enum
+        "discretio Color { ruber } incipit { sit _ x ← finge Color.ruber {} ∷ ratio<g: numerus> }",
+        // a generic type parameter is not a construction of the target
+        "functio f<T>(T x) → lista<numerus> { redde x ∷ lista<numerus> }",
+        // a union value is not a value of the bare list type
+        "incipit { sit lista<numerus> ∪ nihil xs ← [1] sit _ ys ← xs ∷ lista<numerus> }",
+    ] {
+        let signatures = verte_error_signatures(source);
+        assert_eq!(
+            signatures,
+            vec![(
+                "SEM011".to_owned(),
+                Some(DiagnosticId::VerteSourceNotConstructor)
+            )],
+            "{source}: {signatures:?}"
+        );
+    }
+    // A nested ascription carrying object entries gets no blanket exemption
+    // either: pointed at a foreign genus, the entries check refuses by name
+    // (SEM010) instead of staying silent for MIR.
+    let signatures = verte_error_signatures(
+        "genus Punctum { sit numerus g } genus Altera { sit textus t } incipit { sit _ x ← ({ g = 1 } ∷ Punctum) ∷ Altera }",
+    );
+    assert_eq!(
+        signatures,
+        vec![(
+            "SEM010".to_owned(),
+            Some(DiagnosticId::ExpressionTypeMismatch)
+        )],
+        "{signatures:?}"
+    );
+}
+
+/// The accepts the shape guard must preserve: existing target values, list
+/// literals for list-family targets, JSON objects for maps, constructor calls
+/// for their own type, generic witness refinement, and narrowed variants.
+#[test]
+fn verte_shape_guard_accepts_construction_sources() {
+    for source in [
+        "incipit { sit lista<numerus> xs ← [1, 2] sit _ ys ← xs ∷ lista<numerus> }",
+        "incipit { sit copia<numerus> s ← [1] ∷ copia<numerus> sit _ t ← s ∷ copia<numerus> }",
+        "incipit { sit _ x ← [1, 2] ∷ lista<numerus> }",
+        "incipit { sit _ x ← [1] ∷ copia<numerus> }",
+        "incipit { sit _ v ← [1.0, 2.0] ∷ vector<f32, magnitudo 2> }",
+        "incipit { sit _ m ← { \"k\": 1 } ∷ tabula<textus, numerus> }",
+        "discretio Color { ruber } incipit { sit _ x ← finge Color.ruber {} ∷ Color }",
+        "genus Forma { sit numerus res } incipit { sit _ x ← Forma { res = 1 } ∷ Forma }",
+        "functio mk<T>(T v) → lista<T> { redde [v] } incipit { sit _ x ← mk(1) ∷ lista<numerus> }",
+        // a discerne/est-narrowed variant still ascribes to its parent enum
+        "genus Detalia { varia textus corpus } \
+         discretio Porta { DetaliaPorta { Detalia detalia }, TextusPorta { textus textus } } \
+         functio proba(Porta p) → textus { adfirma p est DetaliaPorta sit _ s ← p ∷ Porta redde p.detalia.corpus }",
+    ] {
+        let signatures = verte_error_signatures(source);
+        assert!(signatures.is_empty(), "{source}: {signatures:?}");
+    }
+}
+
+/// The narrowed-variant accept is exercised through the variant struct, not
+/// the parent enum: the ascription source carries `Type::Struct(variant_def)`,
+/// the target is the `Type::Enum`, and the two are table-distinct, so the
+/// `variant_parent` membership is the only proof that can accept it. The
+/// variant field read in the accepted source proves the narrowing itself.
+#[test]
+fn verte_narrowed_variant_source_carries_variant_struct_type() {
+    use radix_hir::visit::{HirVisitor, walk_expr};
+    use radix_hir::{HirExpression, HirExpressionKind};
+    use radix_types::Type;
+
+    struct Ascribes(Vec<(Option<radix_types::TypeId>, Option<radix_types::TypeId>)>);
+    impl HirVisitor for Ascribes {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if let HirExpressionKind::Ascribe { source, target, .. } = &expr.kind {
+                self.0.push((source.ty, Some(*target)));
+            }
+            walk_expr(self, expr);
+        }
+    }
+
+    let source = "genus Detalia { varia textus corpus } \
+        discretio Porta { DetaliaPorta { Detalia detalia }, TextusPorta { textus textus } } \
+        functio proba(Porta p) → textus { adfirma p est DetaliaPorta sit _ s ← p ∷ Porta redde p.detalia.corpus }";
+    let fixture = test_support::analyze_source_la(source);
+    assert!(fixture.success(), "{:?}", fixture.result.diagnostics);
+    let hir = fixture.result.hir.as_ref().expect("analyzed HIR");
+    let mut walker = Ascribes(Vec::new());
+    walker.visit_program(hir);
+    let types = &fixture.result.types;
+    let narrowed = walker
+        .0
+        .iter()
+        .filter_map(|(source_ty, target_ty)| {
+            let source_ty = source_ty.expect("source type");
+            let target_ty = target_ty.expect("target type");
+            let (Type::Struct(_), Type::Enum(_)) = (types.get(source_ty), types.get(target_ty))
+            else {
+                return None;
+            };
+            Some((source_ty, target_ty))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        narrowed.len(),
+        1,
+        "one narrowed-variant ascription expected: {:?}",
+        walker.0
+    );
+    let (source_ty, target_ty) = narrowed[0];
+    let (Type::Struct(variant_def), Type::Enum(enum_def)) =
+        (types.get(source_ty), types.get(target_ty))
+    else {
+        unreachable!("filtered above");
+    };
+    assert_ne!(
+        variant_def, enum_def,
+        "the source must be the variant struct carrier, not the parent enum"
+    );
+    assert!(
+        !types.equals(source_ty, target_ty),
+        "the ascription source and target must be table-distinct so the variant_parent membership, not type identity, accepts it"
+    );
+}
+
+/// An error-typed source stays silent for the aggregate shape guard: the
+/// analysis keeps the source's own diagnostics and never adds SEM011.
+#[test]
+fn verte_error_typed_source_stays_silent() {
+    let source = "genus Punctum { sit numerus g } incipit { sit Punctum p ← Punctum { g = 1 } sit _ x ← p.nihil ∷ lista<numerus> }";
+    let signatures = verte_error_signatures(source);
+    assert!(
+        signatures.iter().all(|(code, _)| code != "SEM011"),
+        "{signatures:?}"
+    );
+    assert!(
+        !signatures.is_empty(),
+        "the source's own diagnostics must remain"
+    );
+}
+
+/// An array-family source ascribed to a map keeps the cross-kind law
+/// (`array_ascription_to_map`, SEM016); the shape guard does not take it.
+#[test]
+fn verte_array_literal_to_map_keeps_array_ascription_to_map() {
+    let signatures = verte_error_signatures("incipit { sit _ x ← [1] ∷ tabula<textus, numerus> }");
+    assert_eq!(
+        signatures,
+        vec![(
+            "SEM016".to_owned(),
+            Some(DiagnosticId::ArrayAscriptionToMap)
+        )],
+        "{signatures:?}"
+    );
+}

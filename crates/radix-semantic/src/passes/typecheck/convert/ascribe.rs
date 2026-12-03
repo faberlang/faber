@@ -49,6 +49,7 @@ impl TypeChecker<'_> {
         expected: Option<TypeId>,
         span: radix_lexer::Span,
     ) -> TypeId {
+        let entries_absent = entries.is_none();
         let target_resolved = self.resolve_inferred_type(target);
         // Only nominal struct/enum targets drive constructor substitution.
         // Interface-boxing ascriptions (`Civis { … } ∷ Nominatum`) stay
@@ -156,38 +157,85 @@ impl TypeChecker<'_> {
         };
         let source_resolved = self.resolve_inferred_type(source_ty);
 
-        // An integer literal cannot supply aggregate construction fields or
-        // elements. Reject it before a backend sees an unsupported shape.
-        if matches!(&source.kind, HirExpressionKind::Literal(HirLiteral::Int(_)))
-            && !matches!(self.types.get(source_resolved), Type::Error)
-            && (matches!(
-                self.types.get(effective_target),
-                Type::Record(_)
-                    | Type::Map(..)
-                    | Type::Ledger(..)
-                    | Type::Array(_)
-                    | Type::BoundedArray { .. }
-                    | Type::RangedArray { .. }
-                    | Type::Vector(..)
-                    | Type::Set(_)
-                    | Type::Enum(_)
-                    | Type::Complex(_)
-                    | Type::Struct(_)
-            ) || self.is_nominal_construction_target(effective_target))
-        {
-            self.invalid_operand_types(
-                radix_diagnostics::DiagnosticId::VerteSourceNotConstructor,
-                span,
-            );
-            return effective_target;
-        }
-
         if matches!(
             self.types.get(source_resolved),
             Type::Primitive(Primitive::Value)
         ) {
             self.invalid_conversion(radix_diagnostics::DiagnosticId::ValorVerteUnsupported, span);
             return self.error_type;
+        }
+
+        // WHY: an aggregate target needs a construction-shaped source: object
+        // entries, a variant/constructor call for that target, a JSON object
+        // for a map or ledger, a list literal for a list-family target, a
+        // 2-tuple for a complex, or a value the target already has. Any other
+        // definite-typed source would reach MIR lowering as an unsupported
+        // aggregate shape, so refuse it here by name, after the valor refusal
+        // above (a valor source keeps `valor_verte_unsupported`). Error,
+        // inference-hole and `ignotum` sources stay silent: their own
+        // diagnostics or the ordinary ascription flow own them, and an
+        // ascription over a hole-carrying source is the statement that names
+        // the witness (`mk(1) ∷ lista<numerus>`). An
+        // array-family source ascribed to a map keeps the
+        // `array_ascription_to_map` law in the target match below, and two
+        // nominal types with a non-constructor source are the nominal proof
+        // law's business, not this shape rule. A construction-shaped source
+        // (a variant call, or a nested ascription carrying object entries)
+        // gets no nominal exemption: when its value is not the target, no
+        // later law fires for it, so the shape refusal owns it.
+        let target_is_aggregate = matches!(
+            self.types.get(effective_target),
+            Type::Record(_)
+                | Type::Map(..)
+                | Type::Ledger(..)
+                | Type::Array(_)
+                | Type::BoundedArray { .. }
+                | Type::RangedArray { .. }
+                | Type::Vector(..)
+                | Type::Set(_)
+                | Type::Enum(_)
+                | Type::Complex(_)
+                | Type::Struct(_)
+        ) || self.is_nominal_construction_target(effective_target);
+        let source_definite = !matches!(
+            self.types.get(source_resolved),
+            Type::Error | Type::Infer(_) | Type::Primitive(Primitive::Unknown)
+        ) && !self.verte_type_has_inference_hole(source_resolved);
+        let construction_shaped = self.source_is_variant_constructor(source)
+            || matches!(
+                &source.kind,
+                HirExpressionKind::Ascribe {
+                    entries: Some(_),
+                    ..
+                }
+            );
+        let source_matches_target = self.types.equals(source_resolved, effective_target);
+        let source_is_accepted = source_matches_target
+            || self.variant_belongs_to_enum(source_resolved, effective_target)
+            || (matches!(&source.kind, HirExpressionKind::Array(_))
+                && matches!(
+                    self.types.get(effective_target),
+                    Type::Array(_)
+                        | Type::BoundedArray { .. }
+                        | Type::RangedArray { .. }
+                        | Type::Vector(..)
+                        | Type::Set(_)
+                ))
+            || (matches!(
+                self.types.get(source_resolved),
+                Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. }
+            ) && matches!(self.types.get(effective_target), Type::Map(..)))
+            || json_literal_source
+            || (!construction_shaped
+                && self.nominal_def(source_resolved).is_some()
+                && self.nominal_def(effective_target).is_some());
+        if entries_absent && target_is_aggregate && source_definite && !source_is_accepted {
+            self.invalid_operand_types_with_args(
+                radix_diagnostics::DiagnosticId::VerteSourceNotConstructor,
+                span,
+                &[("issue", "verte_source_not_constructor".to_owned())],
+            );
+            return effective_target;
         }
 
         // WHY: an infer target carries no conversion shape, so the source use
