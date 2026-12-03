@@ -747,16 +747,21 @@ fn external_call_refusal_uses_available_interpreter_guidance() {
     let dir = tempfile::tempdir().expect("scratch");
     let source = dir.path().join("sink.fab");
     fs::write(&source, "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"norma:console\"\n\nmain {\n    console.out ⇇ \"hello-sink\\n\"\n}\n").expect("fixture");
-    let result = outcome(faber().args(["run", "--device", "cpu"]).arg(&source));
-    assert_eq!(result.status, Some(69), "{result:?}");
-    assert!(result.stdout.is_empty(), "{result:?}");
-    assert!(result.stderr.starts_with("error[E0051]"), "{result:?}");
-    // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
-    assert!(
-        result.stderr.contains("external definition call"),
-        "{result:?}"
-    );
-    assert_host_guidance(&result.stderr);
+    for args in [&["run"][..], &["run", "--device", "cpu"][..]] {
+        let result = outcome(faber().args(args).arg(&source));
+        assert_eq!(result.status, Some(69), "{args:?}: {result:?}");
+        assert!(result.stdout.is_empty(), "{args:?}: {result:?}");
+        assert!(
+            result.stderr.starts_with("error[E0051]"),
+            "{args:?}: {result:?}"
+        );
+        // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
+        assert!(
+            result.stderr.contains("external definition call"),
+            "{args:?}: {result:?}"
+        );
+        assert_host_guidance(&result.stderr);
+    }
 }
 
 fn assert_host_guidance(stderr: &str) {
