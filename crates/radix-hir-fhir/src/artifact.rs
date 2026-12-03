@@ -968,8 +968,10 @@ pub struct FunctionProvenanceTableWire {
 /// `NumericWidth::UnsignedBits`, `BitsWidth::Width`, `#5622`),
 /// construction-field `=` marks, and unification of `words[N]` with `bits[32 * N]`
 /// (removing `Type::Words`, adding `IndexExpr::Scale` and
-/// `TypeFormLevel::WORDS_SHORT`/`WORDS_LONG`, `#5623`), and block discipline flags.
-pub const SCHEMA_VERSION: u32 = 133;
+/// `TypeFormLevel::WORDS_SHORT`/`WORDS_LONG`, `#5623`), and block discipline flags,
+/// and `KernelRequirementWire::carried_intermediates` re-keyed from source spans
+/// to expression `HirId`s.
+pub const SCHEMA_VERSION: u32 = 134;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1330,10 +1332,10 @@ pub struct KernelRequirementWire {
     pub name: String,
     /// Device-target reports in semantic producer order; not a list of available backends.
     pub target_reports: Vec<KernelTargetRequirementWire>,
-    /// Integer intermediates device lowering carries in 64 bits, by expression span; empty in
-    /// artifacts written before the field existed.
+    /// Integer intermediates device lowering carries in 64 bits, by expression
+    /// `HirId`; empty in artifacts written before the field existed.
     #[serde(default)]
-    pub carried_intermediates: Vec<Span>,
+    pub carried_intermediates: Vec<radix_hir::HirId>,
 }
 
 /// Persisted kernel admission reports for one analyzed module.

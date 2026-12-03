@@ -19,7 +19,7 @@ use super::types::{
 use crate::{NumericWidth, Primitive, SymbolKind, Type, TypeId};
 use handroll::FxHashSet;
 use radix_hir::{
-    DefId, HirArrayElement, HirBinOp, HirExpression, HirExpressionKind, HirFunction, HirUnOp,
+    DefId, HirArrayElement, HirBinOp, HirExpression, HirExpressionKind, HirFunction, HirId, HirUnOp,
 };
 use radix_lexer::{Span, Symbol};
 use radix_types::IndexExpr;
@@ -135,6 +135,7 @@ impl BodyFacts<'_> {
         span: Span,
         range: AbstractRange,
         ty: Option<TypeId>,
+        site: HirId,
     ) {
         let own = ty.and_then(|ty| type_range(ty, self.env.types));
         self.check_value_intermediate_in(
@@ -142,6 +143,7 @@ impl BodyFacts<'_> {
             range,
             (DEVICE_INTEGER_MIN, DEVICE_INTEGER_MAX),
             own.as_ref(),
+            site,
         );
     }
 
@@ -153,6 +155,7 @@ impl BodyFacts<'_> {
         range: AbstractRange,
         (narrow_min, narrow_max): (i128, i128),
         own: Option<&KernelValueRange>,
+        site: HirId,
     ) {
         let Some(bounds) = range.0.as_ref() else {
             self.check_intermediate(span, range);
@@ -202,7 +205,7 @@ impl BodyFacts<'_> {
                 if !fits(narrow_min, narrow_max) {
                     self.output
                         .wide_intermediates
-                        .push((span, range.clone(), true));
+                        .push((span, site, range.clone(), true));
                 }
                 self.output.conditions.push(KernelExtentCondition {
                     span,
@@ -228,7 +231,9 @@ impl BodyFacts<'_> {
                     (Some(low), Some(high)) if fits(low, high)
                 )
             });
-            self.output.wide_intermediates.push((span, range, native));
+            self.output
+                .wide_intermediates
+                .push((span, site, range, native));
         }
     }
 

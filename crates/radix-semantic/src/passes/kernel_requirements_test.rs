@@ -1507,6 +1507,43 @@ main {}
 }
 
 #[test]
+fn carried_intermediates_are_keyed_by_expression_identity_not_source_span() {
+    // The same wide intermediate analyzed twice, once behind an extra leading
+    // comment that shifts every byte offset: the carried set is keyed by
+    // expression `HirId`, so both spellings carry the same ids. A span-keyed
+    // table would record different keys for the two spellings.
+    let analyze = |offset: &str| {
+        analyze_en(&format!(
+            "{offset}@ kernel
+@ public
+fn half(wrapping<i32> left, wrapping<i32> right) → bool {{
+    return (left + right) / 2 ≺ left
+}}
+main {{}}
+"
+        ))
+    };
+    let plain = analyze("");
+    let shifted = analyze("# shift every byte offset\n");
+    for fixture in [&plain, &shifted] {
+        assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
+    }
+    let carried = |fixture: &crate::test_support::AnalyzedFixture| {
+        fixture
+            .kernel_requirements
+            .kernels
+            .iter()
+            .find(|kernel| kernel.name == "half")
+            .expect("half requirement row")
+            .carried_intermediates
+            .clone()
+    };
+    let plain_carried = carried(&plain);
+    assert_eq!(plain_carried.len(), 1, "{plain_carried:?}");
+    assert_eq!(plain_carried, carried(&shifted));
+}
+
+#[test]
 fn wide_intermediate_in_its_own_64_bit_type_is_native_on_metal_only() {
     // The masked sum is 33 bits wide and the expression is an `i64`: the
     // 64-bit lane is the expression's own type, so Metal computes it in a

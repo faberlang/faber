@@ -217,8 +217,9 @@ pub(super) struct BodyOutput {
     pub(super) failures: Vec<KernelRequirementFailure>,
     /// Exact intermediates inside the 64-bit range but beyond the portable
     /// 32-bit envelope. The flag records whether the expression's own type is
-    /// already that 64-bit lane.
-    pub(super) wide_intermediates: Vec<(Span, KernelValueRange, bool)>,
+    /// already that 64-bit lane. Each row names the expression by source span
+    /// (diagnostics) and `HirId` (the carried-intermediate key).
+    pub(super) wide_intermediates: Vec<(Span, HirId, KernelValueRange, bool)>,
     /// Launch-time extent conditions collected by the checks.
     pub(super) conditions: Vec<KernelExtentCondition>,
     /// Unproven trapping stores, one row each.
@@ -231,13 +232,13 @@ pub(super) struct BodyOutput {
 
 impl BodyOutput {
     /// Deduplicate all collected body facts and project them into target rows,
-    /// carried-intermediate spans, and narrowing guards.
+    /// carried-intermediate expression ids, and narrowing guards.
     fn finish(
         self,
         recursive: bool,
     ) -> (
         Vec<KernelTargetRequirement>,
-        Vec<Span>,
+        Vec<HirId>,
         Vec<KernelNarrowingGuard>,
     ) {
         let widths = dedupe(self.widths);
@@ -256,8 +257,8 @@ impl BodyOutput {
         );
         let carried_intermediates = wide_intermediates
             .iter()
-            .filter(|(_, range, native)| !*native && wide_lane_width(range) == NumericWidth::I64)
-            .map(|(span, _, _)| *span)
+            .filter(|(_, _, range, native)| !*native && wide_lane_width(range) == NumericWidth::I64)
+            .map(|(_, id, _, _)| *id)
             .collect();
         (target_reports, carried_intermediates, narrowing_guards)
     }
@@ -476,7 +477,7 @@ impl BodyFacts<'_> {
             HirStatementKind::ReduceNext(value) => {
                 self.evaluate(value);
             }
-            HirStatementKind::IncDec(inc_dec) => self.visit_inc_dec(stmt.span, inc_dec),
+            HirStatementKind::IncDec(inc_dec) => self.visit_inc_dec(stmt, inc_dec),
             HirStatementKind::Guard(custodi) => self.visit_custodi(custodi),
             HirStatementKind::ReduceStop
             | HirStatementKind::UnsupportedReduceStop
@@ -498,7 +499,7 @@ impl BodyFacts<'_> {
         }
     }
 
-    fn visit_inc_dec(&mut self, span: Span, inc_dec: &radix_hir::HirIncDec) {
+    fn visit_inc_dec(&mut self, stmt: &HirStatement, inc_dec: &radix_hir::HirIncDec) {
         // `x ↑` / `x ↓` is `x ± 1`: the exact intermediate and the store are
         // both checked, and the binding keeps the stored range.
         let target_range = self.evaluate(&inc_dec.target);
@@ -510,8 +511,8 @@ impl BodyFacts<'_> {
         let Some(ty) = inc_dec.target.ty else {
             return;
         };
-        self.check_value_intermediate(span, value.clone(), Some(ty));
-        let (stored, bounded) = self.check_store_status(span, ty, value);
+        self.check_value_intermediate(stmt.span, value.clone(), Some(ty), stmt.id);
+        let (stored, bounded) = self.check_store_status(stmt.span, ty, value);
         if let HirExpressionKind::Path(def_id) = inc_dec.target.kind {
             self.note_local_store(def_id, bounded);
             self.flow.ranges.insert(def_id, stored);
@@ -691,7 +692,7 @@ impl BodyFacts<'_> {
         // has the interval's bounds, not a tensor element's range.
         if matches!(iter.kind, HirExpressionKind::Range { .. }) {
             let range = self.range_binding(iter);
-            self.check_value_intermediate(iter.span, range.clone(), None);
+            self.check_value_intermediate(iter.span, range.clone(), None, iter.id);
             self.flow.ranges.insert(binding, range);
             self.coords.range_only_bindings.insert(binding);
             self.visit_block_stateful(body);
@@ -786,7 +787,7 @@ impl BodyFacts<'_> {
                     && let Some(carrier) = modular_carrier_bounds(expr.ty, self.env.types)
                 {
                     let exact = unary_range(*op, self.peek_range(operand));
-                    self.check_value_intermediate_in(expr.span, exact, carrier, None);
+                    self.check_value_intermediate_in(expr.span, exact, carrier, None, expr.id);
                 }
             }
             HirExpressionKind::Binary(op, lhs, rhs) => {
@@ -799,7 +800,7 @@ impl BodyFacts<'_> {
                 {
                     let exact =
                         super::range::binary_range(*op, self.peek_range(lhs), self.peek_range(rhs));
-                    self.check_value_intermediate_in(expr.span, exact, carrier, None);
+                    self.check_value_intermediate_in(expr.span, exact, carrier, None, expr.id);
                 }
             }
             _ => {}

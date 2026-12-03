@@ -29,7 +29,7 @@
 //! Cranelift backend consume the resulting MIR and its companion validation context.
 
 use handroll::{FxHashMap, FxHashSet};
-use radix_hir::visit::{HirVisitor, walk_expr, walk_pattern, walk_program};
+use radix_hir::visit::{HirVisitor, walk_expr, walk_pattern, walk_program, walk_stmt};
 use radix_hir::{
     DefId, HirArrayElement, HirBinOp, HirBlock, HirCatch, HirConst, HirConversionTarget, HirExpression,
     HirExpressionKind, HirField, HirForMode, HirFunction, HirId, HirItem, HirItemKind, HirLiteral, HirLocal,
@@ -774,14 +774,10 @@ pub fn lower_analyzed_unit(
         }
         if kernel_lowering == KernelLowering::Device {
             // Math happens without width until the store: give the intermediates the semantic
-            // pass flagged the 64-bit carrier and check where they narrow.
-            let spans: FxHashSet<(u32, u32)> = unit
-                .kernel_requirements
-                .kernels
-                .iter()
-                .flat_map(|kernel| kernel.carried_intermediates.iter())
-                .map(|span| (span.start, span.end))
-                .collect();
+            // pass flagged the 64-bit carrier and check where they narrow. The report names
+            // them by expression or statement `HirId`; the analyzed HIR resolves each id to the byte span
+            // the MIR carrier pass matches.
+            let spans = carried_intermediate_spans(unit);
             carriers::carry_flagged_intermediates(&spans, &mut types, &mut program);
         }
         attach_backend_refusals(unit, &program, &mut device_function_metadata);
@@ -872,6 +868,40 @@ fn attach_backend_refusals(
         row.refused_backends = refused;
         row.width_refusal = width_refusal;
     }
+}
+
+/// Index analyzed expression and statement IDs to their source byte spans.
+struct ExpressionSpanIndex {
+    spans: FxHashMap<HirId, Span>,
+}
+
+impl HirVisitor for ExpressionSpanIndex {
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        self.spans.insert(expr.id, expr.span);
+        walk_expr(self, expr);
+    }
+
+    fn visit_stmt(&mut self, stmt: &HirStatement) {
+        self.spans.insert(stmt.id, stmt.span);
+        walk_stmt(self, stmt);
+    }
+}
+
+/// Resolve the semantic report's carried-intermediate site ids into the byte
+/// spans the MIR carrier pass matches. Ids may originate in a transitive callee's
+/// body, so the index covers the whole analyzed unit. An id that names no expression or statement
+/// (the block-level range-binding rows) contributes no span and stays diagnostic-only,
+/// exactly as its block span matched no lowered value before the re-keying.
+fn carried_intermediate_spans(unit: AnalyzedModuleApplicationView<'_>) -> FxHashSet<(u32, u32)> {
+    let mut index = ExpressionSpanIndex { spans: FxHashMap::default() };
+    index.visit_program(unit.hir);
+    unit.kernel_requirements
+        .kernels
+        .iter()
+        .flat_map(|kernel| kernel.carried_intermediates.iter())
+        .filter_map(|id| index.spans.get(id))
+        .map(|span| (span.start, span.end))
+        .collect()
 }
 
 /// Pre-intern instantiated field types for every applied generic struct already present

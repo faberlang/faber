@@ -691,3 +691,111 @@ fn scalar_complex_norm_prints_its_declared_stdout() {
     );
     assert_eq!(la_printed, ["verum", "5.0"]);
 }
+
+#[test]
+fn carried_increment_and_decrement_statement_sites_resolve() {
+    let source = r#"
+@ kernel
+@ public
+fn step(wrapping<u32> input) → wrapping<u32> {
+    mut wrapping<u32> x ← 4294967295
+    x ↑
+    return x
+}
+@ kernel
+@ public
+fn step_down(wrapping<i32> input) → wrapping<i32> {
+    mut wrapping<i32> x ← -2147483648
+    x ↓
+    return x
+}
+main {}
+"#;
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).unwrap();
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(parsed.program.as_ref().unwrap(), &config, &mut parsed.interner);
+    assert!(analysis.success(), "{:?}", analysis.diagnostics);
+    let hir = analysis.hir.as_ref().unwrap();
+    let mut index = ExpressionSpanIndex { spans: FxHashMap::default() };
+    index.visit_program(hir);
+    let carried: Vec<_> = analysis
+        .kernel_requirements
+        .kernels
+        .iter()
+        .flat_map(|k| k.carried_intermediates.iter())
+        .collect();
+    let libraries = LibraryRegistry::default();
+    let function_facts = FunctionFactTable::default();
+    let resolved_uses = ResolvedUseIndex::default();
+    let qualified_identities = QualifiedIdentityTable::default();
+    let provenance = FunctionProvenanceTable::default();
+    let display_tokens = DisplayTokens::latin();
+    let view = AnalyzedModuleApplicationView {
+        stamp: radix_semantic::analyzed_application::AnalysisStamp::from_persisted(1),
+        hir,
+        types: &analysis.types,
+        shape_obligations: &analysis.shape_obligations,
+        kernel_requirements: &analysis.kernel_requirements,
+        kernel_eligibility: &analysis.kernel_eligibility,
+        tensor_edge_policies: &analysis.tensor_edge_policies,
+        resolver: &analysis.resolver,
+        annotation_contracts: &analysis.annotation_contracts,
+        libraries: &libraries,
+        function_facts: &function_facts,
+        resolved_uses: &resolved_uses,
+        qualified_identities: &qualified_identities,
+        package_import_identities: None,
+        provenance: &provenance,
+        radix_lanes: &analysis.radix_lanes,
+        gpu_builtins: &analysis.gpu_builtins,
+        cli_program: None,
+        display_tokens: &display_tokens,
+        interner: &parsed.interner,
+    };
+    let spans = carried_intermediate_spans(view);
+    let lowered = lower_analyzed_unit(
+        view,
+        MirLoweringOptions { kernel_lowering: KernelLowering::Device, ..MirLoweringOptions::default() },
+    )
+    .expect("device lowering");
+    for text in ["x ↑", "x ↓"] {
+        let start = source.find(text).unwrap() as u32;
+        let end = start + text.len() as u32;
+        assert!(
+            carried.iter().any(|id| index
+                .spans
+                .get(*id)
+                .is_some_and(|span| span.start == start && span.end == end)),
+            "missing carried {text}: {carried:?}"
+        );
+        assert!(spans.contains(&(start, end)));
+        let values = lowered
+            .validated
+            .program()
+            .functions
+            .iter()
+            .flat_map(|f| &f.blocks)
+            .flat_map(|b| &b.statements)
+            .filter_map(|stmt| match &stmt.kind {
+                MirStatementKind::Assign { value, .. }
+                    if value.span.start == start
+                        && value.span.end == end
+                        && matches!(value.kind, MirValueKind::Binary { .. }) =>
+                {
+                    Some(value)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            values.iter().any(|v| matches!(
+                lowered.validated.validation().types.get(v.ty.semantic_id()),
+                Type::SizedNumeric(Primitive::Int, NumericWidth::I64)
+            )),
+            "{text}: {values:?}"
+        );
+    }
+}

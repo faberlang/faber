@@ -12,7 +12,7 @@
 use super::range::constant;
 use crate::{NumericWidth, Primitive};
 use handroll::FxHashMap;
-use radix_hir::{DefId, KernelTier};
+use radix_hir::{DefId, HirId, KernelTier};
 use radix_lexer::Span;
 use radix_target::Target;
 use radix_types::IndexId;
@@ -89,11 +89,13 @@ pub struct KernelRequirement {
     pub target_reports: Vec<KernelTargetRequirement>,
     /// The integer intermediates whose exact range leaves the portable 32-bit
     /// envelope while their own type is narrower, and which fit the signed
-    /// 64-bit carrier, by expression span. Math happens without width until
-    /// the store, so device lowering computes each in the `i64` carrier and
-    /// checks its store; a target with wide values admits them on that basis.
-    /// Spans may originate in a transitive callee's body.
-    pub carried_intermediates: Vec<Span>,
+    /// 64-bit carrier, by expression identity (`HirId`). Math happens without
+    /// width until the store, so device lowering computes each in the `i64`
+    /// carrier and checks its store; a target with wide values admits them on
+    /// that basis. Ids may originate in a transitive callee's body; rows that
+    /// name no expression of their own body (block-level range bindings) use
+    /// a sentinel id and never match a lowered value.
+    pub carried_intermediates: Vec<HirId>,
     /// Explicit narrow annotations found in this kernel's own body walk.
     pub narrowing_guards: Vec<KernelNarrowingGuard>,
 }
@@ -418,7 +420,7 @@ impl KernelRequirementsReport {
 /// deferred saturating store.
 pub(super) fn target_rows(
     failures: &[KernelRequirementFailure],
-    wide_intermediates: &[(Span, KernelValueRange, bool)],
+    wide_intermediates: &[(Span, HirId, KernelValueRange, bool)],
     widths: &[KernelWidthRequirement],
     conditions: &[KernelExtentCondition],
     trapping_stores: &[KernelTrappingStore],
@@ -445,7 +447,7 @@ pub(super) fn target_rows(
 fn build_target_row(
     target: Target,
     failures: &[KernelRequirementFailure],
-    wide_intermediates: &[(Span, KernelValueRange, bool)],
+    wide_intermediates: &[(Span, HirId, KernelValueRange, bool)],
     widths: &[KernelWidthRequirement],
     conditions: &[KernelExtentCondition],
     trapping_stores: &[KernelTrappingStore],
@@ -469,7 +471,7 @@ fn build_target_row(
     // computes in the carrier and checks at the store (`radix_mir::wide_carriers`,
     // the `NarrowStore` checked site). An unsigned range past the signed
     // carrier needs a native `u64` expression.
-    for (span, range, native) in wide_intermediates {
+    for (span, _, range, native) in wide_intermediates {
         if (*native || wide_lane_width(range) == NumericWidth::I64)
             && target.supports_wide_kernel_values()
         {

@@ -91,13 +91,13 @@ impl BodyFacts<'_> {
         match &expr.kind {
             HirExpressionKind::Literal(radix_hir::HirLiteral::Int(value)) => {
                 let range = AbstractRange::exact(i128::from(*value));
-                self.check_value_intermediate(expr.span, range.clone(), expr.ty);
+                self.check_value_intermediate(expr.span, range.clone(), expr.ty, expr.id);
                 range
             }
             HirExpressionKind::Literal(radix_hir::HirLiteral::BigInt(_)) => {
                 let range = crate::passes::const_int_value(expr)
                     .map_or_else(AbstractRange::unknown, AbstractRange::exact);
-                self.check_value_intermediate(expr.span, range.clone(), expr.ty);
+                self.check_value_intermediate(expr.span, range.clone(), expr.ty, expr.id);
                 range
             }
             HirExpressionKind::Path(def_id) => self.path_range(*def_id, expr.ty),
@@ -302,7 +302,7 @@ impl BodyFacts<'_> {
             unary_range(op, input)
         };
         if is_integer_value_type(expr.ty, self.env.types) && modular_ty.is_none() {
-            self.check_value_intermediate(expr.span, output.clone(), expr.ty);
+            self.check_value_intermediate(expr.span, output.clone(), expr.ty, expr.id);
         }
         if op == HirUnOp::Neg && is_d64_type(expr.ty, self.env.types) {
             self.check_d64_intermediate(expr);
@@ -324,7 +324,7 @@ impl BodyFacts<'_> {
                 && let Some(carrier) = modular_carrier_bounds(expr.ty, self.env.types)
             {
                 let exact = binary_range(op, self.peek_range(lhs), self.peek_range(rhs));
-                self.check_value_intermediate_in(expr.span, exact, carrier, None);
+                self.check_value_intermediate_in(expr.span, exact, carrier, None, expr.id);
             }
         }
         let left = self.evaluate(lhs);
@@ -338,7 +338,7 @@ impl BodyFacts<'_> {
             && is_integer_value_type(expr.ty, self.env.types)
             && modular_ty.is_none()
         {
-            self.check_value_intermediate(expr.span, output.clone(), expr.ty);
+            self.check_value_intermediate(expr.span, output.clone(), expr.ty, expr.id);
         }
         if matches!(
             op,
@@ -748,7 +748,10 @@ impl BodyFacts<'_> {
             let range = ranges
                 .get(index)
                 .map_or_else(AbstractRange::unknown, |range| self.range_binding(range));
-            self.check_value_intermediate(body.span, range.clone(), None);
+            // A shaped-loop binder's range names no single expression: record it
+            // under the synthesized-node sentinel band so it stays diagnostic-only
+            // (block-level rows never match a lowered value, as before).
+            self.check_value_intermediate(body.span, range.clone(), None, HirId(u32::MAX - 2));
             self.flow.ranges.insert(*def_id, range);
             self.coords.range_only_bindings.insert(*def_id);
         }
@@ -889,7 +892,7 @@ impl BodyFacts<'_> {
             || radix_intrinsics::IntrinsicId::from_canonical_key(method_name)
                 == Some(radix_intrinsics::IntrinsicId::Divided)
         {
-            self.check_value_intermediate(expr.span, result.clone(), expr.ty);
+            self.check_value_intermediate(expr.span, result.clone(), expr.ty, expr.id);
         }
         Some(if let Some(ty) = modular_ty {
             AbstractRange::from_type(ty, self.env.types)
