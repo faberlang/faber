@@ -301,8 +301,11 @@ impl RunnerError {
 pub fn runner_issue(message: &str) -> String {
     // The shared runtime trap prose is user-facing, while these established issue
     // identities are machine-facing and must not move with English wording.
+    use radix_runtime_contract::tensor::{ERR_ACCIPE_INVALID_INDEX, ERR_PONDE_INVALID_INDEX};
     use radix_runtime_contract::trap::text;
     match message {
+        ERR_ACCIPE_INVALID_INDEX => return "runner_tensor_accipe_invalid_index".to_owned(),
+        ERR_PONDE_INVALID_INDEX => return "runner_tensor_ponde_invalid_index".to_owned(),
         text::MAP_MISSING_KEY => return "runner_tabula_missing_key".to_owned(),
         text::NUMERUS_OVERFLOW => return "runner_numerus_overflow".to_owned(),
         text::NUMERUS_DIVISION_FAILED => return "runner_numerus_division_failed".to_owned(),

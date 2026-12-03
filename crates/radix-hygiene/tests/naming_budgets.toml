@@ -35,9 +35,11 @@ zone_latin_string_literals_public = 719
 # Increased from 2900 to include 326 previously uncounted boundary-file
 # fragments; `proba` composites remain excluded, including "proba dispatch".
 # Lowered by 3 with the recursive-genus decoder: its new messages are English.
-zone_latin_literal_fragments = 3218
+# Raised by 2 for the pinned runner issue identities that name the canonical
+# tensor index keywords (`accipe`, `ponde`); the trap prose stays English.
+zone_latin_literal_fragments = 3220
 # Exact count on the exported tree, measured with the same test.
-zone_latin_literal_fragments_public = 1855
+zone_latin_literal_fragments_public = 1857
 # Seam 2: production `pub enum` definitions across English Zone crates
 # (`crates/*` excluding `radix-lexer`) whose variants mix Latin and English
 # construct spellings.

@@ -19,7 +19,7 @@
 use super::{ParsedSourceBody, Session, parse_frontend_source};
 use crate::diagnostics::{Diagnostic, Span};
 use crate::lexer::Interner;
-use crate::syntax::{DescribeDecl, Program, StmtKind};
+use crate::syntax::{DescribeDecl, Program, StmtKind, TestHookKind};
 use std::collections::BTreeMap;
 
 /// One counted construct: how many times it appears and where it first does.
@@ -135,7 +135,12 @@ pub(crate) fn lost(source: &Inventory, output: &Inventory) -> Vec<LostConstruct>
 fn count_suite(inv: &mut Inventory, parent: &str, decl: &DescribeDecl, interner: &Interner) {
     let here = format!("{parent}/{}", interner.resolve(decl.name));
     for hook in &decl.body.setup {
-        bump(inv, &here, format!("hook:{:?}:all={}", hook.kind, hook.all), hook.span);
+        bump(
+            inv,
+            &here,
+            format!("hook:{:?}:all={}", hook_keyword(&hook.kind), hook.all),
+            hook.span,
+        );
     }
     for case in &decl.body.tests {
         bump(inv, &here, format!("test:{}", interner.resolve(case.name)), case.span);
@@ -148,6 +153,20 @@ fn count_suite(inv: &mut Inventory, parent: &str, decl: &DescribeDecl, interner:
             nested.span,
         );
         count_suite(inv, &here, nested, interner);
+    }
+}
+
+/// Canonical keyword identity for a hook kind, independent of the authored locale spelling.
+///
+/// The inventory compares a source read to its re-emitted output; both may use different locale
+/// packs, so the grouping key must be the stable Latin keyword identity rather than the English
+/// AST variant name.
+fn hook_keyword(kind: &TestHookKind) -> radix_lexer::KeywordId {
+    match kind {
+        TestHookKind::Setup => radix_lexer::KeywordId::Praepara,
+        TestHookKind::SetupAsync => radix_lexer::KeywordId::Praeparabit,
+        TestHookKind::Teardown => radix_lexer::KeywordId::Postpara,
+        TestHookKind::TeardownAsync => radix_lexer::KeywordId::Postparabit,
     }
 }
 
