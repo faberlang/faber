@@ -66,6 +66,27 @@ fn praeimple_constructor_is_not_a_value_method() {
 }
 
 #[test]
+fn renamed_intrinsics_with_colliding_latin_words_have_no_catalog_alias() {
+    for (receiver, old, standard) in [
+        (IntrinsicReceiver::Float, "radix", "sqrt"),
+        (IntrinsicReceiver::Tensor, "radix", "sqrt"),
+        (IntrinsicReceiver::Numeric, "signum", "sign"),
+        (IntrinsicReceiver::Tensor, "signum", "sign"),
+        (IntrinsicReceiver::Tensor, "forma", "reshape"),
+        (IntrinsicReceiver::Tensor, "media", "mean"),
+    ] {
+        assert!(
+            lookup_method_named(receiver, standard).is_some(),
+            "missing {receiver:?}.{standard}"
+        );
+        assert!(
+            lookup_method_named(receiver, old).is_none(),
+            "retired alias {receiver:?}.{old}"
+        );
+    }
+}
+
+#[test]
 fn registry_rows_are_unique_per_receiver_name_generic_arity_and_value_arity() {
     let mut seen = std::collections::HashSet::new();
     for entry in INTRINSICS {
