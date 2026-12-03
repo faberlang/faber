@@ -399,10 +399,11 @@ impl FunctionLower<'_, '_> {
             Rep::WideInt(_) => Ok(value),
             Rep::Bits(w) if w.is_wide() => Ok(value),
             Rep::Int if self.is_wide(value) => {
+                let bits = if is_bits { bits } else { bits.max(128) };
                 let out = self.alloc_wide_stack_slot(bits);
                 let (lo, hi) = self.split_wide(value);
                 let bits_v = self.builder.ins().iconst(types::I32, i64::from(bits));
-                let signed_v = self.builder.ins().iconst(types::I32, i64::from(signed));
+                let signed_v = self.builder.ins().iconst(types::I32, i64::from(!is_bits));
                 let is_bits_v = self.builder.ins().iconst(types::I32, i64::from(is_bits));
                 self.call_unrooted(
                     &abi::WIDE_LIMBS_FROM_I128,
@@ -411,9 +412,10 @@ impl FunctionLower<'_, '_> {
                 Ok(out)
             }
             Rep::Int => {
+                let bits = if is_bits { bits } else { bits.max(64) };
                 let out = self.alloc_wide_stack_slot(bits);
                 let bits_v = self.builder.ins().iconst(types::I32, i64::from(bits));
-                let signed_v = self.builder.ins().iconst(types::I32, i64::from(signed));
+                let signed_v = self.builder.ins().iconst(types::I32, i64::from(!is_bits));
                 let is_bits_v = self.builder.ins().iconst(types::I32, i64::from(is_bits));
                 self.call_unrooted(
                     &abi::WIDE_LIMBS_FROM_I64,

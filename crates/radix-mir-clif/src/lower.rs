@@ -1719,7 +1719,15 @@ impl FunctionLower<'_, '_> {
                     let zero = self.builder.ins().iconst(types::I32, 0);
                     self.builder.ins().icmp(IntCC::Equal, order, zero)
                 }
-                (Rep::WideInt(w), Rep::Int | Rep::Inf | Rep::WideInt(_)) => {
+                (Rep::WideInt(_), Rep::Inf) => {
+                    let value = self.inf_operand(value, rep)?;
+                    let order = self
+                        .call_runtime(&abi::INF_COMPARE, &[value, literal])?
+                        .ok_or_else(|| Decline::new("inf comparison result"))?;
+                    let zero = self.builder.ins().iconst(types::I32, 0);
+                    self.builder.ins().icmp(IntCC::Equal, order, zero)
+                }
+                (Rep::WideInt(w), Rep::Int | Rep::WideInt(_)) => {
                     let bits = w
                         .int_bit_width()
                         .ok_or_else(|| Decline::new("wide switch width missing"))?;
