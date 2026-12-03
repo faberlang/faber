@@ -384,33 +384,36 @@ impl radix_hir::visit::HirVisitor for TypeSiteCollector {
     }
 }
 
-/// Combine visited HIR sites with typed discard-binding records from presentation.
+/// Collect HIR type sites, including slots retained by rewritten constructors.
 ///
-/// Inferred-constructor IDs affect which rewritten expression slots exist.
-/// Discards without a type contribute no site; this inventory is later checked
-/// against the owner registry when an authored type record uses a slot.
+/// Presentation-only discard sites are added separately by the caller.
 fn collect_type_site_registry(
-    artifact: &HirArtifact,
+    hir: &radix_hir::HirModule,
+    inferred_constructor_ids: impl IntoIterator<Item = radix_hir::HirId>,
 ) -> FxHashMap<radix_hir::HirTypeSite, radix_types::TypeId> {
     let mut collector = TypeSiteCollector::new();
-    collector.inferred_constructor_ids.extend(
-        artifact
-            .presentation
-            .exprs
-            .ids_with_mark(radix_hir::HirExprMarkKind::InferredConstructor),
-    );
-    radix_hir::visit::walk_program(&mut collector, &artifact.hir);
-    for discard in &artifact.presentation.bindings.discards {
+    collector
+        .inferred_constructor_ids
+        .extend(inferred_constructor_ids);
+    radix_hir::visit::walk_program(&mut collector, hir);
+    collector.sites
+}
+
+/// Add typed discard sites, which have no local node in HIR.
+fn register_discard_type_sites(
+    sites: &mut FxHashMap<radix_hir::HirTypeSite, radix_types::TypeId>,
+    discards: &[radix_hir::HirDiscardBinding],
+) {
+    for discard in discards {
         if let Some(ty) = discard.ty {
             register_type_site(
-                &mut collector.sites,
+                sites,
                 radix_hir::HirOwnerRef::Hir(discard.expr_id),
                 radix_hir::HirTypeSlot::DiscardBinding,
                 ty,
             );
         }
     }
-    collector.sites
 }
 
 /// Identify local and imported definitions eligible for a `Named` type-form head.
@@ -2298,8 +2301,8 @@ fn validate_type_form(
 /// an empty record list is legal even when HIR offers checkable type sites.
 ///
 /// `presentation` must be the artifact's own sidecar, and the callbacks must
-/// use the artifact's arenas and registries. Site collection also consults
-/// `artifact.presentation` for discard bindings and rewritten constructor IDs.
+/// use the artifact's arenas and registries. Discard bindings and rewritten
+/// constructor IDs are supplied from that sidecar to the site inventory.
 /// Callback errors propagate unchanged; form mismatches use presentation errors.
 pub(super) fn validate_authored_type_records(
     artifact: &HirArtifact,
@@ -2310,7 +2313,13 @@ pub(super) fn validate_authored_type_records(
     check_type: &dyn Fn(radix_types::TypeId) -> Result<(), HirArtifactError>,
     check_index: &dyn Fn(radix_types::IndexId) -> Result<(), HirArtifactError>,
 ) -> Result<(), HirArtifactError> {
-    let sites = collect_type_site_registry(artifact);
+    let mut sites = collect_type_site_registry(
+        &artifact.hir,
+        presentation
+            .exprs
+            .ids_with_mark(radix_hir::HirExprMarkKind::InferredConstructor),
+    );
+    register_discard_type_sites(&mut sites, &presentation.bindings.discards);
     let named_defs = collect_named_type_defs(artifact);
     let alias_params = collect_generic_alias_params(artifact);
     let named_defaults = collect_named_type_defaults(artifact);

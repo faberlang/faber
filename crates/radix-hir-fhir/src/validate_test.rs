@@ -3210,3 +3210,56 @@ fn policy_domain_method_descriptor_symbols_validate_on_decode() {
         }
     }
 }
+
+#[test]
+fn discard_type_site_requires_a_typed_witness() {
+    let mut artifact = stub_artifact();
+    let mut types = TypeTable::new();
+    let ty = types.sized_numeric(Primitive::Int, NumericWidth::U32);
+    artifact.types = types.snapshot();
+    stub_function(&mut artifact).body = Some(HirBlock::simple(
+        vec![HirStatement {
+            id: HirId(2),
+            kind: HirStatementKind::Expr(lit(1, 0)),
+            span: Span::default(),
+        }],
+        None,
+        Span::default(),
+    ));
+    artifact
+        .presentation
+        .bindings
+        .discards
+        .push(radix_hir::HirDiscardBinding {
+            expr_id: HirId(1),
+            ty: Some(ty),
+            mutable: false,
+            await_form: radix_hir::HirDiscardAwait::Sync,
+        });
+    artifact
+        .presentation
+        .authored_types
+        .push(radix_hir::HirAuthoredTypeUse {
+            site: radix_hir::HirTypeSite {
+                owner: radix_hir::HirOwnerRef::Hir(HirId(1)),
+                slot: radix_hir::HirTypeSlot::DiscardBinding,
+            },
+            form: radix_hir::HirTypeForm {
+                ty,
+                head: radix_hir::HirTypeFormHead::Semantic(TypeFormLevel::LONG),
+                args: Vec::new(),
+                label: None,
+            },
+        });
+    crate::decode(&crate::encode(&artifact).expect("encode")).expect("typed discard site");
+    artifact.presentation.bindings.discards[0].ty = None;
+    let err = crate::decode(&crate::encode(&artifact).expect("encode"))
+        .expect_err("untyped discard has no type site");
+    assert!(matches!(
+        err,
+        crate::error::HirArtifactError::InvalidPresentation {
+            issue: "unknown_type_slot",
+            ..
+        }
+    ));
+}
