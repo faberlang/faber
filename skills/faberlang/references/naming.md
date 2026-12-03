@@ -21,7 +21,7 @@ locale/*/pack.toml ──► radix-lexer ──║ radix-parser ║──► rad
    - `locale/*/pack.toml` keys (`[keywords]`, `[types]`, `[intrinsics]`) and library canonical export keys (`lib/norma/locale/`) remain Latin, with documented exceptions for universal mathematical, ML, and industry terms (`sin`, `matmul`, `relu`, `tensor`, `matrix`, `scan`, `json`, `ascii`).
    - `radix-lexer` (`keywords.rs`, `TokenKind`, `KeywordId`) owns the canonical Latin keyword and token registry.
    - `radix-semantic::locale` (`LocalePack`) owns the bidirectional projection tables (`surface <-> canonical Latin key`).
-   - Static surface spec tables and projection methods (`radix-types/src/types.rs`, `radix-intrinsics/src/registry.rs`, `radix-semantic/src/builtins/faults.rs`) and diagnostic catalog arg keys (`radix-semantic/src/catalog*.rs`) are intended boundary locations for canonical Latin string keys. The current scanner exempts these whole files, not just those declarations; its exemption is not proof that every literal in a file is a justified boundary.
+   - Static surface spec tables and projection methods (`radix-types/src/types.rs`, `radix-intrinsics/src/registry.rs`, `radix-semantic/src/builtins/faults.rs`) and diagnostic catalog arg keys (`radix-semantic/src/catalog*.rs`) are intended boundary locations for canonical Latin string keys. The scanner counts these files separately by role; a role is not proof that every literal is a justified boundary.
 2. **Entry Translation Wall (`radix-parser`):**
    - `radix-parser` consumes Latin `radix-lexer` identities (`TokenKind` / `KeywordId`) and translates them once into strongly-typed, English-named `radix-syntax` AST nodes.
    - Built-in type heads and braced annotation families/fields become typed enums at or before the AST boundary rather than canonicalized Latin `Ident` strings.
@@ -96,7 +96,7 @@ locale/*/pack.toml ──► radix-lexer ──║ radix-parser ║──► rad
    - static surface spec tables (`crates/radix-types/src/types.rs`, `crates/radix-intrinsics/src/registry.rs`, `crates/radix-semantic/src/builtins/faults.rs`).
    Nothing past the parser wall sees a raw surface spelling or matches raw canonical Latin strings.
 2. Typed identity becomes surface spelling in the Exit Wall only: diagnostic rendering (`LocalePack` / `catalog*.rs`), user-facing type formatting (`format_faber_type`), `explain_locale`, and the Faber source emitter (`crates/radix-hir-faber` via typed `KeywordId` / `KeywordSurface`).
-3. The current literal ratchets count exact string literals equal to a distinct canonical Latin keyword, type, or intrinsic spelling outside whole-file exemptions, and Latin words of five or more characters embedded in otherwise-English literals. Each is a candidate for review: a literal can be a dispatch leak, a compatibility or diagnostic contract, or an incidental match. The count alone does not classify its meaning. Short spellings other than the reviewed message stem `ad` stay out of the message scans because they collide with ordinary English, and the product name/compatibility extension `proba` is a named fragment boundary, not a silent file exemption.
+3. The current literal ratchets count exact string literals equal to a distinct canonical Latin keyword, type, or intrinsic spelling with boundary files counted separately, and Latin words of five or more characters embedded in otherwise-English literals. Each is a candidate for review: a literal can be a dispatch leak, a compatibility or diagnostic contract, or an incidental match. The count alone does not classify its meaning. Short spellings other than the reviewed message stem `ad` stay out of the message scans because they collide with ordinary English, and the product name/compatibility extension `proba` is a named fragment boundary, not a silent file exemption.
 
 ## R7. Corpus case paths
 
@@ -124,7 +124,8 @@ Check each symbol and literal against its zone:
 | --- | --- |
 | `mixed_pair_identifiers` | Rust declarations containing both the `la` and `en` spelling of a construct |
 | `rowless_latin_identifiers` | Rust declarations containing rowless Latin stems (`octeti`, `forma`, `figura`, etc.) |
-| `zone_latin_string_literals` | Raw canonical Latin keyword/type/intrinsic string literals (ordinary and raw strings) in English Zone crates outside allowlisted boundary files |
+| `zone_latin_string_literals` | Raw canonical Latin keyword/type/intrinsic string literals (ordinary and raw strings) in English Zone crates outside the separately counted boundary files |
+| `zone_latin_boundary_literals` | Exact literals in the six projection, spec and catalog boundary files (458) |
 | `zone_latin_literal_fragments` | Latin words of at least five characters embedded inside otherwise-English literals in English Zone crates; exact literal matches counted above are excluded |
 | `mixed_language_enums` | Production `pub enum` definitions in English Zone crates mixing Latin and English variants |
 | `mixed_language_enums_private` | Production non-`pub` enums in English Zone crates mixing Latin and English variants |
@@ -135,8 +136,8 @@ Check each symbol and literal against its zone:
 
 The Seam 2 production scans cover Rust under `crates/*/src`, excluding
 `radix-lexer` and test, example, and bench files. The exact literal scan
-excludes the whole files listed in `SEAM2_LATIN_LITERAL_ALLOWLIST` and compares
-complete literal values against vocabulary derived from selected locale rows.
+compares complete literal values against vocabulary derived from selected locale rows.
+The six files in `SEAM2_LATIN_BOUNDARY_FILES` are counted separately, not exempted.
 The fragment scan counts canonical Latin words of five or more characters inside
 any other production literal; it does not match shorter spellings (`per`,
 `non`), does not inspect arbitrary Latin outside the locale vocabulary, and keeps
@@ -149,7 +150,7 @@ The identifier ratchets scan a broader workspace, including tests and runtime,
 and count declarations rather than unique names. They therefore cannot be
 compared directly with the production scans. Public-export and private-tree
 budgets are distinct: the older literal and enum scans compare the export
-against an exact `*_public` count, while the three new gates use a measured
+against an exact `*_public` count, while the boundary and three newer gates use a measured
 private ceiling and a seeded `*_public_floor`, because a pre-merge checkout
 cannot measure the export's count. The floor is raised when the export is
 measured.
@@ -166,22 +167,22 @@ occurrence number distinguishes repeated copies of the same literal on one
 line, which may have different roles. Identifier records number repeated
 declarations of the same name within each file and add a fifth field with the
 matched spelling pairs or rowless stems. `literal-candidate` is counted by the
-ratchet and requires contextual classification; `literal-allowlisted-file`
-shows otherwise hidden candidates without treating the file-wide exemption as
-proof. `literal-wire-tag` highlights a serde rename in the same-line segment
+ratchet and requires contextual classification; `literal-boundary-projection`,
+`literal-boundary-spec`, and `literal-boundary-catalog` classify counted
+boundary-file occurrences. The role takes precedence over wire-tag reporting. `literal-wire-tag` highlights a serde rename in the same-line segment
 preceding that literal, after any preceding scanned literal; it is a reporting
 heuristic, not a Rust attribute parser, and does not exempt it from the budget.
 `literal-fragment` rows add the base classification, the literal, and the
-matched stems; allowlisted-file fragments are printed but not counted.
+matched stems; boundary-file fragments are counted too.
 `enum-mixed`, `enum-mixed-private`, `enum-latin-only`, `identifier-mixed`, and
 `identifier-rowless` enumerate the current ratchet findings. Run the same
 command in a public export to inventory its distinct tree. A report is a
 candidate list, not a proof that every match is a defect or that unreported
 code conforms.
 
-Residual exclusions are explicit and auditable. The six `SEAM2_LATIN_LITERAL_ALLOWLIST`
+Residual exclusions are explicit and auditable. The six `SEAM2_LATIN_BOUNDARY_FILES`
 files own bidirectional projection tables, static surface specs, or diagnostic
-catalogs. `proba` is the only fragment boundary (product name and `.proba` case
+catalogs; their matches are counted, including diagnostic fallback debt. `proba` is the only fragment boundary (product name and `.proba` case
 extension). `FrameTypeKind` is the only latin-only enum boundary. Short Latin
 spellings below five characters other than the reviewed message stem `ad` remain
 out of the message scans, and their pre-existing identifier false positives stay
@@ -203,7 +204,7 @@ same test in an isolated hygiene-only workspace.
 | Report category | Private | Public |
 | --- | ---: | ---: |
 | Counted exact Latin literal candidates | 1,897 | 720 |
-| Candidates in whole-file exemptions | 454 | 454 |
+| Candidates in then-exempt files (now counted) | 454 | 454 |
 | Mixed enum candidates | 56 | 32 |
 | Entirely Latin enum candidates | 10 | 9 |
 | Mixed-pair declarations (whole workspace) | 126 | 84 |
@@ -222,7 +223,7 @@ outside it are remaining English-zone work. A short `Ad` stem can denote
 automatic differentiation, so an enum match alone is not a verdict.
 
 The full per-location inventory is reproducible with the command above. The
-dated tables below classify the captured candidates and exempt-file contents.
+dated tables below classify the captured candidates and then-exempt-file contents; locate snapshot rows by file and literal, not stale line numbers.
 Follow-up work covers emitter dispatch, other literals and boundaries,
 enum/identifier findings, and detector coverage. Those findings must be
 resolved before the migration can be closed.
@@ -309,7 +310,7 @@ The final three literal tables classify the remaining 252 occurrences:
 (136), [`2026-11-30-diagnostics-and-boundaries.tsv`](../../../crates/radix-hygiene/audits/2026-11-30-diagnostics-and-boundaries.tsv)
 (99), and [`2026-11-30-final-literal-candidates.tsv`](../../../crates/radix-hygiene/audits/2026-11-30-final-literal-candidates.tsv)
 (17). Together the tables cover all 1,897 counted candidates in this snapshot,
-in addition to the 454 exempt-file occurrences below. They distinguish raw
+in addition to the 454 then-exempt-file occurrences below, now counted separately. They distinguish raw
 dispatch, diagnostic and generated-output leaks from locale projection, file
 formats, reports, and runtime/ABI compatibility boundaries. The two Rust range
 operator strings may reach generated output; their exact reachability needs
@@ -337,7 +338,7 @@ wire tags, fault IDs, or runtime symbols.
 
 [`2026-11-30-allowlisted-files.tsv`](../../../crates/radix-hygiene/audits/2026-11-30-allowlisted-files.tsv)
 classifies all 454 exact matches hidden by the six file-wide exemptions in this
-snapshot. Eleven are leaks: four raw method comparisons in `reads_list_end`,
+snapshot; those files are now counted. Eleven are leaks: four raw method comparisons in `reads_list_end`,
 six missing-argument fallbacks that emit canonical Latin keywords in direct
 English diagnostics, and one `ad` statement branch whose English message
 hardcodes the canonical spelling. The other 443 are identified as catalog,

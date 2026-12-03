@@ -20,9 +20,8 @@ rust_catalog_syntax_strings = 6
 en_explain_strings = 0
 # Seam 2 (skills/faberlang/references/naming.md): raw canonical Latin keyword,
 # type, or intrinsic string literals (ordinary and raw strings) across English
-# Zone crates (`crates/*` excluding `radix-lexer`) outside allowlisted
-# boundary/spec files (`locale.rs`, `registry.rs`, `types.rs`, `catalog*.rs`,
-# `faults.rs`).
+# Zone crates (`crates/*` excluding `radix-lexer`), except the separately
+# counted zone_latin_boundary_literals files.
 zone_latin_string_literals = 1637
 # Public-export floor for the exact-literal scan; the exported tree omits
 # private backend crates, so it is lower than the private ceiling.
@@ -34,7 +33,9 @@ zone_latin_string_literals_public = 529
 # `"ranged lista"` in the runtime trap contract and MIR conversion sites is a
 # counted compatibility-boundary occurrence, not a scanner exemption.
 # Measured 2026-12-02; remediation tracked by Seam 2 epic #6223.
-zone_latin_literal_fragments = 2900
+# Increased from 2900 to include 326 previously uncounted boundary-file
+# fragments; `proba` composites remain excluded, including "proba dispatch".
+zone_latin_literal_fragments = 3226
 # Export floor is seeded low because the private checkout cannot measure the
 # exported tree; raise it when the export is measured.
 zone_latin_literal_fragments_public_floor = 0
@@ -60,3 +61,13 @@ latin_only_enums = 10
 # Export floor is seeded low because the private checkout cannot measure the
 # exported tree; raise it when the export is measured.
 latin_only_enums_public_floor = 0
+# Previously uncounted boundary files, measured separately (2026-12-03):
+# locale.rs: locale-projection; registry.rs: intrinsic-catalog-boundary;
+# types.rs: locale-projection; faults.rs: stable-fault-identity;
+# catalog_syntax.rs and catalog_semantic.rs: stable-diagnostic-identity and
+# diagnostic-argument-key. Historical diagnostic-fallback-leak and
+# diagnostic-output-leak candidates remain debt tracked by epic #6223.
+# See crates/radix-hygiene/audits/2026-11-30-allowlisted-files.tsv; locate by
+# file and literal, since snapshot line numbers have changed.
+zone_latin_boundary_literals = 458
+zone_latin_boundary_literals_public_floor = 0

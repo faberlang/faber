@@ -29,17 +29,38 @@ const ROWLESS_LATIN_STEMS: &[&str] = &[
 /// Entry Wall, English Zone, or Exit Projection Wall and is scanned.
 const SEAM2_LATIN_ZONE_CRATE: &str = "radix-lexer";
 
-/// Non-lexer files allowed to hold canonical Latin key strings under Seam 2:
-/// bidirectional locale projection tables, static `*_SPECS` surface tables, and
-/// diagnostic catalogs (whose prose is guarded separately at budget `0`).
-const SEAM2_LATIN_LITERAL_ALLOWLIST: &[&str] = &[
-    "crates/radix-semantic/src/locale.rs",
-    "crates/radix-intrinsics/src/registry.rs",
-    "crates/radix-types/src/types.rs",
-    "crates/radix-semantic/src/catalog_syntax.rs",
-    "crates/radix-semantic/src/catalog_semantic.rs",
-    "crates/radix-semantic/src/builtins/faults.rs",
+/// Boundary roles classify counted literals; they do not exempt whole files.
+const SEAM2_LATIN_BOUNDARY_FILES: &[(&str, &str)] = &[
+    ("crates/radix-semantic/src/locale.rs", "projection"),
+    ("crates/radix-intrinsics/src/registry.rs", "spec"),
+    ("crates/radix-types/src/types.rs", "spec"),
+    ("crates/radix-semantic/src/catalog_syntax.rs", "catalog"),
+    ("crates/radix-semantic/src/catalog_semantic.rs", "catalog"),
+    ("crates/radix-semantic/src/builtins/faults.rs", "spec"),
 ];
+
+fn boundary_role(path: &str) -> Option<&'static str> {
+    SEAM2_LATIN_BOUNDARY_FILES
+        .iter()
+        .find(|(file, _)| *file == path)
+        .map(|(_, role)| *role)
+}
+
+fn count_zone_latin_exact_matches(
+    source: &str,
+    path: &str,
+    vocab: &BTreeSet<String>,
+) -> (usize, usize) {
+    let count = rust_string_literals_with_spans(source)
+        .iter()
+        .filter(|(_, literal, _, _)| vocab.contains(literal))
+        .count();
+    if boundary_role(path).is_some() {
+        (0, count)
+    } else {
+        (count, 0)
+    }
+}
 
 /// Latin words that are also product or compatibility names, so a fragment
 /// match is not a leak. `proba` is the test-runner product name and the
@@ -549,16 +570,16 @@ fn seam2_inventory_identifies_uniform_latin_enums_without_flagging_english() {
 #[test]
 fn seam2_inventory_distinguishes_wire_tags_from_unclassified_literals() {
     assert_eq!(
-        literal_inventory_category(false, "    #[serde(rename = \"octeti\")]"),
+        literal_inventory_category(None, "    #[serde(rename = \"octeti\")]"),
         "literal-wire-tag"
     );
     assert_eq!(
-        literal_inventory_category(false, "    match key { \"octeti\" => {} }"),
+        literal_inventory_category(None, "    match key { \"octeti\" => {} }"),
         "literal-candidate"
     );
     assert_eq!(
-        literal_inventory_category(true, "    #[serde(rename = \"octeti\")]"),
-        "literal-allowlisted-file"
+        literal_inventory_category(Some("spec"), "    #[serde(rename = \"octeti\")]"),
+        "literal-boundary-spec"
     );
 }
 
@@ -567,18 +588,46 @@ fn seam2_inventory_classifies_each_literal_occurrence() {
     let source = r#"#[serde(rename = "octeti")] match key { "octeti" => "runtime" }"#;
     let spans = rust_string_literals_with_spans(source);
     assert_eq!(
-        literal_occurrence_categories(source, &spans, false),
+        literal_occurrence_categories(source, &spans, None),
         ["literal-wire-tag", "literal-candidate", "literal-candidate"]
     );
     assert_eq!(
-        literal_occurrence_categories(source, &spans, true),
-        ["literal-allowlisted-file"; 3]
+        literal_occurrence_categories(source, &spans, Some("spec")),
+        ["literal-boundary-spec"; 3]
     );
     let source = "é #[serde(rename = r#\"octeti\"#)] match key { \"octeti\" => {} }";
     let spans = rust_string_literals_with_spans(source);
     assert_eq!(
-        literal_occurrence_categories(source, &spans, false),
+        literal_occurrence_categories(source, &spans, None),
         ["literal-wire-tag", "literal-candidate"]
+    );
+}
+
+#[test]
+fn seam2_boundary_counts_and_export_ratchet() {
+    let vocab = BTreeSet::from(["lista".to_owned()]);
+    let source = r#"let x = "lista"; let y = "other";"#;
+    let path = "crates/radix-semantic/src/catalog_syntax.rs";
+    assert_eq!(count_zone_latin_exact_matches(source, path, &vocab), (0, 1));
+    assert_eq!(
+        literal_inventory_category(boundary_role(path), ""),
+        "literal-boundary-catalog"
+    );
+    assert_eq!(
+        count_zone_latin_exact_matches(source, "crates/example/src/lib.rs", &vocab),
+        (1, 0)
+    );
+    assert_eq!(
+        literal_inventory_category(boundary_role("crates/radix-semantic/src/locale.rs"), ""),
+        "literal-boundary-projection"
+    );
+    let root = Path::new("nonexistent-public-export-root");
+    assert_ratchet("mixed_pair_identifiers", 84, root);
+    assert!(
+        std::panic::catch_unwind(|| assert_ratchet("mixed_pair_identifiers", 83, root)).is_err()
+    );
+    assert!(
+        std::panic::catch_unwind(|| assert_ratchet("mixed_pair_identifiers", 126, root)).is_err()
     );
 }
 
@@ -639,7 +688,6 @@ fn seam2_ratchet_enforces_public_budget_as_ceiling_and_floor() {
 fn english_zone_latin_string_literals_follow_seam2_ratchet() {
     let root = workspace_root();
     let (la_only, _) = seam2_vocab(&root);
-    let allowlist: BTreeSet<&str> = SEAM2_LATIN_LITERAL_ALLOWLIST.iter().copied().collect();
     let files = collect_english_zone_production_rust_files(&root);
     assert!(
         !files.is_empty(),
@@ -648,21 +696,16 @@ fn english_zone_latin_string_literals_follow_seam2_ratchet() {
 
     let mut per_file: BTreeMap<String, usize> = BTreeMap::new();
     let mut observed = 0_usize;
+    let mut boundary_observed = 0_usize;
     for path in files {
         let rel = relative_unix_path(&root, &path);
         let Ok(source) = fs::read_to_string(&path) else {
             continue;
         };
         let spans = rust_string_literals_with_spans(&source);
-        let literals: Vec<_> = spans
-            .iter()
-            .filter(|(_, literal, _, _)| la_only.contains(literal))
-            .map(|(line, literal, _, _)| (*line, literal.clone()))
-            .collect();
         if std::env::var_os("SEAM2_INVENTORY").is_some() {
             let mut occurrences = BTreeMap::new();
-            let categories =
-                literal_occurrence_categories(&source, &spans, allowlist.contains(rel.as_str()));
+            let categories = literal_occurrence_categories(&source, &spans, boundary_role(&rel));
             for ((line, literal, _, _), category) in spans.iter().zip(categories) {
                 if la_only.contains(literal) {
                     let ordinal = occurrences
@@ -673,16 +716,16 @@ fn english_zone_latin_string_literals_follow_seam2_ratchet() {
                 }
             }
         }
-        if allowlist.contains(rel.as_str()) {
-            continue;
-        }
-        let count = literals.len();
+        let (count, boundary_count) = count_zone_latin_exact_matches(&source, &rel, &la_only);
+        boundary_observed += boundary_count;
         if count > 0 {
             observed += count;
             per_file.insert(rel, count);
         }
     }
 
+    println!("zone_latin_boundary_literals baseline: {boundary_observed}");
+    assert_ratchet("zone_latin_boundary_literals", boundary_observed, &root);
     println!("zone_latin_string_literals baseline: {observed}");
     let mut ranked: Vec<(String, usize)> = per_file.into_iter().collect();
     ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
@@ -702,7 +745,6 @@ fn english_zone_latin_literal_fragments_follow_seam2_ratchet() {
     let root = workspace_root();
     let (la_only, _) = seam2_vocab(&root);
     let stems = seam2_literal_fragment_stems(&la_only);
-    let allowlist: BTreeSet<&str> = SEAM2_LATIN_LITERAL_ALLOWLIST.iter().copied().collect();
     let files = collect_english_zone_production_rust_files(&root);
     assert!(
         !files.is_empty(),
@@ -716,8 +758,7 @@ fn english_zone_latin_literal_fragments_follow_seam2_ratchet() {
             continue;
         };
         let spans = rust_string_literals_with_spans(&source);
-        let categories =
-            literal_occurrence_categories(&source, &spans, allowlist.contains(rel.as_str()));
+        let categories = literal_occurrence_categories(&source, &spans, boundary_role(&rel));
         let mut occurrences: BTreeMap<(usize, &str), usize> = BTreeMap::new();
         for ((line, literal, _, _), category) in spans.iter().zip(categories) {
             let ordinal = occurrences
@@ -736,9 +777,6 @@ fn english_zone_latin_literal_fragments_follow_seam2_ratchet() {
                     "SEAM2\tliteral-fragment\t{rel}:{line}#{ordinal}\t{category}\t{literal}\t{}",
                     matched.join(",")
                 );
-            }
-            if allowlist.contains(rel.as_str()) {
-                continue;
             }
             observed += 1;
         }
@@ -775,17 +813,15 @@ fn numbered_identifiers(names: &[String]) -> Vec<(usize, &str)> {
 fn literal_occurrence_categories(
     source: &str,
     spans: &[(usize, String, usize, usize)],
-    allowlisted: bool,
+    role: Option<&'static str>,
 ) -> Vec<&'static str> {
     let mut previous_end = 0;
     spans
         .iter()
         .map(|(_, _, start, end)| {
             let line_start = source[..*start].rfind('\n').map_or(0, |pos| pos + 1);
-            let category = literal_inventory_category(
-                allowlisted,
-                &source[previous_end.max(line_start)..*start],
-            );
+            let category =
+                literal_inventory_category(role, &source[previous_end.max(line_start)..*start]);
             previous_end = *end;
             category
         })
@@ -793,9 +829,14 @@ fn literal_occurrence_categories(
 }
 
 /// Reporting classification only: wire tags are still included in the ratchet.
-fn literal_inventory_category(allowlisted: bool, source_line: &str) -> &'static str {
-    if allowlisted {
-        "literal-allowlisted-file"
+fn literal_inventory_category(role: Option<&'static str>, source_line: &str) -> &'static str {
+    if let Some(role) = role {
+        match role {
+            "projection" => "literal-boundary-projection",
+            "spec" => "literal-boundary-spec",
+            "catalog" => "literal-boundary-catalog",
+            _ => panic!("unknown boundary role: {role}"),
+        }
     } else if source_line.contains("#[serde(") && source_line.contains("rename") {
         "literal-wire-tag"
     } else {
