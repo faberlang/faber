@@ -1,0 +1,36 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "implied_range"]
+canonical = false
+summary = "An empty product reduction validates its dynamic step before entering its body."
+syntax = "reduce via product exclusive <end> step <step> let <item> { ... }"
+related = ["reduce", "exclusive"]
+
+[case.expect]
+exit = 70
+stderr_contains = "range step must be positive"
+
++++ faber
+fn bound() → int {
+    print "bound"
+    return -3
+}
+
+fn stride() → int {
+    print "step"
+    return -2
+}
+
+main {
+    print reduce via product exclusive bound() step stride() let i {
+        return 1 / (i - i)
+    }
+}
+
++++ text stdout
+bound
+step

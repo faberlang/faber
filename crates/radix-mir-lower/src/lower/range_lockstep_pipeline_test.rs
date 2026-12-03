@@ -218,6 +218,19 @@ fn invalid_body_reduction_step_traps_before_any_body_member() {
 }
 
 #[test]
+fn empty_product_reduction_step_case_lowers_through_pipeline() {
+    let source = include_str!(
+        "../../../../corpus/reference/concept/range-head-sugar-en/invalid-empty-product-reduction-step.fab"
+    );
+    let body = source
+        .split_once("+++ faber\n")
+        .and_then(|(_, rest)| rest.split_once("\n+++ text stdout\n"))
+        .expect("case declares its Faber source and stdout")
+        .0;
+    lower_case(body, "en");
+}
+
+#[test]
 fn latin_lockstep_implied_boundaries_lower_through_the_pipeline() {
     let source =
         include_str!("../../../../corpus/reference/concept/range-head-sugar-la/lockstep-implied-boundaries.fab");

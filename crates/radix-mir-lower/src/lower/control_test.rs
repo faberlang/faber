@@ -1679,6 +1679,71 @@ fn lockstep_reduction_refuses_by_name_without_lowering_the_source() {
     );
 }
 
+// Direct-builder backstops for shapes that qualification does not admit. These
+// have bodies so a bodyless-head refusal cannot mask either guard.
+#[test]
+fn lockstep_reduction_refuses_mixed_and_converted_extras_before_lowering() {
+    let mut types = TypeTable::new();
+    let integer = types.primitive(Primitive::Int);
+    let interval = types.intervallum(integer);
+    let dim = types.intern_index(IndexExpr::Literal(4));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![dim]));
+    let tensor = types.tensor_with_shape(integer, shape);
+    let source = HirExpression {
+        id: HirId(3),
+        kind: HirExpressionKind::Range {
+            start: Box::new(int_literal(0, integer, HirId(1))),
+            end: Box::new(int_literal(4, integer, HirId(2))),
+            step: None,
+            kind: HirRangeKind::Exclusive,
+            implied_start: true,
+        },
+        ty: Some(interval),
+        span: Span::default(),
+    };
+    let body = HirBlock::simple(Vec::new(), None, Span::default());
+    for converted in [false, true] {
+        let extra_source = if converted {
+            source.clone()
+        } else {
+            HirExpression {
+                id: HirId(5),
+                kind: HirExpressionKind::Path(DefId(20)),
+                ty: Some(tensor),
+                span: Span::default(),
+            }
+        };
+        let lockstep = [HirReductionLockstep {
+            source: extra_source,
+            binding: (DefId(9), Symbol(11)),
+            raw_binding: converted.then_some((DefId(10), Symbol(12))),
+        }];
+        let expr =
+            HirExpression { id: HirId(4), kind: HirExpressionKind::Empty, ty: Some(integer), span: Span::default() };
+        let mut builder = FunctionBuilder::new(&types);
+        let entry = builder.fresh_block(Span::default());
+        builder.switch_to(entry);
+        let result = builder.lower_reduction_expr(
+            radix_hir::HirReductionOp::Sum,
+            &source,
+            &lockstep,
+            &[],
+            None,
+            false,
+            Some(&(DefId(8), Symbol(10))),
+            None,
+            Some(&body),
+            None,
+            None,
+            &expr,
+        );
+        assert!(result.is_none(), "unsupported extra must not lower (converted={converted})");
+        assert_eq!(builder.errors.len(), 1);
+        assert_eq!(builder.errors[0].issue, "reducta_lockstep_unsupported");
+        assert!(builder.blocks[entry.0 as usize].statements.is_empty());
+    }
+}
+
 #[test]
 fn implied_ranges_force_direction_without_proving_an_unknown_step_positive() {
     use super::range_loop::{RangeFacts, StepFact};
