@@ -34,9 +34,10 @@ zone_latin_string_literals_public = 719
 # Measured 2026-12-02; remediation tracked by Seam 2 epic #6223.
 # Increased from 2900 to include 326 previously uncounted boundary-file
 # fragments; `proba` composites remain excluded, including "proba dispatch".
-zone_latin_literal_fragments = 3226
+# Lowered by 3 with the recursive-genus decoder: its new messages are English.
+zone_latin_literal_fragments = 3223
 # Exact count on the exported tree, measured with the same test.
-zone_latin_literal_fragments_public = 1858
+zone_latin_literal_fragments_public = 1855
 # Seam 2: production `pub enum` definitions across English Zone crates
 # (`crates/*` excluding `radix-lexer`) whose variants mix Latin and English
 # construct spellings.
