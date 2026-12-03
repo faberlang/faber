@@ -1248,6 +1248,15 @@ impl FunctionLower<'_, '_> {
                     Rep::WideInt(width),
                 )
             }
+            (MirValueKind::Operand(MirOperand::Constant(_)), Rep::Complex) => {
+                // MIR has no complex literal, so a constant reaching a complex slot is
+                // an expanded zero fill (vector `crea`, padded conversions). Name the
+                // refusal instead of declining as an anonymous representation mismatch.
+                return Err(crate::lower::decline_not_yet!(
+                    "complex_constant_fill",
+                    "constant fill into a complex cell"
+                ));
+            }
             _ => self.value(value, wrapping_reduction)?,
         };
         self.cfg.define_value(value.id, computed, rep, value.ty);

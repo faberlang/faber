@@ -549,3 +549,138 @@ fn complex_tensor_lane_binary_calls_complex_runtime() {
         }
     }
 }
+
+/// One entry-body input around a single statement, for probes below.
+fn complex_entry_input<'a>(
+    types: &'a TypeTable,
+    interner: &'a Interner,
+    program: &'a MirProgram,
+    structs: &'a StructMeta,
+) -> ProgramInput<'a> {
+    ProgramInput {
+        structs,
+        program,
+        types,
+        interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: None,
+    }
+}
+
+#[test]
+fn complex_vector_construct_lanes_lower() {
+    for width in [NumericWidth::F32, NumericWidth::F64] {
+        let mut types = TypeTable::new();
+        let component = types.sized_numeric(Primitive::Float, width);
+        let complex = types.complex(component);
+        let extent = types.intern_index(IndexExpr::Literal(2));
+        let vector = MirType::semantic(types.intern(Type::Vector(complex, extent)));
+        let program = single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![local(0, MirType::semantic(complex)), local(1, vector)],
+            temps: Vec::new(),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(1)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Vector,
+                        ty: vector,
+                        fields: MirAggregateFields::Ordered(vec![
+                            MirAggregateItem::Operand(MirOperand::Place(MirPlace::local(
+                                MirLocalId(0),
+                            ))),
+                            MirAggregateItem::Operand(MirOperand::Place(MirPlace::local(
+                                MirLocalId(0),
+                            ))),
+                        ]),
+                    },
+                },
+                span: sample_span(),
+            }],
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: ty(&types, Primitive::Void),
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        });
+        let interner = Interner::new();
+        let structs = StructMeta::default();
+        let input = complex_entry_input(&types, &interner, &program, &structs);
+        let object =
+            lower_program(&input).unwrap_or_else(|_| panic!("complex vector construction lowers"));
+        assert!(names(&object, crate::abi::LIST_NEW.name), "{width:?}");
+    }
+}
+
+#[test]
+fn complex_unary_math_declines_by_name() {
+    let mut types = TypeTable::new();
+    let component = types.sized_numeric(Primitive::Float, NumericWidth::F64);
+    let complex = MirType::semantic(types.complex(component));
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, complex), local(1, complex)],
+        temps: Vec::new(),
+        statements: vec![MirStatement {
+            kind: MirStatementKind::Assign {
+                place: MirPlace::local(MirLocalId(1)),
+                value: MirValue {
+                    id: MirValueId(0),
+                    kind: MirValueKind::Unary {
+                        op: MirUnOp::Sqrt,
+                        operand: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    },
+                    ty: complex,
+                    span: sample_span(),
+                },
+            },
+            span: sample_span(),
+        }],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Void),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let interner = Interner::new();
+    let structs = StructMeta::default();
+    let input = complex_entry_input(&types, &interner, &program, &structs);
+    let error = lower_program(&input).expect_err("complex sqrt must decline");
+    assert_eq!(error.slug, Some("clif_unary_operation_on_not_yet"));
+}
+
+#[test]
+fn complex_zero_fill_declines_by_name() {
+    let mut types = TypeTable::new();
+    let component = types.sized_numeric(Primitive::Float, NumericWidth::F64);
+    let complex = MirType::semantic(types.complex(component));
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, complex)],
+        temps: Vec::new(),
+        statements: vec![MirStatement {
+            kind: MirStatementKind::Assign {
+                place: MirPlace::local(MirLocalId(0)),
+                value: MirValue {
+                    id: MirValueId(0),
+                    kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0))),
+                    ty: complex,
+                    span: sample_span(),
+                },
+            },
+            span: sample_span(),
+        }],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Void),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let interner = Interner::new();
+    let structs = StructMeta::default();
+    let input = complex_entry_input(&types, &interner, &program, &structs);
+    let error = lower_program(&input).expect_err("complex zero fill must decline");
+    assert_eq!(error.slug, Some("clif_complex_constant_fill_not_yet"));
+}
