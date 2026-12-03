@@ -162,3 +162,115 @@ fn clif_package_jit_runs_cli_operands_on_normal_and_timed_routes() {
         }
     }
 }
+
+/// A lone `.fab` file that imports a `norma:` library must reach its trap on the default
+/// clif JIT routing: `HostRunRouting::default()` sends it through the package lane, whose
+/// emitter links the library's console body, so the `console.out ⇇` sink write executes and
+/// the program exits at its pinned trap status instead of refusing `missing-abi-fact` on the
+/// single-file route. The two fixtures mirror the migrated corpus pins: the map-missing-key
+/// trap exits 70 (`error[ERR025]`) and the uncaught text→int conversion exits 65
+/// (`error[ERR016]`). Each run also writes `before` before the trap, so the assertion covers
+/// the runtime link, not only compile acceptance. The `single` mode pins the neighbouring
+/// refusal: forced onto the single-file route the same map fixture stays a compile refusal
+/// (exit 65, nothing written) instead of reaching the trap.
+#[cfg(feature = "run")]
+#[test]
+fn clif_package_jit_links_norma_console_trap_exits_from_default_routing() {
+    const CHILD: &str = "FABER_NORMA_CONSOLE_TRAP_CHILD";
+    const MAP_PROGRAM: &str = r#"import from "norma:console"
+
+main {
+    mut map<string, int> m ← empty
+    console.out ⇇ "§\n"("before")
+    console.out ⇇ "§\n"(m["missing"])
+}
+"#;
+    const CONVERSION_PROGRAM: &str = r#"import from "norma:console"
+
+main {
+    let string text ← "abc"
+    console.out ⇇ "§\n"("before")
+    let int n ← text ↦ int
+    console.out ⇇ "§\n"(n)
+}
+"#;
+    if let Ok(mode) = std::env::var(CHILD) {
+        let source = if mode == "conversion" {
+            CONVERSION_PROGRAM
+        } else {
+            MAP_PROGRAM
+        };
+        let dir = tempfile::Builder::new()
+            .prefix("faber-norma-console-trap-")
+            .tempdir()
+            .expect("temp dir");
+        let entry = dir.path().join("main.fab");
+        std::fs::write(&entry, source).expect("write fixture");
+        let analysis =
+            config_with_locale(Target::HirTypeScript, &entry, None, None).expect("analysis config");
+        super::cmd_run_clif_jit(
+            &entry,
+            None,
+            None,
+            super::KernelPolicy::default(),
+            Some(analysis),
+            radix::program::mir::DeviceSelection::Cpu,
+            super::mir::CpuDeviceShape::default(),
+            false,
+            // The default routing (both false) is what exercises the widening; the
+            // `single` mode pins the route the widening replaced.
+            if mode == "single" {
+                super::HostRunRouting {
+                    package: false,
+                    no_package: true,
+                }
+            } else {
+                super::HostRunRouting::default()
+            },
+            &[],
+            None,
+            radix::services::DiagnosticMode::Normal,
+        );
+        panic!("JIT command returned without trapping");
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "package::package_clif_cli_test::clif_package_jit_links_norma_console_trap_exits_from_default_routing", "--nocapture", "--quiet"])
+        .env(CHILD, "single")
+        .output()
+        .expect("run child test");
+    let single = String::from_utf8_lossy(&output.stderr).into_owned();
+    // Forced onto the single-file route the same fixture stays a compile refusal (exit 65,
+    // no trap, no output), so the trap exits below come from the package lane's link.
+    assert_eq!(output.status.code(), Some(65), "single: {single}");
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
+    assert!(single.contains("error["), "single: {single}");
+    assert!(!single.contains("error[ERR025]"), "single: {single}");
+    assert!(
+        !String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .any(|line| line == "before"),
+        "single: {single}"
+    );
+    for (mode, exit, trap_line) in [
+        ("map", Some(70), "error[ERR025]: map missing key"),
+        (
+            "conversion",
+            Some(65),
+            "error[ERR016]: text to integer conversion failed",
+        ),
+    ] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "package::package_clif_cli_test::clif_package_jit_links_norma_console_trap_exits_from_default_routing", "--nocapture", "--quiet"])
+            .env(CHILD, mode)
+            .output()
+            .expect("run child test");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), exit, "{mode}: {stdout} {stderr}");
+        assert!(
+            stdout.lines().any(|line| line == "before"),
+            "{mode}: runtime-linked console write missing: {stdout} {stderr}"
+        );
+        assert!(stderr.contains(trap_line), "{mode}: {stdout} {stderr}");
+    }
+}
