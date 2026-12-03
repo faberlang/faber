@@ -22,6 +22,13 @@ impl PolicyVar {
     pub fn from_index(index: usize) -> Self {
         Self(index)
     }
+
+    /// Read back the raw index wrapped by [`Self::from_index`], for wire codecs
+    /// that carry the hole identity as an offset.
+    #[must_use]
+    pub fn to_index(self) -> usize {
+        self.0
+    }
 }
 
 /// A policy slot participating in an inference constraint.

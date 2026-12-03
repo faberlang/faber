@@ -442,3 +442,711 @@ fn sexp_inference_variable_atoms() {
         ));
     }
 }
+
+#[test]
+fn sexp_width_and_policy_leaves() {
+    use radix_types::policy_inference::PolicyVar;
+    use radix_types::{BitsWidth, DecimalFormat, FloatFormat, NumericWidth};
+
+    let widths = [
+        NumericWidth::I8,
+        NumericWidth::I16,
+        NumericWidth::I32,
+        NumericWidth::I64,
+        NumericWidth::U8,
+        NumericWidth::U16,
+        NumericWidth::U32,
+        NumericWidth::U64,
+        NumericWidth::F16,
+        NumericWidth::BF16,
+        NumericWidth::F32,
+        NumericWidth::F64,
+        NumericWidth::D64,
+        NumericWidth::Inf,
+        NumericWidth::SignedBits(2),
+        NumericWidth::SignedBits(127),
+        NumericWidth::SignedBits(u16::MAX),
+        NumericWidth::UnsignedBits(1),
+        NumericWidth::UnsignedBits(63),
+        NumericWidth::UnsignedBits(u16::MAX),
+        NumericWidth::FloatBits(FloatFormat::new(false, 8, 0).unwrap()),
+        NumericWidth::FloatBits(FloatFormat::new(true, 4, 3).unwrap()),
+        NumericWidth::DecimalBits(DecimalFormat::new(32, 4).unwrap()),
+        NumericWidth::DecimalBits(DecimalFormat::new(64, 18).unwrap()),
+    ];
+    for width in widths {
+        assert_eq!(
+            decode_numeric_width(&text_roundtrip(encode_numeric_width(width))).unwrap(),
+            width,
+            "{width:?}"
+        );
+    }
+    assert_eq!(
+        encode_numeric_width(NumericWidth::I8).to_string_compact(),
+        "i8"
+    );
+    assert_eq!(
+        encode_numeric_width(NumericWidth::SignedBits(127)).to_string_compact(),
+        "(signed-bits 127)"
+    );
+
+    let bits = [
+        BitsWidth::B8,
+        BitsWidth::B16,
+        BitsWidth::B32,
+        BitsWidth::B64,
+        BitsWidth::Width(513),
+        BitsWidth::Width(u16::MAX),
+    ];
+    for width in bits {
+        assert_eq!(
+            decode_bits_width(&text_roundtrip(encode_bits_width(width))).unwrap(),
+            width,
+            "{width:?}"
+        );
+    }
+    assert_eq!(encode_bits_width(BitsWidth::B8).to_string_compact(), "b8");
+
+    for index in [0, 1, usize::MAX] {
+        assert_eq!(
+            decode_policy_var(&text_roundtrip(encode_policy_var(PolicyVar::from_index(
+                index
+            ))))
+            .unwrap(),
+            PolicyVar::from_index(index)
+        );
+    }
+
+    for text in [
+        "(signed-bits 8)",
+        "(signed-bits 1)",
+        "(signed-bits 0)",
+        "(signed-bits 65536)",
+        "(signed-bits +1)",
+        "(unsigned-bits 16)",
+        "(unsigned-bits 0)",
+        "(float-bits #true 5 10)",
+        "(float-bits #true 8 7)",
+        "(float-bits #true 8 23)",
+        "(float-bits #true 11 52)",
+        "(decimal-bits 64 8)",
+        "(float-bits #true 0 0)",
+        "(float-bits #true 12 0)",
+        "(decimal-bits 1 0)",
+        "(decimal-bits 65 0)",
+        "(decimal-bits 64 19)",
+        "(signed-bits)",
+        "(signed-bits 1 2)",
+        "(unknown-width)",
+        "\"i8\"",
+        "bogus",
+    ] {
+        assert!(
+            matches!(
+                decode_numeric_width(&parse(text).unwrap()),
+                Err(HirArtifactError::MalformedSnapshot { kind: "sexp", .. })
+            ),
+            "{text}"
+        );
+    }
+    for text in [
+        "(bits-width 8)",
+        "(bits-width 16)",
+        "(bits-width 0)",
+        "(bits-width 65536)",
+        "(bits-width +1)",
+        "(signed-bits 4)",
+        "b9",
+        "8",
+    ] {
+        assert!(
+            matches!(
+                decode_bits_width(&parse(text).unwrap()),
+                Err(HirArtifactError::MalformedSnapshot { kind: "sexp", .. })
+            ),
+            "{text}"
+        );
+    }
+    for bad in [Sexp::Int(1), Sexp::Symbol("word".into())] {
+        assert!(matches!(
+            decode_policy_var(&bad),
+            Err(HirArtifactError::MalformedSnapshot { kind: "sexp", .. })
+        ));
+    }
+}
+
+#[test]
+fn sexp_type_roundtrip_every_variant() {
+    use handroll::FxHashMap;
+    use radix_lexer::Symbol;
+    use radix_types::policy_inference::PolicyVar;
+    use radix_types::*;
+
+    fn remap_sig(sig: &FuncSig, source: &Interner, destination: &mut Interner) -> FuncSig {
+        let mut word = |symbol: Symbol| destination.intern_raw(source.resolve(symbol));
+        FuncSig {
+            type_params: sig
+                .type_params
+                .iter()
+                .map(|param| GenericParamDescriptor {
+                    name: word(param.name),
+                    sort: param.sort,
+                    constraint: param.constraint.clone(),
+                    default: param.default.as_ref().map(|default| match default {
+                        SemanticGenericParamDefault::PolicyName(name) => {
+                            SemanticGenericParamDefault::PolicyName(word(*name))
+                        }
+                        SemanticGenericParamDefault::Policy(GenericPolicyArg::Policy(name)) => {
+                            SemanticGenericParamDefault::Policy(GenericPolicyArg::Policy(word(
+                                *name,
+                            )))
+                        }
+                        SemanticGenericParamDefault::Policy(GenericPolicyArg::Param(name)) => {
+                            SemanticGenericParamDefault::Policy(GenericPolicyArg::Param(word(
+                                *name,
+                            )))
+                        }
+                        other => other.clone(),
+                    }),
+                    domain: param.domain.as_ref().map(|domain| PolicyDomain {
+                        members: domain.members.iter().map(|&member| word(member)).collect(),
+                    }),
+                })
+                .collect(),
+            params: sig.params.clone(),
+            ret: sig.ret,
+            err: sig.err,
+            is_async: sig.is_async,
+            is_generator: sig.is_generator,
+            is_capturing: sig.is_capturing,
+            is_pure: sig.is_pure,
+            is_readonly: sig.is_readonly,
+            is_static: sig.is_static,
+        }
+    }
+
+    fn remapped(value: &Type, source: &Interner, destination: &mut Interner) -> Type {
+        let mut word = |symbol: Symbol| destination.intern_raw(source.resolve(symbol));
+        match value {
+            Type::Param(name) => Type::Param(word(*name)),
+            Type::Record(fields) => {
+                Type::Record(fields.iter().map(|(&name, &ty)| (word(name), ty)).collect())
+            }
+            Type::Applied(base, args) => Type::Applied(
+                *base,
+                args.iter()
+                    .map(|arg| match arg {
+                        AppliedArg::Policy(GenericPolicyArg::Policy(name)) => {
+                            AppliedArg::Policy(GenericPolicyArg::Policy(word(*name)))
+                        }
+                        AppliedArg::Policy(GenericPolicyArg::Param(name)) => {
+                            AppliedArg::Policy(GenericPolicyArg::Param(word(*name)))
+                        }
+                        other => *other,
+                    })
+                    .collect(),
+            ),
+            Type::Func(sig) => Type::Func(remap_sig(sig, source, destination)),
+            other => other.clone(),
+        }
+    }
+
+    let mut source = Interner::new();
+    let t = source.intern_raw("T");
+    let n = source.intern_raw("N");
+    let p = source.intern_raw("P");
+    let sum = source.intern_raw("sum");
+    let q = source.intern_raw("Q");
+    let alpha = source.intern_raw("a\nα");
+    let zed = source.intern_raw("z");
+
+    let full_sig = FuncSig {
+        type_params: vec![
+            GenericParamDescriptor {
+                name: t,
+                sort: GenericParamSort::Type,
+                constraint: TypeParamConstraint::Implements(vec![ContractRef {
+                    contract: DefId(USER_DEF_ID_BASE),
+                    args: vec![TypeId(0), TypeId(u32::MAX)],
+                }]),
+                default: Some(SemanticGenericParamDefault::Type(TypeId(9))),
+                domain: None,
+            },
+            GenericParamDescriptor {
+                name: n,
+                sort: GenericParamSort::Size,
+                constraint: TypeParamConstraint::Any,
+                default: Some(SemanticGenericParamDefault::Size(4)),
+                domain: None,
+            },
+            GenericParamDescriptor {
+                name: p,
+                sort: GenericParamSort::Policy,
+                constraint: TypeParamConstraint::OneOf(vec![TypeId(2)]),
+                default: Some(SemanticGenericParamDefault::Policy(
+                    GenericPolicyArg::Param(q),
+                )),
+                domain: Some(PolicyDomain {
+                    members: vec![sum, alpha],
+                }),
+            },
+        ],
+        params: vec![
+            ParamType {
+                ty: TypeId(1),
+                mode: SemanticParamMode::Owned,
+                optional: false,
+                sponte: false,
+            },
+            ParamType {
+                ty: TypeId(2),
+                mode: SemanticParamMode::MutRef,
+                optional: true,
+                sponte: true,
+            },
+            ParamType {
+                ty: TypeId(3),
+                mode: SemanticParamMode::Move,
+                optional: false,
+                sponte: true,
+            },
+        ],
+        ret: TypeId(3),
+        err: Some(TypeId(4)),
+        is_async: true,
+        is_generator: false,
+        is_capturing: true,
+        is_pure: false,
+        is_readonly: true,
+        is_static: false,
+    };
+    let plain_sig = FuncSig {
+        type_params: vec![],
+        params: vec![],
+        ret: TypeId(0),
+        err: None,
+        is_async: false,
+        is_generator: true,
+        is_capturing: false,
+        is_pure: true,
+        is_readonly: false,
+        is_static: true,
+    };
+
+    let mut record = FxHashMap::default();
+    record.insert(alpha, TypeId(u32::MAX));
+    record.insert(zed, TypeId(3));
+
+    let values = vec![
+        Type::Primitive(Primitive::Ascii),
+        Type::Primitive(Primitive::Decimal),
+        Type::TensorEdgePolicy(BuiltinTensorEdgePolicy::Wrap),
+        Type::Array(TypeId(0)),
+        Type::BoundedArray {
+            element: TypeId(1),
+            capacity: IndexId(2),
+        },
+        Type::RangedArray {
+            element: TypeId(1),
+            min: 0,
+            max: Some(u64::MAX),
+        },
+        Type::RangedArray {
+            element: TypeId(1),
+            min: 1,
+            max: None,
+        },
+        Type::Queue(TypeId(3)),
+        Type::BoundedQueue {
+            element: TypeId(1),
+            capacity: IndexId(0),
+        },
+        Type::Stack(TypeId(3)),
+        Type::BoundedStack {
+            element: TypeId(1),
+            capacity: IndexId(u32::MAX),
+        },
+        Type::BoundedString {
+            capacity: IndexId(5),
+        },
+        Type::BoundedAscii {
+            capacity: IndexId(6),
+        },
+        Type::BoundedBytes {
+            capacity: IndexId(7),
+        },
+        Type::Map(TypeId(8), TypeId(9)),
+        Type::Ledger(TypeId(8), TypeId(9)),
+        Type::Record(record),
+        Type::Set(TypeId(10)),
+        Type::Promise(TypeId(11)),
+        Type::PromiseFailable(TypeId(11), TypeId(12)),
+        Type::Cursor(TypeId(13)),
+        Type::AsyncCursor(TypeId(13), TypeId(14)),
+        Type::Tensor(TypeId(15), IndexId(16)),
+        Type::Vector(TypeId(15), IndexId(17)),
+        Type::Matrix(TypeId(15), IndexId(18)),
+        Type::Sparse(TypeId(15), IndexId(19)),
+        Type::Atomic(TypeId(20)),
+        Type::Range(TypeId(21), IndexId(22)),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::I8),
+        Type::SizedNumeric(
+            Primitive::Float,
+            NumericWidth::FloatBits(FloatFormat::new(false, 8, 0).unwrap()),
+        ),
+        Type::SizedNumeric(
+            Primitive::Decimal,
+            NumericWidth::DecimalBits(DecimalFormat::new(32, 4).unwrap()),
+        ),
+        Type::Bits(BitsWidth::B8),
+        Type::Bits(BitsWidth::Width(513)),
+        Type::Pages { count: IndexId(2) },
+        Type::ModularWord(NumericWidth::U32),
+        Type::ModularWord(NumericWidth::SignedBits(128)),
+        Type::SaturatingWord(NumericWidth::UnsignedBits(65)),
+        Type::RangedInt {
+            policy: IntPolicy::Wrapping,
+            width: NumericWidth::I8,
+            lo: i128::MIN,
+            hi: i128::MAX,
+        },
+        Type::WitnessRangedInt {
+            policy: IntPolicy::Saturating,
+            width: NumericWidth::U64,
+            lo: IndexId(23),
+            hi: IndexId(24),
+        },
+        Type::PolicyFloat(FloatPolicy::Trapping, NumericWidth::F32),
+        Type::RangedFloat {
+            policy: FloatPolicy::Saturating,
+            width: NumericWidth::F64,
+            lo: 0,
+            hi: u64::MAX,
+            hi_inclusive: true,
+        },
+        Type::SizedInstant(InstansPrecision::Nanos),
+        Type::Option(TypeId(25)),
+        Type::Ref(SemanticMutability::Own, TypeId(26)),
+        Type::Struct(DefId(USER_DEF_ID_BASE)),
+        Type::Enum(DefId(USER_DEF_ID_BASE + 7)),
+        Type::Interface(DefId(HIR_SYNTHETIC_DEF_ID_BASE + 3)),
+        Type::Alias(DefId(USER_DEF_ID_BASE + 2), TypeId(27)),
+        Type::Func(full_sig),
+        Type::Func(plain_sig),
+        Type::Param(t),
+        Type::Applied(
+            TypeId(28),
+            vec![
+                AppliedArg::Type(TypeId(29)),
+                AppliedArg::Size(IndexId(30)),
+                AppliedArg::Policy(GenericPolicyArg::Policy(sum)),
+                AppliedArg::Policy(GenericPolicyArg::Param(p)),
+                AppliedArg::Policy(GenericPolicyArg::Infer(PolicyVar::from_index(usize::MAX))),
+            ],
+        ),
+        Type::Applied(TypeId(31), vec![]),
+        Type::Infer(InferVar(0)),
+        Type::Infer(InferVar(u32::MAX)),
+        Type::InferUnion(InferVar(7)),
+        Type::MarkerHole {
+            family: MarkerFamily::Instant,
+            var: InferVar(u32::MAX),
+        },
+        Type::Union(vec![]),
+        Type::Union(vec![TypeId(2), TypeId(1)]),
+        Type::Intersection(vec![TypeId(2), TypeId(1)]),
+        Type::Tuple(vec![]),
+        Type::Tuple(vec![TypeId(1), TypeId(2), TypeId(3)]),
+        Type::Error,
+        Type::SymbolicFloat {
+            sign: IndexId(31),
+            exp: IndexId(32),
+            mant: IndexId(33),
+        },
+        Type::Complex(TypeId(34)),
+        Type::SymbolicSigned { width: IndexId(35) },
+        Type::SymbolicUnsigned { width: IndexId(36) },
+        Type::SymbolicBits { width: IndexId(37) },
+        Type::SymbolicDecimal {
+            width: IndexId(38),
+            scale: IndexId(39),
+        },
+    ];
+
+    let mut destination = Interner::new();
+    destination.intern_raw("unrelated");
+    for value in &values {
+        let encoded = encode_type(value, &source).unwrap();
+        let decoded = decode_type(&text_roundtrip(encoded), &mut destination).unwrap();
+        assert_eq!(
+            decoded,
+            remapped(value, &source, &mut destination),
+            "{value:?}"
+        );
+    }
+    assert_ne!(t, destination.intern_raw("T"));
+    assert_ne!(alpha, destination.intern_raw("a\nα"));
+}
+
+#[test]
+fn sexp_type_record_order_and_alias_text() {
+    use handroll::FxHashMap;
+    use radix_types::{Type, TypeId};
+
+    let mut source = Interner::new();
+    let a = source.intern_raw("a");
+    let z = source.intern_raw("z");
+    let mut forward = FxHashMap::default();
+    forward.insert(a, TypeId(7));
+    forward.insert(z, TypeId(3));
+    let mut reverse = FxHashMap::default();
+    reverse.insert(z, TypeId(3));
+    reverse.insert(a, TypeId(7));
+    let forward_text = encode_type(&Type::Record(forward), &source)
+        .unwrap()
+        .to_string_compact();
+    let reverse_text = encode_type(&Type::Record(reverse), &source)
+        .unwrap()
+        .to_string_compact();
+    assert_eq!(forward_text, reverse_text);
+    assert_eq!(forward_text, "(record (field \"a\" 7) (field \"z\" 3))");
+
+    let mut destination = Interner::new();
+    destination.intern_raw("unrelated");
+    let decoded = decode_type(&parse(&forward_text).unwrap(), &mut destination).unwrap();
+    let expected = Type::Record(
+        [
+            (destination.intern_raw("a"), TypeId(7)),
+            (destination.intern_raw("z"), TypeId(3)),
+        ]
+        .into_iter()
+        .collect::<FxHashMap<_, _>>(),
+    );
+    assert_eq!(decoded, expected);
+    assert_ne!(a, destination.intern_raw("a"));
+
+    let alias = Type::Alias(DefId(USER_DEF_ID_BASE), TypeId(5));
+    let target = Type::Queue(TypeId(5));
+    let alias_text = encode_type(&alias, &source).unwrap().to_string_compact();
+    assert_eq!(alias_text, "(alias (def user 0) 5)");
+    assert_ne!(
+        alias_text,
+        encode_type(&target, &source).unwrap().to_string_compact()
+    );
+    assert_eq!(
+        decode_type(
+            &text_roundtrip(encode_type(&alias, &source).unwrap()),
+            &mut destination
+        )
+        .unwrap(),
+        alias
+    );
+}
+
+#[test]
+fn sexp_type_rejects_tampering() {
+    let mut interner = Interner::new();
+    for text in [
+        "word",
+        "\"str\"",
+        "(unknown)",
+        "(array)",
+        "(array 1 2)",
+        "(array #nil)",
+        "(array +1)",
+        "(array 4294967296)",
+        "(map 1)",
+        "(infer)",
+        "(infer +1)",
+        "(infer 4294967296)",
+        "(error 1)",
+        "(bits 8)",
+        "(bits (bits-width 8))",
+        "(bits (bits-width 0))",
+        "(bits (signed-bits 4))",
+        "(sized-numeric bogus i8)",
+        "(sized-numeric int bogus)",
+        "(sized-numeric int (signed-bits 8))",
+        "(sized-numeric int (signed-bits 0))",
+        "(sized-numeric int (unsigned-bits 16))",
+        "(sized-numeric int (float-bits #true 0 0))",
+        "(sized-numeric int (float-bits #true 12 0))",
+        "(sized-numeric int (decimal-bits 1 0))",
+        "(sized-numeric int (decimal-bits 65 0))",
+        "(ranged-int trapping i8 +1)",
+        "(ranged-int bogus i8 +1 +2)",
+        "(ranged-int trapping i8 +1 word)",
+        "(ranged-float saturating f64 (f64-bits 0) (f64-bits 0))",
+        "(ranged-float bogus f64 (f64-bits 0) (f64-bits 0) #true)",
+        "(ranged-float saturating f64 (f64-bits 0) (f64-bits +1) #true)",
+        "(ref mut 1)",
+        "(ref own +1)",
+        "(marker-hole instant +1)",
+        "(marker-hole bogus 1)",
+        "(sized-instant bogus)",
+        "(tensor-edge-policy bogus)",
+        "(primitive bogus)",
+        "(param word)",
+        "(param \"T\" 2)",
+        "(record (field \"a\" 1) (field \"a\" 2))",
+        "(record (field \"a\" word))",
+        "(alias (def user 0))",
+        "(alias (def mystery 0) 1)",
+        "(struct (def mystery 0))",
+        "(struct word)",
+        "(interface (def user 0) 2)",
+        "(pages 4294967296)",
+        "(ranged-array 1 0 word)",
+        "(ranged-array 1 0 2 3)",
+        "(bounded-array 1 2 3)",
+        "(promise-failable 1)",
+        "(witness-ranged-int trapping i8 1 +2)",
+        "(symbolic-decimal 1)",
+        "(complex)",
+        "(union 1 +2)",
+        "(tuple #nil)",
+        "(option)",
+        "(applied 1 (type 4294967296))",
+        "(applied 1 (unknown 2))",
+        "(applied 1 (policy (param word)))",
+        "(applied 1 (policy (infer +1)))",
+        "(applied +1)",
+        "(func (type-params) (params) 1 #nil #true)",
+        "(func (type-params) (params) 1 #nil #true #true #true #true #true #true #true)",
+        "(func (bogus) (params) 1 #nil #false #false #false #false #false #false)",
+        "(func (type-params) (bogus) 1 #nil #false #false #false #false #false #false)",
+        "(func (type-params) (params) \"1\" #nil #false #false #false #false #false #false)",
+        "(func (type-params) (params) 1 +2 #false #false #false #false #false #false)",
+        "(func (type-params) (params) 1 #nil #false #false #false #false #false word)",
+        "(func (type-params) (params (param-type 1 owned #true)) 1 #nil #false #false #false #false #false #false)",
+        "(func (type-params (generic-param \"T\" type bogus #nil #nil)) (params) 1 #nil #false #false #false #false #false #false)",
+        "(func (type-params (generic-param \"T\" bogus any #nil #nil)) (params) 1 #nil #false #false #false #false #false #false)",
+        "(func (type-params (generic-param \"T\" type any (size) #nil)) (params) 1 #nil #false #false #false #false #false #false)",
+        "(func (type-params (generic-param \"T\" type any #nil (domain word))) (params) 1 #nil #false #false #false #false #false #false)",
+    ] {
+        assert!(
+            matches!(
+                decode_type(&parse(text).unwrap(), &mut interner),
+                Err(HirArtifactError::MalformedSnapshot { kind: "sexp", .. })
+            ),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn sexp_contract_nodes_reject_tampering() {
+    let mut interner = Interner::new();
+    for text in [
+        "(type)",
+        "(type 4294967296)",
+        "(size +1)",
+        "(policy)",
+        "(policy (param word))",
+        "(infer word)",
+    ] {
+        assert!(
+            matches!(
+                decode_applied_arg(&parse(text).unwrap(), &mut interner),
+                Err(HirArtifactError::MalformedSnapshot { kind: "sexp", .. })
+            ),
+            "{text}"
+        );
+    }
+    for text in [
+        "(contract)",
+        "(contract word)",
+        "(contract (def mystery 0))",
+        "(contract (def user 0) +1)",
+    ] {
+        assert!(
+            matches!(
+                decode_contract_ref(&parse(text).unwrap()),
+                Err(HirArtifactError::MalformedSnapshot { kind: "sexp", .. })
+            ),
+            "{text}"
+        );
+    }
+    for text in [
+        "bogus",
+        "\"any\"",
+        "(unknown)",
+        "(one-of 4294967296)",
+        "(one-of +1)",
+        "(implements (contract))",
+    ] {
+        assert!(
+            matches!(
+                decode_type_param_constraint(&parse(text).unwrap()),
+                Err(HirArtifactError::MalformedSnapshot { kind: "sexp", .. })
+            ),
+            "{text}"
+        );
+    }
+    for text in [
+        "(bogus)",
+        "(type 4294967296)",
+        "(size)",
+        "(size +1)",
+        "(policy-name word)",
+        "(policy word)",
+    ] {
+        assert!(
+            matches!(
+                decode_semantic_generic_param_default(&parse(text).unwrap(), &mut interner),
+                Err(HirArtifactError::MalformedSnapshot { kind: "sexp", .. })
+            ),
+            "{text}"
+        );
+    }
+    for text in ["(domains \"a\")", "(domain word)", "(domain \"a\" 1)"] {
+        assert!(
+            matches!(
+                decode_policy_domain(&parse(text).unwrap(), &mut interner),
+                Err(HirArtifactError::MalformedSnapshot { kind: "sexp", .. })
+            ),
+            "{text}"
+        );
+    }
+    for text in [
+        "(generic-param)",
+        "(generic-param \"T\" type)",
+        "(generic-param word type any #nil #nil)",
+        "(generic-param \"T\" type any 0 #nil)",
+        "(generic-param \"T\" type any #nil 0)",
+    ] {
+        assert!(
+            matches!(
+                decode_generic_param_descriptor(&parse(text).unwrap(), &mut interner),
+                Err(HirArtifactError::MalformedSnapshot { kind: "sexp", .. })
+            ),
+            "{text}"
+        );
+    }
+    for text in [
+        "(param-type 1 owned #true)",
+        "(param-type 1 bogus #true #false)",
+        "(param-type 1 owned word #false)",
+        "(param-type 4294967296 owned #true #false)",
+    ] {
+        assert!(
+            matches!(
+                decode_param_type(&parse(text).unwrap()),
+                Err(HirArtifactError::MalformedSnapshot { kind: "sexp", .. })
+            ),
+            "{text}"
+        );
+    }
+    for text in [
+        "(bogus (type-params) (params) 1 #nil #false #false #false #false #false #false)",
+        "(func (type-params) (params) 1 #nil #false #false #false #false #false)",
+    ] {
+        assert!(
+            matches!(
+                decode_func_sig(&parse(text).unwrap(), &mut interner),
+                Err(HirArtifactError::MalformedSnapshot { kind: "sexp", .. })
+            ),
+            "{text}"
+        );
+    }
+}
