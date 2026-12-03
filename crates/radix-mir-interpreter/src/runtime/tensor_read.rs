@@ -6,8 +6,7 @@ use super::{
     RunnerCustomEdgePolicy, RunnerError, Span, TensorEdgeOp, TensorEdgeResolution,
     TensorInverseMap, TensorValue, Value, coordinate_fits, coordinates_as_i128, custom_edge_error,
     inverse_view_coordinate, resolve_custom_value, tensor_extents, tensor_has_custom_edge,
-    tensor_kind, tensor_value_kind, value_needs_tensor_escape_preparation, vector_of_i64,
-    vector_to_i64,
+    value_needs_tensor_escape_preparation, vector_of_i64, vector_to_i64,
 };
 
 impl<H: crate::Host + ?Sized> Runner<'_, H> {
@@ -239,7 +238,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                     ));
                 }
                 let data = self.tensor_logical_values(&tensor, span)?;
-                tensor_value_kind(data, tensor_kind(&tensor), snapshot.shape, span)
+                super::tensor_value_like(data, &tensor, snapshot.shape, span)
             }
             Value::Array(items) => {
                 let items = items.borrow().clone();

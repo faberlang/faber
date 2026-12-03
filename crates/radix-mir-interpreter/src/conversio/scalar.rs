@@ -1642,11 +1642,13 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             Value::Struct(_, fields) => fields.borrow().iter().try_fold(true, |acc, (_, item)| {
                 Ok(acc && self.json_node_is_safe(item, span)?)
             }),
-            Value::ComplexList(_) => Err(RunnerError::internal_with_issue(
-                span,
-                "packed complex list JSON conversion is not implemented",
-                "runner_complex_list_json_conversion_unsupported",
-            )),
+            Value::ComplexList(cell) => cell
+                .borrow()
+                .to_values()
+                .iter()
+                .try_fold(true, |acc, item| {
+                    Ok(acc && self.json_node_is_safe(item, span)?)
+                }),
             Value::Function(_)
             | Value::Closure(_, _, _)
             | Value::ClosureEnvironment(_, _)
@@ -1778,6 +1780,16 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     .join(",");
                 format!("{{{body}}}")
             }
+            Value::ComplexList(cell) => {
+                let body = cell
+                    .borrow()
+                    .to_values()
+                    .iter()
+                    .map(|item| self.value_to_json_wire(item, span))
+                    .collect::<Result<Vec<_>, _>>()?
+                    .join(",");
+                format!("[{body}]")
+            }
             // check_json_document rejects these before rendering; defensive guard.
             Value::Function(_)
             | Value::Closure(_, _, _)
@@ -1791,7 +1803,6 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             | Value::EnumVariant(_, _)
             | Value::Tuple(_)
             | Value::Complex(_, _)
-            | Value::ComplexList(_)
             | Value::Vector(_)
             | Value::Matrix(_)
             | Value::GradientHandle(_)

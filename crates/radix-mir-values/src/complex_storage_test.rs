@@ -257,3 +257,78 @@ fn complex_list_value_display_equality_and_copy() {
     assert!(!values_equal(&value, &copy));
     assert!(value.shares_storage(&value.clone()));
 }
+
+#[test]
+fn complex_list_cell_ops_preserve_packed_bytes() {
+    use super::ComplexListCell;
+
+    let mut cell = ComplexListCell::from_values(
+        FloatFormat::F32,
+        vec![
+            complex(1.0, 2.0),
+            complex(3.0, -4.0),
+            complex(-5.0, 6.0),
+            complex(7.0, 8.0),
+        ],
+    )
+    .unwrap();
+    assert_eq!(cell.format(), Some(FloatFormat::F32));
+    assert_eq!(cell.first(), Some(complex(1.0, 2.0)));
+    assert_eq!(cell.last(), Some(complex(7.0, 8.0)));
+
+    let sliced = cell.slice(1, 3).unwrap();
+    assert_eq!(
+        sliced.to_values(),
+        vec![complex(3.0, -4.0), complex(-5.0, 6.0)]
+    );
+    assert_eq!(sliced.bytes().unwrap(), &cell.bytes().unwrap()[8..24]);
+    assert!(cell.slice(3, 1).is_none());
+    assert!(cell.slice(0, 5).is_none());
+
+    let stepped = cell.slice_stepped(0, 4, 2).unwrap();
+    assert_eq!(
+        stepped.to_values(),
+        vec![complex(1.0, 2.0), complex(-5.0, 6.0)]
+    );
+    assert!(cell.slice_stepped(0, 4, 0).is_none());
+
+    let permuted = cell.permute(&[2, 0, 3, 1]).unwrap();
+    assert_eq!(
+        permuted.to_values(),
+        vec![
+            complex(-5.0, 6.0),
+            complex(1.0, 2.0),
+            complex(7.0, 8.0),
+            complex(3.0, -4.0),
+        ]
+    );
+    assert!(cell.permute(&[4]).is_none());
+
+    let storage = cell.to_dense_storage();
+    assert_eq!(storage.complex_bytes().unwrap(), cell.bytes().unwrap());
+
+    cell.reverse_in_place();
+    assert_eq!(
+        cell.to_values(),
+        vec![
+            complex(7.0, 8.0),
+            complex(-5.0, 6.0),
+            complex(3.0, -4.0),
+            complex(1.0, 2.0),
+        ]
+    );
+
+    assert_eq!(cell.remove_first(), Some(complex(7.0, 8.0)));
+    assert_eq!(cell.pop(), Some(complex(1.0, 2.0)));
+    assert_eq!(
+        cell.to_values(),
+        vec![complex(-5.0, 6.0), complex(3.0, -4.0)]
+    );
+    assert_eq!(cell.pop(), Some(complex(3.0, -4.0)));
+    assert_eq!(cell.remove_first(), Some(complex(-5.0, 6.0)));
+    assert!(cell.is_empty());
+    assert_eq!(cell.first(), None);
+    assert_eq!(cell.last(), None);
+    assert_eq!(cell.pop(), None);
+    assert_eq!(cell.remove_first(), None);
+}

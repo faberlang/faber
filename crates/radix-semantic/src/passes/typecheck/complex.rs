@@ -513,7 +513,17 @@ impl TypeChecker<'_> {
             return Some(self.finish_words_conversion(source_ty, target_ty, false, recovery, span));
         }
 
-        // 5. All other conversions involving complex are refused cleanly.
+        // 5. Non-byte-buffer collection conversions (`list<complex<T>> ↔ tensor<complex<T>, S>`,
+        // bounded/ranged complex lists, etc.) delegate to the standard collection conversion rules.
+        if src_complex.is_none()
+            && dst_complex.is_none()
+            && !self.is_byte_buffer_type(source_ty)
+            && !self.is_byte_buffer_type(target_ty)
+        {
+            return None;
+        }
+
+        // 6. All other conversions involving complex are refused cleanly.
         self.invalid_conversion(radix_diagnostics::DiagnosticId::UnsupportedConversion, span);
         Some(self.error_type)
     }

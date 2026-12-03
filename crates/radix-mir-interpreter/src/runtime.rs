@@ -490,6 +490,83 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             return Ok(Value::Cursor(cursor));
         }
         let items = self.cursor_collect(&cursor, span)?;
+        let yield_ty = self.function_by_id(func_id, span)?.return_ty.semantic_id();
+        if let Some(format) = self.packed_complex_element_format(yield_ty) {
+            let cell = radix_mir_values::dense::ComplexListCell::from_values(format, items)
+                .ok_or_else(|| RunnerError::internal(span, "complex list construction failed"))?;
+            return Ok(Value::ComplexList(Rc::new(RefCell::new(cell))));
+        }
+        self.list_value_for_type(yield_ty, items, span)
+    }
+
+    /// Return the component format when `element_ty` resolves to a complex float with a native
+    /// `[re, im]` carrier layout.
+    pub(crate) fn packed_complex_element_format(
+        &self,
+        element_ty: TypeId,
+    ) -> Option<radix_types::FloatFormat> {
+        self.types
+            .complex_float_format(element_ty)
+            .filter(|format| {
+                radix_mir_values::complex_abi::ComplexAbiLayout::new(*format).is_some()
+            })
+    }
+
+    /// Resolve `list_ty` through aliases and return its packed complex element format when it is a
+    /// list (`Array`, `BoundedArray`, or `RangedArray`) of a byte-aligned complex float.
+    pub(crate) fn packed_complex_list_format(
+        &self,
+        mut list_ty: TypeId,
+        span: Span,
+    ) -> Result<Option<radix_types::FloatFormat>, RunnerError> {
+        let mut seen = handroll::FxHashSet::default();
+        while let Type::Alias(_, inner) = self.types.get(list_ty) {
+            if !seen.insert(list_ty) {
+                return Err(RunnerError::internal(
+                    span,
+                    "cyclic complex list type alias",
+                ));
+            }
+            list_ty = *inner;
+        }
+        let element = match self.types.get(list_ty) {
+            Type::Array(element)
+            | Type::BoundedArray { element, .. }
+            | Type::RangedArray { element, .. } => *element,
+            _ => return Ok(None),
+        };
+        Ok(self.packed_complex_element_format(element))
+    }
+
+    /// Build a packed `Value::ComplexList` when `element_ty` has a native `[re, im]` carrier,
+    /// otherwise build a boxed `Value::Array`.
+    pub(crate) fn list_value_for_element(
+        &self,
+        element_ty: TypeId,
+        items: Vec<Value>,
+        span: Span,
+    ) -> Result<Value, RunnerError> {
+        if let Some(format) = self.packed_complex_element_format(element_ty) {
+            let cell = radix_mir_values::dense::ComplexListCell::from_values(format, items)
+                .ok_or_else(|| RunnerError::internal(span, "complex list construction failed"))?;
+            return Ok(Value::ComplexList(Rc::new(RefCell::new(cell))));
+        }
+        Ok(Value::Array(Rc::new(RefCell::new(items))))
+    }
+
+    /// Build a packed `Value::ComplexList` when `list_ty` resolves to a list whose element has a
+    /// native `[re, im]` carrier, otherwise build a boxed `Value::Array`.
+    pub(crate) fn list_value_for_type(
+        &self,
+        list_ty: TypeId,
+        items: Vec<Value>,
+        span: Span,
+    ) -> Result<Value, RunnerError> {
+        if let Some(format) = self.packed_complex_list_format(list_ty, span)? {
+            let cell = radix_mir_values::dense::ComplexListCell::from_values(format, items)
+                .ok_or_else(|| RunnerError::internal(span, "complex list construction failed"))?;
+            return Ok(Value::ComplexList(Rc::new(RefCell::new(cell))));
+        }
         Ok(Value::Array(Rc::new(RefCell::new(items))))
     }
 
@@ -600,34 +677,67 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 let receiver = self.eval_operand(receiver, span)?;
                 let index = self.eval_operand(index, span)?;
                 // Declared list results use copied list windows rather than the byte-window helper.
-                if let (Value::Array(cell), Type::Array(_)) =
-                    (&receiver, self.types.get(return_ty.semantic_id()))
-                    && let Some((start, end)) = window_bounds(&index, span)?
+                if matches!(
+                    self.types.get(return_ty.semantic_id()),
+                    Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. }
+                ) && let Some((start, end)) = window_bounds(&index, span)?
                 {
-                    let items = cell.borrow();
-                    let Some((start, end)) = window_inside(start, end, items.len()) else {
-                        return Err(window_failure(
-                            RunnerError::internal_with_issue(
-                                span,
-                                list_window_outside(start, end, items.len()),
-                                "runner_list_window_out_of_bounds",
-                            )
-                            .with_fault_identity(
-                                &Trap::ListWindowOutOfBounds {
+                    match &receiver {
+                        Value::Array(cell) => {
+                            let items = cell.borrow();
+                            let Some((start, end)) = window_inside(start, end, items.len()) else {
+                                return Err(window_failure(
+                                    RunnerError::internal_with_issue(
+                                        span,
+                                        list_window_outside(start, end, items.len()),
+                                        "runner_list_window_out_of_bounds",
+                                    )
+                                    .with_fault_identity(
+                                        &Trap::ListWindowOutOfBounds {
+                                            start,
+                                            end,
+                                            len: items.len(),
+                                        },
+                                    ),
                                     start,
                                     end,
-                                    len: items.len(),
-                                },
-                            ),
-                            start,
-                            end,
-                            items.len(),
-                        ));
-                    };
-                    let step = window_step(&index, span)?;
-                    return Ok(array_value(
-                        items[start..end].iter().step_by(step).cloned().collect(),
-                    ));
+                                    items.len(),
+                                ));
+                            };
+                            let step = window_step(&index, span)?;
+                            return Ok(array_value(
+                                items[start..end].iter().step_by(step).cloned().collect(),
+                            ));
+                        }
+                        Value::ComplexList(cell) => {
+                            let list = cell.borrow();
+                            let Some((start, end)) = window_inside(start, end, list.len()) else {
+                                return Err(window_failure(
+                                    RunnerError::internal_with_issue(
+                                        span,
+                                        list_window_outside(start, end, list.len()),
+                                        "runner_list_window_out_of_bounds",
+                                    )
+                                    .with_fault_identity(
+                                        &Trap::ListWindowOutOfBounds {
+                                            start,
+                                            end,
+                                            len: list.len(),
+                                        },
+                                    ),
+                                    start,
+                                    end,
+                                    list.len(),
+                                ));
+                            };
+                            let step = window_step(&index, span)?;
+                            let sliced = list.slice_stepped(start, end, step).ok_or_else(|| {
+                                RunnerError::internal(span, "complex list window failed")
+                            })?;
+                            return Ok(Value::ComplexList(Rc::new(RefCell::new(sliced))));
+                        }
+                        _ => {}
+                    }
                 }
                 // Dynamic cells admit Nil even without an explicit Option type; strict cells reject
                 // misses.
@@ -707,11 +817,25 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                             Ok(Value::Octeti(bytes))
                         }
                     }
-                    Value::ComplexList(_) => Err(RunnerError::internal_with_issue(
-                        span,
-                        "packed complex list append is not implemented",
-                        "runner_complex_list_append_unsupported",
-                    )),
+                    Value::ComplexList(cell) => {
+                        if let Some(capacity) = self.collection_capacity(receiver_operand, span)?
+                            && cell.borrow().len() >= capacity
+                        {
+                            return Err(RunnerError::internal_with_issue(
+                                span,
+                                BOUNDED_COLLECTION_PUSH_AT_CAPACITY,
+                                "runner_collection_push_capacity",
+                            )
+                            .with_fault_identity(&Trap::BoundedCollectionPushAtCapacity));
+                        }
+                        if !cell.borrow_mut().push(&item) {
+                            return Err(RunnerError::internal(
+                                span,
+                                "complex list append expects complex value",
+                            ));
+                        }
+                        Ok(Value::Unit)
+                    }
                     _ => Err(RunnerError::internal(span, "append receiver type mismatch")),
                 }
             }
@@ -737,11 +861,16 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                             "append_immutable textus requires textus",
                         )),
                     },
-                    Value::ComplexList(_) => Err(RunnerError::internal_with_issue(
-                        span,
-                        "packed complex list append_immutable is not implemented",
-                        "runner_complex_list_append_immutable_unsupported",
-                    )),
+                    Value::ComplexList(cell) => {
+                        let mut next = cell.borrow().clone();
+                        if !next.push(&item) {
+                            return Err(RunnerError::internal(
+                                span,
+                                "complex list append_immutable expects complex value",
+                            ));
+                        }
+                        Ok(Value::ComplexList(Rc::new(RefCell::new(next))))
+                    }
                     _ => Err(RunnerError::internal(
                         span,
                         "append_immutable receiver type mismatch",
@@ -777,11 +906,15 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         };
                         Ok(item.unwrap_or(Value::Nil))
                     }
-                    Value::ComplexList(_) => Err(RunnerError::internal_with_issue(
-                        span,
-                        "packed complex list first_last is not implemented",
-                        "runner_complex_list_first_last_unsupported",
-                    )),
+                    Value::ComplexList(cell) => {
+                        let borrow = cell.borrow();
+                        let item = match op {
+                            MirCollectionOp::First => borrow.first(),
+                            MirCollectionOp::Last => borrow.last(),
+                            _ => None,
+                        };
+                        Ok(item.unwrap_or(Value::Nil))
+                    }
                     _ => Err(RunnerError::internal(
                         span,
                         "first/last receiver type mismatch",
@@ -802,11 +935,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                             Ok(borrow.remove(0))
                         }
                     }
-                    Value::ComplexList(_) => Err(RunnerError::internal_with_issue(
-                        span,
-                        "packed complex list remove_first is not implemented",
-                        "runner_complex_list_remove_first_unsupported",
-                    )),
+                    Value::ComplexList(cell) => {
+                        Ok(cell.borrow_mut().remove_first().unwrap_or(Value::Nil))
+                    }
                     _ => Err(RunnerError::internal(
                         span,
                         "remove_first receiver type mismatch",
@@ -820,11 +951,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 let receiver = self.eval_operand(receiver, span)?;
                 match receiver {
                     Value::Array(cell) => Ok(cell.borrow_mut().pop().unwrap_or(Value::Nil)),
-                    Value::ComplexList(_) => Err(RunnerError::internal_with_issue(
-                        span,
-                        "packed complex list remove_last is not implemented",
-                        "runner_complex_list_remove_last_unsupported",
-                    )),
+                    Value::ComplexList(cell) => Ok(cell.borrow_mut().pop().unwrap_or(Value::Nil)),
                     _ => Err(RunnerError::internal(
                         span,
                         "remove_last receiver type mismatch",
@@ -845,11 +972,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     Value::Str(text) => {
                         Ok(Value::Str(text.chars().rev().collect::<String>().into()))
                     }
-                    Value::ComplexList(_) => Err(RunnerError::internal_with_issue(
-                        span,
-                        "packed complex list reverse is not implemented",
-                        "runner_complex_list_reverse_unsupported",
-                    )),
+                    Value::ComplexList(cell) => {
+                        let mut next = cell.borrow().clone();
+                        next.reverse_in_place();
+                        Ok(Value::ComplexList(Rc::new(RefCell::new(next))))
+                    }
                     _ => Err(RunnerError::internal(
                         span,
                         "reverse receiver type mismatch",
@@ -869,11 +996,10 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         cell.borrow_mut().reverse();
                         Ok(Value::Unit)
                     }
-                    Value::ComplexList(_) => Err(RunnerError::internal_with_issue(
-                        span,
-                        "packed complex list reverse_in_place is not implemented",
-                        "runner_complex_list_reverse_in_place_unsupported",
-                    )),
+                    Value::ComplexList(cell) => {
+                        cell.borrow_mut().reverse_in_place();
+                        Ok(Value::Unit)
+                    }
                     _ => Err(RunnerError::internal(
                         span,
                         "reverse_in_place receiver type mismatch",
@@ -891,11 +1017,6 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         next.sort_by(super::value::compare_sort_values);
                         Ok(Value::Array(Rc::new(RefCell::new(next))))
                     }
-                    Value::ComplexList(_) => Err(RunnerError::internal_with_issue(
-                        span,
-                        "packed complex list sort is not implemented",
-                        "runner_complex_list_sort_unsupported",
-                    )),
                     _ => Err(RunnerError::internal(span, "sort receiver type mismatch")),
                 }
             }
@@ -915,32 +1036,55 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 };
                 let items = self.eval_operand(receiver, span)?;
                 let keys = self.eval_operand(keys, span)?;
-                if matches!(items, Value::ComplexList(_)) || matches!(keys, Value::ComplexList(_)) {
-                    return Err(RunnerError::internal_with_issue(
-                        span,
-                        "packed complex list sort_by_keys is not implemented",
-                        "runner_complex_list_sort_by_keys_unsupported",
-                    ));
-                }
-                let (Value::Array(items), Value::Array(keys)) = (items, keys) else {
+                let Value::Array(keys) = keys else {
                     return Err(RunnerError::internal(
                         span,
                         "sort_by_keys operand type mismatch",
                     ));
                 };
-                let items = items.borrow();
                 let keys = keys.borrow();
-                if items.len() != keys.len() {
-                    return Err(RunnerError::internal(span, "sort_by_keys length mismatch"));
+                match items {
+                    Value::Array(items) => {
+                        let items = items.borrow();
+                        if items.len() != keys.len() {
+                            return Err(RunnerError::internal(
+                                span,
+                                "sort_by_keys length mismatch",
+                            ));
+                        }
+                        // Stable sorting preserves source order among equal keys.
+                        let mut order: Vec<usize> = (0..items.len()).collect();
+                        order.sort_by(|&a, &b| {
+                            super::value::compare_sort_values(&keys[a], &keys[b])
+                        });
+                        let sorted = order
+                            .into_iter()
+                            .map(|index| items[index].clone())
+                            .collect();
+                        Ok(Value::Array(Rc::new(RefCell::new(sorted))))
+                    }
+                    Value::ComplexList(items) => {
+                        let items = items.borrow();
+                        if items.len() != keys.len() {
+                            return Err(RunnerError::internal(
+                                span,
+                                "sort_by_keys length mismatch",
+                            ));
+                        }
+                        let mut order: Vec<usize> = (0..items.len()).collect();
+                        order.sort_by(|&a, &b| {
+                            super::value::compare_sort_values(&keys[a], &keys[b])
+                        });
+                        let sorted = items.permute(&order).ok_or_else(|| {
+                            RunnerError::internal(span, "complex list sort_by_keys failed")
+                        })?;
+                        Ok(Value::ComplexList(Rc::new(RefCell::new(sorted))))
+                    }
+                    _ => Err(RunnerError::internal(
+                        span,
+                        "sort_by_keys operand type mismatch",
+                    )),
                 }
-                // Stable sorting preserves source order among equal keys.
-                let mut order: Vec<usize> = (0..items.len()).collect();
-                order.sort_by(|&a, &b| super::value::compare_sort_values(&keys[a], &keys[b]));
-                let sorted = order
-                    .into_iter()
-                    .map(|index| items[index].clone())
-                    .collect();
-                Ok(Value::Array(Rc::new(RefCell::new(sorted))))
             }
             MirCollectionOp::Uppercase => self.map_str_arg(args, span, str::to_uppercase),
             MirCollectionOp::Lowercase => self.map_str_arg(args, span, str::to_lowercase),
@@ -1092,7 +1236,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             MirCollectionOp::TensorFill => self.tensor_fill(args, span),
             MirCollectionOp::TensorCreate => self.tensor_create(args, return_ty, span),
             MirCollectionOp::TensorFromFlat => self.tensor_from_flat(args, return_ty, span),
-            MirCollectionOp::TensorFlatten => self.tensor_flatten(args, span),
+            MirCollectionOp::TensorFlatten => self.tensor_flatten(args, return_ty, span),
             MirCollectionOp::TensorMaterialize => self.tensor_materialize(args, span),
             MirCollectionOp::TensorSlice => self.tensor_slice(args, span),
             MirCollectionOp::TensorSliceNd => self.tensor_slice_nd(args, span),
@@ -1278,11 +1422,15 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         };
                         Ok(Value::Str(window.into()))
                     }
-                    Value::ComplexList(_) => Err(RunnerError::internal_with_issue(
-                        span,
-                        "packed complex list slice is not implemented",
-                        "runner_complex_list_slice_unsupported",
-                    )),
+                    Value::ComplexList(cell) => {
+                        let borrow = cell.borrow();
+                        let end = end.min(borrow.len());
+                        let start = start.min(end);
+                        let sliced = borrow.slice(start, end).ok_or_else(|| {
+                            RunnerError::internal(span, "complex list slice failed")
+                        })?;
+                        Ok(Value::ComplexList(Rc::new(RefCell::new(sliced))))
+                    }
                     _ => Err(RunnerError::internal(
                         span,
                         "slice receiver is not textus or array",
@@ -1312,11 +1460,25 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         };
                         Ok(array_value(borrow[start..end].to_vec()))
                     }
-                    Value::ComplexList(_) => Err(RunnerError::internal_with_issue(
-                        span,
-                        "packed complex list copy/view is not implemented",
-                        "runner_complex_list_copy_view_unsupported",
-                    )),
+                    Value::ComplexList(cell) => {
+                        let borrow = cell.borrow();
+                        let len = borrow.len();
+                        let (start, end) = match op {
+                            MirCollectionOp::Take => (0, count.min(len)),
+                            MirCollectionOp::DropFirst => (count.min(len), len),
+                            MirCollectionOp::TakeLast => (len.saturating_sub(count), len),
+                            _ => {
+                                return Err(RunnerError::internal(
+                                    span,
+                                    "collection copy/view arity",
+                                ));
+                            }
+                        };
+                        let sliced = borrow.slice(start, end).ok_or_else(|| {
+                            RunnerError::internal(span, "complex list copy/view failed")
+                        })?;
+                        Ok(Value::ComplexList(Rc::new(RefCell::new(sliced))))
+                    }
                     _ => Err(RunnerError::internal(
                         span,
                         "copy/view receiver is not array",
@@ -1486,6 +1648,27 @@ fn byte_from_value(value: &Value, span: Span) -> Result<u8, RunnerError> {
 /// Allocate a fresh array cell, retaining nested sharing.
 fn array_value(items: Vec<Value>) -> Value {
     Value::Array(Rc::new(RefCell::new(items)))
+}
+
+/// Rebuild a contiguous tensor matching `source`'s backing representation (preserving packed
+/// complex storage as well as dense scalar kinds).
+fn tensor_value_like(
+    data: Vec<Value>,
+    source: &Rc<RefCell<TensorValue>>,
+    shape: Vec<i64>,
+    span: Span,
+) -> Result<Value, RunnerError> {
+    if let Some(layout) = source.borrow().data.complex_layout() {
+        let storage =
+            DenseStorage::complex_from_values(layout.format(), data).ok_or_else(|| {
+                RunnerError::internal(span, "complex tensor backing construction failed")
+            })?;
+        let tensor = TensorValue::try_contiguous_typed(storage, shape).ok_or_else(|| {
+            RunnerError::internal(span, "tensor shape has unrepresentable strides")
+        })?;
+        return Ok(Value::Tensor(Rc::new(RefCell::new(tensor))));
+    }
+    tensor_value_kind(data, tensor_kind(source), shape, span)
 }
 
 /// Construct boxed storage; callers ensure shape/backing length agreement.

@@ -168,7 +168,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                 // Perturb unspecified map order so snapshots do not accidentally promise hash-table
                 // order.
                 crate::shuffle::shuffle_unordered(&mut items);
-                Ok(Value::Array(Rc::new(RefCell::new(items))))
+                self.list_value_for_type(return_ty.semantic_id(), items, span)
             }
             Value::Ledger(cell) => {
                 // Ledgers promise insertion order, so unordered-map shuffling does not apply.
@@ -186,7 +186,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                         })
                         .collect::<Vec<_>>()
                 };
-                Ok(Value::Array(Rc::new(RefCell::new(items))))
+                self.list_value_for_type(return_ty.semantic_id(), items, span)
             }
             _ => Err(RunnerError::internal(
                 span,
@@ -468,11 +468,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
     ) -> Result<Vec<Value>, RunnerError> {
         match self.eval_operand(operand, span)? {
             Value::Array(cell) => Ok(cell.borrow().clone()),
-            Value::ComplexList(_) => Err(RunnerError::internal_with_issue(
-                span,
-                "packed complex list tensor construction is not implemented",
-                "runner_complex_list_tensor_construction_unsupported",
-            )),
+            Value::ComplexList(cell) => Ok(cell.borrow().to_values()),
             other => Err(RunnerError::internal(
                 span,
                 format!("tensor lista argument type mismatch: {other:?}"),
@@ -619,11 +615,13 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
     ) -> Result<bool, RunnerError> {
         match receiver {
             Value::Array(cell) => Ok(cell.borrow().iter().any(|item| values_equal(item, &needle))),
-            Value::ComplexList(_) => Err(RunnerError::internal_with_issue(
-                span,
-                "packed complex list contains is not implemented",
-                "runner_complex_list_contains_unsupported",
-            )),
+            Value::ComplexList(cell) => {
+                let list = cell.borrow();
+                Ok((0..list.len()).any(|index| {
+                    list.get(index)
+                        .is_some_and(|item| values_equal(&item, &needle))
+                }))
+            }
             Value::Set(cell) => Ok(cell.borrow().contains(&needle.to_key(span)?)),
             Value::Map(cell) => Ok(cell.borrow().contains_key(&needle.to_key(span)?)),
             Value::Ledger(cell) => Ok(cell.borrow().contains_key(&needle.to_key(span)?)),

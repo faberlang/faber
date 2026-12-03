@@ -51,3 +51,15 @@ fn complex_sparse_tensor_bytes_are_not_admitted() {
         radix_diagnostics::DiagnosticId::SparsaElementNotNumeric,
     );
 }
+
+#[test]
+fn complex_lista_tensor_conversions_are_admitted() {
+    for source in [
+        "functio f(lista<cf32> a) → tensor<cf32, [2, 2]> ⇥ textus { redde a ↦ tensor<cf32, [2, 2]> }",
+        "functio f(tensor<cf32, [2, 2]> a) → lista<cf32> { redde a ↦ lista<cf32> }",
+        "functio f(lista<complexus<f16>> a) → tensor<complexus<f16>, [2]> ⇥ textus { redde a ↦ tensor<complexus<f16>, [2]> }",
+        "functio f(tensor<complexus<f16>, [2]> a) → lista<complexus<f16>> { redde a ↦ lista<complexus<f16>> }",
+    ] {
+        test_support::assert_accepts_la(source);
+    }
+}

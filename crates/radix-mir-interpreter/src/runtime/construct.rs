@@ -49,35 +49,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
             MirAggregateKind::Array => {
                 let items = self.eval_ordered_fields(&aggregate.fields, span)?;
                 let items = self.apply_element_display_width(items, aggregate.ty.semantic_id());
-                let mut list_ty = aggregate.ty.semantic_id();
-                let mut seen = handroll::FxHashSet::default();
-                while let Type::Alias(_, inner) = self.types.get(list_ty) {
-                    if !seen.insert(list_ty) {
-                        return Err(RunnerError::internal(
-                            span,
-                            "cyclic complex list type alias",
-                        ));
-                    }
-                    list_ty = *inner;
-                }
-                if let Type::Array(element)
-                | Type::BoundedArray { element, .. }
-                | Type::RangedArray { element, .. } = self.types.get(list_ty)
-                {
-                    if let Some(format) =
-                        self.types.complex_float_format(*element).filter(|format| {
-                            radix_mir_values::complex_abi::ComplexAbiLayout::new(*format).is_some()
-                        })
-                    {
-                        let cell =
-                            radix_mir_values::dense::ComplexListCell::from_values(format, items)
-                                .ok_or_else(|| {
-                                    RunnerError::internal(span, "complex list construction failed")
-                                })?;
-                        return Ok(Value::ComplexList(Rc::new(RefCell::new(cell))));
-                    }
-                }
-                Ok(Value::Array(Rc::new(RefCell::new(items))))
+                self.list_value_for_type(aggregate.ty.semantic_id(), items, span)
             }
             MirAggregateKind::Record => {
                 let map = self.eval_named_fields(
@@ -390,13 +362,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                                 .iter()
                                 .map(|item| item.clone().copied_register_class()),
                         ),
-                        Value::ComplexList(_) => {
-                            return Err(RunnerError::internal_with_issue(
-                                span,
-                                "packed complex list spread is not implemented",
-                                "runner_complex_list_spread_unsupported",
-                            ));
-                        }
+                        Value::ComplexList(cell) => out.extend(cell.borrow().to_values()),
                         _ => {
                             return Err(RunnerError::internal(span, "spread operand is not array"));
                         }

@@ -227,16 +227,27 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         let receiver = self.eval_operand(receiver, span)?;
         let values = match receiver {
             Value::Array(cell) => cell.borrow().clone(),
+            Value::ComplexList(cell) => cell.borrow().to_values(),
             Value::Tensor(cell) => self.tensor_logical_values(&cell, span)?,
-            Value::ComplexList(_) => {
-                return Err(RunnerError::internal_with_issue(
-                    span,
-                    "packed complex list sum is not implemented",
-                    "runner_complex_list_sum_unsupported",
-                ));
-            }
             _ => return Err(RunnerError::internal(span, "sum receiver type mismatch")),
         };
+
+        if let Some(format) = self.types.complex_float_format(return_ty.semantic_id()) {
+            let mut sum_re = 0.0_f64;
+            let mut sum_im = 0.0_f64;
+            for value in &values {
+                let Value::Complex(re, im) = value else {
+                    return Err(RunnerError::internal(
+                        span,
+                        "complex sum element type mismatch",
+                    ));
+                };
+                sum_re += *re;
+                sum_im += *im;
+            }
+            let (re, im) = radix_types::complex_math::round_pair(sum_re, sum_im, format);
+            return Ok(Value::Complex(re, im));
+        }
 
         // Word-family stores apply wrapping/saturation after exact accumulation.
         if let Some(width) = self.word_family_width_of(return_ty) {
@@ -323,13 +334,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         };
         let values = match self.eval_operand(receiver, span)? {
             Value::Array(cell) => cell.borrow().clone(),
-            Value::ComplexList(_) => {
-                return Err(RunnerError::internal_with_issue(
-                    span,
-                    "packed complex list argmax/argmin is not implemented",
-                    "runner_complex_list_arg_extremum_unsupported",
-                ));
-            }
+            Value::ComplexList(cell) => cell.borrow().to_values(),
             _ => {
                 return Err(RunnerError::internal(
                     span,

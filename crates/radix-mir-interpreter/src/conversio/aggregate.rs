@@ -270,14 +270,6 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         struct_defaults: &[MirStructFieldDefaults],
         span: Span,
     ) -> Result<Value, RunnerError> {
-        if matches!(value, Value::ComplexList(_)) {
-            return Err(RunnerError::internal_with_issue(
-                span,
-                "packed complex list conversion is not implemented",
-                "runner_complex_list_conversion_unsupported",
-            ));
-        }
-
         if let Value::Octeti(bytes) = value {
             return self.convert_octeti_to_lista_u8(bytes, element, recovery, span);
         }
@@ -298,8 +290,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 })
                 .collect::<Result<Vec<_>, _>>();
             return match converted {
-                Ok(items) => Ok(Value::Array(Rc::new(RefCell::new(items)))),
-                Err(error) if error.issue.starts_with("runner_complex_list_") => Err(error),
+                Ok(items) => self.list_value_for_element(element, items, span),
                 Err(_) => self.recover_or_fail(
                     recovery,
                     span,
@@ -322,7 +313,6 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         }
         match self.convert_to_array_inner(value, source_ty, element, struct_defaults, span) {
             Ok(value) => Ok(value),
-            Err(error) if error.issue.starts_with("runner_complex_list_") => Err(error),
             Err(_) => self.recover_or_fail(
                 recovery,
                 span,
@@ -420,14 +410,6 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         struct_defaults: &[MirStructFieldDefaults],
         span: Span,
     ) -> Result<Value, RunnerError> {
-        if matches!(value, Value::ComplexList(_)) {
-            return Err(RunnerError::internal_with_issue(
-                span,
-                "packed complex list conversion is not implemented",
-                "runner_complex_list_conversion_unsupported",
-            ));
-        }
-
         let radix_types::IndexExpr::Literal(capacity) = self.types.get_index(capacity) else {
             return Err(RunnerError::internal(
                 span,
@@ -438,14 +420,15 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         let converted =
             match self.convert_to_array_inner(value, source_ty, element, struct_defaults, span) {
                 Ok(converted) => converted,
-                Err(error) if error.issue.starts_with("runner_complex_list_") => {
-                    return Err(error);
-                }
                 Err(_) => {
                     return self.recover_or_fail(recovery, span, trap_text::LIST_TO_BOUNDED_FAILED);
                 }
             };
-        let fits = matches!(&converted, Value::Array(cell) if cell.borrow().len() <= capacity);
+        let fits = match &converted {
+            Value::Array(cell) => cell.borrow().len() <= capacity,
+            Value::ComplexList(cell) => cell.borrow().len() <= capacity,
+            _ => false,
+        };
         if fits {
             Ok(converted)
         } else {
@@ -475,20 +458,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         struct_defaults: &[MirStructFieldDefaults],
         span: Span,
     ) -> Result<Value, RunnerError> {
-        if matches!(value, Value::ComplexList(_)) {
-            return Err(RunnerError::internal_with_issue(
-                span,
-                "packed complex list conversion is not implemented",
-                "runner_complex_list_conversion_unsupported",
-            ));
-        }
-
         let converted =
             match self.convert_to_array_inner(value, source_ty, element, struct_defaults, span) {
                 Ok(converted) => converted,
-                Err(error) if error.issue.starts_with("runner_complex_list_") => {
-                    return Err(error);
-                }
                 Err(_) => {
                     return self.recover_or_fail(
                         recovery,
@@ -497,10 +469,13 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     );
                 }
             };
-        let fits = matches!(&converted, Value::Array(cell) if {
-            let length = cell.borrow().len() as u64;
-            length >= min && max.is_none_or(|max| length <= max)
-        });
+        let length = match &converted {
+            Value::Array(cell) => Some(cell.borrow().len() as u64),
+            Value::ComplexList(cell) => Some(cell.borrow().len() as u64),
+            _ => None,
+        };
+        let fits =
+            length.is_some_and(|length| length >= min && max.is_none_or(|max| length <= max));
         if fits {
             Ok(converted)
         } else {
@@ -549,7 +524,19 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         struct_defaults: &[MirStructFieldDefaults],
         span: Span,
     ) -> Result<Value, RunnerError> {
-        Ok(Value::Array(Rc::new(RefCell::new(match value {
+        let target_packed = self.packed_complex_element_format(element);
+        let items = match value {
+            Value::ComplexList(cell) => {
+                if let Some(target_format) = target_packed
+                    && cell.borrow().format() == Some(target_format)
+                {
+                    return Ok(Value::ComplexList(Rc::new(RefCell::new(
+                        cell.borrow().clone(),
+                    ))));
+                }
+                let raw = cell.borrow().to_values();
+                self.convert_array_elements(&raw, source_ty, element, struct_defaults, span)?
+            }
             Value::Array(cell) => self.convert_array_elements(
                 &cell.borrow(),
                 source_ty,
@@ -557,7 +544,32 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 struct_defaults,
                 span,
             )?,
-            Value::Tensor(cell) => self.tensor_logical_values(&cell, span)?,
+            Value::Tensor(cell) => {
+                if let Some(target_format) = target_packed {
+                    let borrowed = cell.borrow();
+                    if borrowed.is_dense_row_major()
+                        && borrowed.edge_ops.is_empty()
+                        && borrowed.logical_len() == Some(borrowed.data.len())
+                        && borrowed
+                            .data
+                            .complex_layout()
+                            .is_some_and(|layout| layout.format() == target_format)
+                        && let Some(packed) = borrowed
+                            .data
+                            .with_byte_slice(0..borrowed.data.len(), |bytes| {
+                                radix_mir_values::dense::ComplexListCell::from_le_bytes(
+                                    target_format,
+                                    bytes,
+                                )
+                            })
+                            .flatten()
+                    {
+                        return Ok(Value::ComplexList(Rc::new(RefCell::new(packed))));
+                    }
+                }
+                let raw = self.tensor_logical_values(&cell, span)?;
+                self.convert_array_elements(&raw, source_ty, element, struct_defaults, span)?
+            }
             Value::Vector(cell) => self.convert_array_elements(
                 &cell.borrow(),
                 source_ty,
@@ -593,7 +605,8 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     format!("unsupported conversio to lista from {other:?}"),
                 ));
             }
-        }))))
+        };
+        self.list_value_for_element(element, items, span)
     }
 
     /// Copy a map into a fresh outer cell, converting its values according to semantic types.
@@ -603,8 +616,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     ///
     /// # Errors
     ///
-    /// Inner failures become one map-conversion failure with optional whole-map recovery,
-    /// except named packed complex list refusals, which propagate unchanged.
+    /// Inner failures become one map-conversion failure with optional whole-map recovery.
     /// Recovery evaluation errors propagate.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn convert_to_map(
@@ -619,7 +631,6 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     ) -> Result<Value, RunnerError> {
         match self.convert_to_map_inner(value, source_ty, key, value_ty, struct_defaults, span) {
             Ok(value) => Ok(value),
-            Err(error) if error.issue.starts_with("runner_complex_list_") => Err(error),
             Err(_) => self.recover_or_fail(
                 recovery,
                 span,
@@ -682,8 +693,14 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         struct_defaults: &[MirStructFieldDefaults],
         span: Span,
     ) -> Result<Vec<Value>, RunnerError> {
-        let source_element = match self.types.get(source_ty) {
-            Type::Array(element) | Type::Queue(element) | Type::Stack(element) => Some(*element),
+        let source_element = match self.types.get(self.resolve_conversion_target(source_ty)) {
+            Type::Array(element)
+            | Type::BoundedArray { element, .. }
+            | Type::RangedArray { element, .. }
+            | Type::Queue(element)
+            | Type::BoundedQueue { element, .. }
+            | Type::Stack(element)
+            | Type::BoundedStack { element, .. } => Some(*element),
             Type::Tensor(element, _) | Type::Vector(element, _) | Type::Matrix(element, _) => {
                 Some(*element)
             }
@@ -788,12 +805,10 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 }
             }
             Value::Set(cell) => out.extend(cell.borrow().iter().cloned()),
-            Value::ComplexList(_) => {
-                return Err(RunnerError::internal_with_issue(
-                    span,
-                    "packed complex list conversion to set is not implemented",
-                    "runner_complex_list_set_conversion_unsupported",
-                ));
+            Value::ComplexList(cell) => {
+                for item in cell.borrow().to_values() {
+                    out.insert(item.to_key(span)?);
+                }
             }
             other => {
                 return Err(RunnerError::internal(
@@ -834,11 +849,12 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 )?;
                 Ok(Value::Array(Rc::new(RefCell::new(items))))
             }
-            Value::ComplexList(_) => Err(RunnerError::internal_with_issue(
-                span,
-                "packed complex list conversion to queue/stack is not implemented",
-                "runner_complex_list_queue_stack_conversion_unsupported",
-            )),
+            Value::ComplexList(cell) => {
+                let raw = cell.borrow().to_values();
+                let items =
+                    self.convert_array_elements(&raw, source_ty, element, struct_defaults, span)?;
+                Ok(Value::Array(Rc::new(RefCell::new(items))))
+            }
             other => Err(RunnerError::not_yet(
                 span,
                 &format!("runtime conversio to queue/stack from {other:?}"),
@@ -880,11 +896,18 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                         &cell, source_ty, target_ty, element, recovery, span,
                     )
                 }
-                Value::ComplexList(_) => Err(RunnerError::internal_with_issue(
-                    span,
-                    "packed complex list conversion to tensor is not implemented",
-                    "runner_complex_list_tensor_conversion_unsupported",
-                )),
+                Value::ComplexList(cell) => {
+                    let element = *element;
+                    self.convert_complex_list_to_tensor(
+                        &cell,
+                        source_ty,
+                        target_ty,
+                        element,
+                        struct_defaults,
+                        recovery,
+                        span,
+                    )
+                }
                 // A register matrix converts like its flat cell list: the
                 // row-major data flattened, element-converted when the
                 // declared element differs, and built at the target shape.
@@ -923,27 +946,28 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     ),
                 )),
             },
-            Type::Cursor(_) => match value {
-                Value::Array(cell) => {
-                    Ok(Value::Array(Rc::new(RefCell::new(cell.borrow().clone()))))
+            Type::Cursor(element) => {
+                let element = *element;
+                match value {
+                    Value::Array(cell) => {
+                        self.list_value_for_element(element, cell.borrow().clone(), span)
+                    }
+                    Value::ComplexList(cell) => Ok(Value::ComplexList(Rc::new(RefCell::new(
+                        cell.borrow().clone(),
+                    )))),
+                    Value::Tensor(cell) => {
+                        let values = self.tensor_logical_values(&cell, span)?;
+                        self.list_value_for_element(element, values, span)
+                    }
+                    other => Err(RunnerError::internal(
+                        span,
+                        format!(
+                            "unsupported conversio to {:?} from {other:?}",
+                            self.types.get(target_ty)
+                        ),
+                    )),
                 }
-                Value::ComplexList(_) => Err(RunnerError::internal_with_issue(
-                    span,
-                    "packed complex list conversion to cursor is not implemented",
-                    "runner_complex_list_cursor_conversion_unsupported",
-                )),
-                Value::Tensor(cell) => {
-                    let values = self.tensor_logical_values(&cell, span)?;
-                    Ok(Value::Array(Rc::new(RefCell::new(values))))
-                }
-                other => Err(RunnerError::internal(
-                    span,
-                    format!(
-                        "unsupported conversio to {:?} from {other:?}",
-                        self.types.get(target_ty)
-                    ),
-                )),
-            },
+            }
             _ => Err(RunnerError::internal(
                 span,
                 format!(
@@ -985,6 +1009,24 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             return self
                 .convert_b32_list_to_packed_tensor(data, target_ty, bits, signed, recovery, span);
         }
+        if let Some(recovered) =
+            self.check_lista_tensor_literal_shape(target_ty, data.len(), recovery, span)?
+        {
+            return Ok(recovered);
+        }
+        let shape = lista_to_tensor_shape(target_ty, self.types, data.len());
+        crate::runtime::tensor_value_typed(self.types, data, Some(element), shape, span)
+    }
+
+    /// Verify a literal tensor target's element count against `actual_len`, returning `Some(value)`
+    /// if a mismatch recovered through `recovery` or `None` when construction may proceed.
+    fn check_lista_tensor_literal_shape(
+        &mut self,
+        target_ty: TypeId,
+        actual_len: usize,
+        recovery: Option<&MirOperand>,
+        span: Span,
+    ) -> Result<Option<Value>, RunnerError> {
         if let Some(ListToTensorShape::Literal(dims)) =
             resolve_list_to_tensor_shape(target_ty, self.types)
         {
@@ -993,15 +1035,50 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     .ok()
                     .and_then(|extent| count.checked_mul(extent))
             });
-            if expected != Some(data.len()) {
-                return self.recover_or_fail(
-                    recovery,
-                    span,
-                    trap_text::conversion_failed("lista", "tensor"),
-                );
+            if expected != Some(actual_len) {
+                return self
+                    .recover_or_fail(
+                        recovery,
+                        span,
+                        trap_text::conversion_failed("lista", "tensor"),
+                    )
+                    .map(Some);
             }
         }
-        let shape = lista_to_tensor_shape(target_ty, self.types, data.len());
+        Ok(None)
+    }
+
+    /// Convert a packed complex list into a typed tensor, preserving contiguous `[re, im]`
+    /// bytes without re-encoding when source and target share a native component layout.
+    #[allow(clippy::too_many_arguments)]
+    fn convert_complex_list_to_tensor(
+        &mut self,
+        items: &Rc<RefCell<radix_mir_values::dense::ComplexListCell>>,
+        source_ty: TypeId,
+        target_ty: TypeId,
+        element: TypeId,
+        struct_defaults: &[MirStructFieldDefaults],
+        recovery: Option<&MirOperand>,
+        span: Span,
+    ) -> Result<Value, RunnerError> {
+        let len = items.borrow().len();
+        if let Some(recovered) =
+            self.check_lista_tensor_literal_shape(target_ty, len, recovery, span)?
+        {
+            return Ok(recovered);
+        }
+        let shape = lista_to_tensor_shape(target_ty, self.types, len);
+        if let Some(target_format) = self.packed_complex_element_format(element)
+            && items.borrow().format() == Some(target_format)
+        {
+            let storage = items.borrow().to_dense_storage();
+            let tensor = TensorValue::try_contiguous_typed(storage, shape).ok_or_else(|| {
+                RunnerError::internal(span, "tensor shape has unrepresentable strides")
+            })?;
+            return Ok(Value::Tensor(Rc::new(RefCell::new(tensor))));
+        }
+        let raw = items.borrow().to_values();
+        let data = self.convert_array_elements(&raw, source_ty, element, struct_defaults, span)?;
         crate::runtime::tensor_value_typed(self.types, data, Some(element), shape, span)
     }
 
@@ -1220,9 +1297,6 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     );
                     match converted {
                         Ok(value) => value,
-                        Err(error) if error.issue.starts_with("runner_complex_list_") => {
-                            return Err(error);
-                        }
                         Err(_) => {
                             return self.recover_or_fail(
                                 recovery,
@@ -1298,9 +1372,6 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                         missing_policy,
                     ) {
                         Ok(value) => value,
-                        Err(error) if error.issue.starts_with("runner_complex_list_") => {
-                            return Err(error);
-                        }
                         Err(_) => {
                             return Err(RunnerError::conversion(
                                 span,
@@ -1483,6 +1554,17 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             Type::SizedNumeric(Primitive::Float, width) => {
                 super::scalar::extract_float_at_width(value, *width, span)
             }
+            Type::Complex(_) => match value {
+                Value::Complex(re, im) => {
+                    let format = self
+                        .types
+                        .complex_float_format(target)
+                        .ok_or_else(|| dynamic_extract_failed(span, "complex"))?;
+                    let (re, im) = radix_types::complex_math::round_pair(re, im, format);
+                    Ok(Value::Complex(re, im))
+                }
+                _ => Err(dynamic_extract_failed(span, "complex")),
+            },
             Type::Primitive(Primitive::String) => match value {
                 Value::Str(value) => Ok(Value::Str(value)),
                 Value::Instans(value) => Ok(Value::Str(value.to_rfc3339().into())),
@@ -1561,25 +1643,21 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 {
                     return Ok(super::octeti_into_bits_list(value));
                 }
-                if matches!(value, Value::ComplexList(_)) {
-                    return Err(RunnerError::internal_with_issue(
-                        span,
-                        "packed complex list dynamic extraction is not implemented",
-                        "runner_complex_list_dynamic_extraction_unsupported",
-                    ));
-                }
-                let Value::Array(items) = value else {
-                    return Err(RunnerError::conversion(
-                        span,
-                        trap_text::conversion_failed("valor", "lista"),
-                    ));
+                let raw = match value {
+                    Value::Array(items) => items.borrow().clone(),
+                    Value::ComplexList(cell) => cell.borrow().to_values(),
+                    _ => {
+                        return Err(RunnerError::conversion(
+                            span,
+                            trap_text::conversion_failed("valor", "lista"),
+                        ));
+                    }
                 };
-                let converted = items
-                    .borrow()
-                    .iter()
+                let converted = raw
+                    .into_iter()
                     .map(|item| {
                         self.extract_dynamic_value_for_type(
-                            item.clone(),
+                            item,
                             *element,
                             struct_defaults,
                             span,
@@ -1587,7 +1665,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                         )
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                Ok(Value::Array(Rc::new(RefCell::new(converted))))
+                self.list_value_for_element(*element, converted, span)
             }
             Type::Map(key, value_ty) => {
                 self.require_textus_map_key(*key, span)?;
@@ -1638,25 +1716,18 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 )),
             },
             Type::Tensor(element, _) => {
-                if matches!(value, Value::ComplexList(_)) {
-                    return Err(RunnerError::internal_with_issue(
-                        span,
-                        "packed complex list dynamic extraction is not implemented",
-                        "runner_complex_list_dynamic_extraction_unsupported",
-                    ));
-                }
-                let Value::Array(items) = value else {
-                    return Err(RunnerError::conversion(
-                        span,
-                        trap_text::conversion_failed("valor", "tensor"),
-                    ));
+                let raw = match value {
+                    Value::Array(items) => items.borrow().clone(),
+                    Value::ComplexList(cell) => cell.borrow().to_values(),
+                    _ => {
+                        return Err(dynamic_extract_failed(span, "tensor"));
+                    }
                 };
-                let data = items
-                    .borrow()
-                    .iter()
+                let data = raw
+                    .into_iter()
                     .map(|item| {
                         self.extract_dynamic_value_for_type(
-                            item.clone(),
+                            item,
                             *element,
                             struct_defaults,
                             span,
@@ -1751,7 +1822,15 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. } => {
                 Some(Value::Octeti(Vec::new()))
             }
-            Type::Array(_) => Some(Value::Array(Rc::new(RefCell::new(Vec::new())))),
+            Type::Array(element) => {
+                if let Some(format) = self.packed_complex_element_format(*element)
+                    && let Some(cell) =
+                        radix_mir_values::dense::ComplexListCell::from_le_bytes(format, &[])
+                {
+                    return Some(Value::ComplexList(Rc::new(RefCell::new(cell))));
+                }
+                Some(Value::Array(Rc::new(RefCell::new(Vec::new()))))
+            }
             Type::Map(_, _) => Some(Value::Map(Rc::new(RefCell::new(
                 handroll::FxHashMap::default(),
             )))),
@@ -1823,4 +1902,9 @@ fn lista_to_tensor_shape(target_ty: TypeId, types: &TypeTable, flat_len: usize) 
         Some(ListToTensorShape::Literal(dims)) => dims,
         Some(ListToTensorShape::InferOneD) | None => vec![flat_len as i64],
     }
+}
+
+/// Build the conversion failure reported when dynamic extraction rejects a carrier for `target`.
+fn dynamic_extract_failed(span: Span, target: &str) -> RunnerError {
+    RunnerError::conversion(span, trap_text::conversion_failed("valor", target))
 }

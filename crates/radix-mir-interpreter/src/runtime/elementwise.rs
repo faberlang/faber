@@ -3,8 +3,8 @@
 
 use super::{
     MirLiftOp, MirOperand, MirType, NumericWidth, RUNNER_BOUNDED_LISTA_LENGTH_MISMATCH,
-    RUNNER_LISTA_LENGTH_MISMATCH, Runner, RunnerError, Span, Type, TypeId, Value, array_value,
-    lista_label, tensor_value_typed,
+    RUNNER_LISTA_LENGTH_MISMATCH, Runner, RunnerError, Span, Type, TypeId, Value, lista_label,
+    tensor_value_typed,
 };
 
 impl<H: crate::Host + ?Sized> Runner<'_, H> {
@@ -50,16 +50,6 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         if operands.len() != op.arity() {
             return Err(RunnerError::internal(span, format!("{label} arity")));
         }
-        if operands
-            .iter()
-            .any(|value| matches!(value, Value::ComplexList(_)))
-        {
-            return Err(RunnerError::internal_with_issue(
-                span,
-                "packed complex list elementwise operation is not implemented",
-                "runner_complex_list_elementwise_unsupported",
-            ));
-        }
         let (element_ty, bounded) = match self.types.get(return_ty.semantic_id()) {
             Type::Array(element)
             | Type::Queue(element)
@@ -79,10 +69,11 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         // Pair live lengths, not capacities; bounded mismatches have a distinct recoverable issue.
         let mut length: Option<usize> = None;
         for operand in &operands {
-            let Value::Array(cell) = operand else {
-                continue;
+            let len = match operand {
+                Value::Array(cell) => cell.borrow().len(),
+                Value::ComplexList(cell) => cell.borrow().len(),
+                _ => continue,
             };
-            let len = cell.borrow().len();
             if length.is_some_and(|seen| seen != len) {
                 return Err(RunnerError::internal_with_issue(
                     span,
@@ -107,13 +98,17 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
             let picked = operands
                 .iter()
                 .map(|operand| match operand {
-                    Value::Array(cell) => cell.borrow()[index].clone(),
-                    scalar => scalar.clone(),
+                    Value::Array(cell) => Ok(cell.borrow()[index].clone()),
+                    Value::ComplexList(cell) => cell
+                        .borrow()
+                        .get(index)
+                        .ok_or_else(|| RunnerError::internal(span, format!("{label} index"))),
+                    scalar => Ok(scalar.clone()),
                 })
-                .collect::<Vec<_>>();
+                .collect::<Result<Vec<_>, _>>()?;
             values.push(self.lift_element(op, &picked, Some(element_ty), span)?);
         }
-        Ok(array_value(values))
+        self.list_value_for_type(return_ty.semantic_id(), values, span)
     }
 
     /// Apply a width-aware binary helper to equal-length arrays or broadcast scalars. Unlike
@@ -131,13 +126,6 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         };
         let left = self.eval_operand(left, span)?;
         let right = self.eval_operand(right, span)?;
-        if matches!(left, Value::ComplexList(_)) || matches!(right, Value::ComplexList(_)) {
-            return Err(RunnerError::internal_with_issue(
-                span,
-                "packed complex list elementwise operation is not implemented",
-                "runner_complex_list_elementwise_unsupported",
-            ));
-        }
         let element_ty = match self.types.get(return_ty.semantic_id()) {
             Type::Array(element)
             | Type::BoundedArray { element, .. }
@@ -158,10 +146,18 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
             .width_facts
             .effective(self.types, element_ty)
             .unwrap_or(NumericWidth::I64);
-        match (&left, &right) {
-            (Value::Array(left), Value::Array(right)) => {
-                let left = left.borrow();
-                let right = right.borrow();
+        let left_items = match &left {
+            Value::Array(cell) => Some(cell.borrow().clone()),
+            Value::ComplexList(cell) => Some(cell.borrow().to_values()),
+            _ => None,
+        };
+        let right_items = match &right {
+            Value::Array(cell) => Some(cell.borrow().clone()),
+            Value::ComplexList(cell) => Some(cell.borrow().to_values()),
+            _ => None,
+        };
+        let values = match (left_items, right_items) {
+            (Some(left), Some(right)) => {
                 if left.len() != right.len() {
                     return Err(RunnerError::internal_with_issue(
                         span,
@@ -169,34 +165,27 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                         RUNNER_LISTA_LENGTH_MISMATCH,
                     ));
                 }
-                let values = left
-                    .iter()
+                left.iter()
                     .zip(right.iter())
                     .map(|(left, right)| op(left, right, width, span))
-                    .collect::<Result<Vec<_>, _>>()?;
-                Ok(array_value(values))
+                    .collect::<Result<Vec<_>, _>>()?
             }
-            (Value::Array(left), scalar) => {
-                let left = left.borrow();
-                let values = left
-                    .iter()
-                    .map(|left| op(left, scalar, width, span))
-                    .collect::<Result<Vec<_>, _>>()?;
-                Ok(array_value(values))
+            (Some(left), None) => left
+                .iter()
+                .map(|left| op(left, &right, width, span))
+                .collect::<Result<Vec<_>, _>>()?,
+            (None, Some(right)) => right
+                .iter()
+                .map(|right| op(&left, right, width, span))
+                .collect::<Result<Vec<_>, _>>()?,
+            (None, None) => {
+                return Err(RunnerError::internal(
+                    span,
+                    format!("{label} operand type mismatch"),
+                ));
             }
-            (scalar, Value::Array(right)) => {
-                let right = right.borrow();
-                let values = right
-                    .iter()
-                    .map(|right| op(scalar, right, width, span))
-                    .collect::<Result<Vec<_>, _>>()?;
-                Ok(array_value(values))
-            }
-            _ => Err(RunnerError::internal(
-                span,
-                format!("{label} operand type mismatch"),
-            )),
-        }
+        };
+        self.list_value_for_type(return_ty.semantic_id(), values, span)
     }
 
     /// Delegate binary tensor/scalar arithmetic with the result element type.

@@ -7,8 +7,8 @@ use super::{
     ERR_PONDE_INVALID_INDEX, MatrixValue, MirBuiltinEdgePolicy, MirEdgePolicy, MirOperand, MirType,
     NumericWidth, Rc, RefCell, Runner, RunnerCustomEdgePolicy, RunnerError, Span,
     TensorEdgeResolution, TensorValue, Type, Value, array_value, matrix_coordinates,
-    tensor_element_count, tensor_flat_offset, tensor_kind, tensor_shape_element_count,
-    tensor_value_kind, tensor_value_typed,
+    tensor_element_count, tensor_flat_offset, tensor_shape_element_count, tensor_value_like,
+    tensor_value_typed,
 };
 use radix_runtime_contract::trap::Trap;
 
@@ -253,7 +253,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         let value = self.eval_operand(value, span)?;
         let values = self.tensor_fill_values(&tensor, value, span)?;
         let shape = tensor.borrow().shape.clone();
-        tensor_value_kind(values, tensor_kind(&tensor), shape, span)
+        tensor_value_like(values, &tensor, shape, span)
     }
 
     /// Fill existing storage for dropped-result statements, returning `Unit`. Aliases see writes
@@ -415,10 +415,12 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         tensor_value_typed(self.types, flat, element, shape, span)
     }
 
-    /// Copy logical cells into an array; reject unresolved shifts.
+    /// Copy logical cells into a list, packing complex elements when supported; reject unresolved
+    /// shifts.
     pub(super) fn tensor_flatten(
         &mut self,
         args: &[MirOperand],
+        return_ty: MirType,
         span: Span,
     ) -> Result<Value, RunnerError> {
         let [receiver] = args else {
@@ -431,7 +433,19 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                 "tensor flatten cannot escape unresolved shifted edges",
             ));
         }
+        let complex_layout = tensor.borrow().data.complex_layout();
         let data = self.tensor_logical_values(&tensor, span)?;
+        if self
+            .packed_complex_list_format(return_ty.semantic_id(), span)?
+            .is_some()
+        {
+            return self.list_value_for_type(return_ty.semantic_id(), data, span);
+        }
+        if let Some(layout) = complex_layout {
+            let cell = radix_mir_values::dense::ComplexListCell::from_values(layout.format(), data)
+                .ok_or_else(|| RunnerError::internal(span, "complex list construction failed"))?;
+            return Ok(Value::ComplexList(Rc::new(RefCell::new(cell))));
+        }
         Ok(array_value(data))
     }
 
@@ -453,7 +467,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
             ));
         }
         let data = self.tensor_logical_values(&tensor, span)?;
-        tensor_value_kind(data, tensor_kind(&tensor), shape, span)
+        tensor_value_like(data, &tensor, shape, span)
     }
 
     /// Share an expanded view using list/tensor shape witnesses; reject incompatible shapes.

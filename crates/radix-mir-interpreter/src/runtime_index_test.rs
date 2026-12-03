@@ -329,12 +329,14 @@ fn complex_list_matches_list_type_check() {
 }
 
 #[test]
-fn complex_list_lift_refuses_even_with_empty_boxed_operand() {
+fn complex_list_lift_handles_length_mismatch_and_eq() {
     use radix_mir::MirLiftOp;
     let mut types = TypeTable::new();
     let component = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
     let element = types.complex(component);
     let list = types.array(element);
+    let bool_ty = types.primitive(Primitive::Bool);
+    let bool_list = types.array(bool_ty);
     let context = MirValidationContext::new(&types);
     let mut program = MirProgram::new();
     program.functions.push(MirFunction {
@@ -381,25 +383,52 @@ fn complex_list_lift_refuses_even_with_empty_boxed_operand() {
             MirType::semantic(list),
         )
         .unwrap_err();
-    assert_eq!(error.code, "runner_internal");
-    assert_eq!(error.issue, "runner_complex_list_elementwise_unsupported");
-}
+    assert_eq!(error.issue, crate::RUNNER_LISTA_LENGTH_MISMATCH);
 
-#[test]
-fn complex_list_contains_refuses_by_name() {
-    let cell = crate::dense::ComplexListCell::from_values(
+    let same = crate::dense::ComplexListCell::from_values(
         radix_types::FloatFormat::F32,
         vec![Value::Complex(1.0, 2.0)],
     )
     .unwrap();
-    let error = crate::Runner::<crate::host::BufferHost>::collection_contains(
-        Value::ComplexList(Rc::new(RefCell::new(cell))),
-        Value::Complex(1.0, 2.0),
-        Span::default(),
+    runner.frames.last_mut().unwrap().values.insert(
+        MirValueId(1),
+        Value::ComplexList(Rc::new(RefCell::new(same))),
+    );
+    let mask = runner
+        .array_lift(
+            &args,
+            Span::default(),
+            MirLiftOp::Eq,
+            MirType::semantic(bool_list),
+        )
+        .unwrap();
+    assert!(matches!(mask, Value::Array(cell) if *cell.borrow() == vec![Value::Bool(true)]));
+}
+
+#[test]
+fn complex_list_contains_matches_packed_and_boxed() {
+    let cell = crate::dense::ComplexListCell::from_values(
+        radix_types::FloatFormat::F32,
+        vec![Value::Complex(1.0, 2.0), Value::Complex(-3.0, 4.0)],
     )
-    .unwrap_err();
-    assert_eq!(error.code, "runner_internal");
-    assert_eq!(error.issue, "runner_complex_list_contains_unsupported");
+    .unwrap();
+    let packed = Value::ComplexList(Rc::new(RefCell::new(cell)));
+    assert!(
+        crate::Runner::<crate::host::BufferHost>::collection_contains(
+            packed.clone(),
+            Value::Complex(-3.0, 4.0),
+            Span::default(),
+        )
+        .unwrap()
+    );
+    assert!(
+        !crate::Runner::<crate::host::BufferHost>::collection_contains(
+            packed,
+            Value::Complex(9.0, 9.0),
+            Span::default(),
+        )
+        .unwrap()
+    );
     assert!(
         crate::Runner::<crate::host::BufferHost>::collection_contains(
             Value::Array(Rc::new(RefCell::new(vec![Value::Complex(1.0, 2.0)]))),
@@ -411,7 +440,7 @@ fn complex_list_contains_refuses_by_name() {
 }
 
 #[test]
-fn complex_list_tensor_input_refuses_by_name() {
+fn complex_list_tensor_input_unpacks_packed_elements() {
     let mut types = TypeTable::new();
     let component = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
     let element = types.complex(component);
@@ -439,7 +468,7 @@ fn complex_list_tensor_input_refuses_by_name() {
     runner.push_frame(MirFunctionId(0), MirBlockId(0));
     let packed = crate::dense::ComplexListCell::from_values(
         radix_types::FloatFormat::F32,
-        vec![Value::Complex(1.0, 2.0)],
+        vec![Value::Complex(1.0, 2.0), Value::Complex(3.0, -4.0)],
     )
     .unwrap();
     let frame = runner.frames.last_mut().unwrap();
@@ -451,13 +480,11 @@ fn complex_list_tensor_input_refuses_by_name() {
         MirValueId(1),
         Value::Array(Rc::new(RefCell::new(vec![Value::Int(3)]))),
     );
-    let error = runner
-        .array_arg(&MirOperand::Value(MirValueId(0)), Span::default())
-        .unwrap_err();
-    assert_eq!(error.code, "runner_internal");
     assert_eq!(
-        error.issue,
-        "runner_complex_list_tensor_construction_unsupported"
+        runner
+            .array_arg(&MirOperand::Value(MirValueId(0)), Span::default())
+            .unwrap(),
+        vec![Value::Complex(1.0, 2.0), Value::Complex(3.0, -4.0)]
     );
     assert_eq!(
         runner
@@ -468,13 +495,16 @@ fn complex_list_tensor_input_refuses_by_name() {
 }
 
 #[test]
-fn complex_list_collection_operations_refuse_by_name() {
+fn complex_list_collection_ops_and_conversions_preserve_packed_carrier() {
     let mut types = TypeTable::new();
-    let component = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
-    let element = types.complex(component);
+    let f32_ty = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
+    let f64_ty = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F64);
+    let element = types.complex(f32_ty);
+    let element64 = types.complex(f64_ty);
     let list = types.array(element);
-    let capacity = types.intern_index(IndexExpr::Literal(1));
-    let tensor = types.tensor_with_shape(element, capacity);
+    let list64 = types.array(element64);
+    let capacity2 = types.intern_index(IndexExpr::Literal(2));
+    let tensor2 = types.tensor_with_shape(element, capacity2);
     let cursor = types.cursor(element);
     let context = MirValidationContext::new(&types);
     let mut program = MirProgram::new();
@@ -497,242 +527,382 @@ fn complex_list_collection_operations_refuse_by_name() {
     let mut host = crate::host::BufferHost::default();
     let mut runner = crate::Runner::new(&program, &context, &types, &interner, &mut host);
     runner.push_frame(MirFunctionId(0), MirBlockId(0));
-    let packed = crate::dense::ComplexListCell::from_values(
-        radix_types::FloatFormat::F32,
-        vec![Value::Complex(1.0, 2.0)],
-    )
-    .unwrap();
-    let frame = runner.frames.last_mut().unwrap();
-    frame.values.insert(
-        MirValueId(0),
-        Value::ComplexList(Rc::new(RefCell::new(packed))),
-    );
-    frame.values.insert(MirValueId(1), Value::Complex(3.0, 4.0));
-    for (op, issue, binary) in [
-        (
-            MirCollectionOp::Append,
-            "runner_complex_list_append_unsupported",
-            true,
-        ),
-        (
-            MirCollectionOp::AppendImmutable,
-            "runner_complex_list_append_immutable_unsupported",
-            true,
-        ),
-        (
-            MirCollectionOp::First,
-            "runner_complex_list_first_last_unsupported",
-            false,
-        ),
-        (
-            MirCollectionOp::Last,
-            "runner_complex_list_first_last_unsupported",
-            false,
-        ),
-        (
-            MirCollectionOp::RemoveFirst,
-            "runner_complex_list_remove_first_unsupported",
-            false,
-        ),
-        (
-            MirCollectionOp::RemoveLast,
-            "runner_complex_list_remove_last_unsupported",
-            false,
-        ),
-        (
-            MirCollectionOp::Reverse,
-            "runner_complex_list_reverse_unsupported",
-            false,
-        ),
-        (
-            MirCollectionOp::ReverseInPlace,
-            "runner_complex_list_reverse_in_place_unsupported",
-            false,
-        ),
-        (
-            MirCollectionOp::Sort,
-            "runner_complex_list_sort_unsupported",
-            false,
-        ),
-        (
-            MirCollectionOp::Sum,
-            "runner_complex_list_sum_unsupported",
-            false,
-        ),
-        (
-            MirCollectionOp::ArgMax,
-            "runner_complex_list_arg_extremum_unsupported",
-            false,
-        ),
-        (
-            MirCollectionOp::ArgMin,
-            "runner_complex_list_arg_extremum_unsupported",
-            false,
-        ),
-        (
-            MirCollectionOp::SortByKeys,
-            "runner_complex_list_sort_by_keys_unsupported",
-            true,
-        ),
-    ] {
-        let mut args = vec![MirOperand::Value(MirValueId(0))];
-        if binary {
-            args.push(MirOperand::Value(MirValueId(1)));
-        }
-        let call = MirRuntimeCall {
-            intrinsic: MirIntrinsic::Collection(op),
-            args,
-            return_ty: MirType::semantic(list),
-        };
-        let error = runner
-            .eval_runtime_call(&call, Span::default())
-            .unwrap_err();
-        assert_eq!(error.code, "runner_internal");
-        assert_eq!(error.issue, issue);
-    }
-    let packed = runner.frames.last().unwrap().values[&MirValueId(0)].clone();
-    let mut object = FxHashMap::default();
-    object.insert(crate::value::MapKey::Str("items".into()), packed);
-    let error = runner
-        .convert_to_json(
-            Value::Map(Rc::new(RefCell::new(object))),
-            None,
-            Span::default(),
+
+    let packed_cell = Rc::new(RefCell::new(
+        crate::dense::ComplexListCell::from_values(
+            radix_types::FloatFormat::F32,
+            vec![Value::Complex(1.0, 2.0)],
         )
-        .unwrap_err();
-    assert_eq!(error.code, "runner_internal");
+        .unwrap(),
+    ));
+    let frame = runner.frames.last_mut().unwrap();
+    frame
+        .values
+        .insert(MirValueId(0), Value::ComplexList(packed_cell.clone()));
+    frame
+        .values
+        .insert(MirValueId(1), Value::Complex(3.0, -4.0));
+    frame
+        .values
+        .insert(MirValueId(2), Value::Complex(-5.0, 6.0));
+
+    // Append mutates packed storage in place.
+    let append = MirRuntimeCall {
+        intrinsic: MirIntrinsic::Collection(MirCollectionOp::Append),
+        args: vec![
+            MirOperand::Value(MirValueId(0)),
+            MirOperand::Value(MirValueId(1)),
+        ],
+        return_ty: MirType::semantic(types.primitive(Primitive::Void)),
+    };
+    runner.eval_runtime_call(&append, Span::default()).unwrap();
     assert_eq!(
-        error.issue,
-        "runner_complex_list_json_conversion_unsupported"
-    );
-    let mut object = FxHashMap::default();
-    object.insert(
-        crate::value::MapKey::Str("items".into()),
-        Value::Array(Rc::new(RefCell::new(vec![Value::Int(1)]))),
-    );
-    assert!(
-        runner
-            .convert_to_json(
-                Value::Map(Rc::new(RefCell::new(object))),
-                None,
-                Span::default()
-            )
-            .is_ok()
+        packed_cell.borrow().to_values(),
+        vec![Value::Complex(1.0, 2.0), Value::Complex(3.0, -4.0)]
     );
 
+    // AppendImmutable returns a fresh packed ComplexList without mutating the source.
+    let append_imm = MirRuntimeCall {
+        intrinsic: MirIntrinsic::Collection(MirCollectionOp::AppendImmutable),
+        args: vec![
+            MirOperand::Value(MirValueId(0)),
+            MirOperand::Value(MirValueId(2)),
+        ],
+        return_ty: MirType::semantic(list),
+    };
+    let Value::ComplexList(appended) = runner
+        .eval_runtime_call(&append_imm, Span::default())
+        .unwrap()
+    else {
+        panic!("expected packed complex list from append_immutable");
+    };
+    assert_eq!(packed_cell.borrow().len(), 2);
+    assert_eq!(
+        appended.borrow().to_values(),
+        vec![
+            Value::Complex(1.0, 2.0),
+            Value::Complex(3.0, -4.0),
+            Value::Complex(-5.0, 6.0),
+        ]
+    );
+
+    // First / Last.
+    let first_call = MirRuntimeCall {
+        intrinsic: MirIntrinsic::Collection(MirCollectionOp::First),
+        args: vec![MirOperand::Value(MirValueId(0))],
+        return_ty: MirType::semantic(element),
+    };
+    let last_call = MirRuntimeCall {
+        intrinsic: MirIntrinsic::Collection(MirCollectionOp::Last),
+        args: vec![MirOperand::Value(MirValueId(0))],
+        return_ty: MirType::semantic(element),
+    };
+    assert_eq!(
+        runner
+            .eval_runtime_call(&first_call, Span::default())
+            .unwrap(),
+        Value::Complex(1.0, 2.0)
+    );
+    assert_eq!(
+        runner
+            .eval_runtime_call(&last_call, Span::default())
+            .unwrap(),
+        Value::Complex(3.0, -4.0)
+    );
+
+    // Reverse (copy) and ReverseInPlace preserve packed carrier.
+    let rev_call = MirRuntimeCall {
+        intrinsic: MirIntrinsic::Collection(MirCollectionOp::Reverse),
+        args: vec![MirOperand::Value(MirValueId(0))],
+        return_ty: MirType::semantic(list),
+    };
+    let Value::ComplexList(reversed) = runner
+        .eval_runtime_call(&rev_call, Span::default())
+        .unwrap()
+    else {
+        panic!("expected packed complex list from reverse");
+    };
+    assert_eq!(
+        reversed.borrow().to_values(),
+        vec![Value::Complex(3.0, -4.0), Value::Complex(1.0, 2.0)]
+    );
+    let rev_in_place = MirRuntimeCall {
+        intrinsic: MirIntrinsic::Collection(MirCollectionOp::ReverseInPlace),
+        args: vec![MirOperand::Value(MirValueId(0))],
+        return_ty: MirType::semantic(types.primitive(Primitive::Void)),
+    };
+    runner
+        .eval_runtime_call(&rev_in_place, Span::default())
+        .unwrap();
+    assert_eq!(
+        packed_cell.borrow().to_values(),
+        vec![Value::Complex(3.0, -4.0), Value::Complex(1.0, 2.0)]
+    );
+
+    // Slice, Take, TakeLast, DropFirst return packed sub-images.
     runner
         .frames
         .last_mut()
         .unwrap()
         .values
-        .insert(MirValueId(2), Value::Int(0));
-    for (op, issue, args) in [
-        (
-            MirCollectionOp::Slice,
-            "runner_complex_list_slice_unsupported",
-            vec![
-                MirOperand::Value(MirValueId(0)),
-                MirOperand::Value(MirValueId(2)),
-                MirOperand::Value(MirValueId(2)),
-            ],
-        ),
-        (
-            MirCollectionOp::Take,
-            "runner_complex_list_copy_view_unsupported",
-            vec![
-                MirOperand::Value(MirValueId(0)),
-                MirOperand::Value(MirValueId(2)),
-            ],
-        ),
-        (
-            MirCollectionOp::TakeLast,
-            "runner_complex_list_copy_view_unsupported",
-            vec![
-                MirOperand::Value(MirValueId(0)),
-                MirOperand::Value(MirValueId(2)),
-            ],
-        ),
+        .insert(MirValueId(3), Value::ComplexList(appended));
+    runner
+        .frames
+        .last_mut()
+        .unwrap()
+        .values
+        .insert(MirValueId(4), Value::Int(1));
+    runner
+        .frames
+        .last_mut()
+        .unwrap()
+        .values
+        .insert(MirValueId(5), Value::Int(3));
+    let slice_call = MirRuntimeCall {
+        intrinsic: MirIntrinsic::Collection(MirCollectionOp::Slice),
+        args: vec![
+            MirOperand::Value(MirValueId(3)),
+            MirOperand::Value(MirValueId(4)),
+            MirOperand::Value(MirValueId(5)),
+        ],
+        return_ty: MirType::semantic(list),
+    };
+    let Value::ComplexList(sliced) = runner
+        .eval_runtime_call(&slice_call, Span::default())
+        .unwrap()
+    else {
+        panic!("expected packed complex list from slice");
+    };
+    assert_eq!(
+        sliced.borrow().to_values(),
+        vec![Value::Complex(3.0, -4.0), Value::Complex(-5.0, 6.0)]
+    );
+
+    for (op, expected) in [
+        (MirCollectionOp::Take, vec![Value::Complex(1.0, 2.0)]),
+        (MirCollectionOp::TakeLast, vec![Value::Complex(-5.0, 6.0)]),
         (
             MirCollectionOp::DropFirst,
-            "runner_complex_list_copy_view_unsupported",
-            vec![
-                MirOperand::Value(MirValueId(0)),
-                MirOperand::Value(MirValueId(2)),
-            ],
+            vec![Value::Complex(3.0, -4.0), Value::Complex(-5.0, 6.0)],
         ),
     ] {
         let call = MirRuntimeCall {
             intrinsic: MirIntrinsic::Collection(op),
-            args,
+            args: vec![
+                MirOperand::Value(MirValueId(3)),
+                MirOperand::Value(MirValueId(4)),
+            ],
             return_ty: MirType::semantic(list),
         };
-        let error = runner
-            .eval_runtime_call(&call, Span::default())
-            .unwrap_err();
-        assert_eq!(error.code, "runner_internal");
-        assert_eq!(error.issue, issue);
+        let Value::ComplexList(window) = runner.eval_runtime_call(&call, Span::default()).unwrap()
+        else {
+            panic!("expected packed complex list from {op:?}");
+        };
+        assert_eq!(window.borrow().to_values(), expected);
     }
-    let error = runner
-        .convert_to_array(
-            runner
-                .frames
-                .last()
-                .unwrap()
-                .values
-                .get(&MirValueId(0))
-                .unwrap()
-                .clone(),
+
+    // SortByKeys permutes packed complex list by ordered keys.
+    runner.frames.last_mut().unwrap().values.insert(
+        MirValueId(6),
+        Value::Array(Rc::new(RefCell::new(vec![
+            Value::Float(10.0),
+            Value::Float(1.0),
+            Value::Float(5.0),
+        ]))),
+    );
+    let sort_keys = MirRuntimeCall {
+        intrinsic: MirIntrinsic::Collection(MirCollectionOp::SortByKeys),
+        args: vec![
+            MirOperand::Value(MirValueId(3)),
+            MirOperand::Value(MirValueId(6)),
+        ],
+        return_ty: MirType::semantic(list),
+    };
+    let Value::ComplexList(sorted) = runner
+        .eval_runtime_call(&sort_keys, Span::default())
+        .unwrap()
+    else {
+        panic!("expected packed complex list from sort_by_keys");
+    };
+    assert_eq!(
+        sorted.borrow().to_values(),
+        vec![
+            Value::Complex(3.0, -4.0),
+            Value::Complex(-5.0, 6.0),
+            Value::Complex(1.0, 2.0),
+        ]
+    );
+
+    // Direct Sort keeps refusing complex lists (no ordering).
+    let sort_call = MirRuntimeCall {
+        intrinsic: MirIntrinsic::Collection(MirCollectionOp::Sort),
+        args: vec![MirOperand::Value(MirValueId(3))],
+        return_ty: MirType::semantic(list),
+    };
+    assert!(
+        runner
+            .eval_runtime_call(&sort_call, Span::default())
+            .is_err()
+    );
+
+    // Sum on complex list sums components at target precision.
+    let sum_call = MirRuntimeCall {
+        intrinsic: MirIntrinsic::Collection(MirCollectionOp::Sum),
+        args: vec![MirOperand::Value(MirValueId(3))],
+        return_ty: MirType::semantic(element),
+    };
+    assert_eq!(
+        runner
+            .eval_runtime_call(&sum_call, Span::default())
+            .unwrap(),
+        Value::Complex(-1.0, 4.0)
+    );
+
+    // RemoveFirst and RemoveLast mutate packed storage in place.
+    let rem_first = MirRuntimeCall {
+        intrinsic: MirIntrinsic::Collection(MirCollectionOp::RemoveFirst),
+        args: vec![MirOperand::Value(MirValueId(0))],
+        return_ty: MirType::semantic(element),
+    };
+    let rem_last = MirRuntimeCall {
+        intrinsic: MirIntrinsic::Collection(MirCollectionOp::RemoveLast),
+        args: vec![MirOperand::Value(MirValueId(0))],
+        return_ty: MirType::semantic(element),
+    };
+    assert_eq!(
+        runner
+            .eval_runtime_call(&rem_first, Span::default())
+            .unwrap(),
+        Value::Complex(3.0, -4.0)
+    );
+    assert_eq!(
+        runner
+            .eval_runtime_call(&rem_last, Span::default())
+            .unwrap(),
+        Value::Complex(1.0, 2.0)
+    );
+    assert_eq!(
+        runner
+            .eval_runtime_call(&rem_last, Span::default())
+            .unwrap(),
+        Value::Nil
+    );
+
+    // lista<cf32> <-> tensor<cf32, [2]> roundtrip preserves packed storage both ways.
+    let packed_two = Value::ComplexList(Rc::new(RefCell::new(
+        crate::dense::ComplexListCell::from_values(
+            radix_types::FloatFormat::F32,
+            vec![Value::Complex(1.0, 2.0), Value::Complex(-3.0, 4.0)],
+        )
+        .unwrap(),
+    )));
+    let tensor_val = runner
+        .convert_to_eager_sequence(
+            packed_two.clone(),
             list,
-            element,
+            tensor2,
+            &[],
+            None,
+            Span::default(),
+        )
+        .unwrap();
+    let Value::Tensor(tensor_cell) = &tensor_val else {
+        panic!("expected tensor");
+    };
+    assert_eq!(
+        tensor_cell.borrow().data.as_le_bytes(0..2).unwrap(),
+        vec![
+            0, 0, 0x80, 0x3f, 0, 0, 0, 0x40, 0, 0, 0x40, 0xc0, 0, 0, 0x80, 0x40
+        ]
+    );
+    let back_list = runner
+        .convert_to_array(tensor_val, tensor2, element, None, &[], Span::default())
+        .unwrap();
+    let Value::ComplexList(back_cell) = back_list else {
+        panic!("expected packed complex list from tensor -> list conversion");
+    };
+    assert_eq!(
+        back_cell.borrow().to_values(),
+        vec![Value::Complex(1.0, 2.0), Value::Complex(-3.0, 4.0)]
+    );
+
+    // lista<cf32> -> lista<cf64> converts elements and packs as F64.
+    let widened = runner
+        .convert_to_array(
+            packed_two.clone(),
+            list,
+            element64,
             None,
             &[],
             Span::default(),
         )
-        .unwrap_err();
-    assert_eq!(error.issue, "runner_complex_list_conversion_unsupported");
-    let packed = runner
-        .frames
-        .last()
-        .unwrap()
-        .values
-        .get(&MirValueId(0))
-        .unwrap()
-        .clone();
-    let error = runner
-        .convert_to_set(packed.clone(), Span::default())
-        .unwrap_err();
-    assert_eq!(error.code, "runner_internal");
+        .unwrap();
+    let Value::ComplexList(widened_cell) = widened else {
+        panic!("expected packed complex<f64> list");
+    };
     assert_eq!(
-        error.issue,
-        "runner_complex_list_set_conversion_unsupported"
+        widened_cell.borrow().format(),
+        Some(radix_types::FloatFormat::F64)
     );
-    let error = runner
-        .convert_to_queue_stack(packed.clone(), list, element, &[], Span::default())
-        .unwrap_err();
-    assert_eq!(error.code, "runner_internal");
     assert_eq!(
-        error.issue,
-        "runner_complex_list_queue_stack_conversion_unsupported"
+        widened_cell.borrow().to_values(),
+        vec![Value::Complex(1.0, 2.0), Value::Complex(-3.0, 4.0)]
     );
-    for (target, issue) in [
-        (tensor, "runner_complex_list_tensor_conversion_unsupported"),
-        (cursor, "runner_complex_list_cursor_conversion_unsupported"),
-    ] {
-        let error = runner
-            .convert_to_eager_sequence(packed.clone(), list, target, &[], None, Span::default())
-            .unwrap_err();
-        assert_eq!(error.code, "runner_internal");
-        assert_eq!(error.issue, issue);
-    }
+
+    // Bounded and ranged list conversions keep packed storage.
+    let bounded = runner
+        .convert_to_bounded_array(
+            packed_two.clone(),
+            list,
+            element,
+            capacity2,
+            None,
+            &[],
+            Span::default(),
+        )
+        .unwrap();
+    assert!(matches!(bounded, Value::ComplexList(_)));
+    let ranged = runner
+        .convert_to_ranged_array(
+            packed_two.clone(),
+            list,
+            element,
+            1,
+            Some(2),
+            None,
+            &[],
+            Span::default(),
+        )
+        .unwrap();
+    assert!(matches!(ranged, Value::ComplexList(_)));
+
+    // Cursor conversion keeps packed storage; queue/stack conversion copies values; set rejects unhashable complex.
+    let cursor_copy = runner
+        .convert_to_eager_sequence(packed_two.clone(), list, cursor, &[], None, Span::default())
+        .unwrap();
+    assert!(matches!(cursor_copy, Value::ComplexList(_)));
+    let queued = runner
+        .convert_to_queue_stack(packed_two.clone(), list, element, &[], Span::default())
+        .unwrap();
+    assert!(matches!(
+        queued,
+        Value::Array(cell) if *cell.borrow() == vec![Value::Complex(1.0, 2.0), Value::Complex(-3.0, 4.0)]
+    ));
+    assert!(
+        runner
+            .convert_to_set(packed_two.clone(), Span::default())
+            .is_err()
+    );
+
+    // Boxed-collection regression checks: boxed integer lists convert to sets, and boxed complex
+    // lists copy to cursors and queues.
     let boxed_ints = Value::Array(Rc::new(RefCell::new(vec![Value::Int(7)])));
     assert!(matches!(
-        runner
-            .convert_to_set(boxed_ints.clone(), Span::default())
-            .unwrap(),
+        runner.convert_to_set(boxed_ints, Span::default()).unwrap(),
         Value::Set(_)
     ));
     let boxed_complex = Value::Array(Rc::new(RefCell::new(vec![Value::Complex(1.0, 2.0)])));
-    let cursor_copy = runner
+    let boxed_cursor = runner
         .convert_to_eager_sequence(
             boxed_complex.clone(),
             list,
@@ -742,100 +912,35 @@ fn complex_list_collection_operations_refuse_by_name() {
             Span::default(),
         )
         .unwrap();
-    assert!(
-        matches!(cursor_copy, Value::Array(cell) if *cell.borrow() == vec![Value::Complex(1.0, 2.0)])
-    );
-    let copied = runner
+    assert!(matches!(
+        boxed_cursor,
+        Value::ComplexList(cell) if cell.borrow().to_values() == vec![Value::Complex(1.0, 2.0)]
+    ));
+    let boxed_queued = runner
         .convert_to_queue_stack(boxed_complex, list, element, &[], Span::default())
         .unwrap();
+    assert!(matches!(
+        boxed_queued,
+        Value::Array(cell) if *cell.borrow() == vec![Value::Complex(1.0, 2.0)]
+    ));
+
+    // Non-empty complex list in JSON rejects cleanly (same as boxed Value::Complex).
+    let mut object = FxHashMap::default();
+    object.insert(crate::value::MapKey::Str("items".into()), packed_two);
     assert!(
-        matches!(copied, Value::Array(cell) if *cell.borrow() == vec![Value::Complex(1.0, 2.0)])
+        runner
+            .convert_to_json(
+                Value::Map(Rc::new(RefCell::new(object))),
+                None,
+                Span::default(),
+            )
+            .is_err()
     );
-    let error = runner
-        .convert_to_bounded_array(
-            packed.clone(),
-            list,
-            element,
-            capacity,
-            None,
-            &[],
-            Span::default(),
-        )
-        .unwrap_err();
-    assert_eq!(error.issue, "runner_complex_list_conversion_unsupported");
-    let error = runner
-        .convert_to_ranged_array(
-            packed,
-            list,
-            element,
-            0,
-            Some(1),
-            None,
-            &[],
-            Span::default(),
-        )
-        .unwrap_err();
-    assert_eq!(error.issue, "runner_complex_list_conversion_unsupported");
-    let packed = runner
-        .frames
-        .last()
-        .unwrap()
-        .values
-        .get(&MirValueId(0))
-        .unwrap()
-        .clone();
-    runner
-        .frames
-        .last_mut()
-        .unwrap()
-        .values
-        .insert(MirValueId(1), packed);
-    runner.frames.last_mut().unwrap().values.insert(
-        MirValueId(0),
-        Value::Array(Rc::new(RefCell::new(vec![Value::Int(1)]))),
-    );
-    let call = MirRuntimeCall {
-        intrinsic: MirIntrinsic::Collection(MirCollectionOp::SortByKeys),
-        args: vec![
-            MirOperand::Value(MirValueId(0)),
-            MirOperand::Value(MirValueId(1)),
-        ],
-        return_ty: MirType::semantic(list),
-    };
-    let error = runner
-        .eval_runtime_call(&call, Span::default())
-        .unwrap_err();
-    assert_eq!(error.issue, "runner_complex_list_sort_by_keys_unsupported");
-    runner
-        .frames
-        .last_mut()
-        .unwrap()
-        .values
-        .insert(MirValueId(1), Value::Complex(3.0, 4.0));
-    let boxed = Rc::new(RefCell::new(vec![Value::Complex(1.0, 2.0)]));
-    runner
-        .frames
-        .last_mut()
-        .unwrap()
-        .values
-        .insert(MirValueId(0), Value::Array(boxed.clone()));
-    let call = MirRuntimeCall {
-        intrinsic: MirIntrinsic::Collection(MirCollectionOp::Append),
-        args: vec![
-            MirOperand::Value(MirValueId(0)),
-            MirOperand::Value(MirValueId(1)),
-        ],
-        return_ty: MirType::semantic(list),
-    };
-    runner.eval_runtime_call(&call, Span::default()).unwrap();
-    assert_eq!(
-        *boxed.borrow(),
-        vec![Value::Complex(1.0, 2.0), Value::Complex(3.0, 4.0)]
-    );
+    let _ = list64;
 }
 
 #[test]
-fn complex_list_nested_conversion_refusal_survives_recovery() {
+fn complex_list_nested_conversion_and_dynamic_extraction_pack_results() {
     let mut types = TypeTable::new();
     let f32_ty = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
     let f64_ty = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F64);
@@ -844,69 +949,16 @@ fn complex_list_nested_conversion_refusal_survives_recovery() {
     let list32 = types.array(c32);
     let list64 = types.array(c64);
     let outer32 = types.array(list32);
-    let context = MirValidationContext::new(&types);
-    let program = MirProgram::new();
-    let interner = Interner::new();
-    let mut host = crate::host::BufferHost::default();
-    let mut runner = crate::Runner::new(&program, &context, &types, &interner, &mut host);
-    let packed = Value::ComplexList(Rc::new(RefCell::new(
-        crate::dense::ComplexListCell::from_values(
-            radix_types::FloatFormat::F32,
-            vec![Value::Complex(1.0, 2.0)],
-        )
-        .unwrap(),
-    )));
-    let recovery = MirOperand::Value(MirValueId(999));
-    let error = runner
-        .convert_to_array(
-            Value::Array(Rc::new(RefCell::new(vec![packed]))),
-            outer32,
-            list64,
-            Some(&recovery),
-            &[],
-            Span::default(),
-        )
-        .unwrap_err();
-    assert_eq!(error.code, "runner_internal");
-    assert_eq!(error.issue, "runner_complex_list_conversion_unsupported");
-}
-
-#[test]
-fn complex_list_dynamic_extraction_refuses_by_name() {
-    let mut types = TypeTable::new();
-    let component = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
-    let element = types.complex(component);
-    let list = types.array(element);
     let dynamic = types.primitive(Primitive::Value);
     let dynamic_list = types.array(dynamic);
-    let extent = types.intern_index(IndexExpr::Literal(0));
-    let tensor = types.tensor_with_shape(element, extent);
+    let extent1 = types.intern_index(IndexExpr::Literal(1));
+    let tensor1 = types.tensor_with_shape(c32, extent1);
     let context = MirValidationContext::new(&types);
     let program = MirProgram::new();
     let interner = Interner::new();
     let mut host = crate::host::BufferHost::default();
     let mut runner = crate::Runner::new(&program, &context, &types, &interner, &mut host);
-    for target in [list, tensor] {
-        let cell = crate::dense::ComplexListCell::from_values(
-            radix_types::FloatFormat::F32,
-            vec![Value::Complex(1.0, 2.0)],
-        )
-        .unwrap();
-        let error = runner
-            .extract_dynamic_value_for_type(
-                Value::ComplexList(Rc::new(RefCell::new(cell))),
-                target,
-                &[],
-                Span::default(),
-                crate::conversio::MissingFieldPolicy::Valor,
-            )
-            .unwrap_err();
-        assert_eq!(error.code, "runner_internal");
-        assert_eq!(
-            error.issue,
-            "runner_complex_list_dynamic_extraction_unsupported"
-        );
-    }
+
     let packed = Value::ComplexList(Rc::new(RefCell::new(
         crate::dense::ComplexListCell::from_values(
             radix_types::FloatFormat::F32,
@@ -914,95 +966,73 @@ fn complex_list_dynamic_extraction_refuses_by_name() {
         )
         .unwrap(),
     )));
-    // A recovery operand must not mask an unsupported packed extraction.
-    let recovery = MirOperand::Value(MirValueId(999));
-    let error = runner
+
+    // Nested list<list<cf32>> -> list<list<cf64>> succeeds and keeps inner list packed.
+    let nested = runner
         .convert_to_array(
-            Value::Array(Rc::new(RefCell::new(vec![packed]))),
-            dynamic_list,
-            list,
-            Some(&recovery),
-            &[],
-            Span::default(),
-        )
-        .unwrap_err();
-    assert_eq!(error.code, "runner_internal");
-    assert_eq!(
-        error.issue,
-        "runner_complex_list_dynamic_extraction_unsupported"
-    );
-    // Bounded and ranged wrappers must not turn the same refusal into recovery.
-    for ranged in [false, true] {
-        let packed = Value::ComplexList(Rc::new(RefCell::new(
-            crate::dense::ComplexListCell::from_values(
-                radix_types::FloatFormat::F32,
-                vec![Value::Complex(1.0, 2.0)],
-            )
-            .unwrap(),
-        )));
-        let input = Value::Array(Rc::new(RefCell::new(vec![packed])));
-        let result = if ranged {
-            runner.convert_to_ranged_array(
-                input,
-                dynamic_list,
-                list,
-                0,
-                Some(1),
-                Some(&recovery),
-                &[],
-                Span::default(),
-            )
-        } else {
-            runner.convert_to_bounded_array(
-                input,
-                dynamic_list,
-                list,
-                extent,
-                Some(&recovery),
-                &[],
-                Span::default(),
-            )
-        };
-        let error = result.unwrap_err();
-        assert_eq!(error.code, "runner_internal");
-        assert_eq!(
-            error.issue,
-            "runner_complex_list_dynamic_extraction_unsupported"
-        );
-    }
-    let boxed = Value::Array(Rc::new(RefCell::new(vec![Value::Int(1)])));
-    let error = runner
-        .convert_to_bounded_array(
-            boxed,
-            dynamic_list,
-            dynamic,
-            extent,
+            Value::Array(Rc::new(RefCell::new(vec![packed.clone()]))),
+            outer32,
+            list64,
             None,
             &[],
             Span::default(),
         )
-        .unwrap_err();
-    assert_ne!(error.code, "runner_internal");
-    // Ordinary invalid dynamic values retain the conversion-failure boundary.
-    let error = runner
-        .convert_to_array(
-            Value::Array(Rc::new(RefCell::new(vec![Value::Bool(true)]))),
-            dynamic_list,
-            list,
-            None,
-            &[],
-            Span::default(),
-        )
-        .unwrap_err();
-    assert_ne!(error.code, "runner_internal");
-    let result = runner
+        .unwrap();
+    let Value::Array(outer_cell) = nested else {
+        panic!("expected outer array");
+    };
+    assert!(matches!(
+        &outer_cell.borrow()[0],
+        Value::ComplexList(inner) if inner.borrow().format() == Some(radix_types::FloatFormat::F64)
+    ));
+
+    // Dynamic extraction produces packed ComplexList for list<cf32> and packed Tensor for tensor<cf32, [1]>.
+    let extracted_list = runner
         .extract_dynamic_value_for_type(
-            Value::Array(Rc::new(RefCell::new(vec![]))),
-            list,
+            packed.clone(),
+            list32,
             &[],
             Span::default(),
             crate::conversio::MissingFieldPolicy::Valor,
         )
         .unwrap();
-    assert!(matches!(result, Value::Array(cell) if cell.borrow().is_empty()));
+    assert!(matches!(extracted_list, Value::ComplexList(_)));
+
+    let extracted_tensor = runner
+        .extract_dynamic_value_for_type(
+            packed,
+            tensor1,
+            &[],
+            Span::default(),
+            crate::conversio::MissingFieldPolicy::Valor,
+        )
+        .unwrap();
+    assert!(matches!(
+        extracted_tensor,
+        Value::Tensor(cell) if cell.borrow().data.complex_layout().is_some()
+    ));
+
+    let empty_extracted = runner
+        .extract_dynamic_value_for_type(
+            Value::Array(Rc::new(RefCell::new(vec![]))),
+            list32,
+            &[],
+            Span::default(),
+            crate::conversio::MissingFieldPolicy::Valor,
+        )
+        .unwrap();
+    assert!(matches!(empty_extracted, Value::ComplexList(cell) if cell.borrow().is_empty()));
+
+    // Ordinary invalid dynamic values retain the conversion-failure boundary.
+    let error = runner
+        .convert_to_array(
+            Value::Array(Rc::new(RefCell::new(vec![Value::Bool(true)]))),
+            dynamic_list,
+            list32,
+            None,
+            &[],
+            Span::default(),
+        )
+        .unwrap_err();
+    assert_ne!(error.code, "runner_internal");
 }

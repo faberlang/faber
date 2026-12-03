@@ -295,8 +295,15 @@ fn complex_list_construct_packs_supported_and_preserves_non_aligned() {
                     MirOperand::Value(MirValueId(1)),
                 )]),
             };
-            let error = runner.eval_construct(&spread, Span::default()).unwrap_err();
-            assert_eq!(error.issue, "runner_complex_list_spread_unsupported");
+            let Value::ComplexList(spread_cell) =
+                runner.eval_construct(&spread, Span::default()).unwrap()
+            else {
+                panic!("expected packed list after spread");
+            };
+            assert_eq!(
+                spread_cell.borrow().bytes().unwrap(),
+                &[0, 0, 0x80, 0x3f, 0, 0, 0, 0xc0]
+            );
         } else {
             assert!(matches!(value, Value::Array(_)));
             runner

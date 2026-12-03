@@ -97,6 +97,16 @@ impl AlignedBytes {
     fn is_zero(&self) -> bool {
         self.as_slice().iter().all(|byte| *byte == 0)
     }
+
+    /// Shrink the logical byte length, discarding any unused trailing words.
+    fn truncate(&mut self, new_len: usize) {
+        if new_len >= self.len {
+            return;
+        }
+        let words = new_len.div_ceil(8);
+        self.words.truncate(words);
+        self.len = new_len;
+    }
 }
 
 impl PartialEq for AlignedBytes {
@@ -165,6 +175,147 @@ impl ComplexListCell {
     /// Append a complex element; invalid values leave the list unchanged.
     pub fn push(&mut self, value: &Value) -> bool {
         self.storage.complex_push(value)
+    }
+
+    /// Read the first element, or `None` when empty.
+    #[must_use]
+    pub fn first(&self) -> Option<Value> {
+        self.get(0)
+    }
+
+    /// Read the last element, or `None` when empty.
+    #[must_use]
+    pub fn last(&self) -> Option<Value> {
+        self.get(self.len().checked_sub(1)?)
+    }
+
+    /// Remove and return the last element, or `None` when empty.
+    pub fn pop(&mut self) -> Option<Value> {
+        let last_index = self.len().checked_sub(1)?;
+        let last = self.get(last_index)?;
+        let DenseStorage::Complex { format, bytes } = &mut self.storage else {
+            return None;
+        };
+        let layout = crate::complex_abi::ComplexAbiLayout::new(*format)?;
+        let new_len = bytes.len().checked_sub(layout.size())?;
+        bytes.truncate(new_len);
+        Some(last)
+    }
+
+    /// Remove and return the first element, shifting remaining packed bytes left.
+    pub fn remove_first(&mut self) -> Option<Value> {
+        let first = self.get(0)?;
+        let DenseStorage::Complex { format, bytes } = &mut self.storage else {
+            return None;
+        };
+        let layout = crate::complex_abi::ComplexAbiLayout::new(*format)?;
+        let stride = layout.size();
+        let new_len = bytes.len().checked_sub(stride)?;
+        bytes.as_mut_slice().copy_within(stride.., 0);
+        bytes.truncate(new_len);
+        Some(first)
+    }
+
+    /// Reverse elements in place by swapping raw packed `[re, im]` chunks.
+    pub fn reverse_in_place(&mut self) {
+        let DenseStorage::Complex { format, bytes } = &mut self.storage else {
+            return;
+        };
+        let Some(layout) = crate::complex_abi::ComplexAbiLayout::new(*format) else {
+            return;
+        };
+        let stride = layout.size();
+        let count = bytes.len() / stride;
+        let slice = bytes.as_mut_slice();
+        for i in 0..(count / 2) {
+            let j = count - 1 - i;
+            let left_start = i * stride;
+            let right_start = j * stride;
+            let (left_half, right_half) = slice.split_at_mut(right_start);
+            left_half[left_start..left_start + stride].swap_with_slice(&mut right_half[..stride]);
+        }
+    }
+
+    /// Copy the half-open element range `[start, end)` into a new packed list cell.
+    #[must_use]
+    pub fn slice(&self, start: usize, end: usize) -> Option<Self> {
+        let layout = self.layout()?;
+        let bytes = self.bytes()?;
+        let stride = layout.size();
+        if start > end || end > self.len() {
+            return None;
+        }
+        let byte_start = start.checked_mul(stride)?;
+        let byte_end = end.checked_mul(stride)?;
+        Self::from_le_bytes(layout.format(), bytes.get(byte_start..byte_end)?)
+    }
+
+    /// Copy elements in `[start, end)` advancing by `step` into a new packed list cell.
+    #[must_use]
+    pub fn slice_stepped(&self, start: usize, end: usize, step: usize) -> Option<Self> {
+        if step == 0 || start > end || end > self.len() {
+            return None;
+        }
+        if step == 1 {
+            return self.slice(start, end);
+        }
+        let layout = self.layout()?;
+        let bytes = self.bytes()?;
+        let stride = layout.size();
+        let count = (start..end).step_by(step).count();
+        let mut out = AlignedBytes::with_len(count.checked_mul(stride)?)?;
+        for (dest_idx, src_idx) in (start..end).step_by(step).enumerate() {
+            let src_start = src_idx.checked_mul(stride)?;
+            let dst_start = dest_idx.checked_mul(stride)?;
+            out.as_mut_slice()[dst_start..dst_start + stride]
+                .copy_from_slice(bytes.get(src_start..src_start + stride)?);
+        }
+        Some(Self {
+            storage: DenseStorage::Complex {
+                format: layout.format(),
+                bytes: out,
+            },
+        })
+    }
+
+    /// Gather elements by `order` indices into a new packed list cell, preserving raw bytes.
+    #[must_use]
+    pub fn permute(&self, order: &[usize]) -> Option<Self> {
+        let layout = self.layout()?;
+        let bytes = self.bytes()?;
+        let stride = layout.size();
+        let mut out = AlignedBytes::with_len(order.len().checked_mul(stride)?)?;
+        for (dest_idx, &src_idx) in order.iter().enumerate() {
+            let src_start = src_idx.checked_mul(stride)?;
+            let dst_start = dest_idx.checked_mul(stride)?;
+            out.as_mut_slice()[dst_start..dst_start + stride]
+                .copy_from_slice(bytes.get(src_start..src_start + stride)?);
+        }
+        Some(Self {
+            storage: DenseStorage::Complex {
+                format: layout.format(),
+                bytes: out,
+            },
+        })
+    }
+
+    /// Decode every packed element in order into `Value::Complex` values.
+    #[must_use]
+    pub fn to_values(&self) -> Vec<Value> {
+        self.storage.to_values()
+    }
+
+    /// Clone the underlying packed `DenseStorage::Complex` backing without re-encoding.
+    #[must_use]
+    pub fn to_dense_storage(&self) -> DenseStorage {
+        self.storage.clone()
+    }
+
+    /// Component float format of this packed list.
+    #[must_use]
+    pub fn format(&self) -> Option<radix_types::FloatFormat> {
+        self.layout()
+            .map(crate::complex_abi::ComplexAbiLayout::format)
     }
 
     /// Interleaved little-endian bytes, excluding alignment padding.
