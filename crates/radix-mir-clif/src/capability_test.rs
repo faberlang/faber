@@ -3026,7 +3026,7 @@ fn matrix_with_non_literal_shape_keeps_a_named_gap() {
 fn host_lane_launch_is_refused_by_clif_capability() {
     let types = TypeTable::new();
     let vacuum = ty(&types, Primitive::Void);
-    let program = single_function(FunctionShape {
+    let mut program = single_function(FunctionShape {
         params: vec![],
         locals: vec![],
         temps: vec![],
@@ -3045,6 +3045,25 @@ fn host_lane_launch_is_refused_by_clif_capability() {
         is_async: false,
         is_generator: false,
     });
+    let mut body = program.functions[0].clone();
+    body.id = MirFunctionId(1);
+    if let MirStatementKind::RuntimeCall { call, .. } = &mut body.blocks[0].statements[0].kind
+        && let MirIntrinsic::HostLaneLaunch(launch) = &mut call.intrinsic
+    {
+        launch.body = MirFunctionId(2);
+    } else {
+        panic!("expected host lane launch");
+    }
+    let mut nested_body = body.clone();
+    nested_body.id = MirFunctionId(2);
+    nested_body.blocks[0].statements.clear();
+    let mut unrelated = nested_body.clone();
+    unrelated.id = MirFunctionId(3);
+    program.functions.extend([body, nested_body, unrelated]);
+    let reachable = crate::capability::reachable_from(&program, Some(MirFunctionId(0)));
+    assert!(reachable.contains(&MirFunctionId(1)));
+    assert!(reachable.contains(&MirFunctionId(2)));
+    assert!(!reachable.contains(&MirFunctionId(3)));
     let verdict = classify_with_types(&program, &types);
     assert!(
         verdict

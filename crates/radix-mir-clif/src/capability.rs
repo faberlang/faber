@@ -389,9 +389,11 @@ impl MirVisitor for DirectCallees<'_> {
         radix_mir::visit::walk_operand(self, operand);
     }
 
-    /// Include cursor producers whose definition identity is intrinsic metadata, not a callee
-    /// node visited by the shared walker. Also inspect ordinary/recovery/default operands.
+    /// Include intrinsic body and cursor producer edges, as well as ordinary operands.
     fn visit_runtime_call(&mut self, call: &MirRuntimeCall) {
+        if let MirIntrinsic::HostLaneLaunch(launch) = &call.intrinsic {
+            self.found.push(launch.body);
+        }
         if let MirIntrinsic::CursorStream(stream) = &call.intrinsic
             && let Some(id) = self.sources.get(&stream.callee)
         {
@@ -2480,8 +2482,8 @@ pub fn classify_clif_lowerability(
 /// `device` admits bridge-backed device shapes and skips dispatch-target bodies; `None`
 /// keeps the device-free policy refusals.
 ///
-/// Edges include direct function/definition calls, constant function operands and cursor-stream
-/// producers. Definition lookup keeps the last stored function for each source `DefId`; it
+/// Edges include direct function/definition calls, constant function operands, host lane bodies
+/// and cursor-stream producers. Definition lookup keeps the last stored function for each source `DefId`; it
 /// does not follow every specialization with that source. Indirect value flow and closure
 /// body IDs are not followed by this collector.
 /// Within each discovered function all blocks are visited, even unreachable ones. Uses the
