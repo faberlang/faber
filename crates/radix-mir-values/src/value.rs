@@ -1152,6 +1152,19 @@ impl TensorValue {
         Some(view)
     }
 
+    /// Swap two axes without copying. Out-of-range axes and unsupported packed layouts
+    /// are refused. Swapping an axis with itself produces an identity view.
+    #[must_use]
+    pub fn swapped_axes_view(&self, first: usize, second: usize) -> Option<Self> {
+        let rank = self.shape.len();
+        if first >= rank || second >= rank {
+            return None;
+        }
+        let mut order: Vec<_> = (0..rank).collect();
+        order.swap(first, second);
+        self.permuted_view(&order)
+    }
+
     /// Add broadcast axes or stretch singleton axes without copying storage.
     /// Globally prefer exact extents; ties select rightmost compatible target axes while
     /// preserving source-axis order. Inserted/stretched axes get zero strides. `None` means

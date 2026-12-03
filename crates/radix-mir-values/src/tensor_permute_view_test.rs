@@ -2,10 +2,68 @@
 
 use super::{TensorInverseMap, TensorValue, Value, inverse_view_coordinate};
 use crate::tensor_edge::{BuiltinEdgePolicy, RunnerTensorEdgeDescriptor, TensorEdgeResolution};
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 fn tensor() -> TensorValue {
     TensorValue::try_contiguous((0..24).map(Value::Int).collect(), vec![2, 3, 4]).unwrap()
+}
+
+#[test]
+fn tensor_permute_view_axis_swap_and_materialized_copy() {
+    let source = tensor();
+    let view = source
+        .sliced_axis_zero(1, 2, 1)
+        .unwrap()
+        .swapped_axes_view(0, 2)
+        .unwrap();
+    assert!(Arc::ptr_eq(&source.data, &view.data));
+    assert_eq!(view.shape, [4, 3, 1]);
+    assert!(source.swapped_axes_view(3, 3).is_none());
+    assert!(source.swapped_axes_view(0, 3).is_none());
+    assert_eq!(
+        source.swapped_axes_view(1, 1).unwrap().logical_values(),
+        source.logical_values()
+    );
+    let copied = Value::Tensor(Rc::new(RefCell::new(view))).deep_copy();
+    let Value::Tensor(copied) = copied else {
+        panic!("expected tensor")
+    };
+    let copied = copied.borrow();
+    assert!(!Arc::ptr_eq(&source.data, &copied.data));
+    assert_eq!(copied.shape, [4, 3, 1]);
+    assert_eq!(
+        copied.logical_values().unwrap(),
+        (0..4)
+            .flat_map(|c| (0..3).map(move |b| Value::Int(12 + b * 4 + c)))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn tensor_permute_view_swap_composes_with_lazy_edges_and_transpose() {
+    let mut source = tensor();
+    source.push_edge_shift(RunnerTensorEdgeDescriptor::shifted(vec![1, 0, 0]));
+    assert!(source.resolve_edge_shift(TensorEdgeResolution::Builtin(BuiltinEdgePolicy::Wrap)));
+    let swapped = source.swapped_axes_view(0, 2).unwrap();
+    let composed = swapped.transposed_view().unwrap();
+    assert!(Arc::ptr_eq(&source.data, &composed.data));
+    assert_eq!(composed.shape, [4, 2, 3]);
+    let expected = (0..4)
+        .flat_map(|c| {
+            (0..2)
+                .flat_map(move |a| (0..3).map(move |b| Value::Int(((a + 1) % 2) * 12 + b * 4 + c)))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(composed.logical_values().unwrap(), expected);
+    assert!(
+        source
+            .swapped_axes_view(1, 1)
+            .unwrap()
+            .logical_values()
+            .is_some()
+    );
 }
 
 #[test]
