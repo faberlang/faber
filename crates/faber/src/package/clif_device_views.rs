@@ -7,17 +7,47 @@ use super::*;
 mod tests;
 use radix_mir_values::RunnerError;
 use radix_mir_values::tensor_edge::{
-    CustomEdgeCallbacks, CustomEdgeOracle, RunnerCustomEdgePolicy,
+    CustomEdgeCallbacks, CustomEdgeOracle, RunnerCustomEdgePolicy, custom_edge_error,
 };
 
+/// Copy one tensor's logical cells, resolving custom edges outside the bridge borrow.
+///
+/// An ordinary tensor keeps the deep-copy path (including view addressing and device
+/// synchronization). A resolved custom policy reads each cell through the checked path, so a
+/// callback can reenter the bridge and a remap failure keeps the interpreter's identity.
 pub(super) fn duplicate_tensor_value(
-    source: &Tensor,
+    source: &TensorValue,
 ) -> Result<Value, radix_mir_values::RunnerError> {
-    let copied = Value::Tensor(Rc::clone(source)).deep_copy();
-    if let Some(error) = source.borrow().take_residency_error() {
-        return Err(error);
+    if source.edge_ops.is_empty() {
+        let copied = Value::Tensor(Rc::new(RefCell::new(source.clone()))).deep_copy();
+        if let Some(error) = source.take_residency_error() {
+            return Err(error);
+        }
+        return Ok(copied);
     }
-    Ok(copied)
+    let values = match source.logical_values_checked() {
+        Ok(Some(values)) => values,
+        Ok(None) => {
+            return Err(source.host_read_error(|| {
+                RunnerError::internal(Span::default(), "tensor duplicate layout is invalid")
+            }));
+        }
+        Err(error) => return Err(custom_edge_error(error, Span::default())),
+    };
+    // Copy all cells together so aliases between elements share one copy memo.
+    let values = match Value::Array(Rc::new(RefCell::new(values))).deep_copy() {
+        Value::Array(values) => values.borrow().clone(),
+        _ => {
+            return Err(RunnerError::internal(
+                Span::default(),
+                "tensor duplicate copy is invalid",
+            ));
+        }
+    };
+    let copied = TensorValue::try_contiguous(values, source.shape.clone()).ok_or_else(|| {
+        RunnerError::internal(Span::default(), "tensor duplicate layout is invalid")
+    })?;
+    Ok(Value::Tensor(Rc::new(RefCell::new(copied))))
 }
 
 // Resolve one logical cell outside the bridge borrow without materializing the tensor:
@@ -236,13 +266,17 @@ pub(super) unsafe extern "C" fn tensor_shaped_compare(
 pub(super) unsafe extern "C" fn tensor_duplicate(arena: *const Arena, handle: i64) -> i64 {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
+    let source = with_bridge(arena, move |state| lookup_tensor(arena, state, handle));
+    let snapshot = source.borrow().clone();
+    // Resolve custom edges outside the bridge borrow: a remap shim reenters the bridge.
+    let copied = duplicate_tensor_value(&snapshot)
+        .unwrap_or_else(|error| with_bridge(arena, |state| fail_run(arena, state, &error)));
+    let Value::Tensor(tensor) = copied else {
+        with_bridge(arena, |state| {
+            trap(arena, "tensor duplicate result carrier")
+        })
+    };
     with_bridge(arena, move |state| {
-        let source = lookup_tensor(arena, state, handle);
-        let copied =
-            duplicate_tensor_value(&source).unwrap_or_else(|error| fail_run(arena, state, &error));
-        let Value::Tensor(tensor) = copied else {
-            trap(arena, "tensor duplicate result carrier");
-        };
         collect_if_due(arena, state, &[handle]);
         tensor_handle(state, &tensor)
     })

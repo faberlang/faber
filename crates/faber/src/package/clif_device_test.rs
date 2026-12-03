@@ -536,7 +536,8 @@ fn tensor_duplicate_propagates_residency_download_failures() {
     tensor.mark_device_resident(DeviceToken(7), hook, false);
     let source = Rc::new(RefCell::new(tensor));
 
-    let error = duplicate_tensor_value(&source).expect_err("failed read must not return a copy");
+    let error =
+        duplicate_tensor_value(&source.borrow()).expect_err("failed read must not return a copy");
     assert_eq!(error.issue, "stub_device_fault");
     assert!(source.borrow().take_residency_error().is_none());
 }

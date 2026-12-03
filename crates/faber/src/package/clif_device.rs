@@ -2226,7 +2226,15 @@ fn trap(arena: &Arena, message: &str) -> ! {
 /// A device error (`E_DEVICE_*`) prints the packaged diagnostic the interpreted device route
 /// prints, then exits with the error's own status class. Any other error ends the run through
 /// the runtime's trap with its message, as before.
+#[cfg(test)]
+static EDGE_TEST_DIAGNOSTIC: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 fn fail_run(arena: &Arena, state: &BridgeState, error: &radix_mir_values::RunnerError) -> ! {
+    #[cfg(test)]
+    if EDGE_TEST_DIAGNOSTIC.load(std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("bridge diagnostic identity: {} {}", error.code, error.issue);
+    }
     if !error.issue.starts_with("E_DEVICE_") {
         trap(arena, &error.message);
     }
@@ -2690,6 +2698,10 @@ mod route_test;
 #[cfg(test)]
 #[path = "clif_device_edge_test.rs"]
 mod edge_test;
+
+#[cfg(test)]
+#[path = "clif_device_edge_jit_test.rs"]
+mod clif_device_edge_jit_test;
 
 #[cfg(test)]
 #[path = "clif_device_narrow_test.rs"]

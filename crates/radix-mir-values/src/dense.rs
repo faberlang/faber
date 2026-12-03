@@ -1910,6 +1910,12 @@ impl DenseCell {
         self.read(|storage| storage.record_layout().map(|layout| layout.size()))
     }
 
+    /// Struct definition carried by record storage, without decoding a row or resolving views.
+    /// `None` for other backings.
+    pub fn record_def(&self) -> Option<DefId> {
+        self.read(|storage| storage.record_layout().map(|layout| layout.def()))
+    }
+
     /// See [`DenseStorage::set`]; increments the element-store counter once on return, whether the
     /// write succeeded or was rejected. A panic before the counter update is not counted.
     pub fn set(&self, index: usize, value: &Value) -> bool {

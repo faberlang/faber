@@ -1403,15 +1403,9 @@ pub(super) unsafe extern "C" fn tensor_set(
             let Some(offset) = tensor_flat_offset(&borrow.shape, &index) else {
                 trap(arena, ERR_PONDE_INVALID_INDEX);
             };
-            let def = if borrow.data.record_size().is_some() {
-                match borrow.value_at(offset) {
-                    Some(Value::Struct(def, _)) => Some(def),
-                    _ => trap(arena, "device bridge record tensor cell"),
-                }
-            } else {
-                None
-            };
-            (offset, def, borrow.data.kind())
+            // Read the row's struct identity from the backing layout, not from a logical cell:
+            // a custom edge policy's `value_at` would reenter the bridge while it is borrowed.
+            (offset, borrow.data.record_def(), borrow.data.kind())
         };
         let value = if let Some(def) = record_def {
             if value_tag != abi::TAG_STRUCT as i32 {
