@@ -1055,13 +1055,23 @@ FABER_TEST_MARKER ::=
 
 # driver peels a whole line `+++ <text|json|jsonl|base64> <stdin|stdout|stderr>` before
 # lexing; a base64 stream ends with ` sha256:<64 lowercase hex>`, the digest of its decoded
-# bytes; any other line starting with +++ is an error
+# bytes; other recognized markers include the S-expression IR markers below
 @status capture-pending
 STREAM_MARKER ::=
 
 # driver; raw lines of a stream section, up to the next marker line or end of file
 @status capture-pending
 STREAM_LINES ::=
+
+# Whole-line S-expression IR markers and their raw payload up to the next marker or EOF.
+@status capture-pending
+SEXP_HIR_MARKER ::=
+@status capture-pending
+SEXP_MIR_MARKER ::=
+@status capture-pending
+SEXP_KIR_MARKER ::=
+@status capture-pending
+SEXP_IR_LINES ::=
 
 # parser; identifier spelling after @, including keyword spellings
 @status capture-pending
@@ -1082,8 +1092,9 @@ NO_NEWLINE ::=
 
 # File sections (want; test sections want). Without markers
 # the whole file is the program. Code before the first marker is the program.
-# Once a marker has appeared, at least one Faber section is required: the
-# program's own `+++ faber`, the tests' `+++ faber test`, or both. Each
+# Once a marker has appeared, at least one Faber or S-expression IR section is
+# required: the program's own `+++ faber`, the tests' `+++ faber test`, or
+# one or more `+++ sexp <hir|mir|kir>` sections. Each
 # section appears at most once, in any order, except that a header is always
 # on line 1. A section runs to the next marker line or the end of the file;
 # there are no closers. A test section sees its file's program section the
@@ -1100,11 +1111,12 @@ fab_file       := frontmatter program file_section*
                | frontmatter faber_test_section file_section*
                | program file_section* faber_test_section file_section*
                | faber_test_section file_section* faber_section file_section*
+               | toml_section? file_section* sexp_ir_section file_section*
 frontmatter   := FRONTMATTER_DELIMITER NEWLINE TOML_LINES FRONTMATTER_DELIMITER NEWLINE?
 toml_section  := TOML_MARKER NEWLINE TOML_LINES
 faber_section := FABER_MARKER NEWLINE program
 faber_test_section := FABER_TEST_MARKER NEWLINE statement*
-file_section  := stream_section
+file_section  := stream_section | sexp_ir_section
 stream_section := STREAM_MARKER NEWLINE STREAM_LINES
 program       := regio_decl? statement*
 # `regio_decl` (D7.7, en `module`): an optional file name, at most one, and
@@ -2062,3 +2074,8 @@ praepara_block := ('praepara' | 'praeparabit' | 'postpara' | 'postparabit') 'omn
 
 fac_stmt := 'fac' fac_modifier? block_stmt cape_clause? ('dum' expression)?
 fac_modifier := 'omnia' | 'gregatim' | 'machina' | 'idonea'
+
+# Each SEXP_*_MARKER is a whole line `+++ sexp <hir|mir|kir>` optionally followed
+# by `sha256:` and exactly 64 lowercase hexadecimal digits. Each tier occurs at most once;
+# its SEXP_IR_LINES payload must contain non-whitespace text.
+sexp_ir_section := (SEXP_HIR_MARKER | SEXP_MIR_MARKER | SEXP_KIR_MARKER) NEWLINE SEXP_IR_LINES

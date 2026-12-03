@@ -11,7 +11,7 @@ The grammar below is the identity rendering of the validated source. Normative d
 
 ```ebnf
 # [001] fab_file
-fab_file ::= frontmatter program file_section* | toml_section? file_section* faber_section file_section* | program file_section* | faber_test_section file_section* | toml_section? file_section* faber_section file_section* faber_test_section file_section* | toml_section? file_section* faber_test_section file_section* faber_section file_section* | frontmatter faber_test_section file_section* | program file_section* faber_test_section file_section* | faber_test_section file_section* faber_section file_section*
+fab_file ::= frontmatter program file_section* | toml_section? file_section* faber_section file_section* | program file_section* | faber_test_section file_section* | toml_section? file_section* faber_section file_section* faber_test_section file_section* | toml_section? file_section* faber_test_section file_section* faber_section file_section* | frontmatter faber_test_section file_section* | program file_section* faber_test_section file_section* | faber_test_section file_section* faber_section file_section* | toml_section? file_section* sexp_ir_section file_section*
 # [002] frontmatter
 frontmatter ::= FRONTMATTER_DELIMITER NEWLINE TOML_LINES FRONTMATTER_DELIMITER NEWLINE?
 # [003] toml_section
@@ -21,7 +21,7 @@ faber_section ::= FABER_MARKER NEWLINE program
 # [005] faber_test_section
 faber_test_section ::= FABER_TEST_MARKER NEWLINE statement*
 # [006] file_section
-file_section ::= stream_section
+file_section ::= stream_section | sexp_ir_section
 # [007] stream_section
 stream_section ::= STREAM_MARKER NEWLINE STREAM_LINES
 # [008] program
@@ -624,67 +624,77 @@ praepara_block ::= ('準備' | '準備非同步' | '後置準備' | '後置準�
 fac_stmt ::= '執行' fac_modifier? block_stmt cape_clause? ('當' expression)?
 # [307] fac_modifier
 fac_modifier ::= '全部' | 'gregatim' | '裝置' | '合格'
-# [308] IDENTIFIER
+# [308] sexp_ir_section
+sexp_ir_section ::= (SEXP_HIR_MARKER | SEXP_MIR_MARKER | SEXP_KIR_MARKER) NEWLINE SEXP_IR_LINES
+# [309] IDENTIFIER
 IDENTIFIER ::=
-# [309] MATH_WORD
+# [310] MATH_WORD
 MATH_WORD ::=
-# [310] NUMBER
+# [311] NUMBER
 NUMBER ::=
-# [311] NATURAL
+# [312] NATURAL
 NATURAL ::=
-# [312] STRING
+# [313] STRING
 STRING ::=
-# [313] ASCII_STRING
+# [314] ASCII_STRING
 ASCII_STRING ::=
-# [314] BACKTICK_STRING
+# [315] BACKTICK_STRING
 BACKTICK_STRING ::=
-# [315] OCTETI_STRING
+# [316] OCTETI_STRING
 OCTETI_STRING ::=
-# [316] REGEX_TYPE_WORD
+# [317] REGEX_TYPE_WORD
 REGEX_TYPE_WORD ::=
-# [317] REGEX_BODY
+# [318] REGEX_BODY
 REGEX_BODY ::=
-# [318] NEWLINE
+# [319] NEWLINE
 NEWLINE ::=
-# [319] WIDTH_MARKER
+# [320] WIDTH_MARKER
 WIDTH_MARKER ::=
-# [320] WORDS_SUGAR
+# [321] WORDS_SUGAR
 WORDS_SUGAR ::=
-# [321] PAGES_SUGAR
+# [322] PAGES_SUGAR
 PAGES_SUGAR ::=
-# [322] COMPLEX_WIDTH_SUGAR
+# [323] COMPLEX_WIDTH_SUGAR
 COMPLEX_WIDTH_SUGAR ::=
-# [323] LISTA_WIDTH_SUGAR
+# [324] LISTA_WIDTH_SUGAR
 LISTA_WIDTH_SUGAR ::=
-# [324] TENSOR_WIDTH_SUGAR
+# [325] TENSOR_WIDTH_SUGAR
 TENSOR_WIDTH_SUGAR ::=
-# [325] SPARSA_WIDTH_SUGAR
+# [326] SPARSA_WIDTH_SUGAR
 SPARSA_WIDTH_SUGAR ::=
-# [326] VECTOR_WIDTH_SUGAR
+# [327] VECTOR_WIDTH_SUGAR
 VECTOR_WIDTH_SUGAR ::=
-# [327] MATRIX_WIDTH_SUGAR
+# [328] MATRIX_WIDTH_SUGAR
 MATRIX_WIDTH_SUGAR ::=
-# [328] FRONTMATTER_DELIMITER
+# [329] FRONTMATTER_DELIMITER
 FRONTMATTER_DELIMITER ::=
-# [329] TOML_LINES
+# [330] TOML_LINES
 TOML_LINES ::=
-# [330] TOML_MARKER
+# [331] TOML_MARKER
 TOML_MARKER ::=
-# [331] FABER_MARKER
+# [332] FABER_MARKER
 FABER_MARKER ::=
-# [332] FABER_TEST_MARKER
+# [333] FABER_TEST_MARKER
 FABER_TEST_MARKER ::=
-# [333] STREAM_MARKER
+# [334] STREAM_MARKER
 STREAM_MARKER ::=
-# [334] STREAM_LINES
+# [335] STREAM_LINES
 STREAM_LINES ::=
-# [335] ANNOTATION_NAME
+# [336] SEXP_HIR_MARKER
+SEXP_HIR_MARKER ::=
+# [337] SEXP_MIR_MARKER
+SEXP_MIR_MARKER ::=
+# [338] SEXP_KIR_MARKER
+SEXP_KIR_MARKER ::=
+# [339] SEXP_IR_LINES
+SEXP_IR_LINES ::=
+# [340] ANNOTATION_NAME
 ANNOTATION_NAME ::=
-# [336] ANNOTATION_FIELD_NAME
+# [341] ANNOTATION_FIELD_NAME
 ANNOTATION_FIELD_NAME ::=
-# [337] NON_NEWLINE_TOKEN
+# [342] NON_NEWLINE_TOKEN
 NON_NEWLINE_TOKEN ::=
-# [338] NO_NEWLINE
+# [343] NO_NEWLINE
 NO_NEWLINE ::=
 ```
 
@@ -719,6 +729,10 @@ NO_NEWLINE ::=
 | [`FABER_TEST_MARKER`](#faber-test-marker) | `#faber-test-marker` | capture-pending |
 | [`STREAM_MARKER`](#stream-marker) | `#stream-marker` | capture-pending |
 | [`STREAM_LINES`](#stream-lines) | `#stream-lines` | capture-pending |
+| [`SEXP_HIR_MARKER`](#sexp-hir-marker) | `#sexp-hir-marker` | capture-pending |
+| [`SEXP_MIR_MARKER`](#sexp-mir-marker) | `#sexp-mir-marker` | capture-pending |
+| [`SEXP_KIR_MARKER`](#sexp-kir-marker) | `#sexp-kir-marker` | capture-pending |
+| [`SEXP_IR_LINES`](#sexp-ir-lines) | `#sexp-ir-lines` | capture-pending |
 | [`ANNOTATION_NAME`](#annotation-name) | `#annotation-name` | capture-pending |
 | [`ANNOTATION_FIELD_NAME`](#annotation-field-name) | `#annotation-field-name` | capture-pending |
 | [`NON_NEWLINE_TOKEN`](#non-newline-token) | `#non-newline-token` | capture-pending |
@@ -1030,6 +1044,7 @@ NO_NEWLINE ::=
 | [`praepara_block`](#praepara-block) | `#praepara-block` | live |
 | [`fac_stmt`](#fac-stmt) | `#fac-stmt` | live |
 | [`fac_modifier`](#fac-modifier) | `#fac-modifier` | live |
+| [`sexp_ir_section`](#sexp-ir-section) | `#sexp-ir-section` | live |
 
 ## Lexicon Appendix {#lexicon}
 
@@ -1063,8 +1078,12 @@ driver. `capture-pending` rows intentionally carry no invented token shape.
 | `TOML_MARKER` | `capture-pending` | driver peels a whole line that is exactly `+++ toml`, on line 1 only, before lexing |
 | `FABER_MARKER` | `capture-pending` | driver peels a whole line that is exactly `+++ faber` before lexing |
 | `FABER_TEST_MARKER` | `capture-pending` | driver peels a whole line that is exactly `+++ faber test` before lexing; `test` is reserved on faber sections beside the reserved stream names stdin/stdout/stderr. The test section is compiled and run only by `faber test`; a file whose only Faber section is the tests is a test-only file (its first marker line declares what the file is), which nothing imports and `faber run`/`faber build` refuse or skip |
-| `STREAM_MARKER` | `capture-pending` | driver peels a whole line `+++ <text|json|jsonl|base64> <stdin|stdout|stderr>` before lexing; a base64 stream ends with ` sha256:<64 lowercase hex>`, the digest of its decoded bytes; any other line starting with +++ is an error |
+| `STREAM_MARKER` | `capture-pending` | driver peels a whole line `+++ <text|json|jsonl|base64> <stdin|stdout|stderr>` before lexing; a base64 stream ends with ` sha256:<64 lowercase hex>`, the digest of its decoded bytes; other recognized markers include the S-expression IR markers below |
 | `STREAM_LINES` | `capture-pending` | driver; raw lines of a stream section, up to the next marker line or end of file |
+| `SEXP_HIR_MARKER` | `capture-pending` | Whole-line S-expression IR markers and their raw payload up to the next marker or EOF. |
+| `SEXP_MIR_MARKER` | `capture-pending` | — |
+| `SEXP_KIR_MARKER` | `capture-pending` | — |
+| `SEXP_IR_LINES` | `capture-pending` | — |
 | `ANNOTATION_NAME` | `capture-pending` | parser; identifier spelling after @, including keyword spellings |
 | `ANNOTATION_FIELD_NAME` | `capture-pending` | parser; identifier spelling in annotation field position |
 | `NON_NEWLINE_TOKEN` | `capture-pending` | parser; one ordinary token other than TokenKind::Newline |
