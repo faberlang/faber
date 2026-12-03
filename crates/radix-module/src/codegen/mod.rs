@@ -124,6 +124,10 @@ mod statica_emit_test;
 #[path = "copy_into_emit_test.rs"]
 mod copy_into_emit_test;
 
+#[cfg(all(test, feature = "hir-rust"))]
+#[path = "receiver_alias_bind_emit_test.rs"]
+mod receiver_alias_bind_emit_test;
+
 #[cfg(test)]
 #[path = "bits_type_gate_test.rs"]
 mod bits_type_gate_test;
