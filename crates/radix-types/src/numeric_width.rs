@@ -1877,8 +1877,8 @@ pub enum RangeEnd {
 /// # Errors
 ///
 /// Returns `RangedOutsideWidth` for infinity on the wrong side, a finite bound that rounds
-/// outside the width, or NaN; `RangedWidthUnsupported` for widths other than `f32` and `f64`;
-/// and `RangedEmpty` for reversed or empty rounded bounds. Correctly-sided infinities remain
+/// outside the width, or NaN; `RangedWidthUnsupported` for widths with no binary float format
+/// (`d64` and `inf`); and `RangedEmpty` for reversed or empty rounded bounds. Correctly-sided infinities remain
 /// IEEE endpoints (`-∞` low, `+∞` high), including for half-open ranges.
 pub fn resolve_ranged_float(
     width: NumericWidth,
@@ -2048,8 +2048,9 @@ pub fn lower_ranged_word(
 /// intersects the witness range with the width under the 2026-11-02 ruling. Affine
 /// endpoint overflow still reports `RangedOutsideWidth`.
 ///
-/// Binary f32/f64 ranges accept integer or floating-point literal ends and store rounded f64 bits.
-/// Other float widths and decimal widths remain unsupported. No names are accepted for float ends.
+/// Binary float ranges (`f16`, `bf16`, `f32`, `f64`, and parameterized `float[S, E, M]`) accept
+/// integer or floating-point literal ends and store rounded f64 bits; `tf32`, `d64`, and `inf`
+/// remain unsupported. No names are accepted for float ends.
 ///
 /// As with [`lower_ranged_word`], no range returns `None` without consulting callbacks.
 /// Invalid ranged syntax reports one issue and returns an error type.
