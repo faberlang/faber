@@ -178,8 +178,9 @@ impl FunctionBuilder<'_> {
         };
         // The term helper executes intrinsic conversions on each raw element.
         // Hints are admitted only for float-to-integer conversions, where the
-        // device conversion lowering applies rounding; other hints and callables
-        // remain gated.
+        // device conversion lowering applies that rounding: every hint for an
+        // f64 source or a non-i64 target, floor alone for f32 to i64. Other
+        // hints and callables remain gated.
         if let Some((prelude, raw)) = conversion {
             let safe = matches!(prelude, [HirStatement {
                 kind: radix_hir::HirStatementKind::Local(local), ..
@@ -192,9 +193,21 @@ impl FunctionBuilder<'_> {
             }) if (params.is_empty() || (self.context.interner.is_some_and(|interner| {
                     params.iter().all(|param| ["floor", "ceil", "half_even", "trunc"]
                         .iter().any(|name| interner.lookup(name) == Some(*param)))
-                }) && source.ty.is_some_and(|ty| matches!(self.types.get(ty),
-                    Type::SizedNumeric(Primitive::Float, radix_types::NumericWidth::F32 | radix_types::NumericWidth::F64)))
-                && matches!(self.types.get(*target), Type::SizedNumeric(Primitive::Int, _) | Type::Primitive(Primitive::Int))))
+                    && source.ty.is_some_and(|ty| {
+                        let source = self.types.get(ty);
+                        let target = self.types.get(*target);
+                        let float = matches!(source,
+                            Type::SizedNumeric(Primitive::Float, radix_types::NumericWidth::F32 | radix_types::NumericWidth::F64));
+                        let int = matches!(target,
+                            Type::SizedNumeric(Primitive::Int, _) | Type::Primitive(Primitive::Int));
+                        let f32_to_i64 = matches!(source,
+                            Type::SizedNumeric(Primitive::Float, radix_types::NumericWidth::F32))
+                            && matches!(target,
+                                Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::I64));
+                        float && int && (!f32_to_i64
+                            || params.iter().all(|param| interner.lookup("floor") == Some(*param)))
+                    })
+                })))
                 && raw.is_some_and(|(id, _)| matches!(source.kind, HirExpressionKind::Path(path) if path == *id))));
             if !safe {
                 self.errors
