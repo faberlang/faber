@@ -296,7 +296,7 @@ const KEPT_IDENTITY: &[&str] = &["formata", "swizzle"];
 /// The standard math and tensor built-in names every non-la pack ships
 /// untranslated (operator rulings 2026-10-27 and 2026-11-25, #504): lifted
 /// math, scalar numeric, trigonometric/hyperbolic, tensor/ML, normalizations,
-/// rotary embeddings, `softmax_causal`, `materialize`, `matmul`, `gather`,
+/// rotary embeddings, `materialize`, `matmul`, `gather`,
 /// `rank`, `norm`, `exp2`, `log2`, `expm1`, `log1p`, and `hypot`.
 const STANDARD_NAME_UNTRANSLATED: &[&str] = &[
     "sqrt",
