@@ -2011,7 +2011,14 @@ pub fn generate_swift_package_member_from_analyzed(
 ) -> Result<SwiftPackageMemberOutput, CodegenError> {
     radix_codegen_shared::reject_reduction_binder_conversion(hir, Target::HirSwift)?;
     let mut generator = swift::SwiftCodegen::new(hir, analysis.types(), analysis.interner());
-    generator.set_discard_bindings(&analysis.presentation().bindings.discards);
+    generator.set_discard_bindings(
+        analysis
+            .presentation()
+            .bindings
+            .discards
+            .iter()
+            .map(|discard| discard.expr_id),
+    );
     generator.set_display_tokens(display_tokens_for_module(analysis));
     generator.set_ordo_order_rows(&analysis.tensor_edge_policies().ordo_order.comparisons);
     generator.set_word_routes(&analysis.tensor_edge_policies().word_routes);
@@ -2076,7 +2083,14 @@ pub fn generate_swift_package_entry_from_analyzed(
 ) -> Result<SwiftPackageMemberOutput, CodegenError> {
     radix_codegen_shared::reject_reduction_binder_conversion(hir, Target::HirSwift)?;
     let mut generator = swift::SwiftCodegen::new(hir, analysis.types(), analysis.interner());
-    generator.set_discard_bindings(&analysis.presentation().bindings.discards);
+    generator.set_discard_bindings(
+        analysis
+            .presentation()
+            .bindings
+            .discards
+            .iter()
+            .map(|discard| discard.expr_id),
+    );
     generator.set_display_tokens(display_tokens_for_module(analysis));
     generator.set_ordo_order_rows(&analysis.tensor_edge_policies().ordo_order.comparisons);
     generator.set_word_routes(&analysis.tensor_edge_policies().word_routes);
@@ -2213,7 +2227,14 @@ fn generate_swift_from_analyzed(
     }
 
     let mut r#gen = swift::SwiftCodegen::new(hir, analysis.types(), analysis.interner());
-    r#gen.set_discard_bindings(&analysis.presentation().bindings.discards);
+    r#gen.set_discard_bindings(
+        analysis
+            .presentation()
+            .bindings
+            .discards
+            .iter()
+            .map(|discard| discard.expr_id),
+    );
     r#gen.set_display_tokens(display_tokens_for_module(analysis));
     r#gen.set_ordo_order_rows(&analysis.tensor_edge_policies().ordo_order.comparisons);
     r#gen.set_word_routes(&analysis.tensor_edge_policies().word_routes);

@@ -107,3 +107,29 @@ fn bounded_list_reinterpretation_corpus_runs() {
         assert_eq!(String::from_utf8_lossy(&run.stdout), expected);
     }
 }
+
+#[test]
+fn discard_binding_ids_preserve_neighboring_expression_statements() {
+    let source = r#"+++
+locale = "en"
++++
+fn value() → int {
+    return 7
+}
+main {
+    let int ? ← value()
+    value()
+}
+"#;
+    let result = radix_module::program::compile_cli_source(
+        "discard-binding.fab",
+        source,
+        radix_module::codegen::Target::HirSwift,
+    );
+    assert!(result.success(), "{:?}", result.diagnostics);
+    let Some(radix_module::Output::Swift(output)) = result.output else {
+        panic!("no Swift output");
+    };
+    assert_eq!(output.code.matches("_ = value()").count(), 1, "{}", output.code);
+    assert_eq!(output.code.matches("value()\n").count(), 2, "{}", output.code);
+}
