@@ -582,10 +582,9 @@ fn custom_edge_views_resolve_their_callbacks_through_the_bridge() {
         );
         let maximum =
             unsafe { super::cells::tensor_extremum(arena, resolved, 1, std::ptr::null()) };
-        assert_eq!(
-            f64::from_bits(faber_rt_clif::__faber_clif_v1_opt_bits(arena, maximum) as u64),
-            3.0
-        );
+        // SAFETY: the extremum optional belongs to the live arena.
+        let maximum_bits = unsafe { faber_rt_clif::__faber_clif_v1_opt_bits(arena, maximum) };
+        assert_eq!(f64::from_bits(maximum_bits as u64), 3.0);
         let destination = Rc::new(RefCell::new(
             TensorValue::try_contiguous_typed(
                 radix_mir_values::dense::DenseStorage::Values(vec![Value::Float(0.0); 3]),
