@@ -98,6 +98,9 @@ pub(super) fn execute(
             _ => failed += 1,
         }
         result["fingerprint"] = json!(cases[index].fingerprint());
+        if let Some(diagnostic) = failed_compile_report(&result) {
+            eprintln!("{diagnostic}");
+        }
         println!("{result}");
     }
     let refused = refusals.total();
@@ -131,6 +134,19 @@ pub(super) fn execute(
             "timing_ms": {"discover": discover_ms, "total": ms(started)}
         })
     );
+}
+
+/// Make unexpected compiler diagnostics visible outside the JSON row, whose long command
+/// and escaped newlines can hide the actual error in abbreviated CI logs.
+fn failed_compile_report(row: &Value) -> Option<String> {
+    if row["status"].as_str() != Some("fail") {
+        return None;
+    }
+    let diagnostics = row["diagnostics"].as_str()?;
+    Some(format!(
+        "corpus clif-jit case {} compile failure:\n{diagnostics}",
+        row["case"].as_str()?
+    ))
 }
 
 /// Build arguments for the clif-jit corpus lane, adding `--` only when program arguments exist.
@@ -356,6 +372,11 @@ fn run_case_on(case: &Case, faber: &Path, device: &str, library_home: Option<&Pa
             &mut row,
             super::test_section::run(case, faber, library_home),
         );
+    }
+    // Keep the full compile diagnostic for unexpected failures as well as named refusals.
+    // Defer this until after the library detour and test step have their final verdict.
+    if matches!(row["status"].as_str(), Some("fail" | "refused")) && refused_at_compile(&output) {
+        row["diagnostics"] = json!(refusal_diagnostics(&output));
     }
     row["timing_ms"]["total"] = json!(ms(started));
     row

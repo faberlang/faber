@@ -4,7 +4,10 @@
 
 use super::super::fixture::Fixture;
 use super::super::{Case, Expected, Judged, Outcome, TargetExpectation};
-use super::{clif_jit_run_args, clif_jit_run_args_on, judge_refusal, refused_at_compile, run_case};
+use super::{
+    clif_jit_run_args, clif_jit_run_args_on, failed_compile_report, judge_refusal,
+    refused_at_compile, run_case,
+};
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -371,6 +374,21 @@ fn a_refused_running_case_fails_never_passes() {
     let reason = row["reason"].as_str().expect("reason");
     assert!(reason.contains("clif-jit refuses the program"), "{reason}");
     assert_eq!(row["exit"], 65);
+    let report = failed_compile_report(&row).expect("unexpected compiler failure is reported");
+    let diagnostics = row["diagnostics"].as_str().expect("diagnostics retained");
+    assert_eq!(diagnostics.lines().count(), 2);
+    assert!(report.contains(diagnostics), "{report}");
+}
+
+#[test]
+fn compile_report_excludes_nonfailures() {
+    for status in ["pass", "refused", "not-applicable"] {
+        let row =
+            serde_json::json!({"case": "example", "status": status, "diagnostics": "error detail"});
+        assert!(failed_compile_report(&row).is_none());
+    }
+    let row = serde_json::json!({"case": "example", "status": "fail"});
+    assert!(failed_compile_report(&row).is_none());
 }
 
 #[cfg(unix)]
