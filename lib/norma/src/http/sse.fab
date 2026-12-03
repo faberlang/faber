@@ -64,7 +64,7 @@ fn parse(string wire) → list<Event> ⇥ string {
     mut int i ← 0
     let int n ← src.length()
 
-    for ∞ until i ≽ n {
+    for ∞ while i ≺ n {
         let int line_end_pos ← line_end(src, i)
         let string line ← src.slice(i, line_end_pos)
         i ← after_line(src, line_end_pos)
@@ -162,7 +162,7 @@ fn data_lines(string data) → list<string> {
 fn line_end(string s, int start) → int {
     mut int i ← start
 
-    for ∞ until i ≽ s.length() {
+    for ∞ while i ≺ s.length() {
         let string c ← s[i ‥ i + 1]
 
         if c ≡ "\n" or c ≡ "\r" then return i

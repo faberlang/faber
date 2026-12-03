@@ -76,7 +76,7 @@ fn count(string s, string pattern) → int {
 
     # Advance by the query length on a match so overlapping occurrences are
     # intentionally not counted.
-    for ∞ until pos + pattern_length ≻ s.length() {
+    for ∞ while pos + pattern_length ≼ s.length() {
         if s[pos ‥ pos + pattern_length] ≡ pattern {
             count ← count + 1
             pos ← pos + pattern_length
@@ -258,7 +258,7 @@ fn delimiter_end(string document, string delimiter, int search_from) → int {
     let string nl ← newline()
     mut int pos ← search_from
 
-    for ∞ until pos ≽ document.length() {
+    for ∞ while pos ≺ document.length() {
         if document[pos ‥ pos + 1] ≡ nl {
             let int line_start ← pos + 1
 
@@ -290,7 +290,7 @@ fn trim_trailing_newlines(string s) → string {
     mut int len ← s.length()
     let string nl ← newline()
 
-    for ∞ until len ≼ 0 or s[len - 1 ‥ len] ≢ nl {
+    for ∞ while len ≻ 0 and s[len - 1 ‥ len] ≡ nl {
         len ← len - 1
     }
 

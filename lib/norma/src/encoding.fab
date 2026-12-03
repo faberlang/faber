@@ -67,7 +67,7 @@ fn base64(list<b8> data) → string {
     mut int i ← 0
     let int n ← data.length()
 
-    for ∞ until i + 3 ≻ n {
+    for ∞ while i + 3 ≼ n {
         let int b0 ← byte_at(data, i)
         let int b1 ← byte_at(data, i + 1)
         let int b2 ← byte_at(data, i + 2)
@@ -119,7 +119,7 @@ fn decode_base64(string data) → list<b8> ⇥ string {
     mut list<int> sextets ← []
     mut int i ← 0
 
-    for ∞ until i ≽ data.length() {
+    for ∞ while i ≺ data.length() {
         let string c ← data.slice(i, i + 1)
 
         if c ≡ " " or c ≡ "\n" or c ≡ "\r" or c ≡ "\t" {
@@ -143,7 +143,7 @@ fn decode_base64(string data) → list<b8> ⇥ string {
 
     mut int pads ← 0
 
-    for ∞ until i ≽ data.length() {
+    for ∞ while i ≺ data.length() {
         let string c ← data.slice(i, i + 1)
 
         if c ≡ "=" {
@@ -299,7 +299,7 @@ fn decode_percent(string data, bool plus_space) → string ⇥ string {
     mut list<u8> out ← []
     mut int i ← 0
 
-    for ∞ until i ≽ data.length() {
+    for ∞ while i ≺ data.length() {
         let string c ← data.slice(i, i + 1)
 
         if plus_space and c ≡ "+" {

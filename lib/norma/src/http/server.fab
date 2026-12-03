@@ -292,8 +292,8 @@ fn line_has_token(string line, string folded_want) → bool {
     mut int i ← 0
     let int n ← line.length()
 
-    for ∞ until i ≽ n {
-        for ∞ until i ≽ n {
+    for ∞ while i ≺ n {
+        for ∞ while i ≺ n {
             let string c ← line[i ‥ i + 1]
 
             if c ≢ " " and c ≢ "\t" and c ≢ "," {
@@ -307,7 +307,7 @@ fn line_has_token(string line, string folded_want) → bool {
 
         mut int j ← i
 
-        for ∞ until j ≽ n {
+        for ∞ while j ≺ n {
             let string c ← line[j ‥ j + 1]
 
             if c ≡ " " or c ≡ "\t" or c ≡ "," {

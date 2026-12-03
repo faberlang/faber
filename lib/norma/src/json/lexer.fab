@@ -27,7 +27,7 @@ fn skip_whitespace(string s, int i) → int {
     let int s_size ← s.length()
     mut int pos ← i
 
-    for ∞ until pos ≽ s_size {
+    for ∞ while pos ≺ s_size {
         if is_whitespace(s[pos ‥ pos + 1]) {
             pos ← pos + 1
         }

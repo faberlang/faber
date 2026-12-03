@@ -60,7 +60,7 @@ main {
     mut int i ← 0
 
     do {
-        for ∞ until risky(i) ≽ 100 {
+        for ∞ while risky(i) ≺ 100 {
             i ← i + 1
             print i
         }

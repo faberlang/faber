@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "list"
 canonical = false
 summary = "A guard proves an index in range only until something can shorten the list: a loop that empties the list leaves the later index to the run-time check, which aborts."
-syntax = "if i ≺ xs.length() { for ∞ until xs.length() ≼ 0 { xs.remove_last() }  xs[i] }"
+syntax = "if i ≺ xs.length() { for ∞ while xs.length() ≻ 0 { xs.remove_last() }  xs[i] }"
 related = ["lista", "itera", "range-index-oob", "alias-length-index-trap"]
 locale = "en"
 
@@ -36,7 +36,7 @@ stderr_contains = "array index out of bounds"
 
 fn at_after_drain(mut list<int> xs, int i) → int {
     if i ≽ 0 and i ≺ xs.length() {
-        for ∞ until xs.length() ≼ 0 {
+        for ∞ while xs.length() ≻ 0 {
             xs.remove_last()
         }
 

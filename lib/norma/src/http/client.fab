@@ -584,7 +584,7 @@ fn port_of(string hostport, string scheme) → int ∪ none {
         mut int i ← 1
         mut bool closed ← false
 
-        for ∞ until i ≺ 0 or i ≽ hostport.length() {
+        for ∞ while i ≽ 0 and i ≺ hostport.length() {
             if hostport.slice(i, i + 1) ≡ "]" {
                 closed ← true
                 i ← i + 1
@@ -699,7 +699,7 @@ fn remainder_query(string remainder) → string {
             let int start ← i + 1
             mut int j ← start
 
-            for ∞ until j ≽ remainder.length() {
+            for ∞ while j ≺ remainder.length() {
                 if remainder[j ‥ j + 1] ≡ "#" then return remainder[start ‥ j]
 
                 j ← j + 1
