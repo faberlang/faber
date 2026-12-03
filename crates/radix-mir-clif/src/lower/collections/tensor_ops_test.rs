@@ -25,6 +25,8 @@ fn tensor_row_op_codes_validate_operation_and_arity() {
         (MirCollectionOp::TensorRope, 4, 7),
         (MirCollectionOp::TensorRopeHalf, 4, 8),
         (MirCollectionOp::TensorSumAxis, 2, 9),
+        (MirCollectionOp::TensorIndexedGather, 3, 10),
+        (MirCollectionOp::TensorIndexedScatter, 5, 11),
     ];
     for (op, arity, expected) in valid {
         assert_eq!(
@@ -39,6 +41,11 @@ fn tensor_row_op_codes_validate_operation_and_arity() {
         (MirCollectionOp::TensorLayerNorm, 2),
         (MirCollectionOp::TensorLayerNorm, 6),
         (MirCollectionOp::TensorSumAxis, 1),
+        (MirCollectionOp::TensorGather, 3),
+        (MirCollectionOp::TensorIndexedGather, 2),
+        (MirCollectionOp::TensorIndexedGather, 4),
+        (MirCollectionOp::TensorIndexedScatter, 4),
+        (MirCollectionOp::TensorIndexedScatter, 6),
         (MirCollectionOp::Length, 1),
     ];
     for (op, arity) in invalid {

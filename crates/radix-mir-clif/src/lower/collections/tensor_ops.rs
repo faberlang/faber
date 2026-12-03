@@ -1047,6 +1047,10 @@ pub(super) fn tensor_row_op_code(op: MirCollectionOp, arg_count: usize) -> Optio
         MirCollectionOp::TensorRope if arg_count == 4 => Some(7),
         MirCollectionOp::TensorRopeHalf if arg_count == 4 => Some(8),
         MirCollectionOp::TensorSumAxis if arg_count == 2 => Some(9),
+        // Reserved for the indexed bridge; dispatch remains disabled until its
+        // argument packing and runtime implementation are available.
+        MirCollectionOp::TensorIndexedGather if arg_count == 3 => Some(10),
+        MirCollectionOp::TensorIndexedScatter if arg_count == 5 => Some(11),
         _ => None,
     }
 }
