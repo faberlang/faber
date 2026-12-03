@@ -2785,6 +2785,9 @@ main {
     );
 }
 
+#[path = "lower_tuple_sort_test.rs"]
+mod lower_tuple_sort_test;
+
 #[test]
 fn executes_list_sort_direction_policy_corpus_cases_on_mir_runner() {
     let en_pack = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
