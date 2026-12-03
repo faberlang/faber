@@ -130,13 +130,18 @@ Check each symbol and literal against its zone:
 | `mixed_language_enums` | Production `pub enum` definitions in English Zone crates mixing Latin and English variants |
 | `mixed_language_enums_private` | Production non-`pub` enums in English Zone crates mixing Latin and English variants |
 | `latin_only_enums` | Production enums whose variants are entirely canonical Latin, excluding the explicit `FrameTypeKind` locale-projection boundary |
-| `en_message_strings` | Hard-coded `la` spellings outside placeholders in `locale/en/pack.toml` (`7`) |
-| `rust_catalog_syntax_strings` | Hard-coded `la` spellings outside placeholders in `catalog_syntax.rs` (`6`) |
+| `en_message_strings` | Hard-coded `la` spellings outside placeholders in `locale/en/pack.toml` (`6`) |
+| `rust_catalog_syntax_strings` | Hard-coded `la` spellings outside placeholders in `catalog_syntax.rs` (`5`) |
 | `en_explain_strings` | Bare `la` spellings rendered in `en` explain text (`0`) |
 
-Each literal and enum key above has an exact `*_public` companion: the private
-checkout is held to the private ceiling, and the exported tree (which omits
-private crates) is held to the measured `*_public` count.
+Six Seam 2 keys have an exact `*_public` companion: `zone_latin_string_literals`,
+`zone_latin_boundary_literals`, `zone_latin_literal_fragments`,
+`mixed_language_enums`, `mixed_language_enums_private`, and `latin_only_enums`.
+The private checkout is held to the private ceiling, and the exported tree
+(which omits private crates) is held to the measured `*_public` count. The
+three locale-text keys (`en_message_strings`, `rust_catalog_syntax_strings`,
+`en_explain_strings`) are not Seam 2 scans and have no `*_public` companion:
+both checkouts are held to the same single budget.
 
 The Seam 2 production scans cover Rust under `crates/*/src`, excluding
 `radix-lexer` and test, example, and bench files. The exact literal scan
@@ -152,11 +157,14 @@ enum scans detect mixed public and `pub(...)` enums, mixed non-`pub` enums, and
 entirely Latin enums; the only enum boundary is `FrameTypeKind` in `locale.rs`.
 The identifier ratchets scan a broader workspace, including tests and runtime,
 and count declarations rather than unique names. They therefore cannot be
-compared directly with the production scans. Public-export and private-tree
-budgets are distinct: every Seam 2 gate compares the private checkout with its
-exact private ceiling and the exported tree with an exact `*_public` count.
-The public counts are measured by running the same test in an exported tree;
-both sides ratchet in both directions, so a count that falls must be lowered.
+compared directly with the production scans. Identifier ratchets hold the
+exported tree to a `*_public_floor`, a lower bound rather than an exact count,
+because the export omits private backends and generator trees. Public-export
+and private-tree budgets are distinct for the six Seam 2 gates: each compares
+the private checkout with its exact private ceiling and the exported tree with
+its exact `*_public` count. The public counts are measured by running the same
+test in an exported tree; both sides ratchet in both directions, so a count
+that falls must be lowered.
 
 To reproduce the detailed candidates on the current checkout:
 
