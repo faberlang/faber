@@ -651,6 +651,39 @@ fn keyword_group_lookup_returns_empty_for_unknown_id() {
 }
 
 #[test]
+fn discipline_words_are_owned_by_do_and_existing_contexts() {
+    for (word, token) in [
+        ("purus", TokenKind::Purus),
+        ("immutata", TokenKind::Immutata),
+        ("generis", TokenKind::Generis),
+    ] {
+        let spec = lookup_keyword_spec(word).unwrap();
+        assert_eq!(keyword_token_kind(word), Some(token.clone()));
+        for owner in [KeywordOwner::DoModifier, KeywordOwner::FunctionModifier] {
+            assert_eq!(keyword_allowed_as_ident(owner, &token), Some(word));
+        }
+        assert_eq!(
+            keyword_allowed_as_ident(KeywordOwner::DeclarationName, &token),
+            Some(word)
+        );
+        assert!(
+            matches!(spec.scope, KeywordScope::Contextual(owners) if owners.contains(&KeywordOwner::DoModifier))
+        );
+        let lexed = crate::lex(word);
+        assert!(lexed.success());
+        assert!(matches!(lexed.tokens[0].kind, TokenKind::Ident(_)));
+    }
+    assert_eq!(
+        keyword_allowed_as_ident(KeywordOwner::GenusMember, &TokenKind::Generis),
+        Some("generis")
+    );
+    assert_eq!(
+        keyword_allowed_as_ident(KeywordOwner::GenusMember, &TokenKind::Purus),
+        None
+    );
+}
+
+#[test]
 fn generis_is_owned_by_function_modifier_and_genus_member() {
     assert_eq!(
         keyword_allowed_as_ident(KeywordOwner::FunctionModifier, &TokenKind::Generis),

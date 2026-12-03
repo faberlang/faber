@@ -1210,8 +1210,11 @@ enum KeywordGroupValidationError {
 // Shared owner slices keep multi-slot spellings on one policy row rather than
 // duplicating a text key. They are metadata; the parser still checks its grammar.
 const GENUS_HEADER: &[KeywordOwner] = &[KeywordOwner::GenusHeader];
-const GENUS_MEMBER_OR_FUNCTION_MODIFIER: &[KeywordOwner] =
-    &[KeywordOwner::GenusMember, KeywordOwner::FunctionModifier];
+const GENUS_MEMBER_OR_FUNCTION_OR_DO_MODIFIER: &[KeywordOwner] = &[
+    KeywordOwner::GenusMember,
+    KeywordOwner::FunctionModifier,
+    KeywordOwner::DoModifier,
+];
 const IMPORT_VISIBILITY_ANNOTATION_OR_MEMBER: &[KeywordOwner] = &[
     KeywordOwner::ImportVisibility,
     KeywordOwner::AnnotationName,
@@ -1238,6 +1241,8 @@ const TYPE_PARAMETER: &[KeywordOwner] = &[KeywordOwner::TypeParameter];
 const REST_PATTERN: &[KeywordOwner] =
     &[KeywordOwner::RestPattern, KeywordOwner::AnnotationModifier];
 const FUNCTION_MODIFIER: &[KeywordOwner] = &[KeywordOwner::FunctionModifier];
+const FUNCTION_OR_DO_MODIFIER: &[KeywordOwner] =
+    &[KeywordOwner::FunctionModifier, KeywordOwner::DoModifier];
 const ENTRY_OR_FUNCTION_MODIFIER: &[KeywordOwner] =
     &[KeywordOwner::EntryModifier, KeywordOwner::FunctionModifier];
 const PARAMETER_MODE: &[KeywordOwner] = &[KeywordOwner::ParameterMode, KeywordOwner::IterationMode];
@@ -1504,7 +1509,7 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         id: KeywordId::Generis,
         text: "generis",
         token_kind: Some(TokenKind::Generis),
-        scope: KeywordScope::Contextual(GENUS_MEMBER_OR_FUNCTION_MODIFIER),
+        scope: KeywordScope::Contextual(GENUS_MEMBER_OR_FUNCTION_OR_DO_MODIFIER),
         category: KeywordKind::Modifier,
     },
     KeywordSpec {
@@ -1518,7 +1523,7 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         id: KeywordId::Immutata,
         text: "immutata",
         token_kind: Some(TokenKind::Immutata),
-        scope: KeywordScope::Contextual(FUNCTION_MODIFIER),
+        scope: KeywordScope::Contextual(FUNCTION_OR_DO_MODIFIER),
         category: KeywordKind::Modifier,
     },
     KeywordSpec {
@@ -1539,7 +1544,7 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         id: KeywordId::Purus,
         text: "purus",
         token_kind: Some(TokenKind::Purus),
-        scope: KeywordScope::Contextual(FUNCTION_MODIFIER),
+        scope: KeywordScope::Contextual(FUNCTION_OR_DO_MODIFIER),
         category: KeywordKind::Modifier,
     },
     KeywordSpec {
