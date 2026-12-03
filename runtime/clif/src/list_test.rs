@@ -140,6 +140,47 @@ fn byte_view_checks_bounds_and_reads_backing_without_copying() {
 }
 
 #[test]
+fn byte_view_get_rejects_indices_outside_its_window() {
+    let arena = crate::test_arena_ptr();
+    let source = list_new_from(arena, &[(TAG_BITS, 10), (TAG_BITS, 20), (TAG_BITS, 30)]);
+    let view = unsafe { &*__faber_clif_v1_byte_view(arena, source, 1, 1) };
+    assert_eq!(view.get(0), Some(20));
+    assert_eq!(view.get(1), None); // The source still contains 30 here.
+    assert_eq!(view.get(-1), None);
+    assert_eq!(view.get(i64::MAX), None);
+    let empty = unsafe { &*__faber_clif_v1_byte_view(arena, source, 1, 0) };
+    assert_eq!(empty.get(0), None);
+}
+
+#[test]
+fn byte_view_get_traps_outside_window() {
+    const CHILD: &str = "FABER_TEST_BYTE_VIEW_INDEX";
+    if let Ok(index) = std::env::var(CHILD) {
+        let arena = crate::test_arena_ptr();
+        let source = list_new_from(arena, &[(TAG_BITS, 10), (TAG_BITS, 20), (TAG_BITS, 30)]);
+        let view = unsafe { __faber_clif_v1_byte_view(arena, source, 1, 1) };
+        unsafe { __faber_clif_v1_byte_view_get(arena, view, index.parse().unwrap()) };
+        panic!("out-of-window read returned");
+    }
+    for (index, expected) in [("1", "out of bounds"), ("-1", "negative")] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "list::list_test::byte_view_get_traps_outside_window",
+            ])
+            .env(CHILD, index)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(70));
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(expected),
+            "{:?}",
+            output
+        );
+    }
+}
+
+#[test]
 fn byte_view_conversion_helpers_decode_and_copy_only_the_window() {
     let arena = crate::test_arena_ptr();
     let source = list_new_from(

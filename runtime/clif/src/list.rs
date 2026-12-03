@@ -82,6 +82,20 @@ pub struct ByteView {
 }
 
 impl ByteView {
+    /// Read an index only within this view, even if the source has trailing bytes.
+    fn get(&self, index: i64) -> Option<i64> {
+        let index = usize::try_from(index).ok()?;
+        if index >= self.len {
+            return None;
+        }
+        // SAFETY: the source remains live and immutable for the view's lifetime.
+        let source = unsafe { &*self.source };
+        source
+            .items
+            .get(self.start.checked_add(index)?)
+            .map(|(_, bits)| bits)
+    }
+
     /// The window's `len` bytes, read directly off the source list without
     /// copying through an owned list. The generator passes the view type's
     /// static `N`; construction guarantees `start + N` is inside the source.
@@ -125,7 +139,7 @@ pub unsafe extern "C" fn __faber_clif_v1_byte_view(
 /// Read a byte from a checked view.
 ///
 /// # Safety
-/// `view` must be live and `index` must be within its statically known length.
+/// `view` must be live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_byte_view_get(
     _arena: *const Arena,
@@ -133,13 +147,7 @@ pub unsafe extern "C" fn __faber_clif_v1_byte_view_get(
     index: i64,
 ) -> i64 {
     let view = unsafe { &*view };
-    let source = unsafe { &*view.source };
-    let source_index = usize::try_from(index)
-        .ok()
-        .and_then(|i| view.start.checked_add(i));
-    source_index
-        .and_then(|i| source.items.get(i))
-        .map(|(_, bits)| bits)
+    view.get(index)
         .unwrap_or_else(|| index_out_of_bounds(index))
 }
 
