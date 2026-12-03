@@ -3,6 +3,9 @@
 #include "faber.h"
 #include <assert.h>
 #include <setjmp.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <time.h>
 
 static bool trapped_expected;
 static char trapped_text[256];
@@ -25,12 +28,31 @@ static void *lane_test_calloc(size_t count, size_t size) {
     return calloc(count, size);
 }
 
+static atomic_int lane_test_creates;
+static int lane_test_pthread_create(pthread_t *thread, const pthread_attr_t *attr,
+                                    void *(*start)(void *), void *arg) {
+    atomic_fetch_add(&lane_test_creates, 1);
+    return pthread_create(thread, attr, start, arg);
+}
+static int lane_test_clock_step;
+static uint64_t lane_test_clock;
+static int lane_test_clock_gettime(clockid_t id, struct timespec *time) {
+    if (!lane_test_clock_step) return clock_gettime(id, time);
+    lane_test_clock += (uint64_t)lane_test_clock_step;
+    time->tv_sec = (time_t)(lane_test_clock / 1000000000);
+    time->tv_nsec = (long)(lane_test_clock % 1000000000);
+    return 0;
+}
+#define pthread_create lane_test_pthread_create
+#define clock_gettime lane_test_clock_gettime
 #define calloc lane_test_calloc
 #define faber_trap lane_test_trap
 #define FABER_LANE_TEST_EXACT_CHUNKS 8
 #include "faber_lane_launch.h"
 #undef faber_trap
 #undef calloc
+#undef clock_gettime
+#undef pthread_create
 
 static void chunk_ranges_match_the_rust_table(void) {
     static const size_t lane_counts[] = {0, 1, 7, 64};
@@ -711,7 +733,122 @@ static void overlapping_host_launch_traps_are_isolated(void) {
     for (size_t i = 0; i < 2; i++) assert(pthread_join(threads[i], NULL) == 0);
 }
 
+typedef struct inline_probe_case {
+    size_t lanes;
+    unsigned int workers;
+    size_t seen[32];
+} inline_probe_case;
+
+static int inline_probe_chunk(void *opaque, faber_arena *arena, size_t lo,
+                              size_t hi, faber_lane_log *log,
+                              size_t *fault_lane, void **fault_error) {
+    inline_probe_case *test = opaque;
+    size_t chunk;
+    (void)arena; (void)log; (void)fault_lane; (void)fault_error;
+    for (chunk = 0; chunk < faber_lane_chunk_count(test->lanes, test->workers); chunk++) {
+        size_t expected_lo, expected_hi;
+        assert(faber_lane_chunk_range(test->lanes, test->workers, chunk,
+                                      &expected_lo, &expected_hi));
+        if (lo == expected_lo && hi == expected_hi) break;
+    }
+    assert(chunk < 32);
+    test->seen[chunk]++;
+    return 0;
+}
+
+static void adaptive_kernel_keeps_chunk_ranges(void) {
+    inline_probe_case test = {101, 2, {0}};
+    size_t fault_lane;
+    void *fault_error;
+    int mode;
+    for (mode = 0; mode < 2; mode++) {
+        memset(test.seen, 0, sizeof test.seen);
+        atomic_store(&lane_test_creates, 0);
+        lane_test_clock = 0;
+        lane_test_clock_step = mode ? 100000 : 1;
+        assert(faber_lane_launch(test.lanes, test.workers, &test, NULL,
+                                 inline_probe_chunk, NULL, 0,
+                                 &fault_lane, &fault_error) == 0);
+        assert(atomic_load(&lane_test_creates) == mode);
+        for (size_t i = 0; i < 8; i++) assert(test.seen[i] == 1);
+        assert(fault_lane == 0 && fault_error == NULL);
+    }
+    lane_test_clock_step = 0;
+}
+
+static int inline_snapshot_fault(void *opaque, faber_arena *arena, size_t lo,
+                                 size_t hi, faber_lane_log *log,
+                                 size_t *fault_lane, void **fault_error) {
+    char *data = opaque;
+    char value = 'a';
+    (void)arena; (void)hi;
+    assert(data[0] == 'x');
+    faber_lane_log_write(log, 0, lo, 1, &value);
+    if (lo >= 13 && lo < 26) {
+        *fault_lane = lo;
+        *fault_error = opaque;
+        return 1;
+    }
+    return 0;
+}
+
+static void inline_kernel_preserves_fault_prefix_and_overlap(void) {
+    char data[101];
+    void *buffers[] = {data};
+    size_t fault_lane;
+    void *fault_error;
+    memset(data, 'x', sizeof data);
+    lane_test_clock = 0;
+    lane_test_clock_step = 1;
+    atomic_store(&lane_test_creates, 0);
+    assert(faber_lane_launch(101, 2, data, NULL, inline_snapshot_fault,
+                             buffers, 1, &fault_lane, &fault_error) == 1);
+    assert(atomic_load(&lane_test_creates) == 0);
+    assert(fault_lane == 13 && fault_error == data);
+    assert(data[0] == 'a' && data[13] == 'a' && data[26] == 'x');
+    memset(data, 'x', sizeof data);
+    trapped_expected = true;
+    if (setjmp(trapped) == 0) {
+        (void)faber_lane_launch(101, 2, NULL, NULL, cross_chunk_overlap,
+                                buffers, 1, &fault_lane, &fault_error);
+        assert(false);
+    }
+    trapped_expected = false;
+    assert(strcmp(trapped_text, "buffer 0: chunks 0 and 1 both write bytes 0..4 "
+                               "(lanes must write disjoint ranges)") == 0);
+    assert(data[0] == 'x');
+    lane_test_clock_step = 0;
+}
+
+static void inline_kernel_splices_its_arena(void) {
+    char *texts[101] = {0};
+    faber_arena root = {0};
+    size_t fault_lane;
+    void *fault_error;
+    lane_test_clock = 0;
+    lane_test_clock_step = 1;
+    atomic_store(&lane_test_creates, 0);
+    assert(faber_lane_launch(101, 2, texts, &root, worker_arena_text, NULL, 0,
+                             &fault_lane, &fault_error) == 0);
+    assert(atomic_load(&lane_test_creates) == 0);
+    assert(root.head != NULL && fault_error == NULL);
+    for (size_t i = 0; i < 101; i++) {
+        char expected[32];
+        (void)snprintf(expected, sizeof expected, "lane %zu", i);
+        assert(strcmp(texts[i], expected) == 0);
+    }
+    while (root.head != NULL) {
+        faber_chunk *next = root.head->next;
+        free(root.head);
+        root.head = next;
+    }
+    lane_test_clock_step = 0;
+}
+
 int main(void) {
+    inline_kernel_splices_its_arena();
+    inline_kernel_preserves_fault_prefix_and_overlap();
+    adaptive_kernel_keeps_chunk_ranges();
     overlapping_host_launch_traps_are_isolated();
     host_launch_preserves_long_messages();
     host_launch_partitions_in_place();

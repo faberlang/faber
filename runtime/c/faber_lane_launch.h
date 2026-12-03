@@ -475,13 +475,31 @@ faber_lane_find_overlap(const faber_lane_launch_work *work, uint32_t *buffer,
     size_t chunk;
     size_t index;
     size_t reach = SIZE_MAX;
+    uint32_t previous_buffer = 0;
+    size_t previous_end = 0;
+    int ordered = 1;
+    int have_previous = 0;
     for (chunk = 0; chunk < work->count; chunk++) {
         const faber_lane_log *log = &work->logs[chunk];
         for (index = 0; index < log->length; index++) {
-            if (log->writes[index].size != 0) total++;
+            const faber_lane_write *write = &log->writes[index];
+            size_t begin;
+            if (write->size == 0) continue;
+            total++;
+            if (!ordered) continue;
+            begin = faber_lane_write_start(write);
+            if (have_previous && (write->buffer < previous_buffer ||
+                (write->buffer == previous_buffer && begin < previous_end))) {
+                ordered = 0;
+                continue;
+            }
+            previous_buffer = write->buffer;
+            previous_end = begin > SIZE_MAX - write->size ? SIZE_MAX : begin + write->size;
+            have_previous = 1;
         }
     }
-    if (total == 0) return 0;
+    /* Monotone, disjoint byte ranges cannot overlap across chunks. */
+    if (ordered) return 0;
     intervals = malloc(total * sizeof *intervals);
     if (intervals == NULL) faber_trap("out of memory");
     total = 0;
@@ -584,8 +602,24 @@ faber_lane_launch_body(void *opaque, faber_arena *arena, size_t chunk, size_t lo
                                       &work->fault_errors[chunk]);
 }
 
-/* Run every chunk on min(workers, chunks) pthreads plus the caller, through
- * the launch-scoped pool executor shared with in-place host callbacks.
+typedef struct faber_lane_launch_tail {
+    faber_lane_launch_work *work;
+    size_t chunk_offset;
+    size_t lane_offset;
+} faber_lane_launch_tail;
+
+static inline __attribute__((unused)) void
+faber_lane_launch_tail_body(void *opaque, faber_arena *arena, size_t chunk,
+                            size_t lo, size_t hi) {
+    faber_lane_launch_tail *tail = opaque;
+    faber_lane_launch_body(tail->work, arena, chunk + tail->chunk_offset,
+                           lo + tail->lane_offset, hi + tail->lane_offset);
+}
+
+/* Run the standard balanced chunks, probing larger launches inline before
+ * dispatching any expensive remainder through the launch-scoped pool.
+ * Launches below the 64-lane probe grain retain pool dispatch. The probe
+ * never publishes writes early.
  *
  * `root_arena` receives the worker arenas' chunks after every worker has joined;
  * it may be NULL only when callbacks do not allocate. `buffers` holds one
@@ -628,8 +662,39 @@ faber_lane_launch(size_t lanes, unsigned int workers, void *context,
         faber_lane_launch_release(&work);
         faber_trap("out of memory");
     }
-    if (faber_lane_pool_run(lanes, workers, &work, root_arena,
-                            faber_lane_launch_body) != 0) {
+    if (lanes >= 64 && workers > 1) {
+        size_t completed = 0;
+        size_t done_chunks = 0;
+        uint64_t started = faber_host_lane_now_ns();
+        faber_arena arena = {0};
+        while (done_chunks < work.count) {
+            size_t lo, hi;
+            uint64_t now, elapsed;
+            (void)faber_lane_chunk_range(lanes, workers, done_chunks, &lo, &hi);
+            faber_lane_launch_body(&work, &arena, done_chunks, lo, hi);
+            completed = hi;
+            done_chunks++;
+            if (done_chunks == work.count) break;
+            now = faber_host_lane_now_ns();
+            elapsed = now >= started ? now - started : 0;
+            if (started == 0 || now == 0 || now < started ||
+                faber_host_lane_remaining_estimate(elapsed, lanes - completed,
+                                                    completed) >= UINT64_C(40000))
+                break;
+        }
+        if (root_arena != NULL) faber_arena_splice(root_arena, &arena);
+        else if (arena.head != NULL) faber_trap("lane launch allocated without a root arena");
+        if (done_chunks < work.count) {
+            faber_lane_launch_tail tail = {&work, done_chunks, completed};
+            if (faber_lane_pool_run_chunks(lanes - completed, work.count - done_chunks,
+                                           workers, &tail, root_arena,
+                                           faber_lane_launch_tail_body) != 0) {
+                faber_lane_launch_release(&work);
+                faber_trap("lane launch worker creation failed");
+            }
+        }
+    } else if (faber_lane_pool_run(lanes, workers, &work, root_arena,
+                                   faber_lane_launch_body) != 0) {
         faber_lane_launch_release(&work);
         faber_trap("lane launch worker creation failed");
     }
