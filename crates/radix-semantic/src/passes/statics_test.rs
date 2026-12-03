@@ -699,3 +699,45 @@ genus C {
         faber_nan.diagnostics
     );
 }
+
+#[test]
+fn policy_float_const_does_not_leak_nonfinite_allowance_to_plain_float_consts() {
+    for expr in ["1.0 / 0.0", "0.0 / 0.0"] {
+        let forward = format!("fixum saturatus<f32> A = B\nfixum f32 B = {expr}\n");
+        let backward = format!("fixum f32 B = {expr}\nfixum saturatus<f32> A = B\n");
+        for source in [forward, backward] {
+            let result = analyze_source_la(&source);
+            let overflow = result
+                .diagnostics
+                .iter()
+                .find(|d| {
+                    d.diagnostic_id
+                        == Some(radix_diagnostics::DiagnosticId::ConstantArithmeticOverflow)
+                })
+                .unwrap_or_else(|| {
+                    panic!(
+                        "expected ConstantArithmeticOverflow for `{source}`, got: {:?}",
+                        result.diagnostics
+                    )
+                });
+            let name_arg = overflow
+                .args
+                .iter()
+                .find(|a| a.name == "name")
+                .map(|a| a.value.as_str());
+            assert_eq!(
+                name_arg,
+                Some("B"),
+                "overflow should be attributed to plain float const B in `{source}`: {:?}",
+                result.diagnostics
+            );
+        }
+    }
+
+    // Direct policy-float constant evaluation still admits and clamps ±∞.
+    let (sat, _) = static_const("fixum saturatus<f32> A = 1.0 / 0.0\n", "A");
+    assert_eq!(
+        float_value(&sat.value).to_bits(),
+        f64::from(f32::MAX).to_bits()
+    );
+}

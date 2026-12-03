@@ -445,9 +445,7 @@ fn fold_inner(
                 continue;
             }
             let prev_nonfinite = evaluator.allow_nonfinite_float;
-            if evaluator.is_policy_float(slot_ty) {
-                evaluator.allow_nonfinite_float = true;
-            }
+            evaluator.allow_nonfinite_float = evaluator.is_policy_float(slot_ty);
             let eval_res = evaluator.eval(eval_expr, interner);
             evaluator.allow_nonfinite_float = prev_nonfinite;
             match eval_res {
@@ -772,9 +770,7 @@ impl Evaluator<'_> {
         let declared = self.inits.get(&def_id).and_then(|entry| entry.2);
         self.state.insert(def_id, State::InProgress);
         let prev_nonfinite = self.allow_nonfinite_float;
-        if declared.is_some_and(|ty| self.is_policy_float(ty)) {
-            self.allow_nonfinite_float = true;
-        }
+        self.allow_nonfinite_float = declared.is_some_and(|ty| self.is_policy_float(ty));
         let eval_res = self.eval(&init, interner);
         self.allow_nonfinite_float = prev_nonfinite;
         let result = eval_res.and_then(|value| self.fit_slot(value, declared, init.span));
@@ -990,9 +986,7 @@ impl Evaluator<'_> {
                     && self.is_list_type(source.ty)) =>
             {
                 let prev_nonfinite = self.allow_nonfinite_float;
-                if self.is_policy_float(*target) {
-                    self.allow_nonfinite_float = true;
-                }
+                self.allow_nonfinite_float = self.is_policy_float(*target);
                 let eval_res = self.eval(source, interner);
                 self.allow_nonfinite_float = prev_nonfinite;
                 let value = eval_res?;
@@ -1302,9 +1296,8 @@ impl Rewriter<'_> {
         interner: &mut Interner,
     ) -> bool {
         let prev_nonfinite = self.evaluator.allow_nonfinite_float;
-        if declared.is_some_and(|ty| self.evaluator.is_policy_float(ty)) {
-            self.evaluator.allow_nonfinite_float = true;
-        }
+        self.evaluator.allow_nonfinite_float =
+            declared.is_some_and(|ty| self.evaluator.is_policy_float(ty));
         let eval_res = self.evaluator.eval(expr, interner);
         self.evaluator.allow_nonfinite_float = prev_nonfinite;
         let Ok(value) = eval_res.and_then(|v| self.evaluator.fit_slot(v, declared, expr.span))
