@@ -83,14 +83,14 @@ mod views;
 // device test modules, so a shipping (non-test) build sees them as unused.
 #[allow(unused_imports)]
 use cells::{
-    cell_value, collect_if_due, frame_enter, frame_leave, genus_struct_value, integer_cell_value,
-    kind_from_code, list_cells, lookup_tensor, push_cell, read_text_cell, shape_argument_value,
-    shape_from_list, sparse_nonzero_count, tensor_copy_into, tensor_create, tensor_create_lanes,
-    tensor_empty, tensor_extremum, tensor_fill, tensor_fill_row, tensor_flat_failure,
-    tensor_flatten, tensor_from_bytes, tensor_from_flat, tensor_from_flat_lanes,
-    tensor_from_record_bytes, tensor_get, tensor_get_opt, tensor_get_rank1, tensor_handle,
-    tensor_index, tensor_kind_from_code, tensor_length, tensor_pin, tensor_rank, tensor_set,
-    tensor_sum, text_cell, value_cell,
+    cell_value, collect_if_due, encode_struct_from_spec, frame_enter, frame_leave,
+    genus_struct_value, integer_cell_value, kind_from_code, list_cells, lookup_tensor, push_cell,
+    read_text_cell, shape_argument_value, shape_from_list, sparse_nonzero_count, tensor_copy_into,
+    tensor_create, tensor_create_lanes, tensor_empty, tensor_extremum, tensor_fill,
+    tensor_fill_row, tensor_flat_failure, tensor_flatten, tensor_from_bytes, tensor_from_flat,
+    tensor_from_flat_lanes, tensor_from_record_bytes, tensor_get, tensor_get_opt, tensor_get_rank1,
+    tensor_handle, tensor_index, tensor_kind_from_code, tensor_length, tensor_pin, tensor_rank,
+    tensor_set, tensor_sum, text_cell, value_cell,
 };
 #[allow(unused_imports)]
 use lift::{
@@ -1513,7 +1513,7 @@ pub(super) enum GenusFieldKind {
         lane_tag: i32,
         len: usize,
     },
-    Struct(radix::module::hir::DefId),
+    Struct(radix_types::TypeId),
     Optional {
         tag: i32,
         inner: Box<GenusFieldKind>,
@@ -1549,8 +1549,10 @@ struct VectorParamSpec {
 struct DispatchValueSpecs {
     /// By-value struct parameters keyed by function id and non-lane parameter position.
     genus: std::collections::BTreeMap<u32, Vec<Option<GenusCellSpec>>>,
-    /// Genus cell schemas keyed by struct definition for nested struct fields and `mut` writeback.
+    /// Unambiguous schemas keyed by definition for struct-valued results.
     genus_defs: handroll::FxHashMap<radix::module::hir::DefId, GenusCellSpec>,
+    /// Specialized schemas for nested values.
+    genus_schemas: handroll::FxHashMap<radix_types::TypeId, GenusCellSpec>,
     /// By-value register-vector parameters keyed by function id and non-lane parameter position.
     vectors: std::collections::BTreeMap<u32, Vec<Option<VectorParamSpec>>>,
     /// Fixed record layouts keyed by semantic type id, plus cell schemas keyed by definition.
@@ -1643,6 +1645,7 @@ fn genus_field_tag_and_kind(
     interner: Option<&radix::module::lexer::Interner>,
     ty: MirType,
     genus_defs: &mut handroll::FxHashMap<radix::module::hir::DefId, GenusCellSpec>,
+    genus_schemas: &mut handroll::FxHashMap<radix_types::TypeId, GenusCellSpec>,
     visiting: &mut handroll::FxHashSet<radix::module::hir::DefId>,
 ) -> Option<(i32, GenusFieldKind)> {
     use radix_types::{IndexExpr, Type};
@@ -1672,10 +1675,9 @@ fn genus_field_tag_and_kind(
             Some((list_tag, GenusFieldKind::Array { lane_tag, len }))
         }
         Type::Struct(_) | Type::Applied(..) => {
-            let def = radix_mir::class_param::struct_def_of_type(ty, validated.validation())?;
-            build_struct_genus_spec(validated, interner, ty, genus_defs, visiting)?;
+            build_struct_genus_spec(validated, interner, ty, genus_defs, genus_schemas, visiting)?;
             let struct_tag = i32::try_from(abi::TAG_STRUCT).ok()?;
-            Some((struct_tag, GenusFieldKind::Struct(def)))
+            Some((struct_tag, GenusFieldKind::Struct(resolved)))
         }
         Type::Option(inner) => {
             let (tag, inner_kind) = genus_field_tag_and_kind(
@@ -1683,6 +1685,7 @@ fn genus_field_tag_and_kind(
                 interner,
                 MirType::semantic(*inner),
                 genus_defs,
+                genus_schemas,
                 visiting,
             )?;
             let opt_tag = i32::try_from(abi::TAG_OPT).ok()?;
@@ -1703,6 +1706,7 @@ fn build_struct_genus_spec(
     interner: Option<&radix::module::lexer::Interner>,
     ty: MirType,
     genus_defs: &mut handroll::FxHashMap<radix::module::hir::DefId, GenusCellSpec>,
+    genus_schemas: &mut handroll::FxHashMap<radix_types::TypeId, GenusCellSpec>,
     visiting: &mut handroll::FxHashSet<radix::module::hir::DefId>,
 ) -> Option<GenusCellSpec> {
     let applied = radix_mir::class_param::applied_class_of_type(ty, validated.validation())?;
@@ -1722,7 +1726,7 @@ fn build_struct_genus_spec(
     let mut field_kinds = Vec::with_capacity(instantiated_fields.len());
     for (field, ty) in instantiated_fields {
         let Some((tag, kind)) =
-            genus_field_tag_and_kind(validated, interner, ty, genus_defs, visiting)
+            genus_field_tag_and_kind(validated, interner, ty, genus_defs, genus_schemas, visiting)
         else {
             visiting.remove(&def);
             return None;
@@ -1748,10 +1752,15 @@ fn build_struct_genus_spec(
         field_names,
         field_kinds,
     };
-    if let Some(existing) = genus_defs.get(&def) {
-        if existing != &spec {
-            return None;
-        }
+    let key = peel_genus_aliases(context.types.as_table(), ty.semantic_id());
+    genus_schemas.insert(key, spec.clone());
+    // Once specializations disagree, never restore a definition-only fallback merely
+    // because a later parameter happens to match one of them.
+    if genus_schemas
+        .values()
+        .any(|other| other.def == def && other != &spec)
+    {
+        genus_defs.remove(&def);
     } else {
         genus_defs.insert(def, spec.clone());
     }
@@ -1845,10 +1854,18 @@ fn build_dispatch_value_specs(
 ) -> DispatchValueSpecs {
     let (record_layouts, record_cells) = record_tensor_specs(validated, interner);
     let mut genus_defs = handroll::FxHashMap::default();
-    let genus = genus_cell_specs_with_defs(validated, Some(interner), targets, &mut genus_defs);
+    let mut genus_schemas = handroll::FxHashMap::default();
+    let genus = genus_cell_specs_with_defs(
+        validated,
+        Some(interner),
+        targets,
+        &mut genus_defs,
+        &mut genus_schemas,
+    );
     DispatchValueSpecs {
         genus,
         genus_defs,
+        genus_schemas,
         vectors: vector_param_specs(validated, targets),
         record_layouts,
         record_cells,
@@ -1861,7 +1878,13 @@ fn genus_cell_specs(
     targets: &handroll::FxHashSet<radix_mir::MirFunctionId>,
 ) -> std::collections::BTreeMap<u32, Vec<Option<GenusCellSpec>>> {
     let mut genus_defs = handroll::FxHashMap::default();
-    genus_cell_specs_with_defs(validated, None, targets, &mut genus_defs)
+    genus_cell_specs_with_defs(
+        validated,
+        None,
+        targets,
+        &mut genus_defs,
+        &mut handroll::FxHashMap::default(),
+    )
 }
 
 fn genus_cell_specs_with_defs(
@@ -1869,6 +1892,7 @@ fn genus_cell_specs_with_defs(
     interner: Option<&radix::module::lexer::Interner>,
     targets: &handroll::FxHashSet<radix_mir::MirFunctionId>,
     genus_defs: &mut handroll::FxHashMap<radix::module::hir::DefId, GenusCellSpec>,
+    genus_schemas: &mut handroll::FxHashMap<radix_types::TypeId, GenusCellSpec>,
 ) -> std::collections::BTreeMap<u32, Vec<Option<GenusCellSpec>>> {
     use radix_mir::MirParamMode;
     let mut specs = std::collections::BTreeMap::new();
@@ -1889,15 +1913,18 @@ fn genus_cell_specs_with_defs(
             // A failed outer schema may already have registered nested schemas. Do not let
             // those partial registrations reject a later, otherwise valid specialization.
             let mut candidate_defs = genus_defs.clone();
+            let mut candidate_schemas = genus_schemas.clone();
             let spec = build_struct_genus_spec(
                 validated,
                 interner,
                 param.ty,
                 &mut candidate_defs,
+                &mut candidate_schemas,
                 &mut visiting,
             );
             if spec.is_some() {
                 *genus_defs = candidate_defs;
+                *genus_schemas = candidate_schemas;
             }
             any |= spec.is_some();
             row.push(spec);
@@ -2391,7 +2418,17 @@ unsafe extern "C" fn device_call(
         let results = faber_rt_clif::__faber_clif_v1_list_new(arena as *const Arena);
         for (index, value) in values.iter().enumerate() {
             if mutable_mask >> index & 1 == 1 {
-                let (tag, bits) = value_cell(arena, state, value);
+                let spec = state
+                    .value_specs
+                    .genus
+                    .get(&function.0)
+                    .and_then(|row| row.get(index))
+                    .and_then(Option::as_ref)
+                    .cloned();
+                let (tag, bits) = match spec {
+                    Some(spec) => encode_struct_from_spec(arena, state, &spec, value),
+                    None => value_cell(arena, state, value),
+                };
                 // SAFETY: fresh live list handle.
                 unsafe { push_cell(arena, results, tag, bits) };
             }
@@ -2467,7 +2504,17 @@ unsafe extern "C" fn device_try_call(
         let results = faber_rt_clif::__faber_clif_v1_list_new(arena as *const Arena);
         for (index, value) in values.iter().enumerate() {
             if mutable_mask >> index & 1 == 1 {
-                let (tag, bits) = value_cell(arena, state, value);
+                let spec = state
+                    .value_specs
+                    .genus
+                    .get(&function.0)
+                    .and_then(|row| row.get(index))
+                    .and_then(Option::as_ref)
+                    .cloned();
+                let (tag, bits) = match spec {
+                    Some(spec) => encode_struct_from_spec(arena, state, &spec, value),
+                    None => value_cell(arena, state, value),
+                };
                 // SAFETY: fresh live list handle.
                 unsafe { push_cell(arena, results, tag, bits) };
             }

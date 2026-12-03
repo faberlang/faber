@@ -131,8 +131,8 @@ fn decode_genus_field(
                 .collect();
             Value::Array(Rc::new(RefCell::new(items)))
         }
-        GenusFieldKind::Struct(def) => {
-            let Some(nested) = state.value_specs.genus_defs.get(def) else {
+        GenusFieldKind::Struct(ty) => {
+            let Some(nested) = state.value_specs.genus_schemas.get(ty) else {
                 trap(arena, "device bridge nested genus metadata");
             };
             genus_struct_value(arena, state, nested, bits)
@@ -144,6 +144,48 @@ fn decode_genus_field(
             }
         }
     }
+}
+
+pub(super) fn encode_struct_from_spec(
+    arena: &Arena,
+    state: &mut BridgeState,
+    spec: &GenusCellSpec,
+    value: &Value,
+) -> (i32, i64) {
+    let Value::Struct(def, fields) = value else {
+        trap(arena, "device bridge struct value");
+    };
+    if *def != spec.def {
+        trap(arena, "device bridge struct definition");
+    }
+    let name = text_cell(spec.name.as_bytes()) as *const u8;
+    let record =
+        unsafe { faber_rt_clif::__faber_clif_v1_record_new(arena as *const Arena, name, 0) };
+    for (position, (((field, _), field_name), kind)) in spec
+        .fields
+        .iter()
+        .zip(spec.field_names.iter())
+        .zip(spec.field_kinds.iter())
+        .enumerate()
+    {
+        let Some(value) = fields.borrow().get(field).cloned() else {
+            trap(arena, "device bridge genus field");
+        };
+        let (tag, bits) = encode_genus_field(arena, state, kind, &value);
+        let field_text = text_cell(field_name.as_bytes()) as *const u8;
+        unsafe {
+            faber_rt_clif::__faber_clif_v1_record_set(
+                arena as *const Arena,
+                record,
+                i64::try_from(position)
+                    .unwrap_or_else(|_| trap(arena, "device bridge record field index")),
+                field_text,
+                tag,
+                bits,
+            )
+        };
+    }
+    (abi::TAG_STRUCT as i32, record as i64)
 }
 
 fn encode_genus_field(
@@ -192,7 +234,12 @@ fn encode_genus_field(
             }
             (abi::TAG_LIST as i32, list as i64)
         }
-        GenusFieldKind::Struct(_) => value_cell(arena, state, value),
+        GenusFieldKind::Struct(ty) => {
+            let Some(spec) = state.value_specs.genus_schemas.get(ty).cloned() else {
+                trap(arena, "device bridge nested struct metadata");
+            };
+            encode_struct_from_spec(arena, state, &spec, value)
+        }
         GenusFieldKind::Optional { inner, .. } => match value {
             Value::Nil => (abi::TAG_OPT as i32, 0),
             other => {
@@ -554,36 +601,7 @@ pub(super) fn value_cell(arena: &Arena, state: &mut BridgeState, value: &Value) 
                 }
                 (abi::TAG_STRUCT as i32, record as i64)
             } else if let Some(spec) = state.value_specs.genus_defs.get(def).cloned() {
-                let name = text_cell(spec.name.as_bytes()) as *const u8;
-                let record = unsafe {
-                    faber_rt_clif::__faber_clif_v1_record_new(arena as *const Arena, name, 0)
-                };
-                for (position, (((field, _), field_name), kind)) in spec
-                    .fields
-                    .iter()
-                    .zip(spec.field_names.iter())
-                    .zip(spec.field_kinds.iter())
-                    .enumerate()
-                {
-                    let Some(value) = fields.borrow().get(field).cloned() else {
-                        trap(arena, "device bridge genus field");
-                    };
-                    let (tag, bits) = encode_genus_field(arena, state, kind, &value);
-                    let field_text = text_cell(field_name.as_bytes()) as *const u8;
-                    unsafe {
-                        faber_rt_clif::__faber_clif_v1_record_set(
-                            arena as *const Arena,
-                            record,
-                            i64::try_from(position).unwrap_or_else(|_| {
-                                trap(arena, "device bridge record field index")
-                            }),
-                            field_text,
-                            tag,
-                            bits,
-                        )
-                    };
-                }
-                (abi::TAG_STRUCT as i32, record as i64)
+                encode_struct_from_spec(arena, state, &spec, value)
             } else {
                 trap(arena, "device bridge record cell layout");
             }

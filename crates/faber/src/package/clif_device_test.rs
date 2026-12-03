@@ -270,7 +270,7 @@ fn genus_metadata_resolves_size_generic_tensor_fields() {
 }
 
 #[test]
-fn genus_metadata_refuses_conflicting_specialized_field_schemas() {
+fn genus_metadata_accepts_conflicting_specialized_field_schemas() {
     use radix::module::lexer::{Interner, Span};
     use radix_mir::{
         MirBlock, MirBlockId, MirFunction, MirFunctionId, MirLocalId, MirParam, MirParamMode,
@@ -283,6 +283,7 @@ fn genus_metadata_refuses_conflicting_specialized_field_schemas() {
     let n = interner.intern("N");
     let data = interner.intern("data");
     let bias = interner.intern("bias");
+    let nested = interner.intern("nested");
     let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let size_param = types.intern_index(IndexExpr::Param(n));
     let declared = MirType::semantic(types.intern(Type::Vector(f32_ty, size_param)));
@@ -293,25 +294,41 @@ fn genus_metadata_refuses_conflicting_specialized_field_schemas() {
     let four_ty = types.intern(Type::Applied(base, vec![AppliedArg::Size(four)]));
     let eight_ty = types.intern(Type::Applied(base, vec![AppliedArg::Size(eight)]));
     let alias = types.intern(Type::Alias(DefId(90_102), eight_ty));
+    let wrapper4 = DefId(90_103);
+    let wrapper8 = DefId(90_104);
+    let wrapper4_ty = types.intern(Type::Struct(wrapper4));
+    let wrapper8_ty = types.intern(Type::Struct(wrapper8));
     let void = MirType::semantic(types.primitive(Primitive::Void));
     let params = handroll::FxHashMap::from_iter([(def, vec![n])]);
-    let fields = handroll::FxHashMap::from_iter([(
-        def,
-        handroll::FxHashMap::from_iter([(data, declared), (bias, MirType::semantic(f32_ty))]),
-    )]);
+    let fields = handroll::FxHashMap::from_iter([
+        (
+            def,
+            handroll::FxHashMap::from_iter([(data, declared), (bias, MirType::semantic(f32_ty))]),
+        ),
+        (
+            wrapper4,
+            handroll::FxHashMap::from_iter([(nested, MirType::semantic(four_ty))]),
+        ),
+        (
+            wrapper8,
+            handroll::FxHashMap::from_iter([(nested, MirType::semantic(alias))]),
+        ),
+    ]);
     radix_mir::class_param::materialize_applied_class_fields(&mut types, &params, &fields)
         .expect("materialize fields");
     let mut context = MirValidationContext::new(&types);
     context.struct_type_params = params;
     context.struct_fields = fields;
     context.struct_field_order.insert(def, vec![data, bias]);
+    context.struct_field_order.insert(wrapper4, vec![nested]);
+    context.struct_field_order.insert(wrapper8, vec![nested]);
     let function = MirFunctionId(71);
     let program = MirProgram {
         functions: vec![MirFunction {
             id: function,
             source: None,
             name: None,
-            params: [four_ty, alias, f32_ty]
+            params: [four_ty, alias, four_ty, f32_ty, wrapper4_ty, wrapper8_ty]
                 .into_iter()
                 .enumerate()
                 .map(|(i, ty)| MirParam {
@@ -342,18 +359,126 @@ fn genus_metadata_refuses_conflicting_specialized_field_schemas() {
         }],
     };
     let validated = ValidatedMir::new(program, context).expect("MIR validates");
-    let specs = genus_cell_specs(&validated, &handroll::FxHashSet::from_iter([function]));
+    let mut defs = handroll::FxHashMap::default();
+    let mut schemas = handroll::FxHashMap::default();
+    let specs = genus_cell_specs_with_defs(
+        &validated,
+        None,
+        &handroll::FxHashSet::from_iter([function]),
+        &mut defs,
+        &mut schemas,
+    );
     let row = &specs[&function.0];
     let first = row[0].as_ref().expect("first vector schema");
     assert!(matches!(
         first.field_kinds[0],
         GenusFieldKind::Vector { lanes: 4, .. }
     ));
+    assert!(matches!(
+        row[1].as_ref().unwrap().field_kinds[0],
+        GenusFieldKind::Vector { lanes: 8, .. }
+    ));
+    assert!(row[2].is_some());
+    assert!(row[3].is_none(), "scalar parameters are not genus values");
     assert!(
-        row[1].is_none(),
-        "a different vector width cannot reuse the first schema"
+        !defs.contains_key(&def),
+        "conflicting schemas have no definition-only fallback"
     );
-    assert!(row[2].is_none(), "scalar parameters are not genus values");
+    assert!(schemas.contains_key(&four_ty));
+    assert!(schemas.contains_key(&eight_ty));
+    assert!(
+        matches!(row[4].as_ref().unwrap().field_kinds[0], GenusFieldKind::Struct(ty) if ty == four_ty)
+    );
+    assert!(
+        matches!(row[5].as_ref().unwrap().field_kinds[0], GenusFieldKind::Struct(ty) if ty == eight_ty)
+    );
+}
+
+#[test]
+fn genus_metadata_nested_specializations_roundtrip_writeback() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("nested-schema-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let mut types = radix_types::TypeTable::new();
+        let mut interner = radix::module::lexer::Interner::new();
+        let field = interner.intern("nested");
+        let lanes_field = interner.intern("lanes");
+        let inner_def = radix::module::hir::DefId(90111);
+        let outer_def = radix::module::hir::DefId(90112);
+        let key4 = types.intern(radix_types::Type::Struct(inner_def));
+        let key8 = types.intern(radix_types::Type::Alias(
+            radix::module::hir::DefId(90113),
+            key4,
+        ));
+        with_bridge(arena, |state| {
+            for (key, lanes) in [(key4, 4), (key8, 8)] {
+                state.value_specs.genus_schemas.insert(
+                    key,
+                    GenusCellSpec {
+                        def: inner_def,
+                        name: "inner".into(),
+                        fields: vec![(lanes_field, abi::TAG_LIST as i32)],
+                        field_names: vec!["lanes".into()],
+                        field_kinds: vec![GenusFieldKind::Vector {
+                            lane_tag: abi::TAG_INT as i32,
+                            lanes,
+                        }],
+                    },
+                );
+            }
+            for (key, lanes) in [(key4, 4), (key8, 8)] {
+                let spec = GenusCellSpec {
+                    def: outer_def,
+                    name: "outer".into(),
+                    fields: vec![(field, abi::TAG_STRUCT as i32)],
+                    field_names: vec!["nested".into()],
+                    field_kinds: vec![GenusFieldKind::Struct(key)],
+                };
+                let items = (0..lanes).map(|i| Value::Int(i as i64)).collect();
+                let inner = Value::Struct(
+                    inner_def,
+                    Rc::new(RefCell::new(handroll::FxHashMap::from_iter([(
+                        lanes_field,
+                        Value::Vector(Rc::new(RefCell::new(items))),
+                    )]))),
+                );
+                let value = Value::Struct(
+                    outer_def,
+                    Rc::new(RefCell::new(handroll::FxHashMap::from_iter([(
+                        field, inner,
+                    )]))),
+                );
+                let (tag, bits) = encode_struct_from_spec(arena, state, &spec, &value);
+                assert_eq!(tag, abi::TAG_STRUCT as i32);
+                let decoded = genus_struct_value(arena, state, &spec, bits);
+                assert_eq!(decoded, value);
+                let Value::Struct(_, fields) = &decoded else {
+                    unreachable!()
+                };
+                let inner = fields.borrow().get(&field).unwrap().clone();
+                let Value::Struct(_, inner_fields) = inner else {
+                    unreachable!()
+                };
+                let vector = inner_fields.borrow().get(&lanes_field).unwrap().clone();
+                let Value::Vector(items) = vector else {
+                    unreachable!()
+                };
+                items.borrow_mut()[0] = Value::Int(99);
+                let (_, bits) = encode_struct_from_spec(arena, state, &spec, &decoded);
+                assert_eq!(genus_struct_value(arena, state, &spec, bits), decoded);
+            }
+        });
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
 }
 
 #[test]
@@ -440,7 +565,21 @@ fn rejected_genus_schema_does_not_poison_later_specialization() {
         }],
     };
     let validated = ValidatedMir::new(program, context).expect("MIR validates");
-    let specs = genus_cell_specs(&validated, &handroll::FxHashSet::from_iter([function]));
+    let mut defs = handroll::FxHashMap::default();
+    let mut schemas = handroll::FxHashMap::default();
+    let specs = genus_cell_specs_with_defs(
+        &validated,
+        None,
+        &handroll::FxHashSet::from_iter([function]),
+        &mut defs,
+        &mut schemas,
+    );
+    assert!(
+        !schemas.contains_key(&four_ty),
+        "rejected outer schema must not publish nested schemas"
+    );
+    assert!(schemas.contains_key(&eight_ty));
+    assert!(defs.contains_key(&inner));
     let row = &specs[&function.0];
     assert!(row[0].is_none(), "unsupported outer schema remains refused");
     for slot in &row[1..] {
