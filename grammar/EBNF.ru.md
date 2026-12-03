@@ -2380,7 +2380,7 @@ parser continues to accept the earlier tight spelling.
   range half-open); every other target and every kernel refuse the type by name
   (`SEM010 ranged_policy_target_unsupported`, `SEM008 nucleum_ranged_policy_not_built`).
   On the host, a ranged index proves its access when `0 ‥ E` contains its
-  range, and otherwise is refused by name (`SEM011 index_range_not_contained`);
+  range, and otherwise is refused by name (`E1168 index_range_not_contained`);
   witness ends are compared by identity. Float ranges and kernel facts remain
   later parts of the series.
 

@@ -23,7 +23,7 @@ check_only = true
 #
 # What this teaches:
 #   • A ranged scalar index proves its tensor access when `0 ‥ E` contains its
-#     declared range, and is refused by name (`SEM011 index_range_not_contained`)
+#     declared range, and is refused by name (`E1168 index_range_not_contained`)
 #     when its range extends below `0` or reaches `E` or above.
 #
 # Common mistakes:
