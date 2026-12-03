@@ -42,7 +42,10 @@ fn power_of_two_widening_keeps_exact_intervals() {
     let u128_r = ExactRange::from_width(UnsignedBits(128)).unwrap();
     let i128_r = ExactRange::from_width(SignedBits(128)).unwrap();
     let i256_r = ExactRange::from_width(SignedBits(256)).unwrap();
-    assert_eq!(u64_r.mul(&u64_r).smallest_width(), UnsignedBits(128));
+    assert_eq!(
+        u64_r.mul(&u64_r).expect("u64²").smallest_width(),
+        UnsignedBits(128)
+    );
     assert_eq!(u128_r.add(&u128_r).smallest_width(), UnsignedBits(256));
     assert_eq!(u128_r.sub(&u128_r).smallest_width(), SignedBits(256));
     assert_eq!(i128_r.add(&i128_r).smallest_width(), SignedBits(256));
@@ -143,4 +146,44 @@ fn exact_range_shl_never_under_approximates_runtime_shifts() {
     // Shifting zero always stays zero.
     let zero = ExactRange::from_int_range((0, 0));
     assert_eq!(zero.shl(&i64_r).expect("0 << i64").smallest_width(), U8);
+}
+
+#[test]
+fn exact_range_mul_and_pow_const_refuse_past_the_static_bit_cap() {
+    use crate::NumericWidth::{SignedBits, UnsignedBits};
+    use r::ExactRange;
+
+    let u1024 = ExactRange::from_width(UnsignedBits(1024)).expect("u1024");
+    let u32768 = ExactRange::from_width(UnsignedBits(32768)).expect("u32768");
+    let u32769 = ExactRange::from_width(UnsignedBits(32769)).expect("u32769");
+    let i32769 = ExactRange::from_width(SignedBits(32769)).expect("i32769");
+    let i65535 = ExactRange::from_width(SignedBits(65535)).expect("i65535");
+
+    // The 65536-bit exact product still computes and widens to `inf` by bit length.
+    assert_eq!(
+        u32768
+            .mul(&u32768)
+            .expect("u32768 * u32768")
+            .smallest_width(),
+        NumericWidth::Inf
+    );
+    // In-cap products stay exact.
+    assert_eq!(
+        u1024.mul(&u1024).expect("u1024²").smallest_width(),
+        UnsignedBits(2048)
+    );
+    // Past the cap, `mul` returns `None` so callers widen to `inf` — never the old
+    // `unsigned[65535]`/`signed[65535]` cap that silently truncated modulo `2^65535`.
+    assert_eq!(u32769.mul(&u32769), None);
+    assert_eq!(i32769.mul(&i32769), None);
+    // `u1024 ^ 100` needs 102400 bits: `None`, not the `unsigned[65535]` cap.
+    assert_eq!(u1024.pow_const(100), None);
+    // A signed odd power past the cap refuses instead of capping signed.
+    assert_eq!(i65535.pow_const(3), None);
+    // In-cap powers stay exact, including the negative even-power sign rules.
+    assert_eq!(
+        u1024.pow_const(32).expect("u1024^32").smallest_width(),
+        UnsignedBits(32768)
+    );
+    assert_eq!(i65535.pow_const(0).expect("x^0").smallest_width(), U8);
 }

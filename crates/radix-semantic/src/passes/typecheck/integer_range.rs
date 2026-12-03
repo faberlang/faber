@@ -856,6 +856,14 @@ impl TypeChecker<'_> {
             );
         }
         let (a, b) = (Self::operand_range(&l)?, Self::operand_range(&r)?);
+        // `mul` refuses past `MAX_STATIC_BIT_WIDTH` instead of capping; widen the
+        // intermediate to unbounded `inf` so the store checks the narrowed slot.
+        if op == HirBinOp::Mul {
+            return Some(match a.mul(&b) {
+                Some(exact) => self.width_type(exact.smallest_width()),
+                None => self.inf_type(),
+            });
+        }
         let result = Self::scalar_binary_range(op, &a, &b)?;
         Some(self.width_type(result.smallest_width()))
     }
@@ -875,7 +883,7 @@ impl TypeChecker<'_> {
         Some(match op {
             HirBinOp::Add => a.add(b),
             HirBinOp::Sub => a.sub(b),
-            HirBinOp::Mul => a.mul(b),
+            HirBinOp::Mul => a.mul(b)?,
             HirBinOp::Div => a.floor_div(b),
             HirBinOp::Mod => a.floor_rem(b),
             HirBinOp::Shl => return a.shl(b),
@@ -942,7 +950,11 @@ impl TypeChecker<'_> {
             Some(radix_intrinsics::IntrinsicId::Power) => {
                 match args.first().and_then(|arg| const_int_value(&arg.expr)) {
                     Some(exponent) if (0..=range::MAX_CONST_EXPONENT).contains(&exponent) => {
-                        base.pow_const(exponent)
+                        match base.pow_const(exponent) {
+                            Some(exact) => exact,
+                            // Past `MAX_STATIC_BIT_WIDTH`: unbounded, like the shift twin.
+                            None => return self.inf_type(),
+                        }
                     }
                     _ => base.pow_unbounded(),
                 }
@@ -1152,7 +1164,7 @@ impl TypeChecker<'_> {
         let base = self.value_range(receiver, None)?;
         Some(match const_int_value(&args[0].expr) {
             Some(exponent) if (0..=range::MAX_CONST_EXPONENT).contains(&exponent) => {
-                base.pow_const(exponent)
+                base.pow_const(exponent)?
             }
             _ => base.pow_unbounded(),
         })
@@ -1387,9 +1399,16 @@ impl TypeChecker<'_> {
             Self::width_or_const_range(wa, l.1)?,
             Self::width_or_const_range(wb, r.1)?,
         );
-        if op == HirBinOp::Shl {
-            return Some(match a.shl(&b) {
-                Some(result) => self.width_type(result.smallest_width()),
+        // `shl` and `mul` refuse past `MAX_STATIC_BIT_WIDTH` instead of capping; widen
+        // the intermediate to unbounded `inf` so the store checks the narrowed slot.
+        if matches!(op, HirBinOp::Shl | HirBinOp::Mul) {
+            let result = if op == HirBinOp::Shl {
+                a.shl(&b)
+            } else {
+                a.mul(&b)
+            };
+            return Some(match result {
+                Some(exact) => self.width_type(exact.smallest_width()),
                 None => self.inf_type(),
             });
         }

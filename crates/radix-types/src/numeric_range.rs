@@ -202,15 +202,15 @@ impl ExactRange {
         }
     }
 
-    /// Interval product from the four corner products, capping extreme static bit growth at
-    /// `MAX_STATIC_BIT_WIDTH` to keep typechecking work bounded.
+    /// Interval product from the four corner products, or `None` when the product could
+    /// exceed `MAX_STATIC_BIT_WIDTH` bits so callers widen to unbounded `inf` rather than
+    /// truncating at an artificial bit cap.
     #[must_use]
-    pub fn mul(&self, other: &Self) -> Self {
+    pub fn mul(&self, other: &Self) -> Option<Self> {
         let a_bits = self.lo.bit_len().max(self.hi.bit_len());
         let b_bits = other.lo.bit_len().max(other.hi.bit_len());
         if a_bits.saturating_add(b_bits) > u64::from(MAX_STATIC_BIT_WIDTH) + 1 {
-            let neg = self.lo.is_negative() || other.lo.is_negative();
-            return Self::max_static_cap(neg);
+            return None;
         }
         let p00 = &self.lo * &other.lo;
         let p01 = &self.lo * &other.hi;
@@ -220,10 +220,10 @@ impl ExactRange {
         let min23 = if p10 <= p11 { p10.clone() } else { p11.clone() };
         let max01 = if p00 >= p01 { p00 } else { p01 };
         let max23 = if p10 >= p11 { p10 } else { p11 };
-        Self {
+        Some(Self {
             lo: if min01 <= min23 { min01 } else { min23 },
             hi: if max01 >= max23 { max01 } else { max23 },
-        }
+        })
     }
 
     /// Interval floor division estimate: `[0, a.hi]` for nonnegative inputs, else `[-M, M]`.
@@ -302,19 +302,20 @@ impl ExactRange {
         }
     }
 
-    /// Exact interval for `a ^ n` with a constant nonnegative exponent `n`.
+    /// Exact interval for `a ^ n` with a constant nonnegative exponent `n`, or `None`
+    /// when the power could exceed `MAX_STATIC_BIT_WIDTH` bits so callers widen to
+    /// unbounded `inf` rather than truncating at an artificial bit cap.
     #[must_use]
-    pub fn pow_const(&self, n: i128) -> Self {
+    pub fn pow_const(&self, n: i128) -> Option<Self> {
         let n = n.clamp(0, MAX_CONST_EXPONENT);
         if n == 0 {
-            return Self::singleton(Magnus::one());
+            return Some(Self::singleton(Magnus::one()));
         }
         #[allow(clippy::cast_sign_loss)]
         let exp_u64 = n as u64;
         let max_bits = self.lo.bit_len().max(self.hi.bit_len());
         if max_bits.saturating_mul(exp_u64) > u64::from(MAX_STATIC_BIT_WIDTH) + 1 {
-            let neg = n % 2 == 1 && self.lo.is_negative();
-            return Self::max_static_cap(neg);
+            return None;
         }
         let exp = Magnus::from_u64(exp_u64);
         let lo_pow = self
@@ -326,18 +327,18 @@ impl ExactRange {
             .potentia_within(&exp, u64::from(MAX_STATIC_BIT_WIDTH) + 1)
             .ok();
         let (Some(lo), Some(hi)) = (lo_pow, hi_pow) else {
-            return Self::max_static_cap(n % 2 == 1 && self.lo.is_negative());
+            return None;
         };
         if n % 2 == 1 || !self.lo.is_negative() {
-            Self { lo, hi }
+            Some(Self { lo, hi })
         } else if !self.hi.is_negative() {
             let upper = if lo >= hi { lo } else { hi };
-            Self {
+            Some(Self {
                 lo: Magnus::zero(),
                 hi: upper,
-            }
+            })
         } else {
-            Self { lo: hi, hi: lo }
+            Some(Self { lo: hi, hi: lo })
         }
     }
 
@@ -437,16 +438,6 @@ impl ExactRange {
             },
             (false, false) => self.hull(other),
         }
-    }
-
-    /// Fallback interval at the static sanity cap `MAX_STATIC_BIT_WIDTH`.
-    fn max_static_cap(signed: bool) -> Self {
-        let width = if signed {
-            NumericWidth::SignedBits(MAX_STATIC_BIT_WIDTH)
-        } else {
-            NumericWidth::UnsignedBits(MAX_STATIC_BIT_WIDTH)
-        };
-        Self::from_width(width).unwrap_or_else(|| Self::from_int_range((i128::MIN, i128::MAX)))
     }
 }
 

@@ -367,3 +367,45 @@ fn runtime_left_shift_widens_without_under_approximating() {
         Some(NumericWidth::Inf)
     );
 }
+
+#[test]
+fn wide_mul_and_constant_power_past_the_bit_cap_widen_to_inf() {
+    // `insignatus[32768] * insignatus[32768]` is a 65536-bit exact product: `inf`.
+    assert_eq!(
+        width_of(
+            "sit insignatus[32768] a ← 1\nsit insignatus[32768] b ← 1",
+            "a * b"
+        ),
+        Some(NumericWidth::Inf)
+    );
+    // `insignatus[32769] * insignatus[32769]` used to cap at 65535 bits and
+    // truncate modulo `2^65535`; it widens to unbounded `inf` instead.
+    assert_eq!(
+        width_of(
+            "sit insignatus[32769] a ← 1\nsit insignatus[32769] b ← 1",
+            "a * b"
+        ),
+        Some(NumericWidth::Inf)
+    );
+    assert_eq!(
+        width_of(
+            "sit signatus[32769] a ← 1\nsit signatus[32769] b ← 1",
+            "a * b"
+        ),
+        Some(NumericWidth::Inf)
+    );
+    // `insignatus[1024].power(100)` needs 102400 bits: `inf`, not 65535 bits.
+    assert_eq!(
+        width_of("sit insignatus[1024] a ← 2", "a.power(100)"),
+        Some(NumericWidth::Inf)
+    );
+    // In-cap neighbors keep exact widths (1024·2 bits and 128·2 bits).
+    assert_eq!(
+        width_of("sit insignatus[1024] a ← 2", "a.power(2)"),
+        Some(NumericWidth::UnsignedBits(2048))
+    );
+    assert_eq!(
+        width_of("sit u64 a ← 1\nsit u64 b ← 1", "a * b"),
+        Some(NumericWidth::UnsignedBits(128))
+    );
+}
