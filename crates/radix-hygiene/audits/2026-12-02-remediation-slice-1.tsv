@@ -21,3 +21,10 @@ crates/radix-mir/src/struct_layout.rs	181	1	opaque genus	scanner-coverage-gap	ke
 crates/radix-mir/src/struct_layout.rs	182	1	empty genus	scanner-coverage-gap	keyword-ending composite excluded by types-only rule; diagnostic localization remains follow-up
 crates/radix-hir-c/src/genus.rs	658	1	generic genus	scanner-coverage-gap	keyword-ending composite excluded by types-only rule; backend refusal localization remains follow-up
 crates/radix-hir-pascal/src/named.rs	153	1	generic genus	scanner-coverage-gap	keyword-ending composite excluded by types-only rule; private backend refusal localization remains follow-up
+crates/radix-codegen-shared/src/tensor_lift_gate.rs	364	1	et	fixed-diagnostic-output-leak	2026-11-30-projections-and-dispatch.tsv snapshot location; refusal label now and; issue identity unchanged
+crates/radix-codegen-shared/src/tensor_lift_gate.rs	365	1	aut	fixed-diagnostic-output-leak	2026-11-30-projections-and-dispatch.tsv snapshot location; refusal label now or; issue identity unchanged
+crates/radix-codegen-shared/src/tensor_lift_gate.rs	396	1	non	fixed-diagnostic-output-leak	2026-11-30-projections-and-dispatch.tsv snapshot location; refusal label now not; issue identity unchanged
+crates/radix-codegen-shared/src/tensor_lift_gate.rs	573	1	non	fixed-diagnostic-output-leak	2026-11-30-projections-and-dispatch.tsv snapshot location; refusal label now not; issue identity unchanged
+crates/radix-codegen-shared/src/tensor_lift_gate.rs	620	1	et	fixed-diagnostic-output-leak	2026-11-30-projections-and-dispatch.tsv snapshot location; refusal label now and; issue identity unchanged
+crates/radix-codegen-shared/src/tensor_lift_gate.rs	621	1	aut	fixed-diagnostic-output-leak	2026-11-30-projections-and-dispatch.tsv snapshot location; refusal label now or; issue identity unchanged
+crates/radix-codegen-shared/src/tensor_lift_gate.rs	622	1	vel	fixed-diagnostic-output-leak	2026-11-30-projections-and-dispatch.tsv snapshot location; refusal label now coalesce; issue identity unchanged

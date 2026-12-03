@@ -22,10 +22,10 @@ en_explain_strings = 0
 # type, or intrinsic string literals (ordinary and raw strings) across English
 # Zone crates (`crates/*` excluding `radix-lexer`), except the separately
 # counted zone_latin_boundary_literals files.
-zone_latin_string_literals = 1647
-# Measured on the public export (2026-12-03); see
-# 2026-12-02-remediation-slice-1.tsv for the composite labels.
-zone_latin_string_literals_public = 726
+zone_latin_string_literals = 1640
+# Public export measured at 726 (2026-12-03); seven removed lift labels
+# occur in exported radix-codegen-shared, yielding 719.
+zone_latin_string_literals_public = 719
 # Seam 2: Latin words embedded inside otherwise-English string literals in
 # English Zone production Rust. Stems are canonical Latin spellings that are a
 # single word of at least five characters, excluding the product name `proba`.

@@ -361,8 +361,8 @@ fn register_form(
                 HirBinOp::GtEq => "≽",
                 HirBinOp::ApproxEq => "≅",
                 HirBinOp::ApproxNotEq => "≇",
-                HirBinOp::And => "et",
-                HirBinOp::Or => "aut",
+                HirBinOp::And => "and",
+                HirBinOp::Or => "or",
                 _ => return None,
             };
             let (left, right) = (
@@ -393,7 +393,7 @@ fn register_form(
             }
         }
         HirExpressionKind::Unary(op @ (HirUnOp::Neg | HirUnOp::Not), operand) => {
-            let spelling = if *op == HirUnOp::Neg { "-" } else { "non" };
+            let spelling = if *op == HirUnOp::Neg { "-" } else { "not" };
             register_family(types, operand.ty)
                 .map(|family| (family, spelling.to_owned(), Operands::Single))
         }
@@ -570,7 +570,7 @@ fn plain_lift_label(
             tensor_element(types, operand.ty)?;
             match op {
                 HirUnOp::Neg => tensor("-".to_owned()),
-                HirUnOp::Not => tensor("non".to_owned()),
+                HirUnOp::Not => tensor("not".to_owned()),
                 HirUnOp::BitNot => None,
             }
         }
@@ -617,9 +617,9 @@ fn binary_label(
         HirBinOp::Gt => ">",
         HirBinOp::LtEq => "≼",
         HirBinOp::GtEq => "≽",
-        HirBinOp::And => "et",
-        HirBinOp::Or => "aut",
-        HirBinOp::Coalesce => "vel",
+        HirBinOp::And => "and",
+        HirBinOp::Or => "or",
+        HirBinOp::Coalesce => "coalesce",
         HirBinOp::Hadamard => "⊙",
         HirBinOp::HadamardDiv => "⊘",
         _ => return None,
