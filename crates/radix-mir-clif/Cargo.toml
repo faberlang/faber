@@ -25,6 +25,7 @@ radix-runtime-contract = { path = "../radix-runtime-contract" }
 radix-types = { path = "../radix-types" }
 
 [dev-dependencies]
+radix-mir-interpreter = { path = "../radix-mir-interpreter" }
 radix-mir-values = { path = "../radix-mir-values" }
 tempfile = "3"
 

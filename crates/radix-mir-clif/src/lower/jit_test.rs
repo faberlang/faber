@@ -2866,6 +2866,53 @@ fn scalar_math_and_exp_log_call_libm_directly_and_match_the_runtime_bit_for_bit(
     }
 }
 
+struct NonNativeParityHost;
+
+impl radix_mir_values::Host for NonNativeParityHost {
+    fn scribe(
+        &mut self,
+        _: radix_mir::MirDiagnosticKind,
+        _: &str,
+    ) -> Result<(), radix_mir_values::RunnerError> {
+        Ok(())
+    }
+    fn read_line(&mut self) -> Result<Option<String>, radix_mir_values::RunnerError> {
+        Ok(None)
+    }
+    fn abort(&mut self, reason: &str) -> ! {
+        panic!("runner abort: {reason}")
+    }
+    fn provider(
+        &mut self,
+        _: &radix_mir::MirProvider,
+    ) -> Result<radix_mir_values::Value, radix_mir_values::RunnerError> {
+        Err(radix_mir_values::RunnerError::unsupported(
+            Span::default(),
+            "provider",
+        ))
+    }
+    fn exit(&mut self, code: i32) -> ! {
+        panic!("runner exit: {code}")
+    }
+}
+
+fn run_non_native_in_interpreter(
+    types: &TypeTable,
+    interner: &Interner,
+    program: &MirProgram,
+) -> radix_mir_interpreter::RunnerRunOutcome {
+    let mut context = radix_mir::MirValidationContext::new(types);
+    context.interner = radix_mir::MirInterner::Borrowed(interner);
+    let validated =
+        radix_mir::ValidatedMir::new(program.clone(), context).expect("parity MIR validates");
+    radix_mir_interpreter::run_function_with_stats(
+        &validated,
+        MirFunctionId(0),
+        &mut NonNativeParityHost,
+    )
+    .expect("interpreter setup")
+}
+
 /// A non-native integer cell program: a whole-word constant lands in the cell
 /// through a checked store site of `kind` and the cell is the entry result.
 fn non_native_store_program(
@@ -2940,7 +2987,7 @@ fn run_non_native_store_image(
     structs: &crate::StructMeta,
     program: &MirProgram,
 ) -> [i64; 2] {
-    run_non_native_arithmetic_image(types, interner, structs, program, false)
+    run_non_native_arithmetic_image(types, interner, structs, program, false, false)
 }
 
 fn run_non_native_arithmetic_image(
@@ -2949,6 +2996,7 @@ fn run_non_native_arithmetic_image(
     structs: &crate::StructMeta,
     program: &MirProgram,
     trap_probe: bool,
+    message_probe: bool,
 ) -> [i64; 2] {
     let symbols = [
         (
@@ -2963,7 +3011,14 @@ fn run_non_native_arithmetic_image(
             crate::abi::CALL_LEAVE.name,
             call_boundary_value as *const u8,
         ),
-        (crate::abi::TRAP.name, trap_value as *const u8),
+        (
+            crate::abi::TRAP.name,
+            if message_probe {
+                non_native_message_trap_probe as *const u8
+            } else {
+                trap_value as *const u8
+            },
+        ),
         (
             crate::abi::TRAP_STORE.name,
             if trap_probe {
@@ -3429,6 +3484,13 @@ fn non_native_modular_operations_match_runner_value_semantics() {
                 [crate::abi::TAG_INT, expected],
                 "{width:?} {lhs} {op:?} {rhs}"
             );
+            let outcome = run_non_native_in_interpreter(&types, &interner, &program);
+            assert_eq!(outcome.result, Ok(()), "{width:?} {lhs} {op:?} {rhs}");
+            assert_eq!(
+                outcome.return_value,
+                Some(Value::Int(expected)),
+                "{width:?} {lhs} {op:?} {rhs}"
+            );
         }
         for (op, operand) in [
             (MirUnOp::Neg, min),
@@ -3468,6 +3530,13 @@ fn non_native_modular_operations_match_runner_value_semantics() {
             assert_eq!(
                 run_non_native_store_image(&types, &interner, &structs, &program),
                 [crate::abi::TAG_INT, expected],
+                "{width:?} {op:?} {operand}"
+            );
+            let outcome = run_non_native_in_interpreter(&types, &interner, &program);
+            assert_eq!(outcome.result, Ok(()), "{width:?} {op:?} {operand}");
+            assert_eq!(
+                outcome.return_value,
+                Some(Value::Int(expected)),
                 "{width:?} {op:?} {operand}"
             );
         }
@@ -3512,6 +3581,193 @@ fn non_native_arithmetic_program(
     program
 }
 
+unsafe extern "C" fn non_native_message_trap_probe(
+    _arena: *mut std::ffi::c_void,
+    message: *const u8,
+    length: i64,
+) {
+    use std::io::Write;
+    let bytes = unsafe { std::slice::from_raw_parts(message, usize::try_from(length).unwrap()) };
+    let mut stdout = std::io::stdout().lock();
+    writeln!(stdout, "trap={}", String::from_utf8_lossy(bytes)).unwrap();
+    stdout.flush().unwrap();
+    std::process::exit(88);
+}
+
+#[test]
+fn non_native_division_by_zero_failure_parity() {
+    const CHILD: &str = "FABER_CLIF_DIV_ZERO_CASE";
+    let cases = [
+        (false, MirBinOp::Div),
+        (false, MirBinOp::Mod),
+        (true, MirBinOp::Div),
+        (true, MirBinOp::Mod),
+    ];
+    let run_case = |index: usize| {
+        let (modular, op) = cases[index];
+        let mut types = TypeTable::new();
+        let mut interner = Interner::new();
+        let slot = interner.intern("cell");
+        let width = NumericWidth::SignedBits(7);
+        let cell = MirType::semantic(types.intern(radix_types::Type::ModularWord(width)));
+        let number = MirType::semantic(types.primitive(Primitive::Int));
+        let mut program = non_native_arithmetic_program(cell, number, slot, op, 1, 0);
+        if modular {
+            program =
+                non_native_store_program(cell, cell, 0, slot, radix_hir::HirStoreKind::Declaration);
+            program.functions[0].blocks[0].statements = vec![MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace::temp(MirTempId(0)),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        kind: MirValueKind::Binary {
+                            op,
+                            lhs: MirOperand::Constant(MirConstant::Int(1)),
+                            rhs: MirOperand::Constant(MirConstant::Int(0)),
+                        },
+                        ty: cell,
+                        span: Span::default(),
+                    },
+                },
+                span: Span::default(),
+            }];
+            program.functions[0].blocks[0].terminator.kind =
+                MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0))));
+        }
+        (types, interner, program)
+    };
+    if let Ok(index) = std::env::var(CHILD) {
+        let (types, interner, program) = run_case(index.parse().unwrap());
+        run_non_native_arithmetic_image(
+            &types,
+            &interner,
+            &crate::StructMeta::default(),
+            &program,
+            false,
+            true,
+        );
+        panic!("zero divisor returned");
+    }
+    let name = format!(
+        "{}::non_native_division_by_zero_failure_parity",
+        module_path!()
+            .split_once("::")
+            .map_or(module_path!(), |(_, path)| path)
+    );
+    for (index, (modular, _)) in cases.iter().enumerate() {
+        let (types, interner, program) = run_case(index);
+        let outcome = run_non_native_in_interpreter(&types, &interner, &program);
+        let errors = outcome.result.expect_err("interpreter division by zero");
+        assert_eq!(errors.len(), 1);
+        let (issue, message) = if *modular {
+            (
+                "modular_division_by_zero",
+                radix_runtime_contract::trap::text::MODULUS_DIVISION_FAILED,
+            )
+        } else {
+            (
+                "runner_numerus_division_failed",
+                radix_runtime_contract::trap::text::NUMERUS_DIVISION_FAILED,
+            )
+        };
+        assert_eq!(errors[0].issue, issue);
+        let child = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg(&name)
+            .arg("--nocapture")
+            .env(CHILD, index.to_string())
+            .output()
+            .unwrap();
+        assert_eq!(child.status.code(), Some(88), "{:?}", child);
+        assert!(
+            String::from_utf8_lossy(&child.stdout)
+                .lines()
+                .any(|line| line == format!("trap={message}"))
+        );
+    }
+}
+
+#[test]
+fn non_native_policy_arithmetic_matches_interpreter() {
+    let structs = crate::StructMeta::default();
+    for width in [
+        NumericWidth::UnsignedBits(1),
+        NumericWidth::SignedBits(2),
+        NumericWidth::SignedBits(7),
+        NumericWidth::UnsignedBits(9),
+        NumericWidth::SignedBits(17),
+        NumericWidth::UnsignedBits(33),
+        NumericWidth::SignedBits(63),
+        NumericWidth::UnsignedBits(63),
+        NumericWidth::I8,
+        NumericWidth::U8,
+    ] {
+        for policy in 0..3 {
+            let mut types = TypeTable::new();
+            let mut interner = Interner::new();
+            let slot = interner.intern("cell");
+            let cell = MirType::semantic(match policy {
+                0 => types.intern(radix_types::Type::ModularWord(width)),
+                1 => types.intern(radix_types::Type::SaturatingWord(width)),
+                _ => types.sized_numeric(Primitive::Int, width),
+            });
+            let number = MirType::semantic(types.primitive(Primitive::Int));
+            let (min, max) = radix_mir_values::value::int_width_range(width);
+            for (op, lhs, rhs) in [
+                (MirBinOp::Add, 0, 1),
+                (MirBinOp::Sub, 1, 1),
+                (MirBinOp::Mul, 1, 1),
+                (MirBinOp::Div, 1, 1),
+                (MirBinOp::Mod, 1, 1),
+                (MirBinOp::Shl, 1, 0),
+                (MirBinOp::Shr, 1, 1),
+                (MirBinOp::BitAnd, 1, 0),
+                (MirBinOp::BitOr, 0, 1),
+                (MirBinOp::BitXor, 1, 1),
+                (MirBinOp::Add, max as i64, 1),
+                (MirBinOp::Sub, min as i64, 1),
+                (MirBinOp::Mul, max as i64, 2),
+                (MirBinOp::Add, -1, 0),
+            ] {
+                let exact = match op {
+                    MirBinOp::Add => Some(i128::from(lhs) + i128::from(rhs)),
+                    MirBinOp::Sub => Some(i128::from(lhs) - i128::from(rhs)),
+                    MirBinOp::Mul => Some(i128::from(lhs) * i128::from(rhs)),
+                    _ => None,
+                };
+                // Out-of-range checked stores terminate in the JIT; the subprocess test below
+                // checks representative failures. Never execute them in this process.
+                if policy == 2 && exact.is_some_and(|value| !(min..=max).contains(&value)) {
+                    continue;
+                }
+                let program = non_native_arithmetic_program(cell, number, slot, op, lhs, rhs);
+                let outcome = run_non_native_in_interpreter(&types, &interner, &program);
+                assert_eq!(outcome.result, Ok(()), "{width:?} policy={policy} {op:?}");
+                let expected = match outcome.return_value {
+                    Some(radix_mir_values::Value::Int(value)) => value,
+                    Some(radix_mir_values::Value::UInt(value)) => value as i64,
+                    other => panic!("unexpected interpreter value: {other:?}"),
+                };
+                if policy == 1
+                    && let Some(exact) = exact
+                {
+                    assert_eq!(
+                        outcome.return_value,
+                        Some(radix_mir_values::value::saturating_word_result(
+                            exact, width
+                        ))
+                    );
+                }
+                assert_eq!(
+                    run_non_native_store_image(&types, &interner, &structs, &program),
+                    [crate::abi::TAG_INT, expected],
+                    "{width:?} policy={policy} {op:?}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn non_native_saturating_and_trapping_arithmetic() {
     let structs = crate::StructMeta::default();
@@ -3551,6 +3807,13 @@ fn non_native_saturating_and_trapping_arithmetic() {
                     [crate::abi::TAG_INT, expected],
                     "{width:?} saturating={saturating}"
                 );
+                let outcome = run_non_native_in_interpreter(&types, &interner, &program);
+                assert_eq!(outcome.result, Ok(()), "{width:?} {op:?}");
+                assert_eq!(
+                    outcome.return_value,
+                    Some(radix_mir_values::Value::Int(expected)),
+                    "{width:?} {op:?}"
+                );
             }
             if saturating {
                 for (op, lhs, rhs, expected) in [
@@ -3564,6 +3827,13 @@ fn non_native_saturating_and_trapping_arithmetic() {
                         run_non_native_store_image(&types, &interner, &structs, &program),
                         [crate::abi::TAG_INT, expected],
                         "{width:?} saturating overflow"
+                    );
+                    let outcome = run_non_native_in_interpreter(&types, &interner, &program);
+                    assert_eq!(outcome.result, Ok(()), "{width:?} {op:?}");
+                    assert_eq!(
+                        outcome.return_value,
+                        Some(radix_mir_values::Value::Int(expected)),
+                        "{width:?} {op:?}"
                     );
                 }
             }
@@ -3605,7 +3875,8 @@ fn non_native_trapping_arithmetic_overflow_reports_identity() {
         let number = MirType::semantic(types.primitive(Primitive::Int));
         let program = non_native_arithmetic_program(cell, number, slot, op, lhs, rhs);
         let structs = crate::StructMeta::default();
-        let result = run_non_native_arithmetic_image(&types, &interner, &structs, &program, true);
+        let result =
+            run_non_native_arithmetic_image(&types, &interner, &structs, &program, true, false);
         panic!("overflow must trap, returned {result:?}");
     }
     let name = format!(
@@ -3642,6 +3913,21 @@ fn non_native_trapping_arithmetic_overflow_reports_identity() {
             NumericWidth::UnsignedBits(bits) => (format!("u{bits}"), 1),
             _ => unreachable!(),
         };
+        let mut types = TypeTable::new();
+        let mut interner = Interner::new();
+        let slot = interner.intern("cell");
+        let cell = MirType::semantic(types.sized_numeric(Primitive::Int, width));
+        let number = MirType::semantic(types.primitive(Primitive::Int));
+        let program = non_native_arithmetic_program(cell, number, slot, op, lhs as i64, rhs as i64);
+        let outcome = run_non_native_in_interpreter(&types, &interner, &program);
+        let errors = outcome.result.expect_err("interpreter store must trap");
+        assert_eq!(errors.len(), 1);
+        let error = &errors[0];
+        assert_eq!(error.issue, "implicit_store_out_of_range");
+        assert_eq!(error.arg("value"), Some(value.to_string().as_str()));
+        assert_eq!(error.arg("type"), Some(prefix.as_str()));
+        assert_eq!(error.arg("store"), Some("declaration"));
+        assert_eq!(error.arg("slot"), Some("cell"));
         let expected = format!(
             "trap_store value={value} unsigned={unsigned} suffix= does not fit in `{prefix}` (declaration of `cell`)"
         );
@@ -4138,6 +4424,14 @@ fn non_native_float_conversions_truncate_into_the_exact_width() {
             bits, expected,
             "{width:?} trunc({value}) exact-width conversion"
         );
+        let outcome = run_non_native_in_interpreter(&types, &interner, &program);
+        assert_eq!(outcome.result, Ok(()), "{width:?} trunc({value})");
+        let actual = match outcome.return_value {
+            Some(radix_mir_values::Value::Int(value)) => value,
+            Some(radix_mir_values::Value::UInt(value)) => value as i64,
+            other => panic!("unexpected interpreter value: {other:?}"),
+        };
+        assert_eq!(actual, expected, "{width:?} trunc({value})");
     }
 }
 
