@@ -199,6 +199,63 @@ fn valor_conversio_cases_pass_on_clif_jit() {
     }
 }
 
+/// The optional-reassignment regression: a `mut` optional reassigned present → null → present must
+/// parse and run on the Cranelift JIT, and its coalesce fallback must print exactly on the null
+/// leg (the golden stdout pins that). The composite struct and scalar paths are covered here; the
+/// tensor composite still refuses at MIR lowering (a tensor literal ascribed into an optional
+/// return), so it stays out of this passing list.
+#[cfg(feature = "mir-clif")]
+#[test]
+fn optional_reassignment_cases_pass_on_clif_jit() {
+    let suite = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/behavior/optional");
+    for case in [
+        "composite-struct-present-absent-fallback",
+        "scalar-reassignment-fallback",
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+            .args(["corpus", "--target", "clif-jit"])
+            .arg(suite.join(case).join("main.fab"))
+            .output()
+            .expect("run optional reassignment case");
+        assert!(
+            output.status.success(),
+            "{case}: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        let rows = records(&output.stdout);
+        assert_eq!(
+            rows[0]["status"],
+            "pass",
+            "{case}: {}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+/// The old spelling stays retired: an optional reassignment declared with `var` is refused at
+/// parse with E0324 rather than accepted, so re-presenting it after null cannot slip through.
+#[cfg(feature = "mir-clif")]
+#[test]
+fn optional_reassignment_var_is_refused_with_e0324_on_clif_jit() {
+    let case = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/behavior/optional/var-reassignment-retired/main.fab");
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["corpus", "--target", "clif-jit"])
+        .arg(&case)
+        .output()
+        .expect("run retired var case");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "a judged refusal exits zero: {stdout}"
+    );
+    let rows = records(&output.stdout);
+    assert_eq!(rows[0]["status"], "refused", "{stdout}");
+    let reason = rows[0]["reason"].as_str().unwrap_or("");
+    assert!(reason.starts_with("E0324"), "{stdout}");
+}
+
 /// The edge-swift regression (#7769): this declaration-only check-only case once reached the
 /// swift driver entry-less and died on the no-entry trap (exit 70). It now carries an entry, so
 /// the swift route must pass as the program's own run — never through the library-shaped lower
