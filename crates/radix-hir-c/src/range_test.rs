@@ -540,6 +540,12 @@ fn lockstep_dynamic_direct_ranges_walk_to_shortest_from_source() {
 }
 
 #[test]
+fn lockstep_dynamic_first_range_exhausts_before_descending_companion() {
+    let source = "fn walk(int n) {\n for exclusive n with 3 … 1 let a with b { print a, b }\n}\nmain { walk(2)\n walk(-1) }";
+    assert_eq!(run_c(source), "0 3\n1 2\n");
+}
+
+#[test]
 fn lockstep_dynamic_direct_ranges_evaluate_bounds_once_in_order() {
     let source = "fn first() → int { print 10\n return 2 }\nfn second() → int { print 20\n return 3 }\nmain {\n for exclusive first() with exclusive second() let a with b { print a, b }\n}";
     assert_eq!(run_c(source), "10\n20\n0 0\n1 1\n");
@@ -825,13 +831,14 @@ fn lockstep_range_and_list_companions_follow_authored_order() {
     );
     let result = crate::test_support::compile_c("mixed-lockstep.fab", &reverse);
     assert!(result.output.is_none());
-    assert!(result.diagnostics.iter().any(|diagnostic| {
-        diagnostic.code == Some("SEM008")
-            && diagnostic
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "itera_lockstep_mixed_source_modes")
-    }));
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == Some("E0650") }),
+        "{:?}",
+        result.diagnostics
+    );
 }
 
 /// `continue` and `break` inside a range lockstep walk target the walk.
