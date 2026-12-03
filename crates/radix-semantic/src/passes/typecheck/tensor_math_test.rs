@@ -1,8 +1,8 @@
 //! K5 (gpu-reset rule 15): the built-in scalar math functions lift over a
 //! tensor; a user function does not.
 //!
-//! Registry-driven: the lifted set is `MirMathFunction::ALL` by canonical Latin
-//! name. Element typing follows the scalar function: `absolutum` takes any
+//! Registry-driven: the lifted set is `MirMathFunction::ALL` by canonical
+//! catalog key. Element typing follows the scalar function: `abs` takes any
 //! numeric element and range-types an integer element to the smallest holder
 //! of `|x|`; every other member takes float elements only.
 
@@ -160,12 +160,12 @@ fn fma_rejects_integer_tensors_vectors_and_matrices() {
 
 #[test]
 fn absolute_takes_integer_elements_and_range_types_them() {
-    // Scalar `absolutum` of an `i8` is a `u8` (the range rule); the tensor
+    // Scalar `abs` of an `i8` is a `u8` (the range rule); the tensor
     // lift is "the scalar operation per element", so the element follows.
     accepts("functio lifted(tensor<i8, [3]> x) → tensor<u8, [3]> {\n    redde x.abs()\n}");
     accepts("functio lifted(tensor<u8, [3]> x) → tensor<u8, [3]> {\n    redde x.abs()\n}");
     // Under ruling Q-X3 (2026-10-15, need) the i8 return slot
-    // accepts the tensor<u8,[3]> absolutum as a checked u8→i8 element
+    // accepts the tensor<u8,[3]> abs as a checked u8→i8 element
     // narrowing (run-time trap for |x| > 127).
     accepts("functio lifted(tensor<i8, [3]> x) → tensor<i8, [3]> {\n    redde x.abs()\n}");
     // Q-X3 narrows only same-family integer elements, so a float-element
@@ -173,7 +173,7 @@ fn absolute_takes_integer_elements_and_range_types_them() {
     assert!(
         !errors_of("functio lifted(tensor<i8, [3]> x) → tensor<f32, [3]> {\n    redde x.abs()\n}")
             .is_empty(),
-        "an i8 tensor's absolutum is not a float tensor"
+        "an i8 tensor's abs is not a float tensor"
     );
 }
 

@@ -55,7 +55,7 @@ fn no_tensor_row_lowers_to_an_unlisted_math_function() {
 }
 
 #[test]
-fn only_absolutum_takes_integer_elements() {
+fn only_abs_takes_integer_elements() {
     let float_only: Vec<_> = MirMathFunction::ALL
         .into_iter()
         .filter(|function| function.float_only())
@@ -67,7 +67,7 @@ fn only_absolutum_takes_integer_elements() {
 
 #[test]
 fn every_scalar_function_has_one_fractus_row_and_no_integer_row() {
-    // Scalar `absolutum` is the numeric `Absolute` row; the other seven are
+    // Scalar `abs` is the numeric `Absolute` row; the other seven are
     // float-only rows, so an integer receiver has no such method.
     for function in MirMathFunction::SCALAR {
         let entry = lookup_method(IntrinsicReceiver::Float, function.latin_name(), 0)

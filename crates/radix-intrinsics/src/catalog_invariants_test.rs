@@ -369,9 +369,8 @@ fn cumulata_is_a_lista_scan_row() {
 }
 
 #[test]
-fn radix_cubica_rows_resolve() {
-    let scalar =
-        lookup_method(IntrinsicReceiver::Float, "cbrt", 0).expect("fractus radix_cubica row");
+fn cbrt_rows_resolve() {
+    let scalar = lookup_method(IntrinsicReceiver::Float, "cbrt", 0).expect("fractus cbrt row");
     assert_eq!(scalar.return_kind, IntrinsicReturnKind::SameAsReceiver);
     assert!(scalar.params.is_empty() && scalar.generic.is_empty());
     assert_eq!(
@@ -379,8 +378,7 @@ fn radix_cubica_rows_resolve() {
         IntrinsicMirKind::Collection(MirCollectionOp::ScalarMath(MirMathFunction::Cbrt))
     );
 
-    let tensor =
-        lookup_method(IntrinsicReceiver::Tensor, "cbrt", 0).expect("tensor radix_cubica row");
+    let tensor = lookup_method(IntrinsicReceiver::Tensor, "cbrt", 0).expect("tensor cbrt row");
     assert_eq!(tensor.return_kind, IntrinsicReturnKind::SameAsReceiver);
     assert!(tensor.params.is_empty() && tensor.generic.is_empty());
     assert_eq!(
@@ -390,7 +388,7 @@ fn radix_cubica_rows_resolve() {
 
     assert!(
         lookup_method(IntrinsicReceiver::Float, "cbrt", 1).is_none(),
-        "radix_cubica takes no arguments"
+        "cbrt takes no arguments"
     );
 }
 
@@ -818,8 +816,8 @@ fn air_ratchet_rows_are_absent_from_the_tensor_catalog() {
         // LSR-W0: index twins own Lista rows only; Tensor arg-index methods remain absent.
         "argmaxima",
         "argminima",
-        // K5 armed `exponentia`, `logarithmus` and `radix` as Tensor rows
-        // (the lifted math functions); they left this list with that unit.
+        // K5 armed `exp`, `ln` and `sqrt` as Tensor rows (the lifted math
+        // functions); they left this list with that unit.
         // `activatio_tanh` stays here after the AIR-lane spelling retired to
         // canonical `tanh`: the stale alias must keep having no Tensor row,
         // while the canonical row is pinned separately below.

@@ -1,7 +1,7 @@
 //! Vector and matrix lane-lift typing: the cataloged unary scalar math
 //! functions lift over a vector lane by lane and over a matrix cell by cell,
 //! under the same element rules as the tensor lift. Registry-driven: the lifted
-//! set is `MirMathFunction::ALL` by canonical Latin name; `absolutum` takes any
+//! set is `MirMathFunction::ALL` by canonical catalog key; `abs` takes any
 //! numeric element (with the host range rule refining an integer element) and
 //! every other member takes floats.
 
@@ -52,7 +52,7 @@ fn float_only_functions_reject_integer_lanes() {
 
 #[test]
 fn absolute_takes_integer_lanes_and_range_types_them() {
-    // The host range rule gives `absolutum` the same element refinement the
+    // The host range rule gives `abs` the same element refinement the
     // tensor lift has: an `i8` vector's lanes hold `|x|` in `u8`.
     accepts(
         "functio lifted(vector<i8, magnitudo 3> x) → vector<u8, magnitudo 3> {\n    redde x.abs()\n}",
@@ -100,7 +100,7 @@ fn float_only_functions_reject_integer_matrix_cells() {
 
 #[test]
 fn absolute_takes_integer_matrix_cells_and_range_types_them() {
-    // The host range rule gives `absolutum` the same element refinement the
+    // The host range rule gives `abs` the same element refinement the
     // tensor lift has: an `i8` matrix's cells hold `|x|` in `u8`.
     accepts("functio lifted(matrix<i8, [2, 2]> x) → matrix<u8, [2, 2]> {\n    redde x.abs()\n}");
     rejects_with_id(

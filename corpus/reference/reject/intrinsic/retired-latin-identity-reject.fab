@@ -23,7 +23,7 @@ check_only = true
 # What this teaches:
 #   • The 2026-11-25 ruling renamed the lifted math family with a clean break:
 #     `sqrt`, `cbrt`, `exp`, `ln`, `log10`, `abs`
-#   • `.exponentia()` names no method any more, so it is `SEM004 unknown_method`
+#   • `.exponentia()` names no method any more, so it is `E0547 unknown_method`
 #   • The fix is the standard name: `x.exp()`
 #
 # See also: standard-names-la, math-word-la, fractus

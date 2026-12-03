@@ -177,8 +177,8 @@ fn float_receiver_prefers_float_only_rounding_rows() {
     assert_eq!(round.receiver, IntrinsicReceiver::Float);
     assert_eq!(mir_collection_op(round), Some(MirCollectionOp::Round));
 
-    let absolutum = lookup_method_for_type(receiver, "abs", 0).expect("shared numeric absolutum");
-    assert_eq!(absolutum.receiver, IntrinsicReceiver::Numeric);
+    let abs = lookup_method_for_type(receiver, "abs", 0).expect("shared numeric abs");
+    assert_eq!(abs.receiver, IntrinsicReceiver::Numeric);
 
     let gelu = lookup_method_for_type(receiver, "gelu", 0).expect("fractus gelu");
     assert_eq!(gelu.receiver, IntrinsicReceiver::Float);
