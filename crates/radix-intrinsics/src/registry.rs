@@ -504,7 +504,7 @@ pub enum IntrinsicMirKind {
     CodegenOnly,
     /// A tensor edge-policy operation requiring a resolved policy payload during MIR lowering.
     TensorEdgePolicy,
-    /// A scalar complex operation (`conj`, `abs`, `exp`, `ln`, `sqrt`, `sin`, `cos`).
+    /// A scalar complex operation (`conj`, `abs`, `norm`, `exp`, `ln`, `sqrt`, `sin`, `cos`).
     Complex(MirComplexOp),
 }
 
@@ -2567,6 +2567,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     // complex
     intrinsic!(Complex, "conj", 0, &[], SameAsReceiver, complex Conj),
     intrinsic!(Complex, "abs", 0, &[], Inner, complex Abs),
+    intrinsic!(Complex, "norm", 0, &[], Inner, complex Abs),
     intrinsic!(Complex, "exp", 0, &[], SameAsReceiver, complex Exp),
     intrinsic!(Complex, "ln", 0, &[], SameAsReceiver, complex Ln),
     intrinsic!(Complex, "sqrt", 0, &[], SameAsReceiver, complex Sqrt),

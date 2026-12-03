@@ -39,6 +39,22 @@ fn char_classification_receiver_is_isolated_and_methods_are_zero_arity_booleans(
     }
 }
 
+#[test]
+fn complex_norm_aliases_abs_with_component_return_type() {
+    let abs_entry = lookup_method(IntrinsicReceiver::Complex, "abs", 0).expect("complex abs");
+    let norm_entry = lookup_method(IntrinsicReceiver::Complex, "norm", 0).expect("complex norm");
+    assert_eq!(norm_entry.return_kind, IntrinsicReturnKind::Inner);
+    assert_eq!(
+        super::mir_complex_op(norm_entry),
+        Some(radix_types::MirComplexOp::Abs)
+    );
+    assert_eq!(
+        super::mir_complex_op(norm_entry),
+        super::mir_complex_op(abs_entry)
+    );
+    assert!(lookup_method(IntrinsicReceiver::Complex, "norm", 1).is_none());
+}
+
 /// The canceled `list.prefill` / `lista.praeimple` constructor must stay absent
 /// from the value-method catalog: it never became a method row and must not
 /// resurface as one after the scaffolding removal.

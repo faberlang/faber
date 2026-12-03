@@ -138,7 +138,7 @@ impl FunctionBuilder<'_> {
         Some(self.runtime_call_value(MirIntrinsic::Atomic(op), lowered_args, ty, expr.span))
     }
 
-    /// Lower `complex<T>` methods (`conj`, `abs`, `exp`, `ln`, `sqrt`, `sin`, `cos`) to `MirIntrinsic::Complex`.
+    /// Lower `complex<T>` methods (`conj`, `abs`, `norm`, `exp`, `ln`, `sqrt`, `sin`, `cos`) to `MirIntrinsic::Complex`.
     pub(super) fn lower_complex_method(
         &mut self,
         receiver: &HirExpression,

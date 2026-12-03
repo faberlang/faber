@@ -581,3 +581,54 @@ main {
         ]
     );
 }
+
+#[test]
+fn scalar_complex_norm_prints_its_declared_stdout() {
+    let source = include_str!("../../../../corpus/behavior/complex/scalar-norm/main.fab");
+    let (body, oracle) = source
+        .split_once("+++ faber\n")
+        .and_then(|(_, rest)| rest.split_once("\n+++ text stdout\n"))
+        .expect("scalar-norm case declares its Faber source and stdout");
+    let printed = with_lowered_case_allow_empty(body, "en", |validated| {
+        let abs_calls = validated
+            .program()
+            .functions
+            .iter()
+            .flat_map(|f| f.blocks.iter())
+            .flat_map(|b| b.statements.iter())
+            .filter(|stmt| {
+                matches!(
+                    &stmt.kind,
+                    radix_mir::MirStatementKind::RuntimeCall { call, .. }
+                        if matches!(
+                            call.intrinsic,
+                            radix_mir::MirIntrinsic::Complex(radix_types::MirComplexOp::Abs)
+                        )
+                )
+            })
+            .count();
+        assert!(
+            abs_calls >= 12,
+            "expected .norm() and .abs() calls to lower to MirComplexOp::Abs, got {abs_calls}"
+        );
+        let mut host = radix_mir_interpreter::BufferHost::default();
+        radix_mir_interpreter::run_entry(validated, &mut host)
+            .unwrap_or_else(|errors| panic!("scalar-norm case failed: {errors:?}"));
+        host.stdout_lines
+    });
+    // `with_lowered_case_allow_empty` passes `DisplayTokens::latin()` to MIR lowering.
+    let expected_latin_bools = oracle.replace("true", "verum");
+    assert_eq!(format!("{}\n", printed.join("\n")), expected_latin_bools);
+
+    let la_printed = with_lowered_case_allow_empty(
+        "incipit {\n    sit cf32 z ← cf32 { re ← 3.0, im ← 4.0 }\n    sit f32 n ← z.norm()\n    nota n ≡ z.abs()\n    nota n\n}\n",
+        "la",
+        |validated| {
+            let mut host = radix_mir_interpreter::BufferHost::default();
+            radix_mir_interpreter::run_entry(validated, &mut host)
+                .unwrap_or_else(|errors| panic!("latin scalar-norm failed: {errors:?}"));
+            host.stdout_lines
+        },
+    );
+    assert_eq!(la_printed, ["verum", "5.0"]);
+}

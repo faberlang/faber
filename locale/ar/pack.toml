@@ -7476,7 +7476,7 @@ applica = "طبق"
 dot = "dot"
 cross = "cross"
 normalize = "normalize"
-# Q-X1: the tensor rank and the Euclidean norm (tensor and vector) are named methods; `longitudo` is the element count.
+# Q-X1: the tensor rank and the Euclidean norm (tensor, vector, and complex) are named methods; `longitudo` is the element count.
 rank = "rank"
 norm = "norm"
 swizzle = "swizzle"
