@@ -51,13 +51,24 @@ pub fn check(hir: &HirModule, types: &TypeTable) -> Vec<SemanticError> {
 
 /// Replace hard diagnostics contained by refused spans, then append `refusals`.
 ///
+/// Aggregate-source refusals take precedence over containing ledger refusals.
 /// Both vectors must describe the same source coordinate space; callers normally
 /// obtain `refusals` from `check`. Containment includes equal boundaries and does
-/// not inspect diagnostic kind, issue, or causal relationship. Warnings and hard
+/// otherwise does not inspect diagnostic kind, issue, or causal relationship. Warnings and hard
 /// errors only partially overlapping a refusal survive. Retained diagnostics and
 /// appended refusals each keep their original relative order; the combined list
 /// is not sorted or deduplicated. Empty refusals leave `diagnostics` unchanged.
-pub fn replace_cascades(diagnostics: &mut Vec<SemanticError>, refusals: Vec<SemanticError>) {
+pub fn replace_cascades(diagnostics: &mut Vec<SemanticError>, mut refusals: Vec<SemanticError>) {
+    // The typechecker's aggregate source refusal owns an invalid ascription,
+    // even when the ledger gate would otherwise claim its enclosing initializer.
+    refusals.retain(|refusal| {
+        !diagnostics.iter().any(|diagnostic| {
+            diagnostic.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::VerteSourceNotConstructor)
+                && diagnostic.span.start >= refusal.span.start
+                && diagnostic.span.end <= refusal.span.end
+        })
+    });
     if refusals.is_empty() {
         return;
     }

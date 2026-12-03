@@ -59,3 +59,31 @@ fn ledger_literal_map_to_ledger_stays_a_mismatch() {
         DiagnosticId::InitializerAnnotationMismatch,
     );
 }
+
+#[test]
+fn ledger_ascription_source_diagnostic_takes_precedence() {
+    for source in [
+        "incipit { sit lista<numerus> xs ← [1] sit _ ys ← xs ∷ tabulae<textus, numerus> }",
+        "incipit { sit lista<numerus> xs ← [1] sit tabulae<textus, numerus> ys ← xs ∷ tabulae<textus, numerus> }",
+    ] {
+        let result = compile(source);
+        let errors: Vec<_> = result
+            .diagnostics
+            .iter()
+            .filter(|d| d.is_error())
+            .map(|d| d.diagnostic_id)
+            .collect();
+        assert_eq!(
+            errors,
+            vec![Some(DiagnosticId::VerteSourceNotConstructor)],
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn ledger_ascription_valid_source_still_refused_by_gate() {
+    let result =
+        compile("functio f(tabulae<textus, numerus> x) { sit _ y ← x ∷ tabulae<textus, numerus> }");
+    rejects_with_id(&result, DiagnosticId::LedgerOperationNotImplemented);
+}
