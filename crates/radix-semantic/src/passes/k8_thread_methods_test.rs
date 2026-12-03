@@ -625,6 +625,58 @@ functio k(varia tensor<i32, [4]> grid) → vacuum {
 // =============================================================================
 
 #[test]
+fn reduction_all_and_any_admit_boolean_sources_and_classification_terms() {
+    // The same source as
+    // `corpus/behavior/reduction/reducta-all-and-any-admit-boolean-and-classification-terms`.
+    assert_accepts_la(
+        r"
+@ nucleum
+functio omnia_vera(tensor<bivalens, [4]> signa) → bivalens {
+    redde reducta via omnia ex signa apud [i] filum lane sit v { redde v }
+}
+
+@ nucleum
+functio ulla_vera(tensor<bivalens, [4]> signa) → bivalens {
+    redde reducta via quilibet ex signa apud [i] filum lane sit v { redde v }
+}
+
+@ nucleum
+functio omnia_finita(tensor<f32, [4]> fontes) → bivalens {
+    redde reducta via omnia ex fontes apud [i] filum lane sit v { redde v.finite() }
+}
+
+@ nucleum
+functio ulla_non_finita(tensor<f32, [4]> fontes) → bivalens {
+    redde reducta via quilibet ex fontes apud [i] filum lane sit v { redde non v.finite() }
+}
+
+@ nucleum
+functio ulla_nan(tensor<f32, [4]> fontes) → bivalens {
+    redde reducta via quilibet ex fontes apud [i] filum lane sit v { redde v.nan() }
+}
+
+@ nucleum
+functio omnia_infinita(tensor<f32, [4]> fontes) → bivalens {
+    redde reducta via omnia ex fontes apud [i] filum lane sit v { redde v.infinite() }
+}
+",
+    );
+}
+
+#[test]
+fn reduction_term_keeps_refusing_a_scalar_method_that_is_not_a_classification_predicate() {
+    assert_rejects_with_id_la(
+        r"
+@ nucleum
+functio k(tensor<f32, [4]> xs) → f32 {
+    redde reducta via summa ex xs apud [i] sit v { redde v.sqrt() }
+}
+",
+        radix_diagnostics::DiagnosticId::ReductionBodyContext,
+    );
+}
+
+#[test]
 fn reduction_term_may_call_a_method_kernel_that_reads() {
     assert_accepts_la(&format!(
         r"{STENCIL}

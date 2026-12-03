@@ -2657,9 +2657,10 @@ impl ReductionBodyState {
         }
     }
 
-    /// Walk a method call: inlinable kernel methods and approved device
-    /// intrinsics are admitted; other kernels and host callables are context
-    /// errors. The receiver and arguments are then walked for effects.
+    /// Walk a method call: inlinable kernel methods, approved device
+    /// intrinsics, and scalar float classification predicates are admitted;
+    /// other kernels and host callables are context errors. The receiver and
+    /// arguments are then walked for effects.
     fn walk_method_call(
         &mut self,
         checker: &mut TypeChecker<'_>,
@@ -2676,6 +2677,7 @@ impl ReductionBodyState {
             }
         } else if !(is_allowed_device_method(checker.interner.map_or("", |i| i.resolve(method)))
             && is_device_value_type(receiver.ty.unwrap_or(checker.error_type), checker.types))
+            && !is_float_classification_method(checker, receiver, method, args.len())
         {
             context(checker, span, "host_callable");
         }
@@ -2764,6 +2766,39 @@ fn is_inlinable_method(
         .and_then(|ty| struct_def_from_type(ty, checker.types))
         .and_then(|class| checker.method_defs.get(&(class, method)))
         .is_some_and(|def| checker.inlinable_kernels.contains(def))
+}
+
+/// Test whether the call is a float classification predicate (`.finite()`, `.infinite()`,
+/// `.nan()`) on a float receiver.
+///
+/// The registry row decides admission: only a `FloatClassification` row lowers to a lane-body
+/// comparison, so the term body computes the predicate without a call. Receiver identity comes
+/// from the annotated HIR type, and the lookup peels access markers and aliases to reach the
+/// float row; a missing annotation declines instead of admitting by name.
+fn is_float_classification_method(
+    checker: &TypeChecker<'_>,
+    receiver: &HirExpression,
+    method: Symbol,
+    arg_count: usize,
+) -> bool {
+    let Some(receiver_ty) = receiver.ty else {
+        return false;
+    };
+    let Some(interner) = checker.interner else {
+        return false;
+    };
+    radix_intrinsics::lookup_method_for_type_id(
+        receiver_ty,
+        checker.types,
+        interner.resolve(method),
+        arg_count,
+    )
+    .is_some_and(|entry| {
+        matches!(
+            entry.mir_kind,
+            radix_intrinsics::IntrinsicMirKind::FloatClassification(_)
+        )
+    })
 }
 
 /// Whether `object` is a tensor or matrix, so `object[[…]]` is an element read whose
