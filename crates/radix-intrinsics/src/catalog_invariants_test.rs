@@ -113,6 +113,8 @@ fn macro_rows_keep_default_policy_unless_named() {
         (IntrinsicReceiver::Tensor, "rope", 2),
         (IntrinsicReceiver::Tensor, "rope_half", 2),
         (IntrinsicReceiver::Tensor, "softmax", 0),
+        (IntrinsicReceiver::Tensor, "attention", 3),
+        (IntrinsicReceiver::Tensor, "attention", 5),
         (IntrinsicReceiver::Tensor, "limes", 0),
         (IntrinsicReceiver::Matrix, "apud", 1),
         (IntrinsicReceiver::Matrix, "ponde", 2),
@@ -152,7 +154,7 @@ fn empty_generic_rows_reject_angle_brackets_and_declared_rows_are_explicit() {
     for entry in INTRINSICS {
         if matches!(
             entry.faber_name,
-            "formata" | "rope" | "rope_half" | "softmax" | "limes"
+            "formata" | "rope" | "rope_half" | "softmax" | "attention" | "limes"
         ) || matches!(
             (entry.receiver, entry.faber_name, entry.arg_count),
             (
@@ -1309,8 +1311,10 @@ fn shaped_compare_methods_registered_on_tensor_vector_and_matrix() {
 }
 
 #[test]
-fn staged_attention_rows_are_not_available_to_source_lookup() {
-    for (row, arity) in super::ATTENTION_ROWS.iter().zip([3, 5]) {
+fn attention_rows_are_available_to_exact_arity_source_lookup() {
+    for arity in [3, 5] {
+        let row = lookup_method(IntrinsicReceiver::Tensor, "attention", arity)
+            .unwrap_or_else(|| panic!("attention/{arity} should be registered"));
         assert_eq!(row.arg_count, arity);
         assert_eq!(row.receiver, IntrinsicReceiver::Tensor);
         assert_eq!(row.return_kind, IntrinsicReturnKind::SameAsReceiver);
@@ -1332,7 +1336,7 @@ fn staged_attention_rows_are_not_available_to_source_lookup() {
         );
         assert_eq!(
             row.generic,
-            &[CatalogGenericParam::via_words(
+            &[super::CatalogGenericParam::via_words(
                 "mask",
                 "full",
                 &["full", "causal"]
@@ -1346,7 +1350,6 @@ fn staged_attention_rows_are_not_available_to_source_lookup() {
             IntrinsicMirKind::Collection(MirCollectionOp::TensorBatchedAttention)
         );
         assert_eq!(row.value_arity_issue, None);
-        assert!(lookup_method(IntrinsicReceiver::Tensor, "attention", arity).is_none());
     }
     assert!(lookup_method(IntrinsicReceiver::Tensor, "attention", 4).is_none());
 }

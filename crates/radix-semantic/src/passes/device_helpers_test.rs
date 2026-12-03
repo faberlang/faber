@@ -26,8 +26,8 @@ fn device_methods_are_a_derived_subset_of_tensor_intrinsics() {
         .collect();
     assert_eq!(
         delta.len(),
-        8,
-        "device/tensor delta must be the 8-name exclusion set"
+        9,
+        "device/tensor delta must be the 9-name exclusion set"
     );
     assert_eq!(
         delta, excluded,
@@ -36,6 +36,8 @@ fn device_methods_are_a_derived_subset_of_tensor_intrinsics() {
     assert!(is_allowed_device_method("addita"));
     assert!(!is_allowed_device_method("maxima"));
     assert!(!is_allowed_device_method("not_a_device_method"));
+    assert!(tensor.contains("attention"));
+    assert!(!device.contains("attention"));
 }
 
 #[test]

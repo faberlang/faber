@@ -51,7 +51,8 @@ pub(crate) fn struct_def_from_type(ty: TypeId, types: &TypeTable) -> Option<DefI
 }
 
 /// Tensor methods withheld from the device-method vocabulary: the reduction/arg-reduction
-/// family and the higher-order combine family. The device set is derived from this list.
+/// family, the higher-order combine family, and attention, whose source lowering is still
+/// fail-closed. The device set is derived from this list.
 pub(crate) const DEVICE_EXCLUDED: &[radix_intrinsics::IntrinsicId] = &[
     radix_intrinsics::IntrinsicId::Max,
     radix_intrinsics::IntrinsicId::Min,
@@ -61,6 +62,7 @@ pub(crate) const DEVICE_EXCLUDED: &[radix_intrinsics::IntrinsicId] = &[
     radix_intrinsics::IntrinsicId::Cumulate,
     radix_intrinsics::IntrinsicId::Map,
     radix_intrinsics::IntrinsicId::Filter,
+    radix_intrinsics::IntrinsicId::Attention,
 ];
 
 /// Derived device-method admission set: AIR tensor intrinsics except `DEVICE_EXCLUDED`.

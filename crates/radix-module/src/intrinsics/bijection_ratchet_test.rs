@@ -342,6 +342,13 @@ fn row_override(key: &str, dtype: &Dtype) -> Option<(Option<String>, Vec<String>
         "Tensor.layer_norm/3" => (None, vec!["axis 0".into(), el.clone(), "r".into()]),
         "Tensor.layer_norm/4" => (None, vec!["axis 0".into(), el.clone(), "r".into(), "r".into()]),
         "Tensor.crux_entropia/1" => (None, vec!["r".into()]),
+        // Attention's ruled model is f32 Q [kv, qpk, rows, D] with matching
+        // f32 K/V [kv, T, D] and an explicit f32 scale; the generic peer probe
+        // would pair the receiver with itself and miss every axis contract.
+        "Tensor.attention/3" => (
+            Some("tf32[2, 4, 3, 8] r, tf32[2, 5, 8] k, tf32[2, 5, 8] v, f32 scale".to_string()),
+            vec!["k".into(), "v".into(), "scale".into()],
+        ),
         // Matrix-vector application takes a conformable vector operand.
         "Matrix.applica/1" => (Some("matrix<fractus, [2, 2]> r, vf64[2] v".to_string()), vec!["v".into()]),
         // Same-width swizzle mask (width 3 receiver).
@@ -452,6 +459,7 @@ fn probe_source(row: &crate::intrinsics::MethodIntrinsic, dtype: &Dtype, mutable
             GenericParamSort::Size => "magnitudo 2".to_owned(),
             GenericParamSort::Policy if key == "Tensor.rope/2" => "via interleaved".to_owned(),
             GenericParamSort::Policy if key == "Tensor.softmax/0" => "via full".to_owned(),
+            GenericParamSort::Policy if key.starts_with("Tensor.attention/") => "via causal".to_owned(),
             GenericParamSort::Policy => "via summa".to_owned(),
         })
         .collect::<Vec<_>>();
@@ -655,6 +663,15 @@ const RETIRED_ROWS: &[(&str, &str)] = &[
     ("Tensor.softmax_causal/0", "softmax_causal_retired"),
 ];
 
+/// Registered rows whose checker deliberately refuses the form with a named diagnostic.
+/// The cached attention form has no execution yet, so its exact refusal is the owner result.
+const CHECKER_REFUSALS: &[(&str, &str)] = &[("Tensor.attention/5", "attention_cached_pending")];
+
+fn named_refusal(why: &str, rows: &[(&str, &str)], key: &str) -> bool {
+    rows.iter()
+        .any(|(row, code)| *row == key && why.contains(code))
+}
+
 fn run_family_controls(session: &Session) {
     for (family, control) in FAMILY_CONTROLS {
         let (name, arity) = control.split_once('/').expect("control shape name/arity");
@@ -704,9 +721,8 @@ fn probe_registry_gaps(session: &Session) -> BTreeSet<String> {
                     // named retirement diagnostic is owner-resolved by that
                     // diagnostic: the probe meets the retirement, not a gap.
                     ProbeOutcome::Unexpected(why)
-                        if RETIRED_ROWS
-                            .iter()
-                            .any(|(key, code)| *key == row_key(row) && why.contains(code)) =>
+                        if named_refusal(&why, RETIRED_ROWS, &row_key(row))
+                            || named_refusal(&why, CHECKER_REFUSALS, &row_key(row)) =>
                     {
                         any_admitted = true;
                         break;
@@ -1009,7 +1025,6 @@ fn every_mir_collection_op_variant_is_reachable_or_permanently_allowed() {
         // Internal device vocabulary (target-lane owned).
         MirCollectionOp::TensorQuantizedMatMul,
         MirCollectionOp::TensorGroupedMatMul,
-        MirCollectionOp::TensorBatchedAttention,
         MirCollectionOp::TensorSsmConv1d,
         MirCollectionOp::TensorSsmScan,
     ];

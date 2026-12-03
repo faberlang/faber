@@ -49,6 +49,8 @@ pub(super) const ALLOWED_TENSOR_INTRINSICS: &[IntrinsicId] = &[
     IntrinsicId::Silu,
     IntrinsicId::Tanh,
     IntrinsicId::Softmax,
+    // Attention is typecheck-only in this slice; the device set excludes it below.
+    IntrinsicId::Attention,
     IntrinsicId::LayerNorm,
     IntrinsicId::SumAxis,
     IntrinsicId::CrossEntropy,

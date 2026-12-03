@@ -253,6 +253,8 @@ pub mod integer_range;
 pub mod interval;
 /// Receiver-intrinsic checking against the shared intrinsic registry.
 pub mod intrinsics;
+/// Tensor attention signature checks for the registered uncached and cached rows.
+pub mod intrinsics_attention;
 /// Declaration bodies and their return, error, device, and generic contexts.
 pub mod item;
 /// Validation of the compiler-owned JSON struct contract.

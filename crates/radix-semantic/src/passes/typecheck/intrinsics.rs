@@ -994,7 +994,10 @@ pub(super) fn check_intrinsic_method_call(
     }
     if matches!(
         IntrinsicId::from_canonical_key(entry.faber_name),
-        Some(IntrinsicId::Rope) | Some(IntrinsicId::Softmax) | Some(IntrinsicId::Scatter)
+        Some(IntrinsicId::Rope)
+            | Some(IntrinsicId::Softmax)
+            | Some(IntrinsicId::Scatter)
+            | Some(IntrinsicId::Attention)
     ) && reject_tensor_policy_args(checker, entry, explicit_type_args, args, span)
     {
         return Some(checker.error_type);
@@ -1069,6 +1072,14 @@ pub(super) fn check_intrinsic_method_call(
         )
     {
         return Some(checker.error_type);
+    }
+    if IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Attention) {
+        return Some(super::intrinsics_attention::check_tensor_attention(
+            checker,
+            receiver_ty,
+            args,
+            span,
+        ));
     }
     if matches!(entry.mir_kind, IntrinsicMirKind::TensorSliceView) {
         checker.typecheck_call_arg_exprs(args);

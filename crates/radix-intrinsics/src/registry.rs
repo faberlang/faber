@@ -957,23 +957,19 @@ const LIST_SORT_DIRECTION_GENERIC: &[CatalogGenericParam] = &[CatalogGenericPara
     LIST_SORT_DIRECTION_WORDS,
 )];
 
-/// Staged attention signatures. These are not in `INTRINSICS`: source lookup must
-/// remain closed until attention typechecking and lowering are connected. The checker
-/// must refine the element and index recipes to f32 and i32, respectively.
-pub const ATTENTION_ROWS: [MethodIntrinsic; 2] = [
-    ATTENTION_UNCACHED,
-    MethodIntrinsic {
-        arg_count: 5,
-        params: &[
-            IntrinsicParamKind::TensorPeer,
-            IntrinsicParamKind::TensorPeer,
-            IntrinsicParamKind::Inner,
-            IntrinsicParamKind::IntIndex,
-            IntrinsicParamKind::IntIndex,
-        ],
-        ..ATTENTION_UNCACHED
-    },
-];
+/// The cached decode form shares the uncached recipe except for its two runtime
+/// position arguments. Its dedicated checker refuses it until cache execution lands.
+const ATTENTION_CACHED: MethodIntrinsic = MethodIntrinsic {
+    arg_count: 5,
+    params: &[
+        IntrinsicParamKind::TensorPeer,
+        IntrinsicParamKind::TensorPeer,
+        IntrinsicParamKind::Inner,
+        IntrinsicParamKind::IntIndex,
+        IntrinsicParamKind::IntIndex,
+    ],
+    ..ATTENTION_UNCACHED
+};
 
 /// The immutable catalog of compiler-owned receiver method signatures.
 ///
@@ -1738,6 +1734,10 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         )
     },
     intrinsic!(Tensor, "reple", 1, &[IntrinsicParamKind::Inner], SameAsReceiver, collection TensorFill),
+    // Attention has a computed result shape and f32-only operands, so its
+    // dedicated checker refines these recipes after lookup.
+    ATTENTION_UNCACHED,
+    ATTENTION_CACHED,
     MethodIntrinsic {
         receiver: IntrinsicReceiver::Tensor,
         faber_name: "formata",

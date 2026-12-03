@@ -245,6 +245,8 @@ const EN_KEPT_IDENTITY: &[&str] = &[
     "shape",
     "count_nonzero",
     "normalize",
+    // intrinsics — the attention surface is the same standard ML term in every pack.
+    "attention",
     // intrinsics — the float classification family's canonical keys are the
     // standard IEEE terms (finite/infinite/nan) kept in English.
     "finite",
@@ -328,6 +330,7 @@ const STANDARD_NAME_UNTRANSLATED: &[&str] = &[
     "normalize",
     "layer_norm",
     "rms_norm",
+    "attention",
     "rope",
     "gelu",
     "silu",
