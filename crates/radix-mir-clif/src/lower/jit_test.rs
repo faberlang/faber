@@ -3398,6 +3398,9 @@ fn non_native_modular_operations_match_runner_value_semantics() {
         NumericWidth::SignedBits(63),
         NumericWidth::UnsignedBits(63),
         NumericWidth::I8,
+        NumericWidth::U8,
+        NumericWidth::I16,
+        NumericWidth::U16,
     ] {
         let mut types = TypeTable::new();
         let mut interner = Interner::new();
@@ -3409,6 +3412,9 @@ fn non_native_modular_operations_match_runner_value_semantics() {
             }
             NumericWidth::UnsignedBits(bits) => (bits, 0, ((1_u64 << bits) - 1) as i64),
             NumericWidth::I8 => (8, -128, 127),
+            NumericWidth::U8 => (8, 0, 255),
+            NumericWidth::I16 => (16, -32768, 32767),
+            NumericWidth::U16 => (16, 0, 65535),
             _ => unreachable!(),
         };
         for (op, lhs, rhs) in [
@@ -3701,6 +3707,8 @@ fn non_native_policy_arithmetic_matches_interpreter() {
         NumericWidth::UnsignedBits(63),
         NumericWidth::I8,
         NumericWidth::U8,
+        NumericWidth::I16,
+        NumericWidth::U16,
     ] {
         for policy in 0..3 {
             let mut types = TypeTable::new();
@@ -3728,12 +3736,37 @@ fn non_native_policy_arithmetic_matches_interpreter() {
                 (MirBinOp::Sub, min as i64, 1),
                 (MirBinOp::Mul, max as i64, 2),
                 (MirBinOp::Add, -1, 0),
+                (MirBinOp::Add, min as i64, 0),
+                (MirBinOp::Sub, max as i64, 0),
+                (MirBinOp::Mul, min as i64, 1),
+                (MirBinOp::Div, max as i64, 2),
+                (MirBinOp::Div, min as i64, 2),
+                (MirBinOp::Mod, max as i64, 2),
+                (MirBinOp::Mod, min as i64, 2),
+                (MirBinOp::Shl, 1, 1),
+                (MirBinOp::Shl, max as i64, 1),
+                (MirBinOp::Shl, min as i64, 1),
+                (MirBinOp::Shr, max as i64, 1),
+                (MirBinOp::Shr, min as i64, 1),
+                (MirBinOp::BitAnd, min as i64, max as i64),
+                (MirBinOp::BitOr, min as i64, max as i64),
+                (MirBinOp::BitXor, min as i64, max as i64),
+                (MirBinOp::BitAnd, -1, max as i64),
+                (MirBinOp::BitOr, -1, 0),
+                (MirBinOp::BitXor, -1, 0),
             ] {
                 let exact = match op {
                     MirBinOp::Add => Some(i128::from(lhs) + i128::from(rhs)),
                     MirBinOp::Sub => Some(i128::from(lhs) - i128::from(rhs)),
                     MirBinOp::Mul => Some(i128::from(lhs) * i128::from(rhs)),
-                    _ => None,
+                    MirBinOp::Div => Some(i128::from(lhs).div_euclid(i128::from(rhs))),
+                    MirBinOp::Mod => Some(i128::from(lhs).rem_euclid(i128::from(rhs))),
+                    MirBinOp::Shl => Some(i128::from(lhs) << rhs),
+                    MirBinOp::Shr => Some(i128::from(lhs) >> rhs),
+                    MirBinOp::BitAnd => Some(i128::from(lhs) & i128::from(rhs)),
+                    MirBinOp::BitOr => Some(i128::from(lhs) | i128::from(rhs)),
+                    MirBinOp::BitXor => Some(i128::from(lhs) ^ i128::from(rhs)),
+                    _ => unreachable!(),
                 };
                 // Out-of-range checked stores terminate in the JIT; the subprocess test below
                 // checks representative failures. Never execute them in this process.
@@ -3742,7 +3775,11 @@ fn non_native_policy_arithmetic_matches_interpreter() {
                 }
                 let program = non_native_arithmetic_program(cell, number, slot, op, lhs, rhs);
                 let outcome = run_non_native_in_interpreter(&types, &interner, &program);
-                assert_eq!(outcome.result, Ok(()), "{width:?} policy={policy} {op:?}");
+                assert_eq!(
+                    outcome.result,
+                    Ok(()),
+                    "{width:?} policy={policy} {op:?} {lhs} {rhs}"
+                );
                 let expected = match outcome.return_value {
                     Some(radix_mir_values::Value::Int(value)) => value,
                     Some(radix_mir_values::Value::UInt(value)) => value as i64,
@@ -3865,6 +3902,15 @@ fn non_native_trapping_arithmetic_overflow_reports_identity() {
             1,
         ),
         (NumericWidth::UnsignedBits(63), MirBinOp::Add, i64::MAX, 1),
+        (NumericWidth::I8, MirBinOp::Add, 127, 1),
+        (NumericWidth::U8, MirBinOp::Sub, 0, 1),
+        (NumericWidth::UnsignedBits(9), MirBinOp::Div, 512, 1),
+        (NumericWidth::UnsignedBits(9), MirBinOp::Mod, 1023, 1024),
+        (NumericWidth::UnsignedBits(9), MirBinOp::Shl, 511, 1),
+        (NumericWidth::UnsignedBits(9), MirBinOp::Shr, 1024, 1),
+        (NumericWidth::UnsignedBits(9), MirBinOp::BitAnd, -1, 1023),
+        (NumericWidth::UnsignedBits(9), MirBinOp::BitOr, 512, 1),
+        (NumericWidth::UnsignedBits(9), MirBinOp::BitXor, 512, 1),
     ];
     if let Ok(index) = std::env::var(CHILD) {
         let (width, op, lhs, rhs) = cases[index.parse::<usize>().unwrap()];
@@ -3906,11 +3952,20 @@ fn non_native_trapping_arithmetic_overflow_reports_identity() {
             MirBinOp::Add => lhs + rhs,
             MirBinOp::Sub => lhs - rhs,
             MirBinOp::Mul => lhs * rhs,
+            MirBinOp::Div => lhs / rhs,
+            MirBinOp::Mod => lhs % rhs,
+            MirBinOp::Shl => lhs << rhs,
+            MirBinOp::Shr => lhs >> rhs,
+            MirBinOp::BitAnd => lhs & rhs,
+            MirBinOp::BitOr => lhs | rhs,
+            MirBinOp::BitXor => lhs ^ rhs,
             _ => unreachable!(),
         };
         let (prefix, unsigned) = match width {
             NumericWidth::SignedBits(bits) => (format!("i{bits}"), 0),
             NumericWidth::UnsignedBits(bits) => (format!("u{bits}"), 1),
+            NumericWidth::I8 => ("i8".to_owned(), 0),
+            NumericWidth::U8 => ("u8".to_owned(), 1),
             _ => unreachable!(),
         };
         let mut types = TypeTable::new();
