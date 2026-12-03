@@ -588,7 +588,7 @@ fn enum_to_int_with_a_missing_discriminant_stops_lowering_without_a_diagnostic()
 }
 
 #[test]
-fn union_handler_rejects_text_failure_before_writing_member() {
+fn union_handler_widens_text_failure_on_error_edge() {
     let mut types = TypeTable::new();
     let text = types.primitive(Primitive::String);
     let number = types.primitive(Primitive::Int);
@@ -606,32 +606,28 @@ fn union_handler_rejects_text_failure_before_writing_member() {
         depth: 1,
     });
     builder.fail_with_textus(MirOperand::Constant(MirConstant::String(Symbol(77))), span);
-    assert_eq!(builder.errors.len(), 1);
-    assert_eq!(
-        builder.errors[0].issue,
-        "unsupported_mir_lowering_throw_into_a_union_handler_requires_error_payload_injection"
-    );
-    assert!(assigned_operands(&builder, &place).is_empty());
-    assert!(!has_terminator(
+    assert!(builder.errors.is_empty());
+    assert_eq!(assigned_operands(&builder, &place).len(), 1);
+    assert!(has_terminator(
         &builder,
         |kind| matches!(kind, MirTerminatorKind::Goto(target) if *target == error_block)
     ));
 }
 
 #[test]
-fn union_handler_call_refuses_member_but_preserves_union_payload() {
+fn union_handler_call_widens_member_but_preserves_union_payload() {
     let mut types = TypeTable::new();
     let text = types.primitive(Primitive::String);
     let number = types.primitive(Primitive::Int);
     let unit = types.primitive(Primitive::Void);
     let union = types.intern(Type::Union(vec![text, number]));
-    for (error_ty, accepted) in [(text, false), (union, true)] {
+    for (error_ty, direct, result_ty) in [(text, false, unit), (text, false, number), (union, true, unit)] {
         let mut builder = route_builder(&types, &[]);
         let span = Span::default();
         let place = MirPlace::temp(builder.push_temp(MirType::semantic(union), span));
         let error_block = builder.fresh_block(span);
         builder.scopes.handlers.push(HandlerContext {
-            error_place: place,
+            error_place: place.clone(),
             error_ty: MirType::semantic(union),
             error_block,
             resource_locals: Vec::new(),
@@ -641,18 +637,39 @@ fn union_handler_call_refuses_member_but_preserves_union_payload() {
         builder.lower_failable_call(
             MirCallee::Function(radix_mir::MirFunctionId(1)),
             vec![],
-            MirType::semantic(unit),
+            MirType::semantic(result_ty),
             MirType::semantic(error_ty),
             None,
             span,
         );
-        assert_eq!(builder.errors.is_empty(), accepted);
+        assert!(builder.errors.is_empty());
+        let stores = assigned_operands(&builder, &place);
+        assert_eq!(stores.len(), usize::from(!direct));
+        if !direct {
+            let MirOperand::Temp(temp) = stores[0] else {
+                panic!("member must be copied from call error temp")
+            };
+            assert!(has_terminator(&builder, |kind| matches!(kind,
+                MirTerminatorKind::TryCall { error_place, .. } if *error_place == MirPlace::temp(temp))));
+            assert!(has_terminator(&builder, |kind| matches!(kind,
+                MirTerminatorKind::Goto(target) if *target == error_block)));
+            assert!(
+                builder
+                    .blocks
+                    .iter()
+                    .flat_map(|block| &block.statements)
+                    .any(|stmt| matches!(
+                        &stmt.kind, MirStatementKind::Assign { place: dest, value }
+                            if *dest == place && value.ty == MirType::semantic(text)
+                    ))
+            );
+        }
         assert_eq!(
             has_terminator(
                 &builder,
                 |kind| matches!(kind, MirTerminatorKind::TryCall { error_block: target, .. } if *target == error_block)
             ),
-            accepted
+            direct
         );
     }
 }

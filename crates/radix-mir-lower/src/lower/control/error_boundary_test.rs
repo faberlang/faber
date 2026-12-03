@@ -2,10 +2,11 @@ use super::*;
 use radix_types::{Primitive, TypeTable};
 
 #[test]
-fn handler_union_refuses_member_but_accepts_union_payload() {
+fn handler_union_accepts_members_and_union_but_refuses_nonmember() {
     let mut types = TypeTable::new();
     let text = types.primitive(Primitive::String);
     let number = types.primitive(Primitive::Int);
+    let other = types.primitive(Primitive::Bool);
     let union = types.intern(Type::Union(vec![text, number]));
     let alias = types.intern(Type::Alias(radix_hir::DefId(42), union));
     let mut builder = FunctionBuilder::new(&types);
@@ -21,11 +22,13 @@ fn handler_union_refuses_member_but_accepts_union_payload() {
     };
     assert!(builder.handler_accepts_error(&handler, MirType::semantic(union), span));
     assert!(builder.handler_accepts_error(&handler, MirType::semantic(alias), span));
-    assert!(!builder.handler_accepts_error(&handler, MirType::semantic(text), span));
+    assert!(builder.handler_accepts_error(&handler, MirType::semantic(text), span));
+    assert!(builder.handler_accepts_error(&handler, MirType::semantic(number), span));
+    assert!(!builder.handler_accepts_error(&handler, MirType::semantic(other), span));
     assert_eq!(builder.errors.len(), 1);
     assert_eq!(
         builder.errors[0].issue,
-        "unsupported_mir_lowering_throw_into_a_union_handler_requires_error_payload_injection"
+        "unsupported_mir_lowering_throw_into_a_union_handler_requires_a_union_member"
     );
 }
 

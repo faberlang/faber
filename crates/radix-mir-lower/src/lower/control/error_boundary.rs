@@ -8,24 +8,27 @@ use super::{
 };
 
 impl FunctionBuilder<'_> {
-    /// Refuse a member write into a union slot until the payload is injected.
-    /// An already-union payload can be copied without changing its representation.
+    /// Accept only union members or the union itself at a union handler edge.
     pub(in crate::lower) fn handler_accepts_error(
         &mut self,
         handler: &HandlerContext,
         error_ty: MirType,
         span: Span,
     ) -> bool {
-        if matches!(self.normalized_type(handler.error_ty.semantic_id()), Type::Union(_))
-            && !self
+        if let Type::Union(members) = self.normalized_type(handler.error_ty.semantic_id()) {
+            let compatible = self
                 .types
                 .equals(handler.error_ty.semantic_id(), error_ty.semantic_id())
-        {
-            self.errors.push(MirError::unsupported(
-                span,
-                "throw into a union handler requires error payload injection",
-            ));
-            return false;
+                || members
+                    .iter()
+                    .any(|member| self.types.equals(*member, error_ty.semantic_id()));
+            if !compatible {
+                self.errors.push(MirError::unsupported(
+                    span,
+                    "throw into a union handler requires a union member",
+                ));
+                return false;
+            }
         }
         true
     }

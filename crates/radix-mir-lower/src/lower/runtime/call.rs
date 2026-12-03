@@ -788,37 +788,37 @@ impl FunctionBuilder<'_> {
             if !self.handler_accepts_error(&handler, err_ty, span) {
                 return MirOperand::Constant(MirConstant::Unit);
             }
+            // A TryCall writes its declared error representation.  Give member errors
+            // their own slot, then widen on a separate edge into the handler union.
+            let inject = matches!(self.normalized_type(handler.error_ty.semantic_id()), Type::Union(_))
+                && !self
+                    .types
+                    .equals(handler.error_ty.semantic_id(), err_ty.semantic_id());
+            let edge = inject.then(|| (self.push_temp(err_ty, span), self.fresh_block(span)));
+            let (error_place, error_block) = edge.map_or_else(
+                || (handler.error_place.clone(), handler.error_block),
+                |(temp, block)| (MirPlace::temp(temp), block),
+            );
             let ok_block = self.fresh_block(span);
-            if self.is_vacuum(ty) {
-                self.terminate_current(
-                    MirTerminatorKind::TryCall {
-                        destination: None,
-                        callee,
-                        args: lowered_args,
-                        ok_block,
-                        error_place: handler.error_place,
-                        error_block: handler.error_block,
-                    },
-                    span,
-                );
-                self.switch_to(ok_block);
-                return MirOperand::Constant(MirConstant::Unit);
-            }
-
-            let destination = self.push_temp(ty, span);
+            let destination = (!self.is_vacuum(ty)).then(|| self.push_temp(ty, span));
             self.terminate_current(
                 MirTerminatorKind::TryCall {
-                    destination: Some(MirPlace::temp(destination)),
+                    destination: destination.map(MirPlace::temp),
                     callee,
                     args: lowered_args,
                     ok_block,
-                    error_place: handler.error_place,
-                    error_block: handler.error_block,
+                    error_place,
+                    error_block,
                 },
                 span,
             );
+            if let Some((temp, block)) = edge {
+                self.switch_to(block);
+                self.assign(handler.error_place, MirOperand::Temp(temp), err_ty, span);
+                self.terminate_current(MirTerminatorKind::Goto(handler.error_block), span);
+            }
             self.switch_to(ok_block);
-            return MirOperand::Temp(destination);
+            return destination.map_or(MirOperand::Constant(MirConstant::Unit), MirOperand::Temp);
         }
 
         self.lower_failable_call_declared(callee, lowered_args, ty, err_ty, conversion, span)

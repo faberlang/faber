@@ -245,7 +245,7 @@ impl FunctionBuilder<'_> {
     ///
     /// # Errors
     ///
-    /// A member payload is refused for a union handler until injection is available.
+    /// A nonmember payload is refused for a union handler.
     /// An absent/sealed insertion block records builder construction errors; invalid operands
     /// remain for MIR validation. The supplied message is not localized or rendered here.
     pub(super) fn fail_with_textus(&mut self, message: MirOperand, span: Span) {
