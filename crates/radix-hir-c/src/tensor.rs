@@ -1367,9 +1367,7 @@ impl Emitter<'_> {
                 let text = format!(
                     "(__extension__ ({{ faber_tensor_{marker} {source} = ({}); \
                      if ({source}.storage == NULL) faber_trap(\"tensor materialize missing storage\"); \
-                     faber_tensor_{marker} {out} = faber_tensor_{marker}_from(\
-                     (int64_t){source}.storage->data_length, {source}.storage->data, \
-                     (int64_t){source}.storage->rank, {source}.storage->shape); \
+                     faber_tensor_{marker} {out} = faber_tensor_{marker}_copy({source}); \
                      if ({release}u) {{ faber_tensor_{marker}_release(&{source}); }} {out}; }}))",
                     tensor.text
                 );
@@ -1586,8 +1584,7 @@ impl Emitter<'_> {
                 );
                 Ok(Operand::new(text, Value::List(Elem::Int)).with_effect(tensor.effect))
             }
-            // `planata`/`flatten`: the flat carrier already holds the row-major
-            // cell order, so the list copies that order element by element.
+            // `planata`/`flatten` gathers cells in logical row-major order.
             IntrinsicMirKind::Collection(MirCollectionOp::TensorFlatten) if args.is_empty() => {
                 let list_elem = match elem {
                     TensorElem::Bool => Elem::Bool,
@@ -1600,22 +1597,8 @@ impl Emitter<'_> {
                     TensorElem::Opt => Elem::OptionalInt,
                     TensorElem::Genus(id) => Elem::Genus(radix_hir::DefId(id)),
                 };
-                self.support
-                    .need(Helper::List(list_elem, crate::helpers::ListOp::Of));
                 let release = u8::from(is_fresh_tensor(receiver, self.names, self.types));
-                let source = format!("faber_t{}", self.temps);
-                self.temps += 1;
-                let marker = elem.marker();
-                let suffix = self.elem_suffix(list_elem)?;
-                let expr = tensor.text.clone();
-                let text = format!(
-                    "(__extension__ ({{ faber_tensor_{marker} {source} = ({expr}); \
-                     faber_list_{suffix} *faber_flattened = faber_list_{suffix}_of(faber_a, \
-                     faber_tensor_{marker}_length({source}), faber_tensor_{marker}_data({source})); \
-                     if (({release}u) != 0u) {{ faber_tensor_{marker}_release(&{source}); }} \
-                     faber_flattened; }}))"
-                );
-                Ok(Operand::new(text, Value::List(list_elem)).with_effect(tensor.effect))
+                self.tensor_flat_list(&tensor, elem, list_elem, release)
             }
             _ => Err(not_yet("tensor method outside the C carrier subset")),
         }

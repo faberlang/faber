@@ -230,7 +230,7 @@ fn planata_of_a_nested_literal_tensor_prints_the_row_major_list() {
     let source = "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {\n    sit tensor<f32, [2, 2]> t ← [[1.0, 2.0], [3.0, 4.0]] ↦ tensor<f32, [2, 2]>\n    nota t.flatten()\n}\n";
     let code = crate::test_support::program("tensor_literal_planata.fab", source);
     assert!(
-        code.contains("faber_list_f32_of(faber_a"),
+        code.contains("faber_list_f32_push(faber_a") && code.contains("faber_tensor_f32_flat_at("),
         "planata must build the f32 list family from the carrier data:\n{code}"
     );
     assert_eq!(run_c_code(&code), "[1.0, 2.0, 3.0, 4.0]\n");
@@ -245,7 +245,7 @@ fn a_nested_integer_literal_tensor_flattens_into_the_int64_list_family() {
         ),
     );
     assert!(
-        code.contains("faber_list_i64_of(faber_a"),
+        code.contains("faber_list_i64_push(faber_a") && code.contains("faber_tensor_i64_flat_at("),
         "an integer literal tensor must flatten into the i64 list family:\n{code}"
     );
     assert_eq!(run_c_code(&code), "[1, 2, 3, 4]\n");
@@ -1268,7 +1268,7 @@ fn tensor_flatten_prints_the_row_major_list_the_reference_route_prints() {
         ),
     );
     assert!(
-        code.contains("faber_list_f32_of(faber_a"),
+        code.contains("faber_list_f32_push(faber_a") && code.contains("faber_tensor_f32_flat_at("),
         "flatten must produce the f32 list family in carrier order:\n{code}"
     );
     // The output must equal the default route's `print m.flatten()`.
@@ -1284,7 +1284,7 @@ fn integer_tensor_flatten_uses_the_matching_int64_list_family() {
         ),
     );
     assert!(
-        code.contains("faber_list_i64_of(faber_a"),
+        code.contains("faber_list_i64_push(faber_a") && code.contains("faber_tensor_i64_flat_at("),
         "an int tensor flattens into the i64 list family:\n{code}"
     );
     assert_eq!(run_c_code(&code), "[1, 2, 3, 4]\n");
@@ -1849,6 +1849,19 @@ fn tensor_view_methods_refuse_observable_aliases() {
         let issue = rejected_construct(&format!("tensor_{name}_view.fab"), &source);
         assert!(issue.contains(refusal), "{name}: {issue}");
     }
+}
+
+#[test]
+fn tensor_flatten_and_materialize_gather_logical_cells() {
+    let body = "main {
+    let tf32[2] value ← [2.0, 7.0] ↦ tf32[2]
+    print value.materialize().flatten()
+    print value.reshape([1, 2]).materialize().flatten()
+}";
+    let code = crate::test_support::emitted(body);
+    assert!(code.contains("faber_tensor_f32_copy("), "{code}");
+    assert!(code.contains("faber_tensor_f32_flat_at("), "{code}");
+    assert_eq!(run_c_code(&code), "[2.0, 7.0]\n[2.0, 7.0]\n");
 }
 
 #[test]
