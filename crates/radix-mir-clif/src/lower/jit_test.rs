@@ -3321,6 +3321,158 @@ fn non_native_modular_binary_operations_reduce_results() {
     }
 }
 
+#[test]
+fn non_native_modular_operations_match_runner_value_semantics() {
+    use radix_mir_values::{
+        Value,
+        value::{
+            modular_word_bitnot, modular_word_bitwise_binop, modular_word_neg,
+            modular_word_numeric_binop,
+        },
+    };
+
+    let structs = crate::StructMeta::default();
+    for width in [
+        NumericWidth::UnsignedBits(1),
+        NumericWidth::SignedBits(2),
+        NumericWidth::SignedBits(7),
+        NumericWidth::UnsignedBits(9),
+        NumericWidth::SignedBits(17),
+        NumericWidth::UnsignedBits(33),
+        NumericWidth::SignedBits(63),
+        NumericWidth::UnsignedBits(63),
+        NumericWidth::I8,
+    ] {
+        let mut types = TypeTable::new();
+        let mut interner = Interner::new();
+        let slot = interner.intern("cell");
+        let cell = MirType::semantic(types.intern(radix_types::Type::ModularWord(width)));
+        let (bits, min, max) = match width {
+            NumericWidth::SignedBits(bits) => {
+                (bits, -(1_i64 << (bits - 1)), (1_i64 << (bits - 1)) - 1)
+            }
+            NumericWidth::UnsignedBits(bits) => (bits, 0, ((1_u64 << bits) - 1) as i64),
+            NumericWidth::I8 => (8, -128, 127),
+            _ => unreachable!(),
+        };
+        for (op, lhs, rhs) in [
+            (MirBinOp::Add, max, 1),
+            (MirBinOp::Sub, min, 1),
+            (MirBinOp::Mul, max, 2),
+            (MirBinOp::Div, min, -1),
+            (MirBinOp::Shl, max, i64::from(bits - 1)),
+            (MirBinOp::Shl, max, i64::from(bits)),
+            (MirBinOp::Shr, min, i64::from(bits - 1)),
+            (MirBinOp::Shr, min, i64::from(bits)),
+            (MirBinOp::Add, i64::MAX, 1),
+            (MirBinOp::Sub, i64::MIN, 1),
+            (MirBinOp::Mul, i64::MAX, 3),
+            (MirBinOp::Div, -17, 3),
+            (MirBinOp::Div, i64::MIN, -1),
+            (MirBinOp::Mod, -17, 3),
+            (MirBinOp::Mod, 17, -3),
+            (MirBinOp::BitAnd, -7, 13),
+            (MirBinOp::BitOr, -7, 13),
+            (MirBinOp::BitXor, -7, 13),
+            (MirBinOp::Shl, 3, 63),
+            (MirBinOp::Shl, -7, -1),
+            (MirBinOp::Shr, 1024, 80),
+            (MirBinOp::Shr, -1025, -1),
+        ] {
+            let reference = if matches!(
+                op,
+                MirBinOp::Add | MirBinOp::Sub | MirBinOp::Mul | MirBinOp::Div | MirBinOp::Mod
+            ) {
+                modular_word_numeric_binop(
+                    Value::Int(lhs),
+                    Value::Int(rhs),
+                    op,
+                    width,
+                    Span::default(),
+                )
+            } else {
+                modular_word_bitwise_binop(
+                    Value::Int(lhs),
+                    Value::Int(rhs),
+                    op,
+                    width,
+                    Span::default(),
+                )
+            }
+            .expect("runner value operation");
+            let Value::Int(expected) = reference else {
+                panic!("unexpected runner carrier")
+            };
+            let mut program =
+                non_native_store_program(cell, cell, 0, slot, radix_hir::HirStoreKind::Declaration);
+            program.functions[0].blocks[0].statements = vec![MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace::temp(MirTempId(0)),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        kind: MirValueKind::Binary {
+                            op,
+                            lhs: MirOperand::Constant(MirConstant::Int(lhs)),
+                            rhs: MirOperand::Constant(MirConstant::Int(rhs)),
+                        },
+                        ty: cell,
+                        span: Span::default(),
+                    },
+                },
+                span: Span::default(),
+            }];
+            program.functions[0].blocks[0].terminator.kind =
+                MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0))));
+            assert_eq!(
+                run_non_native_store_image(&types, &interner, &structs, &program),
+                [crate::abi::TAG_INT, expected],
+                "{width:?} {lhs} {op:?} {rhs}"
+            );
+        }
+        for (op, operand) in [
+            (MirUnOp::Neg, min),
+            (MirUnOp::Neg, max),
+            (MirUnOp::BitNot, min),
+            (MirUnOp::BitNot, max),
+            (MirUnOp::BitNot, -1),
+        ] {
+            let reference = match op {
+                MirUnOp::Neg => modular_word_neg(Value::Int(operand), width, Span::default()),
+                MirUnOp::BitNot => modular_word_bitnot(Value::Int(operand), width, Span::default()),
+                _ => unreachable!(),
+            }
+            .expect("runner value operation");
+            let Value::Int(expected) = reference else {
+                panic!("unexpected runner carrier")
+            };
+            let mut program =
+                non_native_store_program(cell, cell, 0, slot, radix_hir::HirStoreKind::Declaration);
+            program.functions[0].blocks[0].statements = vec![MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace::temp(MirTempId(0)),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        kind: MirValueKind::Unary {
+                            op,
+                            operand: MirOperand::Constant(MirConstant::Int(operand)),
+                        },
+                        ty: cell,
+                        span: Span::default(),
+                    },
+                },
+                span: Span::default(),
+            }];
+            program.functions[0].blocks[0].terminator.kind =
+                MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0))));
+            assert_eq!(
+                run_non_native_store_image(&types, &interner, &structs, &program),
+                [crate::abi::TAG_INT, expected],
+                "{width:?} {op:?} {operand}"
+            );
+        }
+    }
+}
+
 /// Compute exactly, then apply the destination policy at the typed store.
 fn non_native_arithmetic_program(
     cell: MirType,

@@ -1441,6 +1441,7 @@ dependencies = [
  "radix-hir",
  "radix-lexer",
  "radix-mir",
+ "radix-mir-values",
  "radix-runtime-contract",
  "radix-types",
  "tempfile",
