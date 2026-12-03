@@ -98,24 +98,23 @@ impl FunctionBuilder<'_> {
         if lhs_width.is_none() && rhs_width.is_none() {
             return None;
         }
-        // Keep nonconstant integer/decimal comparison exact; forcing a large integer into d64 could
-        // trap.
-        let plain_integer = |expr: &HirExpression, semantic: TypeId| {
+        // Keep integer/decimal comparison exact (constant or runtime); forcing an integer
+        // into a narrow `decimal[W, S]` or `d64` carrier can trap when the integer exceeds
+        // the decimal's storage range.
+        let plain_integer = |semantic: TypeId| {
             let ty = self.normalized_type(semantic);
-            // `inf` beside a decimal is an exact cross-family comparison like any plain integer —
-            // constant or not (joining it at `d64` would trap for a large value).
-            if matches!(ty, Type::SizedNumeric(Primitive::Int, width) if width.is_unbounded()) {
-                return true;
+            match ty {
+                Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned) => true,
+                Type::SizedNumeric(Primitive::Int, width) => !width.is_decimal(),
+                Type::SaturatingWord(_)
+                | Type::ModularWord(_)
+                | Type::RangedInt { .. }
+                | Type::WitnessRangedInt { .. } => true,
+                _ => false,
             }
-            radix_semantic::passes::const_int_value(expr).is_none()
-                && match ty {
-                    Type::Primitive(Primitive::Int) => true,
-                    Type::SizedNumeric(Primitive::Int, width) => width.integer_range().is_some(),
-                    _ => false,
-                }
         };
-        if (lhs_width.is_some() && rhs_width.is_none() && plain_integer(rhs, rhs_semantic))
-            || (rhs_width.is_some() && lhs_width.is_none() && plain_integer(lhs, lhs_semantic))
+        if (lhs_width.is_some() && rhs_width.is_none() && plain_integer(rhs_semantic))
+            || (rhs_width.is_some() && lhs_width.is_none() && plain_integer(lhs_semantic))
         {
             return None;
         }

@@ -99,3 +99,12 @@ fn typed_operands_beside_d64_still_need_conversion() {
 fn explicit_conversion_still_accepts() {
     assert_accepts_la(&format!("incipit {{ sit {D} e ← 5 ↦ {D} }}"));
 }
+
+#[test]
+fn out_of_range_integer_constant_beside_narrow_decimal_compares_cross_family() {
+    assert_accepts_la("functio f(decimalis[8, 2] x) → bivalens { redde x ≺ 2 }");
+    assert_accepts_la("functio f(decimalis[8, 2] x) → bivalens { redde 2 ≻ x }");
+    assert_accepts_la("functio f(decimalis[8, 2] x) → bivalens { redde x ≅ 5 }");
+    assert_accepts_la("functio f(decimalis[8, 2] x) → bivalens { redde x ≻ -2 }");
+    assert_accepts_la("functio f(decimalis[8, 2] x) → bivalens { redde x ≅ 1 }");
+}

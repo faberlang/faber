@@ -337,10 +337,11 @@ impl TypeChecker<'_> {
 
     /// Check a comparison constant against a decimal peer's exact decimal context.
     ///
-    /// `None` means device context, a non-constant expression, or a non-decimal peer;
-    /// no expression check is performed in those cases. `Some` carries the checked
-    /// type, including recovery types accompanied by diagnostics such as decimal
-    /// literal overflow. May recheck an already annotated operand to apply context.
+    /// `None` means device context, a non-constant expression, a non-decimal peer, or an
+    /// integer constant that overflows the peer's narrow decimal carrier (leaving it as an
+    /// ordinary integer for exact cross-family comparison). `Some` carries the checked type,
+    /// including recovery types accompanied by diagnostics such as decimal literal overflow.
+    /// May recheck an already annotated operand to apply context.
     pub(in crate::passes::typecheck) fn check_constant_beside_decimal(
         &mut self,
         expr: &mut HirExpression,
@@ -352,8 +353,30 @@ impl TypeChecker<'_> {
             return None;
         }
         let peer = self.resolve_inferred_type(peer);
-        self.expected_decimal_slot_type(Some(peer))?;
+        let decimal_ty = self.expected_decimal_slot_type(Some(peer))?;
+        if integer_range::is_const_int(expr)
+            && !self.const_int_expr_fits_decimal_slot(expr, decimal_ty)
+        {
+            return None;
+        }
         Some(self.check_expr_with_expected(expr, Some(peer)))
+    }
+
+    /// Whether an integer-constant expression fits `decimal_ty`'s carrier at every literal
+    /// leaf and folded value, so giving it `decimal_ty` as an expected slot will not emit a
+    /// spurious decimal-range error when exact cross-family integer comparison applies.
+    fn const_int_expr_fits_decimal_slot(&self, expr: &HirExpression, decimal_ty: TypeId) -> bool {
+        let format = match self.types.get(decimal_ty) {
+            Type::Primitive(Primitive::Decimal) => Some(radix_types::DecimalFormat::D64),
+            Type::SizedNumeric(_, width) => width.decimal_format(),
+            // A `decimal D` parameter validates literal range per concrete instantiation.
+            Type::Param(sym) if self.is_decimal_param_symbol(*sym) => return true,
+            _ => None,
+        };
+        let Some(fmt) = format else {
+            return false;
+        };
+        const_int_fits_decimal_format(expr, fmt)
     }
 
     /// Check an untyped numeric literal beside a tensor, vector or matrix operand.
@@ -671,6 +694,33 @@ pub(in crate::passes::typecheck) fn numeric_literal_family(
         // that peer-type propagation in arithmetic recognizes it.
         HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner) => numeric_literal_family(inner),
         _ => None,
+    }
+}
+
+/// Whether a constant integer expression fits `fmt`'s positive signed carrier cap
+/// at every literal leaf and folded value.
+fn const_int_fits_decimal_format(expr: &HirExpression, fmt: radix_types::DecimalFormat) -> bool {
+    let (_, carrier_max) = fmt.carrier_range();
+    let Some(factor) = 10_i128.checked_pow(fmt.scale_u32()) else {
+        return false;
+    };
+    let fits_magnitude = |mag: i128| {
+        mag.checked_mul(factor)
+            .is_some_and(|carrier| carrier <= carrier_max)
+    };
+    match &expr.kind {
+        HirExpressionKind::Literal(HirLiteral::Int(value)) => fits_magnitude(i128::from(*value)),
+        HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner) => {
+            const_int_fits_decimal_format(inner, fmt)
+        }
+        HirExpressionKind::Binary(_, lhs, rhs) => {
+            const_int_fits_decimal_format(lhs, fmt)
+                && const_int_fits_decimal_format(rhs, fmt)
+                && integer_range::const_int_value(expr)
+                    .and_then(i128::checked_abs)
+                    .is_some_and(fits_magnitude)
+        }
+        _ => false,
     }
 }
 

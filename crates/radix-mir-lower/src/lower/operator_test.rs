@@ -142,3 +142,103 @@ fn host_lowering_keeps_written_operand_types() {
         "host lowering keeps the written i32 operand"
     );
 }
+
+#[test]
+fn narrow_decimal_compared_with_integers_stays_on_cross_family_path() {
+    use radix_hir::HirLiteral;
+
+    let mut types = TypeTable::new();
+    let dec8_2 = types.sized_numeric(Primitive::Int, NumericWidth::decimal_bits(8, 2).expect("decimal[8, 2]"));
+    let i64_ty = types.sized_numeric(Primitive::Int, NumericWidth::I64);
+    let signed_ty = types.primitive(Primitive::Signed);
+    let unsigned_ty = types.primitive(Primitive::Unsigned);
+    let bool_ty = types.primitive(Primitive::Bool);
+
+    let mut builder = FunctionBuilder::new(&types);
+    builder.add_test_binding(DefId(1), MirType::semantic(dec8_2), false);
+    builder.add_test_binding(DefId(2), MirType::semantic(i64_ty), false);
+    builder.add_test_binding(DefId(3), MirType::semantic(signed_ty), false);
+    builder.add_test_binding(DefId(4), MirType::semantic(unsigned_ty), false);
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+
+    let dec_expr = path_expr(1, DefId(1), dec8_2);
+    let lit_two = HirExpression {
+        id: HirId(10),
+        kind: HirExpressionKind::Literal(HirLiteral::Int(2)),
+        ty: Some(types.primitive(Primitive::Int)),
+        span: Span::default(),
+    };
+    let signed_lit = HirExpression {
+        id: HirId(11),
+        kind: HirExpressionKind::Literal(HirLiteral::Int(5)),
+        ty: Some(signed_ty),
+        span: Span::default(),
+    };
+    let unsigned_lit = HirExpression {
+        id: HirId(12),
+        kind: HirExpressionKind::Literal(HirLiteral::Int(5)),
+        ty: Some(unsigned_ty),
+        span: Span::default(),
+    };
+
+    // Constant integer, bare signed/unsigned, and runtime i64 must never join into decimal[8, 2].
+    assert!(builder.decimal_join_target(&dec_expr, &lit_two).is_none());
+    assert!(builder.decimal_join_target(&lit_two, &dec_expr).is_none());
+    assert!(
+        builder
+            .decimal_join_target(&dec_expr, &signed_lit)
+            .is_none()
+    );
+    assert!(
+        builder
+            .decimal_join_target(&dec_expr, &unsigned_lit)
+            .is_none()
+    );
+    assert!(
+        builder
+            .decimal_join_target(&dec_expr, &path_expr(2, DefId(2), i64_ty))
+            .is_none()
+    );
+    assert!(
+        builder
+            .decimal_join_target(&dec_expr, &path_expr(3, DefId(3), signed_ty))
+            .is_none()
+    );
+    assert!(
+        builder
+            .decimal_join_target(&dec_expr, &path_expr(4, DefId(4), unsigned_ty))
+            .is_none()
+    );
+
+    // Scalar aggregate equality between decimal[8, 2] and i64 / signed / unsigned
+    // must emit MirBinOp::Eq directly without converting the integer to decimal[8, 2].
+    let dec_op = builder.lower_expr_value(&dec_expr).expect("dec operand");
+    for (idx, int_ty) in [i64_ty, signed_ty, unsigned_ty].into_iter().enumerate() {
+        let int_op = builder
+            .lower_expr_value(&path_expr(20 + idx as u32, DefId(2 + idx as u32), int_ty))
+            .expect("int operand");
+        let before = builder.blocks[entry.0 as usize].statements.len();
+        builder
+            .lower_scalar_value_eq(
+                false,
+                (dec_op.clone(), dec8_2),
+                (int_op, int_ty),
+                MirType::semantic(bool_ty),
+                Span::default(),
+            )
+            .expect("aggregate scalar eq lowers");
+        let emitted = &builder.blocks[entry.0 as usize].statements[before..];
+        let has_convert = emitted.iter().any(|stmt| {
+            matches!(
+                &stmt.kind,
+                MirStatementKind::RuntimeCall { call, .. }
+                    if matches!(call.intrinsic, MirIntrinsic::Convert(_))
+            )
+        });
+        assert!(
+            !has_convert,
+            "aggregate equality must not convert integer peer into narrow decimal[8, 2]"
+        );
+    }
+}
