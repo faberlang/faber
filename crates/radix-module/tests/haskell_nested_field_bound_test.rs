@@ -178,6 +178,7 @@ genus Mensura {
 }
 functio accipe(Mensura m) → Mensura { nota 10 redde m }
 functio argumentum(numerus n) → numerus { nota 20 redde n }
+functio gradum(numerus n) → numerus { nota 40 redde n }
 functio tempta(Mensura m, numerus n, numerus gradus) {
     nota 1
     nota reducta via summa ante accipe(m).limitem(argumentum(n)) per gradus
@@ -188,6 +189,11 @@ functio iterum(Mensura m, numerus n) {
         nota 5
         nota reducta via summa ante accipe(m).limitem(argumentum(n))
     }
+}
+functio gradus_effectus(Mensura m, numerus n, numerus gradus) {
+    nota 1
+    nota reducta via summa ante accipe(m).limitem(argumentum(n)) per gradum(gradus)
+    nota 2
 }
 functio inclusum(Mensura m, numerus n) {
     nota 1
@@ -213,6 +219,9 @@ functio inclusum(Mensura m, numerus n) {
         ("tempta (Mensura 0) (-3) 1", "1\n10\n20\n30\n0\n2\n", false),
         ("tempta (Mensura 0) (-3) (-2)", "1\n10\n20\n30\n", true),
         ("iterum (Mensura 0) 2", "5\n10\n20\n30\n1\n5\n10\n20\n30\n1\n", false),
+        ("gradus_effectus (Mensura 0) 3 2", "1\n10\n20\n30\n40\n2\n2\n", false),
+        ("gradus_effectus (Mensura 0) (-3) 1", "1\n10\n20\n30\n40\n0\n2\n", false),
+        ("gradus_effectus (Mensura 0) (-3) (-2)", "1\n10\n20\n30\n40\n", true),
         ("inclusum (Mensura 0) 2", "1\n10\n20\n30\n3\n10\n20\n30\n0\n2\n", false),
         ("inclusum (Mensura 0) (-1)", "1\n10\n20\n30\n0\n10\n20\n30\n1\n2\n", false),
         ("inclusum (Mensura 0) 0", "1\n10\n20\n30\n0\n10\n20\n30\n0\n2\n", false),
