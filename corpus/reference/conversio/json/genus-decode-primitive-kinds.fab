@@ -1,0 +1,59 @@
++++ toml
+embed = true
+term = "json"
+kind = "conversio"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "importa_decl", "importa_sugar", "genus_decl", "field_decl", "annotation_sugar", "functio_decl", "incipit_stmt", "type_annotation", "optional_suffix", "conversio_expr", "fac_stmt", "cape_clause", "call_expr", "equality"]
+category = "conversion"
+canonical = false
+summary = "JSON genus extraction checks primitive field kinds and preserves optional null."
+syntax = "<json-expression> ↦ <genus-type>"
+related = ["↦", "json"]
+locale = "en"
+
++++ faber
+import from "norma:json"
+
+@ json
+class Reading {
+    mut string name
+    mut bool enabled
+    mut f64 value
+    mut f64 note optional
+}
+
+fn attempt(string label, string wire) → void {
+    do {
+        let json doc ← json.parse(wire)
+        let Reading reading ← doc ↦ Reading
+
+        if reading.note is none {
+            print "ok,§,§,§,absent"(label, reading.name, reading.enabled)
+        } else {
+            print "ok,§,§,§,present"(label, reading.name, reading.enabled)
+        }
+    }
+    catch err {
+        print "failed,§"(label)
+    }
+}
+
+main {
+    attempt("valid", «{"name":"sensor","enabled":true,"value":2,"note":1.5}»)
+    attempt("null_optional", «{"name":"sensor","enabled":false,"value":2,"note":null}»)
+    attempt("missing_optional", «{"name":"sensor","enabled":true,"value":2}»)
+    attempt("string_for_optional_float", «{"name":"sensor","enabled":true,"value":2,"note":"1.5"}»)
+    attempt("number_for_string", «{"name":7,"enabled":true,"value":2}»)
+    attempt("string_for_bool", «{"name":"sensor","enabled":"true","value":2}»)
+    attempt("bool_for_float", «{"name":"sensor","enabled":true,"value":false}»)
+    attempt("null_required", «{"name":"sensor","enabled":null,"value":2}»)
+}
+
++++ text stdout
+ok,valid,sensor,true,present
+ok,null_optional,sensor,false,absent
+ok,missing_optional,sensor,true,absent
+failed,string_for_optional_float
+failed,number_for_string
+failed,string_for_bool
+failed,bool_for_float
+failed,null_required
