@@ -1,0 +1,30 @@
++++ toml
+embed = true
+term = "fac"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fac_stmt", "fac_modifier", "cape_clause", "expression", "literal", "incipit_stmt"]
+category = "error"
+canonical = false
+summary = "Disciplines compose on fac blocks and closure bodies."
+syntax = "fac purus immutata generis <block>"
+related = ["fac", "cape", "dum"]
+locale = "la"
+
++++ faber
+incipit {
+    fac purus immutata generis {
+        fac immutata { tacet }
+    }
+
+    fac machina purus generis { tacet }
+
+    fac purus { tacet } dum falsum
+
+    fac immutata { tacet } cape err { tacet }
+
+    sit () → numerus f ← () → numerus ∴ fac purus { redde 1 }
+    nota f()
+}
+
++++ text stdout
+1

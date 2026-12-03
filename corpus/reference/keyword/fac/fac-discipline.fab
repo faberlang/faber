@@ -1,0 +1,30 @@
++++ toml
+embed = true
+term = "fac"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fac_stmt", "fac_modifier", "cape_clause", "expression", "literal", "incipit_stmt"]
+category = "error"
+canonical = false
+summary = "Disciplines compose on do blocks and closure bodies."
+syntax = "do pure readonly static <block>"
+related = ["fac", "cape", "dum"]
+locale = "en"
+
++++ faber
+main {
+    do pure readonly static {
+        do readonly { pass }
+    }
+
+    do device pure static { pass }
+
+    do pure { pass } while false
+
+    do readonly { pass } catch err { pass }
+
+    let () → int f ← () → int ∴ do pure { return 1 }
+    print f()
+}
+
++++ text stdout
+1

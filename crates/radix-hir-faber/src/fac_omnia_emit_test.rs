@@ -338,3 +338,110 @@ fn fac_discipline_loop_header_keeps_flags_without_runtime_marker() {
     assert!(code.starts_with("fac gregatim purus immutata {"), "{code}");
     assert!(code.contains(" dum "), "{code}");
 }
+
+#[test]
+fn fac_discipline_source_roundtrip() {
+    let source = "fac generis purus { fac immutata { tacet } }";
+    let mut parsed = radix_parser::parse(radix_lexer::lex(source));
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let program = parsed.program.take().unwrap();
+    let mut interner = parsed.interner;
+    let analysis =
+        radix_semantic::analyze(&program, &radix_semantic::PassConfig::base(), &mut interner);
+    assert!(analysis.success(), "{:?}", analysis.diagnostics);
+    let output = crate::FaberCodegen::new(&analysis.types, &interner)
+        .generate(
+            analysis.hir.as_ref().unwrap(),
+            &analysis.presentation,
+            &LatinSurface,
+        )
+        .unwrap()
+        .code;
+    assert!(output.contains("fac purus generis {"), "{output}");
+    assert!(output.contains("fac immutata {"), "{output}");
+    let reparsed = radix_parser::parse(radix_lexer::lex(&output));
+    assert!(reparsed.success(), "{:?}\n{output}", reparsed.errors);
+}
+
+struct PackSurface<'a>(radix_semantic::locale::KeywordSurface<'a>);
+
+impl KeywordSurface for PackSurface<'_> {
+    fn keyword(&self, kind: TokenKind) -> &str {
+        self.0.keyword(kind)
+    }
+    fn contextual_keyword(&self, id: radix_lexer::KeywordId) -> &str {
+        self.0.contextual_keyword(id)
+    }
+    fn type_surface(&self, kind: TypeBindingKind) -> &str {
+        self.0.type_surface(kind)
+    }
+}
+
+#[test]
+fn fac_discipline_reference_source_roundtrip() {
+    for (locale, case, headers) in [
+        (
+            "la",
+            include_str!("../../../corpus/reference/keyword/fac/fac-discipline-la.fab"),
+            [
+                "fac purus immutata generis",
+                "fac machina purus generis",
+                "fac purus",
+                "fac immutata",
+                "∴ fac purus",
+            ],
+        ),
+        (
+            "en",
+            include_str!("../../../corpus/reference/keyword/fac/fac-discipline.fab"),
+            [
+                "do pure readonly static",
+                "do device pure static",
+                "do pure",
+                "do readonly",
+                "∴ do pure",
+            ],
+        ),
+    ] {
+        let source = case
+            .split_once("+++ faber\n")
+            .unwrap()
+            .1
+            .split_once("\n+++ text stdout")
+            .unwrap()
+            .0;
+        let pack = radix_semantic::locale::LocalePack::from_toml_path(
+            radix_semantic::locale::workspace_locale_pack_path(locale),
+        )
+        .unwrap();
+        let mut config = radix_semantic::PassConfig::base();
+        config.locale_pack = Some(pack);
+        let pack = config.locale_pack.as_ref().unwrap();
+        let surface = PackSurface(radix_semantic::locale::KeywordSurface::locale(pack));
+        let emit = |source: &str| {
+            let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, pack));
+            assert!(parsed.success(), "{locale}: {:?}\n{source}", parsed.errors);
+            let mut interner = parsed.interner;
+            let analysis =
+                radix_semantic::analyze(&parsed.program.take().unwrap(), &config, &mut interner);
+            assert!(
+                analysis.success(),
+                "{locale}: {:?}\n{source}",
+                analysis.diagnostics
+            );
+            crate::FaberCodegen::new(&analysis.types, &interner)
+                .generate(
+                    analysis.hir.as_ref().unwrap(),
+                    &analysis.presentation,
+                    &surface,
+                )
+                .unwrap()
+                .code
+        };
+        let output = emit(source);
+        for header in headers {
+            assert!(output.contains(header), "missing {header}:\n{output}");
+        }
+        assert_eq!(output, emit(&output), "{locale} emission should be stable");
+    }
+}

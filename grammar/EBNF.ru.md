@@ -141,7 +141,7 @@ compact_clausura_expr ::= clausura_signature clausura_joint (expression | fac_bl
 # [065] clausura_signature
 clausura_signature ::= (clausura_param | '(' clausura_params? ')') callable_purity? return_clause? alternate_exit_clause?
 # [066] fac_block
-fac_block ::= 'делай' fac_modifier? block_stmt cape_clause?
+fac_block ::= 'делай' fac_modifier* block_stmt cape_clause?
 # [067] clausura_legacy_expr
 clausura_legacy_expr ::= 'лямбда' clausura_params? callable_purity? ('→' type_annotation)? (':' expression | block_stmt)
 # [068] clausura_params
@@ -621,9 +621,9 @@ proba_modifier ::= 'откажет' | 'пропусти' STRING | 'предст�
 # [305] praepara_block
 praepara_block ::= ('подготовка' | 'подготовит' | 'очистка' | 'очистит') 'все'? 'асинхронный'? block_stmt
 # [306] fac_stmt
-fac_stmt ::= 'делай' fac_modifier? block_stmt cape_clause? ('пока' expression)?
+fac_stmt ::= 'делай' fac_modifier* block_stmt cape_clause? ('пока' expression)?
 # [307] fac_modifier
-fac_modifier ::= 'все' | 'пакетно' | 'устройство' | 'пригодный'
+fac_modifier ::= 'все' | 'пакетно' | 'устройство' | 'пригодный' | 'чистый' | 'неизменяемый' | 'статический'
 # [308] sexp_ir_section
 sexp_ir_section ::= (SEXP_HIR_MARKER | SEXP_MIR_MARKER | SEXP_KIR_MARKER) NEWLINE SEXP_IR_LINES
 # [309] IDENTIFIER
@@ -3966,7 +3966,8 @@ map key is `tabula_key_not_hashable`; a non-hashable set element is
 - `делай { ... }` is the explicit `do` block and executes its body once.
 - `делай { ... } пока condition` is the post-test loop form; postfix `пока` attaches only to `делай`, not arbitrary preceding blocks.
 - `поймай` is an attachment shared by several structured forms, not a semantic mode owned by `делай`. A plain `делай` is often used when an otherwise unattached block needs a local handler: `делай { ... } поймай err { ... }`.
-- The modifier slot directly after `делай` holds at most one of `пакетно` (en `do batch`), legacy `все` (en `do all`), `устройство` (en `do device`), or `пригодный` (en `do eligible`). `пакетно` and `все` both defer recoverable kernel errors; the spelling is preserved, and legacy `все` remains accepted without a warning. Any second modifier, including a repeat, is `PARSE020 fac_modifier_redundant`; compose through nesting. These words are contextual and claimed only in this slot, so `batch` remains an ordinary identifier elsewhere.
+- After `делай`, at most one runtime modifier (`пакетно`, legacy `все`, `устройство`, or `пригодный`) and each discipline modifier (`чистый`, `неизменяемый`, `статический`; en `pure`, `readonly`, `static`) may appear in any order. Repeating a discipline or specifying a second runtime modifier is `E0363`. Re-emission orders the runtime word first, then `чистый неизменяемый статический`. `пакетно` and `все` defer recoverable kernel errors; the legacy spelling is preserved. The words are contextual.
+- Disciplines accumulate monotonically in nested blocks. They apply to the body, not the trailing `пока` condition or the `поймай` handler. There is no `do free` or `static async`.
 - `делай пригодный` grants device-eligibility permission during active execution of its body and synchronous callees. It retains regular `делай` fault timing and restores surrounding permission on exit. In a trailing-`пока` loop, only the body has this permission: the condition uses surrounding permission, and each iteration enters the body anew. Closure creation captures no permission; a closure body containing its own `делай пригодный` activates permission when executed.
 - In runner/device execution, `делай пакетно { ... } поймай err { ... }` and legacy `делай все { ... } поймай err { ... }` defer per-call delivery of recoverable errors from dispatched failable kernels to that handled block's owning handler. A host read that synchronizes device data can deliver an error before block exit; generated checks and block/loop delivery points can also observe it. This is not universal fault capture: fatal device faults are not made catchable, and other executors do not use the runner's device-delivery markers.
 - With a `пока` tail on either deferred-fault spelling, delivery occurs per iteration. Because the `поймай` on `делай пакетно` or `делай все` wraps the whole loop, a delivered error handled there exits that loop; a handler inside an outer `пока` loop can instead let the outer loop continue.

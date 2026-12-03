@@ -141,7 +141,7 @@ compact_clausura_expr ::= clausura_signature clausura_joint (expression | fac_bl
 # [065] clausura_signature
 clausura_signature ::= (clausura_param | '(' clausura_params? ')') callable_purity? return_clause? alternate_exit_clause?
 # [066] fac_block
-fac_block ::= 'hacer' fac_modifier? block_stmt cape_clause?
+fac_block ::= 'hacer' fac_modifier* block_stmt cape_clause?
 # [067] clausura_legacy_expr
 clausura_legacy_expr ::= 'clausura' clausura_params? callable_purity? ('→' type_annotation)? (':' expression | block_stmt)
 # [068] clausura_params
@@ -621,9 +621,9 @@ proba_modifier ::= 'fallará' | 'omitir' STRING | 'pendiente' STRING | 'solo' | 
 # [305] praepara_block
 praepara_block ::= ('preparar' | 'preparará' | 'desmontar' | 'desmontará') 'todos'? 'asíncrono'? block_stmt
 # [306] fac_stmt
-fac_stmt ::= 'hacer' fac_modifier? block_stmt cape_clause? ('mientras' expression)?
+fac_stmt ::= 'hacer' fac_modifier* block_stmt cape_clause? ('mientras' expression)?
 # [307] fac_modifier
-fac_modifier ::= 'todos' | 'lote' | 'dispositivo' | 'elegible'
+fac_modifier ::= 'todos' | 'lote' | 'dispositivo' | 'elegible' | 'puro' | 'inmutable' | 'estático'
 # [308] sexp_ir_section
 sexp_ir_section ::= (SEXP_HIR_MARKER | SEXP_MIR_MARKER | SEXP_KIR_MARKER) NEWLINE SEXP_IR_LINES
 # [309] IDENTIFIER
@@ -3966,7 +3966,8 @@ map key is `tabula_key_not_hashable`; a non-hashable set element is
 - `hacer { ... }` is the explicit `do` block and executes its body once.
 - `hacer { ... } mientras condition` is the post-test loop form; postfix `mientras` attaches only to `hacer`, not arbitrary preceding blocks.
 - `capturar` is an attachment shared by several structured forms, not a semantic mode owned by `hacer`. A plain `hacer` is often used when an otherwise unattached block needs a local handler: `hacer { ... } capturar err { ... }`.
-- The modifier slot directly after `hacer` holds at most one of `lote` (en `do batch`), legacy `todos` (en `do all`), `dispositivo` (en `do device`), or `elegible` (en `do eligible`). `lote` and `todos` both defer recoverable kernel errors; the spelling is preserved, and legacy `todos` remains accepted without a warning. Any second modifier, including a repeat, is `PARSE020 fac_modifier_redundant`; compose through nesting. These words are contextual and claimed only in this slot, so `batch` remains an ordinary identifier elsewhere.
+- After `hacer`, at most one runtime modifier (`lote`, legacy `todos`, `dispositivo`, or `elegible`) and each discipline modifier (`puro`, `inmutable`, `estático`; en `pure`, `readonly`, `static`) may appear in any order. Repeating a discipline or specifying a second runtime modifier is `E0363`. Re-emission orders the runtime word first, then `puro inmutable estático`. `lote` and `todos` defer recoverable kernel errors; the legacy spelling is preserved. The words are contextual.
+- Disciplines accumulate monotonically in nested blocks. They apply to the body, not the trailing `mientras` condition or the `capturar` handler. There is no `do free` or `static async`.
 - `hacer elegible` grants device-eligibility permission during active execution of its body and synchronous callees. It retains regular `hacer` fault timing and restores surrounding permission on exit. In a trailing-`mientras` loop, only the body has this permission: the condition uses surrounding permission, and each iteration enters the body anew. Closure creation captures no permission; a closure body containing its own `hacer elegible` activates permission when executed.
 - In runner/device execution, `hacer lote { ... } capturar err { ... }` and legacy `hacer todos { ... } capturar err { ... }` defer per-call delivery of recoverable errors from dispatched failable kernels to that handled block's owning handler. A host read that synchronizes device data can deliver an error before block exit; generated checks and block/loop delivery points can also observe it. This is not universal fault capture: fatal device faults are not made catchable, and other executors do not use the runner's device-delivery markers.
 - With a `mientras` tail on either deferred-fault spelling, delivery occurs per iteration. Because the `capturar` on `hacer lote` or `hacer todos` wraps the whole loop, a delivered error handled there exits that loop; a handler inside an outer `mientras` loop can instead let the outer loop continue.

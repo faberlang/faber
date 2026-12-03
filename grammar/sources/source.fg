@@ -1343,7 +1343,7 @@ clausura_joint  := '∴'
 clausura_expr   := compact_clausura_expr | clausura_legacy_expr
 compact_clausura_expr := clausura_signature clausura_joint (expression | fac_block)
 clausura_signature := (clausura_param | '(' clausura_params? ')') callable_purity? return_clause? alternate_exit_clause?
-fac_block := 'fac' fac_modifier? block_stmt cape_clause?
+fac_block := 'fac' fac_modifier* block_stmt cape_clause?
 clausura_legacy_expr := 'clausura' clausura_params? callable_purity? ('→' type_annotation)? (':' expression | block_stmt)
 clausura_params := clausura_param (',' clausura_param)*
 clausura_param  := type_annotation name_slot
@@ -2072,8 +2072,8 @@ proba_modifier := 'erratur' | 'omitte' STRING | 'futurum' STRING | 'solum' | 'ta
               | 'solum_in' STRING
 praepara_block := ('praepara' | 'praeparabit' | 'postpara' | 'postparabit') 'omnia'? 'fiet'? block_stmt
 
-fac_stmt := 'fac' fac_modifier? block_stmt cape_clause? ('dum' expression)?
-fac_modifier := 'omnia' | 'gregatim' | 'machina' | 'idonea'
+fac_stmt := 'fac' fac_modifier* block_stmt cape_clause? ('dum' expression)?
+fac_modifier := 'omnia' | 'gregatim' | 'machina' | 'idonea' | 'purus' | 'immutata' | 'generis'
 
 # Each SEXP_*_MARKER is a whole line `+++ sexp <hir|mir|kir>` optionally followed
 # by `sha256:` and exactly 64 lowercase hexadecimal digits. Each tier occurs at most once;

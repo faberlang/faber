@@ -2031,8 +2031,8 @@ message = "`{cape}` must come before `{dum}` in a `{fac}` loop"
 help = "write the handler before the condition: {fac} … {cape} … {dum} …"
 
 [diagnostics.E0363]
-message = "a `{fac}` block accepts only one modifier; `{gregatim}` and legacy `{omnia}` occupy the same slot"
-help = "use one modifier only: `{gregatim}` is the canonical batch modifier, and legacy `{omnia}` remains accepted in that same slot"
+message = "a `{fac}` block accepts at most one runtime modifier and each discipline once; `{gregatim}` and legacy `{omnia}` share the runtime slot"
+help = "remove the repeated discipline or extra runtime modifier"
 
 [diagnostics.E0364]
 message = "source nests deeper than the parser limit of {limit}"

@@ -141,7 +141,7 @@ compact_clausura_expr ::= clausura_signature clausura_joint (expression | fac_bl
 # [065] clausura_signature
 clausura_signature ::= (clausura_param | '(' clausura_params? ')') callable_purity? return_clause? alternate_exit_clause?
 # [066] fac_block
-fac_block ::= 'افعل' fac_modifier? block_stmt cape_clause?
+fac_block ::= 'افعل' fac_modifier* block_stmt cape_clause?
 # [067] clausura_legacy_expr
 clausura_legacy_expr ::= 'إغلاق' clausura_params? callable_purity? ('→' type_annotation)? (':' expression | block_stmt)
 # [068] clausura_params
@@ -621,9 +621,9 @@ proba_modifier ::= 'توقع_الفشل' | 'أهمل' STRING | 'مستقبلي' 
 # [305] praepara_block
 praepara_block ::= ('جهز' | 'سيهيئ' | 'لاحق' | 'سيلحق') 'الكل'? 'غيرمتزامن'? block_stmt
 # [306] fac_stmt
-fac_stmt ::= 'افعل' fac_modifier? block_stmt cape_clause? ('طالما' expression)?
+fac_stmt ::= 'افعل' fac_modifier* block_stmt cape_clause? ('طالما' expression)?
 # [307] fac_modifier
-fac_modifier ::= 'الكل' | 'gregatim' | 'جهاز' | 'مؤهل'
+fac_modifier ::= 'الكل' | 'gregatim' | 'جهاز' | 'مؤهل' | 'نقي' | 'ثابتة' | 'سكوني'
 # [308] sexp_ir_section
 sexp_ir_section ::= (SEXP_HIR_MARKER | SEXP_MIR_MARKER | SEXP_KIR_MARKER) NEWLINE SEXP_IR_LINES
 # [309] IDENTIFIER
@@ -3966,7 +3966,8 @@ map key is `tabula_key_not_hashable`; a non-hashable set element is
 - `افعل { ... }` is the explicit `do` block and executes its body once.
 - `افعل { ... } طالما condition` is the post-test loop form; postfix `طالما` attaches only to `افعل`, not arbitrary preceding blocks.
 - `التقط` is an attachment shared by several structured forms, not a semantic mode owned by `افعل`. A plain `افعل` is often used when an otherwise unattached block needs a local handler: `افعل { ... } التقط err { ... }`.
-- The modifier slot directly after `افعل` holds at most one of `gregatim` (en `do batch`), legacy `الكل` (en `do all`), `جهاز` (en `do device`), or `مؤهل` (en `do eligible`). `gregatim` and `الكل` both defer recoverable kernel errors; the spelling is preserved, and legacy `الكل` remains accepted without a warning. Any second modifier, including a repeat, is `PARSE020 fac_modifier_redundant`; compose through nesting. These words are contextual and claimed only in this slot, so `batch` remains an ordinary identifier elsewhere.
+- After `افعل`, at most one runtime modifier (`gregatim`, legacy `الكل`, `جهاز`, or `مؤهل`) and each discipline modifier (`نقي`, `ثابتة`, `سكوني`; en `pure`, `readonly`, `static`) may appear in any order. Repeating a discipline or specifying a second runtime modifier is `E0363`. Re-emission orders the runtime word first, then `نقي ثابتة سكوني`. `gregatim` and `الكل` defer recoverable kernel errors; the legacy spelling is preserved. The words are contextual.
+- Disciplines accumulate monotonically in nested blocks. They apply to the body, not the trailing `طالما` condition or the `التقط` handler. There is no `do free` or `static async`.
 - `افعل مؤهل` grants device-eligibility permission during active execution of its body and synchronous callees. It retains regular `افعل` fault timing and restores surrounding permission on exit. In a trailing-`طالما` loop, only the body has this permission: the condition uses surrounding permission, and each iteration enters the body anew. Closure creation captures no permission; a closure body containing its own `افعل مؤهل` activates permission when executed.
 - In runner/device execution, `افعل gregatim { ... } التقط err { ... }` and legacy `افعل الكل { ... } التقط err { ... }` defer per-call delivery of recoverable errors from dispatched failable kernels to that handled block's owning handler. A host read that synchronizes device data can deliver an error before block exit; generated checks and block/loop delivery points can also observe it. This is not universal fault capture: fatal device faults are not made catchable, and other executors do not use the runner's device-delivery markers.
 - With a `طالما` tail on either deferred-fault spelling, delivery occurs per iteration. Because the `التقط` on `افعل gregatim` or `افعل الكل` wraps the whole loop, a delivered error handled there exits that loop; a handler inside an outer `طالما` loop can instead let the outer loop continue.

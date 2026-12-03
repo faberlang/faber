@@ -68,6 +68,10 @@ impl KeywordPack for EnFacOmniaPack {
 
     fn keyword_latin_key(&self, text: &str) -> Option<&str> {
         match text {
+            "main" => Some("incipit"),
+            "pure" => Some("purus"),
+            "readonly" => Some("immutata"),
+            "static" => Some("generis"),
             "do" => Some("fac"),
             "all" => Some("omnia"),
             "batch" => Some("gregatim"),
@@ -302,12 +306,23 @@ fn nested_modifiers_compose_without_stacking() {
 }
 
 #[test]
-fn fac_discipline_remains_closed_until_enforcement() {
-    for source in ["fac purus { tacet }", "fac machina generis { tacet }"] {
-        let result = parse(radix_lexer::lex(source));
+fn fac_discipline_reference_rejects_duplicate_and_second_runtime() {
+    for case in [
+        include_str!("../../../corpus/reference/reject/fac/fac-discipline-reject.fab"),
+        include_str!("../../../corpus/reference/reject/fac/fac-discipline-runtime-reject.fab"),
+    ] {
+        let source = case.split_once("+++ faber\n").unwrap().1;
+        let result = parse(radix_lexer::lex_with_locale_pack(source, &EnFacOmniaPack));
         assert!(
-            !result.success(),
-            "must not admit unchecked discipline: {source}"
+            result
+                .errors
+                .iter()
+                .any(|error| crate::test_support::has_id(
+                    error,
+                    radix_diagnostics::DiagnosticId::DoModifierRedundant
+                )),
+            "{source}: {:?}",
+            result.errors
         );
     }
 }

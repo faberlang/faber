@@ -64,8 +64,7 @@ pub(super) struct LoopBinders {
     pub(super) conversions: Vec<Vec<Option<ConversionTail>>>,
 }
 
-/// Accumulates the independent parts of a fac header. Discipline words are
-/// not admitted by the parser until their semantic checks are connected.
+/// Accumulates the independent parts of a fac header.
 struct FacModifiers {
     runtime: DoModifier,
     discipline: DoDiscipline,
@@ -1020,7 +1019,7 @@ impl Parser {
     /// Grammar (canonical spellings):
     ///
     /// ```text
-    /// fac-stmt := `fac` [`omnia` | `gregatim` | `machina` | `idonea`] block [`cape` ident block] [`dum` expr]
+    /// fac-stmt := `fac` fac_modifier* block [`cape` ident block] [`dum` expr]
     /// ```
     ///
     /// At statement level, a trailing `dum` turns `fac` into a do-while form.
@@ -1037,20 +1036,22 @@ impl Parser {
     ///
     /// # Errors
     ///
-    /// Rejects repeated or combined modifiers, malformed blocks/catches/conditions, a trailing
+    /// Rejects repeated disciplines or multiple runtime modifiers, malformed blocks/catches/conditions, a trailing
     /// `dum` in a closure body, and `cape` after `dum`. Catch must precede the loop condition
     /// so it unambiguously belongs to the block rather than a following statement.
     pub(super) fn parse_do_construct(&mut self, allow_while: bool) -> Result<DoStmt, ParseError> {
         self.expect_keyword_ident(TokenKind::Fac)?;
 
         let mut modifiers = FacModifiers::default();
-        // Keep discipline words closed until their semantic enforcement exists.
         loop {
             let word = [
                 TokenKind::Omnia,
                 TokenKind::Gregatim,
                 TokenKind::Machina,
                 TokenKind::Idonea,
+                TokenKind::Purus,
+                TokenKind::Immutata,
+                TokenKind::Generis,
             ]
             .into_iter()
             .find(|word| self.check_keyword_ident(word.clone()));

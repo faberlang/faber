@@ -141,7 +141,7 @@ compact_clausura_expr ::= clausura_signature clausura_joint (expression | fac_bl
 # [065] clausura_signature
 clausura_signature ::= (clausura_param | '(' clausura_params? ')') callable_purity? return_clause? alternate_exit_clause?
 # [066] fac_block
-fac_block ::= '执行' fac_modifier? block_stmt cape_clause?
+fac_block ::= '执行' fac_modifier* block_stmt cape_clause?
 # [067] clausura_legacy_expr
 clausura_legacy_expr ::= '闭包' clausura_params? callable_purity? ('→' type_annotation)? (':' expression | block_stmt)
 # [068] clausura_params
@@ -621,9 +621,9 @@ proba_modifier ::= '预期失败' | '跳过' STRING | '预期' STRING | '仅' | 
 # [305] praepara_block
 praepara_block ::= ('备置' | '异步备置' | '收尾' | '异步收尾') '全部'? '异步'? block_stmt
 # [306] fac_stmt
-fac_stmt ::= '执行' fac_modifier? block_stmt cape_clause? ('当' expression)?
+fac_stmt ::= '执行' fac_modifier* block_stmt cape_clause? ('当' expression)?
 # [307] fac_modifier
-fac_modifier ::= '全部' | 'gregatim' | '设备' | '合格'
+fac_modifier ::= '全部' | 'gregatim' | '设备' | '合格' | '纯' | '不变' | '静态'
 # [308] sexp_ir_section
 sexp_ir_section ::= (SEXP_HIR_MARKER | SEXP_MIR_MARKER | SEXP_KIR_MARKER) NEWLINE SEXP_IR_LINES
 # [309] IDENTIFIER
@@ -3966,7 +3966,8 @@ map key is `tabula_key_not_hashable`; a non-hashable set element is
 - `执行 { ... }` is the explicit `do` block and executes its body once.
 - `执行 { ... } 当 condition` is the post-test loop form; postfix `当` attaches only to `执行`, not arbitrary preceding blocks.
 - `捕获` is an attachment shared by several structured forms, not a semantic mode owned by `执行`. A plain `执行` is often used when an otherwise unattached block needs a local handler: `执行 { ... } 捕获 err { ... }`.
-- The modifier slot directly after `执行` holds at most one of `gregatim` (en `do batch`), legacy `全部` (en `do all`), `设备` (en `do device`), or `合格` (en `do eligible`). `gregatim` and `全部` both defer recoverable kernel errors; the spelling is preserved, and legacy `全部` remains accepted without a warning. Any second modifier, including a repeat, is `PARSE020 fac_modifier_redundant`; compose through nesting. These words are contextual and claimed only in this slot, so `batch` remains an ordinary identifier elsewhere.
+- After `执行`, at most one runtime modifier (`gregatim`, legacy `全部`, `设备`, or `合格`) and each discipline modifier (`纯`, `不变`, `静态`; en `pure`, `readonly`, `static`) may appear in any order. Repeating a discipline or specifying a second runtime modifier is `E0363`. Re-emission orders the runtime word first, then `纯 不变 静态`. `gregatim` and `全部` defer recoverable kernel errors; the legacy spelling is preserved. The words are contextual.
+- Disciplines accumulate monotonically in nested blocks. They apply to the body, not the trailing `当` condition or the `捕获` handler. There is no `do free` or `static async`.
 - `执行 合格` grants device-eligibility permission during active execution of its body and synchronous callees. It retains regular `执行` fault timing and restores surrounding permission on exit. In a trailing-`当` loop, only the body has this permission: the condition uses surrounding permission, and each iteration enters the body anew. Closure creation captures no permission; a closure body containing its own `执行 合格` activates permission when executed.
 - In runner/device execution, `执行 gregatim { ... } 捕获 err { ... }` and legacy `执行 全部 { ... } 捕获 err { ... }` defer per-call delivery of recoverable errors from dispatched failable kernels to that handled block's owning handler. A host read that synchronizes device data can deliver an error before block exit; generated checks and block/loop delivery points can also observe it. This is not universal fault capture: fatal device faults are not made catchable, and other executors do not use the runner's device-delivery markers.
 - With a `当` tail on either deferred-fault spelling, delivery occurs per iteration. Because the `捕获` on `执行 gregatim` or `执行 全部` wraps the whole loop, a delivered error handled there exits that loop; a handler inside an outer `当` loop can instead let the outer loop continue.

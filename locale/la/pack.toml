@@ -1742,8 +1742,8 @@ message = "`{cape}` ante `{dum}` in ansa `{fac}` venire debet"
 help = "scribe tractatorem ante condicionem: `{fac} … {cape} … {dum} …`"
 
 [diagnostics.E0363]
-message = "corpus `{fac}` unum modificatorem tantum accipit; `{gregatim}` et vetus `{omnia}` eundem locum occupant"
-help = "uno modificatore tantum utere: `{gregatim}` est modificator canonicus gregatim, et vetus `{omnia}` in eodem loco adhuc accipitur"
+message = "corpus `{fac}` unum modificatorem executionis et singulas disciplinas semel tantum accipit; `{gregatim}` et vetus `{omnia}` eundem locum occupant"
+help = "remove disciplinam repetitam vel modificatorem executionis supervacuum"
 
 [diagnostics.E0364]
 message = "fons altius quam limes analysatoris {limit} nidificatur"

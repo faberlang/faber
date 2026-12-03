@@ -141,7 +141,7 @@ compact_clausura_expr ::= clausura_signature clausura_joint (expression | fac_bl
 # [065] clausura_signature
 clausura_signature ::= (clausura_param | '(' clausura_params? ')') callable_purity? return_clause? alternate_exit_clause?
 # [066] fac_block
-fac_block ::= 'làm' fac_modifier? block_stmt cape_clause?
+fac_block ::= 'làm' fac_modifier* block_stmt cape_clause?
 # [067] clausura_legacy_expr
 clausura_legacy_expr ::= 'đóng' clausura_params? callable_purity? ('→' type_annotation)? (':' expression | block_stmt)
 # [068] clausura_params
@@ -621,9 +621,9 @@ proba_modifier ::= 'mong_đợi_thất_bại' | 'bỏ_qua' STRING | 'việc_cầ
 # [305] praepara_block
 praepara_block ::= ('chuẩn_bị' | 'sẽ_chuẩn_bị' | 'sau_chuẩn_bị' | 'sẽ_sau_chuẩn_bị') 'tất_cả'? 'async'? block_stmt
 # [306] fac_stmt
-fac_stmt ::= 'làm' fac_modifier? block_stmt cape_clause? ('trong_khi' expression)?
+fac_stmt ::= 'làm' fac_modifier* block_stmt cape_clause? ('trong_khi' expression)?
 # [307] fac_modifier
-fac_modifier ::= 'tất_cả' | 'gregatim' | 'thiết_bị' | 'đủ_điều_kiện'
+fac_modifier ::= 'tất_cả' | 'gregatim' | 'thiết_bị' | 'đủ_điều_kiện' | 'thuần' | 'bất_biến' | 'tĩnh'
 # [308] sexp_ir_section
 sexp_ir_section ::= (SEXP_HIR_MARKER | SEXP_MIR_MARKER | SEXP_KIR_MARKER) NEWLINE SEXP_IR_LINES
 # [309] IDENTIFIER
@@ -3966,7 +3966,8 @@ map key is `tabula_key_not_hashable`; a non-hashable set element is
 - `làm { ... }` is the explicit `do` block and executes its body once.
 - `làm { ... } trong_khi condition` is the post-test loop form; postfix `trong_khi` attaches only to `làm`, not arbitrary preceding blocks.
 - `bắt` is an attachment shared by several structured forms, not a semantic mode owned by `làm`. A plain `làm` is often used when an otherwise unattached block needs a local handler: `làm { ... } bắt err { ... }`.
-- The modifier slot directly after `làm` holds at most one of `gregatim` (en `do batch`), legacy `tất_cả` (en `do all`), `thiết_bị` (en `do device`), or `đủ_điều_kiện` (en `do eligible`). `gregatim` and `tất_cả` both defer recoverable kernel errors; the spelling is preserved, and legacy `tất_cả` remains accepted without a warning. Any second modifier, including a repeat, is `PARSE020 fac_modifier_redundant`; compose through nesting. These words are contextual and claimed only in this slot, so `batch` remains an ordinary identifier elsewhere.
+- After `làm`, at most one runtime modifier (`gregatim`, legacy `tất_cả`, `thiết_bị`, or `đủ_điều_kiện`) and each discipline modifier (`thuần`, `bất_biến`, `tĩnh`; en `pure`, `readonly`, `static`) may appear in any order. Repeating a discipline or specifying a second runtime modifier is `E0363`. Re-emission orders the runtime word first, then `thuần bất_biến tĩnh`. `gregatim` and `tất_cả` defer recoverable kernel errors; the legacy spelling is preserved. The words are contextual.
+- Disciplines accumulate monotonically in nested blocks. They apply to the body, not the trailing `trong_khi` condition or the `bắt` handler. There is no `do free` or `static async`.
 - `làm đủ_điều_kiện` grants device-eligibility permission during active execution of its body and synchronous callees. It retains regular `làm` fault timing and restores surrounding permission on exit. In a trailing-`trong_khi` loop, only the body has this permission: the condition uses surrounding permission, and each iteration enters the body anew. Closure creation captures no permission; a closure body containing its own `làm đủ_điều_kiện` activates permission when executed.
 - In runner/device execution, `làm gregatim { ... } bắt err { ... }` and legacy `làm tất_cả { ... } bắt err { ... }` defer per-call delivery of recoverable errors from dispatched failable kernels to that handled block's owning handler. A host read that synchronizes device data can deliver an error before block exit; generated checks and block/loop delivery points can also observe it. This is not universal fault capture: fatal device faults are not made catchable, and other executors do not use the runner's device-delivery markers.
 - With a `trong_khi` tail on either deferred-fault spelling, delivery occurs per iteration. Because the `bắt` on `làm gregatim` or `làm tất_cả` wraps the whole loop, a delivered error handled there exits that loop; a handler inside an outer `trong_khi` loop can instead let the outer loop continue.
