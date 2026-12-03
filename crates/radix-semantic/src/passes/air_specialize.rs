@@ -31,8 +31,8 @@
 //! functions before lowering.
 
 use crate::{
-    GenericWitness, IndexExpr, IndexId, RadixLane, RadixLaneMetadata, ResolvedGenericBinding,
-    ResolvedGenericCall, Type, TypeId, TypeTable,
+    GenericWitness, IndexExpr, IndexId, RadixLane, RadixLaneMetadata, ResolvedGenericBinding, Type,
+    TypeId, TypeTable,
 };
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::visit::{HirVisitor, HirVisitorMut, walk_expr, walk_expr_mut};
@@ -139,12 +139,10 @@ struct GenericAirTemplate {
 /// Clone ownership disambiguates bodies that intentionally retain template source spans.
 #[derive(Clone)]
 struct GenericCallSite {
+    /// Identity of the call expression in the live body (including concrete clones).
+    call_id: HirId,
     /// Direct path target before retargeting; may be a template's backward companion.
     callee: DefId,
-    /// Whole-call span, one of the typechecker's resolved-row lookup conventions.
-    span: Span,
-    /// Callee-only span, the other convention; both survive cloning unchanged.
-    callee_span: Span,
     /// Authored generic slots, used only if stronger resolved/inherited evidence is unavailable.
     explicit_args: Vec<TypeId>,
     /// A nested call collected from a concrete clone carries the original
@@ -489,6 +487,7 @@ fn specialize_with_requests(
             // Clearing the substituted binders makes this clone eligible for the concrete-only
             // unroll and purity gates, while retaining runtime-sized `magnitudo` parameters so
             // HIR targets preserve size-generic signatures.
+            let mut source_expr_ids = FxHashMap::default();
             substitute_function(
                 &mut function,
                 &type_map,
@@ -503,6 +502,7 @@ fn specialize_with_requests(
                 &mut report.conversion_policy_exprs,
                 &mut report.operator_policy_exprs,
                 &mut report.unmatched_policy_dispatches,
+                &mut source_expr_ids,
             );
             if is_numeric_selector(selector) {
                 function.name = unique_numeric_instance_name(
@@ -542,6 +542,7 @@ fn specialize_with_requests(
             let nested = collect_function_calls(
                 &function,
                 instance,
+                &source_expr_ids,
                 &type_map,
                 &index_map,
                 &policy_bindings,
@@ -558,9 +559,6 @@ fn specialize_with_requests(
         };
 
         if let Some(site) = site {
-            // The span pair handles both the call expression span and the
-            // callee span used by the typechecker when it records resolved
-            // witnesses.
             let target = if site.callee == template_id {
                 instance
             } else {
@@ -570,14 +568,7 @@ fn specialize_with_requests(
                     .backward_for(instance)
                     .map_or(instance, |backward| backward.companion_def_id)
             };
-            retarget_call(
-                hir,
-                site.callee,
-                target,
-                site.span,
-                site.callee_span,
-                site.owner,
-            );
+            retarget_call(hir, site.callee, target, site.call_id, site.owner);
         }
     }
 
@@ -803,6 +794,7 @@ fn collect_calls(hir: &HirModule) -> Vec<GenericCallSite> {
 fn collect_function_calls(
     function: &HirFunction,
     owner: DefId,
+    source_expr_ids: &FxHashMap<HirId, HirId>,
     type_map: &FxHashMap<Symbol, TypeId>,
     index_map: &FxHashMap<Symbol, IndexId>,
     policy_bindings: &[(Symbol, radix_types::GenericPolicyArg)],
@@ -815,8 +807,15 @@ fn collect_function_calls(
     }
     for site in &mut collector.calls {
         site.owner = Some(owner);
-        site.inherited =
-            inherited_bindings(site, type_map, index_map, policy_bindings, types, interner);
+        site.inherited = inherited_bindings(
+            site,
+            source_expr_ids,
+            type_map,
+            index_map,
+            policy_bindings,
+            types,
+            interner,
+        );
     }
     collector.calls
 }
@@ -833,9 +832,8 @@ impl HirVisitor for CallCollector {
             && let HirExpressionKind::Path(def_id) = callee.kind
         {
             self.calls.push(GenericCallSite {
+                call_id: expr.id,
                 callee: def_id,
-                span: expr.span,
-                callee_span: callee.span,
                 explicit_args: explicit_args.clone(),
                 inherited: None,
                 owner: None,
@@ -870,10 +868,12 @@ fn binding_vector(
     }
     let mut candidates = Vec::new();
     // Resolved vectors are authoritative for inferred and defaulted slots. Legacy rows
-    // without callee identity remain eligible by span; an explicit conflicting identity
+    // without callee identity remain eligible by call id; an explicit conflicting identity
     // is never used as evidence for this call.
     for row in &types.resolved_generic_calls {
-        if row.callee.is_some_and(|callee| callee != site.callee) || !same_call_span(row, site) {
+        if row.callee.is_some_and(|callee| callee != site.callee)
+            || row.call_id != Some(site.call_id)
+        {
             continue;
         }
         if row.bindings.len() == params.len()
@@ -904,23 +904,22 @@ fn binding_vector(
     explicit_binding_vector(params, &site.explicit_args, types, interner)
 }
 
-/// Recover a nested call's original row by callee and either source span, then substitute it.
+/// Recover a nested call's original row by callee and template expression id, then substitute it.
 /// `None` means no matching row; the later binding lookup may still use explicit arguments.
 fn inherited_bindings(
     site: &GenericCallSite,
+    source_expr_ids: &FxHashMap<HirId, HirId>,
     type_map: &FxHashMap<Symbol, TypeId>,
     index_map: &FxHashMap<Symbol, IndexId>,
     policy_bindings: &[(Symbol, radix_types::GenericPolicyArg)],
     types: &mut TypeTable,
     interner: &mut Interner,
 ) -> Option<Vec<ResolvedGenericBinding>> {
+    let source_id = *source_expr_ids.get(&site.call_id)?;
     let bindings = types
         .resolved_generic_calls
         .iter()
-        .find(|row| {
-            row.callee == Some(site.callee)
-                && (row.call_span == site.span || row.call_span == site.callee_span)
-        })
+        .find(|row| row.callee == Some(site.callee) && row.call_id == Some(source_id))
         .map(|row| row.bindings.clone())?;
     Some(
         bindings
@@ -947,11 +946,6 @@ fn inherited_bindings(
             })
             .collect(),
     )
-}
-
-/// Accept either span convention used for resolved-call evidence: whole call or callee only.
-fn same_call_span(row: &ResolvedGenericCall, site: &GenericCallSite) -> bool {
-    row.call_span == site.span || row.call_span == site.callee_span
 }
 
 /// Compatibility fallback for all-type or all-size explicit argument vectors.
@@ -1425,6 +1419,7 @@ fn substitute_function(
     conversion_policy_exprs: &mut Vec<HirId>,
     operator_policy_exprs: &mut Vec<(HirId, radix_types::GenericPolicyArg)>,
     unmatched_policy_dispatches: &mut Vec<Span>,
+    source_expr_ids: &mut FxHashMap<HirId, HirId>,
 ) {
     function.params.iter_mut().for_each(|param| {
         param.ty = substitute_type(
@@ -1465,6 +1460,7 @@ fn substitute_function(
         conversion_policy_exprs,
         operator_policy_exprs,
         unmatched_policy_dispatches,
+        source_expr_ids,
     };
     rewriter.visit_function_mut(function);
 }
@@ -1503,6 +1499,8 @@ struct InstanceRewriter<'a> {
     operator_policy_exprs: &'a mut Vec<(HirId, radix_types::GenericPolicyArg)>,
     /// Spans of concrete policy dispatches whose witness matched no arm.
     unmatched_policy_dispatches: &'a mut Vec<Span>,
+    /// Map clone call ids back to the checked template for witness lookup.
+    source_expr_ids: &'a mut FxHashMap<HirId, HirId>,
 }
 
 impl InstanceRewriter<'_> {
@@ -1761,6 +1759,9 @@ impl HirVisitorMut for InstanceRewriter<'_> {
 
         let template_expr_id = expr.id;
         expr.id = HirId(next_id(self.next_hir));
+        if matches!(expr.kind, HirExpressionKind::Call(..)) {
+            self.source_expr_ids.insert(expr.id, template_expr_id);
+        }
         if let Some(envelope) = self.integer_envelope(expr) {
             expr.ty = Some(envelope);
         }
@@ -2350,30 +2351,28 @@ fn substitute_index(
     }
 }
 
-/// Retarget matching direct calls by old definition and either source-span convention.
+/// Retarget a direct call by its expression identity and old definition.
 /// `Some(owner)` restricts the walk to that clone; a missing/non-function owner yields no rewrite.
 /// `None` walks the whole live module, including templates and already appended clones.
 fn retarget_call(
     hir: &mut HirModule,
     old: DefId,
     new: DefId,
-    span: Span,
-    callee_span: Span,
+    call_id: HirId,
     owner: Option<DefId>,
 ) {
     /// Rewrite only the callee path, leaving type arguments, spans, and resolved-call rows intact.
     struct Retarget {
         old: DefId,
         new: DefId,
-        span: Span,
-        callee_span: Span,
+        call_id: HirId,
     }
     impl HirVisitorMut for Retarget {
         fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
             if let HirExpressionKind::Call(callee, type_args, _, _) = &mut expr.kind
                 && let HirExpressionKind::Path(def_id) = &mut callee.kind
                 && *def_id == self.old
-                && (expr.span == self.span || callee.span == self.callee_span)
+                && expr.id == self.call_id
             {
                 *def_id = self.new;
                 type_args.clear();
@@ -2381,12 +2380,7 @@ fn retarget_call(
             walk_expr_mut(self, expr);
         }
     }
-    let mut retarget = Retarget {
-        old,
-        new,
-        span,
-        callee_span,
-    };
+    let mut retarget = Retarget { old, new, call_id };
     if let Some(owner) = owner {
         if let Some(item) = hir.items.iter_mut().find(|item| item.def_id == owner)
             && let HirItemKind::Function(function) = &mut item.kind

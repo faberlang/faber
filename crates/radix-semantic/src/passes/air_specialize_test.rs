@@ -376,6 +376,7 @@ fn conversio_params_rewrite_in_both_forms() {
     let mut conversion_policy_exprs = Vec::new();
     let mut unmatched_policy_dispatches = Vec::new();
     let mut rewriter = InstanceRewriter {
+        source_expr_ids: &mut FxHashMap::default(),
         type_map: &FxHashMap::default(),
         index_map: &FxHashMap::default(),
         policy_bindings: &bindings,
@@ -520,6 +521,7 @@ fn via_slots_forward_symbolic_policy_bindings_without_claiming_concrete_words() 
     let mut conversion_policy_exprs = vec![];
     let mut unmatched_policy_dispatches = vec![];
     let mut rewriter = InstanceRewriter {
+        source_expr_ids: &mut FxHashMap::default(),
         type_map: &FxHashMap::default(),
         index_map: &FxHashMap::default(),
         policy_bindings: &bindings,
@@ -595,6 +597,7 @@ fn numeric_width_members_specialize_only_matching_parameters() {
     let mut conversions = vec![];
     let mut unmatched_policy_dispatches = vec![];
     let mut rewriter = InstanceRewriter {
+        source_expr_ids: &mut FxHashMap::default(),
         type_map: &FxHashMap::default(),
         index_map: &FxHashMap::default(),
         policy_bindings: &[],
@@ -834,6 +837,7 @@ fn unmatched_policy_dispatch_fails_closed_without_synthesizing_empty_block() {
     let mut operator_policy_exprs = Vec::new();
     let mut unmatched_policy_dispatches = Vec::new();
     let mut rewriter = InstanceRewriter {
+        source_expr_ids: &mut FxHashMap::default(),
         type_map: &FxHashMap::default(),
         index_map: &FxHashMap::default(),
         policy_bindings: &bindings,
@@ -1082,4 +1086,162 @@ main {
     assert_eq!(checker.reduce_ops, vec![HirReductionOp::Sum]);
     assert_eq!(checker.scan_ops, vec![HirReductionOp::Sum]);
     assert_eq!(checker.sort_dirs, vec![HirSortDirection::Descending]);
+}
+
+#[test]
+fn retarget_uses_call_identity_when_spans_coincide() {
+    let mut fixture = analyze_source_for_target_la(
+        r#"
+functio value(i32 x) → i32 { redde x }
+incipit {
+    sit i32 a ← value(1)
+    sit i32 b ← value(2)
+}
+"#,
+        Target::MirWasm,
+    );
+    assert!(fixture.success(), "diagnostics: {:?}", fixture.diagnostics);
+    let hir = fixture.hir.as_mut().expect("typed HIR");
+    let calls = collect_calls(hir);
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].callee, calls[1].callee);
+    assert_ne!(calls[0].call_id, calls[1].call_id);
+
+    struct CollapseSpans;
+    impl HirVisitorMut for CollapseSpans {
+        fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+            expr.span = Span::new(0, 0);
+            walk_expr_mut(self, expr);
+        }
+    }
+    CollapseSpans.visit_program_mut(hir);
+    let replacement = DefId(u32::MAX);
+    retarget_call(hir, replacement, replacement, calls[0].call_id, None);
+    retarget_call(
+        hir,
+        calls[0].callee,
+        replacement,
+        calls[0].call_id,
+        Some(replacement),
+    );
+    assert_eq!(collect_calls(hir)[0].callee, calls[0].callee);
+    retarget_call(hir, calls[0].callee, replacement, calls[0].call_id, None);
+    let after = collect_calls(hir);
+    assert_eq!(after[0].callee, replacement);
+    assert_eq!(after[1].callee, calls[1].callee);
+}
+
+#[test]
+fn specialization_uses_ids_for_colliding_nested_call_spans() {
+    let mut fixture = analyze_source_for_target_la(
+        r#"
+@ radix lane "air"
+functio inner<magnitudo N>(tensor<f32, [N]> x) → f32 { redde 0.0 }
+@ radix lane "air"
+functio outer<magnitudo N>(tensor<f32, [N]> x) → f32 {
+    sit tensor<f32, [4]> fixed ← vacua
+    sit f32 ignored ← inner(fixed)
+    redde inner(x)
+}
+incipit {
+    sit tensor<f32, [8]> a ← vacua
+    sit tensor<f32, [64]> b ← vacua
+    sit f32 x ← outer(a)
+    sit f32 y ← outer(b)
+}
+"#,
+        Target::HirRust,
+    );
+    assert!(fixture.success(), "diagnostics: {:?}", fixture.diagnostics);
+    let result = &mut fixture.result;
+    let hir = result.hir.as_mut().expect("typed HIR");
+    struct CollapseSpans;
+    impl HirVisitorMut for CollapseSpans {
+        fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+            expr.span = Span::new(0, 0);
+            walk_expr_mut(self, expr);
+        }
+    }
+    CollapseSpans.visit_program_mut(hir);
+    for row in &mut result.types.resolved_generic_calls {
+        row.call_span = Span::new(0, 0);
+    }
+    let report = specialize(
+        hir,
+        &mut result.radix_lanes,
+        &mut result.types,
+        &mut fixture.interner,
+    );
+    assert_eq!(
+        report.instance_defs.len(),
+        7,
+        "two outer instances and five inner instances"
+    );
+    let inner = hir
+        .items
+        .iter()
+        .find(|item| match &item.kind {
+            HirItemKind::Function(f) => {
+                fixture.interner.resolve(f.name) == "inner" && !f.type_params.is_empty()
+            }
+            _ => false,
+        })
+        .unwrap()
+        .def_id;
+    let outer = hir
+        .items
+        .iter()
+        .find(|item| match &item.kind {
+            HirItemKind::Function(f) => {
+                fixture.interner.resolve(f.name) == "outer" && !f.type_params.is_empty()
+            }
+            _ => false,
+        })
+        .unwrap()
+        .def_id;
+    let mut outer_instances = Vec::new();
+    for (key, outer_id) in report
+        .instance_defs
+        .iter()
+        .filter(|(key, _)| key.template == outer)
+    {
+        let inner_id = report
+            .instance_defs
+            .iter()
+            .find(|(inner_key, _)| {
+                inner_key.template == inner && inner_key.witnesses == key.witnesses
+            })
+            .expect("matching inner instance")
+            .1;
+        let function = hir
+            .items
+            .iter()
+            .find_map(|item| {
+                if item.def_id != *outer_id {
+                    return None;
+                }
+                match &item.kind {
+                    HirItemKind::Function(f) => Some(f),
+                    _ => None,
+                }
+            })
+            .unwrap();
+        let mut collector = CallCollector::default();
+        collector.visit_block(function.body.as_ref().unwrap());
+        assert_eq!(collector.calls.len(), 2);
+        assert_eq!(collector.calls[1].callee, inner_id);
+        assert_ne!(collector.calls[0].callee, inner_id);
+        outer_instances.push(*outer_id);
+    }
+    assert_eq!(outer_instances.len(), 2);
+    let mut entry_calls = CallCollector::default();
+    entry_calls.visit_block(hir.entry.as_ref().unwrap());
+    assert_eq!(entry_calls.calls.len(), 2);
+    assert_ne!(entry_calls.calls[0].callee, entry_calls.calls[1].callee);
+    assert!(
+        entry_calls
+            .calls
+            .iter()
+            .all(|site| outer_instances.contains(&site.callee))
+    );
 }
