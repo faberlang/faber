@@ -37,6 +37,7 @@ fn case(outcome: Outcome, phase: Option<&str>) -> Case {
             timeout_secs: None,
             rejects: false,
             reject_tokens: Vec::new(),
+            expect: None,
         },
         timeout: Duration::from_secs(CASE_TIMEOUT_SECS),
         has_tests: false,

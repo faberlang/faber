@@ -38,6 +38,7 @@ fn case(args: &[&str]) -> Case {
             timeout_secs: None,
             rejects: false,
             reject_tokens: Vec::new(),
+            expect: None,
         },
         timeout: Duration::from_secs(1),
         has_tests: false,
@@ -1007,6 +1008,38 @@ term = \"axis\"\n+++ faber\nmain {\n}\n";
         .err()
         .expect("path key");
     assert!(error.contains("`stdout`"), "{error}");
+}
+
+#[test]
+fn target_specific_oracle_scopes_complex_sum_refusal() {
+    let source =
+        include_str!("../../../../corpus/behavior/complex/reject-tensor-sum-clif/main.fab");
+    let clif = load_source(source, "clif-jit").expect("clif case loads");
+    let expected = clif.expect.as_ref().expect("clif oracle");
+    assert!(expected.exit_nonzero);
+    assert_eq!(expected.stderr_contains, ["E0002", "complex tensor sum"]);
+    assert!(super::judge_compile_reject_expectation(&clif, "E0002 complex tensor sum").is_some());
+    assert!(super::judge_compile_reject_expectation(&clif, "E0002 unrelated").is_none());
+    for target in ["interpreter", "rust"] {
+        let case = load_source(source, target).expect("neighbor loads");
+        assert!(matches!(case.target.outcome, Outcome::Pass));
+        let expected = case.expect.as_ref().expect("default oracle");
+        assert!(!expected.exit_nonzero);
+        assert!(expected.stderr_contains.is_empty());
+    }
+    let other = "+++ toml\n[case.targets.interpreter.expect]\nexit_nonzero = true\nstderr_contains = 'neighbor'\n+++ faber\nmain {}\n";
+    let clif = load_source(other, "clif-jit").expect("no oracle inheritance");
+    assert!(!clif.expect.as_ref().unwrap().exit_nonzero);
+    let conflicting = source.replace(
+        "locale = \"en\"",
+        "locale = \"en\"\ndiagnostics = [\"E0002\"]",
+    );
+    assert!(
+        load_source(&conflicting, "clif-jit")
+            .err()
+            .expect("conflicting oracles are rejected")
+            .contains("conflicts with diagnostics")
+    );
 }
 
 #[test]

@@ -28,6 +28,7 @@ fn case(id: &str, category: Option<&str>) -> Case {
             timeout_secs: None,
             rejects: false,
             reject_tokens: Vec::new(),
+            expect: None,
         },
         timeout: Duration::from_secs(1),
         has_tests: false,

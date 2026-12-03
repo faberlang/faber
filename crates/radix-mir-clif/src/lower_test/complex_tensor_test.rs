@@ -280,6 +280,56 @@ fn narrow_complex_tensor_reads_and_flatten_decline_but_f64_and_real_neighbors_lo
 }
 
 #[test]
+fn complex_tensor_sum_declines_and_real_sum_lowers() {
+    for complex_element in [true, false] {
+        let mut types = TypeTable::new();
+        let float = types.sized_numeric(Primitive::Float, NumericWidth::F64);
+        let element = if complex_element {
+            types.complex(float)
+        } else {
+            float
+        };
+        let extent = types.intern_index(IndexExpr::Literal(2));
+        let tensor = MirType::semantic(types.intern(Type::Tensor(element, extent)));
+        let scalar = MirType::semantic(element);
+        let program = single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![local(0, tensor), local(1, scalar)],
+            temps: Vec::new(),
+            statements: vec![runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::Sum),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                Some(MirPlace::local(MirLocalId(1))),
+                scalar,
+            )],
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: ty(&types, Primitive::Void),
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        });
+        let interner = Interner::new();
+        let input = ProgramInput {
+            structs: &StructMeta::default(),
+            program: &program,
+            types: &types,
+            interner: &interner,
+            entry: Some(MirFunctionId(0)),
+            tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            cli_help: None,
+            device: None,
+        };
+        if complex_element {
+            let error = lower_program(&input).expect_err("complex sum must decline");
+            assert_eq!(error.slug, Some("clif_complex_tensor_sum_not_yet"));
+        } else {
+            let object = lower_program(&input).expect("real sum lowers");
+            assert!(names(&object, crate::abi::device::TENSOR_SUM.name));
+        }
+    }
+}
+
+#[test]
 fn complex_tensor_row_operations_decline_and_real_sum_axis_lowers() {
     for complex_element in [true, false] {
         let mut types = TypeTable::new();

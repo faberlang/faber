@@ -36,6 +36,7 @@ fn base_case() -> Case {
             timeout_secs: None,
             rejects: false,
             reject_tokens: Vec::new(),
+            expect: None,
         },
         timeout: Duration::from_secs(30),
         has_tests: false,

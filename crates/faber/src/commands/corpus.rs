@@ -1,7 +1,7 @@
-//! Corpus suites judge every target against each case's own oracle.
+//! Corpus suites judge each target against the case's applicable oracle.
 //!
 //! Stream sections and `[case.expect]`/`[expect]` describe the program. Target configuration
-//! contains invocation settings only: arguments, device admission, and time bounds. Suite target
+//! may also provide an exit and output oracle when backend behavior differs. Suite target
 //! tables are tool recipes, not outcomes. No shared or per-target runtime result is loaded.
 //!
 //! Cases report `pass`, `fail`, `refused` with diagnostic identity, or `not-applicable` when
@@ -273,9 +273,9 @@ struct CaseManifest {
     /// Program arguments for the run, unless the target pin overrides them.
     #[serde(default)]
     args: Vec<String>,
-    /// Case-owned output and exit oracle, shared by every target.
+    /// Default output and exit oracle, used unless a target supplies its own.
     expect: Option<RawExpected>,
-    /// Per-target invocation options (with the `clif-jit` fallback to `interpreter`).
+    /// Per-target invocation options and optional backend-specific oracle.
     #[serde(default)]
     targets: BTreeMap<String, TargetOptions>,
     /// Performance scenario configuration consumed by `faber perf`.
@@ -298,9 +298,9 @@ struct CaseHeader {
     /// Program arguments for the run, unless the target pin overrides them.
     #[serde(default)]
     args: Vec<String>,
-    /// Case-owned output and exit oracle, shared by every target.
+    /// Default output and exit oracle, used unless a target supplies its own.
     expect: Option<RawExpected>,
-    /// Per-target invocation options, never an outcome or oracle.
+    /// Per-target invocation options and optional backend-specific oracle.
     #[serde(default)]
     targets: BTreeMap<String, TargetOptions>,
 }
@@ -437,7 +437,7 @@ impl Expected {
     }
 }
 
-/// Per-target execution configuration. Outcomes and oracles belong to the case, never a target.
+/// Per-target execution configuration and optional backend-specific oracle.
 #[derive(Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TargetOptions {
@@ -448,6 +448,8 @@ struct TargetOptions {
     engine: Option<String>,
     threads: Option<Vec<u32>>,
     timeout_secs: Option<u64>,
+    /// Target-specific exit and output oracle, when behavior differs by backend.
+    expect: Option<RawExpected>,
 }
 
 impl From<TargetOptions> for TargetExpectation {
@@ -458,12 +460,13 @@ impl From<TargetOptions> for TargetExpectation {
             engine: options.engine,
             threads: options.threads,
             timeout_secs: options.timeout_secs,
+            expect: options.expect,
             ..Self::pass()
         }
     }
 }
 
-/// Resolved invocation settings and case-owned rejection/applicability facts, never deserialized.
+/// Resolved invocation settings and rejection/applicability facts, never deserialized.
 #[derive(Clone)]
 struct TargetExpectation {
     outcome: Outcome,
@@ -479,6 +482,7 @@ struct TargetExpectation {
     timeout_secs: Option<u64>,
     rejects: bool,
     reject_tokens: Vec<String>,
+    expect: Option<RawExpected>,
 }
 
 impl TargetExpectation {
@@ -496,6 +500,7 @@ impl TargetExpectation {
             timeout_secs: None,
             rejects: false,
             reject_tokens: Vec::new(),
+            expect: None,
         }
     }
 }
@@ -1972,7 +1977,7 @@ fn parse_case(
     )
 }
 
-/// Resolve invocation options, then construct the case-owned output or diagnostic oracle.
+/// Resolve invocation options, then construct the applicable output or diagnostic oracle.
 fn resolve_case(
     spec: CaseSpec,
     target: &str,
@@ -1997,7 +2002,7 @@ fn resolve_case(
         frontmatter_category: _,
         sections,
     } = spec;
-    // Target options affect invocation only. Every case uses its own oracle.
+    // Resolve target-specific invocation options and any backend-specific oracle.
     let target_pin = targets.remove(target);
     let interpreter_pin = (target != "interpreter")
         .then(|| targets.remove("interpreter"))
@@ -2012,9 +2017,13 @@ fn resolve_case(
             TargetExpectation::pass()
         }
     });
-    if inherited_clif_pin && expectation.engine.as_deref() == Some("cpu") {
-        expectation.engine = None;
-        expectation.threads = None;
+    if inherited_clif_pin {
+        // Invocation settings may be inherited, but an oracle is specific to its target.
+        expectation.expect = None;
+        if expectation.engine.as_deref() == Some("cpu") {
+            expectation.engine = None;
+            expectation.threads = None;
+        }
     }
     if !matches!(
         target,
@@ -2026,6 +2035,11 @@ fn resolve_case(
         if expectation.threads.is_none() {
             expectation.threads = interpreter_pin.threads.take();
         }
+    }
+    if !diagnostics.is_empty() && expectation.expect.is_some() {
+        return Err(format!(
+            "{id}: target-specific expectation conflicts with diagnostics"
+        ));
     }
     if !diagnostics.is_empty() {
         expectation.outcome = Outcome::Rejects;
@@ -2099,7 +2113,11 @@ fn resolve_case(
             "{id}: CPU thread sweeps are not supported by the {target} target"
         ));
     }
-    let base_values = base_expect.unwrap_or_default();
+    let base_values = expectation
+        .expect
+        .take()
+        .or(base_expect)
+        .unwrap_or_default();
     let mut file_oracles = base_values.files.clone().unwrap_or_default();
     validate_file_oracles(&id, &mut file_oracles)?;
     let case_args = expectation.args.clone().unwrap_or(args);
