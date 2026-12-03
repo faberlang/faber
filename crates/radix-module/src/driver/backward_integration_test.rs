@@ -442,3 +442,18 @@ fn dense_record_fixture_reaches_backward_preparation() {
         Err(error) => panic!("dense fixture refused: {}", error.message),
     }
 }
+
+#[test]
+fn cross_entropy_corpus_companions_lower() {
+    use crate::driver::{Config, Session};
+    for source in [
+        include_str!("../../../../corpus/behavior/ad-activation/cross-entropy-backward-gradients/main.fab"),
+        include_str!("../../../../corpus/behavior/ad-activation/cross-entropy-rank-one-backward/main.fab"),
+    ] {
+        let session = Session::new(Config::default().with_target(Target::MirClif));
+        let mut analysis = analyze_source(&session, "main.fab", source, AnalyzeRequest::default())
+            .unwrap_or_else(|diagnostics| panic!("corpus fixture analysis: {diagnostics:?}"));
+        lower_mir_with_context_for_target(&mut analysis, false, DeviceMode::Explicit)
+            .unwrap_or_else(|error| panic!("corpus fixture lowering: {}", error.message));
+    }
+}
