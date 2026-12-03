@@ -252,10 +252,11 @@ impl TypeChecker<'_> {
                 distinct.push(member);
             }
         }
+        // Total over the slice shape: zero, one, or two-or-more members.
         match distinct.as_slice() {
             [] => self.union_hole_type_id(var),
             [only] => *only,
-            _ => self.types.intern(Type::Union(distinct)),
+            [_, _, ..] => self.types.intern(Type::Union(distinct)),
         }
     }
 
@@ -406,7 +407,7 @@ impl TypeChecker<'_> {
                         // A constant range survives only when both joined
                         // results are constant; any non-constant arm drops it.
                         (Some(a), Some(b)) => Some(radix_types::numeric_range::hull(a, b)),
-                        _ => None,
+                        (None, _) | (_, None) => None,
                     };
                     joined
                 }
@@ -487,7 +488,7 @@ impl TypeChecker<'_> {
                         // A constant range survives only when both joined
                         // results are constant; any non-constant arm drops it.
                         (Some(a), Some(b)) => Some(radix_types::numeric_range::hull(a, b)),
-                        _ => None,
+                        (None, _) | (_, None) => None,
                     };
                     joined
                 }
@@ -1152,7 +1153,9 @@ impl TypeChecker<'_> {
             let operand = match (is_nil(lhs), is_nil(rhs)) {
                 (false, true) => lhs,
                 (true, false) => rhs,
-                _ => return (None, None),
+                // Both operands nil, or neither: there is no single operand
+                // whose null-ness this comparison probes.
+                (true, true) | (false, false) => return (None, None),
             };
             return self.nil_probe_refinement(equals, operand);
         }
