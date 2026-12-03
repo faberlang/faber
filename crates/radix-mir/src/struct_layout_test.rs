@@ -660,6 +660,42 @@ fn record_layout_is_lexical_and_interning_order_independent() {
 }
 
 #[test]
+fn nested_record_layout_is_independent_of_label_interning_order() {
+    fn layouts(reverse: bool) -> (Vec<(u32, u32, u32)>, Vec<(u32, u32, u32)>) {
+        let mut interner = Interner::new();
+        let mut types = TypeTable::new();
+        let float = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+        let int = types.primitive(Primitive::Int);
+        let inner = if reverse {
+            record_of(&mut types, &mut interner, &[("z", float), ("a", int)])
+        } else {
+            record_of(&mut types, &mut interner, &[("a", int), ("z", float)])
+        };
+        let outer = if reverse {
+            record_of(
+                &mut types,
+                &mut interner,
+                &[("tail", float), ("inner", inner)],
+            )
+        } else {
+            record_of(
+                &mut types,
+                &mut interner,
+                &[("inner", inner), ("tail", float)],
+            )
+        };
+        (
+            rows(&resolve_record(&types, &interner, outer).unwrap()),
+            rows(&resolve_record(&types, &interner, inner).unwrap()),
+        )
+    }
+    let normal = layouts(false);
+    assert_eq!(normal.0, vec![(0, 16, 8), (16, 4, 4)]);
+    assert_eq!(normal.1, vec![(0, 8, 8), (8, 4, 4)]);
+    assert_eq!(normal, layouts(true));
+}
+
+#[test]
 fn nested_record_fields_carry_nested_size_and_alignment() {
     // { z: f32, inner: { x: f32, y: i32 } }: inner is 16/8, so it sits at 8;
     // the whole record is 24/8. The nested field is one Record-element row.
