@@ -17,7 +17,8 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         let result_ty = self.expr_ty(expr)?;
-        if let HirExpressionKind::Field(object, member) = &rhs.kind
+        if matches!(op, HirBinOp::Is | HirBinOp::IsNot)
+            && let HirExpressionKind::Field(object, member) = &rhs.kind
             && let HirExpressionKind::Path(import_def) = &object.kind
             && let Some(target_ty) = self
                 .context
@@ -37,11 +38,11 @@ impl FunctionBuilder<'_> {
         }
         if matches!(rhs.kind, HirExpressionKind::Literal(HirLiteral::Nil)) {
             let operand = self.lower_expr_value(lhs)?;
-            return Some(self.lower_nil_test(matches!(op, HirBinOp::Is), operand, result_ty, expr.span));
+            return Some(self.lower_nil_test(matches!(op, HirBinOp::Is | HirBinOp::Eq), operand, result_ty, expr.span));
         }
         if matches!(lhs.kind, HirExpressionKind::Literal(HirLiteral::Nil)) {
             let operand = self.lower_expr_value(rhs)?;
-            return Some(self.lower_nil_test(matches!(op, HirBinOp::Is), operand, result_ty, expr.span));
+            return Some(self.lower_nil_test(matches!(op, HirBinOp::Is | HirBinOp::Eq), operand, result_ty, expr.span));
         }
         None
     }

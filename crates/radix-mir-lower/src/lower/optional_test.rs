@@ -57,3 +57,47 @@ fn coalesce_short_circuit_records_missing_type_for_projected_lhs() {
     assert!(builder.blocks[entry.0 as usize].statements.is_empty());
     assert!(builder.blocks[entry.0 as usize].terminator.is_none());
 }
+
+#[test]
+fn nil_equality_lowers_to_presence_tests() {
+    let types = TypeTable::new();
+    let number = types.primitive(Primitive::Float);
+    let boolean = types.primitive(Primitive::Bool);
+    for (op, reversed, expected) in [
+        (HirBinOp::Eq, false, MirUnOp::IsNil),
+        (HirBinOp::NotEq, false, MirUnOp::IsNotNil),
+        (HirBinOp::Eq, true, MirUnOp::IsNil),
+        (HirBinOp::NotEq, true, MirUnOp::IsNotNil),
+    ] {
+        let mut builder = FunctionBuilder::new(&types);
+        let entry = builder.fresh_block(Span::default());
+        builder.switch_to(entry);
+        builder.add_test_binding(DefId(71), MirType::semantic(number), false);
+        let value = HirExpression {
+            id: HirId(1),
+            kind: HirExpressionKind::Path(DefId(71)),
+            ty: Some(number),
+            span: Span::default(),
+        };
+        let nil = HirExpression {
+            id: HirId(2),
+            kind: HirExpressionKind::Literal(HirLiteral::Nil),
+            ty: Some(types.primitive(Primitive::None)),
+            span: Span::default(),
+        };
+        let (lhs, rhs) = if reversed { (&nil, &value) } else { (&value, &nil) };
+        let expr = HirExpression {
+            id: HirId(3),
+            kind: HirExpressionKind::Binary(op, Box::new(lhs.clone()), Box::new(rhs.clone())),
+            ty: Some(boolean),
+            span: Span::default(),
+        };
+        builder
+            .lower_binary(op, lhs, rhs, &expr)
+            .expect("comparison lowers");
+        assert!(builder.blocks[entry.0 as usize].statements.iter().any(|statement| matches!(
+            &statement.kind,
+            MirStatementKind::Assign { value: MirValue { kind: MirValueKind::Unary { op, operand: MirOperand::Place(_) }, .. }, .. } if *op == expected
+        )), "expected {expected:?} over the local");
+    }
+}

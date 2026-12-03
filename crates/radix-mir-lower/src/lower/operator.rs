@@ -207,7 +207,7 @@ impl FunctionBuilder<'_> {
         if matches!(op, HirBinOp::And | HirBinOp::Or) {
             return self.lower_logical_short_circuit(op, lhs, rhs, expr);
         }
-        if matches!(op, HirBinOp::Is | HirBinOp::IsNot)
+        if matches!(op, HirBinOp::Is | HirBinOp::IsNot | HirBinOp::Eq | HirBinOp::NotEq)
             && let Some(predicate) = self.lower_is_predicate(op, lhs, rhs, expr)
         {
             return Some(predicate);
