@@ -147,3 +147,35 @@ fn serialization_is_deterministic() {
     let program = program_records();
     assert_eq!(serialize_cli_descriptor(&program), serialize_cli_descriptor(&program));
 }
+
+#[test]
+fn semantic_cli_types_keep_v1_option_and_operand_tags() {
+    let cases = [
+        (CliType::Text, 0),
+        (CliType::Int, 1),
+        (CliType::Float, 2),
+        (CliType::Bool, 3),
+        (CliType::Bytes, 4),
+        (CliType::Unknown, 5),
+        (CliType::TextList, 6),
+        (CliType::IntList, 7),
+    ];
+    let baseline = serialize_cli_descriptor(&program_records());
+    // The golden fixture pins the offsets independently of the encoder constants.
+    assert_eq!(baseline, GOLDEN_RECORDS);
+    for (ty, tag) in cases {
+        let mut program = program_records();
+        program.options[0].ty = ty.clone();
+        program.operands[0].ty = ty;
+        let actual = serialize_cli_descriptor(&program);
+        let mut expected = GOLDEN_RECORDS.to_vec();
+        // Locate the tags from the explicitly documented v1 fixture layout.
+        let option_tag = 34;
+        let operand_tag = 65;
+        assert_eq!(expected[option_tag], 1);
+        assert_eq!(expected[operand_tag], 0);
+        expected[option_tag] = tag;
+        expected[operand_tag] = tag;
+        assert_eq!(actual, expected, "type tag {tag}");
+    }
+}
