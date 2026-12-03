@@ -2480,9 +2480,6 @@ pub fn resolve_ranged_list(
         }
         RangeEnd::Value(value) => {
             let top = if inclusive { value } else { value - 1 };
-            if top < 0 {
-                return Err(WidthLowerIssue::RangedListEmpty);
-            }
             Some(u64::try_from(top).map_err(|_| WidthLowerIssue::RangedListEmpty)?)
         }
         RangeEnd::PosInf => None,
