@@ -1238,6 +1238,31 @@ int main(int argc, char **argv) {
         check_int("i64 random sort matches qsort", memcmp(random_values, expected, sizeof expected), 0);
     }
 
+    /* The list-sort proof bench sorts four million LCG values, so cover that
+     * scale here: the emitted program's order and checksum come from this path. */
+    {
+        const int64_t huge_count = INT64_C(4000000);
+        int64_t *huge = malloc((size_t)huge_count * sizeof *huge);
+        int64_t *oracle = malloc((size_t)huge_count * sizeof *oracle);
+        uint64_t state = UINT64_C(0x2545f4914f6cdd1d);
+        if (huge == NULL || oracle == NULL) {
+            fprintf(stderr, "FAIL i64 huge sort allocation\n");
+            failures++;
+        } else {
+            for (index = 0; index < huge_count; index++) {
+                state = state * UINT64_C(6364136223846793005) + UINT64_C(1442695040888963407);
+                memcpy(&huge[index], &state, sizeof state);
+            }
+            memcpy(oracle, huge, (size_t)huge_count * sizeof *oracle);
+            qsort(oracle, (size_t)huge_count, sizeof *oracle, faber_list_i64_compare);
+            faber_list_i64_sort_items(huge, huge_count);
+            check_int("i64 huge sort matches qsort",
+                      memcmp(huge, oracle, (size_t)huge_count * sizeof *oracle), 0);
+        }
+        free(huge);
+        free(oracle);
+    }
+
     /* `push_all` reserves once and copies in bulk; a spread of a list into
      * itself duplicates the elements instead of walking forever. */
     {
