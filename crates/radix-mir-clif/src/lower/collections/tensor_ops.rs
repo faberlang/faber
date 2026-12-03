@@ -68,6 +68,20 @@ impl FunctionLower<'_, '_> {
         let Some(receiver) = args.first() else {
             return Err(Decline::new("tensor row receiver"));
         };
+        let receiver_ty = self.operand_type(receiver)?;
+        // Gather copies cells without interpreting them; the arithmetic row operations do not.
+        if op != MirCollectionOp::TensorGather
+            && matches!(
+                resolve(self.state.input.types, receiver_ty.semantic_id()),
+                Type::Tensor(element, _)
+                    if matches!(resolve(self.state.input.types, *element), Type::Complex(_))
+            )
+        {
+            return Err(crate::lower::decline_not_yet!(
+                "complex_tensor_row_operation",
+                "complex tensor row operation"
+            ));
+        }
         let (handle, rep) = self.scalar(receiver)?;
         if rep != Rep::Tensor {
             return Err(Decline::new("tensor row receiver"));

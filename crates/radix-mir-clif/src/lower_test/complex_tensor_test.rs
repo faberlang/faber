@@ -278,3 +278,106 @@ fn narrow_complex_tensor_reads_and_flatten_decline_but_f64_and_real_neighbors_lo
         }
     }
 }
+
+#[test]
+fn complex_tensor_row_operations_decline_and_real_sum_axis_lowers() {
+    for complex_element in [true, false] {
+        let mut types = TypeTable::new();
+        let float = types.sized_numeric(Primitive::Float, NumericWidth::F64);
+        let element = if complex_element {
+            types.complex(float)
+        } else {
+            float
+        };
+        let two = types.intern_index(IndexExpr::Literal(2));
+        let shape = types.intern_index(IndexExpr::Tuple(vec![two, two]));
+        let result_shape = types.intern_index(IndexExpr::Tuple(vec![two]));
+        let tensor = MirType::semantic(types.intern(Type::Tensor(element, shape)));
+        let result = MirType::semantic(types.intern(Type::Tensor(element, result_shape)));
+        let program = single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![local(0, tensor), local(1, result)],
+            temps: Vec::new(),
+            statements: vec![runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorSumAxis),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Constant(MirConstant::Int(1)),
+                ],
+                Some(MirPlace::local(MirLocalId(1))),
+                result,
+            )],
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: ty(&types, Primitive::Void),
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        });
+        let interner = Interner::new();
+        let input = ProgramInput {
+            structs: &StructMeta::default(),
+            program: &program,
+            types: &types,
+            interner: &interner,
+            entry: Some(MirFunctionId(0)),
+            tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            cli_help: None,
+            device: None,
+        };
+        if complex_element {
+            let error = lower_program(&input).expect_err("complex row operation must decline");
+            assert_eq!(
+                error.slug,
+                Some("clif_complex_tensor_row_operation_not_yet")
+            );
+        } else {
+            let object = lower_program(&input).expect("real sum axis lowers");
+            assert!(names(&object, crate::abi::device::TENSOR_ROWS.name));
+        }
+    }
+}
+
+#[test]
+fn complex_tensor_gather_still_lowers() {
+    let mut types = TypeTable::new();
+    let float = types.sized_numeric(Primitive::Float, NumericWidth::F64);
+    let complex = types.complex(float);
+    let int = types.primitive(Primitive::Int);
+    let two = types.intern_index(IndexExpr::Literal(2));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![two, two]));
+    let ids_shape = types.intern_index(IndexExpr::Tuple(vec![two]));
+    let tensor = MirType::semantic(types.intern(Type::Tensor(complex, shape)));
+    let ids = MirType::semantic(types.intern(Type::Tensor(int, ids_shape)));
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, tensor), local(1, ids), local(2, tensor)],
+        temps: Vec::new(),
+        statements: vec![runtime_call(
+            MirIntrinsic::Collection(MirCollectionOp::TensorGather),
+            vec![
+                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                MirOperand::Place(MirPlace::local(MirLocalId(1))),
+            ],
+            Some(MirPlace::local(MirLocalId(2))),
+            tensor,
+        )],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Void),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let interner = Interner::new();
+    let input = ProgramInput {
+        structs: &StructMeta::default(),
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: None,
+    };
+    let object = lower_program(&input).expect("complex gather lowers");
+    assert!(names(&object, crate::abi::device::TENSOR_ROWS.name));
+}
