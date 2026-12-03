@@ -994,9 +994,19 @@ impl BorrowChecker<'_> {
 
     /// Borrow a field-path-aware argument place and every storage place reachable from it.
     fn borrow_arg_places(&mut self, place: &PlaceKey, kind: BorrowKind, span: radix_lexer::Span) {
+        // A place already covers every strict descendant of its own path. A
+        // may-rebind field row records the field's own place as retained
+        // provenance, so borrowing a whole record must not also borrow the
+        // fields it contains: that self-conflict refused `store(mut result)`
+        // after a conditional `result.status ← "invalid"`.
+        let subsumed = |candidate: &PlaceKey| {
+            candidate.0 == place.0
+                && candidate.1 != place.1
+                && candidate.1.starts_with(place.1.as_slice())
+        };
         let storage = self.storage_places(place);
         let mut places = vec![place.clone()];
-        places.extend(storage.into_iter().filter(|p| p != place));
+        places.extend(storage.into_iter().filter(|p| p != place && !subsumed(p)));
         for (name, path) in places {
             if path.is_empty() {
                 if !self.borrow_arg_name(name, kind, span) {

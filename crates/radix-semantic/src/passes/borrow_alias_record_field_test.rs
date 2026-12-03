@@ -421,3 +421,71 @@ fn mk(tf32[2, 2] a, tf32[2, 2] b) → Pair {
 fn read_only_fields_may_share_storage() {
     assert_accepts("", "    let RoPair r ← RoPair { a = t, b = t }");
 }
+
+// =============================================================================
+// A may-rebind field write keeps its own place as retained provenance, but a
+// whole-record borrow must not surface that contained field as separate
+// storage: `store(mut r)` would otherwise conflict with `r.status` itself.
+// =============================================================================
+
+const MAY_FIELD_WRITE_PRELUDE: &str = r#"
+class Diagnostic {
+    mut f64 residual
+    mut string status
+}
+
+fn empty_diagnostic() → Diagnostic {
+    return Diagnostic { residual = 0.0, status = "not_assessed" }
+}
+
+fn store_state(f64 value, mut Diagnostic result) → void {
+    result.residual ← value
+}
+
+fn store_other(f64 value, mut Diagnostic result) → void {
+    result.residual ← result.residual + value
+}
+
+fn bump_field(mut f64 value) → void {
+    value ← value + 1.0
+}
+"#;
+
+#[test]
+fn conditional_literal_field_write_keeps_whole_record_mutable_argument_legal() {
+    assert_accepts(
+        MAY_FIELD_WRITE_PRELUDE,
+        "    mut Diagnostic result ← empty_diagnostic()\n    if result.residual ≺ 1.0 {\n        result.status ← \"invalid\"\n    }\n    store_state(2.0, mut result)\n    store_other(3.0, mut result)",
+    );
+}
+
+#[test]
+fn unconditional_literal_field_write_keeps_whole_record_mutable_argument_legal() {
+    assert_accepts(
+        MAY_FIELD_WRITE_PRELUDE,
+        "    mut Diagnostic result ← empty_diagnostic()\n    result.status ← \"invalid\"\n    store_state(2.0, mut result)",
+    );
+}
+
+#[test]
+fn conditional_field_write_keeps_sibling_field_argument_legal() {
+    assert_accepts(
+        MAY_FIELD_WRITE_PRELUDE,
+        "    mut Diagnostic result ← empty_diagnostic()\n    if result.residual ≺ 1.0 {\n        result.status ← \"invalid\"\n    }\n    bump_field(mut result.residual)",
+    );
+}
+
+#[test]
+fn whole_record_and_its_field_in_one_call_still_conflict() {
+    let functions = format!(
+        "{MAY_FIELD_WRITE_PRELUDE}
+fn store_pair(mut Diagnostic record, mut string field) → void {{
+    record.status ← copy field
+}}
+"
+    );
+    assert_rejects_borrow(
+        &functions,
+        "    mut Diagnostic result ← empty_diagnostic()\n    if result.residual ≺ 1.0 {\n        result.status ← \"invalid\"\n    }\n    store_pair(mut result, mut result.status)",
+    );
+}
