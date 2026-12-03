@@ -799,3 +799,14 @@ main {}
         );
     }
 }
+
+#[test]
+fn descending_range_computed_list_index_validates() {
+    let source = include_str!("../../../../corpus/behavior/loop/descending-list-carry/main.fab");
+    let body = source
+        .split_once("+++ faber\n")
+        .and_then(|(_, body)| body.split_once("\n+++ "))
+        .map(|(body, _)| body)
+        .expect("Faber source section");
+    lower_case(body, "en");
+}

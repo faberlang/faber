@@ -479,7 +479,8 @@ fn reduce_half_pi(float a) → AngleReduction {
     }
 
     for range 7 ‥ 0 let l {
-        acc[l - 1] ← acc[l - 1] + (acc[l] ⇒ 24)
+        let int previous ← l - 1
+        acc[previous] ← acc[previous] + (acc[l] ⇒ 24)
         acc[l] ← acc[l] ∧ mask
     }
 
