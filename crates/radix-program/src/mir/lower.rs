@@ -1930,6 +1930,34 @@ fn rewrite_axis_permutation_sources(
 /// Union complete provider/site rows while preserving the existing vector order.
 ///
 /// Equality of whole rows suppresses duplicates; differing rows are not reconciled by key here.
+/// Helper policy rows join here too; an appended unit must shift their function identities first.
+fn merge_tensor_edge_policy_sites_without_helpers(
+    target: &mut MirTensorEdgePolicyMetadata,
+    incoming: &MirTensorEdgePolicyMetadata,
+) {
+    let mut catalog = incoming.clone();
+    catalog.generic_tensor_policy_helpers.clear();
+    merge_tensor_edge_policy_metadata(target, &catalog);
+}
+
+/// Shift helper policy-site function identities by an appended unit's offset.
+///
+/// # Errors
+/// Returns the shared function-id overflow diagnostic when a shifted helper id does not fit.
+fn shift_tensor_policy_helper_sites(
+    metadata: &mut MirTensorEdgePolicyMetadata,
+    offset: u32,
+    path: &Path,
+) -> Result<(), Vec<Diagnostic>> {
+    if offset == 0 {
+        return Ok(());
+    }
+    for site in &mut metadata.generic_tensor_policy_helpers {
+        site.helper = checked_shifted_function_id(site.helper, offset, path)?;
+    }
+    Ok(())
+}
+
 fn merge_tensor_edge_policy_metadata(
     target: &mut MirTensorEdgePolicyMetadata,
     incoming: &MirTensorEdgePolicyMetadata,
@@ -1952,6 +1980,11 @@ fn merge_tensor_edge_policy_metadata(
     for site in &incoming.generic_tensor_policies {
         if !target.generic_tensor_policies.contains(site) {
             target.generic_tensor_policies.push(*site);
+        }
+    }
+    for site in &incoming.generic_tensor_policy_helpers {
+        if !target.generic_tensor_policy_helpers.contains(site) {
+            target.generic_tensor_policy_helpers.push(*site);
         }
     }
     for site in &incoming.generic_axis_permutations {
@@ -2777,9 +2810,11 @@ fn append_shifted_library_parts<'a>(
     context
         .display_tokens
         .absorb(&library.display_tokens, |id| MirFunctionId(id.0 + offset));
+    let mut library_policy_metadata = library.tensor_edge_policy_metadata.clone();
+    shift_tensor_policy_helper_sites(&mut library_policy_metadata, offset, diagnostic_path)?;
     merge_tensor_edge_policy_metadata(
         &mut merged.tensor_edge_policy_metadata,
-        &library.tensor_edge_policy_metadata,
+        &library_policy_metadata,
     );
     let mut shifted_monomorphizations = std::mem::take(&mut library.monomorphizations);
     for mono in &mut shifted_monomorphizations {

@@ -995,13 +995,13 @@ pub(crate) fn lower_package_units<'a>(
     // visible at the same time, so a template cannot be specialized with its
     // default Clamp placeholder before the defining library is appended.
     for library in &library_parts {
-        merge_tensor_edge_policy_metadata(
+        merge_tensor_edge_policy_sites_without_helpers(
             &mut merged.tensor_edge_policy_metadata,
             &library.tensor_edge_policy_metadata,
         );
     }
     for unit in &pending {
-        merge_tensor_edge_policy_metadata(
+        merge_tensor_edge_policy_sites_without_helpers(
             &mut merged.tensor_edge_policy_metadata,
             &unit.lowered.tensor_edge_policy_metadata,
         );

@@ -26,7 +26,8 @@
 
 use super::{
     MirError, MirGenericParam, MirSortDirectionTemplate, MirTensorEdgePolicyMetadata, MirTensorEdgePolicyProvider,
-    MirTensorEdgePolicySelector, MirTensorLimesTemplate, MirTensorPolicyTemplate, monomorphize::MAX_MONOMORPHIZATIONS,
+    MirTensorEdgePolicySelector, MirTensorLimesTemplate, MirTensorPolicyHelperTemplate, MirTensorPolicyOp,
+    MirTensorPolicyTemplate, monomorphize::MAX_MONOMORPHIZATIONS,
 };
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::DefId;
@@ -511,12 +512,23 @@ pub fn instantiate_merged_generic_calls_with_existing_monomorphizations(
         .collect();
     // Source-less synthetic functions that still carry generic params are
     // collected before `state` borrows `types`, so later passes can key them
-    // without re-scanning the program.
+    // without re-scanning the program. A helper whose only generic dependence is
+    // a forwarded tensor policy also needs cloning, so its exported sites keep
+    // it eligible.
+    let tensor_policy_helper_ids: FxHashSet<MirFunctionId> = tensor_edge_policy_metadata
+        .generic_tensor_policy_helpers
+        .iter()
+        .map(|site| site.helper)
+        .collect();
     let synthetic_templates: FxHashMap<MirFunctionId, MirFunction> = program
         .functions
         .iter()
         .chain(templates.iter())
-        .filter(|function| function.source.is_none() && super::monomorphize::function_contains_param(&*types, function))
+        .filter(|function| {
+            function.source.is_none()
+                && (super::monomorphize::function_contains_param(&*types, function)
+                    || tensor_policy_helper_ids.contains(&function.id))
+        })
         .map(|function| (function.id, function.clone()))
         .collect();
     let mut state = PackageInstantiate {
@@ -541,6 +553,9 @@ pub fn instantiate_merged_generic_calls_with_existing_monomorphizations(
             .collect(),
         sort_direction_templates: tensor_edge_policy_metadata.generic_sorts.clone(),
         tensor_policy_templates: tensor_edge_policy_metadata.generic_tensor_policies.clone(),
+        tensor_policy_helper_templates: tensor_edge_policy_metadata
+            .generic_tensor_policy_helpers
+            .clone(),
         tensor_edge_policy_providers: tensor_edge_policy_metadata.providers.clone(),
         function_ids_by_source: program
             .functions
@@ -772,6 +787,8 @@ pub struct PackageInstantiate<'a> {
     pub sort_direction_templates: Vec<MirSortDirectionTemplate>,
     /// Deferred tensor rope/softmax policy sites for generic templates.
     pub tensor_policy_templates: Vec<MirTensorPolicyTemplate>,
+    /// Deferred tensor rope/softmax policy sites for source-less synthetic helpers.
+    pub tensor_policy_helper_templates: Vec<MirTensorPolicyHelperTemplate>,
     /// Checked portable policy providers; an empty list supplies no candidates for limes
     /// resolution.
     pub tensor_edge_policy_providers: Vec<MirTensorEdgePolicyProvider>,
@@ -1831,7 +1848,7 @@ impl PackageInstantiate<'_> {
         if !self.substitute_function_with_policies(&mut instance, type_bindings, &policy_bindings, span) {
             return None;
         }
-        if !self.specialize_synthetic_callees(&mut instance, type_bindings, span) {
+        if !self.specialize_synthetic_callees(&mut instance, type_bindings, &policy_bindings, span) {
             return None;
         }
         if !self.resolve_tensor_limes_for_instance(key, &mut instance, span) {
@@ -1914,13 +1931,13 @@ impl PackageInstantiate<'_> {
         let prelaunch_id = self.next_id;
         self.next_id = MirFunctionId(self.next_id.0 + 1);
         prelaunch.id = prelaunch_id;
+        let policy_bindings = self.policy_bindings_from_key(_key);
         if !self.substitute_function(&mut prelaunch, type_bindings, span) {
             return None;
         }
-        if !self.specialize_synthetic_callees(&mut prelaunch, type_bindings, span) {
+        if !self.specialize_synthetic_callees(&mut prelaunch, type_bindings, &policy_bindings, span) {
             return None;
         }
-        let policy_bindings = self.policy_bindings_from_key(_key);
         if !finalize_function(
             self.types,
             &mut prelaunch,
@@ -1957,19 +1974,20 @@ impl PackageInstantiate<'_> {
         &mut self,
         function: &mut MirFunction,
         bindings: &MirGenericBindings,
+        policy_bindings: &MirPolicyBindings,
         span: Span,
     ) -> bool {
         let mut specialized: FxHashMap<MirFunctionId, MirFunctionId> = FxHashMap::default();
         for block in &mut function.blocks {
             for statement in &mut block.statements {
                 if let MirStatementKind::Call { callee, .. } = &mut statement.kind
-                    && !self.specialize_synthetic_callee(callee, bindings, span, &mut specialized)
+                    && !self.specialize_synthetic_callee(callee, bindings, policy_bindings, span, &mut specialized)
                 {
                     return false;
                 }
             }
             if let MirTerminatorKind::TryCall { callee, .. } = &mut block.terminator.kind
-                && !self.specialize_synthetic_callee(callee, bindings, span, &mut specialized)
+                && !self.specialize_synthetic_callee(callee, bindings, policy_bindings, span, &mut specialized)
             {
                 return false;
             }
@@ -1985,6 +2003,7 @@ impl PackageInstantiate<'_> {
         &mut self,
         callee: &mut MirCallee,
         bindings: &MirGenericBindings,
+        policy_bindings: &MirPolicyBindings,
         span: Span,
         specialized: &mut FxHashMap<MirFunctionId, MirFunctionId>,
     ) -> bool {
@@ -2003,14 +2022,16 @@ impl PackageInstantiate<'_> {
         let id = self.next_id;
         self.next_id = MirFunctionId(self.next_id.0 + 1);
         clone.id = id;
-        if !self.substitute_function(&mut clone, bindings, span) {
+        if !self.substitute_function_with_policies(&mut clone, bindings, policy_bindings, span) {
             return false;
         }
-        if !self.specialize_synthetic_callees(&mut clone, bindings, span) {
+        if !self.specialize_synthetic_callees(&mut clone, bindings, policy_bindings, span) {
+            return false;
+        }
+        if !self.resolve_helper_tensor_policies(helper, policy_bindings, &mut clone, span) {
             return false;
         }
         let shape_bindings = MirShapeBindings::default();
-        let policy_bindings = MirPolicyBindings::default();
         if !finalize_function(
             self.types,
             &mut clone,
@@ -2018,7 +2039,7 @@ impl PackageInstantiate<'_> {
             FinalizeBindings {
                 types: bindings,
                 shapes: &shape_bindings,
-                policies: &policy_bindings,
+                policies: policy_bindings,
                 index: &self.type_index,
             },
             &mut self.errors,
@@ -2224,6 +2245,53 @@ impl PackageInstantiate<'_> {
                 self.errors.push(MirError::validation(
                     span,
                     "generic tensor policy argument is missing from its specialization key",
+                ));
+                return false;
+            };
+            let word = self.interner.resolve(policy_sym);
+            let target_op = match super::tensor_edge::resolve_deferred_tensor_policy_op(site.op, word, span) {
+                Ok(op) => op,
+                Err(error) => {
+                    self.errors.push(error);
+                    return false;
+                }
+            };
+            if let Err(error) =
+                super::tensor_edge::apply_deferred_tensor_policy(function, site.destination, site.op, target_op, span)
+            {
+                self.errors.push(error);
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Resolve deferred tensor policy sites recorded in a source-less synthetic helper using the
+    /// enclosing instance's policy bindings. The helper keeps its own placeholder until this call;
+    /// a missing binding or an unknown policy word fails closed.
+    fn resolve_helper_tensor_policies(
+        &mut self,
+        helper: MirFunctionId,
+        policy_bindings: &MirPolicyBindings,
+        function: &mut MirFunction,
+        span: Span,
+    ) -> bool {
+        let sites: Vec<MirTensorPolicyHelperTemplate> = self
+            .tensor_policy_helper_templates
+            .iter()
+            .copied()
+            .filter(|site| site.helper == helper)
+            .collect();
+        for site in sites {
+            let Some(&policy_sym) = policy_bindings.get(&site.policy_param) else {
+                let parameter = self.interner.resolve(site.policy_param);
+                let kind = match site.op {
+                    MirTensorPolicyOp::RopeLayout => "rope layout",
+                    MirTensorPolicyOp::SoftmaxMask => "softmax mask",
+                };
+                self.errors.push(MirError::not_yet(
+                    span,
+                    format!("forwarded {kind} policy `{parameter}` is not specialized yet"),
                 ));
                 return false;
             };

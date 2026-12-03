@@ -145,7 +145,7 @@ use state::{
 pub use tensor_edge::{
     MirAxisPermutationTemplate, MirSortDirectionTemplate, MirTensorEdgeAppliedArg, MirTensorEdgePolicyMetadata,
     MirTensorEdgePolicyProvider, MirTensorEdgePolicySelector, MirTensorEdgeShapeIdentity, MirTensorEdgeTypeIdentity,
-    MirTensorLimesTemplate, MirTensorPolicyOp, MirTensorPolicyTemplate,
+    MirTensorLimesTemplate, MirTensorPolicyHelperTemplate, MirTensorPolicyOp, MirTensorPolicyTemplate,
 };
 use tensor_edge::{portable_tensor_edge_policy_providers, portable_tensor_edge_type_identity};
 
@@ -726,6 +726,7 @@ pub fn lower_analyzed_unit(
             tensor_limes_templates,
             sort_direction_templates,
             tensor_policy_templates,
+            tensor_policy_helper_templates,
         } = lowerer.monomorphize();
         let monomorphization_errors = std::mem::take(&mut lowerer.errors);
         if !monomorphization_errors.is_empty() {
@@ -801,6 +802,7 @@ pub fn lower_analyzed_unit(
                 generic_limes: tensor_limes_templates,
                 generic_sorts: sort_direction_templates,
                 generic_tensor_policies: tensor_policy_templates,
+                generic_tensor_policy_helpers: tensor_policy_helper_templates,
                 generic_axis_permutations: Vec::new(),
             },
             validated,

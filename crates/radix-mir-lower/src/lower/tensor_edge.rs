@@ -25,7 +25,7 @@
 use handroll::FxHashMap;
 use radix_hir::DefId;
 use radix_lexer::{Interner, Symbol};
-use radix_mir::{MirBuiltinEdgePolicy, MirTempId};
+use radix_mir::{MirBuiltinEdgePolicy, MirFunctionId, MirTempId};
 use radix_semantic::{IndexExpr, IndexId, NumericWidth, Primitive, Type, TypeId, TypeTable};
 use radix_types::SemanticMutability;
 
@@ -224,6 +224,23 @@ pub struct MirTensorPolicyTemplate {
     pub op: MirTensorPolicyOp,
 }
 
+/// One deferred `.rope<size D, via Layout>` or `.softmax<via Mask>` call located in a
+/// source-less synthetic helper.
+///
+/// Such a helper has no template source, so its site travels with the helper's function identity
+/// and resolves from the enclosing instance's policy bindings when the helper is cloned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MirTensorPolicyHelperTemplate {
+    /// Helper function identity, shifted with the helper's body when a package appends it.
+    pub helper: MirFunctionId,
+    /// Function-local destination temporary locating the placeholder `MirCollectionOp` call.
+    pub destination: MirTempId,
+    /// Enclosing policy parameter, resolved from the parent instance's policy bindings.
+    pub policy_param: Symbol,
+    /// Which tensor policy operation (`RopeLayout` or `SoftmaxMask`) this site dispatches.
+    pub op: MirTensorPolicyOp,
+}
+
 /// Pre-substitution axis correspondence at a template-local destination.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirAxisPermutationTemplate {
@@ -258,6 +275,8 @@ pub struct MirTensorEdgePolicyMetadata {
     pub generic_sorts: Vec<MirSortDirectionTemplate>,
     /// Deferred tensor rope/softmax policy sites retained for generic templates with `<via>` parameters.
     pub generic_tensor_policies: Vec<MirTensorPolicyTemplate>,
+    /// Deferred tensor rope/softmax policy sites retained for source-less synthetic helpers.
+    pub generic_tensor_policy_helpers: Vec<MirTensorPolicyHelperTemplate>,
     /// Pre-substitution axis correspondences retained with generic templates.
     pub generic_axis_permutations: Vec<MirAxisPermutationTemplate>,
 }

@@ -786,6 +786,8 @@ pub(super) struct MonomorphizeOutput {
     pub sort_direction_templates: Vec<super::MirSortDirectionTemplate>,
     /// Deferred tensor rope/softmax policy sites described relative to original templates.
     pub tensor_policy_templates: Vec<super::MirTensorPolicyTemplate>,
+    /// Deferred tensor rope/softmax policy sites described relative to source-less helpers.
+    pub tensor_policy_helper_templates: Vec<super::MirTensorPolicyHelperTemplate>,
 }
 
 impl MirLowerer<'_> {
@@ -815,6 +817,7 @@ impl MirLowerer<'_> {
         let tensor_limes_templates = state.tensor_limes_templates();
         let sort_direction_templates = state.sort_direction_templates();
         let tensor_policy_templates = state.tensor_policy_templates();
+        let tensor_policy_helper_templates = state.tensor_policy_helper_templates();
         let monomorphizations = state
             .worklist
             .into_published()
@@ -828,6 +831,7 @@ impl MirLowerer<'_> {
             tensor_limes_templates,
             sort_direction_templates,
             tensor_policy_templates,
+            tensor_policy_helper_templates,
         }
     }
 }
@@ -1260,6 +1264,33 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                 source,
                 destination: pending.destination,
                 policy_argument,
+                op: pending.op,
+            });
+        }
+        templates
+    }
+
+    /// Export deferred tensor rope/softmax policy sites located in source-less synthetic helpers.
+    ///
+    /// A helper has no template source, so the site keeps the helper's function identity and the
+    /// enclosing policy parameter; package instantiation resolves it from the parent instance's
+    /// policy bindings when it clones the helper.
+    fn tensor_policy_helper_templates(&mut self) -> Vec<super::MirTensorPolicyHelperTemplate> {
+        let pending = self.lowerer.deferred_tensor_policies.clone();
+        let mut templates = Vec::new();
+        for pending in pending {
+            if self
+                .templates
+                .templates
+                .values()
+                .any(|template| template.id == pending.function)
+            {
+                continue;
+            }
+            templates.push(super::MirTensorPolicyHelperTemplate {
+                helper: pending.function,
+                destination: pending.destination,
+                policy_param: pending.policy_param,
                 op: pending.op,
             });
         }
