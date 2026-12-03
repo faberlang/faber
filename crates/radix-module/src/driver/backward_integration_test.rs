@@ -344,6 +344,14 @@ fn mixed_output_backward_lowers_or_names_its_refusal_identity() {
                 !error.args.is_empty(),
                 "the mixed-output backward decline must carry issue arguments"
             );
+            // The corpus source has exactly six computed list-index sites
+            // (matmul 2, matmul_at 2, matmul_bt 2), one refusal argument each.
+            let issue_args = error.args.iter().filter(|arg| arg.name == "issue").count();
+            assert_eq!(
+                issue_args, 6,
+                "the decline must report all six computed list-index refusals: {:?}",
+                error.args
+            );
             assert!(
                 error
                     .args
