@@ -6,7 +6,7 @@ kind = "concept"
 category = "loop"
 grammar = ["itera_stmt", "itera_clause", "implied_range"]
 canonical = false
-summary = "A later product axis validates its step even when an earlier implied axis is empty."
+summary = "A nested range validates its step when the outer range is entered."
 syntax = "for exclusive <end>, inclusive <end> step <step> let <i>, <j> { ... }"
 related = ["for", "exclusive", "inclusive"]
 
@@ -26,7 +26,7 @@ fn stride() → int {
 }
 
 main {
-    for exclusive 0, inclusive bound() step stride() let i, j {
+    for exclusive 2, inclusive bound() step stride() let i, j {
         print i, j
     }
 }

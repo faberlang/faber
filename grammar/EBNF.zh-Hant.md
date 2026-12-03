@@ -2820,6 +2820,9 @@ forms are strictly ascending in iteration and reductions. `exclusive n` visits
 when `n < 0`, and includes `i = 0` once when `n = 0`. Literal and run-time
 negative bounds are accepted. The end and any written step are evaluated once
 at range entry; the step must be positive even when the bound is non-positive.
+In a comma-separated loop head, each clause enters once per enclosing iteration;
+its bounds and step are evaluated and validated then, and not at all if an
+earlier clause is empty.
 Zero or negative steps trap with `range step must be positive`. Empty implied-range reductions yield
 the identity for `sum`, `product`, `count`, `all`, and `any`, and `none` for
 `max`, `min`, and `first`.
