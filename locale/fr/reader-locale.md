@@ -8,7 +8,7 @@
 
 ### Registre et minimisation des tirets bas
 - Le pack privilégie un français technique international, concis et sans anglicismes gratuits : un mot d'ingénierie ou de mathématiques unique est systématiquement préféré à un composé à tirets bas (`immuable`, `précalcul`, `bancaire`, `minorer`, `majorer`, `défiler`, `dépiler`).
-- Les tirets bas sont réservés aux cas où aucun mot unique n'exprime fidèlement la notion sans ambiguïté (par exemple `non_signé`, `sinon_si`, `préparer_async`, `nettoyer_async` dans les mots-clés ; `comparer_échanger`, `décaler_gauche`, `décaler_droite`, `avec_biais`, `prendre_fin` dans les intrinsèques).
+- Les tirets bas sont réservés aux cas où aucun mot unique n'exprime fidèlement la notion sans ambiguïté (par exemple `non_signé` et `sinon_si` dans les mots-clés ; `comparer_échanger`, `décaler_gauche`, `décaler_droite` dans les intrinsèques).
 
 ### Morphologie et distinction mutation / valeur pure
 - Les instructions impératives et les méthodes mutantes prennent l'infinitif (`retourner`, `importer`, `trier`, `inverser`, `soustraire`, `multiplier`, `décaler_gauche`).
@@ -149,10 +149,10 @@
 - row: per - section: keywords - surface: pas
 - row: perge - section: keywords - surface: continuer
 - row: postpara - section: keywords - surface: nettoyer
-- row: postparabit - section: keywords - surface: nettoyer_async
+- row: postparabit - section: keywords - surface: nettoiera
 - row: praefixum - section: keywords - surface: précalcul
 - row: praepara - section: keywords - surface: préparer
-- row: praeparabit - section: keywords - surface: préparer_async
+- row: praeparabit - section: keywords - surface: préparera
 - row: prima - section: keywords - surface: premier
 - row: privata - section: keywords - surface: privé
 - row: pro - section: keywords - surface: par
@@ -273,7 +273,7 @@
 - row: acosh - section: intrinsics - surface: acosh
 - row: adde - section: intrinsics - surface: ajouter
 - row: addita - section: intrinsics - surface: ajouté
-- row: addita_bias - section: intrinsics - surface: avec_biais
+- row: addita_bias - section: intrinsics - surface: biaisé
 - row: alterna - section: intrinsics - surface: basculer
 - row: alternata - section: intrinsics - surface: basculé
 - row: appende - section: intrinsics - surface: annexer
@@ -438,7 +438,7 @@
 - row: terminus - section: intrinsics - surface: fin
 - row: transpose - section: intrinsics - surface: transpose
 - row: truncate - section: intrinsics - surface: truncate
-- row: ultima - section: intrinsics - surface: prendre_fin
+- row: ultima - section: intrinsics - surface: derniers
 - row: ultimus - section: intrinsics - surface: dernier
 - row: unio - section: intrinsics - surface: réunion
 - row: union - section: intrinsics - surface: réunion

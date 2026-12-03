@@ -22,7 +22,7 @@ Rationale: on standard Russian keyboards `ё` sits on an awkward corner key and 
 
 Single idiomatic Russian engineering and mathematical words are strongly preferred over underscore compounds:
 
-- **Keywords (189):** only 5 underscore compounds (`иначе_если`, `ожидается_сбой`, `асинх_подготовка`, `асинх_очистка`, `только_в`).
+- **Keywords (194):** only 1 underscore compound (`иначе_если`).
 - **Types (57):** 0 underscores.
 - **Character classification predicates (7):** all single Cyrillic words (`цифра`, `буква`, `пробел`, `заглавная`, `строчная`, `управляющий`, `аски`).
 - **Non-standard intrinsics (118):** only 7 underscore compounds (`сравни_обменяй`, `сдвинь_вправо`, `сдвинут_вправо`, `сдвинь_влево`, `сдвинут_влево`, `не_менее`, `не_более`).
@@ -91,7 +91,7 @@ Single idiomatic Russian engineering and mathematical words are strongly preferr
 - row: elige - section: keywords - surface: выбери
 - row: ergo - section: keywords - surface: тогда
 - row: errata - section: keywords - surface: ошибки
-- row: erratur - section: keywords - surface: ожидается_сбой
+- row: erratur - section: keywords - surface: откажет
 - row: est - section: keywords - surface: есть
 - row: et - section: keywords - surface: и
 - row: ex - section: keywords - surface: из
@@ -174,10 +174,10 @@ Single idiomatic Russian engineering and mathematical words are strongly preferr
 - row: per - section: keywords - surface: шаг
 - row: perge - section: keywords - surface: продолжи
 - row: postpara - section: keywords - surface: очистка
-- row: postparabit - section: keywords - surface: асинх_очистка
+- row: postparabit - section: keywords - surface: очистит
 - row: praefixum - section: keywords - surface: предвычисление
 - row: praepara - section: keywords - surface: подготовка
-- row: praeparabit - section: keywords - surface: асинх_подготовка
+- row: praeparabit - section: keywords - surface: подготовит
 - row: prima - section: keywords - surface: первый
 - row: privata - section: keywords - surface: приватный
 - row: pro - section: keywords - surface: на
@@ -212,7 +212,7 @@ Single idiomatic Russian engineering and mathematical words are strongly preferr
 - row: siste - section: keywords - surface: стоп
 - row: sit - section: keywords - surface: пусть
 - row: solum - section: keywords - surface: только
-- row: solum_in - section: keywords - surface: только_в
+- row: solum_in - section: keywords - surface: исключительно
 - row: sparge - section: keywords - surface: раскрой
 - row: sponte - section: keywords - surface: опциональный
 - row: summa - section: keywords - surface: сумма

@@ -8,7 +8,7 @@ El paquete `es` utiliza español técnico panhispánico neutro, acorde con la or
 
 ## Criterio de concisión y uso mínimo de guiones bajos
 
-Se prioriza una sola palabra técnica o matemática precisa frente a compuestos con guion bajo. En el bloque `[keywords]` solo se conservan cinco compuestos indispensables (`espera_fallo`, `mitad_par`, `sin_signo`, `sino_si`, `solo_en`), y en los intrínsecos no estándar solo ocho compuestos (`añadir_sesgo`, `comparar_intercambiar`, `desplazar_der`, `desplazado_der`, `desplazar_izq`, `desplazado_izq`, `al_menos`, `como_máximo`). Todas las palabras clave y los tipos que no son uniones de fallo van en minúsculas; las cinco uniones de fallo integradas emplean PascalCase en español (`FalloAritmético`, `FalloConversión`, `FalloÍndice`, `FalloMapa`, `FalloRango`).
+Se prioriza una sola palabra técnica o matemática precisa frente a compuestos con guion bajo. En el bloque `[keywords]` solo se conservan dos compuestos indispensables (`sin_signo`, `sino_si`), y en los intrínsecos no estándar solo siete compuestos (`comparar_intercambiar`, `desplazar_der`, `desplazado_der`, `desplazar_izq`, `desplazado_izq`, `al_menos`, `como_máximo`). Todas las palabras clave y los tipos que no son uniones de fallo van en minúsculas; las cinco uniones de fallo integradas emplean PascalCase en español (`FalloAritmético`, `FalloConversión`, `FalloÍndice`, `FalloMapa`, `FalloRango`).
 
 ## Morfología de verbos, participios y predicados
 
@@ -71,7 +71,7 @@ Se prioriza una sola palabra técnica o matemática precisa frente a compuestos 
 - row: elige - section: keywords - surface: elegir
 - row: ergo - section: keywords - surface: entonces
 - row: errata - section: keywords - surface: errores
-- row: erratur - section: keywords - surface: espera_fallo
+- row: erratur - section: keywords - surface: fallará
 - row: est - section: keywords - surface: es
 - row: et - section: keywords - surface: y
 - row: ex - section: keywords - surface: desde
@@ -96,7 +96,7 @@ Se prioriza una sola palabra técnica o matemática precisa frente a compuestos 
 - row: genus - section: keywords - surface: clase
 - row: gregatim - section: keywords - surface: lote
 - row: half - section: keywords - surface: mitad
-- row: half_even - section: keywords - surface: mitad_par
+- row: half_even - section: keywords - surface: bancario
 - row: hex - section: keywords - surface: hex
 - row: iace - section: keywords - surface: lanzar
 - row: iacit - section: keywords - surface: lanza
@@ -192,7 +192,7 @@ Se prioriza una sola palabra técnica o matemática precisa frente a compuestos 
 - row: siste - section: keywords - surface: detener
 - row: sit - section: keywords - surface: sea
 - row: solum - section: keywords - surface: solo
-- row: solum_in - section: keywords - surface: solo_en
+- row: solum_in - section: keywords - surface: únicamente
 - row: sparge - section: keywords - surface: expandir
 - row: sponte - section: keywords - surface: opcional
 - row: summa - section: keywords - surface: suma
@@ -278,7 +278,7 @@ Se prioriza una sola palabra técnica o matemática precisa frente a compuestos 
 - row: acosh - section: intrinsics - surface: acosh
 - row: adde - section: intrinsics - surface: añadir
 - row: addita - section: intrinsics - surface: añadido
-- row: addita_bias - section: intrinsics - surface: añadir_sesgo
+- row: addita_bias - section: intrinsics - surface: sesgado
 - row: alterna - section: intrinsics - surface: voltear
 - row: alternata - section: intrinsics - surface: volteado
 - row: appende - section: intrinsics - surface: agregar

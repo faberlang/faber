@@ -12,7 +12,6 @@ Das deutsche Sprachpaket (`de`) bildet Fabers kanonische Sprachoberfläche in id
 
 ### Komposita statt Unterstriche
 - Da das Deutsche von Natur aus präzise Einwort-Komposita bildet, werden Unterstriche in Schlüsselwörtern, Typen und nicht-standardisierten Intrinsics gezielt vermieden (`typenalias`, `schreibgeschützt`, `kompilierzeit`, `vorzeichenlos`, `vorzeichenbehaftet`, `geraderunden`, `asynchronaufbau`, `asynchronabbau`, `vergleichstausch`, `großbuchstabe`, `kleinbuchstabe`, `steuerzeichen`, `asciizeichen`).
-- Einziger Unterstrich im Schlüsselwortbereich ist `nur_in` (`solum_in`) zugunsten unmittelbarer Lesbarkeit.
 
 ### Internationale Fachkürzel und Intrinsics
 - Standardisierte mathematische, numerische und Tensor-/ML-Intrinsics (`sqrt`, `sin`, `cos`, `softmax`, `matmul`, `layer_norm`, `rms_norm`, `transpose`, `reshape`, `gather`, `eq`, `neq` usw.) bleiben international unverändert.
@@ -192,7 +191,7 @@ Das deutsche Sprachpaket (`de`) bildet Fabers kanonische Sprachoberfläche in id
 - row: siste - section: keywords - surface: stopp
 - row: sit - section: keywords - surface: sei
 - row: solum - section: keywords - surface: nur
-- row: solum_in - section: keywords - surface: nur_in
+- row: solum_in - section: keywords - surface: ausschließlich
 - row: sparge - section: keywords - surface: entpacke
 - row: sponte - section: keywords - surface: optional
 - row: summa - section: keywords - surface: summe

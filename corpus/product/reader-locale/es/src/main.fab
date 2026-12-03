@@ -15,5 +15,29 @@ inicio {
     imprimir saludo
 }
 
++++ faber test
+
+describir "terminología de segunda pasada (es)" {
+    prueba "redondeo bancario" {
+        afirmar (2.5 ↦ entero vía bancario) ≡ 2
+        afirmar (3.5 ↦ entero vía bancario) ≡ 4
+    }
+
+    prueba "sesgo añadido" {
+        sea tf32[1, 2] m ← tf32[1, 2] {}
+        sea tf32[2] b ← tf32[2] {}
+        sea _ r ← m.sesgado(b)
+        afirmar r[[0, 0]] ≡ 0.0
+    }
+
+    prueba "fallo esperado" fallará {
+        pánico "fallo"
+    }
+
+    prueba "alcance único" únicamente "ci" {
+        afirmar verdadero
+    }
+}
+
 +++ text stdout
 ¡Hola, amigo!

@@ -4,7 +4,7 @@
 
 Brazilian Portuguese (`pt-BR`) uses the Latin script with full Portuguese orthography and diacritics intact (`ç`, `ã`, `õ`, `á`, `é`, `í`, `ó`, `ú`, `â`, `ê`, `ô`). Keyword matching runs after global NFKC normalization, and spelling is strictly accent-sensitive: `é` (`est`) is distinct from `e` (`et`), and accented identifiers such as `número` are distinct from unaccented `numero`. Always prefer standard, neutral Brazilian technical Portuguese terminology (e.g., `arquivo`, `usuário`, `caractere`, `controle`, `esquema`, `tupla`, `padrão`, `núcleo`) over European Portuguese variants or informal colloquialisms.
 
-Prefer a single clear engineering or mathematical word over underscore compounds whenever Portuguese offers a natural lexeme. Across the entire keyword surface, underscores appear only where Brazilian Portuguese genuinely requires a two-word phrase (`senão_se`, `sem_sinal`, `somente_em`, `meio_par`, `falha_esperada`). Portuguese morphology is leveraged directly to avoid multi-word glue: imperative/present forms pair with future forms for synchronous versus asynchronous test hooks (`prepare`/`preparará`, `desmonte`/`desmontará`), mirroring Latin's `praepara`/`praeparabit` and `postpara`/`postparabit`; concise mathematical terms cover rounding and bounds (`piso`, `teto`, `truncado`, `faixa`, `intervalo`, `superior`, `inferior`); and bitwise operations use established logical nouns/verbs (`conjunção`/`conjunte`, `disjunção`/`disjunte`).
+Prefer a single clear engineering or mathematical word over underscore compounds whenever Portuguese offers a natural lexeme. Across the entire keyword surface, underscores appear only where Brazilian Portuguese genuinely requires a two-word phrase (`senão_se`, `sem_sinal`). Portuguese morphology is leveraged directly to avoid multi-word glue: imperative/present forms pair with future forms for synchronous versus asynchronous test hooks (`prepare`/`preparará`, `desmonte`/`desmontará`), mirroring Latin's `praepara`/`praeparabit` and `postpara`/`postparabit`; concise mathematical terms cover rounding and bounds (`piso`, `teto`, `truncado`, `faixa`, `intervalo`, `superior`, `inferior`); and bitwise operations use established logical nouns/verbs (`conjunção`/`conjunte`, `disjunção`/`disjunte`).
 
 Part of speech and casing follow each slot's grammatical role:
 - Declarative constructs, types, and modifiers use lowercase nouns or adjectives (`função`, `classe`, `enumeração`, `união`, `constante`, `mutável`, `imutável`, `público`, `privado`).
@@ -61,7 +61,7 @@ Keep internationally fixed tokens, acronyms, directives, and standard math/ML in
 - row: elige - section: keywords - surface: escolha
 - row: ergo - section: keywords - surface: então
 - row: errata - section: keywords - surface: erros
-- row: erratur - section: keywords - surface: falha_esperada
+- row: erratur - section: keywords - surface: falhará
 - row: est - section: keywords - surface: é
 - row: et - section: keywords - surface: e
 - row: ex - section: keywords - surface: de
@@ -86,7 +86,7 @@ Keep internationally fixed tokens, acronyms, directives, and standard math/ML in
 - row: genus - section: keywords - surface: classe
 - row: gregatim - section: keywords - surface: lote
 - row: half - section: keywords - surface: metade
-- row: half_even - section: keywords - surface: meio_par
+- row: half_even - section: keywords - surface: bancário
 - row: hex - section: keywords - surface: hexa
 - row: iace - section: keywords - surface: lance
 - row: iacit - section: keywords - surface: lança
@@ -182,7 +182,7 @@ Keep internationally fixed tokens, acronyms, directives, and standard math/ML in
 - row: siste - section: keywords - surface: pare
 - row: sit - section: keywords - surface: seja
 - row: solum - section: keywords - surface: somente
-- row: solum_in - section: keywords - surface: somente_em
+- row: solum_in - section: keywords - surface: unicamente
 - row: sparge - section: keywords - surface: espalhe
 - row: sponte - section: keywords - surface: opcional
 - row: summa - section: keywords - surface: soma
@@ -268,7 +268,7 @@ Keep internationally fixed tokens, acronyms, directives, and standard math/ML in
 - row: acosh - section: intrinsics - surface: acosh
 - row: adde - section: intrinsics - surface: adicione
 - row: addita - section: intrinsics - surface: somado
-- row: addita_bias - section: intrinsics - surface: com_viés
+- row: addita_bias - section: intrinsics - surface: enviesado
 - row: alterna - section: intrinsics - surface: alterne
 - row: alternata - section: intrinsics - surface: alternado
 - row: appende - section: intrinsics - surface: anexe

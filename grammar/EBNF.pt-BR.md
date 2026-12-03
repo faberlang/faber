@@ -617,7 +617,7 @@ probandum_body ::= (praepara_block | probandum_decl | proba_stmt)*
 # [303] proba_stmt
 proba_stmt ::= 'teste' STRING proba_modifier* block_stmt
 # [304] proba_modifier
-proba_modifier ::= 'falha_esperada' | 'pule' STRING | 'pendente' STRING | 'somente' | 'etiqueta' STRING | 'prazo' NATURAL | 'meça' | 'repita' NATURAL | 'instável' NATURAL | 'somente_em' STRING
+proba_modifier ::= 'falhará' | 'pule' STRING | 'pendente' STRING | 'somente' | 'etiqueta' STRING | 'prazo' NATURAL | 'meça' | 'repita' NATURAL | 'instável' NATURAL | 'unicamente' STRING
 # [305] praepara_block
 praepara_block ::= ('prepare' | 'preparará' | 'desmonte' | 'desmontará') 'todos'? 'assíncrono'? block_stmt
 # [306] fac_stmt
@@ -1114,7 +1114,7 @@ productions. It is not a second keyword authority.
 | Control | `escolha` | switch |
 | Control | `então` | compact statement-body joint |
 | Params | `erros` | error channel |
-| Testing | `falha_esperada` | expect failure |
+| Testing | `falhará` | expect failure |
 | Boolean | `é` | is / type test |
 | Boolean | `e` | and |
 | Iteration | `de` | for-of / import from / reduction source |
@@ -1221,7 +1221,7 @@ productions. It is not a second keyword authority.
 | Statement | `pare` | carried-reduction stop statement (en `stop`; contextual) |
 | Declarations | `seja` | write-once local |
 | Testing | `somente` | only |
-| Testing | `somente_em` | only-in |
+| Testing | `unicamente` | only-in |
 | Params | `espalhe` | spread |
 | Declarations | `opcional` | optional declaration slot |
 | Expression | `soma` | sum reduction operator (en `sum`) |
@@ -3737,13 +3737,13 @@ Suite hooks order `todos` before `assíncrono` (`prepare todos assíncrono { }`)
 
 ## Testing
 
-`teste` modifiers include `falha_esperada` (en `expect_failure`): the case passes when
+`teste` modifiers include `falhará` (en `expect_failure`): the case passes when
 its body produces a failure captured by the test runner, including a failed
 assertion or a runtime fault/trap; it fails if the body completes cleanly. A
 wall-clock timeout, step-budget exhaustion or blocked/capability outcome does
-not satisfy `falha_esperada`, because it does not establish that the body failed. With
-`repita N`, every run must satisfy `falha_esperada`. The other modifiers are `pule`,
-`pendente`, `somente`, `somente_em`, `etiqueta`, `prazo`, `meça`, `repita`, and
+not satisfy `falhará`, because it does not establish that the body failed. With
+`repita N`, every run must satisfy `falhará`. The other modifiers are `pule`,
+`pendente`, `somente`, `unicamente`, `etiqueta`, `prazo`, `meça`, `repita`, and
 `instável`. `repita N` runs the case N times and passes only if every run
 satisfies the case's expectations; it does not retry until a pass. `instável N`
 is rejected by `faber test` because flaky retries are not executed, so the case

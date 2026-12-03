@@ -619,7 +619,7 @@ proba_stmt ::= 'test' STRING proba_modifier* block_stmt
 # [304] proba_modifier
 proba_modifier ::= 'échec' | 'ignorer' STRING | 'prévu' STRING | 'seul' | 'étiquette' STRING | 'délai' NATURAL | 'mesurer' | 'répéter' NATURAL | 'fragile' NATURAL | 'uniquement' STRING
 # [305] praepara_block
-praepara_block ::= ('préparer' | 'préparer_async' | 'nettoyer' | 'nettoyer_async') 'tous'? 'asynchrone'? block_stmt
+praepara_block ::= ('préparer' | 'préparera' | 'nettoyer' | 'nettoiera') 'tous'? 'asynchrone'? block_stmt
 # [306] fac_stmt
 fac_stmt ::= 'faire' fac_modifier? block_stmt cape_clause? ('pendant' expression)?
 # [307] fac_modifier
@@ -1184,10 +1184,10 @@ productions. It is not a second keyword authority.
 | Control | `continuer` | continue |
 | Annotation | `autoriser` | scoped diagnostic allow directive `@ faber autoriser(...)` (en `allow`) |
 | Testing | `nettoyer` | teardown |
-| Testing | `nettoyer_async` | async teardown |
+| Testing | `nettoiera` | async teardown |
 | Objects | `précalcul` | prefix expression |
 | Testing | `préparer` | setup |
-| Testing | `préparer_async` | async setup |
+| Testing | `préparera` | async setup |
 | Expression | `premier` | first-match reduction operator (en `first`; contextual) |
 | Expression | `par` | grouped reduction clause (en `per`; contextual) |
 | Testing | `test` | test |

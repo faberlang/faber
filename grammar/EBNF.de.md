@@ -617,7 +617,7 @@ probandum_body ::= (praepara_block | probandum_decl | proba_stmt)*
 # [303] proba_stmt
 proba_stmt ::= 'test' STRING proba_modifier* block_stmt
 # [304] proba_modifier
-proba_modifier ::= 'sollscheitern' | 'überspringe' STRING | 'unerledigt' STRING | 'nur' | 'marke' STRING | 'zeitlimit' NATURAL | 'messen' | 'wiederhole' NATURAL | 'anfällig' NATURAL | 'nur_in' STRING
+proba_modifier ::= 'sollscheitern' | 'überspringe' STRING | 'unerledigt' STRING | 'nur' | 'marke' STRING | 'zeitlimit' NATURAL | 'messen' | 'wiederhole' NATURAL | 'anfällig' NATURAL | 'ausschließlich' STRING
 # [305] praepara_block
 praepara_block ::= ('aufbau' | 'asynchronaufbau' | 'abbau' | 'asynchronabbau') 'alle'? 'asynchron'? block_stmt
 # [306] fac_stmt
@@ -1221,7 +1221,7 @@ productions. It is not a second keyword authority.
 | Statement | `stopp` | carried-reduction stop statement (en `stop`; contextual) |
 | Declarations | `sei` | write-once local |
 | Testing | `nur` | only |
-| Testing | `nur_in` | only-in |
+| Testing | `ausschließlich` | only-in |
 | Params | `entpacke` | spread |
 | Declarations | `optional` | optional declaration slot |
 | Expression | `summe` | sum reduction operator (en `sum`) |
@@ -3743,7 +3743,7 @@ assertion or a runtime fault/trap; it fails if the body completes cleanly. A
 wall-clock timeout, step-budget exhaustion or blocked/capability outcome does
 not satisfy `sollscheitern`, because it does not establish that the body failed. With
 `wiederhole N`, every run must satisfy `sollscheitern`. The other modifiers are `überspringe`,
-`unerledigt`, `nur`, `nur_in`, `marke`, `zeitlimit`, `messen`, `wiederhole`, and
+`unerledigt`, `nur`, `ausschließlich`, `marke`, `zeitlimit`, `messen`, `wiederhole`, and
 `anfällig`. `wiederhole N` runs the case N times and passes only if every run
 satisfies the case's expectations; it does not retry until a pass. `anfällig N`
 is rejected by `faber test` because flaky retries are not executed, so the case

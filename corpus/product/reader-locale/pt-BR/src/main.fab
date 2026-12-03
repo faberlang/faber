@@ -15,5 +15,29 @@ principal {
     imprima saudação
 }
 
++++ faber test
+
+descreva "terminologia da segunda revisão (pt-BR)" {
+    teste "arredondamento bancário" {
+        afirme (2.5 ↦ inteiro via bancário) ≡ 2
+        afirme (3.5 ↦ inteiro via bancário) ≡ 4
+    }
+
+    teste "viés adicionado" {
+        seja tf32[1, 2] m ← tf32[1, 2] {}
+        seja tf32[2] b ← tf32[2] {}
+        seja _ r ← m.enviesado(b)
+        afirme r[[0, 0]] ≡ 0.0
+    }
+
+    teste "falha esperada" falhará {
+        pânico "falha"
+    }
+
+    teste "escopo único" unicamente "ci" {
+        afirme verdadeiro
+    }
+}
+
 +++ text stdout
 Olá, amigo!

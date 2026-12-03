@@ -15,5 +15,13 @@ start {
     drucke gruß
 }
 
++++ faber test
+
+beschreibe "zweite prüfung (de)" {
+    test "nur ci" ausschließlich "ci" {
+        prüfe wahr
+    }
+}
+
 +++ text stdout
 Hallo, freund!

@@ -617,9 +617,9 @@ probandum_body ::= (praepara_block | probandum_decl | proba_stmt)*
 # [303] proba_stmt
 proba_stmt ::= 'тест' STRING proba_modifier* block_stmt
 # [304] proba_modifier
-proba_modifier ::= 'ожидается_сбой' | 'пропусти' STRING | 'предстоит' STRING | 'только' | 'метка' STRING | 'таймаут' NATURAL | 'замер' | 'повтори' NATURAL | 'хрупкий' NATURAL | 'только_в' STRING
+proba_modifier ::= 'откажет' | 'пропусти' STRING | 'предстоит' STRING | 'только' | 'метка' STRING | 'таймаут' NATURAL | 'замер' | 'повтори' NATURAL | 'хрупкий' NATURAL | 'исключительно' STRING
 # [305] praepara_block
-praepara_block ::= ('подготовка' | 'асинх_подготовка' | 'очистка' | 'асинх_очистка') 'все'? 'асинхронный'? block_stmt
+praepara_block ::= ('подготовка' | 'подготовит' | 'очистка' | 'очистит') 'все'? 'асинхронный'? block_stmt
 # [306] fac_stmt
 fac_stmt ::= 'делай' fac_modifier? block_stmt cape_clause? ('пока' expression)?
 # [307] fac_modifier
@@ -1114,7 +1114,7 @@ productions. It is not a second keyword authority.
 | Control | `выбери` | switch |
 | Control | `тогда` | compact statement-body joint |
 | Params | `ошибки` | error channel |
-| Testing | `ожидается_сбой` | expect failure |
+| Testing | `откажет` | expect failure |
 | Boolean | `есть` | is / type test |
 | Boolean | `и` | and |
 | Iteration | `из` | for-of / import from / reduction source |
@@ -1184,10 +1184,10 @@ productions. It is not a second keyword authority.
 | Control | `продолжи` | continue |
 | Annotation | `разреши` | scoped diagnostic allow directive `@ фабер разреши(...)` (en `allow`) |
 | Testing | `очистка` | teardown |
-| Testing | `асинх_очистка` | async teardown |
+| Testing | `очистит` | async teardown |
 | Objects | `предвычисление` | prefix expression |
 | Testing | `подготовка` | setup |
-| Testing | `асинх_подготовка` | async setup |
+| Testing | `подготовит` | async setup |
 | Expression | `первый` | first-match reduction operator (en `first`; contextual) |
 | Expression | `на` | grouped reduction clause (en `per`; contextual) |
 | Testing | `тест` | test |
@@ -1221,7 +1221,7 @@ productions. It is not a second keyword authority.
 | Statement | `стоп` | carried-reduction stop statement (en `stop`; contextual) |
 | Declarations | `пусть` | write-once local |
 | Testing | `только` | only |
-| Testing | `только_в` | only-in |
+| Testing | `исключительно` | only-in |
 | Params | `раскрой` | spread |
 | Declarations | `опциональный` | optional declaration slot |
 | Expression | `сумма` | sum reduction operator (en `sum`) |
@@ -3737,13 +3737,13 @@ Suite hooks order `все` before `асинхронный` (`подготовк�
 
 ## Testing
 
-`тест` modifiers include `ожидается_сбой` (en `expect_failure`): the case passes when
+`тест` modifiers include `откажет` (en `expect_failure`): the case passes when
 its body produces a failure captured by the test runner, including a failed
 assertion or a runtime fault/trap; it fails if the body completes cleanly. A
 wall-clock timeout, step-budget exhaustion or blocked/capability outcome does
-not satisfy `ожидается_сбой`, because it does not establish that the body failed. With
-`повтори N`, every run must satisfy `ожидается_сбой`. The other modifiers are `пропусти`,
-`предстоит`, `только`, `только_в`, `метка`, `таймаут`, `замер`, `повтори`, and
+not satisfy `откажет`, because it does not establish that the body failed. With
+`повтори N`, every run must satisfy `откажет`. The other modifiers are `пропусти`,
+`предстоит`, `только`, `исключительно`, `метка`, `таймаут`, `замер`, `повтори`, and
 `хрупкий`. `повтори N` runs the case N times and passes only if every run
 satisfies the case's expectations; it does not retry until a pass. `хрупкий N`
 is rejected by `фабер test` because flaky retries are not executed, so the case
