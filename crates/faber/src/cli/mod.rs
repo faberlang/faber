@@ -460,7 +460,7 @@ pub enum Command {
     /// Show resolved library home, probing provenance, and availability
     Doctor(DoctorArgs),
 
-    /// Check for or install a newer released faber
+    /// Check for or install a newer released faber (or `--edge` rolling build)
     Update(crate::commands::update::UpdateArgs),
 
     /// Remove installed faber versions (product files only)

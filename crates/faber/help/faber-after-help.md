@@ -26,9 +26,10 @@ LLM Guidance:
      faber explain fn
      faber explain --json fn
      faber explain --list --json
-  7. Update this faber installation from the public release channel:
+  7. Update this faber installation from the public release or edge channel:
      faber update --check
      faber update
+     faber update --edge                # install the latest rolling edge build
      faber update --version <VERSION>   # switch installed versions / roll back
      faber versions
 
@@ -46,6 +47,7 @@ Common flows:
     curl -fsSL https://raw.githubusercontent.com/faberlang/faber/main/install.sh | sh
     faber update --check
     faber update
+    faber update --edge
 
   New package:
     faber init hello
@@ -140,6 +142,6 @@ Output contract:
   - `doctor`: resolved library home and per-library availability as key=value on stdout
   - `library check`: selected home/root as key=value on stdout; diagnostics on stderr
   - `library verify`: verification summary on stdout; diagnostics on stderr
-  - `update --check`: current and latest version on stdout; exit 0 current, 1 update available, 2 lookup error
+  - `update --check`: current and latest version (or edge build with `--edge`) on stdout; exit 0 current, 1 update available, 2 lookup error
   - `versions`: one installed version per line; `*` marks the active one
   - errors: stderr with hints (e.g. `faber explain --list`)

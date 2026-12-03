@@ -541,13 +541,15 @@ curl -fsSL https://raw.githubusercontent.com/faberlang/faber/main/install.sh \
 ```sh
 faber update --check
 faber update
+faber update --edge          # latest rolling build of main
 faber versions
 ```
 
-Every released version stays in `<prefix>/bin/faber-<version>`, and
-`faber update` moves the `faber` symlink (`faber update --version 1.17.0`
-switches back). If you installed with an earlier installer, run `install.sh`
-once to adopt the versioned layout.
+Every released version stays in `<prefix>/bin/faber-<version>` (and the rolling
+edge build lives in `<prefix>/bin/faber-edge`), and `faber update` moves the
+`faber` symlink (`faber update --version 1.17.0` switches back). If you
+installed with an earlier installer, run `install.sh` once to adopt the
+versioned layout.
 
 **Manual tarball install**
 
