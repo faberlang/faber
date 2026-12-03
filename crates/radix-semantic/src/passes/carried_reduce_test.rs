@@ -1047,3 +1047,81 @@ incipit {
         result.diagnostics
     );
 }
+
+#[test]
+fn carried_reduce_unbounded_aliased_record_fields() {
+    let result = analyze_source_en(
+        r"
+type History = list<int>
+type State = record<history: History, count: int>
+main {
+    let State initial ← { history = [1], count = 0 }
+    let State result ← reduce exclusive 3 carry initial as state let i {
+        return state
+    }
+}
+",
+    );
+    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert_eq!(errors.len(), 1, "unexpected diagnostics: {errors:?}");
+    assert!(has_code_and_id(
+        errors[0],
+        "SEM010",
+        DiagnosticId::ReductionCarryUnboundedTrace
+    ));
+    assert!(
+        errors[0]
+            .args
+            .iter()
+            .any(|arg| arg.name == "field" && arg.value == "history")
+    );
+    assert_ok_en(
+        r"
+type History = list<int, size 1 … 4>
+type State = record<history: History, count: int>
+main {
+    let State initial ← { history = [1], count = 0 }
+    let State result ← reduce exclusive 3 carry initial as state let i {
+        return state
+    }
+}
+",
+    );
+}
+
+#[test]
+fn carried_reduce_generic_list_field_is_unbounded() {
+    let result = analyze_source_en(
+        r"
+fn fold<T>(record<history: list<T>> initial) → record<history: list<T>> {
+    return reduce exclusive 3 carry initial as state let i {
+        return state
+    }
+}
+main { }
+",
+    );
+    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert_eq!(errors.len(), 1, "unexpected diagnostics: {errors:?}");
+    assert!(has_code_and_id(
+        errors[0],
+        "SEM010",
+        DiagnosticId::ReductionCarryUnboundedTrace
+    ));
+    assert!(
+        errors[0]
+            .args
+            .iter()
+            .any(|arg| arg.name == "field" && arg.value == "history")
+    );
+    assert_ok_en(
+        r"
+fn fold<T>(record<history: list<T, size 1 … 4>> initial) → record<history: list<T, size 1 … 4>> {
+    return reduce exclusive 3 carry initial as state let i {
+        return state
+    }
+}
+main { }
+",
+    );
+}
