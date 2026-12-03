@@ -15,6 +15,11 @@ exit = 70
 stderr_contains = "range step must be positive"
 
 +++ faber
+fn later_bound() → int {
+    print "unreached later bound"
+    return -1
+}
+
 fn later() → int {
     print "unreached later step"
     return 1
@@ -23,7 +28,7 @@ fn later() → int {
 main {
     print "before"
 
-    for exclusive -1 step -2 with exclusive -1 step later() let i with j {
+    for exclusive -1 step -2 with exclusive later_bound() step later() let i with j {
         print i, j
     }
 
