@@ -692,7 +692,17 @@ impl FunctionLower<'_, '_> {
                         self.builder.ins().select(large, zero, moved)
                     }
                     _ => {
-                        let limit = self.builder.ins().iconst(types::I64, 63);
+                        // The interpreter clamps oversized counts to the word width, not
+                        // the carrier width, even when an operand is not yet reduced.
+                        let bits = match reduction {
+                            Reduction::Mask(mask) => mask.count_ones(),
+                            Reduction::Sign(bits) => bits,
+                            Reduction::Pattern64 => 64,
+                        };
+                        let limit = self
+                            .builder
+                            .ins()
+                            .iconst(types::I64, i64::from(bits.min(63)));
                         let clamped = self.builder.ins().umin(b, limit);
                         // Unsigned representatives are nonnegative, so arithmetic shift floors.
                         self.builder.ins().sshr(a, clamped)

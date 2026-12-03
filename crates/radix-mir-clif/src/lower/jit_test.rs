@@ -3265,6 +3265,62 @@ fn non_native_wrapping_stores_and_arithmetic_reduce_exact_width() {
     }
 }
 
+#[test]
+fn non_native_modular_binary_operations_reduce_results() {
+    let structs = crate::StructMeta::default();
+    for (width, op, lhs, rhs, expected) in [
+        (NumericWidth::SignedBits(7), MirBinOp::Shr, 512, 9, 4),
+        (NumericWidth::SignedBits(7), MirBinOp::Shr, -513, 9, -5),
+        (NumericWidth::SignedBits(7), MirBinOp::Shr, 63, 2, 15),
+        (NumericWidth::I8, MirBinOp::Shr, 1024, 10, 4),
+        (NumericWidth::UnsignedBits(9), MirBinOp::Shr, 4096, -1, 8),
+        (NumericWidth::SignedBits(7), MirBinOp::Sub, -64, 1, 63),
+        (NumericWidth::SignedBits(7), MirBinOp::Mul, 32, 3, -32),
+        (NumericWidth::UnsignedBits(9), MirBinOp::Mul, 511, 2, 510),
+        (NumericWidth::SignedBits(2), MirBinOp::Div, -2, -1, -2),
+        (NumericWidth::SignedBits(7), MirBinOp::Mod, -7, 3, 2),
+        (
+            NumericWidth::UnsignedBits(33),
+            MirBinOp::Shr,
+            (1_i64 << 32),
+            1,
+            1_i64 << 31,
+        ),
+        (NumericWidth::UnsignedBits(1), MirBinOp::Shl, 1, 1, 0),
+        (NumericWidth::SignedBits(63), MirBinOp::BitXor, -1, 1, -2),
+    ] {
+        let mut types = TypeTable::new();
+        let mut interner = Interner::new();
+        let slot = interner.intern("cell");
+        let cell = MirType::semantic(types.intern(radix_types::Type::ModularWord(width)));
+        let mut program =
+            non_native_store_program(cell, cell, 0, slot, radix_hir::HirStoreKind::Declaration);
+        program.functions[0].blocks[0].statements = vec![MirStatement {
+            kind: MirStatementKind::Assign {
+                place: MirPlace::temp(MirTempId(0)),
+                value: MirValue {
+                    id: MirValueId(0),
+                    kind: MirValueKind::Binary {
+                        op,
+                        lhs: MirOperand::Constant(MirConstant::Int(lhs)),
+                        rhs: MirOperand::Constant(MirConstant::Int(rhs)),
+                    },
+                    ty: cell,
+                    span: Span::default(),
+                },
+            },
+            span: Span::default(),
+        }];
+        program.functions[0].blocks[0].terminator.kind =
+            MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0))));
+        assert_eq!(
+            run_non_native_store_image(&types, &interner, &structs, &program),
+            [crate::abi::TAG_INT, expected],
+            "{width:?} {op:?}"
+        );
+    }
+}
+
 /// Compute exactly, then apply the destination policy at the typed store.
 fn non_native_arithmetic_program(
     cell: MirType,
