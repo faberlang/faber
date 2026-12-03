@@ -762,43 +762,80 @@ fn bounded_container_read_with_latin_copy_is_accepted() {
 
 #[test]
 fn bounded_returns_distinguish_parameters_projections_and_locals() {
-    let result = analyze(
-        "class Holder {\n    mut list<int, size 4> values\n}\nfn parameter(list<int, size 4> a) → list<int, size 4> { return a }\nfn field(Holder h) → list<int, size 4> { return h.values }\nfn local() → list<int, size 4> {\n    let list<int, size 4> a ← [1]\n    return a\n}\nmain { print local()[0] }\n",
-    );
-    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
-    assert_eq!(errors.len(), 2, "{:?}", result.diagnostics);
-    assert!(errors.iter().all(
-        |d| (d).diagnostic_id == Some(radix_diagnostics::DiagnosticId::BoundedBufferNamedPlace)
-    ));
+    for borrow_analysis in [false, true] {
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.borrow_analysis = borrow_analysis;
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        let result = analyze_source_with_config(
+            "class Holder {\n    mut list<int, size 4> values\n}\nfn parameter(list<int, size 4> a) → list<int, size 4> { return a }\nfn field(Holder h) → list<int, size 4> { return h.values }\nfn local() → list<int, size 4> {\n    let list<int, size 4> a ← [1]\n    return a\n}\nmain { print local()[0] }\n",
+            config,
+        );
+        let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+        assert_eq!(errors.len(), 2, "{:?}", result.diagnostics);
+        assert!(
+            errors
+                .iter()
+                .all(|d| crate::semantic_spec(d.kind).code == "SEM067")
+        );
+        assert!(
+            errors.iter().all(|d| (d).diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::BoundedBufferNamedPlace))
+        );
+    }
 }
 
 #[test]
 fn bounded_closure_parameter_return_is_refused() {
-    let result = analyze(
-        "main {\n    let (list<int, size 4>) → list<int, size 4> f ← (list<int, size 4> a) → list<int, size 4> ∴ a\n    print f([1])[0]\n}\n",
-    );
-    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
-    assert_eq!(errors.len(), 1, "{:?}", result.diagnostics);
-    assert_eq!(
-        (errors[0]).diagnostic_id,
-        Some(radix_diagnostics::DiagnosticId::BoundedBufferNamedPlace)
-    );
+    for borrow_analysis in [false, true] {
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.borrow_analysis = borrow_analysis;
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        let result = analyze_source_with_config(
+            "main {\n    let (list<int, size 4>) → list<int, size 4> f ← (list<int, size 4> a) → list<int, size 4> ∴ a\n    print f([1])[0]\n}\n",
+            config,
+        );
+        let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+        assert_eq!(errors.len(), 1, "{:?}", result.diagnostics);
+        assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
+        assert_eq!(
+            (errors[0]).diagnostic_id,
+            Some(radix_diagnostics::DiagnosticId::BoundedBufferNamedPlace)
+        );
+    }
 }
 
 #[test]
 fn bounded_return_shadowed_parameter_is_a_local_move() {
-    let result = analyze(
-        "fn f(list<int, size 4> a) → list<int, size 4> {\n    let list<int, size 4> a ← [2]\n    return a\n}\nmain { print f([1])[0] }\n",
-    );
-    assert!(
-        !result
-            .diagnostics
-            .iter()
-            .any(|d| (d).diagnostic_id
+    for borrow_analysis in [false, true] {
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.borrow_analysis = borrow_analysis;
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        let result = analyze_source_with_config(
+            "fn f(list<int, size 4> a) → list<int, size 4> {\n    let list<int, size 4> a ← [2]\n    return a\n}\nmain { print f([1])[0] }\n",
+            config,
+        );
+        assert!(
+            !result.diagnostics.iter().any(|d| (d).diagnostic_id
                 == Some(radix_diagnostics::DiagnosticId::BoundedBufferNamedPlace)),
-        "{:?}",
-        result.diagnostics
-    );
+            "{:?}",
+            result.diagnostics
+        );
+    }
 }
 
 #[test]
