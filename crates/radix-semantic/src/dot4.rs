@@ -31,6 +31,21 @@ pub fn concrete_dot4_operand(types: &TypeTable, ty: TypeId) -> Option<Dot4Sign> 
     }
 }
 
+/// Classify both operands independently, including mixed signedness.
+///
+/// As with [`concrete_dot4_operand`], callers must resolve types before calling;
+/// failure does not itself select a diagnostic.
+pub fn concrete_dot4_operands(
+    types: &TypeTable,
+    left: TypeId,
+    right: TypeId,
+) -> Option<(Dot4Sign, Dot4Sign)> {
+    Some((
+        concrete_dot4_operand(types, left)?,
+        concrete_dot4_operand(types, right)?,
+    ))
+}
+
 #[cfg(test)]
 #[path = "dot4_test.rs"]
 mod tests;

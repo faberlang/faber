@@ -55,3 +55,26 @@ fn dot4_concrete_operands_are_four_byte_lanes() {
         assert_eq!(concrete_dot4_operand(&types, ty), None, "{ty:?}");
     }
 }
+
+#[test]
+fn dot4_pair_classification_preserves_each_operand_sign() {
+    let mut types = TypeTable::new();
+    let four = types.intern_index(IndexExpr::Literal(4));
+    let five = types.intern_index(IndexExpr::Literal(5));
+    let i8 = types.sized_numeric(Primitive::Int, NumericWidth::I8);
+    let u8 = types.sized_numeric(Primitive::Int, NumericWidth::U8);
+    let signed = types.vector_with_width(i8, four);
+    let unsigned = types.vector_with_width(u8, four);
+    let wrong_width = types.vector_with_width(i8, five);
+    for (left, right, expected) in [
+        (signed, signed, (Dot4Sign::Signed, Dot4Sign::Signed)),
+        (signed, unsigned, (Dot4Sign::Signed, Dot4Sign::Unsigned)),
+        (unsigned, signed, (Dot4Sign::Unsigned, Dot4Sign::Signed)),
+        (unsigned, unsigned, (Dot4Sign::Unsigned, Dot4Sign::Unsigned)),
+    ] {
+        assert_eq!(concrete_dot4_operands(&types, left, right), Some(expected));
+    }
+    assert_eq!(concrete_dot4_operands(&types, signed, wrong_width), None);
+    assert_eq!(concrete_dot4_operands(&types, wrong_width, unsigned), None);
+    assert_eq!(concrete_dot4_operands(&types, signed, i8), None);
+}
