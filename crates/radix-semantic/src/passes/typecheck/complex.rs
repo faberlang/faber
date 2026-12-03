@@ -756,11 +756,11 @@ impl TypeChecker<'_> {
             Type::Applied(base, args) => {
                 let mut err = false;
                 // Distinct substitutions can grow forever (e.g. Carrier<array<T>>).
-                // Bound nominal expansion on this path, but still inspect the arguments.
+                // Bound repetitions of this genus on the path, but still inspect the arguments.
                 const MAX_NOMINAL_REENTRIES: usize = 64;
                 let reentries = seen.iter().filter(|prior| {
                     matches!(self.types.get(**prior), Type::Applied(prior_base, _)
-                        if matches!(self.types.get(self.resolve_inferred_type(*prior_base)), Type::Struct(_)))
+                        if self.resolve_inferred_type(*prior_base) == self.resolve_inferred_type(base))
                 }).count();
                 let expanded = self.normalize_applied_alias(resolved);
                 if expanded != resolved {
@@ -769,7 +769,7 @@ impl TypeChecker<'_> {
                     && matches!(self.types.get(self.resolve_inferred_type(base)), Type::Struct(_))
                 {
                     // Do not silently accept fields we could not validate. MIR uses the
-                    // same bound for applied-class field materialization.
+                    // same per-genus bound for applied-class field materialization.
                     let id = radix_diagnostics::DiagnosticId::InvalidMirAppliedClassFieldMaterializationLimitExceeded;
                     if !self.errors.iter().any(|error| error.diagnostic_id == Some(id) && error.span == span) {
                         self.errors.push(SemanticError::from_id(id, SemanticErrorKind::LoweringError, span));

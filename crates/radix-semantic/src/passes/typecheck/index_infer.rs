@@ -949,7 +949,7 @@ impl TypeChecker<'_> {
             && matches!(self.types.get(self.resolve_inferred_type(*base)), Type::Struct(_))
             && (seen.iter().filter(|prior| {
                 matches!(self.types.get(**prior), Type::Applied(prior_base, _)
-                    if matches!(self.types.get(self.resolve_inferred_type(*prior_base)), Type::Struct(_)))
+                    if self.resolve_inferred_type(*prior_base) == self.resolve_inferred_type(*base))
             }).count() >= 64 || self.errors.iter().any(|error| {
                 error.span == span && error.diagnostic_id == Some(
                     radix_diagnostics::DiagnosticId::InvalidMirAppliedClassFieldMaterializationLimitExceeded)

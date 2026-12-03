@@ -1271,3 +1271,40 @@ fn class_param_use_tracks_instantiated_fields_of_specialized_params() {
     assert!(!i32_use.tensor_fields[0].writable);
     assert!(!i32_use.tensor_fields[0].written_in_body);
 }
+
+#[test]
+fn materialize_applied_class_fields_accepts_long_distinct_struct_lineage() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let t = interner.intern("T");
+    let next = interner.intern("next");
+    let param = types.intern(Type::Param(t));
+    let nested = types.intern(Type::Array(param));
+    let scalar = types.sized_numeric(Primitive::Int, radix_types::NumericWidth::I32);
+    let mut params = FxHashMap::default();
+    let mut fields = FxHashMap::default();
+    for i in 0..70 {
+        let def = DefId(10000 + i);
+        params.insert(def, vec![t]);
+        if i < 69 {
+            let base = types.intern(Type::Struct(DefId(10001 + i)));
+            let applied = types.intern(Type::Applied(base, vec![AppliedArg::Type(nested)]));
+            fields.insert(
+                def,
+                FxHashMap::from_iter([(next, MirType::semantic(applied))]),
+            );
+        }
+    }
+    let base = types.intern(Type::Struct(DefId(10000)));
+    types.intern(Type::Applied(base, vec![AppliedArg::Type(scalar)]));
+    materialize_applied_class_fields(&mut types, &params, &fields)
+        .expect("a finite chain of distinct genera must materialize");
+    let mut expected = scalar;
+    for _ in 0..69 {
+        expected = types.intern(Type::Array(expected));
+    }
+    assert!(types.types().iter().any(|ty| matches!(ty,
+        Type::Applied(base, args) if matches!(types.get(*base), Type::Struct(DefId(10069)))
+            && args == &vec![AppliedArg::Type(expected)]
+    )));
+}

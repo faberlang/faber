@@ -22,14 +22,9 @@ use radix_hir::DefId;
 use radix_lexer::Symbol;
 use radix_types::{AppliedArg, MirCollectionOp, Type, TypeTable};
 
-/// Depth bound on applied-class field substitution lineage.
-///
-/// Applications already interned when the pass starts sit at depth 0; an application
-/// first interned while substituting another application's fields sits one level deeper
-/// than that application. The bound is on that lineage depth, not on how many distinct
-/// applications a package holds: a finite package terminates at shallow depth however many
-/// applications it interns, while a cyclic applied-class field graph interns a structurally
-/// larger application every substitution and is refused at the bound.
+/// Bound on repetitions of one genus along an applied-class substitution lineage.
+/// Distinct genera do not consume each other's budget. This remains a conservative
+/// limit: a sufficiently long finite recurrence of one genus can still be refused.
 pub const MAX_APPLIED_CLASS_FIELD_SUBSTITUTION_DEPTH: usize = 64;
 
 /// Why applied-class field materialization refused the unit.
@@ -42,9 +37,9 @@ pub const MAX_APPLIED_CLASS_FIELD_SUBSTITUTION_DEPTH: usize = 64;
 /// named diagnostic instead of looping.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MaterializationLimitError {
-    /// The first application whose substitution depth reached the bound.
+    /// The first application whose genus repetition reached the bound.
     pub application: (DefId, Vec<AppliedArg>),
-    /// The substitution-depth bound that was reached.
+    /// The genus repetition bound that was reached.
     pub limit: usize,
 }
 
@@ -94,34 +89,31 @@ fn applied_class_applications(
 /// application's fields can intern further applications (an `Outer<f32>` field of type
 /// `Inner<T>` materializes `Inner<f32>`), so each substitution is followed by a scan of the
 /// entries it appended: every application reachable from the table has its fields interned,
-/// and each distinct application is substituted at most once. Each application carries the
-/// substitution depth at which it was first interned: applications present at entry are depth
-/// 0, and an application first interned while substituting a depth-`d` application is depth
-/// `d + 1`. A discovered application at depth
-/// [`MAX_APPLIED_CLASS_FIELD_SUBSTITUTION_DEPTH`] is refused, which catches growing recursive
-/// generic genus fields without refusing a finite package that merely holds many distinct
-/// applications; the pass reports [`MaterializationLimitError`] instead of looping.
+/// and each distinct application is substituted at most once. Repeated occurrences of a
+/// genus on one substitution lineage are bounded by
+/// [`MAX_APPLIED_CLASS_FIELD_SUBSTITUTION_DEPTH`]. This catches growing recursive fields,
+/// but can still refuse a sufficiently long finite recurrence of the same genus.
 ///
 /// # Errors
-/// Returns [`MaterializationLimitError`] when a substitution lineage reaches the depth bound.
+/// Returns [`MaterializationLimitError`] when a genus reaches the repetition bound.
 pub fn materialize_applied_class_fields(
     types: &mut TypeTable,
     params: &FxHashMap<DefId, Vec<Symbol>>,
     fields: &FxHashMap<DefId, FxHashMap<Symbol, MirType>>,
 ) -> Result<(), MaterializationLimitError> {
     let index = ExistingTypeIndex::build(types);
-    let mut depths: FxHashMap<(DefId, Vec<AppliedArg>), usize> = FxHashMap::default();
-    let mut worklist: Vec<(DefId, Vec<AppliedArg>)> = Vec::new();
+    let mut visited: FxHashSet<(DefId, Vec<AppliedArg>)> = FxHashSet::default();
+    let mut worklist: Vec<((DefId, Vec<AppliedArg>), Vec<DefId>)> = Vec::new();
     for application in applied_class_applications(types, types.types()) {
-        if depths.insert(application.clone(), 0).is_none() {
-            worklist.push(application);
+        if visited.insert(application.clone()) {
+            worklist.push((application, Vec::new()));
         }
     }
     // Process newly discovered applications before unrelated roots or siblings, so a
-    // branching recursive lineage reaches the depth guard without exponential breadth.
-    while let Some(application) = worklist.pop() {
-        let depth = depths[&application];
+    // branching recursive lineage reaches the repetition guard without exponential breadth.
+    while let Some((application, mut lineage)) = worklist.pop() {
         let (def, args) = application;
+        lineage.push(def);
         let (Some(params), Some(fields)) = (params.get(&def), fields.get(&def)) else {
             continue;
         };
@@ -155,18 +147,18 @@ pub fn materialize_applied_class_fields(
         }
         let discovered = applied_class_applications(types, &types.types()[entries_before..]);
         for application in discovered {
-            if depths.contains_key(&application) {
+            if visited.contains(&application) {
                 continue;
             }
-            let application_depth = depth.saturating_add(1);
-            if application_depth >= MAX_APPLIED_CLASS_FIELD_SUBSTITUTION_DEPTH {
+            let reentries = lineage.iter().filter(|def| **def == application.0).count();
+            if reentries >= MAX_APPLIED_CLASS_FIELD_SUBSTITUTION_DEPTH {
                 return Err(MaterializationLimitError {
                     application,
                     limit: MAX_APPLIED_CLASS_FIELD_SUBSTITUTION_DEPTH,
                 });
             }
-            depths.insert(application.clone(), application_depth);
-            worklist.push(application);
+            visited.insert(application.clone());
+            worklist.push((application, lineage.clone()));
         }
     }
     Ok(())
