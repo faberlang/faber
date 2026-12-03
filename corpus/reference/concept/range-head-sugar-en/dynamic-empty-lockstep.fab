@@ -1,0 +1,55 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range", "range_expr"]
+canonical = false
+summary = "Dynamic empty implied ranges make unequal lockstep walks empty."
+syntax = "for exclusive <end> with inclusive <end> let <i> with <j> { ... }"
+related = ["for", "exclusive", "inclusive", "range"]
+
++++ faber
+fn negative() → int {
+    print "negative"
+    return -1
+}
+
+fn positive() → int {
+    print "positive"
+    return 2
+}
+
+fn zero() → int {
+    print "zero"
+    return 0
+}
+
+main {
+    for exclusive negative() with inclusive positive() let i with j {
+        print i, j
+    }
+
+    for inclusive positive() with inclusive negative() let i with j {
+        print i, j
+    }
+
+    for exclusive zero() with 2 ‥ 0 let i with j {
+        print i, j
+    }
+
+    for exclusive positive() with inclusive 1 let i with j {
+        print i, j
+    }
+}
+
++++ text stdout
+negative
+positive
+positive
+negative
+zero
+positive
+0 0
+1 1
