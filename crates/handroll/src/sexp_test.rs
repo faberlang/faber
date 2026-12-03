@@ -2,12 +2,10 @@
 
 use super::{MAX_DEPTH, Sexp, SexpError, parse};
 
-/// Float equality by bit pattern, with every NaN canonical.
+/// Float equality by bit pattern.
 fn same(left: &Sexp, right: &Sexp) -> bool {
     match (left, right) {
-        (Sexp::Float(a), Sexp::Float(b)) => {
-            (a.is_nan() && b.is_nan()) || a.to_bits() == b.to_bits()
-        }
+        (Sexp::Float(a), Sexp::Float(b)) => a.to_bits() == b.to_bits(),
         _ => left == right,
     }
 }
@@ -169,7 +167,10 @@ fn strings_escape_deterministically_and_stay_one_line() {
 fn floats_print_in_exact_canonical_spellings() {
     assert_eq!(Sexp::Float(1.0).to_string_compact(), "1.0");
     assert_eq!(Sexp::Float(-0.0).to_string_compact(), "-0.0");
-    assert_eq!(Sexp::Float(f64::NAN).to_string_compact(), "+nan.0");
+    assert_eq!(
+        Sexp::Float(f64::NAN).to_string_compact(),
+        "+nan.0x7ff8000000000000"
+    );
     assert_eq!(Sexp::Float(f64::INFINITY).to_string_compact(), "+inf.0");
     assert_eq!(Sexp::Float(f64::NEG_INFINITY).to_string_compact(), "-inf.0");
     assert_eq!(Sexp::Float(1e300).to_string_compact(), "1e300");
@@ -405,5 +406,34 @@ fn compact_output_has_no_newline_for_any_shape() {
         let compact = value.to_string_compact();
         assert!(!compact.contains('\n'), "{compact:?}");
         assert_eq!(parse(&compact), Ok(value.clone()));
+    }
+}
+
+#[test]
+fn nan_bits_round_trip_and_reserved_symbols_remain_distinct() {
+    for bits in [
+        0x7ff0000000000001,
+        0x7ff8000000001234,
+        0xfff0000000000001,
+        0xfffdeadbeef12345,
+    ] {
+        let value = Sexp::Float(f64::from_bits(bits));
+        for text in [value.to_string_compact(), value.to_string_pretty()] {
+            assert!(
+                matches!(parse(&text), Ok(Sexp::Float(v)) if v.to_bits() == bits),
+                "{text}"
+            );
+        }
+        let symbol = sym(&value.to_string_compact());
+        assert!(symbol.to_string_compact().starts_with('|'));
+        assert_eq!(parse(&symbol.to_string_compact()), Ok(symbol));
+    }
+    for text in [
+        "+nan.0x7ff0000000000000",
+        "+nan.0x7ff800000000000",
+        "+nan.0xzzzzzzzzzzzzzzzz",
+    ] {
+        assert_eq!(parse(text), Ok(sym(text)));
+        round_trip(&sym(text));
     }
 }

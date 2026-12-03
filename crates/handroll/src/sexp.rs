@@ -10,8 +10,7 @@
 //! * **No emitted line starts with `+++`**, the `frontmatter.rs` section-marker invariant.
 //!   Strings and bar-quoted symbols escape newlines, so they are always one physical line, and
 //!   every other emitted line begins with indentation or a safe first character.
-//! * **`parse(print(value)) == value`** for every value, where floats compare by bit pattern and
-//!   every NaN canonicalizes to `+nan.0`. Integers are exact: an unsigned non-negative literal
+//! * **`parse(print(value)) == value`** for every value, where floats compare by bit pattern. NaNs print as `+nan.0x` followed by 16 hexadecimal bits. Integers are exact: an unsigned non-negative literal
 //!   that fits `u64` reads as [`Sexp::Uint`], while a `+`-signed literal, a negative literal, or
 //!   a positive too wide for `u64` reads as [`Sexp::Int`], and wider literals are refused
 //!   instead of rounded, so `+1` and `1` stay distinct the way `-0.0` and `0.0` do. Floats print
@@ -23,7 +22,7 @@
 //! `\n`, `\r`, `\t`, and `\xNN` escapes (raw control characters are refused), symbols written
 //! bare or bar-quoted `|like this|`, exact integers, floats (whose spelling must contain a `.`
 //! or an exponent), the boolean atoms `#true` and `#false`, `#nil`, and the float spellings
-//! `+nan.0`, `+inf.0`, and `-inf.0`. A bare atom is any run of non-control, non-delimiter
+//! `+nan.0`, `+nan.0x` followed by 16 hexadecimal bits encoding a NaN, `+inf.0`, and `-inf.0`. A bare atom is any run of non-control, non-delimiter
 //! characters that does not shape like one of those reserved forms; anything else — including a
 //! symbol that starts with `+++` — must be bar-quoted. Nesting deeper than [`MAX_DEPTH`] is
 //! refused instead of overflowing the stack, trailing content after the top-level form is
@@ -45,7 +44,7 @@ pub enum Sexp {
     Int(i128),
     /// An exact non-negative integer in `0..=u64::MAX`, printed without a sign.
     Uint(u64),
-    /// An IEEE-754 binary64 value; every NaN prints and parses as `+nan.0`.
+    /// An IEEE-754 binary64 value, including the exact sign and payload of a NaN.
     Float(f64),
     /// `#true` or `#false`.
     Bool(bool),
@@ -162,13 +161,20 @@ fn numeric_shape(text: &str) -> Option<Numeric> {
     })
 }
 
-/// The reserved float spellings; only these three exist, so `-nan.0` is an ordinary symbol.
+/// Reserved float spellings; `-nan.0` remains an ordinary symbol.
 fn special_float(text: &str) -> Option<f64> {
     match text {
         "+nan.0" => Some(f64::NAN),
         "+inf.0" => Some(f64::INFINITY),
         "-inf.0" => Some(f64::NEG_INFINITY),
-        _ => None,
+        _ => {
+            let bits = text.strip_prefix("+nan.0x")?;
+            if bits.len() != 16 || !bits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return None;
+            }
+            let value = f64::from_bits(u64::from_str_radix(bits, 16).ok()?);
+            value.is_nan().then_some(value)
+        }
     }
 }
 
@@ -450,12 +456,12 @@ fn bare_symbol(text: &str) -> bool {
     true
 }
 
-/// The shortest exact spelling of a float: NaN canonicalizes to `+nan.0`, infinities keep their
+/// An exact spelling of a float: NaNs carry their bits, infinities keep their
 /// sign, and finite values use Rust's shortest round-trip form (always containing a `.` or an
 /// exponent, so `-0.0` stays distinct from `0.0` and `1` never reads as a float).
 fn print_float(value: f64) -> String {
     if value.is_nan() {
-        "+nan.0".to_owned()
+        format!("+nan.0x{:016x}", value.to_bits())
     } else if value == f64::INFINITY {
         "+inf.0".to_owned()
     } else if value == f64::NEG_INFINITY {
