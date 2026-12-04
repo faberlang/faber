@@ -2882,15 +2882,56 @@ impl<'a> MirLowerer<'a> {
             }
             if consts_lowered {
                 builder.lower_raw_entry_args(entry, self.unit.hir.entry_args_name);
-                if let Some(expr) = entry
-                    .expr
-                    .as_deref()
-                    .filter(|expr| expr.ty == Some(numerus))
-                {
+                if let Some(expr) = entry.expr.as_deref() {
                     match builder.lower_block_expr(entry, expr) {
                         Some(operand) => {
                             entry_return_ty = MirType::semantic(numerus);
-                            builder.terminate_open_current(MirTerminatorKind::Return(Some(operand)), entry.span);
+                            if builder.current_is_open()
+                                && let Some(source_ty) = builder.expr_ty(expr)
+                            {
+                                // Compare in the exact expression carrier before narrowing: a wide
+                                // value must not wrap into the valid process-status range. The
+                                // invalid sentinel is checked by the ordinary entry-status path.
+                                let operand = if source_ty.semantic_id() == numerus {
+                                    operand
+                                } else {
+                                    let boolean = MirType::semantic(builder.types.primitive(Primitive::Bool));
+                                    let nonnegative = builder.binary_temp(
+                                        MirBinOp::GtEq,
+                                        operand.clone(),
+                                        MirOperand::Constant(MirConstant::Int(0)),
+                                        boolean,
+                                        expr.span,
+                                    );
+                                    let within = builder.binary_temp(
+                                        MirBinOp::LtEq,
+                                        operand.clone(),
+                                        MirOperand::Constant(MirConstant::Int(255)),
+                                        boolean,
+                                        expr.span,
+                                    );
+                                    let valid =
+                                        builder.binary_temp(MirBinOp::And, nonnegative, within, boolean, expr.span);
+                                    let good = builder.fresh_block(expr.span);
+                                    let bad = builder.fresh_block(expr.span);
+                                    builder.terminate_current(
+                                        MirTerminatorKind::Branch {
+                                            condition: valid,
+                                            then_block: good,
+                                            else_block: bad,
+                                        },
+                                        expr.span,
+                                    );
+                                    builder.switch_to(bad);
+                                    builder.terminate_current(
+                                        MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(256)))),
+                                        expr.span,
+                                    );
+                                    builder.switch_to(good);
+                                    builder.convert_operand_to(operand, source_ty, numerus, expr.span)
+                                };
+                                builder.terminate_open_current(MirTerminatorKind::Return(Some(operand)), entry.span);
+                            }
                         }
                         None => {
                             builder.terminate_open_current(MirTerminatorKind::Return(None), entry.span);

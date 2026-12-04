@@ -171,3 +171,63 @@ main {
         "a wide stride must narrow into the walk carrier: {conversions:?}"
     );
 }
+
+#[test]
+fn wide_call_exit_emits_status_return() {
+    let case = include_str!(
+        "../../../../corpus/behavior/cli-args/an-exit-expression-calling-a-function-sets-the-status/main.fab"
+    );
+    let source = case
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("\n+++ ")
+        .unwrap()
+        .0;
+    with_lowered_source(source, |validated| {
+        let entry = validated
+            .program()
+            .functions
+            .iter()
+            .find(|f| f.source.is_none() && f.name.is_none())
+            .unwrap();
+        assert_eq!(
+            entry.return_ty.semantic_id(),
+            validated
+                .validation()
+                .types
+                .as_table()
+                .primitive(Primitive::Int)
+        );
+        assert!(entry.blocks.iter().any(|block| matches!(
+            block.terminator.kind,
+            MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(256))))
+        )));
+        assert!(!wide_int_narrowing_conversions(validated).is_empty());
+    });
+}
+
+#[test]
+fn sized_exit_values_are_lowered() {
+    for source in [
+        "fn code() → u64 { return 255 }\nmain exit code() {}",
+        "fn code() → i32 { return -1 }\nmain exit code() {}",
+    ] {
+        with_lowered_source(source, |validated| {
+            let entry = validated
+                .program()
+                .functions
+                .iter()
+                .find(|f| f.source.is_none() && f.name.is_none())
+                .unwrap();
+            assert_eq!(
+                entry.return_ty.semantic_id(),
+                validated
+                    .validation()
+                    .types
+                    .as_table()
+                    .primitive(Primitive::Int)
+            );
+        });
+    }
+}
