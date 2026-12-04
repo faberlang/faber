@@ -1365,3 +1365,7 @@ fn handled_body_is_omnia(body: &HirBlock) -> bool {
 #[cfg(test)]
 #[path = "control_test.rs"]
 mod control_tests;
+
+#[cfg(test)]
+#[path = "range_wide_bound_pipeline_test.rs"]
+mod range_wide_bound_pipeline_test;

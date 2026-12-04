@@ -1,0 +1,173 @@
+//! Wide range endpoints through the real compile pipeline: exact host arithmetic widens a
+//! computed walk bound past the `int` carrier, so MIR must carry a checked narrowing store
+//! and the CLIF backend must emit the walk instead of declining the wide value.
+
+use super::*;
+use radix_hir::LibraryRegistry;
+use radix_runtime_contract::display_tokens::DisplayTokens;
+use radix_semantic::locale::{LocalePack, workspace_locale_pack_path};
+use radix_semantic::{
+    FunctionFactTable, PassConfig, QualifiedIdentityTable, ResolvedUseIndex, capability::FunctionProvenanceTable,
+};
+use radix_target::Target;
+
+/// Lower one Faber source through parse, semantic analysis, MIR lowering and validation,
+/// hand the validated unit to `inspect`, then require CLIF object emission to accept it.
+fn with_lowered_source<R>(source: &str, inspect: impl FnOnce(&ValidatedMir<'_>) -> R) -> R {
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).expect("locale pack");
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+    assert!(parsed.errors.is_empty(), "source parse failed: {:?}", parsed.errors);
+    let program = parsed.program.as_ref().expect("parsed source");
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(program, &config, &mut parsed.interner);
+    assert!(analysis.success(), "semantic analysis failed: {:?}", analysis.diagnostics);
+    let hir = analysis.hir.as_ref().expect("analyzed HIR");
+    let libraries = LibraryRegistry::default();
+    let function_facts = FunctionFactTable::default();
+    let resolved_uses = ResolvedUseIndex::default();
+    let qualified_identities = QualifiedIdentityTable::default();
+    let provenance = FunctionProvenanceTable::default();
+    let display_tokens = DisplayTokens::latin();
+    let view = AnalyzedModuleApplicationView {
+        stamp: radix_semantic::analyzed_application::AnalysisStamp::from_persisted(1),
+        hir,
+        types: &analysis.types,
+        shape_obligations: &analysis.shape_obligations,
+        kernel_requirements: &analysis.kernel_requirements,
+        kernel_eligibility: &analysis.kernel_eligibility,
+        tensor_edge_policies: &analysis.tensor_edge_policies,
+        resolver: &analysis.resolver,
+        annotation_contracts: &analysis.annotation_contracts,
+        libraries: &libraries,
+        function_facts: &function_facts,
+        resolved_uses: &resolved_uses,
+        qualified_identities: &qualified_identities,
+        package_import_identities: None,
+        provenance: &provenance,
+        radix_lanes: &analysis.radix_lanes,
+        gpu_builtins: &analysis.gpu_builtins,
+        cli_program: None,
+        display_tokens: &display_tokens,
+        interner: &parsed.interner,
+    };
+    let lowered = lower_analyzed_unit(view, MirLoweringOptions::default())
+        .unwrap_or_else(|errors| panic!("wide range bound MIR failed: {errors:?}"));
+    let inspected = inspect(&lowered.validated);
+    let object = radix_mir_clif::emit_object(&lowered.validated, &lowered.interner)
+        .unwrap_or_else(|error| panic!("CLIF emission declined: {error:?}"));
+    assert!(!object.bytes.is_empty());
+    inspected
+}
+
+/// Every runtime conversion of a wide signed integer into the narrow `int` carrier, as the
+/// `(checked store, flavor)` pair MIR records for the endpoint store.
+fn wide_int_narrowing_conversions(validated: &ValidatedMir<'_>) -> Vec<(bool, bool)> {
+    let types = validated.validation().types.as_table();
+    let mut found = Vec::new();
+    for function in &validated.program().functions {
+        for block in &function.blocks {
+            for statement in &block.statements {
+                let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
+                    continue;
+                };
+                let MirIntrinsic::Convert(conversion) = &call.intrinsic else {
+                    continue;
+                };
+                let source = types.get(conversion.source_ty.semantic_id());
+                let target = types.get(conversion.target_ty.semantic_id());
+                if matches!(source, Type::SizedNumeric(Primitive::Int, width) if width.is_wide_int())
+                    && matches!(target, Type::Primitive(Primitive::Int))
+                {
+                    found.push((conversion.store.is_some(), conversion.recovery.is_some()));
+                }
+            }
+        }
+    }
+    found
+}
+
+/// `for exclusive limit - 1 { }` computes its bound as `signed[128]` exact arithmetic, so the
+/// walk's `int` counter carrier receives a checked narrowing conversion rather than an i128
+/// value. CLIF emission (the clif-jit backend) has to accept the walk; `text.split_n` carries
+/// this shape and previously refused with `representation mismatch WideInt(SignedBits(128)) to
+/// Int`.
+#[test]
+fn wide_range_bound_narrows_into_the_walk_carrier() {
+    let source = r#"
+fn walk(int limit) → int {
+    mut int out ← 0
+
+    for exclusive limit - 1 {
+        out ← out + 1
+    }
+
+    return out
+}
+
+main {
+    print walk(3)
+}
+"#;
+    let conversions = with_lowered_source(source, |validated| wide_int_narrowing_conversions(validated));
+    assert!(
+        conversions
+            .iter()
+            .any(|(store, recovery)| !store && !recovery),
+        "the walk bound must narrow through a checked conversion before the counter store: {conversions:?}"
+    );
+}
+
+/// The checked narrowing is a trapping store, not a truncation: a bound whose exact value does
+/// not fit the `int` carrier reaches CLIF as the same widening-and-narrowing walk and is emitted.
+#[test]
+fn wide_range_bound_beyond_the_carrier_still_emits_a_checked_walk() {
+    let source = r#"
+fn walk(int limit) → int {
+    for exclusive limit + 1 {
+        print "unreachable"
+    }
+
+    return 0
+}
+
+main {
+    print walk(9223372036854775807)
+}
+"#;
+    let conversions = with_lowered_source(source, |validated| wide_int_narrowing_conversions(validated));
+    assert!(
+        conversions
+            .iter()
+            .any(|(store, recovery)| !store && !recovery),
+        "an out-of-carrier bound must narrow through the checked conversion: {conversions:?}"
+    );
+}
+
+/// A written stride takes the same checked narrowing: exact arithmetic widens the step past the
+/// counter carrier before the walk settles its sign and stride.
+#[test]
+fn wide_range_stride_narrows_into_the_walk_carrier() {
+    let source = r#"
+fn walk(int step) → int {
+    mut int seen ← 0
+
+    for ∞ step step {
+        seen ← seen + 1
+
+        if seen ≻ 2 then break
+    }
+
+    return seen
+}
+
+main {
+    print walk(3)
+}
+"#;
+    let conversions = with_lowered_source(source, |validated| wide_int_narrowing_conversions(validated));
+    assert!(
+        !conversions.is_empty(),
+        "a wide stride must narrow into the walk carrier: {conversions:?}"
+    );
+}

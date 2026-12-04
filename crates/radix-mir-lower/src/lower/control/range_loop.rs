@@ -6,7 +6,7 @@ use super::{
     HirExpressionLoweringVisitor, HirId, HirRangeKind, HirVisitor, LocalBinding, MirBinOp, MirBlockId, MirCollectionOp,
     MirConstant, MirError, MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand, MirPlace, MirRuntimeCall, MirStatement,
     MirStatementKind, MirTerminatorKind, MirType, MirUnOp, MirValueKind, Primitive, RangeGuardParts,
-    RangeIteraLowering, RangeIteraOutcome, RangeLockstepExtraKind, RangeProductAxis, Span, Symbol, Type,
+    RangeIteraLowering, RangeIteraOutcome, RangeLockstepExtraKind, RangeProductAxis, Span, Symbol, Type, TypeId,
     coordinate_type,
 };
 
@@ -116,11 +116,11 @@ impl FunctionBuilder<'_> {
 
         // The start may terminate (for example through an error-channel exit); never
         // append evaluation of the remaining source or identity to that closed path.
-        self.lower_expr_to_destination(range.start, MirPlace::local(index), index_ty)?;
+        self.lower_range_bound(range.start, MirPlace::local(index), index_ty)?;
         if !self.current_is_open() {
             return None;
         }
-        self.lower_expr_to_destination(range.end, MirPlace::local(end_local), index_ty)?;
+        self.lower_range_bound(range.end, MirPlace::local(end_local), index_ty)?;
         if !self.current_is_open() {
             return None;
         }
@@ -366,7 +366,7 @@ impl FunctionBuilder<'_> {
             }
         };
 
-        self.lower_expr_to_destination(range.start, MirPlace::local(index), index_ty)?;
+        self.lower_range_bound(range.start, MirPlace::local(index), index_ty)?;
         if !self.current_is_open() {
             return None;
         }
@@ -381,7 +381,7 @@ impl FunctionBuilder<'_> {
                     mutable: false,
                     span: step_expr.span,
                 });
-                self.lower_expr_to_destination(step_expr, MirPlace::local(step_local), index_ty)?;
+                self.lower_range_bound(step_expr, MirPlace::local(step_local), index_ty)?;
                 if !self.current_is_open() {
                     return None;
                 }
@@ -569,11 +569,11 @@ impl FunctionBuilder<'_> {
             if position > 0 {
                 self.switch_to(extent_entries[position]);
             }
-            self.lower_expr_to_destination(start, MirPlace::local(start_local), index_ty)?;
+            self.lower_range_bound(start, MirPlace::local(start_local), index_ty)?;
             if !self.current_is_open() {
                 return None;
             }
-            self.lower_expr_to_destination(end, MirPlace::local(bound), index_ty)?;
+            self.lower_range_bound(end, MirPlace::local(bound), index_ty)?;
             if !self.current_is_open() {
                 return None;
             }
@@ -749,6 +749,49 @@ impl FunctionBuilder<'_> {
             .map_or_else(|| MirType::semantic(self.types.primitive(Primitive::Int)), MirType::semantic)
     }
 
+    /// Lower a walk endpoint into the counter carrier.
+    ///
+    /// Exact host arithmetic widens a computed endpoint past the carrier (`limit - 1` is
+    /// `signed[128]`, while the walk's `int` carrier is one machine word), and a wide endpoint
+    /// stored straight into that local leaves MIR with an i128 value in an `int` slot. A wide
+    /// endpoint takes the checked narrowing a narrow assignment uses, so the carrier keeps the
+    /// index type the walk admits and an endpoint that does not fit traps instead of truncating.
+    fn lower_range_bound(&mut self, bound: &HirExpression, destination: MirPlace, index_ty: MirType) -> Option<()> {
+        let Some(source) = bound.ty else {
+            return self.lower_expr_to_destination(bound, destination, index_ty);
+        };
+        if !self.wide_range_bound_narrows(source, index_ty) {
+            return self.lower_expr_to_destination(bound, destination, index_ty);
+        }
+        let value = self.lower_expr_value(bound)?;
+        let value = self.convert_operand_to(value, MirType::semantic(source), index_ty.semantic_id(), bound.span);
+        if !self.current_is_open() {
+            return None;
+        }
+        self.assign(destination, value, index_ty, bound.span);
+        Some(())
+    }
+
+    /// Whether `source` is a wide integer endpoint and `carrier` a narrow one-word carrier.
+    fn wide_range_bound_narrows(&self, source: TypeId, carrier: MirType) -> bool {
+        let Type::SizedNumeric(Primitive::Int, width) = self.types.get(self.types.peel_access_marker(source).1) else {
+            return false;
+        };
+        if !width.is_wide_int() {
+            return false;
+        }
+        match self
+            .types
+            .get(self.types.peel_access_marker(carrier.semantic_id()).1)
+        {
+            Type::Primitive(Primitive::Int) => true,
+            Type::SizedNumeric(Primitive::Int, carrier_width) => {
+                !carrier_width.is_wide_int() && !carrier_width.is_unbounded()
+            }
+            _ => false,
+        }
+    }
+
     /// Reuse an immutable counter binder, or allocate a separate mutable body local.
     /// Refreshing the latter each iteration prevents user assignment steering the loop.
     pub(super) fn range_binder_local(
@@ -796,7 +839,7 @@ impl FunctionBuilder<'_> {
     ) -> Option<()> {
         match step {
             Some(step) => {
-                self.lower_expr_to_destination(step, MirPlace::local(step_local), index_ty)?;
+                self.lower_range_bound(step, MirPlace::local(step_local), index_ty)?;
                 if !self.current_is_open() {
                     return None;
                 }
