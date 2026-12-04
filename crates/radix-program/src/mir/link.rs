@@ -1918,6 +1918,41 @@ fn synthetic_namespace_call_kind(
     )
 }
 
+/// Rewrite both per-iteration conditions with the caller's namespace bindings.
+fn rewrite_loop_guards(
+    unit_path: &Path,
+    guard: Option<&mut HirExpression>,
+    filter: Option<&mut HirExpression>,
+    interner: &Interner,
+    targets: &NamespaceCallTargets,
+    data_member_targets: &NamespaceDataMemberTargets,
+    namespaces: &NamespaceExports,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    if let Some(guard) = guard {
+        rewrite_expr(
+            unit_path,
+            guard,
+            interner,
+            targets,
+            data_member_targets,
+            namespaces,
+            diagnostics,
+        );
+    }
+    if let Some(filter) = filter {
+        rewrite_expr(
+            unit_path,
+            filter,
+            interner,
+            targets,
+            data_member_targets,
+            namespaces,
+            diagnostics,
+        );
+    }
+}
+
 /// Recursively rewrite supported namespace calls and const reads within one HIR expression.
 ///
 /// `unit_path`, receiver definitions, member symbols, and `interner` must refer to the caller used
@@ -2322,11 +2357,23 @@ pub(super) fn rewrite_expr(
         HirExpressionKind::For {
             iter: iterable,
             body: block,
+            guard,
+            filter,
             ..
         } => {
             rewrite_expr(
                 unit_path,
                 iterable,
+                interner,
+                targets,
+                data_member_targets,
+                namespaces,
+                diagnostics,
+            );
+            rewrite_loop_guards(
+                unit_path,
+                guard.as_mut().map(|g| g.cond.as_mut()),
+                filter.as_deref_mut(),
                 interner,
                 targets,
                 data_member_targets,
@@ -2343,7 +2390,13 @@ pub(super) fn rewrite_expr(
                 diagnostics,
             );
         }
-        HirExpressionKind::ForLockstep { sources, body, .. } => {
+        HirExpressionKind::ForLockstep {
+            sources,
+            body,
+            guard,
+            filter,
+            ..
+        } => {
             for source in sources {
                 rewrite_expr(
                     unit_path,
@@ -2355,6 +2408,16 @@ pub(super) fn rewrite_expr(
                     diagnostics,
                 );
             }
+            rewrite_loop_guards(
+                unit_path,
+                guard.as_mut().map(|g| g.cond.as_mut()),
+                filter.as_deref_mut(),
+                interner,
+                targets,
+                data_member_targets,
+                namespaces,
+                diagnostics,
+            );
             rewrite_block(
                 unit_path,
                 body,
@@ -2369,11 +2432,23 @@ pub(super) fn rewrite_expr(
             source,
             authored_body,
             steps,
+            guard,
+            filter,
             ..
         } => {
             rewrite_expr(
                 unit_path,
                 source,
+                interner,
+                targets,
+                data_member_targets,
+                namespaces,
+                diagnostics,
+            );
+            rewrite_loop_guards(
+                unit_path,
+                guard.as_mut().map(|g| g.cond.as_mut()),
+                filter.as_deref_mut(),
                 interner,
                 targets,
                 data_member_targets,
