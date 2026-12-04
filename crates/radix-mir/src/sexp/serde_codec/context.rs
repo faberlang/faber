@@ -3,7 +3,10 @@ use radix_types::{IndexExpr, Type, TypeTable};
 
 // Consumers of validated MIR recursively evaluate index terms and peel type wrappers.
 // Check these graphs before entering the validator, which assumes both terminate.
-pub(super) fn check_arena(types: &TypeTable) -> Result<(), CodecError> {
+pub(super) fn check_arena(
+    types: &TypeTable,
+    bounds: super::ReferenceBounds,
+) -> Result<(), CodecError> {
     let snapshot = types.snapshot();
     let wrappers = snapshot
         .types()
@@ -27,7 +30,19 @@ pub(super) fn check_arena(types: &TypeTable) -> Result<(), CodecError> {
             _ => Vec::new(),
         })
         .collect::<Vec<_>>();
-    check_graph(&indices, "index")
+    check_graph(&indices, "index")?;
+    // Wrapper and index checks above preserve their specific cycle diagnostics.
+    // The snapshot validator also checks references inside every other type form.
+    TypeTable::from_snapshot(snapshot.clone()).map_err(|message| CodecError { message })?;
+    // Walk the serialized snapshot with the same bounds as the program, including
+    // symbols nested in type and index expressions when an interner is supplied.
+    let _: radix_types::TypeTableSnapshot = serde::Deserialize::deserialize(super::Deserializer {
+        value: super::to_sexp(&snapshot)?,
+        bounds: Some(bounds),
+        dynamic_integer: None,
+        root_struct: None,
+    })?;
+    Ok(())
 }
 
 fn check_graph(edges: &[Vec<usize>], kind: &str) -> Result<(), CodecError> {

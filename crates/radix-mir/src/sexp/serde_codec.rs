@@ -305,22 +305,23 @@ pub fn decode_validated<'a>(
     let [value] = values else {
         return Err(DocumentError::ProgramArity(values.len()).into());
     };
+    let bounds = ReferenceBounds {
+        type_count: context.types.type_count(),
+        index_count: context.types.index_count(),
+        layout_count: context.layouts.layout_count(),
+        symbol_count: context
+            .interner
+            .as_interner()
+            .map(|interner| interner.strings().len()),
+    };
     let program = serde::Deserialize::deserialize(Deserializer {
         value: value.clone(),
         dynamic_integer: None,
         root_struct: None,
-        bounds: Some(ReferenceBounds {
-            type_count: context.types.type_count(),
-            index_count: context.types.index_count(),
-            layout_count: context.layouts.layout_count(),
-            symbol_count: context
-                .interner
-                .as_interner()
-                .map(|interner| interner.strings().len()),
-        }),
+        bounds: Some(bounds),
     })
     .map_err(DocumentError::Codec)?;
-    context::check_arena(context.types.as_table()).map_err(DocumentError::Codec)?;
+    context::check_arena(context.types.as_table(), bounds).map_err(DocumentError::Codec)?;
     crate::ValidatedMir::new(program, context).map_err(ValidatedDocumentError::Validation)
 }
 

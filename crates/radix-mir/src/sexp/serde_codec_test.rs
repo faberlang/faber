@@ -785,3 +785,52 @@ fn sexp_codec_rejects_reordered_map_keys() {
         2
     );
 }
+
+#[test]
+fn sexp_validated_document_rejects_nested_type_arena_references() {
+    use radix_types::{IndexId, Type};
+    let text = encode_document(&MirProgram::default()).unwrap();
+    for invalid in [
+        Type::Tuple(vec![TypeId(9999)]),
+        Type::Tensor(TypeId(0), IndexId(9999)),
+    ] {
+        let mut types = TypeTable::new();
+        let id = types.intern(invalid);
+        // Avoid deriving layouts from an intentionally malformed arena.
+        let base = TypeTable::new();
+        let mut context = crate::MirValidationContext::new(&base);
+        context.types = crate::MirTypeTable::Borrowed(&types);
+        let result = decode_validated(&text, context);
+        assert!(
+            matches!(result, Err(ValidatedDocumentError::Document(DocumentError::Codec(CodecError { message }))) if message == format!("snapshot type {} references an out-of-bounds TypeId or IndexId", id.0))
+        );
+    }
+}
+
+#[test]
+fn sexp_validated_document_checks_arena_symbols() {
+    use radix_lexer::{Interner, Symbol};
+    use radix_types::{IndexExpr, Type};
+    let text = encode_document(&MirProgram::default()).unwrap();
+    let mut interner = Interner::new();
+    let valid = interner.intern("known");
+    for index in [false, true] {
+        let mut types = TypeTable::new();
+        if index {
+            types.intern_index(IndexExpr::Param(Symbol(99)));
+        } else {
+            types.intern(Type::Param(Symbol(99)));
+        }
+        let mut context = crate::MirValidationContext::new(&types);
+        context.interner = crate::MirInterner::Borrowed(&interner);
+        assert!(
+            matches!(decode_validated(&text, context), Err(ValidatedDocumentError::Document(DocumentError::Codec(CodecError { message }))) if message == "symbol ID 99 out of range (symbol count 1)")
+        );
+    }
+    let mut types = TypeTable::new();
+    types.intern(Type::Param(valid));
+    types.intern_index(IndexExpr::Param(valid));
+    let mut context = crate::MirValidationContext::new(&types);
+    context.interner = crate::MirInterner::Borrowed(&interner);
+    assert!(decode_validated(&text, context).is_ok());
+}
