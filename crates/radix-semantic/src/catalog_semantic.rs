@@ -460,12 +460,13 @@ pub fn semantic_help_for_id(
 pub fn semantic_help(kind: SemanticErrorKind, args: &[DiagnosticArg]) -> Option<String> {
     // TypeMismatch spans independent rules; issue-specific advice takes precedence.
     if kind == SemanticErrorKind::TypeMismatch {
-        if let Some(help) =
-            semantic_via_slot_help(args).or_else(|| semantic_range_reduction_help(args))
-        {
+        let issue = arg_value(args, "issue");
+        if let Some(help) = issue.and_then(|issue| {
+            semantic_via_slot_help(issue).or_else(|| semantic_range_reduction_help(issue))
+        }) {
             return Some(help);
         }
-        let help = match arg_value(args, "issue") {
+        let help = match issue {
             Some("runtime_extent_fixed_call_unsupported") => Some(
                 "declare the callee with a `<size N>` generic parameter and use `tf32[N]`, or pass a tensor with a literal extent such as `tf32[4]`",
             ),
@@ -519,15 +520,18 @@ pub fn semantic_help(kind: SemanticErrorKind, args: &[DiagnosticArg]) -> Option<
         SemanticErrorKind::ArityMismatch => semantic_wrong_arity_help(args),
         SemanticErrorKind::ConstSharedIntoVar => Some(semantic_const_shared_into_var_help(args)),
         SemanticErrorKind::CopyNonduplicable => Some(semantic_copy_nonduplicable_help(args)),
-        SemanticErrorKind::LifetimeMismatch if arg_value(args, "issue") == Some("ref_view_escape_return") => {
-            Some("return a ref view only when its roots are parameters".to_owned())
-        }
-        SemanticErrorKind::LifetimeMismatch if arg_value(args, "issue") == Some("ref_view_escape_store") => {
-            Some("keep the view in a local ref binding instead of storing it".to_owned())
-        }
-        SemanticErrorKind::LifetimeMismatch if arg_value(args, "issue") == Some("ref_view_escape_closure") => {
-            Some("pass the source to the closure instead of capturing the view".to_owned())
-        }
+        SemanticErrorKind::LifetimeMismatch => match arg_value(args, "issue") {
+            Some("ref_view_escape_return") => {
+                Some("return a ref view only when its roots are parameters".to_owned())
+            }
+            Some("ref_view_escape_store") => {
+                Some("keep the view in a local ref binding instead of storing it".to_owned())
+            }
+            Some("ref_view_escape_closure") => {
+                Some("pass the source to the closure instead of capturing the view".to_owned())
+            }
+            _ => None,
+        },
         SemanticErrorKind::BoundedBufferCapture => Some(
             if matches!(arg_value(args, "issue"), Some("bounded_buffer_named_place" | "explicit_value_needs_marker")) {
                 "bounded buffers are explicit values: bind with `copy`, `own`, or `ref`"
@@ -558,8 +562,8 @@ pub fn semantic_help(kind: SemanticErrorKind, args: &[DiagnosticArg]) -> Option<
 }
 
 /// Return remediation for an unrecognized word in a built-in via slot.
-fn semantic_via_slot_help(args: &[DiagnosticArg]) -> Option<String> {
-    match arg_value(args, "issue")? {
+fn semantic_via_slot_help(issue: &str) -> Option<String> {
+    match issue {
         "reducta_unknown_operator" => {
             Some("use a reduction operator or an enclosing via policy parameter".to_owned())
         }
@@ -578,8 +582,8 @@ fn semantic_via_slot_help(args: &[DiagnosticArg]) -> Option<String> {
 /// These identities are emitted by range typechecking and have specific localized issue rows;
 /// recognizing them here keeps the catalog's issue-based help lookup in step. Unknown slugs
 /// remain unhandled rather than receiving an unrelated generic type-mismatch recommendation.
-fn semantic_range_reduction_help(args: &[DiagnosticArg]) -> Option<String> {
-    match arg_value(args, "issue")? {
+fn semantic_range_reduction_help(issue: &str) -> Option<String> {
+    match issue {
         "reducta_range_source_apud" => Some(
             "drop the `at` clause: the binder already holds the range's value at each step"
                 .to_owned(),

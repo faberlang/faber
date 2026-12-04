@@ -933,3 +933,43 @@ fn tensor_window_semantic_ids_have_help() {
         );
     }
 }
+
+#[test]
+fn lifetime_view_escape_help_uses_first_issue_and_category() {
+    for (issue, expected) in [
+        (
+            "ref_view_escape_return",
+            "return a ref view only when its roots are parameters",
+        ),
+        (
+            "ref_view_escape_store",
+            "keep the view in a local ref binding instead of storing it",
+        ),
+        (
+            "ref_view_escape_closure",
+            "pass the source to the closure instead of capturing the view",
+        ),
+    ] {
+        let args = [DiagnosticArg::new("issue", issue)];
+        assert_eq!(
+            super::semantic_help(SemanticErrorKind::LifetimeMismatch, &args).as_deref(),
+            Some(expected)
+        );
+        assert_eq!(
+            super::semantic_help(SemanticErrorKind::TypeMismatch, &args),
+            None
+        );
+    }
+    let args = [
+        DiagnosticArg::new("issue", "unknown"),
+        DiagnosticArg::new("issue", "ref_view_escape_return"),
+    ];
+    assert_eq!(
+        super::semantic_help(SemanticErrorKind::LifetimeMismatch, &args),
+        None
+    );
+    assert_eq!(
+        super::semantic_help(SemanticErrorKind::LifetimeMismatch, &[]),
+        None
+    );
+}
