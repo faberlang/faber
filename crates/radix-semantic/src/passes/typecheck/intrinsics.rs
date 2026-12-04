@@ -1255,22 +1255,143 @@ pub(super) fn check_intrinsic_method_call(
         return Some(check_regex_replace_closure(checker, args, span));
     }
 
-    match entry.return_kind {
-        IntrinsicReturnKind::MapperArray | IntrinsicReturnKind::MapperSet => {
-            let Some(inner) = ctx.components.inner() else {
-                return Some(checker.error_type);
-            };
-            // The callback result, not the receiver element, determines the output
-            // carrier. Share it with the call signature to retain that relation.
-            // A matching result context also supplies the callback's result type.
-            // Without it, numeric closure bodies can synthesize a narrower carrier
-            // which cannot be stored in the invariant result collection.
+    if let Some(kind) = CollectionCallback::from_return_kind(entry.return_kind) {
+        return Some(check_collection_callback(
+            checker,
+            kind,
+            ctx.components.inner(),
+            expected,
+            args,
+            span,
+        ));
+    }
+    Some(
+        check_plain_scalar_extremum_join(
+            checker,
+            entry,
+            &ctx,
+            payload_ty,
+            receiver,
+            receiver_ty,
+            explicit_type_args,
+            args,
+            span,
+        )
+        .unwrap_or_else(|| {
+            check_registered_intrinsic(
+                checker,
+                entry,
+                ctx,
+                bounded_appende,
+                is_rounding_glyph,
+                receiver,
+                receiver_ty,
+                explicit_type_args,
+                args,
+                expected,
+                span,
+            )
+        }),
+    )
+}
+
+/// Callback recipes carry their result carrier explicitly; unrelated catalog
+/// recipes continue through ordinary intrinsic dispatch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CollectionCallback {
+    Map(MapCarrier),
+    Reduce(ReduceCarrier),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MapCarrier {
+    Array,
+    Set,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReduceCarrier {
+    Scalar,
+    Array,
+}
+
+impl CollectionCallback {
+    fn from_return_kind(kind: IntrinsicReturnKind) -> Option<Self> {
+        use IntrinsicReturnKind as R;
+        match kind {
+            R::MapperArray => Some(Self::Map(MapCarrier::Array)),
+            R::MapperSet => Some(Self::Map(MapCarrier::Set)),
+            R::ReducerInfer => Some(Self::Reduce(ReduceCarrier::Scalar)),
+            R::ReducerArray => Some(Self::Reduce(ReduceCarrier::Array)),
+            R::Void
+            | R::Bool
+            | R::ShapedBoolMask
+            | R::Int
+            | R::String
+            | R::Char
+            | R::OptionChar
+            | R::Inner
+            | R::Value
+            | R::NumericInner
+            | R::NumericSum
+            | R::OptionInner
+            | R::OptionValue
+            | R::ArrayInner
+            | R::ArrayKey
+            | R::ArrayValue
+            | R::SetInner
+            | R::SameAsReceiver
+            | R::OptionReceiver
+            | R::OptionInt
+            | R::OptionTextIndex
+            | R::IntFromFloat
+            | R::FloatFromElement
+            | R::DenseFromSparse
+            | R::GatherShape
+            | R::StringArray
+            | R::OptionMatch
+            | R::MatchArray
+            | R::OptionString
+            | R::CursorChar
+            | R::GenericType => None,
+        }
+    }
+}
+
+fn check_collection_callback(
+    checker: &mut TypeChecker<'_>,
+    kind: CollectionCallback,
+    inner: Option<TypeId>,
+    expected: Option<TypeId>,
+    args: &mut [HirCallArg],
+    span: radix_lexer::Span,
+) -> TypeId {
+    let Some(inner) = inner else {
+        return checker.error_type;
+    };
+    match kind {
+        CollectionCallback::Map(carrier) => {
+            // A matching result context constrains the callback's result too.
             let mapped = expected
                 .map(|ty| checker.peel_nominal_aliases(checker.resolve_inferred_type(ty)))
-                .and_then(|ty| match (entry.return_kind, checker.types.get(ty)) {
-                    (IntrinsicReturnKind::MapperSet, Type::Set(inner))
-                    | (IntrinsicReturnKind::MapperArray, Type::Array(inner)) => Some(*inner),
-                    _ => None,
+                .and_then(|ty| {
+                    let ty = checker.types.get(ty);
+                    match carrier {
+                        MapCarrier::Array => {
+                            if let Type::Array(inner) = ty {
+                                Some(*inner)
+                            } else {
+                                None
+                            }
+                        }
+                        MapCarrier::Set => {
+                            if let Type::Set(inner) = ty {
+                                Some(*inner)
+                            } else {
+                                None
+                            }
+                        }
+                    }
                 })
                 .unwrap_or_else(|| checker.fresh_infer());
             let mapper_ty = checker
@@ -1279,19 +1400,13 @@ pub(super) fn check_intrinsic_method_call(
             let sig = simple_sig(vec![mapper_ty], mapped);
             checker.check_call_args(&sig, args, span);
             let ret = checker.resolve_inferred_type(mapped);
-            // Use the ordinary set constructor only after resolving the
-            // callback result; a set result remains a set, not a list.
-            match entry.return_kind {
-                IntrinsicReturnKind::MapperSet => Some(checker.types.set(ret)),
-                _ => Some(checker.types.array(ret)),
+            match carrier {
+                MapCarrier::Array => checker.types.array(ret),
+                MapCarrier::Set => checker.types.set(ret),
             }
         }
-        IntrinsicReturnKind::ReducerInfer | IntrinsicReturnKind::ReducerArray => {
-            let Some(inner) = ctx.components.inner() else {
-                return Some(checker.error_type);
-            };
-            // The seed and both accumulator positions must constrain the same hole;
-            // inferring them independently would lose the reducer's feedback contract.
+        CollectionCallback::Reduce(carrier) => {
+            // The seed and both accumulator positions share one inference hole.
             let acc = checker.fresh_infer();
             let reducer_ty = checker
                 .types
@@ -1299,40 +1414,11 @@ pub(super) fn check_intrinsic_method_call(
             let sig = simple_sig(vec![reducer_ty, acc], acc);
             checker.check_call_args(&sig, args, span);
             let resolved = checker.resolve_inferred_type(acc);
-            if matches!(entry.return_kind, IntrinsicReturnKind::ReducerArray) {
-                Some(checker.types.array(resolved))
-            } else {
-                Some(resolved)
+            match carrier {
+                ReduceCarrier::Scalar => resolved,
+                ReduceCarrier::Array => checker.types.array(resolved),
             }
         }
-        _ => Some(
-            check_plain_scalar_extremum_join(
-                checker,
-                entry,
-                &ctx,
-                payload_ty,
-                receiver,
-                receiver_ty,
-                explicit_type_args,
-                args,
-                span,
-            )
-            .unwrap_or_else(|| {
-                check_registered_intrinsic(
-                    checker,
-                    entry,
-                    ctx,
-                    bounded_appende,
-                    is_rounding_glyph,
-                    receiver,
-                    receiver_ty,
-                    explicit_type_args,
-                    args,
-                    expected,
-                    span,
-                )
-            }),
-        ),
     }
 }
 
