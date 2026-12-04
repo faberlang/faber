@@ -73,6 +73,7 @@ pub mod rank2_reduction_readiness;
 pub mod resident_transpose;
 pub mod resident_view;
 pub mod result_use;
+pub mod sexp;
 pub mod shader_contract;
 /// Static-shape rewrite refusal vocabulary; owned by `shape_fold_error.rs`.
 pub mod shape_fold_error;
