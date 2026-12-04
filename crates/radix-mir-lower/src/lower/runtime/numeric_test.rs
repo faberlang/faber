@@ -441,3 +441,58 @@ fn saturating_word_shift_helper_bounds_the_64bit_carrier_not_the_cell() {
         "saturating<u8> shift must not enforce a per-op 8-bit cell bound"
     );
 }
+
+#[test]
+fn signed_min_remainder_has_a_safe_zero_exit_and_division_reports_overflow() {
+    let types = TypeTable::new();
+    let int = types.primitive(Primitive::Int);
+    for op in [ScalarArithOp::Mod, ScalarArithOp::Div] {
+        let builder = lower_arith_helper(&types, op, int, int, int);
+        let helper = builder
+            .synthetics
+            .functions
+            .last()
+            .expect("arithmetic helper");
+        let errors = helper
+            .blocks
+            .iter()
+            .filter(|b| matches!(b.terminator.kind, MirTerminatorKind::ReturnError(_)))
+            .count();
+        assert_eq!(errors, if op == ScalarArithOp::Mod { 1 } else { 2 });
+        let zero_exit = helper.blocks.iter().any(|b| {
+            b.statements.iter().any(|s| matches!(&s.kind,
+                MirStatementKind::Assign { value: MirValue { kind: MirValueKind::Binary { op: MirBinOp::Sub, lhs, rhs }, .. }, .. } if lhs == rhs
+            )) && matches!(b.terminator.kind, MirTerminatorKind::Return(Some(_)))
+        });
+        assert_eq!(zero_exit, op == ScalarArithOp::Mod);
+    }
+}
+
+#[test]
+fn signed_remainder_with_unsigned_divisor_has_no_negative_one_guard() {
+    let mut types = TypeTable::new();
+    let int = types.primitive(Primitive::Int);
+    let uint = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::U64));
+    let builder = lower_arith_helper(&types, ScalarArithOp::Mod, int, uint, int);
+    let helper = builder
+        .synthetics
+        .functions
+        .last()
+        .expect("remainder helper");
+    assert!(
+        !helper
+            .blocks
+            .iter()
+            .flat_map(|b| &b.statements)
+            .any(|s| matches!(
+                &s.kind,
+                MirStatementKind::Assign {
+                    value: MirValue {
+                        kind: MirValueKind::Binary { rhs: MirOperand::Constant(MirConstant::Int(-1)), .. },
+                        ..
+                    },
+                    ..
+                }
+            ))
+    );
+}

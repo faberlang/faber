@@ -879,7 +879,15 @@ impl FunctionBuilder<'_> {
 
         match op {
             ScalarArithOp::Div | ScalarArithOp::Mod => {
-                nested.emit_checked_scalar_div_mod(op == ScalarArithOp::Mod, lhs, rhs, receiver_ty, return_ty, span);
+                nested.emit_checked_scalar_div_mod(
+                    op == ScalarArithOp::Mod,
+                    lhs,
+                    rhs,
+                    receiver_ty,
+                    arg_ty,
+                    return_ty,
+                    span,
+                );
             }
             ScalarArithOp::Shl | ScalarArithOp::Shr => {
                 nested.emit_checked_scalar_shift(op == ScalarArithOp::Shr, lhs, rhs, receiver_ty, return_ty, span);
@@ -944,6 +952,7 @@ impl FunctionBuilder<'_> {
         lhs: MirOperand,
         rhs: MirOperand,
         receiver_ty: MirType,
+        arg_ty: MirType,
         return_ty: MirType,
         span: Span,
     ) {
@@ -981,10 +990,11 @@ impl FunctionBuilder<'_> {
         );
 
         self.switch_to(after_zero);
-        // Only plain/saturating signed division can overflow the 64-bit carrier
-        // on `i64::MIN / -1`. Remainder (`INT_MIN % -1 == 0`) never overflows,
-        // and modular-word division reduces on its ring at the store (ruling 51 A2).
-        if !is_mod && let Some(IntFamily::Signed { min, .. }) = IntFamily::from_type(&normalized) {
+        // Both machine division and remainder can trap on MIN / -1. The
+        // mathematical remainder is zero; division reports overflow.
+        if (!is_mod || integer_type_can_be_negative(self.normalized_type(arg_ty.semantic_id())))
+            && let Some(IntFamily::Signed { min, .. }) = IntFamily::from_type(&normalized)
+        {
             let is_min = self.binary_temp(
                 MirBinOp::Eq,
                 lhs.clone(),
@@ -1007,12 +1017,20 @@ impl FunctionBuilder<'_> {
                 span,
             );
             self.switch_to(min_neg_one_block);
-            self.terminate_current(
+            let exceptional = if is_mod {
+                MirTerminatorKind::Return(Some(self.binary_temp(
+                    MirBinOp::Sub,
+                    lhs.clone(),
+                    lhs.clone(),
+                    return_ty,
+                    span,
+                )))
+            } else {
                 MirTerminatorKind::ReturnError(MirOperand::Constant(MirConstant::String(
                     self.context.diagnostics.numerus_overflow,
-                ))),
-                span,
-            );
+                )))
+            };
+            self.terminate_current(exceptional, span);
             self.switch_to(do_op);
         }
         let result = self.binary_temp(mir_op, lhs, rhs, return_ty, span);
