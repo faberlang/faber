@@ -1030,6 +1030,23 @@ pub struct CallableQualifiers {
     pub is_static: bool,
 }
 
+/// A checked source-level associated-size supply.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AssocSizeSupply {
+    Literal(u64),
+    ParamRef(LexSymbol),
+}
+
+/// A supply and its source location, retained independently of ordinary fields.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AssocSizeSupplyRow {
+    pub(crate) name: LexSymbol,
+    pub(crate) supply: AssocSizeSupply,
+    pub(crate) span: Span,
+}
+
 #[derive(Clone)]
 pub struct Resolver {
     /// Active Faber language edition for edition-gated semantic resolution diagnostics.
@@ -1038,6 +1055,9 @@ pub struct Resolver {
     lexical: LexicalScopes,
     /// Definition metadata outlives the scope walk and need not have a lexical binding.
     symbols: FxHashMap<DefId, Symbol>,
+    /// Checked associated-size supplies, keyed by their owning definition.
+    #[allow(dead_code)]
+    assoc_size_supplies: FxHashMap<DefId, Vec<AssocSizeSupplyRow>>,
     /// Disjoint user and builtin definition ID counters.
     ids: DefIdAllocator,
     /// Registered compiler-owned builtins (`forma`, frame nominals, `trapped`, GPU intrinsics).
@@ -1069,6 +1089,20 @@ pub struct Resolver {
 }
 
 impl Resolver {
+    /// Return the checked supply rows for one owner, in declaration order.
+    #[allow(dead_code)]
+    pub(crate) fn assoc_size_supplies(&self, owner: DefId) -> &[AssocSizeSupplyRow] {
+        self.assoc_size_supplies
+            .get(&owner)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// Append a checked row for an owner without conflating it with fields.
+    #[allow(dead_code)]
+    pub(crate) fn record_assoc_size_supply(&mut self, owner: DefId, row: AssocSizeSupplyRow) {
+        self.assoc_size_supplies.entry(owner).or_default().push(row);
+    }
+
     /// Build a resolver with one empty global frame and independent definition counters.
     ///
     /// No builtin definitions, import contracts, or auxiliary analysis facts are installed.
@@ -1082,6 +1116,7 @@ impl Resolver {
             edition: radix_diagnostics::Edition::DEFAULT,
             lexical: LexicalScopes::new(),
             symbols: FxHashMap::default(),
+            assoc_size_supplies: FxHashMap::default(),
             ids: DefIdAllocator::new(),
             builtins: BuiltinRegistry::default(),
             variants: VariantRegistry::default(),

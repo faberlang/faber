@@ -2170,3 +2170,33 @@ fn imported_constant_text_payloads_are_interned_raw() {
         Some(&InterfaceConstValue::Text(payload.to_owned()))
     );
 }
+
+#[test]
+fn assoc_size_supply_rows_are_scoped_to_owner_and_survive_clone() {
+    use crate::scope::{AssocSizeSupply, AssocSizeSupplyRow};
+
+    let mut interner = radix_lexer::Interner::new();
+    let n = interner.intern("N");
+    let m = interner.intern("M");
+    let owner = DefId(100);
+    let other = DefId(101);
+    let literal = AssocSizeSupplyRow {
+        name: n,
+        supply: AssocSizeSupply::Literal(4),
+        span: Span::new(1, 2),
+    };
+    let forwarded = AssocSizeSupplyRow {
+        name: n,
+        supply: AssocSizeSupply::ParamRef(m),
+        span: Span::new(3, 4),
+    };
+    let mut resolver = Resolver::new();
+    assert!(resolver.assoc_size_supplies(owner).is_empty());
+    resolver.record_assoc_size_supply(owner, literal);
+    resolver.record_assoc_size_supply(other, forwarded);
+    resolver.record_assoc_size_supply(owner, forwarded);
+    let cloned = resolver.clone();
+    assert_eq!(cloned.assoc_size_supplies(owner), &[literal, forwarded]);
+    assert_eq!(cloned.assoc_size_supplies(other), &[forwarded]);
+    assert!(cloned.assoc_size_supplies(DefId(102)).is_empty());
+}
