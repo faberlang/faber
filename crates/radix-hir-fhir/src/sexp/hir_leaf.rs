@@ -681,3 +681,122 @@ pub fn decode_hir_type_alias(
         ty,
     })
 }
+
+/// Encode normalized annotation metadata, delegating expression payloads to the caller.
+/// Raw token arguments are intentionally omitted.
+///
+/// # Errors
+/// Rejects invalid definition identities and expression encoding errors.
+///
+/// # Panics
+/// Panics if a referenced symbol is absent from the interner.
+pub fn encode_hir_annotation(
+    value: &radix_hir::HirAnnotation,
+    interner: &Interner,
+    encode_expr: &impl Fn(&radix_hir::HirExpression) -> Result<Sexp, HirArtifactError>,
+) -> Result<Sexp, HirArtifactError> {
+    use radix_hir::HirAnnotationValue as V;
+    let fields = value
+        .fields
+        .iter()
+        .map(|field| {
+            let payload = match &field.value {
+                V::Expr(expr) => node("expr", [encode_expr(expr)?]),
+                V::Type(ty) => node("type", [encode_u64(ty.0.into())]),
+                V::Symbol(s) => node("symbol", [encode_symbol(*s, interner)]),
+                V::String(s) => node("string", [encode_symbol(*s, interner)]),
+                V::Bool(b) => node("bool", [Sexp::Bool(*b)]),
+                V::Int(n) => node("int", [encode_i128(i128::from(*n))]),
+                V::Float(n) => node("float", [encode_f64(*n)]),
+                V::Nil => node("nil", []),
+            };
+            Ok(node(
+                "field",
+                [
+                    encode_symbol(field.name, interner),
+                    payload,
+                    encode_span(field.span),
+                ],
+            ))
+        })
+        .collect::<Result<Vec<_>, HirArtifactError>>()?;
+    Ok(node(
+        "annotation",
+        [
+            encode_symbol(value.family, interner),
+            node("fields", fields),
+            Sexp::Bool(value.has_unpromoted_args),
+            Sexp::Bool(value.brace_authored),
+            value.contract_id.map_or(Ok(Sexp::Nil), encode_def_id)?,
+            encode_span(value.span),
+        ],
+    ))
+}
+
+/// Decode normalized annotation metadata into rebuilt symbol and type tables.
+///
+/// # Errors
+/// Rejects malformed nodes, invalid identities, out-of-table types and expression errors.
+pub fn decode_hir_annotation(
+    value: &Sexp,
+    interner: &mut Interner,
+    types: &radix_types::TypeTable,
+    decode_expr: &impl Fn(&Sexp, &mut Interner) -> Result<radix_hir::HirExpression, HirArtifactError>,
+) -> Result<radix_hir::HirAnnotation, HirArtifactError> {
+    use radix_hir::{HirAnnotation, HirAnnotationField, HirAnnotationValue as V};
+    let a = children(value, "annotation", 6)?;
+    let family = decode_symbol(&a[0], interner)?;
+    let (tag, fields) = index_tag(&a[1])?;
+    if tag != "fields" {
+        return Err(invalid("expected annotation fields"));
+    }
+    let fields = fields
+        .iter()
+        .map(|field| {
+            let f = children(field, "field", 3)?;
+            let name = decode_symbol(&f[0], interner)?;
+            let payload = match index_tag(&f[1])? {
+                ("expr", [expr]) => V::Expr(Box::new(decode_expr(expr, interner)?)),
+                ("type", [ty]) => {
+                    let ty = TypeId(index_number(ty)?);
+                    if ty.0 as usize >= types.type_count() {
+                        return Err(invalid("annotation type outside table"));
+                    }
+                    V::Type(ty)
+                }
+                ("symbol", [s]) => V::Symbol(decode_symbol(s, interner)?),
+                ("string", [s]) => V::String(decode_symbol(s, interner)?),
+                ("bool", [Sexp::Bool(b)]) => V::Bool(*b),
+                ("int", [n]) => V::Int(
+                    i64::try_from(decode_i128(n)?)
+                        .map_err(|_| invalid("annotation integer overflow"))?,
+                ),
+                ("float", [n]) => V::Float(decode_f64(n)?),
+                ("nil", []) => V::Nil,
+                _ => return Err(invalid("unexpected annotation value tag or arity")),
+            };
+            Ok(HirAnnotationField {
+                name,
+                value: payload,
+                span: decode_span(&f[2])?,
+            })
+        })
+        .collect::<Result<Vec<_>, HirArtifactError>>()?;
+    let boolean = |v: &Sexp| match v {
+        Sexp::Bool(b) => Ok(*b),
+        _ => Err(invalid("expected annotation boolean")),
+    };
+    Ok(HirAnnotation {
+        family,
+        fields,
+        raw_args: Vec::new(),
+        has_unpromoted_args: boolean(&a[2])?,
+        brace_authored: boolean(&a[3])?,
+        contract_id: if matches!(a[4], Sexp::Nil) {
+            None
+        } else {
+            Some(decode_def_id(&a[4])?)
+        },
+        span: decode_span(&a[5])?,
+    })
+}

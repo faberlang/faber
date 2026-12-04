@@ -1748,3 +1748,87 @@ fn sexp_hir_type_alias_roundtrip_and_tamper() {
         );
     }
 }
+
+#[test]
+fn sexp_hir_annotation_roundtrip_and_tamper() {
+    use radix_hir::{
+        HirAnnotation, HirAnnotationField, HirAnnotationValue as V, HirExpression,
+        HirExpressionKind, HirId,
+    };
+    use radix_lexer::{Span, Token, TokenKind};
+    use radix_types::{TypeId, TypeTable};
+    let mut src = Interner::new();
+    let family = src.intern_raw("family");
+    let name = src.intern_raw("field");
+    let text = src.intern_raw("payload");
+    let span = Span { start: 4, end: 9 };
+    let expr = HirExpression {
+        id: HirId(73),
+        kind: HirExpressionKind::Empty,
+        ty: None,
+        span,
+    };
+    let values = vec![
+        V::Expr(Box::new(expr.clone())),
+        V::Type(TypeId(0)),
+        V::Symbol(text),
+        V::String(text),
+        V::Bool(true),
+        V::Int(i64::MIN),
+        V::Float(f64::from_bits(1 << 63)),
+        V::Nil,
+    ];
+    let annotation = HirAnnotation {
+        family,
+        fields: values
+            .into_iter()
+            .map(|value| HirAnnotationField { name, value, span })
+            .collect(),
+        raw_args: vec![Token::new(TokenKind::Eof, span)],
+        has_unpromoted_args: true,
+        brace_authored: false,
+        contract_id: Some(DefId(USER_DEF_ID_BASE)),
+        span,
+    };
+    let encode_expr = |e: &HirExpression| {
+        assert_eq!(e, &expr);
+        Ok(node("test-expr", []))
+    };
+    let decode_expr = |wire: &Sexp, _: &mut Interner| {
+        children(wire, "test-expr", 0)?;
+        Ok(expr.clone())
+    };
+    let wire = encode_hir_annotation(&annotation, &src, &encode_expr).unwrap();
+    let mut dst = Interner::new();
+    dst.intern_raw("unrelated");
+    let types = TypeTable::new();
+    let decoded = decode_hir_annotation(
+        &text_roundtrip(wire.clone()),
+        &mut dst,
+        &types,
+        &decode_expr,
+    )
+    .unwrap();
+    assert!(decoded.raw_args.is_empty());
+    assert!(decoded.has_unpromoted_args);
+    assert!(!decoded.brace_authored);
+    assert_eq!(dst.resolve(decoded.family), "family");
+    assert_eq!(
+        encode_hir_annotation(&decoded, &dst, &encode_expr).unwrap(),
+        wire
+    );
+    for text in [
+        "(annotation)",
+        "(wrong \"f\" (fields) #f #t nil (span 0 0))",
+        "(annotation \"f\" (fields (field \"n\" (type 999999) (span 0 0))) #f #t nil (span 0 0))",
+        "(annotation \"f\" (fields (field \"n\" (nil 1) (span 0 0))) #f #t nil (span 0 0))",
+        "(annotation \"f\" (fields (field \"n\" (int 9223372036854775808) (span 0 0))) #f #t nil (span 0 0))",
+        "(annotation \"f\" (fields (field \"n\" (expr (wrong)) (span 0 0))) #f #t nil (span 0 0))",
+        "(annotation \"f\" (fields) 0 #t nil (span 0 0))",
+    ] {
+        assert!(
+            decode_hir_annotation(&parse(text).unwrap(), &mut dst, &types, &decode_expr).is_err(),
+            "{text}"
+        );
+    }
+}
