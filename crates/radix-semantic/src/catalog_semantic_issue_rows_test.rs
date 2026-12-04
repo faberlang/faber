@@ -402,6 +402,28 @@ fn range_coord_refusals_have_issue_specific_catalog_help() {
     );
 }
 
+#[test]
+fn type_mismatch_help_respects_first_issue_and_category() {
+    let args = [
+        DiagnosticArg::new("issue", "itera_apud_range_requires_zero_origin"),
+        DiagnosticArg::new("issue", "itera_filum_range_requires_zero_origin"),
+    ];
+    assert_eq!(
+        super::semantic_help(SemanticErrorKind::TypeMismatch, &args).as_deref(),
+        Some("start the range at literal 0 and omit its step, or drop `at`")
+    );
+    assert!(super::semantic_help(SemanticErrorKind::LoweringError, &args).is_none());
+    let lowering = [DiagnosticArg::new(
+        "issue",
+        "itera_filum_range_requires_zero_origin",
+    )];
+    assert_eq!(
+        super::semantic_help(SemanticErrorKind::LoweringError, &lowering).as_deref(),
+        Some("start the range at literal 0 and omit its step")
+    );
+    assert!(super::semantic_help(SemanticErrorKind::TypeMismatch, &lowering).is_none());
+}
+
 /// The range-reduction refusal issues need issue-specific catalog help as well as
 /// locale rows; otherwise checker emissions have no catalog-recognized identity.
 #[test]

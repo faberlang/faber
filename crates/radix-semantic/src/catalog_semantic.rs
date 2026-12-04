@@ -458,72 +458,47 @@ pub fn semantic_help_for_id(
 /// recommendations. Defaults are local to each handler, not validation of the supplied facts.
 #[must_use]
 pub fn semantic_help(kind: SemanticErrorKind, args: &[DiagnosticArg]) -> Option<String> {
-    // TypeMismatch spans independent rules; issue-specific advice keeps ordinary
-    // compatibility help from obscuring the remedy for a named restriction.
-    if kind == SemanticErrorKind::TypeMismatch
-        && let Some(help) = semantic_via_slot_help(args)
-    {
-        return Some(help);
-    }
-    if kind == SemanticErrorKind::TypeMismatch
-        && let Some(help) = semantic_range_reduction_help(args)
-    {
-        return Some(help);
-    }
-    if kind == SemanticErrorKind::TypeMismatch
-        && arg_value(args, "issue") == Some("runtime_extent_fixed_call_unsupported")
-    {
-        return Some(
-            "declare the callee with a `<size N>` generic parameter and use `tf32[N]`, or pass a tensor with a literal extent such as `tf32[4]`"
-                .to_owned(),
-        );
-    }
-    if kind == SemanticErrorKind::TypeMismatch
-        && arg_value(args, "issue") == Some("filum_independence_unproven")
-    {
-        return Some("use an ordinary loop, or prove own-coordinate writes and same-coordinate reads of written storage without loop-carried locals or hidden effects".to_owned());
-    }
-    if kind == SemanticErrorKind::TypeMismatch
-        && matches!(
-            arg_value(args, "issue"),
-            Some("itera_lockstep_tensor_shape_unproven" | "reducta_lockstep_shape_unproven")
-        )
-    {
-        return Some(
-            "use tensor sources with the same known rank and a proved equal extent on every axis; equal element counts are not enough"
-                .to_owned(),
-        );
-    }
-    if kind == SemanticErrorKind::TypeMismatch
-        && arg_value(args, "issue") == Some("break_in_thread_body")
-    {
-        return Some("`break` cannot stop a `thread` loop: lanes run independently. To find the first match use `reduce via argmin …`; to stop at a cutoff, compute it first and loop to it.".to_owned());
+    // TypeMismatch spans independent rules; issue-specific advice takes precedence.
+    if kind == SemanticErrorKind::TypeMismatch {
+        if let Some(help) =
+            semantic_via_slot_help(args).or_else(|| semantic_range_reduction_help(args))
+        {
+            return Some(help);
+        }
+        let help = match arg_value(args, "issue") {
+            Some("runtime_extent_fixed_call_unsupported") => Some(
+                "declare the callee with a `<size N>` generic parameter and use `tf32[N]`, or pass a tensor with a literal extent such as `tf32[4]`",
+            ),
+            Some("filum_independence_unproven") => Some(
+                "use an ordinary loop, or prove own-coordinate writes and same-coordinate reads of written storage without loop-carried locals or hidden effects",
+            ),
+            Some("itera_lockstep_tensor_shape_unproven" | "reducta_lockstep_shape_unproven") => {
+                Some(
+                    "use tensor sources with the same known rank and a proved equal extent on every axis; equal element counts are not enough",
+                )
+            }
+            Some("break_in_thread_body") => Some(
+                "`break` cannot stop a `thread` loop: lanes run independently. To find the first match use `reduce via argmin …`; to stop at a cutoff, compute it first and loop to it.",
+            ),
+            Some("itera_apud_range_requires_zero_origin") => {
+                Some("start the range at literal 0 and omit its step, or drop `at`")
+            }
+            Some("itera_apud_head_arity_mismatch") => Some(
+                "give `at` one name for each axis of every clause in the loop head, outer clause first",
+            ),
+            Some("nominal_ascription_not_provable") => Some(
+                "make the source type match the target, declare the contract on the genus, or convert explicitly with `↦`",
+            ),
+            _ => None,
+        };
+        if let Some(help) = help {
+            return Some(help.to_owned());
+        }
     }
     if kind == SemanticErrorKind::LoweringError
         && arg_value(args, "issue") == Some("itera_filum_range_requires_zero_origin")
     {
         return Some("start the range at literal 0 and omit its step".to_owned());
-    }
-    if kind == SemanticErrorKind::TypeMismatch
-        && arg_value(args, "issue") == Some("itera_apud_range_requires_zero_origin")
-    {
-        return Some("start the range at literal 0 and omit its step, or drop `at`".to_owned());
-    }
-    if kind == SemanticErrorKind::TypeMismatch
-        && arg_value(args, "issue") == Some("itera_apud_head_arity_mismatch")
-    {
-        return Some(
-            "give `at` one name for each axis of every clause in the loop head, outer clause first"
-                .to_owned(),
-        );
-    }
-    if kind == SemanticErrorKind::TypeMismatch
-        && arg_value(args, "issue") == Some("nominal_ascription_not_provable")
-    {
-        return Some(
-            "make the source type match the target, declare the contract on the genus, or convert explicitly with `↦`"
-                .to_owned(),
-        );
     }
     match kind {
         SemanticErrorKind::AirPurityViolation => semantic_air_purity_help(args),

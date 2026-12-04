@@ -1003,19 +1003,18 @@ fn try_bind_union_member_at(
         return true;
     };
 
+    // Every failed candidate rolls back to the same insert-only baseline.
+    let keys_before: FxHashSet<Symbol> = env.generic.keys().copied().collect();
+    let shape_keys_before: FxHashSet<Symbol> = env.shape.keys().copied().collect();
+    let policy_keys_before: Option<FxHashSet<Symbol>> = env
+        .policy
+        .as_deref()
+        .map(|bindings| bindings.keys().copied().collect());
+
     for actual_index in 0..actual_members.len() {
         if matched[actual_index] {
             continue;
         }
-
-        // Snapshot keys present before this candidate. Binding helpers are
-        // insert-only, so rolling back means removing keys not in the snapshot.
-        let keys_before: FxHashSet<Symbol> = env.generic.keys().copied().collect();
-        let shape_keys_before: FxHashSet<Symbol> = env.shape.keys().copied().collect();
-        let policy_keys_before: Option<FxHashSet<Symbol>> = env
-            .policy
-            .as_deref()
-            .map(|bindings| bindings.keys().copied().collect());
 
         if try_bind_generic_type_witness(types, expected, actual_members[actual_index], env, seen) {
             matched[actual_index] = true;
