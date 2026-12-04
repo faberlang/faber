@@ -2094,3 +2094,286 @@ main {
     );
     assert!(result.is_ok(), "boundary specialization failed: {result:?}");
 }
+
+/// Assert both routes over a conversion body: the direct spelling in a concrete
+/// function, and the forwarded spelling in a generic template specialized through
+/// a concrete call. `Ok(())` demands acceptance; `Err(id)` demands that every
+/// route refusing the row refuses with that diagnostic.
+fn assert_word_list_row_verdict(
+    label: &str,
+    body: &str,
+    param_ty: &str,
+    ret: &str,
+    generic_param: &str,
+    generic_ty: &str,
+    expected: Result<(), DiagnosticId>,
+) {
+    use radix_target::Target;
+
+    let en_pack =
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("en pack");
+    let make_config = || {
+        let mut config = PassConfig::for_target(Target::MirClif);
+        config.locale_pack = Some(en_pack.clone());
+        config
+    };
+    let carries = |fixture: &crate::test_support::AnalyzedFixture, id: DiagnosticId| {
+        fixture
+            .diagnostics
+            .iter()
+            .any(|err| err.is_error() && err.diagnostic_id == Some(id))
+    };
+
+    // Direct route: the concrete spelling in a non-generic function.
+    let direct_source =
+        format!("fn call({param_ty} ws) → {ret} {{\n    return {body}\n}}\nmain {{\n}}\n");
+    let direct = crate::test_support::analyze_source_with_config(&direct_source, make_config());
+    match expected {
+        Ok(()) => assert!(
+            direct.success(),
+            "{label}: direct refused: {:?}",
+            direct.diagnostics
+        ),
+        Err(id) => assert!(
+            carries(&direct, id),
+            "{label}: direct expected {id:?}, got: {:?}",
+            direct.diagnostics
+        ),
+    }
+
+    // Forwarded route: the generic template, then its concrete instance.
+    let forwarded_source = format!(
+        "fn conv<{generic_param}>({generic_ty} ws) → {ret} {{\n    return {body}\n}}\nfn call({param_ty} xs) → {ret} {{\n    return conv(xs)\n}}\nmain {{\n}}\n"
+    );
+    let mut forwarded =
+        crate::test_support::analyze_source_with_config(&forwarded_source, make_config());
+    if !forwarded.success() {
+        // The generic template itself refuses the row; its diagnostic must match the
+        // direct spelling's, so the forwarded route never weakens the direct verdict.
+        if let Err(id) = expected {
+            assert!(
+                carries(&forwarded, id),
+                "{label}: generic template expected {id:?}, got: {:?}",
+                forwarded.diagnostics
+            );
+            return;
+        }
+        panic!(
+            "{label}: generic template refused: {:?}",
+            forwarded.diagnostics
+        );
+    }
+    let result = super::specialize_with_options_and_locale(
+        &mut forwarded.hir.take().expect("typed HIR"),
+        &forwarded.resolver,
+        &mut forwarded.radix_lanes.clone(),
+        &mut forwarded.types.clone(),
+        &mut forwarded.interner.clone(),
+        true,
+        true,
+        true,
+        Some(&en_pack),
+    );
+    match (expected, result) {
+        (Ok(()), Ok(_)) => {}
+        (Ok(()), Err(errors)) => {
+            panic!("{label}: specialized instance refused: {errors:?}");
+        }
+        (Err(_), Ok(_)) => {
+            panic!("{label}: specialized instance accepted a refused row");
+        }
+        (Err(id), Err(errors)) => assert!(
+            errors.iter().any(|err| err.diagnostic_id == Some(id)),
+            "{label}: specialization expected {id:?}, got {errors:?}"
+        ),
+    }
+}
+
+#[test]
+fn word_param_list_buffer_rows_carry_the_direct_spelling_verdicts() {
+    use radix_diagnostics::DiagnosticId;
+
+    // Accepted rows: the words buffer row (`list<word N>` ↔ `list<b32>`, no `via`),
+    // the wide words endian row (`list<word N>` (N ≥ 3) ↔ `list<b8>`, one endian
+    // `via`), and the bits regroup rows for same-width and other multiple-of-8 peers.
+    let accepted = [
+        (
+            "w4_to_b32",
+            "ws ↦ list<b32>",
+            "list<w4>",
+            "list<b32>",
+            "word W",
+            "list<W>",
+        ),
+        (
+            "w4_to_b8_via_be",
+            "ws ↦ list<b8> via be",
+            "list<w4>",
+            "list<b8>",
+            "word W",
+            "list<W>",
+        ),
+        (
+            "w2_to_b32",
+            "ws ↦ list<b32>",
+            "list<w2>",
+            "list<b32>",
+            "word W",
+            "list<W>",
+        ),
+        (
+            "w2_to_b8_via_be",
+            "ws ↦ list<b8> via be",
+            "list<w2>",
+            "list<b8>",
+            "word W",
+            "list<W>",
+        ),
+        (
+            "w4_identity",
+            "ws ↦ list<w4>",
+            "list<w4>",
+            "list<w4>",
+            "word W",
+            "list<W>",
+        ),
+        (
+            "w4_to_b16_via_le",
+            "ws ↦ list<b16> via le",
+            "list<w4>",
+            "list<b16>",
+            "word W",
+            "list<W>",
+        ),
+        (
+            "b32_to_w2_recovery",
+            "ws ↦ list<w2> ⊥ []",
+            "list<b32>",
+            "list<w2>",
+            "word W",
+            "list<b32>",
+        ),
+        (
+            "bits128_to_b32",
+            "ws ↦ list<b32>",
+            "list<bits[128]>",
+            "list<b32>",
+            "bits B",
+            "list<B>",
+        ),
+        (
+            "bits128_to_b8_via_le",
+            "ws ↦ list<b8> via le",
+            "list<bits[128]>",
+            "list<b8>",
+            "bits B",
+            "list<B>",
+        ),
+    ];
+    for (label, body, param_ty, ret, generic_param, generic_ty) in accepted {
+        assert_word_list_row_verdict(
+            label,
+            body,
+            param_ty,
+            ret,
+            generic_param,
+            generic_ty,
+            Ok(()),
+        );
+    }
+
+    // Refused rows: both routes carry the direct spelling's diagnostic, whether the
+    // generic template refuses the clause itself or specialization judges the
+    // concrete instance (the `bits B` row defers its clause to the instance).
+    let refused = [
+        (
+            "w4_to_b8_no_via",
+            "ws ↦ list<b8>",
+            "list<w4>",
+            "list<b8>",
+            "word W",
+            "list<W>",
+            DiagnosticId::BitsViaClauseRequired,
+        ),
+        (
+            "w4_to_b32_via_le",
+            "ws ↦ list<b32> via le",
+            "list<w4>",
+            "list<b32>",
+            "word W",
+            "list<W>",
+            DiagnosticId::BitsViaClauseNotAllowed,
+        ),
+        (
+            "w4_to_b16_no_via",
+            "ws ↦ list<b16>",
+            "list<w4>",
+            "list<b16>",
+            "word W",
+            "list<W>",
+            DiagnosticId::BitsViaClauseRequired,
+        ),
+        (
+            "bits128_to_b8_no_via",
+            "ws ↦ list<b8>",
+            "list<bits[128]>",
+            "list<b8>",
+            "bits B",
+            "list<B>",
+            DiagnosticId::BitsViaClauseRequired,
+        ),
+    ];
+    for (label, body, param_ty, ret, generic_param, generic_ty, id) in refused {
+        assert_word_list_row_verdict(
+            label,
+            body,
+            param_ty,
+            ret,
+            generic_param,
+            generic_ty,
+            Err(id),
+        );
+    }
+}
+
+#[test]
+fn word_param_corpus_case_specializes_clean_on_the_clif_target() {
+    use radix_target::Target;
+
+    let case = include_str!("../../../../corpus/behavior/word-param/accept-word-param/main.fab");
+    let source = case
+        .split_once("+++ faber\n")
+        .expect("corpus case carries a faber section")
+        .1
+        .lines()
+        .map(str::trim_end)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let en_pack =
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("en pack");
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(en_pack.clone());
+    let mut fixture = crate::test_support::analyze_source_with_config(&source, config);
+    assert!(
+        fixture.success(),
+        "template analysis failed: {:?}",
+        fixture.diagnostics
+    );
+    let result = super::specialize_with_options_and_locale(
+        &mut fixture.hir.take().expect("typed HIR"),
+        &fixture.resolver,
+        &mut fixture.radix_lanes.clone(),
+        &mut fixture.types.clone(),
+        &mut fixture.interner.clone(),
+        true,
+        true,
+        true,
+        Some(&en_pack),
+    );
+    assert!(
+        result.is_ok(),
+        "word-generic buffer rows must specialize cleanly: {result:?}"
+    );
+}

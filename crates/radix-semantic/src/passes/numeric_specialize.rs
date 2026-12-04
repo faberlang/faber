@@ -498,6 +498,9 @@ impl InstanceConstantStoreChecker<'_> {
             (Type::Array(from), Type::Array(to))
                 if is_bits(self.types.get(*from)) || is_bits(self.types.get(*to)) =>
             {
+                if self.check_multi_word_list_row(*from, *to, params, expr.span) {
+                    return;
+                }
                 let (Some(from), Some(to)) = (
                     fixed_bit_width(self.types, *from),
                     fixed_bit_width(self.types, *to),
@@ -541,6 +544,124 @@ impl InstanceConstantStoreChecker<'_> {
             }
             _ => {}
         }
+    }
+
+    /// Re-checks the `via` clause of a concrete list row whose element is a multi-word
+    /// `bits[32 * N]` (N ≥ 2), mirroring the dispatch the direct spelling takes.
+    ///
+    /// `typecheck::words` owns the buffer rows — `list<word N>` ↔ `list<b32>` takes no
+    /// `via` clause, and a wide word list (N ≥ 3) ↔ `list<b8>` takes exactly one endian
+    /// clause — while any other multiple-of-8 peer list regroups under `typecheck::bits`'
+    /// endian rule (an endian clause exactly when the element widths differ). A generic
+    /// body admits those rows through `check_words_conversion` and
+    /// `check_bits_param_conversion`, which judge the clause once and defer only bounded
+    /// capacities to specialization, so the concrete instance must carry the direct
+    /// spelling's verdict instead of the non-byte width refusal. Returns `true` when the
+    /// row was judged here; a peer whose width is not a multiple of 8 stays with the
+    /// caller's width rules, matching the direct route's non-raw refusal.
+    fn check_multi_word_list_row(
+        &mut self,
+        from_elem: radix_types::TypeId,
+        to_elem: radix_types::TypeId,
+        params: &[radix_lexer::Symbol],
+        span: Span,
+    ) -> bool {
+        let list_word_count = |elem: radix_types::TypeId| match self.types.get(elem) {
+            Type::Bits(width) => width.word_count().map(u64::from),
+            _ => None,
+        };
+        let src_multi = list_word_count(from_elem).filter(|count| *count >= 2);
+        let dst_multi = list_word_count(to_elem).filter(|count| *count >= 2);
+        if src_multi.is_none() && dst_multi.is_none() {
+            return false;
+        }
+        let is_endian_word =
+            |param: &radix_lexer::Symbol| matches!(self.interner.resolve(*param), "le" | "be");
+        let byte_order_only = params.len() == 1 && params.iter().any(is_endian_word);
+        let has_endian_hint = params.iter().any(is_endian_word);
+        let peer_elem = if src_multi.is_some() {
+            to_elem
+        } else {
+            from_elem
+        };
+        // Words buffer row: a multi-word list against `list<b32>` takes no `via` clause.
+        if src_multi.is_some() != dst_multi.is_some()
+            && matches!(
+                self.types.get(peer_elem),
+                Type::Bits(radix_types::BitsWidth::B32)
+            )
+        {
+            if !params.is_empty() {
+                self.push(
+                    SemanticErrorKind::ConversionInvalid,
+                    ISSUE_BITS_VIA_CLAUSE_NOT_ALLOWED,
+                    span,
+                );
+            }
+            return true;
+        }
+        // Wide words endian row: a wide word list (N ≥ 3) against `list<b8>` takes exactly
+        // one endian clause, the verdict `check_words_via_endian` reports directly.
+        let words = src_multi.or(dst_multi);
+        if words.is_some_and(|count| count >= 3)
+            && matches!(
+                self.types.get(peer_elem),
+                Type::Bits(radix_types::BitsWidth::B8)
+            )
+        {
+            if params.is_empty() {
+                self.push(
+                    SemanticErrorKind::ConversionInvalid,
+                    ISSUE_BITS_VIA_CLAUSE_REQUIRED,
+                    span,
+                );
+            } else if !byte_order_only {
+                self.push(
+                    SemanticErrorKind::ConversionInvalid,
+                    DiagnosticId::UnsupportedConversion,
+                    span,
+                );
+            }
+            return true;
+        }
+        // Both sides word lists, or a word list against another multiple-of-8 peer: the
+        // bits regroup rule, an endian clause exactly when the element widths differ.
+        let word_elem = if src_multi.is_some() {
+            from_elem
+        } else {
+            to_elem
+        };
+        let (Some(word_bits), Some(peer_bits)) = (
+            match self.types.get(word_elem) {
+                Type::Bits(width) => Some(width.bits()),
+                _ => None,
+            },
+            match self.types.get(peer_elem) {
+                Type::Bits(width) => Some(width.bits()),
+                _ => None,
+            },
+        ) else {
+            return false;
+        };
+        if peer_bits % 8 != 0 {
+            return false;
+        }
+        if word_bits == peer_bits {
+            if !params.is_empty() {
+                self.push(
+                    SemanticErrorKind::ConversionInvalid,
+                    ISSUE_BITS_VIA_CLAUSE_NOT_ALLOWED,
+                    span,
+                );
+            }
+        } else if !has_endian_hint {
+            self.push(
+                SemanticErrorKind::ConversionInvalid,
+                ISSUE_BITS_VIA_CLAUSE_REQUIRED,
+                span,
+            );
+        }
+        true
     }
 
     /// Re-check width-dependent `word W` bounded-buffer/hex conversions on concrete `bits[32 * N]` instances.
