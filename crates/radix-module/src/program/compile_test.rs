@@ -1612,6 +1612,129 @@ incipit {
     );
 }
 
+/// A public callable returning `never` must snapshot as the primitive, not as
+/// a guessed nominal struct named `never`: the nominal guess poisoned the
+/// import-install (W0027 skip) for every consumer of `norma:process`, whose
+/// `exit_process` returns `never`.
+#[test]
+fn never_returning_export_installs_without_a_skip() {
+    let (_td, home) = temp_dir("never-return");
+    let provider = home.join("probe");
+    fs::create_dir_all(provider.join("src")).expect("provider src");
+    fs::write(
+        provider.join("faber.toml"),
+        r#"[package]
+name = "probe"
+[library]
+provider = "probe"
+[paths]
+source = "src"
+[build]
+kind = "lib"
+targets = ["rust"]
+[reader]
+locale = "en"
+"#,
+    )
+    .expect("manifest");
+    fs::write(
+        provider.join("src/probe.fab"),
+        r#"@ public
+fn pid() → int {
+    return 0
+}
+
+@ public
+fn exit_process(int code) → never {
+    panic "process exit returned unexpectedly"
+}
+"#,
+    )
+    .expect("lib");
+
+    let app = home.join("app.fab");
+    fs::write(
+        &app,
+        r#"+++
+locale = "en"
++++
+import from "probe:probe"
+
+main {
+    let int ? ← probe.pid()
+}
+"#,
+    )
+    .expect("app");
+    let source = fs::read_to_string(&app).expect("read app");
+
+    let _guard = LibraryHomeGuard::set(&home);
+    let contract = import_contract_for_file(&app, &source, None, None);
+    let interface = contract
+        .file_interfaces
+        .get("probe")
+        .expect("probe interface");
+    let FileExportKind::Function(exit_process) = &interface.exports["exit_process"].kind else {
+        panic!("exit_process must snapshot as a function export");
+    };
+    assert_eq!(
+        *exit_process.ret,
+        InterfaceTypeSnapshot::Primitive(Primitive::Never),
+        "a `never` return is the primitive, never a guessed nominal"
+    );
+
+    let result = crate::services::check_diagnostics_for_source(&app.display().to_string(), &source, false);
+    assert!(
+        result.success,
+        "exit_process must install for the consumer: {:?}",
+        result
+            .diagnostics
+            .iter()
+            .map(|d| (d.diagnostic_id, d.args.clone()))
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::FileInterfaceExportSkipped)),
+        "a never-returning export must not be skipped: {:?}",
+        result
+            .diagnostics
+            .iter()
+            .map(|d| (d.diagnostic_id, d.args.clone()))
+            .collect::<Vec<_>>()
+    );
+
+    // The reported symptom was `faber format`, whose checked re-emission uses
+    // the discovery-built contract: the same import must stay warning-free there.
+    let config = english_config();
+    let pack = config.locale_pack.clone().expect("English pack");
+    let session = crate::driver::Session::new(config);
+    let reemit = crate::driver::faber_format::reemit_faber(&session, &pack, &app.display().to_string(), &source);
+    assert!(
+        reemit.success(),
+        "format re-emission must succeed: {:?}",
+        reemit
+            .diagnostics
+            .iter()
+            .map(|d| (d.diagnostic_id, d.args.clone()))
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        !reemit
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::FileInterfaceExportSkipped)),
+        "format re-emission must not skip exit_process: {:?}",
+        reemit
+            .diagnostics
+            .iter()
+            .map(|d| (d.diagnostic_id, d.args.clone()))
+            .collect::<Vec<_>>()
+    );
+}
+
 /// gradus S1 regression: a public callable whose signature references an
 /// UNMARKED nominal of the same module (e.g. tensor.fab's `causa(TensorError
 /// e) → text` with unannotated `discretio TensorError`) must export cleanly

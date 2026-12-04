@@ -3621,6 +3621,7 @@ fn interface_type_from_type_expr(
                             | Primitive::Bool
                             | Primitive::None
                             | Primitive::Void
+                            | Primitive::Never
                             | Primitive::Json
                             | Primitive::Value
                             | Primitive::Instant
