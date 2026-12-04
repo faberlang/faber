@@ -40,7 +40,7 @@ fn get<'a>(value: &'a Value, path: &[&str]) -> Option<&'a Value> {
 }
 
 /// The unit's named top-level keys, in declaration order.
-const UNIT_KEYS: [&str; 26] = [
+const UNIT_KEYS: [&str; 27] = [
     "schema_version",
     "shape_hash",
     "source_identity",
@@ -67,6 +67,7 @@ const UNIT_KEYS: [&str; 26] = [
     "display_tokens",
     "conversation_constructor",
     "deprecations",
+    "discard_binding_exprs",
 ];
 
 fn top_keys(value: &Value) -> Vec<&str> {

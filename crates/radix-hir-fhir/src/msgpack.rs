@@ -1391,6 +1391,7 @@ struct HirArtifactDto {
     conversation_constructor: Option<DefId>,
     #[serde(default)]
     deprecations: radix_hir::HirDeprecationTable,
+    discard_binding_exprs: Vec<radix_hir::HirId>,
 }
 
 impl From<HirArtifact> for HirArtifactDto {
@@ -1436,6 +1437,7 @@ impl From<HirArtifact> for HirArtifactDto {
             display_tokens: artifact.display_tokens,
             conversation_constructor: artifact.conversation_constructor,
             deprecations: artifact.deprecations,
+            discard_binding_exprs: artifact.discard_binding_exprs,
         }
     }
 }
@@ -1489,6 +1491,7 @@ impl From<&HirArtifact> for HirArtifactDto {
             display_tokens: artifact.display_tokens.clone(),
             conversation_constructor: artifact.conversation_constructor,
             deprecations: artifact.deprecations.clone(),
+            discard_binding_exprs: artifact.discard_binding_exprs.clone(),
         }
     }
 }
@@ -1535,6 +1538,7 @@ impl From<HirArtifactDto> for HirArtifact {
             display_tokens: dto.display_tokens,
             conversation_constructor: dto.conversation_constructor,
             deprecations: dto.deprecations,
+            discard_binding_exprs: dto.discard_binding_exprs,
         }
     }
 }
@@ -2014,3 +2018,7 @@ pub fn decode_package_msgpack(bytes: &[u8]) -> Result<FhirPackage, MsgpackError>
 #[cfg(test)]
 #[path = "msgpack_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "discard_test.rs"]
+mod discard_tests;

@@ -972,8 +972,8 @@ pub struct FunctionProvenanceTableWire {
 /// and `KernelRequirementWire::carried_intermediates` re-keyed from source spans
 /// to expression `HirId`s, the unpromoted-payload flag on `HirAnnotation`,
 /// and `ResolvedGenericCall::call_id` identifying the checked call expression
-/// beside `call_span`.
-pub const SCHEMA_VERSION: u32 = 136;
+/// beside `call_span`, and presentation-independent discard initializer identities.
+pub const SCHEMA_VERSION: u32 = 137;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1647,6 +1647,9 @@ pub struct HirArtifact {
     /// Authored `sermo<O, R>` may have a bare struct witness after finalization; recording the
     /// exact constructor lets validation permit its authored arguments only for that carrier.
     pub conversation_constructor: Option<DefId>,
+
+    /// Expression identities used as discard binding initializers, independent of presentation.
+    pub discard_binding_exprs: Vec<radix_hir::HirId>,
 
     /// Per-module structured `@ faber deprecated` metadata table.
     #[serde(default)]

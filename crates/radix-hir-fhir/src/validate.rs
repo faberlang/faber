@@ -4205,6 +4205,17 @@ pub(crate) fn validate_referential_integrity(
         checks.check_symbol(sym)?;
     }
 
+    let mut discard_ids = FxHashSet::default();
+    for id in &artifact.discard_binding_exprs {
+        checks.check_hir(*id)?;
+        if !discard_ids.insert(*id) {
+            return Err(HirArtifactError::MalformedSnapshot {
+                kind: "discard bindings",
+                detail: format!("duplicate expression id {}", id.0),
+            });
+        }
+    }
+
     // Builtin-role tags are carried facts; membership does not recompute their roles.
     for (def_id, _) in &artifact.gpu_builtins {
         checks.check_def(*def_id)?;

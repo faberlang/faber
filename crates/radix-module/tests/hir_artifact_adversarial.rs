@@ -116,6 +116,7 @@ fn minimal_test_artifact() -> radix_hir_fhir::HirArtifact {
             tuple: "tuple".to_string(),
         },
         conversation_constructor: None,
+        discard_binding_exprs: Vec::new(),
         deprecations: Default::default(),
     }
 }
