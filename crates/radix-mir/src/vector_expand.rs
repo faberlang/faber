@@ -40,7 +40,9 @@ use crate::{
 };
 use radix_hir::HirStoreSite;
 use radix_lexer::Span;
-use radix_types::{MirCollectionOp, MirMathFunction, Primitive, Type, TypeId, TypeTable};
+use radix_types::{
+    MirCollectionOp, MirComplexOp, MirMathFunction, Primitive, Type, TypeId, TypeTable,
+};
 
 /// Issue code for a receiver that is not a vector of evaluable width `1..=4`, or for
 /// a vector-producing operation whose declared result is not a vector.
@@ -62,6 +64,36 @@ pub const VECTOR_OP_OPERAND_UNRESOLVED: &str = "vector_op_operand_unresolved";
 /// Issue code for a deferred call whose operand count differs from `MirVectorOp::arity`.
 /// Arity is checked before operand lookup so later positional accesses are valid.
 pub const VECTOR_OP_ARITY: &str = "vector_op_arity";
+
+/// Arithmetic used by vector dot and cross products.
+#[derive(Clone, Copy)]
+enum ProductOp {
+    Add,
+    Sub,
+    Mul,
+}
+
+impl ProductOp {
+    fn binary(self) -> MirBinOp {
+        match self {
+            Self::Add => MirBinOp::Add,
+            Self::Sub => MirBinOp::Sub,
+            Self::Mul => MirBinOp::Mul,
+        }
+    }
+
+    fn complex(self) -> MirComplexOp {
+        match self {
+            Self::Add => MirComplexOp::Add,
+            Self::Sub => MirComplexOp::Sub,
+            Self::Mul => MirComplexOp::Mul,
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "vector_product_test.rs"]
+mod vector_product_test;
 
 /// Strictly greater lengths take the scaling branch; all other lengths take the zero branch.
 /// Branching before lane division avoids dividing a near-zero vector by its length.
@@ -232,7 +264,7 @@ fn expand_site(
         check_swizzle(site, lanes, shape.width)?;
     }
 
-    let mut head = Lanes::new(&mut function.temps, next_value, site.span);
+    let mut head = Lanes::new(&mut function.temps, next_value, site.span, types);
     let places: Vec<MirPlace> = sources
         .into_iter()
         .map(|source| match source {
@@ -511,16 +543,23 @@ struct Lanes<'a> {
     next_value: &'a mut u32,
     statements: Vec<MirStatement>,
     span: Span,
+    types: &'a TypeTable,
 }
 
 impl<'a> Lanes<'a> {
     /// Start a statement buffer whose synthesized nodes inherit one source site's span.
-    fn new(temps: &'a mut Vec<MirTemp>, next_value: &'a mut u32, span: Span) -> Self {
+    fn new(
+        temps: &'a mut Vec<MirTemp>,
+        next_value: &'a mut u32,
+        span: Span,
+        types: &'a TypeTable,
+    ) -> Self {
         Self {
             temps,
             next_value,
             statements: Vec::new(),
             span,
+            types,
         }
     }
 
@@ -531,6 +570,7 @@ impl<'a> Lanes<'a> {
             next_value: &mut *self.next_value,
             statements: Vec::new(),
             span: self.span,
+            types: self.types,
         }
     }
 
@@ -592,6 +632,21 @@ impl<'a> Lanes<'a> {
         ty: MirType,
     ) -> MirOperand {
         self.assign_temp(MirValueKind::Binary { op, lhs, rhs }, ty)
+    }
+
+    /// Products and sums over complex lanes use the scalar complex intrinsic.
+    fn product_binary(
+        &mut self,
+        op: ProductOp,
+        lhs: MirOperand,
+        rhs: MirOperand,
+        ty: MirType,
+    ) -> MirOperand {
+        if self.types.complex_component(ty.semantic_id()).is_some() {
+            self.lane_call(MirIntrinsic::Complex(op.complex()), vec![lhs, rhs], ty)
+        } else {
+            self.binary(op.binary(), lhs, rhs, ty)
+        }
     }
 
     /// Redirect the last producer of fresh temp `result` to `destination` and remove that
@@ -862,9 +917,9 @@ fn cross(
     let fields = CROSS_LANES
         .into_iter()
         .map(|(lhs_a, rhs_a, lhs_b, rhs_b)| {
-            let a = b.binary(MirBinOp::Mul, lane(lhs, lhs_a), lane(rhs, rhs_a), element);
-            let c = b.binary(MirBinOp::Mul, lane(lhs, lhs_b), lane(rhs, rhs_b), element);
-            b.binary(MirBinOp::Sub, a, c, element)
+            let a = b.product_binary(ProductOp::Mul, lane(lhs, lhs_a), lane(rhs, rhs_a), element);
+            let c = b.product_binary(ProductOp::Mul, lane(lhs, lhs_b), lane(rhs, rhs_b), element);
+            b.product_binary(ProductOp::Sub, a, c, element)
         })
         .collect();
     b.construct_vector(fields, vector)
@@ -880,7 +935,7 @@ fn dot(
     element: MirType,
 ) -> MirOperand {
     let mut products = (0..width)
-        .map(|i| b.binary(MirBinOp::Mul, lane(lhs, i), lane(rhs, i), element))
+        .map(|i| b.product_binary(ProductOp::Mul, lane(lhs, i), lane(rhs, i), element))
         .collect::<Vec<_>>()
         .into_iter();
     // Width is at least 1, so the first product exists.
@@ -888,7 +943,7 @@ fn dot(
         .next()
         .unwrap_or(MirOperand::Constant(MirConstant::Float(0.0)));
     for product in products {
-        sum = b.binary(MirBinOp::Add, sum, product, element);
+        sum = b.product_binary(ProductOp::Add, sum, product, element);
     }
     sum
 }

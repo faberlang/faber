@@ -910,3 +910,37 @@ fn implied_range_reductions_and_explicit_descending_lower_through_pipeline() {
         assert!(dump.contains("%145 = _62 >= _63: ty#3\n    branch %145 bb137 bb139"), "{dump}");
     });
 }
+
+#[test]
+fn complex_vector_cross_pipeline() {
+    let source = include_str!("../../../../corpus/behavior/complex/vector-cross/main.fab");
+    let body = source
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("\n+++ ")
+        .unwrap()
+        .0;
+    with_lowered_case_allow_empty(body, "en", |validated| {
+        let dump = dump_program(validated.program());
+        assert!(dump.contains("complex_mul"), "{dump}");
+        assert!(dump.contains("complex_sub"), "{dump}");
+    });
+}
+
+#[test]
+fn complex_vector_dot_method_pipeline() {
+    let source = include_str!("../../../../corpus/behavior/complex/vector-dot-method/main.fab");
+    let body = source
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("\n+++ ")
+        .unwrap()
+        .0;
+    with_lowered_case_allow_empty(body, "en", |validated| {
+        let dump = dump_program(validated.program());
+        assert!(dump.contains("complex_mul"), "{dump}");
+        assert!(dump.contains("complex_add"), "{dump}");
+    });
+}
