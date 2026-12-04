@@ -1615,3 +1615,50 @@ fn sexp_hir_type_param_roundtrip_and_tamper() {
         assert!(decode_hir_type_param(&parse(text).unwrap(), &mut dest, &types).is_err());
     }
 }
+
+#[test]
+fn sexp_hir_import_roundtrip_and_tamper() {
+    use radix_hir::{HirImport, HirImportItem};
+    use radix_syntax::Visibility;
+    let mut src = Interner::new();
+    let path = src.intern_raw("pkg/module");
+    let name = src.intern_raw("exported");
+    let alias = src.intern_raw("local");
+    let target = src.intern_raw("python");
+    let mut dst = Interner::new();
+    dst.intern_raw("unrelated");
+    for (visibility, selective, target, alias) in [
+        (Visibility::Private, false, None, None),
+        (Visibility::Public, true, Some(target), Some(alias)),
+    ] {
+        let value = HirImport {
+            path,
+            visibility,
+            selective,
+            target,
+            items: vec![HirImportItem {
+                def_id: DefId(USER_DEF_ID_BASE),
+                name,
+                alias,
+            }],
+        };
+        let wire = encode_hir_import(&value, &src).unwrap();
+        let decoded = decode_hir_import(&text_roundtrip(wire.clone()), &mut dst).unwrap();
+        assert_eq!(encode_hir_import(&decoded, &dst).unwrap(), wire);
+        assert_eq!(decoded.items[0].def_id, value.items[0].def_id);
+        assert_eq!(dst.resolve(decoded.items[0].name), "exported");
+    }
+    for text in [
+        "(import \"x\" (private) (items) #f)",
+        "(import \"x\" (unknown) (items) #f #nil)",
+        "(import \"x\" (public extra) (items) #f #nil)",
+        "(import \"x\" (public) (items (import-item)) #f #nil)",
+        "(import \"x\" (public) (other) #f #nil)",
+        "(import \"x\" (public) (items) 1 #nil)",
+    ] {
+        assert!(
+            decode_hir_import(&parse(text).unwrap(), &mut dst).is_err(),
+            "{text}"
+        );
+    }
+}

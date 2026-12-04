@@ -459,3 +459,102 @@ pub fn decode_hir_type_param(
         domain,
     })
 }
+
+/// Encode an import declaration and its ordered bindings.
+///
+/// # Errors
+/// Rejects invalid definition identities.
+///
+/// # Panics
+/// Panics if a referenced symbol is absent from the interner.
+pub fn encode_hir_import(
+    value: &radix_hir::HirImport,
+    interner: &Interner,
+) -> Result<Sexp, HirArtifactError> {
+    use radix_syntax::Visibility;
+    let items = value
+        .items
+        .iter()
+        .map(|item| {
+            Ok(node(
+                "import-item",
+                [
+                    encode_def_id(item.def_id)?,
+                    encode_symbol(item.name, interner),
+                    item.alias.map_or(Sexp::Nil, |s| encode_symbol(s, interner)),
+                ],
+            ))
+        })
+        .collect::<Result<Vec<_>, HirArtifactError>>()?;
+    Ok(node(
+        "import",
+        [
+            encode_symbol(value.path, interner),
+            node(
+                match value.visibility {
+                    Visibility::Private => "private",
+                    Visibility::Public => "public",
+                },
+                [],
+            ),
+            node("items", items),
+            Sexp::Bool(value.selective),
+            value
+                .target
+                .map_or(Sexp::Nil, |s| encode_symbol(s, interner)),
+        ],
+    ))
+}
+
+/// Decode an import declaration into the destination symbol table.
+///
+/// # Errors
+/// Rejects malformed nodes and invalid definition identities.
+pub fn decode_hir_import(
+    value: &Sexp,
+    interner: &mut Interner,
+) -> Result<radix_hir::HirImport, HirArtifactError> {
+    use radix_syntax::Visibility;
+    let a = children(value, "import", 5)?;
+    let path = decode_symbol(&a[0], interner)?;
+    let visibility = match index_tag(&a[1])? {
+        ("private", []) => Visibility::Private,
+        ("public", []) => Visibility::Public,
+        _ => return Err(invalid("unexpected visibility tag or arity")),
+    };
+    let (tag, items) = index_tag(&a[2])?;
+    if tag != "items" {
+        return Err(invalid("expected import items"));
+    }
+    let items = items
+        .iter()
+        .map(|item| {
+            let a = children(item, "import-item", 3)?;
+            Ok(radix_hir::HirImportItem {
+                def_id: decode_def_id(&a[0])?,
+                name: decode_symbol(&a[1], interner)?,
+                alias: if matches!(a[2], Sexp::Nil) {
+                    None
+                } else {
+                    Some(decode_symbol(&a[2], interner)?)
+                },
+            })
+        })
+        .collect::<Result<_, HirArtifactError>>()?;
+    let selective = match a[3] {
+        Sexp::Bool(b) => b,
+        _ => return Err(invalid("expected selective boolean")),
+    };
+    let target = if matches!(a[4], Sexp::Nil) {
+        None
+    } else {
+        Some(decode_symbol(&a[4], interner)?)
+    };
+    Ok(radix_hir::HirImport {
+        path,
+        visibility,
+        items,
+        selective,
+        target,
+    })
+}
