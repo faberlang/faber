@@ -96,6 +96,8 @@ pub(super) struct Module<'a> {
     methods: FxHashMap<(DefId, Symbol), DefId>,
     /// Every top-level function in this module, for transitive host-callable purity checks.
     all_functions: FxHashMap<DefId, &'a HirFunction>,
+    /// Generated companion identity to its local primal for conservative effect analysis.
+    pub(super) companions: FxHashMap<DefId, DefId>,
     /// Every struct instance method in this module with its owning struct DefId.
     all_struct_methods: FxHashMap<DefId, (&'a HirFunction, DefId)>,
     /// Optional resolver from the same analysis, used to classify imports and builtins.
@@ -238,6 +240,7 @@ impl<'a> Module<'a> {
             helpers,
             methods,
             all_functions,
+            companions: FxHashMap::default(),
             all_struct_methods,
             resolver,
             constants,
@@ -1331,8 +1334,9 @@ impl CarriedPurity<'_, '_> {
             return;
         }
         if let HirExpressionKind::Path(def_id) = &callee.kind {
-            if let Some(func) = self.module.all_functions.get(def_id) {
-                self.check_local_callable(*def_id, func, None, args, span);
+            let primal = self.module.companions.get(def_id).unwrap_or(def_id);
+            if let Some(func) = self.module.all_functions.get(primal) {
+                self.check_local_callable(*primal, func, None, args, span);
                 return;
             }
             if self.owned.contains(def_id) {
@@ -1693,9 +1697,15 @@ fn analyze_callable_effects_inner(
                     if is_foreign_callee(callee.ty, self.ctx.types) {
                         self.set_effect("foreign_call_effect");
                     } else if let HirExpressionKind::Path(callee_def) = &callee.kind {
-                        if let Some(nested_func) = self.ctx.module.all_functions.get(callee_def) {
+                        let primal = self
+                            .ctx
+                            .module
+                            .companions
+                            .get(callee_def)
+                            .unwrap_or(callee_def);
+                        if let Some(nested_func) = self.ctx.module.all_functions.get(primal) {
                             let nested = analyze_callable_effects_inner(
-                                *callee_def,
+                                *primal,
                                 nested_func,
                                 None,
                                 self.ctx,

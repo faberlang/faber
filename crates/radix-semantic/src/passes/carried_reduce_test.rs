@@ -1125,3 +1125,80 @@ main { }
 ",
     );
 }
+
+#[test]
+fn carried_reduce_checks_backward_companion_primal_effects() {
+    assert_ok_en(
+        r#"
+@ radix { lane = "air" }
+@ radix backward "loss_backward"
+fn loss(tf32[2] x) → f32 {
+    return x.sum()
+}
+fn nil() → void { pass }
+fn helper(tf32[2] x) → tf32[2] {
+    let _ gradients ← loss_backward(x, nil(), 1.0)
+    return gradients[0]
+}
+fn fold(tf32[2] x) → tf32[2] {
+    return reduce exclusive 2 carry x as state let i {
+        return helper(state)
+    }
+}
+fn direct(tf32[2] x) → tf32[2] {
+    return reduce exclusive 2 carry x as state let i {
+        let _ gradients ← loss_backward(state, nil(), 1.0)
+        return gradients[0]
+    }
+}
+"#,
+    );
+    assert_code_id_en(
+        r#"
+@ radix { lane = "air" }
+@ radix backward "bad_backward"
+fn bad(tf32[2] x) → f32 {
+    print 1
+    return x.sum()
+}
+fn nil() → void { pass }
+fn fold(tf32[2] x) → tf32[2] {
+    return reduce exclusive 2 carry x as state let i {
+        let _ gradients ← bad_backward(state, nil(), 1.0)
+        return gradients[0]
+    }
+}
+"#,
+        "SEM010",
+        DiagnosticId::ReductionBodyEffect,
+    );
+    assert_code_id_en(
+        r#"
+fn fake_backward(int x) → int {
+    print x
+    return x
+}
+fn fold() → int {
+    return reduce exclusive 2 carry 0 as state let i {
+        return fake_backward(state)
+    }
+}
+"#,
+        "SEM010",
+        DiagnosticId::ReductionBodyEffect,
+    );
+}
+
+#[test]
+fn carried_record_backward_corpus_typechecks() {
+    let case =
+        include_str!("../../../../corpus/behavior/reduction/carried-record-backward/main.fab");
+    let source = case
+        .split("+++ faber\n")
+        .nth(1)
+        .unwrap()
+        .split("+++ text stdout")
+        .next()
+        .unwrap();
+    assert_ok_en(source);
+}

@@ -3052,7 +3052,7 @@ pub(crate) fn check(
     interner: &Interner,
     target: Target,
 ) -> Vec<SemanticError> {
-    check_with_resolver(hir, types, interner, target, None)
+    check_with_resolver(hir, types, interner, target, None, None)
 }
 
 /// Refuse nested groups before dependence analysis, including loop sources and helpers.
@@ -3094,13 +3094,21 @@ pub(crate) fn check_with_resolver(
     interner: &Interner,
     target: Target,
     resolver: Option<&crate::scope::Resolver>,
+    lanes: Option<&crate::RadixLaneMetadata>,
 ) -> Vec<SemanticError> {
     let mut nested_groups = NestedGroups::default();
     nested_groups.visit_program(hir);
     if !nested_groups.errors.is_empty() {
         return nested_groups.errors;
     }
-    let module = Module::build_with_resolver(hir, types, interner, resolver);
+    let mut module = Module::build_with_resolver(hir, types, interner, resolver);
+    if let Some(lanes) = lanes {
+        module.companions.extend(
+            lanes
+                .iter_backward()
+                .map(|(primal, backward)| (backward.companion_def_id, primal)),
+        );
+    }
     let mut scopes = Scopes {
         module: &module,
         types,

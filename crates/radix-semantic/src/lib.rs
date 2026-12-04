@@ -1099,6 +1099,7 @@ pub fn analyze_with_cli(
             interner,
             config.target,
             Some(&resolver),
+            Some(&radix_lanes),
         ));
     }
     // Module constant evaluation needs finished types and must replace
