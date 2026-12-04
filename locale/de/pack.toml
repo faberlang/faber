@@ -8257,3 +8257,20 @@ help = "entferne die Koordinatenklausel"
 [diagnostics.E1845]
 message = "Feldabbildung unterstützt noch keine Umwandlung des Ergebnistyps"
 help = "entferne die Umwandlung des Ergebnistyps"
+
+
+[diagnostics.E1846]
+message = "Das Tensorfenster benötigt eine statische Form"
+help = "Verwende eine statisch bekannte Form"
+
+[diagnostics.E1847]
+message = "Das Tensorfenster wird auf diesem Ziel nicht unterstützt"
+help = "Verwende ein unterstütztes Ziel"
+
+[diagnostics.E1848]
+message = "Tensorfenster können noch nicht als Werte übersetzt werden"
+help = "Vermeide das Fenster als Wert"
+
+[diagnostics.E1849]
+message = "Tensorfenster können noch nicht als Kopierziel übersetzt werden"
+help = "Kopiere stattdessen in einen ganzen Tensor"

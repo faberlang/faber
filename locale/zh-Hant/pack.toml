@@ -8291,3 +8291,20 @@ help = "移除座標子句"
 [diagnostics.E1845]
 message = "欄位映射暫不支援結果型別轉換"
 help = "移除結果型別轉換"
+
+
+[diagnostics.E1846]
+message = "張量視窗需要靜態形狀"
+help = "使用靜態已知的形狀"
+
+[diagnostics.E1847]
+message = "此目標不支援張量視窗"
+help = "使用受支援的目標"
+
+[diagnostics.E1848]
+message = "尚不能將張量視窗降低為值"
+help = "避免將視窗用作值"
+
+[diagnostics.E1849]
+message = "尚不能將張量視窗降低為複製目標"
+help = "請複製到整個張量"

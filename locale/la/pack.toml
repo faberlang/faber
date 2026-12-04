@@ -8099,3 +8099,20 @@ help = "clausulam indicum remove"
 [diagnostics.E1845]
 message = "mapa agrorum nondum conversionem generis exitus admittit"
 help = "conversionem generis exitus remove"
+
+
+[diagnostics.E1846]
+message = "fenestra tensoris formam staticam requirit"
+help = "forma statice nota utere"
+
+[diagnostics.E1847]
+message = "fenestra tensoris in hoc scopo non sustinetur"
+help = "scopo sustento utere"
+
+[diagnostics.E1848]
+message = "fenestra tensoris nondum ut valor demitti potest"
+help = "fenestram ut valorem vitare"
+
+[diagnostics.E1849]
+message = "fenestra tensoris nondum ut destinatio copiae demitti potest"
+help = "in tensorem integrum copia"

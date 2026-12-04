@@ -823,6 +823,10 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
         value: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
+        if self.is_tensor_window(target) {
+            self.refuse_tensor_window(target.span, true);
+            return None;
+        }
         // Keep the destination before the source in evaluation order. Reusing its
         // storage is the point of this operation; assigning a new tensor would rebind it.
         // The vacuum runtime-call helper returns unit rather than a value destination.

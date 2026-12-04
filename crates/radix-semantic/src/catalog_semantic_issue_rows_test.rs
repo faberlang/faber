@@ -871,3 +871,22 @@ fn verte_source_not_constructor_has_catalog_and_locale_rows() {
         );
     }
 }
+
+#[test]
+fn tensor_window_semantic_ids_have_help() {
+    for (id, expected) in [
+        (
+            DiagnosticId::TensorSliceViewRequiresStaticShape,
+            "use a statically known shape",
+        ),
+        (
+            DiagnosticId::TensorSliceViewTargetUnsupported,
+            "use a supported target",
+        ),
+    ] {
+        assert_eq!(
+            super::semantic_help_for_id(Some(id), SemanticErrorKind::LoweringError, &[]).as_deref(),
+            Some(expected)
+        );
+    }
+}

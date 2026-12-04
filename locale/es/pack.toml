@@ -8257,3 +8257,20 @@ help = "elimina la cláusula de coordenadas"
 [diagnostics.E1845]
 message = "el mapeo de campos aún no admite conversión del tipo de resultado"
 help = "elimina la conversión del tipo de resultado"
+
+
+[diagnostics.E1846]
+message = "La ventana del tensor requiere una forma estática"
+help = "Usa una forma conocida estáticamente"
+
+[diagnostics.E1847]
+message = "La ventana del tensor no se admite en este destino"
+help = "Usa un destino compatible"
+
+[diagnostics.E1848]
+message = "Las ventanas de tensor aún no se pueden bajar como valores"
+help = "Evita usar la ventana como valor"
+
+[diagnostics.E1849]
+message = "Las ventanas de tensor aún no se pueden bajar como destino de copia"
+help = "Copia en un tensor completo"

@@ -51,6 +51,52 @@ pub(super) struct DeviceSliceView {
 }
 
 impl FunctionBuilder<'_> {
+    /// Recognize only the contiguous tensor-window forms, not slot or range slices.
+    pub(super) fn is_tensor_window(&self, expr: &HirExpression) -> bool {
+        let is_tensor = |ty: Option<TypeId>| {
+            ty.is_some_and(|ty| matches!(self.normalized_type(self.types.peel_access_marker(ty).1), Type::Tensor(..)))
+        };
+        match &expr.kind {
+            HirExpressionKind::Index(object, index) => {
+                is_tensor(object.ty)
+                    && is_tensor(expr.ty)
+                    && !matches!(index.kind, HirExpressionKind::Range { .. } | HirExpressionKind::Array(..))
+                    && !index.ty.is_some_and(|ty| {
+                        matches!(
+                            self.normalized_type(self.types.peel_access_marker(ty).1),
+                            Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. } | Type::Range(..)
+                        )
+                    })
+            }
+            HirExpressionKind::MethodCall(receiver, method, _, args, _) if is_tensor(receiver.ty) => {
+                let Some(name) = self.resolve_method_name(*method) else {
+                    return false;
+                };
+                let Some(ty) = receiver.ty else {
+                    return false;
+                };
+                let payload = self.types.get(self.method_receiver_payload_id(ty));
+                radix_intrinsics::lookup_method_for_type(payload, name, args.len()).is_some_and(|entry| {
+                    matches!(entry.mir_kind, radix_intrinsics::IntrinsicMirKind::TensorSliceView)
+                        || (radix_intrinsics::IntrinsicId::from_canonical_key(entry.faber_name)
+                            == Some(radix_intrinsics::IntrinsicId::View)
+                            && args.is_empty())
+                })
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn refuse_tensor_window(&mut self, span: Span, destination: bool) {
+        let error = if self.device.role == Some(MirDeviceRole::Kernel) || self.is_device_lowering() {
+            MirError::unsupported(span, "kernel tensor slice used as a value")
+        } else if destination {
+            MirError::not_yet(span, "tensor slice window as a copy into target")
+        } else {
+            MirError::not_yet(span, "tensor slice window used as a value")
+        };
+        self.errors.push(error);
+    }
     /// Lower a field read, preserving a projected place for ordinary record fields.
     ///
     /// `name` uses the builder's interner and `expr` is the complete access, supplying its result
@@ -181,6 +227,10 @@ impl FunctionBuilder<'_> {
         if self.is_device_lowering() && object_is_coordinate && tensor_bracket_index_has_range(index) {
             self.errors
                 .push(MirError::unsupported(index.span, "kernel tensor slice used as a value"));
+            return None;
+        }
+        if self.is_tensor_window(expr) {
+            self.refuse_tensor_window(expr.span, false);
             return None;
         }
         // Host coordinate brackets share the `TensorGet` runtime route with `accipe`. Tensor bases
@@ -1725,3 +1775,7 @@ fn tensor_bracket_index_has_range(index: &HirExpression) -> bool {
         _ => false,
     }
 }
+
+#[cfg(test)]
+#[path = "window_guard_test.rs"]
+mod window_guard_test;

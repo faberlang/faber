@@ -8257,3 +8257,20 @@ help = "supprimez la clause de coordonnées"
 [diagnostics.E1845]
 message = "le map de champs ne prend pas encore en charge la conversion du type de résultat"
 help = "supprimez la conversion du type de résultat"
+
+
+[diagnostics.E1846]
+message = "La fenêtre du tenseur exige une forme statique"
+help = "Utilisez une forme connue statiquement"
+
+[diagnostics.E1847]
+message = "La fenêtre du tenseur est incompatible avec cette cible"
+help = "Utilisez une cible compatible"
+
+[diagnostics.E1848]
+message = "Les fenêtres de tenseur ne peuvent pas encore être abaissées comme valeurs"
+help = "Évitez de prendre la fenêtre comme valeur"
+
+[diagnostics.E1849]
+message = "Les fenêtres de tenseur ne peuvent pas encore être des destinations de copie"
+help = "Copiez plutôt dans un tenseur entier"

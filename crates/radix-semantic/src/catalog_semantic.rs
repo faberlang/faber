@@ -428,6 +428,12 @@ pub fn semantic_help_for_id(
         return semantic_help(kind, args);
     }
     let issue = match id {
+        Some(radix_diagnostics::DiagnosticId::TensorSliceViewRequiresStaticShape) => {
+            Some("tensor_slice_view_requires_static_shape")
+        }
+        Some(radix_diagnostics::DiagnosticId::TensorSliceViewTargetUnsupported) => {
+            Some("tensor_slice_view_target_unsupported")
+        }
         Some(radix_diagnostics::DiagnosticId::ConversionViaBitsRetired) => {
             Some("conversio_via_bits_retired")
         }
@@ -707,6 +713,8 @@ fn semantic_not_callable_help(args: &[DiagnosticArg]) -> Option<String> {
 /// Other or missing issues return `None`; this helper does not substitute per-code default help.
 fn semantic_lowering_issue_help(args: &[DiagnosticArg]) -> Option<String> {
     match arg_value(args, "issue")? {
+        "tensor_slice_view_requires_static_shape" => Some("use a statically known shape".to_owned()),
+        "tensor_slice_view_target_unsupported" => Some("use a supported target".to_owned()),
         "policy_hole_requires_via" => Some("write `via _` for an inferred policy".to_owned()),
         "policy_hole_in_signature" => Some(
             "declare a policy parameter such as `<via P>` and use `via P` in the signature"

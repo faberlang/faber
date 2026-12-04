@@ -429,3 +429,46 @@ fn assoc_size_supply_invalid_round_trips_through_registry() {
     assert_eq!(lookup_by_code("E1839").map(|entry| entry.id), Some(id));
     assert_eq!(id.severity(), Severity::Error);
 }
+
+#[test]
+fn tensor_window_registry_and_envelope_refinement() {
+    for (id, code) in [
+        (DiagnosticId::TensorSliceViewRequiresStaticShape, "E1846"),
+        (DiagnosticId::TensorSliceViewTargetUnsupported, "E1847"),
+        (
+            DiagnosticId::UnsupportedMirLoweringTensorSliceWindowUsedAsAValueNotYet,
+            "E1848",
+        ),
+        (
+            DiagnosticId::UnsupportedMirLoweringTensorSliceWindowAsACopyIntoTargetNotYet,
+            "E1849",
+        ),
+        (
+            DiagnosticId::TensorSliceViewLoweringUnsupportedNotYet,
+            "E1289",
+        ),
+    ] {
+        assert_eq!(lookup_by_code(code).map(|entry| entry.id), Some(id));
+        assert_eq!(id.code(), code);
+    }
+    for (issue, id) in [
+        (
+            "unsupported_mir_lowering_tensor_slice_window_used_as_a_value_not_yet",
+            DiagnosticId::UnsupportedMirLoweringTensorSliceWindowUsedAsAValueNotYet,
+        ),
+        (
+            "unsupported_mir_lowering_tensor_slice_window_as_a_copy_into_target_not_yet",
+            DiagnosticId::UnsupportedMirLoweringTensorSliceWindowAsACopyIntoTargetNotYet,
+        ),
+    ] {
+        for envelope in [
+            DiagnosticId::PackageBuildFailed,
+            DiagnosticId::CodegenSourceReemissionFailed,
+        ] {
+            let diagnostic =
+                Diagnostic::from_id_bridged_with_message(envelope, "MIR lowering failed")
+                    .with_arg("issue", issue);
+            assert_eq!(diagnostic.diagnostic_id(), Some(id));
+        }
+    }
+}

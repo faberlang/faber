@@ -8291,3 +8291,20 @@ help = "移除坐标子句"
 [diagnostics.E1845]
 message = "字段映射暂不支持结果类型转换"
 help = "移除结果类型转换"
+
+
+[diagnostics.E1846]
+message = "张量窗口需要静态形状"
+help = "使用静态已知的形状"
+
+[diagnostics.E1847]
+message = "此目标不支持张量窗口"
+help = "使用受支持的目标"
+
+[diagnostics.E1848]
+message = "尚不能将张量窗口降低为值"
+help = "避免将窗口用作值"
+
+[diagnostics.E1849]
+message = "尚不能将张量窗口降低为复制目标"
+help = "请复制到整个张量"

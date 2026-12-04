@@ -8291,3 +8291,20 @@ help = "bỏ mệnh đề tọa độ"
 [diagnostics.E1845]
 message = "ánh xạ trường chưa hỗ trợ chuyển đổi kiểu kết quả"
 help = "bỏ chuyển đổi kiểu kết quả"
+
+
+[diagnostics.E1846]
+message = "Cửa sổ tensor yêu cầu hình dạng tĩnh"
+help = "Dùng hình dạng đã biết tĩnh"
+
+[diagnostics.E1847]
+message = "Đích này không hỗ trợ cửa sổ tensor"
+help = "Dùng đích được hỗ trợ"
+
+[diagnostics.E1848]
+message = "Chưa thể hạ cửa sổ tensor thành giá trị"
+help = "Tránh dùng cửa sổ làm giá trị"
+
+[diagnostics.E1849]
+message = "Chưa thể hạ cửa sổ tensor thành đích sao chép"
+help = "Sao chép vào toàn bộ tensor"

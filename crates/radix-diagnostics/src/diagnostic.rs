@@ -1101,6 +1101,12 @@ pub fn diagnostic_identity(code: &str, _args: &[DiagnosticArg]) -> String {
 /// Map a backend codegen envelope reason string to its specific [`DiagnosticId`].
 fn refine_codegen_envelope_reason(reason: &str) -> Option<DiagnosticId> {
     match reason {
+        "unsupported_mir_lowering_tensor_slice_window_used_as_a_value_not_yet" => {
+            Some(DiagnosticId::UnsupportedMirLoweringTensorSliceWindowUsedAsAValueNotYet)
+        }
+        "unsupported_mir_lowering_tensor_slice_window_as_a_copy_into_target_not_yet" => {
+            Some(DiagnosticId::UnsupportedMirLoweringTensorSliceWindowAsACopyIntoTargetNotYet)
+        }
         "c_constant_initialization_cycle" => Some(DiagnosticId::CConstantInitializationCycle),
         "c_reduction_prelude_unsupported_not_yet" => {
             Some(DiagnosticId::CReductionPreludeUnsupportedNotYet)
@@ -1287,6 +1293,14 @@ const PACKAGE_ENVELOPE_REASONS: &[(&str, DiagnosticId)] = &[
     (
         "package_mir_cli_surface_unsupported",
         DiagnosticId::PackageMirCliSurfaceUnsupported,
+    ),
+    (
+        "unsupported_mir_lowering_tensor_slice_window_used_as_a_value_not_yet",
+        DiagnosticId::UnsupportedMirLoweringTensorSliceWindowUsedAsAValueNotYet,
+    ),
+    (
+        "unsupported_mir_lowering_tensor_slice_window_as_a_copy_into_target_not_yet",
+        DiagnosticId::UnsupportedMirLoweringTensorSliceWindowAsACopyIntoTargetNotYet,
     ),
     (
         "unsupported_mir_lowering_kernel_tensor_slice_used_as_a_value",

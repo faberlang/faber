@@ -8417,3 +8417,20 @@ help = "remove the coordinate clause"
 [diagnostics.E1845]
 message = "field map does not support a result type conversion yet"
 help = "remove the result type conversion"
+
+
+[diagnostics.E1846]
+message = "tensor slice view requires a static shape"
+help = "use a statically known shape"
+
+[diagnostics.E1847]
+message = "tensor slice view is unsupported on this target"
+help = "use a supported target"
+
+[diagnostics.E1848]
+message = "tensor slice windows cannot be lowered as values yet"
+help = "avoid using the window as a value"
+
+[diagnostics.E1849]
+message = "tensor slice windows cannot be lowered as copy destinations yet"
+help = "copy into a whole tensor instead"

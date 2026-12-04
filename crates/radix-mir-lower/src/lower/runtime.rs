@@ -858,6 +858,16 @@ impl FunctionBuilder<'_> {
         if let Some(receiver_ty) = receiver.ty {
             let payload = self.types.get(self.method_receiver_payload_id(receiver_ty));
             if let Some(entry) = radix_intrinsics::lookup_method_for_type(payload, &method_name, args.len())
+                && matches!(entry.mir_kind, radix_intrinsics::IntrinsicMirKind::TensorSliceView)
+            {
+                self.refuse_tensor_window(expr.span, false);
+                return None;
+            }
+        }
+
+        if let Some(receiver_ty) = receiver.ty {
+            let payload = self.types.get(self.method_receiver_payload_id(receiver_ty));
+            if let Some(entry) = radix_intrinsics::lookup_method_for_type(payload, &method_name, args.len())
                 && matches!(entry.mir_kind, radix_intrinsics::IntrinsicMirKind::ByteSliceView)
             {
                 return self.lower_byte_view_method(receiver, args, expr);
