@@ -643,6 +643,9 @@ pub fn lower_analyzed_unit(
     ensure_itera_coordinate_array_types(unit.hir, &mut types);
     ensure_enum_iteration_array_types(unit.hir, &mut types);
     ensure_intervallum_iteration_array_types(unit.hir, &mut types);
+    // Direct wide collection windows construct a checked, unit-step runtime index interval.
+    let integer = types.primitive(Primitive::Int);
+    types.intervallum(integer);
     ensure_tensor_bracket_index_array_types(unit.hir, &mut types);
     ensure_runtime_extent_shape_array_type(&mut types);
     ensure_runtime_scalar_parameter_indices(unit.hir, &mut types);

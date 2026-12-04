@@ -210,7 +210,7 @@ impl FunctionBuilder<'_> {
         // type distinguishes the `Index` collection call from a byte-carrier read in the runner.
         if self.is_list_window(object, index) {
             let receiver = self.lower_expr_value(object)?;
-            let range = self.lower_expr_value(index)?;
+            let range = self.lower_window_range(index)?;
             let ty = self.expr_ty(expr)?;
             return Some(self.runtime_call_value(
                 MirIntrinsic::Collection(MirCollectionOp::Index),
@@ -335,7 +335,49 @@ impl FunctionBuilder<'_> {
         if let Some(linear) = self.lower_tensor_view_linear_index(base, base_ty, index) {
             return Some(index_projection(linear.ok()?));
         }
-        Some(index_projection(self.lower_expr_value(index)?))
+        let window = base_ty.is_some_and(|ty| {
+            matches!(
+                self.normalized_type(self.types.peel_access_marker(ty).1),
+                Type::Primitive(Primitive::String | Primitive::Ascii | Primitive::Bytes)
+                    | Type::BoundedString { .. }
+                    | Type::BoundedAscii { .. }
+                    | Type::BoundedBytes { .. }
+            )
+        });
+        let operand = if window {
+            self.lower_window_range(index)?
+        } else {
+            self.lower_expr_value(index)?
+        };
+        Some(index_projection(operand))
+    }
+
+    /// Window endpoints cross the runtime's signed index boundary individually.
+    fn lower_window_range(&mut self, index: &HirExpression) -> Option<MirOperand> {
+        let HirExpressionKind::Range { start, end, step: None, kind, .. } = &index.kind else {
+            return self.lower_expr_value(index);
+        };
+        let integer = self.types.primitive(Primitive::Int);
+        let Type::Range(bound, step) = self.normalized_type(index.ty?) else {
+            return self.lower_expr_value(index);
+        };
+        if self.types.is_assignable(*bound, integer) {
+            return self.lower_expr_value(index);
+        }
+        let range_ty = self.types.find_equal(&Type::Range(integer, *step))?;
+        let mut fields = Vec::new();
+        for endpoint in [start.as_ref(), end.as_ref()] {
+            let source = self.expr_ty(endpoint)?;
+            let value = self.lower_expr_value(endpoint)?;
+            let value = self.convert_operand_to(value, source, integer, endpoint.span);
+            fields.push(MirAggregateItem::Operand(value));
+        }
+        Some(self.construct_temp(
+            MirAggregateKind::Interval { inclusive: matches!(kind, HirRangeKind::Inclusive) },
+            MirAggregateFields::Ordered(fields),
+            MirType::semantic(range_ty),
+            index.span,
+        ))
     }
 
     /// Recognize tensor coordinate-list syntax used by a MIR tensor-view place and lower it to
