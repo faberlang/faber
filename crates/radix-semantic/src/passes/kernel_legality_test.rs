@@ -1232,3 +1232,34 @@ fn kernel_param_int_bare_generic_witnesses_are_refused() {
         );
     }
 }
+
+#[test]
+fn checked_list_windows_in_kernels_follow_recovery_rule() {
+    for call in ["prima(1)", "omissa(1)", "ultima(1)", "sectio(0, 1)"] {
+        let body = format!("sit lista<f32, magnitudo 4> xs ← [x, x]\n    redde xs.{call}[0]");
+        let source =
+            format!("@ nucleum\n@ publica\nfunctio k(f32 x) → f32 ⇥ textus {{\n    {body}\n}}\n");
+        let fixture = analyze_source_la(&source);
+        assert!(fixture.is_ok(), "{call}: {:?}", fixture.diagnostics);
+
+        let unhandled = source.replace(" ⇥ textus", "");
+        let fixture = analyze_source_la(&unhandled);
+        assert!(
+            fixture
+                .diagnostics
+                .iter()
+                .any(|e| e.diagnostic_id == Some(DiagnosticId::FailableCallRequiresHandler)),
+            "{call}: {:?}",
+            fixture.diagnostics
+        );
+
+        let recovered = format!(
+            "@ nucleum\n@ publica\nfunctio k(f32 x) → f32 ⇥ textus {{\n    fac {{\n        {body}\n    }} cape err {{\n        redde x\n    }}\n    redde x\n}}\n"
+        );
+        expect_kernel_error(
+            &recovered,
+            DiagnosticId::KernelRecovery,
+            &[("construct", "cape")],
+        );
+    }
+}
