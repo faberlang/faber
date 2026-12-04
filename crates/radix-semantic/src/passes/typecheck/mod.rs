@@ -2335,3 +2335,7 @@ mod policy_slot_visibility_test;
 #[cfg(test)]
 #[path = "closure_qualifier_widen_test.rs"]
 mod closure_qualifier_widen_test;
+
+#[cfg(test)]
+#[path = "assoc_size_witness_test.rs"]
+mod assoc_size_witness_test;

@@ -2617,10 +2617,11 @@ impl<'a> MirLowerer<'a> {
         builder.signature.declared_return = Some(MirType::semantic(vacuum));
         builder.signature.function_shape_relations = function_shape_relations;
         builder.signature.formal_parameter_offset = formal_parameter_offset;
-        builder.signature.size_params = size_param_names(&callable.type_params);
+        let size_type_params = callable_size_type_params(target);
+        builder.signature.size_params = size_param_names(&size_type_params);
         builder.signature.numeric_params = numeric_param_names(&callable.type_params);
         for binding in function_size_bindings {
-            if let Some(parameter) = callable.type_params.get(binding.parameter as usize)
+            if let Some(parameter) = size_type_params.get(binding.parameter as usize)
                 && parameter.kind == radix_syntax::GenericParamKind::Size
             {
                 builder
@@ -2757,9 +2758,9 @@ impl<'a> MirLowerer<'a> {
         builder.device.kernel_slice_aliases_admitted = config.kernel_slice_aliases_admitted;
         builder.signature.function_shape_relations = function_shape_relations;
         builder.signature.formal_parameter_offset = formal_parameter_offset;
-        builder.signature.size_params = size_param_names(&callable.type_params);
+        let size_type_params = callable_size_type_params(&config.target);
+        builder.signature.size_params = size_param_names(&size_type_params);
         builder.signature.numeric_params = numeric_param_names(&callable.type_params);
-        let size_type_params = &callable.type_params;
         for binding in function_size_bindings {
             if let Some(parameter) = size_type_params.get(binding.parameter as usize)
                 && parameter.kind == radix_syntax::GenericParamKind::Size
@@ -2998,9 +2999,24 @@ impl MirLowerer<'_> {
     }
 }
 
+/// Generic descriptors in the same order as the checker's function-size bindings.
+fn callable_size_type_params<'a>(target: &'a CallableLoweringTarget<'_>) -> Vec<&'a HirTypeParam> {
+    let callable = target.hir_function();
+    let mut params: Vec<_> = callable.type_params.iter().collect();
+    if let CallableLoweringTarget::Method { strukt, .. } = target {
+        params.extend(strukt.type_params.iter().filter(|owner| {
+            !callable
+                .type_params
+                .iter()
+                .any(|param| param.name == owner.name)
+        }));
+    }
+    params
+}
+
 /// Body-visible `magnitudo` parameters, def → name. Value positions carry their compile-time sizes
 /// into MIR; `typus` parameters are never values.
-fn size_param_names(params: &[HirTypeParam]) -> FxHashMap<DefId, Symbol> {
+fn size_param_names(params: &[&HirTypeParam]) -> FxHashMap<DefId, Symbol> {
     params
         .iter()
         .filter(|param| param.kind == radix_syntax::GenericParamKind::Size)
@@ -4061,3 +4077,7 @@ mod rope_policy_op_test;
 #[cfg(test)]
 #[path = "lower/unsupported_probe_test.rs"]
 mod unsupported_probe_test;
+
+#[cfg(test)]
+#[path = "lower/assoc_size_test.rs"]
+mod assoc_size_test;

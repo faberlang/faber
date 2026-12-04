@@ -53,7 +53,9 @@ pub struct ShapeRelation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RuntimeSizeBinding {
     /// Zero-based ordinal in the complete generic descriptor list, including type parameters.
-    /// This selects a size parameter, not a value-argument slot. Producers use `u32::MAX` if
+    /// For function bindings on methods, method descriptors precede unshadowed class
+    /// descriptors. This selects a size parameter, not a value-argument slot.
+    /// Producers use `u32::MAX` if
     /// the descriptor ordinal cannot be represented; that sentinel is not a usable ordinal.
     pub parameter: u32,
     /// Runtime-origin dimension expression in the accompanying type table's index arena.
@@ -110,7 +112,8 @@ pub struct ShapeObligationTable {
     /// Relations checked when a declaration store pins opaque initializer
     /// axes to the annotation's size terms; keyed by initializer expression.
     pub stores: FxHashMap<HirId, Vec<ShapeRelation>>,
-    /// Function-generic size values witnessed by formal tensor/record axes, keyed by function.
+    /// Callable size values witnessed by formal tensor/record axes, keyed by function or method.
+    /// Method ordinals append unshadowed class parameters after method parameters.
     /// The checker retains at most one witness per descriptor ordinal in each vector.
     pub function_size_bindings: FxHashMap<DefId, Vec<RuntimeSizeBinding>>,
     /// `Index` expression IDs whose every component was proven `0 <= i < bound` against

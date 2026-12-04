@@ -64,6 +64,28 @@ impl TypeChecker<'_> {
         let func_name = self.function_display_name(def_id).unwrap_or_default();
         let mut numeric_params = numeric_type_param_families(genus_type_params);
         numeric_params.extend(numeric_type_param_families(&func.type_params));
+        // Keep method-local descriptor ordinals stable for other backends; append
+        // the unshadowed owner descriptors for witnesses of associated supplies.
+        let mut shape_type_params = func.type_params.clone();
+        let has_forwarded_supply = self.access_state.member_owner.is_some_and(|owner| {
+            self.resolver
+                .assoc_size_supplies(owner)
+                .iter()
+                .any(|row| matches!(row.supply, crate::scope::AssocSizeSupply::ParamRef(_)))
+        });
+        if has_forwarded_supply {
+            shape_type_params.extend(
+                genus_type_params
+                    .iter()
+                    .filter(|owner| {
+                        !func
+                            .type_params
+                            .iter()
+                            .any(|param| param.name == owner.name)
+                    })
+                    .cloned(),
+            );
+        }
         let scope_frame = FunctionScopeFrame {
             def_id: Some(def_id),
             generics: GenericParamContext {
@@ -136,7 +158,7 @@ impl TypeChecker<'_> {
                 func.err_ty,
             );
             let ((), inferred) = tc.with_body_frame(frame, |tc| {
-                tc.install_function_shape_sources(&func.type_params, &func.params);
+                tc.install_function_shape_sources(&shape_type_params, &func.params);
                 if let Some(ret) = func.ret_ty {
                     tc.reject_tensor_edge_policy_value_type(ret, radix_lexer::Span::default());
                     tc.validate_applied_policy_args(ret, radix_lexer::Span::default());

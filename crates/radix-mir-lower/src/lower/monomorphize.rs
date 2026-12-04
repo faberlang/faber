@@ -983,6 +983,33 @@ fn apply_function_size_bindings(
     lowerer: &MirLowerer<'_>,
     generic_param_order: &mut FxHashMap<DefId, Vec<OrderedParam>>,
 ) {
+    let mut method_binding_names = FxHashMap::default();
+    for item in &lowerer.unit.hir.items {
+        if let HirItemKind::Struct(strukt) = &item.kind {
+            for method in &strukt.methods {
+                let mut names: Vec<_> = method
+                    .func
+                    .type_params
+                    .iter()
+                    .map(|param| param.name)
+                    .collect();
+                names.extend(
+                    strukt
+                        .type_params
+                        .iter()
+                        .filter(|owner| {
+                            !method
+                                .func
+                                .type_params
+                                .iter()
+                                .any(|param| param.name == owner.name)
+                        })
+                        .map(|param| param.name),
+                );
+                method_binding_names.insert(method.def_id, names);
+            }
+        }
+    }
     for (source, params) in generic_param_order {
         let Some(bindings) = lowerer
             .unit
@@ -993,9 +1020,15 @@ fn apply_function_size_bindings(
             continue;
         };
         for binding in bindings {
-            if let Some(param) = usize::try_from(binding.parameter)
-                .ok()
-                .and_then(|ordinal| params.get_mut(ordinal))
+            let ordinal = usize::try_from(binding.parameter).ok();
+            let param = if let Some(names) = method_binding_names.get(source) {
+                ordinal
+                    .and_then(|index| names.get(index))
+                    .and_then(|name| params.iter_mut().find(|param| param.name == *name))
+            } else {
+                ordinal.and_then(|index| params.get_mut(index))
+            };
+            if let Some(param) = param
                 && param.kind == ParamKind::Magnitudo
             {
                 param.runtime_witness = Some(binding.witness);
@@ -1689,6 +1722,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             parent_shape_bindings,
             parent_policy_bindings,
             explicit_shape_params: &explicit_shape_params,
+            template_params: &template.params,
             authored_params: template.params.len(),
             span: witness.span,
         };
@@ -2035,7 +2069,19 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         input: &CallTypeArgsInput<'_>,
         carrier_sources: &mut Vec<RuntimeCarrierSource>,
     ) -> Option<IndexId> {
-        let concrete = if !shape_input.contains_runtime {
+        let concrete = if shape_input.contains_runtime
+            && input
+                .template_params
+                .iter()
+                .any(|p| applied_type_carries_size(self.types(), p.ty.semantic_id(), param.name))
+            && param
+                .runtime_witness
+                .is_some_and(|w| formal_runtime_witness(self.types(), w))
+        {
+            // An applied argument retains the caller's origin in its type. The
+            // body reads the value through its own formal witness instead.
+            Some(shape_input.bound)
+        } else if !shape_input.contains_runtime {
             resolve_parent_shape_binding(self.types(), shape_input.bound, input.parent_shape_bindings)
         } else if shape_input.explicitly_supplied {
             param.runtime_witness.or_else(|| {
@@ -3903,8 +3949,30 @@ struct CallTypeArgsInput<'a> {
     parent_shape_bindings: &'a MirShapeBindings,
     parent_policy_bindings: &'a MirPolicyBindings,
     explicit_shape_params: &'a FxHashSet<Symbol>,
+    template_params: &'a [MirParam],
     authored_params: usize,
     span: Span,
+}
+
+/// Whether a formal contains this size as an applied class argument. Such an
+/// argument's type retains its caller origin even when a tensor witnesses it.
+fn applied_type_carries_size(types: &TypeTable, ty: TypeId, name: Symbol) -> bool {
+    match types.get(ty) {
+        Type::Applied(_, args) => args.iter().any(|arg| match arg {
+            radix_types::AppliedArg::Size(index) => {
+                matches!(types.get_index(*index), IndexExpr::Param(n) if *n == name)
+            }
+            radix_types::AppliedArg::Type(inner) => applied_type_carries_size(types, *inner, name),
+            radix_types::AppliedArg::Policy(_) => false,
+        }),
+        Type::Alias(_, inner) | Type::Ref(_, inner) | Type::Array(inner) => {
+            applied_type_carries_size(types, *inner, name)
+        }
+        Type::Tuple(items) => items
+            .iter()
+            .any(|inner| applied_type_carries_size(types, *inner, name)),
+        _ => false,
+    }
 }
 
 /// Per-parameter classification computed before resolving a `magnitudo`
