@@ -97,6 +97,7 @@ impl FunctionBuilder<'_> {
             match &value.kind {
                 HirExpressionKind::Path(id) => {
                     *id == binding
+                        || *id == coordinate
                         || scalar_captures.contains(id)
                         || prefix
                             .iter()
@@ -144,6 +145,21 @@ impl FunctionBuilder<'_> {
                                 && matches!(index.kind, HirExpressionKind::Path(id) if id == *coordinate))
                                 || indexed_scalar_value(init, &prefix[..i], *binding, &scalar_captures, *coordinate)
                         }),
+                        HirStatementKind::Expr(expr) => match &expr.kind {
+                            HirExpressionKind::Assign(target, value) => {
+                                matches!(target.kind, HirExpressionKind::Path(id)
+                                    if prefix[..i].iter().any(|s| matches!(&s.kind,
+                                        HirStatementKind::Local(local) if local.def_id == id)))
+                                    && indexed_scalar_value(
+                                        value,
+                                        &prefix[..i],
+                                        *binding,
+                                        &scalar_captures,
+                                        *coordinate,
+                                    )
+                            }
+                            _ => false,
+                        },
                         _ => false,
                     })
                     && matches!(&last.kind, HirStatementKind::Expr(expr)

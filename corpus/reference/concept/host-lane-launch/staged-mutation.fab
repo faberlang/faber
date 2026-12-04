@@ -1,0 +1,38 @@
++++ toml
+term = "host lane staged scalar mutation"
+kind = "concept"
+grammar = ["itera_stmt"]
+locale = "en"
+
++++ faber
+main {
+    let list<float> input ← [1.5, 2.5]
+    let list<float> other ← [3.0, 4.0]
+    mut list<float> output ← [0.0, 0.0]
+
+    for from input at [i] thread lane let value {
+        mut float result ← other[i]
+        result ← result + value
+        output[i] ← result
+    }
+
+    print output[0]
+    print output[1]
+
+    mut list<float> broadcast ← [0.0, 0.0]
+
+    for from input at [i] thread lane let value {
+        mut float result ← other[0]
+        result ← result + value
+        broadcast[i] ← result
+    }
+
+    print broadcast[0]
+    print broadcast[1]
+}
+
++++ text stdout
+4.5
+6.5
+4.5
+5.5
