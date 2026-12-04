@@ -1559,7 +1559,7 @@ impl Parser {
     /// `exspecta(x)`, a member `exspecta.f`, an index `exspecta[i]`, a lone
     /// `exspecta` operand, or the same word continued on a following line. This
     /// lookahead consumes nothing.
-    fn nested_await_refusal(&self) -> Option<ParseError> {
+    pub(super) fn nested_await_refusal(&self) -> Option<ParseError> {
         if !self.check_keyword_ident(TokenKind::Exspecta) {
             return None;
         }
@@ -1609,7 +1609,7 @@ impl Parser {
     /// by the next statement's first token (`return false` then `j ← j + 1`)
     /// reads identically at the token level, so firing across a line break
     /// would reject valid statement sequences.
-    fn operand_starts_same_line(&self) -> bool {
+    pub(super) fn operand_starts_same_line(&self) -> bool {
         let slot = self.non_trivia_indices.partition_point(|&i| i < self.pos);
         let Some(&this_idx) = self.non_trivia_indices.get(slot) else {
             return false;

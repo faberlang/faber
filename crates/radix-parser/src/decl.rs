@@ -574,16 +574,36 @@ impl Parser {
 
         let mut compile_time = false;
         let (init, await_form) = if self.eat(&TokenKind::Assign) {
-            // Value-side marker (`mut T b ← copy a`, `mut T b ← own a`): the
-            // marker names what happens to the initializer, and the binding
-            // gets the exclusive-value type mode. The binding-side spelling
-            // (`mut copy T b ← a`) is retired (PARSE010).
-            if let Some(slot) = ty.as_mut().filter(|slot| slot.mode.is_none())
-                && let Some(mode) = self.parse_value_marker(None)
+            // Reuse the existing await-binding lowering for named declarations.
+            // Destructuring still needs its own awaited-subject emission path.
+            // A spaced `await (promise)` is a prefix; an adjacent `await(...)`
+            // remains a call to the identifier, and a newline ends the binding.
+            if matches!(
+                binding,
+                BindingPattern::Ident(_) | BindingPattern::NameHole(_)
+            ) && (self.nested_await_refusal().is_some()
+                || (self.check_keyword_ident(TokenKind::Exspecta)
+                    && self.peek_at(1).kind == TokenKind::LParen
+                    && self.peek_at(1).span.start > self.peek().span.end
+                    && self.operand_starts_same_line()))
             {
-                slot.mode = Some(mode);
+                self.advance();
+                (
+                    Some(Box::new(self.parse_await_promise()?)),
+                    Some(AwaitBindingForm::Assignment),
+                )
+            } else {
+                // Value-side marker (`mut T b ← copy a`, `mut T b ← own a`): the
+                // marker names what happens to the initializer, and the binding
+                // gets the exclusive-value type mode. The binding-side spelling
+                // (`mut copy T b ← a`) is retired (PARSE010).
+                if let Some(slot) = ty.as_mut().filter(|slot| slot.mode.is_none())
+                    && let Some(mode) = self.parse_value_marker(None)
+                {
+                    slot.mode = Some(mode);
+                }
+                (Some(Box::new(self.parse_expression()?)), None)
             }
-            (Some(Box::new(self.parse_expression()?)), None)
         } else if allow_compile_time && self.check(&TokenKind::Eq) {
             compile_time = true;
             self.parse_compile_time_initializer(mutability, &binding)?

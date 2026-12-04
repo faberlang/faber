@@ -193,3 +193,65 @@ fn newline_separates_identifier_use_from_next_statement() {
         Some(ExprKind::Ident(_))
     ));
 }
+
+#[test]
+fn adjacent_await_call_remains_an_identifier_call() {
+    for source in [
+        "functio f() fiet → vacuum { sit _ x ← exspecta(fut) }",
+        "fn f() async { let _ x ← await(fut) }",
+    ] {
+        let result = if source.starts_with("fn ") {
+            parse_en(source)
+        } else {
+            parse_program_la(source)
+        };
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        let StmtKind::Func(func) = &result.program.as_ref().unwrap().statements[0].kind else {
+            panic!("expected function");
+        };
+        let StmtKind::Var(decl) = &func.body.as_ref().unwrap().statements[0].kind else {
+            panic!("expected binding");
+        };
+        assert!(!decl.is_await());
+        assert!(matches!(
+            decl.init.as_deref().map(|e| &e.kind),
+            Some(ExprKind::Call(_))
+        ));
+    }
+}
+
+#[test]
+fn arrow_await_named_binding_parses_as_await_binding() {
+    for source in [
+        "functio f() fiet → vacuum { sit _ x ← exspecta fut() }",
+        "functio f() fiet → vacuum { varia _ x ← exspecta futures[i] }",
+        "functio f() fiet → vacuum { sit _ x ← exspecta (fut) }",
+        "functio f() fiet → vacuum { varia _ x ← exspecta (futures[i]) }",
+    ] {
+        let result = parse_ok_la(source);
+        let StmtKind::Func(func) = &result.program.as_ref().unwrap().statements[0].kind else {
+            panic!("expected function");
+        };
+        let StmtKind::Var(decl) = &func.body.as_ref().unwrap().statements[0].kind else {
+            panic!("expected binding");
+        };
+        assert!(decl.is_await());
+    }
+    for source in [
+        "fn f() async { let _ x ← await fut() }",
+        "fn f() async { let _ x ← await (fut) }",
+        "fn f() async { mut _ x ← await (futures[i]) }",
+    ] {
+        let result = parse_en(source);
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        let StmtKind::Func(func) = &result.program.as_ref().unwrap().statements[0].kind else {
+            panic!("expected function");
+        };
+        let StmtKind::Var(decl) = &func.body.as_ref().unwrap().statements[0].kind else {
+            panic!("expected binding");
+        };
+        assert!(decl.is_await(), "{source}");
+    }
+    assert_refused_en("fn f() async { let _ x ← await fut() + 1 }");
+    assert_refused_la("functio f() fiet → vacuum { sit textus x ← exemplum exspecta fut() }");
+}
