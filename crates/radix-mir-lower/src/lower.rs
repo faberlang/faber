@@ -4123,5 +4123,9 @@ mod rope_policy_op_test;
 mod unsupported_probe_test;
 
 #[cfg(test)]
+#[path = "lower/record_policy_pipeline_test.rs"]
+mod record_policy_pipeline_test;
+
+#[cfg(test)]
 #[path = "lower/assoc_size_test.rs"]
 mod assoc_size_test;

@@ -27,7 +27,8 @@ impl FunctionBuilder<'_> {
         if implicit.is_some()
             && let Some(folded) = self.fold_word_store_constant(source, target)
         {
-            return Some(folded);
+            // A bare integer constant loses the policy type at aggregate validation.
+            return Some(self.assign_temp(MirValueKind::Operand(folded), MirType::semantic(target), expr.span));
         }
         let source_ty = MirType::semantic(
             self.types
