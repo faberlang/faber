@@ -650,3 +650,22 @@ pub use libraries::{decode_libraries, encode_libraries};
 #[cfg(test)]
 #[path = "sexp_libraries_test.rs"]
 mod libraries_test;
+
+mod metadata;
+pub use metadata::{
+    decode_deprecations, decode_display_tokens, encode_deprecations, encode_display_tokens,
+};
+
+#[cfg(test)]
+#[path = "sexp_metadata_test.rs"]
+mod metadata_test;
+
+mod calls;
+pub use calls::{decode_resolved_generic_calls, encode_resolved_generic_calls};
+
+#[cfg(test)]
+#[path = "sexp_calls_test.rs"]
+mod calls_test;
+
+mod gpu;
+pub use gpu::{decode_gpu_builtins, encode_gpu_builtins};
