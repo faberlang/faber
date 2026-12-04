@@ -992,107 +992,7 @@ pub(super) fn check_intrinsic_method_call(
         checker.typecheck_call_arg_exprs(args);
         return Some(checker.error_type);
     }
-    if matches!(
-        IntrinsicId::from_canonical_key(entry.faber_name),
-        Some(IntrinsicId::Rope)
-            | Some(IntrinsicId::Softmax)
-            | Some(IntrinsicId::Scatter)
-            | Some(IntrinsicId::Attention)
-    ) && reject_tensor_policy_args(checker, entry, explicit_type_args, args, span)
-    {
-        return Some(checker.error_type);
-    }
-    // Only a resolved scatter row owns these reduction policy identities. Keep
-    // the authored word until admission above, then install its canonical AIR carrier.
-    if entry.faber_name == "scatter"
-        && let Some(interner) = checker.interner
-    {
-        for ty in explicit_type_args.iter_mut() {
-            if let Type::Param(sym) = checker.types.get(*ty)
-                && let Some(word) = radix_types::parse_explicit_policy(interner.resolve(*sym))
-                && !interner
-                    .lookup(word)
-                    .is_some_and(|operand| checker.is_policy_param_symbol(operand))
-                && let Some(canonical) = crate::lower::policy_domain::canonical_builtin_policy_word(
-                    word,
-                    checker.config.locale_pack,
-                )
-                && let Some(marked) =
-                    interner.lookup(&radix_types::spell_explicit_policy(canonical))
-            {
-                *ty = checker.types.intern(Type::Param(marked));
-            }
-        }
-    }
-    if matches!(entry.receiver, IntrinsicReceiver::List)
-        && matches!(
-            IntrinsicId::from_canonical_key(entry.faber_name),
-            Some(IntrinsicId::Sort) | Some(IntrinsicId::Sorted)
-        )
-        && reject_sort_policy_args(checker, entry, explicit_type_args, args, span)
-    {
-        return Some(checker.error_type);
-    }
-    // Scatter's value arguments need structural ID checking rather than generic
-    // signature assignment, but its explicit argument must still have via sort.
-    if entry.faber_name == "scatter"
-        && let Some(&ty) = explicit_type_args.first()
-    {
-        let is_hole = match checker.types.get(ty) {
-            Type::Param(symbol) => checker.interner.is_some_and(|interner| {
-                radix_types::parse_explicit_policy(interner.resolve(*symbol)) == Some("_")
-            }),
-            _ => false,
-        };
-        // No scatter operand or result carries the policy, so this hole cannot
-        // acquire a witness from the call signature.
-        if is_hole {
-            checker
-                .invalid_operand_types(radix_diagnostics::DiagnosticId::PolicyHoleUnsolved, span);
-            checker.typecheck_call_arg_exprs(args);
-            return Some(checker.error_type);
-        }
-        let is_policy = match checker.types.get(ty) {
-            Type::Param(symbol) => checker.interner.is_some_and(|interner| {
-                radix_types::parse_explicit_policy(interner.resolve(*symbol)).is_some()
-            }),
-            _ => false,
-        };
-        if !is_policy {
-            checker.invalid_operand_types_with_args(
-                radix_diagnostics::DiagnosticId::GenericTypeArgSort,
-                span,
-                &[
-                    ("param", "policy".to_owned()),
-                    ("expected", "a policy argument".to_owned()),
-                ],
-            );
-            checker.typecheck_call_arg_exprs(args);
-            return Some(checker.error_type);
-        }
-    }
-    if entry.generic.is_empty() && !explicit_type_args.is_empty() {
-        checker.invalid_operand_types(
-            radix_diagnostics::DiagnosticId::IntrinsicMethodTypeArgs,
-            span,
-        );
-        checker.typecheck_call_arg_exprs(args);
-        return Some(checker.error_type);
-    }
-    if !entry.generic.is_empty()
-        && reject_catalog_arity(
-            checker,
-            entry.generic,
-            entry.arg_count,
-            entry.missing_generic_issue,
-            entry.excess_generic_issue,
-            entry.value_arity_issue,
-            None,
-            explicit_type_args,
-            args,
-            span,
-        )
-    {
+    if !validate_intrinsic_method_generics(checker, entry, explicit_type_args, args, span) {
         return Some(checker.error_type);
     }
     if IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Dot4) {
@@ -1596,6 +1496,121 @@ pub(super) fn check_intrinsic_method_call(
             }),
         ),
     }
+}
+
+/// Validate catalog policy and generic arguments before specialized dispatch.
+/// A rejection has already visited value arguments where the original gate requires it.
+fn validate_intrinsic_method_generics(
+    checker: &mut TypeChecker<'_>,
+    entry: &MethodIntrinsic,
+    explicit_type_args: &mut [TypeId],
+    args: &mut [HirCallArg],
+    span: radix_lexer::Span,
+) -> bool {
+    if matches!(
+        IntrinsicId::from_canonical_key(entry.faber_name),
+        Some(IntrinsicId::Rope)
+            | Some(IntrinsicId::Softmax)
+            | Some(IntrinsicId::Scatter)
+            | Some(IntrinsicId::Attention)
+    ) && reject_tensor_policy_args(checker, entry, explicit_type_args, args, span)
+    {
+        return false;
+    }
+    // Only a resolved scatter row owns these reduction policy identities. Keep
+    // the authored word until admission above, then install its canonical AIR carrier.
+    if entry.faber_name == "scatter"
+        && let Some(interner) = checker.interner
+    {
+        for ty in explicit_type_args.iter_mut() {
+            if let Type::Param(sym) = checker.types.get(*ty)
+                && let Some(word) = radix_types::parse_explicit_policy(interner.resolve(*sym))
+                && !interner
+                    .lookup(word)
+                    .is_some_and(|operand| checker.is_policy_param_symbol(operand))
+                && let Some(canonical) = crate::lower::policy_domain::canonical_builtin_policy_word(
+                    word,
+                    checker.config.locale_pack,
+                )
+                && let Some(marked) =
+                    interner.lookup(&radix_types::spell_explicit_policy(canonical))
+            {
+                *ty = checker.types.intern(Type::Param(marked));
+            }
+        }
+    }
+    if matches!(entry.receiver, IntrinsicReceiver::List)
+        && matches!(
+            IntrinsicId::from_canonical_key(entry.faber_name),
+            Some(IntrinsicId::Sort) | Some(IntrinsicId::Sorted)
+        )
+        && reject_sort_policy_args(checker, entry, explicit_type_args, args, span)
+    {
+        return false;
+    }
+    // Scatter's value arguments need structural ID checking rather than generic
+    // signature assignment, but its explicit argument must still have via sort.
+    if entry.faber_name == "scatter"
+        && let Some(&ty) = explicit_type_args.first()
+    {
+        let is_hole = match checker.types.get(ty) {
+            Type::Param(symbol) => checker.interner.is_some_and(|interner| {
+                radix_types::parse_explicit_policy(interner.resolve(*symbol)) == Some("_")
+            }),
+            _ => false,
+        };
+        // No scatter operand or result carries the policy, so this hole cannot
+        // acquire a witness from the call signature.
+        if is_hole {
+            checker
+                .invalid_operand_types(radix_diagnostics::DiagnosticId::PolicyHoleUnsolved, span);
+            checker.typecheck_call_arg_exprs(args);
+            return false;
+        }
+        let is_policy = match checker.types.get(ty) {
+            Type::Param(symbol) => checker.interner.is_some_and(|interner| {
+                radix_types::parse_explicit_policy(interner.resolve(*symbol)).is_some()
+            }),
+            _ => false,
+        };
+        if !is_policy {
+            checker.invalid_operand_types_with_args(
+                radix_diagnostics::DiagnosticId::GenericTypeArgSort,
+                span,
+                &[
+                    ("param", "policy".to_owned()),
+                    ("expected", "a policy argument".to_owned()),
+                ],
+            );
+            checker.typecheck_call_arg_exprs(args);
+            return false;
+        }
+    }
+    if entry.generic.is_empty() && !explicit_type_args.is_empty() {
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::IntrinsicMethodTypeArgs,
+            span,
+        );
+        checker.typecheck_call_arg_exprs(args);
+        return false;
+    }
+    if !entry.generic.is_empty()
+        && reject_catalog_arity(
+            checker,
+            entry.generic,
+            entry.arg_count,
+            entry.missing_generic_issue,
+            entry.excess_generic_issue,
+            entry.value_arity_issue,
+            None,
+            explicit_type_args,
+            args,
+            span,
+        )
+    {
+        return false;
+    }
+    true
 }
 
 /// Check a plain scalar `maximus`/`minimus` call at arithmetic's width join.
@@ -4414,3 +4429,7 @@ mod attention_policy_tests;
 #[cfg(test)]
 #[path = "intrinsic_lifecycle_test.rs"]
 mod intrinsic_lifecycle_tests;
+
+#[cfg(test)]
+#[path = "intrinsics_test.rs"]
+mod intrinsic_method_tests;
