@@ -1304,6 +1304,13 @@ fn bounded_value_reference_exemplars_have_expected_semantics() {
     let cases = [
         (
             include_str!(
+                "../../../../corpus/reference/reject/bounded-buffer-closure-capture/stack-parameter-capture-en.fab"
+            ),
+            false,
+            Some(DiagnosticId::BoundedBufferCapture),
+        ),
+        (
+            include_str!(
                 "../../../../corpus/reference/reject/bounded-buffer-closure-capture/queue-parameter-capture-en.fab"
             ),
             false,
