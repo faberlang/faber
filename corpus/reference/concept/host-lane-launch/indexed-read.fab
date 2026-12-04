@@ -1,0 +1,35 @@
++++ toml
+term = "host lane indexed reads"
+kind = "concept"
+grammar = ["itera_stmt"]
+locale = "en"
+
++++ faber
+main {
+    let list<int> input ← [2, 4, 6]
+    let list<int> other ← [7, 8, 9]
+    mut list<int> output ← [0, 0, 0]
+
+    for from input at [i] thread lane let value {
+        output[i] ← other[i]
+    }
+
+    print output[0]
+    print output[1]
+    print output[2]
+
+    mut list<int> sequential ← [0, 0, 0]
+
+    for from input at [i] thread lane let value {
+        sequential[i] ← value
+        sequential[i] ← other[i]
+    }
+
+    print sequential[2]
+}
+
++++ text stdout
+7
+8
+9
+9

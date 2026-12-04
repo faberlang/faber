@@ -63,9 +63,26 @@ impl FunctionBuilder<'_> {
         excluded.insert(*coordinate);
         excluded.insert(source);
         let captures = self.collect_block_captures(excluded, body);
-        // The launch snapshots shared captures. An alias of the written root could
-        // otherwise observe a stale collection on a later lane. Until storage
-        // disjointness is known, only the implicit per-lane source read is safe.
+        // A single indexed copy reads before its only write. The semantic lane
+        // independence check has already ruled out cross-lane aliasing.
+        let indexed_copy = match (body.statements.as_slice(), body.expr.as_deref()) {
+            ([statement], None) => match &statement.kind {
+                HirStatementKind::Expr(expr) => match &expr.kind {
+                    HirExpressionKind::Assign(_, value) => match &value.kind {
+                        HirExpressionKind::Index(object, index) => {
+                            matches!(object.kind, HirExpressionKind::Path(_))
+                                && matches!(index.kind, HirExpressionKind::Path(id) if id == *coordinate)
+                        }
+                        _ => false,
+                    },
+                    _ => false,
+                },
+                _ => false,
+            },
+            _ => false,
+        };
+        // Other bodies may observe a stale snapshot through an alias of the
+        // written root, so retain the ordinary loop for those reads.
         struct ReadsSource {
             source: DefId,
             found: bool,
@@ -81,17 +98,19 @@ impl FunctionBuilder<'_> {
         if source != written_root {
             let mut reads = ReadsSource { source, found: false };
             reads.visit_block(body);
-            if reads.found {
+            if reads.found && !indexed_copy {
                 return None;
             }
         }
-        if captures.iter().any(|capture| {
-            capture.source != written_root
-                && matches!(
-                    self.normalized_type(capture.ty.semantic_id()),
-                    Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. } | Type::Tensor(..)
-                )
-        }) {
+        if !indexed_copy
+            && captures.iter().any(|capture| {
+                capture.source != written_root
+                    && matches!(
+                        self.normalized_type(capture.ty.semantic_id()),
+                        Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. } | Type::Tensor(..)
+                    )
+            })
+        {
             return None;
         }
         if captures

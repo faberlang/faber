@@ -29,13 +29,14 @@ fn host_lane_list_map_extracts_body_and_refused_loop_stays_sequential() {
                 _ => None,
             })
             .collect();
-        assert_eq!(launches.len(), 4, "{}", dump_program(program));
+        assert_eq!(launches.len(), 5, "{}", dump_program(program));
         use radix_mir::MirHostLaneCaptureMode::{MutRef, Ref};
         let expected = [
             vec![Ref, MutRef],
             vec![Ref, MutRef, Ref],
             vec![Ref, Ref, MutRef],
             vec![MutRef],
+            vec![Ref, MutRef],
         ];
         assert_eq!(launches[2].0.min_parallel_lanes, 2);
         for ((launch, call), modes) in launches.iter().zip(expected) {
@@ -103,5 +104,37 @@ fn host_lane_tensor_map_extracts_and_refused_tensor_stays_sequential() {
             dump.contains("runtime collection tensor_get"),
             "refused f32 tensor remains sequential: {dump}"
         );
+    });
+}
+
+#[test]
+fn host_lane_indexed_read_extracts_only_single_copy() {
+    let source = include_str!("../../../../corpus/reference/concept/host-lane-launch/indexed-read.fab");
+    let body = source
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("\n+++ ")
+        .unwrap()
+        .0;
+    with_lowered_case_mode_and_interner(body, "en", false, true, |validated, interner| {
+        radix_mir_clif::emit_object(validated, interner).expect("CLIF emits indexed host lane reads");
+        let program = validated.program();
+        let launches: Vec<_> = program
+            .functions
+            .iter()
+            .flat_map(|f| &f.blocks)
+            .flat_map(|b| &b.statements)
+            .filter_map(|s| match &s.kind {
+                MirStatementKind::RuntimeCall { call, .. } => match &call.intrinsic {
+                    MirIntrinsic::HostLaneLaunch(launch) => Some(launch),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        assert_eq!(launches.len(), 1, "{}", dump_program(program));
+        use radix_mir::MirHostLaneCaptureMode::{MutRef, Ref};
+        assert_eq!(launches[0].captures, [Ref, MutRef, Ref]);
     });
 }
