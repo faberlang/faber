@@ -93,3 +93,31 @@ fn bounded_byte_copy_behavior_fixture_lowers() {
     let dump = dump_program(lowered.validated.program());
     assert!(dump.contains("runtime duplicate("), "copy must duplicate its source:\n{dump}");
 }
+
+#[test]
+fn bounded_record_copy_with_changes_behavior_fixture_lowers() {
+    let case = include_str!("../../../../corpus/behavior/bounded-value/record-copy-with-changes/main.fab");
+    let body = case
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split("\n+++ ")
+        .next()
+        .unwrap();
+    let source = format!("+++\nlocale = \"en\"\n+++\n{body}");
+    let unit = crate::driver::analyze_source(&session(), "record-copy.fab", &source, AnalyzeRequest::default())
+        .expect("the record-copy fixture analyzes");
+    let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .expect("the record-copy fixture lowers");
+    let dump = dump_program(lowered.validated.program());
+    // Pin the inherited field at the record boundary, before either class conversion.
+    // The next record construction must consume the duplicate, not the original projection.
+    assert!(
+        dump.contains("%4 = runtime duplicate(_0.sym#8)"),
+        "inherited field is not duplicated:\n{dump}"
+    );
+    assert!(
+        dump.contains("{sym#5: const int 2, sym#8: %4}"),
+        "copied record must use the duplicated field:\n{dump}"
+    );
+}
