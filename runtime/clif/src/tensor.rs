@@ -5657,11 +5657,20 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_rows(
                     .ln();
                 for (value, expected) in row.iter().zip(target) {
                     if *expected != 0.0 {
-                        loss -= expected * ((value - max) - log_sum);
+                        let batch = rows as f64;
+                        let distance = max - value;
+                        // A finite weighted distance may have an overflowing
+                        // unweighted difference (opposite f64 extremes).
+                        loss += if distance.is_infinite() {
+                            expected * (max / batch) - expected * (value / batch)
+                                + expected * (log_sum / batch)
+                        } else {
+                            (expected * distance) / batch + (expected * log_sum) / batch
+                        };
                     }
                 }
             }
-            return i64::from_ne_bytes((loss / rows as f64).to_bits().to_ne_bytes());
+            return i64::from_ne_bytes(loss.to_bits().to_ne_bytes());
         }
         _ => exit_trap("tensor row operation code", TrapKind::ProgramLogic),
     }

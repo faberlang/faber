@@ -722,11 +722,18 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
             for (i, value) in row.iter().enumerate() {
                 let target = numeric_as_f64(&target_values[base + i], span)?;
                 if target != 0.0 {
-                    total_loss -= target * ((value - max) - log_sum);
+                    let batch = batch as f64;
+                    let distance = max - value;
+                    total_loss += if distance.is_infinite() {
+                        target * (max / batch) - target * (value / batch)
+                            + target * (log_sum / batch)
+                    } else {
+                        (target * distance) / batch + (target * log_sum) / batch
+                    };
                 }
             }
         }
         // A vector is one batch; a matrix averages row losses, not class losses.
-        Ok(Value::Float(total_loss / batch as f64))
+        Ok(Value::Float(total_loss))
     }
 }

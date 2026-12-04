@@ -1065,6 +1065,14 @@ fn cross_entropy_stable_log_softmax() {
             vec![3, 2],
             (2000.0 + 1000.0 + 2.0_f64.ln()) / 3.0,
         ),
+        (vec![f64::MAX, -f64::MAX], vec![0.0, 0.5], vec![2], f64::MAX),
+        (vec![f64::MAX, -f64::MAX], vec![1.0, 0.0], vec![2], 0.0),
+        (
+            vec![f64::MAX, 0.0, f64::MAX, 0.0],
+            vec![0.0, 1.0, 0.0, 1.0],
+            vec![2, 2],
+            f64::MAX,
+        ),
         // Finite f32 logits whose max-subtracted difference is beyond f32
         // range: the f64 row math keeps a masked row at zero loss and a
         // fractional-target row at a finite, exact loss.

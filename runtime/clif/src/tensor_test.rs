@@ -795,6 +795,44 @@ fn cross_entropy_log_softmax_extreme_and_batch() {
 }
 
 #[test]
+fn cross_entropy_f64_limit_weight_and_batch() {
+    let arena = arena();
+    for (shape, logits_values, target_values, expected) in [
+        (vec![2], vec![f64::MAX, -f64::MAX], vec![0.0, 0.5], f64::MAX),
+        (
+            vec![2, 2],
+            vec![f64::MAX, 0.0, f64::MAX, 0.0],
+            vec![0.0, 1.0, 0.0, 1.0],
+            f64::MAX,
+        ),
+        (vec![2], vec![f64::MAX, -f64::MAX], vec![1.0, 0.0], 0.0),
+    ] {
+        let logits = f64_tensor(arena, 0.0, &shape);
+        let targets = f64_tensor(arena, 0.0, &shape);
+        for (handle, values) in [(logits, logits_values), (targets, target_values)] {
+            for (index, value) in values.into_iter().enumerate() {
+                let indices = if shape.len() == 1 {
+                    vec![index as i64]
+                } else {
+                    vec![(index / 2) as i64, (index % 2) as i64]
+                };
+                unsafe {
+                    __faber_clif_v1_tensor_set(
+                        arena,
+                        handle,
+                        shape_list(arena, &indices),
+                        TAG_FLOAT,
+                        value.to_bits() as i64,
+                    )
+                };
+            }
+        }
+        let bits = unsafe { __faber_clif_v1_tensor_rows(arena, logits, 4, 0, 0.0, targets, 0) };
+        assert_eq!(f64::from_bits(bits as u64), expected);
+    }
+}
+
+#[test]
 fn tensor_empty_bool_row_norm_remains_zero() {
     let arena = arena();
     let empty = unsafe {
