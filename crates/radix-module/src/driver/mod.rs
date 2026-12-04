@@ -1424,7 +1424,7 @@ fn generate_clif_output(
 ///
 /// Returns diagnostics when analysis/lowering fails, the record derivation
 /// fails the legality gate, or the record cannot be serialized.
-#[cfg(feature = "mir-core")]
+#[cfg(all(feature = "mir-core", feature = "kir-lower"))]
 pub fn partition_record_json(session: &Session, name: &str, source: &str) -> Result<String, Vec<Diagnostic>> {
     let mut analysis = analyze_source(session, name, source, AnalyzeRequest::default())?;
     prepare_mir_lowering_interner(&mut analysis);
