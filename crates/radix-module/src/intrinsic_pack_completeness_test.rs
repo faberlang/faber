@@ -12,7 +12,7 @@
 
 use super::LocalePack;
 use crate::intrinsics::{INTRINSICS, IntrinsicReceiver};
-use radix_intrinsics::{SERMO_VIEW_METHODS, STAGED_INDEXED_ROWS, SermoViewKind};
+use radix_intrinsics::{SERMO_VIEW_METHODS, SermoViewKind};
 use std::collections::BTreeSet;
 
 /// Load a pack's **owned** rows from the raw file (no `inherits` merge).
@@ -35,7 +35,6 @@ fn en_pack_covers_every_registry_intrinsic() {
     let en = owned_installed_pack("en");
     let missing: Vec<&str> = INTRINSICS
         .iter()
-        .chain(STAGED_INDEXED_ROWS)
         .filter(|entry| !entry.lifecycle.is_retired())
         .filter(|entry| !en.intrinsics.contains_key(entry.faber_name))
         .map(|entry| entry.faber_name)
@@ -56,7 +55,6 @@ fn en_pack_intrinsic_keys_match_registry_exactly() {
     let en = owned_installed_pack("en");
     let registry: BTreeSet<&str> = INTRINSICS
         .iter()
-        .chain(STAGED_INDEXED_ROWS)
         .filter(|entry| !entry.lifecycle.is_retired())
         .map(|entry| entry.faber_name)
         .chain(SERMO_VIEW_METHODS.iter().map(|entry| entry.faber_name))
@@ -567,7 +565,7 @@ fn channel_view_method_rows_are_owned_and_resolve_in_every_pack() {
 }
 
 #[test]
-fn staged_indexed_locale_surfaces_are_recognized_without_method_admission() {
+fn indexed_locale_surfaces_are_recognized_with_method_admission() {
     let path = crate::locale::workspace_locale_pack_path("en");
     let source = std::fs::read_to_string(path).unwrap();
     let en = LocalePack::from_toml_str(&source).unwrap();
@@ -577,10 +575,13 @@ fn staged_indexed_locale_surfaces_are_recognized_without_method_admission() {
         if issues.iter().any(|issue| matches!(issue,
             super::LocalePackIssue::DuplicateIntrinsicSurface { receiver: IntrinsicReceiver::Tensor, surface }
                 if surface == "gather"))));
-    for row in STAGED_INDEXED_ROWS {
+    for row in [
+        radix_intrinsics::INDEXED_GATHER_ROW,
+        radix_intrinsics::INDEXED_SCATTER_ROW,
+    ] {
         assert_eq!(en.intrinsic_surface(row.faber_name), row.faber_name);
         assert_eq!(en.intrinsic_canonical(row.receiver, row.faber_name), Some(row.faber_name));
-        assert!(radix_intrinsics::lookup_method(row.receiver, row.faber_name, row.arg_count).is_none());
+        assert!(radix_intrinsics::lookup_method(row.receiver, row.faber_name, row.arg_count).is_some());
     }
     assert_eq!(en.intrinsic_canonical(IntrinsicReceiver::List, "scatter"), None);
 }

@@ -142,6 +142,37 @@ fn axis_indexed_gather_scatter_checks() {
 }
 
 #[test]
+fn axis_indexed_shape_and_range_rejections() {
+    let _ = analyze_ok_la(
+        "functio f(tf32[2, 3] x, tensor<i32, [4]> ids, tf32[4, 3] updates) → tf32[2, 3] { redde x.scatter(axis 0, ids, updates) }",
+    );
+    for (source, id) in [
+        (
+            "functio f(tf32[2, 3] x, tensor<u32, [4]> ids, tf32[3, 4] updates) → tf32[2, 3] { redde x.scatter(axis 1, ids, updates) }",
+            radix_diagnostics::DiagnosticId::IncompatibleTensorIndex,
+        ),
+        (
+            "functio f(tf32[2, 3] x, tensor<u32, [4]> ids, tf32[2, 4] updates) → tf32[2, 3] { redde x.scatter(axis 2, ids, updates) }",
+            radix_diagnostics::DiagnosticId::AxisReductionOutOfRange,
+        ),
+        (
+            "functio f(tf32[2, 3] x, tensor<i32, [4]> ids) → tf32[2, 4] { redde x.gather(axis 2, ids) }",
+            radix_diagnostics::DiagnosticId::AxisReductionOutOfRange,
+        ),
+        (
+            "functio f(tf32[2, 3] x, tensor<i32, [4]> ids, tf32[4, 2] updates) → tf32[2, 3] { redde x.scatter(axis 0, ids, updates) }",
+            radix_diagnostics::DiagnosticId::IncompatibleTensorIndex,
+        ),
+        (
+            "functio f(tf32[2, 3] x, tensor<i32, [4]> ids) → tf32[2, 4] { redde x.gather(axis -1, ids) }",
+            radix_diagnostics::DiagnosticId::IndexedAxisNotConstant,
+        ),
+    ] {
+        assert_rejects_with_id_la(source, id);
+    }
+}
+
+#[test]
 fn axis_indexed_gather_rejects_float_ids_and_old_gather_rejects_i32() {
     for source in [
         "functio f(tf32[2, 3] x, tensor<f32, [4]> ids) → tf32[2, 4] { redde x.gather(axis 1, ids) }",
@@ -233,7 +264,7 @@ fn axis_indexed_english_surfaces_and_rejections() {
         ),
         (
             "return x.scatter(axis 1, ids)",
-            radix_diagnostics::DiagnosticId::UnknownMethod,
+            radix_diagnostics::DiagnosticId::WrongNumberOfArguments,
         ),
     ] {
         let result = check(body);

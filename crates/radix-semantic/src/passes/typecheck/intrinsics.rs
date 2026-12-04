@@ -358,22 +358,12 @@ fn lookup_intrinsic_row(
     } else {
         receiver_ty
     };
-    lookup_method_for_type(lookup_ty, method, arg_count)
-        .or_else(|| {
-            matches!(lookup_ty, Type::Tensor(..))
-                .then(|| {
-                    radix_intrinsics::STAGED_INDEXED_ROWS
-                        .iter()
-                        .find(|row| row.faber_name == method && row.arg_count == arg_count)
-                })
-                .flatten()
-        })
-        .or_else(|| {
-            receiver_families(receiver_ty)
-                .iter()
-                .find_map(|family| lookup_method_named(*family, method))
-                .filter(|entry| !entry.generic.is_empty())
-        })
+    lookup_method_for_type(lookup_ty, method, arg_count).or_else(|| {
+        receiver_families(receiver_ty)
+            .iter()
+            .find_map(|family| lookup_method_named(*family, method))
+            .filter(|entry| !entry.generic.is_empty())
+    })
 }
 
 fn lookup_intrinsic_row_for_id(

@@ -298,6 +298,24 @@ pub(super) fn apply_tensor_intrinsic_shape_constraints(
                 );
             }
         }
+        Some(IntrinsicId::Scatter) if args.len() == 3 => {
+            if let (Some(axis), Some(ids_ty), Some(updates_ty)) = (
+                static_number_literal(&args[0].expr),
+                args[1].expr.ty,
+                args[2].expr.ty,
+            ) {
+                if let Some(updates_shape) = tensor_shape_id(checker, updates_ty) {
+                    constrain_indexed_gather_result_shape(
+                        checker,
+                        receiver_ty,
+                        ids_ty,
+                        updates_shape,
+                        axis,
+                        span,
+                    );
+                }
+            }
+        }
         _ => {}
     }
 }
@@ -642,15 +660,29 @@ fn constrain_indexed_gather_result_shape(
     let IndexExpr::Tuple(mut dims) = checker.types.get_index(receiver_shape).clone() else {
         return;
     };
+    let Ok(axis) = usize::try_from(axis) else {
+        checker.error_id(
+            SemanticErrorKind::TypeMismatch,
+            radix_diagnostics::DiagnosticId::AxisReductionOutOfRange,
+            span,
+        );
+        return;
+    };
+    if axis >= dims.len() {
+        checker.error_id(
+            SemanticErrorKind::TypeMismatch,
+            radix_diagnostics::DiagnosticId::AxisReductionOutOfRange,
+            span,
+        );
+        return;
+    }
     let IndexExpr::Tuple(ids) = checker.types.get_index(ids_shape).clone() else {
         return;
     };
-    let ([extent], Ok(axis)) = (ids.as_slice(), usize::try_from(axis)) else {
+    let [extent] = ids.as_slice() else {
         return;
     };
-    let Some(dim) = dims.get_mut(axis) else {
-        return;
-    };
+    let dim = &mut dims[axis];
     *dim = *extent;
     let shape = checker.types.intern_index(IndexExpr::Tuple(dims));
     checker.constrain_index_equal(result_shape, shape, span);

@@ -183,6 +183,7 @@ fn empty_generic_rows_reject_angle_brackets_and_declared_rows_are_explicit() {
                 "sectio",
                 1
             ) | (IntrinsicReceiver::List, "ordina" | "ordinata", 0 | 1)
+                | (IntrinsicReceiver::Tensor, "scatter", 3)
         ) {
             continue;
         }
@@ -1374,8 +1375,8 @@ fn attention_rows_are_available_to_exact_arity_source_lookup() {
 }
 
 #[test]
-fn staged_indexed_gather_does_not_change_method_lookup() {
-    let row = super::INDEXED_GATHER_ROW;
+fn indexed_gather_method_lookup() {
+    let row = lookup_method(IntrinsicReceiver::Tensor, "gather", 2).unwrap();
     assert_eq!(row.receiver, IntrinsicReceiver::Tensor);
     assert_eq!(row.arg_count, 2);
     assert_eq!(row.axis_arg, Some(0));
@@ -1387,15 +1388,23 @@ fn staged_indexed_gather_does_not_change_method_lookup() {
         ]
     );
     assert_eq!(row.return_kind, IntrinsicReturnKind::GatherShape);
-    assert!(lookup_method(IntrinsicReceiver::Tensor, "gather", 2).is_none());
+    assert!(row.generic.is_empty());
+    assert_eq!(
+        row.mir_kind,
+        IntrinsicMirKind::Collection(MirCollectionOp::TensorIndexedGather)
+    );
     let existing = lookup_method(IntrinsicReceiver::Tensor, "gather", 1).unwrap();
     assert_eq!(existing.params, &[IntrinsicParamKind::TensorIndexIds]);
     assert_eq!(existing.axis_arg, None);
+    assert_eq!(
+        existing.mir_kind,
+        IntrinsicMirKind::Collection(MirCollectionOp::TensorGather)
+    );
 }
 
 #[test]
-fn staged_indexed_scatter_does_not_change_method_lookup() {
-    let row = super::INDEXED_SCATTER_ROW;
+fn indexed_scatter_method_lookup() {
+    let row = lookup_method(IntrinsicReceiver::Tensor, "scatter", 3).unwrap();
     assert_eq!(row.receiver, IntrinsicReceiver::Tensor);
     assert_eq!(row.arg_count, 3);
     assert_eq!(row.axis_arg, Some(0));
@@ -1408,6 +1417,7 @@ fn staged_indexed_scatter_does_not_change_method_lookup() {
         ]
     );
     assert_eq!(row.return_kind, IntrinsicReturnKind::SameAsReceiver);
+    assert_eq!(row.mir_kind, IntrinsicMirKind::CodegenOnly);
     assert_eq!(
         row.generic,
         &[CatalogGenericParam::via_words(
@@ -1422,7 +1432,10 @@ fn staged_indexed_scatter_does_not_change_method_lookup() {
     assert!(!row.admits_via_word("overwrite"));
     assert!(!row.admits_via_word("mean"));
     for arity in 0..=4 {
-        assert!(lookup_method(IntrinsicReceiver::Tensor, "scatter", arity).is_none());
+        assert_eq!(
+            lookup_method(IntrinsicReceiver::Tensor, "scatter", arity).is_some(),
+            arity == 3
+        );
     }
     assert!(lookup_method(IntrinsicReceiver::List, "scatter", 3).is_none());
 }

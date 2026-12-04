@@ -43,9 +43,7 @@ use radix_diagnostics::{
     Diagnostic, DiagnosticArg, DiagnosticFix, DiagnosticId, DiagnosticPhase, Edition,
     FixApplicability, SemanticErrorKind, WarningKind,
 };
-use radix_intrinsics::{
-    INTRINSICS, IntrinsicReceiver, SERMO_VIEW_METHODS, STAGED_INDEXED_ROWS, SermoViewKind,
-};
+use radix_intrinsics::{INTRINSICS, IntrinsicReceiver, SERMO_VIEW_METHODS, SermoViewKind};
 use radix_lexer::{
     KeywordGroupSpec, KeywordSpec, TokenKind, keyword_group_specs, keyword_specs,
     keyword_spelling_for_token, keyword_token_kind, lookup_keyword_spec,
@@ -1371,7 +1369,7 @@ fn build_intrinsic_surfaces(
     intrinsics: &BTreeMap<String, IntrinsicBinding>,
 ) -> HashMap<&'static str, String> {
     let mut surfaces = HashMap::new();
-    for entry in INTRINSICS.iter().chain(STAGED_INDEXED_ROWS) {
+    for entry in INTRINSICS.iter() {
         if let Some(binding) = intrinsics.get(entry.faber_name) {
             surfaces.insert(entry.faber_name, binding.canonical.clone());
         }
@@ -1396,7 +1394,7 @@ fn build_intrinsic_canonical_by_surface(
     intrinsics: &BTreeMap<String, IntrinsicBinding>,
 ) -> HashMap<IntrinsicReceiver, HashMap<String, String>> {
     let mut by_family: HashMap<IntrinsicReceiver, HashMap<String, String>> = HashMap::new();
-    for entry in INTRINSICS.iter().chain(STAGED_INDEXED_ROWS) {
+    for entry in INTRINSICS.iter() {
         let Some(binding) = intrinsics.get(entry.faber_name) else {
             continue;
         };
@@ -1468,7 +1466,7 @@ fn build_deprecated_intrinsic_by_surface(
         HashMap::new();
     for entry in rows.values() {
         let normalized: String = entry.alias.nfkc().collect();
-        for intrinsic in INTRINSICS.iter().chain(STAGED_INDEXED_ROWS) {
+        for intrinsic in INTRINSICS.iter() {
             if intrinsic.faber_name == entry.key {
                 by_family
                     .entry(intrinsic.receiver)
@@ -3599,7 +3597,7 @@ fn validate_deprecated_spellings(pack: &LocalePack, issues: &mut Vec<LocalePackI
             .chain(binding.aliases.iter())
             .map(|s| s.nfkc().collect())
             .collect();
-        for row in INTRINSICS.iter().chain(STAGED_INDEXED_ROWS) {
+        for row in INTRINSICS.iter() {
             if row.faber_name == key {
                 active_intrinsics_by_family
                     .entry(row.receiver)
@@ -3628,7 +3626,7 @@ fn validate_deprecated_spellings(pack: &LocalePack, issues: &mut Vec<LocalePackI
         let normalized: String = entry.alias.nfkc().collect();
         let mut registered = false;
         let mut collides = false;
-        for row in INTRINSICS.iter().chain(STAGED_INDEXED_ROWS) {
+        for row in INTRINSICS.iter() {
             if row.faber_name == entry.key {
                 registered = true;
                 if active_intrinsics_by_family
@@ -3680,7 +3678,7 @@ fn validate_intrinsics(pack: &LocalePack, issues: &mut Vec<LocalePackIssue>) {
         HashMap::new();
     for (key, binding) in &pack.intrinsics {
         let mut registered = false;
-        for entry in INTRINSICS.iter().chain(STAGED_INDEXED_ROWS) {
+        for entry in INTRINSICS.iter() {
             if entry.faber_name != key {
                 continue;
             }

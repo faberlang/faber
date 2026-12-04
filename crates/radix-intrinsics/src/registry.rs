@@ -881,8 +881,7 @@ pub static TENSOR_CONSTRUCTOR_ENTRY: MethodIntrinsic = intrinsic!(
     collection TensorCreate
 );
 
-/// Staged static-axis gather signature, excluded from method lookup until
-/// semantic shape checking and AIR construction are connected.
+/// Static-axis gather signature.
 pub const INDEXED_GATHER_ROW: MethodIntrinsic = MethodIntrinsic {
     axis_arg: Some(0),
     ..intrinsic!(
@@ -891,13 +890,11 @@ pub const INDEXED_GATHER_ROW: MethodIntrinsic = MethodIntrinsic {
         2,
         &[IntrinsicParamKind::IntIndex, IntrinsicParamKind::TensorIntegerIds],
         GatherShape,
-        collection TensorGather
+        collection TensorIndexedGather
     )
 };
 
-/// Staged static-axis scatter signature. It is not in method lookup until
-/// semantic checking and AIR construction are connected; overwrite is the
-/// implicit default, not an explicit policy word.
+/// Static-axis scatter signature; overwrite is the implicit default.
 pub const INDEXED_SCATTER_ROW: MethodIntrinsic = MethodIntrinsic {
     generic: &[CatalogGenericParam::via_words(
         "policy",
@@ -919,10 +916,6 @@ pub const INDEXED_SCATTER_ROW: MethodIntrinsic = MethodIntrinsic {
         CodegenOnly
     )
 };
-
-/// Rows reserved for indexed tensor calls but not yet in ordinary method lookup.
-/// Locale validation may recognize their names without admitting the calls.
-pub static STAGED_INDEXED_ROWS: &[MethodIntrinsic] = &[INDEXED_GATHER_ROW, INDEXED_SCATTER_ROW];
 
 const ATTENTION_UNCACHED: MethodIntrinsic = MethodIntrinsic {
     receiver: IntrinsicReceiver::Tensor,
@@ -979,6 +972,8 @@ const ATTENTION_CACHED: MethodIntrinsic = MethodIntrinsic {
 /// other lookups refuse duplicates. Changes here do not supply locale rows, argument checking,
 /// or target implementations automatically; each consumer must interpret or reject the recipe.
 pub static INTRINSICS: &[MethodIntrinsic] = &[
+    INDEXED_GATHER_ROW,
+    INDEXED_SCATTER_ROW,
     // atomic
     intrinsic!(
         Atomic,

@@ -402,7 +402,11 @@ fn cci1_common_case_intrinsic_rows_resolve_on_the_tensor_receiver() {
     // No other arity exists for these spellings (bounded rows).
     assert!(lookup_method_for_type(tensor_ty, "rms_norm", 2).is_none());
     assert!(lookup_method_for_type(tensor_ty, "rope", 1).is_none());
-    assert!(lookup_method_for_type(tensor_ty, "gather", 2).is_none());
+    assert_eq!(
+        mir_collection_op(lookup_method_for_type(tensor_ty, "gather", 2).unwrap()),
+        Some(MirCollectionOp::TensorIndexedGather)
+    );
+    assert!(lookup_method_for_type(tensor_ty, "scatter", 3).is_some());
 }
 
 /// CCI-1: the existing tensor rows are untouched (additive proof — the new
