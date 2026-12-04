@@ -1,0 +1,74 @@
+# faults.fab - Built-in Fault Unions
+#
+# The language-owned built-in failures, one family union per `Trap` group
+# (`crates/radix-runtime-contract/src/trap.rs`), as ruled in
+# `docs/design/built-in-error-codes.md` (approved 2026-11-25). Every declared
+# variant carries its `ERRnnn` row in the registry
+# (`crates/radix-runtime-contract/src/fault_codes.rs`), issued in declaration
+# order from ERR016, and the stage-1 fault-registry audit reads this file via
+# `--faults runtime/faults.fab`; programs reach the unions through an
+# implicit prelude — no `norma:` import is required. A variant carries only
+# facts that are compile-time constants per failure site; the offending
+# runtime value stays on the uncaught report. `mori`, a failed `adfirma`,
+# and an unhandled failable call stay out: they are fatal and uncatchable,
+# so no program can ever match their identity.
+
+# =============================================================================
+# TYPES
+# =============================================================================
+
+# A conversion that failed, or whose value does not fit the destination.
+# `from` and `to` are the type names of the conversion site, fixed by its
+# types; the bad value itself is not carried.
+@ public
+union ConversioFault {
+    Failed {
+        string from
+        string to
+    },
+    OutOfRange {
+        string from
+        string to
+    }
+}
+
+# An index or window bound that does not address the collection. The bounds
+# are facts of the site, not values, so the variants carry no payload.
+@ public
+union IndexFault {
+    NegativeIndex,
+    ListIndexOutOfBounds,
+    ListWindowOutOfBounds,
+    TextIndexOutOfBounds,
+    TextWindowOutOfBounds,
+    BytesIndexOutOfBounds,
+    TensorStoreOutOfBounds
+}
+
+# A keyed or bounded collection broken while it was read or written.
+@ public
+union MapFault {
+    MissingKey,
+    ChangedDuringIteration,
+    PushAtCapacity
+}
+
+# A range or interval whose step or bounds cannot yield members.
+@ public
+union RangeFault {
+    RangeStep,
+    IntervalStep,
+    IntervalBoundsMonotonic,
+    IntervalClampEmpty
+}
+
+# An integer arithmetic operation that cannot produce a value.
+@ public
+union ArithmeticaFault {
+    DivideByZero,
+    Overflow,
+    ModulusDivideByZero,
+    NegativeShiftCount,
+    ShiftCountTooLarge,
+    NegativeExponent
+}

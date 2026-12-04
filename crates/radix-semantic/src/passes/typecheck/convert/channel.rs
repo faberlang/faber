@@ -434,9 +434,13 @@ impl TypeChecker<'_> {
     /// JSON genus rows, instans parses, text/ascii into numeric or regex,
     /// bytes into text or ascii, list into tensor or a length-ranged list,
     /// and bytes into a tensor. Infallible pairs never look for a channel.
-    fn conversion_can_propagate_failure(&self, source_ty: TypeId, target_resolved: TypeId) -> bool {
-        let source = self.resolve_inferred_type(source_ty);
-        let target = self.resolve_inferred_type(target_resolved);
+    fn conversion_can_propagate_failure(
+        &mut self,
+        source_ty: TypeId,
+        target_resolved: TypeId,
+    ) -> bool {
+        let source = self.value_carrier_type(source_ty);
+        let target = self.value_carrier_type(target_resolved);
         if self.is_ordo_from_number(source, target) {
             return true;
         }

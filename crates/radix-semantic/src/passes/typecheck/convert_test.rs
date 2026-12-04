@@ -2102,3 +2102,35 @@ fn verte_array_literal_to_map_keeps_array_ascription_to_map() {
         "{signatures:?}"
     );
 }
+
+#[test]
+fn aliased_list_tensor_conversion_requires_failure_handler() {
+    for (prefix, source_type, target) in [
+        ("", "lista<f32>", "tensor<f32, [4]>"),
+        ("typus T = tensor<f32, [4]>\n", "lista<f32>", "T"),
+        (
+            "typus T<magnitudo N> = tensor<f32, [N]>\n",
+            "lista<f32>",
+            "T<4>",
+        ),
+        ("typus L = lista<f32>\n", "L", "tensor<f32, [4]>"),
+    ] {
+        let source =
+            format!("{prefix}functio f({source_type} xs) → {target} {{ redde xs ↦ {target} }}");
+        test_support::assert_rejects_with_id_la(
+            &source,
+            DiagnosticId::FailableConversionRequiresHandler,
+        );
+        let handled = format!(
+            "{prefix}functio f({source_type} xs) → {target} ⇥ textus {{ redde xs ↦ {target} }}"
+        );
+        test_support::assert_accepts_la(&handled);
+        let wrong_channel = format!(
+            "{prefix}functio f({source_type} xs) → {target} ⇥ numerus {{ redde xs ↦ {target} }}"
+        );
+        test_support::assert_rejects_with_id_la(
+            &wrong_channel,
+            DiagnosticId::ConversionFailureChannelStringRequired,
+        );
+    }
+}
