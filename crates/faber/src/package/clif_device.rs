@@ -89,14 +89,14 @@ mod views;
 // device test modules, so a shipping (non-test) build sees them as unused.
 #[allow(unused_imports)]
 use cells::{
-    cell_value, collect_if_due, encode_struct_from_spec, frame_enter, frame_leave,
-    genus_struct_value, integer_cell_value, kind_from_code, list_cells, lookup_tensor, push_cell,
-    read_text_cell, shape_argument_value, shape_from_list, sparse_nonzero_count, tensor_copy_into,
-    tensor_create, tensor_create_lanes, tensor_empty, tensor_extremum, tensor_fill,
-    tensor_fill_row, tensor_flat_failure, tensor_flatten, tensor_from_bytes, tensor_from_flat,
-    tensor_from_flat_lanes, tensor_from_record_bytes, tensor_get, tensor_get_opt, tensor_get_rank1,
-    tensor_handle, tensor_index, tensor_kind_from_code, tensor_length, tensor_pin, tensor_rank,
-    tensor_set, tensor_sum, text_cell, value_cell,
+    byte_view_tensor, cell_value, collect_if_due, encode_struct_from_spec, frame_enter,
+    frame_leave, genus_struct_value, integer_cell_value, kind_from_code, list_cells, lookup_tensor,
+    push_cell, read_text_cell, shape_argument_value, shape_from_list, sparse_nonzero_count,
+    tensor_copy_into, tensor_create, tensor_create_lanes, tensor_empty, tensor_extremum,
+    tensor_fill, tensor_fill_row, tensor_flat_failure, tensor_flatten, tensor_from_bytes,
+    tensor_from_flat, tensor_from_flat_lanes, tensor_from_record_bytes, tensor_get, tensor_get_opt,
+    tensor_get_rank1, tensor_handle, tensor_index, tensor_kind_from_code, tensor_length,
+    tensor_pin, tensor_rank, tensor_set, tensor_sum, text_cell, value_cell,
 };
 #[allow(unused_imports)]
 use lift::{
@@ -2117,6 +2117,7 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
             tensor_create_lanes as *const u8,
         ),
         (device::TENSOR_EMPTY.name, tensor_empty as *const u8),
+        (device::BYTE_VIEW_TENSOR.name, byte_view_tensor as *const u8),
         (
             device::TENSOR_FROM_BYTES.name,
             tensor_from_bytes as *const u8,

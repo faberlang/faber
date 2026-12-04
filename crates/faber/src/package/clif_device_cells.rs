@@ -808,6 +808,27 @@ pub(super) unsafe extern "C" fn tensor_from_bytes(
     })
 }
 
+/// Decode a view through the device bridge so the resulting handle belongs to the device registry.
+///
+/// # Safety
+/// `view` and `shape` are live, and `size` is the view's static length.
+pub(super) unsafe extern "C" fn byte_view_tensor(
+    arena: *const Arena,
+    view: *const faber_rt_clif::ByteView,
+    size: i64,
+    shape: *mut List,
+    kind: i64,
+    flags: i32,
+) -> i64 {
+    if size < 0 {
+        return 0;
+    }
+    // SAFETY: the view and its declared window are live for this call.
+    let bytes = unsafe { faber_rt_clif::__faber_clif_v1_byte_view_bytes(arena, view, size) };
+    // SAFETY: the fresh list and caller's shape are live in the same arena.
+    unsafe { tensor_from_bytes(arena, bytes, shape, kind, flags) }
+}
+
 /// Decode fixed-layout little-endian record rows. Invalid byte counts return the zero handle so
 /// generated conversion code can take its normal recovery path.
 ///
