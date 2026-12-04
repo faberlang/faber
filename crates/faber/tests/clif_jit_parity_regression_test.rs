@@ -95,6 +95,20 @@ fn first_error_code(stderr: &str) -> Option<&str> {
 }
 
 #[test]
+fn kernel_mixed_output_backward_runs_on_clif_jit() {
+    let package = root().join("corpus/product/kernel-mixed-output-backward");
+    let output = run_clif_jit_cpu(&package);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "package failed: {stderr}");
+    assert!(first_error_code(&stderr).is_none(), "diagnostic: {stderr}");
+    assert_eq!(
+        output.stdout,
+        golden_section_from(&package.join("src/main.fab")).expect("stdout oracle"),
+        "stderr: {stderr}"
+    );
+}
+
+#[test]
 fn clif_jit_lane_kernel_launch_cases_match_golden() {
     for case in [
         "inlined-throws-report-the-first-site-in-program-order",

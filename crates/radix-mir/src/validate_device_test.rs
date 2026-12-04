@@ -418,3 +418,66 @@ fn tensor_extent_non_number_result_is_rejected() {
         "expected a result type error, got: {errors:?}"
     );
 }
+
+#[test]
+fn list_read_index_accepts_wide_integers_but_not_decimals() {
+    let mut types = TypeTable::new();
+    let element_id = types.primitive(Primitive::Float);
+    let list = MirType::semantic(types.array(element_id));
+    let element = MirType::semantic(element_id);
+    let mut program = device_view_linear_read_program_typed(&mut types, list, element);
+    for width in [
+        NumericWidth::SignedBits(128),
+        NumericWidth::UnsignedBits(256),
+    ] {
+        program.functions[0].locals[1].ty =
+            MirType::semantic(types.sized_numeric(Primitive::Int, width));
+        assert!(
+            validate(&program, &types).is_empty(),
+            "wide index {width:?}"
+        );
+    }
+    for ty in [
+        types.primitive(Primitive::Signed),
+        types.sized_numeric(Primitive::Int, NumericWidth::U64),
+    ] {
+        program.functions[0].locals[1].ty = MirType::semantic(ty);
+        assert!(
+            validate(&program, &types).is_empty(),
+            "previously accepted index {ty:?}"
+        );
+    }
+    // The read rule must not widen assignment destinations.
+    program.functions[0].locals[1].ty =
+        MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(128)));
+    let mut write = program.clone();
+    let MirStatementKind::Assign { place, value } =
+        &mut write.functions[0].blocks[0].statements[0].kind
+    else {
+        panic!("index fixture assignment");
+    };
+    let MirValueKind::Operand(MirOperand::Place(read)) = &mut value.kind else {
+        panic!("index fixture read");
+    };
+    std::mem::swap(place, read);
+    let errors = validate_structured(&write, &types);
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.issue == "mir_validation_array_index_is_not_numerus"),
+        "{errors:?}"
+    );
+    for ty in [
+        types.sized_numeric(Primitive::Int, NumericWidth::D64),
+        types.primitive(Primitive::Bool),
+    ] {
+        program.functions[0].locals[1].ty = MirType::semantic(ty);
+        let errors = validate_structured(&program, &types);
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.issue == "mir_validation_array_index_is_not_numerus"),
+            "{errors:?}"
+        );
+    }
+}

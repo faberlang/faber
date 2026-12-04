@@ -1394,7 +1394,7 @@ impl Validator<'_, '_> {
         span: Span,
     ) -> Option<MirType> {
         match operand {
-            MirOperand::Place(place) => self.validate_place(scope, place, span),
+            MirOperand::Place(place) => self.validate_place_for_read(scope, place, span),
             MirOperand::Temp(id) => {
                 if let Some(ty) = scope.temps.get(id).copied() {
                     Some(ty)
@@ -1437,6 +1437,25 @@ impl Validator<'_, '_> {
         place: &MirPlace,
         span: Span,
     ) -> Option<MirType> {
+        self.validate_place_with_mode(scope, place, span, false)
+    }
+
+    fn validate_place_for_read(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        place: &MirPlace,
+        span: Span,
+    ) -> Option<MirType> {
+        self.validate_place_with_mode(scope, place, span, true)
+    }
+
+    fn validate_place_with_mode(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        place: &MirPlace,
+        span: Span,
+        list_read: bool,
+    ) -> Option<MirType> {
         let mut ty = match place.base {
             MirPlaceBase::Local(id) => {
                 if let Some(ty) = scope.locals.get(&id).copied() {
@@ -1470,7 +1489,7 @@ impl Validator<'_, '_> {
                 MirProjection::SharedCell => ty,
                 MirProjection::Index(index) | MirProjection::ProvenIndex(index) => {
                     let index_ty = self.validate_operand(scope, index, span);
-                    self.project_index(ty, index_ty.map(|ty| (index, ty)), span)?
+                    self.project_index(ty, index_ty.map(|ty| (index, ty)), span, list_read)?
                 }
                 MirProjection::VectorLane(index) => self.project_vector_lane(ty, *index, span)?,
                 MirProjection::MatrixCell { row, column } => {

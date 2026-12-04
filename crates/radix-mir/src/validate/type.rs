@@ -417,6 +417,7 @@ impl Validator<'_, '_> {
         base_ty: MirType,
         index: Option<(&MirOperand, MirType)>,
         span: Span,
+        list_read: bool,
     ) -> Option<MirType> {
         match self.type_kind(base_ty).clone() {
             Type::Array(inner)
@@ -448,7 +449,12 @@ impl Validator<'_, '_> {
                 window.map(MirType::semantic)
             }
             Type::Array(inner) => {
-                self.require_numerus_index(index, span, "array index is not numerus");
+                let message = "array index is not numerus";
+                if list_read {
+                    self.require_list_index(index, span, message);
+                } else {
+                    self.require_numerus_index(index, span, message);
+                }
                 Some(MirType::semantic(inner))
             }
             // A stepped cursor walk reads the item the runtime cached for this
@@ -575,6 +581,33 @@ impl Validator<'_, '_> {
             && !self.is_u64_index_scalar(index_ty)
         {
             self.error(span, message);
+        }
+    }
+
+    /// List reads additionally accept wide integer expressions; bounds are checked at runtime.
+    fn require_list_index(
+        &mut self,
+        index: Option<(&MirOperand, MirType)>,
+        span: Span,
+        message: &str,
+    ) {
+        if let Some((_, ty)) = index {
+            let types = self.context.types.as_table();
+            let mut current = ty.semantic_id();
+            while let Type::Alias(_, inner) = types.get(current) {
+                current = *inner;
+            }
+            let wide = match types.get(current) {
+                Type::SizedNumeric(Primitive::Int, width)
+                | Type::RangedInt { width, .. }
+                | Type::WitnessRangedInt { width, .. } => {
+                    width.is_wide_int() && !width.is_decimal()
+                }
+                _ => false,
+            };
+            if !wide {
+                self.require_numerus_index(index, span, message);
+            }
         }
     }
 

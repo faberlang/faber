@@ -646,7 +646,8 @@ impl Validator<'_, '_> {
             return;
         };
         let index_ty = self.validate_operand(scope, index, span);
-        let result_ty = self.project_index(collection_ty, index_ty.map(|ty| (index, ty)), span);
+        let result_ty =
+            self.project_index(collection_ty, index_ty.map(|ty| (index, ty)), span, true);
         if let Some(result_ty) = result_ty {
             self.require_assignable(
                 result_ty,

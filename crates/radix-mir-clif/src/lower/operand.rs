@@ -28,6 +28,29 @@ impl FunctionLower<'_, '_> {
                 self.trap_if(failed, trap_text::INTEGER_INDEX_OUT_OF_RANGE)?;
                 Ok(index)
             }
+            Rep::WideInt(_) => {
+                // Convert the completed expression, not its arithmetic operands.
+                // Unsigned wide values above i64::MAX trap rather than wrap.
+                let low = self.builder.ins().iconst(types::I64, i64::MIN);
+                let low_hi = self.builder.ins().iconst(types::I64, -1);
+                let high = self.builder.ins().iconst(types::I64, i64::MAX);
+                let zero_hi = self.builder.ins().iconst(types::I64, 0);
+                let policy = self.builder.ins().iconst(types::I32, 0);
+                let null = self.builder.ins().iconst(self.state.pointer, 0);
+                let zero_len = self.builder.ins().iconst(types::I64, 0);
+                let index = self
+                    .call_unrooted(
+                        &abi::WIDE_LIMBS_TO_NARROW_STORE,
+                        &[value, low, low_hi, high, zero_hi, policy, null, zero_len],
+                    )?
+                    .ok_or_else(|| Decline::new("wide index result"))?;
+                let status = self
+                    .call_unrooted(&abi::PARSE_STATUS, &[])?
+                    .ok_or_else(|| Decline::new("wide index status"))?;
+                let failed = self.builder.ins().icmp_imm_s(IntCC::NotEqual, status, 0);
+                self.trap_if(failed, trap_text::INTEGER_INDEX_OUT_OF_RANGE)?;
+                Ok(index)
+            }
             other => Err(Decline::new(format!("list index representation {other:?}"))),
         }
     }
