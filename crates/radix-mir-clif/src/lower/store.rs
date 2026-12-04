@@ -940,8 +940,9 @@ impl FunctionLower<'_, '_> {
             let slot = site
                 .slot
                 .map(|slot| self.state.input.interner.resolve(slot));
-            let suffix =
+            let mut suffix =
                 radix_mir::store_trap::store_trap_suffix(site, slot, &width.faber_marker(), false);
+            suffix.push_str(" (integer overflow)");
             let data = self.state.string_data(suffix.as_bytes())?;
             let global = self
                 .state

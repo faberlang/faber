@@ -4778,6 +4778,12 @@ fn mixed_width_tensor_arithmetic_joins_before_its_narrowing_store() {
         device: Some(&route),
     };
     let bytes = lower_program(&input).expect("mixed-width tensor arithmetic lowers");
+    let overflow = b"does not fit in `i32` (declaration) (integer overflow)";
+    assert!(
+        bytes
+            .windows(overflow.len())
+            .any(|window| window == overflow)
+    );
     for symbol in [
         &crate::abi::device::TENSOR_METHOD,
         &crate::abi::device::TENSOR_STORE,
