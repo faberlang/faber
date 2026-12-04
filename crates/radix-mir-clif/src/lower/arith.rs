@@ -919,6 +919,7 @@ impl FunctionLower<'_, '_> {
                 trap_text::NUMERUS_DIVISION_FAILED
             };
         // Word-origin tags retain the ordinary exact arithmetic and strength reductions.
+        let word_remainder = matches!(op, MirBinOp::ModWord(_));
         let op = op.without_word_route();
         let (mut a, a_rep) = self.scalar_wide(lhs)?;
         let (mut b, b_rep) = self.scalar_wide(rhs)?;
@@ -1006,6 +1007,24 @@ impl FunctionLower<'_, '_> {
             && b_rep != Rep::Opt
         {
             return self.inf_binary(op, (a, a_rep), (b, b_rep));
+        }
+        if result == Rep::Int
+            && (matches!(a_rep, Rep::WideInt(_)) || matches!(b_rep, Rep::WideInt(_)))
+            && a_rep != Rep::Opt
+            && b_rep != Rep::Opt
+            && op == MirBinOp::Mod
+        {
+            if modular_operand || word_remainder {
+                let divisor = self.inf_operand(b, b_rep)?;
+                let zero = self.builder.ins().iconst(types::I64, 0);
+                let zero = self.inf_operand(zero, Rep::Int)?;
+                let order = self
+                    .call_runtime(&abi::INF_COMPARE, &[divisor, zero])?
+                    .ok_or_else(|| Decline::new("wide remainder divisor"))?;
+                let is_zero = self.builder.ins().icmp_imm_s(IntCC::Equal, order, 0);
+                self.trap_if(is_zero, trap_text::MODULUS_DIVISION_FAILED)?;
+            }
+            return self.wide_limbs_int_remainder((a, a_rep), (b, b_rep));
         }
         if (matches!(a_rep, Rep::WideInt(_))
             || matches!(b_rep, Rep::WideInt(_))

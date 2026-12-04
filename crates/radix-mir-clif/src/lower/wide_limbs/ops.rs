@@ -7,6 +7,50 @@ use super::super::{
 };
 
 impl FunctionLower<'_, '_> {
+    /// Preserve wide operands until an int-typed remainder has been computed.
+    pub(in super::super) fn wide_limbs_int_remainder(
+        &mut self,
+        lhs: (Value, Rep),
+        rhs: (Value, Rep),
+    ) -> Lowered<(Value, Rep)> {
+        let (exact, _) = self.inf_binary(MirBinOp::Mod, lhs, rhs)?;
+        let out = self.alloc_wide_stack_slot(128);
+        let bits = self.builder.ins().iconst(types::I32, 128);
+        let signed = self.builder.ins().iconst(types::I32, 1);
+        let policy = self.builder.ins().iconst(types::I32, 0);
+        let null = self.builder.ins().iconst(self.state.pointer, 0);
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        self.call_unrooted(
+            &abi::WIDE_LIMBS_FROM_INF,
+            &[out, exact, bits, signed, policy, null, zero],
+        )?;
+        let status = self
+            .call_unrooted(&abi::PARSE_STATUS, &[])?
+            .ok_or_else(|| Decline::new("wide arithmetic status"))?;
+        let failed = self.builder.ins().icmp_imm_s(IntCC::NotEqual, status, 0);
+        self.trap_if(failed, super::super::trap_text::NUMERUS_OVERFLOW)?;
+        // Remainder keeps its signed i128 carrier until the typed store.
+        let low = self.builder.ins().iconst(types::I64, 0);
+        let low_hi = self.builder.ins().iconst(types::I64, i64::MIN);
+        let high = self.builder.ins().iconst(types::I64, -1);
+        let high_hi = self.builder.ins().iconst(types::I64, i64::MAX);
+        let value = self
+            .call_unrooted(
+                &abi::WIDE_LIMBS_TO_NARROW_STORE,
+                &[out, low, low_hi, high, high_hi, policy, null, zero],
+            )?
+            .ok_or_else(|| Decline::new("wide arithmetic result"))?;
+        let high = self
+            .call_unrooted(&abi::WIDE_HI, &[])?
+            .ok_or_else(|| Decline::new("wide arithmetic high"))?;
+        let status = self
+            .call_unrooted(&abi::PARSE_STATUS, &[])?
+            .ok_or_else(|| Decline::new("wide arithmetic status"))?;
+        let failed = self.builder.ins().icmp_imm_s(IntCC::NotEqual, status, 0);
+        self.trap_if(failed, super::super::trap_text::NUMERUS_OVERFLOW)?;
+        Ok((self.builder.ins().iconcat(value, high), Rep::Int))
+    }
+
     /// Lower unary `-` or `¬` when the result is `Rep::WideInt(width)`.
     pub(in super::super) fn wide_limbs_unary(
         &mut self,

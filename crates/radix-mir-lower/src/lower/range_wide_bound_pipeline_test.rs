@@ -231,3 +231,27 @@ fn sized_exit_values_are_lowered() {
         });
     }
 }
+
+#[test]
+fn norma_json_unicode_arithmetic_emits_clif() {
+    let source = include_str!("../../../../lib/norma/src/json/solve.fab");
+    let start = source.find("fn scalar_to_string(").unwrap();
+    let end = source.find("fn parse_number(").unwrap();
+    let source = format!("{}\nmain {{ print scalar_to_string(65) }}", &source[start..end]);
+    with_lowered_source(&source, |_| ());
+}
+
+#[test]
+fn wide_remainder_emits_clif() {
+    for case in [
+        include_str!("../../../../corpus/behavior/wide-remainder-result/main.fab"),
+        include_str!("../../../../corpus/behavior/wide-remainder-zero/main.fab"),
+        include_str!("../../../../corpus/behavior/wide-remainder-word-zero/main.fab"),
+    ] {
+        let source = case.split_once("+++ faber\n").unwrap().1;
+        let source = source
+            .split_once("\n+++ ")
+            .map_or(source, |(source, _)| source);
+        with_lowered_source(source, |_| ());
+    }
+}
