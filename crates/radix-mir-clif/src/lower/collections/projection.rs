@@ -278,6 +278,40 @@ impl FunctionLower<'_, '_> {
             if current_rep == Rep::Text {
                 return Ok(Some(current));
             }
+            if current_rep == Rep::Opt {
+                let text_tag = self.builder.ins().iconst(types::I32, abi::TAG_TEXT);
+                let is_text = self
+                    .call_runtime(&abi::UNION_HAS_TAG, &[current, text_tag])?
+                    .ok_or_else(|| Decline::new("fault union tag"))?;
+                let record_tag = self.builder.ins().iconst(types::I32, abi::TAG_STRUCT);
+                let is_record = self
+                    .call_runtime(&abi::UNION_HAS_TAG, &[current, record_tag])?
+                    .ok_or_else(|| Decline::new("fault union tag"))?;
+                let valid = self.builder.ins().bor(is_text, is_record);
+                let invalid = self.builder.ins().icmp_imm_s(IntCC::Equal, valid, 0);
+                self.trap_if(invalid, "unknown fault carrier")?;
+                let payload = self
+                    .call_runtime(&abi::OPT_BITS, &[current])?
+                    .ok_or_else(|| Decline::new("fault union payload"))?;
+                let text_block = self.builder.create_block();
+                let fault_block = self.builder.create_block();
+                let done = self.builder.create_block();
+                self.builder.append_block_param(done, types::I64);
+                self.builder
+                    .ins()
+                    .brif(is_text, text_block, &[], fault_block, &[]);
+                self.builder.switch_to_block(text_block);
+                self.builder.ins().jump(done, &[BlockArg::Value(payload)]);
+                self.builder.switch_to_block(fault_block);
+                let text = self
+                    .call_runtime(&abi::FAULT_RECORD_MESSAGE, &[payload])?
+                    .ok_or_else(|| Decline::new("fault message result"))?;
+                let missing = self.builder.ins().icmp_imm_s(IntCC::Equal, text, 0);
+                self.trap_if(missing, "unknown fault carrier")?;
+                self.builder.ins().jump(done, &[BlockArg::Value(text)]);
+                self.builder.switch_to_block(done);
+                return Ok(Some(self.builder.block_params(done)[0]));
+            }
             if current_rep == Rep::Record {
                 let text = self
                     .call_runtime(&abi::FAULT_RECORD_MESSAGE, &[current])?

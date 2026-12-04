@@ -7070,3 +7070,66 @@ fn fault_message_projection_imports_renderer_only_for_fault_enums() {
     let object = emit(&meta).expect("ordinary enum field lowers");
     assert!(!names(&object.bytes, crate::abi::FAULT_RECORD_MESSAGE.name));
 }
+
+#[test]
+fn fault_union_message_projection_checks_all_members() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let field = interner.intern("nuntius");
+    let definition = radix_hir::DefId(710);
+    let variant = radix_hir::DefId(711);
+    let fault = MirType::semantic(types.intern(Type::Enum(definition)));
+    let text = ty(&types, Primitive::String);
+    let union =
+        MirType::semantic(types.intern(Type::Union(vec![fault.semantic_id(), text.semantic_id()])));
+    let program = single_function(FunctionShape {
+        params: vec![],
+        locals: vec![local(0, union), local(1, text)],
+        temps: vec![],
+        statements: vec![MirStatement {
+            kind: MirStatementKind::Assign {
+                place: MirPlace::local(MirLocalId(1)),
+                value: MirValue {
+                    id: MirValueId(0),
+                    ty: text,
+                    kind: MirValueKind::Operand(MirOperand::Place(MirPlace {
+                        base: MirPlaceBase::Local(MirLocalId(0)),
+                        projections: vec![MirProjection::Field(field)],
+                    })),
+                    span: sample_span(),
+                },
+            },
+            span: sample_span(),
+        }],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Void),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let mut meta = StructMeta::default();
+    meta.enum_variants.insert(definition, vec![variant]);
+    meta.names
+        .insert(variant, "IndexFault.NegativeIndex".into());
+    meta.order.insert(variant, vec![field]);
+    meta.fields
+        .insert(variant, [(field, text)].into_iter().collect());
+    let emit = |meta: &StructMeta| {
+        emit_program(
+            &program,
+            &types,
+            &interner,
+            Some(MirFunctionId(0)),
+            ["true", "false", "none", "tuple"].map(str::to_owned),
+            meta,
+        )
+    };
+    let object = emit(&meta).expect("fault union message projection lowers");
+    assert!(names(&object.bytes, crate::abi::FAULT_RECORD_MESSAGE.name));
+    assert!(names(&object.bytes, crate::abi::UNION_HAS_TAG.name));
+    meta.names.insert(variant, "Ordinary.First".into());
+    assert!(
+        emit(&meta).is_err(),
+        "ordinary enum unions must not use fault projection"
+    );
+}

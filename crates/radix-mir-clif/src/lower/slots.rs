@@ -680,15 +680,19 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Only text and validated built-in fault enums have the special message projection.
+    /// Only text, validated built-in fault enums, and unions of those have this projection.
     pub(super) fn message_projection(&self, ty: MirType, name: radix_lexer::Symbol) -> bool {
         if self.state.input.interner.resolve(name) != radix_mir::HANDLER_MESSAGE_FIELD {
             return false;
         }
-        match resolve(self.state.input.types, ty.semantic_id()) {
+        let is_carrier = |id| match resolve(self.state.input.types, id) {
             Type::Primitive(Primitive::String) => true,
             Type::Enum(def) => self.state.input.structs.is_builtin_fault_enum(*def),
             _ => false,
+        };
+        match resolve(self.state.input.types, ty.semantic_id()) {
+            Type::Union(members) => !members.is_empty() && members.iter().all(|id| is_carrier(*id)),
+            _ => is_carrier(ty.semantic_id()),
         }
     }
 
