@@ -696,6 +696,11 @@ fn greet() args args {
     let diagnostics = run_cli_package("cli-subcommand-exit", &[("main.fab", main)], &[])
         .expect_err("an exit expression cannot be dispatched with commands");
     assert_eq!(
+        diagnostics[0].diagnostic_id,
+        Some(radix_module::diagnostics::DiagnosticId::PackageFeatureNotYet),
+        "{diagnostics:?}"
+    );
+    assert_eq!(
         surfaces(&diagnostics),
         ["CLI exit expressions"],
         "{diagnostics:?}"

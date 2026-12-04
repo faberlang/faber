@@ -83,6 +83,9 @@ mod cfa_join_test;
 #[cfg(test)]
 #[path = "checked_store_failable_test.rs"]
 mod checked_store_failable_test;
+#[cfg(test)]
+#[path = "closing_resource_target_refusal_test.rs"]
+mod closing_resource_target_refusal_test;
 /// Declaration contracts gathered before body traversal and cross-reference checks.
 pub mod collect;
 #[cfg(test)]
