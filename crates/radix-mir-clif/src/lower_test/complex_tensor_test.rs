@@ -178,16 +178,23 @@ fn narrow_complex_tensor_reads_and_flatten_decline_but_f64_and_real_neighbors_lo
             let list = MirType::semantic(types.array(element));
             let int = types.primitive(Primitive::Int);
             let index_list = MirType::semantic(types.array(int));
-            let optional = MirType::semantic(types.intern(Type::Option(element)));
-            for route in 0..4 {
+            let optional = types.intern(Type::Option(element));
+            let optional_alias =
+                MirType::semantic(types.intern(Type::Alias(radix_hir::DefId(43), optional)));
+            let optional = MirType::semantic(optional);
+            let scalar_alias =
+                MirType::semantic(types.intern(Type::Alias(radix_hir::DefId(44), element)));
+            for route in 0..6 {
                 let result = match route {
                     0 => scalar,
                     1 => optional,
                     2 => list,
+                    4 => optional_alias,
+                    5 => scalar_alias,
                     _ => scalar,
                 };
                 let statement = match route {
-                    0 | 1 => runtime_call(
+                    0 | 1 | 4 | 5 => runtime_call(
                         MirIntrinsic::Collection(MirCollectionOp::TensorGet),
                         vec![
                             MirOperand::Place(MirPlace::local(MirLocalId(0))),
@@ -243,7 +250,7 @@ fn narrow_complex_tensor_reads_and_flatten_decline_but_f64_and_real_neighbors_lo
                     device: None,
                 };
                 let lowered = lower_program(&input);
-                if complex_element && width == NumericWidth::F32 && matches!(route, 1 | 2) {
+                if complex_element && width == NumericWidth::F32 && matches!(route, 1 | 2 | 4) {
                     let slug = if route == 2 {
                         "clif_complex_tensor_flatten_not_yet"
                     } else {
@@ -258,8 +265,8 @@ fn narrow_complex_tensor_reads_and_flatten_decline_but_f64_and_real_neighbors_lo
                     let object = lowered
                         .expect("binary64 complex and ordinary float tensor reads still lower");
                     let symbol = match route {
-                        0 => crate::abi::device::TENSOR_GET.name,
-                        1 => crate::abi::device::TENSOR_GET_OPT.name,
+                        0 | 5 => crate::abi::device::TENSOR_GET.name,
+                        1 | 4 => crate::abi::device::TENSOR_GET_OPT.name,
                         2 => crate::abi::device::TENSOR_FLATTEN.name,
                         _ => crate::abi::device::TENSOR_INDEX.name,
                     };

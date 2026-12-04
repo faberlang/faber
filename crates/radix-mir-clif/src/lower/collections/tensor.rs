@@ -642,7 +642,7 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("tensor get without destination"));
         };
         let optional = matches!(
-            self.state.input.types.get(call.return_ty.semantic_id()),
+            resolve(self.state.input.types, call.return_ty.semantic_id()),
             Type::Option(_)
         );
         let handle = self.tensor_receiver(receiver, "tensor get receiver")?;
