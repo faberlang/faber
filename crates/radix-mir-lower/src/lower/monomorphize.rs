@@ -2049,7 +2049,20 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         let contains_runtime = super::index_contains_runtime_extent(self.types(), bound, &mut FxHashSet::default());
         let shape_input = ShapeParamInput { bound, explicitly_supplied, contains_runtime, direct_source };
         let concrete_index = self.resolve_concrete_shape_index(param, shape_input, input, carrier_sources)?;
-        match finalize_shape_carrier(self.types(), param, concrete_index, shape_input, carrier_sources) {
+        // Applied class types must keep the caller's index identity, even when a
+        // separate hidden scalar formal supplies that index's runtime value.
+        match finalize_shape_carrier(
+            self.types(),
+            param,
+            concrete_index,
+            shape_input,
+            carrier_sources,
+            matches!(shape_input.direct_source, Some(RuntimeCarrierSource::Binding(_)))
+                && input
+                    .template_params
+                    .iter()
+                    .any(|p| applied_type_carries_size(self.types(), p.ty.semantic_id(), param.name)),
+        ) {
             Ok(resolved) => Some(resolved),
             Err(message) => {
                 self.lowerer
@@ -2080,6 +2093,14 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         {
             // An applied argument retains the caller's origin in its type. The
             // body reads the value through its own formal witness instead.
+            Some(shape_input.bound)
+        } else if shape_input.contains_runtime
+            && shape_input.direct_source.is_some()
+            && param
+                .runtime_witness
+                .is_some_and(|w| scalar_parameter_of(self.types(), w).is_some())
+        {
+            // Keep the original scalar origin until the carrier is recorded below.
             Some(shape_input.bound)
         } else if !shape_input.contains_runtime {
             resolve_parent_shape_binding(self.types(), shape_input.bound, input.parent_shape_bindings)
@@ -4073,6 +4094,7 @@ fn finalize_shape_carrier(
     mut concrete_index: IndexId,
     shape_input: ShapeParamInput,
     carrier_sources: &mut Vec<RuntimeCarrierSource>,
+    preserve_applied_origin: bool,
 ) -> Result<IndexId, &'static str> {
     let formal_scalar = param
         .runtime_witness
@@ -4082,7 +4104,9 @@ fn finalize_shape_carrier(
     if let Some(formal) = formal_scalar {
         if let Some(source) = shape_input.direct_source {
             carrier_sources.push(source);
-            concrete_index = formal;
+            if !preserve_applied_origin {
+                concrete_index = formal;
+            }
         } else if shape_input.explicitly_supplied
             && !shape_input.contains_runtime
             && let Some(parameter) = parent_scalar

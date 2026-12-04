@@ -208,3 +208,52 @@ class Box<size D> implements Measured {
     assert_eq!(params[0].def_id, method.func.type_params[0].def_id);
     assert_ne!(params[0].def_id, strukt.type_params[0].def_id);
 }
+
+#[test]
+fn assoc_size_applied_runtime_carrier() {
+    let case = include_str!("../../../../corpus/behavior/contract-bound/applied-size-runtime-carrier/main.fab");
+    let (program, instances) = lower_case(case, "en");
+    for (shape, id) in &instances {
+        let is_literal = matches!(shape.as_slice(), [IndexExpr::Literal(5)]);
+        let is_runtime = matches!(shape.as_slice(), [IndexExpr::Runtime(_)]);
+        if !is_literal && !is_runtime {
+            continue;
+        }
+        let function = program
+            .functions
+            .iter()
+            .find(|function| function.id == *id)
+            .unwrap();
+        assert_eq!(function.params.len(), 2);
+        assert!(function.blocks.iter().any(
+            |block| matches!(&block.terminator.kind, MirTerminatorKind::Return(Some(MirOperand::Place(place)))
+                if *place == MirPlace::local(function.params[1].local))
+        ));
+        let args = program
+            .functions
+            .iter()
+            .flat_map(|caller| &caller.blocks)
+            .flat_map(|block| &block.statements)
+            .find_map(|statement| match &statement.kind {
+                MirStatementKind::Call { callee: MirCallee::Function(target), args, .. } if target == id => Some(args),
+                _ => None,
+            })
+            .expect("specialization is called");
+        assert_eq!(args.len(), 2);
+        if is_literal {
+            assert!(matches!(args[1], MirOperand::Constant(MirConstant::Int(5))));
+        } else {
+            assert!(matches!(args[1], MirOperand::Place(_)));
+        }
+    }
+    assert!(
+        instances
+            .iter()
+            .any(|(shape, _)| matches!(shape.as_slice(), [IndexExpr::Literal(5)]))
+    );
+    assert!(
+        instances
+            .iter()
+            .any(|(shape, _)| matches!(shape.as_slice(), [IndexExpr::Runtime(_)]))
+    );
+}
