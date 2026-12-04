@@ -214,18 +214,19 @@ impl FunctionBuilder<'_> {
         let value_place = self.materialize_operand_place(value, value_ty, value_span);
 
         let low = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: low, name: None, ty: numerus, mutable: true, span: expr.span });
+        self.assign(
+            MirPlace::local(low),
+            MirOperand::Constant(MirConstant::Int(0)),
+            numerus,
+            expr.span,
+        );
         let high = self.next_local_id();
-        for (id, value) in [(low, MirConstant::Int(0)), (high, MirConstant::Int(0))] {
-            self.storage
-                .locals
-                .push(MirLocalDecl { id, name: None, ty: numerus, mutable: true, span: expr.span });
-            if matches!(value, MirConstant::Int(0)) {
-                // `high` is assigned from the receiver length below; `low` starts at zero.
-                if id == low {
-                    self.assign(MirPlace::local(id), MirOperand::Constant(value), numerus, expr.span);
-                }
-            }
-        }
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: high, name: None, ty: numerus, mutable: true, span: expr.span });
         let length = self.runtime_call_value(
             MirIntrinsic::Collection(MirCollectionOp::Length),
             vec![MirOperand::Place(collection.clone())],

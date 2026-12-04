@@ -1082,6 +1082,10 @@ mod tests;
 #[path = "../package_clif_cli_test.rs"]
 mod package_clif_cli_test;
 
+#[cfg(all(feature = "run", feature = "mir-clif", test))]
+#[path = "../package_bisect_jit_test.rs"]
+mod package_bisect_jit_test;
+
 #[cfg(all(test, feature = "hir-go"))]
 mod go_struct_error_test;
 

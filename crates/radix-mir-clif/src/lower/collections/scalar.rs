@@ -308,14 +308,8 @@ impl FunctionLower<'_, '_> {
                 self.builder.ins().sextend(types::I64, order)
             }
             Rep::Int => {
-                let less = self
-                    .builder
-                    .ins()
-                    .icmp(IntCC::SignedLessThan, handle, other);
-                let more = self
-                    .builder
-                    .ins()
-                    .icmp(IntCC::SignedGreaterThan, handle, other);
+                let less = self.wide_compare(IntCC::SignedLessThan, handle, other);
+                let more = self.wide_compare(IntCC::SignedGreaterThan, handle, other);
                 let less = self.builder.ins().uextend(types::I64, less);
                 let more = self.builder.ins().uextend(types::I64, more);
                 self.builder.ins().isub(more, less)

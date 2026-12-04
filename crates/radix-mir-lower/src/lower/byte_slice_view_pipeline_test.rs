@@ -263,3 +263,14 @@ fn text_find_cases_lower_to_three_operand_calls() {
         });
     }
 }
+
+#[test]
+fn list_bisect_cases_validate_and_emit_clif() {
+    for case in [
+        include_str!("../../../../corpus/behavior/list-bisect-default-en/main.fab"),
+        include_str!("../../../../corpus/behavior/list-bisect-position-en/main.fab"),
+        include_str!("../../../../corpus/behavior/list-bisect-float-order-en/main.fab"),
+    ] {
+        with_lowered_case(case_body(case), "en", true, |_, _| ());
+    }
+}
