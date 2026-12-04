@@ -1714,6 +1714,11 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             )?;
         }
 
+        let parent_params = witness
+            .caller_source
+            .and_then(|source| self.templates.generic_param_order.get(&source))
+            .cloned()
+            .unwrap_or_default();
         let input = CallTypeArgsInput {
             params: &params,
             bindings: &bindings,
@@ -1721,6 +1726,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             policy_bindings: &policy_bindings,
             parent_shape_bindings,
             parent_policy_bindings,
+            parent_params: &parent_params,
             explicit_shape_params: &explicit_shape_params,
             template_params: &template.params,
             authored_params: template.params.len(),
@@ -2057,6 +2063,15 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             concrete_index,
             shape_input,
             carrier_sources,
+            match self.types().get_index(shape_input.bound) {
+                IndexExpr::Param(name) => input
+                    .parent_params
+                    .iter()
+                    .find(|p| p.name == *name)
+                    .and_then(|p| p.runtime_witness)
+                    .and_then(|w| scalar_parameter_of(self.types(), w)),
+                _ => None,
+            },
             matches!(shape_input.direct_source, Some(RuntimeCarrierSource::Binding(_)))
                 && input
                     .template_params
@@ -3969,6 +3984,7 @@ struct CallTypeArgsInput<'a> {
     policy_bindings: &'a MirPolicyBindings,
     parent_shape_bindings: &'a MirShapeBindings,
     parent_policy_bindings: &'a MirPolicyBindings,
+    parent_params: &'a [OrderedParam],
     explicit_shape_params: &'a FxHashSet<Symbol>,
     template_params: &'a [MirParam],
     authored_params: usize,
@@ -4094,6 +4110,7 @@ fn finalize_shape_carrier(
     mut concrete_index: IndexId,
     shape_input: ShapeParamInput,
     carrier_sources: &mut Vec<RuntimeCarrierSource>,
+    parent_formal: Option<u32>,
     preserve_applied_origin: bool,
 ) -> Result<IndexId, &'static str> {
     let formal_scalar = param
@@ -4107,6 +4124,10 @@ fn finalize_shape_carrier(
             if !preserve_applied_origin {
                 concrete_index = formal;
             }
+        } else if let Some(parameter) = parent_formal
+            && super::index_contains_runtime_extent(types, concrete_index, &mut FxHashSet::default())
+        {
+            carrier_sources.push(RuntimeCarrierSource::Parameter(parameter));
         } else if shape_input.explicitly_supplied
             && !shape_input.contains_runtime
             && let Some(parameter) = parent_scalar

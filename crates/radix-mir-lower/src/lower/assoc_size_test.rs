@@ -257,3 +257,45 @@ fn assoc_size_applied_runtime_carrier() {
             .any(|(shape, _)| matches!(shape.as_slice(), [IndexExpr::Runtime(_)]))
     );
 }
+
+#[test]
+fn assoc_size_forwarded_scalar_carrier() {
+    let case = include_str!("../../../../corpus/behavior/contract-bound/forwarded-scalar-size-carrier/main.fab");
+    let (program, instances) = lower_case(case, "en");
+    assert!(instances.iter().any(|(shape, id)| {
+        matches!(shape.as_slice(), [IndexExpr::Runtime(_)])
+            && program
+                .functions
+                .iter()
+                .find(|f| f.id == *id)
+                .is_some_and(|f| {
+                    f.params.len() == 2
+                        && f.blocks.iter().flat_map(|b| &b.statements).any(|s| {
+                            matches!(&s.kind, MirStatementKind::Call { args, .. } if args.len() == 2
+                        && args[1] == MirOperand::Place(MirPlace::local(f.params[1].local)))
+                        })
+                })
+    }));
+}
+
+#[test]
+fn assoc_size_forwarded_second_scalar_carrier() {
+    let case = include_str!("../../../../corpus/behavior/contract-bound/forwarded-second-size-carrier/main.fab");
+    let (program, instances) = lower_case(case, "en");
+    assert!(instances.iter().any(|(shape, id)| {
+        shape.len() == 2
+            && shape.iter().all(|s| matches!(s, IndexExpr::Runtime(_)))
+            && program
+                .functions
+                .iter()
+                .find(|f| f.id == *id)
+                .is_some_and(|f| {
+                    f.params.len() == 4
+                        && f.blocks.iter().flat_map(|b| &b.statements).any(|s| {
+                            matches!(&s.kind, MirStatementKind::Call { args, .. } if args.len() == 4
+                        && args[2] == MirOperand::Place(MirPlace::local(f.params[2].local))
+                        && args[3] == MirOperand::Place(MirPlace::local(f.params[3].local)))
+                        })
+                })
+    }));
+}
