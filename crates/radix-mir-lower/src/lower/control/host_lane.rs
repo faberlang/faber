@@ -87,27 +87,44 @@ impl FunctionBuilder<'_> {
         // another lane's write.
         // The final scalar expression may combine the staged lane reads and
         // the iteration value, but may not access another collection itself.
-        fn indexed_scalar_value(value: &HirExpression, prefix: &[HirStatement], binding: DefId) -> bool {
+        fn indexed_scalar_value(
+            value: &HirExpression,
+            prefix: &[HirStatement],
+            binding: DefId,
+            scalar_captures: &FxHashSet<DefId>,
+        ) -> bool {
             match &value.kind {
                 HirExpressionKind::Path(id) => {
                     *id == binding
+                        || scalar_captures.contains(id)
                         || prefix
                             .iter()
                             .any(|s| matches!(&s.kind, HirStatementKind::Local(local) if local.def_id == *id))
                 }
                 HirExpressionKind::Literal(_) => true,
                 HirExpressionKind::Binary(_, left, right) => {
-                    indexed_scalar_value(left, prefix, binding) && indexed_scalar_value(right, prefix, binding)
+                    indexed_scalar_value(left, prefix, binding, scalar_captures)
+                        && indexed_scalar_value(right, prefix, binding, scalar_captures)
                 }
-                HirExpressionKind::Unary(_, operand) => indexed_scalar_value(operand, prefix, binding),
+                HirExpressionKind::Unary(_, operand) => indexed_scalar_value(operand, prefix, binding, scalar_captures),
                 HirExpressionKind::Conversion { source, params, recovery, implicit, .. }
                     if implicit.is_some() && params.is_empty() && recovery.is_none() =>
                 {
-                    indexed_scalar_value(source, prefix, binding)
+                    indexed_scalar_value(source, prefix, binding, scalar_captures)
                 }
                 _ => false,
             }
         }
+        let scalar_captures: FxHashSet<_> = captures
+            .iter()
+            .filter(|capture| {
+                matches!(
+                    self.normalized_type(capture.ty.semantic_id()),
+                    Type::Primitive(Primitive::Int | Primitive::Float | Primitive::Bool | Primitive::Char)
+                )
+            })
+            .map(|capture| capture.source)
+            .collect();
         let indexed_read_then_store = body.expr.is_none()
             && body.statements.split_last().is_some_and(|(last, prefix)| {
                 !prefix.is_empty()
@@ -119,13 +136,13 @@ impl FunctionBuilder<'_> {
                                 matches!(&init.kind, HirExpressionKind::Index(object, index)
                                 if matches!(object.kind, HirExpressionKind::Path(_))
                                 && matches!(index.kind, HirExpressionKind::Path(id) if id == *coordinate))
-                                    || indexed_scalar_value(init, &prefix[..i], *binding)
+                                    || indexed_scalar_value(init, &prefix[..i], *binding, &scalar_captures)
                             }),
                             _ => false,
                         })
                     && matches!(&last.kind, HirStatementKind::Expr(expr)
                         if matches!(&expr.kind, HirExpressionKind::Assign(_, value)
-                            if indexed_scalar_value(value, prefix, *binding)))
+                            if indexed_scalar_value(value, prefix, *binding, &scalar_captures)))
             });
         let safe_indexed_reads = indexed_copy || indexed_read_then_store;
         // Other bodies may observe a stale snapshot through an alias of the

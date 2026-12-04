@@ -167,10 +167,10 @@ fn host_lane_staged_scalar_and_broadcast_fallback() {
                 _ => None,
             })
             .collect();
-        assert_eq!(launches.len(), 2, "{}", dump_program(program));
+        assert_eq!(launches.len(), 3, "{}", dump_program(program));
         use radix_mir::MirHostLaneCaptureMode::{MutRef, Ref};
-        for launch in launches {
-            assert_eq!(launch.captures, [Ref, Ref, MutRef]);
-        }
+        assert_eq!(launches[0].captures, [Ref, Ref, MutRef]);
+        assert_eq!(launches[1].captures, [Ref, Ref, MutRef]);
+        assert_eq!(launches[2].captures, [Ref, Ref, Ref, MutRef]);
     });
 }
