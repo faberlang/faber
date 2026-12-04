@@ -1,0 +1,54 @@
++++ toml
+term = "host lane staged scalar reads"
+kind = "concept"
+grammar = ["itera_stmt"]
+locale = "en"
+
++++ faber
+main {
+    let list<int> input ← [2, 4, 6]
+    let list<int> other ← [7, 8, 9]
+    mut list<int> output ← [0, 0, 0]
+
+    for from input at [i] thread lane let value {
+        let int first ← other[i]
+        let int second ← first
+        output[i] ← second
+    }
+
+    print output[0]
+    print output[1]
+    print output[2]
+
+    mut list<int> broadcast ← [0, 0, 0]
+
+    for from input at [i] thread lane let value {
+        let int first ← other[0]
+        broadcast[i] ← first
+    }
+
+    print broadcast[0]
+    print broadcast[2]
+
+    let list<float> floats ← [1.5, 2.5]
+    let list<float> extra ← [3.0, 4.0]
+    mut list<float> sums ← [0.0, 0.0]
+
+    for from floats at [i] thread lane let value {
+        let float a ← extra[i]
+        let float b ← a + value
+        sums[i] ← b
+    }
+
+    print sums[0]
+    print sums[1]
+}
+
++++ text stdout
+7
+8
+9
+7
+7
+4.5
+6.5

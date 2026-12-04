@@ -85,21 +85,47 @@ impl FunctionBuilder<'_> {
         // reads all collection operands before the only write in each lane.
         // Restrict every read to the same coordinate so aliases cannot observe
         // another lane's write.
+        // The final scalar expression may combine the staged lane reads and
+        // the iteration value, but may not access another collection itself.
+        fn indexed_scalar_value(value: &HirExpression, prefix: &[HirStatement], binding: DefId) -> bool {
+            match &value.kind {
+                HirExpressionKind::Path(id) => {
+                    *id == binding
+                        || prefix
+                            .iter()
+                            .any(|s| matches!(&s.kind, HirStatementKind::Local(local) if local.def_id == *id))
+                }
+                HirExpressionKind::Literal(_) => true,
+                HirExpressionKind::Binary(_, left, right) => {
+                    indexed_scalar_value(left, prefix, binding) && indexed_scalar_value(right, prefix, binding)
+                }
+                HirExpressionKind::Unary(_, operand) => indexed_scalar_value(operand, prefix, binding),
+                HirExpressionKind::Conversion { source, params, recovery, implicit, .. }
+                    if implicit.is_some() && params.is_empty() && recovery.is_none() =>
+                {
+                    indexed_scalar_value(source, prefix, binding)
+                }
+                _ => false,
+            }
+        }
         let indexed_read_then_store = body.expr.is_none()
             && body.statements.split_last().is_some_and(|(last, prefix)| {
                 !prefix.is_empty()
-                    && prefix.iter().all(|statement| match &statement.kind {
-                        HirStatementKind::Local(local) => local.init.as_ref().is_some_and(|init| {
-                            matches!(&init.kind, HirExpressionKind::Index(object, index)
+                    && prefix
+                        .iter()
+                        .enumerate()
+                        .all(|(i, statement)| match &statement.kind {
+                            HirStatementKind::Local(local) => local.init.as_ref().is_some_and(|init| {
+                                matches!(&init.kind, HirExpressionKind::Index(object, index)
                                 if matches!(object.kind, HirExpressionKind::Path(_))
                                 && matches!(index.kind, HirExpressionKind::Path(id) if id == *coordinate))
-                        }),
-                        _ => false,
-                    })
+                                    || indexed_scalar_value(init, &prefix[..i], *binding)
+                            }),
+                            _ => false,
+                        })
                     && matches!(&last.kind, HirStatementKind::Expr(expr)
                         if matches!(&expr.kind, HirExpressionKind::Assign(_, value)
-                            if matches!(value.kind, HirExpressionKind::Path(id)
-                                if prefix.iter().any(|s| matches!(&s.kind, HirStatementKind::Local(local) if local.def_id == id)))))
+                            if indexed_scalar_value(value, prefix, *binding)))
             });
         let safe_indexed_reads = indexed_copy || indexed_read_then_store;
         // Other bodies may observe a stale snapshot through an alias of the

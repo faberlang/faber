@@ -140,3 +140,37 @@ fn host_lane_indexed_read_extracts_only_single_copy() {
         assert_eq!(launches[2].captures, [Ref, MutRef]);
     });
 }
+
+#[test]
+fn host_lane_staged_scalar_and_broadcast_fallback() {
+    let source = include_str!("../../../../corpus/reference/concept/host-lane-launch/staged-scalar.fab");
+    let body = source
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("\n+++ ")
+        .unwrap()
+        .0;
+    with_lowered_case_mode_and_interner(body, "en", false, true, |validated, interner| {
+        radix_mir_clif::emit_object(validated, interner).expect("CLIF emits staged host lanes");
+        let program = validated.program();
+        let launches: Vec<_> = program
+            .functions
+            .iter()
+            .flat_map(|f| &f.blocks)
+            .flat_map(|b| &b.statements)
+            .filter_map(|s| match &s.kind {
+                MirStatementKind::RuntimeCall { call, .. } => match &call.intrinsic {
+                    MirIntrinsic::HostLaneLaunch(launch) => Some(launch),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        assert_eq!(launches.len(), 2, "{}", dump_program(program));
+        use radix_mir::MirHostLaneCaptureMode::{MutRef, Ref};
+        for launch in launches {
+            assert_eq!(launch.captures, [Ref, Ref, MutRef]);
+        }
+    });
+}
