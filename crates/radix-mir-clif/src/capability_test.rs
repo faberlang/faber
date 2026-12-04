@@ -1794,6 +1794,27 @@ fn references_are_values_or_shared_handles() {
 }
 
 #[test]
+fn nested_mutable_list_reference_is_refused_by_capability() {
+    let mut types = TypeTable::new();
+    let number = types.primitive(Primitive::Int);
+    let list = types.array(number);
+    let inner = types.reference(SemanticMutability::Mutable, list);
+    let nested = types.reference(SemanticMutability::Mutable, inner);
+    let verdict = local_verdict(&types, MirType::semantic(nested));
+    let gaps = verdict.gaps();
+    assert_eq!(gaps.len(), 1, "{gaps:?}");
+    assert_eq!(gaps[0].shape(), "reference value");
+
+    // A second mutable wrapper must not make a scalar reference admissible either.
+    let scalar = types.reference(SemanticMutability::Mutable, number);
+    let nested_scalar = types.reference(SemanticMutability::Mutable, scalar);
+    let verdict = local_verdict(&types, MirType::semantic(nested_scalar));
+    let gaps = verdict.gaps();
+    assert_eq!(gaps.len(), 1, "{gaps:?}");
+    assert_eq!(gaps[0].shape(), "reference value");
+}
+
+#[test]
 fn valor_to_struct_collection_extraction_is_admitted_for_native_lowering() {
     let mut types = TypeTable::new();
     let valor = ty(&types, Primitive::Value);
