@@ -297,8 +297,12 @@ pub(super) fn loop_guards(expr: &HirExpression) -> (usize, Option<&radix_hir::Hi
 struct RangeLockstepExtra {
     binding: DefId,
     name: Symbol,
-    start: i64,
-    stride: i64,
+    kind: RangeLockstepExtraKind,
+}
+
+enum RangeLockstepExtraKind {
+    Range { start: i64, stride: i64 },
+    Tensor { base: MirPlace, element: TypeId },
 }
 
 /// One inline numeric range, with an analyzed binder and source-ordered bound expressions.

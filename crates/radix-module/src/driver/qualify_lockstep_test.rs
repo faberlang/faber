@@ -201,7 +201,12 @@ fn range_lockstep_is_refused_by_compiling_targets() {
                 implied_start: true,
             },
         };
-        let errors = qualify_for_target(&mut unit, &config(target), "qualify_lockstep.fab", "").unwrap_err();
+        let result = qualify_for_target(&mut unit, &config(target), "qualify_lockstep.fab", "");
+        if target == Target::MirClif {
+            assert!(result.is_ok(), "range primary with rank-one tensor qualifies: {result:?}");
+            continue;
+        }
+        let errors = result.unwrap_err();
         assert_eq!(errors.len(), 1, "{target:?}: {errors:?}");
         assert_eq!(errors[0].diagnostic_id, Some(DiagnosticId::ReductionLockstepUnsupported));
     }
@@ -533,7 +538,7 @@ fn haskell_acceptance_still_walks_nested_unsupported_lockstep() {
 
 #[test]
 fn authored_mixed_range_tensor_lockstep_reaches_qualification() {
-    for (latin, source) in [
+    for (case, (latin, source)) in [
         (
             true,
             "functio t(tensor<numerus, [4]> a) → numerus { redde reducta via summa ante 4 cum a sit x cum y { redde x + y } } incipit { }",
@@ -550,14 +555,14 @@ fn authored_mixed_range_tensor_lockstep_reaches_qualification() {
             false,
             "fn t(tensor<int, [4]> a) → int { return reduce via sum from a with exclusive 4 let x with y { return x + y } } main { }",
         ),
-    ] {
+    ].into_iter().enumerate() {
         for target in COMPILING_TARGETS {
             let cfg = Config::default().with_dev_locale_root().with_target(target);
             let cfg = if latin { cfg.with_latin_locale() } else { cfg };
             let analysis_cfg = cfg.clone().with_target(Target::HirFaber);
             let mut unit = analyze_source(&Session::new(analysis_cfg), "mixed.fab", source, AnalyzeRequest::default())
                 .unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
-            if matches!(target, Target::HirC) {
+            if matches!(target, Target::HirC) || (target == Target::MirClif && case % 2 == 0) {
                 // The C reduction walk folds range-led heads with tensor companions.
                 qualify_for_target(&mut unit, &cfg, "mixed.fab", source)
                     .unwrap_or_else(|errors| panic!("{target:?}: {source}: {errors:?}"));
@@ -593,6 +598,10 @@ fn clif_range_lockstep_length_checks_precede_target_refusal() {
         (
             "fn t(int n) → int { return reduce via sum exclusive n with exclusive 3 let x with y { return x + y } } main { }",
             DiagnosticId::ForLoopLockstepLengthUnproven,
+        ),
+        (
+            "fn t(tensor<int, [4]> a) → int { return reduce via sum exclusive 3 with a let x with y { return x + y } } main { }",
+            DiagnosticId::ForLoopLockstepLengthMismatch,
         ),
     ] {
         let errors = match analyze_source(&Session::new(cfg.clone()), "ranges.fab", source, AnalyzeRequest::default()) {
@@ -965,5 +974,60 @@ fn a_converted_lockstep_binder_refuses_native_range_walks_and_desugars_shaped_on
     plant_converted_extra(&mut refused);
     let errors = qualify_for_target(&mut refused, &config(Target::HirC), "qualify_lockstep.fab", "").unwrap_err();
     assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].diagnostic_id, Some(DiagnosticId::ReductionLockstepUnsupported));
+}
+
+#[test]
+fn clif_qualify_lockstep_tensor_extra_rank_boundary() {
+    let cfg = Config::default()
+        .with_dev_locale_root()
+        .with_target(Target::MirClif);
+    let source = include_str!("../../../../corpus/behavior/reduction/joined-range-tensor-rank-two-refused/main.fab")
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1;
+    let analysis_cfg = cfg.clone().with_target(Target::HirFaber);
+    let mut unit = analyze_source(&Session::new(analysis_cfg), "rank.fab", source, AnalyzeRequest::default())
+        .expect("rank-two head is semantically admitted");
+    let errors = qualify_for_target(&mut unit, &cfg, "rank.fab", source).expect_err("rank two remains refused");
+    assert_eq!(errors[0].diagnostic_id, Some(DiagnosticId::ReductionLockstepUnsupported));
+}
+
+#[test]
+fn clif_qualify_lockstep_range_tensor_behavior_case() {
+    let cfg = Config::default()
+        .with_dev_locale_root()
+        .with_target(Target::MirClif);
+    let source = include_str!("../../../../corpus/behavior/reduction/joined-range-tensor-fold/main.fab")
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("\n+++ ")
+        .unwrap()
+        .0;
+    let analysis_cfg = cfg.clone().with_target(Target::HirFaber);
+    let mut unit = analyze_source(&Session::new(analysis_cfg), "tensor.fab", source, AnalyzeRequest::default())
+        .expect("range and tensor head analyzes");
+    qualify_for_target(&mut unit, &cfg, "tensor.fab", source).expect("clif range-tensor heads qualify");
+}
+
+#[test]
+fn clif_qualify_lockstep_refuses_optional_tensor_cells() {
+    let cfg = Config::default()
+        .with_dev_locale_root()
+        .with_target(Target::MirClif);
+    let source = include_str!("../../../../corpus/behavior/reduction/joined-range-tensor-optional-refused/main.fab")
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1;
+    let mut unit = analyze_source(
+        &Session::new(cfg.clone().with_target(Target::HirFaber)),
+        "optional.fab",
+        source,
+        AnalyzeRequest::default(),
+    )
+    .expect("optional tensor head analyzes");
+    let errors =
+        qualify_for_target(&mut unit, &cfg, "optional.fab", source).expect_err("optional cells remain refused");
     assert_eq!(errors[0].diagnostic_id, Some(DiagnosticId::ReductionLockstepUnsupported));
 }

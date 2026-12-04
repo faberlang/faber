@@ -903,6 +903,9 @@ pub(super) fn check_reduction_expr(
                 match checker.types.get(ty) {
                     Type::Tensor(element, shape) | Type::Matrix(element, shape) => {
                         let (element, shape) = (*element, *shape);
+                        // The joined range walk indexes tensor extras with a numerus ordinal.
+                        let number = checker.number_type();
+                        checker.types.array(number);
                         extras_proven_nonempty &=
                             super::lockstep::tensor_static_length(checker, shape)
                                 .is_some_and(|length| length > 0);

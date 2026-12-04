@@ -556,8 +556,8 @@ Banned:
 - `reduce via op from operand at? per? (thread? (let | mut) binder { … })?` (la `reducta via op ex …`) — shaped-source reduction expression (`reducta_expr`; the source is tight (ruling 2026-11-16): one operand, a parenthesized expression or a written range, and a following operator applies to the result, so `reduce via sum from xs + 1` is `(reduce via sum from xs) + 1` and boolean `and` on a result needs parentheses: `(reduce via all from flags) and ready`; sources may join in lockstep with `with` (la `cum`), the same joining rule as a `for` head — `reduce via sum from a with b let x with y { return x * y }` walks all sources together and binds one name per source; a lockstep head requires a body (`E0231`) with exactly one binder per source (`E0227`), provably equal extents (a known mismatch is refused at check, an unproven one too — never truncated) and one shared `at [i]` coordinate; a comma clause in a reduce head is refused (`E0226`), written ranges parse in a lockstep reduction head, and lockstep with `per` or `thread` is refused (`E0229`, `E0228`); a zero-start range also sugars behind the head words `inclusive N` / `exclusive N` (la `usque` / `ante`), which start at zero and ascend only (negative bounds are empty), unlike bidirectional two-bound ranges; `via` selects one of ten locale-pack operator words; `first` (la `prima`) is the first-match selection: its body is a boolean predicate written with `return`, the result is always `T ∪ none` (none for no match or an empty source), the predicate runs for every element, and it takes no `per` group and no `coalesce` identity; the source is a tensor or matrix)
   Tensor/matrix lockstep heads desugar on compiling routes; remaining heads are refused with
   `E0734`, except Haskell all-range heads with a binding and
-  body and no coordinates, grouping or `thread`; clif heads whose primary and every extra source
-  is a written range, with no coordinates, grouping or `thread`; C heads with a written range in
+  body and no coordinates, grouping or `thread`; clif heads with a written-range primary and
+  written-range or rank-one non-optional-element tensor extras, with no coordinates, grouping or `thread`; C heads with a written range in
   any source position, at most one shared walk coordinate, no grouping, `thread` or custom identity,
   and `sum`, `product`, `count`, `all`, `any`, `max`, `min` or `first`; and COBOL plain
   integer-range heads with one immutable binder per source, a single-term body, no coordinates,
@@ -566,7 +566,7 @@ Banned:
   emission. COBOL supports `sum`, `product`, `count`, `all`, `any`, `max`, `min` and
   `first` with supported result cells; optional trapping integer `max`/`min`/`first`
   results take no `coalesce` identity. Check-only exemplar:
-  `corpus/reference/concept/reducta-range-en/reducta-lockstep-check.fab`; CLIF tensor/range refusal:
+  `corpus/reference/concept/reducta-range-en/reducta-lockstep-check.fab`; CLIF tensor-primary/range refusal:
   `corpus/reference/reject/reducta/reducta-lockstep-unsupported.fab`.
 
   ```fab

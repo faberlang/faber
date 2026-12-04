@@ -469,7 +469,7 @@ impl FunctionBuilder<'_> {
     ///
     /// Empty input produces an empty array, not an absent operand. `None` means the required array
     /// type was unavailable and `require_array` recorded an error; this does not intern new types.
-    fn scan_index_list(&mut self, values: Vec<MirOperand>, span: Span) -> Option<MirOperand> {
+    pub(super) fn scan_index_list(&mut self, values: Vec<MirOperand>, span: Span) -> Option<MirOperand> {
         let integer = self.types.primitive(Primitive::Int);
         let ty = MirType::semantic(self.require_array(integer, span, "scan tensor coordinates")?);
         Some(self.construct_temp(

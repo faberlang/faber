@@ -3,10 +3,11 @@
 
 use super::{
     BreakableContext, DefId, FunctionBuilder, HirBinOp, HirBlock, HirExpression, HirExpressionKind,
-    HirExpressionLoweringVisitor, HirId, HirRangeKind, HirVisitor, LocalBinding, MirBinOp, MirBlockId, MirConstant,
-    MirError, MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand, MirPlace, MirRuntimeCall, MirStatement,
+    HirExpressionLoweringVisitor, HirId, HirRangeKind, HirVisitor, LocalBinding, MirBinOp, MirBlockId, MirCollectionOp,
+    MirConstant, MirError, MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand, MirPlace, MirRuntimeCall, MirStatement,
     MirStatementKind, MirTerminatorKind, MirType, MirUnOp, MirValueKind, Primitive, RangeGuardParts,
-    RangeIteraLowering, RangeIteraOutcome, RangeProductAxis, Span, Symbol, Type, coordinate_type,
+    RangeIteraLowering, RangeIteraOutcome, RangeLockstepExtraKind, RangeProductAxis, Span, Symbol, Type,
+    coordinate_type,
 };
 
 impl FunctionBuilder<'_> {
@@ -79,16 +80,20 @@ impl FunctionBuilder<'_> {
         };
         let mut extra_locals = Vec::with_capacity(range.extras.len());
         for extra in range.extras {
+            let member_ty = match &extra.kind {
+                RangeLockstepExtraKind::Range { .. } => index_ty,
+                RangeLockstepExtraKind::Tensor { element, .. } => MirType::semantic(*element),
+            };
             let local = self.next_local_id();
             self.storage.locals.push(MirLocalDecl {
                 id: local,
                 name: Some(extra.name),
-                ty: index_ty,
+                ty: member_ty,
                 mutable: true,
                 span: range.span,
             });
             self.bindings
-                .insert(extra.binding, LocalBinding { local, ty: index_ty });
+                .insert(extra.binding, LocalBinding { local, ty: member_ty });
             extra_locals.push(local);
         }
 
@@ -210,21 +215,44 @@ impl FunctionBuilder<'_> {
                     builder.copy_range_binder(binder, index, index_ty, range.span);
                     if let Some(ordinal) = ordinal {
                         for (extra, local) in range.extras.iter().zip(&extra_locals) {
-                            let scaled = builder.binary_temp(
-                                MirBinOp::Mul,
-                                MirOperand::Place(MirPlace::local(ordinal)),
-                                MirOperand::Constant(MirConstant::Int(extra.stride)),
-                                index_ty,
-                                range.span,
-                            );
-                            let member = builder.binary_temp(
-                                MirBinOp::Add,
-                                MirOperand::Constant(MirConstant::Int(extra.start)),
-                                scaled,
-                                index_ty,
-                                range.span,
-                            );
-                            builder.assign(MirPlace::local(*local), member, index_ty, range.span);
+                            let (member, member_ty) = match &extra.kind {
+                                RangeLockstepExtraKind::Range { start, stride } => {
+                                    let scaled = builder.binary_temp(
+                                        MirBinOp::Mul,
+                                        MirOperand::Place(MirPlace::local(ordinal)),
+                                        MirOperand::Constant(MirConstant::Int(*stride)),
+                                        index_ty,
+                                        range.span,
+                                    );
+                                    (
+                                        builder.binary_temp(
+                                            MirBinOp::Add,
+                                            MirOperand::Constant(MirConstant::Int(*start)),
+                                            scaled,
+                                            index_ty,
+                                            range.span,
+                                        ),
+                                        index_ty,
+                                    )
+                                }
+                                RangeLockstepExtraKind::Tensor { base, element } => {
+                                    let indexes = builder.scan_index_list(
+                                        vec![MirOperand::Place(MirPlace::local(ordinal))],
+                                        range.span,
+                                    )?;
+                                    let ty = MirType::semantic(*element);
+                                    (
+                                        builder.runtime_call_value(
+                                            MirIntrinsic::Collection(MirCollectionOp::TensorGet),
+                                            vec![MirOperand::Place(base.clone()), indexes],
+                                            ty,
+                                            range.span,
+                                        ),
+                                        ty,
+                                    )
+                                }
+                            };
+                            builder.assign(MirPlace::local(*local), member, member_ty, range.span);
                         }
                     }
                     // A binder-conversion prelude runs once per iteration, after the raw

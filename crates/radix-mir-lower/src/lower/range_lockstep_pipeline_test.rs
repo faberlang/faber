@@ -13,13 +13,10 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 /// Lower one behavior case body through parse, semantic analysis, MIR lowering,
 /// and MIR validation, then hand the validated program to `inspect`. Requires an
 /// analysis success and no lowering errors.
-fn with_lowered_case_allow_empty<R>(source: &str, locale: &str, inspect: impl FnOnce(&ValidatedMir<'_>) -> R) -> R {
-    with_lowered_case_capability(source, locale, true, inspect)
-}
-
-fn with_lowered_case_capability<R>(
+fn with_lowered_case_mode<R>(
     source: &str,
     locale: &str,
+    device: bool,
     check_capability: bool,
     inspect: impl FnOnce(&ValidatedMir<'_>) -> R,
 ) -> R {
@@ -62,16 +59,37 @@ fn with_lowered_case_capability<R>(
     };
     let lowered = lower_analyzed_unit(view, MirLoweringOptions::default())
         .unwrap_or_else(|errors| panic!("aligned range lockstep MIR failed: {errors:?}"));
-    let capability = radix_mir_clif::capability::classify_with_interner(
-        lowered.validated.program(),
-        &analysis.types,
-        &parsed.interner,
-    );
+    let capability = if device {
+        radix_mir_clif::capability::classify_with_types_and_device(
+            lowered.validated.program(),
+            &analysis.types,
+            &radix_mir_clif::capability::DeviceRoute::default(),
+        )
+    } else {
+        radix_mir_clif::capability::classify_with_interner(
+            lowered.validated.program(),
+            &analysis.types,
+            &parsed.interner,
+        )
+    };
     assert!(
         !check_capability || matches!(capability, radix_types::vocabulary::Lowerability::Capable),
         "CLIF capability: {capability:?}"
     );
     inspect(&lowered.validated)
+}
+
+fn with_lowered_case_capability<R>(
+    source: &str,
+    locale: &str,
+    check_capability: bool,
+    inspect: impl FnOnce(&ValidatedMir<'_>) -> R,
+) -> R {
+    with_lowered_case_mode(source, locale, false, check_capability, inspect)
+}
+
+fn with_lowered_case_allow_empty<R>(source: &str, locale: &str, inspect: impl FnOnce(&ValidatedMir<'_>) -> R) -> R {
+    with_lowered_case_capability(source, locale, true, inspect)
 }
 
 fn with_lowered_case<R>(source: &str, locale: &str, inspect: impl FnOnce(&ValidatedMir<'_>) -> R) -> R {
@@ -1010,6 +1028,52 @@ fn complex_vector_dot_method_pipeline() {
         assert!(dump.contains("complex_mul"), "{dump}");
         assert!(dump.contains("complex_add"), "{dump}");
     });
+}
+
+#[test]
+fn joined_range_identity_conversion_lowers_through_pipeline() {
+    let source = include_str!("../../../../corpus/behavior/reduction/joined-range-identity-conversion/main.fab");
+    let body = source
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("\n+++ ")
+        .unwrap()
+        .0;
+    lower_case(body, "en");
+}
+
+#[test]
+fn joined_range_tensor_fold_lowers_through_pipeline() {
+    let source = include_str!("../../../../corpus/behavior/reduction/joined-range-tensor-fold/main.fab");
+    let body = source
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("\n+++ ")
+        .unwrap()
+        .0;
+    with_lowered_case_mode(body, "en", true, true, |validated| {
+        let dump = dump_program(validated.program());
+        assert!(dump.contains("tensor_get"), "{dump}");
+    });
+}
+
+#[test]
+fn implied_empty_invalid_step_corpus_lowers_through_pipeline() {
+    for source in [
+        include_str!("../../../../corpus/behavior/reduction/implied-empty-zero-step-traps/main.fab"),
+        include_str!("../../../../corpus/behavior/reduction/implied-negative-bound-step-traps/main.fab"),
+    ] {
+        let body = source
+            .split_once("+++ faber\n")
+            .unwrap()
+            .1
+            .split_once("\n+++ ")
+            .unwrap()
+            .0;
+        lower_case(body, "en");
+    }
 }
 
 #[test]

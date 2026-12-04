@@ -1696,7 +1696,7 @@ fn lockstep_reduction_refuses_mixed_and_converted_extras_before_lowering() {
     let integer = types.primitive(Primitive::Int);
     let interval = types.intervallum(integer);
     let dim = types.intern_index(IndexExpr::Literal(4));
-    let shape = types.intern_index(IndexExpr::Tuple(vec![dim]));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![dim, dim]));
     let tensor = types.tensor_with_shape(integer, shape);
     let source = HirExpression {
         id: HirId(3),
@@ -3665,7 +3665,11 @@ fn lockstep_range_extra_building_block_binds_signed_stride() {
     let start = int_literal(3, integer, HirId(1));
     let end = int_literal(0, integer, HirId(2));
     let body = HirBlock::simple(Vec::new(), None, Span::default());
-    let extras = [RangeLockstepExtra { binding: DefId(91), name: Symbol(91), start: 7, stride: -2 }];
+    let extras = [RangeLockstepExtra {
+        binding: DefId(91),
+        name: Symbol(91),
+        kind: RangeLockstepExtraKind::Range { start: 7, stride: -2 },
+    }];
     builder
         .lower_range_itera(&RangeIteraLowering {
             extras: &extras,
@@ -3750,7 +3754,11 @@ fn lockstep_range_extra_building_block_folds_a_bodyless_head() {
     builder.switch_to(entry);
     let start = int_literal(0, integer, HirId(1));
     let end = int_literal(2, integer, HirId(2));
-    let extras = [RangeLockstepExtra { binding: DefId(91), name: Symbol(91), start: 0, stride: 1 }];
+    let extras = [RangeLockstepExtra {
+        binding: DefId(91),
+        name: Symbol(91),
+        kind: RangeLockstepExtraKind::Range { start: 0, stride: 1 },
+    }];
     let result = builder.lower_range_itera(&RangeIteraLowering {
         extras: &extras,
         binding: None,
@@ -4963,4 +4971,126 @@ fn joined_range_reduction_refuses_ordinal_larger_than_carrier() {
         builder.errors
     );
     assert!(builder.blocks[entry.0 as usize].statements.is_empty());
+}
+
+#[test]
+fn joined_range_reduction_invalid_extra_stride_traps_before_empty_walk() {
+    let mut types = TypeTable::new();
+    let integer = types.primitive(Primitive::Int);
+    let interval = types.intervallum(integer);
+    for end in [-1, 0, 1] {
+        for stride in [-1, 0, 1] {
+            let source = HirExpression {
+                id: HirId(3),
+                kind: HirExpressionKind::Range {
+                    start: Box::new(int_literal(0, integer, HirId(1))),
+                    end: Box::new(if end < 0 {
+                        neg_int_literal((-end) as u64, integer, HirId(2))
+                    } else {
+                        int_literal(end as u64, integer, HirId(2))
+                    }),
+                    step: None,
+                    kind: HirRangeKind::Exclusive,
+                    implied_start: true,
+                },
+                ty: Some(interval),
+                span: Span::default(),
+            };
+            let mut extra_source = source.clone();
+            let HirExpressionKind::Range { step, .. } = &mut extra_source.kind else {
+                unreachable!()
+            };
+            *step = Some(Box::new(if stride < 0 {
+                neg_int_literal((-stride) as u64, integer, HirId(4))
+            } else {
+                int_literal(stride as u64, integer, HirId(4))
+            }));
+            let extras =
+                [HirReductionLockstep { source: extra_source, binding: (DefId(9), Symbol(11)), raw_binding: None }];
+            let expr = HirExpression {
+                id: HirId(5),
+                kind: HirExpressionKind::Empty,
+                ty: Some(integer),
+                span: Span::default(),
+            };
+            let mut builder = FunctionBuilder::new(&types);
+            let entry = builder.fresh_block(Span::default());
+            builder.switch_to(entry);
+            let result = builder.lower_reduction_expr(
+                radix_hir::HirReductionOp::Sum,
+                &source,
+                &extras,
+                &[],
+                None,
+                false,
+                None,
+                None,
+                None,
+                None,
+                None,
+                &expr,
+            );
+            assert!(result.is_some(), "{:?}", builder.errors);
+            let entry_block = &builder.blocks[entry.0 as usize];
+            let traps = entry_block.statements.iter().any(|stmt| matches!(&stmt.kind,
+                MirStatementKind::RuntimeCall { call, .. } if matches!(call.intrinsic, MirIntrinsic::Panic)
+                    && matches!(call.args.as_slice(), [MirOperand::Constant(MirConstant::String(message))] if *message == builder.context.diagnostics.range_step_not_positive)));
+            assert_eq!(traps, stride <= 0, "end={end}, stride={stride}");
+            if stride <= 0 {
+                assert!(matches!(
+                    entry_block.terminator.as_ref().map(|term| &term.kind),
+                    Some(MirTerminatorKind::Unreachable)
+                ));
+            }
+        }
+    }
+}
+
+#[test]
+fn joined_range_reduction_refuses_unhandled_clauses_before_source() {
+    let mut types = TypeTable::new();
+    let integer = types.primitive(Primitive::Int);
+    let interval = types.intervallum(integer);
+    let source = HirExpression {
+        id: HirId(3),
+        kind: HirExpressionKind::Range {
+            start: Box::new(int_literal(0, integer, HirId(1))),
+            end: Box::new(int_literal(1, integer, HirId(2))),
+            step: None,
+            kind: HirRangeKind::Exclusive,
+            implied_start: true,
+        },
+        ty: Some(interval),
+        span: Span::default(),
+    };
+    let extra = HirReductionLockstep { source: source.clone(), binding: (DefId(9), Symbol(11)), raw_binding: None };
+    let group = int_literal(0, integer, HirId(4));
+    let expr = HirExpression { id: HirId(5), kind: HirExpressionKind::Empty, ty: Some(integer), span: Span::default() };
+    let coordinate = [(DefId(20), Symbol(21))];
+    for (coordinates, group, filum) in [
+        (&coordinate[..], None, false),
+        (&[][..], Some(&group), false),
+        (&[][..], None, true),
+    ] {
+        let mut builder = FunctionBuilder::new(&types);
+        let entry = builder.fresh_block(Span::default());
+        builder.switch_to(entry);
+        let result = builder.lower_reduction_expr(
+            radix_hir::HirReductionOp::Sum,
+            &source,
+            std::slice::from_ref(&extra),
+            coordinates,
+            group,
+            filum,
+            None,
+            None,
+            None,
+            None,
+            None,
+            &expr,
+        );
+        assert!(result.is_none());
+        assert_eq!(builder.errors[0].issue, "reducta_lockstep_unsupported");
+        assert!(builder.blocks[entry.0 as usize].statements.is_empty());
+    }
 }

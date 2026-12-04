@@ -442,7 +442,7 @@ Before writing any loop, check whether a dedicated construct states the intent:
   are refused by name. Tensor/matrix heads desugar on compiling routes; remaining heads are
   refused with `E0734`, except on Haskell when all sources
   are ranges, with a binding and body and no coordinates, grouping or `thread`; clif admits
-  heads whose primary and every extra are written ranges; C admits
+  heads with a written-range primary and written-range or rank-one non-optional-element tensor extras; C admits
   heads with a written range in any source position, at most one shared walk coordinate,
   no grouping, `thread` or custom identity, and `sum`, `product`, `count`, `all`, `any`,
   `max`, `min` or `first`. Its emitter rejects Magnus (`inf`) range carriers and requires integer
@@ -451,7 +451,7 @@ Before writing any loop, check whether a dedicated construct states the intent:
   without coordinates, grouping, `thread` or filters, for its supported operators and
   result cells (see `references/grammar.md`).
   Check-only tensor exemplar: `corpus/reference/concept/reducta-range-en/reducta-lockstep-check.fab`;
-  CLIF tensor/range refusal: `corpus/reference/reject/reducta/reducta-lockstep-unsupported.fab`.
+  CLIF tensor-primary/range refusal: `corpus/reference/reject/reducta/reducta-lockstep-unsupported.fab`.
 
   ```fab
   fn total(tensor<int, [4]> a, tensor<int, [4]> b) → int {

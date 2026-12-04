@@ -125,13 +125,24 @@ impl HirVisitor for LockstepScan<'_> {
                 )
             });
             let supported = match self.target {
-                // clif folds a written-range primary over its range walk. Extras are
-                // written ranges; a tensor extra has no aligned member read here yet.
+                // clif folds a written-range primary with aligned range or rank-one tensor extras.
                 Target::MirClif => {
                     matches!(source.kind, HirExpressionKind::Range { .. })
-                        && lockstep
-                            .iter()
-                            .all(|joined| matches!(joined.source.kind, HirExpressionKind::Range { .. }))
+                        && lockstep.iter().all(|joined| {
+                            matches!(joined.source.kind, HirExpressionKind::Range { .. })
+                                || joined.source.ty.is_some_and(|ty| {
+                                    let ty = self.types.peel_access_marker(ty).1;
+                                    match self.types.get(ty) {
+                                        Type::Tensor(element, shape) | Type::Matrix(element, shape) => {
+                                            let element = self.types.peel_access_marker(*element).1;
+                                            !matches!(self.types.get(element), Type::Option(_) | Type::Union(_))
+                                                && radix_types::i64s_from_literal_index(*shape, self.types)
+                                                    .is_some_and(|dims| dims.len() == 1)
+                                        }
+                                        _ => false,
+                                    }
+                                })
+                        })
                         && coordinates.is_empty()
                         && walk_coordinates.is_empty()
                         && group.is_none()

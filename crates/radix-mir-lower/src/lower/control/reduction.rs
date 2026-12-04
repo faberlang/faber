@@ -7,8 +7,8 @@ use super::{
     MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinOp, MirBlockId, MirCollectionOp, MirConstant,
     MirError, MirFilumForm, MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand, MirOptionOp, MirOptionUnwrapMode,
     MirPlace, MirProjection, MirRuntimeCall, MirStatement, MirStatementKind, MirSwitchCase, MirTerminatorKind, MirType,
-    MirValueKind, Primitive, RangeIteraLowering, RangeLockstepExtra, ReductionBucket, ReductionFoldContext, Span,
-    Symbol, Type, TypeId, i64s_from_literal_index, reduction_coordinate_type,
+    MirValueKind, Primitive, RangeIteraLowering, RangeLockstepExtra, RangeLockstepExtraKind, ReductionBucket,
+    ReductionFoldContext, Span, Symbol, Type, TypeId, i64s_from_literal_index, reduction_coordinate_type,
 };
 
 /// Issue id for a joined reduction head the MIR range walk cannot align.
@@ -53,8 +53,8 @@ impl FunctionBuilder<'_> {
     /// Sequential traversal is row-major. Device lane regions build grid reductions;
     /// ungrouped non-host-kernel `filum` sums use the declared form instead.
     ///
-    /// A non-empty `lockstep` list is refused by name before anything is lowered: the
-    /// single `source` stays unevaluated and no bucket or fold is built.
+    /// Joined written-range heads use the aligned range walk. Other joined heads
+    /// are refused by name before evaluating their sources.
     ///
     /// # Errors
     /// Unsupported source/rank/device placement records errors. Missing metadata,
@@ -96,6 +96,25 @@ impl FunctionBuilder<'_> {
         // A written range is walked by the range loop; the checker refused every clause a
         // range cannot carry (coordinates, groups, lanes, positional operators).
         if matches!(source.kind, radix_hir::HirExpressionKind::Range { .. }) {
+            let has_walk_coordinates = matches!(
+                &expr.kind,
+                radix_hir::HirExpressionKind::Reduction { walk_coordinates, .. } if !walk_coordinates.is_empty()
+            );
+            if !lockstep.is_empty()
+                && (!coordinates.is_empty()
+                    || has_walk_coordinates
+                    || group.is_some()
+                    || filum
+                    || (conversion.is_none() && lockstep.iter().any(|extra| extra.raw_binding.is_some())))
+            {
+                self.errors.push(MirError {
+                    message: "unsupported MIR lowering: joined range reduction clauses".into(),
+                    issue: REDUCTA_LOCKSTEP_UNSUPPORTED.into(),
+                    span: expr.span,
+                    definition_span: None,
+                });
+                return None;
+            }
             return self
                 .lower_range_reduction_expr(op, source, lockstep, binding, filter, body, identity, conversion, expr);
         }
@@ -659,9 +678,17 @@ impl FunctionBuilder<'_> {
                     |ty| matches!(self.normalized_type(ty), Type::Range(element, _) if *element == number),
                 )
                 && lockstep.iter().all(|extra| {
-                    extra.source.ty.is_some_and(
-                        |ty| matches!(self.normalized_type(ty), Type::Range(element, _) if *element == number),
-                    )
+                    extra
+                        .source
+                        .ty
+                        .is_some_and(|ty| match self.normalized_type(ty) {
+                            Type::Range(element, _) => *element == number,
+                            Type::Tensor(element, shape) | Type::Matrix(element, shape) => {
+                                !matches!(self.normalized_type(*element), Type::Option(_) | Type::Union(_))
+                                    && i64s_from_literal_index(*shape, self.types).is_some_and(|dims| dims.len() == 1)
+                            }
+                            _ => false,
+                        })
                 });
             if !compatible {
                 self.errors.push(MirError {
@@ -675,6 +702,27 @@ impl FunctionBuilder<'_> {
         }
         let mut extras = Vec::with_capacity(lockstep.len());
         for extra in lockstep {
+            if !matches!(extra.source.kind, radix_hir::HirExpressionKind::Range { .. }) {
+                let source_ty = extra.source.ty?;
+                let element = match self.normalized_type(source_ty) {
+                    Type::Tensor(element, _) | Type::Matrix(element, _) => *element,
+                    _ => return None,
+                };
+                let value = self.lower_expr_value(&extra.source)?;
+                if !self.current_is_open() {
+                    return None;
+                }
+                // Capture even a place operand: later source evaluation may rebind it.
+                let base = self.push_temp(MirType::semantic(source_ty), extra.source.span);
+                self.assign(MirPlace::temp(base), value, MirType::semantic(source_ty), extra.source.span);
+                let base = MirPlace::temp(base);
+                extras.push(RangeLockstepExtra {
+                    binding: extra.raw_binding.unwrap_or(extra.binding).0,
+                    name: extra.binding.1,
+                    kind: RangeLockstepExtraKind::Tensor { base, element },
+                });
+                continue;
+            }
             let radix_hir::HirExpressionKind::Range {
                 start: extra_start,
                 end: extra_end,
@@ -709,16 +757,10 @@ impl FunctionBuilder<'_> {
                 },
                 None => 1,
             };
-            // A matching-length head has already been proven by analysis; recompute
-            // without saturating so an oversized member refuses instead of wrapping.
-            let ascending = *extra_implied || extra_start_value <= extra_end_value;
-            let signed_stride = if ascending { Some(stride) } else { stride.checked_neg() };
-            let Some(signed_stride) = signed_stride else {
-                self.errors
-                    .push(MirError::not_yet(extra.source.span, "joined reduction extra range stride"));
-                return None;
-            };
-            if stride <= 0 {
+            // Invalid authored strides trap before the walk, even if the head is empty.
+            // Continue construction on an unreachable block with a harmless stride so
+            // the rest of the MIR remains well-formed after the unconditional trap.
+            let stride = if stride <= 0 {
                 let message =
                     MirOperand::Constant(MirConstant::String(self.context.diagnostics.range_step_not_positive));
                 let numquam = MirType::semantic(self.types.primitive(Primitive::Never));
@@ -736,7 +778,19 @@ impl FunctionBuilder<'_> {
                 self.terminate_current(MirTerminatorKind::Unreachable, extra.source.span);
                 let after_trap = self.fresh_block(extra.source.span);
                 self.switch_to(after_trap);
-            }
+                1
+            } else {
+                stride
+            };
+            // A matching-length head has already been proven by analysis; recompute
+            // without saturating so an oversized member refuses instead of wrapping.
+            let ascending = *extra_implied || extra_start_value <= extra_end_value;
+            let signed_stride = if ascending { Some(stride) } else { stride.checked_neg() };
+            let Some(signed_stride) = signed_stride else {
+                self.errors
+                    .push(MirError::not_yet(extra.source.span, "joined reduction extra range stride"));
+                return None;
+            };
             let inclusive = matches!(extra_kind, radix_hir::HirRangeKind::Inclusive);
             let Some(length) = super::collection_loop::lockstep_range_length(
                 extra_start_value,
@@ -777,8 +831,7 @@ impl FunctionBuilder<'_> {
             extras.push(RangeLockstepExtra {
                 binding: extra.raw_binding.unwrap_or(extra.binding).0,
                 name: extra.binding.1,
-                start: extra_start_value,
-                stride: signed_stride,
+                kind: RangeLockstepExtraKind::Range { start: extra_start_value, stride: signed_stride },
             });
         }
         let (binding, name) = match (binding, body) {
