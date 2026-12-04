@@ -498,3 +498,64 @@ fn committed_read_only_duplicates_case_analyzes_clean_at_mir_clif() {
         fixture.result.diagnostics
     );
 }
+
+#[test]
+fn kernel_parameter_trust_tracks_plain_parameters_and_aliases() {
+    for body in [
+        "    k_write_read(a, mut b)",
+        "    mut tf32[2, 2] alias ← b\n    k_write_read(a, mut alias)",
+    ] {
+        let source = format!(
+            r"{PRELUDE}
+fn forward(tf32[2, 2] a, tf32[2, 2] b) → void {{
+{body}
+}}
+main {{ }}
+"
+        );
+        let found = analyze_en(&source).result.diagnostics;
+        assert!(
+            found
+                .iter()
+                .any(|d| d.diagnostic_id == Some(DiagnosticId::KernelArgumentOverlap)),
+            "{found:?}"
+        );
+    }
+}
+
+#[test]
+fn kernel_parameter_trust_allows_exclusive_and_read_only_pairs() {
+    let source = format!(
+        r"{PRELUDE}
+fn forward(tf32[2, 2] a, mut tf32[2, 2] b) → void {{
+    k_write_read(a, mut b)
+}}
+fn read(tf32[2, 2] a, tf32[2, 2] b) → void {{
+    k_read_read(a, b)
+}}
+main {{ }}
+"
+    );
+    let found = analyze_en(&source).result.diagnostics;
+    assert!(!found.iter().any(|d| d.is_error()), "{found:?}");
+}
+
+#[test]
+fn kernel_field_storage_from_plain_parameters_may_overlap() {
+    let source = format!(
+        r"{PRELUDE}
+fn forward(tf32[2, 2] a, tf32[2, 2] b, mut tf32[2, 2] src) → void {{
+    mut Pair p ← Pair {{ a = a, b = b }}
+    add_two(src, mut p.a, mut p.b)
+}}
+main {{ }}
+"
+    );
+    let found = analyze_en(&source).result.diagnostics;
+    assert!(
+        found
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::KernelArgumentOverlap)),
+        "{found:?}"
+    );
+}

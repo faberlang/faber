@@ -966,3 +966,35 @@ fn field_assignment_restoring_disjoint_storage_allows_call() {
         pair_errors("    mut Pair p ← Pair { a = t, b = t }\n    p.b ← u\n    f(mut p.a, mut p.b)");
     assert!(found.is_empty(), "{found:?}");
 }
+
+#[test]
+fn field_storage_from_distinct_plain_parameters_may_overlap() {
+    let source = format!(
+        r"{PAIR_PRELUDE}
+fn forward(tf32[2, 2] a, tf32[2, 2] b) → void {{
+    mut Pair p ← Pair {{ a = a, b = b }}
+    f(mut p.a, mut p.b)
+}}
+main {{ }}
+"
+    );
+    let found = analyze_en(&source).result.diagnostics;
+    assert!(
+        found
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::MutableBorrowConflict)),
+        "{found:?}"
+    );
+
+    let source = format!(
+        r"{PAIR_PRELUDE}
+fn forward(mut tf32[2, 2] a, tf32[2, 2] b) → void {{
+    mut Pair p ← Pair {{ a = a, b = b }}
+    f(mut p.a, mut p.b)
+}}
+main {{ }}
+"
+    );
+    let found = analyze_en(&source).result.diagnostics;
+    assert!(!found.iter().any(|d| d.is_error()), "{found:?}");
+}

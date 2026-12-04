@@ -122,8 +122,28 @@ impl BorrowChecker<'_> {
         b: &FxHashSet<PlaceKey>,
     ) -> bool {
         a.iter().any(|pa| {
-            b.iter()
-                .any(|pb| pa.0 == pb.0 && self.same_root_structurally_overlaps(pa.0, &pa.1, &pb.1))
+            b.iter().any(|pb| {
+                if pa.0 == pb.0 {
+                    self.same_root_structurally_overlaps(pa.0, &pa.1, &pb.1)
+                } else {
+                    self.nonexclusive_parameter(pa.0) && self.nonexclusive_parameter(pb.0)
+                }
+            })
+        })
+    }
+
+    /// Distinct non-exclusive parameters may designate the same caller storage.
+    fn nonexclusive_parameter(&self, root: DefId) -> bool {
+        self.body.bindings.param_usage(root).is_some_and(|usage| {
+            !matches!(
+                usage.mode,
+                radix_hir::HirParamMode::Mut | radix_hir::HirParamMode::From
+            ) && !matches!(
+                usage.marker,
+                Some(
+                    crate::AccessMarker::Mut | crate::AccessMarker::Own | crate::AccessMarker::Copy
+                )
+            )
         })
     }
 
