@@ -856,6 +856,53 @@ fn witness_inverts_matching_runtime_affine_shape_without_erasing_origin() {
 }
 
 #[test]
+fn witness_matching_shape_operators_preserve_repeated_runtime_binding() {
+    let mut types = TypeTable::new();
+    let element = f32_ty(&mut types);
+    let parameter = Symbol(224);
+    let generic = types.intern_index(IndexExpr::Param(parameter));
+    let runtime = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(DefId(
+        50,
+    ))));
+    let other = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(DefId(
+        51,
+    ))));
+    let shapes = |types: &mut TypeTable, base| {
+        let affine = types.intern_index(IndexExpr::Affine { base, offset: 1 });
+        let scale = types.intern_index(IndexExpr::Scale { base, factor: 2 });
+        let divide = types.intern_index(IndexExpr::Divide {
+            numerator: base,
+            divisor: 2,
+        });
+        types.intern_index(IndexExpr::Tuple(vec![affine, scale, divide]))
+    };
+    let expected_shape = shapes(&mut types, generic);
+    let actual_shape = shapes(&mut types, runtime);
+    let different_shape = shapes(&mut types, other);
+    let expected = types.intern(Type::Tensor(element, expected_shape));
+    let actual = types.intern(Type::Tensor(element, actual_shape));
+    let different = types.intern(Type::Tensor(element, different_shape));
+    let mut bindings = MirGenericBindings::default();
+    let mut shapes = MirShapeBindings::default();
+    assert!(bind_generic_type_witness_with_shapes(
+        &types,
+        MirType::semantic(expected),
+        MirType::semantic(actual),
+        &mut bindings,
+        &mut shapes
+    ));
+    assert_eq!(shapes.get(&parameter), Some(&runtime));
+    assert!(!bind_generic_type_witness_with_shapes(
+        &types,
+        MirType::semantic(expected),
+        MirType::semantic(different),
+        &mut bindings,
+        &mut shapes
+    ));
+    assert_eq!(shapes.get(&parameter), Some(&runtime));
+}
+
+#[test]
 fn witness_accepts_identical_nongeneric_affine_and_divide_shapes() {
     let mut types = TypeTable::new();
     let literal = types.intern_index(IndexExpr::Literal(8));

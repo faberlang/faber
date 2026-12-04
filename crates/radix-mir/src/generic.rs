@@ -747,11 +747,7 @@ fn try_bind_index_witness(
                 offset: actual_offset,
             },
         ) if offset == actual_offset => {
-            if let IndexExpr::Param(parameter) = types.get_index(*base) {
-                bind_shape_param(types, *parameter, *actual_base, shape_bindings)
-            } else {
-                try_bind_index_witness(types, *base, *actual_base, shape_bindings)
-            }
+            try_bind_index_witness(types, *base, *actual_base, shape_bindings)
         }
         (IndexExpr::Affine { base, offset }, IndexExpr::Literal(value)) => {
             let IndexExpr::Param(parameter) = types.get_index(*base) else {
@@ -775,11 +771,7 @@ fn try_bind_index_witness(
                 factor: actual_factor,
             },
         ) if factor == actual_factor && *factor != 0 => {
-            if let IndexExpr::Param(parameter) = types.get_index(*base) {
-                bind_shape_param(types, *parameter, *actual_base, shape_bindings)
-            } else {
-                try_bind_index_witness(types, *base, *actual_base, shape_bindings)
-            }
+            try_bind_index_witness(types, *base, *actual_base, shape_bindings)
         }
         (IndexExpr::Scale { base, factor }, IndexExpr::Literal(value))
             if *factor != 0 && *value % *factor == 0 =>
@@ -799,11 +791,7 @@ fn try_bind_index_witness(
                 divisor: actual_divisor,
             },
         ) if divisor == actual_divisor && *divisor != 0 => {
-            if let IndexExpr::Param(parameter) = types.get_index(*numerator) {
-                bind_shape_param(types, *parameter, *actual_numerator, shape_bindings)
-            } else {
-                try_bind_index_witness(types, *numerator, *actual_numerator, shape_bindings)
-            }
+            try_bind_index_witness(types, *numerator, *actual_numerator, shape_bindings)
         }
         (IndexExpr::Divide { numerator, divisor }, IndexExpr::Literal(value)) if *divisor != 0 => {
             let IndexExpr::Param(parameter) = types.get_index(*numerator) else {
