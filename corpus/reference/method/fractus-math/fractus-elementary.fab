@@ -74,8 +74,7 @@ main {
     print past.log1p()
     print big.expm1()
 
-    # signed zeros and subnormals: both signed zeros share the value class,
-    # and the small-operand forms return their operand exactly
+    # Reciprocal distinguishes the two IEEE zero signs.
     let f64 negzero ← -0.0
     let f64 least ← 5.0e-324
     let f64 sub ← 1.0e-320
@@ -83,11 +82,17 @@ main {
     print close("exp2", negzero.exp2(), 1.0)
     print close("expm1", zero.expm1(), 0.0)
     print close("expm1", negzero.expm1(), 0.0)
+    assert 1.0 ÷ zero.expm1() ≡ ∞
+    assert 1.0 ÷ negzero.expm1() ≡ -∞
     assert sub.expm1() ≅ sub
+    assert (-sub).expm1() ≡ -sub
     print "expm1 subnormal ok"
     print close("log1p", zero.log1p(), 0.0)
     print close("log1p", negzero.log1p(), 0.0)
+    assert 1.0 ÷ zero.log1p() ≡ ∞
+    assert 1.0 ÷ negzero.log1p() ≡ -∞
     assert sub.log1p() ≅ sub
+    assert (-sub).log1p() ≡ -sub
     print "log1p subnormal ok"
     print close("log2", least.log2(), -1074.0)
 }
