@@ -3616,6 +3616,45 @@ pub mod device {
     }
 }
 
+fn encode_shape_expr(bytes: &mut Vec<u8>, expression: &radix_mir::MirShapeExpr) -> Option<()> {
+    use radix_mir::MirShapeExpr;
+    match expression {
+        MirShapeExpr::Literal(value) => {
+            bytes.push(0);
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        MirShapeExpr::ScalarArgument { argument } => {
+            bytes.push(1);
+            bytes.extend_from_slice(&argument.to_le_bytes());
+        }
+        MirShapeExpr::TensorAxis { argument, axis } => {
+            bytes.push(2);
+            bytes.extend_from_slice(&argument.to_le_bytes());
+            bytes.extend_from_slice(&axis.to_le_bytes());
+        }
+        MirShapeExpr::Product(factors) => {
+            bytes.push(3);
+            let count = u32::try_from(factors.len()).ok()?;
+            bytes.extend_from_slice(&count.to_le_bytes());
+            for factor in factors {
+                encode_shape_expr(bytes, factor)?;
+            }
+        }
+        MirShapeExpr::Affine { base, offset } => {
+            bytes.push(4);
+            encode_shape_expr(bytes, base)?;
+            bytes.extend_from_slice(&offset.to_le_bytes());
+        }
+        MirShapeExpr::Divide { numerator, divisor } => {
+            bytes.push(5);
+            encode_shape_expr(bytes, numerator)?;
+            bytes.extend_from_slice(&divisor.to_le_bytes());
+        }
+        MirShapeExpr::TensorFieldAxis { .. } => return None,
+    }
+    Some(())
+}
+
 /// Encode one shape-check obligation set as descriptor bytes for
 /// [`device::TENSOR_SHAPE_CHECK`].
 ///
@@ -3633,56 +3672,18 @@ pub mod device {
 ///
 /// Returns `None` for a field-axis expression, which callers treat as a named decline.
 pub(crate) fn encode_shape_check(check: &radix_mir::MirShapeCheck) -> Option<Vec<u8>> {
-    fn expr(bytes: &mut Vec<u8>, expression: &radix_mir::MirShapeExpr) -> Option<()> {
-        use radix_mir::MirShapeExpr;
-        match expression {
-            MirShapeExpr::Literal(value) => {
-                bytes.push(0);
-                bytes.extend_from_slice(&value.to_le_bytes());
-            }
-            MirShapeExpr::ScalarArgument { argument } => {
-                bytes.push(1);
-                bytes.extend_from_slice(&argument.to_le_bytes());
-            }
-            MirShapeExpr::TensorAxis { argument, axis } => {
-                bytes.push(2);
-                bytes.extend_from_slice(&argument.to_le_bytes());
-                bytes.extend_from_slice(&axis.to_le_bytes());
-            }
-            MirShapeExpr::Product(factors) => {
-                bytes.push(3);
-                let count = u32::try_from(factors.len()).ok()?;
-                bytes.extend_from_slice(&count.to_le_bytes());
-                for factor in factors {
-                    expr(bytes, factor)?;
-                }
-            }
-            MirShapeExpr::Affine { base, offset } => {
-                bytes.push(4);
-                expr(bytes, base)?;
-                bytes.extend_from_slice(&offset.to_le_bytes());
-            }
-            MirShapeExpr::Divide { numerator, divisor } => {
-                bytes.push(5);
-                expr(bytes, numerator)?;
-                bytes.extend_from_slice(&divisor.to_le_bytes());
-            }
-            MirShapeExpr::TensorFieldAxis { .. } => return None,
-        }
-        Some(())
-    }
     let mut bytes = Vec::new();
     let relations = u32::try_from(check.relations.len()).ok()?;
     let bindings = u32::try_from(check.size_bindings.len()).ok()?;
     bytes.extend_from_slice(&relations.to_le_bytes());
     bytes.extend_from_slice(&bindings.to_le_bytes());
     for relation in &check.relations {
-        expr(&mut bytes, &relation.left)?;
-        expr(&mut bytes, &relation.right)?;
+        encode_shape_expr(&mut bytes, &relation.left)?;
+        encode_shape_expr(&mut bytes, &relation.right)?;
     }
     for binding in &check.size_bindings {
         bytes.extend_from_slice(&binding.parameter.to_le_bytes());
-        expr(&mut bytes, &binding.witness)?;
+        encode_shape_expr(&mut bytes, &binding.witness)?;
     }
     Some(bytes)
 }
@@ -3835,13 +3836,12 @@ impl ShapeOperands<'_> {
 ///
 /// Returns `None` for a field-axis expression, which callers treat as a named decline.
 pub(crate) fn encode_shape_size(expression: &radix_mir::MirShapeExpr) -> Option<Vec<u8>> {
-    encode_shape_check(&radix_mir::MirShapeCheck {
-        relations: Vec::new(),
-        size_bindings: vec![radix_mir::MirShapeBinding {
-            parameter: 0,
-            witness: expression.clone(),
-        }],
-    })
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&0u32.to_le_bytes()); // relations
+    bytes.extend_from_slice(&1u32.to_le_bytes()); // bindings
+    bytes.extend_from_slice(&0u32.to_le_bytes()); // parameter
+    encode_shape_expr(&mut bytes, expression)?;
+    Some(bytes)
 }
 
 /// Enter a host function, enforcing the run-local call depth limit.

@@ -1,6 +1,6 @@
 //! Field-axis shape extents reach the shape bridge as tensor axes of projected operands.
 
-use crate::abi::{encode_shape_check, project_shape_check, project_shape_size};
+use crate::abi::{encode_shape_check, encode_shape_size, project_shape_check, project_shape_size};
 use radix_lexer::Symbol;
 use radix_mir::{
     MirConstant, MirLocalId, MirOperand, MirPlace, MirPlaceBase, MirProjection, MirShapeBinding,
@@ -122,4 +122,29 @@ fn a_field_axis_over_a_constant_operand_declines() {
     assert!(
         project_shape_size(&expression, &[MirOperand::Constant(MirConstant::Int(1))]).is_none()
     );
+}
+
+#[test]
+fn shape_size_encoding_matches_single_binding_and_refuses_field_axes() {
+    let expression = MirShapeExpr::Product(vec![
+        MirShapeExpr::Literal(2),
+        MirShapeExpr::ScalarArgument { argument: 3 },
+    ]);
+    let check = MirShapeCheck {
+        relations: vec![],
+        size_bindings: vec![MirShapeBinding {
+            parameter: 0,
+            witness: expression.clone(),
+        }],
+    };
+    let bytes = encode_shape_size(&expression).expect("supported expression");
+    assert_eq!(Some(bytes.clone()), encode_shape_check(&check));
+    assert_eq!(
+        bytes,
+        [
+            0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 3, 2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 1, 3, 0,
+            0, 0
+        ]
+    );
+    assert!(encode_shape_size(&field_axis(0, vec![FIELD], 0)).is_none());
 }

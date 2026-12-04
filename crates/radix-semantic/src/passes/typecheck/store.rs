@@ -699,7 +699,7 @@ impl TypeChecker<'_> {
             checker.peel_nominal_aliases(id)
         };
         let src_sig = match self.types.get(peel(self, ty)) {
-            Type::Func(sig) => sig.clone(),
+            Type::Func(sig) => sig,
             _ => return None,
         };
         let dst_ty = peel(self, expected);
@@ -711,7 +711,7 @@ impl TypeChecker<'_> {
             _ => return None,
         };
         let dst_sig = match self.types.get(peel(self, dst_func_ty)) {
-            Type::Func(sig) => sig.clone(),
+            Type::Func(sig) => sig,
             _ => return None,
         };
         let require_pure = !src_sig.is_pure && dst_sig.is_pure;
@@ -727,7 +727,7 @@ impl TypeChecker<'_> {
         {
             return None;
         }
-        let mut promoted = src_sig;
+        let mut promoted = src_sig.clone();
         promoted.is_pure |= dst_sig.is_pure;
         promoted.is_static |= dst_sig.is_static;
         let promoted_ty = self.types.function(promoted);
