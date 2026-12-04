@@ -1016,8 +1016,14 @@ impl FunctionBuilder<'_> {
         // A checked byte view converts off its own record: keep the unpeeled
         // `ref list<b8, size N>` in the conversion's source type so validation matches the
         // operand and the CLIF planner selects the zero-copy `BYTE_VIEW_*` helpers instead of the
-        // owned byte-list plans.
-        if let Some(view) = self.byte_view_conversio_source(source) {
+        // owned byte-list plans. Only an operand that actually carries the view keeps it: a source
+        // lowered to the payload (an ordinary `ref` byte binding's place) converts off that
+        // carrier, matching the operand and the owned byte-list plans.
+        if let Some(view) = self.byte_view_conversio_source(source)
+            && self
+                .operand_storage_ty(source_operand)
+                .is_some_and(|storage| self.is_checked_byte_view_ref(storage.semantic_id()))
+        {
             return MirType::semantic(view);
         }
         if matches!(
@@ -1078,21 +1084,30 @@ impl FunctionBuilder<'_> {
     /// byte buffer keeps the peeled payload path.
     fn byte_view_conversio_source(&mut self, source: &HirExpression) -> Option<TypeId> {
         let id = self.expr_ty(source)?.semantic_id();
-        let inner = match self.normalized_type(id) {
-            Type::Ref(SemanticMutability::Immutable, inner) => *inner,
-            _ => return None,
+        self.is_checked_byte_view_ref(id).then_some(id)
+    }
+
+    /// Whether `ty` is the checked, read-only byte-view reference (`ref list<b8, size N>`), the
+    /// one-word zero-copy carrier a conversion source or a `ref` binding can hold.
+    ///
+    /// The view's bounded byte payload is what makes it a view; a mutable reference or an owned
+    /// byte buffer keeps the peeled payload path.
+    pub(in crate::lower) fn is_checked_byte_view_ref(&self, ty: TypeId) -> bool {
+        let Type::Ref(SemanticMutability::Immutable, inner) = self.normalized_type(ty) else {
+            return false;
         };
-        let bytes = match self.normalized_type(inner) {
+        match self.normalized_type(*inner) {
             Type::BoundedBytes { .. } => true,
             Type::BoundedArray { element, .. } => {
                 matches!(self.normalized_type(*element), Type::Bits(radix_types::BitsWidth::B8))
             }
             _ => false,
-        };
-        bytes.then_some(id)
+        }
     }
 
-    fn operand_storage_ty(&self, operand: &MirOperand) -> Option<MirType> {
+    /// The storage type a lowered operand actually carries, for places and temporaries; constants
+    /// and value IDs carry none.
+    pub(in crate::lower) fn operand_storage_ty(&self, operand: &MirOperand) -> Option<MirType> {
         match operand {
             MirOperand::Place(place) => self.place_ty(place),
             MirOperand::Temp(id) => self

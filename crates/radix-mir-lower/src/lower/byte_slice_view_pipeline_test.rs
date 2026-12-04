@@ -197,6 +197,39 @@ fn byte_slice_view_forwarded_size_conversion_lowers_through_the_pipeline() {
 }
 
 #[test]
+fn ordinary_byte_reference_conversion_lowers_through_the_pipeline() {
+    let case =
+        include_str!("../../../../corpus/behavior/byte-slice-view/byte-slice-view-ordinary-ref-conversion/main.fab");
+    let (sources, endian, capability) = with_lowered_case(case_body(case), "en", true, |program, types| {
+        let sources = lowered_view_sources(program, types);
+        let endian = program
+            .functions
+            .iter()
+            .flat_map(|function| &function.blocks)
+            .flat_map(|block| &block.statements)
+            .filter(|statement| {
+                matches!(
+                    &statement.kind,
+                    MirStatementKind::RuntimeCall { call, .. }
+                        if matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
+                            if conversion.params.len() == 1)
+                )
+            })
+            .count();
+        let capability =
+            radix_mir_clif::capability::classify_with_interner(program, types, &radix_lexer::Interner::new());
+        (sources, endian, capability)
+    });
+    assert_eq!(endian, 2, "the case converts twice through `via le`: ref and view");
+    assert_eq!(sources.len(), 1, "only the checked slice carries a byte-view source");
+    assert_eq!(sources[0].1, Some(4));
+    assert!(
+        matches!(capability, radix_types::vocabulary::Lowerability::Capable),
+        "CLIF capability: {capability:?}"
+    );
+}
+
+#[test]
 fn real_complex_arithmetic_corpus_lowers_to_complex_calls() {
     let case = include_str!("../../../../corpus/behavior/complex/real-complex-arithmetic/main.fab");
     with_lowered_case(case_body(case), "en", false, |program, _| {

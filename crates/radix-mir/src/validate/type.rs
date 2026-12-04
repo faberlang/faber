@@ -551,6 +551,22 @@ impl Validator<'_, '_> {
                     .map(MirType::semantic)
             }
             Type::Tuple(_) => self.project_index_tuple(base_ty, index, span),
+            // A checked byte view indexes through its window: the scalar element is the
+            // payload's byte cell, read through the view record rather than the source list,
+            // whose trailing bytes the window deliberately excludes.
+            Type::Ref(radix_types::SemanticMutability::Immutable, inner)
+                if self.is_checked_byte_view_payload(inner) =>
+            {
+                self.require_numerus_index(index, span, "byte view index is not an integer");
+                match crate::ty::index_projection_result_ty(base_ty, self.context.types.as_table())
+                {
+                    Ok(ty) => Some(ty),
+                    Err(error) => {
+                        self.error(span, error.message);
+                        None
+                    }
+                }
+            }
             _ => {
                 self.error(span, "index projection base is not indexable");
                 None
@@ -564,6 +580,19 @@ impl Validator<'_, '_> {
         match self.type_kind(ty) {
             Type::Range(bound, _) => Some(*bound),
             _ => None,
+        }
+    }
+
+    /// Whether `ty` is the bounded byte payload of a checked, read-only byte view
+    /// (`ref list<b8, size N>`): a bounded byte buffer or a bounded list of `b8`.
+    fn is_checked_byte_view_payload(&self, ty: TypeId) -> bool {
+        match self.type_kind(MirType::semantic(ty)) {
+            Type::BoundedBytes { .. } => true,
+            Type::BoundedArray { element, .. } => matches!(
+                self.type_kind(MirType::semantic(*element)),
+                Type::Bits(radix_types::BitsWidth::B8)
+            ),
+            _ => false,
         }
     }
 

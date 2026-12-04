@@ -72,6 +72,44 @@ impl FunctionBuilder<'_> {
         // Local slots store access-marker payloads so projections and method receivers see values,
         // not wrappers.
         let copy_bind = self.types.is_copy_view(ty);
+        // A checked byte-view `ref` binding stores the carrier its initializer's operand actually
+        // lowers to: the one-word view keeps the unpeeled reference type, so the slot's runtime
+        // carrier is the view and reads and conversions through the binding stay zero-copy. An
+        // ordinary byte reference (the operand carries the payload, e.g. a reborrow of a plain
+        // `ref` binding) stores the peeled payload like every other `ref` local. Lowering the
+        // initializer first is what decides the two.
+        if !local.mutable
+            && !local.is_await
+            && local.await_store.is_none()
+            && local.size != radix_hir::HirLocalSize::Runtime
+            && self.is_checked_byte_view_ref(ty)
+            && let Some(init) = &local.init
+            && !matches!(init.kind, HirExpressionKind::ConversionAssign { .. })
+            && !self.context.shapes.stores.contains_key(&init.id)
+        {
+            let value = self.lower_expr_value(init)?;
+            let storage = if self
+                .operand_storage_ty(&value)
+                .is_some_and(|storage| self.is_checked_byte_view_ref(storage.semantic_id()))
+            {
+                ty
+            } else {
+                self.types.peel_access_marker(ty).1
+            };
+            let mir_ty = MirType::semantic(storage);
+            let id = self.next_local_id();
+            self.storage.locals.push(MirLocalDecl {
+                id,
+                name: Some(local.name),
+                ty: mir_ty,
+                mutable: local.mutable,
+                span,
+            });
+            self.assign(MirPlace::local(id), value, mir_ty, span);
+            self.bindings
+                .insert(local.def_id, LocalBinding { local: id, ty: mir_ty });
+            return Some(());
+        }
         // A `ref` local reads a place: its storage type is the payload too.
         let mir_ty = if copy_bind || self.types.is_own_view(ty) || self.types.is_ref_view(ty) {
             MirType::semantic(self.types.peel_access_marker(ty).1)

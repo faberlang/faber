@@ -295,6 +295,38 @@ impl FunctionLower<'_, '_> {
                     continue;
                 }
             }
+            // A checked byte view's index reads through the view record after the static-window
+            // bound: the window is shorter than the source list, so the backing list must not be
+            // read directly.
+            if let (
+                MirProjection::Index(index) | MirProjection::ProvenIndex(index),
+                Rep::ByteView,
+            ) = (projection, current_rep)
+            {
+                let (index_val, index_rep) = self.scalar(index)?;
+                if index_rep != Rep::Int {
+                    return Err(Decline::new("byte view index representation"));
+                }
+                let index = self.integer_index_for_operand(index, index_val, index_rep)?;
+                let size = super::byte_view_size(self.state.input.types, ty.semantic_id())
+                    .ok_or_else(|| Decline::new("byte view static size"))?;
+                let size =
+                    i64::try_from(size).map_err(|_| Decline::new("byte view static size"))?;
+                let limit = self.builder.ins().iconst(types::I64, size);
+                let outside =
+                    self.builder
+                        .ins()
+                        .icmp(IntCC::SignedGreaterThanOrEqual, index, limit);
+                self.trap_if(outside, trap_text::LIST_INDEX_OUT_OF_BOUNDS)?;
+                current = self
+                    .call_runtime(&abi::BYTE_VIEW_GET, &[current, index])?
+                    .ok_or_else(|| Decline::new("byte view index result"))?;
+                let element = super::convert::byte_element(self.state.input.types)
+                    .ok_or_else(|| Decline::new("byte buffer element"))?;
+                ty = MirType::semantic(element);
+                current_rep = Rep::Bits(radix_types::BitsWidth::B8);
+                continue;
+            }
             let next = self.projected_type(ty, projection)?;
             let next_rep = match projection {
                 // A shared capture remains a cell handle until the SharedCell projection.
