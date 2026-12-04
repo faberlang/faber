@@ -34,6 +34,7 @@ use crate::TypeId;
 use crate::{Resolver, TypeTable};
 
 /// Embedded canonical source of the built-in fault families.
+/// Public source exports must include `runtime/faults.fab` at this relative path.
 const FAULTS_SOURCE: &str = include_str!("../../../../runtime/faults.fab");
 
 /// The five built-in fault families, in declaration order.
