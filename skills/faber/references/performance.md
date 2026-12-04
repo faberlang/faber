@@ -19,6 +19,8 @@ that every backend currently exploits them. The route (which executor runs the
 loop) decides more than the source shape does; the shape decides whether the
 compiler can prove the loop at all.
 
+`.dot4` uses scalar lane expansion on the host; device integer-dot hardware lowering remains pending.
+
 ## Route before shape
 
 One kernel source runs on every route; the route is configuration, never

@@ -1,0 +1,39 @@
++++ toml
+locale = "en"
+embed = true
+term = "vector"
+kind = "method"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "width_type_sugar", "shape_suffix", "figura", "figura_list", "redde_stmt", "fixum_decl", "array_literal", "conversio_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "vector"
+canonical = false
+syntax = "a.dot4(b)"
+related = ["vector"]
+summary = "Four byte lanes produce an i32 dot product."
+
++++ faber
+type Bytes<size N> = vector<i8, size N>
+type Unsigned<size N> = vector<u8, size N>
+fn aliased(Bytes<4> a, Unsigned<4> b) → i32 {
+    let Bytes<4> local ← a
+    return local.dot4(b)
+}
+main {
+    let vector<i8, size 4> a ← [-100, -100, -100, -69] ↦ vector<i8, size 4>
+    let vector<i8, size 4> b ← [1, 2, 3, 1] ↦ vector<i8, size 4>
+    let vector<u8, size 4> c ← [200, 100, 100, 226] ↦ vector<u8, size 4>
+    let vector<u8, size 4> d ← [1, 2, 3, 1] ↦ vector<u8, size 4>
+    let vector<i8, size 4> e ← [-128, -1, 0, 0] ↦ vector<i8, size 4>
+    let vector<u8, size 4> f ← [127, 121, 0, 0] ↦ vector<u8, size 4>
+    print a.dot4(b)
+    print c.dot4(d)
+    print e.dot4(f)
+    print aliased(e, f)
+    print f.dot4(e)
+}
+
++++ text stdout
+-669
+926
+-16377
+-16377
+-16377

@@ -1095,6 +1095,25 @@ pub(super) fn check_intrinsic_method_call(
     {
         return Some(checker.error_type);
     }
+    if IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Dot4) {
+        let peer_ty = checker.check_expr(&mut args[0].expr);
+        let peer_ty = checker.value_carrier_type(peer_ty);
+        let peer_ty = checker.types.peel_access_marker(peer_ty).1;
+        let left = checker.resolve_inferred_type(payload_ty);
+        let right = checker.resolve_inferred_type(peer_ty);
+        if crate::dot4::concrete_dot4_operands(checker.types, left, right).is_none() {
+            checker.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::Dot4OperandsUnsupported,
+                span,
+            );
+            return Some(checker.error_type);
+        }
+        return Some(
+            checker
+                .types
+                .sized_numeric(crate::Primitive::Int, crate::NumericWidth::I32),
+        );
+    }
     if IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Attention) {
         return Some(super::intrinsics_attention::check_tensor_attention(
             checker,

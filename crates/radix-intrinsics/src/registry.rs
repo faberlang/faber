@@ -120,6 +120,7 @@ intrinsic_ids! {
     Split => "divide",
     Divided => "divisa",
     Dot => "dot",
+    Dot4 => "dot4",
     Exchange => "exchange",
     Drain => "exhauri",
     Exp => "exp",
@@ -2419,6 +2420,14 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(
         Vector,
         "dot",
+        1,
+        &[IntrinsicParamKind::ReceiverSelf],
+        Inner,
+        CodegenOnly
+    ),
+    intrinsic!(
+        Vector,
+        "dot4",
         1,
         &[IntrinsicParamKind::ReceiverSelf],
         Inner,

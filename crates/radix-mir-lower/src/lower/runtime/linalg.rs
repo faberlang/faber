@@ -64,7 +64,10 @@ impl FunctionBuilder<'_> {
                     };
                     (MirVectorOp::Swizzle(lanes), &[])
                 }
-                VectorMethodKind::Elementwise(_) | VectorMethodKind::Cross | VectorMethodKind::Dot => {
+                VectorMethodKind::Elementwise(_)
+                | VectorMethodKind::Cross
+                | VectorMethodKind::Dot
+                | VectorMethodKind::Dot4 => {
                     if args.len() != 1 {
                         return None;
                     }
@@ -82,6 +85,18 @@ impl FunctionBuilder<'_> {
                             }
                         }
                         VectorMethodKind::Cross => MirVectorOp::Cross,
+                        VectorMethodKind::Dot4 => {
+                            let peer_ty = args[0].expr.ty?;
+                            let (a, b) = radix_semantic::dot4::concrete_dot4_operands(
+                                self.types,
+                                self.method_receiver_payload_id(receiver_ty),
+                                self.method_receiver_payload_id(peer_ty),
+                            )?;
+                            MirVectorOp::IntDot {
+                                a_signed: a == radix_semantic::dot4::Dot4Sign::Signed,
+                                b_signed: b == radix_semantic::dot4::Dot4Sign::Signed,
+                            }
+                        }
                         _ => MirVectorOp::Dot,
                     };
                     (op, args)
@@ -103,7 +118,7 @@ impl FunctionBuilder<'_> {
         }
         let result_ty = if op.returns_vector() {
             vector_ty
-        } else if matches!(op, MirVectorOp::Count) {
+        } else if matches!(op, MirVectorOp::Count | MirVectorOp::IntDot { .. }) {
             self.expr_ty(expr)?
         } else {
             MirType::semantic(element_ty)

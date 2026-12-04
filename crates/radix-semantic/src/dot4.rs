@@ -1,8 +1,8 @@
 //! Concrete operand classification for the four-lane integer dot primitive.
 //!
-//! This is a building block only: it does not register or admit a language method.
-//! Callers must resolve inferred types and widths before using the result; `None`
-//! also covers unresolved types and is not a diagnostic or a generic constraint.
+//! Typechecking and MIR lowering share this classification. Callers must resolve
+//! inferred types and widths before using it; `None` also covers unresolved types
+//! and is not a diagnostic or a generic constraint.
 
 use radix_types::{NumericWidth, Primitive, Type, TypeId, TypeTable, evaluate_index_dimension};
 

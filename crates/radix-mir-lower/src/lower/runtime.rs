@@ -2125,6 +2125,8 @@ fn mir_diagnostic_kind(kind: HirOutputKind) -> MirDiagnosticKind {
 enum VectorMethodKind {
     /// Inner product, yielding an element scalar.
     Dot,
+    /// Four byte lanes accumulated into i32.
+    Dot4,
     /// Cross product, yielding a vector.
     Cross,
     /// Literal lane selection/permutation.
@@ -2145,6 +2147,7 @@ enum VectorMethodKind {
 fn vector_method_kind(method_name: &str) -> Option<VectorMethodKind> {
     match method_name {
         "dot" => Some(VectorMethodKind::Dot),
+        "dot4" => Some(VectorMethodKind::Dot4),
         "cross" => Some(VectorMethodKind::Cross),
         "swizzle" => Some(VectorMethodKind::Swizzle),
         "longitudo" => Some(VectorMethodKind::Longitudo),

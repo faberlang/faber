@@ -228,6 +228,12 @@ impl TypeChecker<'_> {
         ) {
             return erased;
         }
+        // Vector applications must expose their concrete lanes to both HIR emitters
+        // and MIR expansion, including parameter, local and expression slots.
+        let carrier = self.normalize_applied_alias(resolved);
+        if carrier != resolved && matches!(self.types.get(carrier), Type::Vector(..)) {
+            return self.canonicalize_type(carrier);
+        }
         match self.types.get(resolved).clone() {
             Type::Infer(var) => {
                 let subst = self.substitutions.borrow().get(&var).copied();

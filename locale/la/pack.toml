@@ -309,6 +309,7 @@ meus = "meus"
 tuus = "tuus"
 
 [intrinsics]
+dot4 = "dot4"
 reperi = "reperi"
 
 [diagnostics.E0001]

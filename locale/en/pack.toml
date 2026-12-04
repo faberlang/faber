@@ -564,6 +564,7 @@ applica = "apply"
 # vector (10) — addita / subtracta / multiplicata / divisa / longitudo / crea
 # shared with earlier families.
 dot = "dot"
+dot4 = "dot4"
 cross = "cross"
 normalize = "normalize"
 # Q-X1: the tensor rank and the Euclidean norm (tensor, vector, and complex) are named methods; `longitudo` is the element count.
