@@ -81,6 +81,27 @@ impl FunctionBuilder<'_> {
             },
             _ => false,
         };
+        // A sequence of lane-indexed scalar reads followed by one store also
+        // reads all collection operands before the only write in each lane.
+        // Restrict every read to the same coordinate so aliases cannot observe
+        // another lane's write.
+        let indexed_read_then_store = body.expr.is_none()
+            && body.statements.split_last().is_some_and(|(last, prefix)| {
+                !prefix.is_empty()
+                    && prefix.iter().all(|statement| match &statement.kind {
+                        HirStatementKind::Local(local) => local.init.as_ref().is_some_and(|init| {
+                            matches!(&init.kind, HirExpressionKind::Index(object, index)
+                                if matches!(object.kind, HirExpressionKind::Path(_))
+                                && matches!(index.kind, HirExpressionKind::Path(id) if id == *coordinate))
+                        }),
+                        _ => false,
+                    })
+                    && matches!(&last.kind, HirStatementKind::Expr(expr)
+                        if matches!(&expr.kind, HirExpressionKind::Assign(_, value)
+                            if matches!(value.kind, HirExpressionKind::Path(id)
+                                if prefix.iter().any(|s| matches!(&s.kind, HirStatementKind::Local(local) if local.def_id == id)))))
+            });
+        let safe_indexed_reads = indexed_copy || indexed_read_then_store;
         // Other bodies may observe a stale snapshot through an alias of the
         // written root, so retain the ordinary loop for those reads.
         struct ReadsSource {
@@ -98,11 +119,11 @@ impl FunctionBuilder<'_> {
         if source != written_root {
             let mut reads = ReadsSource { source, found: false };
             reads.visit_block(body);
-            if reads.found && !indexed_copy {
+            if reads.found && !safe_indexed_reads {
                 return None;
             }
         }
-        if !indexed_copy
+        if !safe_indexed_reads
             && captures.iter().any(|capture| {
                 capture.source != written_root
                     && matches!(

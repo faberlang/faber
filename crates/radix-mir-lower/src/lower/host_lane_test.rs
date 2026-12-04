@@ -133,8 +133,10 @@ fn host_lane_indexed_read_extracts_only_single_copy() {
                 _ => None,
             })
             .collect();
-        assert_eq!(launches.len(), 1, "{}", dump_program(program));
+        assert_eq!(launches.len(), 3, "{}", dump_program(program));
         use radix_mir::MirHostLaneCaptureMode::{MutRef, Ref};
         assert_eq!(launches[0].captures, [Ref, MutRef, Ref]);
+        assert_eq!(launches[1].captures, [Ref, Ref, MutRef]);
+        assert_eq!(launches[2].captures, [Ref, MutRef]);
     });
 }

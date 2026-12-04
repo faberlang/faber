@@ -18,6 +18,27 @@ main {
     print output[1]
     print output[2]
 
+    mut list<int> staged ← [0, 0, 0]
+
+    for from input at [i] thread lane let value {
+        let int second ← other[i]
+        staged[i] ← second
+    }
+
+    print staged[0]
+    print staged[1]
+    print staged[2]
+
+    mut list<int> source_read ← [0, 0, 0]
+
+    for from input at [i] thread lane let value {
+        let int first ← input[i]
+        source_read[i] ← first
+    }
+
+    print source_read[0]
+    print source_read[2]
+
     mut list<int> sequential ← [0, 0, 0]
 
     for from input at [i] thread lane let value {
@@ -26,10 +47,27 @@ main {
     }
 
     print sequential[2]
+
+    mut list<int> broadcast ← [0, 0, 0]
+
+    for from input at [i] thread lane let value {
+        let int first ← other[0]
+        broadcast[i] ← first
+    }
+
+    print broadcast[0]
+    print broadcast[2]
 }
 
 +++ text stdout
 7
 8
 9
+7
+8
 9
+2
+6
+9
+7
+7
