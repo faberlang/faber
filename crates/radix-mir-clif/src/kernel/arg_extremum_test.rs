@@ -329,3 +329,337 @@ fn argmin_native_lane_matches_reference_for_ties_nan_negative_and_singleton() {
         );
     }
 }
+
+/// A validated rank-two kernel matching `return reduce via argmax/argmin from m at [i, j]
+/// thread lane`, whose result is the winner's row-major coordinate tuple.
+fn rank_two_arg_extremum_jit(op: radix_mir::MirReduceOp) -> LaneKernelJit {
+    rank_two_arg_extremum_jit_with_branch(op, false)
+}
+
+fn rank_two_arg_extremum_jit_with_branch(
+    op: radix_mir::MirReduceOp,
+    branch: bool,
+) -> LaneKernelJit {
+    let mut types = TypeTable::new();
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let int_ty = types.primitive(Primitive::Int);
+    let void_ty = types.primitive(Primitive::Void);
+    let tuple_ty = types.tuple(vec![i32_ty, i32_ty]);
+    let optional_tuple_ty = types.option(tuple_ty);
+    let row = types.intern_index(IndexExpr::Literal(2));
+    let column = types.intern_index(IndexExpr::Literal(3));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![row, column]));
+    let source_ty = MirType::semantic(types.tensor_with_shape(f32_ty, shape));
+    let (float, int, index_ty, void, tuple) = (
+        MirType::semantic(f32_ty),
+        MirType::semantic(int_ty),
+        MirType::semantic(i32_ty),
+        MirType::semantic(void_ty),
+        MirType::semantic(tuple_ty),
+    );
+    let optional_tuple = MirType::semantic(optional_tuple_ty);
+    let term_id = MirFunctionId(1);
+    let reduction = MirFilumReduceOp {
+        op,
+        form: MirFilumForm::Grid,
+        filum_binder: None,
+        term_binder: MirLocalId(2),
+        term_binder_name: None,
+        coordinates: vec![
+            MirFilumCoordinate {
+                local: MirLocalId(0),
+                name: None,
+            },
+            MirFilumCoordinate {
+                local: MirLocalId(1),
+                name: None,
+            },
+        ],
+        lane_width: 256,
+        term_body: Vec::new(),
+        term_captures: Some(0),
+        term_result: MirLocalId(1),
+        term_ty: float,
+        group: None,
+    };
+    let extent = |temp: u32, axis: u32, value_id: u32| MirStatement {
+        kind: MirStatementKind::Assign {
+            place: MirPlace::temp(MirTempId(temp)),
+            value: MirValue {
+                id: MirValueId(value_id),
+                kind: MirValueKind::TensorExtent {
+                    tensor: MirOperand::Place(local(0)),
+                    axis,
+                },
+                ty: int,
+                span: span(),
+            },
+        },
+        span: span(),
+    };
+    let reduce = MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::temp(MirTempId(2))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::ThreadReduce(reduction),
+                args: vec![
+                    MirOperand::Place(local(0)),
+                    MirOperand::Temp(MirTempId(0)),
+                    MirOperand::Temp(MirTempId(1)),
+                    MirOperand::Constant(MirConstant::Function(term_id)),
+                ],
+                return_ty: tuple,
+            },
+        },
+        span: span(),
+    };
+    let mut blocks = vec![block(
+        vec![extent(0, 0, 0), extent(1, 1, 1), reduce.clone()],
+        Some(MirOperand::Temp(MirTempId(2))),
+    )];
+    let bool_ty = MirType::semantic(types.primitive(Primitive::Bool));
+    if branch {
+        let mut second = reduce;
+        if let MirStatementKind::RuntimeCall { call, .. } = &mut second.kind {
+            if let MirIntrinsic::ThreadReduce(ref mut reduction) = call.intrinsic {
+                reduction.op = radix_mir::MirReduceOp::ArgMin;
+            }
+        }
+        blocks[0].statements.push(MirStatement {
+            kind: MirStatementKind::Assign {
+                place: MirPlace::temp(MirTempId(3)),
+                value: MirValue {
+                    id: MirValueId(2),
+                    kind: MirValueKind::Binary {
+                        op: radix_mir::MirBinOp::Eq,
+                        lhs: MirOperand::Temp(MirTempId(0)),
+                        rhs: MirOperand::Constant(MirConstant::Int(2)),
+                    },
+                    ty: bool_ty,
+                    span: span(),
+                },
+            },
+            span: span(),
+        });
+        blocks[0].terminator.kind = MirTerminatorKind::Branch {
+            condition: MirOperand::Temp(MirTempId(3)),
+            then_block: radix_mir::MirBlockId(1),
+            else_block: radix_mir::MirBlockId(2),
+        };
+        let mut then_block = block(vec![second], None);
+        then_block.id = radix_mir::MirBlockId(1);
+        then_block.terminator.kind = MirTerminatorKind::Goto(radix_mir::MirBlockId(2));
+        let mut merge = block(Vec::new(), Some(MirOperand::Temp(MirTempId(2))));
+        merge.id = radix_mir::MirBlockId(2);
+        blocks.extend([then_block, merge]);
+    }
+    let kernel = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![param(0, source_ty, MirParamMode::Ref)],
+        locals: vec![slot(0, source_ty, false), slot(2, float, false)],
+        temps: vec![
+            MirTemp {
+                id: MirTempId(0),
+                ty: int,
+                span: span(),
+            },
+            MirTemp {
+                id: MirTempId(1),
+                ty: int,
+                span: span(),
+            },
+            MirTemp {
+                id: MirTempId(2),
+                ty: tuple,
+                span: span(),
+            },
+            MirTemp {
+                id: MirTempId(3),
+                ty: bool_ty,
+                span: span(),
+            },
+        ],
+        blocks,
+        return_ty: optional_tuple,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: span(),
+    };
+    let term = MirFunction {
+        id: term_id,
+        source: None,
+        name: None,
+        params: vec![
+            param(0, int, MirParamMode::Owned),
+            param(1, int, MirParamMode::Owned),
+            param(2, float, MirParamMode::Owned),
+        ],
+        locals: vec![
+            slot(0, int, false),
+            slot(1, int, false),
+            slot(2, float, false),
+        ],
+        temps: Vec::new(),
+        blocks: vec![block(Vec::new(), Some(MirOperand::Place(local(2))))],
+        return_ty: float,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: span(),
+    };
+    let interner = Interner::new();
+    let program = MirProgram {
+        functions: vec![kernel, term],
+    };
+    let mut context = radix_mir::MirValidationContext::new(&types);
+    context.interner = MirInterner::Borrowed(&interner);
+    let validated = ValidatedMir::new(program, context)
+        .unwrap_or_else(|errors| panic!("rank-two arg-extremum MIR fixture rejected: {errors:?}"));
+    let request = LaneKernelRequest {
+        validated: &validated,
+        types: &types,
+        interner: &interner,
+        function: MirFunctionId(0),
+        params: vec![ParamSeed::Tensor {
+            local: MirLocalId(0),
+            binding: 0,
+        }],
+        bindings: vec![
+            BindingFact::Tensor {
+                codec: CellCodec::F32,
+                extent_args: vec![2, 3],
+            },
+            BindingFact::Output {
+                codec: CellCodec::I32,
+            },
+            BindingFact::Scalar {
+                codec: CellCodec::U32,
+            },
+            BindingFact::Scalar {
+                codec: CellCodec::U32,
+            },
+            BindingFact::Scalar {
+                codec: CellCodec::U32,
+            },
+        ],
+        recoverable: Vec::new(),
+        checked_slots: Vec::new(),
+    };
+    let _ = void;
+    let _ = index_ty;
+    compile_lane_kernel(&request)
+        .unwrap_or_else(|reason| panic!("rank-two arg-extremum lane lowering declined: {reason}"))
+}
+
+fn run_rank_two_arg_extremum(
+    jit: &LaneKernelJit,
+    rows: u32,
+    columns: u32,
+    values: &[f32],
+) -> [i32; 2] {
+    let mut output = [0_i32; 2];
+    let output_extent = 2_u32;
+    let args = [
+        PackedArgRepr {
+            read: values.as_ptr().cast(),
+            scratch: std::ptr::null_mut(),
+            len: std::mem::size_of_val(values),
+            element: 0,
+        },
+        PackedArgRepr {
+            read: output.as_ptr().cast(),
+            scratch: output.as_mut_ptr().cast(),
+            len: std::mem::size_of_val(&output),
+            element: CellCodec::I32.width(),
+        },
+        PackedArgRepr {
+            read: (&raw const rows).cast(),
+            scratch: std::ptr::null_mut(),
+            len: std::mem::size_of::<u32>(),
+            element: 0,
+        },
+        PackedArgRepr {
+            read: (&raw const columns).cast(),
+            scratch: std::ptr::null_mut(),
+            len: std::mem::size_of::<u32>(),
+            element: 0,
+        },
+        PackedArgRepr {
+            read: (&raw const output_extent).cast(),
+            scratch: std::ptr::null_mut(),
+            len: std::mem::size_of::<u32>(),
+            element: 0,
+        },
+    ];
+    let mut status = [u32::MAX; 3];
+    // SAFETY: descriptors point to live buffers with the declared lengths/codecs,
+    // and the output scratch and status record remain writable for the call.
+    unsafe { (jit.entry())(0, 1, args.as_ptr(), args.len(), status.as_mut_ptr()) };
+    assert_eq!(status[abi::STATUS_KIND], abi::STATUS_OK);
+    output
+}
+
+/// Reference fold over a row-major rank-two source: first tie wins, a number beats NaN.
+fn reference_coordinate(values: &[f32], columns: usize, maximum: bool) -> [i32; 2] {
+    let index = reference_index(values, maximum);
+    let index = usize::try_from(index).expect("fixture index fits usize");
+    let row = i32::try_from(index / columns).expect("fixture row fits i32");
+    let column = i32::try_from(index % columns).expect("fixture column fits i32");
+    [row, column]
+}
+
+// Before this lowering, --device cpu refused with ENGINE002: `kernel reduce operator
+// ArgMax over rank 2` (the argmin counterpart ended in `ArgMin`).
+#[test]
+fn rank_two_argmax_native_lane_returns_the_lowest_row_major_coordinate() {
+    let jit = rank_two_arg_extremum_jit(radix_mir::MirReduceOp::ArgMax);
+    // The 5.0 tie resolves to (0, 1); the lone minimum sits at (1, 1).
+    assert_eq!(
+        run_rank_two_arg_extremum(&jit, 2, 3, &[1.0, 5.0, 2.0, 5.0, 0.0, 1.0]),
+        [0, 1]
+    );
+    assert_eq!(
+        run_rank_two_arg_extremum(&jit, 2, 3, &[f32::NAN, 5.0, 5.0, 4.0, 5.0, 5.0]),
+        reference_coordinate(&[f32::NAN, 5.0, 5.0, 4.0, 5.0, 5.0], 3, true)
+    );
+    assert_eq!(
+        run_rank_two_arg_extremum(&jit, 2, 3, &[3.0, 1.0, 4.0, 2.0, 3.0, 9.0]),
+        reference_coordinate(&[3.0, 1.0, 4.0, 2.0, 3.0, 9.0], 3, true)
+    );
+}
+
+#[test]
+fn rank_two_argmin_native_lane_returns_the_lowest_row_major_coordinate() {
+    let jit = rank_two_arg_extremum_jit(radix_mir::MirReduceOp::ArgMin);
+    assert_eq!(
+        run_rank_two_arg_extremum(&jit, 2, 3, &[4.0, 2.0, 5.0, 2.0, 9.0, 2.0]),
+        [0, 1]
+    );
+    assert_eq!(
+        run_rank_two_arg_extremum(&jit, 2, 3, &[f32::NAN, 2.0, 7.0, 2.0, 8.0, 2.0]),
+        reference_coordinate(&[f32::NAN, 2.0, 7.0, 2.0, 8.0, 2.0], 3, false)
+    );
+    assert_eq!(
+        run_rank_two_arg_extremum(&jit, 2, 3, &[3.0, 1.0, 4.0, 2.0, 3.0, 9.0]),
+        reference_coordinate(&[3.0, 1.0, 4.0, 2.0, 3.0, 9.0], 3, false)
+    );
+}
+
+#[test]
+fn rank_two_arg_coordinates_merge_across_branch() {
+    let jit = rank_two_arg_extremum_jit_with_branch(radix_mir::MirReduceOp::ArgMax, true);
+    assert_eq!(
+        run_rank_two_arg_extremum(&jit, 2, 3, &[1.0, 5.0, 2.0, 5.0, 0.0, 1.0]),
+        [1, 1]
+    );
+    assert_eq!(
+        run_rank_two_arg_extremum(&jit, 1, 3, &[1.0, 5.0, 2.0]),
+        [0, 1]
+    );
+}

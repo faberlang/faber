@@ -752,6 +752,9 @@ struct KernelLowerer<'a, 'f> {
     tensor_values: FxHashMap<SlotKey, std::rc::Rc<tensor_lower::TensorExpression>>,
     /// Block-local scalarized aggregate fields, including index tuples.
     aggregates: FxHashMap<SlotKey, aggregate_lower::AggregateValue>,
+    /// A rank-r (r >= 2) arg reduction's coordinate tuple, as component variables by slot.
+    /// Variables merge definitions at control-flow joins, including forwarding assignments.
+    arg_coordinates: FxHashMap<SlotKey, Vec<Variable>>,
     /// Scalar fields of by-value genus parameters, loaded once at the chunk entry.
     genus_params: FxHashMap<MirLocalId, Vec<(Symbol, Scalar)>>,
     text_values: FxHashMap<SlotKey, Symbol>,
@@ -976,6 +979,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             tensor_aliases: FxHashMap::default(),
             tensor_values: FxHashMap::default(),
             aggregates: FxHashMap::default(),
+            arg_coordinates: FxHashMap::default(),
             genus_params: FxHashMap::default(),
             text_values: FxHashMap::default(),
             struct_fields: &request.validated.validation().struct_fields,
@@ -1306,6 +1310,27 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         }
     }
 
+    fn store_arg_coordinates(
+        &mut self,
+        place: &MirPlace,
+        values: Vec<Value>,
+    ) -> Result<(), String> {
+        let key = Self::slot_key(place);
+        let variables = self.arg_coordinates.entry(key).or_insert_with(|| {
+            values
+                .iter()
+                .map(|_| self.builder.declare_var(types::I64))
+                .collect()
+        });
+        if variables.len() != values.len() {
+            return Err("kernel arg coordinate tuple rank mismatch".to_owned());
+        }
+        for (&variable, value) in variables.iter().zip(values) {
+            self.builder.def_var(variable, value);
+        }
+        Ok(())
+    }
+
     fn lower_assign(&mut self, place: &MirPlace, value: &MirValue) -> Result<(), String> {
         if place.projections.is_empty()
             && let MirValueKind::Operand(operand) = &value.kind
@@ -1313,6 +1338,18 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             if let Some(aggregate) = self.aggregate_operand(operand) {
                 let aggregate = aggregate.clone();
                 self.aggregates.insert(Self::slot_key(place), aggregate);
+                return Ok(());
+            }
+            // A rank-r arg reduction's coordinate tuple is carried as its r component
+            // values; an assignment naming another slot forwards them.
+            if let Some(coordinates) =
+                operand_slot(operand).and_then(|source| self.arg_coordinates.get(&source).cloned())
+            {
+                let values = coordinates
+                    .into_iter()
+                    .map(|var| self.builder.use_var(var))
+                    .collect();
+                self.store_arg_coordinates(place, values)?;
                 return Ok(());
             }
             if let Some(symbol) = self.text_operand(operand) {
@@ -3391,16 +3428,10 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         if !supported {
             return Err(format!("kernel reduce operator {:?}", op.op));
         }
-        // An arg reduction folds the extremum and reports where it last moved. The
-        // interpreter's fold is rank-agnostic in its linear index, but the coordinate result
-        // of a higher rank is a tuple, so only the rank-one index is modelled here.
+        // An arg reduction folds the extremum and reports where it last moved; the fold is
+        // rank-agnostic in its linear index and its recorded result is the rank-one index or
+        // the rank-r winner's coordinate tuple.
         let arg = matches!(op.op, MirReduceOp::ArgMax | MirReduceOp::ArgMin);
-        if arg && rank != 1 {
-            return Err(format!(
-                "kernel reduce operator {:?} over rank {rank}",
-                op.op
-            ));
-        }
         let fold_op = match op.op {
             MirReduceOp::ArgMax => MirReduceOp::Max,
             MirReduceOp::ArgMin => MirReduceOp::Min,
@@ -3570,7 +3601,20 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         self.builder.switch_to_block(done_block);
         if arg {
             let winner = self.builder.use_var(winner_variable);
-            self.store_slot(destination, winner, Carrier::Int)?;
+            if rank == 1 {
+                self.store_slot(destination, winner, Carrier::Int)?;
+            } else {
+                // A rank-r arg result is its winner's r row-major coordinates. The tuple has
+                // no scalar slot: keep its components beside the destination until the
+                // forwarding assignment or the result store that reads them.
+                if !destination.projections.is_empty() {
+                    return Err(
+                        "kernel arg coordinate tuple with a projected destination".to_owned()
+                    );
+                }
+                let coordinates = self.linear_coordinates(&extents, winner);
+                self.store_arg_coordinates(destination, coordinates)?;
+            }
         } else {
             match term.carrier {
                 Carrier::Float if blocked_float_reduce => {
@@ -3629,22 +3673,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         term: &TermCall,
         linear: Value,
     ) -> Result<Value, String> {
-        // Coordinates: last axis fastest, like the interpreter's walk. The
-        // fold only reaches an element when `linear < total` and `total` (the
-        // product of the extents) is nonzero, so every extent is positive and
-        // `linear` is non-negative: unsigned division is the floor division
-        // with no divisor guard, and a rank-1 coordinate is `linear` itself.
-        let mut coordinates = Vec::with_capacity(extents.len());
-        if let [_] = extents {
-            coordinates.push(linear);
-        } else {
-            let mut rest = linear;
-            for extent in extents.iter().rev() {
-                coordinates.push(self.builder.ins().urem(rest, *extent));
-                rest = self.builder.ins().udiv(rest, *extent);
-            }
-            coordinates.reverse();
-        }
+        let coordinates = self.linear_coordinates(extents, linear);
         let (element, element_carrier) = self.load_tensor_cell(binding, linear);
         let params = term.callee.params.clone();
         if params.len() != term.captures.len() + coordinates.len() + 1 {
@@ -3656,6 +3685,27 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         call_args.push(self.coerce(element, element_carrier, element_want)?);
         let result = self.call_helper(&term.callee, call_args)?;
         Ok(result)
+    }
+
+    /// The row-major coordinates of a linear element ordinal, one value per axis.
+    ///
+    /// Last axis fastest, like the interpreter's walk. The fold only reaches an element when
+    /// `linear < total` and `total` (the product of the extents) is nonzero, so every extent is
+    /// positive and `linear` is non-negative: unsigned division is the floor division with no
+    /// divisor guard, and a rank-1 coordinate is `linear` itself.
+    fn linear_coordinates(&mut self, extents: &[Value], linear: Value) -> Vec<Value> {
+        let mut coordinates = Vec::with_capacity(extents.len());
+        if let [_] = extents {
+            coordinates.push(linear);
+        } else {
+            let mut rest = linear;
+            for extent in extents.iter().rev() {
+                coordinates.push(self.builder.ins().urem(rest, *extent));
+                rest = self.builder.ins().udiv(rest, *extent);
+            }
+            coordinates.reverse();
+        }
+        coordinates
     }
 
     /// A grouped grid reduction (`reduce via … per …`): the interpreter's fold law
@@ -4290,6 +4340,21 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                     let Some(output) = self.output.as_ref().map(owned_binding) else {
                         return Err("kernel lane return value".to_owned());
                     };
+                    // A rank-r arg reduction returns its winner's coordinate tuple through
+                    // the result buffer's r cells, one coordinate each.
+                    if let Some(coordinates) = operand_slot(operand)
+                        .and_then(|slot| self.arg_coordinates.get(&slot).cloned())
+                    {
+                        for (cell, coordinate) in coordinates.iter().enumerate() {
+                            let cell = i64::try_from(cell)
+                                .map(|cell| self.builder.ins().iconst(types::I64, cell))
+                                .map_err(|_| "kernel arg coordinate cell".to_owned())?;
+                            let value = self.builder.use_var(*coordinate);
+                            self.store_tensor_cell(&output, cell, value);
+                        }
+                        self.builder.ins().jump(self.lane_next, &[]);
+                        return Ok(());
+                    }
                     // A bulk operation wrote the output buffer itself.
                     if !operand_temp(operand)
                         .is_some_and(|temp| self.bulk_targets.contains_key(&temp))
