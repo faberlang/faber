@@ -106,6 +106,44 @@ fn set_map_result_is_a_set_of_mapped_type() {
 }
 
 #[test]
+fn mapped_collection_context_checks_inline_and_named_callbacks() {
+    let source = r"functio doubled(lista<numerus> s) → lista<numerus> {
+    redde s.mappata(numerus n ∴ n * 2)
+}
+
+functio scaled(copia<numerus> s, numerus factor) → copia<numerus> {
+    redde s.mappata(numerus n captura ∴ n * factor)
+}
+
+functio increment(numerus n) → numerus {
+    redde n + 1
+}
+
+functio incremented(copia<numerus> s) → copia<numerus> {
+    redde s.mappata(increment)
+}";
+    let result = crate::test_support::analyze_source_la(source);
+    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
+}
+
+#[test]
+fn mapped_collection_context_rejects_incompatible_callback_result() {
+    let source = r"functio bad(copia<numerus> s) → copia<bivalens> {
+    redde s.mappata(numerus n ∴ n * 2)
+}";
+    let result = crate::test_support::analyze_source_la(source);
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::ExpressionTypeMismatch)),
+        "numeric callback must not produce a set of booleans: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
 fn english_set_map_surface_resolves_to_latin_map_method() {
     let source = r#"fn label(int n) → string {
     return "§"(n)

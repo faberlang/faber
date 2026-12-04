@@ -1523,8 +1523,18 @@ pub(super) fn check_intrinsic_method_call(
                 return Some(checker.error_type);
             };
             // The callback result, not the receiver element, determines the output
-            // carrier. Share one hole with the call signature to retain that relation.
-            let mapped = checker.fresh_infer();
+            // carrier. Share it with the call signature to retain that relation.
+            // A matching result context also supplies the callback's result type.
+            // Without it, numeric closure bodies can synthesize a narrower carrier
+            // which cannot be stored in the invariant result collection.
+            let mapped = expected
+                .map(|ty| checker.peel_nominal_aliases(checker.resolve_inferred_type(ty)))
+                .and_then(|ty| match (entry.return_kind, checker.types.get(ty)) {
+                    (IntrinsicReturnKind::MapperSet, Type::Set(inner))
+                    | (IntrinsicReturnKind::MapperArray, Type::Array(inner)) => Some(*inner),
+                    _ => None,
+                })
+                .unwrap_or_else(|| checker.fresh_infer());
             let mapper_ty = checker
                 .types
                 .function(simple_callback_sig(vec![inner], mapped));
