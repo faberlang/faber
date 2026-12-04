@@ -278,7 +278,7 @@ impl TypeChecker<'_> {
                     span,
                 );
             }
-            Err(ListaToTensorError::ElementMismatch)
+            Err(ListaToTensorError::ElementMismatch | ListaToTensorError::CapacityMismatch)
                 if flat_literal_adopts_tensor_element(source, target_resolved, self.types) =>
             {
                 return self.admit_flat_list_to_tensor(source, target_resolved, span);
@@ -603,7 +603,8 @@ impl TypeChecker<'_> {
     ///
     /// `Ok(())` from the validator and an adopted literal both land here: an
     /// untyped flat literal carries its constants' default element, so its
-    /// refusal is `ElementMismatch` until its cells adopt the target element
+    /// refusal can be `ElementMismatch` or, for a bounded literal, a shape
+    /// `CapacityMismatch` until its cells adopt the target element
     /// (see [`flat_literal_adopts_tensor_element`]). The count against a
     /// concrete target shape stays a runtime check, as for every flat source.
     fn admit_flat_list_to_tensor(

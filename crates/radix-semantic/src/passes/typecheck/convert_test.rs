@@ -1857,6 +1857,26 @@ fn flat_literal_adopting_element_converts_to_rank_two_tensor() {
     );
 }
 
+#[test]
+fn flat_literal_integer_tensor_and_bounded_neighbor() {
+    let fixture = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../corpus/behavior/list/flat-literal-and-window/main.fab"
+    ));
+    let source = fixture
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("+++ text stdout")
+        .unwrap()
+        .0;
+    test_support::assert_accepts_la(source);
+    test_support::assert_rejects_with_id_la(
+        "functio selecta(lista<f32, magnitudo 8> src) → tensor<f32, [8, 3]> { redde src ↦ tensor<f32, [8, 3]> }",
+        DiagnosticId::ListToTensorCapacityMismatch,
+    );
+}
+
 /// Adoption is per cell: a genuinely wrong element (text into a numeric
 /// tensor) keeps the named element-mismatch refusal on every target rank.
 #[test]
