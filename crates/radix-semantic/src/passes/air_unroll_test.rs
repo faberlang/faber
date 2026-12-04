@@ -562,11 +562,9 @@ fn concrete_range_loop_admits_after_unroll() {
     );
 }
 
-/// Range step ruling (2026-10-02): the step is a positive stride and the
-/// bounds pick the direction, so `10‥0 per 2` unrolls to the same five lanes
-/// as `0‥10 per 2`; a non-positive step never unrolls.
+/// Inverted explicit walks are left intact until MIR also walks ascending only.
 #[test]
-fn stepped_range_unrolls_in_the_direction_of_its_bounds() {
+fn stepped_range_unrolls_ascending_only() {
     let lanes = |range: &str| {
         let source = format!(
             r#"
@@ -582,14 +580,21 @@ functio loop_count() → f32 {{
 "#
         );
         let result = analyze(&source);
+        assert_no_typecheck_error(&result.diagnostics);
         let hir = result.hir.as_ref().expect("typed HIR");
+        if has_itera(hir) {
+            expect_decline_reason(&result.diagnostics, "not_concrete");
+        }
         let mut steps = CountBinaryInits(0);
         walk_program(&mut steps, hir);
         (has_itera(hir), steps.0)
     };
     assert_eq!(lanes("0‥10 per 2"), (false, 5));
-    assert_eq!(lanes("10‥0 per 2"), (false, 5));
-    assert_eq!(lanes("10…0 per 5"), (false, 3));
+    assert_eq!(lanes("10‥0 per 2"), (true, 0));
+    assert_eq!(lanes("10…0 per 5"), (true, 0));
+    assert_eq!(lanes("10‥0"), (true, 0));
+    assert_eq!(lanes("0…0 per 5"), (false, 1));
+    assert_eq!(lanes("0‥0 per 5"), (false, 0));
 }
 
 #[test]

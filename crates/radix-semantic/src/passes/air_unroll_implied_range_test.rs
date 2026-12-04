@@ -47,7 +47,7 @@ fn implied_range_unroll_direction() {
     );
     assert_eq!(
         concrete_range_values(&range(-3, HirRangeKind::Exclusive, false, None)),
-        Some(vec![0, -1, -2])
+        None
     );
 }
 
@@ -75,6 +75,18 @@ fn implied_range_unroll_zero_and_dynamic_bounds() {
     }
     assert_eq!(
         concrete_range_values(&range(-3, HirRangeKind::Inclusive, false, Some(2))),
-        Some(vec![0, -2])
+        None
     );
+}
+
+#[test]
+fn ascending_unroll_stops_on_step_overflow() {
+    let mut source = range(i64::MAX, HirRangeKind::Inclusive, false, Some(2));
+    let HirExpressionKind::Range { start, .. } = &mut source.kind else {
+        unreachable!()
+    };
+    **start = expr(HirExpressionKind::Literal(HirLiteral::Int(
+        (i64::MAX - 1) as u64,
+    )));
+    assert_eq!(concrete_range_values(&source), Some(vec![i64::MAX - 1]));
 }

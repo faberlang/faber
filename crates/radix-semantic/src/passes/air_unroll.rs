@@ -1711,10 +1711,10 @@ pub(crate) fn first_source_is_bounded(source: &HirExpression, types: &TypeTable)
     }
 }
 
-/// Enumerate a literal signed range with a positive stride and semantic direction.
+/// Enumerate a literal signed ascending range with a positive stride.
 ///
-/// `None` covers unsupported syntax, nonpositive strides, unrepresentable literals, and checked
-/// stepping overflow, including the step after an inclusive endpoint. An empty vector is a
+/// `None` covers unsupported syntax, nonpositive strides, and unrepresentable literals.
+/// A checked stepping overflow ends the walk. An empty vector is a
 /// valid empty interval. Oversized intervals return a bounded over-budget prefix (at most
 /// `UNROLL_BUDGET + 2` values), enough for classification to decline without allocating in
 /// proportion to an arbitrary source range. No general constant folder is consulted.
@@ -1725,45 +1725,47 @@ fn concrete_range_values(source: &HirExpression) -> Option<Vec<i64>> {
         step,
         kind,
         implied_start,
+        ..
     } = &source.kind
     else {
         return None;
     };
     let start = as_i64(start)?;
     let end = as_i64(end)?;
+    // Explicit inverted walks still run downward in MIR. Do not erase or
+    // rewrite them until executable lowering has adopted ascending-only walks.
+    if !implied_start && start > end {
+        return None;
+    }
     let stride = match step {
         Some(step) => as_i64(step)?,
         None => 1,
     };
-    // Implied ranges always ascend; explicit ranges select direction from bounds.
     if stride <= 0 {
         return None;
     }
-    let step = if *implied_start || start <= end {
-        stride
-    } else {
-        -stride
-    };
+    let step = stride;
     let mut values = Vec::new();
     let mut current = start;
-    while range_holds(current, end, step, *kind) {
+    while range_holds(current, end, *kind) {
         if values.len() > UNROLL_BUDGET {
             values.push(current);
             break;
         }
         values.push(current);
-        current = current.checked_add(step)?;
+        let Some(next) = current.checked_add(step) else {
+            break;
+        };
+        current = next;
     }
     Some(values)
 }
 
-/// Apply the interval's inclusive/exclusive endpoint rule in the chosen direction.
-fn range_holds(current: i64, end: i64, step: i64, kind: HirRangeKind) -> bool {
+/// Apply the ascending interval's inclusive/exclusive endpoint rule.
+fn range_holds(current: i64, end: i64, kind: HirRangeKind) -> bool {
     match kind {
-        HirRangeKind::Exclusive if step > 0 => current < end,
-        HirRangeKind::Exclusive => current > end,
-        HirRangeKind::Inclusive if step > 0 => current <= end,
-        HirRangeKind::Inclusive => current >= end,
+        HirRangeKind::Exclusive => current < end,
+        HirRangeKind::Inclusive => current <= end,
     }
 }
 
