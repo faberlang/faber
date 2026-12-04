@@ -719,6 +719,29 @@ pub unsafe extern "C" fn __faber_clif_v1_fault_record_text(
     record_fault_display(record).map_or(std::ptr::null(), |text| text_new(arena, text.as_bytes()))
 }
 
+/// Render the bare sentence of a built-in fault carrier, or null for an unknown record.
+/// Record names alone do not establish definition identity: callers must verify that
+/// the static receiver is a built-in fault enum before using this function.
+///
+/// # Safety
+///
+/// `record` is a live runtime record, and `arena` is a live arena.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_fault_record_message(
+    arena: *const Arena,
+    record: *const Record,
+) -> *const u8 {
+    let record = unsafe { &*record };
+    let name = text_str(unsafe { text_bytes(record.name) });
+    let Some((family, variant)) = record.variant.then(|| name.split_once('.')).flatten() else {
+        return std::ptr::null();
+    };
+    let from = record_text_field(record, "from").unwrap_or_default();
+    let to = record_text_field(record, "to").unwrap_or_default();
+    Trap::carrier_text(family, variant, &from, &to)
+        .map_or(std::ptr::null(), |text| text_new(arena, text.as_bytes()))
+}
+
 /// Trap with a record value, the runner's coded `error[ERRnnn]: <display>`.
 ///
 /// A registered fault variant keeps its stable code so the trap exits with that fault's

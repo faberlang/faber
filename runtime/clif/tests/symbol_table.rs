@@ -45,3 +45,15 @@ fn every_symbol_has_an_address() {
         assert!(!address.is_null(), "{name} has a null address");
     }
 }
+
+#[test]
+fn fault_record_message_is_available_to_the_jit() {
+    let (_, address) = faber_rt_clif::runtime_symbols()
+        .into_iter()
+        .find(|(name, _)| *name == "__faber_clif_v1_fault_record_message")
+        .expect("fault message runtime export");
+    assert_eq!(
+        address,
+        faber_rt_clif::__faber_clif_v1_fault_record_message as *const u8
+    );
+}

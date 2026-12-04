@@ -2910,6 +2910,52 @@ fn fault_record_text_renders_coded_display_or_null() {
 }
 
 #[test]
+fn fault_record_message_renders_bare_sentence_or_null() {
+    let arena = crate::test_arena_ptr();
+    let text = |value: &str| text_new(arena, value.as_bytes());
+    let record = |name: &str| unsafe { __faber_clif_v1_record_new(arena, text(name), 1) };
+    let failed = record("ConversioFault.Failed");
+    unsafe {
+        __faber_clif_v1_record_set(
+            arena,
+            failed,
+            0,
+            text("from"),
+            TAG_TEXT,
+            text("textus") as i64,
+        );
+        __faber_clif_v1_record_set(
+            arena,
+            failed,
+            1,
+            text("to"),
+            TAG_TEXT,
+            text("numerus") as i64,
+        );
+    }
+    assert_eq!(
+        unsafe { text_string(__faber_clif_v1_fault_record_message(arena, failed)) },
+        "text to integer conversion failed"
+    );
+    let window = record("IndexFault.TextWindowOutOfBounds");
+    assert_eq!(
+        unsafe { text_string(__faber_clif_v1_fault_record_message(arena, window)) },
+        "text window out of bounds"
+    );
+    let index = record("IndexFault.NegativeIndex");
+    assert_eq!(
+        unsafe { text_string(__faber_clif_v1_fault_record_message(arena, index)) },
+        "expected non-negative integer index"
+    );
+    let unknown = record("IoFault.NotFound");
+    assert!(unsafe { __faber_clif_v1_fault_record_message(arena, unknown) }.is_null());
+    let unknown_variant = record("IndexFault.Unknown");
+    assert!(unsafe { __faber_clif_v1_fault_record_message(arena, unknown_variant) }.is_null());
+    let plain = unsafe { __faber_clif_v1_record_new(arena, text("IndexFault.NegativeIndex"), 0) };
+    assert!(unsafe { __faber_clif_v1_fault_record_message(arena, plain) }.is_null());
+}
+
+#[test]
 fn union_text_displays_faults_and_preserves_other_members() {
     let arena = crate::test_arena_ptr();
     let text = |value: &str| text_new(arena, value.as_bytes());
