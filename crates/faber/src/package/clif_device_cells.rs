@@ -715,7 +715,7 @@ pub(super) unsafe extern "C" fn tensor_create(
                 vec![fill; count],
             )
             .unwrap_or_else(|| trap(arena, "packed float tensor element type mismatch"));
-            let tensor = TensorValue::try_contiguous_typed(storage, shape.clone())
+            let tensor = TensorValue::try_contiguous_typed(storage, shape)
                 .unwrap_or_else(|| trap(arena, "tensor shape has unrepresentable strides"));
             return tensor_handle(state, &Rc::new(RefCell::new(tensor)));
         }
@@ -743,7 +743,7 @@ pub(super) unsafe extern "C" fn tensor_create(
                     &format!("packed tensor element out of range for `{marker}`"),
                 )
             });
-            let tensor = TensorValue::try_contiguous_typed(storage, shape.clone())
+            let tensor = TensorValue::try_contiguous_typed(storage, shape)
                 .unwrap_or_else(|| trap(arena, "tensor shape has unrepresentable strides"));
             return tensor_handle(state, &Rc::new(RefCell::new(tensor)));
         }
@@ -981,7 +981,7 @@ pub(super) unsafe extern "C" fn tensor_from_flat(
                 format, &dims, data,
             )
             .unwrap_or_else(|| trap(arena, "packed float tensor element type mismatch"));
-            let tensor = TensorValue::try_contiguous_typed(storage, shape.clone())
+            let tensor = TensorValue::try_contiguous_typed(storage, shape)
                 .unwrap_or_else(|| trap(arena, "tensor shape has unrepresentable strides"));
             return tensor_handle(state, &Rc::new(RefCell::new(tensor)));
         }
@@ -1002,7 +1002,7 @@ pub(super) unsafe extern "C" fn tensor_from_flat(
                     &format!("packed tensor element out of range for `{marker}`"),
                 )
             });
-            let tensor = TensorValue::try_contiguous_typed(storage, shape.clone())
+            let tensor = TensorValue::try_contiguous_typed(storage, shape)
                 .unwrap_or_else(|| trap(arena, "tensor shape has unrepresentable strides"));
             return tensor_handle(state, &Rc::new(RefCell::new(tensor)));
         }
