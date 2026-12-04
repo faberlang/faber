@@ -8241,3 +8241,7 @@ help = "utilisez un entier littéral ou un paramètre de taille de la classe"
 [diagnostics.E1840]
 message = "un intervalle non borné ne peut pas se terminer par `-∞`"
 help = "utilisez une borne finie ou un intervalle croissant se terminant par `∞`"
+
+[diagnostics.E1841]
+message = "la traduction de cross_entropy avec des cibles entières n'est pas encore implémentée"
+help = "utilise plutôt un tenseur dense de cibles numériques"

@@ -2021,6 +2021,7 @@ define_diagnostic_registry! {
     (MapFieldsLoweringNotYet, "E1838", Error),
     (AssocSizeSupplyInvalid, "E1839", Error),
     (UnboundedRangeDescendingEndRetired, "E1840", Error),
+    (TensorCrossEntropyIntegerLoweringNotYet, "E1841", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

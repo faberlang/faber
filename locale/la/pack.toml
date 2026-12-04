@@ -8083,3 +8083,7 @@ help = "numero integro vel parametro magnitudinis eiusdem generis utere"
 [diagnostics.E1840]
 message = "intervallum infinitum termino `-∞` finiri non potest"
 help = "adhibe finem finitum vel intervallum ascendens quod in `∞` terminatur"
+
+[diagnostics.E1841]
+message = "demissio crux_entropiae destinatarum integrorum nondum implementata est"
+help = "amissio crux_entropiae ID integrorum nondum demittitur; pro nunc tensorem destinatum arithmeticum densum traice"

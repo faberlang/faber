@@ -8241,3 +8241,7 @@ help = "verwende ein ganzzahliges Literal oder einen Größenparameter der Klass
 [diagnostics.E1840]
 message = "Ein unbeschränkter Bereich kann nicht bei `-∞` enden"
 help = "Verwende ein endliches Ende oder einen aufsteigenden Bereich bis `∞`"
+
+[diagnostics.E1841]
+message = "die Absenkung von cross_entropy mit ganzzahligen Zielen ist noch nicht implementiert"
+help = "verwende stattdessen einen dichten numerischen Zieltensor"

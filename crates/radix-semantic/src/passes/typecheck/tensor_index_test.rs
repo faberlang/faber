@@ -265,3 +265,41 @@ fn computed_index_arithmetic_keeps_the_i64_slot_type() {
 }",
     );
 }
+
+#[test]
+fn integer_target_cross_entropy_is_refused_with_its_own_issue() {
+    // The ruled integer-target overload passes class IDs as a rank-one
+    // i32/u32 tensor. The dense peer row must keep rejecting it, and the
+    // recognized spelling answers with the overload's dedicated refusal
+    // instead of the generic peer mismatch.
+    rejects_with_id(
+        r"functio amittit(tf32[2, 3] logits, tensor<i32, [2]> ids) → f32 {
+    redde logits.cross_entropy(ids)
+}
+incipit {}",
+        radix_diagnostics::DiagnosticId::TensorCrossEntropyIntegerLoweringNotYet,
+    );
+}
+
+#[test]
+fn u32_integer_target_cross_entropy_is_refused_with_its_own_issue() {
+    rejects_with_id(
+        r"functio amittit(tf32[2, 3] logits, tensor<u32, [2]> ids) → f32 {
+    redde logits.cross_entropy(ids)
+}
+incipit {}",
+        radix_diagnostics::DiagnosticId::TensorCrossEntropyIntegerLoweringNotYet,
+    );
+}
+
+#[test]
+fn dense_cross_entropy_peer_dispatch_is_unchanged() {
+    // A numeric peer still reaches the dense row: no overload issue fires
+    // and the call is accepted.
+    crate::test_support::assert_accepts_la(
+        r"functio amittit(tf32[2, 3] logits, tf32[2, 3] targets) → f32 {
+    redde logits.cross_entropy(targets)
+}
+incipit {}",
+    );
+}

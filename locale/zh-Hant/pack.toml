@@ -8275,3 +8275,7 @@ help = "請使用整數字面值或該類別的大小參數"
 [diagnostics.E1840]
 message = "無界範圍不能以 `-∞` 結束"
 help = "使用有限終點或以 `∞` 結束的升序範圍"
+
+[diagnostics.E1841]
+message = "尚未實作整數目標 cross_entropy 的降階"
+help = "請改用稠密數值目標張量"

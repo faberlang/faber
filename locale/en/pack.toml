@@ -8401,3 +8401,7 @@ help = "use an integer literal or a size parameter of the class"
 [diagnostics.E1840]
 message = "unbounded range cannot end at `-∞`"
 help = "use a finite end or an ascending unbounded range ending at `∞`"
+
+[diagnostics.E1841]
+message = "integer-target cross_entropy lowering is not yet implemented"
+help = "the fused integer-ID cross_entropy loss has no lowering yet; pass a dense numeric target tensor instead"

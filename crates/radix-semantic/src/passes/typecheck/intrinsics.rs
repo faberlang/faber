@@ -3640,6 +3640,30 @@ fn check_tensor_method_args(
                 // Checking without an expected runtime type preserves that identity;
                 // this exception is local to numeric index slots, not general values.
                 tc.check_expr(&mut arg.expr);
+            } else if arg_index == 0
+                && entry.faber_name
+                    == radix_intrinsics::IntrinsicId::CrossEntropy.canonical_key()
+            {
+                // The ruled integer-target cross-entropy overload passes class
+                // IDs as a rank-one `i32`/`u32` tensor. The dense peer recipe
+                // must keep refusing that spelling, so the operand is checked
+                // without the dense peer expectation first: an integer ID tensor
+                // answers with the overload's dedicated refusal issue, while a
+                // numeric peer unifies against the dense row exactly as before.
+                let arg_ty = tc.check_expr(&mut arg.expr);
+                if tensor_integer_class_ids(tc, arg_ty) {
+                    tc.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::TensorCrossEntropyIntegerLoweringNotYet,
+                        arg.span,
+                    );
+                } else {
+                    tc.unify_assign_issue(
+                        arg_ty,
+                        param.ty,
+                        arg.span,
+                        radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
+                    );
+                }
             } else {
                 let site = argument_site(arg.name);
                 let arg_ty = tc.check_store_expr(&mut arg.expr, param.ty, site);
@@ -3655,6 +3679,27 @@ fn check_tensor_method_args(
         tc.typecheck_call_arg_exprs(&mut args[extra..]);
     });
     ret
+}
+
+/// Whether a type is the ruled integer-target cross-entropy class-ID operand:
+/// a rank-one tensor of `i32` or `u32` elements.
+///
+/// Only the element and rank are recognized here; extent relation to the
+/// receiver batch dimension and the optional weight operand are validated by
+/// the fused lowering's checking once it lands.
+fn tensor_integer_class_ids(checker: &mut TypeChecker<'_>, ty: TypeId) -> bool {
+    let resolved = checker.resolve_inferred_type(ty);
+    match checker.types.get(resolved).clone() {
+        Type::Tensor(element, shape) => {
+            let element = checker.resolve_inferred_type(element);
+            let shape = checker.resolve_index(shape);
+            matches!(
+                checker.types.get(element),
+                Type::SizedNumeric(Primitive::Int, NumericWidth::I32 | NumericWidth::U32)
+            ) && matches!(checker.types.get_index(shape), IndexExpr::Tuple(dims) if dims.len() == 1)
+        }
+        _ => false,
+    }
 }
 
 /// Type a shift as a tensor of optional elements with the original shape.
