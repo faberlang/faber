@@ -721,3 +721,67 @@ fn sexp_validated_document_rejects_bad_context_edges() {
         ))
     ));
 }
+
+#[test]
+fn sexp_codec_rejects_equivalent_unit_struct_map_keys() {
+    use std::collections::BTreeMap;
+    #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
+    struct Key;
+    let duplicate = handroll::sexp::parse("((#nil 1) ((anything) 2))").unwrap();
+    assert_eq!(
+        from_sexp::<BTreeMap<Key, u32>>(duplicate).unwrap_err(),
+        CodecError {
+            message: "duplicate map key".into()
+        }
+    );
+    let single = handroll::sexp::parse("(((anything) 2))").unwrap();
+    assert_eq!(from_sexp::<BTreeMap<Key, u32>>(single).unwrap().len(), 1);
+    let optional = handroll::sexp::parse("((#nil 1) ((anything) 2))").unwrap();
+    assert_eq!(
+        from_sexp::<BTreeMap<Option<Key>, u32>>(optional)
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn sexp_codec_rejects_equivalent_unit_variant_map_keys() {
+    use std::collections::BTreeMap;
+    #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
+    enum Key {
+        First,
+        Second,
+    }
+    let duplicate = handroll::sexp::parse("((First 1) ((First #nil) 2))").unwrap();
+    assert_eq!(
+        from_sexp::<BTreeMap<Key, u32>>(duplicate).unwrap_err(),
+        CodecError {
+            message: "duplicate map key".into()
+        }
+    );
+    let distinct = handroll::sexp::parse("((First 1) ((Second #nil) 2))").unwrap();
+    assert_eq!(from_sexp::<BTreeMap<Key, u32>>(distinct).unwrap().len(), 2);
+}
+
+#[test]
+fn sexp_codec_rejects_reordered_map_keys() {
+    use std::collections::BTreeMap;
+    type Key = BTreeMap<u32, u32>;
+    let duplicate = handroll::sexp::parse("((((1 2) (3 4)) 10) (((3 4) (+1 2)) 20))").unwrap();
+    assert_eq!(
+        from_sexp::<BTreeMap<Key, u32>>(duplicate).unwrap_err(),
+        CodecError {
+            message: "duplicate map key".into()
+        }
+    );
+    let distinct = handroll::sexp::parse("((((1 2) (3 4)) 10) (((3 2) (1 4)) 20))").unwrap();
+    assert_eq!(from_sexp::<BTreeMap<Key, u32>>(distinct).unwrap().len(), 2);
+    let sequence = handroll::sexp::parse("((((1 2) (3 4)) 10) (((3 4) (1 2)) 20))").unwrap();
+    assert_eq!(
+        from_sexp::<BTreeMap<Vec<(u32, u32)>, u32>>(sequence)
+            .unwrap()
+            .len(),
+        2
+    );
+}

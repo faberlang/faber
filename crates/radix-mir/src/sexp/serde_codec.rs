@@ -20,7 +20,7 @@ use serialize::Serializer;
 // Fingerprints catch identical wire keys and common decoded atom aliases. They
 // cannot model arbitrary custom Deserialize/Eq implementations or field-order
 // equivalence in nested structures, so they are not a general decoded-key uniqueness proof.
-#[derive(Hash, PartialEq, Eq)]
+#[derive(Hash, PartialEq, Eq, PartialOrd, Ord)]
 enum KeyFingerprint {
     List(Vec<Self>),
     Symbol(String),
@@ -31,9 +31,19 @@ enum KeyFingerprint {
     Bool(bool),
     ShortBool(bool),
     Nil,
+    UnitStruct,
 }
 
 impl KeyFingerprint {
+    fn map_key(value: &Sexp, normalize_integers: bool) -> Self {
+        let mut entries = match Self::new(value, normalize_integers, true) {
+            Self::List(entries) => entries,
+            other => return other,
+        };
+        entries.sort();
+        Self::List(entries)
+    }
+
     fn struct_key(value: &Sexp, normalize_integers: bool, variant: bool) -> Self {
         let mut normalized = value.clone();
         let fields = if variant {

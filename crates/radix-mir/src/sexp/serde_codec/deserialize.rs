@@ -206,6 +206,9 @@ impl<'de> de::Deserializer<'de> for Deserializer {
         _name: &'static str,
         visitor: V,
     ) -> Result<V::Value, Self::Error> {
+        if let Some(root_struct) = &self.root_struct {
+            root_struct.set(3);
+        }
         match self.value {
             Sexp::Nil => visitor.visit_unit(),
             Sexp::List(items) if items.len() == 1 => visitor.visit_unit(),
@@ -264,6 +267,9 @@ impl<'de> de::Deserializer<'de> for Deserializer {
     }
 
     fn deserialize_map<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        if let Some(root_struct) = &self.root_struct {
+            root_struct.set(5);
+        }
         visitor.visit_map(MapDeserializer {
             bounds: self.bounds,
             dynamic_integer: self.dynamic_integer.clone(),
@@ -436,10 +442,17 @@ impl<'de> MapAccess<'de> for MapDeserializer {
                     bounds: self.bounds,
                     dynamic_integer: Some(dynamic.clone()),
                 })?;
-                if !self.seen_keys.insert(if root_struct.get() != 0 {
-                    KeyFingerprint::struct_key(&key, !dynamic.get(), root_struct.get() == 2)
-                } else {
-                    KeyFingerprint::new(&key, !dynamic.get(), true)
+                if !self.seen_keys.insert(match root_struct.get() {
+                    3 => KeyFingerprint::UnitStruct,
+                    5 => KeyFingerprint::map_key(&key, !dynamic.get()),
+                    4 => match &key {
+                        Sexp::List(items) => KeyFingerprint::new(&items[0], !dynamic.get(), true),
+                        _ => KeyFingerprint::new(&key, !dynamic.get(), true),
+                    },
+                    1 | 2 => {
+                        KeyFingerprint::struct_key(&key, !dynamic.get(), root_struct.get() == 2)
+                    }
+                    _ => KeyFingerprint::new(&key, !dynamic.get(), true),
                 }) {
                     return Err(CodecError {
                         message: "duplicate map key".into(),
@@ -546,6 +559,9 @@ impl<'de> VariantAccess<'de> for VariantDeserializer {
     type Error = CodecError;
 
     fn unit_variant(self) -> Result<(), Self::Error> {
+        if let Some(root_struct) = &self.root_struct {
+            root_struct.set(4);
+        }
         match self.content {
             Sexp::Nil => Ok(()),
             _ => Err(expected("unit variant")),
