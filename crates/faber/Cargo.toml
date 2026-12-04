@@ -113,7 +113,7 @@ radix-semantic = { path = "../radix-semantic" }
 [features]
 default = ["run", "prebuilt-clif-runtime", "hir-faber"]
 prebuilt-clif-runtime = []
-full-targets = ["hir-faber", "hir-fhir", "mir-fmir", "mir-clif", "run"]
+full-targets = ["hir-faber", "hir-c", "hir-fhir", "mir-fmir", "mir-clif", "run"]
 hir-faber = ["radix/hir-faber", "dep:radix-hir-faber"]
 hir-c = ["radix/hir-c"]
 hir-fhir = ["radix/hir-fhir"]

@@ -37,14 +37,13 @@ pub const TARGET_NOT_IN_THIS_BUILD: &str = "target_not_in_this_build";
 ///
 /// This list controls diagnostic wording only; availability comes from `cfg!` below, not
 /// membership here. Feature grouping is also exercised by the target membership tests.
-const EXPERIMENTAL_DEFAULT_OFF: [&str; 7] = [
+const EXPERIMENTAL_DEFAULT_OFF: [&str; 6] = [
     "mir-evm",
     "mir-basic",
     "hir-pascal",
     "hir-cobol",
     "hir-fortran",
     "hir-odin",
-    "hir-c",
 ];
 
 /// Feature name reported for targets whose package path is gated on `runner`.
