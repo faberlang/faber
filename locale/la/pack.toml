@@ -8078,3 +8078,7 @@ help = "exspecta dum demissio mapae impleatur"
 [diagnostics.E1839]
 message = "magnitudo sociata `{size}` generis `{genus}` praebitionem invalidam habet"
 help = "numero integro vel parametro magnitudinis eiusdem generis utere"
+
+[diagnostics.E1840]
+message = "intervallum infinitum termino `-∞` finiri non potest"
+help = "adhibe finem finitum vel intervallum ascendens quod in `∞` terminatur"

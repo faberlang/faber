@@ -8236,3 +8236,7 @@ help = "aguarde a implementação do mapa de campos"
 [diagnostics.E1839]
 message = "o fornecimento do tamanho associado `{size}` da classe `{genus}` é inválido"
 help = "use um literal inteiro ou um parâmetro de tamanho da classe"
+
+[diagnostics.E1840]
+message = "um intervalo ilimitado não pode terminar em `-∞`"
+help = "use um limite finito ou um intervalo crescente que termine em `∞`"

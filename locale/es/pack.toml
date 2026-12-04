@@ -8236,3 +8236,7 @@ help = "espera a que se implemente la reducción del mapa de campos"
 [diagnostics.E1839]
 message = "el suministro del tamaño asociado `{size}` de la clase `{genus}` no es válido"
 help = "usa un entero literal o un parámetro de tamaño de la clase"
+
+[diagnostics.E1840]
+message = "un rango ilimitado no puede terminar en `-∞`"
+help = "usa un extremo finito o un rango ascendente que termine en `∞`"

@@ -48,7 +48,7 @@ impl TypeChecker<'_> {
     }
 
     /// Check an expression at a direct `itera` range-loop head where both dynamic
-    /// steps and unbounded `±∞` endpoints are admitted.
+    /// steps and the unbounded `∞` endpoint are admitted.
     pub fn check_expr_allowing_unbounded_intervallum(
         &mut self,
         expr: &mut HirExpression,
@@ -60,7 +60,7 @@ impl TypeChecker<'_> {
         self.with_intervallum_unbounded_loop_head(|tc| tc.check_expr(expr))
     }
 
-    /// Check an unbounded `start ‥ ±∞ [per step]` interval expression.
+    /// Check an unbounded interval expression, rejecting a `-∞` loop end.
     fn check_unbounded_intervallum_expr(
         &mut self,
         start: &mut HirExpression,
@@ -81,6 +81,16 @@ impl TypeChecker<'_> {
             self.error_id(
                 SemanticErrorKind::TypeMismatch,
                 radix_diagnostics::DiagnosticId::UnboundedRangeInclusiveRefused,
+                span,
+            );
+        }
+        if allowed
+            && radix_hir::unbounded_range_direction(end)
+                == Some(radix_hir::HirUnboundedRangeDirection::Descending)
+        {
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::UnboundedRangeDescendingEndRetired,
                 span,
             );
         }

@@ -8236,3 +8236,7 @@ help = "warte auf die Implementierung der Feldabbildung"
 [diagnostics.E1839]
 message = "die Angabe der assoziierten Größe `{size}` in Klasse `{genus}` ist ungültig"
 help = "verwende ein ganzzahliges Literal oder einen Größenparameter der Klasse"
+
+[diagnostics.E1840]
+message = "Ein unbeschränkter Bereich kann nicht bei `-∞` enden"
+help = "Verwende ein endliches Ende oder einen aufsteigenden Bereich bis `∞`"

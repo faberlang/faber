@@ -8270,3 +8270,7 @@ help = "đợi triển khai hạ cấp ánh xạ trường"
 [diagnostics.E1839]
 message = "giá trị kích thước liên kết `{size}` trong lớp `{genus}` không hợp lệ"
 help = "dùng số nguyên literal hoặc tham số kích thước của lớp"
+
+[diagnostics.E1840]
+message = "khoảng không giới hạn không thể kết thúc tại `-∞`"
+help = "dùng điểm cuối hữu hạn hoặc khoảng tăng kết thúc tại `∞`"

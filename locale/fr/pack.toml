@@ -8236,3 +8236,7 @@ help = "attendez l’implémentation de l’abaissement du map de champs"
 [diagnostics.E1839]
 message = "la valeur de la taille associée `{size}` de la classe `{genus}` est invalide"
 help = "utilisez un entier littéral ou un paramètre de taille de la classe"
+
+[diagnostics.E1840]
+message = "un intervalle non borné ne peut pas se terminer par `-∞`"
+help = "utilisez une borne finie ou un intervalle croissant se terminant par `∞`"

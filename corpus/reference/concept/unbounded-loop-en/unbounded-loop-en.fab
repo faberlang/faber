@@ -6,7 +6,7 @@ kind = "concept"
 category = "loop"
 grammar = ["itera_stmt", "itera_clause", "unbounded_range", "range_expr", "range_tail"]
 canonical = true
-summary = "Host unbounded loops use `for ∞` or `for range start ‥ ±∞` with optional step and counter binder."
+summary = "Host unbounded loops use `for ∞` or `for range start ‥ ∞` with optional step and counter binder; a `-∞` end is retired."
 syntax = "for ∞ [step k] [let i] { … } | for range start ‥ ∞ [step k] [let i] { … }"
 related = ["itera", "range", "∞"]
 
@@ -55,19 +55,11 @@ main {
         }
     }
 
-    # Explicit-start ascending and descending unbounded loops
+    # Explicit-start ascending unbounded loop
     for range 5 ‥ ∞ let i {
         print i
 
         if i ≡ 7 {
-            break
-        }
-    }
-
-    for range 10 ‥ -∞ step 3 let i {
-        print i
-
-        if i ≼ 4 {
             break
         }
     }
@@ -87,7 +79,4 @@ main {
 5
 6
 7
-10
-7
-4
 7

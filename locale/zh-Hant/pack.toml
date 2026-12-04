@@ -8270,3 +8270,7 @@ help = "等待實作欄位映射降階"
 [diagnostics.E1839]
 message = "類別 `{genus}` 的關聯大小 `{size}` 的供給無效"
 help = "請使用整數字面值或該類別的大小參數"
+
+[diagnostics.E1840]
+message = "無界範圍不能以 `-∞` 結束"
+help = "使用有限終點或以 `∞` 結束的升序範圍"

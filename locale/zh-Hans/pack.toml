@@ -8270,3 +8270,7 @@ help = "等待实现字段映射降级"
 [diagnostics.E1839]
 message = "类 `{genus}` 的关联大小 `{size}` 的供给无效"
 help = "请使用整数字面量或该类的大小参数"
+
+[diagnostics.E1840]
+message = "无界范围不能以 `-∞` 结束"
+help = "使用有限终点或以 `∞` 结束的升序范围"

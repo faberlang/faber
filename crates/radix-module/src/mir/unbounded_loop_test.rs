@@ -1,5 +1,5 @@
 //! End-to-end MIR/CLIF JIT, reject-corpus, Faber roundtrip, and target-gate
-//! verification for host unbounded loops (`for ∞`, `for range start ‥ ±∞`).
+//! verification for host unbounded loops (`for ∞`, `for range start ‥ ∞`).
 
 use crate::Output;
 use crate::codegen::Target;
@@ -184,6 +184,10 @@ fn unbounded_loop_reject_corpus_emits_expected_diagnostics() {
             "reject/unbounded-loop/implied-infinity-reject.fab",
             DiagnosticId::ImpliedRangeInfinityRefused,
         ),
+        (
+            "reject/unbounded-loop/descending-end-reject.fab",
+            DiagnosticId::UnboundedRangeDescendingEndRetired,
+        ),
     ];
     let session = Session::new(
         Config::default()
@@ -196,6 +200,17 @@ fn unbounded_loop_reject_corpus_emits_expected_diagnostics() {
         let source = std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("{rel} unreadable"));
         let result = compile(&session, rel, &source, ModuleCompileRequest::default());
         assert!(!result.success(), "{rel} should fail compilation");
+        if expected_id == DiagnosticId::UnboundedRangeDescendingEndRetired {
+            assert_eq!(
+                result
+                    .diagnostics
+                    .iter()
+                    .filter(|d| d.diagnostic_id == Some(expected_id))
+                    .count(),
+                2,
+                "both default and explicit steps must be rejected"
+            );
+        }
         assert!(
             result
                 .diagnostics
@@ -240,7 +255,6 @@ fn unbounded_loop_roundtrips_faber_and_refuses_secondary_targets() {
     assert!(out.code.contains("itera ∞ sit i {"), "{}", out.code);
     assert!(out.code.contains("itera ∞ per 2 sit i {"), "{}", out.code);
     assert!(out.code.contains("itera ab 5 ‥ ∞ sit i {"), "{}", out.code);
-    assert!(out.code.contains("itera ab 10 ‥ -∞ per 3 sit i {"), "{}", out.code);
 
     let ts_session = Session::new(
         Config::default()
@@ -248,7 +262,13 @@ fn unbounded_loop_roundtrips_faber_and_refuses_secondary_targets() {
             .with_latin_locale()
             .with_dev_locale_root(),
     );
-    let ts_res = compile(&ts_session, "unbounded-loop-en.fab", &source, ModuleCompileRequest::default());
+    let ts_source = "+++ toml\nlocale = \"en\"\n+++ faber\nmain { for ∞ { break } }\n";
+    let ts_res = compile(
+        &ts_session,
+        "unbounded-loop-gate.fab",
+        ts_source,
+        ModuleCompileRequest::default(),
+    );
     assert!(!ts_res.success(), "TypeScript target should refuse unbounded loops");
     assert!(
         ts_res
@@ -261,5 +281,26 @@ fn unbounded_loop_roundtrips_faber_and_refuses_secondary_targets() {
             .iter()
             .map(|d| d.diagnostic_id)
             .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn unbounded_loop_retirement_preserves_infinite_type_bounds() {
+    let path = format!(
+        "{}/../../corpus/reference/operator-group/range/ranged-sugar-inf.fab",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let source = std::fs::read_to_string(path).expect("ranged-sugar-inf.fab unreadable");
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::HirFaber)
+            .with_latin_locale()
+            .with_dev_locale_root(),
+    );
+    let result = compile(&session, "ranged-sugar-inf.fab", &source, ModuleCompileRequest::default());
+    assert!(
+        result.success(),
+        "infinite type bounds must remain valid: {:?}",
+        result.diagnostics
     );
 }
