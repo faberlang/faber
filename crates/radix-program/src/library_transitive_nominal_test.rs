@@ -162,3 +162,62 @@ fn library_dependency_coverage_requires_transitive_payload_variant() {
         "a match missing ShapeFailure must name the missing variant: {errors:?}"
     );
 }
+
+#[test]
+fn assoc_size_reexport_requirements_are_checked_in_package_analysis() {
+    let dir = crate::test_support::test_temp_dir("assoc-size-reexport");
+    let lib_root = dir.join("libhome/lib10");
+    let src = lib_root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(lib_root.join("faber.toml"), LIB_MANIFEST).unwrap();
+    fs::write(
+        src.join("shape.fab"),
+        "@ public\ninterface Shape { const size N }\n@ public\ninterface Empty { }\n",
+    )
+    .unwrap();
+    fs::write(
+        src.join("facade.fab"),
+        "import from \"lib10:shape\" public let shape\n",
+    )
+    .unwrap();
+    let resolver = LibraryResolver::new(dir.join("libhome"));
+    let import = crate::LibraryImportBinding {
+        binding: "facade".to_owned(),
+        selective: false,
+        visibility: radix_module::syntax::Visibility::Private,
+        import_span: radix_module::lexer::Span::default(),
+        module: resolver.resolve("lib10:facade").unwrap().unwrap(),
+    };
+    let mut cache =
+        LibraryInterfaceCache::default().with_locale_loader(crate::test_support::test_locale_pack);
+    let exported = library_cached_file_interface(&import, &resolver, &mut cache).unwrap();
+    assert_eq!(
+        exported.assoc_size_requirements.get("shape.Shape"),
+        Some(&vec!["N".to_owned()])
+    );
+    assert_eq!(
+        exported.assoc_size_requirements.get("shape.Empty"),
+        Some(&vec![])
+    );
+    let app = dir.join("app");
+    fs::create_dir_all(&app).unwrap();
+    let entry = app.join("main.fab");
+    let config = Config::default().with_library_home(dir.join("libhome"));
+    for (field, expected) in [("const size N = 4", false), ("const int N = 4", true)] {
+        fs::write(&entry, format!("+++\nlocale = \"en\"\n+++\nimport from \"lib10:shape\" let {{ Shape, Empty }}\nclass EmptyImpl implements Empty {{ }}\nclass Boxed implements Shape {{ {field} }}\nmain {{ print 42 }}\n")).unwrap();
+        let result = analyze_package(&config, &entry, &crate::test_support::test_analysis_seams());
+        match (result, expected) {
+            (Ok(_), false) => (),
+            (Err(diags), true) => assert_eq!(
+                diags
+                    .iter()
+                    .filter(|d| d.diagnostic_id == Some(DiagnosticId::ImplementsMissingAssocSize))
+                    .count(),
+                1,
+                "{diags:?}"
+            ),
+            (Err(diags), false) => panic!("{diags:?}"),
+            (Ok(_), true) => panic!("ordinary const must not satisfy imported size"),
+        }
+    }
+}

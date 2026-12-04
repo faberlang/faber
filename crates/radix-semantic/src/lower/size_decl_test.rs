@@ -6,8 +6,8 @@ use radix_target::Target;
 #[test]
 fn interface_assoc_size_rows_lower_into_hir() {
     // Bodyless contract rows survive HIR lowering (HirInterface::sizes) in
-    // source order; resolution and conformance arrive with the projection
-    // work, so this pins only the kept surface.
+    // source order and are accepted: an implementing genus satisfies a row
+    // with a checked supply, and an omitted one is reported by conformance.
     let mut config = PassConfig::for_target(Target::HirRust);
     config.locale_pack = Some(
         LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
@@ -18,10 +18,8 @@ fn interface_assoc_size_rows_lower_into_hir() {
         config,
     );
     assert!(
-        !result.is_ok()
-            && result.diagnostics.iter().any(|d| d.diagnostic_id
-                == Some(radix_diagnostics::DiagnosticId::InterfaceAssocSizeUnsupportedNotYet)),
-        "associated size rows must be refused: {:?}",
+        result.is_ok(),
+        "associated size rows must be accepted: {:?}",
         result.diagnostics
     );
     let hir = result.result.hir.as_ref().expect("hir");
@@ -249,23 +247,49 @@ fn runtime_size_affine_extent_checks() {
 }
 
 #[test]
-fn class_assoc_size_supplies_remain_refused_until_specialization_is_available() {
-    for source in [
-        "genus P { fixum magnitudo N = 4 }",
-        "genus P<magnitudo M> { fixum magnitudo N = M }",
+fn assoc_size_supply_rows_accept_literal_and_forwarded_forms() {
+    for (source, expected_supply) in [
+        ("genus P { fixum magnitudo N = 4 }", "4"),
+        ("genus P<magnitudo M> { fixum magnitudo N = M }", "M"),
     ] {
-        crate::test_support::assert_rejects_with_id_la(
-            source,
-            radix_diagnostics::DiagnosticId::InterfaceAssocSizeUnsupportedNotYet,
+        let result = crate::test_support::analyze_source_la(source);
+        assert!(
+            result.is_ok(),
+            "checked supplies must be accepted: {:?}",
+            result.diagnostics
         );
+        let hir = result.result.hir.as_ref().expect("hir");
+        let def_id = hir
+            .items
+            .iter()
+            .find_map(|item| match &item.kind {
+                radix_hir::HirItemKind::Struct(struct_item)
+                    if result.interner.resolve(struct_item.name) == "P" =>
+                {
+                    Some(item.def_id)
+                }
+                _ => None,
+            })
+            .expect("genus item");
+        let rows = result.result.resolver.assoc_size_supplies(def_id);
+        assert_eq!(rows.len(), 1, "one row per supply: {source}");
+        assert_eq!(result.interner.resolve(rows[0].name), "N");
+        match rows[0].supply {
+            crate::scope::AssocSizeSupply::Literal(value) => {
+                assert_eq!(value.to_string(), expected_supply, "{source}");
+            }
+            crate::scope::AssocSizeSupply::ParamRef(symbol) => {
+                assert_eq!(result.interner.resolve(symbol), expected_supply, "{source}");
+            }
+        }
     }
 }
 
 #[test]
-fn assoc_size_owner_param_resolution_keeps_temporary_refusal() {
-    for source in [
-        "class P<size D> { const size D = D }",
-        "class P<size M> { const size N = M }",
+fn assoc_size_owner_param_resolution_forwards_the_supply() {
+    for (source, row_name, forwarded) in [
+        ("class P<size D> { const size D = D }", "D", "D"),
+        ("class P<size M> { const size N = M }", "N", "M"),
     ] {
         let mut config = PassConfig::for_target(Target::HirRust);
         config.locale_pack = Some(
@@ -274,11 +298,38 @@ fn assoc_size_owner_param_resolution_keeps_temporary_refusal() {
         );
         let result = analyze_source_with_config(source, config);
         assert!(
-            result.diagnostics.iter().any(|d| d.diagnostic_id
-                == Some(radix_diagnostics::DiagnosticId::InterfaceAssocSizeUnsupportedNotYet)),
-            "temporary refusal must remain: {:?}",
+            result.is_ok(),
+            "owner size parameters must forward: {:?}",
             result.diagnostics
         );
+        let hir = result.result.hir.as_ref().expect("hir");
+        let def_id = hir
+            .items
+            .iter()
+            .find_map(|item| match &item.kind {
+                radix_hir::HirItemKind::Struct(struct_item)
+                    if result.interner.resolve(struct_item.name) == "P" =>
+                {
+                    Some(item.def_id)
+                }
+                _ => None,
+            })
+            .expect("genus item");
+        let rows = result.result.resolver.assoc_size_supplies(def_id);
+        assert_eq!(rows.len(), 1, "one row per supply: {source}");
+        assert_eq!(
+            result.interner.resolve(rows[0].name),
+            row_name,
+            "the row keeps its declared name: {source}"
+        );
+        match rows[0].supply {
+            crate::scope::AssocSizeSupply::ParamRef(symbol) => {
+                assert_eq!(result.interner.resolve(symbol), forwarded, "{source}");
+            }
+            crate::scope::AssocSizeSupply::Literal(value) => {
+                panic!("expected a forwarded supply, found literal {value}: {source}");
+            }
+        }
         assert!(
             !result.diagnostics.iter().any(
                 |d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnknownIdentifier)
@@ -296,6 +347,26 @@ fn assoc_size_owner_param_resolution_keeps_temporary_refusal() {
             result.diagnostics
         );
     }
+}
+
+#[test]
+fn assoc_size_supply_rejects_arbitrary_expressions() {
+    crate::test_support::assert_rejects_with_id_and_args_la(
+        "genus P { fixum magnitudo N = 2 + 2 }",
+        radix_diagnostics::DiagnosticId::AssocSizeSupplyInvalid,
+        &[
+            radix_diagnostics::DiagnosticArg::new("size", "N"),
+            radix_diagnostics::DiagnosticArg::new("genus", "P"),
+        ],
+    );
+    crate::test_support::assert_rejects_with_id_la(
+        "genus P { fixum numerus M = 3 fixum magnitudo N = M }",
+        radix_diagnostics::DiagnosticId::AssocSizeSupplyInvalid,
+    );
+    crate::test_support::assert_rejects_with_id_la(
+        "genus P { fixum magnitudo N = M }",
+        radix_diagnostics::DiagnosticId::AssocSizeSupplyInvalid,
+    );
 }
 
 #[test]
@@ -330,6 +401,17 @@ fn assoc_size_still_collides_with_non_size_owner_param() {
             .iter()
             .any(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::DuplicateDefinition)),
         "non-size owner parameter must still collide: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn assoc_size_forwarding_does_not_enable_ordinary_const_initializers() {
+    let result =
+        crate::test_support::analyze_source_la("genus P<magnitudo M> { fixum numerus N = M }");
+    assert!(
+        !result.is_ok(),
+        "ordinary const must not acquire the supply-only size frame: {:?}",
         result.diagnostics
     );
 }

@@ -12,7 +12,8 @@ aliases = ["implements"]
 related = ["implet", "implendum"]
 
 +++ faber
-# Bodyless associated size declarations can appear alongside contract methods.
+# Bodyless associated size declarations can appear alongside contract methods;
+# an implementing genus satisfies the row with a checked supply.
 implendum Mensuratum {
     fixum magnitudo N
     functio lege() → numerus
@@ -20,6 +21,8 @@ implendum Mensuratum {
 
 genus Arca implet Mensuratum {
     varia numerus pondus
+
+    fixum magnitudo N = 4
 
     functio lege() → numerus { redde ego.pondus }
 }

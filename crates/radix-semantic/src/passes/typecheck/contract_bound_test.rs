@@ -125,16 +125,14 @@ fn implements_missing_method_names_record_contract_method() {
 }
 
 #[test]
-fn interface_assoc_size_is_refused_until_conformance_is_available() {
-    for source in [
-        "implendum Forma { fixum magnitudo N }",
-        "implendum Forma { fixum magnitudo N functio lege() → numerus } genus P implet Forma { functio lege() → numerus { redde 1 } }",
-    ] {
-        test_support::assert_rejects_with_id_la(
-            source,
-            radix_diagnostics::DiagnosticId::InterfaceAssocSizeUnsupportedNotYet,
-        );
-    }
+fn interface_assoc_size_rows_and_checked_supplies_are_accepted() {
+    test_support::assert_accepts_la("implendum Forma { fixum magnitudo N }");
+    test_support::assert_accepts_la(
+        "implendum Forma { fixum magnitudo N functio lege() → numerus } genus P implet Forma { fixum magnitudo N = 1 functio lege() → numerus { redde 1 } }",
+    );
+    test_support::assert_accepts_la(
+        "implendum Forma { fixum magnitudo N functio lege() → numerus } genus P<magnitudo D> implet Forma { fixum magnitudo N = D functio lege() → numerus { redde 1 } }",
+    );
     test_support::assert_accepts_la("implendum Forma { functio lege() → numerus }");
 }
 
@@ -251,13 +249,48 @@ functio f<U implet Nominatum>(U a) → numerus { redde a.nomen() }
 
 #[test]
 fn interface_assoc_size_missing_conformance_reports_name() {
+    let result = test_support::analyze_source_la(
+        "implendum Forma { fixum magnitudo N fixum magnitudo M } genus P implet Forma { fixum magnitudo N = 3 }",
+    );
+    assert!(
+        !result.is_ok(),
+        "expected failure, got: {:?}",
+        result.diagnostics
+    );
+    let missing: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|err| {
+            err.is_error()
+                && err.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::ImplementsMissingAssocSize)
+        })
+        .collect();
+    assert_eq!(
+        missing.len(),
+        1,
+        "one diagnostic per unsatisfied row: {:?}",
+        result.diagnostics
+    );
+    assert_eq!(
+        missing[0].args,
+        vec![
+            DiagnosticArg::new("genus", "P"),
+            DiagnosticArg::new("contract", "Forma"),
+            DiagnosticArg::new("size", "M"),
+        ]
+    );
+}
+
+#[test]
+fn interface_assoc_size_ordinary_const_is_not_supply() {
     test_support::assert_rejects_with_id_and_args_la(
-        "implendum Forma { fixum magnitudo N fixum magnitudo M } genus P implet Forma { fixum numerus N = 3 }",
+        "implendum Forma { fixum magnitudo N } genus P implet Forma { fixum numerus N = 3 }",
         radix_diagnostics::DiagnosticId::ImplementsMissingAssocSize,
         &[
             DiagnosticArg::new("genus", "P"),
             DiagnosticArg::new("contract", "Forma"),
-            DiagnosticArg::new("size", "M"),
+            DiagnosticArg::new("size", "N"),
         ],
     );
 }
@@ -288,5 +321,126 @@ fn interface_assoc_size_missing_from_second_contract_reports_its_owner() {
                 DiagnosticArg::new("size", size),
             ],
         );
+    }
+}
+
+#[test]
+fn assoc_size_imported_unavailable_requirements_fail_closed() {
+    use crate::file_interface::{
+        FileExport, FileExportKind, FileInterface, InterfaceCallable, InterfaceMethodExport,
+        InterfaceNominalExport, InterfaceTypeSnapshot,
+    };
+    use crate::passes::visibility_annotation::VisibilityTier;
+    use std::collections::BTreeMap;
+
+    let mut interface = FileInterface::new();
+    interface.insert(FileExport {
+        name: "Forma".to_owned(),
+        kind: FileExportKind::Interface(InterfaceNominalExport {
+            name: "Forma".to_owned(),
+            params: Vec::new(),
+            methods: vec![InterfaceMethodExport {
+                name: "lege".to_owned(),
+                callable: InterfaceCallable {
+                    mutates_receiver: Some(false),
+                    type_params: Vec::new(),
+                    params: Vec::new(),
+                    ret: Box::new(InterfaceTypeSnapshot::Primitive(crate::Primitive::Int)),
+                    err: None,
+                    is_async: false,
+                    is_generator: false,
+                    tensor_edge_policy_requirements: Vec::new(),
+                    eligibility: None,
+                    device: None,
+                    is_capturing: false,
+                    is_pure: false,
+                    is_readonly: false,
+                    is_static: false,
+                },
+                visibility: radix_syntax::MemberVisibility::Public,
+                unavailable: Vec::new(),
+            }],
+            variants: Vec::new(),
+            shared_fields: Vec::new(),
+            radix_contract: None,
+        }),
+    });
+    let result = test_support::analyze_source_with_import_contract_la(
+        "importa ex \"./lib\" fixum Forma\n\ngenus P implet Forma { varia numerus x }",
+        BTreeMap::from([(
+            "./lib".to_owned(),
+            BTreeMap::from([("Forma".to_owned(), VisibilityTier::Public)]),
+        )]),
+        BTreeMap::from([("./lib".to_owned(), interface)]),
+    );
+    for id in [
+        radix_diagnostics::DiagnosticId::PackageFeatureNotYet,
+        radix_diagnostics::DiagnosticId::ImplementsMissingMethod,
+    ] {
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.diagnostic_id == Some(id)),
+            "{:?}",
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn assoc_size_imported_requirements_check_supply_and_known_empty() {
+    use crate::file_interface::{
+        FileExport, FileExportKind, FileInterface, InterfaceNominalExport,
+    };
+    use crate::passes::visibility_annotation::VisibilityTier;
+    use std::collections::BTreeMap;
+    for (sizes, body, expected) in [
+        (vec!["N"], "fixum magnitudo N = 4", None),
+        (
+            vec!["N"],
+            "fixum numerus N = 4",
+            Some(radix_diagnostics::DiagnosticId::ImplementsMissingAssocSize),
+        ),
+        (vec![], "", None),
+    ] {
+        let mut interface = FileInterface::new();
+        interface.insert(FileExport {
+            name: "Forma".into(),
+            kind: FileExportKind::Interface(InterfaceNominalExport {
+                name: "Forma".into(),
+                params: vec![],
+                methods: vec![],
+                variants: vec![],
+                shared_fields: vec![],
+                radix_contract: None,
+            }),
+        });
+        interface.assoc_size_requirements.insert(
+            "Forma".into(),
+            sizes.into_iter().map(str::to_owned).collect(),
+        );
+        let source = format!("importa ex \"./lib\" fixum Forma\ngenus P implet Forma {{ {body} }}");
+        let result = test_support::analyze_source_with_import_contract_la(
+            &source,
+            BTreeMap::from([(
+                "./lib".into(),
+                BTreeMap::from([("Forma".into(), VisibilityTier::Public)]),
+            )]),
+            BTreeMap::from([("./lib".into(), interface)]),
+        );
+        let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+        match expected {
+            None => assert!(errors.is_empty(), "{:?}", errors),
+            Some(id) => assert_eq!(
+                errors
+                    .iter()
+                    .filter(|d| d.diagnostic_id == Some(id))
+                    .count(),
+                1,
+                "{:?}",
+                errors
+            ),
+        }
     }
 }

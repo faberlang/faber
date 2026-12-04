@@ -1434,6 +1434,9 @@ impl<'a> TypeChecker<'a> {
             if let Some(params) = self.resolver.imported_contract_type_params(def_id) {
                 self.type_params_by_def.insert(def_id, params.to_vec());
             }
+            if let Some(sizes) = self.resolver.imported_contract_sizes(def_id) {
+                self.interface_sizes.insert(def_id, sizes.to_vec());
+            }
             self.interfaces.insert(def_id, methods);
         }
     }
@@ -1595,18 +1598,27 @@ impl TypeChecker<'_> {
     }
 
     /// Execute `body` inside a `genus` member scope, restoring the enclosing member
-    /// owner and numeric type parameters on exit.
+    /// owner, numeric type parameters, and size parameters on exit.
+    ///
+    /// The genus's own `magnitudo` parameters are the active lexical size
+    /// parameters while member declarations are checked. Initializer checking
+    /// uses that frame only for checked associated-size supplies; methods swap
+    /// in their own function scope and do not inherit this frame.
     pub(crate) fn with_struct_member_scope<T>(
         &mut self,
         owner: DefId,
         numeric_params: FxHashMap<Symbol, radix_syntax::NumericParamKind>,
         width_params: FxHashMap<DefId, (Symbol, Option<radix_syntax::NumericParamKind>)>,
+        genus_type_params: &[radix_hir::HirTypeParam],
         body: impl FnOnce(&mut Self) -> T,
     ) -> T {
         let prev_owner = self.access_state.enter_member_owner(owner);
         let prev_numeric = self.fn_scope.enter_numeric_params(numeric_params);
         let prev_width_names = self.fn_scope.enter_width_params(width_params);
+        let prev_size_params = std::mem::take(&mut self.fn_scope.size_params);
+        self.fn_scope.size_params = SizeParamContext::from_type_params(genus_type_params);
         let result = body(self);
+        self.fn_scope.size_params = prev_size_params;
         self.fn_scope.enter_width_params(prev_width_names);
         self.fn_scope.restore_numeric_params(prev_numeric);
         self.access_state.restore_member_owner(prev_owner);

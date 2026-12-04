@@ -7136,10 +7136,6 @@ help = "indica capacitatem integram positivam temporis compilationis"
 message = "parametrum typi figurae directe in expressione indicis adhiberi non potest"
 help = "utere parametro magnitudinis aut extensione integra in expressione indicis"
 
-[diagnostics.E1718]
-message = "magnitudines sociatae implendi nondum sustinentur"
-help = "magnitudinem sociatam remove donec probatio conformitatis eam sustineat"
-
 [diagnostics.E1719]
 message = "testes consilii `{existing}` et `{incoming}` pro uno cavo `{via} _` pugnant"
 help = "consilia congruentia praebe aut consilium explicitum scribe; testes pugnantes unum cavum `{via} _` solvere non possunt"

@@ -2758,6 +2758,15 @@ fn file_interface_for_program_with_access_markers(
         if let Some(dep) = deprecation_from_annotations(&stmt.annotations, interner) {
             interface.deprecated.insert(export.name.clone(), dep);
         }
+        if let StmtKind::Interface(decl) = &stmt.kind {
+            interface.assoc_size_requirements.insert(
+                export.name.clone(),
+                decl.sizes
+                    .iter()
+                    .map(|size| interner.resolve(size.name.name).to_owned())
+                    .collect(),
+            );
+        }
         collect_member_deprecations_from_stmt(stmt, &export.name, interner, &mut interface);
         interface.insert(export);
     }

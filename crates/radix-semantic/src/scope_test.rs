@@ -2142,6 +2142,7 @@ fn imported_constant_text_payloads_are_interned_raw() {
             )]),
             unavailable: BTreeMap::new(),
             routes: BTreeMap::new(),
+            assoc_size_requirements: Default::default(),
             field_walk_templates: Default::default(),
             air_callables: Default::default(),
             comparable_type_params: Default::default(),

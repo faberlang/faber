@@ -5670,3 +5670,16 @@ locale = "ar"
         "{errors:?}"
     );
 }
+
+#[test]
+fn assoc_size_syntax_exports_preserve_requirements() {
+    let (program, interner) = super::parse_program_for_namespace_exports(
+        "provider.fab",
+        "@ publica\nimplendum Forma { fixum magnitudo N }\n@ publica\nimplendum Vacuum { }",
+        Some(&la_locale_pack()),
+    )
+    .expect("parse provider");
+    let interface = super::file_interface_for_program(&program, &interner, None);
+    assert_eq!(interface.assoc_size_requirements.get("Forma"), Some(&vec!["N".to_owned()]));
+    assert_eq!(interface.assoc_size_requirements.get("Vacuum"), Some(&vec![]));
+}

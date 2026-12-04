@@ -7298,10 +7298,6 @@ help = "especifique uma capacidade inteira positiva em tempo de compilação"
 message = "o parâmetro de tipo de forma não pode ser usado diretamente em uma expressão de índice"
 help = "utilize um parâmetro de tamanho ou uma extensão inteira na expressão de índice"
 
-[diagnostics.E1718]
-message = "tamanhos associados de interface ainda não são suportados"
-help = "remova o tamanho associado até que a verificação de conformidade passe a suportá-lo"
-
 [diagnostics.E1719]
 message = "testemunhas de política conflitantes `{existing}` e `{incoming}` para uma única lacuna `{via} _`"
 help = "forneça políticas compatíveis ou escreva uma política explícita; testemunhas conflitantes não podem resolver uma única lacuna `{via} _`"

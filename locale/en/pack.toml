@@ -7452,10 +7452,6 @@ help = "specify a positive compile-time integer capacity"
 message = "shape type parameter cannot be used directly in an index expression"
 help = "use a size parameter or integer extent in the index expression"
 
-[diagnostics.E1718]
-message = "interface associated sizes are not supported yet"
-help = "remove the associated size until conformance checking supports it"
-
 [diagnostics.E1719]
 message = "conflicting policy witnesses `{existing}` and `{incoming}` for one `via _` hole"
 help = "supply matching policies or write an explicit policy; conflicting witnesses cannot solve one `via _` hole"

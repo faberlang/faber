@@ -7124,10 +7124,6 @@ help = "hãy chỉ định dung lượng số nguyên dương tại thời đi�
 message = "không thể dùng trực tiếp tham số kiểu hình dạng trong biểu thức chỉ mục"
 help = "hãy dùng tham số kích thước hoặc độ dài nguyên trong biểu thức chỉ mục"
 
-[diagnostics.E1718]
-message = "kích thước liên kết trong giao diện chưa được hỗ trợ"
-help = "hãy bỏ kích thước liên kết cho đến khi bộ kiểm tra tuân thủ hỗ trợ nó"
-
 [diagnostics.E1719]
 message = "các chứng nhân chính sách `{existing}` và `{incoming}` xung đột cho cùng một lỗ trống `{via} _`"
 help = "cung cấp các chính sách khớp nhau hoặc viết một chính sách tường minh; các chứng nhân xung đột không thể giải cho một lỗ trống `{via} _`"

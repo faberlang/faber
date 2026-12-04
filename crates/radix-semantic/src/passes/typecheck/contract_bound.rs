@@ -185,7 +185,10 @@ impl TypeChecker<'_> {
     /// signatures; methods are sorted by source span for local diagnostic order.
     /// Equal or synthetic spans retain the underlying map's unspecified order.
     /// Each missing or mismatched method emits its own type-mismatch diagnostic
-    /// at the owner's `span`, with genus, contract, and method names.
+    /// at the owner's `span`, with genus, contract, and method names. Each
+    /// declared size row without a matching checked supply emits its own
+    /// diagnostic with genus, contract, and size names; an ordinary const or
+    /// instance field of the same name does not satisfy the row.
     ///
     /// Does not inspect bodies, visibility, receivers, availability gates, or
     /// axis bitmaps, and does not remove declarations from membership tables.
@@ -201,6 +204,15 @@ impl TypeChecker<'_> {
             .function_display_name(def_id)
             .unwrap_or_else(|| format!("Def{}", def_id.0));
         for contract in contracts {
+            // Imported contracts without a size snapshot must never be treated as
+            // having no requirements. Continue checking any available methods.
+            if !self.interface_sizes.contains_key(&contract.contract) {
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    radix_diagnostics::DiagnosticId::PackageFeatureNotYet,
+                    span,
+                );
+            }
             let Some(interface) = self.interfaces.get(&contract.contract) else {
                 continue;
             };
@@ -222,27 +234,22 @@ impl TypeChecker<'_> {
                 .unwrap_or_default();
             let contract_name = self.contract_display(contract);
             let owner_args = [
-                ("genus", genus.clone()),
+                (crate::error::ARG_GENUS, genus.clone()),
                 ("contract", contract_name.clone()),
             ];
-            // Keep the declaration-level refusal until imports and actual size
-            // supplies are supported. This check can already report missing local
-            // requirements, but an ordinary const is not yet distinguishable
-            // from an associated-size supply in the field metadata.
+            // A contract size row is satisfied only by a checked supply recorded
+            // against the implementing genus. An ordinary const or an instance
+            // field of the same name is an impostor: it never reaches the
+            // resolver's supply rows, so the row stays unsatisfied.
             let sizes = self
                 .interface_sizes
                 .get(&contract.contract)
                 .cloned()
                 .unwrap_or_default();
+            let supplies = self.resolver.assoc_size_supplies(def_id);
             for name in sizes {
-                let possibly_supplied = self
-                    .structs
-                    .get(&def_id)
-                    .and_then(|info| info.fields.get(&name))
-                    .is_some_and(|field| {
-                        field.modifier == Some(radix_syntax::FieldModifier::Const)
-                    });
-                if !possibly_supplied {
+                let supplied = supplies.iter().any(|row| row.name == name);
+                if !supplied {
                     let size = self.interner.map_or_else(
                         || "?".to_owned(),
                         |interner| interner.resolve(name).to_owned(),

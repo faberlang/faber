@@ -643,6 +643,15 @@ fn insert_file_export_items(
                 );
             }
         }
+        if let HirItemKind::Interface(decl) = &item.kind {
+            interface.assoc_size_requirements.insert(
+                name.clone(),
+                decl.sizes
+                    .iter()
+                    .map(|size| analysis.interner.resolve(size.name).to_owned())
+                    .collect(),
+            );
+        }
         interface.insert(FileExport { name, kind });
     }
     Ok(())

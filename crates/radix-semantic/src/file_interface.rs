@@ -66,6 +66,9 @@ pub struct FileInterface {
     /// exact route. Routes are program-wide facts independent of export
     /// visibility: a private handler still serves its route.
     pub routes: BTreeMap<String, RouteExport>,
+    /// Associated-size requirements for interface exports. A missing key means
+    /// metadata is unavailable; an empty row is a known-empty contract.
+    pub assoc_size_requirements: BTreeMap<String, Vec<String>>,
     /// Exported generic functions flagged `field_walk_template`, keyed by export name.
     ///
     /// `Some(template)` carries the portable HIR body for per-concrete-type instantiation at

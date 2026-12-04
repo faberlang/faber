@@ -824,6 +824,7 @@ pub(super) struct ImportedInterfaceTables {
     pub(super) ad_routes: Vec<ImportedAdRoute>,
     pub(super) enum_variants: FxHashMap<DefId, Vec<ImportedEnumVariant>>,
     pub(super) contract_type_params: FxHashMap<DefId, Vec<LexSymbol>>,
+    pub(super) contract_sizes: FxHashMap<DefId, Option<Vec<LexSymbol>>>,
     pub(super) comparable_nominals: FxHashMap<DefId, Vec<bool>>,
     pub(super) enum_type_params: FxHashMap<DefId, Vec<LexSymbol>>,
     pub(super) contract_roles: FxHashMap<DefId, String>,

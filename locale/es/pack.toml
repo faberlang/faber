@@ -7298,10 +7298,6 @@ help = "especifica una capacidad entera positiva en tiempo de compilación"
 message = "el parámetro de tipo de forma no se puede usar directamente en una expresión de índice"
 help = "usa un parámetro de tamaño o una extensión entera en la expresión de índice"
 
-[diagnostics.E1718]
-message = "los tamaños asociados de interfaz aún no son compatibles"
-help = "elimina el tamaño asociado hasta que la comprobación de conformidad lo admita"
-
 [diagnostics.E1719]
 message = "testigos de política en conflicto `{existing}` y `{incoming}` para un mismo hueco `{via} _`"
 help = "proporciona políticas coincidentes o escribe una política explícita; los testigos en conflicto no pueden resolver un mismo hueco `{via} _`"

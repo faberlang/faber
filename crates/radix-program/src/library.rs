@@ -1846,6 +1846,11 @@ fn install_library_file_interface(
         for (member, export) in &child_interface.exports {
             let mut reexport = export.clone();
             reexport.name = format!("{}.{}", child.binding, member);
+            if let Some(sizes) = child_interface.assoc_size_requirements.get(member) {
+                file_interface
+                    .assoc_size_requirements
+                    .insert(reexport.name.clone(), sizes.clone());
+            }
             file_interface.insert(reexport);
         }
     }

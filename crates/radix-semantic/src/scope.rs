@@ -1031,7 +1031,6 @@ pub struct CallableQualifiers {
 }
 
 /// A checked source-level associated-size supply.
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AssocSizeSupply {
     Literal(u64),
@@ -1039,7 +1038,6 @@ pub(crate) enum AssocSizeSupply {
 }
 
 /// A supply and its source location, retained independently of ordinary fields.
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct AssocSizeSupplyRow {
     pub(crate) name: LexSymbol,
@@ -1056,7 +1054,6 @@ pub struct Resolver {
     /// Definition metadata outlives the scope walk and need not have a lexical binding.
     symbols: FxHashMap<DefId, Symbol>,
     /// Checked associated-size supplies, keyed by their owning definition.
-    #[allow(dead_code)]
     assoc_size_supplies: FxHashMap<DefId, Vec<AssocSizeSupplyRow>>,
     /// Disjoint user and builtin definition ID counters.
     ids: DefIdAllocator,
@@ -1090,7 +1087,6 @@ pub struct Resolver {
 
 impl Resolver {
     /// Return the checked supply rows for one owner, in declaration order.
-    #[allow(dead_code)]
     pub(crate) fn assoc_size_supplies(&self, owner: DefId) -> &[AssocSizeSupplyRow] {
         self.assoc_size_supplies
             .get(&owner)
@@ -1098,7 +1094,6 @@ impl Resolver {
     }
 
     /// Append a checked row for an owner without conflating it with fields.
-    #[allow(dead_code)]
     pub(crate) fn record_assoc_size_supply(&mut self, owner: DefId, row: AssocSizeSupplyRow) {
         self.assoc_size_supplies.entry(owner).or_default().push(row);
     }

@@ -7298,10 +7298,6 @@ help = "gib eine positive Ganzzahlkapazität zur Kompilierungszeit an"
 message = "Shape-Typparameter kann nicht direkt in einem Indexausdruck verwendet werden"
 help = "verwende einen Größenparameter oder eine Ganzzahlausdehnung im Indexausdruck"
 
-[diagnostics.E1718]
-message = "assoziierte Größen in Schnittstellen werden noch nicht unterstützt"
-help = "entferne die assoziierte Größe, bis die Konformitätsprüfung sie unterstützt"
-
 [diagnostics.E1719]
 message = "widersprüchliche Policy-Zeugen `{existing}` und `{incoming}` für ein `{via} _`-Loch"
 help = "gib übereinstimmende Policies an oder schreibe eine explizite Policy; widersprüchliche Zeugen können ein `{via} _`-Loch nicht lösen"

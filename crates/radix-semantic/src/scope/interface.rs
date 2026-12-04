@@ -576,6 +576,7 @@ impl Resolver {
                     ctx,
                     imported,
                     nominal,
+                    member,
                     &projected,
                     same_package,
                     skipped,
@@ -665,6 +666,7 @@ impl Resolver {
         ctx: &mut InterfaceInstallContext<'_>,
         imported: &mut ImportedFileInterface,
         nominal: &InterfaceNominalExport,
+        member: &str,
         projected: &ProjectedTopLevelMember,
         same_package: bool,
         skipped: &mut Vec<FileInterfaceSkippedExport>,
@@ -690,6 +692,28 @@ impl Resolver {
             }
         }
         if let Some(def_id) = interface_def {
+            let mut seen = FxHashSet::default();
+            let sizes = ctx
+                .interface
+                .assoc_size_requirements
+                .get(member)
+                .map(|names| {
+                    names
+                        .iter()
+                        .map(|name| ctx.interner.intern(name))
+                        .filter(|name| seen.insert(*name))
+                        .collect::<Vec<_>>()
+                });
+            match self.imported_interfaces.contract_sizes.entry(def_id) {
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(sizes);
+                }
+                std::collections::hash_map::Entry::Occupied(mut entry) => {
+                    if entry.get() != &sizes {
+                        entry.insert(None);
+                    }
+                }
+            }
             self.register_imported_generic_param_descriptors(
                 def_id,
                 &nominal.params,
@@ -3055,6 +3079,15 @@ impl Resolver {
                 ImportedFileExport::Function(..) | ImportedFileExport::Type(_) => None,
             })
             .collect()
+    }
+
+    /// Available associated-size requirements of an imported contract, if transported.
+    #[must_use]
+    pub fn imported_contract_sizes(&self, def_id: DefId) -> Option<&[LexSymbol]> {
+        self.imported_interfaces
+            .contract_sizes
+            .get(&def_id)
+            .and_then(Option::as_deref)
     }
 
     /// Declaration parameter names of an imported implendum.

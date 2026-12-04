@@ -7298,10 +7298,6 @@ help = "spécifiez une capacité entière positive connue à la compilation"
 message = "un paramètre de type de forme ne peut pas être utilisé directement dans une expression d'indexation"
 help = "utilisez un paramètre de taille ou une étendue entière dans l'expression d'indexation"
 
-[diagnostics.E1718]
-message = "les tailles associées aux interfaces ne sont pas encore prises en charge"
-help = "supprimez la taille associée tant que la vérification de conformité ne la prend pas en charge"
-
 [diagnostics.E1719]
 message = "témoins de politique incompatibles `{existing}` et `{incoming}` pour un même trou `{via} _`"
 help = "fournissez des politiques concordantes ou écrivez une politique explicite ; des témoins incompatibles ne peuvent pas résoudre un même trou `{via} _`"

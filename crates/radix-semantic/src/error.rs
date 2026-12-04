@@ -23,6 +23,11 @@ use radix_lexer::Span;
 /// uniqueness. Public fields permit passes to amend these facts; construction is not proof that
 /// they match a catalog template. Call [`Self::is_error`] rather than assuming the type's name
 /// implies fatality. The standard `Error` implementation exposes no chained cause.
+
+/// Canonical template argument key naming the implementing genus in
+/// contract-conformance diagnostics (`{genus}` in locale rows).
+pub const ARG_GENUS: &str = "genus";
+
 #[derive(Debug, Clone)]
 pub struct SemanticError {
     /// Category, including the warning subtype when the diagnostic is nonfatal by default.

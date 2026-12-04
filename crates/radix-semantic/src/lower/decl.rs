@@ -34,6 +34,7 @@
 //! must also retain the source-form and trivia records established here.
 
 use super::Lowerer;
+use crate::scope::{AssocSizeSupply, AssocSizeSupplyRow};
 use crate::{CommuneField, Primitive, Type, TypeId};
 use radix_diagnostics::DiagnosticArg;
 use radix_hir::{
@@ -925,14 +926,52 @@ impl Lowerer<'_> {
                     field_ordinal += 1;
                 }
                 ClassMemberKind::ConstSize { name, init } => {
-                    // Do not admit supplies until conformance and specialization preserve them.
-                    self.push_error(
-                        radix_diagnostics::DiagnosticId::InterfaceAssocSizeUnsupportedNotYet,
-                        crate::SemanticErrorKind::LoweringError,
-                        Vec::new(),
-                        member.span,
-                    );
                     let annotations = self.lower_annotations(&member.annotations);
+                    // A checked supply is a natural literal or a forward of one
+                    // of the genus's own size parameters. Any other initializer
+                    // is `E1839` and records no row, leaving the contract row
+                    // unsatisfied for conformance to report. The row is keyed
+                    // by the genus, so it is recorded before the member-local
+                    // `def_id` below shadows the owner.
+                    let supply = init.as_deref().and_then(|expr| match &expr.kind {
+                        radix_syntax::ExprKind::Literal(radix_syntax::Literal::Int(value)) => {
+                            Some(AssocSizeSupply::Literal(*value))
+                        }
+                        radix_syntax::ExprKind::Ident(ident) => decl
+                            .type_params
+                            .iter()
+                            .any(|param| {
+                                param.kind == radix_syntax::GenericParamKind::Size
+                                    && param.name.name == ident.name
+                            })
+                            .then(|| AssocSizeSupply::ParamRef(ident.name)),
+                        _ => None,
+                    });
+                    if let (None, Some(expr)) = (&supply, init.as_deref()) {
+                        let args = vec![
+                            DiagnosticArg::new("size", self.interner.resolve(name.name)),
+                            DiagnosticArg::new(
+                                crate::error::ARG_GENUS,
+                                self.interner.resolve(decl.name.name),
+                            ),
+                        ];
+                        self.push_error(
+                            radix_diagnostics::DiagnosticId::AssocSizeSupplyInvalid,
+                            crate::SemanticErrorKind::LoweringError,
+                            args,
+                            expr.span,
+                        );
+                    }
+                    if let Some(supply) = supply {
+                        self.resolver.record_assoc_size_supply(
+                            def_id,
+                            AssocSizeSupplyRow {
+                                name: name.name,
+                                supply,
+                                span: member.span,
+                            },
+                        );
+                    }
                     // An associated size supply lowers to a `const` field of
                     // type Int: it reuses compile-time initializer checking,
                     // static-const pickup, destructure exclusion, and gives

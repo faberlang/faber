@@ -305,40 +305,61 @@ impl TypeChecker<'_> {
                 // boundary, so its private members are visible while checking them.
                 let numeric_params = numeric_type_param_families(&struct_item.type_params);
                 let width_params = width_params(&struct_item.type_params, &[]);
-                self.with_struct_member_scope(item.def_id, numeric_params, width_params, |tc| {
-                    tc.validate_numeric_type_param_defaults(&struct_item.type_params);
-                    for contract in &struct_item.implements {
-                        for arg in &contract.args {
-                            tc.validate_applied_policy_args(*arg, item.span);
+                // The closure mutably borrows the struct, so the genus's size
+                // parameters travel into the member scope as an owned copy.
+                let genus_type_params = struct_item.type_params.clone();
+                self.with_struct_member_scope(
+                    item.def_id,
+                    numeric_params,
+                    width_params,
+                    &genus_type_params,
+                    |tc| {
+                        tc.validate_numeric_type_param_defaults(&struct_item.type_params);
+                        for contract in &struct_item.implements {
+                            for arg in &contract.args {
+                                tc.validate_applied_policy_args(*arg, item.span);
+                            }
                         }
-                    }
-                    tc.check_json_struct_contract(item.def_id, struct_item);
-                    for field in &mut struct_item.fields {
-                        tc.reject_tensor_edge_policy_value_type(field.ty, item.span);
-                        tc.validate_applied_policy_args(field.ty, item.span);
-                        tc.check_hashable_keys(field.ty, item.span);
-                        if let Some(init) = &mut field.init {
-                            let site = StoreSite::new(HirStoreKind::Field)
-                                .named(field.name)
-                                .compile_time();
-                            let init_ty = tc.check_store_expr(init, field.ty, site);
-                            tc.unify_assign_issue(
-                                init_ty,
-                                field.ty,
-                                init.span,
-                                radix_diagnostics::DiagnosticId::FieldDefaultTypeMismatch,
+                        tc.check_json_struct_contract(item.def_id, struct_item);
+                        for field in &mut struct_item.fields {
+                            tc.reject_tensor_edge_policy_value_type(field.ty, item.span);
+                            tc.validate_applied_policy_args(field.ty, item.span);
+                            tc.check_hashable_keys(field.ty, item.span);
+                            if let Some(init) = &mut field.init {
+                                let site = StoreSite::new(HirStoreKind::Field)
+                                    .named(field.name)
+                                    .compile_time();
+                                // Only checked associated-size supplies may use the
+                                // owner's size parameters in an initializer.
+                                let checked_supply = tc
+                                    .resolver
+                                    .assoc_size_supplies(item.def_id)
+                                    .iter()
+                                    .any(|row| row.name == field.name);
+                                let saved = (!checked_supply)
+                                    .then(|| std::mem::take(&mut tc.fn_scope.size_params));
+                                let init_ty = tc.check_store_expr(init, field.ty, site);
+                                if let Some(saved) = saved {
+                                    tc.fn_scope.size_params = saved;
+                                }
+                                tc.unify_assign_issue(
+                                    init_ty,
+                                    field.ty,
+                                    init.span,
+                                    radix_diagnostics::DiagnosticId::FieldDefaultTypeMismatch,
+                                );
+                            }
+                        }
+                        for method in &mut struct_item.methods {
+                            tc.check_function(
+                                method.def_id,
+                                &method.annotations,
+                                &mut method.func,
+                                &struct_item.type_params,
                             );
                         }
-                    }
-                    for method in &mut struct_item.methods {
-                        tc.check_function(
-                            method.def_id,
-                            &method.annotations,
-                            &mut method.func,
-                            &struct_item.type_params,
-                        );
-                    }
-                });
+                    },
+                );
             }
             HirItemKind::Enum(enum_item) => {
                 self.validate_numeric_type_param_defaults(&enum_item.type_params);
@@ -352,15 +373,6 @@ impl TypeChecker<'_> {
                 }
             }
             HirItemKind::Interface(interface_item) => {
-                // Until conformance carries size requirements across modules, accepting
-                // these declarations would silently admit incomplete implementations.
-                for size in &interface_item.sizes {
-                    self.error_id(
-                        SemanticErrorKind::TypeMismatch,
-                        radix_diagnostics::DiagnosticId::InterfaceAssocSizeUnsupportedNotYet,
-                        size.span,
-                    );
-                }
                 self.validate_numeric_type_param_defaults(&interface_item.type_params);
                 for method in &interface_item.methods {
                     for param in &method.params {

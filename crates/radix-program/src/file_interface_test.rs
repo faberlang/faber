@@ -1451,3 +1451,25 @@ functio safe_chain(i32 x) purus generis → i32 { redde leaf(x) }
         );
     }
 }
+
+#[test]
+fn assoc_size_hir_exports_preserve_requirements() {
+    let analysis = analyze(
+        "@ publica\nimplendum Forma { fixum magnitudo N }\n@ publica\nimplendum Vacuum { }",
+    );
+    let interface = extract_file_interface_with_identity(
+        &analysis,
+        &["Forma".to_owned(), "Vacuum".to_owned()],
+        "test.fab",
+        None,
+    )
+    .expect("extract interface");
+    assert_eq!(
+        interface.assoc_size_requirements.get("Forma"),
+        Some(&vec!["N".to_owned()])
+    );
+    assert_eq!(
+        interface.assoc_size_requirements.get("Vacuum"),
+        Some(&vec![])
+    );
+}

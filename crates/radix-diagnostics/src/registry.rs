@@ -87,7 +87,7 @@ macro_rules! define_diagnostic_registry {
 /// Codes whose diagnostic was removed. Retired codes are never reused.
 pub const RETIRED_DIAGNOSTIC_CODES: &[&str] = &[
     "E0627", "E0990", "E1130", "E1131", "E1132", "E1158", "E1296", "E1309", "E1311", "E1312",
-    "E1313",
+    "E1313", "E1718",
 ];
 
 /// Declarative deprecation schedules anchored to active [`DiagnosticId`] entries.
@@ -1898,7 +1898,6 @@ define_diagnostic_registry! {
     (LowerTypeAliasCycle, "E1715", Error),
     (ResolveBoundedCapacityNotNatural, "E1716", Error),
     (ResolveShapeTypeParamInIndex, "E1717", Error),
-    (InterfaceAssocSizeUnsupportedNotYet, "E1718", Error),
     (PolicyHoleConflict, "E1719", Error),
     (CannotInferUnionType, "E1720", Error),
     (KernelSliceUnprovenTypeMismatch, "E1721", Error),
