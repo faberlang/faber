@@ -274,3 +274,53 @@ fn list_bisect_cases_validate_and_emit_clif() {
         with_lowered_case(case_body(case), "en", true, |_, _| ());
     }
 }
+
+#[test]
+fn window_host_range_and_slot_reads_lower_through_analysis() {
+    let case = include_str!("../../../../corpus/behavior/read-region-hazards/slice-of-the-root/main.fab");
+    with_lowered_case(case_body(case), "en", false, |program, _| {
+        let mut slice = false;
+        let mut get = false;
+        for function in &program.functions {
+            for block in &function.blocks {
+                for statement in &block.statements {
+                    if let MirStatementKind::RuntimeCall { call, .. } = &statement.kind {
+                        slice |= matches!(call.intrinsic, MirIntrinsic::Collection(MirCollectionOp::TensorSliceNd));
+                        get |= matches!(call.intrinsic, MirIntrinsic::Collection(MirCollectionOp::TensorGet));
+                    }
+                }
+            }
+        }
+        assert!(slice, "range slot must lower to TensorSliceNd");
+        assert!(get, "coordinate slot list must lower to TensorGet");
+    });
+}
+
+#[test]
+fn window_kernel_composed_range_and_slot_reads_lower_through_analysis() {
+    let case =
+        include_str!("../../../../corpus/behavior/kernel-launch/bracket-range-slice-reads-in-a-lane-body/main.fab");
+    let kernel = case_body(case)
+        .split_once("\nmain {")
+        .expect("kernel case has main")
+        .0;
+    let source = format!("{kernel}\nmain {{}}\n");
+    with_lowered_case(&source, "en", false, |program, _| {
+        let dump = format!("{program:?}");
+        assert!(
+            dump.contains("ProvenIndex"),
+            "composed kernel reads need proven index projections: {dump}"
+        );
+    });
+}
+
+#[test]
+fn window_host_bare_range_lowers_through_analysis() {
+    let case = include_str!("../../../../corpus/behavior/tensor-bracket/tensor-bracket-range-rank1-accepts-1/main.fab");
+    let source = case.split_once("+++ faber\n").expect("Faber section").1;
+    with_lowered_case(source, "la", false, |program, _| {
+        assert!(program.functions.iter().flat_map(|f| &f.blocks).flat_map(|b| &b.statements).any(|s| {
+            matches!(&s.kind, MirStatementKind::RuntimeCall { call, .. } if matches!(call.intrinsic, MirIntrinsic::Collection(MirCollectionOp::TensorSliceNd)))
+        }), "bare range must lower to TensorSliceNd");
+    });
+}

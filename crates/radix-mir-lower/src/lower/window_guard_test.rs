@@ -172,3 +172,77 @@ fn window_method_and_formata_destination_refuse_without_lowering_children() {
         }
     }
 }
+
+#[test]
+fn window_projectable_place_refuses_before_base_on_host_and_kernel() {
+    let mut types = TypeTable::new();
+    let integer = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let extent = types.intern_index(IndexExpr::Literal(4));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![extent, extent]));
+    let tensor = types.tensor_with_shape(integer, shape);
+    let row = types.tensor_with_shape(integer, extent);
+    let span = Span::default();
+    let base = HirExpression { id: HirId(1), kind: HirExpressionKind::Path(DefId(1)), ty: Some(tensor), span };
+    let index =
+        HirExpression { id: HirId(2), kind: HirExpressionKind::Literal(HirLiteral::Int(0)), ty: Some(integer), span };
+    let window = HirExpression {
+        id: HirId(3),
+        kind: HirExpressionKind::Index(Box::new(base), Box::new(index)),
+        ty: Some(row),
+        span,
+    };
+    let assignment = HirExpression {
+        id: HirId(4),
+        kind: HirExpressionKind::Assign(Box::new(window.clone()), Box::new(window.clone())),
+        ty: Some(row),
+        span,
+    };
+    for kernel in [false, true] {
+        let mut builder = FunctionBuilder::new(&types);
+        if kernel {
+            builder.device.role = Some(MirDeviceRole::Kernel);
+        }
+        assert!(builder.lower_assignment_expr(&assignment).is_none());
+        assert_eq!(builder.errors.len(), 1);
+        assert_eq!(
+            builder.errors[0].issue,
+            if kernel {
+                "unsupported_mir_lowering_kernel_tensor_slice_used_as_a_value"
+            } else {
+                "unsupported_mir_lowering_tensor_slice_window_used_as_a_value_not_yet"
+            }
+        );
+        let mut builder = FunctionBuilder::new(&types);
+        if kernel {
+            builder.device.role = Some(MirDeviceRole::Kernel);
+        }
+        assert!(builder.lower_projectable_place(&window).is_none());
+        assert_eq!(builder.errors.len(), 1);
+        assert_eq!(
+            builder.errors[0].issue,
+            if kernel {
+                "unsupported_mir_lowering_kernel_tensor_slice_used_as_a_value"
+            } else {
+                "unsupported_mir_lowering_tensor_slice_window_used_as_a_value_not_yet"
+            }
+        );
+        let mut builder = FunctionBuilder::new(&types);
+        if kernel {
+            builder.device.role = Some(MirDeviceRole::Kernel);
+        }
+        assert!(
+            builder
+                .lower_assignment_place_inner(&window, MirType::semantic(row))
+                .is_none()
+        );
+        assert_eq!(builder.errors.len(), 1);
+        assert_eq!(
+            builder.errors[0].issue,
+            if kernel {
+                "unsupported_mir_lowering_kernel_tensor_slice_used_as_a_value"
+            } else {
+                "unsupported_mir_lowering_tensor_slice_window_used_as_a_value_not_yet"
+            }
+        );
+    }
+}

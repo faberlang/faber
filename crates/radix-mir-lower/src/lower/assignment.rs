@@ -25,6 +25,10 @@ impl FunctionBuilder<'_> {
             return self.lower_expr_value(expr);
         };
 
+        if !self.is_device_lowering() && self.is_tensor_window(lhs) {
+            self.refuse_tensor_window(lhs.span, false);
+            return None;
+        }
         if let Some(result) = self.lower_tensor_bracket_set(lhs, rhs, expr.span) {
             return Some(result);
         }
@@ -310,6 +314,10 @@ impl FunctionBuilder<'_> {
                     let place = self.lower_projectable_place(expr)?;
                     let ty = expr.ty.map_or(fallback_ty, MirType::semantic);
                     return Some((place, ty));
+                }
+                if self.is_tensor_window(expr) {
+                    self.refuse_tensor_window(expr.span, false);
+                    return None;
                 }
                 let mut place = self.lower_projectable_place(object)?;
                 let projection = self.lower_index_projection(&place, object.ty, index, expr.id)?;

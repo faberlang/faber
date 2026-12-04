@@ -1412,6 +1412,10 @@ impl FunctionBuilder<'_> {
                         return self.lower_device_slice_place(&view, index, expr);
                     }
                 }
+                if self.is_tensor_window(expr) {
+                    self.refuse_tensor_window(expr.span, false);
+                    return None;
+                }
                 if let Some(result) = self.lower_record_tensor_element_place(object, index, expr) {
                     return result.ok();
                 }
