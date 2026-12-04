@@ -199,3 +199,17 @@ fn decimal_d64_exact_width_bits_bitcasts_accept_and_mismatched_widths_refuse() {
         "expected BitsConversionWidthMismatch for d64 -> b32 generic instantiation, got: {errors:?}"
     );
 }
+
+#[test]
+fn a_two_word_scalar_bitcasts_to_u64_without_a_via_clause() {
+    test_support::assert_accepts_la("functio f(w2 a) → u64 { redde a ↦ u64 }");
+}
+
+#[test]
+fn a_two_word_scalar_to_bytes_still_requires_a_via_clause() {
+    test_support::assert_rejects_with_id_la(
+        "functio f(w2 a) → lista<b8> { redde a ↦ lista<b8> }",
+        radix_diagnostics::DiagnosticId::BitsViaClauseRequired,
+    );
+    test_support::assert_accepts_la("functio f(w2 a) → lista<b8> { redde a ↦ lista<b8> via le }");
+}
