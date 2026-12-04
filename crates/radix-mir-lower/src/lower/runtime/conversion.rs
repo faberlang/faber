@@ -1508,12 +1508,15 @@ impl FunctionBuilder<'_> {
         let field_names = self.conversio_struct_field_names(def_id);
         let named: Vec<MirNamedOperand> = field_names
             .into_iter()
-            .map(|name| MirNamedOperand {
-                name,
-                value: MirOperand::Place(MirPlace {
+            .map(|name| {
+                let mut value = MirOperand::Place(MirPlace {
                     base: MirPlaceBase::Temp(temp),
                     projections: vec![MirProjection::Field(name)],
-                }),
+                });
+                if let Some(field_ty) = self.conversio_struct_field_ty(def_id, name) {
+                    value = self.duplicate_explicit_value_field(value, field_ty, expr.span);
+                }
+                MirNamedOperand { name, value }
             })
             .collect();
         let constructed = self.construct_temp(
@@ -1554,12 +1557,15 @@ impl FunctionBuilder<'_> {
         }
         let named = field_names
             .into_iter()
-            .map(|name| MirNamedOperand {
-                name,
-                value: MirOperand::Place(MirPlace {
+            .map(|name| {
+                let mut value = MirOperand::Place(MirPlace {
                     base: MirPlaceBase::Temp(temp),
                     projections: vec![MirProjection::Field(name)],
-                }),
+                });
+                if let Some(&field_ty) = target_fields.get(&name) {
+                    value = self.duplicate_explicit_value_field(value, field_ty, expr.span);
+                }
+                MirNamedOperand { name, value }
             })
             .collect();
         Some(self.construct_temp(MirAggregateKind::Record, MirAggregateFields::Named(named), target_ty, expr.span))
@@ -1577,6 +1583,38 @@ impl FunctionBuilder<'_> {
             .get(&def_id)
             .map(|fields| fields.keys().copied().collect())
             .unwrap_or_default()
+    }
+
+    /// The declared type of one genus field, in the same two-tier order
+    /// [`Self::conversio_struct_field_names`] uses. Imported genera fall back
+    /// to the field/type map.
+    fn conversio_struct_field_ty(&self, def_id: DefId, name: Symbol) -> Option<TypeId> {
+        if let Some(fields) = self.context.body_tables.structs.get(&def_id) {
+            return fields
+                .iter()
+                .find(|field| field.name == name)
+                .map(|field| field.ty);
+        }
+        self.context
+            .body_tables
+            .struct_field_types
+            .get(&def_id)
+            .and_then(|fields| fields.get(&name))
+            .map(|ty| ty.semantic_id())
+    }
+
+    /// Wrap a field operand in `Duplicate` when it is an unmarked bounded
+    /// explicit value (operator ruling, issue 3566): a record/genus
+    /// conversion is the one unmarked read of a named place the analyzer
+    /// admits as a fresh value, so its bounded-buffer fields must copy (deep)
+    /// and never share the source place's carrier. Marked view fields keep
+    /// their view semantics; every other field keeps its conversion sharing.
+    fn duplicate_explicit_value_field(&mut self, value: MirOperand, field_ty: TypeId, span: Span) -> MirOperand {
+        let (marker, bare) = self.types.peel_access_marker(field_ty);
+        if marker.is_none() && self.types.is_explicit_value(bare) {
+            return self.runtime_call_value(MirIntrinsic::Duplicate, vec![value], MirType::semantic(field_ty), span);
+        }
+        value
     }
 }
 

@@ -114,3 +114,85 @@ fn handled_conversion_routes_error_through_typed_temporary() {
         ));
     }
 }
+
+#[test]
+fn record_genus_conversio_duplicates_bounded_fields_but_not_ref_views() {
+    use radix_hir::HirId;
+    use radix_types::AccessMarker;
+    for marked in [false, true] {
+        let mut types = TypeTable::new();
+        let int = types.primitive(Primitive::Int);
+        let n = types.intern_index(IndexExpr::Literal(4));
+        let bounded = types.bounded_array(int, n);
+        let field_ty = if marked {
+            types.access_marker(AccessMarker::Ref, bounded)
+        } else {
+            bounded
+        };
+        let struct_def = DefId(80);
+        let struct_ty = types.intern(Type::Struct(struct_def));
+        let tag = Symbol(901);
+        let buf = Symbol(902);
+        let span = Span::default();
+        let fields = [
+            HirField {
+                def_id: DefId(81),
+                name: tag,
+                ty: int,
+                modifier: None,
+                sponte: false,
+                annotations: Vec::new(),
+                init: None,
+                span,
+            },
+            HirField {
+                def_id: DefId(82),
+                name: buf,
+                ty: field_ty,
+                modifier: None,
+                sponte: false,
+                annotations: Vec::new(),
+                init: None,
+                span,
+            },
+        ];
+        let record_ty = types.record([(tag, int), (buf, field_ty)]);
+        let mut structs: FxHashMap<DefId, Vec<&HirField>> = FxHashMap::default();
+        structs.insert(struct_def, fields.iter().collect());
+        let mut builder = FunctionBuilder::new(&types);
+        builder.context.body_tables_mut().structs = structs;
+        let entry = builder.fresh_block(span);
+        builder.switch_to(entry);
+        let source_def = DefId(83);
+        let _local = builder.add_test_binding(source_def, MirType::semantic(record_ty), false);
+        let source =
+            HirExpression { id: HirId(1), kind: HirExpressionKind::Path(source_def), ty: Some(record_ty), span };
+        let expr = HirExpression {
+            id: HirId(2),
+            kind: HirExpressionKind::Conversion {
+                source: Box::new(source.clone()),
+                target: HirConversionTarget::Type(struct_ty),
+                params: Vec::new(),
+                recovery: None,
+                route: None,
+                implicit: None,
+            },
+            ty: Some(struct_ty),
+            span,
+        };
+        let result = builder.lower_conversio(&source, struct_ty, &[], None, None, &expr);
+        assert!(result.is_some(), "record to genus conversio lowers");
+        assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+        let duplicated = builder
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .any(|statement| {
+                matches!(&statement.kind, MirStatementKind::RuntimeCall { call, .. }
+                if call.intrinsic == MirIntrinsic::Duplicate
+                    && matches!(call.args.first(), Some(MirOperand::Place(place))
+                        if place.projections == vec![MirProjection::Field(buf)]))
+            });
+        assert_eq!(duplicated, !marked);
+    }
+}
