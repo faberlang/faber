@@ -85,19 +85,18 @@ fn assoc_size_specializes_owner_parameter() {
             continue;
         };
         let function = program.functions.iter().find(|f| f.id == id).unwrap();
-        let values: Vec<_> = function
-            .blocks
-            .iter()
-            .flat_map(|b| &b.statements)
-            .filter_map(|s| match &s.kind {
-                MirStatementKind::Assign { value, .. } => match &value.kind {
-                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(value))) => Some(*value),
-                    _ => None,
-                },
-                _ => None,
-            })
-            .collect();
-        assert_eq!(values, [i64::try_from(*size).unwrap()]);
+        assert_eq!(function.params.len(), 2);
+        assert!(function.blocks.iter().any(|block| matches!(
+            &block.terminator.kind,
+            MirTerminatorKind::Return(Some(MirOperand::Place(place)))
+                if *place == MirPlace::local(function.params[1].local)
+        )));
+        assert!(program.functions.iter().flat_map(|caller| &caller.blocks)
+            .flat_map(|block| &block.statements).any(|statement| matches!(
+                &statement.kind,
+                MirStatementKind::Call { callee: MirCallee::Function(target), args, .. }
+                    if *target == id && matches!(args.as_slice(), [_, MirOperand::Constant(MirConstant::Int(value))] if *value == i64::try_from(*size).unwrap())
+            )));
         pairs.push(*size);
     }
     pairs.sort_unstable();
@@ -296,6 +295,58 @@ fn assoc_size_forwarded_second_scalar_carrier() {
                         && args[2] == MirOperand::Place(MirPlace::local(f.params[2].local))
                         && args[3] == MirOperand::Place(MirPlace::local(f.params[3].local)))
                         })
+                })
+    }));
+}
+
+#[test]
+fn assoc_size_unwitnessed_carrier() {
+    let case = include_str!("../../../../corpus/behavior/contract-bound/assoc-size-unwitnessed-carrier/main.fab");
+    let (program, instances) = lower_case(case, "en");
+    let runtime: Vec<_> = instances
+        .iter()
+        .filter(|(shape, _)| matches!(shape.as_slice(), [IndexExpr::Runtime(_)]))
+        .filter_map(|(_, id)| program.functions.iter().find(|f| f.id == *id))
+        .collect();
+    let method = runtime
+        .iter()
+        .find(|f| {
+            f.params.len() == 2
+                && f.blocks.iter().any(|b| {
+                    matches!(
+                        &b.terminator.kind, MirTerminatorKind::Return(Some(MirOperand::Place(place)))
+                            if *place == MirPlace::local(f.params[1].local)
+                    )
+                })
+        })
+        .expect("method returns its hidden owner carrier");
+    assert!(runtime.iter().any(|f| {
+        f.params.len() == 2
+            && f.blocks.iter().flat_map(|b| &b.statements).any(|s| {
+                matches!(
+                    &s.kind, MirStatementKind::Call { callee: MirCallee::Function(target), args, .. }
+                        if *target == method.id && args.len() == 2
+                            && args[1] == MirOperand::Place(MirPlace::local(f.params[1].local))
+                )
+            })
+    }));
+}
+
+#[test]
+fn assoc_size_owner_method_carriers() {
+    let case = include_str!("../../../../corpus/behavior/contract-bound/assoc-size-owner-method-carriers/main.fab");
+    let (program, instances) = lower_case(case, "en");
+    assert!(instances.iter().any(|(shape, id)| {
+        matches!(shape.as_slice(), [IndexExpr::Runtime(_), IndexExpr::Literal(7)])
+            && program
+                .functions
+                .iter()
+                .find(|f| f.id == *id)
+                .is_some_and(|f| {
+                    f.params.len() == 3 && f.blocks.iter().flat_map(|b| &b.statements).any(|s| matches!(
+                    &s.kind, MirStatementKind::RuntimeCall { call, .. }
+                        if matches!(call.intrinsic, MirIntrinsic::TensorShapeSize(MirShapeExpr::TensorAxis { .. }))
+                ))
                 })
     }));
 }

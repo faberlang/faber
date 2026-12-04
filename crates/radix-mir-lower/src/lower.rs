@@ -2780,7 +2780,7 @@ impl<'a> MirLowerer<'a> {
                 }
                 if !function.is_kernel {
                     builder.add_missing_size_carrier_params(
-                        &function.type_params,
+                        &function.type_params.iter().collect::<Vec<_>>(),
                         function
                             .body
                             .as_ref()
@@ -2799,6 +2799,19 @@ impl<'a> MirLowerer<'a> {
                 for param in &method.func.params {
                     builder.add_param(param.def_id, param.name, param.ty, param.mode, param.span);
                 }
+                let mut carrier_params: Vec<_> = strukt
+                    .type_params
+                    .iter()
+                    .filter(|owner| {
+                        !method
+                            .func
+                            .type_params
+                            .iter()
+                            .any(|param| param.name == owner.name)
+                    })
+                    .collect();
+                carrier_params.extend(method.func.type_params.iter());
+                builder.add_missing_size_carrier_params(&carrier_params, method.span);
                 if let Some(body) = method.func.body.as_ref() {
                     let errors_before = builder.errors.len();
                     builder.prepare_lane_region(body, lane_form::LaneFormRole::Call);

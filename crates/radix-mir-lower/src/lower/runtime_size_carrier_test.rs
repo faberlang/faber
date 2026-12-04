@@ -37,7 +37,7 @@ fn only_unwitnessed_size_parameters_get_hidden_scalar_formals() {
         .size_param_sources
         .insert(radix_hir::DefId(1), source_witness);
 
-    builder.add_missing_size_carrier_params(&[size_param(1, 1), size_param(2, 2)], Span::default());
+    builder.add_missing_size_carrier_params(&[&size_param(1, 1), &size_param(2, 2)], Span::default());
 
     assert!(builder.errors.is_empty(), "hidden carrier construction should succeed");
     assert_eq!(

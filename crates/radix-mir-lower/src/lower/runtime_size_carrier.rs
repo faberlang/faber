@@ -31,9 +31,24 @@ pub(super) fn ensure_runtime_scalar_parameter_indices(hir: &radix_hir::HirModule
             radix_hir::visit::walk_function(self, function);
         }
     }
+    let owner_sizes = hir
+        .items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            radix_hir::HirItemKind::Struct(strukt) => Some(
+                strukt
+                    .type_params
+                    .iter()
+                    .filter(|p| p.kind == radix_syntax::GenericParamKind::Size)
+                    .count(),
+            ),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0);
     let mut bound = CarrierIndexBound(0);
     bound.visit_program(hir);
-    for parameter in 0..bound.0 {
+    for parameter in 0..bound.0.saturating_add(owner_sizes) {
         let Ok(parameter) = u32::try_from(parameter) else {
             break;
         };
@@ -45,7 +60,7 @@ impl super::FunctionBuilder<'_> {
     /// Append hidden scalar formals for generic size parameters that have no source-level
     /// parameter witness. Calls may supply these only through explicit size arguments; generic
     /// inference without a declared carrier remains fail-closed.
-    pub(super) fn add_missing_size_carrier_params(&mut self, params: &[HirTypeParam], span: Span) {
+    pub(super) fn add_missing_size_carrier_params(&mut self, params: &[&HirTypeParam], span: Span) {
         for parameter in params
             .iter()
             .filter(|parameter| parameter.kind == radix_syntax::GenericParamKind::Size)

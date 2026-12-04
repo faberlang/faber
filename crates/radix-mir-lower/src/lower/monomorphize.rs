@@ -1084,8 +1084,18 @@ fn apply_hidden_scalar_param_witnesses(
     }
 }
 
-/// Count authored HIR parameters for a top-level function definition.
+/// Count authored HIR parameters, including a method receiver but excluding hidden carriers.
 fn authored_param_count(hir: &radix_hir::HirModule, source: DefId) -> Option<usize> {
+    if let Some(count) = hir.items.iter().find_map(|item| match &item.kind {
+        HirItemKind::Struct(strukt) => strukt
+            .methods
+            .iter()
+            .find(|method| method.def_id == source)
+            .map(|method| method.func.params.len() + 1),
+        _ => None,
+    }) {
+        return Some(count);
+    }
     let item = hir.items.iter().find(|item| item.def_id == source)?;
     match &item.kind {
         radix_hir::HirItemKind::Function(function) => Some(function.params.len()),
