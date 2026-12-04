@@ -36,6 +36,15 @@ fn bare_float_to_every_integer_target_is_the_named_error() {
 }
 
 #[test]
+fn variable_f32_to_i64_requires_a_rounding_word() {
+    test_support::assert_rejects_with_id_la(
+        "functio r(f32 x) → i64 ⇥ textus { redde x ↦ i64 }",
+        REQUIRES,
+    );
+    test_support::assert_accepts_la("functio r(f32 x) → i64 ⇥ textus { redde x ↦ i64 via trunc }");
+}
+
+#[test]
 fn bare_decimal_to_every_integer_target_is_the_named_error() {
     for target in INTEGER_TARGETS {
         test_support::assert_rejects_with_id_la(

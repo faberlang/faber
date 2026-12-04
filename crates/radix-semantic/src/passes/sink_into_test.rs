@@ -84,6 +84,22 @@ fn with_sinking(body: &str) -> String {
 // =============================================================================
 
 #[test]
+fn sink_operator_corpus_handlers_typecheck() {
+    for case in [
+        include_str!(
+            "../../../../corpus/behavior/sink-into/operator-failure-bypasses-catch/main.fab"
+        ),
+        include_str!(
+            "../../../../corpus/behavior/sink-into/operand-failure-reaches-catch/main.fab"
+        ),
+    ] {
+        let source = case.split_once("+++ faber\n").unwrap().1;
+        let source = source.split_once("+++ text stdout").unwrap().0;
+        assert_accepts(source);
+    }
+}
+
+#[test]
 fn a_conforming_class_takes_the_operator_form() {
     assert_accepts(&with_sinking(
         r#"fn write(mut Box sink) → void {

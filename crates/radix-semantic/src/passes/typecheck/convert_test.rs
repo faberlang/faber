@@ -2104,6 +2104,16 @@ fn verte_array_literal_to_map_keeps_array_ascription_to_map() {
 }
 
 #[test]
+fn runtime_count_mismatch_handler_corpus_typechecks() {
+    let case = include_str!(
+        "../../../../../corpus/behavior/lista-tensor-conversio/runtime-count-mismatch-caught-locally/main.fab"
+    );
+    let source = case.split_once("+++ faber\n").unwrap().1;
+    let source = source.split_once("+++ text stdout").unwrap().0;
+    test_support::assert_accepts_la(source);
+}
+
+#[test]
 fn aliased_list_tensor_conversion_requires_failure_handler() {
     for (prefix, source_type, target) in [
         ("", "lista<f32>", "tensor<f32, [4]>"),
