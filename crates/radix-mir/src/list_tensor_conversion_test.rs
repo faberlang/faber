@@ -149,3 +149,47 @@ fn bounded_source_rejects_rank_two_target_whose_leading_dim_matches_capacity() {
         None
     );
 }
+
+#[test]
+fn rectangular_signed_float_leaf_admission() {
+    let mut types = TypeTable::new();
+    let f32 = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
+    let target = tensor_type(&mut types, f32, &[1, 1]);
+    let mut expr = nested_int_literal(&mut types, f32, &[&[1]]);
+    let HirExpressionKind::Array(rows) = &mut expr.kind else {
+        panic!()
+    };
+    let HirArrayElement::Expr(row) = &mut rows[0] else {
+        panic!()
+    };
+    let HirExpressionKind::Array(cells) = &mut row.kind else {
+        panic!()
+    };
+    let HirArrayElement::Expr(leaf) = &mut cells[0] else {
+        panic!()
+    };
+    let mut inner = leaf.clone();
+    inner.kind = HirExpressionKind::Literal(HirLiteral::Float(1.5));
+    leaf.kind = HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, Box::new(inner));
+    assert!(analyze_rectangular_list_literal(&expr, target, &types).is_ok());
+    let HirExpressionKind::Array(rows) = &mut expr.kind else {
+        panic!()
+    };
+    let HirArrayElement::Expr(row) = &mut rows[0] else {
+        panic!()
+    };
+    let HirExpressionKind::Array(cells) = &mut row.kind else {
+        panic!()
+    };
+    let HirArrayElement::Expr(leaf) = &mut cells[0] else {
+        panic!()
+    };
+    let HirExpressionKind::Unary(op, _) = &mut leaf.kind else {
+        panic!()
+    };
+    *op = radix_hir::HirUnOp::Not;
+    assert!(matches!(
+        analyze_rectangular_list_literal(&expr, target, &types),
+        Err(RectangularListLiteralError::NonLiteralLeaf)
+    ));
+}

@@ -558,7 +558,13 @@ fn collect_literal_row_leaves<'a>(
         let HirArrayElement::Expr(leaf) = cell else {
             return Err(RectangularListaLiteralError::Spread);
         };
-        if !matches!(leaf.kind, HirExpressionKind::Literal(_)) {
+        if !matches!(leaf.kind, HirExpressionKind::Literal(_))
+            && !matches!(
+                &leaf.kind,
+                HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner)
+                    if matches!(inner.kind, HirExpressionKind::Literal(radix_hir::HirLiteral::Float(_) | radix_hir::HirLiteral::FloatText { .. }))
+            )
+        {
             return Err(RectangularListaLiteralError::NonLiteralLeaf);
         }
         let leaf_ty = leaf

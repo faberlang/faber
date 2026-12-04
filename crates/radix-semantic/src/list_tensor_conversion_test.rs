@@ -398,11 +398,9 @@ fn rectangular_rank_two_literal_accepts_the_committed_la_tensor_lift_body() {
     );
 }
 
-/// A negated rank-two leaf is still refused with the SEM016 conversion
-/// refusal (`RectangularListLiteralLeaf`), not admitted by the literal
-/// classifier.
+/// Signed float literals use the same rectangular tensor route as unsigned cells.
 #[test]
-fn rectangular_rank_two_literal_rejects_a_negated_leaf_at_mir_clif() {
+fn rectangular_rank_two_literal_accepts_a_negated_float_at_mir_clif() {
     let source = "incipit {
     sit tensor<f32, [2, 2]> highs ← [[0.0, -1.0], [1.5, 1.0]] ↦ tensor<f32, [2, 2]>
     nota highs.flatten()
@@ -410,15 +408,47 @@ fn rectangular_rank_two_literal_rejects_a_negated_leaf_at_mir_clif() {
 ";
     let fixture =
         crate::test_support::analyze_source_for_target_la(source, radix_target::Target::MirClif);
-    let err = fixture
-        .result
-        .diagnostics
-        .iter()
-        .find(|err| {
-            err.is_error()
-                && err.diagnostic_id
-                    == Some(radix_diagnostics::DiagnosticId::RectangularListLiteralLeaf)
-        })
-        .unwrap_or_else(|| panic!("diagnostics: {:?}", fixture.result.diagnostics));
-    assert_eq!(crate::semantic_spec(err.kind).code, "SEM016");
+    assert!(
+        fixture.result.success(),
+        "diagnostics: {:?}",
+        fixture.result.diagnostics
+    );
+}
+
+/// Negating a variable is not a signed literal and remains refused.
+#[test]
+fn rectangular_rank_two_literal_rejects_a_negated_variable_at_mir_clif() {
+    let source = "incipit {
+    sit f32 x ← 1.0
+    sit tensor<f32, [2, 2]> highs ← [[0.0, -x], [1.5, 1.0]] ↦ tensor<f32, [2, 2]>
+    nota highs.flatten()
+}
+";
+    let fixture =
+        crate::test_support::analyze_source_for_target_la(source, radix_target::Target::MirClif);
+    assert!(
+        fixture.result.diagnostics.iter().any(|err| err.is_error()
+            && err.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::RectangularListLiteralLeaf)),
+        "diagnostics: {:?}",
+        fixture.result.diagnostics
+    );
+}
+
+#[test]
+fn rectangular_rank_two_signed_float_corpus_analyzes_at_mir_clif() {
+    let source = committed_la_body(include_str!(
+        "../../../corpus/behavior/tensor-rectangular-signed-float/main.fab"
+    ));
+    let mut config = crate::PassConfig::for_target(radix_target::Target::MirClif);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("load English locale pack"),
+    );
+    let fixture = crate::test_support::analyze_source_with_config(&source, config);
+    assert!(
+        fixture.result.success(),
+        "diagnostics: {:?}",
+        fixture.result.diagnostics
+    );
 }
