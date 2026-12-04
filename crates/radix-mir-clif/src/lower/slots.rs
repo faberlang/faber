@@ -665,6 +665,9 @@ impl FunctionLower<'_, '_> {
                 .complex_component(ty.semantic_id())
                 .map(MirType::semantic)
                 .ok_or_else(|| Decline::new("complex part base type")),
+            MirProjection::Field(name) if self.message_projection(ty, *name) => Ok(
+                MirType::semantic(self.state.input.types.primitive(Primitive::String)),
+            ),
             MirProjection::Field(name) => Ok(self.field_slot(ty, *name)?.1),
             MirProjection::VariantField { variant, field } => {
                 Ok(self.variant_slot_for_type(ty, *variant, *field)?.1)
@@ -674,6 +677,18 @@ impl FunctionLower<'_, '_> {
                 source,
             } => Ok(self.capture_slot(*environment, *source)?.1),
             MirProjection::SharedCell => Ok(ty),
+        }
+    }
+
+    /// Only text and validated built-in fault enums have the special message projection.
+    pub(super) fn message_projection(&self, ty: MirType, name: radix_lexer::Symbol) -> bool {
+        if self.state.input.interner.resolve(name) != radix_mir::HANDLER_MESSAGE_FIELD {
+            return false;
+        }
+        match resolve(self.state.input.types, ty.semantic_id()) {
+            Type::Primitive(Primitive::String) => true,
+            Type::Enum(def) => self.state.input.structs.is_builtin_fault_enum(*def),
+            _ => false,
         }
     }
 

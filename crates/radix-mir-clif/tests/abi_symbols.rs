@@ -146,3 +146,16 @@ fn runtime_import_names_are_unique() {
         );
     }
 }
+
+#[test]
+fn fault_record_message_signature_is_nullable_text_pointer() {
+    let symbol = &radix_mir_clif::abi::FAULT_RECORD_MESSAGE;
+    assert_eq!(symbol.params, &[AbiTy::Ptr]);
+    assert_eq!(symbol.ret, Some(AbiTy::Ptr));
+    assert!(
+        RUNTIME_SYMBOLS
+            .iter()
+            .any(|entry| entry.name == symbol.name)
+    );
+    assert_eq!(radix_mir_clif::abi::FAULT_RECORD_TEXT.params, symbol.params);
+}

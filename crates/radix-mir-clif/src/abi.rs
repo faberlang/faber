@@ -554,6 +554,13 @@ pub const FAULT_RECORD_TEXT: RuntimeSymbol = RuntimeSymbol {
     ret: Some(Ptr),
 };
 
+/// Render the bare sentence of a statically verified built-in fault record, or null.
+pub const FAULT_RECORD_MESSAGE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_fault_record_message",
+    params: &[Ptr],
+    ret: Some(Ptr),
+};
+
 /// New empty list.
 pub const LIST_NEW: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_list_new",
@@ -3962,6 +3969,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     TEXT_FROM_RECORD,
     CONVERSION_FAULT_TEXT,
     FAULT_RECORD_TEXT,
+    FAULT_RECORD_MESSAGE,
     PRINT_TEXT,
     READ_LINE,
     READ_ALL,

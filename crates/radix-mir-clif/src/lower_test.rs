@@ -6972,3 +6972,101 @@ fn packed_image_conversions_lower_and_require_byte_order() {
         }
     }
 }
+
+#[test]
+fn fault_family_metadata_requires_consistent_builtin_variants() {
+    let mut meta = StructMeta::default();
+    let family = radix_hir::DefId(700);
+    let first = radix_hir::DefId(701);
+    let second = radix_hir::DefId(702);
+    meta.enum_variants.insert(family, vec![first, second]);
+    meta.names.insert(first, "IndexFault.NegativeIndex".into());
+    assert!(!meta.is_builtin_fault_enum(family));
+    meta.names
+        .insert(second, "IndexFault.ListWindowOutOfBounds".into());
+    assert!(meta.is_builtin_fault_enum(family));
+    meta.names.insert(second, "ConversioFault.Failed".into());
+    assert!(!meta.is_builtin_fault_enum(family));
+    meta.names.insert(first, "Other.NegativeIndex".into());
+    meta.names.insert(second, "Other.Second".into());
+    assert!(!meta.is_builtin_fault_enum(family));
+    meta.enum_variants.insert(family, vec![]);
+    assert!(!meta.is_builtin_fault_enum(family));
+}
+
+#[test]
+fn fault_message_projection_imports_renderer_only_for_fault_enums() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let field = interner.intern("nuntius");
+    let definition = radix_hir::DefId(710);
+    let variant = radix_hir::DefId(711);
+    let fault = MirType::semantic(types.intern(Type::Enum(definition)));
+    let text = ty(&types, Primitive::String);
+    let program = single_function(FunctionShape {
+        params: vec![],
+        locals: vec![local(0, fault), local(1, text)],
+        temps: vec![],
+        statements: vec![
+            MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(0)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::EnumVariant(variant),
+                        ty: fault,
+                        fields: MirAggregateFields::Named(vec![MirNamedOperand {
+                            name: field,
+                            value: MirOperand::Constant(MirConstant::String(field)),
+                        }]),
+                    },
+                },
+                span: sample_span(),
+            },
+            MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(1)),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        ty: text,
+                        kind: MirValueKind::Operand(MirOperand::Place(MirPlace {
+                            base: MirPlaceBase::Local(MirLocalId(0)),
+                            projections: vec![MirProjection::Field(field)],
+                        })),
+                        span: sample_span(),
+                    },
+                },
+                span: sample_span(),
+            },
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Void),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let mut meta = StructMeta::default();
+    meta.enum_variants.insert(definition, vec![variant]);
+    meta.names
+        .insert(variant, "IndexFault.NegativeIndex".into());
+    meta.order.insert(variant, vec![field]);
+    meta.fields
+        .insert(variant, [(field, text)].into_iter().collect());
+    let emit = |meta: &StructMeta| {
+        emit_program(
+            &program,
+            &types,
+            &interner,
+            Some(MirFunctionId(0)),
+            ["true", "false", "none", "tuple"].map(str::to_owned),
+            meta,
+        )
+    };
+    let object = emit(&meta).expect("fault message projection lowers");
+    assert!(names(&object.bytes, crate::abi::FAULT_RECORD_MESSAGE.name));
+    meta.names.insert(variant, "Ordinary.First".into());
+    meta.order.insert(variant, vec![field]);
+    meta.fields
+        .insert(variant, [(field, text)].into_iter().collect());
+    let object = emit(&meta).expect("ordinary enum field lowers");
+    assert!(!names(&object.bytes, crate::abi::FAULT_RECORD_MESSAGE.name));
+}

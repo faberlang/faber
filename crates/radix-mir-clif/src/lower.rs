@@ -179,6 +179,28 @@ pub struct StructMeta {
     pub environments: FxHashMap<MirClosureEnvironmentId, MirClosureEnvironment>,
 }
 
+impl StructMeta {
+    /// Match the validator's built-in fault family check, without trusting one variant name.
+    fn is_builtin_fault_enum(&self, def: radix_hir::DefId) -> bool {
+        let Some(variants) = self.enum_variants.get(&def) else {
+            return false;
+        };
+        let mut family = None;
+        for variant in variants {
+            let Some((name, _)) = self.names.get(variant).and_then(|s| s.split_once('.')) else {
+                return false;
+            };
+            if !radix_runtime_contract::fault_codes::is_builtin_family(name)
+                || family.is_some_and(|previous| previous != name)
+            {
+                return false;
+            }
+            family = Some(name);
+        }
+        family.is_some()
+    }
+}
+
 /// Coherent low-level input, normally prepared by `emit.rs`; construction checks no invariants.
 /// Functions/metadata must use these arenas. Invalid IDs can panic during lowering.
 pub struct ProgramInput<'a> {

@@ -274,6 +274,20 @@ impl FunctionLower<'_, '_> {
         ty: MirType,
         name: radix_lexer::Symbol,
     ) -> Lowered<Option<Value>> {
+        if self.message_projection(ty, name) {
+            if current_rep == Rep::Text {
+                return Ok(Some(current));
+            }
+            if current_rep == Rep::Record {
+                let text = self
+                    .call_runtime(&abi::FAULT_RECORD_MESSAGE, &[current])?
+                    .ok_or_else(|| Decline::new("fault message result"))?;
+                let missing = self.builder.ins().icmp_imm_s(IntCC::Equal, text, 0);
+                self.trap_if(missing, "unknown fault carrier")?;
+                return Ok(Some(text));
+            }
+            return Err(Decline::new("fault message carrier"));
+        }
         if current_rep != Rep::Record {
             return Err(Decline::new("field of a non-genus"));
         }
