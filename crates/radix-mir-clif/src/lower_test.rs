@@ -2,6 +2,9 @@
 //! name their imports in the emitted object, and unsupported representations
 //! decline before an executable or in-memory image can be produced.
 
+#[path = "wrapping_exact_test.rs"]
+mod wrapping_exact_test;
+
 #[path = "union_display_test.rs"]
 mod union_display_test;
 

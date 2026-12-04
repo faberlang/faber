@@ -1,0 +1,23 @@
++++ toml
+embed = true
+term = "modulus<u64>"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "width_type_sugar", "additive_expr", "expression", "literal", "nota_stmt"]
+category = "arithmetic"
+summary = "An exact addition traps before a later subtraction and wrapping store can hide the overflow."
+syntax = "(z + 1) - 1"
+related = ["wrapping<u64>", "+", "-"]
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "integer overflow"
+
++++ faber
+main {
+    let wrapping<u64> z ← 18446744073709551615
+    let wrapping<u64> result ← (z + 1) - 1
+    print result
+}
+
++++ text stdout

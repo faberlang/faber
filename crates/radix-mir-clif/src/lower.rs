@@ -1256,10 +1256,6 @@ impl FunctionLower<'_, '_> {
                 .define_value(value.id, Some(computed), rep, value.ty);
             return Ok(());
         }
-        let wrapping_reduction = match place.base {
-            MirPlaceBase::Temp(id) => self.int_carriers.wrapping_width(id),
-            MirPlaceBase::Local(_) => None,
-        };
         let (computed, rep) = match (&value.kind, target_rep) {
             (MirValueKind::Operand(MirOperand::Constant(constant)), Rep::Bits(width))
                 if width.is_wide() =>
@@ -1305,7 +1301,7 @@ impl FunctionLower<'_, '_> {
                     "constant fill into a complex cell"
                 ));
             }
-            _ => self.value(value, wrapping_reduction)?,
+            _ => self.value(value)?,
         };
         self.cfg.define_value(value.id, computed, rep, value.ty);
         if rep == Rep::Tensor
@@ -1556,26 +1552,14 @@ impl FunctionLower<'_, '_> {
     }
 
     /// Select computation and round typed floats; unit has no value, tensor extents decline.
-    fn value(
-        &mut self,
-        value: &MirValue,
-        wrapping_reduction: Option<NumericWidth>,
-    ) -> Lowered<(Option<Value>, Rep)> {
+    fn value(&mut self, value: &MirValue) -> Lowered<(Option<Value>, Rep)> {
         if let Some(reduction) = self.word_reduction(value.ty)
             && let Some((computed, rep)) = self.word_value(value, reduction)?
         {
             return Ok((Some(computed), rep));
         }
-        // A full-width product can exceed signed i128 when both inputs are u64 patterns. Reduce
-        // only the temporaries proven by MIR to flow exclusively into a wrapping store; a plain
-        // observation must take the exact wide-multiply path and its range trap.
-        if wrapping_reduction == Some(NumericWidth::U64)
-            && let Some((computed, rep)) =
-                self.wrapping_store_word_value(value, Reduction::Pattern64)?
-        {
-            let exact_pattern = self.builder.ins().uextend(types::I128, computed);
-            return Ok((Some(exact_pattern), rep));
-        }
+        // A wrapping destination does not permit reducing exact intermediates: each must
+        // satisfy the exact interval before the final store applies its word policy.
         let (computed, rep) = match &value.kind {
             MirValueKind::Operand(operand) => self.operand(operand),
             MirValueKind::Unary { op, operand } => {
