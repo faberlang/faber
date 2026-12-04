@@ -1555,22 +1555,25 @@ impl Parser {
     /// sub-expression operator, so `g(exspecta f())`, `si exspecta f()`,
     /// `(exspecta f()).run()`, and `exspecta f() + 1`-shaped operands are refused by
     /// name with the bind-or-lift instruction. The word remains an ordinary
-    /// identifier where a normal expression continues or ends it: a call
+    /// identifier where a normal expression continues or ends it: an adjacent call
     /// `exspecta(x)`, a member `exspecta.f`, an index `exspecta[i]`, a lone
-    /// `exspecta` operand, or the same word continued on a following line. This
-    /// lookahead consumes nothing.
+    /// `exspecta` operand, or the same word continued on a following line. A spaced
+    /// parenthesis starts an await operand. This lookahead consumes nothing.
     pub(super) fn nested_await_refusal(&self) -> Option<ParseError> {
         if !self.check_keyword_ident(TokenKind::Exspecta) {
             return None;
         }
         let next = &self.peek_at(1).kind;
-        // A call, member, index, or construction head continues a normal
-        // identifier expression, so those openers never fire the refusal.
-        let starts_operand = Self::can_start_expression(next)
-            && !matches!(
-                next,
-                TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace
-            );
+        // An adjacent call, member, index, or construction continues a normal
+        // identifier expression. A spaced parenthesis is an await operand.
+        let spaced_parenthesis =
+            *next == TokenKind::LParen && self.peek_at(1).span.start > self.peek().span.end;
+        let starts_operand = spaced_parenthesis
+            || (Self::can_start_expression(next)
+                && !matches!(
+                    next,
+                    TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace
+                ));
         if !starts_operand || !self.operand_starts_same_line() {
             return None;
         }

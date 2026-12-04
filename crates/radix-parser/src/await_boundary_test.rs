@@ -79,6 +79,14 @@ fn rejects_await_in_call_argument() {
 }
 
 #[test]
+fn rejects_nested_await_with_parenthesized_promise() {
+    assert_refused_la("functio f() fiet → vacuum { g(exspecta (fut())) }");
+    assert_refused_en("fn f() async { g(await (fut())) }");
+    assert_refused_la("functio f() fiet → vacuum { si exspecta (paratus()) { tacet } }");
+    assert_refused_en("fn f() async { if await (ready()) { } }");
+}
+
+#[test]
 fn rejects_await_in_condition() {
     assert_refused_la("functio f() fiet → vacuum { si exspecta paratus() { tacet } }");
     assert_refused_en("fn f() async { if await ready() { } }");

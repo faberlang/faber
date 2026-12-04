@@ -669,8 +669,8 @@ Prefer posture keywords over posture annotations:
 - `async` (la `fiet`) — async finite
 - `generator` (la `fiunt`) — sync stream; a call returns `iterator<T>` (collect with `gen() ↦ list<T>`; `let list<T> xs ← gen()` is a type error)
 - `async generator` (la `fiet fiunt`) — async stream
-- `let T x ↢ future` / `mut T x ↢ future` — await-bind
-- `await` (la `exspecta`) awaits and discards; `return await fut` awaits and returns from an `async` function
+- `let T x ↢ future` / `mut T x ↢ future`, or `let T x ← await future` / `mut T x ← await future` — await-bind
+- `await` (la `exspecta`) awaits and discards; `return await fut` awaits and returns from an `async` function. Await is not a nested expression operator: bind or lift it instead of using it in arguments, conditions, operators, or literals (`E1850`).
 - `yield` (la `cede`) — yield (`generator` / `async generator` only)
 - `main async { … }` — async entrypoint
 
