@@ -693,3 +693,10 @@ pub use shape::{
 #[cfg(test)]
 #[path = "sexp_shape_test.rs"]
 mod shape_test;
+
+mod edge;
+pub use edge::{decode_tensor_edge_policies, encode_tensor_edge_policies};
+
+#[cfg(test)]
+#[path = "sexp_edge_test.rs"]
+mod edge_test;
