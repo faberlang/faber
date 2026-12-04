@@ -2813,8 +2813,8 @@ pub mod device {
         }
     }
 
-    /// Sum-only complex kind, carrying the component format without admitting it to other
-    /// tensor operations. The payload uses the packed-float encoding in a disjoint range.
+    /// Complex format kind for sum and select. Other tensor operations must opt in
+    /// separately. The payload uses the packed-float encoding in a disjoint range.
     #[must_use]
     pub fn complex_sum_kind_code(format: radix_types::FloatFormat) -> i64 {
         if format == radix_types::FloatFormat::F32 {
@@ -2829,7 +2829,7 @@ pub mod device {
             + i64::from(format.mant_bits())
     }
 
-    /// Decode only the sum-specific complex format range.
+    /// Decode the extended complex format range used by sum and select.
     #[must_use]
     pub fn complex_sum_kind_format(code: i64) -> Option<radix_types::FloatFormat> {
         let (sign, exp, mant) = packed_float_kind_of(code.checked_sub(4096)?)?;

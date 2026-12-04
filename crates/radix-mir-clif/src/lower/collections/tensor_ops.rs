@@ -988,7 +988,15 @@ impl FunctionLower<'_, '_> {
         let Some(destination) = destination else {
             return Err(Decline::new("tensor select without destination"));
         };
-        let kind = self.tensor_result_kind(call)?;
+        let Type::Tensor(element, _) = self.state.input.types.get(call.return_ty.semantic_id())
+        else {
+            return Err(Decline::new("tensor result type"));
+        };
+        let kind = if let Some(format) = self.state.input.types.complex_float_format(*element) {
+            abi::device::complex_sum_kind_code(format)
+        } else {
+            self.tensor_result_kind(call)?
+        };
         let (mask_value, mask_rep) = self.scalar(mask)?;
         if mask_rep != Rep::Tensor {
             return Err(Decline::new("tensor select mask"));

@@ -1976,7 +1976,8 @@ pub(super) unsafe extern "C" fn tensor_select(
 ) -> i64 {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
-    let complex_format = complex_kind_format(kind);
+    let complex_format =
+        complex_kind_format(kind).or_else(|| device::complex_sum_kind_format(kind));
     let dense_kind = complex_format
         .is_none()
         .then(|| kind_from_code(arena, kind));

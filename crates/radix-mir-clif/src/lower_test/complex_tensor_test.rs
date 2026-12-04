@@ -98,7 +98,13 @@ fn complex_tensor_glyph_lifts_lower_under_a_complex_kind() {
 
 #[test]
 fn complex_tensor_select_lowers_and_unsupported_lift_declines() {
-    for width in [NumericWidth::F32, NumericWidth::F64] {
+    for width in [
+        NumericWidth::F32,
+        NumericWidth::F64,
+        NumericWidth::F16,
+        NumericWidth::BF16,
+        NumericWidth::FloatBits(radix_types::FloatFormat::new(true, 4, 3).unwrap()),
+    ] {
         complex_tensor_select_for_width(width);
     }
 }
