@@ -1,8 +1,8 @@
 //! Fused `i64` checked-arithmetic fast path for trapping `i64` stores.
 //!
 //! Faber integer arithmetic is exact in `[-2^63, 2^64 - 1]`, so ordinary lowering
-//! promotes bare `int` / `i64` intermediates to `I128` with range guards and then
-//! checks and narrows again at the trapping store. When a contiguous chain of
+//! lowers inferred wide intermediates through software limbs and checks and narrows
+//! again at the trapping store. When a contiguous chain of
 //! single-use pure integer arithmetic temporaries in one basic block feeds directly
 //! into a trapping `i64` store (`int`, `signed`, or `i64`), every intermediate lies
 //! in `i64` whenever the native signed `i64` operations do not overflow.
@@ -25,6 +25,7 @@ use super::{
     Value, Variable, is_trapping_i64, rep_of, resolve, types,
 };
 use handroll::{FxHashMap, FxHashSet};
+use radix_types::Primitive;
 
 /// Upper bound on how many contiguous arithmetic statements may fuse into one
 /// trapping `i64` store, keeping the lookahead per statement strictly O(1).
@@ -120,6 +121,12 @@ impl MirVisitor for TempUses {
     fn visit_place(&mut self, place: &MirPlace) {
         walk_place(self, place);
     }
+}
+
+/// Wide signed temporaries can use the fast path when all leaves fit i64.
+/// On native overflow the original wide MIR is replayed unchanged.
+fn is_signed_wide(ty: &Type) -> bool {
+    matches!(ty, Type::SizedNumeric(Primitive::Int, NumericWidth::SignedBits(bits)) if *bits > 64)
 }
 
 /// One pure `i64` arithmetic step inside a matched store chain.
@@ -225,7 +232,7 @@ fn classify_fast_value(dest: MirTempId, value: &MirValue) -> Option<FastStep<'_>
 }
 
 impl FunctionLower<'_, '_> {
-    /// Attempt to lower a contiguous pure-`i64` arithmetic chain ending in a
+    /// Attempt to lower a contiguous carrier-origin arithmetic chain ending in a
     /// trapping `i64` store at `statements[start..=store_idx]` using native `I64`
     /// overflow-checked ops with an exact cold-block fallback.
     ///
@@ -422,7 +429,9 @@ impl FunctionLower<'_, '_> {
         if !is_trapping_i64(resolve(types, conversion.target_ty.semantic_id())) {
             return None;
         }
-        if rep_of(types, conversion.source_ty) != Ok(Rep::Int) {
+        if rep_of(types, conversion.source_ty) != Ok(Rep::Int)
+            && !is_signed_wide(resolve(types, conversion.source_ty.semantic_id()))
+        {
             return None;
         }
         let base_slot = Self::base_slot(destination);
@@ -437,7 +446,7 @@ impl FunctionLower<'_, '_> {
         Some((dest_var, root_temp))
     }
 
-    /// Match one pure signed-`i64` arithmetic assignment to a single-definition temp.
+    /// Match one signed integer arithmetic assignment to a single-definition temp.
     fn match_fast_step<'a>(
         &self,
         statement: &'a MirStatement,
@@ -458,7 +467,9 @@ impl FunctionLower<'_, '_> {
             return None;
         }
         let types = self.state.input.types;
-        if !is_trapping_i64(resolve(types, value.ty.semantic_id())) {
+        if !is_trapping_i64(resolve(types, value.ty.semantic_id()))
+            && !is_signed_wide(resolve(types, value.ty.semantic_id()))
+        {
             return None;
         }
         classify_fast_value(dest, value)

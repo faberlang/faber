@@ -10,7 +10,7 @@ use radix_mir::{
     MirRuntimeCall, MirStatement, MirStatementKind, MirTemp, MirTempId, MirTerminator,
     MirTerminatorKind, MirType, MirUnOp, MirValue, MirValueId, MirValueKind,
 };
-use radix_types::{Primitive, TypeTable};
+use radix_types::{NumericWidth, Primitive, TypeTable};
 
 use crate::StructMeta;
 use crate::abi;
@@ -43,7 +43,13 @@ unsafe extern "C" fn trap_store_wide_stub(
 ) {
 }
 
-fn runtime_stubs() -> [(&'static str, *const u8); 5] {
+// These symbols are referenced only by the cold fallback in the wide-chain test.
+// Abort rather than fabricate a result if the supposedly hot path calls one.
+unsafe extern "C" fn unexpected_wide_call() {
+    std::process::abort();
+}
+
+fn runtime_stubs() -> [(&'static str, *const u8); 10] {
     [
         (
             abi::SET_DISPLAY_TOKENS.name,
@@ -53,6 +59,20 @@ fn runtime_stubs() -> [(&'static str, *const u8); 5] {
         (abi::CALL_LEAVE.name, call_boundary_stub as *const u8),
         (abi::TRAP.name, trap_stub as *const u8),
         (abi::TRAP_STORE_WIDE.name, trap_store_wide_stub as *const u8),
+        (
+            abi::WIDE_LIMBS_FROM_I64.name,
+            unexpected_wide_call as *const u8,
+        ),
+        (
+            abi::WIDE_LIMBS_BINOP.name,
+            unexpected_wide_call as *const u8,
+        ),
+        (abi::WIDE_LIMBS_COPY.name, unexpected_wide_call as *const u8),
+        (
+            abi::WIDE_LIMBS_TO_NARROW_STORE.name,
+            unexpected_wide_call as *const u8,
+        ),
+        (abi::PARSE_STATUS.name, unexpected_wide_call as *const u8),
     ]
 }
 
@@ -448,4 +468,66 @@ fn escaping_intermediate_is_not_fused() {
         !user_ir.contains("sadd_overflow"),
         "escaping intermediate must not fuse into fast store:\n{user_ir}"
     );
+}
+
+#[test]
+fn inferred_wide_chain_uses_native_checked_hot_path() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let int = MirType::semantic(types.primitive(Primitive::Int));
+    let wide =
+        MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(128)));
+    let wider =
+        MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(256)));
+    let mut store = store_convert_stmt(
+        MirPlace::temp(MirTempId(2)),
+        MirOperand::Temp(MirTempId(1)),
+        int,
+        None,
+    );
+    if let MirStatementKind::RuntimeCall { call, .. } = &mut store.kind {
+        if let MirIntrinsic::Convert(conversion) = &mut call.intrinsic {
+            conversion.source_ty = wider;
+        }
+    }
+    let (result, ir) = run_single_i64(
+        &types,
+        &interner,
+        vec![local(0, int)],
+        vec![temp(0, wide), temp(1, wider), temp(2, int)],
+        vec![
+            assign_stmt(
+                MirPlace::local(MirLocalId(0)),
+                0,
+                MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(27))),
+                int,
+            ),
+            assign_stmt(
+                MirPlace::temp(MirTempId(0)),
+                1,
+                MirValueKind::Binary {
+                    op: MirBinOp::Mul,
+                    lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    rhs: MirOperand::Constant(MirConstant::Int(3)),
+                },
+                wide,
+            ),
+            assign_stmt(
+                MirPlace::temp(MirTempId(1)),
+                2,
+                MirValueKind::Binary {
+                    op: MirBinOp::Add,
+                    lhs: MirOperand::Temp(MirTempId(0)),
+                    rhs: MirOperand::Constant(MirConstant::Int(1)),
+                },
+                wider,
+            ),
+            store,
+        ],
+        MirOperand::Temp(MirTempId(2)),
+    );
+    assert_eq!(result, 82);
+    assert!(ir[0].contains("smul_overflow"), "{}", ir[0]);
+    assert!(ir[0].contains("sadd_overflow"), "{}", ir[0]);
+    assert!(ir[0].contains("cold"), "{}", ir[0]);
 }
