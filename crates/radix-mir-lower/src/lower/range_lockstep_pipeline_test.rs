@@ -1002,3 +1002,37 @@ fn complex_vector_dot_method_pipeline() {
         assert!(dump.contains("complex_add"), "{dump}");
     });
 }
+
+#[test]
+fn complex_vector_elementwise_methods_pipeline() {
+    let source = include_str!("../../../../corpus/behavior/complex/vector-method-arithmetic/main.fab");
+    let body = source
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("\n+++ ")
+        .unwrap()
+        .0;
+    with_lowered_case_allow_empty(body, "en", |validated| {
+        let dump = dump_program(validated.program());
+        assert!(dump.matches("complex_add").count() >= 4, "{dump}");
+        assert!(dump.matches("complex_sub").count() >= 2, "{dump}");
+    });
+}
+
+#[test]
+fn complex_vector_elementwise_mul_div_pipeline() {
+    let source = include_str!("../../../../corpus/behavior/complex/vector-method-mul-div/main.fab");
+    let body = source
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("\n+++ ")
+        .unwrap()
+        .0;
+    with_lowered_case_allow_empty(body, "en", |validated| {
+        let dump = dump_program(validated.program());
+        assert!(dump.matches("complex_mul").count() >= 4, "{dump}");
+        assert!(dump.matches("complex_div").count() >= 2, "{dump}");
+    });
+}

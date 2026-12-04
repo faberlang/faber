@@ -32,7 +32,7 @@ use crate::{
     MirLaneOp, MirOperand, MirType,
 };
 use radix_hir::{HirStoreKind, HirStoreSite};
-use radix_types::{Primitive, Type, TypeTable};
+use radix_types::{MirComplexOp, Primitive, Type, TypeTable};
 
 /// Where one lane's statements go.
 ///
@@ -139,10 +139,43 @@ impl LaneOp<'_> {
     /// One lane of the result: `lhs op rhs`, exact, then stored under the
     /// element type when `checked`.
     pub fn apply<S: LaneSink>(&self, sink: &mut S, lhs: MirOperand, rhs: MirOperand) -> MirOperand {
-        let value = match self.op.bin_op() {
-            Some(op) => sink.lane_binary(op, lhs, rhs, self.element),
-            None if self.op == MirLaneOp::TrueDiv => self.true_div(sink, lhs, rhs),
-            None => self.extremum(sink, lhs, rhs),
+        let complex_op = if self
+            .types
+            .complex_component(self.lane_tys.0.semantic_id())
+            .is_some()
+            && self
+                .types
+                .complex_component(self.lane_tys.1.semantic_id())
+                .is_some()
+        {
+            match self.op {
+                MirLaneOp::Add => Some(MirComplexOp::Add),
+                MirLaneOp::Sub => Some(MirComplexOp::Sub),
+                MirLaneOp::Mul => Some(MirComplexOp::Mul),
+                MirLaneOp::Div | MirLaneOp::TrueDiv => Some(MirComplexOp::Div),
+                MirLaneOp::Mod
+                | MirLaneOp::Max
+                | MirLaneOp::Min
+                | MirLaneOp::Lt
+                | MirLaneOp::Gt
+                | MirLaneOp::LtEq
+                | MirLaneOp::GtEq
+                | MirLaneOp::Eq
+                | MirLaneOp::NotEq
+                | MirLaneOp::And
+                | MirLaneOp::Or => None,
+            }
+        } else {
+            None
+        };
+        let value = if let Some(op) = complex_op {
+            sink.lane_call(MirIntrinsic::Complex(op), vec![lhs, rhs], self.element)
+        } else {
+            match self.op.bin_op() {
+                Some(op) => sink.lane_binary(op, lhs, rhs, self.element),
+                None if self.op == MirLaneOp::TrueDiv => self.true_div(sink, lhs, rhs),
+                None => self.extremum(sink, lhs, rhs),
+            }
         };
         stored_lane(sink, value, self.element, self.checked)
     }
