@@ -925,3 +925,100 @@ pub fn decode_hir_enum(
         variants,
     })
 }
+
+/// Encode a resolved conversion route, including ordered enum members.
+///
+/// # Errors
+/// Rejects invalid definition identities.
+///
+/// # Panics
+/// Panics if a referenced symbol is absent from the interner.
+pub fn encode_hir_conversion_route(
+    value: &radix_hir::HirConversionRoute,
+    interner: &Interner,
+) -> Result<Sexp, HirArtifactError> {
+    use radix_hir::{HirConversionRoute as R, HirEnumConversionRow as Row};
+    Ok(match value {
+        R::Function { def_id, failable } => node(
+            "function-route",
+            [encode_def_id(*def_id)?, Sexp::Bool(*failable)],
+        ),
+        R::Enum { row, members } => {
+            let row = match row {
+                Row::ToInt => "to-int",
+                Row::FromInt => "from-int",
+                Row::ToString => "to-string",
+            };
+            let members = members
+                .iter()
+                .map(|m| {
+                    Ok(node(
+                        "conversion-member",
+                        [
+                            encode_def_id(m.variant)?,
+                            encode_symbol(m.name, interner),
+                            match m.value {
+                                Some(n) => node("some", [encode_i128(i128::from(n))]),
+                                None => node("none", []),
+                            },
+                        ],
+                    ))
+                })
+                .collect::<Result<Vec<_>, HirArtifactError>>()?;
+            node("enum-route", [node(row, []), node("members", members)])
+        }
+    })
+}
+
+/// Decode a resolved conversion route against the reconstructed symbol table.
+///
+/// # Errors
+/// Rejects malformed routes, invalid definition identities and overflowing discriminants.
+pub fn decode_hir_conversion_route(
+    value: &Sexp,
+    interner: &mut Interner,
+) -> Result<radix_hir::HirConversionRoute, HirArtifactError> {
+    use radix_hir::{
+        HirConversionRoute as R, HirEnumConversionMember, HirEnumConversionRow as Row,
+    };
+    let (tag, args) = index_tag(value)?;
+    Ok(match (tag, args) {
+        ("function-route", [def, Sexp::Bool(failable)]) => R::Function {
+            def_id: decode_def_id(def)?,
+            failable: *failable,
+        },
+        ("enum-route", [row, members]) => {
+            let row = match index_tag(row)? {
+                ("to-int", []) => Row::ToInt,
+                ("from-int", []) => Row::FromInt,
+                ("to-string", []) => Row::ToString,
+                _ => return Err(invalid("unexpected conversion row")),
+            };
+            let (tag, members) = index_tag(members)?;
+            if tag != "members" {
+                return Err(invalid("expected conversion members"));
+            }
+            let members = members
+                .iter()
+                .map(|m| {
+                    let a = children(m, "conversion-member", 3)?;
+                    let value = match index_tag(&a[2])? {
+                        ("none", []) => None,
+                        ("some", [n]) => Some(
+                            i64::try_from(decode_i128(n)?)
+                                .map_err(|_| invalid("conversion discriminant overflow"))?,
+                        ),
+                        _ => return Err(invalid("unexpected conversion discriminant")),
+                    };
+                    Ok(HirEnumConversionMember {
+                        variant: decode_def_id(&a[0])?,
+                        name: decode_symbol(&a[1], interner)?,
+                        value,
+                    })
+                })
+                .collect::<Result<_, HirArtifactError>>()?;
+            R::Enum { row, members }
+        }
+        _ => return Err(invalid("unexpected conversion route tag or arity")),
+    })
+}

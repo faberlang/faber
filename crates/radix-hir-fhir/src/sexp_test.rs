@@ -1894,3 +1894,61 @@ fn sexp_hir_enum_roundtrip_and_tamper() {
         );
     }
 }
+
+#[test]
+fn sexp_hir_conversion_route_roundtrip_and_tamper() {
+    use radix_hir::{
+        HirConversionRoute as R, HirEnumConversionMember as M, HirEnumConversionRow as Row,
+    };
+    let mut src = Interner::new();
+    let name = src.intern_raw("member");
+    let members = vec![
+        M {
+            variant: DefId(USER_DEF_ID_BASE),
+            name,
+            value: Some(i64::MIN),
+        },
+        M {
+            variant: DefId(USER_DEF_ID_BASE + 1),
+            name,
+            value: None,
+        },
+    ];
+    let mut routes = vec![
+        R::Function {
+            def_id: DefId(USER_DEF_ID_BASE),
+            failable: true,
+        },
+        R::Function {
+            def_id: DefId(USER_DEF_ID_BASE + 1),
+            failable: false,
+        },
+    ];
+    for row in [Row::ToInt, Row::FromInt, Row::ToString] {
+        routes.push(R::Enum {
+            row,
+            members: members.clone(),
+        });
+    }
+    let mut dst = Interner::new();
+    dst.intern_raw("unrelated");
+    for route in routes {
+        let wire = encode_hir_conversion_route(&route, &src).unwrap();
+        let decoded = decode_hir_conversion_route(&text_roundtrip(wire.clone()), &mut dst).unwrap();
+        assert_eq!(encode_hir_conversion_route(&decoded, &dst).unwrap(), wire);
+    }
+    for text in [
+        "(function-route)",
+        "(function-route (def user 0) 1)",
+        "(enum-route (bad) (members))",
+        "(enum-route (to-int 1) (members))",
+        "(enum-route (to-int) (wrong))",
+        "(enum-route (to-int) (members (conversion-member (def user 0) \"x\" (none 1))))",
+        "(enum-route (to-int) (members (conversion-member (def user 0) \"x\" (some 9223372036854775808))))",
+    ] {
+        assert!(
+            decode_hir_conversion_route(&parse(text).unwrap(), &mut dst).is_err(),
+            "{text}"
+        );
+    }
+}
