@@ -274,3 +274,77 @@ main {
         assert!(stderr.contains(trap_line), "{mode}: {stdout} {stderr}");
     }
 }
+
+/// The default clif JIT routing renders the package lane's retained analysis warnings after a
+/// clean exit (#9624): `console.out "hi"` is a sink value and a bare string, two statements that
+/// write nothing, so the accepted compile must still print W0066 on stderr while the sink and
+/// `console.print` writes produce the program's stdout. Mirrors the corpus pin
+/// `behavior/deprecated-io/console-out-discarded` through the process-owning run command.
+#[cfg(feature = "run")]
+#[test]
+fn clif_package_jit_renders_discarded_console_out_warning_on_default_routing() {
+    const CHILD: &str = "FABER_DISCARDED_CONSOLE_OUT_CHILD";
+    const PROGRAM: &str = r#"+++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+main {
+    console.out "hi"
+    console.out ⇇ "sink\n"
+    console.print("print")
+}
+"#;
+    if let Ok(_mode) = std::env::var(CHILD) {
+        let dir = tempfile::Builder::new()
+            .prefix("faber-discarded-console-out-")
+            .tempdir()
+            .expect("temp dir");
+        let entry = dir.path().join("main.fab");
+        std::fs::write(&entry, PROGRAM).expect("write fixture");
+        let analysis =
+            config_with_locale(Target::HirTypeScript, &entry, None, None).expect("analysis config");
+        super::cmd_run_clif_jit(
+            &entry,
+            None,
+            None,
+            super::KernelPolicy::default(),
+            Some(analysis),
+            radix::program::mir::DeviceSelection::Cpu,
+            super::mir::CpuDeviceShape::default(),
+            false,
+            super::HostRunRouting::default(),
+            &[],
+            None,
+            radix::services::DiagnosticMode::Normal,
+        );
+        panic!("JIT command returned without exiting");
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "package::package_clif_cli_test::clif_package_jit_renders_discarded_console_out_warning_on_default_routing", "--nocapture", "--quiet"])
+        .env(CHILD, "run")
+        .output()
+        .expect("run child test");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "run: {stdout} {stderr}");
+    // The child test harness prints its own `running 1 test` banner before the program's
+    // writes; the program's stdout is exactly the sink and print lines.
+    assert!(
+        stdout.lines().any(|line| line == "sink"),
+        "run: sink write missing: {stdout} {stderr}"
+    );
+    assert!(
+        stdout.lines().any(|line| line == "print"),
+        "run: print write missing: {stdout} {stderr}"
+    );
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
+    assert!(
+        stderr.contains(&format!(
+            "warning[{}]",
+            DiagnosticId::DiscardedPureExpression.code()
+        )),
+        "discarded `console.out` must warn W0066 on the run route: {stderr}"
+    );
+}

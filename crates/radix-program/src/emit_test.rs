@@ -1041,3 +1041,69 @@ main {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A package-shaped clif compile retains analysis warnings in the accepted
+/// `CompileResult` (#9624): a lone entry importing `norma:console` routes
+/// through the package-MIR emitter, and `faber run --target clif-jit` renders
+/// these diagnostics on stderr after a clean exit. The corpus case
+/// `behavior/deprecated-io/console-out-discarded` pins the rendered W0066.
+#[cfg(feature = "mir-clif")]
+#[test]
+fn clif_package_compile_retains_discarded_pure_expression_warnings() {
+    let dir = temp_dir("clif-package-discarded-warning");
+    let entry = dir.join("main.fab");
+    fs::write(
+        &entry,
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"norma:console\"\n\nmain {\n    console.out \"hi\"\n    console.out ⇇ \"sink\\n\"\n    console.print(\"print\")\n}\n",
+    )
+    .expect("write entry");
+    let library_home = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let seams = crate::test_support::test_mir_seams();
+    let config = Config::default()
+        .with_target(Target::MirClif)
+        .with_library_home(library_home);
+    let result = compile_package_clif_with_arguments(&config, &entry, &seams, &[]);
+
+    assert!(
+        result.output.is_some(),
+        "accepted compile: {:?}",
+        result.diagnostics
+    );
+    assert!(
+        !result.diagnostics.iter().any(Diagnostic::is_error),
+        "warnings must stay non-error: {:?}",
+        result.diagnostics
+    );
+    let discarded: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|diag| diag.diagnostic_id == Some(DiagnosticId::DiscardedPureExpression))
+        .collect();
+    assert_eq!(
+        discarded.len(),
+        2,
+        "the bare `console.out` and the bare `\"hi\"` statement must both warn: {:?}",
+        result.diagnostics
+    );
+
+    // The forms W0066 recommends check clean, so an accepted compile without
+    // discarded statements carries no retained diagnostics.
+    let clean = dir.join("clean.fab");
+    fs::write(
+        &clean,
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"norma:console\"\n\nmain {\n    console.out ⇇ \"sink\\n\"\n    console.print(\"print\")\n}\n",
+    )
+    .expect("write clean entry");
+    let clean_result = compile_package_clif_with_arguments(&config, &clean, &seams, &[]);
+    assert!(
+        clean_result.output.is_some(),
+        "accepted clean compile: {:?}",
+        clean_result.diagnostics
+    );
+    assert!(
+        clean_result.diagnostics.is_empty(),
+        "no discarded statements means no retained diagnostics: {:?}",
+        clean_result.diagnostics
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

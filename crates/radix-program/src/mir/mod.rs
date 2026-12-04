@@ -318,6 +318,10 @@ pub struct PreparedPackageMir<'a> {
     /// Sorted unique runtime names collected from the CLI plan and block-level runtime calls.
     /// Empty means none were collected, not that the host is unnecessary.
     pub runtime_requirements: Vec<String>,
+    /// Non-error diagnostics retained from package analysis and qualification (warnings and
+    /// advisories). Errors stop preparation before this carrier exists; a successful consumer
+    /// that renders diagnostics surfaces these instead of dropping them silently.
+    pub analysis_diagnostics: Vec<Diagnostic>,
     /// Constant CLI exit status, if planning found one; `None` means no recorded constant status.
     pub cli_exit_code: Option<i32>,
     /// The entry's generated `--help` text for a native process entry; `None` when the entry is

@@ -855,9 +855,11 @@ pub fn compile_package_clif(
 /// but not called. Preparation reads sources/libraries and can evaluate compile-time
 /// initializers; this adapter writes no object file and invokes no linker.
 ///
-/// Success returns exactly one primary output, no sibling files, and an empty
-/// diagnostic vector. Unlike the source wrappers, this adapter does not retain
-/// analysis warnings or run a final warning-policy pass over the result.
+/// Success returns exactly one primary output, no sibling files, and the non-error
+/// diagnostics retained by package analysis and qualification, so a run or build that renders
+/// `CompileResult.diagnostics` on acceptance surfaces them exactly as the single-file compiler
+/// does. Unlike the source wrappers, this adapter does not run a final warning-policy pass
+/// over the result; promotion stays with the consumer.
 ///
 /// # Errors
 ///
@@ -879,12 +881,14 @@ pub fn compile_package_clif_with_arguments(
     mir_seams: &crate::mir::MirSeams,
     argumenta: &[String],
 ) -> CompileResult {
+    let mut analysis_diagnostics: Vec<Diagnostic> = Vec::new();
     let emitted = crate::mir::with_interpreted_lowered_package_mir_and_native_help(
         config,
         input,
         argumenta,
         mir_seams,
-        |lowered, native_help| {
+        |lowered, native_help, retained| {
+            analysis_diagnostics = retained.to_vec();
             if let Some(diagnostic) = clif_leaf_gate(lowered, input) {
                 return Err(vec![diagnostic]);
             }
@@ -931,7 +935,7 @@ pub fn compile_package_clif_with_arguments(
     match emitted {
         Ok(Ok(output)) => CompileResult {
             output: Some(output),
-            diagnostics: Vec::new(),
+            diagnostics: analysis_diagnostics,
         },
         Ok(Err(diagnostics)) | Err(diagnostics) => compile_failure(diagnostics).compile_result,
     }

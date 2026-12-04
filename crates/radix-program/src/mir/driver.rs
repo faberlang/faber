@@ -167,10 +167,13 @@ pub fn with_interpreted_lowered_package_mir_with_timing<R>(
     )
 }
 
-/// [`with_interpreted_lowered_package_mir`] that also lends the entry's native `--help` text.
+/// [`with_interpreted_lowered_package_mir`] that also lends the entry's native `--help` text and
+/// the non-error diagnostics retained by package analysis.
 ///
 /// The text is the single-command root help a native process entry carries; see
-/// `PreparedPackageMir::native_help`. It is `None` for any other entry. `argumenta` select the
+/// `PreparedPackageMir::native_help`. It is `None` for any other entry. The diagnostics slice is
+/// `PreparedPackageMir::analysis_diagnostics`: warnings and advisories an accepted compile should
+/// still render, empty when analysis retained none. `argumenta` select the
 /// concrete CLI values planned for a run, as in
 /// [`with_interpreted_lowered_package_mir_with_timing`].
 ///
@@ -184,7 +187,7 @@ pub fn with_interpreted_lowered_package_mir_and_native_help<R>(
     input: &Path,
     argumenta: &[String],
     seams: &MirSeams,
-    run: impl for<'a> FnOnce(&LoweredMirUnit<'a>, Option<&str>) -> R,
+    run: impl for<'a> FnOnce(&LoweredMirUnit<'a>, Option<&str>, &[Diagnostic]) -> R,
 ) -> Result<R, Vec<Diagnostic>> {
     with_prepared_package_mir_with_cli_mode_and_consumer(
         config,
@@ -193,7 +196,13 @@ pub fn with_interpreted_lowered_package_mir_and_native_help<R>(
         CliPlanningMode::Parsed,
         PackageMirConsumer::Interpreted,
         seams,
-        |prepared, lowered| Ok(run(lowered, prepared.native_help.as_deref())),
+        |prepared, lowered| {
+            Ok(run(
+                lowered,
+                prepared.native_help.as_deref(),
+                &prepared.analysis_diagnostics,
+            ))
+        },
     )
 }
 
@@ -600,9 +609,10 @@ pub(super) fn with_prepared_package_mir_with_cli_mode_and_consumer<R>(
 /// Consumes package analysis and may fill library caches; lowering removes sibling nodes while
 /// merging. Failures return no partially prepared carrier. `device_config` is called only after
 /// MIR succeeds: source callers read manifest policy, loaded callers provide defaults. Error
-/// diagnostics prevent the callback; warning-only package diagnostics do not stop this gate and
-/// are not separately returned on success. The final callback's diagnostic result is returned
-/// unchanged, unlike the convenience wrappers' nested `Ok(R)`.
+/// diagnostics prevent the callback; warning-only package diagnostics do not stop this gate.
+/// They are carried on `PreparedPackageMir::analysis_diagnostics` for the consumer to surface.
+/// The final callback's diagnostic result is returned unchanged, unlike the convenience
+/// wrappers' nested `Ok(R)`.
 fn prepare_package_mir<R>(
     mut package: AnalyzedProgram,
     preparation: PackageMirPreparation<'_>,
@@ -649,6 +659,10 @@ fn prepare_package_mir<R>(
         config.clone()
     };
     crate::qualify::qualify_program(&mut package, &qualify_config)?;
+    // Preparation is still on the success path here, so everything retained so far is non-error
+    // diagnostics from analysis and qualification. Capture them for the consumer before lowering
+    // borrows the package: warnings must survive an accepted compile, not be dropped.
+    let analysis_diagnostics = package.diagnostics.clone();
     let cli_plan = plan_cli_package(&mut package, argumenta, cli_mode)?;
     let library_resolver = package.library_resolver.clone();
     let mut library_cache = library_cache_for_preparation(config, seams, analysis_library_cache);
@@ -729,6 +743,7 @@ fn prepare_package_mir<R>(
     let runtime_requirements = collect_package_runtime_requirements(&lowered, &cli_plan);
     let device_config = device_config()?;
     let prepared = PreparedPackageMir {
+        analysis_diagnostics,
         timing,
         device_mode: config.device_mode,
         entry_path: entry_path.clone(),
