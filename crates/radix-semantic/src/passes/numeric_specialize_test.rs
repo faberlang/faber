@@ -1659,6 +1659,39 @@ incipit {
 }
 
 #[test]
+fn operator_policy_corpus_specializes_in_en() {
+    let case = include_str!(
+        "../../../../corpus/behavior/generic-params/policy-generic-head-via-en/main.fab"
+    );
+    let source = case
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split("\n+++ text stdout")
+        .next()
+        .unwrap();
+    let pack =
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap();
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(pack.clone());
+    let mut fixture = crate::test_support::analyze_source_with_config(source, config);
+    assert!(fixture.success(), "{:?}", fixture.diagnostics);
+    let result = super::specialize_with_options_and_locale(
+        &mut fixture.hir.take().unwrap(),
+        &fixture.resolver,
+        &mut fixture.radix_lanes.clone(),
+        &mut fixture.types.clone(),
+        &mut fixture.interner.clone(),
+        true,
+        false,
+        true,
+        Some(&pack),
+    );
+    assert!(result.is_ok(), "{result:?}");
+}
+
+#[test]
 fn operator_via_policy_param_en_locale_resolves_authored_words_and_rejects_mismatches() {
     let en_pack =
         crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
@@ -1707,6 +1740,39 @@ main {
 }
 "#,
             None,
+        ),
+        (
+            "en_forwarded_reduce",
+            r#"
+fn fold<via Op>(tensor<f32, [4]> xs) → f32 {
+    return reduce via Op from xs
+}
+fn forward<via P>(tensor<f32, [4]> xs) → f32 {
+    return fold<via P>(xs)
+}
+main {
+    let tensor<f32, [4]> xs ↤ [1.0, 2.0, 3.0, 4.0]
+    print fold<via sum>(xs)
+    print forward<via sum>(xs)
+}
+"#,
+            None,
+        ),
+        (
+            "en_forwarded_reduce_unknown",
+            r#"
+fn fold<via Op>(tensor<f32, [4]> xs) → f32 {
+    return reduce via Op from xs
+}
+fn forward<via P>(tensor<f32, [4]> xs) → f32 {
+    return fold<via P>(xs)
+}
+main {
+    let tensor<f32, [4]> xs ↤ [1.0, 2.0, 3.0, 4.0]
+    print forward<via asc>(xs)
+}
+"#,
+            Some(radix_diagnostics::DiagnosticId::ReductionUnknownOperator),
         ),
         (
             "en_reduce_wrong_slot_asc",

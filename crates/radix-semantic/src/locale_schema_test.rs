@@ -299,6 +299,10 @@ fn specialized_operator_binding_respects_slot_and_reader_locale() {
         Lookup::Resolved(Resolved::Reduction(HirReductionOp::Sum))
     );
     assert_eq!(
+        resolve(&en, Policy(summa), Slot::ReductionOrScan),
+        Lookup::Resolved(Resolved::Reduction(HirReductionOp::Sum))
+    );
+    assert_eq!(
         resolve(&la, Policy(summa), Slot::ReductionOrScan),
         Lookup::Resolved(Resolved::Reduction(HirReductionOp::Sum))
     );

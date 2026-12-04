@@ -148,7 +148,18 @@ pub fn specialized_operator_policy(
     let word = interner.resolve(word);
     let resolved = match slot {
         OperatorPolicySlot::ReductionOrScan => {
-            reduction_policy_word(pack, word).map(SpecializedOperatorPolicy::Reduction)
+            // Typechecking canonicalizes these four witnesses before specialization.
+            reduction_policy_word(pack, word)
+                .or_else(|| match radix_lexer::KeywordId::from_canonical_key(word) {
+                    Some(
+                        key @ (radix_lexer::KeywordId::Summa
+                        | radix_lexer::KeywordId::Factum
+                        | radix_lexer::KeywordId::Maxima
+                        | radix_lexer::KeywordId::Minima),
+                    ) => radix_hir::HirReductionOp::from_keyword_id(key),
+                    _ => None,
+                })
+                .map(SpecializedOperatorPolicy::Reduction)
         }
         OperatorPolicySlot::Sort => {
             use radix_hir::HirSortDirection as Direction;
