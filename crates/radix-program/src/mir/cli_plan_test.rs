@@ -575,6 +575,44 @@ fn surfaces(diagnostics: &[radix_module::diagnostics::Diagnostic]) -> Vec<&str> 
 }
 
 #[test]
+fn extra_positionals_have_the_cli_surface_diagnostic() {
+    use radix_module::diagnostics::DiagnosticId;
+
+    for (tag, source, args) in [
+        (
+            "cli-extra-root",
+            "@ cli \"tool\"\nmain args args {}",
+            vec!["extra".to_owned()],
+        ),
+        (
+            "cli-extra-operand",
+            "@ cli \"tool\"\n@ operand string name\nmain args args {}",
+            vec!["first".to_owned(), "extra".to_owned()],
+        ),
+    ] {
+        let dir = crate::test_support::test_temp_dir(tag);
+        std::fs::write(dir.join("main.fab"), source).expect("write package file");
+        let mut package = crate::analyze::analyze_package(
+            &radix_module::driver::Config::default(),
+            &dir,
+            &crate::test_support::test_analysis_seams(),
+        )
+        .expect("analyze package");
+        let diagnostics =
+            match super::plan_cli_package(&mut package, &args, CliPlanningMode::Parsed) {
+                Err(diagnostics) => diagnostics,
+                Ok(_) => panic!("extra positional must be refused"),
+            };
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        assert_eq!(
+            diagnostics[0].diagnostic_id,
+            Some(DiagnosticId::PackageMirCliSurfaceUnsupported)
+        );
+        assert_eq!(surfaces(&diagnostics), ["CLI argument parsing"]);
+    }
+}
+
+#[test]
 fn package_mir_cli_refuses_an_undeclared_option() {
     for argument in ["--nope", "-z"] {
         let diagnostics = run_cli_package(

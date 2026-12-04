@@ -217,7 +217,12 @@ pub(super) fn cli_operand_record_fields(
         });
     }
     if argumenta.get(index).is_some() {
-        diagnostics.push(not_yet_cli_diagnostic(&unit.path, "CLI argument parsing"));
+        diagnostics.push(
+            crate::package_diagnostic_error("unexpected CLI positional argument")
+                .with_file(unit.path.display().to_string())
+                .with_arg("issue", "package_mir_cli_surface_unsupported")
+                .with_arg("surface", "CLI argument parsing"),
+        );
         return None;
     }
     Some(fields)
