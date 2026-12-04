@@ -112,7 +112,7 @@ impl FunctionBuilder<'_> {
 
     /// Resolve the target once, apply the integer slot's store policy, then flush decoded-element
     /// writebacks.
-    pub(super) fn lower_inc_dec_stmt(&mut self, _id: radix_hir::HirId, span: Span, inc_dec: &radix_hir::HirIncDec) {
+    pub(super) fn lower_inc_dec_stmt(&mut self, id: radix_hir::HirId, span: Span, inc_dec: &radix_hir::HirIncDec) {
         let Some(fallback_ty) = self.expr_ty(&inc_dec.target) else {
             return;
         };
@@ -125,7 +125,7 @@ impl FunctionBuilder<'_> {
         };
         let lhs = MirOperand::Place(place.clone());
         let rhs = MirOperand::Constant(MirConstant::Int(1));
-        let value = self.assign_temp(MirValueKind::Binary { op: bin_op, lhs, rhs }, ty, span);
+        let value = self.assign_carried_temp(id, MirValueKind::Binary { op: bin_op, lhs, rhs }, ty, span);
         // `place ↑` is a store: the exact successor lands in the slot under the slot's policy, and
         // a failure has the store identity.
         let value = if !self.is_device_lowering() && self.is_integer_store_slot(ty) {

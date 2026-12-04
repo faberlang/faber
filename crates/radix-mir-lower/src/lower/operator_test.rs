@@ -242,3 +242,39 @@ fn narrow_decimal_compared_with_integers_stays_on_cross_family_path() {
         );
     }
 }
+
+#[test]
+fn carried_negation_seeds_but_bit_not_does_not() {
+    let mut types = TypeTable::new();
+    let ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let mut builder = FunctionBuilder::new(&types);
+    builder.carried_hir_ids = std::sync::Arc::new([HirId(2), HirId(3)].into_iter().collect());
+    builder.add_test_binding(DefId(1), MirType::semantic(ty), false);
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    let operand = path_expr(1, DefId(1), ty);
+    for (id, op) in [(2, HirUnOp::Neg), (3, HirUnOp::BitNot)] {
+        let expr = HirExpression {
+            id: HirId(id),
+            kind: HirExpressionKind::Unary(op, Box::new(operand.clone())),
+            ty: Some(ty),
+            span: Span::default(),
+        };
+        builder
+            .lower_unary(op, &operand, &expr)
+            .expect("unary lowering");
+    }
+    let emitted: Vec<_> = builder.blocks[entry.0 as usize]
+        .statements
+        .iter()
+        .filter_map(|s| match &s.kind {
+            MirStatementKind::Assign { value, .. } if matches!(value.kind, MirValueKind::Unary { .. }) => {
+                Some((value.id, &value.kind))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(emitted.len(), 2);
+    assert!(builder.carried_seeds.contains(&emitted[0].0));
+    assert!(!builder.carried_seeds.contains(&emitted[1].0));
+}

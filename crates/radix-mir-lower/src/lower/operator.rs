@@ -122,7 +122,7 @@ impl FunctionBuilder<'_> {
             }
         }
 
-        Some(self.assign_temp(MirValueKind::Unary { op, operand }, ty, expr.span))
+        Some(self.assign_carried_temp(expr.id, MirValueKind::Unary { op, operand }, ty, expr.span))
     }
 
     /// Carry the target type for runtime variant testing; null-presence tests use the dedicated
@@ -353,7 +353,8 @@ impl FunctionBuilder<'_> {
             rhs_value = self.adapt_device_arithmetic_operand(rhs_value, rhs, ty.semantic_id())?;
         }
 
-        Some(self.assign_temp(
+        Some(self.assign_carried_temp(
+            expr.id,
             MirValueKind::Binary { op: mir_op, lhs: lhs_value, rhs: rhs_value },
             ty,
             expr.span,

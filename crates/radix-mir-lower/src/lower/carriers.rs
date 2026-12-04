@@ -6,7 +6,7 @@
 //! checks it. Device lowering emits no store nodes, so a device would compute the expression at
 //! its 32-bit width and wrap. The semantic kernel-requirement pass knows exactly which
 //! expressions can leave the 32-bit envelope (it proves the rest fit from guards, loop bounds and
-//! shapes); it records each one that fits the signed 64-bit carrier by span
+//! shapes); it records each one that fits the signed 64-bit carrier by HIR identity
 //! (`KernelRequirement::carried_intermediates`). This pass makes those carriers explicit in MIR:
 //!
 //! - each flagged integer value, and each integer value computed from a carried one, takes the
@@ -80,7 +80,7 @@ fn is_narrow(width: NumericWidth) -> bool {
 }
 
 /// Whether a value computes an integer from its operands (arithmetic, a copy, a negation).
-fn is_integer_computation(kind: &MirValueKind) -> bool {
+pub(super) fn is_integer_computation(kind: &MirValueKind) -> bool {
     match kind {
         MirValueKind::Operand(_) | MirValueKind::Unary { op: MirUnOp::Neg, .. } => true,
         MirValueKind::Binary { op, .. } => matches!(

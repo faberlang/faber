@@ -29,7 +29,7 @@
 //! Cranelift backend consume the resulting MIR and its companion validation context.
 
 use handroll::{FxHashMap, FxHashSet};
-use radix_hir::visit::{HirVisitor, walk_expr, walk_pattern, walk_program, walk_stmt};
+use radix_hir::visit::{HirVisitor, walk_expr, walk_pattern, walk_program};
 use radix_hir::{
     DefId, HirArrayElement, HirBinOp, HirBlock, HirCatch, HirConst, HirConversionTarget, HirExpression,
     HirExpressionKind, HirField, HirForMode, HirFunction, HirId, HirItem, HirItemKind, HirLiteral, HirLocal,
@@ -705,6 +705,7 @@ pub fn lower_analyzed_unit(
         diagnostics,
         errors: Vec::new(),
         functions: Vec::new(),
+        carried_seeds: FxHashMap::default(),
         closure_environments: Vec::new(),
         device_function_metadata: MirDeviceFunctionMetadataMap::default(),
         kernel_eligibility_rejections: Vec::new(),
@@ -735,6 +736,10 @@ pub fn lower_analyzed_unit(
         if !monomorphization_errors.is_empty() {
             return Err(monomorphization_errors);
         }
+        let emitted_seeds: FxHashMap<_, _> = std::mem::take(&mut lowerer.carried_seeds)
+            .into_values()
+            .flatten()
+            .collect();
         let functions = std::mem::take(&mut lowerer.functions);
         let closure_environments = std::mem::take(&mut lowerer.closure_environments);
         let mut device_function_metadata = std::mem::take(&mut lowerer.device_function_metadata);
@@ -745,6 +750,21 @@ pub fn lower_analyzed_unit(
         // Shape substitution interns the concrete shapes/types each instance carries into the
         // lowering-owned arena before layouts and validation read them back.
         finalize_lowered_shapes(unit, &mut types, &mut program, &monomorphizations, &device_function_metadata)?;
+        if kernel_lowering == KernelLowering::Device {
+            // Consume function-local identities before fragment composition alpha-renames values.
+            // Generic instances clone their template's value identities during specialization.
+            let mut seeds = emitted_seeds;
+            for instance in &monomorphizations {
+                if let Some(template) = generic_templates
+                    .iter()
+                    .find(|f| f.source == Some(instance.key.source))
+                    && let Some(values) = seeds.get(&template.id).cloned()
+                {
+                    seeds.insert(instance.function, values);
+                }
+            }
+            carriers::carry_flagged_intermediates(&seeds, &mut types, &mut program);
+        }
         // Host form preserves ordinary copies/calls; only device form checks and composes
         // fragments.
         if kernel_lowering == KernelLowering::Device {
@@ -774,15 +794,6 @@ pub fn lower_analyzed_unit(
                 &program,
                 &mut device_function_metadata,
             ));
-        }
-        if kernel_lowering == KernelLowering::Device {
-            // Math happens without width until the store: give the intermediates the semantic
-            // pass flagged the 64-bit carrier and check where they narrow. The report names
-            // them by expression or statement `HirId`; the analyzed HIR resolves each id to a byte
-            // span, which is translated to function-local MIR value IDs.
-            let spans = carried_intermediate_spans(unit);
-            let seeds = carried_values_at_spans(&program, &spans);
-            carriers::carry_flagged_intermediates(&seeds, &mut types, &mut program);
         }
         attach_backend_refusals(unit, &program, &mut device_function_metadata);
         // The display tokens the file holding the unit prints through: its own locale pack's words.
@@ -872,61 +883,6 @@ fn attach_backend_refusals(
         row.refused_backends = refused;
         row.width_refusal = width_refusal;
     }
-}
-
-/// Index analyzed expression and statement IDs to their source byte spans.
-struct ExpressionSpanIndex {
-    spans: FxHashMap<HirId, Span>,
-}
-
-impl HirVisitor for ExpressionSpanIndex {
-    fn visit_expr(&mut self, expr: &HirExpression) {
-        self.spans.insert(expr.id, expr.span);
-        walk_expr(self, expr);
-    }
-
-    fn visit_stmt(&mut self, stmt: &HirStatement) {
-        self.spans.insert(stmt.id, stmt.span);
-        walk_stmt(self, stmt);
-    }
-}
-
-/// Resolve the semantic report's carried-intermediate site ids into the byte
-/// spans the MIR carrier pass matches. Ids may originate in a transitive callee's
-/// body, so the index covers the whole analyzed unit. An id that names no expression or statement
-/// (the block-level range-binding rows) contributes no span and stays diagnostic-only,
-/// exactly as its block span matched no lowered value before the re-keying.
-fn carried_intermediate_spans(unit: AnalyzedModuleApplicationView<'_>) -> FxHashSet<(u32, u32)> {
-    let mut index = ExpressionSpanIndex { spans: FxHashMap::default() };
-    index.visit_program(unit.hir);
-    unit.kernel_requirements
-        .kernels
-        .iter()
-        .flat_map(|kernel| kernel.carried_intermediates.iter())
-        .filter_map(|id| index.spans.get(id))
-        .map(|span| (span.start, span.end))
-        .collect()
-}
-
-/// Translate the legacy span index to function-local value IDs at the carrier boundary.
-fn carried_values_at_spans(
-    program: &MirProgram,
-    spans: &FxHashSet<(u32, u32)>,
-) -> FxHashMap<MirFunctionId, FxHashSet<MirValueId>> {
-    let mut seeds = FxHashMap::default();
-    for function in &program.functions {
-        for statement in function.blocks.iter().flat_map(|block| &block.statements) {
-            if let MirStatementKind::Assign { value, .. } = &statement.kind
-                && spans.contains(&(value.span.start, value.span.end))
-            {
-                seeds
-                    .entry(function.id)
-                    .or_insert_with(FxHashSet::default)
-                    .insert(value.id);
-            }
-        }
-    }
-    seeds
 }
 
 /// Pre-intern instantiated field types for every applied generic struct already present
@@ -1902,6 +1858,7 @@ struct MirLowerer<'a> {
     diagnostics: DiagnosticSymbols,
     errors: Vec<MirError>,
     functions: Vec<MirFunction>,
+    carried_seeds: FxHashMap<DefId, FxHashMap<MirFunctionId, FxHashSet<MirValueId>>>,
     closure_environments: Vec<MirClosureEnvironment>,
     device_function_metadata: MirDeviceFunctionMetadataMap,
     kernel_eligibility_rejections: Vec<KernelEligibilityRejection>,
@@ -1987,6 +1944,7 @@ struct CallableLoweringParts {
     lane_region_mode: radix_mir::device::MirThreadRegionMode,
     /// Whether the selected lane region is the whole-grid reduction this body returns.
     returned_grid_reduction: bool,
+    carried_seeds: FxHashSet<MirValueId>,
 }
 
 /// Translate a selected region's authored mode into the device metadata carrier.
@@ -2074,6 +2032,7 @@ impl CallableLoweringTarget<'_> {
 /// Constructed internally by `MirLowerer`, not an independently validated semantic snapshot.
 pub struct BodyLoweringContext<'maps, 'unit> {
     context_maps: &'maps LoweringContextMaps<'unit>,
+    carried_hir_ids: Arc<FxHashSet<HirId>>,
     body_tables: Arc<BodyDeclarationTables<'unit>>,
     shapes: Arc<ShapeLoweringFacts>,
     tensor_edge_policies: Arc<radix_hir::TensorEdgePolicyTable>,
@@ -2101,6 +2060,14 @@ impl<'a> MirLowerer<'a> {
         let tensor_edge_policies = Arc::new(self.unit.tensor_edge_policies.clone());
         let body_ctx = BodyLoweringContext {
             context_maps: &context_maps,
+            carried_hir_ids: Arc::new(
+                self.unit
+                    .kernel_requirements
+                    .kernels
+                    .iter()
+                    .flat_map(|kernel| kernel.carried_intermediates.iter().copied())
+                    .collect(),
+            ),
             body_tables,
             shapes,
             tensor_edge_policies,
@@ -2376,6 +2343,7 @@ impl<'a> MirLowerer<'a> {
             lane_domain_field,
             lane_region_mode,
             returned_grid_reduction,
+            carried_seeds,
         } = self.lower_callable_body(
             body_ctx,
             &CallableLoweringConfig {
@@ -2401,6 +2369,10 @@ impl<'a> MirLowerer<'a> {
         self.device_function_metadata
             .extend(device_function_metadata);
 
+        self.carried_seeds
+            .entry(def_id)
+            .or_default()
+            .insert(parent_function_id, carried_seeds);
         self.push_function_with_synthetics(
             MirFunction {
                 id: parent_function_id,
@@ -2758,6 +2730,7 @@ impl<'a> MirLowerer<'a> {
             config.device_role,
             shader_stage,
         );
+        builder.carried_hir_ids = Arc::clone(&body_ctx.carried_hir_ids);
         builder.device.air_coordinates =
             self.unit.radix_lanes.lane_for(config.def_id) == Some(radix_semantic::RadixLane::Air);
         builder.signature.declared_return = Some(MirType::semantic(config.declared_return_ty));
@@ -2845,6 +2818,7 @@ impl<'a> MirLowerer<'a> {
             lane_domain_field,
             lane_region_mode,
             returned_grid_reduction,
+            carried_seeds: builder.carried_seeds,
         }
     }
 
@@ -3558,6 +3532,8 @@ pub(super) struct CallWitnessSubstitution {
 /// likewise does not prove the frontier is open. The whole-module coordinator, rather than this
 /// construction API, owns final diagnostic rejection and the validation token.
 pub struct FunctionBuilder<'a> {
+    carried_hir_ids: Arc<FxHashSet<HirId>>,
+    carried_seeds: FxHashSet<MirValueId>,
     awaited_operand: Option<HirId>,
     types: &'a TypeTable,
     /// Companion semantic facts and runtime symbols for this body; replacements must describe the
@@ -3609,6 +3585,8 @@ impl<'a> FunctionBuilder<'a> {
             blocks: Vec::new(),
             errors: Vec::new(),
             awaited_operand: None,
+            carried_hir_ids: Arc::default(),
+            carried_seeds: FxHashSet::default(),
             storage: FunctionStorage::default(),
             signature: CallableSignatureFacts::new(error_ty, parent_function_id),
             scopes: ControlScopeState::default(),

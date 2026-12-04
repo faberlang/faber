@@ -22,6 +22,21 @@ impl FunctionBuilder<'_> {
         MirOperand::Temp(self.assign_new_temp(kind, ty, span))
     }
 
+    /// Emit a computation and remember its function-local value identity when analysis flagged it.
+    pub(super) fn assign_carried_temp(
+        &mut self,
+        site: radix_hir::HirId,
+        kind: MirValueKind,
+        ty: MirType,
+        span: Span,
+    ) -> MirOperand {
+        if self.carried_hir_ids.contains(&site) && super::carriers::is_integer_computation(&kind) {
+            self.carried_seeds
+                .insert(MirValueId(self.storage.next_value));
+        }
+        self.assign_temp(kind, ty, span)
+    }
+
     /// Allocate the typed destination before assigning a fresh value definition into it.
     pub(super) fn assign_new_temp(&mut self, kind: MirValueKind, ty: MirType, span: Span) -> MirTempId {
         let temp = self.push_temp(ty, span);

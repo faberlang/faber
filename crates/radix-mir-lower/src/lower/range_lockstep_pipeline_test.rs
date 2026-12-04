@@ -62,7 +62,7 @@ fn with_lowered_case_mode<R>(
     let capability = if device {
         radix_mir_clif::capability::classify_with_types_and_device(
             lowered.validated.program(),
-            &analysis.types,
+            &lowered.validated.validation().types,
             &radix_mir_clif::capability::DeviceRoute::default(),
         )
     } else {
@@ -813,6 +813,18 @@ fn step_down(wrapping<i32> input) → wrapping<i32> {
     x ↓
     return x
 }
+@ kernel
+@ public
+fn widen(i32 input) → i32 {
+    mut i32 x ← 2147483647
+    x ↑
+    x ↓
+    let i32 product ← input * 3
+    return product
+}
+@ kernel
+@ public
+fn negate(i32 x) → i32 { return -x }
 main {}
 "#;
     let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).unwrap();
@@ -823,14 +835,6 @@ main {}
     let analysis = radix_semantic::analyze(parsed.program.as_ref().unwrap(), &config, &mut parsed.interner);
     assert!(analysis.success(), "{:?}", analysis.diagnostics);
     let hir = analysis.hir.as_ref().unwrap();
-    let mut index = ExpressionSpanIndex { spans: FxHashMap::default() };
-    index.visit_program(hir);
-    let carried: Vec<_> = analysis
-        .kernel_requirements
-        .kernels
-        .iter()
-        .flat_map(|k| k.carried_intermediates.iter())
-        .collect();
     let libraries = LibraryRegistry::default();
     let function_facts = FunctionFactTable::default();
     let resolved_uses = ResolvedUseIndex::default();
@@ -859,7 +863,6 @@ main {}
         display_tokens: &display_tokens,
         interner: &parsed.interner,
     };
-    let spans = carried_intermediate_spans(view);
     // Value IDs are only unique inside a function: seeding one must not affect another.
     let host = lower_analyzed_unit(
         view,
@@ -868,34 +871,21 @@ main {}
     .expect("host lowering");
     let mut program = host.validated.program().clone();
     let mut types = (*host.validated.validation().types).clone();
-    let site = |program: &MirProgram, text: &str| {
-        let start = source.find(text).unwrap() as u32;
-        program
-            .functions
-            .iter()
-            .find_map(|f| {
-                f.blocks
-                    .iter()
-                    .flat_map(|b| &b.statements)
-                    .find_map(|s| match &s.kind {
-                        MirStatementKind::Assign { value, .. }
-                            if value.span.start == start && matches!(value.kind, MirValueKind::Binary { .. }) =>
-                        {
-                            Some((f.id, value.id, value.ty))
-                        }
-                        _ => None,
-                    })
-            })
-            .expect("increment/decrement value")
+    let site = |program: &MirProgram, name: &str, op: MirBinOp| {
+        program.functions.iter().find(|f| f.name.is_some_and(|n| parsed.interner.resolve(n) == name))
+            .and_then(|f| f.blocks.iter().flat_map(|b| &b.statements).find_map(|s| match &s.kind {
+                MirStatementKind::Assign { value, .. } if matches!(value.kind, MirValueKind::Binary { op: found, .. } if found == op) => Some((f.id, value.id, value.ty)),
+                _ => None,
+            })).expect("increment/decrement value")
     };
-    let (up_fn, up_id, up_ty) = site(&program, "x ↑");
-    let (down_fn, down_id, down_ty) = site(&program, "x ↓");
+    let (up_fn, up_id, up_ty) = site(&program, "step", MirBinOp::Add);
+    let (down_fn, down_id, down_ty) = site(&program, "step_down", MirBinOp::Sub);
     assert_ne!(up_fn, down_fn);
     assert_eq!(up_id, down_id, "the regression needs colliding function-local IDs");
     let seeds = FxHashMap::from_iter([(up_fn, FxHashSet::from_iter([up_id]))]);
     carriers::carry_flagged_intermediates(&seeds, &mut types, &mut program);
-    let (_, _, carried_ty) = site(&program, "x ↑");
-    let (_, after_down_id, after_down_ty) = site(&program, "x ↓");
+    let (_, _, carried_ty) = site(&program, "step", MirBinOp::Add);
+    let (_, after_down_id, after_down_ty) = site(&program, "step_down", MirBinOp::Sub);
     assert_ne!(carried_ty, up_ty);
     assert!(matches!(
         types.get(carried_ty.semantic_id()),
@@ -907,43 +897,111 @@ main {}
         MirLoweringOptions { kernel_lowering: KernelLowering::Device, ..MirLoweringOptions::default() },
     )
     .expect("device lowering");
-    for (text, expected_op) in [("x ↑", MirBinOp::Add), ("x ↓", MirBinOp::Sub)] {
-        let start = source.find(text).unwrap() as u32;
-        let end = start + text.len() as u32;
+    for (name, expected_op) in [("step", MirBinOp::Add), ("step_down", MirBinOp::Sub)] {
+        let (_, _, ty) = site(lowered.validated.program(), name, expected_op);
         assert!(
-            carried.iter().any(|id| index
-                .spans
-                .get(*id)
-                .is_some_and(|span| span.start == start && span.end == end)),
-            "missing carried {text}: {carried:?}"
-        );
-        assert!(spans.contains(&(start, end)));
-        let values = lowered
-            .validated
-            .program()
-            .functions
-            .iter()
-            .flat_map(|f| &f.blocks)
-            .flat_map(|b| &b.statements)
-            .filter_map(|stmt| match &stmt.kind {
-                MirStatementKind::Assign { value, .. }
-                    if value.span.start == start
-                        && value.span.end == end
-                        && matches!(value.kind, MirValueKind::Binary { op, .. } if op == expected_op) =>
-                {
-                    Some(value)
-                }
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        assert!(
-            values.iter().any(|v| matches!(
-                lowered.validated.validation().types.get(v.ty.semantic_id()),
+            matches!(
+                lowered.validated.validation().types.get(ty.semantic_id()),
                 Type::SizedNumeric(Primitive::Int, NumericWidth::I64)
-            )),
-            "{text}: {values:?}"
+            ),
+            "{name}"
         );
     }
+    // The callable seeds use HIR identities, even when all expression and statement spans
+    // have been erased after semantic analysis.
+    struct EraseSpans;
+    impl radix_hir::visit::HirVisitorMut for EraseSpans {
+        fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+            expr.span = Span::default();
+            radix_hir::visit::walk_expr_mut(self, expr);
+        }
+        fn visit_stmt_mut(&mut self, stmt: &mut HirStatement) {
+            stmt.span = Span::default();
+            radix_hir::visit::walk_stmt_mut(self, stmt);
+        }
+    }
+    let mut erased = hir.clone();
+    radix_hir::visit::HirVisitorMut::visit_program_mut(&mut EraseSpans, &mut erased);
+    let erased_view = AnalyzedModuleApplicationView { hir: &erased, ..view };
+    let erased_lowered = lower_analyzed_unit(erased_view, MirLoweringOptions::default()).expect("zero-span lowering");
+    let carrier_facts = |lowered: &LoweredMirUnit<'_>| {
+        lowered.validated.program().functions.iter().map(|f| {
+            let computations = f.blocks.iter().flat_map(|b| &b.statements).filter_map(|s| match &s.kind {
+                MirStatementKind::Assign { value, .. } if matches!(value.kind, MirValueKind::Binary { .. })
+                    && matches!(lowered.validated.validation().types.get(value.ty.semantic_id()), Type::SizedNumeric(Primitive::Int, NumericWidth::I64)) => Some(value.id),
+                _ => None,
+            }).collect::<Vec<_>>();
+            let checks = f.blocks.iter().flat_map(|b| &b.statements).filter(|s| matches!(&s.kind,
+                MirStatementKind::RuntimeCall { call, .. } if matches!(&call.intrinsic, radix_mir::MirIntrinsic::Convert(c) if c.store.is_some())
+            )).count();
+            (f.id, computations, checks)
+        }).collect::<Vec<_>>()
+    };
+    let wide = lowered
+        .validated
+        .program()
+        .functions
+        .iter()
+        .find(|f| {
+            f.name
+                .is_some_and(|n| parsed.interner.resolve(n) == "widen")
+        })
+        .expect("wide kernel");
+    assert!(wide.blocks.iter().flat_map(|b| &b.statements).any(|s| {
+        match &s.kind {
+            MirStatementKind::Assign { value, .. } => {
+                matches!(value.kind, MirValueKind::Binary { op: MirBinOp::Mul, .. })
+                    && matches!(
+                        lowered
+                            .validated
+                            .validation()
+                            .types
+                            .get(value.ty.semantic_id()),
+                        Type::SizedNumeric(Primitive::Int, NumericWidth::I64)
+                    )
+            }
+            _ => false,
+        }
+    }));
+    assert!(wide.blocks.iter().flat_map(|b| &b.statements).any(|s| matches!(&s.kind,
+        MirStatementKind::RuntimeCall { call, .. } if matches!(&call.intrinsic, radix_mir::MirIntrinsic::Convert(c) if c.store.is_some() && matches!(lowered.validated.validation().types.get(c.source_ty.semantic_id()), Type::SizedNumeric(Primitive::Int, NumericWidth::I64)))
+    )));
+    let original_facts = carrier_facts(&lowered);
+    assert!(
+        original_facts
+            .iter()
+            .any(|(_, computations, checks)| !computations.is_empty() && *checks > 0)
+    );
+    assert_eq!(original_facts, carrier_facts(&erased_lowered));
+    fn without_spans(mut program: MirProgram) -> MirProgram {
+        for function in &mut program.functions {
+            function.span = Span::default();
+            for param in &mut function.params {
+                param.span = Span::default();
+            }
+            for local in &mut function.locals {
+                local.span = Span::default();
+            }
+            for temp in &mut function.temps {
+                temp.span = Span::default();
+            }
+            for block in &mut function.blocks {
+                block.span = Span::default();
+                block.terminator.span = Span::default();
+                for stmt in &mut block.statements {
+                    stmt.span = Span::default();
+                    if let MirStatementKind::Assign { value, .. } = &mut stmt.kind {
+                        value.span = Span::default();
+                    }
+                }
+            }
+        }
+        program
+    }
+    assert_eq!(
+        without_spans(lowered.validated.program().clone()),
+        without_spans(erased_lowered.validated.program().clone())
+    );
 }
 
 #[test]
@@ -1130,4 +1188,112 @@ fn complex_tensor_reads_reach_validated_mir() {
             assert!(dump.contains("tensor_get"), "{dump}");
         });
     }
+}
+
+#[test]
+fn carried_fragment_composition_preserves_computations_and_checked_returns() {
+    let source = r#"
+@ kernel
+fn scale(i32 x) → i32 {
+    return x * 3
+}
+@ kernel
+@ public
+fn outer(i32 x) → i32 {
+    return scale(x)
+}
+main {}
+"#;
+    with_lowered_case_mode(source, "en", true, false, |validated| {
+        let program = validated.program();
+        let outer = program.functions.iter().find(|f| f.source.is_some() && f.blocks.iter().flat_map(|b| &b.statements).any(|s| matches!(&s.kind, MirStatementKind::Assign { value, .. } if matches!(value.kind, MirValueKind::Binary { op: MirBinOp::Mul, .. })))).expect("composed multiplication");
+        let statements = outer
+            .blocks
+            .iter()
+            .flat_map(|b| &b.statements)
+            .collect::<Vec<_>>();
+        assert!(statements.iter().any(|s| matches!(&s.kind, MirStatementKind::Assign { value, .. } if matches!(value.kind, MirValueKind::Binary { op: MirBinOp::Mul, .. }) && matches!(validated.validation().types.get(value.ty.semantic_id()), Type::SizedNumeric(Primitive::Int, NumericWidth::I64)))));
+        assert!(statements.iter().any(|s| matches!(&s.kind, MirStatementKind::RuntimeCall { call, .. } if matches!(&call.intrinsic, radix_mir::MirIntrinsic::Convert(c) if c.store.is_some()))));
+    });
+}
+
+#[test]
+fn carried_kernel_call_body_survives_composition() {
+    let source = r#"
+@ kernel
+@ public
+fn total(ti32[4] a) → i32 {
+    return reduce via sum from a at [i] thread lane let v {
+        return v * 3
+    }
+}
+@ kernel
+@ public
+fn caller(ti32[4] a) → i32 {
+    return total(a)
+}
+main {}
+"#;
+    with_lowered_case_mode(source, "en", true, false, |validated| {
+        let program = validated.program();
+        let functions_with_carrier = program
+            .functions
+            .iter()
+            .filter(|f| {
+                f.blocks
+                    .iter()
+                    .flat_map(|b| &b.statements)
+                    .any(|s| match &s.kind {
+                        MirStatementKind::Assign { value, .. }
+                            if matches!(value.kind, MirValueKind::Binary { op: MirBinOp::Mul, .. })
+                                && matches!(
+                                    validated.validation().types.get(value.ty.semantic_id()),
+                                    Type::SizedNumeric(Primitive::Int, NumericWidth::I64)
+                                ) =>
+                        {
+                            true
+                        }
+                        _ => false,
+                    })
+            })
+            .count();
+        assert!(
+            functions_with_carrier >= 2,
+            "launch and composed caller must both carry the multiplication: {functions_with_carrier}"
+        );
+    });
+}
+
+#[test]
+fn carried_generic_instance_keeps_template_value_seeds() {
+    let source = r#"
+@ kernel
+fn scaled<size N>(ti32[N] a) → i32 {
+    return reduce via sum from a at [i] thread lane let v { return v * 3 }
+}
+@ kernel
+@ public
+fn caller(ti32[4] a) → i32 { return scaled(a) }
+main {}
+"#;
+    with_lowered_case_mode(source, "en", true, false, |validated| {
+        assert!(
+            validated
+                .program()
+                .functions
+                .iter()
+                .flat_map(|f| &f.blocks)
+                .flat_map(|b| &b.statements)
+                .any(|s| match &s.kind {
+                    MirStatementKind::Assign { value, .. } =>
+                        matches!(value.kind, MirValueKind::Binary { op: MirBinOp::Mul, .. })
+                            && matches!(
+                                validated.validation().types.get(value.ty.semantic_id()),
+                                Type::SizedNumeric(Primitive::Int, NumericWidth::I64)
+                            ),
+                    _ => false,
+                }),
+            "specialized multiplication must use the carrier"
+        );
+    });
 }

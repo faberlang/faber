@@ -157,6 +157,10 @@ impl MirLowerer<'_> {
                     prelaunch: None,
                 },
             );
+            self.carried_seeds
+                .entry(def_id)
+                .or_default()
+                .insert(variant, parts.carried_seeds);
             self.push_function_with_synthetics(
                 MirFunction {
                     id: variant,
