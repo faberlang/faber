@@ -5545,8 +5545,8 @@ message = "range operand must be numeric"
 help = "use an integer or instant value that matches the range bounds"
 
 [diagnostics.E1236]
-message = "range step must be numeric"
-help = "use a numeric step, such as `step 2`"
+message = "range step must be an integer"
+help = "use an integer step, such as `step 2`"
 
 [diagnostics.E1237]
 message = "range step must be positive"

@@ -225,7 +225,12 @@ impl TypeChecker<'_> {
                     radix_diagnostics::DiagnosticId::SemanticRangeStepMustBeNumeric,
                 );
             }
-            if !self.is_numeric(step_ty) {
+            let resolved_step = self.resolve_inferred_type(step_ty);
+            if resolved_step != self.error_type
+                && !self.is_infer(resolved_step)
+                && !self.is_integer(resolved_step)
+                && !self.is_integer_param_type(resolved_step)
+            {
                 self.invalid_operand_types(
                     radix_diagnostics::DiagnosticId::SemanticRangeStepMustBeNumeric011,
                     step_expr.span,

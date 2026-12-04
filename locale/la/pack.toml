@@ -5229,8 +5229,8 @@ message = "operandus intervalli numericus esse debet"
 help = "adhibe valorem integrum aut `instans` qui finibus intervalli congruit"
 
 [diagnostics.E1236]
-message = "gradus intervalli numericus esse debet"
-help = "adhibe gradum numericum, ut `{per} 2`"
+message = "gradus intervalli integer esse debet"
+help = "adhibe gradum integrum, ut `{per} 2`"
 
 [diagnostics.E1237]
 message = "gradus intervalli positivus esse debet"

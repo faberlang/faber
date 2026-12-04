@@ -1,0 +1,16 @@
++++ toml
+embed = true
+term = "fractional-range-step"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt", "implied_range"]
+locale = "la"
+diagnostics = ["E1236"]
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    itera ante 3 per 1.5 sit i { nota i }
+}
