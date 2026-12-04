@@ -19,6 +19,7 @@ cranelift-module = "=0.136.2"
 cranelift-native = "=0.136.2"
 cranelift-object = "=0.136.2"
 radix-hir = { path = "../radix-hir" }
+radix-clif-shared = { path = "../radix-clif-shared" }
 radix-lexer = { path = "../radix-lexer" }
 radix-mir = { path = "../radix-mir" }
 radix-runtime-contract = { path = "../radix-runtime-contract" }

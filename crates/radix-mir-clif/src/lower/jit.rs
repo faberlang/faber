@@ -232,7 +232,7 @@ impl JitProgram {
     }
 }
 
-pub(crate) use radix_kir_clif::jit_libcall_symbols;
+pub(crate) use radix_clif_shared::jit_libcall_symbols;
 
 /// Compile prepared MIR into a finalized image for the running host, without invoking its entry.
 ///

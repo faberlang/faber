@@ -30,11 +30,11 @@ use radix_lexer::{Interner, Symbol};
 use radix_mir::{MirFunctionId, MirLocalId, ValidatedMir};
 use radix_types::TypeTable;
 
-pub use radix_kir_clif::abi;
+pub use radix_clif_shared::abi;
 // `matmul` is re-exported for the macOS class printers; the Linux build sees it unused.
 #[allow(unused_imports)]
-pub(crate) use radix_kir_clif::matmul;
-pub use radix_kir_clif::{
+pub(crate) use radix_clif_shared::matmul;
+pub use radix_clif_shared::{
     CellCodec, ChunkEntry, GatherSite, LaneKernelJit, define_error, descriptor_flags, host_isa,
     jit_libcall_symbols, libm_symbols,
 };

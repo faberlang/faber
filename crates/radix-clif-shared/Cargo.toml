@@ -1,0 +1,16 @@
+[package]
+name = "radix-clif-shared"
+version = "0.84.0"
+edition = "2024"
+description = "Shared Cranelift lane ABI and JIT support"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+cranelift-codegen = { version = "=0.136.2", default-features = false, features = ["std", "unwind", "host-arch"] }
+cranelift-jit = "=0.136.2"
+cranelift-module = "=0.136.2"
+cranelift-native = "=0.136.2"
+
+[lints]
+workspace = true

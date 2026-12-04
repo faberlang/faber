@@ -1,0 +1,14 @@
+subtract_self_expect = false
+companion_convention = false
+exclude_path_suffixes = []
+
+[budgets]
+unwrap = 0
+expect = 0
+panic = 0
+unreachable = 0
+todo = 0
+unimplemented = 0
+let_underscore = 0
+inline_test_modules = 0
+test_attr_in_production = 0

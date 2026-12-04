@@ -6,6 +6,7 @@ members = [
     "crates/faber-leaf",
     "crates/radix",
     "crates/radix-module",
+    "crates/radix-clif-shared",
     "crates/radix-codegen-shared",
     "crates/radix-hir-c",
     "crates/radix-hir-faber",

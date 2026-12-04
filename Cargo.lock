@@ -1309,6 +1309,16 @@ name = "radix-abi"
 version = "0.84.0"
 
 [[package]]
+name = "radix-clif-shared"
+version = "0.84.0"
+dependencies = [
+ "cranelift-codegen",
+ "cranelift-jit",
+ "cranelift-module",
+ "cranelift-native",
+]
+
+[[package]]
 name = "radix-codegen-shared"
 version = "0.84.0"
 dependencies = [
@@ -1439,6 +1449,7 @@ dependencies = [
  "cranelift-native",
  "cranelift-object",
  "handroll",
+ "radix-clif-shared",
  "radix-hir",
  "radix-lexer",
  "radix-mir",
