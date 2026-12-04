@@ -92,7 +92,7 @@ fn copied_list_variable_index_execute_clif_jit() {
 /// Runs `fixture` through the linked CLIF JIT in a child process and returns
 /// the program's stdout, keeping the JIT image out of the test binary's own
 /// stdout.
-fn fixture_execute_clif_jit(child_env: &str, test_name: &str, fixture: &str) -> String {
+pub(super) fn fixture_execute_clif_jit(child_env: &str, test_name: &str, fixture: &str) -> String {
     let (source, _) = fixture.split_once("\n+++ text stdout\n").unwrap();
     if std::env::var_os(child_env).is_some() {
         use std::io::Write;

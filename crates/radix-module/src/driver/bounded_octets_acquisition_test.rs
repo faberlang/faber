@@ -22,8 +22,8 @@ const CASE: &str = r#"main {
         moved.append(4)
         print copied.length()
         print moved.length()
-        print copied[1]
-        print moved[1]
+        print copied[1] ↦ u8
+        print moved[1] ↦ u8
     }
     catch err {
         print "unexpected capacity error"
