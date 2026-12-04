@@ -4033,6 +4033,9 @@ mod ref_param_arg_test;
 mod return_shape_test;
 
 #[cfg(test)]
+#[path = "lower/host_lane_test.rs"]
+mod host_lane_test;
+#[cfg(test)]
 #[path = "lower/range_lockstep_pipeline_test.rs"]
 mod range_lockstep_pipeline_test;
 

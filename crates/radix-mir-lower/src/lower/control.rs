@@ -44,6 +44,7 @@ mod collection_loop;
 mod conditional;
 mod error_boundary;
 mod grouped_reduction;
+mod host_lane;
 pub(in crate::lower) use grouped_reduction::finalize_filum_group_dimensions;
 mod range_loop;
 mod reduction;
@@ -710,6 +711,11 @@ impl FunctionBuilder<'_> {
             self.errors
                 .push(MirError::not_yet(expr.span, "itera expression with non-vacuum result"));
             return None;
+        }
+        if !self.is_device_lowering()
+            && let Some(result) = self.try_lower_host_lane(expr)
+        {
+            return result;
         }
         let (guard_prelude_len, guard, filter) = loop_guards(expr);
         match mode {

@@ -1,0 +1,265 @@
+//! Extraction of the conservative host lane subset.
+
+use super::*;
+use radix_codegen_shared::host_lane::{HostLanePlan, host_lane_plan};
+use radix_mir::{MirHostLaneCaptureMode, MirHostLaneLaunch};
+
+impl FunctionBuilder<'_> {
+    /// Return `None` before emitting anything when this loop needs ordinary lowering.
+    pub(super) fn try_lower_host_lane(&mut self, expr: &HirExpression) -> Option<Option<MirOperand>> {
+        let HirExpressionKind::For {
+            coordinates,
+            filum: Some(filum),
+            binding,
+            binding_name,
+            binding_ty: Some(element),
+            iter,
+            body,
+            guard_prelude_len: 0,
+            ..
+        } = &expr.kind
+        else {
+            return None;
+        };
+        if filum.mode != radix_hir::HirFilumMode::Lane {
+            return None;
+        }
+        let HostLanePlan::Parallel { written_root, min_parallel_lanes } =
+            host_lane_plan(expr, self.types, self.context.interner?)
+        else {
+            return None;
+        };
+        // Projected and computed sources keep ordinary lowering until their
+        // reference capture and evaluation ordering are supported.
+        let HirExpressionKind::Path(source) = iter.kind else {
+            return None;
+        };
+        let source_ty = iter.ty?;
+        if !matches!(self.normalized_type(source_ty), Type::Array(inner) if inner == element) {
+            return None;
+        }
+        let source_binding = *self.bindings.get(&source)?;
+        // Shared cells and closure environments are projected places, which the
+        // launch ABI deliberately refuses even when a local binding also exists.
+        if self.closures.captured_bindings.contains_key(&source) {
+            return None;
+        }
+        let source_name = self
+            .storage
+            .locals
+            .iter()
+            .find(|l| l.id == source_binding.local)?
+            .name?;
+        let [(coordinate, coordinate_name)] = coordinates.as_slice() else {
+            return None;
+        };
+        let mut excluded = FxHashSet::default();
+        excluded.insert(*binding);
+        excluded.insert(*coordinate);
+        excluded.insert(source);
+        let captures = self.collect_block_captures(excluded, body);
+        // The launch snapshots shared captures. An alias of the written root could
+        // otherwise observe a stale collection on a later lane. Until storage
+        // disjointness is known, only the implicit per-lane source read is safe.
+        struct ReadsSource {
+            source: DefId,
+            found: bool,
+        }
+        impl HirVisitor for ReadsSource {
+            fn visit_expr(&mut self, expression: &HirExpression) {
+                if matches!(expression.kind, HirExpressionKind::Path(id) if id == self.source) {
+                    self.found = true;
+                }
+                radix_hir::visit::walk_expr(self, expression);
+            }
+        }
+        if source != written_root {
+            let mut reads = ReadsSource { source, found: false };
+            reads.visit_block(body);
+            if reads.found {
+                return None;
+            }
+        }
+        if captures.iter().any(|capture| {
+            capture.source != written_root
+                && matches!(
+                    self.normalized_type(capture.ty.semantic_id()),
+                    Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. } | Type::Tensor(..)
+                )
+        }) {
+            return None;
+        }
+        if captures
+            .iter()
+            .any(|c| c.mode == MirCaptureMode::Shared || !c.source_place.projections.is_empty())
+        {
+            return None;
+        }
+        if source != written_root && !captures.iter().any(|c| c.source == written_root) {
+            return None;
+        }
+        self.lower_host_lane_list(
+            expr,
+            iter,
+            body,
+            *binding,
+            *binding_name,
+            *element,
+            *coordinate,
+            *coordinate_name,
+            source,
+            source_name,
+            source_binding,
+            written_root,
+            min_parallel_lanes,
+            &captures,
+        )
+    }
+
+    fn lower_host_lane_list(
+        &mut self,
+        expr: &HirExpression,
+        iter: &HirExpression,
+        body: &HirBlock,
+        binding: DefId,
+        binding_name: Symbol,
+        element: TypeId,
+        coordinate: DefId,
+        coordinate_name: Symbol,
+        source: DefId,
+        source_name: Symbol,
+        source_binding: LocalBinding,
+        written_root: DefId,
+        min_parallel_lanes: u64,
+        captures: &[MirClosureCapture],
+    ) -> Option<Option<MirOperand>> {
+        #[expect(clippy::cast_possible_truncation, reason = "synthetic function IDs are u32")]
+        let id = MirFunctionId(self.signature.parent_function_id.0 + 1 + self.synthetics.functions.len() as u32);
+        let mut nested =
+            FunctionBuilder::for_function(self.types, None, Self::clone_context(&self.context), id, None, None);
+        let integer = self.types.primitive(Primitive::Int);
+        let vacuum = MirType::semantic(self.types.primitive(Primitive::Void));
+        nested.add_param(coordinate, coordinate_name, integer, HirParamMode::Owned, expr.span);
+        let source_written = source == written_root;
+        nested.add_param(
+            source,
+            source_name,
+            source_binding.ty.semantic_id(),
+            if source_written {
+                HirParamMode::Mut
+            } else {
+                HirParamMode::Ref
+            },
+            expr.span,
+        );
+        let source_local = nested.storage.params.last()?.local;
+        let mut modes = vec![if source_written {
+            MirHostLaneCaptureMode::MutRef
+        } else {
+            MirHostLaneCaptureMode::Ref
+        }];
+        for capture in captures {
+            let write = capture.source == written_root;
+            nested.add_param(
+                capture.source,
+                capture.name,
+                capture.ty.semantic_id(),
+                if write { HirParamMode::Mut } else { HirParamMode::Ref },
+                expr.span,
+            );
+            modes.push(if write {
+                MirHostLaneCaptureMode::MutRef
+            } else {
+                MirHostLaneCaptureMode::Ref
+            });
+        }
+        let local = nested.next_local_id();
+        let element_ty = MirType::semantic(element);
+        nested.storage.locals.push(MirLocalDecl {
+            id: local,
+            name: Some(binding_name),
+            ty: element_ty,
+            mutable: true,
+            span: expr.span,
+        });
+        nested
+            .bindings
+            .insert(binding, LocalBinding { local, ty: element_ty });
+        let entry = nested.fresh_block(expr.span);
+        nested.switch_to(entry);
+        nested.materialize_referenced_top_level_consts(body);
+        let mut place = MirPlace::local(source_local);
+        place
+            .projections
+            .push(MirProjection::Index(MirOperand::Place(MirPlace::local(
+                nested.bindings.get(&coordinate)?.local,
+            ))));
+        nested.assign(MirPlace::local(local), MirOperand::Place(place), element_ty, expr.span);
+        nested.visit_block(body);
+        nested.terminate_open_current(MirTerminatorKind::Return(None), body.span);
+        let blocks = nested.finish_blocks();
+        let synthetics = nested.take_synthetic_functions();
+        let environments = nested.take_closure_environments();
+        let metadata = nested.take_device_function_metadata();
+        // No parent MIR has been emitted yet. If the helper cannot lower a shape
+        // admitted by the structural planner, keep the original loop instead.
+        if !nested.errors.is_empty()
+            || nested
+                .storage
+                .locals
+                .iter()
+                .any(|local| type_contains_param(self.types, local.ty.semantic_id()))
+            || nested
+                .temps
+                .iter()
+                .any(|temp| type_contains_param(self.types, temp.ty.semantic_id()))
+            || synthetics
+                .iter()
+                .any(|function| crate::lower::monomorphize::function_contains_param(self.types, function))
+        {
+            return None;
+        }
+        self.synthetics.functions.push(MirFunction {
+            id,
+            source: None,
+            name: None,
+            params: nested.storage.params,
+            locals: nested.storage.locals,
+            temps: nested.temps,
+            blocks,
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: expr.span,
+        });
+        self.synthetics.functions.extend(synthetics);
+        self.closures.environments.extend(environments);
+        self.synthetics.device_metadata.extend(metadata);
+        let Some(source_value) = self.lower_expr_value(iter) else {
+            return Some(None);
+        };
+        let source_place = self.materialize_operand_place(source_value, source_binding.ty, iter.span);
+        let extent = self.runtime_call_value(
+            MirIntrinsic::Collection(MirCollectionOp::Length),
+            vec![MirOperand::Place(source_place.clone())],
+            MirType::semantic(integer),
+            iter.span,
+        );
+        let mut args = vec![extent, MirOperand::Place(source_place)];
+        args.extend(
+            captures
+                .iter()
+                .map(|c| MirOperand::Place(c.source_place.clone())),
+        );
+        self.runtime_call_to_place(
+            None,
+            MirIntrinsic::HostLaneLaunch(MirHostLaneLaunch { body: id, captures: modes, min_parallel_lanes }),
+            args,
+            vacuum,
+            expr.span,
+        );
+        Some(Some(MirOperand::Constant(MirConstant::Unit)))
+    }
+}

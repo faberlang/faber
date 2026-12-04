@@ -1,0 +1,61 @@
+//! Host lane extraction through the analyzed source pipeline.
+
+use super::range_lockstep_pipeline_test::with_lowered_case_mode_and_interner;
+use super::*;
+
+#[test]
+fn host_lane_list_map_extracts_body_and_refused_loop_stays_sequential() {
+    let source = include_str!("../../../../corpus/reference/concept/host-lane-launch/list-map.fab");
+    let body = source
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("\n+++ ")
+        .unwrap()
+        .0;
+    with_lowered_case_mode_and_interner(body, "en", false, true, |validated, interner| {
+        radix_mir_clif::emit_object(validated, interner).expect("CLIF emits extracted host lanes");
+        let program = validated.program();
+        let launches: Vec<_> = program
+            .functions
+            .iter()
+            .flat_map(|f| &f.blocks)
+            .flat_map(|b| &b.statements)
+            .filter_map(|s| match &s.kind {
+                MirStatementKind::RuntimeCall { call, .. } => match &call.intrinsic {
+                    MirIntrinsic::HostLaneLaunch(launch) => Some((launch, call)),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        assert_eq!(launches.len(), 4, "{}", dump_program(program));
+        use radix_mir::MirHostLaneCaptureMode::{MutRef, Ref};
+        let expected = [
+            vec![Ref, MutRef],
+            vec![Ref, MutRef, Ref],
+            vec![Ref, Ref, MutRef],
+            vec![MutRef],
+        ];
+        assert_eq!(launches[2].0.min_parallel_lanes, 2);
+        for ((launch, call), modes) in launches.iter().zip(expected) {
+            assert_eq!(launch.captures, modes);
+            assert_eq!(call.args.len(), modes.len() + 1);
+            let function = program
+                .functions
+                .iter()
+                .find(|f| f.id == launch.body)
+                .unwrap();
+            assert_eq!(function.params.len(), call.args.len());
+            assert_eq!(function.params[0].mode, MirParamMode::Owned);
+            for (param, mode) in function.params[1..].iter().zip(modes) {
+                assert_eq!(param.mode, mode.parameter_mode());
+            }
+        }
+        let dump = dump_program(program);
+        assert!(
+            dump.contains("runtime convert"),
+            "refused arithmetic keeps ordinary lowering: {dump}"
+        );
+    });
+}

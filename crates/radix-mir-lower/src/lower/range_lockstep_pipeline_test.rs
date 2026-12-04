@@ -13,12 +13,12 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 /// Lower one behavior case body through parse, semantic analysis, MIR lowering,
 /// and MIR validation, then hand the validated program to `inspect`. Requires an
 /// analysis success and no lowering errors.
-fn with_lowered_case_mode<R>(
+pub(super) fn with_lowered_case_mode_and_interner<R>(
     source: &str,
     locale: &str,
     device: bool,
     check_capability: bool,
-    inspect: impl FnOnce(&ValidatedMir<'_>) -> R,
+    inspect: impl FnOnce(&ValidatedMir<'_>, &Interner) -> R,
 ) -> R {
     let pack = LocalePack::from_toml_path(workspace_locale_pack_path(locale)).expect("locale pack");
     let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
@@ -76,7 +76,17 @@ fn with_lowered_case_mode<R>(
         !check_capability || matches!(capability, radix_types::vocabulary::Lowerability::Capable),
         "CLIF capability: {capability:?}"
     );
-    inspect(&lowered.validated)
+    inspect(&lowered.validated, &parsed.interner)
+}
+
+fn with_lowered_case_mode<R>(
+    source: &str,
+    locale: &str,
+    device: bool,
+    check_capability: bool,
+    inspect: impl FnOnce(&ValidatedMir<'_>) -> R,
+) -> R {
+    with_lowered_case_mode_and_interner(source, locale, device, check_capability, |validated, _| inspect(validated))
 }
 
 fn with_lowered_case_capability<R>(
