@@ -700,3 +700,10 @@ pub use edge::{decode_tensor_edge_policies, encode_tensor_edge_policies};
 #[cfg(test)]
 #[path = "sexp_edge_test.rs"]
 mod edge_test;
+
+mod hir_body;
+pub use hir_body::{decode_hir_block, encode_hir_block};
+
+#[cfg(test)]
+#[path = "sexp_body_test.rs"]
+mod body_test;
