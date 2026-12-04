@@ -2015,6 +2015,13 @@ pub enum MirVectorOp {
     Ldexp,
     /// Lane-wise fused multiply-add `a.fma(b, c)` over three equal-width float vectors.
     Fma,
+    /// Four-lane byte dot product with independently signed operands, yielding i32.
+    IntDot {
+        /// Interpret the left operand lanes as signed bytes.
+        a_signed: bool,
+        /// Interpret the right operand lanes as signed bytes.
+        b_signed: bool,
+    },
 }
 
 impl MirVectorOp {
@@ -2033,6 +2040,7 @@ impl MirVectorOp {
             Self::Elementwise { .. }
             | Self::ElementwiseScalar { .. }
             | Self::Dot
+            | Self::IntDot { .. }
             | Self::Cross
             | Self::Ldexp => 2,
             Self::Select | Self::Fma => 3,
@@ -2049,6 +2057,7 @@ impl MirVectorOp {
             Self::Not => "not",
             Self::Select => "select",
             Self::Dot => "dot",
+            Self::IntDot { .. } => "dot4",
             Self::Cross => "cross",
             Self::Norm => "norm",
             Self::Count => "count",
@@ -2064,7 +2073,10 @@ impl MirVectorOp {
     /// `true` when the result is a vector rather than the element scalar.
     #[must_use]
     pub fn returns_vector(&self) -> bool {
-        !matches!(self, Self::Dot | Self::Norm | Self::Count)
+        !matches!(
+            self,
+            Self::Dot | Self::IntDot { .. } | Self::Norm | Self::Count
+        )
     }
 }
 

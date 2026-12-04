@@ -1083,3 +1083,61 @@ fn fma_checks_its_arity_and_expands_three_distinct_operands() {
     assert_eq!(fma_calls, 3);
     assert!(ValidatedMir::new(program(valid), MirValidationContext::new(&fixture.types)).is_ok());
 }
+
+#[test]
+fn int_dot_widens_mixed_bytes_and_rejects_other_widths() {
+    let mut types = TypeTable::new();
+    let i8_ty = types.sized_numeric(Primitive::Int, NumericWidth::I8);
+    let u8_ty = types.sized_numeric(Primitive::Int, NumericWidth::U8);
+    let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let width = types.intern_index(IndexExpr::Literal(4));
+    let left = types.vector_with_width(i8_ty, width);
+    let right = types.vector_with_width(u8_ty, width);
+    let fixture = Fixture {
+        types,
+        vector: MirType::semantic(left),
+        scalar: MirType::semantic(i32_ty),
+    };
+    let op = MirVectorOp::IntDot {
+        a_signed: true,
+        b_signed: false,
+    };
+    let mut function = function_for(&fixture, &op);
+    function.params[1].ty = MirType::semantic(right);
+    assert!(expand(&fixture, &mut function).is_empty());
+    assert_eq!(binaries(&function, MirBinOp::Mul), 4);
+    assert_eq!(binaries(&function, MirBinOp::Add), 3);
+    let conversions: Vec<_> = all_statements(&function)
+        .filter_map(|statement| match &statement.kind {
+            MirStatementKind::RuntimeCall {
+                call:
+                    MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Convert(c),
+                        ..
+                    },
+                ..
+            } => Some(c),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(conversions.len(), 8);
+    for pair in conversions.chunks_exact(2) {
+        assert_eq!(pair[0].source_ty, MirType::semantic(i8_ty));
+        assert_eq!(pair[1].source_ty, MirType::semantic(u8_ty));
+        assert_eq!(pair[0].target_ty, fixture.scalar);
+        assert_eq!(pair[1].target_ty, fixture.scalar);
+    }
+    let mut mismatched = function_for(&fixture, &op);
+    assert_eq!(
+        expand(&fixture, &mut mismatched),
+        vec![VECTOR_OP_OPERAND_UNRESOLVED]
+    );
+    assert!(has_vector_op(&mismatched));
+    let wrong = self::fixture(3);
+    let mut function = function_for(&wrong, &op);
+    assert_eq!(
+        expand(&wrong, &mut function),
+        vec![VECTOR_OP_WIDTH_UNSUPPORTED]
+    );
+    assert!(has_vector_op(&function));
+}

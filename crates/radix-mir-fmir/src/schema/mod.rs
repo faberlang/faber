@@ -142,7 +142,8 @@ mod host_execution_project_test;
 // Version 29 adds the internal `MirIntrinsic::TensorPermute` axis-permutation carrier.
 // Version 30 records authored page-block widths in the type table snapshot.
 // Version 31 adds character-indexed text search to the MIR collection vocabulary.
-pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 31;
+// Version 32 adds the serialized MirVectorOp::IntDot variant.
+pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 32;
 
 /// The accepted artifact ABI/schema version of the `DeviceArtifact` packet:
 /// the exact-match admission set for an artifact's declared `abi_version`.

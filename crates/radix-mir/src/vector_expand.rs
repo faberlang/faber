@@ -41,7 +41,8 @@ use crate::{
 use radix_hir::HirStoreSite;
 use radix_lexer::Span;
 use radix_types::{
-    MirCollectionOp, MirComplexOp, MirMathFunction, Primitive, Type, TypeId, TypeTable,
+    MirCollectionOp, MirComplexOp, MirMathFunction, NumericWidth, Primitive, Type, TypeId,
+    TypeTable,
 };
 
 /// Issue code for a receiver that is not a vector of evaluable width `1..=4`, or for
@@ -256,6 +257,42 @@ fn expand_site(
     }
     let receiver_ty = receiver_ty.ok_or_else(|| unresolved(site))?;
     let shape = resolve_shape(types, site, receiver_ty)?;
+    if matches!(site.op, MirVectorOp::IntDot { .. }) && shape.width != 4 {
+        return Err(site_error(
+            site,
+            VECTOR_OP_WIDTH_UNSUPPORTED,
+            "vector dot4 requires width 4",
+        ));
+    }
+    if let MirVectorOp::IntDot { a_signed, b_signed } = site.op {
+        for (ty, signed) in operand_tys.iter().zip([a_signed, b_signed]) {
+            let Type::Vector(element, width) = unalias(types, ty.semantic_id()) else {
+                return Err(unresolved(site));
+            };
+            if literal_vector_width(*width, types) != Some(4) {
+                return Err(site_error(
+                    site,
+                    VECTOR_OP_WIDTH_UNSUPPORTED,
+                    "vector dot4 requires width 4",
+                ));
+            }
+            let expected = if signed {
+                NumericWidth::I8
+            } else {
+                NumericWidth::U8
+            };
+            if !matches!(unalias(types, *element), Type::SizedNumeric(Primitive::Int, actual) if *actual == expected)
+            {
+                return Err(unresolved(site));
+            }
+        }
+        if !matches!(
+            unalias(types, site.return_ty.semantic_id()),
+            Type::SizedNumeric(Primitive::Int, NumericWidth::I32)
+        ) {
+            return Err(unresolved(site));
+        }
+    }
     if matches!(site.op, MirVectorOp::Cross) && shape.width != 3 {
         return Err(site_error(
             site,
@@ -398,6 +435,16 @@ fn expand_site(
             select(&mut function.blocks, head, &places, &split);
             return Ok(Expansion::Split);
         }
+        MirVectorOp::IntDot { .. } => int_dot(
+            &mut head,
+            lhs,
+            rhs,
+            [
+                lane_ty(types, operand_tys[0]),
+                lane_ty(types, operand_tys[1]),
+            ],
+            site.return_ty,
+        ),
         MirVectorOp::Dot => dot(&mut head, lhs, rhs, shape.width, shape.element),
         MirVectorOp::Cross => cross(&mut head, lhs, rhs, shape.element, site.return_ty),
         MirVectorOp::Norm => norm_lanes(&mut head, lhs, shape.width, shape.element),
@@ -947,6 +994,26 @@ fn dot(
         .unwrap_or(MirOperand::Constant(MirConstant::Float(0.0)));
     for product in products {
         sum = b.product_binary(ProductOp::Add, sum, product, element);
+    }
+    sum
+}
+
+/// Widen each byte according to its source type before multiplying and accumulating.
+fn int_dot(
+    b: &mut Lanes<'_>,
+    lhs: &MirPlace,
+    rhs: &MirPlace,
+    source: [MirType; 2],
+    result: MirType,
+) -> MirOperand {
+    let a = b.lane_convert(lane(lhs, 0), source[0], result, None);
+    let c = b.lane_convert(lane(rhs, 0), source[1], result, None);
+    let mut sum = b.binary(MirBinOp::Mul, a, c, result);
+    for i in 1..4 {
+        let a = b.lane_convert(lane(lhs, i), source[0], result, None);
+        let c = b.lane_convert(lane(rhs, i), source[1], result, None);
+        let product = b.binary(MirBinOp::Mul, a, c, result);
+        sum = b.binary(MirBinOp::Add, sum, product, result);
     }
     sum
 }
