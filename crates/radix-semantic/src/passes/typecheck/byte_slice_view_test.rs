@@ -217,6 +217,12 @@ fn tensor_slice_view_refuses_lowering_on_host_and_rust() {
             }),
             "{target:?}: {found:?}"
         );
+        assert!(
+            !found
+                .iter()
+                .any(|d| d.1 == Some(DiagnosticId::SemanticArgumentTypeMismatch)),
+            "{target:?}: {found:?}"
+        );
     }
 }
 
@@ -248,5 +254,20 @@ fn tensor_slice_view_refuses_runtime_and_missing_sizes_before_lowering() {
                 "{target:?}: {found:?}"
             );
         }
+    }
+}
+
+#[test]
+fn tensor_window_offset_must_be_integer_on_both_targets() {
+    let source =
+        "fn window(tf32[4, 2] raw) → void {\n    print raw.slice<size 2>(\"bad\")\n}\nmain {}\n";
+    for target in [radix_target::Target::MirClif, radix_target::Target::HirRust] {
+        let found = analyzed_on(target, source);
+        assert!(
+            found
+                .iter()
+                .any(|d| d.1 == Some(DiagnosticId::SemanticArgumentTypeMismatch)),
+            "{target:?}: {found:?}"
+        );
     }
 }

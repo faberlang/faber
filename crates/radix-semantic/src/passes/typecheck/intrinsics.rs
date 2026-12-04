@@ -1104,7 +1104,16 @@ pub(super) fn check_intrinsic_method_call(
         ));
     }
     if matches!(entry.mir_kind, IntrinsicMirKind::TensorSliceView) {
-        checker.typecheck_call_arg_exprs(args);
+        // Validate the offset even while the view itself is refused by lowering.
+        // Merely visiting the argument misses the intrinsic's integer contract.
+        let number = checker.number_type();
+        let params = vec![ParamType {
+            ty: number,
+            mode: SemanticParamMode::Owned,
+            optional: false,
+            sponte: false,
+        }];
+        checker.check_known_method_args(args, params, checker.error_type, span);
         if let Some(size_arg) = explicit_type_args.first().copied() {
             if let Some(size) = checker.explicit_size_witness_index(size_arg) {
                 if !matches!(
