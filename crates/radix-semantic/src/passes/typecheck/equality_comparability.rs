@@ -5,7 +5,8 @@ use super::*;
 
 impl TypeChecker<'_> {
     /// Report whether a known non-comparable type is reachable, and its field name
-    /// when it has one. Cycles, unresolved and unknown forms are admitted.
+    /// when it has one. Cycles, unresolved and unknown forms are admitted; an
+    /// exhausted walk budget fails closed as non-comparable.
     ///
     /// Variants are visited in definition-id order rather than declaration order.
     pub(super) fn equality_non_comparable_field(&mut self, ty: TypeId) -> (bool, Option<Symbol>) {
@@ -19,20 +20,29 @@ impl TypeChecker<'_> {
         seen: &mut FxHashSet<TypeId>,
     ) -> (bool, Option<Symbol>) {
         let ty = self.resolve_inferred_type(ty);
-        // Recursive applications can grow their witnesses indefinitely. Keep a separate
-        // overall bound as a stack guard, without charging ordinary wrappers against
-        // the tighter application budget.
-        if seen.len() >= 256
+        // A node already on the walk is a cycle and admits, and it is decided
+        // even at the budget boundary: checking the budget first would reject
+        // a recursive type revisited on a path that already holds 256 nodes or
+        // 128 applications. Recursive applications can grow their witnesses
+        // indefinitely, so keep a separate overall bound as a stack guard,
+        // without charging ordinary wrappers against the tighter application
+        // budget. An exhausted budget leaves comparability undecided, so it
+        // fails closed (reported non-comparable) instead of silently
+        // admitting.
+        if seen.contains(&ty) {
+            return (false, None);
+        }
+        let budget_exhausted = seen.len() >= 256
             || (matches!(self.types.get(ty), Type::Applied(_, _))
                 && seen
                     .iter()
                     .filter(|id| matches!(self.types.get(**id), Type::Applied(_, _)))
                     .count()
-                    >= 128)
-            || !seen.insert(ty)
-        {
-            return (false, None);
+                    >= 128);
+        if budget_exhausted {
+            return (true, None);
         }
+        seen.insert(ty);
         let result = self.equality_field_walk_inner(ty, seen);
         seen.remove(&ty);
         result

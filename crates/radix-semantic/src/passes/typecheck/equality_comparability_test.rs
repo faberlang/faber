@@ -199,3 +199,147 @@ fn equality_comparability_walks_deep_collection_fields() {
     assert_eq!(checker.equality_non_comparable_field(bad), (true, None));
     assert_eq!(checker.equality_non_comparable_field(good), (false, None));
 }
+
+#[test]
+fn equality_comparability_node_budget_exhaustion_fails_closed() {
+    // 300 wrappers exhaust the 256-node walk budget before the comparable
+    // `int` leaf is reached: comparability is undecided, so the walk reports
+    // non-comparable instead of silently admitting structural equality.
+    let mut types = TypeTable::new();
+    let int = types.primitive(Primitive::Int);
+    let mut deep = int;
+    for _ in 0..300 {
+        deep = types.array(deep);
+    }
+    let shallow = types.array(int);
+    let resolver = Resolver::new();
+    let interner = Interner::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
+    assert_eq!(checker.equality_non_comparable_field(deep), (true, None));
+    assert_eq!(
+        checker.equality_non_comparable_field(shallow),
+        (false, None)
+    );
+}
+
+#[test]
+fn equality_comparability_application_budget_exhaustion_fails_closed() {
+    use radix_types::AppliedArg;
+    let mut types = TypeTable::new();
+    let int = types.primitive(Primitive::Int);
+    let mut deep = int;
+    for _ in 0..200 {
+        deep = types.intern(Type::Applied(deep, vec![AppliedArg::Type(int)]));
+    }
+    let resolver = Resolver::new();
+    let interner = Interner::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
+    assert_eq!(checker.equality_non_comparable_field(deep), (true, None));
+}
+
+#[test]
+fn equality_comparability_cycle_admits_below_budget() {
+    // A recursive variant whose cycle is comparable admits (false), which is
+    // the behaviour budget exhaustion no longer shares: a cycle is decided,
+    // an exhausted budget is not.
+    let mut types = TypeTable::new();
+    let enum_id = DefId(80);
+    let variant_id = DefId(81);
+    let union = types.intern(Type::Enum(enum_id));
+    let int = types.primitive(Primitive::Int);
+    let mut interner = Interner::new();
+    let next = interner.intern("next");
+    let depth = interner.intern("depth");
+    let resolver = Resolver::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
+    checker.variant_parent.insert(variant_id, enum_id);
+    checker.variant_fields.insert(variant_id, vec![union, int]);
+    checker
+        .variant_field_names
+        .insert(variant_id, vec![next, depth]);
+    assert_eq!(checker.equality_non_comparable_field(union), (false, None));
+}
+
+#[test]
+fn equality_comparability_cycle_at_node_budget_boundary_admits() {
+    // 255 array wrappers over a recursive union: the walk revisits the union
+    // with the path already holding 256 nodes. A cycle is decided, so the
+    // revisit must admit before the exhausted node budget fails closed; the
+    // order in `equality_field_walk` is what this pins.
+    let mut types = TypeTable::new();
+    let enum_id = DefId(90);
+    let variant_id = DefId(91);
+    let union = types.intern(Type::Enum(enum_id));
+    let int = types.primitive(Primitive::Int);
+    let mut chain = union;
+    for _ in 0..255 {
+        chain = types.array(chain);
+    }
+    let mut interner = Interner::new();
+    let next = interner.intern("next");
+    let depth = interner.intern("depth");
+    let resolver = Resolver::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
+    checker.variant_parent.insert(variant_id, enum_id);
+    checker.variant_fields.insert(variant_id, vec![chain, int]);
+    checker
+        .variant_field_names
+        .insert(variant_id, vec![next, depth]);
+    assert_eq!(checker.equality_non_comparable_field(union), (false, None));
+}
+
+#[test]
+fn equality_comparability_cycle_at_application_budget_boundary_admits() {
+    use radix_types::AppliedArg;
+    // A 128-long cycle of distinct applied nominals: the walk revisits the
+    // first applied node with 128 applied nodes already on the path, so the
+    // cycle must admit before the exhausted application budget fails closed.
+    let mut types = TypeTable::new();
+    let int = types.primitive(Primitive::Int);
+    let mut interner = Interner::new();
+    let next = interner.intern("next");
+    let resolver = Resolver::new();
+    let cycle_len = 128;
+    let owners: Vec<_> = (0..cycle_len)
+        .map(|index| DefId(100 + index as u32))
+        .collect();
+    let mut bases = Vec::with_capacity(cycle_len);
+    for owner in &owners {
+        bases.push(types.intern(Type::Struct(*owner)));
+    }
+    let mut applied = Vec::with_capacity(cycle_len);
+    for index in 0..cycle_len {
+        applied.push(types.intern(Type::Applied(
+            bases[(index + 1) % cycle_len],
+            vec![AppliedArg::Type(int)],
+        )));
+    }
+    let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
+    for (index, owner) in owners.iter().enumerate() {
+        checker.struct_field_order.insert(*owner, vec![next]);
+        let mut fields = FxHashMap::default();
+        fields.insert(
+            next,
+            StructFieldInfo {
+                ty: applied[index],
+                optional: false,
+                required: true,
+                span: Default::default(),
+                modifier: None,
+                visibility: radix_syntax::MemberVisibility::Public,
+            },
+        );
+        checker.structs.insert(
+            *owner,
+            StructInfo {
+                fields,
+                methods: FxHashMap::default(),
+                method_visibility: FxHashMap::default(),
+            },
+        );
+    }
+    assert_eq!(
+        checker.equality_non_comparable_field(applied[0]),
+        (false, None)
+    );
+}
