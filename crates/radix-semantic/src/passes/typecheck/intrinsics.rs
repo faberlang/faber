@@ -42,18 +42,42 @@ use radix_intrinsics::{
 };
 use radix_lexer::Symbol;
 
+/// Mutually exclusive substitutions supplied by a receiver family.
+#[derive(Debug, Clone, Copy)]
+enum ReceiverComponents {
+    None,
+    Element(TypeId),
+    KeyValue { key: TypeId, value: TypeId },
+}
+
+impl ReceiverComponents {
+    fn inner(self) -> Option<TypeId> {
+        match self {
+            Self::Element(inner) => Some(inner),
+            Self::None | Self::KeyValue { .. } => None,
+        }
+    }
+
+    fn key(self) -> Option<TypeId> {
+        match self {
+            Self::KeyValue { key, .. } => Some(key),
+            Self::None | Self::Element(_) => None,
+        }
+    }
+
+    fn value(self) -> Option<TypeId> {
+        match self {
+            Self::KeyValue { value, .. } => Some(value),
+            Self::None | Self::Element(_) => None,
+        }
+    }
+}
+
 /// Receiver-derived substitutions for catalog parameter and return recipes.
-///
-/// IDs refer to the checker's type arena. Missing family components are `None`,
-/// not inference holes; recipes that require them generally return `error_type`.
+/// IDs refer to the checker's type arena; absent components are not inference holes.
 #[derive(Debug, Clone, Copy)]
 struct IntrinsicTypeContext {
-    /// Collection element, interval bound, atomic payload, or buffer index element.
-    inner: Option<TypeId>,
-    /// Map/ledger key type; absent for non-keyed receivers.
-    key: Option<TypeId>,
-    /// Map/ledger value type; absent for non-keyed receivers.
-    value: Option<TypeId>,
+    components: ReceiverComponents,
     /// Resolved receiver, always `Some` for `from_receiver_type` results.
     receiver_ty: Option<TypeId>,
     /// Optional enclosing type expectation for uncommitted whole-number rounding.
@@ -77,9 +101,7 @@ impl IntrinsicTypeContext {
         if bounded_cord {
             let inner = checker.ascii_one_type();
             return Self {
-                inner: Some(inner),
-                key: None,
-                value: None,
+                components: ReceiverComponents::Element(inner),
                 receiver_ty: Some(resolved),
                 expected_ty: None,
             };
@@ -100,16 +122,15 @@ impl IntrinsicTypeContext {
             | Type::Range(inner, _)
             | Type::Atomic(inner)
             | Type::Complex(inner) => Self {
-                inner: Some(*inner),
-                key: None,
-                value: None,
+                components: ReceiverComponents::Element(*inner),
                 receiver_ty: Some(resolved),
                 expected_ty: None,
             },
             Type::Map(key, value) | Type::Ledger(key, value) => Self {
-                inner: None,
-                key: Some(*key),
-                value: Some(*value),
+                components: ReceiverComponents::KeyValue {
+                    key: *key,
+                    value: *value,
+                },
                 receiver_ty: Some(resolved),
                 expected_ty: None,
             },
@@ -125,17 +146,13 @@ impl IntrinsicTypeContext {
                             .sized_numeric(Primitive::Int, NumericWidth::U8)
                     });
                 Self {
-                    inner: Some(u8),
-                    key: None,
-                    value: None,
+                    components: ReceiverComponents::Element(u8),
                     receiver_ty: Some(resolved),
                     expected_ty: None,
                 }
             }
             _ => Self {
-                inner: None,
-                key: None,
-                value: None,
+                components: ReceiverComponents::None,
                 receiver_ty: Some(resolved),
                 expected_ty: None,
             },
@@ -1000,47 +1017,14 @@ pub(super) fn check_intrinsic_method_call(
         ));
     }
     if matches!(entry.mir_kind, IntrinsicMirKind::TensorSliceView) {
-        // Validate the offset even while the view itself is refused by lowering.
-        // Merely visiting the argument misses the intrinsic's integer contract.
-        let number = checker.number_type();
-        let params = vec![ParamType {
-            ty: number,
-            mode: SemanticParamMode::Owned,
-            optional: false,
-            sponte: false,
-        }];
-        checker.check_known_method_args(args, params, checker.error_type, span);
-        if let Some(size_arg) = explicit_type_args.first().copied() {
-            if let Some(size) = checker.explicit_size_witness_index(size_arg) {
-                if !matches!(
-                    checker.types.get_index(size),
-                    IndexExpr::Literal(_) | IndexExpr::Param(_)
-                ) {
-                    checker.invalid_operand_types(
-                        radix_diagnostics::DiagnosticId::SliceViewSizeNotStatic,
-                        span,
-                    );
-                    return Some(checker.error_type);
-                }
-            } else {
-                checker.invalid_operand_types_with_args(
-                    radix_diagnostics::DiagnosticId::GenericTypeArgSort,
-                    span,
-                    &[
-                        ("param", "N".to_owned()),
-                        ("expected", "a size argument".to_owned()),
-                    ],
-                );
-                return Some(checker.error_type);
-            }
-        }
-        // Never admit a view until every backend has a lowering or refusal.
-        checker.invalid_operand_types(
-            radix_diagnostics::DiagnosticId::TensorSliceViewLoweringUnsupportedNotYet,
+        return Some(check_tensor_slice_view(
+            checker,
+            explicit_type_args,
+            args,
             span,
-        );
-        return Some(checker.error_type);
+        ));
     }
+
     if matches!(entry.mir_kind, IntrinsicMirKind::ByteSliceView) {
         return Some(check_byte_slice_view(
             checker,
@@ -1093,32 +1077,8 @@ pub(super) fn check_intrinsic_method_call(
         return Some(checker.error_type);
     }
     let resolved = checker.types.get(payload_ty);
-    // Bounded append methods report capacity overflow through a text error
-    // channel, unlike the trapping sink operator. Both append spellings lower
-    // to the same collection operation; unbounded receivers remain infallible.
-    let bounded_appende = matches!(
-        IntrinsicId::from_canonical_key(entry.faber_name),
-        Some(IntrinsicId::Append) | Some(IntrinsicId::Sink)
-    ) && matches!(
-        resolved,
-        Type::BoundedArray { .. }
-                // A length range with an upper end reports a push past it on
-                // `⇥`; `lo…∞` has no upper end and stays infallible.
-                | Type::RangedArray { max: Some(_), .. }
-                | Type::BoundedQueue { .. }
-                | Type::BoundedStack { .. }
-                | Type::BoundedString { .. }
-                | Type::BoundedAscii { .. }
-                | Type::BoundedBytes { .. }
-    );
-    // A length range's low end is at least one, so `decapita` / `detrahe`
-    // (the removals) would drop a list at its minimum below it. Like the push
-    // past the maximum, the method form reports that on `⇥ textus`.
-    let ranged_removal = matches!(
-        IntrinsicId::from_canonical_key(entry.faber_name),
-        Some(IntrinsicId::RemoveFirst) | Some(IntrinsicId::RemoveLast)
-    ) && matches!(resolved, Type::RangedArray { .. });
-    let bounded_appende = bounded_appende || ranged_removal;
+    let bounded_appende =
+        collection_method_is_failable(resolved, IntrinsicId::from_canonical_key(entry.faber_name));
     let plain_list_receiver =
         matches!(resolved, Type::Array(_) | Type::Primitive(Primitive::Bytes));
     let mut ctx = IntrinsicTypeContext::from_receiver_type(checker, payload_ty);
@@ -1141,7 +1101,10 @@ pub(super) fn check_intrinsic_method_call(
             IntrinsicId::from_canonical_key(entry.faber_name),
             Some(IntrinsicId::Maximum) | Some(IntrinsicId::Minimum)
         )
-        && !ctx.inner.is_some_and(|inner| checker.is_numeric(inner))
+        && !ctx
+            .components
+            .inner()
+            .is_some_and(|inner| checker.is_numeric(inner))
     {
         checker.invalid_operand_types(
             radix_diagnostics::DiagnosticId::NumericListElementsRequired,
@@ -1188,21 +1151,21 @@ pub(super) fn check_intrinsic_method_call(
         return Some(checker.check_shaped_compare_method(op, payload_ty, args, span));
     }
 
-    if !tensor_numeric_element_allowed(checker, entry, ctx.inner, span) {
+    if !tensor_numeric_element_allowed(checker, entry, ctx.components.inner(), span) {
         return Some(checker.error_type);
     }
 
-    if !tensor_float_element_allowed(checker, entry, ctx.inner, span) {
+    if !tensor_float_element_allowed(checker, entry, ctx.components.inner(), span) {
         return Some(checker.error_type);
     }
 
-    if !matrix_numeric_element_allowed(checker, entry, ctx.inner, span) {
+    if !matrix_numeric_element_allowed(checker, entry, ctx.components.inner(), span) {
         return Some(checker.error_type);
     }
 
     if matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Range)
         && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Length)
-        && let Some(bound) = ctx.inner
+        && let Some(bound) = ctx.components.inner()
         && !checker.check_intervallum_longitudo_bound(bound, span)
     {
         return Some(checker.error_type);
@@ -1216,7 +1179,7 @@ pub(super) fn check_intrinsic_method_call(
         return Some(check_sort_by_key(
             checker,
             entry,
-            ctx.inner,
+            ctx.components.inner(),
             explicit_type_args,
             args,
             span,
@@ -1227,7 +1190,7 @@ pub(super) fn check_intrinsic_method_call(
     if list_method_requires_ordering(
         entry.receiver,
         IntrinsicId::from_canonical_key(entry.faber_name),
-    ) && let Some(inner) = ctx.inner
+    ) && let Some(inner) = ctx.components.inner()
     {
         let element = checker.resolve_inferred_type(inner);
         let (_, payload) = checker.types.peel_access_marker(element);
@@ -1251,7 +1214,12 @@ pub(super) fn check_intrinsic_method_call(
     }
 
     if matches!(entry.mir_kind, IntrinsicMirKind::ListExtend) {
-        return Some(check_list_extend(checker, ctx.inner, args, span));
+        return Some(check_list_extend(
+            checker,
+            ctx.components.inner(),
+            args,
+            span,
+        ));
     }
 
     if entry.params == [IntrinsicParamKind::LdexpExponent] {
@@ -1268,7 +1236,12 @@ pub(super) fn check_intrinsic_method_call(
     ) && entry.faber_name == "lerp"
     {
         return Some(check_shaped_lerp_intrinsic(
-            checker, entry, payload_ty, ctx.inner, args, span,
+            checker,
+            entry,
+            payload_ty,
+            ctx.components.inner(),
+            args,
+            span,
         ));
     }
 
@@ -1284,7 +1257,7 @@ pub(super) fn check_intrinsic_method_call(
 
     match entry.return_kind {
         IntrinsicReturnKind::MapperArray | IntrinsicReturnKind::MapperSet => {
-            let Some(inner) = ctx.inner else {
+            let Some(inner) = ctx.components.inner() else {
                 return Some(checker.error_type);
             };
             // The callback result, not the receiver element, determines the output
@@ -1314,7 +1287,7 @@ pub(super) fn check_intrinsic_method_call(
             }
         }
         IntrinsicReturnKind::ReducerInfer | IntrinsicReturnKind::ReducerArray => {
-            let Some(inner) = ctx.inner else {
+            let Some(inner) = ctx.components.inner() else {
                 return Some(checker.error_type);
             };
             // The seed and both accumulator positions must constrain the same hole;
@@ -1361,6 +1334,78 @@ pub(super) fn check_intrinsic_method_call(
             }),
         ),
     }
+}
+
+/// Classify collection mutations whose bounds are reported through a text error channel.
+/// An unbounded upper end makes append infallible, but a ranged list still has
+/// a positive lower bound and its removals can fail. The sink operator traps;
+/// the corresponding method uses the same fallible channel as append.
+fn collection_method_is_failable(receiver: &Type, method: Option<IntrinsicId>) -> bool {
+    let append = matches!(method, Some(IntrinsicId::Append | IntrinsicId::Sink))
+        && matches!(
+            receiver,
+            Type::BoundedArray { .. }
+                | Type::RangedArray { max: Some(_), .. }
+                | Type::BoundedQueue { .. }
+                | Type::BoundedStack { .. }
+                | Type::BoundedString { .. }
+                | Type::BoundedAscii { .. }
+                | Type::BoundedBytes { .. }
+        );
+    let removal = matches!(
+        method,
+        Some(IntrinsicId::RemoveFirst | IntrinsicId::RemoveLast)
+    ) && matches!(receiver, Type::RangedArray { .. });
+    append || removal
+}
+
+/// Check the tensor view's arguments before issuing its lowering refusal.
+fn check_tensor_slice_view(
+    checker: &mut TypeChecker<'_>,
+    explicit_type_args: &[TypeId],
+    args: &mut [HirCallArg],
+    span: radix_lexer::Span,
+) -> TypeId {
+    // Validate the offset even while the view itself is refused by lowering.
+    // Merely visiting the argument misses the intrinsic's integer contract.
+    let number = checker.number_type();
+    let params = vec![ParamType {
+        ty: number,
+        mode: SemanticParamMode::Owned,
+        optional: false,
+        sponte: false,
+    }];
+    checker.check_known_method_args(args, params, checker.error_type, span);
+    if let Some(size_arg) = explicit_type_args.first().copied() {
+        if let Some(size) = checker.explicit_size_witness_index(size_arg) {
+            if !matches!(
+                checker.types.get_index(size),
+                IndexExpr::Literal(_) | IndexExpr::Param(_)
+            ) {
+                checker.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::SliceViewSizeNotStatic,
+                    span,
+                );
+                return checker.error_type;
+            }
+        } else {
+            checker.invalid_operand_types_with_args(
+                radix_diagnostics::DiagnosticId::GenericTypeArgSort,
+                span,
+                &[
+                    ("param", "N".to_owned()),
+                    ("expected", "a size argument".to_owned()),
+                ],
+            );
+            return checker.error_type;
+        }
+    }
+    // Never admit a view until every backend has a lowering or refusal.
+    checker.invalid_operand_types(
+        radix_diagnostics::DiagnosticId::TensorSliceViewLoweringUnsupportedNotYet,
+        span,
+    );
+    checker.error_type
 }
 
 /// Pure catalog decision, independent of inference and diagnostic emission.
@@ -1638,8 +1683,9 @@ fn check_plain_scalar_extremum_join(
         );
     }
     let promoted = IntrinsicTypeContext {
+        components: ctx.components,
         receiver_ty: Some(operand),
-        ..*ctx
+        expected_ty: ctx.expected_ty,
     };
     check_registered_intrinsic(
         checker,
@@ -2532,17 +2578,21 @@ fn resolve_param_kind(
     ctx: &IntrinsicTypeContext,
 ) -> TypeId {
     match kind {
-        IntrinsicParamKind::Inner => ctx.inner.or(ctx.receiver_ty).unwrap_or(checker.error_type),
-        IntrinsicParamKind::AtomicElement => ctx.inner.unwrap_or(checker.error_type),
-        IntrinsicParamKind::Key => ctx.key.unwrap_or(checker.error_type),
-        IntrinsicParamKind::Value => ctx.value.unwrap_or(checker.error_type),
+        IntrinsicParamKind::Inner => ctx
+            .components
+            .inner()
+            .or(ctx.receiver_ty)
+            .unwrap_or(checker.error_type),
+        IntrinsicParamKind::AtomicElement => ctx.components.inner().unwrap_or(checker.error_type),
+        IntrinsicParamKind::Key => ctx.components.key().unwrap_or(checker.error_type),
+        IntrinsicParamKind::Value => ctx.components.value().unwrap_or(checker.error_type),
         IntrinsicParamKind::IntIndex => checker.number_type(),
         IntrinsicParamKind::IntArray => {
             let number = checker.number_type();
             checker.types.array(number)
         }
         IntrinsicParamKind::ElementArray => {
-            let Some(inner) = ctx.inner else {
+            let Some(inner) = ctx.components.inner() else {
                 return checker.error_type;
             };
             checker.types.array(inner)
@@ -2563,13 +2613,13 @@ fn resolve_param_kind(
         }
         IntrinsicParamKind::String | IntrinsicParamKind::StringOrReplacer => checker.text_type(),
         IntrinsicParamKind::SetInner => {
-            let Some(inner) = ctx.inner else {
+            let Some(inner) = ctx.components.inner() else {
                 return checker.error_type;
             };
             checker.types.set(inner)
         }
         IntrinsicParamKind::Predicate => {
-            let Some(inner) = ctx.inner else {
+            let Some(inner) = ctx.components.inner() else {
                 return checker.error_type;
             };
             let bool_ty = checker.bool_type();
@@ -2578,7 +2628,7 @@ fn resolve_param_kind(
                 .function(simple_callback_sig(vec![inner], bool_ty))
         }
         IntrinsicParamKind::Mapper => {
-            let Some(inner) = ctx.inner else {
+            let Some(inner) = ctx.components.inner() else {
                 return checker.error_type;
             };
             let ret = checker.fresh_infer();
@@ -2593,7 +2643,7 @@ fn resolve_param_kind(
             // type (strict) but carry an independent shape hole so the argument
             // shape is not forced equal to the receiver shape. The broadcast
             // merge forms the result shape in `apply_tensor_intrinsic_shape_constraints`.
-            let Some(inner) = ctx.inner else {
+            let Some(inner) = ctx.components.inner() else {
                 return checker.error_type;
             };
             let shape = checker.fresh_index_hole();
@@ -2604,7 +2654,7 @@ fn resolve_param_kind(
             // but carries an independent shape hole. The contraction shape policy
             // in `constrain_matmul_result_shape` enforces rank-2 + inner-dim match
             // and produces a concrete [M,N] result shape, not a hole.
-            let Some(inner) = ctx.inner else {
+            let Some(inner) = ctx.components.inner() else {
                 return checker.error_type;
             };
             let shape = checker.fresh_index_hole();
@@ -2859,7 +2909,7 @@ fn resolve_return_type(
             checker.types.option(ch)
         }
         IntrinsicReturnKind::NumericInner | IntrinsicReturnKind::NumericSum => {
-            let Some(inner) = ctx.inner else {
+            let Some(inner) = ctx.components.inner() else {
                 return checker.error_type;
             };
             // A tensor sum over complex cells has no dense bridge route, so the
@@ -2880,7 +2930,7 @@ fn resolve_return_type(
             inner
         }
         IntrinsicReturnKind::OptionInner => {
-            let Some(inner) = ctx.inner else {
+            let Some(inner) = ctx.components.inner() else {
                 return checker.error_type;
             };
             // A list whose length range starts at one or more is never empty:
@@ -2903,7 +2953,7 @@ fn resolve_return_type(
             // An empty source has no extremum index. Encode absence as an
             // option so coalescing uses ordinary nullable typing, not a sentinel
             // index that might be mistaken for a valid position.
-            let Some(inner) = ctx.inner else {
+            let Some(inner) = ctx.components.inner() else {
                 return checker.error_type;
             };
             if !checker.is_numeric(inner) {
@@ -2916,9 +2966,9 @@ fn resolve_return_type(
             let number = checker.number_type();
             checker.types.option(number)
         }
-        IntrinsicReturnKind::Value => ctx.value.unwrap_or(checker.error_type),
+        IntrinsicReturnKind::Value => ctx.components.value().unwrap_or(checker.error_type),
         IntrinsicReturnKind::OptionValue => {
-            let Some(value) = ctx.value else {
+            let Some(value) = ctx.components.value() else {
                 return checker.error_type;
             };
             optional_of(checker, value)
@@ -2949,25 +2999,25 @@ fn resolve_return_type(
                 let capacity = checker.types.intern_index(IndexExpr::Literal(rank as u64));
                 return checker.types.bounded_array(number, capacity);
             }
-            let Some(inner) = ctx.inner else {
+            let Some(inner) = ctx.components.inner() else {
                 return checker.error_type;
             };
             checker.types.array(inner)
         }
         IntrinsicReturnKind::ArrayKey => {
-            let Some(key) = ctx.key else {
+            let Some(key) = ctx.components.key() else {
                 return checker.error_type;
             };
             checker.types.array(key)
         }
         IntrinsicReturnKind::ArrayValue => {
-            let Some(value) = ctx.value else {
+            let Some(value) = ctx.components.value() else {
                 return checker.error_type;
             };
             checker.types.array(value)
         }
         IntrinsicReturnKind::SetInner => {
-            let Some(inner) = ctx.inner else {
+            let Some(inner) = ctx.components.inner() else {
                 return checker.error_type;
             };
             checker.types.set(inner)
@@ -2976,7 +3026,7 @@ fn resolve_return_type(
             if matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Tensor)
                 && super::tensor_index::tensor_intrinsic_changes_shape(entry.faber_name)
             {
-                let Some(inner) = ctx.inner else {
+                let Some(inner) = ctx.components.inner() else {
                     return checker.error_type;
                 };
                 return super::tensor_index::tensor_with_fresh_shape(checker, inner);
@@ -3017,7 +3067,7 @@ fn resolve_return_type(
             // Mean uses a float result to avoid integer division. The shared
             // width helper selects its carrier; unsupported widths need a
             // diagnostic rather than a guessed floating-point type.
-            let Some(inner) = ctx.inner else {
+            let Some(inner) = ctx.components.inner() else {
                 return checker.error_type;
             };
             if let Some(width) = crate::numeric_width::tensor_media_width(checker.types, inner) {
@@ -3062,7 +3112,7 @@ fn resolve_return_type(
             checker.types.cursor(element)
         }
         IntrinsicReturnKind::Inner => {
-            let Some(inner) = ctx.inner else {
+            let Some(inner) = ctx.components.inner() else {
                 return checker.error_type;
             };
             // WHY: sparsa `accipe` returns the element type directly (zero for
@@ -3094,7 +3144,7 @@ fn resolve_return_type(
             // The result keeps the receiver element but needs dimensions derived
             // from the gather arguments. Do not reuse the receiver's shape here;
             // tensor_index constrains the fresh result hole after argument checks.
-            let Some(inner) = ctx.inner else {
+            let Some(inner) = ctx.components.inner() else {
                 return checker.error_type;
             };
             super::tensor_index::tensor_with_fresh_shape(checker, inner)

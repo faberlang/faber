@@ -49,3 +49,57 @@ fn bisect_shares_sort_orderability_gate() {
     );
     let _ = analyze_ok_la("incipit { sit lista<numerus> xs ← [1, 2]\n nota xs.biseca(1) }");
 }
+
+#[test]
+fn collection_mutation_error_channel_respects_receiver_bounds() {
+    use super::collection_method_is_failable as failable;
+    use crate::{IndexId, Primitive, Type, TypeId};
+    use radix_intrinsics::IntrinsicId;
+    let element = TypeId(0);
+    let bounded = Type::RangedArray {
+        element,
+        min: 1,
+        max: Some(4),
+    };
+    let unbounded = Type::RangedArray {
+        element,
+        min: 1,
+        max: None,
+    };
+    let plain = Type::Array(element);
+    let bytes = Type::Primitive(Primitive::Bytes);
+    let capacity = IndexId(0);
+    let capped = [
+        Type::BoundedArray { element, capacity },
+        Type::BoundedQueue { element, capacity },
+        Type::BoundedStack { element, capacity },
+        Type::BoundedString { capacity },
+        Type::BoundedAscii { capacity },
+        Type::BoundedBytes { capacity },
+    ];
+    for method in [IntrinsicId::Append, IntrinsicId::Sink] {
+        for receiver in &capped {
+            assert!(failable(receiver, Some(method)));
+        }
+        assert!(failable(&bounded, Some(method)));
+        assert!(!failable(&unbounded, Some(method)));
+        assert!(!failable(&plain, Some(method)));
+        assert!(!failable(&bytes, Some(method)));
+    }
+    for method in [IntrinsicId::RemoveFirst, IntrinsicId::RemoveLast] {
+        assert!(failable(&bounded, Some(method)));
+        assert!(failable(&unbounded, Some(method)));
+        assert!(!failable(&plain, Some(method)));
+    }
+    assert!(!failable(&bounded, Some(IntrinsicId::Length)));
+    assert!(!failable(&bounded, None));
+}
+
+#[test]
+fn receiver_components_preserve_map_and_list_method_types() {
+    let _ = analyze_ok_la(
+        "functio keys(tabula<textus, numerus> m) → lista<textus> { redde m.claves() }\n\
+         functio values(tabula<textus, numerus> m) → lista<numerus> { redde m.valores() }\n\
+         functio find(lista<numerus> xs) → vacuum { nota xs.biseca(1) }\nincipit {}",
+    );
+}
