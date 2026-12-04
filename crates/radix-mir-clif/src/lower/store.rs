@@ -42,13 +42,24 @@ impl FunctionLower<'_, '_> {
         args: &[MirOperand],
     ) -> Lowered<()> {
         self.note_byte_list_valor(destination, conversion, args);
-        // A complex tensor's bytes are the element codecs' job, not the dense byte image: the
-        // lift kinds have no byte decoder kind, so the route stays refused by name.
+        // Unsupported complex tensor formats must not fall through to dense byte codecs.
         if super::complex::complex_tensor_bytes_pair(
             self.state.input.types,
             conversion.source_ty.semantic_id(),
             conversion.target_ty.semantic_id(),
-        ) {
+        ) && tensor_bytes_conversion(
+            self.state.input.types,
+            conversion.source_ty.semantic_id(),
+            conversion.target_ty.semantic_id(),
+        )
+        .is_none()
+            && bytes_tensor_conversion(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
+            .is_none()
+        {
             return Err(crate::lower::decline_not_yet!(
                 "complex_tensor_bytes",
                 "complex tensor byte conversion"

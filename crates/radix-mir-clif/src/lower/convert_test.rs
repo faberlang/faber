@@ -3088,7 +3088,7 @@ fn byte_lists_plan_inf_reads_without_admitting_wider_elements() {
 }
 
 #[test]
-fn complex_tensor_bytes_are_refused_by_planners() {
+fn complex_tensor_byte_codec_planner() {
     let mut table = TypeTable::new();
     let shape = table.intern_index(radix_types::IndexExpr::Literal(2));
     let byte = table.bits(BitsWidth::B8);
@@ -3110,8 +3110,15 @@ fn complex_tensor_bytes_are_refused_by_planners() {
     assert!(!super::super::complex::complex_tensor_bytes_pair(
         &table, bytes, sparse
     ));
-    assert!(super::bytes_tensor_conversion(&table, bytes, tensor).is_none());
-    assert!(super::tensor_bytes_conversion(&table, tensor, bytes).is_none());
+    assert!(matches!(
+        super::bytes_tensor_conversion(&table, bytes, tensor),
+        Some(super::BytesTensor::Complex { .. })
+    ));
+    assert!(matches!(
+        super::tensor_bytes_conversion(&table, tensor, bytes),
+        Some(super::TensorBytes::Complex { .. })
+    ));
+    assert!(super::tensor_bytes_conversion(&table, sparse, bytes).is_none());
 }
 
 #[test]

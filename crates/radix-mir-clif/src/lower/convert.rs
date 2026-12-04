@@ -561,7 +561,7 @@ pub(crate) enum Seq {
 /// Read an array's semantic element type, using an existing `b8` type for byte buffers.
 ///
 /// `None` means this is not a list-like type or the table has no raw-byte type to reuse.
-fn list_element(table: &TypeTable, id: TypeId) -> Option<TypeId> {
+pub(super) fn list_element(table: &TypeTable, id: TypeId) -> Option<TypeId> {
     match resolve(table, id) {
         Type::Array(element)
         | Type::BoundedArray { element, .. }
@@ -723,126 +723,10 @@ fn encode_scalar(from: TypeId, table: &TypeTable) -> Option<Seq> {
     })
 }
 
-/// Byte encoding plan for dense or packed tensor cells.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TensorBytes {
-    Dense {
-        element: TypeId,
-        bytes: u32,
-        float: bool,
-        wide: bool,
-    },
-    Packed {
-        bits: u8,
-        signed: bool,
-    },
-}
-
-fn packed_byte_element(table: &TypeTable, element: TypeId) -> Option<(u8, bool)> {
-    abi::device::packed_kind_of(super::packed_tensor_kind_code(table, element)?)
-}
-
-/// Plan `tensor<E, shape> ↦ list<b8>` for dense and packed cells supported by the host bridge.
-pub(crate) fn tensor_bytes_conversion(
-    table: &TypeTable,
-    source: TypeId,
-    target: TypeId,
-) -> Option<TensorBytes> {
-    let Type::Tensor(element, _) = resolve(table, source) else {
-        return None;
-    };
-    if !matches!(list_element(table, target), Some(to) if matches!(resolve(table, to), Type::Bits(BitsWidth::B8)))
-    {
-        return None;
-    }
-    if let Some((bits, signed)) = packed_byte_element(table, *element) {
-        return Some(TensorBytes::Packed { bits, signed });
-    }
-    let (bytes, float) = match resolve(table, *element) {
-        Type::Primitive(Primitive::Float)
-        | Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => (8, true),
-        Type::SizedNumeric(Primitive::Float, NumericWidth::F32) => (4, true),
-        ty if super::is_trapping_i64(ty) || super::is_trapping_u64(ty) => (8, false),
-        Type::SizedNumeric(Primitive::Int, NumericWidth::I32 | NumericWidth::U32) => (4, false),
-        Type::SizedNumeric(Primitive::Int, NumericWidth::I16 | NumericWidth::U16) => (2, false),
-        Type::SizedNumeric(Primitive::Int, NumericWidth::I8 | NumericWidth::U8) => (1, false),
-        _ => return None,
-    };
-    Some(TensorBytes::Dense {
-        element: *element,
-        bytes,
-        float,
-        wide: bytes > 1,
-    })
-}
-
-/// A byte image conversion plan: dense or packed cells, or fixed-layout record rows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BytesTensor {
-    Dense { kind: i64, wide: bool },
-    Packed { bits: u8, signed: bool },
-    Record { element: TypeId },
-}
-
-/// Plan `list<b8> ↦ tensor<E, dims>`: the bytes of the list are the tensor's row-major elements.
-/// Record rows use the interpreter's fixed MIR layout and are little-endian only.
-/// The source is any byte list: unbounded, bounded, or the opaque byte type.
-pub(crate) fn bytes_tensor_conversion(
-    table: &TypeTable,
-    source: TypeId,
-    target: TypeId,
-) -> Option<BytesTensor> {
-    let element = list_element(table, source)?;
-    if !matches!(resolve(table, element), Type::Bits(BitsWidth::B8)) {
-        return None;
-    }
-    bytes_tensor_target(table, target)
-}
-
-/// Plan `ref list<b8, size N> ↦ tensor<E, dims>`: the view's window decoded as the tensor's
-/// row-major elements, the view-source twin of [`bytes_tensor_conversion`]. Record rows stay
-/// unplanned, so a view decodes only into dense scalar cells.
-pub(crate) fn bytes_view_tensor_conversion(
-    table: &TypeTable,
-    source: TypeId,
-    target: TypeId,
-) -> Option<BytesTensor> {
-    if !super::is_byte_view_ref(table, source) {
-        return None;
-    }
-    match bytes_tensor_target(table, target)? {
-        plan @ BytesTensor::Dense { .. } => Some(plan),
-        BytesTensor::Record { .. } | BytesTensor::Packed { .. } => None,
-    }
-}
-
-/// The tensor half of a byte-image conversion: a dense kind, packed layout, or record element.
-fn bytes_tensor_target(table: &TypeTable, target: TypeId) -> Option<BytesTensor> {
-    let Type::Tensor(element, _) = resolve(table, target) else {
-        return None;
-    };
-    if let Some((bits, signed)) = packed_byte_element(table, *element) {
-        return Some(BytesTensor::Packed { bits, signed });
-    }
-    if matches!(resolve(table, *element), Type::Struct(_)) {
-        return Some(BytesTensor::Record { element: *element });
-    }
-    // The small integer widths have no dense kind of their own: the bridge decodes them into
-    // the widened `i64` backing under their own codes.
-    let kind = match resolve(table, *element) {
-        Type::SizedNumeric(Primitive::Int, NumericWidth::I8) => abi::device::TENSOR_KIND_I8,
-        Type::SizedNumeric(Primitive::Int, NumericWidth::I16) => abi::device::TENSOR_KIND_I16,
-        Type::SizedNumeric(Primitive::Int, NumericWidth::U16) => abi::device::TENSOR_KIND_U16,
-        _ => super::dense_kind_code(table, *element)?,
-    };
-    (kind != abi::device::DENSE_KIND_BOOL).then_some(BytesTensor::Dense {
-        kind,
-        wide: !matches!(
-            kind,
-            abi::device::DENSE_KIND_U8 | abi::device::TENSOR_KIND_I8
-        ),
-    })
-}
+pub(crate) use super::convert_bytes::{
+    BytesTensor, TensorBytes, bytes_tensor_conversion, bytes_view_tensor_conversion,
+    tensor_bytes_conversion,
+};
 
 /// Dense/sparse representation changes share the runner's tensor cell, not a copy.
 /// Only matching element types and shapes are representation-only conversions.
@@ -2138,7 +2022,19 @@ impl FunctionLower<'_, '_> {
         if rep != Rep::Tensor {
             return Err(Decline::new("tensor byte source"));
         }
+        let complex = matches!(plan, TensorBytes::Complex { .. });
         let bytes = match plan {
+            TensorBytes::Complex { element, format } => {
+                let list = self.element_tensor_list(tensor, element)?;
+                let big = self
+                    .byte_order_flag(conversion, "tensor byte conversion without a byte order")?;
+                let big = self.builder.ins().iconst(types::I32, big);
+                let format = self
+                    .builder
+                    .ins()
+                    .iconst(types::I32, Self::pack_float_format(format));
+                self.call_runtime(&abi::COMPLEX_LIST_TO_BYTES, &[list, format, big])?
+            }
             TensorBytes::Packed { .. } => {
                 let big = self
                     .byte_order_flag(conversion, "tensor byte conversion without a byte order")?;
@@ -2166,7 +2062,19 @@ impl FunctionLower<'_, '_> {
             }
         }
         .ok_or_else(|| Decline::new("tensor byte encoding result"))?;
-        self.define_result(destination, Some(bytes), Rep::List)
+        if complex {
+            let region = self.recovery_region(conversion);
+            let recovery = match (&conversion.recovery, region) {
+                (Some(operand), None) => Some(self.scalar(operand)?),
+                _ => None,
+            };
+            let failure =
+                self.complex_target_bound_failure(bytes, conversion.target_ty.semantic_id())?;
+            let result = self.finish_conversion(bytes, failure, recovery, Rep::List, region)?;
+            self.define_result(destination, Some(result), Rep::List)
+        } else {
+            self.define_result(destination, Some(bytes), Rep::List)
+        }
     }
 
     /// Decode a byte list into a bridge tensor, routing a wrong byte count as conversion failure.
@@ -2197,7 +2105,9 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("tensor from bytes source"));
         }
         let big = match plan {
-            BytesTensor::Dense { wide: true, .. } | BytesTensor::Packed { .. } => {
+            BytesTensor::Dense { wide: true, .. }
+            | BytesTensor::Packed { .. }
+            | BytesTensor::Complex { .. } => {
                 self.byte_order_flag(conversion, "tensor from bytes without a byte order")?
             }
             BytesTensor::Dense { wide: false, .. } => 0,
@@ -2212,6 +2122,38 @@ impl FunctionLower<'_, '_> {
         };
         let extents = self.tensor_extents(conversion.target_ty, shape, "tensor from bytes")?;
         let handle = match plan {
+            BytesTensor::Complex { kind, format } => {
+                let format = self
+                    .builder
+                    .ins()
+                    .iconst(types::I32, Self::pack_float_format(format));
+                let big = self.builder.ins().iconst(types::I32, big);
+                let list = self
+                    .call_runtime(&abi::COMPLEX_LIST_FROM_BYTES, &[bytes, format, big])?
+                    .ok_or_else(|| Decline::new("complex tensor byte decoding result"))?;
+                let zero = self.builder.ins().iconst(types::I64, 0);
+                let failed = self.builder.ins().icmp(IntCC::Equal, list, zero);
+                let bad = self.builder.create_block();
+                let good = self.builder.create_block();
+                let done = self.builder.create_block();
+                self.builder.append_block_param(done, types::I64);
+                self.builder.ins().brif(failed, bad, &[], good, &[]);
+                self.builder.switch_to_block(bad);
+                self.builder.ins().jump(done, &[zero.into()]);
+                self.builder.switch_to_block(good);
+                let kind = self.builder.ins().iconst(types::I64, kind);
+                let zero_tag = self.builder.ins().iconst(types::I32, 0);
+                let exact = self.builder.ins().iconst(types::I32, 0);
+                let tensor = self
+                    .call_runtime(
+                        &abi::device::TENSOR_FROM_FLAT,
+                        &[list, extents, kind, zero_tag, zero, exact],
+                    )?
+                    .ok_or_else(|| Decline::new("complex tensor from decoded list"))?;
+                self.builder.ins().jump(done, &[tensor.into()]);
+                self.builder.switch_to_block(done);
+                Some(self.builder.block_params(done)[0])
+            }
             BytesTensor::Dense { kind, .. } => {
                 let kind = self.builder.ins().iconst(types::I64, kind);
                 let flags = self.builder.ins().iconst(types::I32, big);

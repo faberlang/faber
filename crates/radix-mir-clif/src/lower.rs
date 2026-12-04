@@ -55,6 +55,7 @@ mod closure;
 mod collections;
 pub(crate) mod complex;
 pub(crate) mod convert;
+pub(crate) mod convert_bytes;
 mod decimal_methods;
 mod device;
 mod display;

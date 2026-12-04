@@ -19,7 +19,7 @@ pub(super) enum ComplexPlan {
     ComplexListToBytes(radix_types::FloatFormat),
 }
 
-fn is_b8_buffer(types: &TypeTable, ty: TypeId) -> bool {
+pub(super) fn is_b8_buffer(types: &TypeTable, ty: TypeId) -> bool {
     match resolve(types, ty) {
         Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. } => true,
         Type::Array(elem)
@@ -94,7 +94,7 @@ pub(super) fn complex_conversion_plan(
     None
 }
 
-fn target_collection_bound_supported(table: &TypeTable, target: TypeId) -> bool {
+pub(super) fn target_collection_bound_supported(table: &TypeTable, target: TypeId) -> bool {
     match resolve(table, target) {
         Type::BoundedArray { capacity, .. } | Type::BoundedBytes { capacity } => {
             matches!(table.get_index(*capacity), IndexExpr::Literal(_))
@@ -152,7 +152,7 @@ impl FunctionLower<'_, '_> {
         )
     }
 
-    fn complex_target_bound_failure(
+    pub(super) fn complex_target_bound_failure(
         &mut self,
         list: Value,
         target: TypeId,
