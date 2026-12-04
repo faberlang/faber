@@ -9,7 +9,8 @@
 //!
 //! This module matches those chains and emits native `I64` overflow-checked
 //! instructions (`sadd_overflow`, `ssub_overflow`, `smul_overflow`, arithmetic
-//! right shift and mask for positive power-of-two `/` and `%`) on the hot path.
+//! right shift and mask for positive power-of-two `/` and `%`, and signed
+//! division with floor correction for other positive constants) on the hot path.
 //! If any operation overflows `i64`, control branches to a cold block that replays
 //! the exact original MIR statements so both recoverable intermediates (such as
 //! `(i64::MAX + 1) - 1`) and exact arithmetic/store trap diagnostics remain
@@ -19,7 +20,7 @@ use radix_mir::visit::{MirVisitor, walk_operand, walk_place, walk_stmt, walk_ter
 
 use super::arith::positive_power_of_two_shift;
 use super::{
-    BlockArg, FunctionLower, InstBuilder, Lowered, MirBinOp, MirConstant, MirFunction,
+    BlockArg, FunctionLower, InstBuilder, IntCC, Lowered, MirBinOp, MirConstant, MirFunction,
     MirIntrinsic, MirOperand, MirPlace, MirPlaceBase, MirStatement, MirStatementKind, MirTempId,
     MirTerminatorKind, MirUnOp, MirValue, MirValueId, MirValueKind, NumericWidth, Rep, Slot, Type,
     Value, Variable, is_trapping_i64, rep_of, resolve, types,
@@ -156,6 +157,12 @@ enum FastStep<'a> {
         lhs: &'a MirOperand,
         shift: u32,
     },
+    DivConst {
+        dest: MirTempId,
+        lhs: &'a MirOperand,
+        divisor: i64,
+        remainder: bool,
+    },
     Neg {
         dest: MirTempId,
         operand: &'a MirOperand,
@@ -170,6 +177,7 @@ impl<'a> FastStep<'a> {
             | Self::Mul { dest, .. }
             | Self::DivPow2 { dest, .. }
             | Self::ModPow2 { dest, .. }
+            | Self::DivConst { dest, .. }
             | Self::Neg { dest, .. } => *dest,
         }
     }
@@ -182,7 +190,9 @@ impl<'a> FastStep<'a> {
                 f(lhs);
                 f(rhs);
             }
-            Self::DivPow2 { lhs, .. } | Self::ModPow2 { lhs, .. } => f(lhs),
+            Self::DivPow2 { lhs, .. } | Self::ModPow2 { lhs, .. } | Self::DivConst { lhs, .. } => {
+                f(lhs)
+            }
             Self::Neg { operand, .. } => f(operand),
         }
     }
@@ -208,6 +218,13 @@ fn operand_temp(operand: &MirOperand) -> Option<MirTempId> {
     }
 }
 
+fn positive_divisor(operand: &MirOperand) -> Option<i64> {
+    match operand {
+        MirOperand::Constant(MirConstant::Int(value)) if *value > 0 => Some(*value),
+        _ => None,
+    }
+}
+
 /// Classify a pure `i64` arithmetic value into its fast-path step.
 fn classify_fast_value(dest: MirTempId, value: &MirValue) -> Option<FastStep<'_>> {
     match &value.kind {
@@ -215,12 +232,26 @@ fn classify_fast_value(dest: MirTempId, value: &MirValue) -> Option<FastStep<'_>
             MirBinOp::Add => Some(FastStep::Add { dest, lhs, rhs }),
             MirBinOp::Sub => Some(FastStep::Sub { dest, lhs, rhs }),
             MirBinOp::Mul => Some(FastStep::Mul { dest, lhs, rhs }),
-            MirBinOp::Div => {
-                positive_power_of_two_shift(rhs).map(|shift| FastStep::DivPow2 { dest, lhs, shift })
-            }
-            MirBinOp::Mod => {
-                positive_power_of_two_shift(rhs).map(|shift| FastStep::ModPow2 { dest, lhs, shift })
-            }
+            MirBinOp::Div => positive_power_of_two_shift(rhs)
+                .map(|shift| FastStep::DivPow2 { dest, lhs, shift })
+                .or_else(|| {
+                    positive_divisor(rhs).map(|divisor| FastStep::DivConst {
+                        dest,
+                        lhs,
+                        divisor,
+                        remainder: false,
+                    })
+                }),
+            MirBinOp::Mod => positive_power_of_two_shift(rhs)
+                .map(|shift| FastStep::ModPow2 { dest, lhs, shift })
+                .or_else(|| {
+                    positive_divisor(rhs).map(|divisor| FastStep::DivConst {
+                        dest,
+                        lhs,
+                        divisor,
+                        remainder: true,
+                    })
+                }),
             _ => None,
         },
         MirValueKind::Unary {
@@ -283,6 +314,26 @@ impl FunctionLower<'_, '_> {
                     let mask = self.builder.ins().iconst(types::I64, (1i64 << *shift) - 1);
                     (self.builder.ins().band(a, mask), None)
                 }
+                FastStep::DivConst {
+                    lhs,
+                    divisor,
+                    remainder,
+                    ..
+                } => {
+                    let a = self.fast_chain_operand(lhs, &values)?;
+                    let b = self.builder.ins().iconst(types::I64, *divisor);
+                    let rest = self.builder.ins().srem(a, b);
+                    let negative = self.builder.ins().icmp_imm(IntCC::SignedLessThan, rest, 0);
+                    let result = if *remainder {
+                        let corrected = self.builder.ins().iadd(rest, b);
+                        self.builder.ins().select(negative, corrected, rest)
+                    } else {
+                        let quotient = self.builder.ins().sdiv(a, b);
+                        let adjust = self.builder.ins().uextend(types::I64, negative);
+                        self.builder.ins().isub(quotient, adjust)
+                    };
+                    (result, None)
+                }
                 FastStep::Neg { operand, .. } => {
                     let a = self.fast_chain_operand(operand, &values)?;
                     let zero = self.builder.ins().iconst(types::I64, 0);
@@ -304,7 +355,7 @@ impl FunctionLower<'_, '_> {
         };
 
         let Some(overflow_flag) = overflow else {
-            // Pure power-of-two division/remainder cannot overflow `i64`.
+            // Division/remainder by a positive constant cannot overflow `i64`.
             self.define_slot(chain.dest_var, fast_result);
             return Ok(Some(next_index));
         };

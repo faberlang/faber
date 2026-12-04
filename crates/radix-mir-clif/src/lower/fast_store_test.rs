@@ -49,7 +49,7 @@ unsafe extern "C" fn unexpected_wide_call() {
     std::process::abort();
 }
 
-fn runtime_stubs() -> [(&'static str, *const u8); 10] {
+fn runtime_stubs() -> [(&'static str, *const u8); 15] {
     [
         (
             abi::SET_DISPLAY_TOKENS.name,
@@ -73,6 +73,17 @@ fn runtime_stubs() -> [(&'static str, *const u8); 10] {
             unexpected_wide_call as *const u8,
         ),
         (abi::PARSE_STATUS.name, unexpected_wide_call as *const u8),
+        (
+            abi::WIDE_LIMBS_TO_INF.name,
+            unexpected_wide_call as *const u8,
+        ),
+        (abi::INF_INT.name, unexpected_wide_call as *const u8),
+        (abi::INF_BINARY.name, unexpected_wide_call as *const u8),
+        (
+            abi::WIDE_LIMBS_FROM_INF.name,
+            unexpected_wide_call as *const u8,
+        ),
+        (abi::WIDE_HI.name, unexpected_wide_call as *const u8),
     ]
 }
 
@@ -530,4 +541,127 @@ fn inferred_wide_chain_uses_native_checked_hot_path() {
     assert!(ir[0].contains("smul_overflow"), "{}", ir[0]);
     assert!(ir[0].contains("sadd_overflow"), "{}", ir[0]);
     assert!(ir[0].contains("cold"), "{}", ir[0]);
+}
+
+#[test]
+fn positive_constant_division_fuses_with_floor_semantics() {
+    let types = TypeTable::new();
+    let interner = Interner::new();
+    let int = MirType::semantic(types.primitive(Primitive::Int));
+    for (op, input, expected) in [
+        (MirBinOp::Div, -15, -3),
+        (MirBinOp::Mod, -15, 6),
+        (MirBinOp::Div, -14, -2),
+        (MirBinOp::Mod, 15, 1),
+        (MirBinOp::Mod, i64::MIN, 6),
+    ] {
+        let (result, ir) = run_single_i64(
+            &types,
+            &interner,
+            vec![local(0, int)],
+            vec![temp(0, int), temp(1, int)],
+            vec![
+                assign_stmt(
+                    MirPlace::local(MirLocalId(0)),
+                    0,
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(input))),
+                    int,
+                ),
+                assign_stmt(
+                    MirPlace::temp(MirTempId(0)),
+                    1,
+                    MirValueKind::Binary {
+                        op,
+                        lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        rhs: MirOperand::Constant(MirConstant::Int(7)),
+                    },
+                    int,
+                ),
+                store_convert_stmt(
+                    MirPlace::temp(MirTempId(1)),
+                    MirOperand::Temp(MirTempId(0)),
+                    int,
+                    None,
+                ),
+            ],
+            MirOperand::Temp(MirTempId(1)),
+        );
+        assert_eq!(result, expected);
+        assert!(ir[0].contains("srem"), "{}", ir[0]);
+        assert!(!ir[0].contains("trapnz"), "{}", ir[0]);
+    }
+}
+
+#[test]
+fn inferred_wide_modulo_chain_avoids_limbs_on_hot_path() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let int = MirType::semantic(types.primitive(Primitive::Int));
+    let wide =
+        MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(128)));
+    let (result, ir) = run_single_i64(
+        &types,
+        &interner,
+        vec![local(0, int)],
+        vec![temp(0, wide), temp(1, int), temp(2, int)],
+        vec![
+            assign_stmt(
+                MirPlace::local(MirLocalId(0)),
+                0,
+                MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(-5))),
+                int,
+            ),
+            assign_stmt(
+                MirPlace::temp(MirTempId(0)),
+                1,
+                MirValueKind::Binary {
+                    op: MirBinOp::Mul,
+                    lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    rhs: MirOperand::Constant(MirConstant::Int(3)),
+                },
+                wide,
+            ),
+            assign_stmt(
+                MirPlace::temp(MirTempId(1)),
+                2,
+                MirValueKind::Binary {
+                    op: MirBinOp::Mod,
+                    lhs: MirOperand::Temp(MirTempId(0)),
+                    rhs: MirOperand::Constant(MirConstant::Int(7)),
+                },
+                int,
+            ),
+            store_convert_stmt(
+                MirPlace::temp(MirTempId(2)),
+                MirOperand::Temp(MirTempId(1)),
+                int,
+                None,
+            ),
+        ],
+        MirOperand::Temp(MirTempId(2)),
+    );
+    assert_eq!(result, 6);
+    assert!(ir[0].contains("smul_overflow"), "{}", ir[0]);
+    assert!(ir[0].contains("srem"), "{}", ir[0]);
+}
+
+#[test]
+fn nonpositive_constant_divisors_do_not_fuse() {
+    let types = TypeTable::new();
+    let int = MirType::semantic(types.primitive(Primitive::Int));
+    for divisor in [0, -1, -7] {
+        for op in [MirBinOp::Div, MirBinOp::Mod] {
+            let value = MirValue {
+                id: MirValueId(0),
+                kind: MirValueKind::Binary {
+                    op,
+                    lhs: MirOperand::Constant(MirConstant::Int(3)),
+                    rhs: MirOperand::Constant(MirConstant::Int(divisor)),
+                },
+                ty: int,
+                span: Span::default(),
+            };
+            assert!(super::classify_fast_value(MirTempId(0), &value).is_none());
+        }
+    }
 }
