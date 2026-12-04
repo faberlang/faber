@@ -9,10 +9,11 @@ syntax = "sit lista<numerus, magnitudo 4> b ← exemplum a"
 related = ["copy", "own", "ref"]
 locale = "la"
 
-[case.expect]
-check_only = true
-
 +++ faber
+functio fresh_return() → lista<numerus, magnitudo 4> {
+    redde [4]
+}
+
 functio local_return() → lista<numerus, magnitudo 4> {
     sit lista<numerus, magnitudo 4> local ← [3]
     redde local
@@ -33,6 +34,7 @@ incipit {
     nota b[0] + read(c)
     nota local_return()[0]
     nota copy_return(b)[0]
+    nota fresh_return()[0]
 }
 
 +++ text stdout
@@ -40,3 +42,4 @@ incipit {
 2
 3
 1
+4

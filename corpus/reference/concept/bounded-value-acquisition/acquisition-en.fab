@@ -9,10 +9,11 @@ syntax = "let list<int, size 4> b ← copy a"
 related = ["copy", "own", "ref"]
 locale = "en"
 
-[case.expect]
-check_only = true
-
 +++ faber
+fn fresh_return() → list<int, size 4> {
+    return [4]
+}
+
 fn local_return() → list<int, size 4> {
     let list<int, size 4> local ← [3]
     return local
@@ -33,6 +34,7 @@ main {
     print b[0] + read(c)
     print local_return()[0]
     print copy_return(b)[0]
+    print fresh_return()[0]
 }
 
 +++ text stdout
@@ -40,3 +42,4 @@ main {
 2
 3
 1
+4

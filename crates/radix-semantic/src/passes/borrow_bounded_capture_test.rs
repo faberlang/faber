@@ -1311,9 +1311,23 @@ fn bounded_value_reference_exemplars_have_expected_semantics() {
         ),
         (
             include_str!(
+                "../../../../corpus/reference/reject/bounded-buffer-closure-capture/stack-parameter-capture-la.fab"
+            ),
+            true,
+            Some(DiagnosticId::BoundedBufferCapture),
+        ),
+        (
+            include_str!(
                 "../../../../corpus/reference/reject/bounded-buffer-closure-capture/queue-parameter-capture-en.fab"
             ),
             false,
+            Some(DiagnosticId::BoundedBufferCapture),
+        ),
+        (
+            include_str!(
+                "../../../../corpus/reference/reject/bounded-buffer-closure-capture/queue-parameter-capture-la.fab"
+            ),
+            true,
             Some(DiagnosticId::BoundedBufferCapture),
         ),
         (
