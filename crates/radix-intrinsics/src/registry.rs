@@ -901,14 +901,21 @@ pub const INDEXED_GATHER_ROW: MethodIntrinsic = MethodIntrinsic {
     )
 };
 
+const SCATTER_REDUCTION_POLICIES: &[&str] = &[
+    radix_lexer::KeywordId::Summa.canonical_key(),
+    radix_lexer::KeywordId::Factum.canonical_key(),
+    radix_lexer::KeywordId::Maxima.canonical_key(),
+    radix_lexer::KeywordId::Minima.canonical_key(),
+];
+
 /// Static-axis scatter signature; overwrite is the implicit default.
 pub const INDEXED_SCATTER_ROW: MethodIntrinsic = MethodIntrinsic {
     generic: &[CatalogGenericParam::via_words(
         "policy",
         "overwrite",
-        &["sum", "product", "max", "min"],
+        SCATTER_REDUCTION_POLICIES,
     )],
-    valid_via_words: &["sum", "product", "max", "min"],
+    valid_via_words: SCATTER_REDUCTION_POLICIES,
     axis_arg: Some(0),
     ..intrinsic!(
         Tensor,

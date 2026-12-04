@@ -35,6 +35,24 @@ pub(crate) fn canonical_direction_policy_word(
     }
 }
 
+/// Resolve a reader-local reduction policy to its canonical identity.
+pub(crate) fn canonical_builtin_policy_word(
+    word: &str,
+    locale_pack: Option<&crate::locale::LocalePack>,
+) -> Option<&'static str> {
+    let key = match locale_pack {
+        Some(pack) => pack.keyword_latin_key(word)?,
+        None => word,
+    };
+    match KeywordId::from_canonical_key(key) {
+        Some(KeywordId::Summa) => Some(KeywordId::Summa.canonical_key()),
+        Some(KeywordId::Factum) => Some(KeywordId::Factum.canonical_key()),
+        Some(KeywordId::Maxima) => Some(KeywordId::Maxima.canonical_key()),
+        Some(KeywordId::Minima) => Some(KeywordId::Minima.canonical_key()),
+        _ => None,
+    }
+}
+
 /// True when `word` is a canonical sort direction or bisect bound key.
 pub(crate) fn is_canonical_direction_key(word: &str) -> bool {
     matches!(

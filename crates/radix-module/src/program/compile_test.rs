@@ -5492,3 +5492,58 @@ fn norma_json_parser_unbounded_loops_pass_the_python_target_gate() {
         result.diagnostics
     );
 }
+
+#[test]
+fn indexed_scatter_imported_policy_cross_locale() {
+    let (_temp, root) = temp_dir("indexed-scatter-cross-locale");
+    let provider = root.join("lib.fab");
+    fs::write(
+        &provider,
+        r#"+++
+locale = "la"
++++
+@ publica
+@ radix { lane = "air" }
+functio update<via V ∈ [summa, factum]>(tf32[2, 3] x, tensor<i32, [2]> ids, tf32[2, 2] values) → tf32[2, 3] {
+    redde x.scatter<via V>(axis 1, ids, values)
+}
+"#,
+    )
+    .unwrap();
+    let consumer = root.join("main.fab");
+    let source = r#"+++
+locale = "ar"
++++
+استورد من "./lib" lib
+دالة call(tf32[2, 3] x, موتر<i32, [2]> ids, tf32[2, 2] values) → tf32[2, 3] {
+    أعد lib.update<عبر المجموع>(x, ids, values)
+}
+"#;
+    fs::write(&consumer, source).unwrap();
+    let session = crate::driver::Session::new(
+        crate::driver::Config::default()
+            .with_target(crate::codegen::Target::MirWasm)
+            .with_dev_locale_root()
+            .with_cross_module_numeric_specialize_policy(
+                crate::driver::CrossModuleNumericSpecializePolicy::DeferToPackage,
+            ),
+    );
+    let unit = super::analyze_prepared_program_path(&session, &consumer, source).expect("cross-locale analysis");
+    assert!(!unit.diagnostics.iter().any(|d| d.is_error()), "{:?}", unit.diagnostics);
+    match unit.provider_units.get("./lib") {
+        Some(crate::driver::CarriedProviderUnit::Unit(_)) => {}
+        Some(crate::driver::CarriedProviderUnit::Failed { message }) => panic!("provider: {message}"),
+        None => panic!("missing provider"),
+    }
+    assert!(unit.types.resolved_generic_calls.iter().any(|row| matches!(row.policy_argument(&unit.interner, "V"), Some(radix_types::GenericPolicyArg::Policy(sym)) if unit.interner.resolve(sym) == "summa")), "{:?}", unit.types.resolved_generic_calls);
+    let bad = source.replace("المجموع", "تصاعدي");
+    let errors = super::analyze_prepared_program_path(&session, &consumer, &bad)
+        .err()
+        .expect("direction is outside the reduction domain");
+    assert!(
+        errors
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::PolicyArgOutsideDomain)),
+        "{errors:?}"
+    );
+}

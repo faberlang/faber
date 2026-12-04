@@ -640,10 +640,15 @@ fn reject_tensor_policy_args(
                 .lookup(word)
                 .and_then(|operand| checker.fn_scope.generics.policy_domains.get(&operand))
                 .is_some_and(|domain| {
-                    domain
-                        .members
-                        .iter()
-                        .all(|member| entry.admits_via_word(interner.resolve(*member)))
+                    domain.members.iter().all(|member| {
+                        let word = interner.resolve(*member);
+                        let key = crate::lower::policy_domain::canonical_builtin_policy_word(
+                            word,
+                            checker.config.locale_pack,
+                        )
+                        .unwrap_or(word);
+                        entry.admits_via_word(key)
+                    })
                 });
             if !subset {
                 checker.invalid_operand_types_with_args(
@@ -656,7 +661,12 @@ fn reject_tensor_policy_args(
             }
             continue;
         }
-        if !entry.admits_via_word(word) {
+        let canonical = crate::lower::policy_domain::canonical_builtin_policy_word(
+            word,
+            checker.config.locale_pack,
+        )
+        .unwrap_or(word);
+        if !entry.admits_via_word(canonical) {
             let id = match tensor_policy_invalid_issue(entry.faber_name) {
                 "rope_policy_invalid" => radix_diagnostics::DiagnosticId::RopePolicyInvalid,
                 "scatter_policy_invalid" => radix_diagnostics::DiagnosticId::ScatterPolicyInvalid,
@@ -791,7 +801,7 @@ pub(super) fn check_intrinsic_method_call(
     receiver: &HirExpression,
     receiver_ty: TypeId,
     name: &mut Symbol,
-    explicit_type_args: &[TypeId],
+    explicit_type_args: &mut [TypeId],
     args: &mut [HirCallArg],
     expected: Option<TypeId>,
     span: radix_lexer::Span,
@@ -991,6 +1001,28 @@ pub(super) fn check_intrinsic_method_call(
     ) && reject_tensor_policy_args(checker, entry, explicit_type_args, args, span)
     {
         return Some(checker.error_type);
+    }
+    // Only a resolved scatter row owns these reduction policy identities. Keep
+    // the authored word until admission above, then install its canonical AIR carrier.
+    if entry.faber_name == "scatter"
+        && let Some(interner) = checker.interner
+    {
+        for ty in explicit_type_args.iter_mut() {
+            if let Type::Param(sym) = checker.types.get(*ty)
+                && let Some(word) = radix_types::parse_explicit_policy(interner.resolve(*sym))
+                && !interner
+                    .lookup(word)
+                    .is_some_and(|operand| checker.is_policy_param_symbol(operand))
+                && let Some(canonical) = crate::lower::policy_domain::canonical_builtin_policy_word(
+                    word,
+                    checker.config.locale_pack,
+                )
+                && let Some(marked) =
+                    interner.lookup(&radix_types::spell_explicit_policy(canonical))
+            {
+                *ty = checker.types.intern(Type::Param(marked));
+            }
+        }
     }
     if matches!(entry.receiver, IntrinsicReceiver::List)
         && matches!(

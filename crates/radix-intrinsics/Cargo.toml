@@ -17,4 +17,5 @@ too_many_lines = "allow"
 
 [dependencies]
 radix-diagnostics = { path = "../radix-diagnostics" }
+radix-lexer = { path = "../radix-lexer" }
 radix-types = { path = "../radix-types" }

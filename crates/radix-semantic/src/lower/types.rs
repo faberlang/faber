@@ -1279,7 +1279,10 @@ impl Lowerer<'_> {
                     if let Some(canonical) = super::policy_domain::canonical_direction_policy_word(
                         &word,
                         self.locale_pack,
-                    ) {
+                    )
+                    .or_else(|| {
+                        super::policy_domain::canonical_builtin_policy_word(&word, self.locale_pack)
+                    }) {
                         let sym = self.interner.intern(canonical);
                         radix_types::GenericPolicyArg::Policy(sym)
                     } else if self.locale_pack.is_some()

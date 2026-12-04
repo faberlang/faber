@@ -2341,10 +2341,18 @@ impl TypeChecker<'_> {
         let sym = interner.lookup(name)?;
         if self.is_policy_param_symbol(sym) {
             Some(radix_types::GenericPolicyArg::Param(sym))
-        } else if let Some(canonical) = crate::lower::policy_domain::canonical_direction_policy_word(
-            name,
-            self.config.locale_pack,
-        ) && let Some(canonical_sym) = interner.lookup(canonical)
+        } else if let Some(canonical) =
+            crate::lower::policy_domain::canonical_direction_policy_word(
+                name,
+                self.config.locale_pack,
+            )
+            .or_else(|| {
+                crate::lower::policy_domain::canonical_builtin_policy_word(
+                    name,
+                    self.config.locale_pack,
+                )
+            })
+            && let Some(canonical_sym) = interner.lookup(canonical)
         {
             Some(radix_types::GenericPolicyArg::Policy(canonical_sym))
         } else {
@@ -2358,6 +2366,20 @@ impl TypeChecker<'_> {
         let Some(interner) = self.interner else {
             return false;
         };
+        if let Some(canonical) = crate::lower::policy_domain::canonical_builtin_policy_word(
+            name,
+            self.config.locale_pack,
+        ) {
+            return domain.members.iter().any(|member| {
+                let word = interner.resolve(*member);
+                crate::lower::policy_domain::canonical_builtin_policy_word(
+                    word,
+                    self.config.locale_pack,
+                )
+                .or_else(|| crate::lower::policy_domain::canonical_builtin_policy_word(word, None))
+                    == Some(canonical)
+            });
+        }
         if let Some(canonical) = crate::lower::policy_domain::canonical_direction_policy_word(
             name,
             self.config.locale_pack,
@@ -2387,6 +2409,23 @@ impl TypeChecker<'_> {
         };
         source.members.iter().all(|member| {
             let word = interner.resolve(*member);
+            if let Some(canonical) = crate::lower::policy_domain::canonical_builtin_policy_word(
+                word,
+                self.config.locale_pack,
+            )
+            .or_else(|| crate::lower::policy_domain::canonical_builtin_policy_word(word, None))
+            {
+                return target.members.iter().any(|member| {
+                    let word = interner.resolve(*member);
+                    crate::lower::policy_domain::canonical_builtin_policy_word(
+                        word,
+                        self.config.locale_pack,
+                    )
+                    .or_else(|| {
+                        crate::lower::policy_domain::canonical_builtin_policy_word(word, None)
+                    }) == Some(canonical)
+                });
+            }
             if let Some(canonical) = crate::lower::policy_domain::canonical_direction_policy_word(
                 word,
                 self.config.locale_pack,

@@ -1051,7 +1051,7 @@ impl TypeChecker<'_> {
         &mut self,
         receiver: &mut HirExpression,
         name: &mut Symbol,
-        explicit_type_args: &[TypeId],
+        explicit_type_args: &mut [TypeId],
         args: &mut [HirCallArg],
         expected: Option<TypeId>,
     ) -> TypeId {

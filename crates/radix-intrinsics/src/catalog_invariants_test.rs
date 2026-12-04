@@ -1445,10 +1445,10 @@ fn indexed_scatter_method_lookup() {
         &[CatalogGenericParam::via_words(
             "policy",
             "overwrite",
-            &["sum", "product", "max", "min"]
+            &["summa", "factum", "maxima", "minima"]
         )]
     );
-    for word in ["sum", "product", "max", "min"] {
+    for word in ["summa", "factum", "maxima", "minima"] {
         assert!(row.admits_via_word(word));
     }
     assert!(!row.admits_via_word("overwrite"));

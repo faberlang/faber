@@ -3238,6 +3238,15 @@ fn lower_call_generic_arg(lowerer: &mut Lowerer<'_>, arg: &GenericArgExpr) -> Ty
     }
     if let GenericArgExpr::Policy { name, .. } = arg {
         let operand = lowerer.interner.resolve(name.name).to_owned();
+        // Type checking selects the intrinsic before installing this canonical carrier.
+        if let Some(canonical) =
+            super::policy_domain::canonical_builtin_policy_word(&operand, lowerer.locale_pack)
+        {
+            lowerer.interner.intern(canonical);
+            lowerer
+                .interner
+                .intern(&radix_types::spell_explicit_policy(canonical));
+        }
         return call_policy_arg(lowerer, &operand);
     }
     // `via _` travels the call path as the marked policy operand `_`, decoded

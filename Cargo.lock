@@ -1398,6 +1398,7 @@ name = "radix-intrinsics"
 version = "0.84.0"
 dependencies = [
  "radix-diagnostics",
+ "radix-lexer",
  "radix-types",
 ]
 

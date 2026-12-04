@@ -117,7 +117,7 @@ fn axis_indexed_gather_scatter_checks() {
     let prefix = "functio f(tf32[2, 3] x, tensor<i32, [4]> ids, tf32[2, 4] updates, numerus k) → tf32[2, 3] {\n";
     let source = |body: &str| format!("{prefix} {body}\n}}");
     let _ = analyze_ok_la(&source(
-        "sit tf32[2, 4] y ← x.gather(axis 1, ids)\n redde x.scatter<via sum>(axis 1, ids, updates)",
+        "sit tf32[2, 4] y ← x.gather(axis 1, ids)\n redde x.scatter<via summa>(axis 1, ids, updates)",
     ));
     for (body, expected) in [
         (
@@ -190,7 +190,7 @@ fn axis_indexed_gather_rejects_float_ids_and_old_gather_rejects_i32() {
 #[test]
 fn axis_indexed_scatter_policy_domain_forwarding() {
     let sig = "(tf32[2, 3] x, tensor<i32, [4]> ids, tf32[2, 4] updates) → tf32[2, 3]";
-    for policy in ["sum", "product", "max", "min"] {
+    for policy in ["summa", "factum", "maxima", "minima"] {
         let direct =
             format!("functio f{sig} {{ redde x.scatter<via {policy}>(axis 1, ids, updates) }}");
         let forwarded = format!(
@@ -202,9 +202,22 @@ fn axis_indexed_scatter_policy_domain_forwarding() {
     let hole = format!("functio f{sig} {{ redde x.scatter<via _>(axis 1, ids, updates) }}");
     assert_rejects_with_id_la(&hole, radix_diagnostics::DiagnosticId::PolicyHoleUnsolved);
     let bad = format!(
-        "functio f<via V ∈ [sum, bogus]>{sig} {{ redde x.scatter<via V>(axis 1, ids, updates) }}"
+        "functio f<via V ∈ [summa, bogus]>{sig} {{ redde x.scatter<via V>(axis 1, ids, updates) }}"
     );
     assert_rejects_with_id_la(&bad, radix_diagnostics::DiagnosticId::PolicyDomainNotSubset);
+    let bad_direction = format!(
+        "functio f<via V ∈ [ascendens]>{sig} {{ redde x.scatter<via V>(axis 1, ids, updates) }}"
+    );
+    assert_rejects_with_id_la(
+        &bad_direction,
+        radix_diagnostics::DiagnosticId::PolicyDomainNotSubset,
+    );
+    let direct_direction =
+        format!("functio f{sig} {{ redde x.scatter<via ascendens>(axis 1, ids, updates) }}");
+    assert_rejects_with_id_la(
+        &direct_direction,
+        radix_diagnostics::DiagnosticId::ScatterPolicyInvalid,
+    );
     let bad_direct =
         format!("functio f{sig} {{ redde x.scatter<via bogus>(axis 1, ids, updates) }}");
     assert_rejects_with_id_la(
@@ -215,18 +228,18 @@ fn axis_indexed_scatter_policy_domain_forwarding() {
 
 #[test]
 fn axis_indexed_scatter_forwarded_policy_call_checks_substitution() {
-    let source = r"functio inner<via V ∈ [sum]>(tf32[2, 3] x, tensor<i32, [4]> ids, tf32[2, 4] updates) → tf32[2, 3] {
+    let source = r"functio inner<via V ∈ [summa]>(tf32[2, 3] x, tensor<i32, [4]> ids, tf32[2, 4] updates) → tf32[2, 3] {
     redde x.scatter<via V>(axis 1, ids, updates)
 }
-functio outer<via W ∈ [sum]>(tf32[2, 3] x, tensor<i32, [4]> ids, tf32[2, 4] updates) → tf32[2, 3] {
+functio outer<via W ∈ [summa]>(tf32[2, 3] x, tensor<i32, [4]> ids, tf32[2, 4] updates) → tf32[2, 3] {
     redde inner<via W>(x, ids, updates)
 }
 functio caller(tf32[2, 3] x, tensor<i32, [4]> ids, tf32[2, 4] updates) → tf32[2, 3] {
-    redde outer<via sum>(x, ids, updates)
+    redde outer<via summa>(x, ids, updates)
 }";
     let _ = analyze_ok_la(source);
     assert_rejects_with_id_la(
-        &source.replace("outer<via sum>(x", "outer<via bogus>(x"),
+        &source.replace("outer<via summa>(x", "outer<via bogus>(x"),
         radix_diagnostics::DiagnosticId::PolicyArgOutsideDomain,
     );
 }
