@@ -262,3 +262,44 @@ fn invalid_range_lockstep_sources_are_checked_without_spurious_length_errors() {
     );
     assert_eq!(body.expr.as_ref().unwrap().ty, Some(checker.number_type()));
 }
+
+#[test]
+fn empty_range_lockstep_binder_arithmetic_interns_wide_type() {
+    for arithmetic in [false, true] {
+        let resolver = crate::Resolver::new();
+        let mut types = crate::TypeTable::new();
+        let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+        let mut sources = [
+            range(integer(-3), true, HirRangeKind::Exclusive, None),
+            range(integer(-1), true, HirRangeKind::Inclusive, None),
+        ];
+        let left = expr(HirExpressionKind::Path(DefId(2)));
+        let value = if arithmetic {
+            expr(HirExpressionKind::Binary(
+                radix_hir::HirBinOp::Add,
+                Box::new(left),
+                Box::new(expr(HirExpressionKind::Path(DefId(3)))),
+            ))
+        } else {
+            left
+        };
+        let mut body = HirBlock::simple(Vec::new(), Some(Box::new(value)), Span::default());
+        check_lockstep_expr(
+            &mut checker,
+            &mut sources,
+            &[],
+            &[(DefId(2), Symbol(0)), (DefId(3), Symbol(1))],
+            false,
+            0,
+            None,
+            None,
+            &mut body,
+            Span::default(),
+        );
+        assert!(checker.errors.is_empty(), "{:?}", checker.errors);
+        assert_eq!(
+            types.first_wide_int(),
+            arithmetic.then_some(radix_types::NumericWidth::SignedBits(128)),
+        );
+    }
+}
