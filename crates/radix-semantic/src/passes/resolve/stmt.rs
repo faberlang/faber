@@ -302,16 +302,22 @@ fn resolve_class_decl(
                 }
             }
             radix_syntax::ClassMemberKind::ConstSize { name, init } => {
-                define_symbol(
-                    resolver,
-                    name.name,
-                    name.span,
-                    SymbolKind::Field,
-                    false,
-                    errors,
-                );
                 if let Some(init) = init {
                     resolve_expr(resolver, interner, init, errors);
+                }
+                let is_owner_size = decl.type_params.iter().any(|param| {
+                    param.kind == radix_syntax::GenericParamKind::Size
+                        && param.name.name == name.name
+                });
+                if !is_owner_size {
+                    define_symbol(
+                        resolver,
+                        name.name,
+                        name.span,
+                        SymbolKind::Field,
+                        false,
+                        errors,
+                    );
                 }
             }
             radix_syntax::ClassMemberKind::Method(method) => {

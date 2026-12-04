@@ -260,3 +260,76 @@ fn class_assoc_size_supplies_remain_refused_until_specialization_is_available() 
         );
     }
 }
+
+#[test]
+fn assoc_size_owner_param_resolution_keeps_temporary_refusal() {
+    for source in [
+        "class P<size D> { const size D = D }",
+        "class P<size M> { const size N = M }",
+    ] {
+        let mut config = PassConfig::for_target(Target::HirRust);
+        config.locale_pack = Some(
+            LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+                .expect("load English locale pack"),
+        );
+        let result = analyze_source_with_config(source, config);
+        assert!(
+            result.diagnostics.iter().any(|d| d.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::InterfaceAssocSizeUnsupportedNotYet)),
+            "temporary refusal must remain: {:?}",
+            result.diagnostics
+        );
+        assert!(
+            !result.diagnostics.iter().any(
+                |d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnknownIdentifier)
+            ),
+            "owner size parameter must resolve in the initializer: {:?}",
+            result.diagnostics
+        );
+        assert!(
+            !result
+                .diagnostics
+                .iter()
+                .any(|d| d.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::DuplicateDefinition)),
+            "owner size must not collide with its supply: {:?}",
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn assoc_size_initializer_does_not_bind_its_own_name() {
+    let mut config = PassConfig::for_target(Target::HirRust);
+    config.locale_pack = Some(
+        LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("load English locale pack"),
+    );
+    let result = analyze_source_with_config("class P { const size N = N }", config);
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnknownIdentifier)),
+        "self-reference must not resolve to the new field: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn assoc_size_still_collides_with_non_size_owner_param() {
+    let mut config = PassConfig::for_target(Target::HirRust);
+    config.locale_pack = Some(
+        LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("load English locale pack"),
+    );
+    let result = analyze_source_with_config("class P<N> { const size N = 4 }", config);
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::DuplicateDefinition)),
+        "non-size owner parameter must still collide: {:?}",
+        result.diagnostics
+    );
+}
