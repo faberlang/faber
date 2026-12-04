@@ -741,35 +741,52 @@ fn complex_unary_math_declines_by_name() {
 }
 
 #[test]
-fn complex_zero_fill_declines_by_name() {
-    let mut types = TypeTable::new();
-    let component = types.sized_numeric(Primitive::Float, NumericWidth::F64);
-    let complex = MirType::semantic(types.complex(component));
-    let program = single_function(FunctionShape {
-        params: Vec::new(),
-        locals: vec![local(0, complex)],
-        temps: Vec::new(),
-        statements: vec![MirStatement {
-            kind: MirStatementKind::Assign {
-                place: MirPlace::local(MirLocalId(0)),
-                value: MirValue {
-                    id: MirValueId(0),
-                    kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0))),
-                    ty: complex,
+fn complex_zero_fill_lowers_and_other_constants_decline() {
+    for width in [
+        NumericWidth::F32,
+        NumericWidth::F64,
+        NumericWidth::F16,
+        NumericWidth::BF16,
+        NumericWidth::FloatBits(radix_types::FloatFormat::new(true, 4, 3).unwrap()),
+    ] {
+        for zero in [true, false] {
+            let mut types = TypeTable::new();
+            let component = types.sized_numeric(Primitive::Float, width);
+            let complex = MirType::semantic(types.complex(component));
+            let program = single_function(FunctionShape {
+                params: Vec::new(),
+                locals: vec![local(0, complex)],
+                temps: Vec::new(),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(0)),
+                        value: MirValue {
+                            id: MirValueId(0),
+                            kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(
+                                if zero { 0 } else { 1 },
+                            ))),
+                            ty: complex,
+                            span: sample_span(),
+                        },
+                    },
                     span: sample_span(),
-                },
-            },
-            span: sample_span(),
-        }],
-        terminator: MirTerminatorKind::Return(None),
-        return_ty: ty(&types, Primitive::Void),
-        error_ty: None,
-        is_async: false,
-        is_generator: false,
-    });
-    let interner = Interner::new();
-    let structs = StructMeta::default();
-    let input = complex_entry_input(&types, &interner, &program, &structs);
-    let error = lower_program(&input).expect_err("complex zero fill must decline");
-    assert_eq!(error.slug, Some("clif_complex_constant_fill_not_yet"));
+                }],
+                terminator: MirTerminatorKind::Return(None),
+                return_ty: ty(&types, Primitive::Void),
+                error_ty: None,
+                is_async: false,
+                is_generator: false,
+            });
+            let interner = Interner::new();
+            let structs = StructMeta::default();
+            let input = complex_entry_input(&types, &interner, &program, &structs);
+            if zero {
+                let object = lower_program(&input).expect("complex zero fill lowers");
+                assert!(names(&object, crate::abi::COMPLEX_NEW.name));
+            } else {
+                let error = lower_program(&input).expect_err("nonzero constant must decline");
+                assert_eq!(error.slug, Some("clif_complex_constant_fill_not_yet"));
+            }
+        }
+    }
 }

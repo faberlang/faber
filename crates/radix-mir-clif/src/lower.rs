@@ -1273,10 +1273,25 @@ impl FunctionLower<'_, '_> {
                     Rep::WideInt(width),
                 )
             }
+            (MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0))), Rep::Complex) => {
+                let format = self
+                    .state
+                    .input
+                    .types
+                    .complex_float_format(target_ty.semantic_id())
+                    .unwrap_or(radix_types::FloatFormat::F64);
+                let zero = self.builder.ins().f64const(0.0);
+                let fmt = self
+                    .builder
+                    .ins()
+                    .iconst(types::I32, Self::pack_float_format(format));
+                let pair = self
+                    .call_runtime(&abi::COMPLEX_NEW, &[zero, zero, fmt])?
+                    .ok_or_else(|| Decline::new("complex zero fill result"))?;
+                (Some(pair), Rep::Complex)
+            }
             (MirValueKind::Operand(MirOperand::Constant(_)), Rep::Complex) => {
-                // MIR has no complex literal, so a constant reaching a complex slot is
-                // an expanded zero fill (vector `crea`, padded conversions). Name the
-                // refusal instead of declining as an anonymous representation mismatch.
+                // Other constants are not valid complex fill values.
                 return Err(crate::lower::decline_not_yet!(
                     "complex_constant_fill",
                     "constant fill into a complex cell"
