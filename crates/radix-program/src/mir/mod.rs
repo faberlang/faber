@@ -1,4 +1,4 @@
-//! Package-level MIR composition, portable images, and interpreted artifact routes.
+//! Package-level MIR composition and in-memory interpreted routes.
 //!
 //! `driver` takes package analysis, qualifies it for MIR, plans CLI input, resolves links,
 //! lowers units, and validates the merged result before lending it to a consumer. Per-module
@@ -9,10 +9,9 @@
 //! a bare `MirProgram` cannot replace the validation context or lowering metadata.
 //!
 //! This module owns the public carriers and explicit product callbacks in `MirSeams`, not
-//! product device sessions or external target toolchains. `image` constructs/loads FMIR data;
-//! `routes` reads and writes artifacts and invokes the supplied runner host. A scena artifact
-//! retains a source entry for recompilation, whereas FMIR carries program/type/symbol snapshots.
-//! Neither a decoded image nor a known requirement name is itself proof of executable support.
+//! product device sessions or external target toolchains. `image` constructs an in-memory carrier;
+//! `routes` writes scena metadata and invokes the supplied runner host. A scena artifact retains
+//! a source entry for recompilation. A known requirement name is not proof of executable support.
 //! The `package-mir` feature exposes this module; `runner` additionally enables deferred
 //! import-linked compile-time evaluation, and `device` enables AIR backward-companion generation.
 //!
@@ -30,7 +29,6 @@ mod air_backward;
 #[path = "air_backward_stub.rs"]
 mod air_backward;
 mod air_specialize;
-mod cli_bind;
 /// CLI record/dispatch planning and semantic-type import into the entry arena.
 pub(crate) mod cli_plan;
 /// Supported CLI value forms and their lowered runtime record representation.
@@ -41,7 +39,7 @@ pub(crate) mod diag;
 mod diag_test;
 /// Qualification, linking, lowering, and callback-scoped validation orchestration.
 pub(crate) mod driver;
-/// FMIR envelope construction/loading and runtime context reconstruction.
+/// In-memory MIR carrier construction and runtime context reconstruction.
 pub(crate) mod image;
 mod kernel_import_calls;
 /// Reachable namespace/library link planning and HIR member-call rewriting.
@@ -135,26 +133,19 @@ pub struct MirSeams {
     pub device_config_for_input: DeviceConfigForInput,
     /// Optional device payload construction during image assembly.
     pub device_section_builder: DeviceSectionBuilder,
-    /// Product version stored as `faber_cli_version` and checked by production image decoding.
-    /// This is the caller's toolchain version, not the version of this library crate.
+    /// Caller toolchain version, available to product seam implementations.
     pub toolchain_version: &'static str,
 }
 use radix_mir::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBlock, MirBlockId,
     MirCallee, MirClosureCallee, MirClosureEnvironment, MirClosureEnvironmentId, MirClosureValue,
-    MirConstant, MirDiagnosticKind, MirFunction, MirFunctionId, MirIntrinsic, MirNamedOperand,
-    MirOperand, MirOptionChainLink, MirOptionOp, MirPlace, MirProgram, MirProjection,
-    MirProviderKind, MirRuntimeCall, MirStatement, MirStatementKind, MirSwitchCase, MirTerminator,
+    MirConstant, MirDiagnosticKind, MirFunction, MirFunctionId, MirIntrinsic, MirOperand,
+    MirOptionChainLink, MirOptionOp, MirPlace, MirProgram, MirProjection, MirProviderKind,
+    MirRuntimeCall, MirStatement, MirStatementKind, MirSwitchCase, MirTerminator,
     MirTerminatorKind, MirType, MirValue, MirValueKind, validate_program,
 };
 use radix_mir_fmir::{
-    FMIR_TARGET_NAME, FMIR_TEXT_TARGET_NAME, FmirBinaryImageFile, FmirDeviceSection,
-    FmirDeviceSelection, FmirImageError, FmirTextCliOperand, FmirTextCliRootSection,
-    FmirTextCliSection, FmirTextCliValueType, FmirTextImageFile, FmirTextProgramSection,
-    FmirTextRuntimeSection, FmirTextSourceIdentity, FmirTextSourcesSection,
-    FmirTextToolchainSection, FmirTextTypesSection, PACKAGE_MIR_ARTIFACT_VERSION,
-    decode_binary_image, decode_text_image, encode_binary_image, encode_text_image,
-    is_known_host_requirement,
+    FmirDeviceSection, FmirDeviceSelection, PACKAGE_MIR_ARTIFACT_VERSION, is_known_host_requirement,
 };
 #[cfg(feature = "interpreter")]
 use radix_mir_interpreter::{run_entry_with_process_exit, run_entry_with_stats_and_kernel_policy};
@@ -210,11 +201,6 @@ pub const PACKAGE_MIR_TARGET_NAME: &str = "scena";
 pub const PACKAGE_MIR_ARTIFACT_DIR: &str = "faber-mir";
 /// Metadata filename for the source-backed scena artifact.
 pub const PACKAGE_MIR_MANIFEST_FILE: &str = "image.toml";
-/// Filename used by the package text-image builder.
-pub const FMIR_TEXT_IMAGE_FILE: &str = "image.fmir.txt";
-/// Filename used by the package binary-image builder.
-pub const FMIR_IMAGE_FILE: &str = "image.fmir";
-
 /// Paths returned after writing a source-backed scena manifest.
 ///
 /// No compiled program is retained. Running this artifact checks manifest markers and recompiles
@@ -228,20 +214,6 @@ pub struct PackageMirArtifact {
     pub manifest_path: PathBuf,
     /// Entry chosen during preparation; not re-read from the manifest at execution time.
     entry: PathBuf,
-}
-
-/// Location of a text FMIR artifact; holding it does not imply the file was admitted for running.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PackageFmirTextImage {
-    /// File read and production-decoded by the text image route; it must still exist at run time.
-    pub image_path: PathBuf,
-}
-
-/// Location of a binary FMIR artifact; holding it does not imply the file was admitted for running.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PackageFmirImage {
-    /// File read and production-decoded by the binary image route; it must still exist at run time.
-    pub image_path: PathBuf,
 }
 
 /// Requested kernel execution posture, distinct from actual backend availability or admission.
@@ -348,9 +320,6 @@ pub struct PreparedPackageMir<'a> {
     pub runtime_requirements: Vec<String>,
     /// Constant CLI exit status, if planning found one; `None` means no recorded constant status.
     pub cli_exit_code: Option<i32>,
-    /// Runtime operand-binding metadata for image-style CLI planning; `None` on other plans or
-    /// when no such CLI entry exists. Parsed source arguments may already be embedded in MIR.
-    pub fmir_text_cli: Option<FmirTextCliSection>,
     /// The entry's generated `--help` text for a native process entry; `None` when the entry is
     /// not a single-command CLI. A native executable only recognizes a help request and prints
     /// this text, since its arguments are not parsed at build time.
@@ -394,37 +363,31 @@ pub struct DeviceManifestConfig {
     pub declared: bool,
 }
 
-/// Owned, unvalidated execution-image data shared by source-built and decoded FMIR routes.
+/// Owned, unvalidated execution data assembled from lowered package MIR.
 ///
-/// Keep the type snapshot, interner strings, MIR, CLI schema, and validation metadata from the
-/// same assembly. `image` reconstructs arenas, binds runtime arguments, and obtains a fresh
+/// Keep the type snapshot, interner strings, MIR, and validation metadata from the
+/// same assembly. `image` reconstructs arenas and obtains a fresh
 /// validation token before running. Public construction alone establishes no validation proof.
 pub struct FmirPackageImage {
     /// Explicit role, visibility, origin, and safety facts keyed by this program's function IDs.
-    /// Source assembly drops rows for removed functions; wire loaders preserve admitted rows.
+    /// Source assembly drops rows for removed functions.
     /// Missing rows do not prove host-only code. Keep this table coherent when rewriting MIR;
     /// the image runner currently neither applies these facts to validation nor dispatches them.
     pub device_function_metadata: radix_mir::device::MirDeviceFunctionMetadataMap,
-    /// Compilation authority retained from preparation or the wire toolchain section, not an
+    /// Compilation authority retained from preparation, not an
     /// execution-backend selection. The image runner does not redo eligibility analysis.
     pub device_mode: radix_types::DeviceMode,
-    /// Attribution path for reconstruction, admission, and runtime errors. In-memory images use
-    /// the entry source path; file routes use the image path, without requiring source access.
+    /// Attribution path for reconstruction, admission, and runtime errors.
     pub diagnostic_path: PathBuf,
     /// Origin/format label for diagnostics, not an execution capability.
     pub format: FmirPackageImageFormat,
-    /// Function name used only for runtime CLI patching; builders currently record `run_entry`.
-    /// Runner entry discovery is independent and does not treat this field as a function ID.
-    pub entry_function: String,
     /// Declared runtime names checked against the catalog before execution; empty is permitted.
     pub runtime_requirements: Vec<String>,
-    /// Optional runtime CLI operand schema; `None` skips that schema's binding step.
-    pub cli: Option<FmirTextCliSection>,
     /// Optional constant CLI status applied only after success with no integer entry result.
     /// Both runner paths give an integer return priority, truncating it to `i32` for `host.exit`.
     /// `None` requests no fallback exit; a requested exit does not return to the route caller.
     pub exit_code: Option<i32>,
-    /// Serialized semantic type arena whose slots give meaning to the program's `TypeIds`.
+    /// Semantic type arena snapshot whose slots give meaning to the program's `TypeIds`.
     pub types: TypeTableSnapshot,
     /// Symbol strings in ID order; rebuilding must preserve this ordering.
     pub interner: Vec<String>,
@@ -434,12 +397,11 @@ pub struct FmirPackageImage {
     /// executable device route; explicit reference/CPU requests may still use the host runner.
     pub device: Option<FmirDeviceSection>,
     /// Stored source-content hashes used in device identity. Source-built images collect these
-    /// only with a device payload; decoded images preserve their source-record hashes. Empty
-    /// means no hashes were carried, not that source contents were independently verified.
+    /// only with a device payload. Empty means no hashes were carried, not that source contents
+    /// were independently verified.
     pub source_hashes: Vec<String>,
     /// Aggregate, closure, intrinsic-receiver, and other validation side tables for the program.
-    /// Source-built images snapshot them; decoded artifacts currently use empty defaults and can
-    /// fail revalidation when their MIR requires facts that the serialized image does not restore.
+    /// Source-built carriers snapshot them for revalidation.
     pub validation: FmirValidationMetadata,
 }
 
@@ -448,10 +410,6 @@ pub struct FmirPackageImage {
 pub enum FmirPackageImageFormat {
     /// Constructed directly from a lowered package, retaining in-memory validation side tables.
     Source,
-    /// Decoded from the TOML envelope with embedded MIR JSON.
-    FmirText,
-    /// Decoded from the binary postcard envelope.
-    Fmir,
 }
 
 /// Link policy selected by the driver, independent of the requested kernel backend.
@@ -517,8 +475,6 @@ struct CliPackagePlan {
     exit_code: Option<i32>,
     /// Whether requirement collection must declare access to program arguments.
     uses_cli_runtime: bool,
-    /// Deferred operand schema for image-style planning, absent for parsed/check-only plans.
-    fmir_text_cli: Option<FmirTextCliSection>,
     /// The entry's generated `--help` text for a native process entry, rendered by the shared
     /// help renderer; absent when the entry is not a single-command CLI.
     native_help: Option<String>,
@@ -529,8 +485,6 @@ struct CliPackagePlan {
 enum CliPlanningMode {
     /// Parse supplied arguments now and choose a root entry or mounted command.
     Parsed,
-    /// Emit a supported root operand schema for binding when the image runs.
-    FmirTextRuntime,
     /// `faber check --lower`: plan a single-command root entry without
     /// argumenta, since the argv is a runtime question.
     Check,
@@ -642,7 +596,7 @@ impl FmirPackageImage {
     /// Unknown wire selections return diagnostics because this route has no matching
     /// product backend. Representability in the format must not silently broaden execution
     /// support. Resolves the stored request only: an explicit route override bypasses this
-    /// lookup, but not outer image decoding or runner admission.
+    /// lookup, but not runner admission.
     fn route_selection(&self) -> Result<DeviceSelection, Vec<Diagnostic>> {
         let Some(device) = &self.device else {
             return Ok(DeviceSelection::Auto);
@@ -686,33 +640,8 @@ pub fn fnv64_hex(bytes: &[u8]) -> String {
     format!("fnv64:{:016x}", fnv1a64(bytes))
 }
 
-/// Read a source file's exact bytes and return its displayed path plus FNV content hash.
-///
-/// Used by text and binary image headers even without a device section. Paths are displayed
-/// relative to `package_root` when lexically under it, otherwise whole; the root is not a
-/// containment check. This records current bytes, not proof that they match earlier analysis.
-///
-/// # Errors
-/// Returns a diagnostic at `path` when the file cannot be read. No output files are written.
-pub fn source_identity(
-    path: &Path,
-    package_root: &Path,
-) -> Result<FmirTextSourceIdentity, Vec<Diagnostic>> {
-    let bytes = fs::read(path).map_err(|error| {
-        vec![mir_diag(
-            path,
-            format!("could not read fmir-text source identity: {error}"),
-        )]
-    })?;
-    Ok(FmirTextSourceIdentity {
-        file: relative_or_display(package_root, path),
-        hash: fnv64_hex(&bytes),
-    })
-}
-
 // Shared imports keep the carriers and their sibling implementation modules on one identity
 // vocabulary. Public re-exports below expose the owning implementation's contract to consumers.
-use cli_bind::bind_fmir_text_runtime_cli;
 use cli_plan::{
     NominalImportContext, build_nominal_remap, build_variant_remap, command_cli_args_type,
     declared_nominal_defs, exported_nominal_names, import_semantic_type_with_nominal,
@@ -731,14 +660,8 @@ use cli_values::{
 use diag::{
     mir_error_diag, mir_issue_diag, mir_lowering_diag, mir_validation_diag, runner_diagnostics,
 };
-use driver::{
-    with_prepared_package_mir, with_prepared_package_mir_from_loaded,
-    with_prepared_package_mir_with_cli_mode,
-};
-use image::{
-    FmirValidationMetadata, fmir_package_image_from_lowered, package_fmir_binary_image,
-    package_fmir_text_image,
-};
+use driver::{with_prepared_package_mir, with_prepared_package_mir_from_loaded};
+use image::{FmirValidationMetadata, fmir_package_image_from_lowered};
 #[cfg(feature = "interpreter")]
 use image::{run_fmir_package_image, run_fmir_package_image_with_stats};
 use link::{
@@ -758,8 +681,6 @@ use sources::{
 
 /// Package MIR diagnostic construction, implemented in `diag`.
 pub use diag::mir_diag;
-/// Production FMIR envelope decoding, implemented in `image`; MIR is revalidated only when run.
-pub use image::{load_fmir_image, load_fmir_text_image};
 /// Metadata escaping/path display policy, implemented in `manifest`.
 pub use manifest::{escape_toml_basic_string, relative_or_display};
 
@@ -825,27 +746,11 @@ pub fn imported_entry_facts(
         .collect()
 }
 
-/// Binary image route-inspection result, owned by `routes`.
-pub use routes::FmirImageRouteDecision;
 /// Loaded-HIR package execution, implemented in `routes`.
 #[cfg(all(feature = "hir-fhir", feature = "interpreter"))]
 pub use routes::run_package_mir_from_loaded;
 /// Source-backed artifact/check/run APIs and started-run statistics, implemented in `routes`.
-pub use routes::{
-    PackageRunStats, build_package_mir_artifact, check_package_fmir_route,
-    check_package_scena_route,
-};
-/// FMIR image build/load/run APIs, implemented in `routes`.
-#[allow(unused_imports)] // FMIR stages consume this crate-visible image API.
-pub use routes::{
-    build_package_fmir_image, build_package_fmir_text_image, fmir_image_route_decision,
-};
-#[cfg(feature = "interpreter")]
-pub use routes::{
-    run_fmir_image_path, run_fmir_image_path_with_selection, run_package_fmir_built_image,
-    run_package_fmir_image, run_package_fmir_image_with_selection, run_package_fmir_text_image,
-    run_package_fmir_text_image_with_selection,
-};
+pub use routes::{PackageRunStats, build_package_mir_artifact, check_package_scena_route};
 #[cfg(feature = "interpreter")]
 pub use routes::{
     run_package_mir, run_package_mir_artifact, run_package_mir_with_selection,
@@ -855,9 +760,6 @@ pub use routes::{
 pub use routes::{
     with_interpreted_bound_package_mir, with_interpreted_bound_package_mir_with_timing,
 };
-
-/// Decode-only artifact summaries for package tests; these do not establish execution admission.
-pub mod test_support;
 
 #[cfg(test)]
 #[path = "mir_test.rs"]

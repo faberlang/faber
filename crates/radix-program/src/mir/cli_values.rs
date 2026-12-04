@@ -13,8 +13,7 @@
 //! diagnostics and stop that record's planning. Interners and type tables may grow before failure;
 //! no mutation is rolled back. Check-only placeholders are not user defaults or parsed argv values.
 //! This module neither acquires process arguments nor reads files, executes programs, renders
-//! diagnostics, or exits a process. `cli_bind` supplies the separate FMIR-text image-runtime
-//! rebinding path; accepting a value here does not imply that narrower path supports it.
+//! diagnostics, or exits a process.
 
 use super::cli_plan::cli_option_default_field;
 use super::{
@@ -238,9 +237,9 @@ pub(super) fn cli_operand_consumes_many(operand: &CliOperand) -> bool {
 
 /// Typed stand-in for an operand whose argv value only exists at run time.
 ///
-/// A text-shaped scalar takes the `__fmir_runtime_arg__` sentinel; numeric and boolean scalars use
+/// A text-shaped scalar takes an empty string; numeric and boolean scalars use
 /// zero and false. Rest/list/byte operands use an empty array of their record type. The
-/// sentinel has no special execution semantics here: check planning must not be confused with a
+/// placeholder has no special execution semantics here: check planning must not be confused with a
 /// parsed run. Extends the unit's type table/interner. All current CLI types return `Some`; empty
 /// arrays still carry their semantic type, including the nested-list type for rest bytes.
 pub(super) fn cli_operand_placeholder_record_value(
@@ -269,9 +268,7 @@ pub(super) fn cli_operand_placeholder_record_value(
         });
     }
     let constant = match operand.operand.ty {
-        CliType::Text | CliType::Unknown => {
-            MirConstant::String(unit.analysis.interner.intern("__fmir_runtime_arg__"))
-        }
+        CliType::Text | CliType::Unknown => MirConstant::String(unit.analysis.interner.intern("")),
         CliType::Int => MirConstant::Int(0),
         CliType::Float => MirConstant::Float(0.0),
         CliType::Bool => MirConstant::Bool(false),

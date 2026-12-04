@@ -39,7 +39,7 @@ zone_latin_string_literals_public = 719
 # Go codegen is excluded from the public export.
 # Raised by 2 for the pinned runner issue identities that name the canonical
 # tensor index keywords (`accipe`, `ponde`); the trap prose stays English.
-zone_latin_literal_fragments = 3226
+zone_latin_literal_fragments = 3220
 # Exact count on the exported tree, measured with the same test.
 zone_latin_literal_fragments_public = 1856
 # Seam 2: production `pub enum` definitions across English Zone crates

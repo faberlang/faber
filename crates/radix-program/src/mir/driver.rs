@@ -17,7 +17,7 @@
 //! prepared routes propagate unchanged. Source analysis and library resolution can read files,
 //! qualification can evaluate compile-time expressions, and product policy enters through
 //! `MirSeams`. This coordinator writes no artifacts or launches external tools itself. Consumers
-//! in `routes` select execution or artifact output; `image` assembles and reloads FMIR images.
+//! in `routes` select execution or artifact output; `image` assembles in-memory MIR carriers.
 
 use super::{
     AnalyzedProgram, BTreeMap, CliPackagePlan, CliPlanningMode, Config, DefId,
@@ -36,7 +36,7 @@ struct PackageMirPreparation<'a> {
     config: &'a Config,
     /// Runtime arguments used only when CLI planning parses concrete values.
     argumenta: &'a [String],
-    /// Parse concrete arguments, defer binding to image runtime, or construct check-only inputs.
+    /// Parse concrete arguments or construct check-only inputs.
     cli_mode: CliPlanningMode,
     /// Select whether external library bodies join the merged program or remain provider calls.
     consumer: PackageMirConsumer,
@@ -735,7 +735,6 @@ fn prepare_package_mir<R>(
         source_paths,
         runtime_requirements,
         cli_exit_code: cli_plan.exit_code,
-        fmir_text_cli: cli_plan.fmir_text_cli.clone(),
         native_help: cli_plan.native_help.clone(),
         device_inputs: device_config.inputs,
         device_selection: device_config.selection,

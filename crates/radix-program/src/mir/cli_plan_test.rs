@@ -442,6 +442,12 @@ main args args {
         "a required text operand plans a typed placeholder, got {:?}",
         field("input").value
     );
+    let MirRuntimeRecordValue::Operand(MirOperand::Constant(MirConstant::String(text))) =
+        &field("input").value
+    else {
+        panic!("text placeholder")
+    };
+    assert_eq!(unit.analysis.interner.resolve(*text), "");
     assert!(
         matches!(
             &field("files").value,
@@ -450,6 +456,50 @@ main args args {
         "a rest operand plans an empty array, got {:?}",
         field("files").value
     );
+}
+
+#[test]
+fn parsed_cli_plans_concrete_text_and_rejects_missing_operand() {
+    let dir = crate::test_support::test_temp_dir("cli-parsed-concrete-text");
+    std::fs::write(
+        dir.join("main.fab"),
+        r#"
+@ cli "tool"
+@ operand string input
+main args args {}
+"#,
+    )
+    .expect("write package file");
+    let analyze = || {
+        crate::analyze::analyze_package(
+            &radix_module::driver::Config::default(),
+            &dir,
+            &crate::test_support::test_analysis_seams(),
+        )
+        .expect("analyze package")
+    };
+    let mut package = analyze();
+    let plan = super::plan_cli_package(&mut package, &["Ada".to_owned()], CliPlanningMode::Parsed)
+        .expect("parse supplied operand");
+    let (path, records) = plan.entry_records.iter().next().expect("entry records");
+    let unit = package
+        .nodes
+        .values()
+        .find(|node| &node.path == path)
+        .expect("entry unit");
+    let fields = records.values().next().expect("record fields");
+    let field = fields
+        .iter()
+        .find(|field| unit.analysis.interner.resolve(field.name) == "input")
+        .expect("input field");
+    let MirRuntimeRecordValue::Operand(MirOperand::Constant(MirConstant::String(text))) =
+        &field.value
+    else {
+        panic!("expected text operand")
+    };
+    assert_eq!(unit.analysis.interner.resolve(*text), "Ada");
+    let mut missing = analyze();
+    assert!(super::plan_cli_package(&mut missing, &[], CliPlanningMode::Parsed).is_err());
 }
 
 // ── `faber check --lower` plans subcommand records without argumenta ───────
@@ -704,123 +754,6 @@ fn greet() args args {
         surfaces(&diagnostics),
         ["CLI exit expressions"],
         "{diagnostics:?}"
-    );
-}
-
-// ── fmir-text runtime planning ─────────────────────────────────────────────
-
-fn plan_cli_source(
-    tag: &str,
-    source: &str,
-    mode: CliPlanningMode,
-) -> Result<super::CliPackagePlan, Vec<radix_module::diagnostics::Diagnostic>> {
-    let dir = crate::test_support::test_temp_dir(tag);
-    std::fs::write(dir.join("main.fab"), source).expect("write package file");
-    let mut package = crate::analyze::analyze_package(
-        &radix_module::driver::Config::default(),
-        &dir,
-        &crate::test_support::test_analysis_seams(),
-    )
-    .expect("analyze package");
-    super::plan_cli_package(&mut package, &[], mode)
-}
-
-#[test]
-fn fmir_text_runtime_plans_scalar_operands_and_a_final_rest_list() {
-    use radix_mir_fmir::FmirTextCliValueType as Ty;
-    let plan = plan_cli_source(
-        "cli-fmir-operands",
-        r#"
-@ cli "tool"
-@ operand string name
-@ operand int count
-@ operand float ratio
-@ operand bool on
-@ operand rest string files
-main args args {}
-"#,
-        CliPlanningMode::FmirTextRuntime,
-    )
-    .unwrap_or_else(|diagnostics| {
-        panic!("must plan, got {:?}", diagnostic_identities(&diagnostics))
-    });
-    let section = plan.fmir_text_cli.expect("the image carries a CLI section");
-    assert_eq!(section.root.record, "args");
-    let operands: Vec<_> = section
-        .root
-        .operand
-        .iter()
-        .map(|operand| (operand.field.as_str(), operand.ty))
-        .collect();
-    assert_eq!(
-        operands,
-        [
-            ("name", Ty::Textus),
-            ("count", Ty::Numerus),
-            ("ratio", Ty::Fractus),
-            ("on", Ty::Bivalens),
-            ("files", Ty::ListaTextus),
-        ]
-    );
-}
-
-#[test]
-fn fmir_text_runtime_plans_an_entry_without_operands_to_an_empty_operand_list() {
-    let plan = plan_cli_source(
-        "cli-fmir-no-operands",
-        "@ cli \"tool\"\nmain args args {}\n",
-        CliPlanningMode::FmirTextRuntime,
-    )
-    .unwrap_or_else(|diagnostics| {
-        panic!("must plan, got {:?}", diagnostic_identities(&diagnostics))
-    });
-    let section = plan.fmir_text_cli.expect("the image carries a CLI section");
-    assert_eq!(section.root.record, "args");
-    assert!(section.root.operand.is_empty());
-}
-
-#[test]
-fn fmir_text_runtime_refuses_options_and_a_non_final_list_operand() {
-    let diagnostics = plan_cli_source(
-        "cli-fmir-options",
-        r#"
-@ cli "tool"
-@ option verbose long "verbose" type bool
-@ operand list<string> files
-@ operand string last
-main args args {}
-"#,
-        CliPlanningMode::FmirTextRuntime,
-    )
-    .err()
-    .expect("options and a leading list operand are outside the image runtime");
-    let surfaces = surfaces(&diagnostics);
-    assert!(surfaces.contains(&"fmir-text runtime CLI options"));
-    assert!(
-        surfaces
-            .iter()
-            .any(|surface| surface.starts_with("fmir-text runtime CLI operands"))
-    );
-}
-
-#[test]
-fn fmir_text_runtime_refuses_subcommand_dispatch() {
-    let diagnostics = plan_cli_source(
-        "cli-fmir-subcommand",
-        r#"
-@ cli "tool"
-main args args {}
-
-@ command "greet"
-fn greet() args args {}
-"#,
-        CliPlanningMode::FmirTextRuntime,
-    )
-    .err()
-    .expect("subcommand dispatch is outside the image runtime");
-    assert_eq!(
-        surfaces(&diagnostics),
-        ["fmir-text runtime CLI subcommand dispatch"]
     );
 }
 

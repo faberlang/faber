@@ -33,42 +33,6 @@ fn carries_device(
 }
 
 #[test]
-fn binary_image_build_decision_and_cpu_runner_preserve_program_output() {
-    let (_dir, entry) = package("routes-binary-image", "main {\n    print \"binary\"\n}\n");
-    let seams = crate::test_support::test_mir_seams();
-    let image = build_package_fmir_image(&Config::default(), &entry, &[], &seams)
-        .expect("build binary image");
-
-    let decision = fmir_image_route_decision(&image.image_path, &seams).expect("route decision");
-    assert!(!decision.requires_device);
-    assert_eq!(decision.declared_selection, DeviceSelection::Auto);
-    assert!(decision.declared_artifacts.is_empty());
-
-    let mut host = BufferHost::default();
-    run_package_fmir_image_with_selection(&image, DeviceSelection::Interpreter, &seams, &mut host)
-        .expect("run a CPU-only image with an explicit host selection");
-    assert_eq!(host.stdout_lines, vec!["binary".to_owned()]);
-}
-
-#[test]
-fn text_image_route_runs_and_a_missing_image_is_refused_before_output() {
-    let (_dir, entry) = package("routes-text-image", "main {\n    print \"text\"\n}\n");
-    let seams = crate::test_support::test_mir_seams();
-    let image = build_package_fmir_text_image(&Config::default(), &entry, &[], &seams)
-        .expect("build text image");
-    let mut host = BufferHost::default();
-    run_package_fmir_text_image(&image, &seams, &mut host).expect("run text image");
-    assert_eq!(host.stdout_lines, vec!["text".to_owned()]);
-
-    let missing = PackageFmirTextImage {
-        image_path: image.image_path.with_extension("missing"),
-    };
-    let mut host = BufferHost::default();
-    assert!(run_package_fmir_text_image(&missing, &seams, &mut host).is_err());
-    assert!(host.stdout_lines.is_empty());
-}
-
-#[test]
 fn package_artifact_route_checks_manifest_then_runs_its_entry() {
     let (_dir, entry) = package(
         "routes-package-artifact",
@@ -111,6 +75,46 @@ fn interpreted_bound_route_binds_host_arguments_before_calling_the_consumer() {
     )
     .expect("bind and run CLI arguments");
     assert_eq!(host.stdout_lines, vec!["Ada".to_owned()]);
+}
+
+#[test]
+fn interpreted_bound_route_keeps_immediate_cli_values_in_validated_mir() {
+    let (_dir, entry) = package(
+        "routes-interpreted-cli-validation",
+        "@ cli \"greet\"\n@ operand string name\nmain args args { print args.name }\n",
+    );
+    let seams = crate::test_support::test_mir_seams();
+    let mut host = BufferHost::with_argumenta(vec!["Ada".to_owned()]);
+    with_interpreted_bound_package_mir(
+        &Config::default(),
+        &entry,
+        &mut host,
+        &seams,
+        |lowered, validated, _, _| {
+            assert_eq!(validated.program(), lowered.validated.program());
+            assert!(
+                validated
+                    .validation()
+                    .interner
+                    .as_interner()
+                    .unwrap()
+                    .strings()
+                    .iter()
+                    .any(|s| s == "Ada")
+            );
+            Ok(())
+        },
+    )
+    .expect("prepare and validate concrete CLI input");
+    let mut host = BufferHost::default();
+    let result: Result<(), Vec<Diagnostic>> = with_interpreted_bound_package_mir(
+        &Config::default(),
+        &entry,
+        &mut host,
+        &seams,
+        |_, _, _, _| panic!("missing required argument must not reach callback"),
+    );
+    assert!(result.is_err());
 }
 
 #[test]
@@ -256,14 +260,6 @@ fn contract_execution_requirement_is_enforced_at_package_run_and_artifact_prepar
         .expect_err("an EVM contract cannot execute on the MIR interpreter");
     assert_contract_target_mismatch(&diagnostics);
     assert!(host.stdout_lines.is_empty());
-    let diagnostics = build_package_fmir_image(&config, &entry, &[], &seams)
-        .err()
-        .expect("an executable FMIR image cannot ignore an EVM requirement");
-    assert_contract_target_mismatch(&diagnostics);
-    let diagnostics = build_package_fmir_text_image(&config, &entry, &[], &seams)
-        .err()
-        .expect("an executable FMIR text image cannot ignore an EVM requirement");
-    assert_contract_target_mismatch(&diagnostics);
 }
 
 #[test]

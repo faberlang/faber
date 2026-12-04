@@ -1,10 +1,7 @@
-use super::cli_bind::{FmirTextCliBinding, patch_fmir_text_cli_record};
-use super::cli_plan::{fmir_text_cli_value_type, fmir_text_runtime_cli_value_type};
 use super::lower::{append_shifted_parts, checked_shifted_function_id};
 use super::manifest::escape_toml_basic_string;
 use super::requirements::{is_known_fmir_kernel_requirement, is_known_fmir_runtime_requirement};
 use super::*;
-use radix_mir::MirTempId;
 use radix_module::diagnostics::DiagnosticId;
 use radix_module::lexer::Span;
 use std::path::Path;
@@ -25,12 +22,6 @@ fn package_mir_target_scena_is_configured() {
 }
 
 #[test]
-fn fmir_text_target_name_is_configured() {
-    assert_eq!(FMIR_TEXT_TARGET_NAME, "fmir-text");
-    assert_eq!(FMIR_TARGET_NAME, "fmir");
-}
-
-#[test]
 fn fmir_artifact_dir_names_are_configured() {
     assert_eq!(PACKAGE_MIR_ARTIFACT_DIR, "faber-mir");
 }
@@ -38,8 +29,6 @@ fn fmir_artifact_dir_names_are_configured() {
 #[test]
 fn fmir_manifest_and_image_file_names_are_configured() {
     assert_eq!(PACKAGE_MIR_MANIFEST_FILE, "image.toml");
-    assert_eq!(FMIR_TEXT_IMAGE_FILE, "image.fmir.txt");
-    assert_eq!(FMIR_IMAGE_FILE, "image.fmir");
 }
 
 #[test]
@@ -552,72 +541,6 @@ fn package_mir_accepts_bytes_option_operand_and_rest_operand() {
     assert_eq!(cli_record_type(&mut types, &CliType::Bytes, true), rows);
 }
 
-// ── fmir_text_cli_value_type ───────────────────────────────────────────────
-
-#[test]
-fn fmir_text_cli_value_type_maps_text_and_unknown() {
-    assert!(matches!(
-        fmir_text_cli_value_type(&radix_module::cli::CliType::Text),
-        Some(FmirTextCliValueType::Textus)
-    ));
-    assert!(matches!(
-        fmir_text_cli_value_type(&radix_module::cli::CliType::Unknown),
-        Some(FmirTextCliValueType::Textus)
-    ));
-}
-
-#[test]
-fn fmir_text_cli_value_type_maps_numeric_types() {
-    assert!(matches!(
-        fmir_text_cli_value_type(&radix_module::cli::CliType::Int),
-        Some(FmirTextCliValueType::Numerus)
-    ));
-    assert!(matches!(
-        fmir_text_cli_value_type(&radix_module::cli::CliType::Float),
-        Some(FmirTextCliValueType::Fractus)
-    ));
-}
-
-#[test]
-fn fmir_text_cli_value_type_maps_bivalens() {
-    assert!(matches!(
-        fmir_text_cli_value_type(&radix_module::cli::CliType::Bool),
-        Some(FmirTextCliValueType::Bivalens)
-    ));
-}
-
-#[test]
-fn fmir_text_cli_value_type_maps_list_text() {
-    assert!(matches!(
-        fmir_text_cli_value_type(&radix_module::cli::CliType::TextList),
-        Some(FmirTextCliValueType::ListaTextus)
-    ));
-}
-
-#[test]
-fn fmir_text_runtime_cli_value_type_maps_rest_text_to_list() {
-    let operand = radix_module::cli::CliOperand {
-        binding: "files".to_owned(),
-        binding_symbol: radix_module::lexer::Interner::default().intern("files"),
-        ty: radix_module::cli::CliType::Text,
-        rest: true,
-        description: None,
-        global: false,
-        default: None,
-        span: Span::default(),
-    };
-    assert!(matches!(
-        fmir_text_runtime_cli_value_type(&operand),
-        Some(FmirTextCliValueType::ListaTextus)
-    ));
-}
-
-#[test]
-fn fmir_text_cli_value_type_returns_none_for_unsupported_list_types() {
-    assert!(fmir_text_cli_value_type(&radix_module::cli::CliType::Bytes).is_none());
-    assert!(fmir_text_cli_value_type(&radix_module::cli::CliType::IntList).is_none());
-}
-
 // ── validate_package_mir_manifest ───────────────────────────────────────────
 
 #[test]
@@ -713,173 +636,6 @@ entry = "main.fab"
     );
     let result = validate_package_mir_manifest(&manifest, Path::new("/fake/path"));
     assert!(result.is_err());
-}
-
-// ── patch_fmir_text_cli_record (decoy superset) ────────────────────────────
-
-/// Shared setup for the decoy-superset patching tests.
-fn decoy_test_setup(interner: &mut Interner) -> (MirProgram, FmirTextCliSection, Symbol) {
-    let run_entry = interner.intern("run_entry");
-    let name = interner.intern("name");
-    let extra = interner.intern("extra");
-    let build_time = interner.intern("build-time");
-    let decoy_extra = interner.intern("decoy-extra");
-    let ty = MirType::semantic(TypeId(0));
-    let span = Span::default();
-    let program = MirProgram {
-        functions: vec![MirFunction {
-            id: MirFunctionId(0),
-            source: None,
-            name: Some(run_entry),
-            params: Vec::new(),
-            locals: Vec::new(),
-            temps: Vec::new(),
-            blocks: vec![MirBlock {
-                id: MirBlockId(0),
-                statements: vec![
-                    record_construct(
-                        MirTempId(0),
-                        ty,
-                        span,
-                        vec![
-                            MirNamedOperand {
-                                name,
-                                value: MirOperand::Constant(MirConstant::String(build_time)),
-                            },
-                            MirNamedOperand {
-                                name: extra,
-                                value: MirOperand::Constant(MirConstant::String(decoy_extra)),
-                            },
-                        ],
-                    ),
-                    record_construct(
-                        MirTempId(1),
-                        ty,
-                        span,
-                        vec![MirNamedOperand {
-                            name,
-                            value: MirOperand::Constant(MirConstant::String(build_time)),
-                        }],
-                    ),
-                ],
-                terminator: MirTerminator {
-                    kind: MirTerminatorKind::Return(None),
-                    span,
-                },
-                span,
-            }],
-            return_ty: ty,
-            error_ty: None,
-            is_async: false,
-            is_generator: false,
-            shader_stage: None,
-            span,
-        }],
-    };
-    let cli = FmirTextCliSection {
-        root: FmirTextCliRootSection {
-            record: "args".to_owned(),
-            operand: vec![FmirTextCliOperand {
-                field: "name".to_owned(),
-                ty: FmirTextCliValueType::Textus,
-            }],
-        },
-    };
-    (program, cli, name)
-}
-
-#[test]
-fn fmir_runtime_cli_binding_preserves_decoy_fields() {
-    let mut interner = Interner::default();
-    let (mut program, cli, name) = decoy_test_setup(&mut interner);
-    let runtime = interner.intern("runtime");
-
-    let patched = patch_fmir_text_cli_record(
-        &mut program,
-        &cli,
-        "run_entry",
-        &interner,
-        &[FmirTextCliBinding::Scalar(MirNamedOperand {
-            name,
-            value: MirOperand::Constant(MirConstant::String(runtime)),
-        })],
-    );
-
-    // Superset record (extra field) keeps its original value — only exact
-    // field-name matches are replaced.
-    assert!(patched);
-    let build_time = interner.intern("build-time");
-    assert_eq!(record_field_string(&program, 0, name), Some(build_time));
-}
-
-#[test]
-fn fmir_runtime_cli_binding_patches_matching_fields() {
-    let mut interner = Interner::default();
-    let (mut program, cli, name) = decoy_test_setup(&mut interner);
-    let runtime = interner.intern("runtime");
-
-    let patched = patch_fmir_text_cli_record(
-        &mut program,
-        &cli,
-        "run_entry",
-        &interner,
-        &[FmirTextCliBinding::Scalar(MirNamedOperand {
-            name,
-            value: MirOperand::Constant(MirConstant::String(runtime)),
-        })],
-    );
-
-    // Exact-match record gets the runtime binding value.
-    assert!(patched);
-    assert_eq!(record_field_string(&program, 1, name), Some(runtime));
-}
-
-fn record_construct(
-    destination: MirTempId,
-    ty: MirType,
-    span: Span,
-    fields: Vec<MirNamedOperand>,
-) -> MirStatement {
-    MirStatement {
-        kind: MirStatementKind::Construct {
-            destination: MirPlace::temp(destination),
-            aggregate: MirAggregate {
-                kind: MirAggregateKind::Record,
-                ty,
-                fields: MirAggregateFields::Named(fields),
-            },
-        },
-        span,
-    }
-}
-
-fn record_field_string(
-    program: &MirProgram,
-    statement_index: usize,
-    field_name: Symbol,
-) -> Option<Symbol> {
-    let statement = program
-        .functions
-        .first()?
-        .blocks
-        .first()?
-        .statements
-        .get(statement_index)?;
-    let MirStatementKind::Construct { aggregate, .. } = &statement.kind else {
-        return None;
-    };
-    let MirAggregateFields::Named(fields) = &aggregate.fields else {
-        return None;
-    };
-    fields.iter().find_map(|field| {
-        if field.name != field_name {
-            return None;
-        }
-        match field.value {
-            MirOperand::Constant(MirConstant::String(symbol)) => Some(symbol),
-            _ => None,
-        }
-    })
 }
 
 // R0 red artifact contract: the operator-authorized package-seam breaks

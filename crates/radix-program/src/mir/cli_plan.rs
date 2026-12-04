@@ -1,14 +1,13 @@
 //! Plan package CLI records and dispatch before MIR lowering, and import semantic types between
 //! analysis arenas during package merging. CLI metadata comes from semantic analysis; this module
 //! does not discover declarations or execute command bodies. Scalar and aggregate value conversion
-//! lives in `cli_values`, runtime image rebinding in `cli_bind`, and MIR construction in `lower`.
+//! lives in `cli_values`, and MIR construction in `lower`.
 //!
 //! The `driver` supplies a qualified, error-free analyzed program and a planning mode: parse
-//! supplied arguments, build check-only placeholders, or describe the narrower FMIR-text runtime
-//! CLI surface. Results contain record fields keyed by source path and analysis-local `TypeId`,
-//! optional command dispatch/type rewrites, an optional constant exit code, and optional image CLI
-//! metadata. Field symbols and types belong to the owning analysis until the package lowerer remaps
-//! them.
+//! supplied arguments or build check-only placeholders. Results contain record fields keyed by
+//! source path and analysis-local `TypeId`, optional command dispatch/type rewrites, and an
+//! optional constant exit code. Field symbols and types belong to the owning analysis until the
+//! package lowerer remaps them.
 //!
 //! Cross-analysis imports require matching source type/resolver/interner data and target-owned
 //! remap destinations. Build nominal maps before source lowering mutates that analysis. Import
@@ -25,17 +24,15 @@ use super::cli_values::{CliCommandRecordPlan, plan_cli_command_records_check};
 use super::{
     AnalyzedProgram, AnalyzedProgramNode, BTreeSet, CliCommand, CliDefault, CliDispatchPlan,
     CliEntryRecords, CliMode, CliOperand, CliOption, CliPackagePlan, CliPlanningMode, CliProgram,
-    CliRecordFieldsByType, CliRecordTypeRewrite, CliType, DefId, Diagnostic, FmirTextCliOperand,
-    FmirTextCliRootSection, FmirTextCliSection, FmirTextCliValueType, HashMap, HirItemKind,
+    CliRecordFieldsByType, CliRecordTypeRewrite, DefId, Diagnostic, HashMap, HirItemKind,
     HirStatementKind, IndexExpr, InterfaceLibraryIdentity, InterfaceNominalKind, Interner,
-    MirConstant, MirOperand, MirRuntimeRecordField, MirRuntimeRecordValue, MirType,
-    MissingOperandPolicy, ModuleId, PlannedCliOperand, PlannedCliOption, Resolver, Symbol,
-    SymbolKind, Type, TypeId, TypeTable, cli_default_value, cli_operand_consumes_many,
-    cli_operand_record_fields, cli_option_is_nullable, cli_option_value, cli_record_type,
-    command_has_unsupported_options, command_in_unit, command_unit_id,
-    has_unsupported_package_mir_operands, is_package_mir_supported_option, matching_cli_command,
-    not_yet_cli_diagnostic, package_mir_cli_exit_code, plan_cli_command_records,
-    push_cli_option_default_diagnostic,
+    MirConstant, MirOperand, MirRuntimeRecordField, MirRuntimeRecordValue, MissingOperandPolicy,
+    ModuleId, PlannedCliOperand, PlannedCliOption, Resolver, Symbol, SymbolKind, Type, TypeId,
+    TypeTable, cli_default_value, cli_operand_consumes_many, cli_operand_record_fields,
+    cli_option_is_nullable, cli_option_value, cli_record_type, command_has_unsupported_options,
+    command_in_unit, command_unit_id, has_unsupported_package_mir_operands,
+    is_package_mir_supported_option, matching_cli_command, not_yet_cli_diagnostic,
+    package_mir_cli_exit_code, plan_cli_command_records, push_cli_option_default_diagnostic,
 };
 use radix_module::driver::AnalyzedModule;
 use radix_module::file_interface::{FileExportKind, FileInterface};
@@ -103,8 +100,7 @@ fn program_entry_id(package: &AnalyzedProgram) -> Option<ModuleId> {
 ///
 /// `package` must have passed analysis diagnostics and target qualification in `driver`.
 /// `argumenta` is already acquired by the caller and is used only in parsed mode. Check mode
-/// creates typed stand-ins without choosing a subcommand; FMIR-text runtime mode accepts only a
-/// root entry and returns metadata for later rebinding. No entry or no entry CLI metadata yields a
+/// creates typed stand-ins without choosing a subcommand. No entry or no entry CLI metadata yields a
 /// default plan.
 ///
 /// Record types and symbols remain local to their path's analysis; cross-module dispatch also
@@ -140,38 +136,17 @@ pub(super) fn plan_cli_package(
             let Some(entry_node) = package.nodes.get_mut(&entry_id) else {
                 return Ok(plan);
             };
-            if mode == CliPlanningMode::FmirTextRuntime {
-                if let Some((records, cli_section, exit_code)) =
-                    plan_fmir_text_runtime_cli_root_entry(
-                        entry_node,
-                        &cli_program,
-                        &mut diagnostics,
-                    )
-                {
-                    plan.exit_code = exit_code;
-                    plan.entry_records.insert(entry_node.path.clone(), records);
-                    plan.fmir_text_cli = Some(cli_section);
-                }
+            let planned = if mode == CliPlanningMode::Check {
+                plan_cli_root_entry_check(entry_node, &cli_program, &mut diagnostics)
             } else {
-                let planned = if mode == CliPlanningMode::Check {
-                    plan_cli_root_entry_check(entry_node, &cli_program, &mut diagnostics)
-                } else {
-                    plan_cli_root_entry(entry_node, &cli_program, argumenta, &mut diagnostics)
-                };
-                if let Some((records, exit_code)) = planned {
-                    plan.exit_code = exit_code;
-                    plan.entry_records.insert(entry_node.path.clone(), records);
-                }
+                plan_cli_root_entry(entry_node, &cli_program, argumenta, &mut diagnostics)
+            };
+            if let Some((records, exit_code)) = planned {
+                plan.exit_code = exit_code;
+                plan.entry_records.insert(entry_node.path.clone(), records);
             }
         }
         CliMode::Subcommand => {
-            if mode == CliPlanningMode::FmirTextRuntime {
-                diagnostics.push(not_yet_cli_diagnostic(
-                    &package.spec.entry,
-                    "fmir-text runtime CLI subcommand dispatch",
-                ));
-                return Err(diagnostics);
-            }
             if mode == CliPlanningMode::Check {
                 if let Some(entry_records) =
                     plan_cli_subcommand_check(package, &cli_program, &mut diagnostics)
@@ -198,219 +173,6 @@ pub(super) fn plan_cli_package(
     }
 }
 
-/// Describe a root CLI for image-time argument binding and construct its placeholder record.
-///
-/// Rejects subcommands, all options, defaults, and operands beyond required scalars and a final
-/// text list. The returned section names the args binding and fields in declaration order; an empty
-/// record name with no operands means no args binding is needed. Record keys belong to
-/// `unit.analysis.types`, and a missing record type is accepted only when there are no fields.
-///
-/// Returns `None` on refusal, appending diagnostics for surface/record checks. Extends the unit's
-/// interner/type table for placeholders. The optional exit code is only a proven `i32` constant;
-/// its absence is not an exit-expression error.
-pub(super) fn plan_fmir_text_runtime_cli_root_entry(
-    unit: &mut AnalyzedProgramNode,
-    cli_program: &CliProgram,
-    diagnostics: &mut Vec<Diagnostic>,
-) -> Option<(CliRecordFieldsByType, FmirTextCliSection, Option<i32>)> {
-    let diagnostic_count = diagnostics.len();
-    if !cli_program.commands.is_empty() {
-        diagnostics.push(not_yet_cli_diagnostic(
-            &unit.path,
-            "fmir-text runtime CLI subcommand dispatch",
-        ));
-    }
-    if cli_program
-        .global_options
-        .iter()
-        .chain(&cli_program.options)
-        .next()
-        .is_some()
-    {
-        diagnostics.push(not_yet_cli_diagnostic(
-            &unit.path,
-            "fmir-text runtime CLI options",
-        ));
-    }
-    let exit_code =
-        package_mir_cli_exit_code(cli_program.exit.as_ref(), None, &[], unit, diagnostics);
-    let operands = cli_program
-        .global_operands
-        .iter()
-        .chain(&cli_program.operands)
-        .collect::<Vec<_>>();
-    if operands.iter().enumerate().any(|(index, operand)| {
-        !is_fmir_text_runtime_supported_operand(operand, index + 1 == operands.len())
-    }) {
-        diagnostics.push(not_yet_cli_diagnostic(
-            &unit.path,
-            "fmir-text runtime CLI operands beyond required scalars and a final rest textus list",
-        ));
-    }
-    if diagnostics.len() != diagnostic_count {
-        return None;
-    }
-
-    let Some(args_name) = unit.analysis.hir.entry_args_name else {
-        if operands.is_empty() {
-            return Some((
-                HashMap::new(),
-                FmirTextCliSection {
-                    root: FmirTextCliRootSection {
-                        record: String::new(),
-                        operand: Vec::new(),
-                    },
-                },
-                exit_code,
-            ));
-        }
-        diagnostics.push(not_yet_cli_diagnostic(&unit.path, "CLI argument records"));
-        return None;
-    };
-
-    let planned = planned_cli_operands(&unit.analysis.interner, operands.into_iter());
-    let mut fields = Vec::new();
-    let mut image_operands = Vec::new();
-    for operand in planned {
-        let ty = fmir_text_runtime_cli_value_type(operand.operand)?;
-        fields.push(MirRuntimeRecordField {
-            name: unit.analysis.interner.intern(&operand.binding_name),
-            value: fmir_text_cli_placeholder_record_value(unit, operand.operand, ty),
-        });
-        image_operands.push(FmirTextCliOperand {
-            field: operand.binding_name,
-            ty,
-        });
-    }
-    let record = unit.analysis.interner.resolve(args_name).to_owned();
-    let fields_by_type = if let Some(record_ty) = entry_cli_args_type(unit) {
-        HashMap::from([(record_ty, fields)])
-    } else {
-        if !fields.is_empty() {
-            diagnostics.push(not_yet_cli_diagnostic(&unit.path, "CLI argument records"));
-            return None;
-        }
-        HashMap::new()
-    };
-    Some((
-        fields_by_type,
-        FmirTextCliSection {
-            root: FmirTextCliRootSection {
-                record,
-                operand: image_operands,
-            },
-        },
-        exit_code,
-    ))
-}
-
-/// Map a CLI type to the FMIR-text CLI schema, without checking operand position or defaults.
-///
-/// `Ignotum` uses text; bytes and numeric lists return `None` because the schema has no matching
-/// value kind. A text list is representable here but must separately pass final-operand checks.
-pub(super) fn fmir_text_cli_value_type(ty: &CliType) -> Option<FmirTextCliValueType> {
-    match ty {
-        CliType::Text | CliType::Unknown => Some(FmirTextCliValueType::Textus),
-        CliType::Int => Some(FmirTextCliValueType::Numerus),
-        CliType::Float => Some(FmirTextCliValueType::Fractus),
-        CliType::Bool => Some(FmirTextCliValueType::Bivalens),
-        CliType::TextList => Some(FmirTextCliValueType::ListaTextus),
-        CliType::Bytes | CliType::IntList => None,
-    }
-}
-
-/// Select an image-runtime value kind, treating rest text as a list rather than a scalar.
-///
-/// Rest text/unknown/text-list operands map to `ListaTextus`; other rest types return `None`.
-/// Non-rest values use `fmir_text_cli_value_type`. Position and defaults are not checked here;
-/// `is_fmir_text_runtime_supported_operand` is the admission predicate.
-pub(super) fn fmir_text_runtime_cli_value_type(
-    operand: &radix_module::cli::CliOperand,
-) -> Option<FmirTextCliValueType> {
-    if operand.rest {
-        return matches!(
-            operand.ty,
-            CliType::Text | CliType::Unknown | CliType::TextList
-        )
-        .then_some(FmirTextCliValueType::ListaTextus);
-    }
-    fmir_text_cli_value_type(&operand.ty)
-}
-
-/// Test the narrower operand subset that FMIR-text runtime rebinding can supply.
-///
-/// No defaults are accepted. Scalar text/unknown, integer, float, and boolean operands are allowed;
-/// a text list or text-shaped rest operand is allowed only when `is_final` is true. This predicate
-/// does not emit diagnostics or check the corresponding HIR record binding.
-pub(super) fn is_fmir_text_runtime_supported_operand(
-    operand: &radix_module::cli::CliOperand,
-    is_final: bool,
-) -> bool {
-    if operand.default.is_some() {
-        return false;
-    }
-    if operand.rest {
-        return is_final
-            && matches!(
-                operand.ty,
-                CliType::Text | CliType::Unknown | CliType::TextList
-            );
-    }
-    if matches!(operand.ty, CliType::TextList) {
-        return is_final;
-    }
-    matches!(
-        operand.ty,
-        CliType::Text | CliType::Unknown | CliType::Int | CliType::Float | CliType::Bool
-    )
-}
-
-/// Create a scalar stand-in in the unit's interner for later image-runtime replacement.
-///
-/// Text, including a directly requested list kind, uses `__fmir_runtime_arg__`; numbers use zero
-/// and booleans use false. The record-value wrapper handles actual lists as empty typed arrays.
-/// These constants are scaffolding, not authored defaults or evidence that argv was parsed.
-pub(super) fn fmir_text_cli_placeholder_value(
-    unit: &mut AnalyzedProgramNode,
-    ty: FmirTextCliValueType,
-) -> MirOperand {
-    let constant = match ty {
-        FmirTextCliValueType::Textus | FmirTextCliValueType::ListaTextus => {
-            MirConstant::String(unit.analysis.interner.intern("__fmir_runtime_arg__"))
-        }
-        FmirTextCliValueType::Numerus => MirConstant::Int(0),
-        FmirTextCliValueType::Fractus => MirConstant::Float(0.0),
-        FmirTextCliValueType::Bivalens => MirConstant::Bool(false),
-    };
-    MirOperand::Constant(constant)
-}
-
-/// Build a typed empty text-list placeholder or a scalar image-runtime stand-in.
-///
-/// The caller must pass a schema kind compatible with `operand`. List types are allocated in the
-/// unit's type table; scalar text is interned there. The value is constructed directly without a
-/// fallible wrapper.
-pub(super) fn fmir_text_cli_placeholder_record_value(
-    unit: &mut AnalyzedProgramNode,
-    operand: &radix_module::cli::CliOperand,
-    ty: FmirTextCliValueType,
-) -> MirRuntimeRecordValue {
-    if ty == FmirTextCliValueType::ListaTextus {
-        let list_ty = cli_record_type(&mut unit.analysis.types, &operand.ty, operand.rest);
-        return MirRuntimeRecordValue::Array {
-            ty: MirType::semantic(list_ty),
-            items: Vec::new(),
-        };
-    }
-    MirRuntimeRecordValue::Operand(fmir_text_cli_placeholder_value(unit, ty))
-}
-
-/// Plan one root entry from supplied argv, checking supported declarations before parsing.
-///
-/// Global options precede root-local options in the resulting fields, followed by global and local
-/// operands. Argument order is preserved for positionals. Returns analysis-local record fields and
-/// an optional constant exit code, or `None` with diagnostics for a declaration, parse, value, or
-/// record-binding refusal. Interning and type allocation are not rolled back on failure.
 pub(super) fn plan_cli_root_entry(
     unit: &mut AnalyzedProgramNode,
     cli_program: &CliProgram,
