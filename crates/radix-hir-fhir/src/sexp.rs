@@ -683,3 +683,13 @@ pub use provenance::{decode_provenance, encode_provenance};
 #[cfg(test)]
 #[path = "sexp_provenance_test.rs"]
 mod provenance_test;
+
+mod shape;
+pub use shape::{
+    decode_contract_roles, decode_shape_obligations, encode_contract_roles,
+    encode_shape_obligations,
+};
+
+#[cfg(test)]
+#[path = "sexp_shape_test.rs"]
+mod shape_test;
