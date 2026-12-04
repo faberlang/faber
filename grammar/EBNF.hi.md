@@ -1141,6 +1141,7 @@ productions. It is not a second keyword authority.
 | Boolean | `और` | and |
 | Iteration | `सेवन` | for-of / import from / reduction source |
 | Params | `निर्गम` | exit code |
+| Async | `रुको` | await-discard / await-return particle |
 | Annotation | `faber` | language-owned compiler annotation root `@ faber` |
 | Control | `करो` | do block / post-test loop |
 | Expression | `गुणनफल` | product reduction operator (en `product`) |
@@ -1248,7 +1249,6 @@ productions. It is not a second keyword authority.
 | Params | `फैलाओ` | spread |
 | Declarations | `स्वेच्छा` | optional declaration slot |
 | Expression | `योग` | sum reduction operator (en `sum`) |
-| Async | `रुको` | await-discard / await-return particle |
 | Control | `मौन` | no-op |
 | Testing | `टैग` | tag |
 | Testing | `समय` | timeout |

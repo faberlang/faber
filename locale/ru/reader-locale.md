@@ -216,7 +216,7 @@ Single idiomatic Russian engineering and mathematical words are strongly preferr
 - row: sparge - section: keywords - surface: раскрой
 - row: sponte - section: keywords - surface: опциональный
 - row: summa - section: keywords - surface: сумма
-- row: tacebit - section: keywords - surface: жди
+- row: exspecta - section: keywords - surface: жди
 - row: tacet - section: keywords - surface: бездействие
 - row: tag - section: keywords - surface: метка
 - row: temporis - section: keywords - surface: таймаут

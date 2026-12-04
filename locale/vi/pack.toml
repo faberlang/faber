@@ -108,7 +108,7 @@ ad = "gọi"
 responsum = "trả_lời"
 fiet = "async"
 fiunt = "sinh"
-tacebit = "đợi_bỏ"
+exspecta = "đợi_bỏ"
 # Empty-collection expression marker (contextual, tokenless).
 vacua = "tập_rỗng"
 summa = "tổng"
@@ -4581,8 +4581,8 @@ message = "kiểu khóa của {tabula} không thể băm được"
 help = "hãy dùng các khóa có thể băm như {textus}, {numerus}, hoặc {iuncta} có các thành phần băm được; tránh {fractus}, {json}, regex và các tập hợp khả biến"
 
 [diagnostics.E1073]
-message = "{tacebit} yêu cầu ngữ cảnh bất đồng bộ"
-help = "hãy dùng `{tacebit}` trong hàm `{fiet}` hoặc `{fiet} {fiunt}`, hoặc trong `{incipit} {fiet}`"
+message = "{exspecta} yêu cầu ngữ cảnh bất đồng bộ"
+help = "hãy dùng `{exspecta}` trong hàm `{fiet}` hoặc `{fiet} {fiunt}`, hoặc trong `{incipit} {fiet}`"
 
 [diagnostics.E1074]
 message = "{vel} trên tensor cần các phần tử có thể mang giá trị {nihil}"

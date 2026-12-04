@@ -183,7 +183,7 @@ permitte = "permitte"
 nega = "nega"
 fiet = "fiet"
 fiunt = "fiunt"
-tacebit = "tacebit"
+exspecta = "exspecta"
 vacua = "vacua"
 # Prefix-scan expression surface. These clause words are shared verbatim by
 # all reader packs; `scan` is the industry term used by the source contract.
@@ -4593,8 +4593,8 @@ message = "typus clavis `{tabula}` digeri non potest"
 help = "utere clavibus digeribilibus ut `{textus}`, `{numerus}`, aut `{iuncta}` cum partibus digeribilibus; vita `{fractus}`, `{json}`, `{regex}`, et collectiones mutabiles"
 
 [diagnostics.E1073]
-message = "`{tacebit}` contextum asynchronum requirit"
-help = "utere `{tacebit}` in functione `{fiet}` aut `{fiet} {fiunt}`, vel in `{incipit} {fiet}`"
+message = "`{exspecta}` contextum asynchronum requirit"
+help = "utere `{exspecta}` in functione `{fiet}` aut `{fiet} {fiunt}`, vel in `{incipit} {fiet}`"
 
 [diagnostics.E1074]
 message = "`{vel}` in tensore elementa quae `{nihil}` esse possint requirit"

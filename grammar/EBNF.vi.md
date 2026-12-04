@@ -1141,6 +1141,7 @@ productions. It is not a second keyword authority.
 | Boolean | `và` | and |
 | Iteration | `từ` | for-of / import from / reduction source |
 | Params | `thoát` | exit code |
+| Async | `đợi_bỏ` | await-discard / await-return particle |
 | Annotation | `faber` | language-owned compiler annotation root `@ faber` |
 | Control | `làm` | do block / post-test loop |
 | Expression | `tích` | product reduction operator (en `product`) |
@@ -1248,7 +1249,6 @@ productions. It is not a second keyword authority.
 | Params | `rải` | spread |
 | Declarations | `tự_nguyện` | optional declaration slot |
 | Expression | `tổng` | sum reduction operator (en `sum`) |
-| Async | `đợi_bỏ` | await-discard / await-return particle |
 | Control | `im_lặng` | no-op |
 | Testing | `nhãn` | tag |
 | Testing | `thời_gian` | timeout |

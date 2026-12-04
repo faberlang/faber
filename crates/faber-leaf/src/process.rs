@@ -101,11 +101,14 @@ fn program_argv() -> Vec<String> {
         .unwrap_or_else(|| std::env::args().skip(1).collect())
 }
 
+const WAIT_ROUTE: &str = "processus:exspecta";
+const CAPTURE_ROUTE: &str = "processus:captura";
+
 /// Route names this leaf serves. Must match the `serve` match arms below.
 pub(crate) const ROUTES: &[&str] = &[
     "processus:genera",
     "processus:dimitte",
-    "processus:captura",
+    CAPTURE_ROUTE,
     "processus:exsequi",
     "processus:exsequetur",
     "processus:lege",
@@ -113,7 +116,7 @@ pub(crate) const ROUTES: &[&str] = &[
     "processus:muta",
     "processus:identitas",
     "processus:argumenta",
-    "processus:exspecta",
+    WAIT_ROUTE,
     "processus:neca",
 ];
 
@@ -159,14 +162,14 @@ pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
     let result = match route {
         "processus:genera" => spawn(args),
         "processus:dimitte" => detach(args),
-        "processus:captura" => capture(args),
+        CAPTURE_ROUTE => capture(args),
         "processus:exsequi" | "processus:exsequetur" => exec(args),
         "processus:lege" => read_env(args),
         "processus:sedes" => cwd(args),
         "processus:muta" => chdir(args),
         "processus:identitas" => pid(args),
         "processus:argumenta" => argv(args),
-        "processus:exspecta" => wait(args),
+        WAIT_ROUTE => wait(args),
         "processus:neca" => kill(args),
         _ => return None,
     };
@@ -245,15 +248,14 @@ fn expect_pid(route: &'static str, args: &[Arg]) -> Result<i64, LeafError> {
 /// Removal precedes the wait, so even a wait error loses the table entry, and concurrent kill
 /// requests cannot use this pid while the wait is in progress.
 fn wait(args: &[Arg]) -> Result<Reply, LeafError> {
-    const ROUTE: &str = "processus:exspecta";
-    let pid = expect_pid(ROUTE, args)?;
+    let pid = expect_pid(WAIT_ROUTE, args)?;
     // The registry lock must be released before waiting: otherwise a slow child would also
     // prevent killing any other tracked child. Removal makes wait a one-shot claim on ownership.
     let mut child = with_children(|map| map.remove(&pid))
-        .ok_or_else(|| LeafError::invalid_argument(ROUTE, "unknown pid"))?;
+        .ok_or_else(|| LeafError::invalid_argument(WAIT_ROUTE, "unknown pid"))?;
     let status = child
         .wait()
-        .map_err(|err| LeafError::from_io(ROUTE, pid.to_string(), &err))?;
+        .map_err(|err| LeafError::from_io(WAIT_ROUTE, pid.to_string(), &err))?;
     Ok(Reply::Int(i64::from(status.code().unwrap_or(-1))))
 }
 

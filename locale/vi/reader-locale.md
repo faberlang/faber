@@ -88,7 +88,7 @@ Avoid collisions among related rows. A shared Latin key is evaluated in its keyw
 - row: figendum - section: keywords - current: đợi_hằng - proposed: chờ_gán_cố_định - confidence: medium - equals-latin-key: no - reason: đợi_hằng treats the fixed binding as a constant value
 - row: variandum - section: keywords - current: đợi_biến - proposed: chờ_gán_khả_biến - confidence: medium - equals-latin-key: no - reason: đợi_biến omits the await-and-bind operation
 - row: reddet - section: keywords - current: đợi_trả - proposed: chờ_và_trả - confidence: medium - equals-latin-key: no - reason: đợi_trả does not clearly express awaiting before returning
-- row: tacebit - section: keywords - current: đợi_bỏ - proposed: chờ_bỏ_kết_quả - confidence: medium - equals-latin-key: no - reason: đợi_bỏ leaves the discarded awaited result unspecified
+- row: exspecta - section: keywords - current: đợi_bỏ - proposed: chờ_bỏ_kết_quả - confidence: medium - equals-latin-key: no - reason: đợi_bỏ leaves the discarded awaited result unspecified
 - row: vacua - section: keywords - current: tập_rỗng - proposed: tập_rỗng - confidence: high - equals-latin-key: no - reason: tập_rỗng names the empty concept in this row
 - row: summa - section: keywords - current: tổng - proposed: tổng - confidence: high - equals-latin-key: no - reason: tổng names the sum concept in this row
 - row: filum - section: keywords - current: sợi - proposed: luồng - confidence: high - equals-latin-key: no - reason: sợi denotes a fiber or thread of material rather than an execution thread

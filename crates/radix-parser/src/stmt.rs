@@ -1103,12 +1103,12 @@ impl Parser {
 
     // TRANSFER STATEMENTS
 
-    /// Parse `redde`, `redde filum`, or `redde tacebit`.
+    /// Parse `redde`, `redde filum`, or `redde exspecta`.
     ///
     /// Grammar (canonical spellings):
     ///
     /// ```text
-    /// redde-stmt := `redde` (`filum` [`expr`] | `tacebit` `expr` | [`expr`])
+    /// redde-stmt := `redde` (`filum` [`expr`] | `exspecta` `expr` | [`expr`])
     /// ```
     ///
     /// The value must start on the statement's line. A newline ends a bare
@@ -1139,7 +1139,7 @@ impl Parser {
             return Ok(StmtKind::ReturnThread(ReturnThreadStmt { value }));
         }
 
-        if !self.raw_newline_before_next_word() && self.check_keyword_ident(TokenKind::Tacebit) {
+        if !self.raw_newline_before_next_word() && self.check_keyword_ident(TokenKind::Exspecta) {
             self.advance();
             let future = Box::new(self.parse_expression()?);
             let span = start.merge(self.previous_span());

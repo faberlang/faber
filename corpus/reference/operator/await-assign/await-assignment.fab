@@ -8,7 +8,7 @@ category = "async"
 canonical = true
 summary = "Awaits a `promissum` while initializing an ordinary binding."
 syntax = "sit T name ↢ future"
-related = ["sit", "varia", "tacebit", "fiet", "promissum"]
+related = ["sit", "varia", "exspecta", "fiet", "promissum"]
 locale = "la"
 
 +++ faber
@@ -21,7 +21,7 @@ locale = "la"
 #   • The glyph is a binding boundary, not an inline expression operator.
 #   • A stored promissum can be resolved in a later declaration.
 #
-# See also: sit, varia, tacebit, fiet, promissum
+# See also: sit, varia, exspecta, fiet, promissum
 # =============================================================================
 
 functio responde(numerus valor) fiet → numerus {

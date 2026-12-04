@@ -108,7 +108,7 @@ ad = "端點"
 responsum = "應答"
 fiet = "異步"
 fiunt = "流"
-tacebit = "等棄"
+exspecta = "等棄"
 # Empty-collection expression marker (contextual, tokenless).
 vacua = "空集"
 summa = "求和"
@@ -4581,8 +4581,8 @@ message = "{tabula} 鍵型別不可雜湊"
 help = "請使用可雜湊的鍵，例如 {textus}、{numerus} 或各部分皆可雜湊的 {iuncta}；避免使用 {fractus}、{json}、正規表示式與可變集合"
 
 [diagnostics.E1073]
-message = "{tacebit} 需要非同步上下文"
-help = "請在 `{fiet}` 或 `{fiet} {fiunt}` 函式中，或在 `{incipit} {fiet}` 中使用 `{tacebit}`"
+message = "{exspecta} 需要非同步上下文"
+help = "請在 `{fiet}` 或 `{fiet} {fiunt}` 函式中，或在 `{incipit} {fiet}` 中使用 `{exspecta}`"
 
 [diagnostics.E1074]
 message = "對張量使用 {vel} 時，元素必須可能為 {nihil}"

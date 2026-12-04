@@ -1141,6 +1141,7 @@ productions. It is not a second keyword authority.
 | Boolean | `и` | and |
 | Iteration | `из` | for-of / import from / reduction source |
 | Params | `выход` | exit code |
+| Async | `жди` | await-discard / await-return particle |
 | Annotation | `фабер` | language-owned compiler annotation root `@ фабер` |
 | Control | `делай` | do block / post-test loop |
 | Expression | `произведение` | product reduction operator (en `product`) |
@@ -1248,7 +1249,6 @@ productions. It is not a second keyword authority.
 | Params | `раскрой` | spread |
 | Declarations | `опциональный` | optional declaration slot |
 | Expression | `сумма` | sum reduction operator (en `sum`) |
-| Async | `жди` | await-discard / await-return particle |
 | Control | `бездействие` | no-op |
 | Testing | `метка` | tag |
 | Testing | `таймаут` | timeout |

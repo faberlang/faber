@@ -1141,6 +1141,7 @@ productions. It is not a second keyword authority.
 | Boolean | `و` | and |
 | Iteration | `من` | for-of / import from / reduction source |
 | Params | `مخرج` | exit code |
+| Async | `انتظر` | await-discard / await-return particle |
 | Annotation | `faber` | language-owned compiler annotation root `@ faber` |
 | Control | `افعل` | do block / post-test loop |
 | Expression | `حاصل_الضرب` | product reduction operator (en `product`) |
@@ -1248,7 +1249,6 @@ productions. It is not a second keyword authority.
 | Params | `انشر` | spread |
 | Declarations | `اختياري` | optional declaration slot |
 | Expression | `المجموع` | sum reduction operator (en `sum`) |
-| Async | `انتظر` | await-discard / await-return particle |
 | Control | `صمت` | no-op |
 | Testing | `وسم` | tag |
 | Testing | `زمني` | timeout |

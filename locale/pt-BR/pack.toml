@@ -197,7 +197,7 @@ solum_in = "unicamente"
 sparge = "espalhe"
 sponte = "opcional"
 summa = "soma"
-tacebit = "aguarde"
+exspecta = "aguarde"
 tacet = "passe"
 tag = "etiqueta"
 temporis = "prazo"
@@ -4755,8 +4755,8 @@ message = "o tipo de chave de {tabula} não suporta hash"
 help = "use chaves com suporte a hash como {textus}, {numerus} ou {iuncta} com partes que suportam hash; evite {fractus}, {json}, expressões regulares e coleções mutáveis"
 
 [diagnostics.E1073]
-message = "{tacebit} requer um contexto assíncrono"
-help = "use `{tacebit}` em uma função `{fiet}` ou `{fiet} {fiunt}`, ou em `{incipit} {fiet}`"
+message = "{exspecta} requer um contexto assíncrono"
+help = "use `{exspecta}` em uma função `{fiet}` ou `{fiet} {fiunt}`, ou em `{incipit} {fiet}`"
 
 [diagnostics.E1074]
 message = "{vel} em um tensor requer elementos que possam ser {nihil}"

@@ -457,7 +457,7 @@ impl super::FaberCodegen<'_> {
                 writer.write(" ");
                 writer.write(
                     env.surface
-                        .contextual_keyword(radix_lexer::KeywordId::Tacebit),
+                        .contextual_keyword(radix_lexer::KeywordId::Exspecta),
                 );
                 writer.write(" ");
                 self.write_expr_env(inner, env, writer);
@@ -465,7 +465,7 @@ impl super::FaberCodegen<'_> {
             HirExpressionKind::Await(inner) => {
                 writer.write(
                     env.surface
-                        .contextual_keyword(radix_lexer::KeywordId::Tacebit),
+                        .contextual_keyword(radix_lexer::KeywordId::Exspecta),
                 );
                 writer.write(" ");
                 self.write_expr_env(inner, env, writer);

@@ -86,8 +86,8 @@ pub(super) fn resolve_stmt(
         StmtKind::Throw(iace) => resolve_expr(resolver, interner, &iace.value, errors),
         StmtKind::Panic(mori) => resolve_expr(resolver, interner, &mori.value, errors),
         StmtKind::ReturnAwait(reddet) => resolve_expr(resolver, interner, &reddet.future, errors),
-        StmtKind::AwaitDiscard(tacebit) => {
-            resolve_expr(resolver, interner, &tacebit.future, errors)
+        StmtKind::AwaitDiscard(exspecta) => {
+            resolve_expr(resolver, interner, &exspecta.future, errors)
         }
         StmtKind::Assert(adfirma) => {
             resolve_expr(resolver, interner, &adfirma.cond, errors);

@@ -191,7 +191,7 @@
 - row: sparge - section: keywords - surface: étaler
 - row: sponte - section: keywords - surface: optionnel
 - row: summa - section: keywords - surface: somme
-- row: tacebit - section: keywords - surface: attendre
+- row: exspecta - section: keywords - surface: attendre
 - row: tacet - section: keywords - surface: passer
 - row: tag - section: keywords - surface: étiquette
 - row: temporis - section: keywords - surface: délai

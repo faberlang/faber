@@ -570,7 +570,7 @@ fn awaited_failable_async_callable_value_does_not_refuse_carrier() {
 functio fetch() fiet → numerus ⇥ textus { redde 42 }
 functio caller() fiet → numerus ⇥ textus {
     sit _ operation ← fetch
-    redde tacebit operation()
+    redde exspecta operation()
 }
 incipit {}
 "#;

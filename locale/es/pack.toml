@@ -197,7 +197,7 @@ solum_in = "únicamente"
 sparge = "expandir"
 sponte = "opcional"
 summa = "suma"
-tacebit = "esperar"
+exspecta = "esperar"
 tacet = "pasar"
 tag = "etiqueta"
 temporis = "plazo"
@@ -4755,8 +4755,8 @@ message = "el tipo de clave de {tabula} no es hashable"
 help = "usa claves hashables como {textus}, {numerus} o {iuncta} con partes hashables; evita {fractus}, {json}, expresiones regulares y colecciones mutables"
 
 [diagnostics.E1073]
-message = "{tacebit} requiere un contexto asíncrono"
-help = "usa `{tacebit}` en una función `{fiet}` o `{fiet} {fiunt}`, o en `{incipit} {fiet}`"
+message = "{exspecta} requiere un contexto asíncrono"
+help = "usa `{exspecta}` en una función `{fiet}` o `{fiet} {fiunt}`, o en `{incipit} {fiet}`"
 
 [diagnostics.E1074]
 message = "{vel} sobre un tensor necesita elementos que puedan ser {nihil}"

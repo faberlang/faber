@@ -20,7 +20,7 @@ fn parse_ok_with_slot_pack(source: &str) -> super::ParseResult {
     result
 }
 
-/// Minimal reader pack: localizes `iuncta` to `本地` and `tacebit` to `await`
+/// Minimal reader pack: localizes `iuncta` to `本地` and `exspecta` to `await`
 /// as tokenless keywords (no token emission), with no Latin fallback declared.
 struct SlotTestPack;
 
@@ -36,7 +36,7 @@ impl KeywordPack for SlotTestPack {
     fn keyword_latin_key(&self, text: &str) -> Option<&str> {
         match text {
             "本地" => Some("iuncta"),
-            "await" => Some("tacebit"),
+            "await" => Some("exspecta"),
             // Genus, statements, and literals let class-body regression tests
             // exercise localized type spellings and statement terminals end to
             // end.
@@ -204,11 +204,11 @@ fn slot_helper_matches_localized_pack_spelling() {
 
 #[test]
 fn slot_helper_matches_tokenless_precedent_via_pack_key() {
-    // Existing tokenless precedent: `await` → `tacebit` through the pack map.
+    // Existing tokenless precedent: `await` → `exspecta` through the pack map.
     let mut parser = parser_over_with_pack("await");
-    assert!(parser.check_keyword_ident(TokenKind::Tacebit));
+    assert!(parser.check_keyword_ident(TokenKind::Exspecta));
     assert!(!parser.check_keyword_ident(TokenKind::Iuncta));
-    assert!(parser.eat_keyword_ident(TokenKind::Tacebit));
+    assert!(parser.eat_keyword_ident(TokenKind::Exspecta));
 }
 
 #[test]

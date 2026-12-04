@@ -1262,7 +1262,7 @@ define_diagnostic_registry! {
     (StreamAdOpenerTypeMismatch, "E1070", Error),
     (SemanticStringOperandsRequired, "E1071", Error),
     (MapKeyNotHashable, "E1072", Error),
-    (TacebitRequiresAsyncContext, "E1073", Error),
+    (ExspectaRequiresAsyncContext, "E1073", Error),
     (TensorCoalesceElementNullableRequired, "E1074", Error),
     (TensorCoalesceRequiresEach, "E1075", Error),
     (TensorEdgePolicyMarkerNotRuntimeValue, "E1076", Error),

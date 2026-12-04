@@ -211,7 +211,7 @@ pub enum StmtKind {
     Entry(EntryStmt),
     /// `reddet future` await-return (`fiet` only).
     ReturnAwait(ReturnAwaitStmt),
-    /// `tacebit future` await-discard.
+    /// `exspecta future` await-discard.
     AwaitDiscard(AwaitDiscardStmt),
 }
 
@@ -1502,7 +1502,7 @@ pub struct ReturnAwaitStmt {
     pub span: Span,
 }
 
-/// `tacebit future` — await a promise to completion and discard its success value.
+/// `exspecta future` — await a promise to completion and discard its success value.
 ///
 /// Valid inside `fiet`, `fient`, and `incipiet` bodies. Discards any success `T`
 /// (not only `vacuum`) and propagates a compatible `E`.

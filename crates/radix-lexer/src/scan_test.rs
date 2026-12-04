@@ -2717,6 +2717,26 @@ fn lexer_preserves_code_reader_pack_id_independently_of_claim_policy() {
 }
 
 #[test]
+fn await_keyword_identity_replaces_retired_spelling() {
+    let result = lex("exspecta tacebit");
+    assert!(result.errors.is_empty());
+    assert!(matches!(result.tokens[0].kind, TokenKind::Ident(_)));
+    assert_eq!(
+        lookup_keyword_spec("exspecta").unwrap().token_kind,
+        Some(TokenKind::Exspecta)
+    );
+    assert!(matches!(result.tokens[1].kind, TokenKind::Ident(_)));
+    assert_eq!(
+        result
+            .reader_keyword_latin_keys
+            .get("exspecta")
+            .map(String::as_str),
+        Some("exspecta")
+    );
+    assert!(!result.reader_keyword_latin_keys.contains_key("tacebit"));
+}
+
+#[test]
 fn latin_surface_records_only_latin_keyword_identities() {
     // Registry-direct (`la`/no-pack) surface: `nucleum` is token-backed and
     // records its Latin key; the English spelling is an ordinary identifier

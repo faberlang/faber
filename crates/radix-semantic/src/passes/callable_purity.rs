@@ -6,7 +6,7 @@
 //!   may be referenced inside a closure body. Module-level functions, types, and
 //!   namespaces do not require a closure environment and remain permitted.
 //! - `purus` (`pure`): effect-free callable. Forbids `async`/`generator` posture and
-//!   suspension/yield forms (`cede`, `yield`, `await`, `reddet`, `tacebit`), host
+//!   suspension/yield forms (`cede`, `yield`, `await`, `reddet`, `exspecta`), host
 //!   I/O and ambient conversation effects (`scribe`, `read_line`, `ad`), and calls
 //!   to non-`pure` functions, methods, or callable values. Deterministic local `mut`
 //!   bindings, explicit `mut` parameters (isolated by `SEM065`), `⇥ E` error

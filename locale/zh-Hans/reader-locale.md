@@ -201,7 +201,7 @@ included, so the pack's `apud` at line 3595 is deliberately unjudged here.
 - row: figendum - section: keywords - current: 等定 - proposed: 等定 - confidence: high - equals-latin-key: no - reason: the compound is the regular await-const form (等 await + 定 fixed binding) and matches await_const
 - row: variandum - section: keywords - current: 等变 - proposed: 等变 - confidence: high - equals-latin-key: no - reason: the compound is the regular await-var form (等 await + 变 mutable binding) and matches await_var
 - row: reddet - section: keywords - current: 等返 - proposed: 等返 - confidence: high - equals-latin-key: no - reason: the compound is the regular return-await form (等 await + 返 return) and matches return_await
-- row: tacebit - section: keywords - current: 等弃 - proposed: 等弃 - confidence: high - equals-latin-key: no - reason: the compound is the regular await-and-discard form (等 await + 弃 discard) and matches await
+- row: exspecta - section: keywords - current: 等弃 - proposed: 等弃 - confidence: high - equals-latin-key: no - reason: the compound is the regular await-and-discard form (等 await + 弃 discard) and matches await
 - row: vacua - section: keywords - current: 空集 - proposed: 空集 - confidence: high - equals-latin-key: no - reason: empty-collection marker; 空集 says empty collection in one token and matches empty
 - row: summa - section: keywords - current: 求和 - proposed: 求和 - confidence: high - equals-latin-key: no - reason: sum reduce; 求和 is the standard summation verb and matches sum
 - row: filum - section: keywords - current: 线程 - proposed: 线程 - confidence: high - equals-latin-key: no - reason: thread; 线程 is the standard Chinese word and matches thread

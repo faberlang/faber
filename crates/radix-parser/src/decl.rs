@@ -238,7 +238,7 @@ impl Parser {
                     Some(TokenKind::Rumpe) => self.parse_break_stmt()?,
                     Some(TokenKind::Tacet) => self.parse_pass_stmt()?,
                     Some(TokenKind::Ad) => self.parse_route_stmt()?,
-                    Some(TokenKind::Tacebit) => self.parse_await_discard_stmt(start)?,
+                    Some(TokenKind::Exspecta) => self.parse_await_discard_stmt(start)?,
                     None if self.at_retired_abstractus_decl() => {
                         return Err(self.inheritance_removed_error(RETIRED_ABSTRACTUS));
                     }
@@ -980,15 +980,15 @@ impl Parser {
         )
     }
 
-    /// Parse `tacebit future` — await-discard.
+    /// Parse `exspecta future` — await-discard.
     ///
     /// Grammar sketch:
     ///
     /// ```text
-    /// tacebit-stmt := `tacebit` expr
+    /// exspecta-stmt := `exspecta` expr
     /// ```
     ///
-    /// The dispatcher supplies the introducer span while the cursor still points to `tacebit`.
+    /// The dispatcher supplies the introducer span while the cursor still points to `exspecta`.
     /// The parser requires an expression, not proof that it is a promise or has a compatible
     /// alternate-exit type; those checks belong to semantic analysis.
     fn parse_await_discard_stmt(

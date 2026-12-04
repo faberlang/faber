@@ -217,7 +217,7 @@ fn kind_name(kind: &StmtKind) -> &'static str {
         StmtKind::Output(_) => "scribe",
         StmtKind::Entry(_) => "incipit",
         StmtKind::ReturnAwait(_) => "reddet",
-        StmtKind::AwaitDiscard(_) => "tacebit",
+        StmtKind::AwaitDiscard(_) => "exspecta",
     }
 }
 

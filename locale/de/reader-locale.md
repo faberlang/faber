@@ -195,7 +195,7 @@ Das deutsche Sprachpaket (`de`) bildet Fabers kanonische Sprachoberfläche in id
 - row: sparge - section: keywords - surface: entpacke
 - row: sponte - section: keywords - surface: optional
 - row: summa - section: keywords - surface: summe
-- row: tacebit - section: keywords - surface: warte
+- row: exspecta - section: keywords - surface: warte
 - row: tacet - section: keywords - surface: leerlauf
 - row: tag - section: keywords - surface: marke
 - row: temporis - section: keywords - surface: zeitlimit

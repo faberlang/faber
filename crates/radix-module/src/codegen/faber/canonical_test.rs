@@ -1685,7 +1685,7 @@ main async { }
         output.contains("let int value ↢ fetch()"),
         "await-directed binding must preserve its type and name:\n{output}"
     );
-    assert!(output.contains("await fetch()"), "tacebit must localize:\n{output}");
+    assert!(output.contains("await fetch()"), "exspecta must localize:\n{output}");
     assert!(output.contains("yield value"), "cede yield must localize:\n{output}");
     assert!(
         output.contains("main async {"),

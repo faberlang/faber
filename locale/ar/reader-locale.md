@@ -185,7 +185,7 @@ are kept and marked medium.
 - row: figendum - section: keywords - current: انتظر_ثابت - proposed: انتظر_ثابت - confidence: medium - equals-latin-key: no - reason: انتظر_ثابت is the imperative await joined to the noun constant, and the compound follows the join rule
 - row: variandum - section: keywords - current: انتظر_متغير - proposed: انتظر_قابل_للتغيير - confidence: medium - equals-latin-key: no - reason: متغير spells the mutable posture with a different word than varia, so one posture reads as two concepts
 - row: reddet - section: keywords - current: أعد_منتظرا - proposed: أعد_منتظرا - confidence: medium - equals-latin-key: no - reason: أعد_منتظرا is the imperative return joined to the awaited participle, and the compound follows the join rule
-- row: tacebit - section: keywords - current: انتظر - proposed: انتظر - confidence: high - equals-latin-key: no - reason: انتظر is the imperative await, so the discard row follows the imperative convention
+- row: exspecta - section: keywords - current: انتظر - proposed: انتظر - confidence: high - equals-latin-key: no - reason: انتظر is the imperative await, so the discard row follows the imperative convention
 - row: vacua - section: keywords - current: فارغ - proposed: فارغ - confidence: high - equals-latin-key: no - reason: form and sense match the en concept `empty` and the la row `vacua`
 - row: summa - section: keywords - current: المجموع - proposed: المجموع - confidence: medium - equals-latin-key: no - reason: the definite article is idiomatic for the aggregate value in Arabic
 - row: filum - section: keywords - current: خيط - proposed: خيط - confidence: high - equals-latin-key: no - reason: form and sense match the en concept `thread` and the la row `filum`

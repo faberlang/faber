@@ -7,7 +7,7 @@ category = "function"
 canonical = false
 summary = "Declares the asynchronous program entry point."
 syntax = "main async { … }"
-related = ["incipit", "fiet", "tacebit"]
+related = ["incipit", "fiet", "exspecta"]
 locale = "en"
 
 +++ faber
@@ -17,13 +17,13 @@ locale = "en"
 #
 # What this teaches:
 #   • Declares the asynchronous program entry point.
-#   • Related keywords: incipit, fiet, tacebit
+#   • Related keywords: incipit, fiet, exspecta
 #
 # Common mistakes:
 #   • Calling a `fiet` function without consuming its promissum; use
-#     an await-directed binding, `redde tacebit`, or `tacebit` inside `incipit fiet`.
+#     an await-directed binding, `redde exspecta`, or `exspecta` inside `incipit fiet`.
 #
-# See also: incipit, fiet, tacebit
+# See also: incipit, fiet, exspecta
 # =============================================================================
 
 # main async — async program entry point

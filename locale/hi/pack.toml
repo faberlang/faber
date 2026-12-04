@@ -108,7 +108,7 @@ ad = "सेवा"
 responsum = "उत्तर"
 fiet = "async"
 fiunt = "जनक"
-tacebit = "रुको"
+exspecta = "रुको"
 # Empty-collection expression marker (contextual, tokenless).
 vacua = "खाली"
 summa = "योग"
@@ -4581,8 +4581,8 @@ message = "`{tabula}` key प्रकार hashable नहीं है"
 help = "`{textus}`, `{numerus}` या hashable भागों वाले `{iuncta}` जैसी hashable keys उपयोग करें; `{fractus}`, `{json}`, regex और परिवर्तनीय संग्रहों से बचें"
 
 [diagnostics.E1073]
-message = "`{tacebit}` के लिए async संदर्भ आवश्यक है"
-help = "`{tacebit}` को `{fiet}` या `{fiet} {fiunt}` फ़ंक्शन में, या `{incipit} {fiet}` में उपयोग करें"
+message = "`{exspecta}` के लिए async संदर्भ आवश्यक है"
+help = "`{exspecta}` को `{fiet}` या `{fiet} {fiunt}` फ़ंक्शन में, या `{incipit} {fiet}` में उपयोग करें"
 
 [diagnostics.E1074]
 message = "tensor पर `{vel}` के लिए ऐसे तत्व चाहिए जो `{nihil}` हो सकें"

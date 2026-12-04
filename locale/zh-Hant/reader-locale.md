@@ -180,7 +180,7 @@ than one it guessed.
 - row: figendum - section: keywords - current: 等定 - proposed: 等定 - confidence: medium - equals-latin-key: no - reason: 等 plus 定 spells awaiting and binding an immutable result, but a reader must learn the 等- family as a unit
 - row: variandum - section: keywords - current: 等變 - proposed: 等變 - confidence: medium - equals-latin-key: no - reason: 等 plus 變 spells awaiting and binding a mutable result, but the 等- family is a pack coinage
 - row: reddet - section: keywords - current: 等返 - proposed: 等返 - confidence: medium - equals-latin-key: no - reason: 等 plus 返 spells awaiting and returning the result, but the 等- family is a pack coinage
-- row: tacebit - section: keywords - current: 等棄 - proposed: 等棄 - confidence: medium - equals-latin-key: no - reason: 等 plus 棄 spells awaiting and discarding the result, but the 等- family is a pack coinage
+- row: exspecta - section: keywords - current: 等棄 - proposed: 等棄 - confidence: medium - equals-latin-key: no - reason: 等 plus 棄 spells awaiting and discarding the result, but the 等- family is a pack coinage
 - row: vacua - section: keywords - current: 空集 - proposed: 空集 - confidence: high - equals-latin-key: no - reason: no mismatch: 空集 is the settled Traditional rendering of the empty keyword
 - row: summa - section: keywords - current: 求和 - proposed: 求和 - confidence: high - equals-latin-key: no - reason: no mismatch: 求和 is the settled Traditional rendering of the sum keyword
 - row: filum - section: keywords - current: 執行緒 - proposed: 執行緒 - confidence: high - equals-latin-key: no - reason: 執行緒 is the Taiwan term for thread and matches the pack register

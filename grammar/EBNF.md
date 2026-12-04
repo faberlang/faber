@@ -391,9 +391,9 @@ extract_field ::= IDENTIFIER ('ut' IDENTIFIER)?
 # [190] ceteri_field
 ceteri_field ::= 'ceteri' IDENTIFIER
 # [191] redde_stmt
-redde_stmt ::= 'redde' ('filum' expression? | 'tacebit' expression | expression?)
+redde_stmt ::= 'redde' ('filum' expression? | 'exspecta' expression | expression?)
 # [192] tacebit_stmt
-tacebit_stmt ::= 'tacebit' expression
+tacebit_stmt ::= 'exspecta' expression
 # [193] cede_stmt
 cede_stmt ::= 'cede' expression
 # [194] rumpe_stmt
@@ -1141,6 +1141,7 @@ productions. It is not a second keyword authority.
 | Boolean | `et` | and |
 | Iteration | `ex` | for-of / import from / reduction source |
 | Params | `exitus` | exit code |
+| Async | `exspecta` | await-discard / await-return particle |
 | Annotation | `faber` | language-owned compiler annotation root `@ faber` |
 | Control | `fac` | do block / post-test loop |
 | Expression | `factum` | product reduction operator (en `product`) |
@@ -1248,7 +1249,6 @@ productions. It is not a second keyword authority.
 | Params | `sparge` | spread |
 | Declarations | `sponte` | optional declaration slot |
 | Expression | `summa` | sum reduction operator (en `sum`) |
-| Async | `tacebit` | await-discard / await-return particle |
 | Control | `tacet` | no-op |
 | Testing | `tag` | tag |
 | Testing | `temporis` | timeout |
@@ -2989,9 +2989,9 @@ is not known binds the whole value unchanged.
 A nested search that needs an early exit from an outer loop becomes a
 function that `redde`s.
 
-- `redde tacebit <expr>` awaits a compatible promise and returns its success
+- `redde exspecta <expr>` awaits a compatible promise and returns its success
   value from a `fiet` function.
-- `tacebit` awaits a compatible promise to completion and discards any success
+- `exspecta` awaits a compatible promise to completion and discards any success
   value.
 - `cede` is statement-initial yield from `fiunt` / `fiet fiunt`; it is not an
   expression-form await.

@@ -2695,7 +2695,7 @@ impl KeywordPack for EnGuardPack {
             "fn" => Some("functio"),
             "async" => Some("fiet"),
             "return" => Some("redde"),
-            "await" => Some("tacebit"),
+            "await" => Some("exspecta"),
             "size" => Some("magnitudo"),
             "coalesce" => Some("vel"),
             "void" => Some("vacuum"),
@@ -5012,7 +5012,7 @@ fn rejects_await_directed_destructuring_and_missing_initializers() {
 
 #[test]
 fn parses_composed_await_return() {
-    let result = parse_ok_la("functio f() fiet → vacuum { redde tacebit fut }");
+    let result = parse_ok_la("functio f() fiet → vacuum { redde exspecta fut }");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
@@ -5034,7 +5034,7 @@ fn parses_return_await_en() {
 
 #[test]
 fn newline_separates_bare_return_from_await_stmt() {
-    let result = parse_ok_la("functio f() fiet → vacuum {\n    redde\n    tacebit fut\n}");
+    let result = parse_ok_la("functio f() fiet → vacuum {\n    redde\n    exspecta fut\n}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
@@ -5050,22 +5050,47 @@ fn newline_separates_bare_return_from_await_stmt() {
 
 #[test]
 fn rejects_return_await_without_expression() {
-    let result = parse_program_la("functio f() fiet → vacuum { redde tacebit }");
+    let result = parse_program_la("functio f() fiet → vacuum { redde exspecta }");
     assert!(
         !result.errors.is_empty(),
-        "expected parse error for bare `redde tacebit`"
+        "expected parse error for bare `redde exspecta`"
     );
 }
 
 #[test]
-fn parses_tacebit_await_discard() {
-    let result = parse_ok_la("functio f() fiet → vacuum { tacebit fut }");
+fn parses_exspecta_await_discard() {
+    let result = parse_ok_la("functio f() fiet → vacuum { exspecta fut }");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
     };
     let body = func.body.as_ref().expect("body");
     assert!(matches!(body.statements[0].kind, StmtKind::AwaitDiscard(_)));
+}
+
+#[test]
+fn rejects_retired_tacebit_await_spelling() {
+    // `tacebit` is no longer the await identity: both the discard form and
+    // the `redde` particle slot must refuse the retired spelling instead of
+    // parsing it as an await.
+    for source in [
+        "functio f() fiet → vacuum { tacebit fut }",
+        "functio f() fiet → vacuum { redde tacebit fut }",
+    ] {
+        let result = parse_program_la(source);
+        let program = result.program.as_ref().expect("program");
+        let StmtKind::Func(func) = &program.statements[0].kind else {
+            panic!("expected function for {source}");
+        };
+        let body = func.body.as_ref().expect("body");
+        assert!(
+            body.statements.iter().all(|stmt| !matches!(
+                stmt.kind,
+                StmtKind::AwaitDiscard(_) | StmtKind::ReturnAwait(_)
+            )),
+            "retired `tacebit` spelling must not parse as an await: {source}"
+        );
+    }
 }
 
 #[test]
@@ -5125,7 +5150,7 @@ fn parses_nested_await_binding_inside_conditional_block() {
 
 #[test]
 fn posture_and_retired_async_words_remain_legal_identifiers() {
-    // Composed posture words (fiet/fiunt/tacebit) remain usable as ordinary
+    // Composed posture words (fiet/fiunt/exspecta) remain usable as ordinary
     // identifiers outside their grammar slots, and the five retired glued async
     // spellings (fient/figendum/variandum/reddet/incipiet) are ordinary
     // identifiers everywhere.

@@ -473,7 +473,7 @@ impl HirVisitor for Reach<'_> {
             },
             // Each of these can change alias facts the caller observes:
             // opening a conversation (`ad`), writing existing storage
-            // (`⇇`), awaiting (`reddet`/`tacebit`), capturing a closure, or
+            // (`⇇`), awaiting (`reddet`/`exspecta`), capturing a closure, or
             // a routed conversion. One is enough to forfeit inertness.
             HirExpressionKind::Route { .. }
             | HirExpressionKind::CopyInto { .. }

@@ -116,7 +116,7 @@ responsum = "answer"
 # Morphology-driven async/stream surface
 fiet = "async"
 fiunt = "generator"
-tacebit = "await"
+exspecta = "await"
 # Imports and modules
 de = "ref"
 ex = "from"
@@ -4909,8 +4909,8 @@ message = "{tabula} key type is not hashable"
 help = "use hashable keys such as {textus}, {numerus}, or {iuncta} with hashable parts; avoid {fractus}, {json}, regexes, and mutable collections"
 
 [diagnostics.E1073]
-message = "{tacebit} requires an async context"
-help = "use `{tacebit}` in an `{fiet}` or `{fiet} {fiunt}` function, or in `{incipit} {fiet}`"
+message = "{exspecta} requires an async context"
+help = "use `{exspecta}` in an `{fiet}` or `{fiet} {fiunt}` function, or in `{incipit} {fiet}`"
 
 [diagnostics.E1074]
 message = "{vel} on a tensor needs elements that may be {nihil}"

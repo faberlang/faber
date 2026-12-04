@@ -2694,7 +2694,7 @@ pub enum HirExpressionKind {
     /// (fiet only).
     ReturnAwait(Box<HirExpression>),
 
-    /// Await (la `tacebit`): await a promise to completion and discard the success value.
+    /// Await (la `exspecta`): await a promise to completion and discard the success value.
     Await(Box<HirExpression>),
 
     /// `cede value` — yield one item from a fiunt/fient stream.

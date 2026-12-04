@@ -197,7 +197,7 @@ solum_in = "исключительно"
 sparge = "раскрой"
 sponte = "опциональный"
 summa = "сумма"
-tacebit = "жди"
+exspecta = "жди"
 tacet = "бездействие"
 tag = "метка"
 temporis = "таймаут"
@@ -4755,8 +4755,8 @@ message = "тип ключа {tabula} не является хешируемым
 help = "используйте хешируемые ключи, такие как {textus}, {numerus} или {iuncta} с хешируемыми частями; избегайте {fractus}, {json}, регулярных выражений и изменяемых коллекций"
 
 [diagnostics.E1073]
-message = "{tacebit} требует асинхронного контекста"
-help = "используйте `{tacebit}` внутри функции `{fiet}` или `{fiet} {fiunt}` либо внутри `{incipit} {fiet}`"
+message = "{exspecta} требует асинхронного контекста"
+help = "используйте `{exspecta}` внутри функции `{fiet}` или `{fiet} {fiunt}` либо внутри `{incipit} {fiet}`"
 
 [diagnostics.E1074]
 message = "{vel} для тензора требует элементов, которые могут быть {nihil}"

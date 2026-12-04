@@ -231,7 +231,7 @@ pub fn lower_stmt(lowerer: &mut Lowerer, stmt: &Stmt) -> HirStatement {
         StmtKind::Panic(mori_stmt) => lowerer.lower_mori(mori_stmt),
         StmtKind::Pass(_) => HirStatementKind::Pass,
         StmtKind::Stop => lowerer.lower_siste(span),
-        // `reddet f` returns the awaited future; `tacebit f` awaits it to
+        // `reddet f` returns the awaited future; `exspecta f` awaits it to
         // completion and discards the value, so it stays a plain expression.
         StmtKind::ReturnAwait(stmt) => {
             let future = lowerer.lower_expr(&stmt.future);

@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "endpoint"
 canonical = true
 summary = "Async tempus.sleep_async and sync tempus.sleep share the tempus:dormiet route."
-syntax = "tempus.sleep(ms) | tacebit tempus.sleep_async(ms)"
+syntax = "tempus.sleep(ms) | exspecta tempus.sleep_async(ms)"
 related = ["ad", "tempus", "futura", "sermo"]
 locale = "en"
 
@@ -22,7 +22,7 @@ locale = "en"
 #   • Async entry — `main async { … }` is the async program entry point
 #
 # Common mistakes:
-#   • confusing ad route syntax — `tacebit` awaits and discards async completion
+#   • confusing ad route syntax — `exspecta` awaits and discards async completion
 #
 # See also: ad, tempus, futura, sermo
 # =============================================================================
@@ -31,7 +31,7 @@ locale = "en"
 #
 # `expectet` is the synchronous wrapper and `dormiet` is the async wrapper.
 # Norma currently declares the async wrapper with an `async` posture; this
-# example consumes it through `tacebit`.
+# example consumes it through `exspecta`.
 
 import from "norma:time" let tempus
 

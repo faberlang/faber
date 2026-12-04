@@ -197,7 +197,7 @@ solum_in = "ausschließlich"
 sparge = "entpacke"
 sponte = "optional"
 summa = "summe"
-tacebit = "warte"
+exspecta = "warte"
 tacet = "leerlauf"
 tag = "marke"
 temporis = "zeitlimit"
@@ -4755,8 +4755,8 @@ message = "Schlüsseltyp von {tabula} ist nicht hashbar"
 help = "hashbare Schlüssel wie {textus}, {numerus} oder {iuncta} mit hashbaren Bestandteilen verwenden; {fractus}, {json}, reguläre Ausdrücke und veränderliche Sammlungen vermeiden"
 
 [diagnostics.E1073]
-message = "{tacebit} erfordert einen asynchronen Kontext"
-help = "`{tacebit}` in einer `{fiet}`- oder `{fiet} {fiunt}`-Funktion oder in `{incipit} {fiet}` verwenden"
+message = "{exspecta} erfordert einen asynchronen Kontext"
+help = "`{exspecta}` in einer `{fiet}`- oder `{fiet} {fiunt}`-Funktion oder in `{incipit} {fiet}` verwenden"
 
 [diagnostics.E1074]
 message = "{vel} auf einem Tensor erfordert Elemente, die {nihil} sein können"

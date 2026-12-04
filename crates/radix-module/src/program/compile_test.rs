@@ -1149,7 +1149,7 @@ locale = "la"
 +++
 importa ex "probe:probe" probe
 incipit fiet {
-  tacebit probe.sleep()
+  exspecta probe.sleep()
 }
 "#,
     )
@@ -1160,7 +1160,7 @@ incipit fiet {
     let result = crate::services::check_diagnostics_for_source(&app.display().to_string(), &source, false);
     assert!(
         result.success,
-        "legacy @ futura import must typecheck as promissum for tacebit: {:?}",
+        "legacy @ futura import must typecheck as promissum for exspecta: {:?}",
         result
             .diagnostics
             .iter()
@@ -1211,7 +1211,7 @@ locale = "la"
 +++
 importa ex "probe:probe" probe
 functio caller() fiet → vacuum ⇥ textus {
-  tacebit probe.sleep()
+  exspecta probe.sleep()
 }
 "#,
     )
@@ -1222,7 +1222,7 @@ functio caller() fiet → vacuum ⇥ textus {
     let result = crate::services::check_diagnostics_for_source(&app.display().to_string(), &source, false);
     assert!(
         result.success,
-        "imported failable @ futura function must expose promissum<T ⇥ E> for tacebit: {:?}",
+        "imported failable @ futura function must expose promissum<T ⇥ E> for exspecta: {:?}",
         result
             .diagnostics
             .iter()

@@ -670,7 +670,7 @@ Prefer posture keywords over posture annotations:
 - `generator` (la `fiunt`) — sync stream; a call returns `iterator<T>` (collect with `gen() ↦ list<T>`; `let list<T> xs ← gen()` is a type error)
 - `async generator` (la `fiet fiunt`) — async stream
 - `let T x ↢ future` / `mut T x ↢ future` — await-bind
-- `await` (la `tacebit`) awaits and discards; `return await fut` awaits and returns from an `async` function
+- `await` (la `exspecta`) awaits and discards; `return await fut` awaits and returns from an `async` function
 - `yield` (la `cede`) — yield (`generator` / `async generator` only)
 - `main async { … }` — async entrypoint
 

@@ -331,8 +331,8 @@ pub enum TokenKind {
     Fiet,
     /// Keyword identity `fiunt` in a callable-posture signature slot.
     Fiunt,
-    /// Keyword identity `tacebit` for an await-and-discard operation.
-    Tacebit,
+    /// Keyword identity `exspecta` for an await-and-discard operation.
+    Exspecta,
     // === Keywords: Annotation families ===
     /// Annotation-modifier identity `brevis`, used for a short CLI option spelling.
     Brevis,

@@ -884,7 +884,7 @@ impl super::FaberCodegen<'_> {
                 {
                     writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Redde));
                     writer.write(" ");
-                    writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Tacebit));
+                    writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Exspecta));
                     writer.write(" ");
                     self.write_expr(future, names, surface, writer);
                     writer.newline();

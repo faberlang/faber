@@ -9,7 +9,7 @@ canonical = true
 summary = "Callable posture for asynchronous finite functions."
 syntax = "functio name(…) fiet → T"
 aliases = ["async"]
-related = ["futura", "promissum", "tacebit"]
+related = ["futura", "promissum", "exspecta"]
 # The example code teaches the Latin keyword surface (functio/fiet/…); the
 # frontmatter locale is the SOURCE reader locale, so a Latin example body
 # declares `la` — not `en`, whose pack owns English surfaces.
@@ -23,12 +23,12 @@ locale = "la"
 # What this teaches:
 #   • Preferred async posture word after the parameter list: `fiet → T`.
 #   • Return type is observed as `promissum<T>` at call sites.
-#   • Consume with `sit`/`varia … ↢`, `redde tacebit`, or `tacebit`.
+#   • Consume with `sit`/`varia … ↢`, `redde exspecta`, or `exspecta`.
 #
 # Common mistakes:
 #   • Using bare `cede` to await — await is not yield; use await morphology.
 #
-# See also: futura, promissum, ↢, tacebit
+# See also: futura, promissum, ↢, exspecta
 # =============================================================================
 
 # GRAMMAR:

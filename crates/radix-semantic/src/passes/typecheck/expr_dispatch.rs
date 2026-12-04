@@ -679,11 +679,11 @@ impl TypeChecker<'_> {
                 )
             }
             HirExpressionKind::Await(inner) => {
-                // `tacebit future` — await to completion, discard success T.
+                // `exspecta future` — await to completion, discard success T.
                 if !self.body.posture.allows_await() {
                     self.error_id(
                         SemanticErrorKind::TypeMismatch,
-                        radix_diagnostics::DiagnosticId::TacebitRequiresAsyncContext,
+                        radix_diagnostics::DiagnosticId::ExspectaRequiresAsyncContext,
                         expr.span,
                     );
                 }

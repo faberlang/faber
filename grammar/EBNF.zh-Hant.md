@@ -1141,6 +1141,7 @@ productions. It is not a second keyword authority.
 | Boolean | `且` | and |
 | Iteration | `取自` | for-of / import from / reduction source |
 | Params | `出口` | exit code |
+| Async | `等棄` | await-discard / await-return particle |
 | Annotation | `faber` | language-owned compiler annotation root `@ faber` |
 | Control | `執行` | do block / post-test loop |
 | Expression | `求積` | product reduction operator (en `product`) |
@@ -1248,7 +1249,6 @@ productions. It is not a second keyword authority.
 | Params | `展開` | spread |
 | Declarations | `可選` | optional declaration slot |
 | Expression | `求和` | sum reduction operator (en `sum`) |
-| Async | `等棄` | await-discard / await-return particle |
 | Control | `靜默` | no-op |
 | Testing | `標籤` | tag |
 | Testing | `時限` | timeout |

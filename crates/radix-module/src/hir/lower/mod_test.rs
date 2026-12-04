@@ -1023,7 +1023,7 @@ fn assert_morphology_hir_identities(lowered: &crate::hir::LoweredProgram) {
     };
     assert!(awaited.is_await);
     let HirStatementKind::Expr(discard) = &stream_body.statements[1].kind else {
-        panic!("expected tacebit expression statement");
+        panic!("expected exspecta expression statement");
     };
     assert!(matches!(discard.kind, HirExpressionKind::Await(_)));
     let HirStatementKind::Expr(yielded) = &stream_body.statements[2].kind else {
@@ -1038,7 +1038,7 @@ fn llm_morphology_source_lowers_to_latin_hir_identities() {
 functio fetch() fiet → numerus { redde 1 }
 functio stream() fiet fiunt → numerus {
   sit numerus value ↢ fetch()
-  tacebit fetch()
+  exspecta fetch()
   cede value
 }
 ";

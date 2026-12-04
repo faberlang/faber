@@ -235,7 +235,7 @@ but not to the Latin key (`nonnumerus` at line 64 as `nan`, `fiet` at 81 as `asy
 - row: figendum - section: keywords - current: रुको_स्थिर - proposed: रुको_स्थिर - confidence: high - equals-latin-key: no - reason: no mismatch: the imperative रुको waits and स्थिर names the immutable binding
 - row: variandum - section: keywords - current: रुको_चर - proposed: रुको_चर - confidence: medium - equals-latin-key: no - reason: the await imperative is right, but the variable stem चर differs from the परिवर्तनीय used by varia, so one concept has two stems
 - row: reddet - section: keywords - current: रुको_लौटाओ - proposed: रुको_लौटाओ - confidence: high - equals-latin-key: no - reason: no mismatch: the imperative wait plus return names await-and-return
-- row: tacebit - section: keywords - current: रुको - proposed: रुको - confidence: high - equals-latin-key: no - reason: no mismatch: रुको is the bare await that discards the result
+- row: exspecta - section: keywords - current: रुको - proposed: रुको - confidence: high - equals-latin-key: no - reason: no mismatch: रुको is the bare await that discards the result
 - row: vacua - section: keywords - current: खाली - proposed: खाली - confidence: high - equals-latin-key: no - reason: no mismatch: खाली is the empty-collection marker
 - row: summa - section: keywords - current: योग - proposed: योग - confidence: high - equals-latin-key: no - reason: no mismatch: योग is the sum noun
 - row: filum - section: keywords - current: धागा - proposed: धागा - confidence: high - equals-latin-key: no - reason: no mismatch: धागा is the thread noun

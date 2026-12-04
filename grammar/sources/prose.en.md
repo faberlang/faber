@@ -1712,9 +1712,9 @@ is not known binds the whole value unchanged.
 A nested search that needs an early exit from an outer loop becomes a
 function that `redde`s.
 
-- `redde tacebit <expr>` awaits a compatible promise and returns its success
+- `redde exspecta <expr>` awaits a compatible promise and returns its success
   value from a `fiet` function.
-- `tacebit` awaits a compatible promise to completion and discards any success
+- `exspecta` awaits a compatible promise to completion and discards any success
   value.
 - `cede` is statement-initial yield from `fiunt` / `fiet fiunt`; it is not an
   expression-form await.

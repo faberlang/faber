@@ -1141,6 +1141,7 @@ productions. It is not a second keyword authority.
 | Boolean | `e` | and |
 | Iteration | `de` | for-of / import from / reduction source |
 | Params | `saída` | exit code |
+| Async | `aguarde` | await-discard / await-return particle |
 | Annotation | `faber` | language-owned compiler annotation root `@ faber` |
 | Control | `faça` | do block / post-test loop |
 | Expression | `produto` | product reduction operator (en `product`) |
@@ -1248,7 +1249,6 @@ productions. It is not a second keyword authority.
 | Params | `espalhe` | spread |
 | Declarations | `opcional` | optional declaration slot |
 | Expression | `soma` | sum reduction operator (en `sum`) |
-| Async | `aguarde` | await-discard / await-return particle |
 | Control | `passe` | no-op |
 | Testing | `etiqueta` | tag |
 | Testing | `prazo` | timeout |

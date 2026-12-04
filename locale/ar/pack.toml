@@ -108,7 +108,7 @@ ad = "اتصل"
 responsum = "أجب"
 fiet = "غيرمتزامن"
 fiunt = "مولد"
-tacebit = "انتظر"
+exspecta = "انتظر"
 # Empty-collection expression marker (contextual, tokenless).
 vacua = "فارغ"
 summa = "المجموع"
@@ -4210,7 +4210,7 @@ help = "استخدم أساس `{fractus}` عند الحاجة إلى أسٍ سا
 
 [diagnostics.E0979]
 message = "لا يمكن للاستدعاء `{purus}` أن يكون غير متزامن أو مولّدًا"
-help = "أزل `{purus}` أو أزل صيغة التزامن/المولّد وعمليات `{tacebit}`/`{cede}`"
+help = "أزل `{purus}` أو أزل صيغة التزامن/المولّد وعمليات `{exspecta}`/`{cede}`"
 
 [diagnostics.E0980]
 message = "لا يمكن لإغلاق `{purus}` تعديل ربط ملتقط من نطاق محيط"
@@ -4581,8 +4581,8 @@ message = "نوع مفتاح `{tabula}` غير قابل للتجزئة"
 help = "استخدم مفاتيح قابلة للتجزئة مثل `{textus}` أو `{numerus}` أو `{iuncta}` بأجزاء قابلة للتجزئة؛ تجنب `{fractus}` و`{json}` والتعابير النمطية والمجموعات القابلة للتغيير"
 
 [diagnostics.E1073]
-message = "يتطلب `{tacebit}` سياقًا غير متزامن"
-help = "استخدم `{tacebit}` في دالة `{fiet}` أو `{fiet} {fiunt}` أو في `{incipit} {fiet}`"
+message = "يتطلب `{exspecta}` سياقًا غير متزامن"
+help = "استخدم `{exspecta}` في دالة `{fiet}` أو `{fiet} {fiunt}` أو في `{incipit} {fiet}`"
 
 [diagnostics.E1074]
 message = "يتطلب `{vel}` على موتر عناصر قد تكون `{nihil}`"

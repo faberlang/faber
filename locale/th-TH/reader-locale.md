@@ -21,7 +21,7 @@ because it declares what a thing is rather than doing something. A modifier
 (`immutata`, `sponte`, `commune`) is a bare adjective or participle. The only
 affixes a row may carry are the two aspect markers the pack already uses
 systematically: `จะ` for the async pair (`praeparabit`, `postparabit`) and `รอ`
-for the await posture (`figendum`, `variandum`, `reddet`, `tacebit`); neither is
+for the await posture (`figendum`, `variandum`, `reddet`, `exspecta`); neither is
 register, so neither is a violation of the bare-stem rule. What the pack does
 today: `sit` (line 15) is `กำหนด`, a verb meaning to determine or set, so the let
 binding reads as an assignment command standing where a binder belongs, and the
@@ -125,7 +125,7 @@ put a bare `ราก` one word away from `รากที่สอง`, which i
 a locale exists to remove. The keyword row keeps `radix`.
 
 **(f) What this reviewer could not settle.** The `await` family
-(`figendum` `รอคง`, `variandum` `รอแปร`, `reddet` `รอคืน`, `tacebit` `รอทิ้ง`) is
+(`figendum` `รอคง`, `variandum` `รอแปร`, `reddet` `รอคืน`, `exspecta` `รอทิ้ง`) is
 marked medium rather than high: the scheme is systematic and survives reading,
 but a native author may prefer a fuller phrase, and picking between the terse
 scheme and a fuller one needs a native speaker, not an argument. The `conversion`
@@ -229,7 +229,7 @@ covers multi-word names only.
 - row: figendum - section: keywords - current: รอคง - proposed: รอคง - confidence: medium - equals-latin-key: no - reason: the รอ prefix marks await and คง marks the fixed binding, the terse scheme this pack uses for the await family
 - row: variandum - section: keywords - current: รอแปร - proposed: รอแปร - confidence: medium - equals-latin-key: no - reason: รอแปร marks awaiting into a mutable binding by the same terse scheme
 - row: reddet - section: keywords - current: รอคืน - proposed: รอคืน - confidence: medium - equals-latin-key: no - reason: รอคืน marks await then return and shares คืน with the redde statement
-- row: tacebit - section: keywords - current: รอทิ้ง - proposed: รอทิ้ง - confidence: medium - equals-latin-key: no - reason: รอทิ้ง marks await then discard, which is what the await row without a binding does
+- row: exspecta - section: keywords - current: รอทิ้ง - proposed: รอทิ้ง - confidence: medium - equals-latin-key: no - reason: รอทิ้ง marks await then discard, which is what the await row without a binding does
 - row: vacua - section: keywords - current: เซตว่าง - proposed: ว่าง - confidence: medium - equals-latin-key: no - reason: เซตว่าง commits the marker to the set type that copia also spells ชุด, while the marker covers any collection
 - row: summa - section: keywords - current: ผลรวม - proposed: ผลรวม - confidence: high - equals-latin-key: no - reason: ผลรวม is the Thai noun for a sum reduction
 - row: filum - section: keywords - current: เส้นใย - proposed: เธรด - confidence: medium - equals-latin-key: no - reason: เส้นใย is a textile fibre, not the execution thread the row names

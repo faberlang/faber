@@ -584,7 +584,7 @@ fn row_07_return_is_a_store() {
 #[test]
 fn row_08_return_is_a_store_on_resolution() {
     let source = "functio fetch() fiet → numerus {\n    redde 1\n}\n\
-                  functio caller() fiet → u8 {\n    redde tacebit fetch()\n}\n";
+                  functio caller() fiet → u8 {\n    redde exspecta fetch()\n}\n";
     assert_eq!(kinds(source), vec![HirStoreKind::Return]);
 }
 

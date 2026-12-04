@@ -197,7 +197,7 @@ solum_in = "uniquement"
 sparge = "étaler"
 sponte = "optionnel"
 summa = "somme"
-tacebit = "attendre"
+exspecta = "attendre"
 tacet = "passer"
 tag = "étiquette"
 temporis = "délai"
@@ -4755,8 +4755,8 @@ message = "le type de clé de {tabula} n'est pas hachable"
 help = "utilisez des clés hachables telles que {textus}, {numerus} ou {iuncta} avec des parties hachables ; évitez {fractus}, {json}, les expressions régulières et les collections mutables"
 
 [diagnostics.E1073]
-message = "{tacebit} nécessite un contexte asynchrone"
-help = "utilisez `{tacebit}` dans une fonction `{fiet}` ou `{fiet} {fiunt}`, ou dans `{incipit} {fiet}`"
+message = "{exspecta} nécessite un contexte asynchrone"
+help = "utilisez `{exspecta}` dans une fonction `{fiet}` ou `{fiet} {fiunt}`, ou dans `{incipit} {fiet}`"
 
 [diagnostics.E1074]
 message = "{vel} sur un tenseur nécessite des éléments pouvant être {nihil}"

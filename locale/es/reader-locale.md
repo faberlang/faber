@@ -196,7 +196,7 @@ Se prioriza una sola palabra técnica o matemática precisa frente a compuestos 
 - row: sparge - section: keywords - surface: expandir
 - row: sponte - section: keywords - surface: opcional
 - row: summa - section: keywords - surface: suma
-- row: tacebit - section: keywords - surface: esperar
+- row: exspecta - section: keywords - surface: esperar
 - row: tacet - section: keywords - surface: pasar
 - row: tag - section: keywords - surface: etiqueta
 - row: temporis - section: keywords - surface: plazo

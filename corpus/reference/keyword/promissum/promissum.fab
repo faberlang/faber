@@ -9,7 +9,7 @@ canonical = true
 summary = "Promise-like result type associated with async finite functions."
 syntax = "promissum<T> | promissum<T ⇥ E>"
 aliases = ["promise"]
-related = ["fiet", "futura", "tacebit"]
+related = ["fiet", "futura", "exspecta"]
 locale = "en"
 
 +++ faber
@@ -25,9 +25,9 @@ locale = "en"
 #
 # Common mistakes:
 #   • Creating a `promissum<T>` but never awaiting it with `sit`/`varia … ↢`,
-#     `redde tacebit`, or `tacebit` — the promise goes unobserved.
+#     `redde exspecta`, or `exspecta` — the promise goes unobserved.
 #
-# See also: fiet, futura, ↢, tacebit
+# See also: fiet, futura, ↢, exspecta
 # =============================================================================
 
 # promissum<T> — async result type (paired with fiet)

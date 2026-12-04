@@ -108,7 +108,7 @@ ad = "调用"
 responsum = "应答"
 fiet = "异步"
 fiunt = "流"
-tacebit = "等弃"
+exspecta = "等弃"
 # Empty-collection expression marker (contextual, tokenless).
 vacua = "空集"
 summa = "求和"
@@ -4581,8 +4581,8 @@ message = "{tabula} 键类型不可哈希"
 help = "请使用可哈希的键，例如 {textus}、{numerus} 或各部分均可哈希的 {iuncta}；避免使用 {fractus}、{json}、正则表达式和可变集合"
 
 [diagnostics.E1073]
-message = "{tacebit} 需要异步上下文"
-help = "请在 `{fiet}` 或 `{fiet} {fiunt}` 函数中，或在 `{incipit} {fiet}` 中使用 `{tacebit}`"
+message = "{exspecta} 需要异步上下文"
+help = "请在 `{fiet}` 或 `{fiet} {fiunt}` 函数中，或在 `{incipit} {fiet}` 中使用 `{exspecta}`"
 
 [diagnostics.E1074]
 message = "对张量使用 {vel} 要求其元素可能为 {nihil}"

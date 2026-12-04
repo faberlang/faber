@@ -108,7 +108,7 @@ ad = "ถึง"
 responsum = "ตอบ"
 fiet = "อะซิงก์"
 fiunt = "สตรีม"
-tacebit = "รอทิ้ง"
+exspecta = "รอทิ้ง"
 # Empty-collection expression marker (contextual, tokenless).
 vacua = "เซตว่าง"
 summa = "ผลรวม"
@@ -4581,8 +4581,8 @@ message = "ชนิดคีย์ของ `{tabula}` ทำแฮชไม่
 help = "ใช้คีย์ที่ทำแฮชได้ เช่น `{textus}`, `{numerus}` หรือ `{iuncta}` ที่มีส่วนประกอบที่ทำแฮชได้; หลีกเลี่ยง `{fractus}`, `{json}`, regex และคอลเล็กชันที่แก้ไขได้"
 
 [diagnostics.E1073]
-message = "`{tacebit}` ต้องใช้ในบริบทอะซิงก์"
-help = "ใช้ `{tacebit}` ในฟังก์ชัน `{fiet}` หรือ `{fiet} {fiunt}` หรือใน `{incipit} {fiet}`"
+message = "`{exspecta}` ต้องใช้ในบริบทอะซิงก์"
+help = "ใช้ `{exspecta}` ในฟังก์ชัน `{fiet}` หรือ `{fiet} {fiunt}` หรือใน `{incipit} {fiet}`"
 
 [diagnostics.E1074]
 message = "`{vel}` บนเทนเซอร์ต้องใช้สมาชิกที่อาจเป็น `{nihil}` ได้"
@@ -6870,7 +6870,7 @@ help = "แก้ไขการดำเนินการหรือเงื
 
 [diagnostics.E1654]
 message = "ตัวเริ่มต้น `{praefixum}` ของ `{name}` เข้าถึง `{effect}` ผ่าน {chain}"
-help = "บล็อกขณะสร้างคำนวณ วนลูป และเรียกฟังก์ชัน Faber บริสุทธิ์ได้ แต่ใช้ `{ad}`, `{tacebit}`, โค้ดอะซิงโครนัส, โค้ดภายนอก, อินพุต หรือเอาต์พุตไม่ได้"
+help = "บล็อกขณะสร้างคำนวณ วนลูป และเรียกฟังก์ชัน Faber บริสุทธิ์ได้ แต่ใช้ `{ad}`, `{exspecta}`, โค้ดอะซิงโครนัส, โค้ดภายนอก, อินพุต หรือเอาต์พุตไม่ได้"
 
 [diagnostics.E1655]
 message = "ตัวเริ่มต้น `{praefixum}` ของ `{name}` เข้าถึง `{callee}` ซึ่งเป็น import ที่การประเมินขณะสร้างไม่รันในการวิเคราะห์นี้"

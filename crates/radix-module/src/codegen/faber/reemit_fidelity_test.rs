@@ -1650,14 +1650,14 @@ fn discard_binding_round_trips() {
 #[test]
 fn await_composed_forms_keep_their_authored_surface() {
     let code = assert_idempotent(
-        "functio fetch() fiet → numerus {\n    redde 7\n}\n\nfunctio stream() fiet fiunt → numerus {\n    sit numerus first ↢ fetch()\n    cede first\n}\n\nfunctio forward() fiet → numerus {\n    redde tacebit fetch()\n}\n\nincipit fiet {\n    sit numerus arrow ↢ fetch()\n    varia numerus mutable ↢ forward()\n    sit numerus ? ↢ fetch()\n    nota arrow + mutable\n}\n",
+        "functio fetch() fiet → numerus {\n    redde 7\n}\n\nfunctio stream() fiet fiunt → numerus {\n    sit numerus first ↢ fetch()\n    cede first\n}\n\nfunctio forward() fiet → numerus {\n    redde exspecta fetch()\n}\n\nincipit fiet {\n    sit numerus arrow ↢ fetch()\n    varia numerus mutable ↢ forward()\n    sit numerus ? ↢ fetch()\n    nota arrow + mutable\n}\n",
     );
     assert!(
         code.contains("functio stream() fiet fiunt → numerus"),
         "composed async generator posture must survive:\n{code}"
     );
     assert!(
-        code.contains("redde tacebit fetch()"),
+        code.contains("redde exspecta fetch()"),
         "composed await-return must survive:\n{code}"
     );
     assert!(code.contains("incipit fiet {"), "composed async entry must survive:\n{code}");
@@ -1691,14 +1691,14 @@ functio stream() fiet fiunt → numerus {
 }
 
 functio forward() fiet → numerus {
-    redde tacebit fetch()
+    redde exspecta fetch()
 }
 
 incipit fiet {
     sit numerus a ↢ fetch()
     varia numerus b ↢ forward()
     sit numerus ? ↢ fetch()
-    tacebit fetch()
+    exspecta fetch()
     nota a + b
 }
 ";
@@ -1749,12 +1749,12 @@ incipit fiet {
     let back_la_from_en = convert(&en_pack, &la_pack, "async-en-to-la.fab", &en_code);
     for needle in [
         "functio stream() fiet fiunt → numerus",
-        "redde tacebit fetch()",
+        "redde exspecta fetch()",
         "incipit fiet {",
         "sit numerus a ↢ fetch()",
         "varia numerus b ↢ forward()",
         "sit numerus ? ↢ fetch()",
-        "tacebit fetch()",
+        "exspecta fetch()",
     ] {
         assert!(
             back_la_from_en.contains(needle),

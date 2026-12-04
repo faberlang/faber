@@ -836,7 +836,7 @@ tree_sitter_missing = []
 # | Async | `cede` | yield |
 # | Async | `fiet` | async finite posture |
 # | Async | `fiunt` | sync stream posture |
-# | Async | `tacebit` | await-discard / await-return particle |
+# | Async | `exspecta` | await-discard / await-return particle |
 # | Endpoints | `ad` | capability call |
 # | Endpoints | `responsum` | handler-annotation end of the same call (own identity, en `answer`) |
 # | Boolean | `aut` | or |
@@ -1732,8 +1732,8 @@ extract_fields := extract_field (',' extract_field)* (',' ceteri_field)? | ceter
 extract_field  := IDENTIFIER ('ut' IDENTIFIER)?
 ceteri_field     := 'ceteri' IDENTIFIER
 
-redde_stmt   := 'redde' ('filum' expression? | 'tacebit' expression | expression?)
-tacebit_stmt := 'tacebit' expression
+redde_stmt   := 'redde' ('filum' expression? | 'exspecta' expression | expression?)
+tacebit_stmt := 'exspecta' expression
 cede_stmt    := 'cede' expression
 rumpe_stmt    := 'rumpe'
 perge_stmt := 'perge'

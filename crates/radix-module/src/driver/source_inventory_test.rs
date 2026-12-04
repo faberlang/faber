@@ -55,6 +55,22 @@ fn counts_top_level_statement_kinds() {
 }
 
 #[test]
+fn await_discard_inventory_uses_one_identity_across_reader_packs() {
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::HirFaber)
+            .with_dev_locale_root(),
+    );
+    let english =
+        parse_inventory(&session, "en.fab", "+++\nlocale = \"en\"\n+++\nawait task()\n").expect("English await parses");
+    let latin = parse_inventory(&session, "la.fab", "+++\nlocale = \"la\"\n+++\nexspecta task()\n")
+        .expect("Latin await parses");
+    assert_eq!(count(&english, "", "top:exspecta"), 1);
+    assert_eq!(count(&latin, "", "top:exspecta"), 1);
+    assert!(lost(&english, &latin).is_empty());
+}
+
+#[test]
 fn counts_every_hook_kind_and_suite_member() {
     let inv = inventory_of(&format!("{SUITE}\nmain {{}}\n"));
     assert_eq!(count(&inv, "", "top:probandum"), 1);

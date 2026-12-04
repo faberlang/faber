@@ -2310,7 +2310,7 @@ impl Parser {
     /// identifiers are never restart points, so recovery can skip valid expression statements.
     ///
     /// Keyword-led starts arrive as identifiers and are claimed through the reader surface
-    /// gate. Tokenless statement keywords such as `figendum`, `variandum`, `reddet`, `tacebit`,
+    /// gate. Tokenless statement keywords such as `figendum`, `variandum`, `reddet`, `exspecta`,
     /// `nota`, `mone`, and `vide` are not included; recovery may skip them too.
     fn is_recovery_boundary(&self, kind: &TokenKind) -> bool {
         if self.carried_body_depth > 0

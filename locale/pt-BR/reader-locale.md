@@ -186,7 +186,7 @@ Keep internationally fixed tokens, acronyms, directives, and standard math/ML in
 - row: sparge - section: keywords - surface: espalhe
 - row: sponte - section: keywords - surface: opcional
 - row: summa - section: keywords - surface: soma
-- row: tacebit - section: keywords - surface: aguarde
+- row: exspecta - section: keywords - surface: aguarde
 - row: tacet - section: keywords - surface: passe
 - row: tag - section: keywords - surface: etiqueta
 - row: temporis - section: keywords - surface: prazo

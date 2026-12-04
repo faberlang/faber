@@ -920,6 +920,62 @@ exemplars = ["./exemplars/salve-munde.zh-Hans.fab"]
 }
 
 #[test]
+fn await_keyword_is_checked_through_the_compiler() {
+    for (locale, source) in [
+        ("la", "functio f() fiet → vacuum {}\nincipit fiet { exspecta f() }"),
+        ("en", "fn f() async → void {}\nmain async { await f() }"),
+    ] {
+        let compiler = crate::Compiler::new(crate::Config::default().with_resolved_locale_pack(installed_pack(locale)));
+        let result = compiler.compile_str("await.fab", source);
+        assert!(
+            !result.diagnostics.iter().any(Diagnostic::is_error),
+            "{locale}: {:?}",
+            result.diagnostics
+        );
+    }
+    let compiler = crate::Compiler::new(crate::Config::default().with_resolved_locale_pack(installed_pack("la")));
+    for source in [
+        "functio f() fiet → vacuum {}\nincipit fiet { tacebit f() }",
+        "functio f() fiet → vacuum {}\nfunctio g() fiet → vacuum { redde tacebit f() }",
+    ] {
+        let result = compiler.compile_str("retired-await.fab", source);
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.diagnostic_id == Some(DiagnosticId::UnknownIdentifier)
+                    && diagnostic
+                        .source_line
+                        .as_deref()
+                        .is_some_and(|line| line.contains("tacebit"))),
+            "{source}: {:?}",
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn await_context_diagnostic_renders_the_active_keyword() {
+    for (locale, spelling, source) in [
+        ("la", "exspecta", "functio f() fiet → vacuum {}\nincipit { exspecta f() }"),
+        ("en", "await", "fn f() async → void {}\nmain { await f() }"),
+    ] {
+        let pack = installed_pack(locale);
+        let compiler = crate::Compiler::new(crate::Config::default().with_resolved_locale_pack(pack.clone()));
+        let result = compiler.compile_str("await-context.fab", source);
+        let diagnostic = result
+            .diagnostics
+            .iter()
+            .find(|d| d.diagnostic_id == Some(DiagnosticId::ExspectaRequiresAsyncContext))
+            .unwrap_or_else(|| panic!("{locale}: {:?}", result.diagnostics));
+        assert_eq!(diagnostic.code, Some("E1073"));
+        let rendered = pack.render_diagnostic_text(diagnostic).unwrap().unwrap();
+        assert!(rendered.message.contains(spelling), "{locale}: {rendered:?}");
+        assert!(rendered.help.as_deref().unwrap().contains(spelling), "{locale}: {rendered:?}");
+    }
+}
+
+#[test]
 fn pack_renders_diagnostic_templates_with_args_and_surface_placeholders() {
     let pack = LocalePack::from_toml_str(
         r#"
@@ -2020,8 +2076,8 @@ fn llm_pack_resolves_morphology_keyword_latin_keys() {
 
     // cede must resolve to "cede" (yield surface) not be dropped
     assert_eq!(pack.keyword_latin_key("yield"), Some("cede"));
-    // tacebit = "await"
-    assert_eq!(pack.keyword_latin_key("await"), Some("tacebit"));
+    // exspecta = "await"
+    assert_eq!(pack.keyword_latin_key("await"), Some("exspecta"));
     // fiet = "async"
     assert_eq!(pack.keyword_latin_key("async"), Some("fiet"));
     // fiunt = "generator"
@@ -2201,7 +2257,7 @@ fn latin_pack_resolves_morphology_keyword_surfaces() {
     let pack = latin_locale_pack();
 
     // Latin pack carries the composed async/stream contextual keywords as identity rows.
-    for key in &["fiet", "fiunt", "tacebit"] {
+    for key in &["fiet", "fiunt", "exspecta"] {
         assert_eq!(pack.keyword_latin_key(key), Some(*key), "Latin pack should resolve {key}");
     }
     for retired in &["fient", "figendum", "variandum", "reddet", "incipiet"] {
@@ -2417,7 +2473,7 @@ fn installed_human_packs_resolve_morphology_keyword_surfaces() {
                 ("سلم", "cede"),
                 ("غيرمتزامن", "fiet"),
                 ("مولد", "fiunt"),
-                ("انتظر", "tacebit"),
+                ("انتظر", "exspecta"),
             ],
         ),
         (
@@ -2426,7 +2482,7 @@ fn installed_human_packs_resolve_morphology_keyword_surfaces() {
                 ("आगेबढ़ो", "cede"),
                 ("async", "fiet"),
                 ("जनक", "fiunt"),
-                ("रुको", "tacebit"),
+                ("रुको", "exspecta"),
             ],
         ),
         (
@@ -2435,7 +2491,7 @@ fn installed_human_packs_resolve_morphology_keyword_surfaces() {
                 ("ให้", "cede"),
                 ("อะซิงก์", "fiet"),
                 ("สตรีม", "fiunt"),
-                ("รอทิ้ง", "tacebit"),
+                ("รอทิ้ง", "exspecta"),
             ],
         ),
         (
@@ -2444,16 +2500,26 @@ fn installed_human_packs_resolve_morphology_keyword_surfaces() {
                 ("nhường", "cede"),
                 ("async", "fiet"),
                 ("sinh", "fiunt"),
-                ("đợi_bỏ", "tacebit"),
+                ("đợi_bỏ", "exspecta"),
             ],
         ),
         (
             "zh-Hans",
-            &[("让出", "cede"), ("异步", "fiet"), ("流", "fiunt"), ("等弃", "tacebit")],
+            &[
+                ("让出", "cede"),
+                ("异步", "fiet"),
+                ("流", "fiunt"),
+                ("等弃", "exspecta"),
+            ],
         ),
         (
             "zh-Hant",
-            &[("讓出", "cede"), ("異步", "fiet"), ("流", "fiunt"), ("等棄", "tacebit")],
+            &[
+                ("讓出", "cede"),
+                ("異步", "fiet"),
+                ("流", "fiunt"),
+                ("等棄", "exspecta"),
+            ],
         ),
     ];
 

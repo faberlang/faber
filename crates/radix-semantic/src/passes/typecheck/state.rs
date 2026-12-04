@@ -10,7 +10,7 @@
 //! - Illegal mode combinations are unrepresentable by construction: `BodyPosture`
 //!   prevents a module entry from becoming a device/kernel/AIR/generator/`reddet`
 //!   context and prevents `nucleum_entry` outside a device body; `CallableSuspension`
-//!   prevents `reddet` without `tacebit` or inside a generator; `ReturnChannel`
+//!   prevents `reddet` without `exspecta` or inside a generator; `ReturnChannel`
 //!   prevents an explicit return annotation from accumulating an inferred return;
 //!   `ErrorSink::Trap` owns its `error_flowed` flag so trap flow cannot leak outside
 //!   an active `capta` boundary; `IntervallumMode` prevents unbounded `±∞` admission
@@ -46,18 +46,18 @@ use super::{BindingInfo, flow_range, store};
 
 /// Async and generator suspension posture of a callable body.
 ///
-/// Couples `tacebit` (`await`), `reddet` (`await` + return), and `cede` (`yield`)
-/// permissions so impossible combinations (`reddet` without `tacebit`, or `reddet`
+/// Couples `exspecta` (`await`), `reddet` (`await` + return), and `cede` (`yield`)
+/// permissions so impossible combinations (`reddet` without `exspecta`, or `reddet`
 /// inside a generator) are unrepresentable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum CallableSuspension {
-    /// Ordinary synchronous body: no `tacebit`, `reddet`, or `cede`.
+    /// Ordinary synchronous body: no `exspecta`, `reddet`, or `cede`.
     Sync,
-    /// Async non-generator function: `tacebit` and `reddet` allowed, no `cede`.
+    /// Async non-generator function: `exspecta` and `reddet` allowed, no `cede`.
     AsyncFunction,
-    /// Synchronous cursor generator: `cede` allowed, no `tacebit` or `reddet`.
+    /// Synchronous cursor generator: `cede` allowed, no `exspecta` or `reddet`.
     SyncGenerator,
-    /// Async cursor generator: `tacebit` and `cede` allowed, no `reddet`.
+    /// Async cursor generator: `exspecta` and `cede` allowed, no `reddet`.
     AsyncGenerator,
 }
 
@@ -82,7 +82,7 @@ impl CallableSuspension {
         }
     }
 
-    /// Whether `tacebit` (`await`) is permitted in this body.
+    /// Whether `exspecta` (`await`) is permitted in this body.
     #[must_use]
     pub(crate) const fn allows_await(self) -> bool {
         match self {

@@ -20,7 +20,7 @@ locale = "en"
 # What this teaches:
 #   • Yield — `cede <expression>` emits one item from a `fiunt` or `fiet fiunt`
 #     callable
-#   • Async values use `sit`/`varia … ↢`, `redde tacebit`, or `tacebit`; `cede`
+#   • Async values use `sit`/`varia … ↢`, `redde exspecta`, or `exspecta`; `cede`
 #     is not an await form
 #
 # Common mistakes:

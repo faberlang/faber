@@ -598,7 +598,7 @@ pub enum KeywordOwner {
     CallablePosture,
 
     /// Await/yield control-operation spelling in a statement or declaration slot
-    /// (`figendum` / `variandum` / `reddet` / `tacebit`).
+    /// (`figendum` / `variandum` / `reddet` / `exspecta`).
     ControlOperation,
 
     /// Type-name position in a type expression (`modulus<W>`, `iuncta<T, U>`).
@@ -921,8 +921,8 @@ pub enum KeywordId {
     Fiet,
     /// Canonical registry key `fiunt`.
     Fiunt,
-    /// Canonical registry key `tacebit`.
-    Tacebit,
+    /// Canonical registry key `exspecta`.
+    Exspecta,
     /// Canonical registry key `falsum`.
     Falsum,
     /// Canonical registry key `nulla`.
@@ -1285,7 +1285,7 @@ impl KeywordId {
         Self::Clausura,
         Self::Fiet,
         Self::Fiunt,
-        Self::Tacebit,
+        Self::Exspecta,
         Self::Falsum,
         Self::Nulla,
         Self::Verum,
@@ -1504,7 +1504,7 @@ impl KeywordId {
             Self::Clausura => "clausura",
             Self::Fiet => "fiet",
             Self::Fiunt => "fiunt",
-            Self::Tacebit => "tacebit",
+            Self::Exspecta => "exspecta",
             Self::Falsum => "falsum",
             Self::Nulla => "nulla",
             Self::Verum => "verum",
@@ -2394,9 +2394,9 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     },
     // === Contextual control-operation spellings ===
     KeywordSpec {
-        id: KeywordId::Tacebit,
-        text: "tacebit",
-        token_kind: Some(TokenKind::Tacebit),
+        id: KeywordId::Exspecta,
+        text: "exspecta",
+        token_kind: Some(TokenKind::Exspecta),
         scope: KeywordScope::Contextual(CONTROL_OPERATION),
         category: KeywordKind::Async,
     },

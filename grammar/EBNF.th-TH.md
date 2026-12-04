@@ -1141,6 +1141,7 @@ productions. It is not a second keyword authority.
 | Boolean | `และ` | and |
 | Iteration | `ออก` | for-of / import from / reduction source |
 | Params | `ทางออก` | exit code |
+| Async | `รอทิ้ง` | await-discard / await-return particle |
 | Annotation | `faber` | language-owned compiler annotation root `@ faber` |
 | Control | `ทำ` | do block / post-test loop |
 | Expression | `ผลคูณ` | product reduction operator (en `product`) |
@@ -1248,7 +1249,6 @@ productions. It is not a second keyword authority.
 | Params | `กระจาย` | spread |
 | Declarations | `สมัครใจ` | optional declaration slot |
 | Expression | `ผลรวม` | sum reduction operator (en `sum`) |
-| Async | `รอทิ้ง` | await-discard / await-return particle |
 | Control | `เงียบ` | no-op |
 | Testing | `แท็ก` | tag |
 | Testing | `เวลา` | timeout |

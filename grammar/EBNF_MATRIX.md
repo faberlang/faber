@@ -154,7 +154,7 @@ pages of the documentation site.
 | <a id="sparge"></a>`sparge` | ✓ | ✓ | ✓ | ✓ |
 | <a id="sponte"></a>`sponte` | ✓ | ✓ | ✓ | ✓ |
 | <a id="tabula"></a>`tabula` | ✓ | ✓ | ✓ | ✓ |
-| <a id="tacebit"></a>`tacebit` | ✓ | ✓ | ✓ | ✓ |
+| <a id="exspecta"></a>`exspecta` | ✓ | ✓ | ✓ | ✓ |
 | <a id="tacet"></a>`tacet` | ✓ | ✓ | ✓ | ✓ |
 | <a id="tag"></a>`tag` | ✓ | ✓ | ✓ | ✓ |
 | <a id="temporis"></a>`temporis` | ✓ | ✓ | ✓ | ✓ |
@@ -335,7 +335,7 @@ pages of the documentation site.
 | <a id="sparge"></a>`sparge` | ✓ | ✓ | ✕ | ✕ | ◐ | ◐ | ✓ |
 | <a id="sponte"></a>`sponte` | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ◐ |
 | <a id="tabula"></a>`tabula` | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ◐ |
-| <a id="tacebit"></a>`tacebit` | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
+| <a id="exspecta"></a>`exspecta` | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="tacet"></a>`tacet` | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="tag"></a>`tag` | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✕ |
 | <a id="temporis"></a>`temporis` | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✕ |

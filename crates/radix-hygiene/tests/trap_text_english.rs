@@ -1759,6 +1759,28 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "paginae",
         "paginae",
     ),
+    // Existing process wire identifiers now also share an await keyword spelling.
+    (
+        "runtime/go/leaf_process.go",
+        "processus:exspecta",
+        "exspecta",
+    ),
+    (
+        "runtime/go/leaf_process.go",
+        "processus:exspecta",
+        "exspecta",
+    ),
+    (
+        "runtime/typescript/leaf/process.ts",
+        "processus:exspecta",
+        "exspecta",
+    ),
+    ("runtime/typescript/leaf/process.ts", "exspecta", "exspecta"),
+    (
+        "runtime/typescript/leaf/process_worker.ts",
+        "exspecta",
+        "exspecta",
+    ),
     // Stable leaf runtime wire identifiers, not user-facing trap text.
     ("runtime/go/leaf_fs_path.go", "solum:crea", "crea"),
     ("runtime/go/leaf_fs_path.go", "solum:crea", "crea"),

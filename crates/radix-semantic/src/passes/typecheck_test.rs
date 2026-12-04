@@ -344,7 +344,7 @@ fn rejects_return_in_async_stream_function() {
 }
 
 functio stream() fiet fiunt → textus {
-  redde tacebit fetch()
+  redde exspecta fetch()
 }"#,
         Target::HirFaber,
         radix_diagnostics::DiagnosticId::ReddetRequiresAsyncFunction,
