@@ -49,8 +49,7 @@ impl FunctionLower<'_, '_> {
         } else {
             dst_width.faber_marker().into_owned()
         };
-        let suffix =
-            radix_mir::store_trap::store_trap_suffix(site, slot_name.as_deref(), &ty_name, false);
+        let suffix = wide_store_trap_suffix(site, slot_name.as_deref(), &ty_name, policy_code);
         let data = self.state.string_data(suffix.as_bytes())?;
         let global = self
             .state
@@ -122,3 +121,21 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 }
+
+/// Keep the store identity while identifying trapping integer stores as overflows.
+fn wide_store_trap_suffix(
+    site: &radix_hir::HirStoreSite,
+    slot: Option<&str>,
+    ty: &str,
+    policy_code: i64,
+) -> String {
+    let mut suffix = radix_mir::store_trap::store_trap_suffix(site, slot, ty, false);
+    if policy_code == 0 {
+        suffix.push_str(" (integer overflow)");
+    }
+    suffix
+}
+
+#[cfg(test)]
+#[path = "store_test.rs"]
+mod store_test;
