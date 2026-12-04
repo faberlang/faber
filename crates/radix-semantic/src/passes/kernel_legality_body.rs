@@ -44,7 +44,8 @@ use crate::{
 };
 use radix_hir::visit::{HirVisitor, walk_expr, walk_local};
 use radix_hir::{
-    DefId, HirBlock, HirCallArg, HirExpression, HirExpressionKind, HirFunction, HirLocal,
+    DefId, HirArrayElement, HirBlock, HirCallArg, HirExpression, HirExpressionKind, HirFunction,
+    HirLocal,
 };
 use radix_lexer::{Span, Symbol};
 use radix_types::MirKernelBuiltin;
@@ -611,7 +612,24 @@ impl HirVisitor for KernelWalk<'_, '_> {
             HirExpressionKind::MethodCall(receiver, method, _, args, _) => {
                 self.check_method_call(expr, receiver, *method);
                 self.visit_expr(receiver);
-                self.walk_args(args);
+                for arg in args {
+                    // A checked tensor shift consumes this literal as compile-time offset
+                    // syntax, not as a device list value. Still inspect every element.
+                    let offset_literal = self
+                        .env
+                        .tensor_edge_policies
+                        .shifted_view_expressions
+                        .get(&expr.id)
+                        .is_some_and(|context| context.shift_expression == arg.expr.id)
+                        && matches!(&arg.expr.kind, HirExpressionKind::Array(elements) if elements.iter().all(|element| {
+                            matches!(element, HirArrayElement::Expr(value) if crate::passes::const_int_value(value).and_then(|v| i64::try_from(v).ok()).is_some())
+                        }));
+                    if offset_literal {
+                        walk_expr(self, &arg.expr);
+                    } else {
+                        self.visit_expr(&arg.expr);
+                    }
+                }
             }
             // This branch explicitly checks array value types, including inferred unbounded
             // arrays, and module-level const references (whose declarations sit outside the body).

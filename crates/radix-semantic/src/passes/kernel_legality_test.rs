@@ -260,6 +260,44 @@ functio pick(tf32[8, 4] table, lista<u32> ids) → tf32[8, 4] {
 }
 
 #[test]
+fn shift_offset_literal_is_not_a_device_list() {
+    let source = r"
+@ nucleum
+@ publica
+functio k(tensor<f32, [0, 3]> src, varia tensor<f32, [0, 3]> dst) → vacuum {
+    dst ⇇ src.disloco([1, -2]).limes<clampa>()
+}
+";
+    let result = analyze_source_la(source);
+    assert!(result.is_ok(), "{:?}", result.diagnostics);
+}
+
+#[test]
+fn shift_offset_literal_does_not_hide_host_calls() {
+    let source = r"
+functio host() → i32 {
+    scribe 1
+    redde 1
+}
+@ nucleum
+@ publica
+functio k(tensor<f32, [3]> src, varia tensor<f32, [3]> dst) → vacuum {
+    dst ⇇ src.disloco([host()]).limes<clampa>()
+}
+";
+    expect_kernel_error(
+        source,
+        DiagnosticId::KernelHostCall,
+        &[("reason", "not_a_kernel")],
+    );
+    expect_kernel_error(
+        source,
+        HOST_TYPE,
+        &[("family", "lista"), ("site", "expression")],
+    );
+}
+
+#[test]
 fn a_host_typed_local_is_rejected() {
     expect_kernel_error(
         r"
