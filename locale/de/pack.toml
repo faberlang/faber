@@ -8229,3 +8229,7 @@ help = "verbinde Quellen oder Bindungen mit `und`"
 [diagnostics.E1838]
 message = "die Absenkung der Feldabbildung ist noch nicht implementiert"
 help = "warte auf die Implementierung der Feldabbildung"
+
+[diagnostics.E1839]
+message = "die Angabe der assoziierten Größe `{size}` in Klasse `{genus}` ist ungültig"
+help = "verwende ein ganzzahliges Literal oder einen Größenparameter der Klasse"

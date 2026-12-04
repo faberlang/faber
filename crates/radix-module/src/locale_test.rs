@@ -424,6 +424,24 @@ fn locale_pack_completeness_nominal_ascription_row_in_every_pack() {
     }
 }
 
+#[test]
+fn locale_pack_completeness_assoc_size_supply_invalid_renders_arguments() {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
+        let pack = owned_pack(locale);
+        let diagnostic = diagnostic_with_id(
+            DiagnosticId::AssocSizeSupplyInvalid,
+            vec![diagnostic_arg("genus", "OwnerX"), diagnostic_arg("size", "SizeY")],
+        );
+        let rendered = pack
+            .render_diagnostic_text(&diagnostic)
+            .expect("render")
+            .expect("owned row");
+        assert!(rendered.message.contains("OwnerX"), "{locale}");
+        assert!(rendered.message.contains("SizeY"), "{locale}");
+        assert!(rendered.help.is_some_and(|help| !help.is_empty()), "{locale}");
+    }
+}
+
 /// The thread-body exits are refused by their own flat diagnostic rows; every
 /// pack carries a row for each.
 #[test]

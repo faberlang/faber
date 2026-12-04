@@ -8229,3 +8229,7 @@ help = "reliez les sources ou les noms avec `et`"
 [diagnostics.E1838]
 message = "l’abaissement du map de champs n’est pas encore implémenté"
 help = "attendez l’implémentation de l’abaissement du map de champs"
+
+[diagnostics.E1839]
+message = "la valeur de la taille associée `{size}` de la classe `{genus}` est invalide"
+help = "utilisez un entier littéral ou un paramètre de taille de la classe"

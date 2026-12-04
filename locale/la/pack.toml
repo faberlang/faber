@@ -8071,3 +8071,7 @@ help = "iunge fontes vel nomina per `et`"
 [diagnostics.E1838]
 message = "mapa agrorum nondum demitti potest"
 help = "exspecta dum demissio mapae impleatur"
+
+[diagnostics.E1839]
+message = "magnitudo sociata `{size}` generis `{genus}` praebitionem invalidam habet"
+help = "numero integro vel parametro magnitudinis eiusdem generis utere"

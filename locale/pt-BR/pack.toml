@@ -8229,3 +8229,7 @@ help = "una fontes ou nomes com `e`"
 [diagnostics.E1838]
 message = "o rebaixamento do mapa de campos ainda não foi implementado"
 help = "aguarde a implementação do mapa de campos"
+
+[diagnostics.E1839]
+message = "o fornecimento do tamanho associado `{size}` da classe `{genus}` é inválido"
+help = "use um literal inteiro ou um parâmetro de tamanho da classe"

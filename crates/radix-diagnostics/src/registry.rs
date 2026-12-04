@@ -2019,6 +2019,7 @@ define_diagnostic_registry! {
     (Dot4OperandsUnsupported, "E1836", Error),
     (MapHeadCommaRefused, "E1837", Error),
     (MapFieldsLoweringNotYet, "E1838", Error),
+    (AssocSizeSupplyInvalid, "E1839", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

@@ -8229,3 +8229,7 @@ help = "une las fuentes o los nombres con `y`"
 [diagnostics.E1838]
 message = "la reducción del mapa de campos aún no está implementada"
 help = "espera a que se implemente la reducción del mapa de campos"
+
+[diagnostics.E1839]
+message = "el suministro del tamaño asociado `{size}` de la clase `{genus}` no es válido"
+help = "usa un entero literal o un parámetro de tamaño de la clase"

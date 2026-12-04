@@ -8263,3 +8263,7 @@ help = "使用 `且` 连接源或绑定"
 [diagnostics.E1838]
 message = "字段映射的降级尚未实现"
 help = "等待实现字段映射降级"
+
+[diagnostics.E1839]
+message = "类 `{genus}` 的关联大小 `{size}` 的供给无效"
+help = "请使用整数字面量或该类的大小参数"

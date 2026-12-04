@@ -8387,3 +8387,7 @@ help = "join sources or bindings with `and`"
 [diagnostics.E1838]
 message = "field map lowering is not yet implemented"
 help = "wait for field map lowering to be implemented"
+
+[diagnostics.E1839]
+message = "associated size `{size}` in class `{genus}` has an invalid supply"
+help = "use an integer literal or a size parameter of the class"

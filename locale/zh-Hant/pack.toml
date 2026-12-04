@@ -8263,3 +8263,7 @@ help = "使用 `且` 連接來源或繫結"
 [diagnostics.E1838]
 message = "欄位映射的降階尚未實作"
 help = "等待實作欄位映射降階"
+
+[diagnostics.E1839]
+message = "類別 `{genus}` 的關聯大小 `{size}` 的供給無效"
+help = "請使用整數字面值或該類別的大小參數"

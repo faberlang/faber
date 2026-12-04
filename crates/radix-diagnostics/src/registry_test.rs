@@ -417,3 +417,11 @@ fn field_map_diagnostics_round_trip_through_registry() {
         assert_eq!(id.severity(), Severity::Error);
     }
 }
+
+#[test]
+fn assoc_size_supply_invalid_round_trips_through_registry() {
+    let id = DiagnosticId::AssocSizeSupplyInvalid;
+    assert_eq!(id.code(), "E1839");
+    assert_eq!(lookup_by_code("E1839").map(|entry| entry.id), Some(id));
+    assert_eq!(id.severity(), Severity::Error);
+}
