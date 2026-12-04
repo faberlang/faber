@@ -287,7 +287,8 @@ impl From<DocumentError> for ValidatedDocumentError {
 /// layout, interner, and metadata that the program's IDs refer to. Program type,
 /// index and layout IDs are bounded before validation; type-wrapper and index cycles
 /// are rejected before validation; symbol IDs are bounded
-/// when the context supplies an interner. Bounds do not prove arena identity.
+/// when the context supplies an interner. Schema, signature, and closure metadata
+/// are also checked for out-of-range references. Bounds do not prove arena identity.
 ///
 /// # Errors
 /// Returns a malformed-document error before validation, or the accumulated
@@ -322,6 +323,7 @@ pub fn decode_validated<'a>(
     })
     .map_err(DocumentError::Codec)?;
     context::check_arena(context.types.as_table(), bounds).map_err(DocumentError::Codec)?;
+    context::check_metadata(&context, bounds).map_err(DocumentError::Codec)?;
     if let Some(id) = context.layouts.invalid_type_reference(bounds.type_count) {
         return Err(DocumentError::Codec(CodecError {
             message: format!(

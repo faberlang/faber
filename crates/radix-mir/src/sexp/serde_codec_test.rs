@@ -934,3 +934,74 @@ fn sexp_validated_document_rejects_layout_table_type_references() {
     }
     assert!(decode_validated(&text, crate::MirValidationContext::new(&types)).is_ok());
 }
+
+#[test]
+fn sexp_validated_document_checks_context_metadata_references() {
+    use crate::{
+        MirCaptureMode, MirClosureCapture, MirClosureEnvironment, MirClosureEnvironmentId,
+        MirFunctionSignature, MirInterner, MirLayoutId, MirLocalId, MirPlace,
+    };
+    use radix_hir::DefId;
+    use radix_lexer::{Interner, Symbol};
+    let text = encode_document(&MirProgram::default()).unwrap();
+    let types = TypeTable::new();
+    let mut interner = Interner::new();
+    let symbol = interner.intern("capture");
+    let valid = MirType::semantic(TypeId(0));
+    let mut context = crate::MirValidationContext::new(&types);
+    context.interner = MirInterner::Borrowed(&interner);
+    context
+        .struct_fields
+        .entry(DefId(1))
+        .or_default()
+        .insert(symbol, valid);
+    context.functions.insert(
+        DefId(2),
+        MirFunctionSignature {
+            params: vec![],
+            return_ty: valid,
+            error_ty: None,
+        },
+    );
+    context.closure_environments.insert(
+        MirClosureEnvironmentId(0),
+        MirClosureEnvironment {
+            id: MirClosureEnvironmentId(0),
+            function: MirFunctionId(0),
+            value_ty: valid,
+            environment_local: MirLocalId(0),
+            captures: vec![MirClosureCapture {
+                source: DefId(3),
+                name: symbol,
+                ty: valid,
+                source_place: MirPlace::local(MirLocalId(0)),
+                mode: MirCaptureMode::Value,
+            }],
+        },
+    );
+    assert!(decode_validated(&text, context.clone()).is_ok());
+
+    let mut bad = context.clone();
+    bad.struct_fields
+        .get_mut(&DefId(1))
+        .unwrap()
+        .insert(symbol, MirType::semantic(TypeId(9999)));
+    assert!(
+        matches!(decode_validated(&text, bad), Err(ValidatedDocumentError::Document(DocumentError::Codec(CodecError { message }))) if message.starts_with("type ID 9999 out of range"))
+    );
+    let mut bad = context.clone();
+    bad.functions.get_mut(&DefId(2)).unwrap().error_ty =
+        Some(MirType::with_layout(TypeId(0), MirLayoutId(9999)));
+    assert!(
+        matches!(decode_validated(&text, bad), Err(ValidatedDocumentError::Document(DocumentError::Codec(CodecError { message }))) if message.starts_with("layout ID 9999 out of range"))
+    );
+    let mut bad = context;
+    bad.closure_environments
+        .get_mut(&MirClosureEnvironmentId(0))
+        .unwrap()
+        .captures[0]
+        .name = Symbol(99);
+    assert!(
+        matches!(decode_validated(&text, bad), Err(ValidatedDocumentError::Document(DocumentError::Codec(CodecError { message }))) if message == "symbol ID 99 out of range (symbol count 1)")
+    );
+}

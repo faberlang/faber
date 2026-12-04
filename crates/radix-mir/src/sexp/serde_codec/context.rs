@@ -86,3 +86,46 @@ fn check_graph(edges: &[Vec<usize>], kind: &str) -> Result<(), CodecError> {
     }
     Ok(())
 }
+
+// Metadata is supplied separately by the caller today, but it is just as capable
+// of carrying dangling IDs as the decoded program. Check it before validation
+// follows schemas or closure captures into the arena.
+pub(super) fn check_metadata(
+    context: &crate::MirValidationContext<'_>,
+    bounds: super::ReferenceBounds,
+) -> Result<(), CodecError> {
+    fn check<T: serde::Serialize + serde::de::DeserializeOwned>(
+        value: &T,
+        bounds: super::ReferenceBounds,
+    ) -> Result<(), CodecError> {
+        let _: T = serde::Deserialize::deserialize(super::Deserializer {
+            value: super::to_sexp(value)?,
+            bounds: Some(bounds),
+            dynamic_integer: None,
+            root_struct: None,
+        })?;
+        Ok(())
+    }
+    check(&context.struct_fields, bounds)?;
+    check(&context.variant_fields, bounds)?;
+    check(&context.closure_environments, bounds)?;
+    check(&context.struct_field_order, bounds)?;
+    check(&context.variant_field_order, bounds)?;
+    check(&context.struct_type_params, bounds)?;
+    check(&context.enum_type_params, bounds)?;
+    check(&context.optional_struct_fields, bounds)?;
+    check(&context.nullable_struct_fields, bounds)?;
+    check(&context.mutable_struct_fields, bounds)?;
+    check(&context.json_struct_field_keys, bounds)?;
+    for id in context.scalar_value_domains.keys() {
+        check(id, bounds)?;
+    }
+    for signature in context.functions.values() {
+        for param in &signature.params {
+            check(&param.ty, bounds)?;
+        }
+        check(&signature.return_ty, bounds)?;
+        check(&signature.error_ty, bounds)?;
+    }
+    Ok(())
+}
