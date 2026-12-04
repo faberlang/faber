@@ -52,6 +52,13 @@ pub fn pure_static_helpers(
         .iter()
         .filter_map(|(id, function)| {
             let marked = function.is_pure && function.is_static;
+            // The dependency closure alone preserves cycles; the shared call graph has
+            // already marked their members. Missing rows cannot establish acyclicity.
+            let acyclic = report.get(*id).is_some_and(|row| {
+                !row.reasons
+                    .iter()
+                    .any(|reason| matches!(reason, EligibilityReason::Recursion))
+            });
             let shape = !function.is_kernel
                 && !function.is_async
                 && !function.is_generator
@@ -69,7 +76,7 @@ pub fn pure_static_helpers(
                         && matches!(param.mode, HirParamMode::Owned)
                         && fixed_width_leaf(types, param.ty)
                 });
-            if !marked || !shape {
+            if !marked || !shape || !acyclic {
                 return None;
             }
             let body = function.body.as_ref()?;

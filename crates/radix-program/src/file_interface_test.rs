@@ -1410,3 +1410,44 @@ functio hidden() → bivalens { redde verum }
         Some("vertex_layout")
     );
 }
+
+#[test]
+fn pure_static_exports_refuse_recursive_dependencies() {
+    let analysis = analyze(
+        r"
+functio looped(i32 x) purus generis → i32 { redde looped(x) }
+functio caller(i32 x) purus generis → i32 { redde looped(x) }
+functio left(i32 x) purus generis → i32 { redde right(x) }
+functio right(i32 x) purus generis → i32 { redde left(x) }
+functio leaf(i32 x) purus generis → i32 { redde x ⊻ x }
+functio safe_chain(i32 x) purus generis → i32 { redde leaf(x) }
+",
+    );
+    let names = ["looped", "caller", "left", "right", "leaf", "safe_chain"].map(str::to_owned);
+    let interface = extract_file_interface_with_identity(&analysis, &names, "proof.fab", None)
+        .expect("interface");
+    let contracts = extract_callable_contracts(&analysis, &names, "proof.fab").expect("contracts");
+    for (name, expected) in [
+        ("looped", false),
+        ("caller", false),
+        ("left", false),
+        ("right", false),
+        ("leaf", true),
+        ("safe_chain", true),
+    ] {
+        let FileExportKind::Function(callable) = &interface.exports[name].kind else {
+            panic!("function")
+        };
+        assert_eq!(callable.eligibility.is_some(), expected, "{name}");
+        assert_eq!(
+            contracts
+                .iter()
+                .find(|contract| contract.name == name)
+                .expect("contract")
+                .callable
+                .eligibility,
+            callable.eligibility,
+            "{name}"
+        );
+    }
+}

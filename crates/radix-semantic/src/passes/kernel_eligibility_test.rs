@@ -217,6 +217,32 @@ functio marks_only(i32 x) purus generis → i32 { redde unmarked(x) }
 }
 
 #[test]
+fn pure_static_helpers_refuse_missing_call_graph_rows() {
+    let fixture = analyze_ok_la(
+        r"
+functio leaf(i32 x) purus generis → i32 { redde x ⊻ x }
+functio caller(i32 x) purus generis → i32 { redde leaf(x) }
+",
+    );
+    let hir = fixture.hir.as_ref().expect("hir");
+    let mut proof = report(&fixture);
+    let leaf = hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Function(function)
+                if fixture.interner.resolve(function.name) == "leaf" =>
+            {
+                Some(item.def_id)
+            }
+            _ => None,
+        })
+        .expect("leaf");
+    proof.functions.remove(&leaf);
+    assert!(pure_static_helpers(hir, &fixture.types, &proof).is_empty());
+}
+
+#[test]
 fn pure_static_helpers_refuse_non_leaf_signatures_and_unsized_ints() {
     // A `purus` body with a host effect is a hard error, so this fixture is
     // analyzed without the no-error assertion: the projection reads the HIR.
