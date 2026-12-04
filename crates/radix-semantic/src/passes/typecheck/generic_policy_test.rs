@@ -2008,3 +2008,68 @@ incipit {
     );
     rejects_with_id(&la_foreign, DiagnosticId::PolicyArgOutsideDomain);
 }
+
+#[test]
+fn scoped_policy_members_keep_authored_identity_with_builtin_default() {
+    let pack =
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap();
+    let check = |word: &str| {
+        let source = format!(
+            r#"enum Strategy {{ sum, custom }}
+fn tag<via V ∈ Strategy = sum>(int x) → int {{ return x }}
+fn forward<via V ∈ Strategy>(int x) → int {{ return tag<via V>(x) }}
+main {{ let int a ← tag(1)
+ let int b ← forward<via {word}>(2) }}"#
+        );
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(pack.clone());
+        crate::test_support::analyze_source_with_config(&source, config)
+    };
+    let fixture = check("custom");
+    accepts(&fixture);
+    let function = fixture
+        .result
+        .hir
+        .as_ref()
+        .unwrap()
+        .items
+        .iter()
+        .find_map(|item| {
+            if let radix_hir::HirItemKind::Function(f) = &item.kind {
+                (fixture.interner.resolve(f.name) == "tag").then_some(f)
+            } else {
+                None
+            }
+        })
+        .expect("tag");
+    let Some(radix_hir::HirTypeParamDomain::Named { members, .. }) =
+        &function.type_params[0].domain
+    else {
+        panic!("named domain")
+    };
+    assert_eq!(
+        members
+            .iter()
+            .map(|s| fixture.interner.resolve(*s))
+            .collect::<Vec<_>>(),
+        ["sum", "custom"]
+    );
+    let witnesses: Vec<_> = fixture
+        .result
+        .types
+        .resolved_generic_calls
+        .iter()
+        .flat_map(|r| &r.bindings)
+        .filter_map(|b| {
+            if let GenericWitness::Policy(GenericPolicyArg::Policy(s)) = b.witness {
+                Some(fixture.interner.resolve(s))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert!(witnesses.contains(&"summa"), "{witnesses:?}");
+    assert!(witnesses.contains(&"custom"), "{witnesses:?}");
+    rejects_with_id(&check("other"), DiagnosticId::PolicyArgOutsideDomain);
+}

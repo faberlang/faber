@@ -280,6 +280,15 @@ impl Lowerer<'_> {
                             radix_types::SemanticGenericParamDefault::Size(*value)
                         }
                         radix_syntax::GenericParamDefault::Policy(member, _) => {
+                            // Keep the authored default for domain validation, but make its
+                            // canonical identity available when type checking records a witness.
+                            let word = self.interner.resolve(member.name).to_owned();
+                            if let Some(key) = super::policy_domain::canonical_builtin_policy_word(
+                                &word,
+                                self.locale_pack,
+                            ) {
+                                self.interner.intern(key);
+                            }
                             radix_types::SemanticGenericParamDefault::PolicyName(
                                 super::policy_domain::canonicalize_direction_symbol(
                                     member.name,

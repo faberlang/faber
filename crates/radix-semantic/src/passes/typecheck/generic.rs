@@ -2705,6 +2705,23 @@ impl TypeChecker<'_> {
                                     }
                                 }
                             }
+                            // Validate the authored member above before canonicalizing the
+                            // witness, so scoped domain members retain their own spelling.
+                            let policy = match policy {
+                                radix_types::GenericPolicyArg::Policy(member) => {
+                                    let canonical = self.interner.and_then(|interner| {
+                                        crate::lower::policy_domain::canonical_builtin_policy_word(
+                                            interner.resolve(member),
+                                            self.config.locale_pack,
+                                        )
+                                        .and_then(|key| interner.lookup(key))
+                                    });
+                                    radix_types::GenericPolicyArg::Policy(
+                                        canonical.unwrap_or(member),
+                                    )
+                                }
+                                other => other,
+                            };
                             if let Some(radix_types::GenericPolicyArg::Infer(var)) =
                                 policy_vars.get(&param.name).copied()
                                 && self.policy_infer.bind(var, policy).is_err()
