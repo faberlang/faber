@@ -126,9 +126,10 @@ impl FunctionLower<'_, '_> {
         value: Value,
         element: TypeId,
     ) -> Lowered<Value> {
-        if self.state.input.types.complex_float_format(element)
-            != Some(radix_types::FloatFormat::F32)
-        {
+        let Some(format) = self.state.input.types.complex_float_format(element) else {
+            return Ok(value);
+        };
+        if format == radix_types::FloatFormat::F64 {
             return Ok(value);
         }
         let re = self
@@ -137,10 +138,10 @@ impl FunctionLower<'_, '_> {
         let im = self
             .call_runtime(&abi::COMPLEX_IM, &[value])?
             .ok_or_else(|| Decline::new("complex tensor read im"))?;
-        let fmt = self.builder.ins().iconst(
-            types::I32,
-            Self::pack_float_format(radix_types::FloatFormat::F32),
-        );
+        let fmt = self
+            .builder
+            .ins()
+            .iconst(types::I32, Self::pack_float_format(format));
         self.call_runtime(&abi::COMPLEX_NEW, &[re, im, fmt])?
             .ok_or_else(|| Decline::new("complex tensor read pair"))
     }

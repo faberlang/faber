@@ -163,12 +163,13 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("index of a non-tensor"));
         };
         let element = *element;
-        // The bridge pair is binary64; binary32 cells are reboxed below with their width.
         if matches!(resolve(self.state.input.types, element), Type::Complex(_))
-            && !matches!(
-                self.state.input.types.complex_float_format(element),
-                Some(radix_types::FloatFormat::F32 | radix_types::FloatFormat::F64)
-            )
+            && self
+                .state
+                .input
+                .types
+                .complex_float_format(element)
+                .is_none()
         {
             return Err(crate::lower::decline_not_yet!(
                 "complex_tensor_read",
@@ -179,6 +180,12 @@ impl FunctionLower<'_, '_> {
         // the register-vector representation; any other element without a dense or
         // packed carrier has no host read.
         if tensor_kind_code(self.state.input.types, element).is_none()
+            && self
+                .state
+                .input
+                .types
+                .complex_float_format(element)
+                .is_none()
             && dense_vector_lanes(self.state.input.types, element).is_none()
             && packed_tensor_kind_code(self.state.input.types, element).is_none()
         {

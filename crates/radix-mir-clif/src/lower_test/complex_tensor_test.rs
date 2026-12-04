@@ -162,8 +162,17 @@ fn complex_tensor_select_and_unsupported_lift_decline_by_name() {
 
 #[test]
 fn narrow_complex_tensor_flatten_and_reads_preserve_format() {
-    for width in [NumericWidth::F32, NumericWidth::F64] {
+    for width in [
+        NumericWidth::F32,
+        NumericWidth::F64,
+        NumericWidth::F16,
+        NumericWidth::BF16,
+        NumericWidth::FloatBits(radix_types::FloatFormat::new(true, 4, 3).unwrap()),
+    ] {
         for complex_element in [true, false] {
+            if !complex_element && !matches!(width, NumericWidth::F32 | NumericWidth::F64) {
+                continue;
+            }
             let mut types = TypeTable::new();
             let float = types.sized_numeric(Primitive::Float, width);
             let element = if complex_element {
@@ -185,6 +194,10 @@ fn narrow_complex_tensor_flatten_and_reads_preserve_format() {
             let scalar_alias =
                 MirType::semantic(types.intern(Type::Alias(radix_hir::DefId(44), element)));
             for route in 0..6 {
+                // Narrow flatten is a separate unsupported operation.
+                if route == 2 && !matches!(width, NumericWidth::F32 | NumericWidth::F64) {
+                    continue;
+                }
                 let result = match route {
                     0 => scalar,
                     1 => optional,
@@ -250,7 +263,7 @@ fn narrow_complex_tensor_flatten_and_reads_preserve_format() {
                     device: None,
                 };
                 let lowered = lower_program(&input);
-                if complex_element && width == NumericWidth::F32 && matches!(route, 1 | 4) {
+                if complex_element && width != NumericWidth::F64 && matches!(route, 1 | 4) {
                     let slug = "clif_complex_tensor_read_not_yet";
                     assert_eq!(
                         lowered.expect_err("complex read must decline").slug,
@@ -266,7 +279,7 @@ fn narrow_complex_tensor_flatten_and_reads_preserve_format() {
                         2 => crate::abi::device::TENSOR_FLATTEN.name,
                         _ => crate::abi::device::TENSOR_INDEX.name,
                     };
-                    if complex_element && width == NumericWidth::F32 {
+                    if complex_element && width != NumericWidth::F64 {
                         assert!(
                             names(
                                 &object,

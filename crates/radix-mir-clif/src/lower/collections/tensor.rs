@@ -674,11 +674,15 @@ impl FunctionLower<'_, '_> {
         let element = self.tensor_element_type(receiver)?;
         // Optional narrow cells still lack a width-aware boxed crossing.
         if matches!(resolve(self.state.input.types, element), Type::Complex(_))
-            && (optional
-                || self.state.input.types.complex_float_format(element)
-                    != Some(radix_types::FloatFormat::F32))
-            && self.state.input.types.complex_float_format(element)
-                != Some(radix_types::FloatFormat::F64)
+            && (self
+                .state
+                .input
+                .types
+                .complex_float_format(element)
+                .is_none()
+                || (optional
+                    && self.state.input.types.complex_float_format(element)
+                        != Some(radix_types::FloatFormat::F64)))
         {
             return Err(crate::lower::decline_not_yet!(
                 "complex_tensor_read",
