@@ -1231,96 +1231,8 @@ pub(super) fn check_intrinsic_method_call(
         return Some(checker.error_type);
     }
 
-    // Stepped intersection, union, coercion, and inclusion cannot use helpers
-    // that assume unit-stride point sets. Query methods (`length`, `contains`)
-    // read the stride directly.
-    if matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Range)
-        && matches!(
-            IntrinsicId::from_canonical_key(entry.faber_name),
-            Some(IntrinsicId::Clamp)
-                | Some(IntrinsicId::Intersect)
-                | Some(IntrinsicId::UnionShared)
-                | Some(IntrinsicId::Subset)
-                | Some(IntrinsicId::Subseteq)
-                | Some(IntrinsicId::Supset)
-                | Some(IntrinsicId::Supseteq)
-        )
-        && checker.intervallum_type_id(receiver_ty).is_some()
-        && !checker.intervallum_step_is_one(receiver_ty)
-    {
-        checker.error_id(
-            SemanticErrorKind::TypeMismatch,
-            radix_diagnostics::DiagnosticId::IntervalValueStepUnsupported,
-            span,
-        );
-        return Some(checker.error_type);
-    }
-
-    // `range.subset/subseteq/supset/supseteq(other)` requires another unit-step
-    // range with an invariantly matching bound type.
-    if matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Range)
-        && matches!(
-            IntrinsicId::from_canonical_key(entry.faber_name),
-            Some(IntrinsicId::Subset)
-                | Some(IntrinsicId::Subseteq)
-                | Some(IntrinsicId::Supset)
-                | Some(IntrinsicId::Supseteq)
-        )
-    {
-        return Some(check_range_inclusion(checker, receiver_ty, args, span));
-    }
-
-    // `range.clamp(x)` clamps either a scalar bound value (returning the bound
-    // type) or another range of the same bound type (returning the range type).
-    if matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Range)
-        && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Clamp)
-    {
-        return Some(check_intervallum_clamp(checker, receiver_ty, args, span));
-    }
-
-    // Matrix `applica`: matrix[R,C] × vector[C] → vector[R] (CPU register subset).
-    if matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Matrix)
-        && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Apply)
-    {
-        return Some(check_matrix_applica(checker, receiver_ty, args, span));
-    }
-
-    // A scalar operand broadcasts across vector lanes; both it and a peer
-    // vector preserve the receiver shape, unlike a generic binary signature.
-    if matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Vector)
-        && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Multiplied)
-    {
-        return Some(check_vector_multiplicata(checker, receiver_ty, args, span));
-    }
-
-    // Tensor and register extrema accept either an element scalar or a peer;
-    // the specialized checker relates the peer shape to the receiver.
-    if matches!(
-        entry.receiver,
-        radix_intrinsics::IntrinsicReceiver::Tensor
-            | radix_intrinsics::IntrinsicReceiver::Vector
-            | radix_intrinsics::IntrinsicReceiver::Matrix
-    ) && matches!(
-        IntrinsicId::from_canonical_key(entry.faber_name),
-        Some(IntrinsicId::Maximum) | Some(IntrinsicId::Minimum)
-    ) {
-        return Some(checker.check_tensor_extremum(receiver_ty, args, span));
-    }
-
-    // Matrix `transpose`: [R, C] → [C, R] — the result shape is swapped, so
-    // `SameAsReceiver` cannot publish it. The registry owns the zero-arity
-    // contract; this helper only swaps the shape terms.
-    if matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Matrix)
-        && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Transpose)
-    {
-        return Some(check_matrix_transpone(checker, receiver_ty));
-    }
-
-    // Matrix `matmul`: matrix[M, K] × matrix[K, N] → matrix[M, N].
-    if matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Matrix)
-        && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Matmul)
-    {
-        return Some(check_matrix_matmul(checker, receiver_ty, args, span));
+    if let Some(result) = check_range_and_shaped_methods(checker, entry, receiver_ty, args, span) {
+        return Some(result);
     }
 
     if matches!(entry.mir_kind, IntrinsicMirKind::HigherOrderSortBy) {
@@ -1334,40 +1246,16 @@ pub(super) fn check_intrinsic_method_call(
         ));
     }
 
-    // Bisect compares the value against sorted elements through the same
-    // ordering contract as sorting, so an unordered element type is refused.
-    if matches!(entry.receiver, IntrinsicReceiver::List)
-        && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Bisect)
-        && let Some(inner) = ctx.inner
+    // Bisect and both sorting methods share the same ordering contract.
+    if list_method_requires_ordering(
+        entry.receiver,
+        IntrinsicId::from_canonical_key(entry.faber_name),
+    ) && let Some(inner) = ctx.inner
     {
         let element = checker.resolve_inferred_type(inner);
         let (_, payload) = checker.types.peel_access_marker(element);
-        if element != checker.error_type
-            && !matches!(checker.types.get(payload), Type::Param(_) | Type::Option(_))
-            && !super::sort_expr::is_sort_orderable(checker, element)
-        {
-            checker.error_id(
-                SemanticErrorKind::TypeMismatch,
-                radix_diagnostics::DiagnosticId::SortSourceUnordered,
-                span,
-            );
-            return Some(checker.error_type);
-        }
-    }
-
-    if matches!(entry.receiver, IntrinsicReceiver::List)
-        && matches!(
-            IntrinsicId::from_canonical_key(entry.faber_name),
-            Some(IntrinsicId::Sort) | Some(IntrinsicId::Sorted)
-        )
-        && let Some(inner) = ctx.inner
-    {
-        let element = checker.resolve_inferred_type(inner);
-        let (_, payload) = checker.types.peel_access_marker(element);
-        // Generic type parameters (such as `SortedMap<K, V>` in `norma:sorted_map`, where type
-        // declarations cannot carry contract bounds) do not yet name an unordered concrete type.
-        // Optional elements are the backends' storage question: each one either orders the cells
-        // or refuses the operation by name, so the front end must not pre-empt that refusal.
+        // Generic type parameters do not yet name an unordered concrete type.
+        // Optional elements are left to backend ordering or named refusal.
         if element != checker.error_type
             && !matches!(checker.types.get(payload), Type::Param(_) | Type::Option(_))
             && !super::sort_expr::is_sort_orderable(checker, element)
@@ -1496,6 +1384,119 @@ pub(super) fn check_intrinsic_method_call(
             }),
         ),
     }
+}
+
+/// Pure catalog decision, independent of inference and diagnostic emission.
+fn list_method_requires_ordering(receiver: IntrinsicReceiver, method: Option<IntrinsicId>) -> bool {
+    matches!(receiver, IntrinsicReceiver::List)
+        && matches!(
+            method,
+            Some(IntrinsicId::Bisect | IntrinsicId::Sort | IntrinsicId::Sorted)
+        )
+}
+
+/// Dispatch methods whose result depends on range bounds or aggregate shape.
+/// Returning `None` leaves ordinary catalog dispatch responsible for the call.
+fn check_range_and_shaped_methods(
+    checker: &mut TypeChecker<'_>,
+    entry: &MethodIntrinsic,
+    receiver_ty: TypeId,
+    args: &mut [HirCallArg],
+    span: radix_lexer::Span,
+) -> Option<TypeId> {
+    // Stepped intersection, union, coercion, and inclusion cannot use helpers
+    // that assume unit-stride point sets. Query methods (`length`, `contains`)
+    // read the stride directly.
+    if matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Range)
+        && matches!(
+            IntrinsicId::from_canonical_key(entry.faber_name),
+            Some(IntrinsicId::Clamp)
+                | Some(IntrinsicId::Intersect)
+                | Some(IntrinsicId::UnionShared)
+                | Some(IntrinsicId::Subset)
+                | Some(IntrinsicId::Subseteq)
+                | Some(IntrinsicId::Supset)
+                | Some(IntrinsicId::Supseteq)
+        )
+        && checker.intervallum_type_id(receiver_ty).is_some()
+        && !checker.intervallum_step_is_one(receiver_ty)
+    {
+        checker.error_id(
+            SemanticErrorKind::TypeMismatch,
+            radix_diagnostics::DiagnosticId::IntervalValueStepUnsupported,
+            span,
+        );
+        return Some(checker.error_type);
+    }
+
+    // `range.subset/subseteq/supset/supseteq(other)` requires another unit-step
+    // range with an invariantly matching bound type.
+    if matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Range)
+        && matches!(
+            IntrinsicId::from_canonical_key(entry.faber_name),
+            Some(IntrinsicId::Subset)
+                | Some(IntrinsicId::Subseteq)
+                | Some(IntrinsicId::Supset)
+                | Some(IntrinsicId::Supseteq)
+        )
+    {
+        return Some(check_range_inclusion(checker, receiver_ty, args, span));
+    }
+
+    // `range.clamp(x)` clamps either a scalar bound value (returning the bound
+    // type) or another range of the same bound type (returning the range type).
+    if matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Range)
+        && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Clamp)
+    {
+        return Some(check_intervallum_clamp(checker, receiver_ty, args, span));
+    }
+
+    // Matrix `applica`: matrix[R,C] × vector[C] → vector[R] (CPU register subset).
+    if matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Matrix)
+        && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Apply)
+    {
+        return Some(check_matrix_applica(checker, receiver_ty, args, span));
+    }
+
+    // A scalar operand broadcasts across vector lanes; both it and a peer
+    // vector preserve the receiver shape, unlike a generic binary signature.
+    if matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Vector)
+        && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Multiplied)
+    {
+        return Some(check_vector_multiplicata(checker, receiver_ty, args, span));
+    }
+
+    // Tensor and register extrema accept either an element scalar or a peer;
+    // the specialized checker relates the peer shape to the receiver.
+    if matches!(
+        entry.receiver,
+        radix_intrinsics::IntrinsicReceiver::Tensor
+            | radix_intrinsics::IntrinsicReceiver::Vector
+            | radix_intrinsics::IntrinsicReceiver::Matrix
+    ) && matches!(
+        IntrinsicId::from_canonical_key(entry.faber_name),
+        Some(IntrinsicId::Maximum) | Some(IntrinsicId::Minimum)
+    ) {
+        return Some(checker.check_tensor_extremum(receiver_ty, args, span));
+    }
+
+    // Matrix `transpose`: [R, C] → [C, R] — the result shape is swapped, so
+    // `SameAsReceiver` cannot publish it. The registry owns the zero-arity
+    // contract; this helper only swaps the shape terms.
+    if matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Matrix)
+        && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Transpose)
+    {
+        return Some(check_matrix_transpone(checker, receiver_ty));
+    }
+
+    // Matrix `matmul`: matrix[M, K] × matrix[K, N] → matrix[M, N].
+    if matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Matrix)
+        && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Matmul)
+    {
+        return Some(check_matrix_matmul(checker, receiver_ty, args, span));
+    }
+
+    None
 }
 
 /// Validate catalog policy and generic arguments before specialized dispatch.
