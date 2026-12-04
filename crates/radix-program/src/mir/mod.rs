@@ -1027,3 +1027,7 @@ mod praefixum_clone_link_tests;
 #[cfg(all(test, feature = "interpreter"))]
 #[path = "const_index_link_test.rs"]
 mod const_index_link_tests;
+
+#[cfg(all(test, feature = "interpreter"))]
+#[path = "csv_link_test.rs"]
+mod csv_link_tests;
