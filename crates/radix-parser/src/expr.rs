@@ -2846,7 +2846,13 @@ impl Parser {
         } else {
             None
         };
-        let body = self.parse_block()?;
+        // Parse contextual `stop` in the term so lowering can enforce its
+        // control-flow boundary, even without an enclosing carried reduction.
+        let previous_depth = self.carried_body_depth;
+        self.carried_body_depth = previous_depth.saturating_add(1);
+        let body_result = self.parse_block();
+        self.carried_body_depth = previous_depth;
+        let body = body_result?;
         Ok(Expr {
             id: self.next_id(),
             kind: ExprKind::Map(Box::new(MapExpr {

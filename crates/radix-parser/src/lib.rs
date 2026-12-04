@@ -221,7 +221,7 @@ pub struct Parser {
     /// Range-bound and construction-source entries suppress it until their nested
     /// `parse_expression` calls begin a new expression context.
     conversion_postfix_enabled: bool,
-    /// Nesting depth of a carried-reduction body, where statement-final `siste` is contextual.
+    /// Nesting depth of bodies where statement-final `siste` is contextual.
     carried_body_depth: u32,
     /// Expression-context depth at which a sort or reduction expression may not
     /// claim a `sit`/`varia` binder, lockstep join, or empty-brace constructor.

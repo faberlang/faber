@@ -286,6 +286,28 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
             } else if map.binders.len() != 1 {
                 radix_diagnostics::DiagnosticId::MapFieldsRequiresSingleBinder
             } else {
+                // Even while field-map lowering is staged, validate the term's
+                // control-flow boundary. In particular, `stop` must not escape
+                // into an enclosing carried reduction.
+                lowerer.push_scope();
+                let binder = lowerer.next_def_id();
+                lowerer.bind_local(map.binders[0].name, binder);
+                lowerer.body_frames.push(super::BodyFrame::TermBody);
+                let before = lowerer.errors.len();
+                let _body = lowerer.lower_block(&map.body);
+                lowerer.body_frames.pop();
+                lowerer.pop_scope();
+                if lowerer.errors[before..].iter().any(|error| {
+                    error.diagnostic_id
+                        == Some(radix_diagnostics::DiagnosticId::ReductionStopInClosure)
+                }) {
+                    return HirExpression {
+                        id,
+                        kind: HirExpressionKind::Error,
+                        ty: None,
+                        span,
+                    };
+                }
                 radix_diagnostics::DiagnosticId::MapFieldsLoweringNotYet
             };
             lowerer.push_error(

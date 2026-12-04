@@ -97,3 +97,41 @@ fn map_unsupported_head_shapes_are_named() {
         );
     }
 }
+
+#[test]
+fn map_term_stop_cannot_escape_to_an_enclosing_reduction() {
+    for source in [
+        "functio f(ratio<n: numerus> a) → numerus { redde mapa ex a sit x { siste } }",
+        "functio f(ratio<n: numerus> a) → numerus { redde reducta ex [1] fer 0 ut total sit item { redde mapa ex a sit x { siste } } }",
+    ] {
+        let fixture = crate::test_support::analyze_source_la(source);
+        assert_eq!(
+            fixture
+                .result
+                .diagnostics
+                .iter()
+                .filter_map(|e| e.diagnostic_id)
+                .collect::<Vec<_>>(),
+            [DiagnosticId::ReductionStopInClosure],
+            "{source}: {:?}",
+            fixture.result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn map_term_allows_stop_in_a_nested_carried_reduction() {
+    let source = "functio f(ratio<n: numerus> a) → numerus { redde mapa ex a sit x { redde reducta ex [1] fer 0 ut total sit item { siste } } }";
+    let fixture = crate::test_support::analyze_source_la(source);
+    assert_eq!(
+        fixture
+            .result
+            .diagnostics
+            .iter()
+            .filter_map(|e| e.diagnostic_id)
+            .collect::<Vec<_>>(),
+        [DiagnosticId::MapFieldsLoweringNotYet],
+        "{:?}",
+        fixture.result.diagnostics
+    );
+}

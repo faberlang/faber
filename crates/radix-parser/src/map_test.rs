@@ -167,3 +167,16 @@ fn map_visitor_preserves_order_and_grouped_logical_source() {
     assert_eq!(names.maps, 1);
     assert_eq!(names.names, ["a", "b", "c", "i", "x", "y", "T", "x"]);
 }
+
+#[test]
+fn map_stop_is_contextual_only_in_its_body() {
+    let parsed = parse_ok_la("mapa ex r sit x { siste }\nsiste");
+    let ExprKind::Map(map) = &expression(&parsed).kind else {
+        panic!("map")
+    };
+    assert!(matches!(map.body.statements[0].kind, StmtKind::Stop));
+    assert!(matches!(
+        parsed.program.as_ref().unwrap().statements[1].kind,
+        StmtKind::Expr(_)
+    ));
+}
