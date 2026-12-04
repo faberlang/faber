@@ -29,10 +29,12 @@ impl FunctionBuilder<'_> {
         else {
             return None;
         };
-        // Projected and computed sources keep ordinary lowering until their
-        // reference capture and evaluation ordering are supported.
-        let HirExpressionKind::Path(source) = iter.kind else {
-            return None;
+        // Tensor slices materialize a view before the launch. Other computed
+        // or projected sources retain ordinary lowering.
+        let source = match iter.kind {
+            HirExpressionKind::Path(source) => Some(source),
+            HirExpressionKind::Index(_, ref index) if matches!(index.kind, HirExpressionKind::Range { .. }) => None,
+            _ => return None,
         };
         let source_ty = iter.ty?;
         let supported_source = match self.normalized_type(source_ty) {
@@ -40,28 +42,33 @@ impl FunctionBuilder<'_> {
             Type::Tensor(inner, shape) => inner == element && self.tensor_shape_rank(*shape) == Some(1),
             _ => false,
         };
-        if !supported_source {
+        if !supported_source || (source.is_none() && !matches!(self.normalized_type(source_ty), Type::Tensor(..))) {
             return None;
         }
-        let source_binding = *self.bindings.get(&source)?;
-        // Shared cells and closure environments are projected places, which the
-        // launch ABI deliberately refuses even when a local binding also exists.
-        if self.closures.captured_bindings.contains_key(&source) {
+        if source.is_some_and(|id| self.closures.captured_bindings.contains_key(&id)) {
             return None;
         }
-        let source_name = self
-            .storage
-            .locals
-            .iter()
-            .find(|l| l.id == source_binding.local)?
-            .name?;
+        let (source_name, source_ty) = if let Some(source) = source {
+            let source_binding = self.bindings.get(&source)?;
+            let name = self
+                .storage
+                .locals
+                .iter()
+                .find(|l| l.id == source_binding.local)?
+                .name?;
+            (name, source_binding.ty)
+        } else {
+            (*binding_name, MirType::semantic(source_ty))
+        };
         let [(coordinate, coordinate_name)] = coordinates.as_slice() else {
             return None;
         };
         let mut excluded = FxHashSet::default();
         excluded.insert(*binding);
         excluded.insert(*coordinate);
-        excluded.insert(source);
+        if let Some(source) = source {
+            excluded.insert(source);
+        }
         let captures = self.collect_block_captures(excluded, body);
         // A single indexed copy reads before its only write. The semantic lane
         // independence check has already ruled out cross-lane aliasing.
@@ -181,7 +188,7 @@ impl FunctionBuilder<'_> {
                 radix_hir::visit::walk_expr(self, expression);
             }
         }
-        if source != written_root {
+        if let Some(source) = source.filter(|source| *source != written_root) {
             let mut reads = ReadsSource { source, found: false };
             reads.visit_block(body);
             if reads.found && !safe_indexed_reads {
@@ -205,7 +212,7 @@ impl FunctionBuilder<'_> {
         {
             return None;
         }
-        if source != written_root && !captures.iter().any(|c| c.source == written_root) {
+        if source != Some(written_root) && !captures.iter().any(|c| c.source == written_root) {
             return None;
         }
         self.lower_host_lane_list(
@@ -219,7 +226,7 @@ impl FunctionBuilder<'_> {
             *coordinate_name,
             source,
             source_name,
-            source_binding,
+            source_ty,
             written_root,
             min_parallel_lanes,
             &captures,
@@ -236,9 +243,9 @@ impl FunctionBuilder<'_> {
         element: TypeId,
         coordinate: DefId,
         coordinate_name: Symbol,
-        source: DefId,
+        source: Option<DefId>,
         source_name: Symbol,
-        source_binding: LocalBinding,
+        source_ty: MirType,
         written_root: DefId,
         min_parallel_lanes: u64,
         captures: &[MirClosureCapture],
@@ -250,11 +257,11 @@ impl FunctionBuilder<'_> {
         let integer = self.types.primitive(Primitive::Int);
         let vacuum = MirType::semantic(self.types.primitive(Primitive::Void));
         nested.add_param(coordinate, coordinate_name, integer, HirParamMode::Owned, expr.span);
-        let source_written = source == written_root;
+        let source_written = source == Some(written_root);
         nested.add_param(
-            source,
+            source.unwrap_or(binding),
             source_name,
-            source_binding.ty.semantic_id(),
+            source_ty.semantic_id(),
             if source_written {
                 HirParamMode::Mut
             } else {
@@ -350,7 +357,7 @@ impl FunctionBuilder<'_> {
         let Some(source_value) = self.lower_expr_value(iter) else {
             return Some(None);
         };
-        let source_place = self.materialize_operand_place(source_value, source_binding.ty, iter.span);
+        let source_place = self.materialize_operand_place(source_value, source_ty, iter.span);
         let extent = self.runtime_call_value(
             MirIntrinsic::Collection(MirCollectionOp::Length),
             vec![MirOperand::Place(source_place.clone())],

@@ -270,3 +270,42 @@ fn host_lane_staged_mutation_and_broadcast_fallback() {
         assert_eq!(launches[0].captures, [Ref, Ref, MutRef]);
     });
 }
+
+#[test]
+fn host_lane_computed_source_evaluates_once_before_launch() {
+    let source = include_str!("../../../../corpus/reference/concept/host-lane-launch/computed-source.fab");
+    let body = source
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("\n+++ ")
+        .unwrap()
+        .0;
+    with_lowered_case_mode_and_interner(body, "en", true, true, |validated, interner| {
+        radix_mir_clif::emit_object_with_device(validated, interner, &Default::default())
+            .expect("CLIF emits computed host lanes");
+        let program = validated.program();
+        let launches: Vec<_> = program
+            .functions
+            .iter()
+            .flat_map(|f| &f.blocks)
+            .flat_map(|b| &b.statements)
+            .filter_map(|s| match &s.kind {
+                MirStatementKind::RuntimeCall { call, .. } => match &call.intrinsic {
+                    MirIntrinsic::HostLaneLaunch(launch) => Some(launch),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        assert_eq!(launches.len(), 1, "{}", dump_program(program));
+        use radix_mir::MirHostLaneCaptureMode::{MutRef, Ref};
+        assert_eq!(launches[0].captures, [Ref, MutRef]);
+        let dump = dump_program(program);
+        assert_eq!(dump.matches("runtime collection tensor_slice_nd").count(), 2, "{dump}");
+        assert!(
+            dump.find("runtime collection tensor_slice_nd").unwrap() < dump.find("host_lane_launch").unwrap(),
+            "{dump}"
+        );
+    });
+}
