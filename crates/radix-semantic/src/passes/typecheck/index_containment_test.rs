@@ -236,6 +236,20 @@ functio k<magnitudo A>(tensor<f32, [A]> src, exactus<i32, -1 ‥ A> idx) → vac
 }
 
 #[test]
+fn negative_lo_kernel_scalar_index_with_literal_extent_is_refused_by_name() {
+    let source = r"
+@ nucleum
+functio k(tensor<f32, [8]> src, exactus<i32, -1 ‥ 8> idx) → vacuum {
+    sit f32 v ← src[idx]
+}
+";
+    test_support::assert_rejects_with_id_la(
+        source,
+        radix_diagnostics::DiagnosticId::IndexRangeNotContained,
+    );
+}
+
+#[test]
 fn witness_cell_on_its_own_axis_proves_host_index_infallibly() {
     let source = "functio lege<magnitudo A>(tensor<f32, [A, 16]> tabula, exactus<numerus, 0 ‥ A> ordo) → fractus {\n    redde tabula[[ordo, 0]]\n}\n";
     let _ = test_support::analyze_ok_la(source);
