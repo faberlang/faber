@@ -495,6 +495,8 @@ pub struct MirLoweringOptions {
     /// Parameter-order omission/default metadata keyed by package-linked synthetic callee
     /// definition.
     pub imported_function_params: Arc<FxHashMap<DefId, Vec<ImportedCallableParam>>>,
+    /// Successfully bridged AIR bodies keyed by their concrete source definition.
+    pub air_forward_bodies: Arc<FxHashMap<DefId, MirFunction>>,
     /// Whether the range-walk guard may materialize the default `numerus` carrier's i64 edges.
     ///
     /// `Guard` is the default: avoid a trapping increment after the last representable value.
@@ -2344,19 +2346,37 @@ impl<'a> MirLowerer<'a> {
             lane_region_mode,
             returned_grid_reduction,
             carried_seeds,
-        } = self.lower_callable_body(
-            body_ctx,
-            &CallableLoweringConfig {
-                error_ty,
-                declared_return_ty: return_storage,
-                parent_function_id,
-                device_role,
-                lane_role,
-                target,
-                def_id,
-                kernel_slice_aliases_admitted: function.is_kernel,
-            },
-        );
+        } = if let Some(replacement) = self.options.air_forward_bodies.get(&def_id) {
+            CallableLoweringParts {
+                params: replacement.params.clone(),
+                locals: replacement.locals.clone(),
+                temps: replacement.temps.clone(),
+                blocks: replacement.blocks.clone(),
+                errors: Vec::new(),
+                synthetics: Vec::new(),
+                closure_environments: Vec::new(),
+                device_function_metadata: Default::default(),
+                lane_domain_local: None,
+                lane_domain_field: None,
+                lane_region_mode: radix_mir::device::MirThreadRegionMode::Lane,
+                returned_grid_reduction: false,
+                carried_seeds: Default::default(),
+            }
+        } else {
+            self.lower_callable_body(
+                body_ctx,
+                &CallableLoweringConfig {
+                    error_ty,
+                    declared_return_ty: return_storage,
+                    parent_function_id,
+                    device_role,
+                    lane_role,
+                    target,
+                    def_id,
+                    kernel_slice_aliases_admitted: function.is_kernel,
+                },
+            )
+        };
         // A launched body whose grid result is a whole-grid reduction needs a second, sequential
         // lowering for any device caller, because the grid does not compose into another kernel's
         // lane. Record the pair for `lower_kernel_call_bodies`.

@@ -1577,6 +1577,13 @@ fn lower_mir_with_options_for_target(
 ) -> Result<crate::mir::LoweredMirUnit<'_>, SpannedCodegenError> {
     #[cfg(feature = "device")]
     let bundle = prepare_air_backward_bundle(analysis)?;
+    #[cfg(feature = "device")]
+    let options = crate::mir::MirLoweringOptions {
+        air_forward_bodies: bundle
+            .as_ref()
+            .map_or_else(Default::default, AirBackwardBundle::forward_bodies),
+        ..options
+    };
     #[cfg_attr(not(feature = "device"), allow(unused_mut))]
     let mut lowered = crate::mir::lower_analyzed_unit(analysis.application_view(), options)
         .map_err(|errors| mir_errors_to_spanned(&errors))?;
@@ -1607,10 +1614,11 @@ fn lower_mir_with_options_for_target(
 #[cfg(feature = "device")]
 fn air_mir_from_analysis_with_imports(
     analysis: &AnalyzedModule,
+    hir: &crate::hir::HirModule,
     imported: &[crate::air::ImportedAirFunction],
 ) -> Result<(crate::air::AirProgram, crate::mir::MirProgram), SpannedCodegenError> {
     let air = crate::air::lower_program_with_imports(
-        &analysis.hir,
+        hir,
         &analysis.radix_lanes,
         &analysis.interner,
         &analysis.types,

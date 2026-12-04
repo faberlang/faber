@@ -719,6 +719,9 @@ pub(crate) fn lower_package_units<'a>(
                         radix_mir_lower::lower::MirLoweringOptions {
                             kernel_lowering,
                             infer_kernel_helpers,
+                            air_forward_bodies: super::air_backward::forward_bodies(
+                                bundle.as_ref(),
+                            ),
                             imported_function_params: std::sync::Arc::new(
                                 imported_function_params
                                     .iter()

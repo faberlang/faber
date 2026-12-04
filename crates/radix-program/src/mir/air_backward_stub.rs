@@ -92,3 +92,10 @@ pub(super) fn disambiguate_merged_companion_names(
     _interner: &mut radix_module::lexer::Interner,
 ) {
 }
+
+/// No AIR bodies exist without the device feature.
+pub(super) fn forward_bodies(
+    _bundle: Option<&AirBundle>,
+) -> std::sync::Arc<handroll::FxHashMap<radix_module::hir::DefId, radix_mir::MirFunction>> {
+    std::sync::Arc::default()
+}

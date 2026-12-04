@@ -18,6 +18,8 @@ pub struct AirBackwardBundle {
     /// AIR-derived MIR functions to replace by source definition or append.
     /// This bare program is validated in the destination context at installation.
     pub air_mir: crate::mir::MirProgram,
+    /// Concrete definitions whose indexed-scatter bodies require AIR before MIR traversal.
+    pub forward_sources: handroll::FxHashSet<crate::hir::DefId>,
     /// Validated AIR primals and callees used for bottom-up companion generation.
     pub air_program: crate::air::AirProgram,
     /// Global `(operand_ty → transposed_ty)` map for `MatMul` VJP operand
@@ -26,6 +28,25 @@ pub struct AirBackwardBundle {
     /// The reverse-AD transform uses direct lookup rather than scanning that
     /// arena; empty means no transpose types were required during preparation.
     pub matmul_transpose_types: handroll::FxHashMap<crate::semantic::TypeId, crate::semantic::TypeId>,
+}
+
+#[cfg(feature = "device")]
+impl AirBackwardBundle {
+    /// Bridge-produced bodies in the same source-identity and type arenas as the analysis.
+    #[must_use]
+    pub fn forward_bodies(&self) -> std::sync::Arc<handroll::FxHashMap<crate::hir::DefId, crate::mir::MirFunction>> {
+        std::sync::Arc::new(
+            self.air_mir
+                .functions
+                .iter()
+                .filter_map(|f| {
+                    f.source
+                        .filter(|source| self.forward_sources.contains(source))
+                        .map(|source| (source, f.clone()))
+                })
+                .collect(),
+        )
+    }
 }
 
 /// Backward-annotated primal metadata derived live from the analyzed unit at
@@ -149,6 +170,48 @@ pub(super) fn backward_primal_metadata(
     Ok(primals)
 }
 
+/// A forward indexed scatter has no ordinary HIR-to-MIR implementation. Other
+/// forward-only AIR annotations retain their existing MIR path; they need not
+/// belong to the smaller AIR bridge subset just to use ordinary MIR.
+#[cfg(feature = "device")]
+fn indexed_scatter_forward_sources(analysis: &AnalyzedModule) -> handroll::FxHashSet<crate::hir::DefId> {
+    use crate::hir::visit::{HirVisitor, walk_expr};
+    use crate::hir::{HirExpression, HirExpressionKind, HirItemKind};
+
+    struct ScatterFinder<'a> {
+        analysis: &'a AnalyzedModule,
+        found: bool,
+    }
+    impl HirVisitor for ScatterFinder<'_> {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if let HirExpressionKind::MethodCall(receiver, name, ..) = &expr.kind
+                && self.analysis.interner.resolve(*name) == "scatter"
+                && receiver
+                    .ty
+                    .is_some_and(|ty| crate::semantic::tensor_type_directed::is_tensor_type(ty, &self.analysis.types))
+            {
+                self.found = true;
+            }
+            walk_expr(self, expr);
+        }
+    }
+    let mut finder = ScatterFinder { analysis, found: false };
+    let mut sources = handroll::FxHashSet::default();
+    for item in &analysis.hir.items {
+        finder.found = false;
+        if analysis.radix_lanes.lane_for(item.def_id) == Some(RadixLane::Air)
+            && let HirItemKind::Function(function) = &item.kind
+            && function.type_params.is_empty()
+        {
+            finder.visit_function(function);
+            if finder.found {
+                sources.insert(item.def_id);
+            }
+        }
+    }
+    sources
+}
+
 /// Prepare AIR backward companion data *before* HIR→MIR lowering.
 ///
 /// Call this before the HIR lowerer clones `analysis.types`. It interns gradient
@@ -156,11 +219,10 @@ pub(super) fn backward_primal_metadata(
 /// the later immutable reverse-derivative walk. Mutations are not rolled back
 /// on failure.
 ///
-/// Returns `None` when no AIR lane or backward annotation exists, or AIR lowering
-/// yields no concrete functions. Generic declarations can remain templates with
-/// no executable companions. `Some` must be paired with MIR lowered from this
-/// same analysis after preparation; skipping a required bundle does not install
-/// derivative companions.
+/// Returns `None` when no AIR replacement is required or AIR lowering yields no
+/// concrete functions. Generic declarations can remain non-executable templates.
+/// `Some` must be paired with MIR lowered from this same analysis; skipping a
+/// required bundle does not install its forward bodies or derivative companions.
 ///
 /// # Errors
 ///
@@ -191,17 +253,74 @@ pub fn prepare_air_backward_bundle_with_imports(
 
     let has_backward = analysis.radix_lanes.has_backward();
 
-    if !has_air || !has_backward {
+    let forward_sources = indexed_scatter_forward_sources(analysis);
+    if !has_air || (!has_backward && forward_sources.is_empty()) {
         return Ok(None);
     }
 
-    let (air_program, air_mir) = air_mir_from_analysis_with_imports(analysis, imported)?;
+    // Forward-only preparation must not impose AIR bridge restrictions on
+    // unrelated annotations. Follow referenced definitions, including scan
+    // combiners as well as direct callees, from scatter bodies instead.
+    let (air_program, air_mir) = if has_backward {
+        air_mir_from_analysis_with_imports(analysis, &analysis.hir, imported)?
+    } else {
+        use crate::hir::visit::{HirVisitor, walk_expr};
+        use crate::hir::{HirExpression, HirExpressionKind, HirItemKind};
+        struct Calls(handroll::FxHashSet<crate::hir::DefId>);
+        impl HirVisitor for Calls {
+            fn visit_expr(&mut self, expr: &HirExpression) {
+                if let HirExpressionKind::Path(def) = expr.kind {
+                    self.0.insert(def);
+                }
+                walk_expr(self, expr);
+            }
+        }
+        let mut required = forward_sources.clone();
+        loop {
+            let mut calls = Calls(required.clone());
+            for item in &analysis.hir.items {
+                if required.contains(&item.def_id)
+                    && let HirItemKind::Function(function) = &item.kind
+                {
+                    calls.visit_function(function);
+                }
+            }
+            for entry in imported {
+                if required.contains(&entry.def_id) {
+                    calls.visit_function(&entry.function);
+                }
+            }
+            if calls.0 == required {
+                break;
+            }
+            required = calls.0;
+        }
+        let mut selected = analysis.hir.clone();
+        selected
+            .items
+            .retain(|item| required.contains(&item.def_id));
+        let selected_imports: Vec<_> = imported
+            .iter()
+            .filter(|entry| required.contains(&entry.def_id))
+            .cloned()
+            .collect();
+        air_mir_from_analysis_with_imports(analysis, &selected, &selected_imports)?
+    };
     if air_program.functions.is_empty() {
         // Generic AIR declarations are source/FHIR templates.  The semantic
         // specialization pass only admits concrete, reachable instances, so
         // an annotated template with no concrete call site has no executable
         // backward bundle to prepare.
         return Ok(None);
+    }
+
+    if !has_backward {
+        return Ok(Some(AirBackwardBundle {
+            air_mir,
+            air_program,
+            forward_sources,
+            matmul_transpose_types: Default::default(),
+        }));
     }
 
     // Pre-intern gradient-tuple types for every AIR function so that
@@ -306,7 +425,12 @@ pub fn prepare_air_backward_bundle_with_imports(
         analysis.types.tuple(primal.selected_input_types.clone());
     }
 
-    Ok(Some(AirBackwardBundle { air_mir, air_program, matmul_transpose_types }))
+    Ok(Some(AirBackwardBundle {
+        air_mir,
+        air_program,
+        forward_sources,
+        matmul_transpose_types,
+    }))
 }
 
 /// Keep the record-slot refusal identifiable across the driver boundary.
@@ -353,6 +477,9 @@ pub fn apply_air_backward_bundle<'a>(
     use handroll::FxHashMap;
 
     let mut lowered = replace_air_lane_mir(lowered, bundle.air_mir)?;
+    if !analysis.radix_lanes.has_backward() {
+        return Ok(lowered);
+    }
     let mut fresh_ids = FreshMirFunctionIds::after(
         lowered
             .validated

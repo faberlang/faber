@@ -400,3 +400,54 @@ fn cross_entropy_corpus_companions_lower() {
             .unwrap_or_else(|error| panic!("corpus fixture lowering: {}", error.message));
     }
 }
+
+#[test]
+fn forward_scatter_prepares_only_reachable_air_functions() {
+    use crate::driver::prepare_air_backward_bundle;
+    let source = r#"
+@ radix lane "air"
+functio helper(tf32[2, 3] x) → tf32[2, 3] { redde x }
+@ radix lane "air"
+functio update(tf32[2, 3] x, tensor<i32, [2]> ids, tf32[2, 2] values) → tf32[2, 3] {
+    redde helper(x).scatter<via summa>(axis 1, ids, values)
+}
+@ radix lane "air"
+functio unrelated(f32 a, tf32[2, 3] x) → tf32[2, 3] { redde a - x }
+"#;
+    let session = test_session_la(Target::MirClif);
+    let mut analysis = analyze_source(&session, "scatter.fab", source, AnalyzeRequest::default()).expect("analysis");
+    let bundle = prepare_air_backward_bundle(&mut analysis)
+        .unwrap_or_else(|e| panic!("preparation: {}", e.message))
+        .expect("scatter bundle");
+    let air_names: Vec<_> = bundle
+        .air_program
+        .functions
+        .iter()
+        .map(|f| analysis.interner.resolve(f.name))
+        .collect();
+    assert!(air_names.contains(&"update") && air_names.contains(&"helper"), "{air_names:?}");
+    assert!(!air_names.contains(&"unrelated"), "{air_names:?}");
+    let functions = lower_functions(source);
+    assert!(names(&functions).contains(&"unrelated"));
+
+    // A required dependency must still be lowered and fail closed if it is
+    // outside AIR's subset, unlike the unrelated function above.
+    let unsupported = source.replace(
+        "functio helper(tf32[2, 3] x) → tf32[2, 3] { redde x }",
+        "functio helper(tf32[2, 3] x) → tf32[2, 3] { redde 1.0 - x }",
+    );
+    let mut analysis = analyze_source(&session, "dependency.fab", &unsupported, AnalyzeRequest::default())
+        .expect("dependency analysis");
+    let error = match prepare_air_backward_bundle(&mut analysis) {
+        Err(error) => error,
+        Ok(_) => panic!("required unsupported dependency must fail"),
+    };
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|arg| arg.name == "issue" && arg.value == "unsupported_air_lowering_scalar_first_subtraction"),
+        "{:?}",
+        error.args
+    );
+}
