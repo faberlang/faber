@@ -1011,14 +1011,20 @@ term = \"axis\"\n+++ faber\nmain {\n}\n";
 }
 
 #[test]
-fn target_specific_oracle_scopes_complex_sum_refusal() {
-    let source =
-        include_str!("../../../../corpus/behavior/complex/reject-tensor-sum-clif/main.fab");
+fn target_specific_oracle_scopes_complex_flatten_refusal() {
+    let source = include_str!(
+        "../../../../corpus/behavior/complex/reject-tensor-narrow-flatten-clif/main.fab"
+    );
     let clif = load_source(source, "clif-jit").expect("clif case loads");
     let expected = clif.expect.as_ref().expect("clif oracle");
     assert!(expected.exit_nonzero);
-    assert_eq!(expected.stderr_contains, ["E0002", "complex tensor sum"]);
-    assert!(super::judge_compile_reject_expectation(&clif, "E0002 complex tensor sum").is_some());
+    assert_eq!(
+        expected.stderr_contains,
+        ["E0002", "complex tensor flatten"]
+    );
+    assert!(
+        super::judge_compile_reject_expectation(&clif, "E0002 complex tensor flatten").is_some()
+    );
     assert!(super::judge_compile_reject_expectation(&clif, "E0002 unrelated").is_none());
     for target in ["interpreter", "rust"] {
         let case = load_source(source, target).expect("neighbor loads");

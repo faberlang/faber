@@ -2813,6 +2813,29 @@ pub mod device {
         }
     }
 
+    /// Sum-only complex kind, carrying the component format without admitting it to other
+    /// tensor operations. The payload uses the packed-float encoding in a disjoint range.
+    #[must_use]
+    pub fn complex_sum_kind_code(format: radix_types::FloatFormat) -> i64 {
+        if format == radix_types::FloatFormat::F32 {
+            return TENSOR_KIND_CF32;
+        }
+        if format == radix_types::FloatFormat::F64 {
+            return TENSOR_KIND_CF64;
+        }
+        4096 + PACKED_FLOAT_KIND_BASE
+            + (i64::from(format.is_signed()) << 10)
+            + (i64::from(format.exp_bits()) << 6)
+            + i64::from(format.mant_bits())
+    }
+
+    /// Decode only the sum-specific complex format range.
+    #[must_use]
+    pub fn complex_sum_kind_format(code: i64) -> Option<radix_types::FloatFormat> {
+        let (sign, exp, mant) = packed_float_kind_of(code.checked_sub(4096)?)?;
+        radix_types::FloatFormat::new(sign != 0, exp, mant)
+    }
+
     /// Packed-tensor storage and element access: one distinct ABI beside the dense
     /// tensor entries, for `tensor<uK|iK>` values the object runtime keeps as
     /// row-padded 32-bit words. Dense operations reject a packed handle and these

@@ -290,10 +290,73 @@ fn narrow_complex_tensor_flatten_and_reads_preserve_format() {
 }
 
 #[test]
-fn complex_tensor_sum_declines_and_real_sum_lowers() {
-    for complex_element in [true, false] {
+fn narrow_complex_tensor_from_flat_uses_boxed_cells() {
+    for width in [
+        NumericWidth::F16,
+        NumericWidth::BF16,
+        NumericWidth::FloatBits(radix_types::FloatFormat::new(true, 4, 3).unwrap()),
+    ] {
         let mut types = TypeTable::new();
-        let float = types.sized_numeric(Primitive::Float, NumericWidth::F64);
+        let component = types.sized_numeric(Primitive::Float, width);
+        let element = types.complex(component);
+        let extent = types.intern_index(IndexExpr::Literal(2));
+        let tensor = MirType::semantic(types.intern(Type::Tensor(element, extent)));
+        let list = MirType::semantic(types.intern(Type::Array(element)));
+        let statement = runtime_call(
+            MirIntrinsic::Collection(MirCollectionOp::TensorFromFlat),
+            vec![
+                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+            ],
+            Some(MirPlace::local(MirLocalId(1))),
+            tensor,
+        );
+        let bytes =
+            lower_device_statement(&types, vec![local(0, list), local(1, tensor)], statement);
+        assert!(names(&bytes, crate::abi::device::TENSOR_FROM_FLAT.name));
+        assert!(!names(
+            &bytes,
+            crate::abi::device::TENSOR_FROM_FLAT_LANES.name
+        ));
+    }
+}
+
+#[test]
+fn complex_sum_kinds_preserve_component_formats_without_aliasing_other_kinds() {
+    use crate::abi::device;
+    for format in [
+        radix_types::FloatFormat::F16,
+        radix_types::FloatFormat::BF16,
+        radix_types::FloatFormat::new(true, 4, 3).unwrap(),
+    ] {
+        let kind = device::complex_sum_kind_code(format);
+        assert_eq!(device::complex_sum_kind_format(kind), Some(format));
+        assert_eq!(device::packed_float_kind_of(kind), None);
+        assert_eq!(device::packed_kind_of(kind), None);
+    }
+    assert_eq!(
+        device::complex_sum_kind_format(device::TENSOR_KIND_CF64),
+        None
+    );
+    assert_eq!(device::complex_sum_kind_format(i64::MIN), None);
+}
+
+#[test]
+fn complex_tensor_sum_lowers_through_the_bridge_and_real_sum_keeps_its_kind() {
+    for (width, complex_element) in [
+        (NumericWidth::F32, true),
+        (NumericWidth::F64, true),
+        (NumericWidth::F16, true),
+        (NumericWidth::BF16, true),
+        (
+            NumericWidth::FloatBits(radix_types::FloatFormat::new(true, 4, 3).unwrap()),
+            true,
+        ),
+        (NumericWidth::F64, false),
+    ] {
+        let mut types = TypeTable::new();
+        let float = types.sized_numeric(Primitive::Float, width);
         let element = if complex_element {
             types.complex(float)
         } else {
@@ -329,13 +392,8 @@ fn complex_tensor_sum_declines_and_real_sum_lowers() {
             cli_help: None,
             device: None,
         };
-        if complex_element {
-            let error = lower_program(&input).expect_err("complex sum must decline");
-            assert_eq!(error.slug, Some("clif_complex_tensor_sum_not_yet"));
-        } else {
-            let object = lower_program(&input).expect("real sum lowers");
-            assert!(names(&object, crate::abi::device::TENSOR_SUM.name));
-        }
+        let object = lower_program(&input).expect("complex and real sums lower through the bridge");
+        assert!(names(&object, crate::abi::device::TENSOR_SUM.name));
     }
 }
 

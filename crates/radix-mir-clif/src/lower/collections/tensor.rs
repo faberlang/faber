@@ -79,24 +79,22 @@ impl FunctionLower<'_, '_> {
                 "decimal tensor sum"
             ));
         }
-        let kind = tensor_kind_code(self.state.input.types, element).ok_or_else(|| {
-            crate::lower::decline_not_yet!("tensor_sum_element", "tensor sum element")
-        })?;
-        // A complex cell is one boxed runner value; the bridge's dense sum reads numeric cells
-        // only, so the route declines by name instead of trapping on the first element.
-        if matches!(
-            kind,
-            abi::device::TENSOR_KIND_CF32 | abi::device::TENSOR_KIND_CF64
-        ) {
-            return Err(crate::lower::decline_not_yet!(
-                "complex_tensor_sum",
-                "complex tensor sum"
-            ));
-        }
+        let kind = if let Some(format) = self.state.input.types.complex_float_format(element) {
+            abi::device::complex_sum_kind_code(format)
+        } else {
+            tensor_kind_code(self.state.input.types, element).ok_or_else(|| {
+                crate::lower::decline_not_yet!("tensor_sum_element", "tensor sum element")
+            })?
+        };
+        // A complex cell is one boxed runner value; the bridge sums its two components as
+        // binary64 and re-rounds the pair to the declared component format.
         let kind = self.builder.ins().iconst(types::I64, kind);
         let bits = self
             .call_runtime(&abi::device::TENSOR_SUM, &[handle, kind])?
             .ok_or_else(|| Decline::new("tensor sum result"))?;
+        if rep == Rep::Complex {
+            return self.finish_collection(destination, (Some(bits), Rep::Complex));
+        }
         let value = self.element_value(bits, rep);
         self.finish_collection(destination, (Some(value), rep))
     }
@@ -129,6 +127,16 @@ impl FunctionLower<'_, '_> {
     pub(in crate::lower) fn tensor_from_flat_kind(&self, element: TypeId) -> Lowered<i64> {
         match optional_tensor_kind_code(self.state.input.types, element) {
             Some(kind) => Ok(kind),
+            None if self
+                .state
+                .input
+                .types
+                .complex_float_format(element)
+                .is_some() =>
+            {
+                Ok(tensor_kind_code(self.state.input.types, element)
+                    .unwrap_or(abi::device::TENSOR_KIND_CF64))
+            }
             None => self.flat_kind(element, "tensor from flat"),
         }
     }
@@ -915,6 +923,12 @@ impl FunctionLower<'_, '_> {
         let optional_kind = optional_tensor_kind_code(self.state.input.types, element);
         let packed_kind = packed_tensor_kind_code(self.state.input.types, element);
         if tensor_kind_code(self.state.input.types, element).is_none()
+            && self
+                .state
+                .input
+                .types
+                .complex_float_format(element)
+                .is_none()
             && optional_kind.is_none()
             && packed_kind.is_none()
         {
@@ -1001,6 +1015,16 @@ impl FunctionLower<'_, '_> {
                     "decimal tensor from flat element"
                 )
             });
+        }
+        if self
+            .state
+            .input
+            .types
+            .complex_float_format(element)
+            .is_some()
+        {
+            return Ok(tensor_kind_code(self.state.input.types, element)
+                .unwrap_or(abi::device::TENSOR_KIND_CF64));
         }
         self.flat_kind(element, "tensor from flat")
     }

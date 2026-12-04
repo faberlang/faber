@@ -1673,9 +1673,33 @@ pub(super) unsafe extern "C" fn tensor_copy_into(
 pub(super) unsafe extern "C" fn tensor_sum(arena: *const Arena, handle: i64, kind: i64) -> i64 {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
-    let kind = tensor_kind_from_code(arena, kind).unwrap_or(DenseKind::F64);
+    let complex =
+        super::lift::complex_kind_format(kind).or_else(|| device::complex_sum_kind_format(kind));
     let tensor = with_bridge(arena, |state| lookup_tensor(arena, state, handle));
     let borrow = tensor.borrow().clone();
+    // A complex cell is one boxed runner pair: sum each component as binary64 and
+    // re-round once to the declared component format, as the interpreter does.
+    if let Some(format) = complex {
+        let values =
+            super::views::view_logical_values(arena, &borrow, "tensor logical layout is invalid");
+        let mut sum_re = 0.0_f64;
+        let mut sum_im = 0.0_f64;
+        for value in values {
+            let Value::Complex(re, im) = value else {
+                trap(arena, "complex sum element type mismatch");
+            };
+            sum_re += re;
+            sum_im += im;
+        }
+        let (re, im) = radix_types::complex_math::round_pair(sum_re, sum_im, format);
+        let packed = (i32::from(format.is_signed()) << 16)
+            | (i32::from(format.exp_bits()) << 8)
+            | i32::from(format.mant_bits());
+        let pair =
+            faber_rt_clif::__faber_clif_v1_complex_new(arena as *const Arena, re, im, packed);
+        return pair as i64;
+    }
+    let kind = tensor_kind_from_code(arena, kind).unwrap_or(DenseKind::F64);
     // Dense row-major float backings sum their plain binary64 series directly.
     if matches!(kind, DenseKind::F32 | DenseKind::F64) {
         if let Some(count) = borrow.logical_len() {

@@ -136,6 +136,74 @@ fn complex_f64_tensor_reads_and_flatten_encode_runtime_cells() {
             assert_eq!(cells[1].0, complex_tag);
             check(cells[0].1, 1.0000000000000002, -2.5);
             check(cells[1].1, -3.5, 4.25);
+            // A complex sum crosses back as one boxed pair rounded to the declared kind.
+            check(
+                tensor_sum(arena, tensor, device::TENSOR_KIND_CF64),
+                -2.5,
+                1.75,
+            );
+            check(
+                tensor_sum(arena, tensor, device::TENSOR_KIND_CF32),
+                -2.5,
+                1.75,
+            );
+            for (format, large, expected) in [
+                (radix_types::FloatFormat::F16, 2048.0, 2048.0),
+                (radix_types::FloatFormat::BF16, 256.0, 256.0),
+                (
+                    radix_types::FloatFormat::new(true, 4, 3).unwrap(),
+                    16.0,
+                    16.0,
+                ),
+            ] {
+                let packed = (i32::from(format.is_signed()) << 16)
+                    | (i32::from(format.exp_bits()) << 8)
+                    | i32::from(format.mant_bits());
+                let first =
+                    faber_rt_clif::__faber_clif_v1_complex_new(arena, large, -large, packed);
+                let second = faber_rt_clif::__faber_clif_v1_complex_new(arena, 1.0, -1.0, packed);
+                let tensor = tensor_create(
+                    arena,
+                    complex_tag,
+                    first as i64,
+                    shape,
+                    device::TENSOR_KIND_CF64,
+                );
+                tensor_set(arena, tensor, index, complex_tag, second as i64);
+                check(
+                    tensor_sum(arena, tensor, device::complex_sum_kind_code(format)),
+                    expected,
+                    -expected,
+                );
+                check(
+                    tensor_sum(arena, tensor, device::TENSOR_KIND_CF64),
+                    large + 1.0,
+                    -large - 1.0,
+                );
+            }
+            // A binary32 component sum re-rounds its pair, so 2^24 + 1 stays even there.
+            let cf32_format = (1 << 16) | (8 << 8) | 23;
+            let even =
+                faber_rt_clif::__faber_clif_v1_complex_new(arena, 16777216.0, 0.0, cf32_format);
+            let one = faber_rt_clif::__faber_clif_v1_complex_new(arena, 1.0, 0.0, cf32_format);
+            let narrow = tensor_create(
+                arena,
+                complex_tag,
+                even as i64,
+                shape,
+                device::TENSOR_KIND_CF32,
+            );
+            tensor_set(arena, narrow, index, complex_tag, one as i64);
+            check(
+                tensor_sum(arena, narrow, device::TENSOR_KIND_CF32),
+                16777216.0,
+                0.0,
+            );
+            check(
+                tensor_sum(arena, narrow, device::TENSOR_KIND_CF64),
+                16777217.0,
+                0.0,
+            );
         }
         BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
         0

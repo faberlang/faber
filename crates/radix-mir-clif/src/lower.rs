@@ -603,6 +603,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         // carrier as the runner; atomic values keep falling through.
         Type::Tensor(element, _)
             if tensor_kind_code(table, *element).is_some()
+                || table.complex_float_format(*element).is_some()
                 || dense_vector_lanes(table, *element).is_some()
                 || optional_tensor_kind_code(table, *element).is_some()
                 || record_tensor_kind_code(table, *element).is_some()
