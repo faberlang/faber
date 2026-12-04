@@ -16,6 +16,9 @@ pub(super) fn interface_eligibility_to_wire(
 ) -> radix_hir_fhir::EligibilityContractWire {
     radix_hir_fhir::EligibilityContractWire {
         proof: match contract.proof {
+            InterfaceEligibilityProof::PureStaticV1 => {
+                radix_hir_fhir::EligibilityProofWire::PureStaticV1
+            }
             InterfaceEligibilityProof::ScalarF32V1 => {
                 radix_hir_fhir::EligibilityProofWire::ScalarF32V1
             }
@@ -43,6 +46,9 @@ pub(super) fn interface_eligibility_from_wire(
 ) -> InterfaceEligibilityContract {
     InterfaceEligibilityContract {
         proof: match contract.proof {
+            radix_hir_fhir::EligibilityProofWire::PureStaticV1 => {
+                InterfaceEligibilityProof::PureStaticV1
+            }
             radix_hir_fhir::EligibilityProofWire::ScalarF32V1 => {
                 InterfaceEligibilityProof::ScalarF32V1
             }

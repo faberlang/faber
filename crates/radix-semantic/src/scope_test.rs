@@ -2096,15 +2096,22 @@ fn ordinary_eligibility_contract_survives_resolver_snapshot() {
             )],
         },
     ));
-    let resolver = Resolver::from_snapshot(snapshot);
-    let roundtrip = resolver.to_snapshot();
-    assert_eq!(
-        roundtrip.file_interfaces[0].1.eligibility_contracts[0]
-            .1
-            .proof,
-        EligibilityProofWire::ScalarF32V1
-    );
-    assert!(roundtrip.file_interfaces[0].1.device_contracts.is_empty());
+    for proof in [
+        EligibilityProofWire::ScalarF32V1,
+        EligibilityProofWire::PureStaticV1,
+    ] {
+        let mut input = snapshot.clone();
+        input.file_interfaces[0].1.eligibility_contracts[0].1.proof = proof;
+        let resolver = Resolver::from_snapshot(input);
+        let roundtrip = resolver.to_snapshot();
+        assert_eq!(
+            roundtrip.file_interfaces[0].1.eligibility_contracts[0]
+                .1
+                .proof,
+            proof
+        );
+        assert!(roundtrip.file_interfaces[0].1.device_contracts.is_empty());
+    }
 }
 
 #[test]

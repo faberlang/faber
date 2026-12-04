@@ -3680,8 +3680,9 @@ pub(crate) fn validate_referential_integrity(
     /// contract list and name a function export. `ScalarF32V1` requires a source
     /// body channel and a nongeneric, synchronous, nongenerator, nonfailable f32
     /// signature with owned, required, non-`sponte` f32 parameters. Zero parameters
-    /// are allowed. This is a signature/tag check, not validation of a source body.
-    /// Device contracts accept source or missing bodies; canonical bodies need
+    /// are allowed. `PureStaticV1` requires a source channel, pure/static flags and
+    /// fixed-width leaves with owned required parameters. This is a signature/tag check,
+    /// not validation of a source body. Device contracts accept source or missing bodies; canonical bodies need
     /// nonempty template bytes; template validity and device-mode compatibility
     /// are not verified here.
     /// Ordinary export-name uniqueness and export-kind consistency beyond these
@@ -3733,7 +3734,42 @@ pub(crate) fn validate_referential_integrity(
                             && !param.sponte
                     })
             });
+            let leaf = |ty: radix_types::TypeId| {
+                matches!(
+                    checks.types.get(ty.0 as usize),
+                    Some(
+                        radix_types::Type::SizedNumeric(..)
+                            | radix_types::Type::Bits(..)
+                            | radix_types::Type::Vector(..)
+                            | radix_types::Type::Struct(..)
+                            | radix_types::Type::Enum(..)
+                    )
+                )
+            };
+            let pure_static_valid = signature.is_some_and(|sig| {
+                sig.is_pure
+                    && sig.is_static
+                    && !sig.is_capturing
+                    && sig.type_params.is_empty()
+                    && !sig.is_async
+                    && !sig.is_generator
+                    && sig.err.is_none()
+                    && (leaf(sig.ret)
+                        || matches!(
+                            checks.types.get(sig.ret.0 as usize),
+                            Some(radix_types::Type::Primitive(radix_types::Primitive::Void))
+                        ))
+                    && sig.params.iter().all(|p| {
+                        leaf(p.ty)
+                            && p.mode == radix_types::SemanticParamMode::Owned
+                            && !p.optional
+                            && !p.sponte
+                    })
+            });
             let proof_valid = match contract.proof {
+                crate::artifact::EligibilityProofWire::PureStaticV1 => {
+                    matches!(contract.body, DeviceBodyChannelWire::Source) && pure_static_valid
+                }
                 crate::artifact::EligibilityProofWire::ScalarF32V1 => {
                     matches!(contract.body, DeviceBodyChannelWire::Source) && signature_valid
                 }
@@ -3741,8 +3777,7 @@ pub(crate) fn validate_referential_integrity(
             if !eligibility_members.insert(member.0) || !proof_valid {
                 return Err(HirArtifactError::MalformedSnapshot {
                     kind: "EligibilityContract",
-                    detail: "eligibility proof must name one concrete scalar-f32 source callable"
-                        .to_owned(),
+                    detail: "eligibility proof must name a valid source callable".to_owned(),
                 });
             }
         }

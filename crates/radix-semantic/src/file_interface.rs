@@ -819,10 +819,12 @@ impl InterfaceCallable {
     /// `SizedNumeric(Fractus, F32)` return. Every value parameter must have that same exact type,
     /// use `Owned`, and have `optional`, `sponte`, and `axis` unset. Zero parameters are allowed;
     /// equivalent aliases or primitive `fractus` do not satisfy the exact snapshot match.
+    /// `PureStaticV1` additionally requires explicit pure and static flags, no capture,
+    /// fixed-width leaves (or a void return), and the same owned parameter restrictions.
     ///
     /// This is a read-only shape check. It does not inspect a body or its dependencies, confirm a
     /// source provider, check device metadata, or grant runtime permission or launchability.
-    /// `Canonical` and `Missing` both fail the current proof's source-channel requirement.
+    /// `Canonical` and `Missing` both fail the proofs' source-channel requirement.
     #[must_use]
     pub fn eligibility_contract_valid(&self) -> bool {
         let Some(contract) = &self.eligibility else {
@@ -835,6 +837,39 @@ impl InterfaceCallable {
             )
         };
         match contract.proof {
+            InterfaceEligibilityProof::PureStaticV1 => {
+                let leaf = |ty: &InterfaceTypeSnapshot| match ty {
+                    InterfaceTypeSnapshot::SizedNumeric(..)
+                    | InterfaceTypeSnapshot::Bits(..)
+                    | InterfaceTypeSnapshot::Vector(..) => true,
+                    InterfaceTypeSnapshot::Nominal(nominal) => {
+                        !nominal.kind_guessed
+                            && matches!(
+                                nominal.kind,
+                                InterfaceNominalKind::Struct | InterfaceNominalKind::Enum
+                            )
+                    }
+                    _ => false,
+                };
+                contract.body == InterfaceBodyChannel::Source
+                    && self.is_pure
+                    && self.is_static
+                    && !self.is_capturing
+                    && self.type_params.is_empty()
+                    && self.tensor_edge_policy_requirements.is_empty()
+                    && !self.is_async
+                    && !self.is_generator
+                    && self.err.is_none()
+                    && (leaf(&self.ret)
+                        || matches!(*self.ret, InterfaceTypeSnapshot::Primitive(Primitive::Void)))
+                    && self.params.iter().all(|p| {
+                        leaf(&p.ty)
+                            && p.mode == SemanticParamMode::Owned
+                            && !p.optional
+                            && !p.sponte
+                            && !p.axis
+                    })
+            }
             InterfaceEligibilityProof::ScalarF32V1 => {
                 contract.body == InterfaceBodyChannel::Source
                     && self.type_params.is_empty()
@@ -872,7 +907,8 @@ impl InterfaceCallable {
 /// Versioned body-eligibility assertion for an ordinary callable, not a runtime permission.
 ///
 /// The analyzed export builder in `radix-program` uses
-/// [`crate::passes::kernel_eligibility::scalar_f32_helpers`] to establish the body/dependency proof
+/// [`crate::passes::kernel_eligibility::scalar_f32_helpers`] or
+/// [`crate::passes::kernel_eligibility::pure_static_helpers`] to establish the body/dependency proof
 /// before attaching this record. Public fields do not enforce that provenance. Consumers must also
 /// check the enclosing [`InterfaceCallable::eligibility_contract_valid`]; neither the assertion nor
 /// that shape check grants a device role, launchability, or permission at a particular call site.
@@ -898,6 +934,8 @@ pub enum InterfaceEligibilityProof {
     /// subset. The enclosing callable must also pass `eligibility_contract_valid`; signature shape
     /// alone cannot establish this proof.
     ScalarF32V1,
+    /// Explicitly pure and static fixed-width helper with closed dependencies.
+    PureStaticV1,
 }
 
 /// Portable `limes<P>()` obligation on one exported generic type parameter.

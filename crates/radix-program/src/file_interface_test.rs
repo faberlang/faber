@@ -873,6 +873,75 @@ functio text(textus x) → textus { redde x }
 }
 
 #[test]
+fn pure_static_source_exports_carry_closed_proofs_on_both_paths() {
+    let analysis = analyze(
+        r"
+functio bits(i32 x, i32 y) purus generis → i32 { redde x ⊻ y }
+functio lane(vf32[4] v) purus generis → f32 { redde v[0] }
+functio unmarked(i32 x) → i32 { redde x ∧ 1 }
+functio pure_only(i32 x) purus → i32 { redde x ∧ 1 }
+functio chain(i32 x) purus generis → i32 { redde unmarked(x) }
+",
+    );
+    let names = ["bits", "lane", "unmarked", "pure_only", "chain"].map(str::to_owned);
+    let interface = extract_file_interface_with_identity(&analysis, &names, "proof.fab", None)
+        .expect("interface");
+    let contracts = extract_callable_contracts(&analysis, &names, "proof.fab").expect("contracts");
+    for (index, name) in names.iter().enumerate() {
+        let FileExportKind::Function(callable) = &interface.exports[name].kind else {
+            panic!("function")
+        };
+        let proof = callable.eligibility.as_ref().map(|e| e.proof);
+        assert_eq!(
+            proof,
+            if index < 2 {
+                Some(InterfaceEligibilityProof::PureStaticV1)
+            } else {
+                None
+            },
+            "{name}"
+        );
+        assert_eq!(
+            contracts
+                .iter()
+                .find(|c| &c.name == name)
+                .expect("contract")
+                .callable
+                .eligibility,
+            callable.eligibility,
+            "{name}"
+        );
+    }
+    // The consumer-owned namespace and alias must preserve only the producer's proof rows.
+    for alias in ["math", "renamed"] {
+        let mut resolver = radix_module::semantic::Resolver::new();
+        let mut interner = radix_module::lexer::Interner::new();
+        let mut types = radix_module::semantic::TypeTable::new();
+        resolver
+            .set_file_interfaces_from_snapshots(
+                &BTreeMap::from([(alias.to_owned(), interface.clone())]),
+                &mut interner,
+                &mut types,
+            )
+            .expect("install interface");
+        let namespace = interner.intern(alias);
+        for (index, name) in names.iter().enumerate() {
+            let member = interner.intern(name);
+            let proof = resolver.namespace_file_eligibility_contract_canonical(namespace, member);
+            assert_eq!(
+                proof.map(|p| p.proof),
+                if index < 2 {
+                    Some(InterfaceEligibilityProof::PureStaticV1)
+                } else {
+                    None
+                },
+                "{alias}.{name}"
+            );
+        }
+    }
+}
+
+#[test]
 fn signature_only_export_never_claims_ordinary_body_proof() {
     let analysis = analyze_with(
         Config::default()

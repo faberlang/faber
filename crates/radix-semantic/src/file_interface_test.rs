@@ -1134,6 +1134,60 @@ fn ordinary_eligibility_contract_rejects_missing_body_and_wrong_signature() {
 }
 
 #[test]
+fn pure_static_eligibility_contract_fails_closed() {
+    use crate::file_interface::{
+        InterfaceBodyChannel, InterfaceEligibilityContract, InterfaceEligibilityProof,
+        InterfaceParam,
+    };
+    let leaf = InterfaceTypeSnapshot::SizedNumeric(Primitive::Int, crate::NumericWidth::I32);
+    let mut callable = InterfaceCallable {
+        mutates_receiver: None,
+        type_params: vec![],
+        tensor_edge_policy_requirements: vec![],
+        params: vec![InterfaceParam {
+            ty: leaf.clone(),
+            mode: radix_types::SemanticParamMode::Owned,
+            optional: false,
+            sponte: false,
+            axis: false,
+        }],
+        ret: Box::new(leaf),
+        err: None,
+        is_async: false,
+        is_generator: false,
+        device: None,
+        eligibility: Some(InterfaceEligibilityContract {
+            proof: InterfaceEligibilityProof::PureStaticV1,
+            body: InterfaceBodyChannel::Source,
+        }),
+        is_capturing: false,
+        is_pure: true,
+        is_readonly: false,
+        is_static: true,
+    };
+    assert!(callable.eligibility_contract_valid());
+    callable.is_static = false;
+    assert!(!callable.eligibility_contract_valid());
+    callable.is_static = true;
+    callable.params[0].axis = true;
+    assert!(!callable.eligibility_contract_valid());
+    callable.params[0].axis = false;
+    callable.ret = Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Int));
+    assert!(!callable.eligibility_contract_valid());
+    callable.ret = Box::new(InterfaceTypeSnapshot::Nominal(InterfaceNominalType {
+        kind: InterfaceNominalKind::Interface,
+        name: "Host".into(),
+        identity: None,
+        kind_guessed: false,
+    }));
+    assert!(!callable.eligibility_contract_valid());
+    callable.ret = Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Void));
+    assert!(callable.eligibility_contract_valid());
+    callable.eligibility.as_mut().unwrap().body = InterfaceBodyChannel::Missing;
+    assert!(!callable.eligibility_contract_valid());
+}
+
+#[test]
 fn via_policy_domain_round_trips_through_the_interface() {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();

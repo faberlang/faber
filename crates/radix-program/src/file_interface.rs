@@ -113,6 +113,12 @@ pub fn extract_callable_contracts(
     file_label: &str,
 ) -> Result<Vec<AnalyzedCallableContract>, Diagnostic> {
     let public_exports = export_names.iter().collect::<BTreeSet<_>>();
+    let pure_static_helpers =
+        radix_module::semantic::passes::kernel_eligibility::pure_static_helpers(
+            &analysis.hir,
+            &analysis.types,
+            &analysis.kernel_eligibility,
+        );
     let scalar_helpers = radix_module::semantic::passes::kernel_eligibility::scalar_f32_helpers(
         &analysis.hir,
         &analysis.types,
@@ -139,6 +145,7 @@ pub fn extract_callable_contracts(
                     file_label,
                     None,
                     &scalar_helpers,
+                    &pure_static_helpers,
                 )
                 .map(|callable| AnalyzedCallableContract {
                     def_id: item.def_id,
@@ -517,6 +524,12 @@ fn insert_file_export_items(
     // The portable proof is narrower than general kernel eligibility. Project
     // and close local helper dependencies once so individual exports cannot
     // claim a proof merely from a positive row for a broader function shape.
+    let pure_static_helpers =
+        radix_module::semantic::passes::kernel_eligibility::pure_static_helpers(
+            &analysis.hir,
+            &analysis.types,
+            &analysis.kernel_eligibility,
+        );
     let scalar_helpers = radix_module::semantic::passes::kernel_eligibility::scalar_f32_helpers(
         &analysis.hir,
         &analysis.types,
@@ -539,6 +552,7 @@ fn insert_file_export_items(
                 file_label,
                 export_identity,
                 &scalar_helpers,
+                &pure_static_helpers,
             )?),
             HirItemKind::TypeAlias(alias) => FileExportKind::TypeAlias(snapshot_alias(
                 alias,
@@ -1144,6 +1158,7 @@ fn snapshot_function(
     file_label: &str,
     export_identity: Option<&ExportIdentityContext>,
     scalar_helpers: &handroll::FxHashSet<DefId>,
+    pure_static_helpers: &handroll::FxHashSet<DefId>,
 ) -> Result<radix_module::file_interface::InterfaceCallable, Diagnostic> {
     let name = analysis.interner.resolve(func.name);
     let ret = match func.ret_ty {
@@ -1209,15 +1224,16 @@ fn snapshot_function(
     if !func.is_kernel
         && func.body.is_some()
         && func.type_params.is_empty()
-        && scalar_helpers.contains(&def_id)
+        && (scalar_helpers.contains(&def_id) || pure_static_helpers.contains(&def_id))
     {
         callable.eligibility = Some(InterfaceEligibilityContract {
-            proof: InterfaceEligibilityProof::ScalarF32V1,
+            proof: if pure_static_helpers.contains(&def_id) {
+                InterfaceEligibilityProof::PureStaticV1
+            } else {
+                InterfaceEligibilityProof::ScalarF32V1
+            },
             body: InterfaceBodyChannel::Source,
         });
-        if !callable.eligibility_contract_valid() {
-            callable.eligibility = None;
-        }
     }
     // FuncSig alone has no body-policy obligations. Carry these analyzed facts
     // explicitly so an importer cannot accept a signature while losing a required policy slot.
@@ -1255,6 +1271,9 @@ fn snapshot_function(
             })
         })
         .collect::<Result<Vec<_>, Diagnostic>>()?;
+    if !callable.eligibility_contract_valid() {
+        callable.eligibility = None;
+    }
     Ok(callable)
 }
 

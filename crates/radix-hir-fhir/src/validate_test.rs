@@ -3303,3 +3303,33 @@ fn symbolic_integer_width_indices_round_trip_and_reject_dangling() {
         );
     }
 }
+
+#[test]
+fn pure_static_eligibility_wire_requires_explicit_marks() {
+    let mut artifact = artifact_with_ordinary_eligibility_contract();
+    let iface = &mut artifact.resolver.file_interfaces[0].1;
+    iface.eligibility_contracts[0].1.proof = crate::artifact::EligibilityProofWire::PureStaticV1;
+    let crate::artifact::FileExportSnapshot::Function(sig) = &mut iface.exports[0].1 else {
+        panic!("function")
+    };
+    sig.is_pure = true;
+    sig.is_static = true;
+    let decoded = decode(&encode(&artifact).expect("encode")).expect("valid proof");
+    assert_eq!(
+        decoded.resolver.file_interfaces,
+        artifact.resolver.file_interfaces
+    );
+    let iface = &mut artifact.resolver.file_interfaces[0].1;
+    let crate::artifact::FileExportSnapshot::Function(sig) = &mut iface.exports[0].1 else {
+        panic!("function")
+    };
+    sig.is_static = false;
+    assert!(decode(&encode(&artifact).expect("encode")).is_err());
+    let iface = &mut artifact.resolver.file_interfaces[0].1;
+    let crate::artifact::FileExportSnapshot::Function(sig) = &mut iface.exports[0].1 else {
+        panic!("function")
+    };
+    sig.is_static = true;
+    iface.eligibility_contracts[0].1.body = crate::artifact::DeviceBodyChannelWire::Missing;
+    assert!(decode(&encode(&artifact).expect("encode")).is_err());
+}

@@ -184,6 +184,8 @@ pub enum EligibilityProofWire {
     /// owned f32 parameters without `sponte`. The wire signature does not retain axis flags;
     /// the semantic producer must establish the narrower body and parameter restrictions.
     ScalarF32V1,
+    /// Explicit pure-static fixed-width helper proof.
+    PureStaticV1,
 }
 
 /// Compute-device declaration role, separate from graphics stages and inferred body proofs.
@@ -972,8 +974,9 @@ pub struct FunctionProvenanceTableWire {
 /// and `KernelRequirementWire::carried_intermediates` re-keyed from source spans
 /// to expression `HirId`s, the unpromoted-payload flag on `HirAnnotation`,
 /// and `ResolvedGenericCall::call_id` identifying the checked call expression
-/// beside `call_span`, and presentation-independent discard initializer identities.
-pub const SCHEMA_VERSION: u32 = 137;
+/// beside `call_span`, presentation-independent discard initializer identities,
+/// and the pure-static eligibility proof.
+pub const SCHEMA_VERSION: u32 = 138;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
