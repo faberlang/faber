@@ -6,7 +6,7 @@ use crate::{MirFunction, MirFunctionId, MirProgram, MirType};
 use radix_lexer::Span;
 use radix_types::{TypeId, TypeTable};
 
-fn sample_program() -> MirProgram {
+pub(super) fn sample_program() -> MirProgram {
     MirProgram {
         functions: vec![MirFunction {
             id: MirFunctionId(7),
