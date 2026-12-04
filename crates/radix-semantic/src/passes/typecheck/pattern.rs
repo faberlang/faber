@@ -367,7 +367,14 @@ impl TypeChecker<'_> {
         for alternative in alternatives {
             self.push_scope();
             self.check_pattern(alternative, expected, span);
-            let bindings = or_pattern_bindings(alternative)
+            let authored_bindings = or_pattern_bindings(alternative);
+            if authored_bindings
+                .iter()
+                .any(|(def_id, _)| self.resolver.payload_binding_modes(*def_id) == (true, true))
+            {
+                agrees = false;
+            }
+            let bindings = authored_bindings
                 .into_iter()
                 .filter_map(|(def_id, name)| {
                     self.scopes

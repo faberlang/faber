@@ -94,21 +94,38 @@ fn lower_or_pattern(lowerer: &mut Lowerer, alternatives: &[Pattern]) -> HirPatte
     // names. Reconcile identities only after their ordered binding lists agree;
     // otherwise a positional rewrite could silently join unrelated bindings.
     let canonical = pattern_bindings(first);
-    if lowered_patterns.iter().skip(1).all(|alternative| {
+    let same_names = lowered_patterns.iter().skip(1).all(|alternative| {
         pattern_bindings(alternative)
             .iter()
             .map(|(_, name)| *name)
             .eq(canonical.iter().map(|(_, name)| *name))
-    }) {
+    });
+    if same_names {
         for alternative in lowered_patterns.iter_mut().skip(1) {
             for ((from, _), (to, _)) in pattern_bindings(alternative).iter().zip(&canonical) {
                 lowerer.resolver.merge_payload_binding_modes(*from, *to);
             }
             rewrite_pattern_bindings(alternative, &canonical);
         }
+        // Mutable binders are still rejected during lowering. Report the
+        // alternative mismatch here as well, before that rejection stops
+        // the pipeline and prevents type checking from observing it.
+        if canonical
+            .iter()
+            .any(|(def_id, _)| lowerer.resolver.payload_binding_modes(*def_id) == (true, true))
+        {
+            lowerer.error(radix_diagnostics::DiagnosticId::OrPatternBindingMismatch);
+        }
         for (def_id, name) in canonical {
             lowerer.bind_local(name, def_id);
         }
+    } else if lowered_patterns.iter().any(|alternative| {
+        pattern_bindings(alternative)
+            .iter()
+            .any(|(def_id, _)| lowerer.resolver.mutable_payload_binds().contains(def_id))
+    }) {
+        // A mutable binding stops the pipeline before the normal name mismatch check.
+        lowerer.error(radix_diagnostics::DiagnosticId::OrPatternBindingMismatch);
     }
     HirPattern::Or(lowered_patterns)
 }
