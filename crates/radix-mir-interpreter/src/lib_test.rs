@@ -1048,9 +1048,15 @@ fn cross_entropy_stable_log_softmax() {
         ],
         return_ty: MirType::semantic(TypeId(0)),
     };
-    for (logits, targets, shape, expected) in [
+    for (case, (logits, targets, shape, expected)) in [
         (vec![1000.0, -1000.0], vec![0.0, 1.0], vec![2], 2000.0),
         (vec![1000.0, -1000.0], vec![1.0, 0.0], vec![2], 0.0),
+        (
+            vec![0.0, -40.0],
+            vec![1.0, 0.0],
+            vec![2],
+            (-40.0_f64).exp().ln_1p(),
+        ),
         (
             vec![0.0, 0.0, 0.0, 0.0],
             vec![1.0, 0.0, 0.0, 1.0],
@@ -1088,7 +1094,10 @@ fn cross_entropy_stable_log_softmax() {
             vec![2],
             f64::from(f32::MAX),
         ),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         for (id, values) in [(0, logits), (1, targets)] {
             let tensor = TensorValue::contiguous(
                 values.into_iter().map(Value::Float).collect(),
@@ -1104,8 +1113,16 @@ fn cross_entropy_stable_log_softmax() {
         let Value::Float(loss) = runner.eval_runtime_call(&call, Span::default()).unwrap() else {
             panic!("expected float")
         };
+        // Only the small-tail case needs a relative tolerance; retain the
+        // original absolute bound for all pre-existing cases.
         assert!(
-            (loss - expected).abs() < 1e-12,
+            if case == 2 {
+                (loss - expected).abs() / expected.abs() < 1e-12
+            } else if expected == 0.0 {
+                loss == 0.0
+            } else {
+                (loss - expected).abs() < 1e-12
+            },
             "expected {expected}, got {loss}"
         );
     }

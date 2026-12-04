@@ -5650,11 +5650,17 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_rows(
                 .zip(targets.chunks_exact(columns))
             {
                 let max = row.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-                let log_sum = row
-                    .iter()
-                    .map(|value| (value - max).exp())
-                    .sum::<f64>()
-                    .ln();
+                // Keep small tails when the largest probability is close to one.
+                let mut skipped_max = false;
+                let tail = row.iter().fold(0.0_f64, |sum, value| {
+                    if max.is_finite() && !skipped_max && *value == max {
+                        skipped_max = true;
+                        sum
+                    } else {
+                        sum + (value - max).exp()
+                    }
+                });
+                let log_sum = tail.ln_1p();
                 for (value, expected) in row.iter().zip(target) {
                     if *expected != 0.0 {
                         let batch = rows as f64;

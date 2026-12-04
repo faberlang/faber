@@ -714,11 +714,17 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                 .map(|value| numeric_as_f64(value, span))
                 .collect::<Result<_, _>>()?;
             let max = row.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-            let log_sum = row
-                .iter()
-                .map(|value| (value - max).exp())
-                .sum::<f64>()
-                .ln();
+            // Keep small tails when the largest probability is close to one.
+            let mut skipped_max = false;
+            let tail = row.iter().fold(0.0_f64, |sum, value| {
+                if max.is_finite() && !skipped_max && *value == max {
+                    skipped_max = true;
+                    sum
+                } else {
+                    sum + (value - max).exp()
+                }
+            });
+            let log_sum = tail.ln_1p();
             for (i, value) in row.iter().enumerate() {
                 let target = numeric_as_f64(&target_values[base + i], span)?;
                 if target != 0.0 {

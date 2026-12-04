@@ -806,6 +806,13 @@ fn cross_entropy_f64_limit_weight_and_batch() {
             f64::MAX,
         ),
         (vec![2], vec![f64::MAX, -f64::MAX], vec![1.0, 0.0], 0.0),
+        (
+            vec![2],
+            vec![0.0, -40.0],
+            vec![1.0, 0.0],
+            (-40.0_f64).exp().ln_1p(),
+        ),
+        (vec![2], vec![0.0, 0.0], vec![1.0, 0.0], 2.0_f64.ln()),
     ] {
         let logits = f64_tensor(arena, 0.0, &shape);
         let targets = f64_tensor(arena, 0.0, &shape);
