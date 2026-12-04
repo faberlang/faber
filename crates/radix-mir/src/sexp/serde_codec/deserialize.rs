@@ -1,0 +1,500 @@
+use super::CodecError;
+use handroll::sexp::Sexp;
+use serde::de::{self, EnumAccess, IntoDeserializer, MapAccess, SeqAccess, VariantAccess, Visitor};
+
+pub(super) struct Deserializer {
+    pub(super) value: Sexp,
+    pub(super) type_count: Option<usize>,
+}
+
+fn expected(kind: &str) -> CodecError {
+    CodecError {
+        message: format!("expected {kind}"),
+    }
+}
+
+fn int_value(value: &Sexp) -> Result<i128, CodecError> {
+    match value {
+        Sexp::Int(value) => Ok(*value),
+        Sexp::Uint(value) => Ok(i128::from(*value)),
+        _ => Err(expected("integer")),
+    }
+}
+
+fn uint_value(value: &Sexp) -> Result<u64, CodecError> {
+    match value {
+        Sexp::Uint(value) => Ok(*value),
+        Sexp::Int(value) => u64::try_from(*value).map_err(|_| expected("unsigned integer")),
+        _ => Err(expected("unsigned integer")),
+    }
+}
+
+fn float_value(value: &Sexp) -> Result<f64, CodecError> {
+    match value {
+        Sexp::Float(value) => Ok(*value),
+        Sexp::List(items) => match items.as_slice() {
+            [Sexp::Symbol(tag), bits] if tag == "f64-bits" => Ok(f64::from_bits(uint_value(bits)?)),
+            _ => Err(expected("f64-bits node")),
+        },
+        _ => Err(expected("f64-bits node")),
+    }
+}
+
+fn list(value: Sexp) -> Result<Vec<Sexp>, CodecError> {
+    match value {
+        Sexp::List(items) => Ok(items),
+        _ => Err(expected("list")),
+    }
+}
+
+impl<'de> de::Deserializer<'de> for Deserializer {
+    type Error = CodecError;
+
+    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        match self.value {
+            Sexp::Bool(value) => visitor.visit_bool(value),
+            Sexp::Int(value) => visitor.visit_i128(value),
+            Sexp::Uint(value) => visitor.visit_u64(value),
+            Sexp::Float(value) => visitor.visit_f64(value),
+            Sexp::Str(value) => visitor.visit_string(value),
+            Sexp::Symbol(value) => visitor.visit_string(value),
+            Sexp::Nil => visitor.visit_unit(),
+            Sexp::ShortBool(value) => visitor.visit_bool(value),
+            Sexp::List(items) => visitor.visit_seq(SeqDeserializer {
+                type_count: self.type_count,
+                items: items.into_iter(),
+            }),
+        }
+    }
+
+    fn deserialize_bool<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        match self.value {
+            Sexp::Bool(value) => visitor.visit_bool(value),
+            _ => Err(expected("boolean")),
+        }
+    }
+
+    fn deserialize_i8<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        visitor.visit_i8(i8::try_from(int_value(&self.value)?).map_err(|_| expected("i8"))?)
+    }
+
+    fn deserialize_i16<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        visitor.visit_i16(i16::try_from(int_value(&self.value)?).map_err(|_| expected("i16"))?)
+    }
+
+    fn deserialize_i32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        visitor.visit_i32(i32::try_from(int_value(&self.value)?).map_err(|_| expected("i32"))?)
+    }
+
+    fn deserialize_i64<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        visitor.visit_i64(i64::try_from(int_value(&self.value)?).map_err(|_| expected("i64"))?)
+    }
+
+    fn deserialize_i128<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        visitor.visit_i128(int_value(&self.value)?)
+    }
+
+    fn deserialize_u8<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        visitor.visit_u8(u8::try_from(uint_value(&self.value)?).map_err(|_| expected("u8"))?)
+    }
+
+    fn deserialize_u16<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        visitor.visit_u16(u16::try_from(uint_value(&self.value)?).map_err(|_| expected("u16"))?)
+    }
+
+    fn deserialize_u32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        visitor.visit_u32(u32::try_from(uint_value(&self.value)?).map_err(|_| expected("u32"))?)
+    }
+
+    fn deserialize_u64<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        visitor.visit_u64(uint_value(&self.value)?)
+    }
+
+    fn deserialize_u128<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        visitor.visit_u128(u128::from(uint_value(&self.value)?))
+    }
+
+    fn deserialize_f32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        visitor.visit_f32(float_value(&self.value)? as f32)
+    }
+
+    fn deserialize_f64<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        visitor.visit_f64(float_value(&self.value)?)
+    }
+
+    fn deserialize_char<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        match self.value {
+            Sexp::Str(value) => {
+                let mut chars = value.chars();
+                match (chars.next(), chars.next()) {
+                    (Some(value), None) => visitor.visit_char(value),
+                    _ => Err(expected("one-character string")),
+                }
+            }
+            _ => Err(expected("string")),
+        }
+    }
+
+    fn deserialize_str<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        self.deserialize_string(visitor)
+    }
+
+    fn deserialize_string<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        match self.value {
+            Sexp::Str(value) => visitor.visit_string(value),
+            _ => Err(expected("string")),
+        }
+    }
+
+    fn deserialize_bytes<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        match self.value {
+            Sexp::List(items) => match items.split_first() {
+                Some((Sexp::Symbol(tag), bytes)) if tag == "bytes" => {
+                    let mut out = Vec::with_capacity(bytes.len());
+                    for byte in bytes {
+                        out.push(u8::try_from(uint_value(byte)?).map_err(|_| expected("byte"))?);
+                    }
+                    visitor.visit_byte_buf(out)
+                }
+                _ => Err(expected("bytes node")),
+            },
+            _ => Err(expected("bytes node")),
+        }
+    }
+
+    fn deserialize_byte_buf<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        self.deserialize_bytes(visitor)
+    }
+
+    fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        match self.value {
+            Sexp::Nil => visitor.visit_none(),
+            value => visitor.visit_some(Deserializer {
+                value,
+                type_count: self.type_count,
+            }),
+        }
+    }
+
+    fn deserialize_unit<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        match self.value {
+            Sexp::Nil => visitor.visit_unit(),
+            _ => Err(expected("nil")),
+        }
+    }
+
+    fn deserialize_unit_struct<V: Visitor<'de>>(
+        self,
+        _name: &'static str,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        match self.value {
+            Sexp::Nil => visitor.visit_unit(),
+            Sexp::List(items) if items.len() == 1 => visitor.visit_unit(),
+            _ => Err(expected("unit struct node")),
+        }
+    }
+
+    fn deserialize_newtype_struct<V: Visitor<'de>>(
+        self,
+        name: &'static str,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        if name == "TypeId" {
+            if let Some(count) = self.type_count {
+                let id = uint_value(&self.value)?;
+                if id >= count as u64 {
+                    return Err(CodecError {
+                        message: format!("type ID {id} out of range (type count {count})"),
+                    });
+                }
+            }
+        }
+        visitor.visit_newtype_struct(self)
+    }
+
+    fn deserialize_seq<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        visitor.visit_seq(SeqDeserializer {
+            type_count: self.type_count,
+            items: list(self.value)?.into_iter(),
+        })
+    }
+
+    fn deserialize_tuple<V: Visitor<'de>>(
+        self,
+        _len: usize,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        self.deserialize_seq(visitor)
+    }
+
+    fn deserialize_tuple_struct<V: Visitor<'de>>(
+        self,
+        _name: &'static str,
+        _len: usize,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        self.deserialize_seq(visitor)
+    }
+
+    fn deserialize_map<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        visitor.visit_map(MapDeserializer {
+            type_count: self.type_count,
+            entries: list(self.value)?
+                .into_iter()
+                .map(|entry| match entry {
+                    Sexp::List(parts) => match parts.as_slice() {
+                        [key, value] => Ok((key.clone(), value.clone())),
+                        _ => Err(expected("key value pair")),
+                    },
+                    _ => Err(expected("key value pair")),
+                })
+                .collect::<Result<Vec<_>, _>>()?
+                .into_iter(),
+            value: None,
+        })
+    }
+
+    fn deserialize_struct<V: Visitor<'de>>(
+        self,
+        _name: &'static str,
+        fields: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        let entries = list(self.value)?
+            .into_iter()
+            .map(|field| match field {
+                Sexp::List(parts) => match parts.split_first() {
+                    Some((Sexp::Symbol(name), [value])) => {
+                        if !fields.contains(&name.as_str()) {
+                            return Err(CodecError {
+                                message: format!("unknown field {name}"),
+                            });
+                        }
+                        Ok((Sexp::Symbol(name.clone()), value.clone()))
+                    }
+                    _ => Err(expected("named field")),
+                },
+                _ => Err(expected("named field")),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        visitor.visit_map(MapDeserializer {
+            type_count: self.type_count,
+            entries: entries.into_iter(),
+            value: None,
+        })
+    }
+
+    fn deserialize_enum<V: Visitor<'de>>(
+        self,
+        _name: &'static str,
+        _variants: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        match self.value {
+            Sexp::Symbol(variant) => visitor.visit_enum(EnumDeserializer {
+                type_count: self.type_count,
+                variant,
+                content: Sexp::Nil,
+            }),
+            Sexp::List(mut items) if !items.is_empty() => {
+                let Sexp::Symbol(variant) = items.remove(0) else {
+                    return Err(expected("enum variant symbol"));
+                };
+                let content = match items.as_slice() {
+                    [content] => content.clone(),
+                    _ => return Err(expected("one enum variant payload")),
+                };
+                visitor.visit_enum(EnumDeserializer {
+                    variant,
+                    content,
+                    type_count: self.type_count,
+                })
+            }
+            _ => Err(expected("enum variant")),
+        }
+    }
+
+    fn deserialize_identifier<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        match self.value {
+            Sexp::Symbol(value) | Sexp::Str(value) => visitor.visit_string(value),
+            _ => Err(expected("identifier")),
+        }
+    }
+
+    fn deserialize_ignored_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        visitor.visit_unit()
+    }
+}
+
+struct SeqDeserializer {
+    type_count: Option<usize>,
+    items: std::vec::IntoIter<Sexp>,
+}
+
+impl<'de> SeqAccess<'de> for SeqDeserializer {
+    type Error = CodecError;
+
+    fn next_element_seed<T: de::DeserializeSeed<'de>>(
+        &mut self,
+        seed: T,
+    ) -> Result<Option<T::Value>, Self::Error> {
+        self.items
+            .next()
+            .map(|value| {
+                seed.deserialize(Deserializer {
+                    value,
+                    type_count: self.type_count,
+                })
+            })
+            .transpose()
+    }
+
+    fn size_hint(&self) -> Option<usize> {
+        Some(self.items.len())
+    }
+}
+
+struct MapDeserializer {
+    type_count: Option<usize>,
+    entries: std::vec::IntoIter<(Sexp, Sexp)>,
+    value: Option<Sexp>,
+}
+
+impl<'de> MapAccess<'de> for MapDeserializer {
+    type Error = CodecError;
+
+    fn next_key_seed<K: de::DeserializeSeed<'de>>(
+        &mut self,
+        seed: K,
+    ) -> Result<Option<K::Value>, Self::Error> {
+        match self.entries.next() {
+            Some((key, value)) => {
+                self.value = Some(value);
+                seed.deserialize(Deserializer {
+                    value: key,
+                    type_count: self.type_count,
+                })
+                .map(Some)
+            }
+            None => Ok(None),
+        }
+    }
+
+    fn next_value_seed<V: de::DeserializeSeed<'de>>(
+        &mut self,
+        seed: V,
+    ) -> Result<V::Value, Self::Error> {
+        let value = self.value.take().ok_or_else(|| CodecError {
+            message: "map value without a key".into(),
+        })?;
+        seed.deserialize(Deserializer {
+            value,
+            type_count: self.type_count,
+        })
+    }
+
+    fn size_hint(&self) -> Option<usize> {
+        Some(self.entries.len())
+    }
+}
+
+struct EnumDeserializer {
+    type_count: Option<usize>,
+    variant: String,
+    content: Sexp,
+}
+
+impl<'de> EnumAccess<'de> for EnumDeserializer {
+    type Error = CodecError;
+    type Variant = VariantDeserializer;
+
+    fn variant_seed<V: de::DeserializeSeed<'de>>(
+        self,
+        seed: V,
+    ) -> Result<(V::Value, Self::Variant), Self::Error> {
+        let variant = seed.deserialize(self.variant.into_deserializer())?;
+        Ok((
+            variant,
+            VariantDeserializer {
+                type_count: self.type_count,
+                content: self.content,
+            },
+        ))
+    }
+}
+
+struct VariantDeserializer {
+    type_count: Option<usize>,
+    content: Sexp,
+}
+
+fn tagged_items(content: Sexp, tag: &str) -> Result<Vec<Sexp>, CodecError> {
+    match content {
+        Sexp::List(mut items) if !items.is_empty() => {
+            let Sexp::Symbol(actual) = items.remove(0) else {
+                return Err(expected("variant content tag"));
+            };
+            if actual != tag {
+                return Err(expected("variant content tag"));
+            }
+            Ok(items)
+        }
+        _ => Err(expected("variant content tag")),
+    }
+}
+
+fn tagged_content(content: Sexp, tag: &str) -> Result<Sexp, CodecError> {
+    match tagged_items(content, tag)?.as_slice() {
+        [value] => Ok(value.clone()),
+        _ => Err(expected("one variant payload")),
+    }
+}
+
+impl<'de> VariantAccess<'de> for VariantDeserializer {
+    type Error = CodecError;
+
+    fn unit_variant(self) -> Result<(), Self::Error> {
+        match self.content {
+            Sexp::Nil => Ok(()),
+            _ => Err(expected("unit variant")),
+        }
+    }
+
+    fn newtype_variant_seed<T: de::DeserializeSeed<'de>>(
+        self,
+        seed: T,
+    ) -> Result<T::Value, Self::Error> {
+        seed.deserialize(Deserializer {
+            value: tagged_content(self.content, "newtype")?,
+            type_count: self.type_count,
+        })
+    }
+
+    fn tuple_variant<V: Visitor<'de>>(
+        self,
+        _len: usize,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        visitor.visit_seq(SeqDeserializer {
+            type_count: self.type_count,
+            items: tagged_items(self.content, "tuple")?.into_iter(),
+        })
+    }
+
+    fn struct_variant<V: Visitor<'de>>(
+        self,
+        fields: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        <Deserializer as de::Deserializer>::deserialize_struct(
+            Deserializer {
+                value: tagged_content(self.content, "struct")?,
+                type_count: self.type_count,
+            },
+            "",
+            fields,
+            visitor,
+        )
+    }
+}

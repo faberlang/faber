@@ -5,6 +5,8 @@
 
 use handroll::sexp::{self, Sexp, SexpError};
 
+pub mod serde_codec;
+
 /// Version of the MIR S-expression envelope understood by this crate.
 pub const SCHEMA_VERSION: u64 = 1;
 
