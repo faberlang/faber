@@ -16,6 +16,40 @@ mod serialize;
 use deserialize::Deserializer;
 use serialize::Serializer;
 
+// Serde variant indices let this codec keep its wire vocabulary separate from
+// the historical labels shared by the other serializers.
+const VARIANT_NAMES: &[(&str, u32, &str)] = &[
+    ("MirParamMode", 1, "Ref"),
+    ("MirParamMode", 2, "MutRef"),
+    ("MirParamMode", 3, "Move"),
+    ("MirConstant", 8, "Bytes"),
+    ("MirIntrinsic", 11, "ChannelOpen"),
+    ("MirIntrinsic", 12, "ChannelSetOpener"),
+    ("MirIntrinsic", 13, "Channel"),
+    ("MirIntrinsic", 16, "Suspend"),
+    ("MirIntrinsic", 23, "ThreadReduce"),
+    ("MirIntrinsic", 28, "TensorEdgePolicy"),
+    ("MirVectorOp", 10, "Create"),
+    (stringify!(MirSermoOp), 0, "SendView"),
+    (stringify!(MirSermoOp), 1, "ReceiveView"),
+    ("MirDiagnosticKind", 0, "Print"),
+    ("MirDiagnosticKind", 1, "Debug"),
+    ("MirDiagnosticKind", 2, "Warn"),
+    ("MirDiagnosticKind", 3, "Write"),
+    ("PredicateValue", 0, "Int"),
+    ("PredicateValue", 1, "String"),
+    ("PredicateValue", 2, "Bool"),
+    ("PredicateValue", 3, "Instant"),
+    ("PredicateValue", 4, "Float"),
+];
+
+fn wire_variant<'a>(name: &str, index: u32, variant: &'a str) -> &'a str {
+    VARIANT_NAMES
+        .iter()
+        .find_map(|&(ty, i, wire)| (ty == name && i == index).then_some(wire))
+        .unwrap_or(variant)
+}
+
 /// Failure to encode or decode the MIR S-expression payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodecError {
@@ -68,7 +102,7 @@ pub fn from_sexp<T: DeserializeOwned>(value: Sexp) -> Result<T, CodecError> {
     })
 }
 
-/// Encode a complete MIR document as `(mir (schema 1) (program ...))`.
+/// Encode a complete MIR document as `(mir (schema 2) (program ...))`.
 ///
 /// # Errors
 /// Returns [`CodecError`] when the program's serde model cannot be carried.

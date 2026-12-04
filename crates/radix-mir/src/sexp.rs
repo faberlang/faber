@@ -8,7 +8,7 @@ use handroll::sexp::{self, Sexp, SexpError};
 pub mod serde_codec;
 
 /// Version of the MIR S-expression envelope understood by this crate.
-pub const SCHEMA_VERSION: u64 = 1;
+pub const SCHEMA_VERSION: u64 = 2;
 
 /// Failure to read the MIR envelope, before decoding its payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,7 +35,7 @@ impl std::error::Error for EnvelopeError {}
 
 /// Read the schema-gated envelope and return its as-yet unvalidated fields.
 ///
-/// The header must be the first field of `(mir (schema 1) ...)`. The caller
+/// The header must be the first field of `(mir (schema 2) ...)`. The caller
 /// must still check every returned field, including duplicates and unknown tags.
 ///
 /// # Errors

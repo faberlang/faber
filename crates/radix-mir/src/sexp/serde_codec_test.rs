@@ -37,7 +37,7 @@ fn sexp_document_round_trips_program() {
 #[test]
 fn sexp_document_carries_envelope_and_named_fields() {
     let text = encode_document(&sample_program()).unwrap();
-    assert!(text.contains("(schema 1)"), "{text}");
+    assert!(text.contains("(schema 2)"), "{text}");
     assert!(text.contains("program"), "{text}");
     assert!(text.contains("functions"), "{text}");
     assert!(text.contains("id"), "{text}");
@@ -51,24 +51,24 @@ fn sexp_document_fails_closed() {
             DocumentError::Envelope(super::super::EnvelopeError::InvalidEnvelope),
         ),
         (
-            "(mir (schema 2) (program (functions)))",
-            DocumentError::Envelope(super::super::EnvelopeError::UnsupportedSchema(2)),
+            "(mir (schema 1) (program (functions)))",
+            DocumentError::Envelope(super::super::EnvelopeError::UnsupportedSchema(1)),
         ),
         (
-            "(mir (schema 1) (program (functions)) (extra))",
+            "(mir (schema 2) (program (functions)) (extra))",
             DocumentError::Fields(super::super::FieldError::UnknownField {
                 name: "extra".into(),
             }),
         ),
         (
-            "(mir (schema 1))",
+            "(mir (schema 2))",
             DocumentError::Fields(super::super::FieldError::MissingField {
                 name: "program".into(),
             }),
         ),
-        ("(mir (schema 1) (program))", DocumentError::ProgramArity(0)),
+        ("(mir (schema 2) (program))", DocumentError::ProgramArity(0)),
         (
-            "(mir (schema 1) (program (functions)) (program (functions)))",
+            "(mir (schema 2) (program (functions)) (program (functions)))",
             DocumentError::Fields(super::super::FieldError::DuplicateField {
                 name: "program".into(),
             }),
@@ -77,11 +77,11 @@ fn sexp_document_fails_closed() {
         assert_eq!(decode_document(input), Err(expected), "{input}");
     }
     assert!(matches!(
-        decode_document("(mir (schema 1) (program 1))"),
+        decode_document("(mir (schema 2) (program 1))"),
         Err(DocumentError::Codec(_))
     ));
     assert!(matches!(
-        decode_document("(mir (schema 1) (program (functions (1))))"),
+        decode_document("(mir (schema 2) (program (functions (1))))"),
         Err(DocumentError::Codec(_))
     ));
 }
@@ -142,7 +142,7 @@ fn sexp_document_decodes_to_a_validated_token() {
     let validated = decode_validated(&text, context).unwrap();
     assert!(validated.program().functions.is_empty());
 
-    let malformed = "(mir (schema 1) (program 1))";
+    let malformed = "(mir (schema 2) (program 1))";
     assert!(matches!(
         decode_validated(malformed, crate::MirValidationContext::new(&types)),
         Err(ValidatedDocumentError::Document(_))
@@ -179,7 +179,7 @@ fn sexp_document_reports_structured_validation_errors() {
 
 #[test]
 fn sexp_document_rejects_unknown_payload_fields() {
-    let input = "(mir (schema 1) (program ((functions ()) (typo 1))))";
+    let input = "(mir (schema 2) (program ((functions ()) (typo 1))))";
     assert!(
         matches!(decode_document(input), Err(DocumentError::Codec(error)) if error == (CodecError { message: "unknown field typo".into() }))
     );
@@ -225,4 +225,104 @@ fn sexp_document_rejects_out_of_range_type_ids() {
         matches!(decode_validated(&text, crate::MirValidationContext::new(&types)),
         Err(ValidatedDocumentError::Document(DocumentError::Codec(error))) if error == (CodecError { message: format!("type ID 4294967295 out of range (type count {})", types.type_count()) }))
     );
+}
+
+#[test]
+fn sexp_codec_uses_canonical_english_variants() {
+    use crate::{MirConstant, MirDiagnosticKind, MirParamMode};
+    for (mode, spelling) in [
+        (MirParamMode::Ref, "Ref"),
+        (MirParamMode::MutRef, "MutRef"),
+        (MirParamMode::Move, "Move"),
+    ] {
+        let node = to_sexp(&mode).unwrap();
+        assert_eq!(node.to_string_compact(), spelling);
+        assert_eq!(from_sexp::<MirParamMode>(node).unwrap(), mode);
+    }
+    assert!(from_sexp::<MirParamMode>(handroll::sexp::Sexp::Symbol("De".into())).is_err());
+    let value = MirConstant::Bytes(vec![1, 2]);
+    let node = to_sexp(&value).unwrap();
+    assert_eq!(node.to_string_compact(), "(Bytes (newtype (1 2)))");
+    assert_eq!(from_sexp::<MirConstant>(node).unwrap(), value);
+    let node = to_sexp(&MirDiagnosticKind::Print).unwrap();
+    assert_eq!(node.to_string_compact(), "Print");
+    assert_eq!(
+        from_sexp::<MirDiagnosticKind>(node).unwrap(),
+        MirDiagnosticKind::Print
+    );
+}
+
+#[test]
+fn sexp_document_uses_english_parameter_modes() {
+    let mut program = sample_program();
+    program.functions[0].params.push(crate::MirParam {
+        local: crate::MirLocalId(0),
+        name: None,
+        ty: MirType::semantic(TypeId(3)),
+        mode: crate::MirParamMode::Ref,
+        span: Span::default(),
+    });
+    let text = encode_document(&program).unwrap();
+    assert!(text.contains("(mode Ref)"), "{text}");
+    assert_eq!(decode_document(&text).unwrap(), program);
+    let legacy = text.replace("(mode Ref)", "(mode De)");
+    assert!(matches!(
+        decode_document(&legacy),
+        Err(DocumentError::Codec(_))
+    ));
+}
+
+#[test]
+fn sexp_validated_document_checks_program_arity() {
+    let types = TypeTable::new();
+    for (input, arity) in [
+        ("(mir (schema 2) (program))", 0),
+        ("(mir (schema 2) (program 1 2))", 2),
+    ] {
+        assert!(matches!(
+            decode_validated(input, crate::MirValidationContext::new(&types)),
+            Err(ValidatedDocumentError::Document(DocumentError::ProgramArity(n))) if n == arity
+        ));
+    }
+}
+
+#[test]
+fn sexp_codec_variant_indices_match_mir_types() {
+    use crate::{MirDiagnosticKind as D, MirIntrinsic as I, MirSermoOp as C, MirVectorOp as V};
+    fn check<T: serde::Serialize + serde::de::DeserializeOwned + std::fmt::Debug + PartialEq>(
+        value: T,
+        expected: &str,
+    ) {
+        let node = to_sexp(&value).unwrap();
+        assert_eq!(node.to_string_compact(), expected);
+        assert_eq!(from_sexp::<T>(node).unwrap(), value);
+    }
+    for (value, expected) in [
+        (D::Print, "Print"),
+        (D::Debug, "Debug"),
+        (D::Warn, "Warn"),
+        (D::Write, "Write"),
+    ] {
+        check(value, expected);
+    }
+    for (value, expected) in [
+        (I::ChannelOpen, "ChannelOpen"),
+        (I::ChannelSetOpener, "ChannelSetOpener"),
+        (I::Suspend, "Suspend"),
+    ] {
+        check(value, expected);
+    }
+    for (value, expected) in [(C::SendView, "SendView"), (C::ReceiveView, "ReceiveView")] {
+        check(value, expected);
+    }
+    check(V::Create, "Create");
+    use radix_types::PredicateValue as P;
+    for (value, expected) in [
+        (P::Int(7), "(Int (newtype +7))"),
+        (P::String("x".into()), "(String (newtype \"x\"))"),
+        (P::Bool(true), "(Bool (newtype #true))"),
+        (P::Instant("x".into()), "(Instant (newtype \"x\"))"),
+    ] {
+        check(value, expected);
+    }
 }

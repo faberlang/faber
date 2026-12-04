@@ -1,4 +1,4 @@
-use super::CodecError;
+use super::{CodecError, wire_variant};
 use handroll::sexp::Sexp;
 use serde::ser::{
     self, SerializeMap, SerializeSeq, SerializeStruct, SerializeStructVariant, SerializeTuple,
@@ -118,11 +118,11 @@ impl ser::Serializer for Serializer {
 
     fn serialize_unit_variant(
         self,
-        _name: &'static str,
-        _index: u32,
+        name: &'static str,
+        index: u32,
         variant: &'static str,
     ) -> Result<Self::Ok, Self::Error> {
-        Ok(Sexp::Symbol(variant.into()))
+        Ok(Sexp::Symbol(wire_variant(name, index, variant).into()))
     }
 
     fn serialize_newtype_struct<T: serde::Serialize + ?Sized>(
@@ -135,13 +135,13 @@ impl ser::Serializer for Serializer {
 
     fn serialize_newtype_variant<T: serde::Serialize + ?Sized>(
         self,
-        _name: &'static str,
-        _index: u32,
+        name: &'static str,
+        index: u32,
         variant: &'static str,
         value: &T,
     ) -> Result<Self::Ok, Self::Error> {
         Ok(Sexp::List(vec![
-            Sexp::Symbol(variant.into()),
+            Sexp::Symbol(wire_variant(name, index, variant).into()),
             Sexp::List(vec![
                 Sexp::Symbol("newtype".into()),
                 value.serialize(Serializer)?,
@@ -167,13 +167,13 @@ impl ser::Serializer for Serializer {
 
     fn serialize_tuple_variant(
         self,
-        _name: &'static str,
-        _index: u32,
+        name: &'static str,
+        index: u32,
         variant: &'static str,
         _len: usize,
     ) -> Result<Self::SerializeTupleVariant, Self::Error> {
         Ok(TupleVariantSerializer {
-            variant: variant.into(),
+            variant: wire_variant(name, index, variant).into(),
             items: Vec::new(),
         })
     }
@@ -195,13 +195,13 @@ impl ser::Serializer for Serializer {
 
     fn serialize_struct_variant(
         self,
-        _name: &'static str,
-        _index: u32,
+        name: &'static str,
+        index: u32,
         variant: &'static str,
         _len: usize,
     ) -> Result<Self::SerializeStructVariant, Self::Error> {
         Ok(StructVariantSerializer {
-            variant: variant.into(),
+            variant: wire_variant(name, index, variant).into(),
             fields: Vec::new(),
         })
     }

@@ -1,4 +1,4 @@
-use super::CodecError;
+use super::{CodecError, wire_variant};
 use handroll::sexp::Sexp;
 use serde::de::{self, EnumAccess, IntoDeserializer, MapAccess, SeqAccess, VariantAccess, Visitor};
 
@@ -287,14 +287,14 @@ impl<'de> de::Deserializer<'de> for Deserializer {
 
     fn deserialize_enum<V: Visitor<'de>>(
         self,
-        _name: &'static str,
-        _variants: &'static [&'static str],
+        name: &'static str,
+        variants: &'static [&'static str],
         visitor: V,
     ) -> Result<V::Value, Self::Error> {
         match self.value {
             Sexp::Symbol(variant) => visitor.visit_enum(EnumDeserializer {
                 type_count: self.type_count,
-                variant,
+                variant: decode_variant(name, variants, variant)?,
                 content: Sexp::Nil,
             }),
             Sexp::List(mut items) if !items.is_empty() => {
@@ -306,7 +306,7 @@ impl<'de> de::Deserializer<'de> for Deserializer {
                     _ => return Err(expected("one enum variant payload")),
                 };
                 visitor.visit_enum(EnumDeserializer {
-                    variant,
+                    variant: decode_variant(name, variants, variant)?,
                     content,
                     type_count: self.type_count,
                 })
@@ -397,6 +397,18 @@ impl<'de> MapAccess<'de> for MapDeserializer {
     fn size_hint(&self) -> Option<usize> {
         Some(self.entries.len())
     }
+}
+
+fn decode_variant(name: &str, variants: &[&str], variant: String) -> Result<String, CodecError> {
+    for (index, &original) in variants.iter().enumerate() {
+        let wire = wire_variant(name, index as u32, original);
+        if variant == wire {
+            return Ok(original.to_owned());
+        }
+    }
+    Err(CodecError {
+        message: format!("unknown or non-canonical variant {variant}"),
+    })
 }
 
 struct EnumDeserializer {
