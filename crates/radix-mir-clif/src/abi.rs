@@ -4303,6 +4303,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     WIDE_LIMBS_REINTERPRET,
     WIDE_LIMBS_STORE,
     WIDE_LIMBS_TO_NARROW_STORE,
+    WIDE_LIMBS_INDEX,
     WIDE_LIMBS_CMP,
     WIDE_LIMBS_TEXT,
     WIDE_LIMBS_TO_FLOAT,
@@ -4455,6 +4456,12 @@ pub const WIDE_LIMBS_TO_NARROW_STORE: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_wide_limbs_to_narrow_store",
     params: &[I64, I64, I64, I64, I64, I32, Ptr, I64],
     ret: Some(I64),
+};
+/// Checked wide list index conversion, with a caller-owned result and per-call status.
+pub const WIDE_LIMBS_INDEX: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_wide_limbs_index",
+    params: &[I64, Ptr],
+    ret: Some(I32),
 };
 /// Compare two wide-limbs values: `(lhs, rhs) -> -1 | 0 | 1`.
 pub const WIDE_LIMBS_CMP: RuntimeSymbol = RuntimeSymbol {

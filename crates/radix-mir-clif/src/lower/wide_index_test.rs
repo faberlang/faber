@@ -211,8 +211,6 @@ fn out_of_range_list_indexes_take_the_runtime_fallback() {
 }
 
 // This probe exercises the generated narrowing edge; production supplies the wide runtime.
-static WIDE_INDEX_STATUS: AtomicI64 = AtomicI64::new(0);
-
 unsafe extern "C" fn wide_index_from_dec(
     _: *const std::ffi::c_void,
     out: *mut u8,
@@ -239,26 +237,16 @@ unsafe extern "C" fn wide_index_copy(
 unsafe extern "C" fn wide_index_narrow(
     _: *const std::ffi::c_void,
     ptr: *const u8,
-    lo: i64,
-    lo_hi: i64,
-    hi: i64,
-    hi_hi: i64,
-    policy: i32,
-    suffix: *const u8,
-    len: i64,
-) -> i64 {
-    assert_eq!(
-        (lo, lo_hi, hi, hi_hi, policy, len),
-        (i64::MIN, -1, i64::MAX, 0, 0, 0)
-    );
-    assert!(suffix.is_null());
+    out: *mut i64,
+) -> i32 {
     let value = unsafe { ptr.add(8).cast::<i128>().read_unaligned() };
-    WIDE_INDEX_STATUS.store(i64::from(i64::try_from(value).is_err()), Ordering::SeqCst);
-    value as i64
-}
-
-unsafe extern "C" fn wide_index_status(_: *const std::ffi::c_void) -> i32 {
-    WIDE_INDEX_STATUS.load(Ordering::SeqCst) as i32
+    match i64::try_from(value) {
+        Ok(value) => {
+            unsafe { out.write(value) };
+            0
+        }
+        Err(_) => 1,
+    }
 }
 
 #[test]
@@ -332,12 +320,8 @@ fn wide_list_index_checked_before_access() {
             wide_index_from_dec as *const u8,
         ),
         (
-            crate::abi::WIDE_LIMBS_TO_NARROW_STORE.name,
+            crate::abi::WIDE_LIMBS_INDEX.name,
             wide_index_narrow as *const u8,
-        ),
-        (
-            crate::abi::PARSE_STATUS.name,
-            wide_index_status as *const u8,
         ),
     ];
     let structs = crate::StructMeta::default();

@@ -991,6 +991,34 @@ pub unsafe extern "C" fn __faber_clif_v1_wide_limbs_to_narrow_store(
     }
 }
 
+/// Convert a wide list index to i64, returning failure independently of other calls.
+///
+/// # Safety
+/// `operand` must point to an initialized wide value and `out` to a writable i64.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_wide_limbs_index(
+    _arena: *const Arena,
+    operand: *const u8,
+    out: *mut i64,
+) -> i32 {
+    let (header, limbs) = unsafe { header_and_limbs(operand) };
+    let signed = header.signed != 0 && header.is_bits == 0;
+    match core_limbs::limbs_narrow_store(
+        limbs,
+        header.bits,
+        signed,
+        i64::MIN as i128,
+        i64::MAX as i128,
+        0,
+    ) {
+        Some(value) => {
+            unsafe { out.write(value as i64) };
+            0
+        }
+        None => 1,
+    }
+}
+
 /// Compare two wide-limbs values (`-1`, `0`, `1`).
 ///
 /// # Safety
@@ -1167,3 +1195,7 @@ pub unsafe extern "C" fn __faber_clif_v1_wide_limbs_format(
     let big = unsafe { to_magnus(handle) };
     unsafe { crate::format_rt::format_magnus_with_spec(arena, &big, spec) }
 }
+
+#[cfg(test)]
+#[path = "wide_index_test.rs"]
+mod wide_index_test;

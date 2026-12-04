@@ -458,6 +458,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(wide_limbs, __faber_clif_v1_wide_limbs_reinterpret),
         sym!(wide_limbs, __faber_clif_v1_wide_limbs_store),
         sym!(wide_limbs, __faber_clif_v1_wide_limbs_to_narrow_store),
+        sym!(wide_limbs, __faber_clif_v1_wide_limbs_index),
         sym!(wide_limbs, __faber_clif_v1_wide_limbs_cmp),
         sym!(wide_limbs, __faber_clif_v1_wide_limbs_text),
         sym!(wide_limbs, __faber_clif_v1_wide_limbs_to_float),
