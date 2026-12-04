@@ -24,25 +24,27 @@ use handroll::{FxHashMap, FxHashSet};
 use radix_hir::{HirStoreKind, HirStoreSite};
 use radix_lexer::{Span, Symbol};
 use radix_mir::{
-    MirBinOp, MirCollectionOp, MirConversion, MirConversionFlavor, MirFunction, MirIntrinsic, MirOperand, MirPlace,
-    MirPlaceBase, MirProgram, MirRuntimeCall, MirStatement, MirStatementKind, MirTemp, MirTempId, MirTerminatorKind,
-    MirType, MirUnOp, MirValueId, MirValueKind,
+    MirBinOp, MirCollectionOp, MirConversion, MirConversionFlavor, MirFunction, MirFunctionId, MirIntrinsic,
+    MirOperand, MirPlace, MirPlaceBase, MirProgram, MirRuntimeCall, MirStatement, MirStatementKind, MirTemp, MirTempId,
+    MirTerminatorKind, MirType, MirUnOp, MirValueId, MirValueKind,
 };
 use radix_types::{NumericWidth, Primitive, Type, TypeTable};
 
-/// Give every flagged intermediate in `program` (its expression span as a byte range) the `i64`
-/// carrier and check its narrowing stores.
+/// Give the flagged value IDs in each function the `i64` carrier and check narrowing stores.
+/// Value IDs are local to a function and must not seed other functions.
 pub(super) fn carry_flagged_intermediates(
-    spans: &FxHashSet<(u32, u32)>,
+    seeds: &FxHashMap<MirFunctionId, FxHashSet<MirValueId>>,
     types: &mut TypeTable,
     program: &mut MirProgram,
 ) {
-    if spans.is_empty() {
+    if seeds.is_empty() {
         return;
     }
     let carrier = MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::I64)));
     for function in &mut program.functions {
-        carry_function(function, spans, types, carrier);
+        if let Some(values) = seeds.get(&function.id) {
+            carry_function(function, values, types, carrier);
+        }
     }
 }
 
@@ -238,7 +240,7 @@ fn site(kind: HirStoreKind, slot: Option<Symbol>) -> HirStoreSite {
     HirStoreSite { kind, slot, inferred_from: None, inferred_text: None }
 }
 
-fn carry_function(function: &mut MirFunction, spans: &FxHashSet<(u32, u32)>, types: &TypeTable, carrier: MirType) {
+fn carry_function(function: &mut MirFunction, seeds: &FxHashSet<MirValueId>, types: &TypeTable, carrier: MirType) {
     let next_temp = function
         .temps
         .iter()
@@ -277,8 +279,7 @@ fn carry_function(function: &mut MirFunction, spans: &FxHashSet<(u32, u32)>, typ
                     if value.ty == carrier || !is_integer_computation(&value.kind) {
                         continue;
                     }
-                    let flagged = spans.contains(&(value.span.start, value.span.end))
-                        && !matches!(value.kind, MirValueKind::Operand(_));
+                    let flagged = seeds.contains(&value.id) && !matches!(value.kind, MirValueKind::Operand(_));
                     let reads = value_operands(&value.kind)
                         .iter()
                         .any(|operand| state.reads_carried(operand));

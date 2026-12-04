@@ -833,6 +833,48 @@ main {}
         interner: &parsed.interner,
     };
     let spans = carried_intermediate_spans(view);
+    // Value IDs are only unique inside a function: seeding one must not affect another.
+    let host = lower_analyzed_unit(
+        view,
+        MirLoweringOptions { kernel_lowering: KernelLowering::Host, ..MirLoweringOptions::default() },
+    )
+    .expect("host lowering");
+    let mut program = host.validated.program().clone();
+    let mut types = (*host.validated.validation().types).clone();
+    let site = |program: &MirProgram, text: &str| {
+        let start = source.find(text).unwrap() as u32;
+        program
+            .functions
+            .iter()
+            .find_map(|f| {
+                f.blocks
+                    .iter()
+                    .flat_map(|b| &b.statements)
+                    .find_map(|s| match &s.kind {
+                        MirStatementKind::Assign { value, .. }
+                            if value.span.start == start && matches!(value.kind, MirValueKind::Binary { .. }) =>
+                        {
+                            Some((f.id, value.id, value.ty))
+                        }
+                        _ => None,
+                    })
+            })
+            .expect("increment/decrement value")
+    };
+    let (up_fn, up_id, up_ty) = site(&program, "x ↑");
+    let (down_fn, down_id, down_ty) = site(&program, "x ↓");
+    assert_ne!(up_fn, down_fn);
+    assert_eq!(up_id, down_id, "the regression needs colliding function-local IDs");
+    let seeds = FxHashMap::from_iter([(up_fn, FxHashSet::from_iter([up_id]))]);
+    carriers::carry_flagged_intermediates(&seeds, &mut types, &mut program);
+    let (_, _, carried_ty) = site(&program, "x ↑");
+    let (_, after_down_id, after_down_ty) = site(&program, "x ↓");
+    assert_ne!(carried_ty, up_ty);
+    assert!(matches!(
+        types.get(carried_ty.semantic_id()),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::I64)
+    ));
+    assert_eq!((after_down_id, after_down_ty), (down_id, down_ty));
     let lowered = lower_analyzed_unit(
         view,
         MirLoweringOptions { kernel_lowering: KernelLowering::Device, ..MirLoweringOptions::default() },

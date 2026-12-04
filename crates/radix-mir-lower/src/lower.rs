@@ -775,10 +775,11 @@ pub fn lower_analyzed_unit(
         if kernel_lowering == KernelLowering::Device {
             // Math happens without width until the store: give the intermediates the semantic
             // pass flagged the 64-bit carrier and check where they narrow. The report names
-            // them by expression or statement `HirId`; the analyzed HIR resolves each id to the byte span
-            // the MIR carrier pass matches.
+            // them by expression or statement `HirId`; the analyzed HIR resolves each id to a byte
+            // span, which is translated to function-local MIR value IDs.
             let spans = carried_intermediate_spans(unit);
-            carriers::carry_flagged_intermediates(&spans, &mut types, &mut program);
+            let seeds = carried_values_at_spans(&program, &spans);
+            carriers::carry_flagged_intermediates(&seeds, &mut types, &mut program);
         }
         attach_backend_refusals(unit, &program, &mut device_function_metadata);
         // The display tokens the file holding the unit prints through: its own locale pack's words.
@@ -902,6 +903,27 @@ fn carried_intermediate_spans(unit: AnalyzedModuleApplicationView<'_>) -> FxHash
         .filter_map(|id| index.spans.get(id))
         .map(|span| (span.start, span.end))
         .collect()
+}
+
+/// Translate the legacy span index to function-local value IDs at the carrier boundary.
+fn carried_values_at_spans(
+    program: &MirProgram,
+    spans: &FxHashSet<(u32, u32)>,
+) -> FxHashMap<MirFunctionId, FxHashSet<MirValueId>> {
+    let mut seeds = FxHashMap::default();
+    for function in &program.functions {
+        for statement in function.blocks.iter().flat_map(|block| &block.statements) {
+            if let MirStatementKind::Assign { value, .. } = &statement.kind
+                && spans.contains(&(value.span.start, value.span.end))
+            {
+                seeds
+                    .entry(function.id)
+                    .or_insert_with(FxHashSet::default)
+                    .insert(value.id);
+            }
+        }
+    }
+    seeds
 }
 
 /// Pre-intern instantiated field types for every applied generic struct already present
