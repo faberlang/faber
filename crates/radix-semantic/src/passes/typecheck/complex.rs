@@ -125,6 +125,14 @@ impl TypeChecker<'_> {
     ) -> Option<TypeId> {
         let lhs_comp = self.complex_component_of(lhs_ty);
         let rhs_comp = self.complex_component_of(rhs_ty);
+        if matches!(
+            op,
+            HirBinOp::Add | HirBinOp::Sub | HirBinOp::Mul | HirBinOp::Div | HirBinOp::TrueDiv
+        ) && ((self.tensor_complex_component_of(lhs_ty).is_some() && rhs_comp.is_some())
+            || (self.tensor_complex_component_of(rhs_ty).is_some() && lhs_comp.is_some()))
+        {
+            return None;
+        }
         if lhs_comp.is_none() && rhs_comp.is_none() {
             return None;
         }

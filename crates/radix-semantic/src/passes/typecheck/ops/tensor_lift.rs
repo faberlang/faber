@@ -480,7 +480,10 @@ impl TypeChecker<'_> {
             return true;
         }
         let resolved = self.resolve_inferred_type(scalar);
-        if self.is_infer(resolved) || self.numeric_shape(resolved).is_some() {
+        if self.is_infer(resolved)
+            || self.numeric_shape(resolved).is_some()
+            || self.complex_component_of(resolved).is_some()
+        {
             return true;
         }
         self.invalid_operand_types(issue, span);
@@ -498,6 +501,9 @@ impl TypeChecker<'_> {
         r_elem: TypeId,
         span: radix_lexer::Span,
     ) -> TypeId {
+        if let Some(result) = self.complex_binary(op, l_elem, r_elem, span) {
+            return result;
+        }
         if op == HirBinOp::TrueDiv {
             return self.true_division_type(lhs, rhs, l_elem, r_elem, span);
         }

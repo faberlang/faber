@@ -508,3 +508,23 @@ fn complex_tensor_glyph_identities_and_float_only_lifts() {
         );
     }
 }
+
+#[test]
+fn complex_tensor_scalar_arithmetic_both_orders() {
+    for op in ["+", "-", "*", "/", "÷"] {
+        for expr in [format!("a {op} b"), format!("b {op} a")] {
+            accepts(&format!(
+                "functio lifted(tensor<cf64, [2]> a, cf64 b) → tensor<cf64, [2]> {{ redde {expr} }}"
+            ));
+        }
+    }
+    let result = crate::test_support::analyze_source_la(
+        "functio mixed(tensor<cf32, [2]> a, cf64 b) → tensor<cf32, [2]> { redde a + b }",
+    );
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::ComplexOperandMismatch))
+    );
+}
