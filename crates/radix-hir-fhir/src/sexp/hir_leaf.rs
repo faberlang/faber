@@ -330,3 +330,132 @@ pub fn decode_hir_pattern(
         _ => return Err(invalid("unexpected pattern tag or arity")),
     })
 }
+
+/// Encode a HIR generic parameter, including its source policy-domain spelling.
+///
+/// # Errors
+/// Rejects invalid definition identities.
+///
+/// # Panics
+/// Panics if a referenced symbol is absent from the interner.
+pub fn encode_hir_type_param(
+    value: &radix_hir::HirTypeParam,
+    interner: &Interner,
+) -> Result<Sexp, HirArtifactError> {
+    use radix_hir::HirTypeParamDomain as D;
+    let domain = match &value.domain {
+        None => Sexp::Nil,
+        Some(D::Named { enum_name, members }) => node(
+            "named",
+            [
+                encode_symbol(*enum_name, interner),
+                node(
+                    "members",
+                    members.iter().map(|s| encode_symbol(*s, interner)),
+                ),
+            ],
+        ),
+        Some(D::Members(members)) => node(
+            "members",
+            members.iter().map(|s| encode_symbol(*s, interner)),
+        ),
+    };
+    Ok(node(
+        "type-param",
+        [
+            encode_def_id(value.def_id)?,
+            encode_span(value.span),
+            encode_generic_param_descriptor(&value.descriptor(), interner)?,
+            domain,
+        ],
+    ))
+}
+
+/// Decode a HIR generic parameter against the reconstructed type table.
+///
+/// # Errors
+/// Rejects malformed nodes and type references outside the table.
+pub fn decode_hir_type_param(
+    value: &Sexp,
+    interner: &mut Interner,
+    types: &radix_types::TypeTable,
+) -> Result<radix_hir::HirTypeParam, HirArtifactError> {
+    use radix_hir::{HirTypeParam, HirTypeParamConstraint as C, HirTypeParamDomain as D};
+    use radix_syntax::GenericParamKind;
+    use radix_types::GenericParamSort;
+    let a = children(value, "type-param", 4)?;
+    let descriptor = decode_generic_param_descriptor(&a[2], interner)?;
+    let valid_ty = |ty: TypeId| {
+        if (ty.0 as usize) < types.type_count() {
+            Ok(())
+        } else {
+            Err(invalid("parameter type outside table"))
+        }
+    };
+    let constraint = match descriptor.constraint {
+        TypeParamConstraint::Any => C::Any,
+        TypeParamConstraint::OneOf(v) => {
+            for ty in &v {
+                valid_ty(*ty)?;
+            }
+            C::OneOf(v)
+        }
+        TypeParamConstraint::Implements(v) => {
+            for c in &v {
+                for ty in &c.args {
+                    valid_ty(*ty)?;
+                }
+            }
+            C::Implements(v)
+        }
+        TypeParamConstraint::Float => C::Float,
+        TypeParamConstraint::Signed => C::Signed,
+        TypeParamConstraint::Unsigned => C::Unsigned,
+        TypeParamConstraint::Bits => C::Bits,
+        TypeParamConstraint::Word => C::Word,
+        TypeParamConstraint::Page => C::Page,
+        TypeParamConstraint::Decimal => C::Decimal,
+    };
+    if let Some(SemanticGenericParamDefault::Type(ty)) = &descriptor.default {
+        valid_ty(*ty)?;
+    }
+    fn members(value: &Sexp, interner: &mut Interner) -> Result<Vec<Symbol>, HirArtifactError> {
+        let (tag, args) = index_tag(value)?;
+        if tag != "members" {
+            return Err(invalid("expected domain members"));
+        }
+        args.iter().map(|v| decode_symbol(v, interner)).collect()
+    }
+    let domain = if matches!(a[3], Sexp::Nil) {
+        None
+    } else {
+        let (tag, args) = index_tag(&a[3])?;
+        Some(match (tag, args) {
+            ("named", [name, values]) => D::Named {
+                enum_name: decode_symbol(name, interner)?,
+                members: members(values, interner)?,
+            },
+            ("members", _) => D::Members(members(&a[3], interner)?),
+            _ => return Err(invalid("unexpected parameter domain tag or arity")),
+        })
+    };
+    let projected = domain.as_ref().map(|d| match d {
+        D::Named { members, .. } | D::Members(members) => members,
+    });
+    if descriptor.domain.as_ref().map(|d| &d.members) != projected {
+        return Err(invalid("parameter domain mismatch"));
+    }
+    Ok(HirTypeParam {
+        def_id: decode_def_id(&a[0])?,
+        kind: match descriptor.sort {
+            GenericParamSort::Type => GenericParamKind::Type,
+            GenericParamSort::Size => GenericParamKind::Size,
+            GenericParamSort::Policy => GenericParamKind::Policy,
+        },
+        name: descriptor.name,
+        span: decode_span(&a[1])?,
+        constraint,
+        default: descriptor.default,
+        domain,
+    })
+}

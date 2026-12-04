@@ -1508,3 +1508,110 @@ fn sexp_hir_patterns() {
         );
     }
 }
+
+#[test]
+fn sexp_hir_type_param_roundtrip_and_tamper() {
+    use radix_hir::{HirTypeParam, HirTypeParamConstraint as C, HirTypeParamDomain as D};
+    use radix_syntax::GenericParamKind;
+    let mut source = Interner::new();
+    let name = source.intern_raw("P");
+    let en = source.intern_raw("Policies");
+    let member = source.intern_raw("fast");
+    let types = radix_types::TypeTable::new();
+    let mut dest = Interner::new();
+    dest.intern_raw("other");
+    for domain in [
+        None,
+        Some(D::Members(vec![])),
+        Some(D::Named {
+            enum_name: en,
+            members: vec![member],
+        }),
+    ] {
+        let value = HirTypeParam {
+            def_id: radix_types::DefId(radix_types::USER_DEF_ID_BASE),
+            kind: GenericParamKind::Policy,
+            name,
+            span: radix_lexer::Span { start: 1, end: 5 },
+            constraint: C::Any,
+            default: None,
+            domain,
+        };
+        let wire = encode_hir_type_param(&value, &source).unwrap();
+        let decoded =
+            decode_hir_type_param(&text_roundtrip(wire.clone()), &mut dest, &types).unwrap();
+        assert_eq!(encode_hir_type_param(&decoded, &dest).unwrap(), wire);
+    }
+    let constraints = [
+        C::Any,
+        C::OneOf(vec![radix_types::TypeId(0)]),
+        C::Implements(vec![radix_types::ContractRef {
+            contract: radix_types::DefId(radix_types::USER_DEF_ID_BASE),
+            args: vec![radix_types::TypeId(0)],
+        }]),
+        C::Float,
+        C::Signed,
+        C::Unsigned,
+        C::Bits,
+        C::Word,
+        C::Page,
+        C::Decimal,
+    ];
+    for constraint in constraints {
+        let value = HirTypeParam {
+            def_id: radix_types::DefId(radix_types::USER_DEF_ID_BASE),
+            kind: GenericParamKind::Type,
+            name,
+            span: radix_lexer::Span { start: 1, end: 5 },
+            constraint,
+            default: Some(radix_types::SemanticGenericParamDefault::Type(
+                radix_types::TypeId(0),
+            )),
+            domain: None,
+        };
+        let wire = encode_hir_type_param(&value, &source).unwrap();
+        let decoded =
+            decode_hir_type_param(&text_roundtrip(wire.clone()), &mut dest, &types).unwrap();
+        assert_eq!(encode_hir_type_param(&decoded, &dest).unwrap(), wire);
+    }
+    let value = HirTypeParam {
+        def_id: radix_types::DefId(radix_types::USER_DEF_ID_BASE),
+        kind: GenericParamKind::Size,
+        name,
+        span: radix_lexer::Span { start: 0, end: 1 },
+        constraint: C::OneOf(vec![radix_types::TypeId(u32::MAX)]),
+        default: None,
+        domain: None,
+    };
+    let wire = encode_hir_type_param(&value, &source).unwrap();
+    assert!(decode_hir_type_param(&wire, &mut dest, &types).is_err());
+    let value = HirTypeParam {
+        constraint: C::Any,
+        default: Some(radix_types::SemanticGenericParamDefault::Type(
+            radix_types::TypeId(u32::MAX),
+        )),
+        ..value
+    };
+    assert!(
+        decode_hir_type_param(
+            &encode_hir_type_param(&value, &source).unwrap(),
+            &mut dest,
+            &types
+        )
+        .is_err()
+    );
+    let value = HirTypeParam {
+        constraint: C::Any,
+        default: None,
+        domain: Some(D::Members(vec![member])),
+        ..value
+    };
+    let mut wire = encode_hir_type_param(&value, &source).unwrap();
+    if let handroll::sexp::Sexp::List(ref mut nodes) = wire {
+        nodes[4] = handroll::sexp::Sexp::Nil;
+    }
+    assert!(decode_hir_type_param(&wire, &mut dest, &types).is_err());
+    for text in ["(type-param)", "(bad 1 2 3 4)"] {
+        assert!(decode_hir_type_param(&parse(text).unwrap(), &mut dest, &types).is_err());
+    }
+}
