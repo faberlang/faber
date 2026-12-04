@@ -1556,13 +1556,13 @@ explicit-value acquisition rule does not change `paginae`, loop or match binders
   frozen while the view is live: a write to the source is `SEM052`
   `write_while_borrowed` and an `poseer` move of it is `SEM053`
   `cannot_move_while_borrowed`. The source is released after the view's last
-  use. A bounded view cannot escape its source by return or storage; returning
-  it is allowed only when all roots are parameters and the return is marked
-  `ref`. Closure capture of a bounded view is currently always refused, since
-  closure escape is not analyzed. Storing a bounded view where it escapes is
-  `E1832` `ref_view_escape_store`. An immutable inferred binding `sea _ c ← b`
-  of a bounded view inherits its roots and freezes them until its last use;
-  re-pointing an existing `ref` view slot (`cur ← other`) is also allowed.
+  use. A bounded view cannot escape its source: return is `E1539`
+  `ref_view_escape_return` unless all roots are parameters and the return is
+  `ref`-marked; escaping storage is `E1832` `ref_view_escape_store`. Closure
+  capture is always refused (`E1538` `ref_view_escape_closure`); closure escape
+  is not analyzed. An immutable inferred binding `sea _ c ← b` inherits the
+  view's roots and freezes them until its last use. Re-pointing an existing
+  `ref` view slot (`cur ← other`) is allowed.
 - `↢` is the await-directed initializer for an ordinary run-time declaration:
   `mutable T name ↢ future` or `sea T name ↢ future`. It awaits a `promissum<T>`
   or `promissum<T ⇥ E>`, binds the resolved `T`, and propagates a compatible

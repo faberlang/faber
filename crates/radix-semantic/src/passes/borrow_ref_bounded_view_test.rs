@@ -1594,3 +1594,89 @@ fn bounded_view_escapes_carry_the_catalog_issue_discriminator() {
         );
     }
 }
+
+/// The six `ref-bounded-view-escape-{return,store,closure}{,-en}` reference
+/// reject exempla: each corpus source analyzes to exactly the escape
+/// diagnostic its front matter pins, so the corpus reject oracle matches what
+/// the pass emits. The closure pair also reports the bounded-buffer capture
+/// refusal (E1664) beside E1538: a view is also a named bounded place.
+#[test]
+fn bounded_view_escape_corpus_sources_report_the_pinned_diagnostics() {
+    fn escape_diagnostics(source: &str, locale: &str) -> Vec<Option<DiagnosticId>> {
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                locale,
+            ))
+            .expect("load locale pack"),
+        );
+        analyze_source_with_config(source, config)
+            .diagnostics
+            .iter()
+            .filter(|d| d.is_error())
+            .map(|d| d.diagnostic_id)
+            .collect()
+    }
+
+    fn corpus_body(corpus: &str) -> &str {
+        corpus.split_once("+++ faber\n").expect("faber section").1
+    }
+
+    let cases: [(&str, &str, &[Option<DiagnosticId>]); 6] = [
+        (
+            include_str!(
+                "../../../../corpus/reference/reject/ref-bounded-view-escape-return/ref-bounded-view-escape-return-reject.fab"
+            ),
+            "la",
+            &[Some(DiagnosticId::RefViewEscapeReturn)],
+        ),
+        (
+            include_str!(
+                "../../../../corpus/reference/reject/ref-bounded-view-escape-return-en/ref-bounded-view-escape-return-reject-en.fab"
+            ),
+            "en",
+            &[Some(DiagnosticId::RefViewEscapeReturn)],
+        ),
+        (
+            include_str!(
+                "../../../../corpus/reference/reject/ref-bounded-view-escape-store/ref-bounded-view-escape-store-reject.fab"
+            ),
+            "la",
+            &[Some(DiagnosticId::RefViewEscapeStore)],
+        ),
+        (
+            include_str!(
+                "../../../../corpus/reference/reject/ref-bounded-view-escape-store-en/ref-bounded-view-escape-store-reject-en.fab"
+            ),
+            "en",
+            &[Some(DiagnosticId::RefViewEscapeStore)],
+        ),
+        (
+            include_str!(
+                "../../../../corpus/reference/reject/ref-bounded-view-escape-closure/ref-bounded-view-escape-closure-reject.fab"
+            ),
+            "la",
+            &[
+                Some(DiagnosticId::RefViewEscapeClosure),
+                Some(DiagnosticId::BoundedBufferCapture),
+            ],
+        ),
+        (
+            include_str!(
+                "../../../../corpus/reference/reject/ref-bounded-view-escape-closure-en/ref-bounded-view-escape-closure-reject-en.fab"
+            ),
+            "en",
+            &[
+                Some(DiagnosticId::RefViewEscapeClosure),
+                Some(DiagnosticId::BoundedBufferCapture),
+            ],
+        ),
+    ];
+    for (corpus, locale, expected) in cases {
+        assert_eq!(
+            escape_diagnostics(corpus_body(corpus), locale),
+            expected,
+            "{locale}: {corpus}"
+        );
+    }
+}

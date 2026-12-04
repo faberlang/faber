@@ -1,0 +1,33 @@
++++ toml
+embed = true
+term = "ref-bounded-view-escape-closure"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "binding_decl", "varia_decl", "ref_decl", "sit_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "spelled_lift", "array_literal", "clausura_expr", "clausura_signature", "callable_purity", "clausura_joint", "call_expr", "call_suffix", "argument_list", "member_suffix", "nota_stmt", "expression", "literal"]
+category = "binding"
+summary = "Capturing a ref view in a closure is always refused: ref_view_escape_closure."
+syntax = "ref list<int, size 4> b ← a; let () capture → int read ← () capture → int ∴ b[0]"
+related = ["ref", "capture", "closure", "list<T, size N>", "de", "captura"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E1538"
+
+[case.expect]
+check_only = true
+
++++ faber
+
+# =============================================================================
+# mutabilitas — a bounded `ref` view cannot escape by closure capture
+# =============================================================================
+# Closure escape is not analyzed, so capturing the view in a closure is
+# always refused with `ref_view_escape_closure`. A view is also a named
+# bounded place, so the buffer-capture refusal fires beside it; pass the
+# source to the closure as a parameter instead (ref-bounded-view).
+
+main {
+    mut list<int, size 4> a ← [1, 2, 3, 4]
+
+    ref list<int, size 4> b ← a
+    let () capture → int read ← () capture → int ∴ b[0]
+    print read()
+}
