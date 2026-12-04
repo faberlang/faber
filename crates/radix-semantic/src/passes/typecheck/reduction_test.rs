@@ -212,6 +212,25 @@ incipit {
 }
 
 #[test]
+fn inverted_range_extrema_are_optional() {
+    use crate::test_support::assert_rejects_with_id_la;
+
+    for op in ["maxima", "minima"] {
+        for range in ["3 ‥ 0", "3 … 0", "3 ‥ 3"] {
+            assert_rejects_with_id_la(
+                &format!("incipit {{ sit numerus x ← reducta via {op} ex {range} }}"),
+                radix_diagnostics::DiagnosticId::ReductionNullableResultRequiresCoalesce,
+            );
+        }
+        for range in ["3 … 3", "0 ‥ 3"] {
+            assert_accepts_la(&format!(
+                "incipit {{ sit numerus x ← reducta via {op} ex {range} }}"
+            ));
+        }
+    }
+}
+
+#[test]
 fn nested_sum_and_product_reductions_in_terms_remain_refused() {
     use crate::test_support::assert_rejects_with_id_la;
 

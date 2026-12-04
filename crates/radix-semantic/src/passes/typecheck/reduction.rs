@@ -1869,7 +1869,7 @@ pub(crate) fn range_proven_nonempty(source: &HirExpression) -> bool {
         end,
         step: None,
         kind,
-        implied_start,
+        ..
     } = &source.kind
     else {
         return false;
@@ -1880,16 +1880,10 @@ pub(crate) fn range_proven_nonempty(source: &HirExpression) -> bool {
     ) else {
         return false;
     };
-    if *implied_start {
-        return match kind {
-            radix_hir::HirRangeKind::Exclusive => a < b,
-            radix_hir::HirRangeKind::Inclusive => a <= b,
-        };
-    }
-    // Explicit ranges walk down when their end is below their start.
+    // A two-bound range and an implied-zero range are both ascending.
     match kind {
-        radix_hir::HirRangeKind::Exclusive => a != b,
-        radix_hir::HirRangeKind::Inclusive => true,
+        radix_hir::HirRangeKind::Exclusive => a < b,
+        radix_hir::HirRangeKind::Inclusive => a <= b,
     }
 }
 
