@@ -11,6 +11,7 @@ use handroll::sexp::Sexp;
 use serde::de::{self, DeserializeOwned};
 use serde::ser;
 
+mod context;
 mod deserialize;
 mod serialize;
 use deserialize::{Deserializer, ReferenceBounds};
@@ -18,7 +19,7 @@ use serialize::Serializer;
 
 // Fingerprints catch identical wire keys and common decoded atom aliases. They
 // cannot model arbitrary custom Deserialize/Eq implementations or field-order
-// equivalence, so they are not a general decoded-key uniqueness proof.
+// equivalence in nested structures, so they are not a general decoded-key uniqueness proof.
 #[derive(Hash, PartialEq, Eq)]
 enum KeyFingerprint {
     List(Vec<Self>),
@@ -33,6 +34,43 @@ enum KeyFingerprint {
 }
 
 impl KeyFingerprint {
+    fn struct_key(value: &Sexp, normalize_integers: bool, variant: bool) -> Self {
+        let mut normalized = value.clone();
+        let fields = if variant {
+            match &mut normalized {
+                Sexp::List(outer) => match outer.get_mut(1) {
+                    Some(Sexp::List(tagged)) => match tagged.get_mut(1) {
+                        Some(Sexp::List(fields)) => Some(fields),
+                        _ => None,
+                    },
+                    _ => None,
+                },
+                _ => None,
+            }
+        } else {
+            match &mut normalized {
+                Sexp::List(fields) => Some(fields),
+                _ => None,
+            }
+        };
+        let Some(fields) = fields else {
+            return Self::new(value, normalize_integers, true);
+        };
+        fields.sort_by(|a, b| {
+            fn name(field: &Sexp) -> &str {
+                match field {
+                    Sexp::List(parts) => match parts.first() {
+                        Some(Sexp::Symbol(name)) => name.as_str(),
+                        _ => "",
+                    },
+                    _ => "",
+                }
+            }
+            name(a).cmp(name(b))
+        });
+        Self::new(&normalized, normalize_integers, true)
+    }
+
     fn new(value: &Sexp, normalize_integers: bool, decoding: bool) -> Self {
         match value {
             Sexp::List(items) => Self::List(
@@ -140,6 +178,7 @@ pub fn from_sexp<T: DeserializeOwned>(value: Sexp) -> Result<T, CodecError> {
         value,
         bounds: None,
         dynamic_integer: None,
+        root_struct: None,
     })
 }
 
@@ -236,7 +275,8 @@ impl From<DocumentError> for ValidatedDocumentError {
 ///
 /// The document carries the program only; the caller supplies the companion type,
 /// layout, interner, and metadata that the program's IDs refer to. Program type,
-/// index and layout IDs are bounded before validation; symbol IDs are bounded
+/// index and layout IDs are bounded before validation; type-wrapper and index cycles
+/// are rejected before validation; symbol IDs are bounded
 /// when the context supplies an interner. Bounds do not prove arena identity.
 ///
 /// # Errors
@@ -258,6 +298,7 @@ pub fn decode_validated<'a>(
     let program = serde::Deserialize::deserialize(Deserializer {
         value: value.clone(),
         dynamic_integer: None,
+        root_struct: None,
         bounds: Some(ReferenceBounds {
             type_count: context.types.type_count(),
             index_count: context.types.index_count(),
@@ -269,6 +310,7 @@ pub fn decode_validated<'a>(
         }),
     })
     .map_err(DocumentError::Codec)?;
+    context::check_arena(context.types.as_table()).map_err(DocumentError::Codec)?;
     crate::ValidatedMir::new(program, context).map_err(ValidatedDocumentError::Validation)
 }
 

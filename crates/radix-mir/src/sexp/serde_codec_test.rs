@@ -603,3 +603,121 @@ fn sexp_codec_rejects_unfinished_map_serialization() {
         );
     }
 }
+
+#[test]
+fn sexp_codec_rejects_reordered_struct_map_keys() {
+    use std::collections::BTreeMap;
+    #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
+    struct Key {
+        a: u32,
+        b: u32,
+    }
+    let duplicate = handroll::sexp::parse("((((a 1) (b 2)) 10) (((b 2) (a +1)) 20))").unwrap();
+    let expected = CodecError {
+        message: "duplicate map key".into(),
+    };
+    assert_eq!(
+        from_sexp::<BTreeMap<Key, u32>>(duplicate).unwrap_err(),
+        expected
+    );
+    let distinct = handroll::sexp::parse("((((a 1) (b 2)) 10) (((b 1) (a 2)) 20))").unwrap();
+    assert_eq!(from_sexp::<BTreeMap<Key, u32>>(distinct).unwrap().len(), 2);
+    // A sequence of pairs is ordered, unlike a struct's field list.
+    let sequence =
+        handroll::sexp::parse(r#"(((("a" 1) ("b" 2)) 10) ((("b" 2) ("a" 1)) 20))"#).unwrap();
+    assert_eq!(
+        from_sexp::<BTreeMap<Vec<(String, u32)>, u32>>(sequence)
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn sexp_codec_rejects_reordered_struct_variant_map_keys() {
+    use std::collections::BTreeMap;
+    #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
+    enum Key {
+        Row { a: u32, b: u32 },
+        Other { a: u32, b: u32 },
+    }
+    let duplicate = handroll::sexp::parse(
+        "(((Row (struct ((a 1) (b 2)))) 10) ((Row (struct ((b 2) (a +1)))) 20))",
+    )
+    .unwrap();
+    let expected = CodecError {
+        message: "duplicate map key".into(),
+    };
+    assert_eq!(
+        from_sexp::<BTreeMap<Key, u32>>(duplicate).unwrap_err(),
+        expected
+    );
+    let distinct = handroll::sexp::parse(
+        "(((Row (struct ((a 1) (b 2)))) 10) ((Other (struct ((b 2) (a 1)))) 20))",
+    )
+    .unwrap();
+    assert_eq!(from_sexp::<BTreeMap<Key, u32>>(distinct).unwrap().len(), 2);
+}
+
+#[test]
+fn sexp_validated_document_rejects_cyclic_context_arenas() {
+    use radix_hir::DefId;
+    use radix_types::{IndexExpr, IndexId, Type};
+    let text = encode_document(&MirProgram::default()).unwrap();
+    let mut types = TypeTable::new();
+    let first = IndexId(types.index_count() as u32);
+    types.intern_index(IndexExpr::Add {
+        lhs: IndexId(first.0 + 1),
+        rhs: first,
+    });
+    types.intern_index(IndexExpr::Affine {
+        base: first,
+        offset: 1,
+    });
+    let result = decode_validated(&text, crate::MirValidationContext::new(&types));
+    assert!(
+        matches!(result, Err(ValidatedDocumentError::Document(DocumentError::Codec(CodecError { message }))) if message == "cyclic index references")
+    );
+
+    let mut types = TypeTable::new();
+    let first = TypeId(types.type_count() as u32);
+    types.intern(Type::Alias(DefId(1), TypeId(first.0 + 1)));
+    types.intern(Type::Alias(DefId(2), first));
+    let result = decode_validated(&text, crate::MirValidationContext::new(&types));
+    assert!(
+        matches!(result, Err(ValidatedDocumentError::Document(DocumentError::Codec(CodecError { message }))) if message == "cyclic type wrapper references")
+    );
+
+    let mut types = TypeTable::new();
+    let leaf = types.intern_index(IndexExpr::Literal(1));
+    types.intern_index(IndexExpr::Add {
+        lhs: leaf,
+        rhs: leaf,
+    });
+    let base = types.intern(Type::Alias(DefId(1), TypeId(0)));
+    types.intern(Type::Alias(DefId(2), base));
+    assert!(decode_validated(&text, crate::MirValidationContext::new(&types)).is_ok());
+}
+
+#[test]
+fn sexp_validated_document_rejects_bad_context_edges() {
+    use radix_types::{IndexExpr, IndexId};
+    let text = encode_document(&MirProgram::default()).unwrap();
+    let mut types = TypeTable::new();
+    types.intern_index(IndexExpr::Tuple(vec![IndexId(9999)]));
+    let result = decode_validated(&text, crate::MirValidationContext::new(&types));
+    assert!(
+        matches!(result, Err(ValidatedDocumentError::Document(DocumentError::Codec(CodecError { message }))) if message.starts_with("index ID 9999 out of range"))
+    );
+    // Envelope errors still take precedence over inspection of the companion arena.
+    let result = decode_validated(
+        "(mir (schema 2) (program))",
+        crate::MirValidationContext::new(&types),
+    );
+    assert!(matches!(
+        result,
+        Err(ValidatedDocumentError::Document(
+            DocumentError::ProgramArity(0)
+        ))
+    ));
+}

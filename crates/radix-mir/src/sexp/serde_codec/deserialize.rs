@@ -12,6 +12,7 @@ pub(super) struct ReferenceBounds {
 
 pub(super) struct Deserializer {
     pub(super) value: Sexp,
+    pub(super) root_struct: Option<std::rc::Rc<std::cell::Cell<u8>>>,
     pub(super) bounds: Option<ReferenceBounds>,
     pub(super) dynamic_integer: Option<std::rc::Rc<std::cell::Cell<bool>>>,
 }
@@ -185,6 +186,7 @@ impl<'de> de::Deserializer<'de> for Deserializer {
         match self.value {
             Sexp::Nil => visitor.visit_none(),
             value => visitor.visit_some(Deserializer {
+                root_struct: self.root_struct,
                 value,
                 bounds: self.bounds,
                 dynamic_integer: self.dynamic_integer.clone(),
@@ -288,6 +290,9 @@ impl<'de> de::Deserializer<'de> for Deserializer {
         fields: &'static [&'static str],
         visitor: V,
     ) -> Result<V::Value, Self::Error> {
+        if let Some(root_struct) = &self.root_struct {
+            root_struct.set(1);
+        }
         let entries = list(self.value)?
             .into_iter()
             .map(|field| match field {
@@ -323,6 +328,7 @@ impl<'de> de::Deserializer<'de> for Deserializer {
     ) -> Result<V::Value, Self::Error> {
         match self.value {
             Sexp::Symbol(variant) => visitor.visit_enum(EnumDeserializer {
+                root_struct: self.root_struct,
                 bounds: self.bounds,
                 dynamic_integer: self.dynamic_integer.clone(),
                 variant: decode_variant(name, variants, variant)?,
@@ -337,6 +343,7 @@ impl<'de> de::Deserializer<'de> for Deserializer {
                     _ => return Err(expected("one enum variant payload")),
                 };
                 visitor.visit_enum(EnumDeserializer {
+                    root_struct: self.root_struct,
                     variant: decode_variant(name, variants, variant)?,
                     content,
                     bounds: self.bounds,
@@ -376,6 +383,7 @@ impl<'de> SeqAccess<'de> for SeqDeserializer {
             .next()
             .map(|value| {
                 seed.deserialize(Deserializer {
+                    root_struct: None,
                     value,
                     bounds: self.bounds,
                     dynamic_integer: self.dynamic_integer.clone(),
@@ -411,6 +419,7 @@ impl<'de> MapAccess<'de> for MapDeserializer {
                     self.value = Some(value);
                     return seed
                         .deserialize(Deserializer {
+                            root_struct: None,
                             value: key,
                             bounds: self.bounds,
                             dynamic_integer: self.dynamic_integer.clone(),
@@ -420,15 +429,18 @@ impl<'de> MapAccess<'de> for MapDeserializer {
                 // `deserialize_any` can distinguish signed and unsigned atoms, unlike
                 // typed integer deserializers. Preserve that distinction for such keys.
                 let dynamic = self.dynamic_integer.clone().unwrap_or_default();
+                let root_struct = std::rc::Rc::new(std::cell::Cell::new(0));
                 let decoded = seed.deserialize(Deserializer {
+                    root_struct: Some(root_struct.clone()),
                     value: key.clone(),
                     bounds: self.bounds,
                     dynamic_integer: Some(dynamic.clone()),
                 })?;
-                if !self
-                    .seen_keys
-                    .insert(KeyFingerprint::new(&key, !dynamic.get(), true))
-                {
+                if !self.seen_keys.insert(if root_struct.get() != 0 {
+                    KeyFingerprint::struct_key(&key, !dynamic.get(), root_struct.get() == 2)
+                } else {
+                    KeyFingerprint::new(&key, !dynamic.get(), true)
+                }) {
                     return Err(CodecError {
                         message: "duplicate map key".into(),
                     });
@@ -448,6 +460,7 @@ impl<'de> MapAccess<'de> for MapDeserializer {
             message: "map value without a key".into(),
         })?;
         seed.deserialize(Deserializer {
+            root_struct: None,
             value,
             bounds: self.bounds,
             dynamic_integer: self.dynamic_integer.clone(),
@@ -472,6 +485,7 @@ fn decode_variant(name: &str, variants: &[&str], variant: String) -> Result<Stri
 }
 
 struct EnumDeserializer {
+    root_struct: Option<std::rc::Rc<std::cell::Cell<u8>>>,
     bounds: Option<ReferenceBounds>,
     dynamic_integer: Option<std::rc::Rc<std::cell::Cell<bool>>>,
     variant: String,
@@ -490,6 +504,7 @@ impl<'de> EnumAccess<'de> for EnumDeserializer {
         Ok((
             variant,
             VariantDeserializer {
+                root_struct: self.root_struct,
                 bounds: self.bounds,
                 dynamic_integer: self.dynamic_integer.clone(),
                 content: self.content,
@@ -499,6 +514,7 @@ impl<'de> EnumAccess<'de> for EnumDeserializer {
 }
 
 struct VariantDeserializer {
+    root_struct: Option<std::rc::Rc<std::cell::Cell<u8>>>,
     bounds: Option<ReferenceBounds>,
     dynamic_integer: Option<std::rc::Rc<std::cell::Cell<bool>>>,
     content: Sexp,
@@ -541,6 +557,7 @@ impl<'de> VariantAccess<'de> for VariantDeserializer {
         seed: T,
     ) -> Result<T::Value, Self::Error> {
         seed.deserialize(Deserializer {
+            root_struct: None,
             value: tagged_content(self.content, "newtype")?,
             bounds: self.bounds,
             dynamic_integer: self.dynamic_integer.clone(),
@@ -564,8 +581,12 @@ impl<'de> VariantAccess<'de> for VariantDeserializer {
         fields: &'static [&'static str],
         visitor: V,
     ) -> Result<V::Value, Self::Error> {
+        if let Some(root_struct) = &self.root_struct {
+            root_struct.set(2);
+        }
         <Deserializer as de::Deserializer>::deserialize_struct(
             Deserializer {
+                root_struct: None,
                 value: tagged_content(self.content, "struct")?,
                 bounds: self.bounds,
                 dynamic_integer: self.dynamic_integer.clone(),
