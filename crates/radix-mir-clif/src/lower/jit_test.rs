@@ -4266,7 +4266,7 @@ fn non_native_out_of_range_stores_reach_the_store_trap() {
             "case {index} must end inside the store trap, stdout: {stdout}"
         );
         let expected = format!(
-            "trap_store value={} unsigned={} suffix={}",
+            "trap_store value={} unsigned={} suffix={} (integer overflow)",
             case.value, case.unsigned, case.suffix
         );
         assert!(

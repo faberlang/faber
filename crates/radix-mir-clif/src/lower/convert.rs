@@ -5273,7 +5273,7 @@ impl FunctionLower<'_, '_> {
         }
         let (converted, failed) = self.float_to_int(conversion, to, value)?;
         if let Some((flag, _)) = failed {
-            self.trap_store_if(flag, converted, site, to.width, None)?;
+            self.trap_store_if(flag, converted, site, to.width, None, true)?;
         }
         Ok(converted)
     }

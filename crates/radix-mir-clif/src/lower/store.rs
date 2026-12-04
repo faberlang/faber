@@ -1684,7 +1684,7 @@ impl FunctionLower<'_, '_> {
                             .icmp(IntCC::SignedGreaterThan, value, high_bound);
                     self.builder.ins().bor(below, above)
                 };
-                self.trap_store_if(outside, value, site, width, ranged_type.as_deref())?;
+                self.trap_store_if(outside, value, site, width, ranged_type.as_deref(), true)?;
                 if wide && width == NumericWidth::U64 && ranged_bounds.is_none() {
                     // The check above proved the value lies in `[0, 2^64)`. A wide destination
                     // keeps the exact carrier; a plain `u64` cell holds the low 64 bits as its
@@ -1810,11 +1810,11 @@ impl FunctionLower<'_, '_> {
                     .icmp(IntCC::SignedGreaterThan, value, high);
                 let outside = self.builder.ins().bor(below, above);
                 let outside = self.builder.ins().bor(empty, outside);
-                self.trap_store_if(outside, value, site, width, Some(&name))?;
+                self.trap_store_if(outside, value, site, width, Some(&name), true)?;
                 Ok(self.narrow(value)?)
             }
             radix_types::IntPolicy::Saturating => {
-                self.trap_store_if(empty, value, site, width, Some(&name))?;
+                self.trap_store_if(empty, value, site, width, Some(&name), false)?;
                 let clamped = self.clamp_signed(value, low, high);
                 if keep_wide && wide {
                     Ok(clamped)
@@ -1823,7 +1823,7 @@ impl FunctionLower<'_, '_> {
                 }
             }
             radix_types::IntPolicy::Wrapping => {
-                self.trap_store_if(empty, value, site, width, Some(&name))?;
+                self.trap_store_if(empty, value, site, width, Some(&name), false)?;
                 let span = self.builder.ins().isub(high, low);
                 let span = self.builder.ins().iadd_imm_s(span, 1);
                 let zero = self.builder.ins().iconst(types::I64, 0);
@@ -1859,6 +1859,7 @@ impl FunctionLower<'_, '_> {
     }
 
     /// Emit contextual store traps with narrow/split-wide value and signedness.
+    #[allow(clippy::too_many_arguments)] // The failure kind distinguishes overflow from an empty range.
     pub(super) fn trap_store_if(
         &mut self,
         flag: Value,
@@ -1866,17 +1867,21 @@ impl FunctionLower<'_, '_> {
         site: &radix_hir::HirStoreSite,
         width: NumericWidth,
         ranged_type: Option<&str>,
+        overflow: bool,
     ) -> Lowered<()> {
         let slot = site
             .slot
             .map(|slot| self.state.input.interner.resolve(slot).to_owned());
         let fallback_width = width.faber_marker();
-        let suffix = radix_mir::store_trap::store_trap_suffix(
+        let mut suffix = radix_mir::store_trap::store_trap_suffix(
             site,
             slot.as_deref(),
             ranged_type.unwrap_or(&fallback_width),
             false,
         );
+        if overflow {
+            suffix.push_str(" (integer overflow)");
+        }
         let trap = self.builder.create_block();
         self.builder.set_cold_block(trap);
         let next = self.builder.create_block();
