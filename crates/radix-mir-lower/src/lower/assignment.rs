@@ -320,7 +320,23 @@ impl FunctionBuilder<'_> {
                     return None;
                 }
                 let mut place = self.lower_projectable_place(object)?;
-                let projection = self.lower_index_projection(&place, object.ty, index, expr.id)?;
+                let mut projection = self.lower_index_projection(&place, object.ty, index, expr.id)?;
+                // List stores use a machine-word index in MIR. Exact integer arithmetic can
+                // produce a wide index; narrow the completed expression with a checked conversion.
+                if object.ty.is_some_and(|ty| {
+                    matches!(self.normalized_type(self.types.peel_access_marker(ty).1), Type::Array(_))
+                }) && let Some(source) = index.ty
+                    && matches!(self.normalized_type(source), Type::SizedNumeric(Primitive::Int, width) if width.is_wide_int())
+                {
+                    if let MirProjection::Index(operand) | MirProjection::ProvenIndex(operand) = &mut projection {
+                        *operand = self.convert_operand_to(
+                            operand.clone(),
+                            MirType::semantic(source),
+                            self.types.primitive(Primitive::Int),
+                            index.span,
+                        );
+                    }
+                }
                 place.projections.push(projection);
                 let ty = expr.ty.map_or(fallback_ty, MirType::semantic);
                 Some((place, ty))

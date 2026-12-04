@@ -76,7 +76,7 @@ pub(super) fn with_lowered_case_mode_and_interner<R>(
         !check_capability || matches!(capability, radix_types::vocabulary::Lowerability::Capable),
         "CLIF capability: {capability:?}"
     );
-    inspect(&lowered.validated, &parsed.interner)
+    inspect(&lowered.validated, &lowered.interner)
 }
 
 fn with_lowered_case_mode<R>(
