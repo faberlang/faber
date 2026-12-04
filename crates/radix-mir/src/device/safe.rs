@@ -271,11 +271,21 @@ fn function_constant_at(args: &[MirOperand], index: usize) -> Option<crate::MirF
 /// means retain the generic runtime-call shape for another intrinsic family.
 fn runtime_call_op_name(intrinsic: &MirIntrinsic) -> String {
     match intrinsic {
-        // The binary tensor lifts have no device form: name the function so the
-        // refusal reads `kernel runtime call tensor hypot`, not the variant Debug.
+        // The math runtime calls are named by their source spelling, not the
+        // variant Debug, so a gap reads `kernel runtime call tensor expm1`,
+        // never `TensorMath(Expm1)`: the operation name must survive to the
+        // source-facing refusal unchanged.
         MirIntrinsic::Collection(MirCollectionOp::TensorMath2(function)) => {
             format!("tensor {}", function.name())
         }
+        MirIntrinsic::Collection(MirCollectionOp::TensorMath(function)) => {
+            format!("tensor {}", function.name())
+        }
+        MirIntrinsic::Collection(MirCollectionOp::ScalarMath(function)) => {
+            format!("scalar {}", function.name())
+        }
+        MirIntrinsic::Collection(MirCollectionOp::Hypot) => "scalar hypot".to_owned(),
+        MirIntrinsic::Collection(MirCollectionOp::Atan2) => "scalar atan2".to_owned(),
         MirIntrinsic::Collection(op) => format!("{op:?}"),
         MirIntrinsic::Convert(_) => "conversio".to_owned(),
         MirIntrinsic::DeviceBlock(_)

@@ -1,10 +1,11 @@
-//! The device safe list refuses the binary tensor lifts by function name, not
+//! The device safe list refuses the math runtime calls by function name, not
 //! the variant Debug: a kernel containing one records a
-//! `kernel runtime call tensor hypot` / `tensor atan2` gap.
+//! `kernel runtime call tensor hypot` / `tensor atan2` / `tensor expm1`
+//! gap, and the scalar lifts name their function the same way.
 
 use super::runtime_call_op_name;
 use crate::{MirCollectionOp, MirIntrinsic};
-use radix_types::MirBinaryMathFunction;
+use radix_types::{MirBinaryMathFunction, MirMathFunction};
 
 #[test]
 fn binary_tensor_lifts_are_refused_by_function_name() {
@@ -21,14 +22,42 @@ fn binary_tensor_lifts_are_refused_by_function_name() {
     }
 }
 
-/// The neighbouring unary lift keeps its variant-Debug naming: the refusal
-/// name change covers only the binary lifts this change introduced.
+/// The unary tensor and scalar lifts name their function too: the operation
+/// name reaches the source-facing refusal, never the variant Debug.
 #[test]
-fn the_unary_tensor_math_lift_keeps_the_variant_debug_name() {
-    assert_eq!(
-        runtime_call_op_name(&MirIntrinsic::Collection(MirCollectionOp::TensorMath(
-            radix_types::MirMathFunction::Sqrt
-        ))),
-        "TensorMath(Sqrt)",
-    );
+fn the_unary_tensor_and_scalar_lifts_name_their_function() {
+    for (function, name) in [
+        (MirMathFunction::Sqrt, "tensor sqrt"),
+        (MirMathFunction::Exp2, "tensor exp2"),
+        (MirMathFunction::Expm1, "tensor expm1"),
+    ] {
+        assert_eq!(
+            runtime_call_op_name(&MirIntrinsic::Collection(MirCollectionOp::TensorMath(
+                function
+            ))),
+            name,
+        );
+    }
+    for (function, name) in [
+        (MirMathFunction::Tanh, "scalar tanh"),
+        (MirMathFunction::Log1p, "scalar log1p"),
+    ] {
+        assert_eq!(
+            runtime_call_op_name(&MirIntrinsic::Collection(MirCollectionOp::ScalarMath(
+                function
+            ))),
+            name,
+        );
+    }
+}
+
+#[test]
+fn binary_scalar_calls_and_unrelated_collection_name() {
+    for (op, name) in [
+        (MirCollectionOp::Hypot, "scalar hypot"),
+        (MirCollectionOp::Atan2, "scalar atan2"),
+        (MirCollectionOp::ArrayAdd, "ArrayAdd"),
+    ] {
+        assert_eq!(runtime_call_op_name(&MirIntrinsic::Collection(op)), name);
+    }
 }

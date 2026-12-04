@@ -59,6 +59,10 @@ main {
     let f64 tiny ← 1.0e-300
     assert tiny.hypot(tiny) ≻ 0.0
 
+    # subnormal legs stay non-zero: no underflow of the intermediate squares
+    let f64 least ← 5.0e-324
+    assert least.hypot(least) ≻ 0.0
+
     let f32 rise ← 3.0
     let f32 run ← 4.0
     assert rise.hypot(run) ≅ 5.0

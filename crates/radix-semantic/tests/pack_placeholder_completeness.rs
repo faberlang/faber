@@ -147,6 +147,38 @@ fn load_pack(locale: &str) -> LocalePack {
     LocalePack::from_toml_path(path).expect("validated reference pack")
 }
 
+/// The elementary-math surface — the ten landed names and the five that
+/// complete it (operator ruling 2026-10-31) — keeps the standard spelling in
+/// every installed pack: no invented Latin, no translation. A pack either
+/// carries an identity row (`canonical == key`, identity aliases only) or,
+/// like the Latin scaffold, carries no row at all and passes the canonical
+/// spelling through unchanged.
+#[test]
+fn elementary_math_names_keep_the_standard_spelling_in_every_pack() {
+    const NAMES: &[&str] = &[
+        "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "exp2",
+        "log2", "expm1", "log1p", "hypot",
+    ];
+    for locale in installed_locale_registry().all_ids() {
+        let pack = load_pack(locale);
+        for name in NAMES {
+            let Some(binding) = pack.intrinsics.get(*name) else {
+                // No row: the canonical spelling passes through unchanged.
+                continue;
+            };
+            assert_eq!(
+                binding.canonical, *name,
+                "{locale} translates the elementary math name `{name}`"
+            );
+            assert!(
+                binding.aliases.iter().all(|alias| alias == name),
+                "{locale} aliases the elementary math name `{name}`: {:?}",
+                binding.aliases
+            );
+        }
+    }
+}
+
 #[test]
 fn reduction_identity_issue_renders_specific_english_message() {
     let pack = load_pack("en");
