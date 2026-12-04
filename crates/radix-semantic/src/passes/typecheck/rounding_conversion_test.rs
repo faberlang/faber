@@ -280,3 +280,18 @@ fn host_kernel_direct_rounding_conversion_is_rejected() {
         }
     }
 }
+
+#[test]
+fn scalar_rounding_corpus_analysis() {
+    let corpus =
+        include_str!("../../../../../corpus/behavior/host-kernel/scalar-rounding/main.fab");
+    let source = corpus.split_once("+++ faber\n").unwrap().1;
+    let source = source.split("\n+++ ").next().unwrap();
+    let mut config = crate::PassConfig::for_target(radix_target::Target::MirClif);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("English locale"),
+    );
+    let result = test_support::analyze_source_with_config(source, config);
+    assert!(result.is_ok(), "{:?}", result.diagnostics);
+}
