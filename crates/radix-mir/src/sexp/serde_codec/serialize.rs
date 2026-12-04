@@ -329,7 +329,7 @@ impl SerializeMap for MapSerializer {
         }
         let mut keys = std::collections::HashSet::new();
         for (key, _) in &self.entries {
-            if !keys.insert(KeyFingerprint::new(key, false, false)) {
+            if !keys.insert(KeyFingerprint::wire_key(key)) {
                 return Err(CodecError {
                     message: "duplicate map key".into(),
                 });

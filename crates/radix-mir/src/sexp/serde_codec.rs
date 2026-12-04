@@ -19,9 +19,46 @@ mod serialize;
 use deserialize::{Deserializer, ReferenceBounds};
 use serialize::Serializer;
 
-// Fingerprints catch identical wire keys and common decoded atom aliases. They
-// cannot model arbitrary custom Deserialize/Eq implementations or field-order
-// equivalence in nested structures, so they are not a general decoded-key uniqueness proof.
+// Integer atoms reached through `deserialize_any` keep the wire's signedness
+// distinction, while typed integer atoms accept either spelling of one value.
+// Track the atoms themselves, as child-index paths from the key root, because a
+// composite key can mix both kinds. Struct field lists are tracked too, at any
+// depth, so their wire order never changes a key's fingerprint.
+#[derive(Default)]
+pub(super) struct KeyTracking {
+    dynamic_integers: std::cell::RefCell<std::collections::BTreeSet<Vec<usize>>>,
+    structs: std::cell::RefCell<std::collections::BTreeSet<Vec<usize>>>,
+}
+
+impl KeyTracking {
+    pub(super) fn record_dynamic_integer(&self, path: &[usize]) {
+        self.dynamic_integers.borrow_mut().insert(path.to_vec());
+    }
+
+    pub(super) fn record_struct(&self, path: &[usize]) {
+        self.structs.borrow_mut().insert(path.to_vec());
+    }
+
+    fn is_dynamic_integer(&self, path: &[usize]) -> bool {
+        self.dynamic_integers.borrow().contains(path)
+    }
+
+    fn is_struct(&self, path: &[usize]) -> bool {
+        self.structs.borrow().contains(path)
+    }
+}
+
+fn child_path(path: &[usize], index: usize) -> Vec<usize> {
+    let mut next = Vec::with_capacity(path.len() + 1);
+    next.extend_from_slice(path);
+    next.push(index);
+    next
+}
+
+// Fingerprints catch identical wire keys and common decoded atom aliases, and
+// sort struct field lists at every depth. They cannot model arbitrary custom
+// Deserialize/Eq implementations, so they are not a general decoded-key
+// uniqueness proof.
 #[derive(Hash, PartialEq, Eq, PartialOrd, Ord)]
 enum KeyFingerprint {
     List(Vec<Self>),
@@ -37,8 +74,13 @@ enum KeyFingerprint {
 }
 
 impl KeyFingerprint {
-    fn map_key(value: &Sexp, normalize_integers: bool) -> Self {
-        let mut entries = match Self::new(value, normalize_integers, true) {
+    // Serialized keys carry no decode context, so no atom is dynamic.
+    fn wire_key(value: &Sexp) -> Self {
+        Self::new(value, None, &[], false)
+    }
+
+    fn map_key(value: &Sexp, tracking: &KeyTracking, prefix: &[usize]) -> Self {
+        let mut entries = match Self::new(value, Some(tracking), prefix, true) {
             Self::List(entries) => entries,
             other => return other,
         };
@@ -46,57 +88,100 @@ impl KeyFingerprint {
         Self::List(entries)
     }
 
-    fn struct_key(value: &Sexp, normalize_integers: bool, variant: bool) -> Self {
-        let mut normalized = value.clone();
-        let fields = if variant {
-            match &mut normalized {
-                Sexp::List(outer) => match outer.get_mut(1) {
-                    Some(Sexp::List(tagged)) => match tagged.get_mut(1) {
-                        Some(Sexp::List(fields)) => Some(fields),
-                        _ => None,
-                    },
-                    _ => None,
-                },
-                _ => None,
+    fn struct_key(value: &Sexp, tracking: &KeyTracking, prefix: &[usize], variant: bool) -> Self {
+        if variant {
+            if let Some((name, tag, fields)) = Self::variant_struct_parts(value) {
+                return Self::List(vec![
+                    Self::new(name, Some(tracking), &child_path(prefix, 0), true),
+                    Self::List(vec![
+                        Self::new(
+                            tag,
+                            Some(tracking),
+                            &child_path(&child_path(prefix, 1), 0),
+                            true,
+                        ),
+                        Self::sorted_fields(
+                            fields,
+                            tracking,
+                            &child_path(&child_path(prefix, 1), 1),
+                        ),
+                    ]),
+                ]);
             }
-        } else {
-            match &mut normalized {
-                Sexp::List(fields) => Some(fields),
-                _ => None,
-            }
-        };
-        let Some(fields) = fields else {
-            return Self::new(value, normalize_integers, true);
-        };
-        fields.sort_by(|a, b| {
-            fn name(field: &Sexp) -> &str {
-                match field {
-                    Sexp::List(parts) => match parts.first() {
-                        Some(Sexp::Symbol(name)) => name.as_str(),
-                        _ => "",
-                    },
-                    _ => "",
-                }
-            }
-            name(a).cmp(name(b))
-        });
-        Self::new(&normalized, normalize_integers, true)
+        } else if let Sexp::List(fields) = value {
+            return Self::sorted_fields(fields, tracking, prefix);
+        }
+        Self::new(value, Some(tracking), prefix, true)
     }
 
-    fn new(value: &Sexp, normalize_integers: bool, decoding: bool) -> Self {
+    // `(Variant (struct ((name value) ...)))`: the variant name, content tag, and fields.
+    fn variant_struct_parts(value: &Sexp) -> Option<(&Sexp, &Sexp, &[Sexp])> {
+        let Sexp::List(outer) = value else {
+            return None;
+        };
+        let [name, Sexp::List(tagged)] = outer.as_slice() else {
+            return None;
+        };
+        let [tag, Sexp::List(fields)] = tagged.as_slice() else {
+            return None;
+        };
+        Some((name, tag, fields))
+    }
+
+    fn sorted_fields(fields: &[Sexp], tracking: &KeyTracking, prefix: &[usize]) -> Self {
+        let mut entries = fields
+            .iter()
+            .enumerate()
+            .map(|(index, field)| {
+                let path = child_path(prefix, index);
+                (
+                    Self::field_name(field),
+                    Self::new(field, Some(tracking), &path, true),
+                )
+            })
+            .collect::<Vec<_>>();
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        Self::List(entries.into_iter().map(|(_, entry)| entry).collect())
+    }
+
+    fn field_name(field: &Sexp) -> String {
+        match field {
+            Sexp::List(parts) => match parts.first() {
+                Some(Sexp::Symbol(name)) => name.clone(),
+                _ => String::new(),
+            },
+            _ => String::new(),
+        }
+    }
+
+    // `tracking` is absent outside decoding, where no atom is normalized.
+    fn new(value: &Sexp, tracking: Option<&KeyTracking>, path: &[usize], decoding: bool) -> Self {
         match value {
-            Sexp::List(items) => Self::List(
-                items
+            Sexp::List(items) => {
+                let mut entries = items
                     .iter()
-                    .map(|item| Self::new(item, normalize_integers, decoding))
-                    .collect(),
-            ),
+                    .enumerate()
+                    .map(|(index, item)| {
+                        (
+                            Self::field_name(item),
+                            Self::new(item, tracking, &child_path(path, index), decoding),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                if tracking.is_some_and(|tracking| tracking.is_struct(path)) {
+                    entries.sort_by(|a, b| a.0.cmp(&b.0));
+                }
+                Self::List(entries.into_iter().map(|(_, entry)| entry).collect())
+            }
             Sexp::Symbol(value) if decoding => Self::String(value.clone()),
             Sexp::Symbol(value) => Self::Symbol(value.clone()),
             Sexp::Str(value) => Self::String(value.clone()),
             Sexp::Int(value) => Self::Integer(*value),
-            Sexp::Uint(value) if normalize_integers => Self::Integer(i128::from(*value)),
-            Sexp::Uint(value) => Self::Unsigned(*value),
+            Sexp::Uint(value) => match tracking {
+                Some(tracking) if tracking.is_dynamic_integer(path) => Self::Unsigned(*value),
+                Some(_) => Self::Integer(i128::from(*value)),
+                None => Self::Unsigned(*value),
+            },
             Sexp::Float(value) => Self::Float(value.to_bits()),
             Sexp::Bool(value) => Self::Bool(*value),
             Sexp::ShortBool(value) if decoding => Self::Bool(*value),
@@ -191,6 +276,7 @@ pub fn from_sexp<T: DeserializeOwned>(value: Sexp) -> Result<T, CodecError> {
         bounds: None,
         dynamic_integer: None,
         root_struct: None,
+        path: Vec::new(),
     })
 }
 
@@ -322,6 +408,7 @@ pub fn decode_validated<'a>(
         dynamic_integer: None,
         root_struct: None,
         bounds: Some(bounds),
+        path: Vec::new(),
     })
     .map_err(DocumentError::Codec)?;
     context::check_arena(context.types.as_table(), bounds).map_err(DocumentError::Codec)?;

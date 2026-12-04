@@ -41,6 +41,7 @@ pub(super) fn check_arena(
         bounds: Some(bounds),
         dynamic_integer: None,
         root_struct: None,
+        path: Vec::new(),
     })?;
     Ok(())
 }
@@ -103,6 +104,7 @@ pub(super) fn check_metadata(
             bounds: Some(bounds),
             dynamic_integer: None,
             root_struct: None,
+            path: Vec::new(),
         })?;
         Ok(())
     }

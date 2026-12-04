@@ -1,4 +1,4 @@
-use super::{CodecError, KeyFingerprint, wire_variant};
+use super::{CodecError, KeyFingerprint, KeyTracking, wire_variant};
 use handroll::sexp::Sexp;
 use serde::de::{self, EnumAccess, IntoDeserializer, MapAccess, SeqAccess, VariantAccess, Visitor};
 
@@ -14,7 +14,19 @@ pub(super) struct Deserializer {
     pub(super) value: Sexp,
     pub(super) root_struct: Option<std::rc::Rc<std::cell::Cell<u8>>>,
     pub(super) bounds: Option<ReferenceBounds>,
-    pub(super) dynamic_integer: Option<std::rc::Rc<std::cell::Cell<bool>>>,
+    pub(super) dynamic_integer: Option<std::rc::Rc<KeyTracking>>,
+    // Child-index path of this node from the key root whose integers are tracked.
+    pub(super) path: Vec<usize>,
+}
+
+fn child_path(path: &[usize], index: usize, tracked: bool) -> Vec<usize> {
+    if !tracked {
+        return Vec::new();
+    }
+    let mut next = Vec::with_capacity(path.len() + 1);
+    next.extend_from_slice(path);
+    next.push(index);
+    next
 }
 
 fn expected(kind: &str) -> CodecError {
@@ -61,9 +73,9 @@ impl<'de> de::Deserializer<'de> for Deserializer {
     type Error = CodecError;
 
     fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        if matches!(&self.value, Sexp::Int(_) | Sexp::Uint(_)) {
-            if let Some(dynamic) = &self.dynamic_integer {
-                dynamic.set(true);
+        if let Some(dynamic) = &self.dynamic_integer {
+            if matches!(&self.value, Sexp::Int(_) | Sexp::Uint(_)) {
+                dynamic.record_dynamic_integer(&self.path);
             }
         }
         match self.value {
@@ -78,6 +90,8 @@ impl<'de> de::Deserializer<'de> for Deserializer {
             Sexp::List(items) => visitor.visit_seq(SeqDeserializer {
                 bounds: self.bounds,
                 dynamic_integer: self.dynamic_integer.clone(),
+                path: self.path,
+                next_index: 0,
                 items: items.into_iter(),
             }),
         }
@@ -196,6 +210,7 @@ impl<'de> de::Deserializer<'de> for Deserializer {
                 value,
                 bounds: self.bounds,
                 dynamic_integer: self.dynamic_integer.clone(),
+                path: self.path,
             }),
         }
     }
@@ -251,6 +266,8 @@ impl<'de> de::Deserializer<'de> for Deserializer {
         visitor.visit_seq(SeqDeserializer {
             bounds: self.bounds,
             dynamic_integer: self.dynamic_integer.clone(),
+            path: self.path,
+            next_index: 0,
             items: list(self.value)?.into_iter(),
         })
     }
@@ -281,6 +298,9 @@ impl<'de> de::Deserializer<'de> for Deserializer {
             dynamic_integer: self.dynamic_integer.clone(),
             reject_duplicate_keys: true,
             seen_keys: std::collections::HashSet::new(),
+            path: self.path,
+            next_index: 0,
+            value_path: Vec::new(),
             entries: list(self.value)?
                 .into_iter()
                 .map(|entry| match entry {
@@ -305,6 +325,9 @@ impl<'de> de::Deserializer<'de> for Deserializer {
         if let Some(root_struct) = &self.root_struct {
             root_struct.set(1);
         }
+        if let Some(tracking) = &self.dynamic_integer {
+            tracking.record_struct(&self.path);
+        }
         let entries = list(self.value)?
             .into_iter()
             .map(|field| match field {
@@ -327,6 +350,9 @@ impl<'de> de::Deserializer<'de> for Deserializer {
             dynamic_integer: self.dynamic_integer.clone(),
             reject_duplicate_keys: false,
             seen_keys: std::collections::HashSet::new(),
+            path: self.path,
+            next_index: 0,
+            value_path: Vec::new(),
             entries: entries.into_iter(),
             value: None,
         })
@@ -338,11 +364,13 @@ impl<'de> de::Deserializer<'de> for Deserializer {
         variants: &'static [&'static str],
         visitor: V,
     ) -> Result<V::Value, Self::Error> {
+        let tracked = self.dynamic_integer.is_some();
         match self.value {
             Sexp::Symbol(variant) => visitor.visit_enum(EnumDeserializer {
                 root_struct: self.root_struct,
                 bounds: self.bounds,
                 dynamic_integer: self.dynamic_integer.clone(),
+                path: self.path,
                 variant: decode_variant(name, variants, variant)?,
                 content: Sexp::Nil,
             }),
@@ -360,6 +388,7 @@ impl<'de> de::Deserializer<'de> for Deserializer {
                     content,
                     bounds: self.bounds,
                     dynamic_integer: self.dynamic_integer.clone(),
+                    path: child_path(&self.path, 1, tracked),
                 })
             }
             _ => Err(expected("enum variant")),
@@ -380,7 +409,9 @@ impl<'de> de::Deserializer<'de> for Deserializer {
 
 struct SeqDeserializer {
     bounds: Option<ReferenceBounds>,
-    dynamic_integer: Option<std::rc::Rc<std::cell::Cell<bool>>>,
+    dynamic_integer: Option<std::rc::Rc<KeyTracking>>,
+    path: Vec<usize>,
+    next_index: usize,
     items: std::vec::IntoIter<Sexp>,
 }
 
@@ -391,6 +422,9 @@ impl<'de> SeqAccess<'de> for SeqDeserializer {
         &mut self,
         seed: T,
     ) -> Result<Option<T::Value>, Self::Error> {
+        let index = self.next_index;
+        self.next_index += 1;
+        let tracked = self.dynamic_integer.is_some();
         self.items
             .next()
             .map(|value| {
@@ -399,6 +433,7 @@ impl<'de> SeqAccess<'de> for SeqDeserializer {
                     value,
                     bounds: self.bounds,
                     dynamic_integer: self.dynamic_integer.clone(),
+                    path: child_path(&self.path, index, tracked),
                 })
             })
             .transpose()
@@ -411,9 +446,12 @@ impl<'de> SeqAccess<'de> for SeqDeserializer {
 
 struct MapDeserializer {
     bounds: Option<ReferenceBounds>,
-    dynamic_integer: Option<std::rc::Rc<std::cell::Cell<bool>>>,
+    dynamic_integer: Option<std::rc::Rc<KeyTracking>>,
     reject_duplicate_keys: bool,
     seen_keys: std::collections::HashSet<KeyFingerprint>,
+    path: Vec<usize>,
+    next_index: usize,
+    value_path: Vec<usize>,
     entries: std::vec::IntoIter<(Sexp, Sexp)>,
     value: Option<Sexp>,
 }
@@ -427,6 +465,11 @@ impl<'de> MapAccess<'de> for MapDeserializer {
     ) -> Result<Option<K::Value>, Self::Error> {
         match self.entries.next() {
             Some((key, value)) => {
+                let tracked = self.dynamic_integer.is_some();
+                let entry = child_path(&self.path, self.next_index, tracked);
+                self.next_index += 1;
+                let key_path = child_path(&entry, 0, tracked);
+                self.value_path = child_path(&entry, 1, tracked);
                 if !self.reject_duplicate_keys {
                     self.value = Some(value);
                     return seed
@@ -435,32 +478,43 @@ impl<'de> MapAccess<'de> for MapDeserializer {
                             value: key,
                             bounds: self.bounds,
                             dynamic_integer: self.dynamic_integer.clone(),
+                            path: key_path,
                         })
                         .map(Some);
                 }
                 // `deserialize_any` can distinguish signed and unsigned atoms, unlike
-                // typed integer deserializers. Preserve that distinction for such keys.
-                let dynamic = self.dynamic_integer.clone().unwrap_or_default();
+                // typed integer deserializers. Preserve that distinction for the atoms
+                // themselves, so a typed integer in the same key still folds its spellings.
+                let (dynamic, prefix) = match &self.dynamic_integer {
+                    Some(dynamic) => (dynamic.clone(), key_path),
+                    None => (std::rc::Rc::new(KeyTracking::default()), Vec::new()),
+                };
                 let root_struct = std::rc::Rc::new(std::cell::Cell::new(0));
                 let decoded = seed.deserialize(Deserializer {
                     root_struct: Some(root_struct.clone()),
                     value: key.clone(),
                     bounds: self.bounds,
                     dynamic_integer: Some(dynamic.clone()),
+                    path: prefix.clone(),
                 })?;
                 if !self.seen_keys.insert(match root_struct.get() {
                     3 => KeyFingerprint::UnitStruct,
                     6 => KeyFingerprint::Float(u64::from((float_value(&key)? as f32).to_bits())),
                     7 => KeyFingerprint::Float(float_value(&key)?.to_bits()),
-                    5 => KeyFingerprint::map_key(&key, !dynamic.get()),
+                    5 => KeyFingerprint::map_key(&key, &dynamic, &prefix),
                     4 => match &key {
-                        Sexp::List(items) => KeyFingerprint::new(&items[0], !dynamic.get(), true),
-                        _ => KeyFingerprint::new(&key, !dynamic.get(), true),
+                        Sexp::List(items) => KeyFingerprint::new(
+                            &items[0],
+                            Some(&dynamic),
+                            &child_path(&prefix, 0, true),
+                            true,
+                        ),
+                        _ => KeyFingerprint::new(&key, Some(&dynamic), &prefix, true),
                     },
                     1 | 2 => {
-                        KeyFingerprint::struct_key(&key, !dynamic.get(), root_struct.get() == 2)
+                        KeyFingerprint::struct_key(&key, &dynamic, &prefix, root_struct.get() == 2)
                     }
-                    _ => KeyFingerprint::new(&key, !dynamic.get(), true),
+                    _ => KeyFingerprint::new(&key, Some(&dynamic), &prefix, true),
                 }) {
                     return Err(CodecError {
                         message: "duplicate map key".into(),
@@ -485,6 +539,7 @@ impl<'de> MapAccess<'de> for MapDeserializer {
             value,
             bounds: self.bounds,
             dynamic_integer: self.dynamic_integer.clone(),
+            path: std::mem::take(&mut self.value_path),
         })
     }
 
@@ -508,7 +563,8 @@ fn decode_variant(name: &str, variants: &[&str], variant: String) -> Result<Stri
 struct EnumDeserializer {
     root_struct: Option<std::rc::Rc<std::cell::Cell<u8>>>,
     bounds: Option<ReferenceBounds>,
-    dynamic_integer: Option<std::rc::Rc<std::cell::Cell<bool>>>,
+    dynamic_integer: Option<std::rc::Rc<KeyTracking>>,
+    path: Vec<usize>,
     variant: String,
     content: Sexp,
 }
@@ -528,6 +584,7 @@ impl<'de> EnumAccess<'de> for EnumDeserializer {
                 root_struct: self.root_struct,
                 bounds: self.bounds,
                 dynamic_integer: self.dynamic_integer.clone(),
+                path: self.path,
                 content: self.content,
             },
         ))
@@ -537,7 +594,9 @@ impl<'de> EnumAccess<'de> for EnumDeserializer {
 struct VariantDeserializer {
     root_struct: Option<std::rc::Rc<std::cell::Cell<u8>>>,
     bounds: Option<ReferenceBounds>,
-    dynamic_integer: Option<std::rc::Rc<std::cell::Cell<bool>>>,
+    dynamic_integer: Option<std::rc::Rc<KeyTracking>>,
+    // Child-index path of the variant content from the key root.
+    path: Vec<usize>,
     content: Sexp,
 }
 
@@ -580,11 +639,14 @@ impl<'de> VariantAccess<'de> for VariantDeserializer {
         self,
         seed: T,
     ) -> Result<T::Value, Self::Error> {
+        let tracked = self.dynamic_integer.is_some();
+        let path = child_path(&self.path, 1, tracked);
         seed.deserialize(Deserializer {
             root_struct: None,
             value: tagged_content(self.content, "newtype")?,
             bounds: self.bounds,
             dynamic_integer: self.dynamic_integer.clone(),
+            path,
         })
     }
 
@@ -596,6 +658,8 @@ impl<'de> VariantAccess<'de> for VariantDeserializer {
         visitor.visit_seq(SeqDeserializer {
             bounds: self.bounds,
             dynamic_integer: self.dynamic_integer.clone(),
+            path: self.path,
+            next_index: 1,
             items: tagged_items(self.content, "tuple")?.into_iter(),
         })
     }
@@ -608,12 +672,15 @@ impl<'de> VariantAccess<'de> for VariantDeserializer {
         if let Some(root_struct) = &self.root_struct {
             root_struct.set(2);
         }
+        let tracked = self.dynamic_integer.is_some();
+        let path = child_path(&self.path, 1, tracked);
         <Deserializer as de::Deserializer>::deserialize_struct(
             Deserializer {
                 root_struct: None,
                 value: tagged_content(self.content, "struct")?,
                 bounds: self.bounds,
                 dynamic_integer: self.dynamic_integer.clone(),
+                path,
             },
             "",
             fields,

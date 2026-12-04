@@ -1005,3 +1005,100 @@ fn sexp_validated_document_checks_context_metadata_references() {
         matches!(decode_validated(&text, bad), Err(ValidatedDocumentError::Document(DocumentError::Codec(CodecError { message }))) if message == "symbol ID 99 out of range (symbol count 1)")
     );
 }
+
+#[test]
+fn sexp_codec_rejects_typed_integer_aliases_in_mixed_keys() {
+    use serde::de::Visitor;
+    use std::collections::BTreeMap;
+
+    // `deserialize_any` keeps the wire's signedness, so these decode distinctly.
+    #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+    enum Dynamic {
+        Signed(i128),
+        Unsigned(u64),
+    }
+    impl<'de> serde::Deserialize<'de> for Dynamic {
+        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            struct DynamicVisitor;
+            impl<'de> Visitor<'de> for DynamicVisitor {
+                type Value = Dynamic;
+                fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    f.write_str("an integer")
+                }
+                fn visit_i128<E: serde::de::Error>(self, value: i128) -> Result<Dynamic, E> {
+                    Ok(Dynamic::Signed(value))
+                }
+                fn visit_u64<E: serde::de::Error>(self, value: u64) -> Result<Dynamic, E> {
+                    Ok(Dynamic::Unsigned(value))
+                }
+            }
+            deserializer.deserialize_any(DynamicVisitor)
+        }
+    }
+    fn duplicate<T: serde::de::DeserializeOwned + Ord + std::fmt::Debug>(input: &str) {
+        let node = handroll::sexp::parse(input).unwrap();
+        assert_eq!(
+            from_sexp::<BTreeMap<T, u32>>(node).unwrap_err(),
+            CodecError {
+                message: "duplicate map key".into()
+            },
+            "{input}"
+        );
+    }
+    fn two_entries<T: serde::de::DeserializeOwned + Ord + std::fmt::Debug>(input: &str) {
+        let node = handroll::sexp::parse(input).unwrap();
+        assert_eq!(
+            from_sexp::<BTreeMap<T, u32>>(node).unwrap().len(),
+            2,
+            "{input}"
+        );
+    }
+
+    // A typed integer still folds its signed and unsigned spellings when a
+    // dynamic integer elsewhere in the same key disables key-wide normalization.
+    #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
+    struct StructKey {
+        dynamic: Dynamic,
+        typed: u32,
+    }
+    duplicate::<StructKey>("((((dynamic +1) (typed +2)) 10) (((typed 2) (dynamic +1)) 20))");
+    two_entries::<StructKey>("((((dynamic +1) (typed +2)) 10) (((dynamic 1) (typed 2)) 20))");
+
+    duplicate::<(Dynamic, u32)>("(((+1 2) 10) ((+1 +2) 20))");
+    two_entries::<(Dynamic, u32)>("(((+1 2) 10) ((1 +2) 20))");
+
+    #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
+    enum VariantKey {
+        Row { dynamic: Dynamic, typed: u32 },
+    }
+    duplicate::<VariantKey>(
+        "(((Row (struct ((dynamic +1) (typed +2)))) 10) ((Row (struct ((typed 2) (dynamic +1)))) 20))",
+    );
+    two_entries::<VariantKey>(
+        "(((Row (struct ((dynamic +1) (typed +2)))) 10) ((Row (struct ((dynamic 1) (typed 2)))) 20))",
+    );
+
+    // A nested map key keeps its own dynamic keys distinct while a typed value
+    // in the same nested entry still folds its spellings.
+    duplicate::<BTreeMap<Dynamic, u32>>("((((+1 10)) 100) (((+1 +10)) 200))");
+    two_entries::<BTreeMap<Dynamic, u32>>("((((1 10)) 100) (((+1 10)) 200))");
+
+    // Struct field order is normalized at nested depths too, while an outer
+    // dynamic integer still keeps its signedness.
+    #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
+    struct Inner {
+        a: u32,
+        b: u32,
+    }
+    #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
+    struct NestedKey {
+        dynamic: Dynamic,
+        inner: Inner,
+    }
+    duplicate::<NestedKey>(
+        "((((dynamic +1) (inner ((a 1) (b 2)))) 10) (((inner ((b +2) (a 1))) (dynamic +1)) 20))",
+    );
+    two_entries::<NestedKey>(
+        "((((dynamic +1) (inner ((a 1) (b 2)))) 10) (((inner ((b 3) (a 1))) (dynamic +1)) 20))",
+    );
+}
