@@ -262,7 +262,7 @@ impl FunctionBuilder<'_> {
         // type distinguishes the `Index` collection call from a byte-carrier read in the runner.
         if self.is_list_window(object, index) {
             let receiver = self.lower_expr_value(object)?;
-            let range = self.lower_window_range(index)?;
+            let range = self.lower_window_range(index, false)?;
             let ty = self.expr_ty(expr)?;
             return Some(self.runtime_call_value(
                 MirIntrinsic::Collection(MirCollectionOp::Index),
@@ -396,8 +396,16 @@ impl FunctionBuilder<'_> {
                     | Type::BoundedBytes { .. }
             )
         });
+        let text_window = base_ty.is_some_and(|ty| {
+            matches!(
+                self.normalized_type(self.types.peel_access_marker(ty).1),
+                Type::Primitive(Primitive::String | Primitive::Ascii)
+                    | Type::BoundedString { .. }
+                    | Type::BoundedAscii { .. }
+            )
+        });
         let operand = if window {
-            self.lower_window_range(index)?
+            self.lower_window_range(index, text_window)?
         } else {
             self.lower_expr_value(index)?
         };
@@ -405,7 +413,7 @@ impl FunctionBuilder<'_> {
     }
 
     /// Window endpoints cross the runtime's signed index boundary individually.
-    fn lower_window_range(&mut self, index: &HirExpression) -> Option<MirOperand> {
+    fn lower_window_range(&mut self, index: &HirExpression, text_window: bool) -> Option<MirOperand> {
         let HirExpressionKind::Range { start, end, step: None, kind, .. } = &index.kind else {
             return self.lower_expr_value(index);
         };
@@ -413,7 +421,8 @@ impl FunctionBuilder<'_> {
         let Type::Range(bound, step) = self.normalized_type(index.ty?) else {
             return self.lower_expr_value(index);
         };
-        if self.types.is_assignable(*bound, integer) {
+        let already_integer = self.types.is_assignable(*bound, integer);
+        if already_integer && !text_window {
             return self.lower_expr_value(index);
         }
         let range_ty = self.types.find_equal(&Type::Range(integer, *step))?;
@@ -421,8 +430,17 @@ impl FunctionBuilder<'_> {
         for endpoint in [start.as_ref(), end.as_ref()] {
             let source = self.expr_ty(endpoint)?;
             let value = self.lower_expr_value(endpoint)?;
-            let value = self.convert_operand_to(value, source, integer, endpoint.span);
+            let value = if text_window && self.types.equals(source.semantic_id(), integer) {
+                value
+            } else {
+                self.convert_operand_to(value, source, integer, endpoint.span)
+            };
             fields.push(MirAggregateItem::Operand(value));
+        }
+        // A bracket window is checked against its receiver, not as a standalone
+        // monotonic interval. A unit stride preserves the endpoints until that check.
+        if text_window {
+            fields.push(MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(1))));
         }
         Some(self.construct_temp(
             MirAggregateKind::Interval { inclusive: matches!(kind, HirRangeKind::Inclusive) },

@@ -357,3 +357,47 @@ fn window_host_bare_range_lowers_through_analysis() {
         }), "bare range must lower to TensorSliceNd");
     });
 }
+
+#[test]
+fn text_window_ranges_reach_clif_with_unit_stride() {
+    for case in [
+        include_str!("../../../../corpus/behavior/text-slice/text-slice-inverted-bounds-dies/main.fab"),
+        include_str!("../../../../corpus/behavior/text-slice/text-slice-inclusive-inverted-bounds-dies/main.fab"),
+        include_str!("../../../../corpus/behavior/text-slice/text-slice-empty-at-end-prints-empty-line/main.fab"),
+        include_str!("../../../../corpus/behavior/text-range-trap/inclusive-max-end-dies/main.fab"),
+        include_str!("../../../../corpus/behavior/text-range-trap/inclusive-negative-i32-end-dies/main.fab"),
+    ] {
+        with_lowered_case(case_body(case), "en", true, |program, _| {
+            let windows = program.functions.iter().flat_map(|f| &f.blocks).flat_map(|b| &b.statements)
+                .filter(|statement| matches!(&statement.kind,
+                    MirStatementKind::Construct { aggregate: MirAggregate {
+                        kind: MirAggregateKind::Interval { .. },
+                        fields: MirAggregateFields::Ordered(items), ..
+                    }, .. } if matches!(items.as_slice(), [_, _, MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(1)))])))
+                .count();
+            assert_eq!(windows, 1, "text bracket must defer bounds validation to the receiver");
+        });
+    }
+}
+
+#[test]
+fn standalone_interval_keeps_monotonic_bounds_guard() {
+    let case =
+        include_str!("../../../../corpus/behavior/interval-edges/reversed-bounds-are-refused-at-run-time/main.fab");
+    with_lowered_case(case_body(case), "en", true, |program, _| {
+        let intervals = program
+            .functions
+            .iter()
+            .flat_map(|f| &f.blocks)
+            .flat_map(|b| &b.statements)
+            .filter(|statement| {
+                matches!(&statement.kind,
+                MirStatementKind::Construct { aggregate: MirAggregate {
+                    kind: MirAggregateKind::Interval { .. },
+                    fields: MirAggregateFields::Ordered(items), ..
+                }, .. } if items.len() == 2)
+            })
+            .count();
+        assert_eq!(intervals, 1, "standalone interval retains the unstepped guard");
+    });
+}
