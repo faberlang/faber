@@ -18,5 +18,5 @@ check_only = true
 
 +++ faber
 fn total(tensor<int, [4]> a) → int {
-    return reduce via sum from a with 0 … 4 let x with y { return x + y }
+    return reduce via sum from a with exclusive 4 let x with y { return x + y }
 }

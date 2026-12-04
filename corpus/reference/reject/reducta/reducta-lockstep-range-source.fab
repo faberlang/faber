@@ -1,0 +1,22 @@
++++ toml
+embed = true
+term = "reducta"
+kind = "reject"
+grammar = ["reducta_expr", "reducta_op", "reducta_source", "reducta_body"]
+category = "reduction"
+summary = "A range-primary lockstep reduction with a rank-two tensor extra is refused at target qualification."
+syntax = "reduce via sum exclusive 4 with <tensor> let x with y { return x + y }"
+related = ["reducta", "cum", "sit"]
+locale = "en"
+diagnostics = ["E0734"]
+
+[build]
+target = "clif"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn total(tensor<int, [2, 2]> a) → int {
+    return reduce via sum exclusive 4 with a let x with y { return x + y }
+}

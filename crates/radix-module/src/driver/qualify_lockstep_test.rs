@@ -1047,3 +1047,56 @@ fn clif_qualify_lockstep_refuses_optional_tensor_cells() {
         qualify_for_target(&mut unit, &cfg, "optional.fab", source).expect_err("optional cells remain refused");
     assert_eq!(errors[0].diagnostic_id, Some(DiagnosticId::ReductionLockstepUnsupported));
 }
+
+#[test]
+fn clif_lockstep_reject_corpus_diagnostics() {
+    let cases = [
+        (
+            include_str!("../../../../corpus/reference/reject/reducta/reducta-lockstep-filum-refused.fab"),
+            true,
+            DiagnosticId::ReductionLockstepLaneRefused,
+        ),
+        (
+            include_str!("../../../../corpus/reference/reject/reducta/reducta-lockstep-group-refused.fab"),
+            true,
+            DiagnosticId::ReductionLockstepGroupRefused,
+        ),
+        (
+            include_str!("../../../../corpus/reference/reject/reducta/reducta-lockstep-runtime-extent.fab"),
+            true,
+            DiagnosticId::ReductionLockstepShapeUnproven,
+        ),
+        (
+            include_str!("../../../../corpus/reference/reject/reducta/reducta-lockstep-shape-mismatch.fab"),
+            true,
+            DiagnosticId::ReductionLockstepShapeUnproven,
+        ),
+        (
+            include_str!("../../../../corpus/reference/reject/reducta/reducta-lockstep-unsupported.fab"),
+            false,
+            DiagnosticId::ReductionLockstepUnsupported,
+        ),
+        (
+            include_str!("../../../../corpus/reference/reject/reducta/reducta-lockstep-range-source.fab"),
+            false,
+            DiagnosticId::ReductionLockstepUnsupported,
+        ),
+    ];
+    for (case, latin, expected) in cases {
+        let source = case.split_once("+++ faber\n").unwrap().1;
+        let cfg = Config::default()
+            .with_dev_locale_root()
+            .with_target(Target::MirClif);
+        let cfg = if latin { cfg.with_latin_locale() } else { cfg };
+        let errors = match analyze_source(&Session::new(cfg.clone()), "case.fab", source, AnalyzeRequest::default()) {
+            Err(errors) => errors,
+            Ok(mut unit) => qualify_for_target(&mut unit, &cfg, "case.fab", source).expect_err("must refuse"),
+        };
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.diagnostic_id == Some(expected)),
+            "expected {expected:?}: {errors:?}"
+        );
+    }
+}
