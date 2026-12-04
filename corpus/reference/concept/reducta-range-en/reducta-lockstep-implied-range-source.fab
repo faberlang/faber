@@ -1,0 +1,31 @@
++++ toml
+embed = true
+term = "reducta"
+kind = "concept"
+grammar = ["reducta_expr", "reducta_op", "reducta_source", "implied_range_tight", "reducta_body"]
+category = "reduction"
+summary = "Implied range lockstep reductions pair ascending members and preserve empty identities."
+syntax = "reduce via sum exclusive 3 with exclusive 3 let i with j { return i + j }"
+related = ["reducta", "cum", "itera"]
+locale = "en"
+
+[build]
+target = "clif"
+
++++ faber
+main {
+    print reduce via sum exclusive 3 with exclusive 3 let i with j { return i + j }
+    print reduce via sum exclusive -3 with inclusive -1 let i with j { return i + j }
+    print reduce via product exclusive -3 with inclusive -1 let i with j { return i + j }
+    print reduce via max exclusive -3 with inclusive -1 let i with j { return i + j }
+    print reduce via sum exclusive 6 step 2 with exclusive 6 step 2 let i with j { return i + j }
+    print reduce via sum from 3 ‥ 0 with 0 ‥ 3 let i with j { return i * j }
+}
+
++++ text stdout
+6
+0
+1
+none
+12
+4

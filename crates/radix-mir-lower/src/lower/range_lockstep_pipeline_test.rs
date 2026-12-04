@@ -1055,6 +1055,31 @@ fn joined_range_reduction_corpus_lowers_through_the_pipeline() {
 }
 
 #[test]
+fn joined_range_reduction_reference_cases_lower_through_the_pipeline() {
+    for (case, locale) in [
+        (
+            include_str!(
+                "../../../../corpus/reference/concept/reducta-range-en/reducta-lockstep-implied-range-source.fab"
+            ),
+            "en",
+        ),
+        (
+            include_str!("../../../../corpus/reference/concept/reducta-range-la/reducta-lockstep-range-source.fab"),
+            "la",
+        ),
+    ] {
+        let body = case
+            .split_once("+++ faber\n")
+            .unwrap()
+            .1
+            .split_once("\n+++ ")
+            .unwrap()
+            .0;
+        lower_case(body, locale);
+    }
+}
+
+#[test]
 fn complex_vector_cross_pipeline() {
     let source = include_str!("../../../../corpus/behavior/complex/vector-cross/main.fab");
     let body = source
