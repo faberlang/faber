@@ -1357,6 +1357,14 @@ impl TypeChecker<'_> {
         }
         let idx_ty = match self.check_tuple_key_bracket(resolved, index) {
             Some(ty) => ty,
+            None if matches!(self.types.get(payload), Type::Tensor(..))
+                && matches!(
+                    index.kind,
+                    HirExpressionKind::Binary(..) | HirExpressionKind::Unary(..)
+                ) =>
+            {
+                super::tensor_index::check_index_scalar_expr(self, index)
+            }
             None => self.check_expr_allowing_direct_intervallum_step(index),
         };
         let result = self.check_index_from_type(obj_ty, idx_ty, object.span, index.span);
@@ -1535,6 +1543,14 @@ impl TypeChecker<'_> {
         }
         let idx_ty = match self.check_tuple_key_bracket(obj_ty, index) {
             Some(ty) => ty,
+            None if matches!(self.types.get(write_resolved), Type::Tensor(..))
+                && matches!(
+                    index.kind,
+                    HirExpressionKind::Binary(..) | HirExpressionKind::Unary(..)
+                ) =>
+            {
+                super::tensor_index::check_index_scalar_expr(self, index)
+            }
             None => self.check_expr_allowing_direct_intervallum_step(index),
         };
         super::tensor_index::check_kernel_slice_access(self, object, index);

@@ -267,6 +267,33 @@ fn computed_index_arithmetic_keeps_the_i64_slot_type() {
 }
 
 #[test]
+fn computed_scalar_tensor_index_read_and_write() {
+    crate::test_support::assert_accepts_la(
+        r"incipit {
+    varia tensor<numerus, [4]> values ← vacua
+    sit numerus i ← 2
+    values[i - 1] ← 7
+    sit numerus result ← values[i - 1]
+}",
+    );
+    rejects_with_id(
+        r"incipit {
+    sit tensor<numerus, [2, 2]> values ← vacua
+    sit numerus i ← 1
+    nota values[i - 1]
+}",
+        radix_diagnostics::DiagnosticId::TensorScalarIndexRank,
+    );
+    rejects_with_id(
+        r"incipit {
+    sit tensor<numerus, [4]> values ← vacua
+    nota values[1.0 + 2.0]
+}",
+        radix_diagnostics::DiagnosticId::TensorBracketIndexIntegerOrList,
+    );
+}
+
+#[test]
 fn integer_target_cross_entropy_is_refused_with_its_own_issue() {
     // The ruled integer-target overload passes class IDs as a rank-one
     // i32/u32 tensor. The dense peer row must keep rejecting it, and the

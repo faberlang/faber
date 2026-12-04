@@ -103,6 +103,22 @@ fn package_mir_single_bracket_module_const_index_runs() {
 }
 
 #[test]
+fn package_mir_computed_module_const_index_store() {
+    let main = r#"import from "./c" c
+
+main {
+    mut tf32[4] a ← [1.0, 2.0, 3.0, 4.0] ↦ tf32[4]
+    a[c.IDX - 1] ← 7.0
+    print a[c.IDX - 1]
+}
+"#;
+    assert_eq!(
+        run_const_index_main("const-index-computed-store", main),
+        vec!["7.0".to_owned()]
+    );
+}
+
+#[test]
 fn package_mir_single_and_double_bracket_module_const_index_agree() {
     assert_eq!(
         run_const_index_main("const-index-single-agree", SINGLE_MAIN),
@@ -139,9 +155,10 @@ main {
         &mut host,
     )
     .expect_err("a scalar index on a rank-2 tensor must be rejected");
-    let text = format!("{error:?}");
     assert!(
-        text.contains("tensor_scalar_index_rank"),
-        "expected the named rank diagnostic, got: {text}"
+        error
+            .iter()
+            .any(|diagnostic| diagnostic.code.as_deref() == Some("E1285")),
+        "expected the named rank diagnostic, got: {error:?}"
     );
 }
