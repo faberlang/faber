@@ -117,3 +117,109 @@ fn collection_callback_recipes_preserve_result_carriers() {
         DiagnosticId::ExpressionTypeMismatch,
     );
 }
+
+#[test]
+fn static_shape_rank_is_total_over_every_index_form() {
+    use super::{static_shape_rank, tensor_shape_rank_from_index};
+    use crate::{IndexExpr, IndexVar, RuntimeExtentId, TypeTable};
+
+    let mut types = TypeTable::new();
+    let lit = types.intern_index(IndexExpr::Literal(4));
+    // Every `IndexExpr` variant: a bare shape parameter fixes no rank, and the
+    // inference/unspecified forms fix none either; all other forms are rank one
+    // except tuples, whose length is the rank (including the empty rank-zero one).
+    let forms = [
+        (IndexExpr::Literal(4), Some(1)),
+        (IndexExpr::Tuple(vec![lit, lit, lit]), Some(3)),
+        (IndexExpr::Tuple(Vec::new()), Some(0)),
+        (
+            IndexExpr::Runtime(RuntimeExtentId::ScalarParameter { parameter: 0 }),
+            Some(1),
+        ),
+        (
+            IndexExpr::LengthRange {
+                min: 1,
+                max: Some(4),
+                inclusive: true,
+            },
+            Some(1),
+        ),
+        (
+            IndexExpr::Affine {
+                base: lit,
+                offset: -1,
+            },
+            Some(1),
+        ),
+        (
+            IndexExpr::Divide {
+                numerator: lit,
+                divisor: 2,
+            },
+            Some(1),
+        ),
+        (IndexExpr::Add { lhs: lit, rhs: lit }, Some(1)),
+        (IndexExpr::Subtract { lhs: lit, rhs: lit }, Some(1)),
+        (
+            IndexExpr::Scale {
+                base: lit,
+                factor: 2,
+            },
+            Some(1),
+        ),
+        (IndexExpr::Infer(IndexVar(0)), None),
+        (IndexExpr::Unspecified, None),
+        (IndexExpr::Param(radix_lexer::Symbol(0)), None),
+    ];
+    for (expr, expected) in forms {
+        let id = types.intern_index(expr.clone());
+        assert_eq!(static_shape_rank(&types, id), expected, "{expr:?}");
+        if !matches!(expr, IndexExpr::Param(_)) {
+            assert_eq!(
+                tensor_shape_rank_from_index(&types, id),
+                expected,
+                "agrees with the shared rank rule: {expr:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn shaped_compare_classifier_matches_every_catalog_row() {
+    use super::shaped_compare_op;
+    use radix_intrinsics::{INTRINSICS, IntrinsicReceiver, MethodIntrinsic};
+    use radix_types::shaped_compare::ShapedCompareOp;
+
+    fn named(name: &str) -> Option<ShapedCompareOp> {
+        match name {
+            "below" => Some(ShapedCompareOp::Below),
+            "beloweq" => Some(ShapedCompareOp::BelowEq),
+            "above" => Some(ShapedCompareOp::Above),
+            "aboveeq" => Some(ShapedCompareOp::AboveEq),
+            _ => None,
+        }
+    }
+    fn shaped_family(entry: &MethodIntrinsic) -> bool {
+        matches!(
+            entry.receiver,
+            IntrinsicReceiver::Tensor | IntrinsicReceiver::Vector | IntrinsicReceiver::Matrix
+        )
+    }
+
+    let mut classified = 0;
+    for entry in INTRINSICS {
+        let expected = shaped_family(entry)
+            .then(|| named(entry.faber_name))
+            .flatten();
+        assert_eq!(
+            shaped_compare_op(entry),
+            expected,
+            "{} on {:?}",
+            entry.faber_name,
+            entry.receiver
+        );
+        classified += usize::from(expected.is_some());
+    }
+    // Four fused comparisons registered on tensor, vector, and matrix.
+    assert_eq!(classified, 12);
+}

@@ -1134,20 +1134,7 @@ pub(super) fn check_intrinsic_method_call(
         return Some(checker.error_type);
     }
 
-    // Fused whole-aggregate ordered comparisons (`below`, `beloweq`, `above`, `aboveeq`)
-    // share the exact operand validation and HIR lowering of `⊏`/`⊑`/`⊐`/`⊒`.
-    if matches!(
-        entry.receiver,
-        radix_intrinsics::IntrinsicReceiver::Tensor
-            | radix_intrinsics::IntrinsicReceiver::Vector
-            | radix_intrinsics::IntrinsicReceiver::Matrix
-    ) && let Some(op) = match IntrinsicId::from_canonical_key(entry.faber_name) {
-        Some(IntrinsicId::Below) => Some(radix_types::shaped_compare::ShapedCompareOp::Below),
-        Some(IntrinsicId::BelowEq) => Some(radix_types::shaped_compare::ShapedCompareOp::BelowEq),
-        Some(IntrinsicId::Above) => Some(radix_types::shaped_compare::ShapedCompareOp::Above),
-        Some(IntrinsicId::AboveEq) => Some(radix_types::shaped_compare::ShapedCompareOp::AboveEq),
-        _ => None,
-    } {
+    if let Some(op) = shaped_compare_op(entry) {
         return Some(checker.check_shaped_compare_method(op, payload_ty, args, span));
     }
 
@@ -1501,6 +1488,32 @@ fn list_method_requires_ordering(receiver: IntrinsicReceiver, method: Option<Int
             method,
             Some(IntrinsicId::Bisect | IntrinsicId::Sort | IntrinsicId::Sorted)
         )
+}
+
+/// Fused whole-aggregate ordered comparisons (`below`, `beloweq`, `above`, `aboveeq`).
+///
+/// They share the exact operand validation and HIR lowering of `⊏`/`⊑`/`⊐`/`⊒`, so
+/// the caller hands the operation to `check_shaped_compare_method`. A shaped receiver
+/// is required: the same catalog names on any other family are ordinary methods.
+fn shaped_compare_op(
+    entry: &MethodIntrinsic,
+) -> Option<radix_types::shaped_compare::ShapedCompareOp> {
+    use radix_types::shaped_compare::ShapedCompareOp;
+    if !matches!(
+        entry.receiver,
+        radix_intrinsics::IntrinsicReceiver::Tensor
+            | radix_intrinsics::IntrinsicReceiver::Vector
+            | radix_intrinsics::IntrinsicReceiver::Matrix
+    ) {
+        return None;
+    }
+    match IntrinsicId::from_canonical_key(entry.faber_name) {
+        Some(IntrinsicId::Below) => Some(ShapedCompareOp::Below),
+        Some(IntrinsicId::BelowEq) => Some(ShapedCompareOp::BelowEq),
+        Some(IntrinsicId::Above) => Some(ShapedCompareOp::Above),
+        Some(IntrinsicId::AboveEq) => Some(ShapedCompareOp::AboveEq),
+        Some(_) | None => None,
+    }
 }
 
 /// Dispatch methods whose result depends on range bounds or aggregate shape.
@@ -4099,12 +4112,23 @@ fn check_tensor_limes(
 /// Read the statically fixed rank, excluding a bare whole-shape parameter.
 ///
 /// A bare `size` parameter in shape position binds an entire shape at instantiation,
-/// so it fixes no rank. Other forms use `tensor_shape_rank_from_index` without
-/// solving dimensions; `None` also covers inference and unspecified shapes.
+/// so it fixes no rank. Every other form repeats the rank rule of
+/// `tensor_shape_rank_from_index` without solving dimensions; `None` also covers
+/// inference and unspecified shapes.
 fn static_shape_rank(types: &crate::TypeTable, shape: IndexId) -> Option<usize> {
     match types.get_index(shape) {
-        IndexExpr::Param(_) => None,
-        _ => tensor_shape_rank_from_index(types, shape),
+        IndexExpr::Tuple(dims) => Some(dims.len()),
+        IndexExpr::Literal(_)
+        | IndexExpr::Runtime(_)
+        | IndexExpr::LengthRange { .. }
+        | IndexExpr::Affine { .. }
+        | IndexExpr::Divide { .. }
+        | IndexExpr::Add { .. }
+        | IndexExpr::Subtract { .. }
+        | IndexExpr::Scale { .. } => Some(1),
+        // A bare shape parameter binds a whole shape at instantiation; inference
+        // and the omitted-shape sentinel fix no rank either.
+        IndexExpr::Param(_) | IndexExpr::Infer(_) | IndexExpr::Unspecified => None,
     }
 }
 
