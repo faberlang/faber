@@ -800,3 +800,128 @@ pub fn decode_hir_annotation(
         span: decode_span(&a[5])?,
     })
 }
+
+/// Encode an enum declaration and its ordered common and variant fields.
+///
+/// # Errors
+/// Rejects invalid definition identities.
+///
+/// # Panics
+/// Panics if a referenced symbol is absent from the interner.
+pub fn encode_hir_enum(
+    value: &radix_hir::HirEnum,
+    interner: &Interner,
+) -> Result<Sexp, HirArtifactError> {
+    fn field(value: &radix_hir::HirVariantField, interner: &Interner) -> Sexp {
+        node(
+            "variant-field",
+            [
+                encode_symbol(value.name, interner),
+                encode_u64(value.ty.0.into()),
+                encode_span(value.span),
+            ],
+        )
+    }
+    let params = value
+        .type_params
+        .iter()
+        .map(|p| encode_hir_type_param(p, interner))
+        .collect::<Result<Vec<_>, _>>()?;
+    let variants = value
+        .variants
+        .iter()
+        .map(|v| {
+            Ok(node(
+                "variant",
+                [
+                    encode_def_id(v.def_id)?,
+                    encode_symbol(v.name, interner),
+                    node("fields", v.fields.iter().map(|f| field(f, interner))),
+                    encode_span(v.span),
+                ],
+            ))
+        })
+        .collect::<Result<Vec<_>, HirArtifactError>>()?;
+    Ok(node(
+        "enum",
+        [
+            encode_symbol(value.name, interner),
+            node("type-params", params),
+            node(
+                "common-fields",
+                value.commune_fields.iter().map(|f| field(f, interner)),
+            ),
+            node("variants", variants),
+        ],
+    ))
+}
+
+/// Decode an enum declaration against the reconstructed tables.
+///
+/// # Errors
+/// Rejects malformed nodes, invalid definition identities, and out-of-table types.
+pub fn decode_hir_enum(
+    value: &Sexp,
+    interner: &mut Interner,
+    types: &radix_types::TypeTable,
+) -> Result<radix_hir::HirEnum, HirArtifactError> {
+    fn fields(
+        value: &Sexp,
+        expected: &str,
+        interner: &mut Interner,
+        types: &radix_types::TypeTable,
+    ) -> Result<Vec<radix_hir::HirVariantField>, HirArtifactError> {
+        let (tag, values) = index_tag(value)?;
+        if tag != expected {
+            return Err(invalid("expected variant fields"));
+        }
+        values
+            .iter()
+            .map(|v| {
+                let a = children(v, "variant-field", 3)?;
+                let ty = TypeId(index_number(&a[1])?);
+                if ty.0 as usize >= types.type_count() {
+                    return Err(invalid("variant field type outside table"));
+                }
+                Ok(radix_hir::HirVariantField {
+                    name: decode_symbol(&a[0], interner)?,
+                    ty,
+                    span: decode_span(&a[2])?,
+                })
+            })
+            .collect()
+    }
+    let a = children(value, "enum", 4)?;
+    let name = decode_symbol(&a[0], interner)?;
+    let (tag, params) = index_tag(&a[1])?;
+    if tag != "type-params" {
+        return Err(invalid("expected type parameters"));
+    }
+    let type_params = params
+        .iter()
+        .map(|p| decode_hir_type_param(p, interner, types))
+        .collect::<Result<_, _>>()?;
+    let commune_fields = fields(&a[2], "common-fields", interner, types)?;
+    let (tag, variants) = index_tag(&a[3])?;
+    if tag != "variants" {
+        return Err(invalid("expected variants"));
+    }
+    let variants = variants
+        .iter()
+        .map(|v| {
+            let v = children(v, "variant", 4)?;
+            Ok(radix_hir::HirVariant {
+                def_id: decode_def_id(&v[0])?,
+                name: decode_symbol(&v[1], interner)?,
+                fields: fields(&v[2], "fields", interner, types)?,
+                span: decode_span(&v[3])?,
+            })
+        })
+        .collect::<Result<_, HirArtifactError>>()?;
+    Ok(radix_hir::HirEnum {
+        name,
+        type_params,
+        commune_fields,
+        variants,
+    })
+}

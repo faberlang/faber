@@ -1832,3 +1832,65 @@ fn sexp_hir_annotation_roundtrip_and_tamper() {
         );
     }
 }
+
+#[test]
+fn sexp_hir_enum_roundtrip_and_tamper() {
+    use radix_hir::{HirEnum, HirVariant, HirVariantField};
+    use radix_lexer::Span;
+    use radix_types::{TypeId, TypeTable};
+    let mut src = Interner::new();
+    let name = src.intern_raw("Choice");
+    let common = src.intern_raw("common");
+    let variant = src.intern_raw("Some");
+    let field = src.intern_raw("value");
+    let span = Span { start: 3, end: 10 };
+    let value = HirEnum {
+        name,
+        type_params: vec![],
+        commune_fields: vec![HirVariantField {
+            name: common,
+            ty: TypeId(0),
+            span,
+        }],
+        variants: vec![
+            HirVariant {
+                def_id: DefId(USER_DEF_ID_BASE),
+                name: variant,
+                fields: vec![HirVariantField {
+                    name: field,
+                    ty: TypeId(0),
+                    span,
+                }],
+                span,
+            },
+            HirVariant {
+                def_id: DefId(USER_DEF_ID_BASE + 1),
+                name: common,
+                fields: vec![],
+                span,
+            },
+        ],
+    };
+    let wire = encode_hir_enum(&value, &src).unwrap();
+    let mut dst = Interner::new();
+    dst.intern_raw("unrelated");
+    let types = TypeTable::new();
+    let decoded = decode_hir_enum(&text_roundtrip(wire.clone()), &mut dst, &types).unwrap();
+    assert_eq!(encode_hir_enum(&decoded, &dst).unwrap(), wire);
+    assert_eq!(decoded.variants[0].def_id, value.variants[0].def_id);
+    assert_eq!(dst.resolve(decoded.commune_fields[0].name), "common");
+    for text in [
+        "(enum)",
+        "(wrong \"E\" (type-params) (common-fields) (variants))",
+        "(enum \"E\" (type-params) (fields) (variants))",
+        "(enum \"E\" (type-params) (common-fields (variant-field \"f\" 999999 (span 0 0))) (variants))",
+        "(enum \"E\" (type-params) (common-fields) (variants (variant (def user 0) \"V\" (fields (variant-field \"f\" 999999 (span 0 0))) (span 0 0))))",
+        "(enum \"E\" (type-params) (common-fields) (variants (variant (def user 0) \"V\" (fields) (span 9 1))))",
+        "(enum \"E\" (type-params) (common-fields) (variants (variant (def user 0) \"V\" (fields))))",
+    ] {
+        assert!(
+            decode_hir_enum(&parse(text).unwrap(), &mut dst, &types).is_err(),
+            "{text}"
+        );
+    }
+}
