@@ -1976,7 +1976,10 @@ pub(super) unsafe extern "C" fn tensor_select(
 ) -> i64 {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
-    let kind = kind_from_code(arena, kind);
+    let complex_format = complex_kind_format(kind);
+    let dense_kind = complex_format
+        .is_none()
+        .then(|| kind_from_code(arena, kind));
     let _roots = operand_roots(
         arena,
         &tagged_roots(&[
@@ -2000,7 +2003,7 @@ pub(super) unsafe extern "C" fn tensor_select(
         let mut extra = vec![mask_bits];
         let then_values = select_branch(arena, &then_operand, shape, count, then_bits, &mut extra);
         let else_values = select_branch(arena, &else_operand, shape, count, else_bits, &mut extra);
-        let data = (0..count)
+        let data: Vec<Value> = (0..count)
             .map(|index| {
                 if value_as_bool(arena, &mask_values[index]) {
                     then_values[index].clone()
@@ -2010,7 +2013,28 @@ pub(super) unsafe extern "C" fn tensor_select(
             })
             .collect();
         collect_if_due(arena, state, &extra);
-        let tensor = lift_result_tensor(arena, data, kind, shape.clone());
+        let tensor = if let Some(format) = complex_format {
+            let data = data
+                .into_iter()
+                .map(|value| {
+                    let (re, im) = value_as_complex(arena, &value);
+                    let (re, im) = radix_types::complex_math::round_pair(re, im, format);
+                    Value::Complex(re, im)
+                })
+                .collect();
+            match tensor_value_kind(data, None, shape.clone(), Span::default()) {
+                Ok(Value::Tensor(tensor)) => tensor,
+                Ok(_) => trap(arena, "tensor lift result carrier"),
+                Err(error) => trap(arena, &error.message),
+            }
+        } else {
+            lift_result_tensor(
+                arena,
+                data,
+                dense_kind.unwrap_or_else(|| trap(arena, "device bridge tensor element kind")),
+                shape.clone(),
+            )
+        };
         tensor_handle(state, &tensor)
     })
 }

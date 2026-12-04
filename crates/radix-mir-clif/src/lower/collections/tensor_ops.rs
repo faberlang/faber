@@ -989,15 +989,6 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("tensor select without destination"));
         };
         let kind = self.tensor_result_kind(call)?;
-        if matches!(
-            kind,
-            abi::device::TENSOR_KIND_CF32 | abi::device::TENSOR_KIND_CF64
-        ) {
-            return Err(crate::lower::decline_not_yet!(
-                "complex_tensor_select",
-                "complex tensor select"
-            ));
-        }
         let (mask_value, mask_rep) = self.scalar(mask)?;
         if mask_rep != Rep::Tensor {
             return Err(Decline::new("tensor select mask"));

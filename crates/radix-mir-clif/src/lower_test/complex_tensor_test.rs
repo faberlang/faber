@@ -97,9 +97,15 @@ fn complex_tensor_glyph_lifts_lower_under_a_complex_kind() {
 }
 
 #[test]
-fn complex_tensor_select_and_unsupported_lift_decline_by_name() {
+fn complex_tensor_select_lowers_and_unsupported_lift_declines() {
+    for width in [NumericWidth::F32, NumericWidth::F64] {
+        complex_tensor_select_for_width(width);
+    }
+}
+
+fn complex_tensor_select_for_width(width: NumericWidth) {
     let mut types = TypeTable::new();
-    let float = types.sized_numeric(Primitive::Float, NumericWidth::F64);
+    let float = types.sized_numeric(Primitive::Float, width);
     let complex = types.complex(float);
     let flag = types.primitive(Primitive::Bool);
     let extent = types.intern_index(IndexExpr::Literal(2));
@@ -107,17 +113,12 @@ fn complex_tensor_select_and_unsupported_lift_decline_by_name() {
     let tensor = MirType::semantic(types.intern(Type::Tensor(complex, shape)));
     let mask = MirType::semantic(types.intern(Type::Tensor(flag, shape)));
     for (op, args, result, slug) in [
-        (
-            MirLiftOp::Select,
-            vec![0, 1, 2],
-            tensor,
-            "clif_complex_tensor_select_not_yet",
-        ),
+        (MirLiftOp::Select, vec![0, 1, 2], tensor, None),
         (
             MirLiftOp::Eq,
             vec![1, 2],
             mask,
-            "clif_complex_tensor_lift_operator_not_yet",
+            Some("clif_complex_tensor_lift_operator_not_yet"),
         ),
     ] {
         let statement = runtime_call(
@@ -155,8 +156,13 @@ fn complex_tensor_select_and_unsupported_lift_decline_by_name() {
             cli_help: None,
             device: None,
         };
-        let error = lower_program(&input).expect_err("unsupported complex tensor operation");
-        assert_eq!(error.slug, Some(slug));
+        if let Some(slug) = slug {
+            let error = lower_program(&input).expect_err("unsupported complex tensor operation");
+            assert_eq!(error.slug, Some(slug));
+        } else {
+            let object = lower_program(&input).expect("complex select lowers");
+            assert!(names(&object, crate::abi::device::TENSOR_SELECT.name));
+        }
     }
 }
 
