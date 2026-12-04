@@ -174,6 +174,167 @@ impl FunctionBuilder<'_> {
         self.lower_collection_predicate(receiver, predicate, TransformKind::Find, expr)
     }
 
+    /// `biseca` (en `bisect`) — lower- or upper-bound insertion index over a sorted list.
+    ///
+    /// The receiver is evaluated once, then the search value once. The loop keeps
+    /// `low < high`, compares the midpoint element with the value through the
+    /// ordering contract, and moves one bound. `via superior` moves the lower bound
+    /// on equality; the default `via inferior` moves the upper bound, so equal
+    /// elements keep their first position.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` for missing types or carriers, an unsupported direction, a
+    /// child failure, or a closed frontier; diagnostics remain queued.
+    pub(super) fn lower_biseca(
+        &mut self,
+        receiver: &HirExpression,
+        generic_args: &[TypeId],
+        value: &HirExpression,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let receiver_ty = receiver.ty?;
+        if !matches!(
+            self.normalized_type(receiver_ty),
+            Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. }
+        ) {
+            self.errors
+                .push(MirError::not_yet(receiver.span, "bisect before array MIR lowering"));
+            return None;
+        }
+        let upper = self.resolve_list_bisect_upper(generic_args, expr.id, expr.span)?;
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let collection_ty = MirType::semantic(receiver_ty);
+        let collection = self.lower_expr_value(receiver)?;
+        let collection = self.materialize_operand_place(collection, collection_ty, receiver.span);
+        let value_ty = self.expr_ty(value)?;
+        let value_span = value.span;
+        let value = self.lower_expr_value(value)?;
+        let value_place = self.materialize_operand_place(value, value_ty, value_span);
+
+        let low = self.next_local_id();
+        let high = self.next_local_id();
+        for (id, value) in [(low, MirConstant::Int(0)), (high, MirConstant::Int(0))] {
+            self.storage
+                .locals
+                .push(MirLocalDecl { id, name: None, ty: numerus, mutable: true, span: expr.span });
+            if matches!(value, MirConstant::Int(0)) {
+                // `high` is assigned from the receiver length below; `low` starts at zero.
+                if id == low {
+                    self.assign(MirPlace::local(id), MirOperand::Constant(value), numerus, expr.span);
+                }
+            }
+        }
+        let length = self.runtime_call_value(
+            MirIntrinsic::Collection(MirCollectionOp::Length),
+            vec![MirOperand::Place(collection.clone())],
+            numerus,
+            expr.span,
+        );
+        self.assign(MirPlace::local(high), length, numerus, expr.span);
+        if !self.current_is_open() {
+            return None;
+        }
+
+        let cond_id = self.fresh_block(expr.span);
+        let body_id = self.fresh_block(expr.span);
+        let after_id = self.fresh_block(expr.span);
+        self.terminate_current(MirTerminatorKind::Goto(cond_id), expr.span);
+
+        self.switch_to(cond_id);
+        let continues = self.binary_temp(
+            MirBinOp::Lt,
+            MirOperand::Place(MirPlace::local(low)),
+            MirOperand::Place(MirPlace::local(high)),
+            bivalens,
+            expr.span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: continues, then_block: body_id, else_block: after_id },
+            expr.span,
+        );
+
+        self.switch_to(body_id);
+        let sum = self.binary_temp(
+            MirBinOp::Add,
+            MirOperand::Place(MirPlace::local(low)),
+            MirOperand::Place(MirPlace::local(high)),
+            numerus,
+            expr.span,
+        );
+        let mid = self.binary_temp(
+            MirBinOp::Div,
+            sum,
+            MirOperand::Constant(MirConstant::Int(2)),
+            numerus,
+            expr.span,
+        );
+        let mut item_place = collection;
+        item_place
+            .projections
+            .push(MirProjection::Index(mid.clone()));
+        let ordering = self.runtime_call_value(
+            MirIntrinsic::Collection(MirCollectionOp::Compare),
+            vec![MirOperand::Place(item_place), MirOperand::Place(value_place)],
+            numerus,
+            expr.span,
+        );
+        let move_low = self.binary_temp(
+            if upper { MirBinOp::LtEq } else { MirBinOp::Lt },
+            ordering,
+            MirOperand::Constant(MirConstant::Int(0)),
+            bivalens,
+            expr.span,
+        );
+        let low_id = self.fresh_block(expr.span);
+        let high_id = self.fresh_block(expr.span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: move_low, then_block: low_id, else_block: high_id },
+            expr.span,
+        );
+
+        self.switch_to(low_id);
+        let next_low = self.binary_temp(
+            MirBinOp::Add,
+            mid.clone(),
+            MirOperand::Constant(MirConstant::Int(1)),
+            numerus,
+            expr.span,
+        );
+        self.assign(MirPlace::local(low), next_low, numerus, expr.span);
+        self.terminate_current(MirTerminatorKind::Goto(cond_id), expr.span);
+
+        self.switch_to(high_id);
+        self.assign(MirPlace::local(high), mid, numerus, expr.span);
+        self.terminate_current(MirTerminatorKind::Goto(cond_id), expr.span);
+
+        self.switch_to(after_id);
+        Some(MirOperand::Place(MirPlace::local(low)))
+    }
+
+    /// `positio` (en `position`) — left-to-right index search over a `lista`.
+    ///
+    /// The result starts `nihil`; the first element whose predicate holds settles
+    /// the loop with `Some(index)`. Requires a typed array-family receiver and a
+    /// one-parameter boolean closure; callback construction precedes receiver
+    /// lowering.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` for missing type facts, unsupported receiver/callback
+    /// shapes, child failure, or a closed frontier; diagnostics are retained.
+    pub(super) fn lower_positio(
+        &mut self,
+        receiver: &HirExpression,
+        closure: &HirExpression,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let predicate = self.lower_closure_function(closure, bivalens)?;
+        self.lower_collection_predicate(receiver, predicate, TransformKind::Position, expr)
+    }
+
     /// Build an array or set from one callback result per source element.
     ///
     /// Receiver and whole-call `expr` must carry types from this builder's arena.
@@ -457,9 +618,9 @@ impl FunctionBuilder<'_> {
         Some(MirOperand::Constant(MirConstant::Unit))
     }
 
-    /// Generate the short-circuit loop shared by all/any/find.
+    /// Generate the short-circuit loop shared by all/any/find/position.
     ///
-    /// Only `All`, `Any`, or `Find` is valid. A mutable local holds the initial or
+    /// Only `All`, `Any`, `Find`, or `Position` is valid. A mutable local holds the initial or
     /// decisive result across CFG edges, and the decisive block jumps straight to
     /// the continuation. The receiver is materialized once and its length cached;
     /// looping does not re-evaluate source syntax. `Filter`/`Map` misuse returns
@@ -509,7 +670,7 @@ impl FunctionBuilder<'_> {
             mutable: true,
             span: expr.span,
         });
-        let initial = if matches!(kind, TransformKind::Find) {
+        let initial = if matches!(kind, TransformKind::Find | TransformKind::Position) {
             self.assign_temp(MirValueKind::Option(MirOptionOp::None), result_ty, expr.span)
         } else {
             MirOperand::Constant(MirConstant::Bool(matches!(kind, TransformKind::All)))
@@ -570,7 +731,7 @@ impl FunctionBuilder<'_> {
 
         let (then_block, else_block) = match kind {
             TransformKind::All => (increment_id, decisive_id),
-            TransformKind::Any | TransformKind::Find => (decisive_id, increment_id),
+            TransformKind::Any | TransformKind::Find | TransformKind::Position => (decisive_id, increment_id),
             TransformKind::Filter | TransformKind::Map => {
                 return None;
             }
@@ -589,6 +750,9 @@ impl FunctionBuilder<'_> {
             } else {
                 self.assign_temp(MirValueKind::Option(MirOptionOp::Some(item)), result_ty, expr.span)
             }
+        } else if matches!(kind, TransformKind::Position) {
+            let index_value = MirOperand::Place(MirPlace::local(index));
+            self.assign_temp(MirValueKind::Option(MirOptionOp::Some(index_value)), result_ty, expr.span)
         } else {
             MirOperand::Constant(MirConstant::Bool(matches!(kind, TransformKind::Any)))
         };
@@ -755,7 +919,7 @@ impl FunctionBuilder<'_> {
         let callback_return = match kind {
             TransformKind::Filter => bivalens,
             TransformKind::Map => result_element_ty,
-            TransformKind::All | TransformKind::Any | TransformKind::Find => {
+            TransformKind::All | TransformKind::Any | TransformKind::Find | TransformKind::Position => {
                 self.errors
                     .push(MirError::unsupported(span, "predicate fold lowered as a collection transform"));
                 return None;
@@ -792,7 +956,7 @@ impl FunctionBuilder<'_> {
                     span,
                 );
             }
-            TransformKind::All | TransformKind::Any | TransformKind::Find => {
+            TransformKind::All | TransformKind::Any | TransformKind::Find | TransformKind::Position => {
                 self.errors
                     .push(MirError::unsupported(span, "predicate fold lowered as a collection transform"));
                 return None;
@@ -1432,6 +1596,8 @@ enum TransformKind {
     Any,
     /// Start nil and stop at the first matching source item.
     Find,
+    /// Start nil and stop at the first matching source index.
+    Position,
     /// Retain source items whose boolean callback succeeds.
     Filter,
     /// Append one callback result per source item.

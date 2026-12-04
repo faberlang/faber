@@ -74,6 +74,9 @@ These holes occupy different slots and never substitute for each other.
 The question mark has other punctuation uses outside a name slot, including
 optional access (`x?.field`); those are not name holes.
 
+
+- List search: `xs.bisect(value)` (la `biseca`) returns the lower-bound insertion index, and `xs.bisect<via upper>(value)` (la `biseca<via superior>`) the upper bound; `xs.position(pred)` (la `positio`) returns the first matching index as `int ∪ none`. The element type must be orderable for `bisect` (`E1064`).
+
 ## Character classification
 
 A `char` receiver has zero-argument Boolean methods `digit()`, `letter()`,

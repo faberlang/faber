@@ -1001,6 +1001,10 @@ pub enum KeywordId {
     Ascendens,
     /// Canonical registry key `descendens`.
     Descendens,
+    /// Canonical registry key `inferior` (bisect lower bound).
+    Inferior,
+    /// Canonical registry key `superior` (bisect upper bound).
+    Superior,
     /// Canonical registry key `scan`.
     Scan,
     /// Canonical registry key `scan_total`.
@@ -1215,7 +1219,7 @@ pub enum KeywordId {
 
 impl KeywordId {
     /// Every canonical keyword identity in [`KEYWORD_SPECS`] declaration order.
-    pub const ALL: [Self; 210] = [
+    pub const ALL: [Self; 212] = [
         Self::Discretio,
         Self::Fixum,
         Self::Functio,
@@ -1321,6 +1325,8 @@ impl KeywordId {
         Self::Ordinata,
         Self::Ascendens,
         Self::Descendens,
+        Self::Inferior,
+        Self::Superior,
         Self::Scan,
         Self::ScanTotal,
         Self::ScanInclusive,
@@ -1537,6 +1543,8 @@ impl KeywordId {
             Self::Ordinata => "ordinata",
             Self::Ascendens => "ascendens",
             Self::Descendens => "descendens",
+            Self::Inferior => "inferior",
+            Self::Superior => "superior",
             Self::Scan => "scan",
             Self::ScanTotal => "scan_total",
             Self::ScanInclusive => "scan_inclusive",
@@ -2690,6 +2698,20 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     KeywordSpec {
         id: KeywordId::Descendens,
         text: "descendens",
+        token_kind: None,
+        scope: KeywordScope::Contextual(SORT_DIRECTION),
+        category: KeywordKind::Misc,
+    },
+    KeywordSpec {
+        id: KeywordId::Inferior,
+        text: "inferior",
+        token_kind: None,
+        scope: KeywordScope::Contextual(SORT_DIRECTION),
+        category: KeywordKind::Misc,
+    },
+    KeywordSpec {
+        id: KeywordId::Superior,
+        text: "superior",
         token_kind: None,
         scope: KeywordScope::Contextual(SORT_DIRECTION),
         category: KeywordKind::Misc,

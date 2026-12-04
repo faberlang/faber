@@ -215,6 +215,9 @@ singula = "singula"
 ordinata = "ordinata"
 ascendens = "ascendens"
 descendens = "descendens"
+# Bisect bound policy (`.biseca<via superior>`).
+inferior = "inferior"
+superior = "superior"
 # Conversion policy words (`x ↦ T via Policy`, `a ↤ x via Policy`).
 le = "le"
 be = "be"

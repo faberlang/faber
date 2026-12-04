@@ -3,6 +3,9 @@ id = "pt-BR"
 schema_version = 2
 
 [keywords]
+# Canonical fallback spellings for bisect bound policies.
+inferior = "inferior"
+superior = "superior"
 binding = "binding"
 param = "param"
 allowed = "allowed"

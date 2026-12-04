@@ -202,6 +202,8 @@ intrinsic_ids! {
     Reduce => "reducta",
     Relu => "relu",
     FindMatching => "reperta",
+    Bisect => "biseca",
+    Position => "positio",
     Fill => "reple",
     Reshape => "reshape",
     RmsNorm => "rms_norm",
@@ -470,6 +472,8 @@ pub enum IntrinsicMirKind {
     HigherOrderAny,
     /// First list element satisfying the predicate, or `nihil`; stops at the first match.
     HigherOrderFind,
+    /// First list index satisfying the predicate, or `nihil`; stops at the first match.
+    HigherOrderPosition,
     /// Append each source element in order, in place, through a dedicated loop expansion.
     /// There is no callback and no single collection operation for the whole join.
     ListExtend,
@@ -949,6 +953,13 @@ const LIST_SORT_DIRECTION_GENERIC: &[CatalogGenericParam] = &[CatalogGenericPara
     LIST_SORT_DIRECTION_WORDS[0],
     LIST_SORT_DIRECTION_WORDS,
 )];
+/// Bisect admits a lower-bound default and an explicit upper-bound direction.
+const LIST_BISECT_DIRECTION_WORDS: &[&str] = &["inferior", "superior"];
+const LIST_BISECT_DIRECTION_GENERIC: &[CatalogGenericParam] = &[CatalogGenericParam::via_words(
+    "direction",
+    LIST_BISECT_DIRECTION_WORDS[0],
+    LIST_BISECT_DIRECTION_WORDS,
+)];
 
 /// The cached decode form shares the uncached recipe except for its two runtime
 /// position arguments. Its dedicated checker refuses it until cache execution lands.
@@ -1003,6 +1014,19 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     // Selection and tie behavior belong to MirCollectionOp::ArgMax/ArgMin, not another name table.
     intrinsic!(List, "argmaxima", 0, &[], OptionInt, collection ArgMax),
     intrinsic!(List, "argminima", 0, &[], OptionInt, collection ArgMin),
+    // Lower-bound insertion index; `biseca<via upper>` selects the upper bound.
+    MethodIntrinsic {
+        generic: LIST_BISECT_DIRECTION_GENERIC,
+        valid_via_words: LIST_BISECT_DIRECTION_WORDS,
+        ..intrinsic!(
+            List,
+            "biseca",
+            1,
+            &[IntrinsicParamKind::Inner],
+            Int,
+            CodegenOnly
+        )
+    },
     intrinsic!(List, "continet", 1, &[IntrinsicParamKind::Inner], Bool, collection Contains),
     intrinsic!(
         List,
@@ -1030,6 +1054,15 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         &[IntrinsicParamKind::Predicate],
         OptionInner,
         HigherOrderFind
+    ),
+    // The index twin of `reperta`: the first matching position, or `nihil`.
+    intrinsic!(
+        List,
+        "positio",
+        1,
+        &[IntrinsicParamKind::Predicate],
+        OptionInt,
+        HigherOrderPosition
     ),
     // Extension accepts a list, not one element. Its dedicated checker restricts the growing
     // receiver to an unbounded list/byte buffer; source lists can be bounded.

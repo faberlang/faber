@@ -71,6 +71,6 @@ latin_only_enums_public = 5
 # diagnostic-output-leak candidates remain debt tracked by epic #6223.
 # See crates/radix-hygiene/audits/2026-11-30-allowlisted-files.tsv; locate by
 # file and literal, since snapshot line numbers have changed.
-zone_latin_boundary_literals = 458
+zone_latin_boundary_literals = 464
 # Exact count on the exported tree; every boundary file is exported.
-zone_latin_boundary_literals_public = 458
+zone_latin_boundary_literals_public = 464

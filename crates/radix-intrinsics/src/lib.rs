@@ -434,6 +434,7 @@ pub fn mir_collection_op(entry: &MethodIntrinsic) -> Option<MirCollectionOp> {
         | IntrinsicMirKind::HigherOrderAll
         | IntrinsicMirKind::HigherOrderAny
         | IntrinsicMirKind::HigherOrderFind
+        | IntrinsicMirKind::HigherOrderPosition
         | IntrinsicMirKind::ListExtend
         | IntrinsicMirKind::ByteSliceView
         | IntrinsicMirKind::TensorSliceView
@@ -463,6 +464,7 @@ pub fn mir_atomic_op(entry: &MethodIntrinsic) -> Option<MirAtomicOp> {
         | IntrinsicMirKind::HigherOrderAll
         | IntrinsicMirKind::HigherOrderAny
         | IntrinsicMirKind::HigherOrderFind
+        | IntrinsicMirKind::HigherOrderPosition
         | IntrinsicMirKind::ListExtend
         | IntrinsicMirKind::ByteSliceView
         | IntrinsicMirKind::TensorSliceView
@@ -500,6 +502,7 @@ pub fn mir_is_higher_order_lista(entry: &MethodIntrinsic) -> bool {
         IntrinsicMirKind::HigherOrderAll
             | IntrinsicMirKind::HigherOrderAny
             | IntrinsicMirKind::HigherOrderFind
+            | IntrinsicMirKind::HigherOrderPosition
             | IntrinsicMirKind::HigherOrderFilter
             | IntrinsicMirKind::HigherOrderMap
             | IntrinsicMirKind::HigherOrderReduce
@@ -605,6 +608,7 @@ pub fn is_allocating_intrinsic(entry: &MethodIntrinsic) -> bool {
         | IntrinsicMirKind::HigherOrderAll
         | IntrinsicMirKind::HigherOrderAny
         | IntrinsicMirKind::HigherOrderFind
+        | IntrinsicMirKind::HigherOrderPosition
         | IntrinsicMirKind::HigherOrderReduce
         | IntrinsicMirKind::ListExtend
         | IntrinsicMirKind::ByteSliceView

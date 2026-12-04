@@ -3,6 +3,9 @@ id = "zh-Hans"
 schema_version = 2
 
 [keywords]
+# Canonical fallback spellings for bisect bound policies.
+inferior = "inferior"
+superior = "superior"
 # PROPOSAL (unreviewed): provisional spelling for the field map head; native-reader review pending.
 mapa = "映照"
 binding = "binding"

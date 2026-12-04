@@ -1069,6 +1069,7 @@ impl Emitter<'_> {
             IntrinsicMirKind::HigherOrderAll
             | IntrinsicMirKind::HigherOrderAny
             | IntrinsicMirKind::HigherOrderFind
+            | IntrinsicMirKind::HigherOrderPosition
             | IntrinsicMirKind::HigherOrderFilter
             | IntrinsicMirKind::HigherOrderMap
             | IntrinsicMirKind::HigherOrderReduce
@@ -1322,6 +1323,9 @@ impl Emitter<'_> {
             .transpose()?;
         self.support.need_ints();
         let (result_class, text) = match op {
+            IntrinsicMirKind::HigherOrderPosition => {
+                return Err(not_yet("list position on the C target"));
+            }
             IntrinsicMirKind::HigherOrderAll | IntrinsicMirKind::HigherOrderAny => {
                 if params != 1 {
                     return Err(unsupported("predicate that does not take one argument"));

@@ -1374,6 +1374,27 @@ pub(super) fn check_intrinsic_method_call(
         ));
     }
 
+    // Bisect compares the value against sorted elements through the same
+    // ordering contract as sorting, so an unordered element type is refused.
+    if matches!(entry.receiver, IntrinsicReceiver::List)
+        && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Bisect)
+        && let Some(inner) = ctx.inner
+    {
+        let element = checker.resolve_inferred_type(inner);
+        let (_, payload) = checker.types.peel_access_marker(element);
+        if element != checker.error_type
+            && !matches!(checker.types.get(payload), Type::Param(_) | Type::Option(_))
+            && !super::sort_expr::is_sort_orderable(checker, element)
+        {
+            checker.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::SortSourceUnordered,
+                span,
+            );
+            return Some(checker.error_type);
+        }
+    }
+
     if matches!(entry.receiver, IntrinsicReceiver::List)
         && matches!(
             IntrinsicId::from_canonical_key(entry.faber_name),

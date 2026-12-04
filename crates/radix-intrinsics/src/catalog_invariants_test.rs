@@ -319,6 +319,28 @@ fn list_sort_rows_declare_optional_direction_policy() {
 }
 
 #[test]
+fn list_bisect_and_position_rows_are_registered_with_their_result_recipes() {
+    let bisect = lookup_method_generic(IntrinsicReceiver::List, "biseca", 1, 1)
+        .expect("expected generic list bisect row");
+    assert_eq!(bisect.return_kind, IntrinsicReturnKind::Int);
+    assert_eq!(bisect.params, &[IntrinsicParamKind::Inner]);
+    assert_eq!(bisect.generic[0].name, "direction");
+    assert_eq!(
+        bisect.generic[0].default,
+        Some(crate::CatalogGenericDefault::PolicyWord("inferior"))
+    );
+    assert_eq!(bisect.valid_via_words, &["inferior", "superior"]);
+    assert!(!is_mutating_receiver(bisect));
+
+    let position =
+        lookup_method(IntrinsicReceiver::List, "positio", 1).expect("expected list position row");
+    assert_eq!(position.return_kind, IntrinsicReturnKind::OptionInt);
+    assert_eq!(position.params, &[IntrinsicParamKind::Predicate]);
+    assert_eq!(position.mir_kind, IntrinsicMirKind::HigherOrderPosition);
+    assert!(!is_mutating_receiver(position));
+}
+
+#[test]
 fn catalog_generic_param_sorts_are_declaration_data() {
     const DIM: &[CatalogGenericParam] = &[CatalogGenericParam::magnitudo("dim")];
     let typus = CatalogGenericParam::typus("T");

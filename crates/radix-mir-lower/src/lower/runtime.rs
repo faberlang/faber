@@ -816,6 +816,9 @@ impl FunctionBuilder<'_> {
                     radix_intrinsics::IntrinsicMirKind::HigherOrderAll => self.lower_omnia(receiver, closure, expr),
                     radix_intrinsics::IntrinsicMirKind::HigherOrderAny => self.lower_quilibet(receiver, closure, expr),
                     radix_intrinsics::IntrinsicMirKind::HigherOrderFind => self.lower_reperta(receiver, closure, expr),
+                    radix_intrinsics::IntrinsicMirKind::HigherOrderPosition => {
+                        self.lower_positio(receiver, closure, expr)
+                    }
                     radix_intrinsics::IntrinsicMirKind::HigherOrderFilter => {
                         self.lower_filtrata(receiver, closure, expr)
                     }
@@ -858,6 +861,16 @@ impl FunctionBuilder<'_> {
                 && matches!(entry.mir_kind, radix_intrinsics::IntrinsicMirKind::ByteSliceView)
             {
                 return self.lower_byte_view_method(receiver, args, expr);
+            }
+        }
+
+        if let Some(receiver_ty) = receiver.ty {
+            let payload = self.types.get(self.method_receiver_payload_id(receiver_ty));
+            if let Some(entry) = radix_intrinsics::lookup_method_for_type(payload, &method_name, args.len())
+                && radix_intrinsics::IntrinsicId::from_canonical_key(entry.faber_name)
+                    == Some(radix_intrinsics::IntrinsicId::Bisect)
+            {
+                return self.lower_biseca(receiver, generic_args, &args[0].expr, expr);
             }
         }
 
@@ -1861,6 +1874,62 @@ impl FunctionBuilder<'_> {
                 self.errors.push(MirError::not_yet(
                     span,
                     format!("forwarded list sort direction policy `{parameter}` is not specialized yet"),
+                ));
+                None
+            }
+        }
+    }
+
+    /// Resolve whether list `biseca` selects the upper bound.
+    ///
+    /// The default is the lower bound; `via superior` selects the upper bound.
+    /// A forwarded enclosing policy parameter defers until specialization, as the
+    /// sort direction does.
+    pub(super) fn resolve_list_bisect_upper(
+        &mut self,
+        generic_args: &[TypeId],
+        call_id: radix_hir::HirId,
+        span: Span,
+    ) -> Option<bool> {
+        if let Some(interner) = self.context.interner {
+            for &ty in generic_args {
+                if let Type::Param(symbol) = self.types.get(ty)
+                    && let Some(word) = radix_types::parse_explicit_policy(interner.resolve(*symbol))
+                {
+                    match radix_lexer::KeywordId::from_canonical_key(word) {
+                        Some(radix_lexer::KeywordId::Superior) => return Some(true),
+                        Some(radix_lexer::KeywordId::Inferior) => return Some(false),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let default_lower = radix_lexer::KeywordId::Inferior.canonical_key();
+        match self.resolved_catalog_policy_word(call_id, "direction", default_lower) {
+            Ok(word) => match radix_lexer::KeywordId::from_canonical_key(&word) {
+                Some(radix_lexer::KeywordId::Superior) => Some(true),
+                Some(radix_lexer::KeywordId::Inferior) => Some(false),
+                _ => {
+                    self.errors.push(MirError::not_yet(
+                        span,
+                        format!("unknown list bisect direction policy `{word}`"),
+                    ));
+                    None
+                }
+            },
+            Err(Some(param_symbol)) => {
+                let parameter = self.unresolved_catalog_policy_operand(Some(param_symbol));
+                self.errors.push(MirError::not_yet(
+                    span,
+                    format!("forwarded list bisect direction policy `{parameter}` is not specialized yet"),
+                ));
+                None
+            }
+            Err(None) => {
+                let parameter = self.unresolved_catalog_policy_operand(None);
+                self.errors.push(MirError::not_yet(
+                    span,
+                    format!("forwarded list bisect direction policy `{parameter}` is not specialized yet"),
                 ));
                 None
             }
