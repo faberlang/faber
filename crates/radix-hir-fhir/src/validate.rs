@@ -1095,7 +1095,7 @@ impl radix_hir::visit::HirVisitor for ReductionWitnessInventory {
 /// patterns do not add independent IDs. Defaults, annotations, retained
 /// authored constant bodies, and extra sidecar blocks are included. Repeated
 /// IDs collapse in the set rather than causing an error.
-fn collect_hir_registry_for_hir<'a>(
+pub(crate) fn collect_hir_registry_for_hir<'a>(
     hir: &radix_hir::HirModule,
     additional_blocks: impl IntoIterator<Item = &'a radix_hir::HirBlock>,
 ) -> FxHashSet<radix_hir::HirId> {

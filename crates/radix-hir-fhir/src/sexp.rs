@@ -719,3 +719,13 @@ pub use hir_expr::{decode_hir_expression, encode_hir_expression};
 #[cfg(test)]
 #[path = "sexp_expr_test.rs"]
 mod expr_test;
+
+pub use hir_expr_scope::{decode_param as decode_hir_param, encode_param as encode_hir_param};
+mod hir_function;
+pub use hir_function::{decode_hir_function, encode_hir_function};
+mod hir_decl;
+mod hir_module;
+pub use hir_module::{decode_hir_module, encode_hir_module};
+#[cfg(test)]
+#[path = "sexp_module_test.rs"]
+mod module_test;

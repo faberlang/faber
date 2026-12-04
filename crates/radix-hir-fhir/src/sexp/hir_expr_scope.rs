@@ -44,14 +44,17 @@ pub(super) fn decode_catch(
     })
 }
 
-fn read_type(v: &Sexp, types: &TypeTable) -> Result<TypeId, HirArtifactError> {
+pub(super) fn read_type(v: &Sexp, types: &TypeTable) -> Result<TypeId, HirArtifactError> {
     let ty = TypeId(index_number(v)?);
     if ty.0 as usize >= types.type_count() {
         return Err(invalid("parameter type outside table"));
     }
     Ok(ty)
 }
-fn optional_type(v: &Sexp, types: &TypeTable) -> Result<Option<TypeId>, HirArtifactError> {
+pub(super) fn optional_type(
+    v: &Sexp,
+    types: &TypeTable,
+) -> Result<Option<TypeId>, HirArtifactError> {
     if matches!(v, Sexp::Nil) {
         Ok(None)
     } else {
@@ -65,36 +68,10 @@ pub(super) fn encode_closure(
     body: &radix_hir::HirExpression,
     i: &Interner,
 ) -> Result<Sexp, HirArtifactError> {
-    use radix_hir::HirParamMode as M;
     let params = params
         .iter()
-        .map(|p| {
-            Ok(node(
-                "parameter",
-                [
-                    encode_def_id(p.def_id)?,
-                    encode_symbol(p.name, i),
-                    encode_u64(p.ty.0.into()),
-                    Sexp::Symbol(
-                        match p.mode {
-                            M::Owned => "owned",
-                            M::Ref => "ref",
-                            M::Mut => "mut",
-                            M::From => "from",
-                            M::Axis => "axis",
-                        }
-                        .into(),
-                    ),
-                    Sexp::Bool(p.optional),
-                    Sexp::Bool(p.sponte),
-                    p.default
-                        .as_ref()
-                        .map_or(Ok(Sexp::Nil), |v| encode_hir_expression(v, i))?,
-                    encode_span(p.span),
-                ],
-            ))
-        })
-        .collect::<Result<Vec<_>, HirArtifactError>>()?;
+        .map(|p| encode_param(p, i))
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(node(
         "closure",
         [
@@ -110,7 +87,7 @@ pub(super) fn decode_closure(
     i: &mut Interner,
     types: &TypeTable,
 ) -> Result<radix_hir::HirExpressionKind, HirArtifactError> {
-    use radix_hir::{HirExpressionKind as K, HirParam, HirParamMode as M};
+    use radix_hir::HirExpressionKind as K;
     let [params, ret, err, body] = a else {
         return Err(invalid("invalid closure payload"));
     };
@@ -120,43 +97,86 @@ pub(super) fn decode_closure(
     }
     let params = params
         .iter()
-        .map(|p| {
-            let a = children(p, "parameter", 8)?;
-            let mode = match &a[3] {
-                Sexp::Symbol(s) if s == "owned" => M::Owned,
-                Sexp::Symbol(s) if s == "ref" => M::Ref,
-                Sexp::Symbol(s) if s == "mut" => M::Mut,
-                Sexp::Symbol(s) if s == "from" => M::From,
-                Sexp::Symbol(s) if s == "axis" => M::Axis,
-                _ => return Err(invalid("unknown parameter mode")),
-            };
-            let boolean = |v: &Sexp| {
-                if let Sexp::Bool(b) = v {
-                    Ok(*b)
-                } else {
-                    Err(invalid("expected parameter boolean"))
-                }
-            };
-            Ok(HirParam {
-                def_id: decode_def_id(&a[0])?,
-                name: decode_symbol(&a[1], i)?,
-                ty: read_type(&a[2], types)?,
-                mode,
-                optional: boolean(&a[4])?,
-                sponte: boolean(&a[5])?,
-                default: if matches!(a[6], Sexp::Nil) {
-                    None
-                } else {
-                    Some(decode_hir_expression(&a[6], i, types)?)
-                },
-                span: decode_span(&a[7])?,
-            })
-        })
-        .collect::<Result<_, HirArtifactError>>()?;
+        .map(|p| decode_param(p, i, types))
+        .collect::<Result<_, _>>()?;
     Ok(K::Closure(
         params,
         optional_type(ret, types)?,
         optional_type(err, types)?,
         Box::new(decode_hir_expression(body, i, types)?),
     ))
+}
+
+/// Encode a callable parameter, including its optional default expression.
+///
+/// # Errors
+/// Rejects invalid nested identities.
+pub fn encode_param(p: &radix_hir::HirParam, i: &Interner) -> Result<Sexp, HirArtifactError> {
+    use radix_hir::HirParamMode as M;
+    Ok(node(
+        "parameter",
+        [
+            encode_def_id(p.def_id)?,
+            encode_symbol(p.name, i),
+            encode_u64(p.ty.0.into()),
+            Sexp::Symbol(
+                match p.mode {
+                    M::Owned => "owned",
+                    M::Ref => "ref",
+                    M::Mut => "mut",
+                    M::From => "from",
+                    M::Axis => "axis",
+                }
+                .into(),
+            ),
+            Sexp::Bool(p.optional),
+            Sexp::Bool(p.sponte),
+            p.default
+                .as_ref()
+                .map_or(Ok(Sexp::Nil), |v| encode_hir_expression(v, i))?,
+            encode_span(p.span),
+        ],
+    ))
+}
+
+/// Decode a callable parameter against the destination type table.
+///
+/// # Errors
+/// Rejects malformed nodes and out-of-table types.
+pub fn decode_param(
+    p: &Sexp,
+    i: &mut Interner,
+    types: &TypeTable,
+) -> Result<radix_hir::HirParam, HirArtifactError> {
+    use radix_hir::{HirParam, HirParamMode as M};
+    let a = children(p, "parameter", 8)?;
+    let mode = match &a[3] {
+        Sexp::Symbol(s) if s == "owned" => M::Owned,
+        Sexp::Symbol(s) if s == "ref" => M::Ref,
+        Sexp::Symbol(s) if s == "mut" => M::Mut,
+        Sexp::Symbol(s) if s == "from" => M::From,
+        Sexp::Symbol(s) if s == "axis" => M::Axis,
+        _ => return Err(invalid("unknown parameter mode")),
+    };
+    let boolean = |v: &Sexp| {
+        if let Sexp::Bool(b) = v {
+            Ok(*b)
+        } else {
+            Err(invalid("expected parameter boolean"))
+        }
+    };
+    Ok(HirParam {
+        def_id: decode_def_id(&a[0])?,
+        name: decode_symbol(&a[1], i)?,
+        ty: read_type(&a[2], types)?,
+        mode,
+        optional: boolean(&a[4])?,
+        sponte: boolean(&a[5])?,
+        default: if matches!(a[6], Sexp::Nil) {
+            None
+        } else {
+            Some(decode_hir_expression(&a[6], i, types)?)
+        },
+        span: decode_span(&a[7])?,
+    })
 }
