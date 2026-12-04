@@ -1916,7 +1916,14 @@ fn tensor_row_bridge_preserves_batches_and_unrounded_normalization_cells() {
         let targets = register(vec![1.0, 0.0, 0.0, 1.0], vec![2, 2]);
         // SAFETY: registered equal-shaped targets and logits and live arena.
         let loss = unsafe { tensor_rows::tensor_rows(arena, logits, 4, -1, 0.0, targets, 0) };
-        assert_eq!(f64::from_bits(loss as u64), -(0.5_f64 + 1e-7).ln());
+        assert_eq!(f64::from_bits(loss as u64), -(0.5_f64).ln());
+        let logits = register(vec![1000.0, -1000.0, 0.0, 0.0], vec![2, 2]);
+        let targets = register(vec![0.0, 1.0, 1.0, 0.0], vec![2, 2]);
+        // SAFETY: registered equal-shaped targets and logits and live arena.
+        let loss = unsafe { tensor_rows::tensor_rows(arena, logits, 4, -1, 0.0, targets, 0) };
+        // Extreme logits stay finite under max-subtracted log-softmax; the
+        // epsilon-biased form this route replaced returned `ln(1e7)` here.
+        assert_eq!(f64::from_bits(loss as u64), (2000.0 + 2.0_f64.ln()) / 2.0);
         BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
         0
     }

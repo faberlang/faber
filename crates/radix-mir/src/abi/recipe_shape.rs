@@ -378,8 +378,9 @@ impl PlanEpsilon {
     }
 }
 
-/// The cross-entropy recipe's epsilon: the literal `1e-7` the runner applies before the
-/// probability logarithm. The recipe has no dynamic-epsilon form.
+/// The cross-entropy recipe's plan epsilon: the literal `1e-7` the plan
+/// carries for shape compatibility. The log-softmax computation no longer
+/// applies it. The recipe has no dynamic-epsilon form.
 pub fn crux_entropia_epsilon() -> f64 {
     1e-7
 }
