@@ -403,3 +403,23 @@ fn evm_is_an_opt_in_emit_only_target() {
     assert!(!Target::MirEvm.is_device_target());
     assert_eq!(Target::MirEvm.supported_leaves(), &[]);
 }
+
+#[test]
+fn mir_backed_classification_covers_target_domain() {
+    for &target in Target::ALL {
+        let expected = matches!(
+            universe_spelling(target),
+            "stepper"
+                | "wasm-text"
+                | "clif"
+                | "amd"
+                | "metal-text"
+                | "wgsl-text"
+                | "sexp"
+                | "basic"
+                | "evm"
+                | "scena"
+        );
+        assert_eq!(target.is_mir_backed(), expected, "{target:?}");
+    }
+}

@@ -404,6 +404,24 @@ impl Target {
     /// Membership does not establish a working emitter or a device available for execution.
     pub const DEVICE_TARGETS: [Self; 3] = [Self::MirAmd, Self::MirMetal, Self::MirWgsl];
 
+    /// Whether this target is a MIR identity, independent of availability or emit support.
+    #[must_use]
+    pub const fn is_mir_backed(self) -> bool {
+        matches!(
+            self,
+            Self::MirStepper
+                | Self::MirWasm
+                | Self::MirClif
+                | Self::MirAmd
+                | Self::MirMetal
+                | Self::MirWgsl
+                | Self::MirSexp
+                | Self::MirBasic
+                | Self::MirEvm
+                | Self::MirScena
+        )
+    }
+
     /// Whether this identity belongs to [`Target::DEVICE_TARGETS`], independent of build features.
     ///
     /// This classifies kernel-report targets; it does not probe hardware or permit a launch.

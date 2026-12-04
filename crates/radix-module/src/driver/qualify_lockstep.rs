@@ -3,7 +3,7 @@
 //! Authored `et` clauses can join sources onto a reduction head, and the analyzed HIR keeps
 //! them as `lockstep` entries. Supported tensor heads are desugared before this scan;
 //! remaining heads are refused by name except plain range forms supported by Haskell and
-//! COBOL, and the range-led heads C folds over its reduction walk. Faber re-emission and
+//! COBOL, the range-led heads C folds, and MIR range walks. Faber re-emission and
 //! the FHIR artifact return before this check. The visitor
 //! reads the module without mutation, loading, or I/O and reports the first offending
 //! reduction in walk order.
@@ -158,6 +158,9 @@ impl HirVisitor for LockstepScan<'_> {
                                 | radix_hir::HirReductionOp::Any
                                 | radix_hir::HirReductionOp::First
                         )
+                }
+                target if target.is_mir_backed() => {
+                    range_kinds && coordinates.is_empty() && walk_coordinates.is_empty() && group.is_none() && !*filum
                 }
                 Target::HirC => {
                     range_led

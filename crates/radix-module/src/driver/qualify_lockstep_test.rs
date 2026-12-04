@@ -246,7 +246,7 @@ fn joined_range_after_tensor_is_refused_by_compiling_targets() {
     }
 }
 
-const COMPILING_TARGETS: [Target; 20] = [
+const COMPILING_TARGETS: [Target; 21] = [
     Target::HirOdin,
     Target::HirRust,
     Target::HirTypeScript,
@@ -259,6 +259,7 @@ const COMPILING_TARGETS: [Target; 20] = [
     Target::HirFortran,
     Target::HirC,
     Target::MirClif,
+    Target::MirAmd,
     Target::MirWasm,
     Target::MirSexp,
     Target::MirBasic,
@@ -336,8 +337,23 @@ fn authored_range_lockstep_reaches_qualification() {
             let mut unit = analyze_source(&Session::new(analysis_cfg), "ranges.fab", source, AnalyzeRequest::default())
                 .unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
             assert_eq!(lockstep_count(&unit), 1);
-            if matches!(target, Target::HirHaskell | Target::HirCobol | Target::HirC | Target::MirClif) {
-                // Haskell, COBOL, C, and clif lower plain range walks; COBOL's and C's
+            if matches!(
+                target,
+                Target::HirHaskell
+                    | Target::HirCobol
+                    | Target::HirC
+                    | Target::MirClif
+                    | Target::MirAmd
+                    | Target::MirWasm
+                    | Target::MirSexp
+                    | Target::MirBasic
+                    | Target::MirStepper
+                    | Target::MirMetal
+                    | Target::MirWgsl
+                    | Target::MirEvm
+                    | Target::MirScena
+            ) {
+                // Haskell, COBOL, C, and MIR use plain range walks; COBOL's and C's
                 // qualification checks additionally verify the emitter's
                 // result/operator subset.
                 qualify_for_target(&mut unit, &cfg, "ranges.fab", source)
