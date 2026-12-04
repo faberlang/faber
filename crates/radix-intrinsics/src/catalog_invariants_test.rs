@@ -1475,3 +1475,19 @@ fn canonical_method_ids_cover_catalog_and_round_trip() {
     }
     assert_eq!(super::IntrinsicId::from_canonical_key("not_a_method"), None);
 }
+
+#[test]
+fn text_find_catalog_keeps_receiver_and_arity_distinct() {
+    for arity in [1, 2] {
+        let row = lookup_method(IntrinsicReceiver::String, "reperi", arity).unwrap();
+        assert_eq!(row.return_kind, IntrinsicReturnKind::OptionTextIndex);
+        assert_eq!(
+            row.mir_kind,
+            IntrinsicMirKind::Collection(MirCollectionOp::Find)
+        );
+    }
+    assert!(lookup_method(IntrinsicReceiver::String, "reperi", 0).is_none());
+    assert!(lookup_method(IntrinsicReceiver::List, "reperi", 1).is_none());
+    assert!(lookup_method(IntrinsicReceiver::List, "reperta", 1).is_some());
+    assert!(lookup_method(IntrinsicReceiver::Regex, "inventa", 1).is_some());
+}

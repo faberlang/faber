@@ -752,6 +752,37 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 };
                 Ok(self.widen_declared_textus(return_ty.semantic_id(), item))
             }
+            MirCollectionOp::Find => {
+                let [receiver, needle, offset] = args else {
+                    return Err(RunnerError::internal(span, "text find arity"));
+                };
+                let Some(text) = as_text_str(self.eval_operand(receiver, span)?) else {
+                    return Err(RunnerError::internal(
+                        span,
+                        "text find receiver is not a string",
+                    ));
+                };
+                let Some(needle) = as_text_str(self.eval_operand(needle, span)?) else {
+                    return Err(RunnerError::internal(
+                        span,
+                        "text find needle is not a string",
+                    ));
+                };
+                let offset = match self.eval_operand(offset, span)? {
+                    Value::Int(offset) => usize::try_from(offset).ok(),
+                    Value::UInt(offset) => usize::try_from(offset).ok(),
+                    _ => {
+                        return Err(RunnerError::internal(
+                            span,
+                            "text find offset is not an integer",
+                        ));
+                    }
+                };
+                let found = offset.and_then(|offset| {
+                    super::text_find::find_text(text.as_str(), needle.as_str(), offset)
+                });
+                Ok(found.map_or(Value::Nil, |index| Value::Int(index as i64)))
+            }
             MirCollectionOp::Contains => {
                 let [receiver, needle] = args else {
                     return Err(RunnerError::internal(span, "collection contains arity"));

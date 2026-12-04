@@ -52,3 +52,41 @@ fn find_returns_the_option_of_the_element_type() {
         Type::Primitive(Primitive::Int)
     ));
 }
+
+#[test]
+fn text_find_overloads_and_list_find_have_distinct_receivers() {
+    let unit = analyze_ok_la(
+        r#"incipit {
+    sit textus s ← "aéé"
+    sit numerus ∪ nihil a ← s.reperi("é")
+    sit numerus ∪ nihil b ← s.reperi("é", 2)
+    sit lista<numerus> xs ← [1, 2]
+    sit numerus ∪ nihil c ← xs.reperta(numerus x ∴ x ≻ 1)
+    nota a
+    nota b
+    nota c
+}"#,
+    );
+    let tys = entry_local_tys(&unit);
+    for index in [1, 2, 4] {
+        let Type::Option(inner) = unit.types.get(tys[index]) else {
+            panic!("expected optional integer")
+        };
+        assert!(matches!(
+            unit.types.get(*inner),
+            Type::Primitive(Primitive::Int)
+        ));
+    }
+}
+
+#[test]
+fn text_find_rejects_non_text_needle_and_non_integer_offset() {
+    use crate::test_support::assert_rejects_with_id_la;
+    use radix_diagnostics::DiagnosticId;
+    for source in [
+        "incipit { sit textus s ← \"abc\"\n sit numerus ∪ nihil x ← s.reperi(1) }",
+        "incipit { sit textus s ← \"abc\"\n sit numerus ∪ nihil x ← s.reperi(\"a\", \"bad\") }",
+    ] {
+        assert_rejects_with_id_la(source, DiagnosticId::SemanticArgumentTypeMismatch);
+    }
+}

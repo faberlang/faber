@@ -151,7 +151,8 @@ const fn collection_arity(op: MirCollectionOp) -> CollectionArity {
         | MirCollectionOp::SparseSet
         | MirCollectionOp::Fma
         | MirCollectionOp::TensorFma
-        | MirCollectionOp::TensorIndexedGather => CollectionArity::Exact(3),
+        | MirCollectionOp::TensorIndexedGather
+        | MirCollectionOp::Find => CollectionArity::Exact(3),
         MirCollectionOp::TensorIndexedScatter => CollectionArity::Exact(5),
         MirCollectionOp::TensorRmsNorm
         | MirCollectionOp::TensorRope
@@ -243,6 +244,7 @@ impl Validator<'_, '_> {
                 span,
                 "collection is-empty result is not bivalens",
             ),
+            MirCollectionOp::Find => self.validate_text_find(scope, first_arg_ty, call, span),
             MirCollectionOp::Contains => self.require_exact(
                 call.return_ty,
                 self.primitive(Primitive::Bool),

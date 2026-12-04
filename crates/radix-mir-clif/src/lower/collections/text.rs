@@ -7,7 +7,6 @@ use crate::lower::{
 };
 
 /// The lowered operation always carries a receiver, needle, and explicit offset.
-#[allow(dead_code)]
 pub(super) fn find_operands(args: &[MirOperand]) -> Option<(&MirOperand, &MirOperand)> {
     match args {
         [_, needle, offset] => Some((needle, offset)),
@@ -115,8 +114,6 @@ impl FunctionLower<'_, '_> {
     }
 
     /// Lower the canonical text-search operands to the nullable-index runtime call.
-    /// Dispatch is added when the MIR collection operation is introduced.
-    #[allow(dead_code)]
     pub(super) fn collection_find_text(
         &mut self,
         destination: Option<&MirPlace>,

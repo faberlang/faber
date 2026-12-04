@@ -1050,6 +1050,9 @@ impl FunctionBuilder<'_> {
             }
             lowered_args.push(lowered_arg);
         }
+        if op == MirCollectionOp::Find && args.len() == 1 {
+            lowered_args.push(MirOperand::Constant(MirConstant::Int(0)));
+        }
         // Intrinsic contracts stay strict even if contextual typing made the HIR result nullable.
         // Restore the optional carrier only after the checked read has produced its element.
         let call_ty = match op {
@@ -2205,6 +2208,7 @@ fn is_text_receiver_op(op: MirCollectionOp) -> bool {
         MirCollectionOp::Slice
             | MirCollectionOp::Index
             | MirCollectionOp::Contains
+            | MirCollectionOp::Find
             | MirCollectionOp::StartsWith
             | MirCollectionOp::EndsWith
             | MirCollectionOp::Split

@@ -862,6 +862,9 @@ pub enum MirCollectionOp {
     /// Static-axis scatter: `[destination, ids, updates, axis, policy]`. Policy is
     /// 0 for overwrite, 1 for sum, 2 for product, 3 for max, and 4 for min.
     TensorIndexedScatter,
+    /// Character-indexed text search: [text, needle, offset], returning an optional index.
+    /// A negative or past-end offset returns absence.
+    Find,
 }
 
 /// Identity of a binary math function lifted over equal-shape tensors.

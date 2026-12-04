@@ -2390,6 +2390,8 @@ fn text_find_returns_character_indices_and_observes_boundaries() {
     assert_eq!(find("é", 2), Some((TAG_INT, 3)));
     assert_eq!(find("漢é", 1), Some((TAG_INT, 2)));
     assert_eq!(find("x", 0), None);
+    assert_eq!(find("", -1), None);
+    assert_eq!(find("é", -1), None);
     assert_eq!(find("", 4), Some((TAG_INT, 4)));
     assert_eq!(find("é", 4), None);
     assert_eq!(find("", 5), None);

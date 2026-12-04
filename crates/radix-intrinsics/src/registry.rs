@@ -145,6 +145,7 @@ intrinsic_ids! {
     Intersect => "inter",
     Intersection => "intersectio",
     Find => "inventa",
+    TextFind => "reperi",
     Text => "inventum",
     Invert => "inversa",
     Reverse => "inverte",
@@ -419,6 +420,8 @@ pub enum IntrinsicReturnKind {
     /// Semantic analysis requires numeric elements. Tie and floating-point selection behavior
     /// belong to the `MirCollectionOp` extrema operations, not to this type recipe.
     OptionInt,
+    /// Optional scalar index returned by text search.
+    OptionTextIndex,
     /// A bare `numerus` result for float rounding; the input float width is not preserved.
     IntFromFloat,
     /// Float mean result: `fractus<f64>` for integer elements, matching width for floats.
@@ -1268,17 +1271,19 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         failable: true,
         ..intrinsic!(String, "apud", 1, &[IntrinsicParamKind::IntIndex], Char, collection Index)
     },
-    intrinsic!(String, "continet", 1, &[IntrinsicParamKind::String], Bool, collection Contains),
+    intrinsic!(String, IntrinsicId::Contains.canonical_key(), 1, &[IntrinsicParamKind::String], Bool, collection Contains),
     intrinsic!(String, "cursor", 0, &[], CursorChar, collection CordCursor),
     intrinsic!(String, "divide", 1, &[IntrinsicParamKind::String], StringArray, collection Split),
-    intrinsic!(String, "finis", 1, &[IntrinsicParamKind::String], Bool, collection EndsWith),
-    intrinsic!(String, "initium", 1, &[IntrinsicParamKind::String], Bool, collection StartsWith),
+    intrinsic!(String, IntrinsicId::EndsWith.canonical_key(), 1, &[IntrinsicParamKind::String], Bool, collection EndsWith),
+    intrinsic!(String, IntrinsicId::StartsWith.canonical_key(), 1, &[IntrinsicParamKind::String], Bool, collection StartsWith),
     intrinsic!(String, "longitudo", 0, &[], Int, collection Length),
     intrinsic!(String, "maiuscula", 0, &[], String, collection Uppercase),
     intrinsic!(String, "minuscula", 0, &[], String, collection Lowercase),
     intrinsic!(String, "munita", 0, &[], String, collection TextEscape),
     intrinsic!(String, "muta", 2, &[IntrinsicParamKind::String, IntrinsicParamKind::String], String, collection Replace),
     intrinsic!(String, "recide", 0, &[], String, collection Trim),
+    intrinsic!(String, "reperi", 1, &[IntrinsicParamKind::String], OptionTextIndex, collection Find),
+    intrinsic!(String, "reperi", 2, &[IntrinsicParamKind::String, IntrinsicParamKind::IntIndex], OptionTextIndex, collection Find),
     // Text windows share the list `sectio` alternate-exit bounds contract (`failable: true`),
     // discharged by `flow_range` when `0 <= a <= b <= len` is proven.
     MethodIntrinsic {

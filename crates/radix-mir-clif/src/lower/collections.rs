@@ -338,6 +338,9 @@ impl FunctionLower<'_, '_> {
                 MirCollectionOp::StartsWith | MirCollectionOp::EndsWith | MirCollectionOp::Contains,
                 Rep::Text,
             ) => self.collection_test_text(destination, op, args, handle),
+            (MirCollectionOp::Find, Rep::Text) => {
+                self.collection_find_text(destination, args, handle)
+            }
             (MirCollectionOp::Split, Rep::Text) => {
                 self.collection_split_text(destination, args, handle)
             }

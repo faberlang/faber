@@ -885,6 +885,7 @@ pub(crate) fn collection_op(op: MirCollectionOp) -> &'static str {
         MirCollectionOp::IsEmpty => "is_empty",
         MirCollectionOp::Length => "length",
         MirCollectionOp::Contains => "contains",
+        MirCollectionOp::Find => "find",
         MirCollectionOp::First => "first",
         MirCollectionOp::Last => "last",
         MirCollectionOp::RemoveFirst => "remove_first",

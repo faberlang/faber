@@ -2827,6 +2827,10 @@ fn resolve_return_type(
             }
             optional_of(checker, inner)
         }
+        IntrinsicReturnKind::OptionTextIndex => {
+            let number = checker.number_type();
+            checker.types.option(number)
+        }
         IntrinsicReturnKind::OptionInt => {
             // An empty source has no extremum index. Encode absence as an
             // option so coalescing uses ordinary nullable typing, not a sentinel

@@ -141,7 +141,8 @@ mod host_execution_project_test;
 // Version 28 adds static-axis indexed gather and scatter collection operations.
 // Version 29 adds the internal `MirIntrinsic::TensorPermute` axis-permutation carrier.
 // Version 30 records authored page-block widths in the type table snapshot.
-pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 30;
+// Version 31 adds character-indexed text search to the MIR collection vocabulary.
+pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 31;
 
 /// The accepted artifact ABI/schema version of the `DeviceArtifact` packet:
 /// the exact-match admission set for an artifact's declared `abi_version`.

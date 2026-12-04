@@ -1506,6 +1506,7 @@ impl<'a> ClifCapability<'a> {
                 | MirCollectionOp::IsEmpty
                 | MirCollectionOp::Index
                 | MirCollectionOp::Contains
+                | MirCollectionOp::Find
                 | MirCollectionOp::Reverse
                 | MirCollectionOp::Sort
                 | MirCollectionOp::Put

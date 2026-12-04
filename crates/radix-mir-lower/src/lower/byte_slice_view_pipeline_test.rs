@@ -82,7 +82,12 @@ fn lowered_view_windows(program: &MirProgram, types: &TypeTable) -> Vec<Option<u
 /// Parse, analyze, lower and validate one case body, then hand the validated MIR
 /// and the type table to `inspect`. Requires an analysis success and no lowering
 /// errors, and requires the CLIF capability walk to find no gap.
-fn with_lowered_case<R>(source: &str, locale: &str, inspect: impl FnOnce(&MirProgram, &TypeTable) -> R) -> R {
+fn with_lowered_case<R>(
+    source: &str,
+    locale: &str,
+    emit: bool,
+    inspect: impl FnOnce(&MirProgram, &TypeTable) -> R,
+) -> R {
     let pack = LocalePack::from_toml_path(workspace_locale_pack_path(locale)).expect("locale pack");
     let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
     assert!(parsed.errors.is_empty(), "source parse failed: {:?}", parsed.errors);
@@ -122,6 +127,10 @@ fn with_lowered_case<R>(source: &str, locale: &str, inspect: impl FnOnce(&MirPro
     };
     let lowered = lower_analyzed_unit(view, MirLoweringOptions::default())
         .unwrap_or_else(|errors| panic!("byte-view conversion MIR failed: {errors:?}"));
+    if emit {
+        let object = radix_mir_clif::emit_object(&lowered.validated, &lowered.interner).expect("CLIF object emission");
+        assert!(!object.bytes.is_empty());
+    }
     let (program, context) = lowered.validated.into_parts();
     inspect(&program, context.types.as_table())
 }
@@ -132,7 +141,7 @@ fn with_lowered_case<R>(source: &str, locale: &str, inspect: impl FnOnce(&MirPro
 #[test]
 fn byte_slice_view_scalar_conversion_lowers_through_the_pipeline() {
     let case = include_str!("../../../../corpus/behavior/byte-slice-view/byte-slice-view-endian-scalar-clif/main.fab");
-    let (sources, capability) = with_lowered_case(case_body(case), "en", |program, types| {
+    let (sources, capability) = with_lowered_case(case_body(case), "en", false, |program, types| {
         let sources = lowered_view_sources(program, types);
         let capability =
             radix_mir_clif::capability::classify_with_interner(program, types, &radix_lexer::Interner::new());
@@ -154,7 +163,7 @@ fn byte_slice_view_scalar_conversion_lowers_through_the_pipeline() {
 #[test]
 fn byte_slice_view_tensor_conversion_lowers_through_the_pipeline() {
     let case = include_str!("../../../../corpus/behavior/byte-slice-view/byte-slice-view-endian-tensor-clif/main.fab");
-    let sources = with_lowered_case(case_body(case), "en", lowered_view_sources);
+    let sources = with_lowered_case(case_body(case), "en", false, lowered_view_sources);
     assert!(
         sources
             .iter()
@@ -171,7 +180,7 @@ fn byte_slice_view_tensor_conversion_lowers_through_the_pipeline() {
 #[test]
 fn byte_slice_view_forwarded_size_conversion_lowers_through_the_pipeline() {
     let case = include_str!("../../../../corpus/behavior/byte-slice-view/byte-slice-view-forwarded-size-clif/main.fab");
-    let (windows, capability) = with_lowered_case(case_body(case), "en", |program, types| {
+    let (windows, capability) = with_lowered_case(case_body(case), "en", false, |program, types| {
         let windows = lowered_view_windows(program, types);
         let capability =
             radix_mir_clif::capability::classify_with_interner(program, types, &radix_lexer::Interner::new());
@@ -190,7 +199,7 @@ fn byte_slice_view_forwarded_size_conversion_lowers_through_the_pipeline() {
 #[test]
 fn real_complex_arithmetic_corpus_lowers_to_complex_calls() {
     let case = include_str!("../../../../corpus/behavior/complex/real-complex-arithmetic/main.fab");
-    with_lowered_case(case_body(case), "en", |program, _| {
+    with_lowered_case(case_body(case), "en", false, |program, _| {
         let mut constructs = 0;
         let mut calls = 0;
         for function in &program.functions {
@@ -215,4 +224,42 @@ fn real_complex_arithmetic_corpus_lowers_to_complex_calls() {
         assert_eq!(calls, 38);
         assert_eq!(constructs, 41);
     });
+}
+
+#[test]
+fn text_find_cases_lower_to_three_operand_calls() {
+    for (case, locale) in [
+        (include_str!("../../../../corpus/behavior/text-find/english/main.fab"), "en"),
+        (include_str!("../../../../corpus/behavior/text-find/latin/main.fab"), "la"),
+    ] {
+        with_lowered_case(case_body(case), locale, true, |program, types| {
+            let calls: Vec<_> = program
+                .functions
+                .iter()
+                .flat_map(|f| &f.blocks)
+                .flat_map(|b| &b.statements)
+                .filter_map(|s| match &s.kind {
+                    MirStatementKind::RuntimeCall { call, .. }
+                        if call.intrinsic == MirIntrinsic::Collection(MirCollectionOp::Find) =>
+                    {
+                        Some(call)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(calls.len(), 10, "{locale}");
+            assert!(calls.iter().all(|call| call.args.len() == 3));
+            assert!(
+                calls
+                    .iter()
+                    .any(|call| matches!(call.args[2], MirOperand::Constant(MirConstant::Int(0))))
+            );
+            let capability =
+                radix_mir_clif::capability::classify_with_interner(program, types, &radix_lexer::Interner::new());
+            assert!(
+                matches!(capability, radix_types::vocabulary::Lowerability::Capable),
+                "{capability:?}"
+            );
+        });
+    }
 }

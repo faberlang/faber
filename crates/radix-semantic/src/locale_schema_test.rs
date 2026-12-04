@@ -867,3 +867,34 @@ fn dot4_diagnostic_and_neighbor_have_localized_messages_and_help() {
         }
     }
 }
+
+#[test]
+fn text_find_spelling_resolves_by_receiver_in_every_installed_pack() {
+    use radix_intrinsics::IntrinsicReceiver;
+    for locale in super::installed_locale_registry().all_ids() {
+        let pack = LocalePack::from_toml_path(super::workspace_locale_pack_path(locale)).unwrap();
+        let text_surface = pack
+            .intrinsics
+            .get("reperi")
+            .expect("text search spelling")
+            .canonical
+            .as_str();
+        assert_eq!(
+            pack.intrinsic_canonical(IntrinsicReceiver::String, text_surface),
+            Some("reperi"),
+            "{locale}"
+        );
+        if locale != "la" {
+            assert_eq!(
+                pack.intrinsic_canonical(IntrinsicReceiver::List, text_surface),
+                Some("reperta"),
+                "{locale}"
+            );
+            assert_eq!(
+                pack.intrinsic_canonical(IntrinsicReceiver::Regex, text_surface),
+                Some("inventa"),
+                "{locale}"
+            );
+        }
+    }
+}

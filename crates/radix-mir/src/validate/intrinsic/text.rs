@@ -18,6 +18,42 @@ impl Validator<'_, '_> {
         )
     }
 
+    pub(super) fn validate_text_find(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        first_arg_ty: Option<MirType>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        if let Some(receiver_ty) = first_arg_ty
+            && !self.is_text_like_receiver(receiver_ty)
+        {
+            self.error(span, "text find receiver is not a string");
+        }
+        for (index, primitive, message) in [
+            (1, Primitive::String, "text find needle is not a string"),
+            (2, Primitive::Int, "text find offset is not an integer"),
+        ] {
+            if let Some(arg) = call.args.get(index)
+                && let Some(ty) = self.validate_operand(scope, arg, span)
+            {
+                if index == 2 {
+                    self.require_assignable(ty, self.primitive(primitive), span, message);
+                } else {
+                    self.require_exact(ty, self.primitive(primitive), span, message);
+                }
+            }
+        }
+        match self.type_kind(call.return_ty) {
+            Type::Option(inner)
+                if self
+                    .context
+                    .types
+                    .equals(*inner, self.context.types.primitive(Primitive::Int)) => {}
+            _ => self.error(span, "text find result is not an optional integer"),
+        }
+    }
+
     pub(super) fn validate_text_predicate(
         &mut self,
         scope: &FunctionScope<'_, '_>,

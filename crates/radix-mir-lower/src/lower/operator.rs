@@ -443,7 +443,10 @@ impl FunctionBuilder<'_> {
     ) -> Option<MirOperand> {
         let lowered = self.lower_call_arg_value(arg)?;
         let text_operand = match op {
-            MirCollectionOp::StartsWith | MirCollectionOp::EndsWith | MirCollectionOp::Split => index == 0,
+            MirCollectionOp::StartsWith
+            | MirCollectionOp::EndsWith
+            | MirCollectionOp::Split
+            | MirCollectionOp::Find => index == 0,
             MirCollectionOp::Replace => index < 2,
             _ => false,
         };

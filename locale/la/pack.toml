@@ -309,6 +309,7 @@ meus = "meus"
 tuus = "tuus"
 
 [intrinsics]
+reperi = "reperi"
 
 [diagnostics.E0001]
 message = "annotatio nuclei non est declarationi nuclei adnexa"

@@ -704,7 +704,7 @@ pub unsafe extern "C" fn __faber_clif_v1_text_find(
     offset: i64,
 ) -> *const Present {
     if offset < 0 {
-        exit_contract_trap(Trap::NegativeIndex, TrapKind::ProgramLogic);
+        return std::ptr::null();
     }
     let text = text_str(unsafe { text_bytes(handle) });
     let needle = text_str(unsafe { text_bytes(needle) });
