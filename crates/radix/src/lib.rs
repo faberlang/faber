@@ -252,5 +252,6 @@ pub use radix_module::{
     is_known_diagnostic_code,
 };
 
+#[cfg(feature = "kir")]
 /// Typed device-kernel IR, target facts, builders and validation.
 pub use radix_kir as kir;

@@ -63,6 +63,9 @@ mod clif_registry;
 /// Explicit cluster configuration, worker service, and package execution over opened workers.
 pub mod cluster;
 mod cmd;
+// The composite plan documents mirror private KIR lowering records; they compile only
+// with the `kir` lane that carries the `radix-kir-lower` dependency.
+#[cfg(feature = "kir")]
 pub(crate) mod composite_plan;
 #[cfg(feature = "device-runtime")]
 mod device;
@@ -84,21 +87,21 @@ mod go_recipe;
 mod host_factory;
 #[cfg(feature = "run")]
 mod host_run;
-#[cfg(all(test, feature = "run"))]
+#[cfg(all(test, feature = "run", feature = "kir", feature = "device-runtime"))]
 #[path = "inference_metal_admission_test.rs"]
 mod inference_metal_admission_test;
 #[cfg(feature = "hir-rust")]
 mod library_link;
 mod locale;
 mod manifest;
-#[cfg(all(test, feature = "run"))]
+#[cfg(all(test, feature = "run", feature = "kir", feature = "device-runtime"))]
 #[path = "metal_text_measure_test.rs"]
 mod metal_text_measure_test;
 /// Package MIR preparation and runner-facing orchestration.
 pub mod mir;
 #[cfg(any(feature = "hir-ts", feature = "hir-swift"))]
 mod module_order;
-#[cfg(test)]
+#[cfg(all(test, feature = "kir"))]
 // Projection-plan fixtures have no production caller; keep their module test-only.
 mod packed_projection;
 #[cfg(feature = "hir-ts")]

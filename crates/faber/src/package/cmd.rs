@@ -2508,15 +2508,15 @@ pub fn compile_package_metal_text(
     config: &radix::module::Config,
     input_path: &Path,
 ) -> Result<String, Vec<radix::module::Diagnostic>> {
-    // The runner feature carries the KIR lowering and device-program construction the Metal
-    // text is printed from.
-    #[cfg(not(feature = "run"))]
+    // The run and device lanes carry the KIR lowering and device-program construction
+    // the Metal text is printed from; a build without them answers with the target gate.
+    #[cfg(not(all(feature = "run", feature = "kir", feature = "device-runtime")))]
     {
         Err(vec![super::target_gate::target_not_in_this_build(
             config.target,
         )])
     }
-    #[cfg(feature = "run")]
+    #[cfg(all(feature = "run", feature = "kir", feature = "device-runtime"))]
     {
         // Check-mode planning: the emit command carries no runtime arguments, and the printed
         // artifact is kernels-only, so a required CLI operand stands in typed rather than refusing
@@ -2536,7 +2536,7 @@ pub fn compile_package_metal_text(
 ///
 /// The command path rejects any refusal; the test-only measurement driver can observe the
 /// successfully printed modules without changing the command's fail-closed contract.
-#[cfg(feature = "run")]
+#[cfg(all(feature = "run", feature = "kir", feature = "device-runtime"))]
 pub(crate) struct MetalTextLibrary {
     pub(crate) text: String,
     #[cfg(test)]
@@ -2549,7 +2549,7 @@ pub(crate) struct MetalTextLibrary {
 /// The requirement rows stop a kernel Metal cannot carry before anything prints, and a kernel no
 /// KIR recipe takes is refused by name: Metal launches only through KIR, so there is no older body
 /// for a text artifact to carry.
-#[cfg(feature = "run")]
+#[cfg(all(feature = "run", feature = "kir", feature = "device-runtime"))]
 fn metal_text_kir_source(
     lowered: &radix::module::mir::LoweredMirUnit<'_>,
     input_path: &Path,
@@ -2571,7 +2571,7 @@ fn metal_text_kir_source(
 ///
 /// Requirement-row refusals remain errors before printing; only per-entry KIR refusals are
 /// returned alongside partial text. This helper does not alter the user-facing emitter contract.
-#[cfg(feature = "run")]
+#[cfg(all(feature = "run", feature = "kir", feature = "device-runtime"))]
 #[allow(dead_code)]
 pub(crate) fn metal_text_kir_library(
     lowered: &radix::module::mir::LoweredMirUnit<'_>,
@@ -2580,7 +2580,7 @@ pub(crate) fn metal_text_kir_library(
     metal_text_kir_library_with_determinism(lowered, input_path, radix_kir::Determinism::Bounded)
 }
 
-#[cfg(feature = "run")]
+#[cfg(all(feature = "run", feature = "kir", feature = "device-runtime"))]
 fn metal_text_kir_library_with_determinism(
     lowered: &radix::module::mir::LoweredMirUnit<'_>,
     input_path: &Path,
