@@ -74,3 +74,22 @@ fn bounded_octet_copy_lowers_to_duplicate_and_own_to_a_move() {
         "the own bind must move the source place rather than duplicate it:\n{dump}"
     );
 }
+
+#[test]
+fn bounded_byte_copy_behavior_fixture_lowers() {
+    let case = include_str!("../../../../corpus/behavior/bounded-value/bytes-copy-bidirectional/main.fab");
+    let body = case
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split("\n+++ ")
+        .next()
+        .unwrap();
+    let source = format!("+++\nlocale = \"en\"\n+++\n{body}");
+    let unit = crate::driver::analyze_source(&session(), "byte-copy.fab", &source, AnalyzeRequest::default())
+        .expect("the byte-copy fixture analyzes");
+    let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .expect("the byte-copy fixture lowers");
+    let dump = dump_program(lowered.validated.program());
+    assert!(dump.contains("runtime duplicate("), "copy must duplicate its source:\n{dump}");
+}
