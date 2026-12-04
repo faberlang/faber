@@ -5649,9 +5649,16 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_rows(
                 .chunks_exact_mut(columns)
                 .zip(targets.chunks_exact(columns))
             {
-                row_softmax(row);
-                for (probability, expected) in row.iter().zip(target) {
-                    loss -= expected * (probability + 1e-7).ln();
+                let max = row.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                let log_sum = row
+                    .iter()
+                    .map(|value| (value - max).exp())
+                    .sum::<f64>()
+                    .ln();
+                for (value, expected) in row.iter().zip(target) {
+                    if *expected != 0.0 {
+                        loss -= expected * ((value - max) - log_sum);
+                    }
                 }
             }
             return i64::from_ne_bytes((loss / rows as f64).to_bits().to_ne_bytes());

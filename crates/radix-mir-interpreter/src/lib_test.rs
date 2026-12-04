@@ -1025,6 +1025,61 @@ fn tensor_crux_entropia_zero_width_rejected() {
     );
 }
 
+#[test]
+fn cross_entropy_stable_log_softmax() {
+    use crate::value::TensorValue;
+    use radix_lexer::Interner;
+    use radix_mir::MirValidationContext;
+    use radix_types::TypeTable;
+
+    let mut host = BufferHost::default();
+    let types = TypeTable::default();
+    let interner = Interner::new();
+    let context = MirValidationContext::new(&types);
+    let mut program = MirProgram::new();
+    program.functions.push(make_function());
+    let mut runner = Runner::new(&program, &context, &types, &interner, &mut host);
+    runner.push_frame(program.functions[0].id, MirBlockId(0));
+    let call = MirRuntimeCall {
+        intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorCruxEntropia),
+        args: vec![
+            MirOperand::Value(MirValueId(0)),
+            MirOperand::Value(MirValueId(1)),
+        ],
+        return_ty: MirType::semantic(TypeId(0)),
+    };
+    for (logits, targets, shape, expected) in [
+        (vec![1000.0, -1000.0], vec![0.0, 1.0], vec![2], 2000.0),
+        (vec![1000.0, -1000.0], vec![1.0, 0.0], vec![2], 0.0),
+        (
+            vec![0.0, 0.0, 0.0, 0.0],
+            vec![1.0, 0.0, 0.0, 1.0],
+            vec![2, 2],
+            2.0_f64.ln(),
+        ),
+    ] {
+        for (id, values) in [(0, logits), (1, targets)] {
+            let tensor = TensorValue::contiguous(
+                values.into_iter().map(Value::Float).collect(),
+                shape.clone(),
+            );
+            runner
+                .frames
+                .last_mut()
+                .unwrap()
+                .values
+                .insert(MirValueId(id), Value::Tensor(Rc::new(RefCell::new(tensor))));
+        }
+        let Value::Float(loss) = runner.eval_runtime_call(&call, Span::default()).unwrap() else {
+            panic!("expected float")
+        };
+        assert!(
+            (loss - expected).abs() < 1e-12,
+            "expected {expected}, got {loss}"
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Utility function unit tests: runner_issue
 // ---------------------------------------------------------------------------

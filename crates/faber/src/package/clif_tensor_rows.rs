@@ -325,11 +325,21 @@ pub(super) unsafe extern "C" fn tensor_rows(
                     .chunks_exact_mut(columns)
                     .zip(targets.chunks_exact(columns))
                 {
-                    softmax(arena, row);
+                    let max = row
+                        .iter()
+                        .map(|value| number(arena, value))
+                        .fold(f64::NEG_INFINITY, f64::max);
+                    let log_sum = row
+                        .iter()
+                        .map(|value| (number(arena, value) - max).exp())
+                        .sum::<f64>()
+                        .ln();
                     let mut row_loss = 0.0;
-                    for (probability, target) in row.iter().zip(targets) {
-                        row_loss -=
-                            number(arena, target) * (number(arena, probability) + 1e-7).ln();
+                    for (logit, target) in row.iter().zip(targets) {
+                        let expected = number(arena, target);
+                        if expected != 0.0 {
+                            row_loss -= expected * ((number(arena, logit) - max) - log_sum);
+                        }
                     }
                     loss += row_loss;
                 }

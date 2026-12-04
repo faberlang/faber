@@ -12,7 +12,7 @@
 //! the MIR runner and check the logits gradient against a central
 //! finite-difference oracle over an independent f64 reimplementation of the
 //! same objective. The `CruxEntropia` VJP rule differentiates the forward
-//! epsilon form `-Σ t·ln(p + 1e-7)/B`; the fixtures use dense non-one-hot
+//! epsilon-free log-softmax form; the fixtures use dense non-one-hot
 //! targets whose rows sum to one, so the check measures the scalar-scaling
 //! chain rather than the rule itself.
 
@@ -131,10 +131,9 @@ main {
 "#;
 
 /// The objective forward as the runner computes it: the mean over rows of
-/// `-Σ t·ln(softmax + 1e-7)` (`crux_entropia`'s documented form), scaled by
+/// `-Σ t·log_softmax(logits)`, scaled by
 /// `rows / valid_count`. f64 throughout, independent of the compiler.
 fn oracle_loss(logits: &[f64], targets: &[f64], valid_count: f64) -> f64 {
-    let eps = 1e-7_f64;
     let mut total = 0.0_f64;
     for row in 0..ROWS {
         let base = row * COLS;
@@ -147,8 +146,7 @@ fn oracle_loss(logits: &[f64], targets: &[f64], valid_count: f64) -> f64 {
             .map(|z| (z - max).exp())
             .sum();
         for col in 0..COLS {
-            let softmax = (logits[base + col] - max).exp() / sum;
-            total -= targets[base + col] * (softmax + eps).ln();
+            total -= targets[base + col] * ((logits[base + col] - max) - sum.ln());
         }
     }
     (total / ROWS as f64) * (ROWS as f64 / valid_count)

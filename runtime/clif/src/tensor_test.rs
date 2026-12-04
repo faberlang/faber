@@ -768,6 +768,33 @@ fn typed_cells_decode_independent_bytes_in_both_orders_and_keep_cross_kind_bits(
 }
 
 #[test]
+fn cross_entropy_log_softmax_extreme_and_batch() {
+    let arena = arena();
+    let logits = f64_tensor(arena, 0.0, &[2, 2]);
+    let targets = f64_tensor(arena, 0.0, &[2, 2]);
+    for (handle, values) in [
+        (logits, [1000.0_f64, -1000.0, 0.0, 0.0]),
+        (targets, [0.0, 1.0, 1.0, 0.0]),
+    ] {
+        for (index, value) in values.into_iter().enumerate() {
+            unsafe {
+                __faber_clif_v1_tensor_set(
+                    arena,
+                    handle,
+                    shape_list(arena, &[(index / 2) as i64, (index % 2) as i64]),
+                    TAG_FLOAT,
+                    value.to_bits() as i64,
+                )
+            };
+        }
+    }
+    let bits = unsafe { __faber_clif_v1_tensor_rows(arena, logits, 4, 0, 0.0, targets, 0) };
+    let loss = f64::from_bits(bits as u64);
+    let expected = (2000.0 + 2.0_f64.ln()) / 2.0;
+    assert!((loss - expected).abs() < 1e-12, "{loss} != {expected}");
+}
+
+#[test]
 fn tensor_empty_bool_row_norm_remains_zero() {
     let arena = arena();
     let empty = unsafe {

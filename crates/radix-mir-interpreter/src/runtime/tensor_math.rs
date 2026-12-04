@@ -3,7 +3,7 @@
 
 use super::{
     DenseKind, MirBinaryMathFunction, MirMathFunction, MirOperand, MirType, NUMERUS_OVERFLOW,
-    NumericWidth, Rc, RefCell, RowSoftmaxAccess, Runner, RunnerError, Span, TensorValue, Value,
+    NumericWidth, Rc, RefCell, Runner, RunnerError, Span, TensorValue, Value,
     apply_binary_math_function, apply_math_function, gelu_f64, numeric_as_f64, round_float,
     row_softmax, tensor_kind, tensor_value_kind, tensor_value_typed,
 };
@@ -603,7 +603,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         let mut out_data = Vec::with_capacity(values.len());
         for b in 0..batch {
             let base = b * last_dim;
-            let row = row_softmax(&values, base, last_dim, RowSoftmaxAccess::Safe, span)?;
+            let row = row_softmax(&values, base, last_dim, span)?;
             out_data.extend(row.into_iter().map(Value::Float));
         }
         tensor_value_kind(out_data, tensor_kind(&tensor), shape, span)
@@ -649,13 +649,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         for matrix in 0..batch {
             for row_index in 0..rows {
                 let visible = (row_index + 1).min(cols);
-                let row = row_softmax(
-                    &values,
-                    (matrix * rows + row_index) * cols,
-                    visible,
-                    RowSoftmaxAccess::Safe,
-                    span,
-                )?;
+                let row = row_softmax(&values, (matrix * rows + row_index) * cols, visible, span)?;
                 out_data.extend(row.into_iter().map(Value::Float));
                 for _ in visible..cols {
                     out_data.push(Value::Float(0.0));
@@ -665,7 +659,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         tensor_value_kind(out_data, tensor_kind(&tensor), shape, span)
     }
 
-    /// Return `-sum(target * ln(softmax(logits) + 1e-7)) / batch` as Float. Inputs must have the
+    /// Return `-sum(target * log_softmax(logits)) / batch` as Float. Inputs must have the
     /// same positive rank-one/two shape. A vector is one batch; a matrix has one batch per row, so
     /// normalization is by rows, not classes.
     pub(super) fn tensor_crux_entropia(
@@ -712,24 +706,25 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         let logits_values = self.tensor_logical_values(&logits, span)?;
         let target_values = self.tensor_logical_values(&targets, span)?;
         let batch = logits_values.len() / last_dim;
-        let eps = 1e-7_f64;
-
         let mut total_loss = 0.0_f64;
         for b in 0..batch {
             let base = b * last_dim;
-            let softmax = row_softmax(
-                &logits_values,
-                base,
-                last_dim,
-                RowSoftmaxAccess::Direct,
-                span,
-            )?;
-            let mut row_loss = 0.0_f64;
-            for (i, softmax_val) in softmax.iter().enumerate() {
+            let row: Vec<f64> = logits_values[base..base + last_dim]
+                .iter()
+                .map(|value| numeric_as_f64(value, span))
+                .collect::<Result<_, _>>()?;
+            let max = row.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let log_sum = row
+                .iter()
+                .map(|value| (value - max).exp())
+                .sum::<f64>()
+                .ln();
+            for (i, value) in row.iter().enumerate() {
                 let target = numeric_as_f64(&target_values[base + i], span)?;
-                row_loss -= target * (softmax_val + eps).ln();
+                if target != 0.0 {
+                    total_loss -= target * ((value - max) - log_sum);
+                }
             }
-            total_loss += row_loss;
         }
         // A vector is one batch; a matrix averages row losses, not class losses.
         Ok(Value::Float(total_loss / batch as f64))

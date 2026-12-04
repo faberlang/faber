@@ -702,9 +702,10 @@ pub enum MirCollectionOp {
     /// Transpose (`transpone`): a view of the receiver with the last two
     /// axes and their strides exchanged; rank < 2 passes the shape through.
     TensorTranspose,
-    /// Categorical cross-entropy loss, forward-only: operands `[logits, targets]` yield
-    /// a scalar numeric loss. The runner requires matching positive rank-one/two shapes,
-    /// applies softmax, and averages `-sum(target * ln(probability + 1e-7))` by batch rows.
+    /// Categorical cross-entropy loss: operands `[logits, targets]` yield a scalar loss.
+    /// The runner requires matching positive rank-one/two shapes and averages
+    /// `-sum(target * ((logit - row_max) - ln(sum(exp(logit - row_max)))))`
+    /// by batch rows, without an epsilon bias.
     TensorCruxEntropia,
     /// Number of nonzero entries in a sparse tensor; the runner counts nonzero logical
     /// cells in its dense backing representation, not separately stored sparse metadata.

@@ -108,29 +108,18 @@ use radix_types::{
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// Choose whether a row kernel checks each backing-buffer read.
-#[derive(Clone, Copy)]
-enum RowSoftmaxAccess {
-    /// Return an internal runner error for a missing cell.
-    Safe,
-    /// Index directly; the caller must establish the complete row lies in the buffer.
-    Direct,
-}
-
-/// Normalize a row with max-subtracted exponentials. Safe reads return errors; Direct reads require
-/// in-bounds cells. Nonfinite inputs may yield NaN; empty rows return empty vectors.
+/// Normalize a row with max-subtracted exponentials. Nonfinite inputs may yield NaN;
+/// empty rows return empty vectors.
 fn row_softmax(
     values: &[Value],
     base: usize,
     last_dim: usize,
-    access: RowSoftmaxAccess,
     span: Span,
 ) -> Result<Vec<f64>, RunnerError> {
-    let value_at = |index| match access {
-        RowSoftmaxAccess::Safe => values
+    let value_at = |index| {
+        values
             .get(index)
-            .ok_or_else(|| RunnerError::internal(span, "tensor softmax index out of bounds")),
-        RowSoftmaxAccess::Direct => Ok(&values[index]),
+            .ok_or_else(|| RunnerError::internal(span, "tensor softmax index out of bounds"))
     };
 
     // Max subtraction reduces finite-input overflow; nonfinite inputs still follow IEEE behavior.
