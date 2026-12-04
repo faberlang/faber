@@ -112,7 +112,7 @@ impl FunctionBuilder<'_> {
 
     /// Resolve the target once, apply the integer slot's store policy, then flush decoded-element
     /// writebacks.
-    pub(super) fn lower_inc_dec_stmt(&mut self, span: Span, inc_dec: &radix_hir::HirIncDec) {
+    pub(super) fn lower_inc_dec_stmt(&mut self, _id: radix_hir::HirId, span: Span, inc_dec: &radix_hir::HirIncDec) {
         let Some(fallback_ty) = self.expr_ty(&inc_dec.target) else {
             return;
         };

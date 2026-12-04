@@ -838,7 +838,7 @@ main {}
         MirLoweringOptions { kernel_lowering: KernelLowering::Device, ..MirLoweringOptions::default() },
     )
     .expect("device lowering");
-    for text in ["x ↑", "x ↓"] {
+    for (text, expected_op) in [("x ↑", MirBinOp::Add), ("x ↓", MirBinOp::Sub)] {
         let start = source.find(text).unwrap() as u32;
         let end = start + text.len() as u32;
         assert!(
@@ -860,7 +860,7 @@ main {}
                 MirStatementKind::Assign { value, .. }
                     if value.span.start == start
                         && value.span.end == end
-                        && matches!(value.kind, MirValueKind::Binary { .. }) =>
+                        && matches!(value.kind, MirValueKind::Binary { op, .. } if op == expected_op) =>
                 {
                     Some(value)
                 }

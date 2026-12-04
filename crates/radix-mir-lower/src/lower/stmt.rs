@@ -178,7 +178,7 @@ impl HirVisitor for FunctionBuilder<'_> {
             HirStatementKind::Break => self.lower_rumpe(stmt.span),
             HirStatementKind::Continue => self.lower_perge(stmt.span),
             HirStatementKind::Pass => {}
-            HirStatementKind::IncDec(inc_dec) => self.lower_inc_dec_stmt(stmt.span, inc_dec),
+            HirStatementKind::IncDec(inc_dec) => self.lower_inc_dec_stmt(stmt.id, stmt.span, inc_dec),
             HirStatementKind::Guard(custodi) => {
                 // Each clause is a separate guarded statement, not an else-if arm. A terminating
                 // clause can close the frontier, so later clauses must observe it before lowering.
