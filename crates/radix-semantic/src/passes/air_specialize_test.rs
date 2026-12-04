@@ -123,6 +123,8 @@ functio outer<magnitudo N>(tensor<f32, [N]> x) → f32 {
 incipit {
     sit tensor<f32, [8]> x ← vacua
     sit f32 y ← outer(x)
+    sit tensor<f32, [16]> z ← vacua
+    sit f32 other ← outer(z)
 }
 "#,
         Target::MirWasm,
@@ -141,16 +143,16 @@ incipit {
         .collect::<Vec<_>>();
     assert_eq!(
         functions.len(),
-        4,
-        "two templates plus two concrete instances"
+        6,
+        "two templates plus instances for both sizes"
     );
     assert_eq!(
         functions
             .iter()
             .filter(|function| function.type_params.is_empty())
             .count(),
-        2,
-        "outer and its inferred inner call each get a concrete instance"
+        4,
+        "outer and its inferred inner call each get an instance per size"
     );
     assert_eq!(
         functions

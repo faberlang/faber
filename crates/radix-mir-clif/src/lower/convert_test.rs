@@ -292,6 +292,30 @@ fn trapping_float_conversion_program(input: f64) -> (MirProgram, TypeTable, Inte
 }
 
 #[test]
+fn scalar_classification_resolves_aliases_and_optional_payloads() {
+    let mut types = TypeTable::new();
+    let policy = types.intern(Type::PolicyFloat(
+        FloatPolicy::Saturating,
+        NumericWidth::F32,
+    ));
+    let alias = types.intern(Type::Alias(radix_hir::DefId(9001), policy));
+    let outer_alias = types.intern(Type::Alias(radix_hir::DefId(9002), alias));
+    assert_eq!(
+        super::num_of(&types, outer_alias),
+        Some(Num::PolicyFloat(FloatPolicy::Saturating, NumericWidth::F32))
+    );
+
+    let json = types.primitive(Primitive::Json);
+    let json_alias = types.intern(Type::Alias(radix_hir::DefId(9003), json));
+    let optional_json = types.intern(Type::Option(json_alias));
+    let optional_alias = types.intern(Type::Alias(radix_hir::DefId(9004), optional_json));
+    assert_eq!(super::num_of(&types, optional_alias), Some(Num::Dyn));
+    let float = types.primitive(Primitive::Float);
+    let optional_float = types.intern(Type::Option(float));
+    assert_eq!(super::num_of(&types, optional_float), None);
+}
+
+#[test]
 fn policy_float_classification_preserves_conversion_policy() {
     let mut types = TypeTable::new();
     let float = types.primitive(Primitive::Float);

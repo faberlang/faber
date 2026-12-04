@@ -173,7 +173,8 @@ fn int_kind(table: &TypeTable, id: TypeId) -> Option<IntKind> {
 /// Optional open data shares `Dyn` because its absent value is the box's null; other option types
 /// are not peeled into their payload category. No pair support or runtime hint is checked here.
 pub(super) fn num_of(table: &TypeTable, id: TypeId) -> Option<Num> {
-    match resolve(table, id) {
+    let resolved = resolve(table, id);
+    match resolved {
         Type::Primitive(Primitive::Instant) => return Some(Num::Ins(0)),
         Type::SizedInstant(precision) => {
             return Some(Num::Ins(match precision {
@@ -185,20 +186,20 @@ pub(super) fn num_of(table: &TypeTable, id: TypeId) -> Option<Num> {
         _ => {}
     }
     if matches!(
-        resolve(table, id),
+        resolved,
         Type::SizedNumeric(Primitive::Int, NumericWidth::Inf)
             | Type::ModularWord(NumericWidth::Inf)
             | Type::SaturatingWord(NumericWidth::Inf)
     ) {
         return Some(Num::Inf);
     }
-    if matches!(resolve(table, id), Type::Primitive(Primitive::None)) {
+    if matches!(resolved, Type::Primitive(Primitive::None)) {
         return Some(Num::Nil);
     }
-    if matches!(resolve(table, id), Type::Primitive(Primitive::Decimal)) {
+    if matches!(resolved, Type::Primitive(Primitive::Decimal)) {
         return Some(Num::Dec(NumericWidth::D64));
     }
-    if let Type::SizedNumeric(Primitive::Int, width) = resolve(table, id)
+    if let Type::SizedNumeric(Primitive::Int, width) = resolved
         && width.is_decimal()
     {
         return Some(Num::Dec(*width));
@@ -206,7 +207,7 @@ pub(super) fn num_of(table: &TypeTable, id: TypeId) -> Option<Num> {
     if let Some(kind) = int_kind(table, id) {
         return Some(Num::Int(kind));
     }
-    match resolve(table, id) {
+    match resolved {
         Type::SizedNumeric(Primitive::Int, width) if width.is_wide_int() => {
             return Some(Num::WideInt(IntPolicy::Trap, *width));
         }
@@ -228,7 +229,7 @@ pub(super) fn num_of(table: &TypeTable, id: TypeId) -> Option<Num> {
         }
         _ => {}
     }
-    match resolve(table, id) {
+    match resolved {
         Type::Primitive(Primitive::Float) => Some(Num::Float(NumericWidth::F64)),
         Type::SizedNumeric(Primitive::Float, width) if width.is_float() => Some(Num::Float(*width)),
         Type::PolicyFloat(policy, width) if width.is_float() => {

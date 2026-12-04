@@ -30,6 +30,8 @@
 //! subset admission. Package callers must likewise run those gates over newly materialized
 //! functions before lowering.
 
+use std::collections::VecDeque;
+
 use crate::{
     GenericWitness, IndexExpr, IndexId, RadixLane, RadixLaneMetadata, ResolvedGenericBinding, Type,
     TypeId, TypeTable,
@@ -137,7 +139,6 @@ struct GenericAirTemplate {
 
 /// Direct call identity plus enough source context to recover its generic witness row.
 /// Clone ownership disambiguates bodies that intentionally retain template source spans.
-#[derive(Clone)]
 struct GenericCallSite {
     /// Identity of the call expression in the live body (including concrete clones).
     call_id: HirId,
@@ -402,16 +403,13 @@ fn specialize_with_requests(
     let mut work = collect_calls(hir)
         .into_iter()
         .map(SpecializationWork::Call)
-        .collect::<Vec<_>>();
+        .collect::<VecDeque<_>>();
     work.extend(requests.iter().cloned().map(SpecializationWork::Request));
     let mut planned = FxHashMap::<AirInstanceKey, DefId>::default();
     let mut report = AirSpecializationReport::default();
-    let mut cursor = 0;
 
     let require_concrete_sizes = selector == SpecializationSelector::AirLane;
-    while cursor < work.len() {
-        let item = work[cursor].clone();
-        cursor += 1;
+    while let Some(item) = work.pop_front() {
         let (template, template_id, bindings, site) = match item {
             SpecializationWork::Call(site) => {
                 let template_id = if templates.contains_key(&site.callee) {
@@ -580,7 +578,6 @@ fn specialize_with_requests(
 }
 
 /// A discovered local call needs retargeting; an external request only needs materialization.
-#[derive(Clone)]
 enum SpecializationWork {
     /// A syntactic call, retaining its owner/span so the accepted instance can replace it.
     Call(GenericCallSite),
