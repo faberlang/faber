@@ -1758,7 +1758,22 @@ fn check_registered_intrinsic(
         // Catalog generics use the shared signature binder. Nongeneric rows
         // retain the specialized paths so receiver-owned shape parameters are
         // not mistaken for call-local variables.
-        let type_params = interned_catalog_generics(checker, entry.generic);
+        let mut type_params = interned_catalog_generics(checker, entry.generic);
+        // Preserve the bisect row's finite policy domain in the signature so
+        // direct and forwarded policies are checked by the generic binder.
+        if matches!(entry.receiver, IntrinsicReceiver::List)
+            && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Bisect)
+            && let Some(param) = type_params.first_mut()
+            && let Some(interner) = checker.interner
+        {
+            param.domain = Some(radix_types::PolicyDomain {
+                members: entry
+                    .valid_via_words
+                    .iter()
+                    .filter_map(|word| interner.lookup(word))
+                    .collect(),
+            });
+        }
         let sig = FuncSig {
             type_params,
             params,

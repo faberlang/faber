@@ -1286,6 +1286,34 @@ fn en_pass_config() -> crate::PassConfig {
 }
 
 #[test]
+fn mixed_bound_policy_domain_accepts_ordinary_and_bound_witnesses() {
+    let declaration = r#"fn tag<via V ∈ [upper, custom]>(int x) → int { return x }
+fn forward<via W ∈ [upper, custom]>(int x) → int { return tag<via W>(x) }
+"#;
+    for witness in ["upper", "custom"] {
+        let source = format!(
+            "{declaration}main {{ print tag<via {witness}>(1)\n print forward<via {witness}>(1) }}"
+        );
+        accepts(&crate::test_support::analyze_source_with_config(
+            &source,
+            en_pass_config(),
+        ));
+    }
+    for witness in ["lower", "other", "superior"] {
+        for callee in ["tag", "forward"] {
+            let source = format!("{declaration}main {{ print {callee}<via {witness}>(1) }}");
+            let fixture =
+                crate::test_support::analyze_source_with_config(&source, en_pass_config());
+            rejects_with_id(&fixture, DiagnosticId::PolicyArgOutsideDomain);
+        }
+    }
+    let latin = crate::test_support::analyze_source_la(
+        "functio tag<via V ∈ [superior, custom]>(numerus x) → numerus { redde x }\nincipit { nota tag<via custom>(1)\n nota tag<via superior>(1) }",
+    );
+    accepts(&latin);
+}
+
+#[test]
 fn list_bisect_default_policy_is_accepted_but_unrelated_policy_is_rejected() {
     let default = crate::test_support::analyze_source_with_config(
         "main { let list<int> xs ← [1, 2]\n print xs.bisect(1) }",
@@ -1300,7 +1328,59 @@ fn list_bisect_default_policy_is_accepted_but_unrelated_policy_is_rejected() {
         "main { let list<int> xs ← [1, 2]\n print xs.bisect<via bogus>(1) }",
         en_pass_config(),
     );
-    rejects_with_id(&invalid, DiagnosticId::GenericPolicyArgInvalid);
+    rejects_with_id(&invalid, DiagnosticId::PolicyArgOutsideDomain);
+}
+
+#[test]
+fn list_bisect_bound_policies_are_locale_sealed_and_forwardable() {
+    let en = crate::test_support::analyze_source_with_config(
+        r#"fn search<via Bound ∈ [lower, upper]>(list<int> xs) → int {
+    return xs.bisect<via Bound>(2)
+}
+main {
+    let list<int> xs ← [1, 2, 2]
+    print xs.bisect<via lower>(2)
+    print xs.bisect<via upper>(2)
+    print search<via upper>(xs)
+}"#,
+        en_pass_config(),
+    );
+    accepts(&en);
+    let words: Vec<&str> = en
+        .result
+        .types
+        .resolved_generic_calls
+        .iter()
+        .filter_map(|row| row.policy_argument(&en.interner, "direction"))
+        .filter_map(|arg| match arg {
+            GenericPolicyArg::Policy(sym) => Some(en.interner.resolve(sym)),
+            _ => None,
+        })
+        .collect();
+    assert!(words.contains(&"inferior"));
+    assert!(words.contains(&"superior"));
+
+    let la = crate::test_support::analyze_source_la(
+        "incipit { sit lista<numerus> xs ← [1, 2]\n nota xs.biseca<via superior>(2) }",
+    );
+    accepts(&la);
+    for source in [
+        "main { let list<int> xs ← [1, 2]\n print xs.bisect<via superior>(1) }",
+        "main { let list<int> xs ← [1, 2]\n print xs.bisect<via asc>(1) }",
+    ] {
+        let invalid = crate::test_support::analyze_source_with_config(source, en_pass_config());
+        rejects_with_id(&invalid, DiagnosticId::PolicyArgOutsideDomain);
+    }
+    let wide = crate::test_support::analyze_source_with_config(
+        "fn search<via Bound ∈ [upper, asc]>(list<int> xs) → int { return xs.bisect<via Bound>(1) }\nmain {}",
+        en_pass_config(),
+    );
+    rejects_with_id(&wide, DiagnosticId::PolicyDomainNotSubset);
+    let bad_call = crate::test_support::analyze_source_with_config(
+        "fn search<via Bound ∈ [lower, upper]>(list<int> xs) → int { return xs.bisect<via Bound>(1) }\nmain { let list<int> xs ← [1]\n print search<via asc>(xs) }",
+        en_pass_config(),
+    );
+    rejects_with_id(&bad_call, DiagnosticId::PolicyArgOutsideDomain);
 }
 
 #[test]

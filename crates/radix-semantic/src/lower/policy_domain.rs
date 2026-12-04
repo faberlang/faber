@@ -15,9 +15,9 @@ use radix_lexer::{Interner, KeywordId, Symbol};
 use radix_syntax::{GenericParamDefault, TypeParamDomain};
 use radix_types::{GenericParamDescriptor, PolicyDomain, SemanticGenericParamDefault};
 
-/// Canonical Latin key (`ascendens` / `descendens`) when `word` names a sort
-/// direction policy in the active `locale_pack` (or directly in Latin when no
-/// pack is attached). Foreign-locale direction words return `None`.
+/// Canonical Latin key for a sort direction or bisect bound policy in the active
+/// `locale_pack` (or directly in Latin when no pack is attached). Foreign-locale
+/// spellings return `None`.
 pub(crate) fn canonical_direction_policy_word(
     word: &str,
     locale_pack: Option<&crate::locale::LocalePack>,
@@ -29,21 +29,27 @@ pub(crate) fn canonical_direction_policy_word(
     match KeywordId::from_canonical_key(canonical) {
         Some(KeywordId::Ascendens) => Some(KeywordId::Ascendens.canonical_key()),
         Some(KeywordId::Descendens) => Some(KeywordId::Descendens.canonical_key()),
+        Some(KeywordId::Inferior) => Some(KeywordId::Inferior.canonical_key()),
+        Some(KeywordId::Superior) => Some(KeywordId::Superior.canonical_key()),
         _ => None,
     }
 }
 
-/// True when `word` is one of the canonical sort direction policy keys
-/// (`ascendens` or `descendens`).
+/// True when `word` is a canonical sort direction or bisect bound key.
 pub(crate) fn is_canonical_direction_key(word: &str) -> bool {
     matches!(
         KeywordId::from_canonical_key(word),
-        Some(KeywordId::Ascendens | KeywordId::Descendens)
+        Some(
+            KeywordId::Ascendens
+                | KeywordId::Descendens
+                | KeywordId::Inferior
+                | KeywordId::Superior
+        )
     )
 }
 
-/// Canonicalize a sort direction policy symbol through `locale_pack`, leaving
-/// non-direction words untouched.
+/// Canonicalize a sort direction or bisect bound policy symbol through `locale_pack`, leaving
+/// other words untouched.
 pub(crate) fn canonicalize_direction_symbol(
     sym: Symbol,
     interner: &mut Interner,
@@ -56,7 +62,7 @@ pub(crate) fn canonicalize_direction_symbol(
     }
 }
 
-/// Canonicalize direction policy words inside a descriptor's domain and default
+/// Canonicalize direction and bound policy words inside a descriptor's domain and default
 /// so cross-locale imports and calls compare locale-independent Latin keys.
 pub(crate) fn canonicalize_policy_descriptor(
     descriptor: &mut GenericParamDescriptor,

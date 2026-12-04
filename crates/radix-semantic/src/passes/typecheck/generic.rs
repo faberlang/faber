@@ -2358,16 +2358,17 @@ impl TypeChecker<'_> {
         let Some(interner) = self.interner else {
             return false;
         };
-        let is_direction_domain = domain.members.iter().any(|member| {
-            crate::lower::policy_domain::is_canonical_direction_key(interner.resolve(*member))
-        });
-        if is_direction_domain {
-            return crate::lower::policy_domain::canonical_direction_policy_word(
-                name,
-                self.config.locale_pack,
-            )
-            .and_then(|canonical| interner.lookup(canonical))
-            .is_some_and(|sym| domain.contains(sym));
+        if let Some(canonical) = crate::lower::policy_domain::canonical_direction_policy_word(
+            name,
+            self.config.locale_pack,
+        ) {
+            return interner
+                .lookup(canonical)
+                .is_some_and(|sym| domain.contains(sym));
+        }
+        // Canonical keys from another locale must not bypass locale sealing.
+        if crate::lower::policy_domain::is_canonical_direction_key(name) {
+            return false;
         }
         interner
             .lookup(name)
@@ -3233,7 +3234,11 @@ pub(super) fn is_valid_concrete_policy_name(
 
     if let Some(pack) = locale_pack {
         if let Some(key) = pack.keyword_latin_key(name)
-            && KEYWORD_POLICIES.contains(&key)
+            && (KEYWORD_POLICIES.contains(&key)
+                || matches!(
+                    radix_lexer::KeywordId::from_canonical_key(key),
+                    Some(radix_lexer::KeywordId::Inferior | radix_lexer::KeywordId::Superior)
+                ))
         {
             return true;
         }
@@ -3244,7 +3249,12 @@ pub(super) fn is_valid_concrete_policy_name(
         }
         false
     } else {
-        KEYWORD_POLICIES.contains(&name) || TYPE_POLICIES.contains(&name)
+        KEYWORD_POLICIES.contains(&name)
+            || TYPE_POLICIES.contains(&name)
+            || matches!(
+                radix_lexer::KeywordId::from_canonical_key(name),
+                Some(radix_lexer::KeywordId::Inferior | radix_lexer::KeywordId::Superior)
+            )
     }
 }
 
