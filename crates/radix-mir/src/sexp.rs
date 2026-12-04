@@ -60,6 +60,70 @@ pub fn parse_envelope(text: &str) -> Result<Vec<Sexp>, EnvelopeError> {
     Ok(fields)
 }
 
+/// A malformed set of named fields in a MIR S-expression form.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FieldError {
+    /// A field is not a nonempty list headed by a symbol.
+    InvalidField { index: usize },
+    /// The form contains a field not declared by its schema.
+    UnknownField { name: String },
+    /// A field occurs more than once.
+    DuplicateField { name: String },
+    /// A required field is absent.
+    MissingField { name: String },
+}
+
+impl std::fmt::Display for FieldError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidField { index } => write!(f, "invalid MIR field at index {index}"),
+            Self::UnknownField { name } => write!(f, "unknown MIR field {name}"),
+            Self::DuplicateField { name } => write!(f, "duplicate MIR field {name}"),
+            Self::MissingField { name } => write!(f, "missing MIR field {name}"),
+        }
+    }
+}
+
+impl std::error::Error for FieldError {}
+
+/// Match required named fields, rejecting unknown, duplicate, and malformed forms.
+///
+/// Returns each field's arguments in the order given by `required`, independent of
+/// input order. This checks only field names and presence, not argument shapes or
+/// MIR validity. `required` must contain distinct names.
+///
+/// # Errors
+/// Returns a structured error for a malformed, unknown, duplicate, or missing field.
+pub fn required_fields<'a>(
+    fields: &'a [Sexp],
+    required: &[&str],
+) -> Result<Vec<&'a [Sexp]>, FieldError> {
+    let mut matched = vec![None; required.len()];
+    for (index, field) in fields.iter().enumerate() {
+        let Sexp::List(parts) = field else {
+            return Err(FieldError::InvalidField { index });
+        };
+        let Some(Sexp::Symbol(name)) = parts.first() else {
+            return Err(FieldError::InvalidField { index });
+        };
+        let Some(position) = required.iter().position(|expected| *expected == name) else {
+            return Err(FieldError::UnknownField { name: name.clone() });
+        };
+        if matched[position].replace(&parts[1..]).is_some() {
+            return Err(FieldError::DuplicateField { name: name.clone() });
+        }
+    }
+    matched
+        .into_iter()
+        .zip(required)
+        .map(|(value, name)| {
+            value.ok_or_else(|| FieldError::MissingField {
+                name: (*name).to_owned(),
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 #[path = "sexp_test.rs"]
 mod tests;
