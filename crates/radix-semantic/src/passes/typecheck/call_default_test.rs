@@ -132,7 +132,7 @@ fn complex_tensor_read_cases_respect_proven_bounds() {
     for corpus in [
         include_str!("../../../../../corpus/behavior/complex/tensor-f64-cell-reads/main.fab"),
         include_str!(
-            "../../../../../corpus/behavior/complex/reject-tensor-narrow-optional-read-clif/main.fab"
+            "../../../../../corpus/behavior/complex/tensor-narrow-optional-read-clif/main.fab"
         ),
     ] {
         let source = corpus

@@ -71,6 +71,7 @@ enum ProductOp {
     Add,
     Sub,
     Mul,
+    Div,
 }
 
 impl ProductOp {
@@ -79,6 +80,7 @@ impl ProductOp {
             Self::Add => MirBinOp::Add,
             Self::Sub => MirBinOp::Sub,
             Self::Mul => MirBinOp::Mul,
+            Self::Div => MirBinOp::Div,
         }
     }
 
@@ -87,6 +89,7 @@ impl ProductOp {
             Self::Add => MirComplexOp::Add,
             Self::Sub => MirComplexOp::Sub,
             Self::Mul => MirComplexOp::Mul,
+            Self::Div => MirComplexOp::Div,
         }
     }
 }
@@ -1249,7 +1252,7 @@ fn normalized(
     let scale_statements = {
         let mut b = head.fork();
         let scaled = (0..width)
-            .map(|i| b.binary(MirBinOp::Div, lane(vector, i), length.clone(), element))
+            .map(|i| b.product_binary(ProductOp::Div, lane(vector, i), length.clone(), element))
             .collect();
         let scaled = b.construct_vector(scaled, vector_ty);
         b.assign(result_place.clone(), scaled, vector_ty);

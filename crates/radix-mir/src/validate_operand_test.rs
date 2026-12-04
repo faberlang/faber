@@ -181,6 +181,23 @@ fn unary_float_ops_on_tensor_f32_accepted() {
     }
 }
 
+/// A complex scalar root validates so a target without that route can decline
+/// it by name; a complex vector norm lowers to exactly this `Sqrt` cell.
+#[test]
+fn unary_sqrt_on_complex_scalar_accepted() {
+    let mut types = TypeTable::new();
+    let float = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F64);
+    let complex = MirType::semantic(types.complex(float));
+    let errors = validate(
+        &unary_op_program(&types, MirUnOp::Sqrt, complex, complex),
+        &types,
+    );
+    assert!(
+        errors.is_empty(),
+        "expected no errors for Sqrt on complex<f64>, got: {errors:?}"
+    );
+}
+
 /// R-W1 hardening-preservation: a tensor whose ELEMENT type is non-float is
 /// still rejected — the F-035/F-036 intent extends to tensor element types.
 #[test]

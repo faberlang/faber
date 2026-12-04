@@ -1114,7 +1114,7 @@ fn complex_vector_elementwise_mul_div_pipeline() {
 fn complex_tensor_reads_reach_validated_mir() {
     for source in [
         include_str!("../../../../corpus/behavior/complex/tensor-f64-cell-reads/main.fab"),
-        include_str!("../../../../corpus/behavior/complex/reject-tensor-narrow-optional-read-clif/main.fab"),
+        include_str!("../../../../corpus/behavior/complex/tensor-narrow-optional-read-clif/main.fab"),
     ] {
         let body = source
             .split_once("+++ faber\n")

@@ -118,6 +118,9 @@ impl Validator<'_, '_> {
                             );
                         }
                     }
+                    // `Sqrt` also accepts a complex cell: a target that has no
+                    // complex root route refuses it by name instead of failing MIR
+                    // validation, which is how a complex vector norm declines.
                     MirUnOp::Sqrt
                     | MirUnOp::Relu
                     | MirUnOp::Gelu
@@ -128,12 +131,16 @@ impl Validator<'_, '_> {
                         // Lifted tensor operations use the same unary variants as scalars.
                         // Requiring a scalar here would reject an otherwise supported tensor
                         // of floating-point elements; shape equality is not checked here.
+                        let sqrt = matches!(op, MirUnOp::Sqrt);
                         if let Some(operand_ty) = operand_ty
-                            && !self.is_float_operand_type(operand_ty)
+                            && !(sqrt && self.is_sqrt_operand_type(operand_ty))
+                            && !(!sqrt && self.is_float_operand_type(operand_ty))
                         {
                             self.error(value.span, "float unary operand is not fractus");
                         }
-                        if !self.is_float_operand_type(value.ty) {
+                        if !(sqrt && self.is_sqrt_operand_type(value.ty))
+                            && !(!sqrt && self.is_float_operand_type(value.ty))
+                        {
                             self.error(value.span, "float unary result is not fractus");
                         }
                     }

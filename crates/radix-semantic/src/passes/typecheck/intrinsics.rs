@@ -2831,7 +2831,12 @@ fn resolve_return_type(
             let Some(inner) = ctx.inner else {
                 return checker.error_type;
             };
-            if !checker.is_numeric(inner) {
+            // A tensor sum over complex cells has no dense bridge route, so the
+            // target declines it by name after typing; it is still a numeric sum.
+            let complex_tensor_sum = matches!(entry.return_kind, IntrinsicReturnKind::NumericSum)
+                && matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Tensor)
+                && checker.complex_component_of(inner).is_some();
+            if !checker.is_numeric(inner) && !complex_tensor_sum {
                 checker.invalid_operand_types(
                     radix_diagnostics::DiagnosticId::NumericListElementsRequired,
                     span,

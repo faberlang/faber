@@ -278,6 +278,17 @@ impl Validator<'_, '_> {
         }
     }
 
+    /// Recognize the scalar `Sqrt` operand and result carriers: floats and complex
+    /// cells whose component is a float. A target that cannot lower a complex root
+    /// refuses it by name after validation.
+    pub(crate) fn is_sqrt_operand_type(&self, ty: MirType) -> bool {
+        self.is_float_operand_type(ty)
+            || matches!(
+                self.type_kind(ty),
+                Type::Complex(inner) if self.is_float_type(MirType::semantic(*inner))
+            )
+    }
+
     /// Admit scalar numeric operands for arithmetic, plus plain text for addition only.
     ///
     /// This is a per-operand category test; it does not prove that the other operand or result
