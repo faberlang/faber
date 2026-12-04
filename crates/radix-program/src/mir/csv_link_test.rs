@@ -65,3 +65,58 @@ main {
     }
     assert!(host.stdout_lines.is_empty());
 }
+
+#[test]
+fn package_mir_text_slice_length_bounds_refusal() {
+    let dir = crate::test_support::test_temp_dir("text-slice-length-bounds");
+    let src = dir.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(
+        dir.join("faber.toml"),
+        r#"
+[package]
+name = "text-slice-bounds"
+version = "1.0.0"
+edition = "balbus"
+[paths]
+source = "src"
+entry = "main.fab"
+[build]
+kind = "bin"
+[locale]
+locale = "en"
+"#,
+    )
+    .unwrap();
+    let entry = src.join("main.fab");
+    let config = Config::default();
+    for (slice, refused) in [
+        ("row[row.length() - 1 ‥ row.length()]", true),
+        ("row[0 ‥ row.length() - 1]", true),
+        ("row[0 ‥ 1]", false),
+    ] {
+        fs::write(
+            &entry,
+            format!("+++\nlocale = \"en\"\n+++\nmain {{\n    let string row ← \"ab\"\n    print {slice}\n}}\n"),
+        )
+        .unwrap();
+        let mut host = BufferHost::default();
+        let result = run_package_mir(
+            &config,
+            &entry,
+            &crate::test_support::test_mir_seams(),
+            &mut host,
+        );
+        if refused {
+            let diagnostics = result.expect_err(slice);
+            assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+            assert_eq!(diagnostics[0].code.as_deref(), Some("E0470"));
+            assert!(diagnostics[0].args.iter().any(|arg| arg.name == "issue"
+                && arg.value == "invalid_mir_textus_index_range_bounds_are_not_numerus"));
+            assert!(host.stdout_lines.is_empty());
+        } else {
+            result.expect(slice);
+            assert_eq!(host.stdout_lines, ["a"]);
+        }
+    }
+}
