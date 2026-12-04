@@ -332,13 +332,13 @@ pub enum CallablePosture {
 impl CallablePosture {
     /// Whether completion is asynchronous, for finite and stream postures alike.
     #[must_use]
-    pub fn is_async(self) -> bool {
+    pub const fn is_async(self) -> bool {
         matches!(self, Self::AsyncFinite | Self::AsyncStream)
     }
 
     /// Whether the callable produces a stream, independently of its async posture.
     #[must_use]
-    pub fn is_stream(self) -> bool {
+    pub const fn is_stream(self) -> bool {
         matches!(self, Self::SyncStream | Self::AsyncStream)
     }
 }

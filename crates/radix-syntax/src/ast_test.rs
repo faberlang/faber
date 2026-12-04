@@ -55,3 +55,20 @@ fn field_map_shape_retains_coordinate_clause_presence_and_binder_order() {
     assert_eq!(map.binders[0].name, Symbol(1));
     assert_eq!(map.binders[1].name, Symbol(2));
 }
+
+#[test]
+fn callable_posture_queries_cover_all_combinations() {
+    const CASES: [(CallablePosture, bool, bool); 4] = [
+        (CallablePosture::SyncFinite, false, false),
+        (CallablePosture::AsyncFinite, true, false),
+        (CallablePosture::SyncStream, false, true),
+        (CallablePosture::AsyncStream, true, true),
+    ];
+    const ASYNC_STREAM: bool = CallablePosture::AsyncStream.is_async();
+    const STREAM: bool = CallablePosture::AsyncStream.is_stream();
+    assert!(ASYNC_STREAM && STREAM);
+    for (posture, asynchronous, stream) in CASES {
+        assert_eq!(posture.is_async(), asynchronous);
+        assert_eq!(posture.is_stream(), stream);
+    }
+}

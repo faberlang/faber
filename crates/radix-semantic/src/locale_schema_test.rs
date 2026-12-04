@@ -898,3 +898,37 @@ fn text_find_spelling_resolves_by_receiver_in_every_installed_pack() {
         }
     }
 }
+
+#[test]
+fn duplicate_spelling_validation_separates_keyword_and_type_sections() {
+    let err = LocalePack::from_toml_str(
+        r#"
+[pack]
+id = "en-test"
+fallback = ["la"]
+
+[keywords]
+ante = { canonical = "shared", aliases = ["twice"] }
+usque = { canonical = "other", aliases = ["twice"] }
+
+[types]
+numerus = "shared"
+
+[llm]
+system_prompt_snippet = "prompt"
+exemplars = ["example"]
+"#,
+    )
+    .expect_err("duplicate aliases in a section are rejected");
+    let super::LocalePackLoadError::Validation(issues) = err else {
+        panic!("expected validation error");
+    };
+    let duplicates: Vec<_> = issues
+        .iter()
+        .filter_map(|issue| match issue {
+            super::LocalePackIssue::DuplicateSpelling { spelling } => Some(spelling.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(duplicates, ["twice"]);
+}

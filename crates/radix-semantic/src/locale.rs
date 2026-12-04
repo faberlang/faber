@@ -3820,8 +3820,12 @@ fn validate_unique_spellings(pack: &LocalePack, issues: &mut Vec<LocalePackIssue
 }
 
 /// Keep checking after a raw spelling repeats so validation can report all collisions.
-fn insert_spelling(seen: &mut BTreeSet<String>, spelling: &str, issues: &mut Vec<LocalePackIssue>) {
-    if !seen.insert(spelling.to_string()) {
+fn insert_spelling<'a>(
+    seen: &mut BTreeSet<&'a str>,
+    spelling: &'a str,
+    issues: &mut Vec<LocalePackIssue>,
+) {
+    if !seen.insert(spelling) {
         issues.push(LocalePackIssue::DuplicateSpelling {
             spelling: spelling.to_string(),
         });
