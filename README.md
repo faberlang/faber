@@ -356,6 +356,12 @@ main {
 }
 ```
 
+Save it as `halve.fab` and run it on the CPU:
+
+```sh
+faber run --device cpu halve.fab
+```
+
 ```text
 [0.5, 1.0, 1.5, 2.0]
 ```
