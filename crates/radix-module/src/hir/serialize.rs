@@ -695,31 +695,36 @@ fn capture_fact_to_wire(fact: &crate::semantic::CaptureFact) -> CaptureFactWire 
 }
 
 /// Copy one effect/capture row without recomputing transitive failure or closure capture demands.
-/// Call-edge sets and parameter-mode maps retain iterator order; absent error types stay absent.
+/// Sort map/set-derived rows by definition; absent error types stay absent.
 fn function_fact_to_wire(fact: &crate::semantic::FunctionFact) -> FunctionFactWire {
+    let mut call_edges: Vec<_> = fact.call_edges.iter().copied().collect();
+    call_edges.sort_unstable_by_key(|id| id.0);
+    let mut captures: Vec<_> = fact.captures.iter().map(capture_fact_to_wire).collect();
+    captures.sort_by_key(|capture| capture.def_id.0);
+    let mut param_modes: Vec<_> = fact.param_modes.iter().map(|(k, v)| (*k, *v)).collect();
+    param_modes.sort_unstable_by_key(|(id, _)| id.0);
     FunctionFactWire {
         has_direct_failure: fact.direct_failure,
         may_fail: fact.may_fail,
         is_async: fact.is_async,
         is_generator: fact.is_generator,
         requires_await: fact.requires_await,
-        call_edges: fact.call_edges.iter().copied().collect(),
-        captures: fact.captures.iter().map(capture_fact_to_wire).collect(),
-        param_modes: fact.param_modes.iter().map(|(k, v)| (*k, *v)).collect(),
+        call_edges,
+        captures,
+        param_modes,
         err_ty: fact.err_ty,
     }
 }
 
 /// Keep definition-keyed rows separate from the optional synthetic entry row.
-/// This conversion retains hash-map iteration order; an absent entry is not synthesized.
+/// Definition-keyed rows are sorted; an absent entry is not synthesized.
 fn function_fact_table_to_wire(ft: &crate::semantic::FunctionFactTable) -> FunctionFactTableWire {
-    FunctionFactTableWire {
-        entries: ft
-            .iter()
-            .map(|(def_id, fact)| (def_id, function_fact_to_wire(fact)))
-            .collect(),
-        entry: ft.entry.as_ref().map(function_fact_to_wire),
-    }
+    let mut entries: Vec<_> = ft
+        .iter()
+        .map(|(def_id, fact)| (def_id, function_fact_to_wire(fact)))
+        .collect();
+    entries.sort_unstable_by_key(|(id, _)| id.0);
+    FunctionFactTableWire { entries, entry: ft.entry.as_ref().map(function_fact_to_wire) }
 }
 
 /// Preserve local versus portable import keys and the recorded use category and enclosing owner.
@@ -928,3 +933,7 @@ pub(crate) fn kernel_eligibility_wire(
     functions.sort_unstable_by_key(|(id, _)| id.0);
     radix_hir_fhir::KernelEligibilityWire { functions }
 }
+
+#[cfg(test)]
+#[path = "serialize_facts_test.rs"]
+mod facts_test;

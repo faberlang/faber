@@ -643,3 +643,10 @@ pub fn decode_type_table(
 
 mod hir_leaf;
 pub use hir_leaf::*;
+
+mod libraries;
+pub use libraries::{decode_libraries, encode_libraries};
+
+#[cfg(test)]
+#[path = "sexp_libraries_test.rs"]
+mod libraries_test;
