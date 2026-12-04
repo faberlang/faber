@@ -669,3 +669,10 @@ mod calls_test;
 
 mod gpu;
 pub use gpu::{decode_gpu_builtins, encode_gpu_builtins};
+
+mod facts;
+pub use facts::{decode_function_facts, encode_function_facts};
+
+#[cfg(test)]
+#[path = "sexp_facts_test.rs"]
+mod facts_test;
