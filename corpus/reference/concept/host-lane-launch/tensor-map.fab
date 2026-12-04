@@ -1,0 +1,31 @@
++++ toml
+term = "host lane launch tensor"
+kind = "concept"
+grammar = ["itera_stmt"]
+locale = "en"
+
++++ faber
+main {
+    let tensor<int, [3]> tensor_input ← [1, 2, 3] ↦ tensor<int, [3]>
+    mut list<int> tensor_output ← [0, 0, 0]
+
+    for from tensor_input at [i] thread lane let value {
+        tensor_output[i] ← value
+    }
+
+    print tensor_output[0]
+    print tensor_output[1]
+    print tensor_output[2]
+
+    let tensor<f32, [2]> narrow_input ← [4.0, 5.0] ↦ tensor<f32, [2]>
+    mut list<f32> narrow_output ← [0.0, 0.0]
+
+    for from narrow_input at [i] thread lane let value {
+        narrow_output[i] ← value
+    }
+}
+
++++ text stdout
+1
+2
+3

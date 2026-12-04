@@ -59,3 +59,49 @@ fn host_lane_list_map_extracts_body_and_refused_loop_stays_sequential() {
         );
     });
 }
+
+#[test]
+fn host_lane_tensor_map_extracts_and_refused_tensor_stays_sequential() {
+    let source = include_str!("../../../../corpus/reference/concept/host-lane-launch/tensor-map.fab");
+    let body = source
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("\n+++ ")
+        .unwrap()
+        .0;
+    with_lowered_case_mode_and_interner(body, "en", true, true, |validated, interner| {
+        radix_mir_clif::emit_object_with_device(validated, interner, &Default::default())
+            .expect("CLIF emits tensor host lanes");
+        let program = validated.program();
+        let launches: Vec<_> = program
+            .functions
+            .iter()
+            .flat_map(|f| &f.blocks)
+            .flat_map(|b| &b.statements)
+            .filter_map(|s| match &s.kind {
+                MirStatementKind::RuntimeCall { call, .. } => match &call.intrinsic {
+                    MirIntrinsic::HostLaneLaunch(launch) => Some((launch, call)),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        assert_eq!(launches.len(), 1, "{}", dump_program(program));
+        use radix_mir::MirHostLaneCaptureMode::{MutRef, Ref};
+        assert_eq!(launches[0].0.captures, [Ref, MutRef]);
+        let function = program
+            .functions
+            .iter()
+            .find(|f| f.id == launches[0].0.body)
+            .unwrap();
+        assert_eq!(function.params.len(), 3);
+        assert_eq!(function.params[1].mode, MirParamMode::Ref);
+        assert_eq!(function.params[2].mode, MirParamMode::MutRef);
+        let dump = dump_program(program);
+        assert!(
+            dump.contains("runtime collection tensor_get"),
+            "refused f32 tensor remains sequential: {dump}"
+        );
+    });
+}

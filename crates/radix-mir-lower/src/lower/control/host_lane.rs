@@ -35,7 +35,12 @@ impl FunctionBuilder<'_> {
             return None;
         };
         let source_ty = iter.ty?;
-        if !matches!(self.normalized_type(source_ty), Type::Array(inner) if inner == element) {
+        let supported_source = match self.normalized_type(source_ty) {
+            Type::Array(inner) => inner == element,
+            Type::Tensor(inner, shape) => inner == element && self.tensor_shape_rank(*shape) == Some(1),
+            _ => false,
+        };
+        if !supported_source {
             return None;
         }
         let source_binding = *self.bindings.get(&source)?;
