@@ -69,6 +69,16 @@ the sequential path; do not assume arbitrary lane arithmetic is parallel.
 Small copies may not amortize scheduling. See
 `corpus/behavior/thread-loop/host-list-copy/main.fab`.
 
+MIR also extracts a conservative parallel-classified subset into host lane
+launches: named lists or rank-one tensors (and tensor range slices evaluated
+once), one coordinate, and supported scalar work ending in one indexed store.
+Lane-indexed reads, staged scalar locals, and scalar captures are supported;
+a broadcast read such as `other[0]`, bounded lists, and other computed sources
+can fall back to ordinary lowering. Keep accesses lane-local when expressing
+independent maps, but measure the actual route rather than assuming a launch.
+See `corpus/reference/concept/host-lane-launch/direct-index.fab` and
+`staged-scalar.fab`.
+
 ### Index checks and the plain-slice lowering
 
 On the host, the direct element binder `for from xs let x` needs no source
