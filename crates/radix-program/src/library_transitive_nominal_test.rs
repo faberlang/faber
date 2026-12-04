@@ -221,3 +221,19 @@ fn assoc_size_reexport_requirements_are_checked_in_package_analysis() {
         }
     }
 }
+
+#[test]
+fn assoc_size_relative_import_corpus_analysis() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/behavior/contract-bound/interface-assoc-size-imported-supply-accepted");
+    for name in ["forma.fab", "main.fab"] {
+        let entry = dir.join(name);
+        if let Err(diags) = analyze_package(
+            &Config::default(),
+            &entry,
+            &crate::test_support::test_analysis_seams(),
+        ) {
+            panic!("{name}: {diags:?}");
+        }
+    }
+}
