@@ -524,7 +524,7 @@ incipit {
 #[test]
 fn stored_failable_async_future_local_refuses_until_carrier() {
     let source = include_str!(
-        "../../../../corpus/behavior/async-await/accepts-await-directed-failable-promise-with-matching-alternate-exit/main.fab"
+        "../../../../corpus/behavior/async-await/rejects-await-directed-failable-promise-until-carrier/main.fab"
     );
     let errors = lower_source(corpus_body(source), &[]).expect_err("stored promise must be refused");
     assert!(

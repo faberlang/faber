@@ -2026,7 +2026,7 @@ fn behavior_and_reference_suites_load_every_case_manifest() {
         .unwrap_or_else(|error| panic!("behavior suite: {error}"));
     for (id, token) in [
         (
-            "async-await/accepts-await-directed-failable-promise-with-matching-alternate-exit/main.fab",
+            "async-await/rejects-await-directed-failable-promise-until-carrier/main.fab",
             "E1829",
         ),
         (
@@ -2038,7 +2038,7 @@ fn behavior_and_reference_suites_load_every_case_manifest() {
             "E1829",
         ),
         (
-            "figendum/accepts-await-directed-failable-promise-with-matching-alternate-exit/main.fab",
+            "figendum/rejects-await-directed-failable-promise-until-carrier/main.fab",
             "E1829",
         ),
         (
