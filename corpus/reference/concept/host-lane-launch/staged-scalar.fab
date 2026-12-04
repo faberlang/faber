@@ -3,6 +3,7 @@ term = "host lane staged scalar reads"
 kind = "concept"
 grammar = ["itera_stmt"]
 locale = "en"
+category = "loop"
 
 +++ faber
 main {
