@@ -676,3 +676,10 @@ pub use facts::{decode_function_facts, encode_function_facts};
 #[cfg(test)]
 #[path = "sexp_facts_test.rs"]
 mod facts_test;
+
+mod provenance;
+pub use provenance::{decode_provenance, encode_provenance};
+
+#[cfg(test)]
+#[path = "sexp_provenance_test.rs"]
+mod provenance_test;
