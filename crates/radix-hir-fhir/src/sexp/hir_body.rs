@@ -174,7 +174,11 @@ fn decode_local(
         },
     })
 }
-fn encode_statement(v: &HirStatement, i: &Interner, e: &Enc<'_>) -> Result<Sexp, HirArtifactError> {
+pub(super) fn encode_statement(
+    v: &HirStatement,
+    i: &Interner,
+    e: &Enc<'_>,
+) -> Result<Sexp, HirArtifactError> {
     use HirStatementKind as K;
     let k = match &v.kind {
         K::Local(l) => node("local-statement", [encode_local(l, i, e)?]),
@@ -325,6 +329,15 @@ pub(super) fn decode_typed_block(
     types: &radix_types::TypeTable,
 ) -> Result<HirBlock, HirArtifactError> {
     decode_block(v, i, d, Some(types))
+}
+
+pub(super) fn decode_typed_statement(
+    v: &Sexp,
+    i: &mut Interner,
+    d: &Dec<'_>,
+    types: &radix_types::TypeTable,
+) -> Result<HirStatement, HirArtifactError> {
+    decode_statement(v, i, d, Some(types))
 }
 
 fn decode_block(

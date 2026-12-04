@@ -648,6 +648,205 @@ fn expression_codec_sort_and_carried_reductions() {
 }
 
 #[test]
+fn expression_codec_reduction_and_scan() {
+    let mut i = Interner::new();
+    let item = i.intern("item");
+    let lane = i.intern("lane");
+    let policy = i.intern("order");
+    let types = TypeTable::new();
+    let binding = (DefId(USER_DEF_ID_BASE + 1), item);
+    let raw = (DefId(USER_DEF_ID_BASE + 2), lane);
+    let value = || expr(2, HirExpressionKind::Literal(HirLiteral::Int(1)));
+    let reduction = expr(
+        3,
+        HirExpressionKind::Reduction {
+            op: HirReductionOp::Param(policy),
+            source: Box::new(value()),
+            lockstep: vec![HirReductionLockstep {
+                source: value(),
+                binding: (DefId(USER_DEF_ID_BASE + 3), item),
+                raw_binding: Some(raw),
+            }],
+            coordinates: vec![binding],
+            walk_coordinates: vec![raw],
+            group: Some(Box::new(value())),
+            filum: true,
+            binding: Some(binding),
+            filter: Some(Box::new(value())),
+            body: Some(block(
+                vec![stmt(4, HirStatementKind::Pass)],
+                Some(expr(5, HirExpressionKind::Path(binding.0))),
+            )),
+            identity: Some(Box::new(value())),
+            mutable: true,
+            prelude: vec![stmt(6, HirStatementKind::Continue)],
+            raw_binding: Some(raw),
+        },
+    );
+    let bare = expr(
+        7,
+        HirExpressionKind::Reduction {
+            op: HirReductionOp::Sum,
+            source: Box::new(value()),
+            lockstep: vec![],
+            coordinates: vec![],
+            walk_coordinates: vec![],
+            group: None,
+            filum: false,
+            binding: None,
+            filter: None,
+            body: None,
+            identity: None,
+            mutable: false,
+            prelude: vec![],
+            raw_binding: None,
+        },
+    );
+    let scan = expr(
+        8,
+        HirExpressionKind::Scan {
+            op: HirReductionOp::First,
+            total: HirScanTotal::Exclusive,
+            source: Box::new(value()),
+            coordinates: vec![binding],
+            group: Some(Box::new(value())),
+            group_domain: Some(HirScanGroupDomain {
+                key_domains: vec![
+                    HirScanKeyDomain::IntegerRange { min: -3, max: 7 },
+                    HirScanKeyDomain::IntegerWidth(NumericWidth::I8),
+                ],
+            }),
+            order: HirSortDirection::Descending,
+            binding: raw,
+            body: block(
+                vec![stmt(9, HirStatementKind::Break)],
+                Some(expr(10, HirExpressionKind::Literal(HirLiteral::Bool(true)))),
+            ),
+        },
+    );
+    for e in vec![reduction, bare, scan] {
+        let wire = encode_hir_expression(&e, &i).unwrap();
+        assert_eq!(decode_hir_expression(&wire, &mut i, &types).unwrap(), e);
+        let mut other = Interner::new();
+        other.intern("unrelated");
+        let decoded = decode_hir_expression(&wire, &mut other, &types).unwrap();
+        assert_eq!(encode_hir_expression(&decoded, &other).unwrap(), wire);
+    }
+}
+
+#[test]
+fn expression_codec_rejects_malformed_reduction_and_scan_nesting() {
+    let mut i = Interner::new();
+    let name = i.intern("item");
+    let types = TypeTable::new();
+    let binding = (DefId(USER_DEF_ID_BASE + 1), name);
+    let value = || expr(2, HirExpressionKind::Literal(HirLiteral::Int(1)));
+    let reduction = expr(
+        3,
+        HirExpressionKind::Reduction {
+            op: HirReductionOp::Sum,
+            source: Box::new(value()),
+            lockstep: vec![],
+            coordinates: vec![],
+            walk_coordinates: vec![],
+            group: None,
+            filum: false,
+            binding: Some(binding),
+            filter: None,
+            body: Some(block(
+                vec![stmt(4, HirStatementKind::Pass)],
+                Some(expr(5, HirExpressionKind::Path(binding.0))),
+            )),
+            identity: None,
+            mutable: false,
+            prelude: vec![stmt(6, HirStatementKind::Continue)],
+            raw_binding: None,
+        },
+    );
+    let scan = expr(
+        7,
+        HirExpressionKind::Scan {
+            op: HirReductionOp::Count,
+            total: HirScanTotal::Inclusive,
+            source: Box::new(value()),
+            coordinates: vec![],
+            group: None,
+            group_domain: None,
+            order: HirSortDirection::Ascending,
+            binding,
+            body: block(
+                vec![stmt(8, HirStatementKind::Pass)],
+                Some(expr(9, HirExpressionKind::Literal(HirLiteral::Bool(true)))),
+            ),
+        },
+    );
+    // Corrupt the reduction's prelude statement: arity is checked structurally.
+    let wire = encode_hir_expression(&reduction, &i).unwrap();
+    let Sexp::List(mut top) = wire else { panic!() };
+    let Sexp::List(ref mut kind) = top[4] else {
+        panic!()
+    };
+    let Sexp::List(ref mut prelude) = kind[13] else {
+        panic!()
+    };
+    prelude[1] = node("statement", []);
+    assert!(matches!(
+        decode_hir_expression(&Sexp::List(top.clone()), &mut i, &types),
+        Err(HirArtifactError::MalformedSnapshot { kind: "sexp", .. })
+    ));
+    // Corrupt the scan body's inner block envelope.
+    let wire = encode_hir_expression(&scan, &i).unwrap();
+    let Sexp::List(mut top) = wire else { panic!() };
+    let Sexp::List(ref mut kind) = top[4] else {
+        panic!()
+    };
+    kind[9] = node("block", []);
+    assert!(matches!(
+        decode_hir_expression(&Sexp::List(top), &mut i, &types),
+        Err(HirArtifactError::MalformedSnapshot { kind: "sexp", .. })
+    ));
+    // A local with an out-of-table type inside a reduction body is rejected
+    // even though the enclosing expression carries no type of its own.
+    let local = HirLocal {
+        def_id: DefId(USER_DEF_ID_BASE + 2),
+        name,
+        ty: Some(TypeId(types.type_count() as u32)),
+        init: None,
+        mutable: false,
+        is_await: false,
+        runtime_provided: false,
+        await_store: None,
+        size: HirLocalSize::None,
+    };
+    let reduction = expr(
+        3,
+        HirExpressionKind::Reduction {
+            op: HirReductionOp::Sum,
+            source: Box::new(value()),
+            lockstep: vec![],
+            coordinates: vec![],
+            walk_coordinates: vec![],
+            group: None,
+            filum: false,
+            binding: Some(binding),
+            filter: None,
+            body: Some(block(
+                vec![stmt(4, HirStatementKind::Local(local))],
+                Some(expr(5, HirExpressionKind::Path(binding.0))),
+            )),
+            identity: None,
+            mutable: false,
+            prelude: vec![],
+            raw_binding: None,
+        },
+    );
+    let wire = encode_hir_expression(&reduction, &i).unwrap();
+    assert!(
+        matches!(decode_hir_expression(&wire, &mut i, &types), Err(HirArtifactError::MalformedSnapshot { kind: "sexp", detail }) if detail == "local type outside table")
+    );
+}
+
+#[test]
 fn expression_codec_effect_operands() {
     let mut i = Interner::new();
     let types = TypeTable::new();

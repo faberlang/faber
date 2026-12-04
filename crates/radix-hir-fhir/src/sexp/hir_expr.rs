@@ -127,9 +127,11 @@ pub fn encode_hir_expression(v: &HirExpression, i: &Interner) -> Result<Sexp, Hi
                 encode_span(*member_span),
             ],
         ),
-        K::CarriedReduction { .. } | K::CarriedReduce { .. } | K::Sort { .. } => {
-            super::hir_expr_reduce::encode_reduce(&v.kind, i)?
-        }
+        K::Reduction { .. }
+        | K::Scan { .. }
+        | K::CarriedReduction { .. }
+        | K::CarriedReduce { .. }
+        | K::Sort { .. } => super::hir_expr_reduce::encode_reduce(&v.kind, i)?,
         K::For { .. } | K::ForLockstep { .. } | K::ForRange { .. } => {
             super::hir_expr_loop::encode_loop(&v.kind, i)?
         }
@@ -180,8 +182,6 @@ pub fn encode_hir_expression(v: &HirExpression, i: &Interner) -> Result<Sexp, Hi
         | K::SinkInto { .. }
         | K::Format { .. }
         | K::Error
-        | K::Reduction { .. }
-        | K::Scan { .. }
         | K::ShapedCompare(..) => return Err(invalid("unsupported expression kind")),
     };
     Ok(node(
@@ -307,7 +307,7 @@ pub fn decode_hir_expression(
             negated: *negated,
             member_span: decode_span(span)?,
         },
-        (tag @ ("carried-reduction" | "carried-reduce" | "sort"), args) => {
+        (tag @ ("reduction" | "scan" | "carried-reduction" | "carried-reduce" | "sort"), args) => {
             super::hir_expr_reduce::decode_reduce(tag, args, i, types)?
         }
         (tag @ ("for" | "for-lockstep" | "for-range"), args) => {
