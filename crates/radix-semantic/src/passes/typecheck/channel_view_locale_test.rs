@@ -135,3 +135,27 @@ fn la_keeps_the_latin_channel_view_spellings_and_refuses_the_en_ones() {
         );
     }
 }
+
+#[test]
+fn locale_resolution_distinguishes_projected_canonical_and_unknown_methods() {
+    let projected = analyze(
+        "en",
+        &en_program("    let send<string> m ← s.send<string>()"),
+    );
+    assert!(projected.is_ok(), "{:?}", projected.diagnostics);
+
+    for method in ["meus", "not_a_channel_method"] {
+        let source = en_program(&format!("    let _ m ← s.{method}()"));
+        let result = analyze("en", &source);
+        assert!(
+            has_id(&result, DiagnosticId::UnknownMethod),
+            "{method}: {:?}",
+            result.diagnostics
+        );
+    }
+    let latin = analyze(
+        "la",
+        &la_program("    sit meus<textus> m ← s.meus<textus>()"),
+    );
+    assert!(latin.is_ok(), "{:?}", latin.diagnostics);
+}

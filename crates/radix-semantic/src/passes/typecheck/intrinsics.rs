@@ -779,6 +779,79 @@ fn reject_sort_policy_args(
     false
 }
 
+// Resolution is read-only: diagnostics and HIR rewriting happen only after the
+// complete lookup outcome is known. A deprecated spelling cannot exist without
+// its corresponding registry row.
+enum MethodResolution<'a> {
+    Missing,
+    WrongLocale,
+    Found {
+        entry: &'static MethodIntrinsic,
+        canonical: &'a str,
+        deprecated: Option<(String, String, Option<radix_diagnostics::Edition>)>,
+    },
+}
+
+fn resolve_method<'a>(
+    checker: &TypeChecker<'a>,
+    payload_ty: TypeId,
+    method: &'a str,
+    glyph: Option<&'a str>,
+    arg_count: usize,
+) -> MethodResolution<'a> {
+    let resolved = checker.types.get(payload_ty);
+    let lookup = |name| lookup_intrinsic_row_for_id(checker, payload_ty, resolved, name, arg_count);
+    let found = |entry, canonical| MethodResolution::Found {
+        entry,
+        canonical,
+        deprecated: None,
+    };
+    if let Some(canonical) = glyph {
+        return lookup(canonical)
+            .map_or(MethodResolution::Missing, |entry| found(entry, canonical));
+    }
+    let pack = checker.config.locale_pack;
+    let localized = pack.is_some_and(|pack| pack.metadata.id != "la");
+    if let Some(pack) = pack.filter(|_| localized) {
+        if let Some(canonical) = receiver_families_for_id(checker, payload_ty, resolved)
+            .iter()
+            .find_map(|family| pack.intrinsic_canonical(*family, method))
+            && let Some(entry) = lookup(canonical)
+        {
+            return found(entry, canonical);
+        }
+    } else if let Some(entry) = lookup(method) {
+        return found(entry, method);
+    }
+    if let Some(pack) = pack
+        && let Some(matched) = receiver_families_for_id(checker, payload_ty, resolved)
+            .iter()
+            .find_map(|family| pack.deprecated_intrinsic(*family, method))
+        && let Some(entry) = lookup(matched.key)
+    {
+        return MethodResolution::Found {
+            entry,
+            canonical: matched.key,
+            deprecated: Some((
+                matched.alias.to_owned(),
+                matched.replacement.to_owned(),
+                matched.retired,
+            )),
+        };
+    }
+    // A registry spelling absent from a non-Latin pack is a wrong-locale
+    // error, except retired rows which retain their own named diagnostic.
+    // A genuine registry miss remains available for ordinary method lookup.
+    if localized && let Some(entry) = lookup(method) {
+        return if entry.lifecycle.is_retired() {
+            found(entry, method)
+        } else {
+            MethodResolution::WrongLocale
+        };
+    }
+    MethodResolution::Missing
+}
+
 /// Check a compiler-owned method after ordinary receiver expression checking.
 ///
 /// Receiver and argument IDs/types and `name` belong to this analysis. The receiver
@@ -816,120 +889,25 @@ pub(super) fn check_intrinsic_method_call(
     );
     let glyph_canonical = method_name.strip_prefix("__faber_glyph_round:");
     let is_rounding_glyph = glyph_canonical.is_some();
-    let mut effective_name = glyph_canonical.unwrap_or(method_name.as_str());
-    let mut entry = None;
-    let mut deprecated_match: Option<(String, String, Option<radix_diagnostics::Edition>)> = None;
     let is_modular = matches!(checker.types.get(payload_ty), Type::ModularWord(_));
-    {
-        let resolved = checker.types.get(payload_ty);
-        if let Some(canonical) = glyph_canonical {
-            entry =
-                lookup_intrinsic_row_for_id(checker, payload_ty, resolved, canonical, args.len());
-        } else {
-            match checker.config.locale_pack {
-                Some(pack) if pack.metadata.id != "la" => {
-                    let families = receiver_families_for_id(checker, payload_ty, resolved);
-                    if let Some(canonical) = families
-                        .iter()
-                        .find_map(|family| pack.intrinsic_canonical(*family, method_name.as_str()))
-                        && let Some(canonical_entry) = lookup_intrinsic_row_for_id(
-                            checker,
-                            payload_ty,
-                            resolved,
-                            canonical,
-                            args.len(),
-                        )
-                    {
-                        entry = Some(canonical_entry);
-                        effective_name = canonical;
-                    }
-                    if entry.is_none()
-                        && let Some(matched) = families.iter().find_map(|family| {
-                            pack.deprecated_intrinsic(*family, method_name.as_str())
-                        })
-                        && let Some(canonical_entry) = lookup_intrinsic_row_for_id(
-                            checker,
-                            payload_ty,
-                            resolved,
-                            matched.key,
-                            args.len(),
-                        )
-                    {
-                        entry = Some(canonical_entry);
-                        effective_name = matched.key;
-                        deprecated_match = Some((
-                            matched.alias.to_owned(),
-                            matched.replacement.to_owned(),
-                            matched.retired,
-                        ));
-                    }
-                    // WHY: under a non-la pack a spelling that resolves in the registry
-                    // but is not a declared pack surface is the canonical Latin name
-                    // used in the wrong locale — a compile error, not a Latin
-                    // fallback. Genuinely unknown methods (no pack row, no registry
-                    // entry) keep today's silent miss so unknown-method diagnostics
-                    // stay pack-agnostic.
-                    if entry.is_none()
-                        && let Some(canonical_entry) = lookup_intrinsic_row_for_id(
-                            checker,
-                            payload_ty,
-                            resolved,
-                            method_name.as_str(),
-                            args.len(),
-                        )
-                    {
-                        if canonical_entry.lifecycle.is_retired() {
-                            // Retired spellings keep a row only to answer with
-                            // their named diagnostic; the pack no longer owns a
-                            // surface row for them.
-                            entry = Some(canonical_entry);
-                            effective_name = method_name.as_str();
-                        } else {
-                            checker.undefined_member(
-                                radix_diagnostics::DiagnosticId::UnknownMethod,
-                                span,
-                            );
-                            return Some(checker.error_type);
-                        }
-                    }
-                }
-                // la pack or no pack: registry-direct lookup, plus optional la-pack deprecated aliases.
-                maybe_pack => {
-                    entry = lookup_intrinsic_row_for_id(
-                        checker,
-                        payload_ty,
-                        resolved,
-                        method_name.as_str(),
-                        args.len(),
-                    );
-                    if entry.is_none()
-                        && let Some(pack) = maybe_pack
-                        && let Some(matched) =
-                            receiver_families_for_id(checker, payload_ty, resolved)
-                                .iter()
-                                .find_map(|family| {
-                                    pack.deprecated_intrinsic(*family, method_name.as_str())
-                                })
-                        && let Some(canonical_entry) = lookup_intrinsic_row_for_id(
-                            checker,
-                            payload_ty,
-                            resolved,
-                            matched.key,
-                            args.len(),
-                        )
-                    {
-                        entry = Some(canonical_entry);
-                        effective_name = matched.key;
-                        deprecated_match = Some((
-                            matched.alias.to_owned(),
-                            matched.replacement.to_owned(),
-                            matched.retired,
-                        ));
-                    }
-                }
-            }
+    let (entry, effective_name, deprecated_match) = match resolve_method(
+        checker,
+        payload_ty,
+        &method_name,
+        glyph_canonical,
+        args.len(),
+    ) {
+        MethodResolution::Missing => return None,
+        MethodResolution::WrongLocale => {
+            checker.undefined_member(radix_diagnostics::DiagnosticId::UnknownMethod, span);
+            return Some(checker.error_type);
         }
-    }
+        MethodResolution::Found {
+            entry,
+            canonical,
+            deprecated,
+        } => (entry, canonical, deprecated),
+    };
     if let Some((alias, replacement, retired)) = deprecated_match {
         let method_span = checker.current_member_name_span(span);
         checker.emit_deprecated_spelling(
@@ -955,7 +933,6 @@ pub(super) fn check_intrinsic_method_call(
     {
         *name = canonical_symbol;
     }
-    let entry = entry?;
     // Rounding methods are the infallible twins of the rounding glyphs (#5695):
     // carry the glyph marker so every backend lowers both spellings identically.
     if !is_rounding_glyph
