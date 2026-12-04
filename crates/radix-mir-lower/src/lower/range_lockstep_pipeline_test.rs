@@ -14,6 +14,15 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 /// and MIR validation, then hand the validated program to `inspect`. Requires an
 /// analysis success and no lowering errors.
 fn with_lowered_case_allow_empty<R>(source: &str, locale: &str, inspect: impl FnOnce(&ValidatedMir<'_>) -> R) -> R {
+    with_lowered_case_capability(source, locale, true, inspect)
+}
+
+fn with_lowered_case_capability<R>(
+    source: &str,
+    locale: &str,
+    check_capability: bool,
+    inspect: impl FnOnce(&ValidatedMir<'_>) -> R,
+) -> R {
     let pack = LocalePack::from_toml_path(workspace_locale_pack_path(locale)).expect("locale pack");
     let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
     assert!(parsed.errors.is_empty(), "source parse failed: {:?}", parsed.errors);
@@ -59,7 +68,7 @@ fn with_lowered_case_allow_empty<R>(source: &str, locale: &str, inspect: impl Fn
         &parsed.interner,
     );
     assert!(
-        matches!(capability, radix_types::vocabulary::Lowerability::Capable),
+        !check_capability || matches!(capability, radix_types::vocabulary::Lowerability::Capable),
         "CLIF capability: {capability:?}"
     );
     inspect(&lowered.validated)
@@ -1035,4 +1044,26 @@ fn complex_vector_elementwise_mul_div_pipeline() {
         assert!(dump.matches("complex_mul").count() >= 4, "{dump}");
         assert!(dump.matches("complex_div").count() >= 2, "{dump}");
     });
+}
+
+#[test]
+fn complex_tensor_reads_reach_validated_mir() {
+    for source in [
+        include_str!("../../../../corpus/behavior/complex/tensor-f64-cell-reads/main.fab"),
+        include_str!("../../../../corpus/behavior/complex/reject-tensor-narrow-optional-read-clif/main.fab"),
+    ] {
+        let body = source
+            .split_once("+++ faber\n")
+            .unwrap()
+            .1
+            .split("\n+++ ")
+            .next()
+            .unwrap();
+        // The standalone classifier lacks the device bridge used by these tensor cases;
+        // this test checks MIR validation, not CLIF capability or execution.
+        with_lowered_case_capability(body, "en", false, |validated| {
+            let dump = dump_program(validated.program());
+            assert!(dump.contains("tensor_get"), "{dump}");
+        });
+    }
 }
