@@ -19,6 +19,10 @@ mod text;
 #[path = "collections_test.rs"]
 mod collections_test;
 
+#[cfg(test)]
+#[path = "collections_compare_test.rs"]
+mod collections_compare_test;
+
 impl FunctionLower<'_, '_> {
     /// Dispatch lifts before carrier-specific operations.
     pub(super) fn collection_op(

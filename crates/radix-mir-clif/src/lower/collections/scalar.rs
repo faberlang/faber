@@ -2,8 +2,8 @@
 
 use crate::abi;
 use crate::lower::{
-    Decline, FloatCC, FunctionLower, InstBuilder, IntCC, Lowered, MirCollectionOp, MirMathFunction,
-    MirOperand, MirPlace, Primitive, Rep, Type, Value, resolve, types,
+    Decline, FloatCC, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData, MirCollectionOp,
+    MirMathFunction, MirOperand, MirPlace, Primitive, Rep, Type, Value, resolve, types,
 };
 
 impl FunctionLower<'_, '_> {
@@ -321,8 +321,28 @@ impl FunctionLower<'_, '_> {
                 self.builder.ins().isub(more, less)
             }
             _ => {
-                let less = self.builder.ins().fcmp(FloatCC::LessThan, handle, other);
-                let more = self.builder.ins().fcmp(FloatCC::GreaterThan, handle, other);
+                // Collection ordering is IEEE totalOrder, not the partial ordering
+                // used by scalar comparison operators. Flip the low bits of negative
+                // encodings as in f64::total_cmp, then compare signed integers.
+                let left = self
+                    .builder
+                    .ins()
+                    .bitcast(types::I64, MemFlagsData::new(), handle);
+                let right = self
+                    .builder
+                    .ins()
+                    .bitcast(types::I64, MemFlagsData::new(), other);
+                let left_sign = self.builder.ins().sshr_imm_u(left, 63);
+                let right_sign = self.builder.ins().sshr_imm_u(right, 63);
+                let left_mask = self.builder.ins().ushr_imm_u(left_sign, 1);
+                let right_mask = self.builder.ins().ushr_imm_u(right_sign, 1);
+                let left = self.builder.ins().bxor(left, left_mask);
+                let right = self.builder.ins().bxor(right, right_mask);
+                let less = self.builder.ins().icmp(IntCC::SignedLessThan, left, right);
+                let more = self
+                    .builder
+                    .ins()
+                    .icmp(IntCC::SignedGreaterThan, left, right);
                 let less = self.builder.ins().uextend(types::I64, less);
                 let more = self.builder.ins().uextend(types::I64, more);
                 self.builder.ins().isub(more, less)
