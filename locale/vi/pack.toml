@@ -8308,3 +8308,7 @@ help = "Tránh dùng cửa sổ làm giá trị"
 [diagnostics.E1849]
 message = "Chưa thể hạ cửa sổ tensor thành đích sao chép"
 help = "Sao chép vào toàn bộ tensor"
+
+[diagnostics.E1850]
+message = "`{exspecta}` không thể xuất hiện bên trong một biểu thức con"
+help = "hãy gán bằng `{sit} T name ← {exspecta} f` (hoặc `↢`) hoặc tách thành một câu lệnh riêng"

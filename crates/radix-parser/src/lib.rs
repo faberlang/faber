@@ -2575,6 +2575,10 @@ pub mod test_support;
 mod test_support_test;
 
 #[cfg(test)]
+#[path = "await_boundary_test.rs"]
+mod await_boundary_test;
+
+#[cfg(test)]
 #[path = "comment_preservation_test.rs"]
 mod comment_preservation_test;
 

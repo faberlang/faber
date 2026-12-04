@@ -35,7 +35,7 @@ ad_handler_decl ::= annotation* ad_annotation annotation* functio_decl
 # [012] nondum_functio_decl
 nondum_functio_decl ::= annotation* nondum_annotation annotation* '函数' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause?
 # [013] statement_core
-statement_core ::= importa_decl | binding_decl | functio_decl | genus_decl | implendum_decl | typus_decl | ordo_decl | discretio_decl | schema_decl | si_stmt | dum_stmt | itera_stmt | elige_stmt | discerne_stmt | custodi_stmt | fac_stmt | redde_stmt | tacebit_stmt | cede_stmt | rumpe_stmt | perge_stmt | tacet_stmt | siste_stmt | iace_stmt | adfirma_stmt | requirit_stmt | reice_stmt | nota_stmt | incipit_stmt | ex_stmt | probandum_decl | proba_stmt | block_stmt | inc_dec_stmt | expr_stmt
+statement_core ::= importa_decl | binding_decl | functio_decl | genus_decl | implendum_decl | typus_decl | ordo_decl | discretio_decl | schema_decl | si_stmt | dum_stmt | itera_stmt | elige_stmt | discerne_stmt | custodi_stmt | fac_stmt | redde_stmt | exspecta_stmt | cede_stmt | rumpe_stmt | perge_stmt | tacet_stmt | siste_stmt | iace_stmt | adfirma_stmt | requirit_stmt | reice_stmt | nota_stmt | incipit_stmt | ex_stmt | probandum_decl | proba_stmt | block_stmt | inc_dec_stmt | expr_stmt
 # [014] binding_decl
 binding_decl ::= fixum_decl | varia_decl | sit_decl | ref_decl | array_destruct | object_destruct
 # [015] expr_stmt
@@ -51,15 +51,15 @@ name_slot ::= IDENTIFIER | '?'
 # [020] fixum_decl
 fixum_decl ::= ('常量' '维度' IDENTIFIER '=' NATURAL) | ('常量' type_annotation IDENTIFIER '=' const_init)
 # [021] varia_decl
-varia_decl ::= '变量' type_annotation IDENTIFIER (('←' value_marker? expression) | (('↤' | '↞') assignment via_clause? inline_default?) | ('↢' expression))?
+varia_decl ::= '变量' type_annotation IDENTIFIER (('←' (value_marker? expression | await_rhs)) | (('↤' | '↞') (assignment | await_rhs) via_clause? inline_default?) | ('↢' expression))?
 # [022] sit_decl
-sit_decl ::= ('设' '维度' name_slot '←' expression) | ('设' type_annotation name_slot (('←' value_marker? expression) | (('↤' | '↞') assignment via_clause? inline_default?) | ('↢' expression))?)
+sit_decl ::= ('设' '维度' name_slot '←' expression) | ('设' type_annotation name_slot (('←' (value_marker? expression | await_rhs)) | (('↤' | '↞') (assignment | await_rhs) via_clause? inline_default?) | ('↢' expression))?)
 # [023] ref_decl
 ref_decl ::= '借自' concrete_type IDENTIFIER '←' expression
 # [024] array_destruct
-array_destruct ::= ('设' | '变量') array_pattern '←' expression
+array_destruct ::= ('设' | '变量') array_pattern ('←' (expression | await_rhs))
 # [025] object_destruct
-object_destruct ::= ('设' | '变量') object_pattern '←' expression
+object_destruct ::= ('设' | '变量') object_pattern ('←' (expression | await_rhs))
 # [026] functio_decl
 functio_decl ::= '函数' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause? block_stmt
 # [027] kernel_decl
@@ -392,311 +392,313 @@ extract_field ::= IDENTIFIER ('作为' IDENTIFIER)?
 ceteri_field ::= '其余' IDENTIFIER
 # [191] redde_stmt
 redde_stmt ::= '返回' ('线程' expression? | '等弃' expression | expression?)
-# [192] tacebit_stmt
-tacebit_stmt ::= '等弃' expression
-# [193] cede_stmt
-cede_stmt ::= '让出' expression
-# [194] rumpe_stmt
+# [192] exspecta_stmt
+exspecta_stmt ::= '等弃' expression
+# [193] await_rhs
+await_rhs ::= '等弃' expression
+# [194] cede_stmt
+cede_stmt ::= '让出' ('等弃' expression | expression)
+# [195] rumpe_stmt
 rumpe_stmt ::= '中断'
-# [195] perge_stmt
+# [196] perge_stmt
 perge_stmt ::= '继续'
-# [196] tacet_stmt
+# [197] tacet_stmt
 tacet_stmt ::= '静默'
-# [197] siste_stmt
+# [198] siste_stmt
 siste_stmt ::= '停止'
-# [198] iace_stmt
+# [199] iace_stmt
 iace_stmt ::= iace_expr | iace_guarded_expr
-# [199] iace_expr
+# [200] iace_expr
 iace_expr ::= ('抛错' | '崩溃') expression
-# [200] iace_guarded_expr
+# [201] iace_guarded_expr
 iace_guarded_expr ::= ('抛错' | '崩溃') expression NO_NEWLINE '如果' expression
-# [201] cape_clause
+# [202] cape_clause
 cape_clause ::= '捕获' IDENTIFIER block_stmt
-# [202] adfirma_stmt
+# [203] adfirma_stmt
 adfirma_stmt ::= '断言' expression ('崩溃' expression)?
-# [203] requirit_stmt
+# [204] requirit_stmt
 requirit_stmt ::= '需求' expression '抛错' expression
-# [204] reice_stmt
+# [205] reice_stmt
 reice_stmt ::= '拒绝' expression '抛错' expression
-# [205] expression
+# [206] expression
 expression ::= assignment
-# [206] transfer
+# [207] transfer
 transfer ::= ternary ('⇇' ternary)?
-# [207] value_marker
+# [208] value_marker
 value_marker ::= '拥有' | '拷贝'
-# [208] assignment
-assignment ::= transfer ('←' '拷贝'? assignment | ('↤' | '↞') assignment via_clause? inline_default?)?
-# [209] inc_dec_stmt
+# [209] assignment
+assignment ::= transfer ('←' ('拷贝'? assignment | await_rhs) | ('↤' | '↞') (assignment | await_rhs) via_clause? inline_default?)?
+# [210] inc_dec_stmt
 inc_dec_stmt ::= place ('↑' | '↓')
-# [210] place
+# [211] place
 place ::= call_expr
-# [211] ternary
+# [212] ternary
 ternary ::= aut_expr ('✓' expression '✗' aut_expr)?
-# [212] aut_expr
+# [213] aut_expr
 aut_expr ::= et_expr (('或') et_expr)*
-# [213] et_expr
+# [214] et_expr
 et_expr ::= equality (('且') equality)*
-# [214] equality
+# [215] equality
 equality ::= comparison equality_tail*
-# [215] equality_tail
+# [216] equality_tail
 equality_tail ::= ('≡' | '≢' | '≅' | '≇' | '≈' | '≉') comparison | ('是' | '非' '是') type_annotation
-# [216] comparison
+# [217] comparison
 comparison ::= format_expr (('≺' | '≻' | '≼' | '≽' | '∈' | '∉' | '⊂' | '⊆' | '⊃' | '⊇' | '⊏' | '⊑' | '⊐' | '⊒') format_expr)*
-# [217] format_expr
+# [218] format_expr
 format_expr ::= bitwise_or_expr ('¶' STRING)?
-# [218] bitwise_or_expr
+# [219] bitwise_or_expr
 bitwise_or_expr ::= bitwise_xor_expr ('∨' bitwise_xor_expr)*
-# [219] bitwise_xor_expr
+# [220] bitwise_xor_expr
 bitwise_xor_expr ::= bitwise_and_expr ('⊻' bitwise_and_expr)*
-# [220] bitwise_and_expr
+# [221] bitwise_and_expr
 bitwise_and_expr ::= shift_expr ('∧' shift_expr)*
-# [221] shift_expr
+# [222] shift_expr
 shift_expr ::= range_expr (('⇐' | '⇒') range_expr)*
-# [222] range_expr
+# [223] range_expr
 range_expr ::= additive_expr range_tail?
-# [223] range_tail
+# [224] range_tail
 range_tail ::= ('‥' | '…') additive_expr ('步' additive_expr)?
-# [224] additive_expr
+# [225] additive_expr
 additive_expr ::= multiplicative_expr (('+' | '-' | '⊔' | '⊓') multiplicative_expr)*
-# [225] multiplicative_expr
+# [226] multiplicative_expr
 multiplicative_expr ::= vel_expr (('*' | '/' | '÷' | '%' | '⋅' | '×' | '⊗' | '⊙' | '⊘') vel_expr)*
-# [226] vel_expr
+# [227] vel_expr
 vel_expr ::= unary_expr ('兜底' '逐项'? vel_rhs)*
-# [227] vel_rhs
+# [228] vel_rhs
 vel_rhs ::= unary_expr vel_range_tail?
-# [228] vel_range_tail
+# [229] vel_range_tail
 vel_range_tail ::= ('‥' | '…') unary_expr ('步' unary_expr)?
-# [229] unary_expr
+# [230] unary_expr
 unary_expr ::= ('-' | '¬' | '非' | '√' | '∛' | '∜' | MATH_WORD) unary_expr | rounding_expr | finge_expr | cast_expr
-# [230] rounding_expr
+# [231] rounding_expr
 rounding_expr ::= '⌊' expression ('⌋' | '⌉') | '⌈' expression '⌉'
-# [231] gradient_expr
+# [232] gradient_expr
 gradient_expr ::= call_expr ('∇' gradient_selection?)?
-# [232] gradient_selection
+# [233] gradient_selection
 gradient_selection ::= '[' gradient_place (',' gradient_place)* ']'
-# [233] gradient_place
+# [234] gradient_place
 gradient_place ::= expression
-# [234] cast_expr
+# [235] cast_expr
 cast_expr ::= gradient_expr ('∷' type_annotation | conversio_expr | '↠' type_annotation via_clause? inline_default?)* inline_default?
-# [235] conversio_expr
+# [236] conversio_expr
 conversio_expr ::= conversio_tail
-# [236] conversio_tail
+# [237] conversio_tail
 conversio_tail ::= '↦' type_annotation via_clause? inline_default?
-# [237] via_clause
+# [238] via_clause
 via_clause ::= '经由' IDENTIFIER
-# [238] inline_default
+# [239] inline_default
 inline_default ::= '⊥' unary_expr
-# [239] call_expr
+# [240] call_expr
 call_expr ::= primary (call_suffix | member_suffix | transpose_suffix | imaginary_suffix | optional_suffix | non_null_suffix)*
-# [240] call_suffix
+# [241] call_suffix
 call_suffix ::= call_type_args? '(' argument_list ')'
-# [241] member_suffix
+# [242] member_suffix
 member_suffix ::= '.' IDENTIFIER | '[' expression ']'
-# [242] transpose_suffix
+# [243] transpose_suffix
 transpose_suffix ::= '⊺'
-# [243] imaginary_suffix
+# [244] imaginary_suffix
 imaginary_suffix ::= 'ⅈ'
-# [244] optional_suffix
+# [245] optional_suffix
 optional_suffix ::= '?.' IDENTIFIER | '?[' expression ']' | '?(' argument_list ')'
-# [245] non_null_suffix
+# [246] non_null_suffix
 non_null_suffix ::= '!.' IDENTIFIER | '![' expression ']' | '!(' argument_list ')'
-# [246] argument_list
+# [247] argument_list
 argument_list ::= (argument (',' argument)*)?
-# [247] argument
+# [248] argument
 argument ::= template_argument | (call_marker | '轴')? '展开'? expression
-# [248] call_marker
+# [249] call_marker
 call_marker ::= '借自' | '变量' | '拥有' | '拷贝'
-# [249] template_argument
+# [250] template_argument
 template_argument ::= '展开'? IDENTIFIER ':' expression
-# [250] literal
+# [251] literal
 literal ::= NUMBER | STRING | ASCII_STRING | BACKTICK_STRING | OCTETI_STRING | '真' | '假' | '缺失' | '∞' | 'NaN' | 'π'
-# [251] regex_literal
+# [252] regex_literal
 regex_literal ::= REGEX_TYPE_WORD REGEX_BODY | '_' REGEX_BODY
-# [252] primary
+# [253] primary
 primary ::= IDENTIFIER | literal | regex_literal | '自身' | array_literal | json_literal | typed_constructor | iuncta_expr | ad_expr | clausura_expr | praefixum_expr | scriptum_expr | lege_expr | reducta_expr | carried_reducta_expr | mapa_expr | scan_expr | sort_expr | capta_expr | '(' expression ')'
-# [253] ad_expr
+# [254] ad_expr
 ad_expr ::= '调用' ASCII_STRING ad_opener?
-# [254] ad_opener
+# [255] ad_opener
 ad_opener ::= '(' expression ')'
-# [255] array_literal
+# [256] array_literal
 array_literal ::= '[' array_element_list? ']'
-# [256] array_element_list
+# [257] array_element_list
 array_element_list ::= array_element (',' array_element)*
-# [257] array_element
+# [258] array_element
 array_element ::= argument | '_'
-# [258] iuncta_expr
+# [259] iuncta_expr
 iuncta_expr ::= '元组' type_arguments '[' argument_list? ']'
-# [259] json_literal
+# [260] json_literal
 json_literal ::= '{' (json_member (',' json_member)*)? '}'
-# [260] json_member
+# [261] json_member
 json_member ::= STRING ':' json_value
-# [261] typed_constructor
+# [262] typed_constructor
 typed_constructor ::= type_annotation '{' field_list? '}' construction_source? | hole_type '{' field_list? '}' construction_source? | type_annotation json_literal | hole_type json_literal | '{' field_list '}' construction_source? | type_annotation '[' array_element_list? ']'
-# [262] field_list
+# [263] field_list
 field_list ::= field_init (',' field_init)*
-# [263] field_init
+# [264] field_init
 field_init ::= (field_key ('←' | '=') expression) | (field_key '↤' expression via_clause? inline_default?) | IDENTIFIER
-# [264] field_key
+# [265] field_key
 field_key ::= IDENTIFIER | STRING | '[' expression ']'
-# [265] construction_source
+# [266] construction_source
 construction_source ::= '取自' call_expr
-# [266] json_value
+# [267] json_value
 json_value ::= json_object | json_array | json_string | json_number | 'true' | 'false' | 'null'
-# [267] json_object
+# [268] json_object
 json_object ::= '{' (json_member (',' json_member)*)? '}'
-# [268] json_array
+# [269] json_array
 json_array ::= '[' (json_value (',' json_value)*)? ']'
-# [269] json_string
+# [270] json_string
 json_string ::= STRING
-# [270] json_number
+# [271] json_number
 json_number ::= NUMBER
-# [271] finge_expr
+# [272] finge_expr
 finge_expr ::= '构造' qualified_ident ('{' field_list? '}')? ('∷' type_annotation)?
-# [272] qualified_ident
+# [273] qualified_ident
 qualified_ident ::= IDENTIFIER ('.' IDENTIFIER)*
-# [273] praefixum_expr
+# [274] praefixum_expr
 praefixum_expr ::= '前缀' block_stmt
-# [274] scriptum_expr
+# [275] scriptum_expr
 scriptum_expr ::= '格式化' '(' STRING (',' expression)* ')'
-# [275] lege_expr
+# [276] lege_expr
 lege_expr ::= '读取' '行'?
-# [276] mapa_expr
+# [277] mapa_expr
 mapa_expr ::= '映照' '取自' equality ('且' equality)* apud_clause? ('设' IDENTIFIER ('且' IDENTIFIER)*)? ('→' type_annotation)? block_stmt
-# [277] reducta_head
+# [278] reducta_head
 reducta_head ::= '归约' '经由' reducta_op | '∑' | '∏' | '∀' | '∃'
-# [278] reducta_expr
+# [279] reducta_expr
 reducta_expr ::= reducta_head ('取自' reducta_source | implied_range_tight) ('与' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
-# [279] reducta_op
+# [280] reducta_op
 reducta_op ::= '求和' | '求积' | '最大' | '最小' | '最大值索引' | '最小值索引' | '全部' | '任一' | '计数' | '第一个' | IDENTIFIER
-# [280] reducta_source
+# [281] reducta_source
 reducta_source ::= vel_rhs | implied_range_tight
-# [281] implied_range_tight
+# [282] implied_range_tight
 implied_range_tight ::= ('迄' | '到') unary_expr ('步' unary_expr)?
-# [282] reducta_group
+# [283] reducta_group
 reducta_group ::= '按' (group_key | '[' expression (',' expression)* ']')
-# [283] group_key
+# [284] group_key
 group_key ::= unary_expr
-# [284] reducta_body
+# [285] reducta_body
 reducta_body ::= ('设' | '变量') IDENTIFIER conversio_expr? ('与' IDENTIFIER conversio_expr?)* ('如果' expression)* (block_stmt | '∴' expression)
-# [285] carried_reducta_expr
+# [286] carried_reducta_expr
 carried_reducta_expr ::= '归约' (itera_clause (',' itera_clause)* | '借自' expression) apud_clause? '携带' expression '作为' IDENTIFIER (('变量' | '设') itera_binding)? ('如果' expression)* (block_stmt | '∴' expression)
-# [286] scan_expr
+# [287] scan_expr
 scan_expr ::= 'scan' '经由' scan_op ('total' ('inclusive' | 'exclusive'))? '取自' expression apud_clause scan_group? scan_order_clause? filum_clause '设' IDENTIFIER conversio_tail? block_stmt
-# [287] scan_op
+# [288] scan_op
 scan_op ::= '求和' | '求积' | '最大' | '最小' | '最大值索引' | '最小值索引' | '第一个' | '全部' | '任一' | '计数' | IDENTIFIER
-# [288] scan_group
+# [289] scan_group
 scan_group ::= '按' expression
-# [289] scan_order_clause
+# [290] scan_order_clause
 scan_order_clause ::= 'order' ('升序' | '降序')
-# [290] sort_expr
+# [291] sort_expr
 sort_expr ::= '排序' '经由' sort_direction ('取自' | '借自') expression sort_body?
-# [291] sort_direction
+# [292] sort_direction
 sort_direction ::= '升序' | '降序' | IDENTIFIER
-# [292] sort_body
+# [293] sort_body
 sort_body ::= ('设' | '变量') IDENTIFIER block_stmt
-# [293] filum_clause
+# [294] filum_clause
 filum_clause ::= '线程' ('lane' | 'group')
-# [294] capta_expr
+# [295] capta_expr
 capta_expr ::= '陷阱' block_stmt
-# [295] object_pattern
+# [296] object_pattern
 object_pattern ::= '{' pattern_property (',' pattern_property)* '}'
-# [296] pattern_property
+# [297] pattern_property
 pattern_property ::= '其余'? IDENTIFIER ('作为' IDENTIFIER)?
-# [297] array_pattern
+# [298] array_pattern
 array_pattern ::= '[' array_pattern_element (',' array_pattern_element)* ']'
-# [298] array_pattern_element
+# [299] array_pattern_element
 array_pattern_element ::= '?' | '其余'? name_slot
-# [299] nota_stmt
+# [300] nota_stmt
 nota_stmt ::= ('显示' | '查看' | '警告' | '写入') expression (',' expression)*
-# [300] entry_header
+# [301] entry_header
 entry_header ::= ('参数' IDENTIFIER)? '异步'? ('退出' expression)?
-# [301] incipit_stmt
+# [302] incipit_stmt
 incipit_stmt ::= '入口' entry_header block_stmt
-# [302] probandum_decl
+# [303] probandum_decl
 probandum_decl ::= '验题' STRING proba_modifier* '{' probandum_body '}'
-# [303] probandum_body
+# [304] probandum_body
 probandum_body ::= (praepara_block | probandum_decl | proba_stmt)*
-# [304] proba_stmt
+# [305] proba_stmt
 proba_stmt ::= '测试' STRING proba_modifier* block_stmt
-# [305] proba_modifier
+# [306] proba_modifier
 proba_modifier ::= '预期失败' | '跳过' STRING | '预期' STRING | '仅' | '标签' STRING | '时限' NATURAL | '计量' | '重复' NATURAL | '易碎' NATURAL | '仅于' STRING
-# [306] praepara_block
+# [307] praepara_block
 praepara_block ::= ('备置' | '异步备置' | '收尾' | '异步收尾') '全部'? '异步'? block_stmt
-# [307] fac_stmt
+# [308] fac_stmt
 fac_stmt ::= '执行' fac_modifier* block_stmt cape_clause? ('当' expression)?
-# [308] fac_modifier
+# [309] fac_modifier
 fac_modifier ::= '全部' | 'gregatim' | '设备' | '合格' | '纯' | '不变' | '静态'
-# [309] sexp_ir_section
+# [310] sexp_ir_section
 sexp_ir_section ::= (SEXP_HIR_MARKER | SEXP_MIR_MARKER | SEXP_KIR_MARKER) NEWLINE SEXP_IR_LINES
-# [310] IDENTIFIER
+# [311] IDENTIFIER
 IDENTIFIER ::=
-# [311] MATH_WORD
+# [312] MATH_WORD
 MATH_WORD ::=
-# [312] NUMBER
+# [313] NUMBER
 NUMBER ::=
-# [313] NATURAL
+# [314] NATURAL
 NATURAL ::=
-# [314] STRING
+# [315] STRING
 STRING ::=
-# [315] ASCII_STRING
+# [316] ASCII_STRING
 ASCII_STRING ::=
-# [316] BACKTICK_STRING
+# [317] BACKTICK_STRING
 BACKTICK_STRING ::=
-# [317] OCTETI_STRING
+# [318] OCTETI_STRING
 OCTETI_STRING ::=
-# [318] REGEX_TYPE_WORD
+# [319] REGEX_TYPE_WORD
 REGEX_TYPE_WORD ::=
-# [319] REGEX_BODY
+# [320] REGEX_BODY
 REGEX_BODY ::=
-# [320] NEWLINE
+# [321] NEWLINE
 NEWLINE ::=
-# [321] WIDTH_MARKER
+# [322] WIDTH_MARKER
 WIDTH_MARKER ::=
-# [322] WORDS_SUGAR
+# [323] WORDS_SUGAR
 WORDS_SUGAR ::=
-# [323] PAGES_SUGAR
+# [324] PAGES_SUGAR
 PAGES_SUGAR ::=
-# [324] COMPLEX_WIDTH_SUGAR
+# [325] COMPLEX_WIDTH_SUGAR
 COMPLEX_WIDTH_SUGAR ::=
-# [325] LISTA_WIDTH_SUGAR
+# [326] LISTA_WIDTH_SUGAR
 LISTA_WIDTH_SUGAR ::=
-# [326] TENSOR_WIDTH_SUGAR
+# [327] TENSOR_WIDTH_SUGAR
 TENSOR_WIDTH_SUGAR ::=
-# [327] SPARSA_WIDTH_SUGAR
+# [328] SPARSA_WIDTH_SUGAR
 SPARSA_WIDTH_SUGAR ::=
-# [328] VECTOR_WIDTH_SUGAR
+# [329] VECTOR_WIDTH_SUGAR
 VECTOR_WIDTH_SUGAR ::=
-# [329] MATRIX_WIDTH_SUGAR
+# [330] MATRIX_WIDTH_SUGAR
 MATRIX_WIDTH_SUGAR ::=
-# [330] FRONTMATTER_DELIMITER
+# [331] FRONTMATTER_DELIMITER
 FRONTMATTER_DELIMITER ::=
-# [331] TOML_LINES
+# [332] TOML_LINES
 TOML_LINES ::=
-# [332] TOML_MARKER
+# [333] TOML_MARKER
 TOML_MARKER ::=
-# [333] FABER_MARKER
+# [334] FABER_MARKER
 FABER_MARKER ::=
-# [334] FABER_TEST_MARKER
+# [335] FABER_TEST_MARKER
 FABER_TEST_MARKER ::=
-# [335] STREAM_MARKER
+# [336] STREAM_MARKER
 STREAM_MARKER ::=
-# [336] STREAM_LINES
+# [337] STREAM_LINES
 STREAM_LINES ::=
-# [337] SEXP_HIR_MARKER
+# [338] SEXP_HIR_MARKER
 SEXP_HIR_MARKER ::=
-# [338] SEXP_MIR_MARKER
+# [339] SEXP_MIR_MARKER
 SEXP_MIR_MARKER ::=
-# [339] SEXP_KIR_MARKER
+# [340] SEXP_KIR_MARKER
 SEXP_KIR_MARKER ::=
-# [340] SEXP_IR_LINES
+# [341] SEXP_IR_LINES
 SEXP_IR_LINES ::=
-# [341] ANNOTATION_NAME
+# [342] ANNOTATION_NAME
 ANNOTATION_NAME ::=
-# [342] ANNOTATION_FIELD_NAME
+# [343] ANNOTATION_FIELD_NAME
 ANNOTATION_FIELD_NAME ::=
-# [343] NON_NEWLINE_TOKEN
+# [344] NON_NEWLINE_TOKEN
 NON_NEWLINE_TOKEN ::=
-# [344] NO_NEWLINE
+# [345] NO_NEWLINE
 NO_NEWLINE ::=
 ```
 
@@ -704,350 +706,351 @@ NO_NEWLINE ::=
 
 | ID | Anchor | Status |
 |---|---|---|
-| [`IDENTIFIER`](#identifier) | `#identifier` | capture-pending |
-| [`MATH_WORD`](#math-word) | `#math-word` | capture-pending |
-| [`NUMBER`](#number) | `#number` | capture-pending |
-| [`NATURAL`](#natural) | `#natural` | capture-pending |
-| [`STRING`](#string) | `#string` | capture-pending |
-| [`ASCII_STRING`](#ascii-string) | `#ascii-string` | capture-pending |
-| [`BACKTICK_STRING`](#backtick-string) | `#backtick-string` | capture-pending |
-| [`OCTETI_STRING`](#octeti-string) | `#octeti-string` | capture-pending |
-| [`REGEX_TYPE_WORD`](#regex-type-word) | `#regex-type-word` | capture-pending |
-| [`REGEX_BODY`](#regex-body) | `#regex-body` | capture-pending |
-| [`NEWLINE`](#newline) | `#newline` | capture-pending |
-| [`WIDTH_MARKER`](#width-marker) | `#width-marker` | capture-pending |
-| [`WORDS_SUGAR`](#words-sugar) | `#words-sugar` | capture-pending |
-| [`PAGES_SUGAR`](#pages-sugar) | `#pages-sugar` | capture-pending |
-| [`COMPLEX_WIDTH_SUGAR`](#complex-width-sugar) | `#complex-width-sugar` | capture-pending |
-| [`LISTA_WIDTH_SUGAR`](#lista-width-sugar) | `#lista-width-sugar` | capture-pending |
-| [`TENSOR_WIDTH_SUGAR`](#tensor-width-sugar) | `#tensor-width-sugar` | capture-pending |
-| [`SPARSA_WIDTH_SUGAR`](#sparsa-width-sugar) | `#sparsa-width-sugar` | capture-pending |
-| [`VECTOR_WIDTH_SUGAR`](#vector-width-sugar) | `#vector-width-sugar` | capture-pending |
-| [`MATRIX_WIDTH_SUGAR`](#matrix-width-sugar) | `#matrix-width-sugar` | capture-pending |
-| [`FRONTMATTER_DELIMITER`](#frontmatter-delimiter) | `#frontmatter-delimiter` | capture-pending |
-| [`TOML_LINES`](#toml-lines) | `#toml-lines` | capture-pending |
-| [`TOML_MARKER`](#toml-marker) | `#toml-marker` | capture-pending |
-| [`FABER_MARKER`](#faber-marker) | `#faber-marker` | capture-pending |
-| [`FABER_TEST_MARKER`](#faber-test-marker) | `#faber-test-marker` | capture-pending |
-| [`STREAM_MARKER`](#stream-marker) | `#stream-marker` | capture-pending |
-| [`STREAM_LINES`](#stream-lines) | `#stream-lines` | capture-pending |
-| [`SEXP_HIR_MARKER`](#sexp-hir-marker) | `#sexp-hir-marker` | capture-pending |
-| [`SEXP_MIR_MARKER`](#sexp-mir-marker) | `#sexp-mir-marker` | capture-pending |
-| [`SEXP_KIR_MARKER`](#sexp-kir-marker) | `#sexp-kir-marker` | capture-pending |
-| [`SEXP_IR_LINES`](#sexp-ir-lines) | `#sexp-ir-lines` | capture-pending |
-| [`ANNOTATION_NAME`](#annotation-name) | `#annotation-name` | capture-pending |
-| [`ANNOTATION_FIELD_NAME`](#annotation-field-name) | `#annotation-field-name` | capture-pending |
-| [`NON_NEWLINE_TOKEN`](#non-newline-token) | `#non-newline-token` | capture-pending |
-| [`NO_NEWLINE`](#no-newline) | `#no-newline` | capture-pending |
-| [`fab_file`](#fab-file) | `#fab-file` | live |
-| [`frontmatter`](#frontmatter) | `#frontmatter` | live |
-| [`toml_section`](#toml-section) | `#toml-section` | live |
-| [`faber_section`](#faber-section) | `#faber-section` | live |
-| [`faber_test_section`](#faber-test-section) | `#faber-test-section` | live |
-| [`file_section`](#file-section) | `#file-section` | live |
-| [`stream_section`](#stream-section) | `#stream-section` | live |
-| [`program`](#program) | `#program` | live |
-| [`regio_decl`](#regio-decl) | `#regio-decl` | live |
-| [`statement`](#statement) | `#statement` | live |
-| [`ad_handler_decl`](#ad-handler-decl) | `#ad-handler-decl` | live |
-| [`nondum_functio_decl`](#nondum-functio-decl) | `#nondum-functio-decl` | live |
-| [`statement_core`](#statement-core) | `#statement-core` | live |
-| [`binding_decl`](#binding-decl) | `#binding-decl` | live |
-| [`expr_stmt`](#expr-stmt) | `#expr-stmt` | live |
-| [`block_stmt`](#block-stmt) | `#block-stmt` | live |
-| [`const_init`](#const-init) | `#const-init` | live |
-| [`insere_expr`](#insere-expr) | `#insere-expr` | live |
-| [`name_slot`](#name-slot) | `#name-slot` | live |
-| [`fixum_decl`](#fixum-decl) | `#fixum-decl` | live |
-| [`varia_decl`](#varia-decl) | `#varia-decl` | live |
-| [`sit_decl`](#sit-decl) | `#sit-decl` | live |
-| [`ref_decl`](#ref-decl) | `#ref-decl` | live |
-| [`array_destruct`](#array-destruct) | `#array-destruct` | live |
-| [`object_destruct`](#object-destruct) | `#object-destruct` | live |
-| [`functio_decl`](#functio-decl) | `#functio-decl` | live |
-| [`kernel_decl`](#kernel-decl) | `#kernel-decl` | live |
-| [`kernel_mode`](#kernel-mode) | `#kernel-mode` | live |
-| [`param_list`](#param-list) | `#param-list` | live |
-| [`generic_params`](#generic-params) | `#generic-params` | live |
-| [`type_param_list`](#type-param-list) | `#type-param-list` | live |
-| [`size_param_list`](#size-param-list) | `#size-param-list` | live |
-| [`policy_param_list`](#policy-param-list) | `#policy-param-list` | live |
-| [`generic_param`](#generic-param) | `#generic-param` | live |
-| [`float_param`](#float-param) | `#float-param` | live |
-| [`decimal_param`](#decimal-param) | `#decimal-param` | live |
-| [`signed_param`](#signed-param) | `#signed-param` | live |
-| [`unsigned_param`](#unsigned-param) | `#unsigned-param` | live |
-| [`bits_param`](#bits-param) | `#bits-param` | live |
-| [`word_param`](#word-param) | `#word-param` | live |
-| [`page_param`](#page-param) | `#page-param` | live |
-| [`size_param`](#size-param) | `#size-param` | live |
-| [`policy_param`](#policy-param) | `#policy-param` | live |
-| [`generic_policy_domain`](#generic-policy-domain) | `#generic-policy-domain` | live |
-| [`generic_policy_default`](#generic-policy-default) | `#generic-policy-default` | live |
-| [`generic_bound`](#generic-bound) | `#generic-bound` | live |
-| [`contract_ref`](#contract-ref) | `#contract-ref` | live |
-| [`generic_type_default`](#generic-type-default) | `#generic-type-default` | live |
-| [`generic_size_default`](#generic-size-default) | `#generic-size-default` | live |
-| [`call_type_args`](#call-type-args) | `#call-type-args` | live |
-| [`call_type_arg`](#call-type-arg) | `#call-type-arg` | live |
-| [`policy_arg`](#policy-arg) | `#policy-arg` | live |
-| [`call_size_arg`](#call-size-arg) | `#call-size-arg` | live |
-| [`dimension_tail`](#dimension-tail) | `#dimension-tail` | live |
-| [`parameter`](#parameter) | `#parameter` | live |
-| [`func_modifier`](#func-modifier) | `#func-modifier` | live |
-| [`callable_purity`](#callable-purity) | `#callable-purity` | live |
-| [`callable_posture`](#callable-posture) | `#callable-posture` | live |
-| [`return_clause`](#return-clause) | `#return-clause` | live |
-| [`alternate_exit_clause`](#alternate-exit-clause) | `#alternate-exit-clause` | live |
-| [`ergo_joint`](#ergo-joint) | `#ergo-joint` | live |
-| [`clausura_joint`](#clausura-joint) | `#clausura-joint` | live |
-| [`clausura_expr`](#clausura-expr) | `#clausura-expr` | live |
-| [`compact_clausura_expr`](#compact-clausura-expr) | `#compact-clausura-expr` | live |
-| [`clausura_signature`](#clausura-signature) | `#clausura-signature` | live |
-| [`fac_block`](#fac-block) | `#fac-block` | live |
-| [`clausura_legacy_expr`](#clausura-legacy-expr) | `#clausura-legacy-expr` | live |
-| [`clausura_params`](#clausura-params) | `#clausura-params` | live |
-| [`clausura_param`](#clausura-param) | `#clausura-param` | live |
-| [`genus_decl`](#genus-decl) | `#genus-decl` | live |
-| [`genus_member`](#genus-member) | `#genus-member` | live |
-| [`nondum_method_decl`](#nondum-method-decl) | `#nondum-method-decl` | live |
-| [`genus_field_decl`](#genus-field-decl) | `#genus-field-decl` | live |
-| [`genus_const_decl`](#genus-const-decl) | `#genus-const-decl` | live |
-| [`field_decl`](#field-decl) | `#field-decl` | live |
-| [`functio_method_decl`](#functio-method-decl) | `#functio-method-decl` | live |
-| [`annotation`](#annotation) | `#annotation` | live |
-| [`annotation_name`](#annotation-name) | `#annotation-name` | live |
-| [`braced_annotation`](#braced-annotation) | `#braced-annotation` | live |
-| [`annotation_field_list`](#annotation-field-list) | `#annotation-field-list` | live |
-| [`annotation_field`](#annotation-field) | `#annotation-field` | live |
-| [`annotation_sugar`](#annotation-sugar) | `#annotation-sugar` | live |
-| [`nucleum_annotation`](#nucleum-annotation) | `#nucleum-annotation` | live |
-| [`nucleum_sugar`](#nucleum-sugar) | `#nucleum-sugar` | live |
-| [`nucleum_braced`](#nucleum-braced) | `#nucleum-braced` | live |
-| [`nucleum_modifier`](#nucleum-modifier) | `#nucleum-modifier` | live |
-| [`nucleum_tier`](#nucleum-tier) | `#nucleum-tier` | live |
-| [`faber_annotation`](#faber-annotation) | `#faber-annotation` | live |
-| [`faber_directive`](#faber-directive) | `#faber-directive` | live |
-| [`faber_deprecated_directive`](#faber-deprecated-directive) | `#faber-deprecated-directive` | live |
-| [`faber_diagnostic_directive`](#faber-diagnostic-directive) | `#faber-diagnostic-directive` | live |
-| [`faber_diagnostic_target`](#faber-diagnostic-target) | `#faber-diagnostic-target` | live |
-| [`radix_annotation`](#radix-annotation) | `#radix-annotation` | live |
-| [`radix_directive`](#radix-directive) | `#radix-directive` | live |
-| [`ad_annotation`](#ad-annotation) | `#ad-annotation` | live |
-| [`nondum_annotation`](#nondum-annotation) | `#nondum-annotation` | live |
-| [`implendum_decl`](#implendum-decl) | `#implendum-decl` | live |
-| [`implendum_size_decl`](#implendum-size-decl) | `#implendum-size-decl` | live |
-| [`implendum_method_decl`](#implendum-method-decl) | `#implendum-method-decl` | live |
-| [`typus_decl`](#typus-decl) | `#typus-decl` | live |
-| [`ordo_decl`](#ordo-decl) | `#ordo-decl` | live |
-| [`enum_member`](#enum-member) | `#enum-member` | live |
-| [`discretio_decl`](#discretio-decl) | `#discretio-decl` | live |
-| [`union_fields`](#union-fields) | `#union-fields` | live |
-| [`union_member`](#union-member) | `#union-member` | live |
-| [`variant`](#variant) | `#variant` | live |
-| [`variant_fields`](#variant-fields) | `#variant-fields` | live |
-| [`schema_decl`](#schema-decl) | `#schema-decl` | live |
-| [`schema_column`](#schema-column) | `#schema-column` | live |
-| [`importa_decl`](#importa-decl) | `#importa-decl` | live |
-| [`importa_record`](#importa-record) | `#importa-record` | live |
-| [`import_field_list`](#import-field-list) | `#import-field-list` | live |
-| [`import_field`](#import-field) | `#import-field` | live |
-| [`ex_field`](#ex-field) | `#ex-field` | live |
-| [`visibilitas_field`](#visibilitas-field) | `#visibilitas-field` | live |
-| [`nomen_field`](#nomen-field) | `#nomen-field` | live |
-| [`ut_field`](#ut-field) | `#ut-field` | live |
-| [`omnia_field`](#omnia-field) | `#omnia-field` | live |
-| [`importa_sugar`](#importa-sugar) | `#importa-sugar` | live |
-| [`import_target`](#import-target) | `#import-target` | live |
-| [`公开`](#publica) | `#publica` | live |
-| [`named_import`](#named-import) | `#named-import` | live |
-| [`wildcard_import`](#wildcard-import) | `#wildcard-import` | live |
-| [`selective_import`](#selective-import) | `#selective-import` | live |
-| [`import_value_binding`](#import-value-binding) | `#import-value-binding` | live |
-| [`type_annotation`](#type-annotation) | `#type-annotation` | live |
-| [`concrete_type`](#concrete-type) | `#concrete-type` | live |
-| [`union_hole_type`](#union-hole-type) | `#union-hole-type` | live |
-| [`intersection_type`](#intersection-type) | `#intersection-type` | live |
-| [`owned_type`](#owned-type) | `#owned-type` | live |
-| [`base_type`](#base-type) | `#base-type` | live |
-| [`param_int_type`](#param-int-type) | `#param-int-type` | live |
-| [`param_float_type`](#param-float-type) | `#param-float-type` | live |
-| [`param_decimal_type`](#param-decimal-type) | `#param-decimal-type` | live |
-| [`param_bits_type`](#param-bits-type) | `#param-bits-type` | live |
-| [`bounded_text_type`](#bounded-text-type) | `#bounded-text-type` | live |
-| [`failable_promissum_type`](#failable-promissum-type) | `#failable-promissum-type` | live |
-| [`ratio_type`](#ratio-type) | `#ratio-type` | live |
-| [`hole_type`](#hole-type) | `#hole-type` | live |
-| [`qualified_type`](#qualified-type) | `#qualified-type` | live |
-| [`type_head`](#type-head) | `#type-head` | live |
-| [`type_arguments`](#type-arguments) | `#type-arguments` | live |
-| [`type_argument`](#type-argument) | `#type-argument` | live |
-| [`labeled_type_argument`](#labeled-type-argument) | `#labeled-type-argument` | live |
-| [`range_argument`](#range-argument) | `#range-argument` | live |
-| [`sized_range_argument`](#sized-range-argument) | `#sized-range-argument` | live |
-| [`range_glyph`](#range-glyph) | `#range-glyph` | live |
-| [`range_bound`](#range-bound) | `#range-bound` | live |
-| [`width_type_sugar`](#width-type-sugar) | `#width-type-sugar` | live |
-| [`shape_suffix`](#shape-suffix) | `#shape-suffix` | live |
-| [`figura`](#figura) | `#figura` | live |
-| [`spelled_lift`](#spelled-lift) | `#spelled-lift` | live |
-| [`lift_extent`](#lift-extent) | `#lift-extent` | live |
-| [`figura_product`](#figura-product) | `#figura-product` | live |
-| [`figura_primary`](#figura-primary) | `#figura-primary` | live |
-| [`figura_list`](#figura-list) | `#figura-list` | live |
-| [`function_type`](#function-type) | `#function-type` | live |
-| [`type_list`](#type-list) | `#type-list` | live |
-| [`si_stmt`](#si-stmt) | `#si-stmt` | live |
-| [`si_tail`](#si-tail) | `#si-tail` | live |
-| [`secus_clause`](#secus-clause) | `#secus-clause` | live |
-| [`arm`](#arm) | `#arm` | live |
-| [`else_arm`](#else-arm) | `#else-arm` | live |
-| [`dum_stmt`](#dum-stmt) | `#dum-stmt` | live |
-| [`itera_stmt`](#itera-stmt) | `#itera-stmt` | live |
-| [`itera_clause`](#itera-clause) | `#itera-clause` | live |
-| [`implied_range`](#implied-range) | `#implied-range` | live |
-| [`unbounded_range`](#unbounded-range) | `#unbounded-range` | live |
-| [`itera_binding`](#itera-binding) | `#itera-binding` | live |
-| [`apud_clause`](#apud-clause) | `#apud-clause` | live |
-| [`elige_stmt`](#elige-stmt) | `#elige-stmt` | live |
-| [`casu_elige_clause`](#casu-elige-clause) | `#casu-elige-clause` | live |
-| [`ceterum_clause`](#ceterum-clause) | `#ceterum-clause` | live |
-| [`discerne_stmt`](#discerne-stmt) | `#discerne-stmt` | live |
-| [`discriminants`](#discriminants) | `#discriminants` | live |
-| [`subject_path`](#subject-path) | `#subject-path` | live |
-| [`casu_variant_clause`](#casu-variant-clause) | `#casu-variant-clause` | live |
-| [`patterns`](#patterns) | `#patterns` | live |
-| [`pattern`](#pattern) | `#pattern` | live |
-| [`pattern_atom`](#pattern-atom) | `#pattern-atom` | live |
-| [`negated_number`](#negated-number) | `#negated-number` | live |
-| [`type_pattern`](#type-pattern) | `#type-pattern` | live |
-| [`ut_pattern`](#ut-pattern) | `#ut-pattern` | live |
-| [`pattern_binding`](#pattern-binding) | `#pattern-binding` | live |
-| [`custodi_stmt`](#custodi-stmt) | `#custodi-stmt` | live |
-| [`si_guard_clause`](#si-guard-clause) | `#si-guard-clause` | live |
-| [`ex_stmt`](#ex-stmt) | `#ex-stmt` | live |
-| [`extract_fields`](#extract-fields) | `#extract-fields` | live |
-| [`extract_field`](#extract-field) | `#extract-field` | live |
-| [`ceteri_field`](#ceteri-field) | `#ceteri-field` | live |
-| [`redde_stmt`](#redde-stmt) | `#redde-stmt` | live |
-| [`tacebit_stmt`](#tacebit-stmt) | `#tacebit-stmt` | live |
-| [`cede_stmt`](#cede-stmt) | `#cede-stmt` | live |
-| [`rumpe_stmt`](#rumpe-stmt) | `#rumpe-stmt` | live |
-| [`perge_stmt`](#perge-stmt) | `#perge-stmt` | live |
-| [`tacet_stmt`](#tacet-stmt) | `#tacet-stmt` | live |
-| [`siste_stmt`](#siste-stmt) | `#siste-stmt` | live |
-| [`iace_stmt`](#iace-stmt) | `#iace-stmt` | live |
-| [`iace_expr`](#iace-expr) | `#iace-expr` | live |
-| [`iace_guarded_expr`](#iace-guarded-expr) | `#iace-guarded-expr` | live |
-| [`cape_clause`](#cape-clause) | `#cape-clause` | live |
-| [`adfirma_stmt`](#adfirma-stmt) | `#adfirma-stmt` | live |
-| [`requirit_stmt`](#requirit-stmt) | `#requirit-stmt` | live |
-| [`reice_stmt`](#reice-stmt) | `#reice-stmt` | live |
-| [`expression`](#expression) | `#expression` | live |
-| [`transfer`](#transfer) | `#transfer` | live |
-| [`value_marker`](#value-marker) | `#value-marker` | live |
-| [`assignment`](#assignment) | `#assignment` | live |
-| [`inc_dec_stmt`](#inc-dec-stmt) | `#inc-dec-stmt` | live |
-| [`place`](#place) | `#place` | live |
-| [`ternary`](#ternary) | `#ternary` | live |
-| [`aut_expr`](#aut-expr) | `#aut-expr` | live |
-| [`et_expr`](#et-expr) | `#et-expr` | live |
-| [`equality`](#equality) | `#equality` | live |
-| [`equality_tail`](#equality-tail) | `#equality-tail` | live |
-| [`comparison`](#comparison) | `#comparison` | live |
-| [`format_expr`](#format-expr) | `#format-expr` | live |
-| [`bitwise_or_expr`](#bitwise-or-expr) | `#bitwise-or-expr` | live |
-| [`bitwise_xor_expr`](#bitwise-xor-expr) | `#bitwise-xor-expr` | live |
-| [`bitwise_and_expr`](#bitwise-and-expr) | `#bitwise-and-expr` | live |
-| [`shift_expr`](#shift-expr) | `#shift-expr` | live |
-| [`range_expr`](#range-expr) | `#range-expr` | live |
-| [`range_tail`](#range-tail) | `#range-tail` | live |
-| [`additive_expr`](#additive-expr) | `#additive-expr` | live |
-| [`multiplicative_expr`](#multiplicative-expr) | `#multiplicative-expr` | live |
-| [`vel_expr`](#vel-expr) | `#vel-expr` | live |
-| [`vel_rhs`](#vel-rhs) | `#vel-rhs` | live |
-| [`vel_range_tail`](#vel-range-tail) | `#vel-range-tail` | live |
-| [`unary_expr`](#unary-expr) | `#unary-expr` | live |
-| [`rounding_expr`](#rounding-expr) | `#rounding-expr` | live |
-| [`gradient_expr`](#gradient-expr) | `#gradient-expr` | live |
-| [`gradient_selection`](#gradient-selection) | `#gradient-selection` | live |
-| [`gradient_place`](#gradient-place) | `#gradient-place` | live |
-| [`cast_expr`](#cast-expr) | `#cast-expr` | live |
-| [`conversio_expr`](#conversio-expr) | `#conversio-expr` | live |
-| [`conversio_tail`](#conversio-tail) | `#conversio-tail` | live |
-| [`via_clause`](#via-clause) | `#via-clause` | live |
-| [`inline_default`](#inline-default) | `#inline-default` | live |
-| [`call_expr`](#call-expr) | `#call-expr` | live |
-| [`call_suffix`](#call-suffix) | `#call-suffix` | live |
-| [`member_suffix`](#member-suffix) | `#member-suffix` | live |
-| [`transpose_suffix`](#transpose-suffix) | `#transpose-suffix` | live |
-| [`imaginary_suffix`](#imaginary-suffix) | `#imaginary-suffix` | live |
-| [`optional_suffix`](#optional-suffix) | `#optional-suffix` | live |
-| [`non_null_suffix`](#non-null-suffix) | `#non-null-suffix` | live |
-| [`argument_list`](#argument-list) | `#argument-list` | live |
-| [`argument`](#argument) | `#argument` | live |
-| [`call_marker`](#call-marker) | `#call-marker` | live |
-| [`template_argument`](#template-argument) | `#template-argument` | live |
-| [`literal`](#literal) | `#literal` | live |
-| [`regex_literal`](#regex-literal) | `#regex-literal` | live |
-| [`primary`](#primary) | `#primary` | live |
-| [`ad_expr`](#ad-expr) | `#ad-expr` | live |
-| [`ad_opener`](#ad-opener) | `#ad-opener` | live |
-| [`array_literal`](#array-literal) | `#array-literal` | live |
-| [`array_element_list`](#array-element-list) | `#array-element-list` | live |
-| [`array_element`](#array-element) | `#array-element` | live |
-| [`iuncta_expr`](#iuncta-expr) | `#iuncta-expr` | live |
-| [`json_literal`](#json-literal) | `#json-literal` | live |
-| [`json_member`](#json-member) | `#json-member` | live |
-| [`typed_constructor`](#typed-constructor) | `#typed-constructor` | live |
-| [`field_list`](#field-list) | `#field-list` | live |
-| [`field_init`](#field-init) | `#field-init` | live |
-| [`field_key`](#field-key) | `#field-key` | live |
-| [`construction_source`](#construction-source) | `#construction-source` | live |
-| [`json_value`](#json-value) | `#json-value` | live |
-| [`json_object`](#json-object) | `#json-object` | live |
-| [`json_array`](#json-array) | `#json-array` | live |
-| [`json_string`](#json-string) | `#json-string` | live |
-| [`json_number`](#json-number) | `#json-number` | live |
-| [`finge_expr`](#finge-expr) | `#finge-expr` | live |
-| [`qualified_ident`](#qualified-ident) | `#qualified-ident` | live |
-| [`praefixum_expr`](#praefixum-expr) | `#praefixum-expr` | live |
-| [`scriptum_expr`](#scriptum-expr) | `#scriptum-expr` | live |
-| [`lege_expr`](#lege-expr) | `#lege-expr` | live |
-| [`mapa_expr`](#mapa-expr) | `#mapa-expr` | planned |
-| [`reducta_head`](#reducta-head) | `#reducta-head` | live |
-| [`reducta_expr`](#reducta-expr) | `#reducta-expr` | live |
-| [`reducta_op`](#reducta-op) | `#reducta-op` | live |
-| [`reducta_source`](#reducta-source) | `#reducta-source` | live |
-| [`implied_range_tight`](#implied-range-tight) | `#implied-range-tight` | live |
-| [`reducta_group`](#reducta-group) | `#reducta-group` | live |
-| [`group_key`](#group-key) | `#group-key` | live |
-| [`reducta_body`](#reducta-body) | `#reducta-body` | live |
-| [`carried_reducta_expr`](#carried-reducta-expr) | `#carried-reducta-expr` | live |
-| [`scan_expr`](#scan-expr) | `#scan-expr` | live |
-| [`scan_op`](#scan-op) | `#scan-op` | live |
-| [`scan_group`](#scan-group) | `#scan-group` | live |
-| [`scan_order_clause`](#scan-order-clause) | `#scan-order-clause` | live |
-| [`sort_expr`](#sort-expr) | `#sort-expr` | live |
-| [`sort_direction`](#sort-direction) | `#sort-direction` | live |
-| [`sort_body`](#sort-body) | `#sort-body` | live |
-| [`filum_clause`](#filum-clause) | `#filum-clause` | live |
-| [`capta_expr`](#capta-expr) | `#capta-expr` | live |
-| [`object_pattern`](#object-pattern) | `#object-pattern` | live |
-| [`pattern_property`](#pattern-property) | `#pattern-property` | live |
-| [`array_pattern`](#array-pattern) | `#array-pattern` | live |
-| [`array_pattern_element`](#array-pattern-element) | `#array-pattern-element` | live |
-| [`nota_stmt`](#nota-stmt) | `#nota-stmt` | live |
-| [`entry_header`](#entry-header) | `#entry-header` | live |
-| [`incipit_stmt`](#incipit-stmt) | `#incipit-stmt` | live |
-| [`probandum_decl`](#probandum-decl) | `#probandum-decl` | live |
-| [`probandum_body`](#probandum-body) | `#probandum-body` | live |
-| [`proba_stmt`](#proba-stmt) | `#proba-stmt` | live |
-| [`proba_modifier`](#proba-modifier) | `#proba-modifier` | live |
-| [`praepara_block`](#praepara-block) | `#praepara-block` | live |
-| [`fac_stmt`](#fac-stmt) | `#fac-stmt` | live |
-| [`fac_modifier`](#fac-modifier) | `#fac-modifier` | live |
-| [`sexp_ir_section`](#sexp-ir-section) | `#sexp-ir-section` | live |
+| [`IDENTIFIER`](#identifier) | #identifier | capture-pending |
+| [`MATH_WORD`](#math-word) | #math-word | capture-pending |
+| [`NUMBER`](#number) | #number | capture-pending |
+| [`NATURAL`](#natural) | #natural | capture-pending |
+| [`STRING`](#string) | #string | capture-pending |
+| [`ASCII_STRING`](#ascii-string) | #ascii-string | capture-pending |
+| [`BACKTICK_STRING`](#backtick-string) | #backtick-string | capture-pending |
+| [`OCTETI_STRING`](#octeti-string) | #octeti-string | capture-pending |
+| [`REGEX_TYPE_WORD`](#regex-type-word) | #regex-type-word | capture-pending |
+| [`REGEX_BODY`](#regex-body) | #regex-body | capture-pending |
+| [`NEWLINE`](#newline) | #newline | capture-pending |
+| [`WIDTH_MARKER`](#width-marker) | #width-marker | capture-pending |
+| [`WORDS_SUGAR`](#words-sugar) | #words-sugar | capture-pending |
+| [`PAGES_SUGAR`](#pages-sugar) | #pages-sugar | capture-pending |
+| [`COMPLEX_WIDTH_SUGAR`](#complex-width-sugar) | #complex-width-sugar | capture-pending |
+| [`LISTA_WIDTH_SUGAR`](#lista-width-sugar) | #lista-width-sugar | capture-pending |
+| [`TENSOR_WIDTH_SUGAR`](#tensor-width-sugar) | #tensor-width-sugar | capture-pending |
+| [`SPARSA_WIDTH_SUGAR`](#sparsa-width-sugar) | #sparsa-width-sugar | capture-pending |
+| [`VECTOR_WIDTH_SUGAR`](#vector-width-sugar) | #vector-width-sugar | capture-pending |
+| [`MATRIX_WIDTH_SUGAR`](#matrix-width-sugar) | #matrix-width-sugar | capture-pending |
+| [`FRONTMATTER_DELIMITER`](#frontmatter-delimiter) | #frontmatter-delimiter | capture-pending |
+| [`TOML_LINES`](#toml-lines) | #toml-lines | capture-pending |
+| [`TOML_MARKER`](#toml-marker) | #toml-marker | capture-pending |
+| [`FABER_MARKER`](#faber-marker) | #faber-marker | capture-pending |
+| [`FABER_TEST_MARKER`](#faber-test-marker) | #faber-test-marker | capture-pending |
+| [`STREAM_MARKER`](#stream-marker) | #stream-marker | capture-pending |
+| [`STREAM_LINES`](#stream-lines) | #stream-lines | capture-pending |
+| [`SEXP_HIR_MARKER`](#sexp-hir-marker) | #sexp-hir-marker | capture-pending |
+| [`SEXP_MIR_MARKER`](#sexp-mir-marker) | #sexp-mir-marker | capture-pending |
+| [`SEXP_KIR_MARKER`](#sexp-kir-marker) | #sexp-kir-marker | capture-pending |
+| [`SEXP_IR_LINES`](#sexp-ir-lines) | #sexp-ir-lines | capture-pending |
+| [`ANNOTATION_NAME`](#annotation-name) | #annotation-name | capture-pending |
+| [`ANNOTATION_FIELD_NAME`](#annotation-field-name) | #annotation-field-name | capture-pending |
+| [`NON_NEWLINE_TOKEN`](#non-newline-token) | #non-newline-token | capture-pending |
+| [`NO_NEWLINE`](#no-newline) | #no-newline | capture-pending |
+| [`fab_file`](#fab-file) | #fab-file | live |
+| [`frontmatter`](#frontmatter) | #frontmatter | live |
+| [`toml_section`](#toml-section) | #toml-section | live |
+| [`faber_section`](#faber-section) | #faber-section | live |
+| [`faber_test_section`](#faber-test-section) | #faber-test-section | live |
+| [`file_section`](#file-section) | #file-section | live |
+| [`stream_section`](#stream-section) | #stream-section | live |
+| [`program`](#program) | #program | live |
+| [`regio_decl`](#regio-decl) | #regio-decl | live |
+| [`statement`](#statement) | #statement | live |
+| [`ad_handler_decl`](#ad-handler-decl) | #ad-handler-decl | live |
+| [`nondum_functio_decl`](#nondum-functio-decl) | #nondum-functio-decl | live |
+| [`statement_core`](#statement-core) | #statement-core | live |
+| [`binding_decl`](#binding-decl) | #binding-decl | live |
+| [`expr_stmt`](#expr-stmt) | #expr-stmt | live |
+| [`block_stmt`](#block-stmt) | #block-stmt | live |
+| [`const_init`](#const-init) | #const-init | live |
+| [`insere_expr`](#insere-expr) | #insere-expr | live |
+| [`name_slot`](#name-slot) | #name-slot | live |
+| [`fixum_decl`](#fixum-decl) | #fixum-decl | live |
+| [`varia_decl`](#varia-decl) | #varia-decl | live |
+| [`sit_decl`](#sit-decl) | #sit-decl | live |
+| [`ref_decl`](#ref-decl) | #ref-decl | live |
+| [`array_destruct`](#array-destruct) | #array-destruct | live |
+| [`object_destruct`](#object-destruct) | #object-destruct | live |
+| [`functio_decl`](#functio-decl) | #functio-decl | live |
+| [`kernel_decl`](#kernel-decl) | #kernel-decl | live |
+| [`kernel_mode`](#kernel-mode) | #kernel-mode | live |
+| [`param_list`](#param-list) | #param-list | live |
+| [`generic_params`](#generic-params) | #generic-params | live |
+| [`type_param_list`](#type-param-list) | #type-param-list | live |
+| [`size_param_list`](#size-param-list) | #size-param-list | live |
+| [`policy_param_list`](#policy-param-list) | #policy-param-list | live |
+| [`generic_param`](#generic-param) | #generic-param | live |
+| [`float_param`](#float-param) | #float-param | live |
+| [`decimal_param`](#decimal-param) | #decimal-param | live |
+| [`signed_param`](#signed-param) | #signed-param | live |
+| [`unsigned_param`](#unsigned-param) | #unsigned-param | live |
+| [`bits_param`](#bits-param) | #bits-param | live |
+| [`word_param`](#word-param) | #word-param | live |
+| [`page_param`](#page-param) | #page-param | live |
+| [`size_param`](#size-param) | #size-param | live |
+| [`policy_param`](#policy-param) | #policy-param | live |
+| [`generic_policy_domain`](#generic-policy-domain) | #generic-policy-domain | live |
+| [`generic_policy_default`](#generic-policy-default) | #generic-policy-default | live |
+| [`generic_bound`](#generic-bound) | #generic-bound | live |
+| [`contract_ref`](#contract-ref) | #contract-ref | live |
+| [`generic_type_default`](#generic-type-default) | #generic-type-default | live |
+| [`generic_size_default`](#generic-size-default) | #generic-size-default | live |
+| [`call_type_args`](#call-type-args) | #call-type-args | live |
+| [`call_type_arg`](#call-type-arg) | #call-type-arg | live |
+| [`policy_arg`](#policy-arg) | #policy-arg | live |
+| [`call_size_arg`](#call-size-arg) | #call-size-arg | live |
+| [`dimension_tail`](#dimension-tail) | #dimension-tail | live |
+| [`parameter`](#parameter) | #parameter | live |
+| [`func_modifier`](#func-modifier) | #func-modifier | live |
+| [`callable_purity`](#callable-purity) | #callable-purity | live |
+| [`callable_posture`](#callable-posture) | #callable-posture | live |
+| [`return_clause`](#return-clause) | #return-clause | live |
+| [`alternate_exit_clause`](#alternate-exit-clause) | #alternate-exit-clause | live |
+| [`ergo_joint`](#ergo-joint) | #ergo-joint | live |
+| [`clausura_joint`](#clausura-joint) | #clausura-joint | live |
+| [`clausura_expr`](#clausura-expr) | #clausura-expr | live |
+| [`compact_clausura_expr`](#compact-clausura-expr) | #compact-clausura-expr | live |
+| [`clausura_signature`](#clausura-signature) | #clausura-signature | live |
+| [`fac_block`](#fac-block) | #fac-block | live |
+| [`clausura_legacy_expr`](#clausura-legacy-expr) | #clausura-legacy-expr | live |
+| [`clausura_params`](#clausura-params) | #clausura-params | live |
+| [`clausura_param`](#clausura-param) | #clausura-param | live |
+| [`genus_decl`](#genus-decl) | #genus-decl | live |
+| [`genus_member`](#genus-member) | #genus-member | live |
+| [`nondum_method_decl`](#nondum-method-decl) | #nondum-method-decl | live |
+| [`genus_field_decl`](#genus-field-decl) | #genus-field-decl | live |
+| [`genus_const_decl`](#genus-const-decl) | #genus-const-decl | live |
+| [`field_decl`](#field-decl) | #field-decl | live |
+| [`functio_method_decl`](#functio-method-decl) | #functio-method-decl | live |
+| [`annotation`](#annotation) | #annotation | live |
+| [`annotation_name`](#annotation-name) | #annotation-name | live |
+| [`braced_annotation`](#braced-annotation) | #braced-annotation | live |
+| [`annotation_field_list`](#annotation-field-list) | #annotation-field-list | live |
+| [`annotation_field`](#annotation-field) | #annotation-field | live |
+| [`annotation_sugar`](#annotation-sugar) | #annotation-sugar | live |
+| [`nucleum_annotation`](#nucleum-annotation) | #nucleum-annotation | live |
+| [`nucleum_sugar`](#nucleum-sugar) | #nucleum-sugar | live |
+| [`nucleum_braced`](#nucleum-braced) | #nucleum-braced | live |
+| [`nucleum_modifier`](#nucleum-modifier) | #nucleum-modifier | live |
+| [`nucleum_tier`](#nucleum-tier) | #nucleum-tier | live |
+| [`faber_annotation`](#faber-annotation) | #faber-annotation | live |
+| [`faber_directive`](#faber-directive) | #faber-directive | live |
+| [`faber_deprecated_directive`](#faber-deprecated-directive) | #faber-deprecated-directive | live |
+| [`faber_diagnostic_directive`](#faber-diagnostic-directive) | #faber-diagnostic-directive | live |
+| [`faber_diagnostic_target`](#faber-diagnostic-target) | #faber-diagnostic-target | live |
+| [`radix_annotation`](#radix-annotation) | #radix-annotation | live |
+| [`radix_directive`](#radix-directive) | #radix-directive | live |
+| [`ad_annotation`](#ad-annotation) | #ad-annotation | live |
+| [`nondum_annotation`](#nondum-annotation) | #nondum-annotation | live |
+| [`implendum_decl`](#implendum-decl) | #implendum-decl | live |
+| [`implendum_size_decl`](#implendum-size-decl) | #implendum-size-decl | live |
+| [`implendum_method_decl`](#implendum-method-decl) | #implendum-method-decl | live |
+| [`typus_decl`](#typus-decl) | #typus-decl | live |
+| [`ordo_decl`](#ordo-decl) | #ordo-decl | live |
+| [`enum_member`](#enum-member) | #enum-member | live |
+| [`discretio_decl`](#discretio-decl) | #discretio-decl | live |
+| [`union_fields`](#union-fields) | #union-fields | live |
+| [`union_member`](#union-member) | #union-member | live |
+| [`variant`](#variant) | #variant | live |
+| [`variant_fields`](#variant-fields) | #variant-fields | live |
+| [`schema_decl`](#schema-decl) | #schema-decl | live |
+| [`schema_column`](#schema-column) | #schema-column | live |
+| [`importa_decl`](#importa-decl) | #importa-decl | live |
+| [`importa_record`](#importa-record) | #importa-record | live |
+| [`import_field_list`](#import-field-list) | #import-field-list | live |
+| [`import_field`](#import-field) | #import-field | live |
+| [`ex_field`](#ex-field) | #ex-field | live |
+| [`visibilitas_field`](#visibilitas-field) | #visibilitas-field | live |
+| [`nomen_field`](#nomen-field) | #nomen-field | live |
+| [`ut_field`](#ut-field) | #ut-field | live |
+| [`omnia_field`](#omnia-field) | #omnia-field | live |
+| [`importa_sugar`](#importa-sugar) | #importa-sugar | live |
+| [`import_target`](#import-target) | #import-target | live |
+| [`公开`](#publica) | #publica | live |
+| [`named_import`](#named-import) | #named-import | live |
+| [`wildcard_import`](#wildcard-import) | #wildcard-import | live |
+| [`selective_import`](#selective-import) | #selective-import | live |
+| [`import_value_binding`](#import-value-binding) | #import-value-binding | live |
+| [`type_annotation`](#type-annotation) | #type-annotation | live |
+| [`concrete_type`](#concrete-type) | #concrete-type | live |
+| [`union_hole_type`](#union-hole-type) | #union-hole-type | live |
+| [`intersection_type`](#intersection-type) | #intersection-type | live |
+| [`owned_type`](#owned-type) | #owned-type | live |
+| [`base_type`](#base-type) | #base-type | live |
+| [`param_int_type`](#param-int-type) | #param-int-type | live |
+| [`param_float_type`](#param-float-type) | #param-float-type | live |
+| [`param_decimal_type`](#param-decimal-type) | #param-decimal-type | live |
+| [`param_bits_type`](#param-bits-type) | #param-bits-type | live |
+| [`bounded_text_type`](#bounded-text-type) | #bounded-text-type | live |
+| [`failable_promissum_type`](#failable-promissum-type) | #failable-promissum-type | live |
+| [`ratio_type`](#ratio-type) | #ratio-type | live |
+| [`hole_type`](#hole-type) | #hole-type | live |
+| [`qualified_type`](#qualified-type) | #qualified-type | live |
+| [`type_head`](#type-head) | #type-head | live |
+| [`type_arguments`](#type-arguments) | #type-arguments | live |
+| [`type_argument`](#type-argument) | #type-argument | live |
+| [`labeled_type_argument`](#labeled-type-argument) | #labeled-type-argument | live |
+| [`range_argument`](#range-argument) | #range-argument | live |
+| [`sized_range_argument`](#sized-range-argument) | #sized-range-argument | live |
+| [`range_glyph`](#range-glyph) | #range-glyph | live |
+| [`range_bound`](#range-bound) | #range-bound | live |
+| [`width_type_sugar`](#width-type-sugar) | #width-type-sugar | live |
+| [`shape_suffix`](#shape-suffix) | #shape-suffix | live |
+| [`figura`](#figura) | #figura | live |
+| [`spelled_lift`](#spelled-lift) | #spelled-lift | live |
+| [`lift_extent`](#lift-extent) | #lift-extent | live |
+| [`figura_product`](#figura-product) | #figura-product | live |
+| [`figura_primary`](#figura-primary) | #figura-primary | live |
+| [`figura_list`](#figura-list) | #figura-list | live |
+| [`function_type`](#function-type) | #function-type | live |
+| [`type_list`](#type-list) | #type-list | live |
+| [`si_stmt`](#si-stmt) | #si-stmt | live |
+| [`si_tail`](#si-tail) | #si-tail | live |
+| [`secus_clause`](#secus-clause) | #secus-clause | live |
+| [`arm`](#arm) | #arm | live |
+| [`else_arm`](#else-arm) | #else-arm | live |
+| [`dum_stmt`](#dum-stmt) | #dum-stmt | live |
+| [`itera_stmt`](#itera-stmt) | #itera-stmt | live |
+| [`itera_clause`](#itera-clause) | #itera-clause | live |
+| [`implied_range`](#implied-range) | #implied-range | live |
+| [`unbounded_range`](#unbounded-range) | #unbounded-range | live |
+| [`itera_binding`](#itera-binding) | #itera-binding | live |
+| [`apud_clause`](#apud-clause) | #apud-clause | live |
+| [`elige_stmt`](#elige-stmt) | #elige-stmt | live |
+| [`casu_elige_clause`](#casu-elige-clause) | #casu-elige-clause | live |
+| [`ceterum_clause`](#ceterum-clause) | #ceterum-clause | live |
+| [`discerne_stmt`](#discerne-stmt) | #discerne-stmt | live |
+| [`discriminants`](#discriminants) | #discriminants | live |
+| [`subject_path`](#subject-path) | #subject-path | live |
+| [`casu_variant_clause`](#casu-variant-clause) | #casu-variant-clause | live |
+| [`patterns`](#patterns) | #patterns | live |
+| [`pattern`](#pattern) | #pattern | live |
+| [`pattern_atom`](#pattern-atom) | #pattern-atom | live |
+| [`negated_number`](#negated-number) | #negated-number | live |
+| [`type_pattern`](#type-pattern) | #type-pattern | live |
+| [`ut_pattern`](#ut-pattern) | #ut-pattern | live |
+| [`pattern_binding`](#pattern-binding) | #pattern-binding | live |
+| [`custodi_stmt`](#custodi-stmt) | #custodi-stmt | live |
+| [`si_guard_clause`](#si-guard-clause) | #si-guard-clause | live |
+| [`ex_stmt`](#ex-stmt) | #ex-stmt | live |
+| [`extract_fields`](#extract-fields) | #extract-fields | live |
+| [`extract_field`](#extract-field) | #extract-field | live |
+| [`ceteri_field`](#ceteri-field) | #ceteri-field | live |
+| [`redde_stmt`](#redde-stmt) | #redde-stmt | live |
+| [`exspecta_stmt`](#exspecta-stmt) | #exspecta-stmt | live |
+| [`await_rhs`](#await-rhs) | #await-rhs | planned |
+| [`cede_stmt`](#cede-stmt) | #cede-stmt | live |
+| [`rumpe_stmt`](#rumpe-stmt) | #rumpe-stmt | live |
+| [`perge_stmt`](#perge-stmt) | #perge-stmt | live |
+| [`tacet_stmt`](#tacet-stmt) | #tacet-stmt | live |
+| [`siste_stmt`](#siste-stmt) | #siste-stmt | live |
+| [`iace_stmt`](#iace-stmt) | #iace-stmt | live |
+| [`iace_expr`](#iace-expr) | #iace-expr | live |
+| [`iace_guarded_expr`](#iace-guarded-expr) | #iace-guarded-expr | live |
+| [`cape_clause`](#cape-clause) | #cape-clause | live |
+| [`adfirma_stmt`](#adfirma-stmt) | #adfirma-stmt | live |
+| [`requirit_stmt`](#requirit-stmt) | #requirit-stmt | live |
+| [`reice_stmt`](#reice-stmt) | #reice-stmt | live |
+| [`expression`](#expression) | #expression | live |
+| [`transfer`](#transfer) | #transfer | live |
+| [`value_marker`](#value-marker) | #value-marker | live |
+| [`assignment`](#assignment) | #assignment | live |
+| [`inc_dec_stmt`](#inc-dec-stmt) | #inc-dec-stmt | live |
+| [`place`](#place) | #place | live |
+| [`ternary`](#ternary) | #ternary | live |
+| [`aut_expr`](#aut-expr) | #aut-expr | live |
+| [`et_expr`](#et-expr) | #et-expr | live |
+| [`equality`](#equality) | #equality | live |
+| [`equality_tail`](#equality-tail) | #equality-tail | live |
+| [`comparison`](#comparison) | #comparison | live |
+| [`format_expr`](#format-expr) | #format-expr | live |
+| [`bitwise_or_expr`](#bitwise-or-expr) | #bitwise-or-expr | live |
+| [`bitwise_xor_expr`](#bitwise-xor-expr) | #bitwise-xor-expr | live |
+| [`bitwise_and_expr`](#bitwise-and-expr) | #bitwise-and-expr | live |
+| [`shift_expr`](#shift-expr) | #shift-expr | live |
+| [`range_expr`](#range-expr) | #range-expr | live |
+| [`range_tail`](#range-tail) | #range-tail | live |
+| [`additive_expr`](#additive-expr) | #additive-expr | live |
+| [`multiplicative_expr`](#multiplicative-expr) | #multiplicative-expr | live |
+| [`vel_expr`](#vel-expr) | #vel-expr | live |
+| [`vel_rhs`](#vel-rhs) | #vel-rhs | live |
+| [`vel_range_tail`](#vel-range-tail) | #vel-range-tail | live |
+| [`unary_expr`](#unary-expr) | #unary-expr | live |
+| [`rounding_expr`](#rounding-expr) | #rounding-expr | live |
+| [`gradient_expr`](#gradient-expr) | #gradient-expr | live |
+| [`gradient_selection`](#gradient-selection) | #gradient-selection | live |
+| [`gradient_place`](#gradient-place) | #gradient-place | live |
+| [`cast_expr`](#cast-expr) | #cast-expr | live |
+| [`conversio_expr`](#conversio-expr) | #conversio-expr | live |
+| [`conversio_tail`](#conversio-tail) | #conversio-tail | live |
+| [`via_clause`](#via-clause) | #via-clause | live |
+| [`inline_default`](#inline-default) | #inline-default | live |
+| [`call_expr`](#call-expr) | #call-expr | live |
+| [`call_suffix`](#call-suffix) | #call-suffix | live |
+| [`member_suffix`](#member-suffix) | #member-suffix | live |
+| [`transpose_suffix`](#transpose-suffix) | #transpose-suffix | live |
+| [`imaginary_suffix`](#imaginary-suffix) | #imaginary-suffix | live |
+| [`optional_suffix`](#optional-suffix) | #optional-suffix | live |
+| [`non_null_suffix`](#non-null-suffix) | #non-null-suffix | live |
+| [`argument_list`](#argument-list) | #argument-list | live |
+| [`argument`](#argument) | #argument | live |
+| [`call_marker`](#call-marker) | #call-marker | live |
+| [`template_argument`](#template-argument) | #template-argument | live |
+| [`literal`](#literal) | #literal | live |
+| [`regex_literal`](#regex-literal) | #regex-literal | live |
+| [`primary`](#primary) | #primary | live |
+| [`ad_expr`](#ad-expr) | #ad-expr | live |
+| [`ad_opener`](#ad-opener) | #ad-opener | live |
+| [`array_literal`](#array-literal) | #array-literal | live |
+| [`array_element_list`](#array-element-list) | #array-element-list | live |
+| [`array_element`](#array-element) | #array-element | live |
+| [`iuncta_expr`](#iuncta-expr) | #iuncta-expr | live |
+| [`json_literal`](#json-literal) | #json-literal | live |
+| [`json_member`](#json-member) | #json-member | live |
+| [`typed_constructor`](#typed-constructor) | #typed-constructor | live |
+| [`field_list`](#field-list) | #field-list | live |
+| [`field_init`](#field-init) | #field-init | live |
+| [`field_key`](#field-key) | #field-key | live |
+| [`construction_source`](#construction-source) | #construction-source | live |
+| [`json_value`](#json-value) | #json-value | live |
+| [`json_object`](#json-object) | #json-object | live |
+| [`json_array`](#json-array) | #json-array | live |
+| [`json_string`](#json-string) | #json-string | live |
+| [`json_number`](#json-number) | #json-number | live |
+| [`finge_expr`](#finge-expr) | #finge-expr | live |
+| [`qualified_ident`](#qualified-ident) | #qualified-ident | live |
+| [`praefixum_expr`](#praefixum-expr) | #praefixum-expr | live |
+| [`scriptum_expr`](#scriptum-expr) | #scriptum-expr | live |
+| [`lege_expr`](#lege-expr) | #lege-expr | live |
+| [`mapa_expr`](#mapa-expr) | #mapa-expr | planned |
+| [`reducta_head`](#reducta-head) | #reducta-head | live |
+| [`reducta_expr`](#reducta-expr) | #reducta-expr | live |
+| [`reducta_op`](#reducta-op) | #reducta-op | live |
+| [`reducta_source`](#reducta-source) | #reducta-source | live |
+| [`implied_range_tight`](#implied-range-tight) | #implied-range-tight | live |
+| [`reducta_group`](#reducta-group) | #reducta-group | live |
+| [`group_key`](#group-key) | #group-key | live |
+| [`reducta_body`](#reducta-body) | #reducta-body | live |
+| [`carried_reducta_expr`](#carried-reducta-expr) | #carried-reducta-expr | live |
+| [`scan_expr`](#scan-expr) | #scan-expr | live |
+| [`scan_op`](#scan-op) | #scan-op | live |
+| [`scan_group`](#scan-group) | #scan-group | live |
+| [`scan_order_clause`](#scan-order-clause) | #scan-order-clause | live |
+| [`sort_expr`](#sort-expr) | #sort-expr | live |
+| [`sort_direction`](#sort-direction) | #sort-direction | live |
+| [`sort_body`](#sort-body) | #sort-body | live |
+| [`filum_clause`](#filum-clause) | #filum-clause | live |
+| [`capta_expr`](#capta-expr) | #capta-expr | live |
+| [`object_pattern`](#object-pattern) | #object-pattern | live |
+| [`pattern_property`](#pattern-property) | #pattern-property | live |
+| [`array_pattern`](#array-pattern) | #array-pattern | live |
+| [`array_pattern_element`](#array-pattern-element) | #array-pattern-element | live |
+| [`nota_stmt`](#nota-stmt) | #nota-stmt | live |
+| [`entry_header`](#entry-header) | #entry-header | live |
+| [`incipit_stmt`](#incipit-stmt) | #incipit-stmt | live |
+| [`probandum_decl`](#probandum-decl) | #probandum-decl | live |
+| [`probandum_body`](#probandum-body) | #probandum-body | live |
+| [`proba_stmt`](#proba-stmt) | #proba-stmt | live |
+| [`proba_modifier`](#proba-modifier) | #proba-modifier | live |
+| [`praepara_block`](#praepara-block) | #praepara-block | live |
+| [`fac_stmt`](#fac-stmt) | #fac-stmt | live |
+| [`fac_modifier`](#fac-modifier) | #fac-modifier | live |
+| [`sexp_ir_section`](#sexp-ir-section) | #sexp-ir-section | live |
 
 ## Lexicon Appendix {#lexicon}
 
@@ -1569,6 +1572,8 @@ explicit-value acquisition rule does not change `paginae`, loop or match binders
   alternate `E`. It is not a general expression operator and cannot target an
   existing place. `常量`/`const` has no await initializer: compile-time
   constants use `=` only.
+- Planned: `← await` binds, destructures or reassigns; `↤ await` / `↞ await`
+  resolve then convert (`经由` / `⊥` apply).
 - Use `_` as the type annotation when the initializer determines the type: `变量 _ name ← value`
 - `设 _ name ← value` is the inferred write-once local; `设 T name ← value` is the typed one
 - `设 _ name` (no initializer) is the inferred deferred
@@ -2997,6 +3002,8 @@ function that `返回`s.
   value.
 - `让出` is statement-initial yield from `流` / `异步 流`; it is not an
   expression-form await.
+- Planned: `让出 等弃` awaits before yielding.
+- Await is statement-boundary only: bind with `← await` / `↢` or lift it.
 
 ---
 

@@ -1256,7 +1256,7 @@ def render_identity(
         status = (production.metadata.get("status") or ["live"])[-1]
         anchor = production_anchor(production.name)
         lines.append(
-            f"| [`{production.name}`](#{anchor}) | `#{anchor}` | {status} |"
+            f"| [`{production.name}`](#{anchor}) | #{anchor} | {status} |"
         )
     lines.extend(["", "## Lexicon Appendix {#lexicon}", ""])
     lines.extend(

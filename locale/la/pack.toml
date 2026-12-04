@@ -8117,3 +8117,7 @@ help = "fenestram ut valorem vitare"
 [diagnostics.E1849]
 message = "fenestra tensoris nondum ut destinatio copiae demitti potest"
 help = "in tensorem integrum copia"
+
+[diagnostics.E1850]
+message = "`{exspecta}` in subexpressione admittere non potest"
+help = "liga valorem `{sit} T nomen ← {exspecta} f` (aut `↢`), aut tolle `{exspecta}` in suam sententiam"

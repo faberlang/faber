@@ -1,0 +1,195 @@
+//! Statement-boundary `await` refusal: nested sub-expression uses (operator
+//! ruling 2026-12-04).
+//!
+//! `exspecta` (en `await`) is admitted only at flat statement boundaries. Every
+//! legal slot consumes the keyword before expression parsing starts, so a claim
+//! reaching the expression parser is a nested use: call arguments, conditions,
+//! parenthesized receiver chains, and binary operands are all refused with the
+//! named bind-or-lift diagnostic. The word stays an ordinary identifier where an
+//! expression cannot continue it (a call, a member, an index, a lone operand).
+
+use crate::ParseResult;
+use crate::test_support::{parse_ok_la, parse_program_la};
+use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
+use radix_syntax::{ExprKind, StmtKind};
+
+struct AwaitBoundaryEnPack;
+
+impl KeywordPack for AwaitBoundaryEnPack {
+    fn pack_id(&self) -> &'static str {
+        "en-await-boundary"
+    }
+
+    fn keyword_token_kind(&self, _text: &str) -> Option<TokenKind> {
+        None
+    }
+
+    fn keyword_latin_key(&self, text: &str) -> Option<&str> {
+        match text {
+            "fn" => Some("functio"),
+            "let" => Some("sit"),
+            "mut" => Some("varia"),
+            "async" => Some("fiet"),
+            "await" => Some("exspecta"),
+            "return" => Some("redde"),
+            "if" => Some("si"),
+            "note" => Some("nota"),
+            "int" => Some("numerus"),
+            _ => None,
+        }
+    }
+
+    fn type_latin_key(&self, text: &str) -> Option<&str> {
+        (text == "int").then_some("numerus")
+    }
+
+    fn keyword_suggestion(&self, _text: &str) -> Option<String> {
+        None
+    }
+}
+
+fn parse_en(source: &str) -> ParseResult {
+    crate::parse(lex_with_locale_pack(source, &AwaitBoundaryEnPack))
+}
+
+fn assert_refused_la(source: &str) {
+    let result = parse_program_la(source);
+    assert!(
+        result.errors.iter().any(|err| err.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::AwaitRequiresStatementBoundary)),
+        "expected the nested-await refusal for {source:?}, got {:?}",
+        result.errors
+    );
+}
+
+fn assert_refused_en(source: &str) {
+    let result = parse_en(source);
+    assert!(
+        result.errors.iter().any(|err| err.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::AwaitRequiresStatementBoundary)),
+        "expected the nested-await refusal for {source:?}, got {:?}",
+        result.errors
+    );
+}
+
+#[test]
+fn rejects_await_in_call_argument() {
+    assert_refused_la("functio f() fiet → vacuum { g(exspecta fut()) }");
+    assert_refused_en("fn f() async { g(await fut()) }");
+}
+
+#[test]
+fn rejects_await_in_condition() {
+    assert_refused_la("functio f() fiet → vacuum { si exspecta paratus() { tacet } }");
+    assert_refused_en("fn f() async { if await ready() { } }");
+}
+
+#[test]
+fn rejects_await_in_parenthesized_receiver_chain() {
+    assert_refused_la("functio f() fiet → vacuum { (exspecta paratus()).curre() }");
+    assert_refused_en("fn f() async { (await ready()).run() }");
+}
+
+#[test]
+fn rejects_await_in_binary_operand() {
+    assert_refused_la("functio f() fiet → vacuum { nota exspecta fut() + 1 }");
+    assert_refused_en("fn f() async { note await fut() + 1 }");
+}
+
+#[test]
+fn rejects_statement_await_binary_result() {
+    assert_refused_la("functio f() fiet → vacuum { exspecta fut() + 1 }");
+    assert_refused_en("fn f() async { await fut() + 1 }");
+    assert_refused_la("functio f() fiet → numerus { redde exspecta fut() + 1 }");
+    assert_refused_en("fn f() async { await fut() ✓ left() ✗ right() }");
+}
+
+#[test]
+fn rejects_await_in_initializer_operand() {
+    // The initializer arrow introduces an ordinary expression; an `exspecta`
+    // operand inside that expression is a nested use, not a statement-boundary
+    // binding.
+    assert_refused_la("functio f() fiet → vacuum { sit _ x ← 1 + exspecta fut() }");
+    assert_refused_en("fn f() async { let _ x ← 1 + await fut() }");
+}
+
+#[test]
+fn await_word_remains_an_ordinary_identifier() {
+    // A call, a member, an index, and a lone operand continue or end a normal
+    // identifier expression, so the same spelling parses as a name.
+    for source in [
+        "functio f() fiet → vacuum { sit _ x ← exspecta(1) }",
+        "functio f() fiet → vacuum { sit _ x ← exspecta.campus }",
+        "functio f() fiet → vacuum { sit _ x ← exspecta[0] }",
+        "functio f() fiet → vacuum { sit _ x ← exspecta }",
+    ] {
+        let result = parse_program_la(source);
+        assert!(
+            !result.errors.iter().any(|err| err.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::AwaitRequiresStatementBoundary)),
+            "identifier use must not be refused: {source:?}, got {:?}",
+            result.errors
+        );
+    }
+}
+
+#[test]
+fn statement_boundary_await_forms_still_parse() {
+    // The discard statement and `redde exspecta` consume the keyword before
+    // expression parsing, so they keep parsing after the refusal gate.
+    let result = parse_ok_la("functio f() fiet → vacuum { exspecta fut() }");
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Func(func) = &program.statements[0].kind else {
+        panic!("expected function declaration");
+    };
+    let body = func.body.as_ref().expect("body");
+    assert!(matches!(body.statements[0].kind, StmtKind::AwaitDiscard(_)));
+
+    let result = parse_ok_la("functio f() fiet → vacuum { exspecta futures[i + 1].get() }");
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Func(func) = &program.statements[0].kind else {
+        panic!("expected function declaration");
+    };
+    assert!(matches!(
+        func.body.as_ref().unwrap().statements[0].kind,
+        StmtKind::AwaitDiscard(_)
+    ));
+
+    let result = parse_ok_la("functio f() fiet → numerus { redde exspecta fut() }");
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Func(func) = &program.statements[0].kind else {
+        panic!("expected function declaration");
+    };
+    let body = func.body.as_ref().expect("body");
+    assert!(matches!(body.statements[0].kind, StmtKind::ReturnAwait(_)));
+
+    // `exspecta` on its own line after a bare `redde` stays the discard
+    // statement, not a nested operand of the return.
+    let result = parse_ok_la("functio f() fiet → vacuum {\n    redde\n    exspecta fut()\n}");
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Func(func) = &program.statements[0].kind else {
+        panic!("expected function declaration");
+    };
+    let body = func.body.as_ref().expect("body");
+    assert_eq!(body.statements.len(), 2);
+}
+
+#[test]
+fn newline_separates_identifier_use_from_next_statement() {
+    // `sit _ x ← exspecta` followed by a statement starting on the next line:
+    // the operand guard must not read the next line's word as the awaited
+    // operand of this initializer.
+    let result = parse_ok_la("functio f() fiet → vacuum { sit _ x ← exspecta\nfut() }");
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Func(func) = &program.statements[0].kind else {
+        panic!("expected function declaration");
+    };
+    let body = func.body.as_ref().expect("body");
+    let StmtKind::Var(decl) = &body.statements[0].kind else {
+        panic!("expected var declaration");
+    };
+    assert!(matches!(
+        decl.init.as_deref().map(|init| &init.kind),
+        Some(ExprKind::Ident(_))
+    ));
+}

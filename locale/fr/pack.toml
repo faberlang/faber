@@ -8274,3 +8274,7 @@ help = "Évitez de prendre la fenêtre comme valeur"
 [diagnostics.E1849]
 message = "Les fenêtres de tenseur ne peuvent pas encore être des destinations de copie"
 help = "Copiez plutôt dans un tenseur entier"
+
+[diagnostics.E1850]
+message = "`{exspecta}` ne peut pas apparaître dans une sous-expression"
+help = "Liez-le avec `{sit} T name ← {exspecta} f` (ou `↢`) ou remontez-le dans sa propre instruction"

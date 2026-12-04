@@ -8274,3 +8274,7 @@ help = "Evita usar la ventana como valor"
 [diagnostics.E1849]
 message = "Las ventanas de tensor aún no se pueden bajar como destino de copia"
 help = "Copia en un tensor completo"
+
+[diagnostics.E1850]
+message = "`{exspecta}` no puede aparecer dentro de una subexpresión"
+help = "Enlázalo con `{sit} T name ← {exspecta} f` (o `↢`) o muévelo a su propia sentencia"

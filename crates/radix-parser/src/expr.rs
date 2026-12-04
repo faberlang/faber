@@ -1534,6 +1534,53 @@ impl Parser {
         Self::can_start_expression(kind) && !matches!(kind, TokenKind::LBrace)
     }
 
+    /// Parse a statement-boundary promise without treating an operator on the
+    /// awaited result as part of the promise.
+    pub(super) fn parse_await_promise(&mut self) -> Result<Expr, ParseError> {
+        let span = self.previous_span();
+        let future = self.parse_expression()?;
+        if matches!(future.kind, ExprKind::Binary(_) | ExprKind::Ternary(_)) {
+            return Err(ParseError::from_id(
+                DiagnosticId::AwaitRequiresStatementBoundary,
+                ParseErrorKind::ExpressionInvalid,
+                span,
+            ));
+        }
+        Ok(future)
+    }
+
+    /// Refuse a nested `exspecta` (en `await`) reached by the expression parser.
+    ///
+    /// Operator ruling 2026-12-04: await is a statement-boundary keyword, never a
+    /// sub-expression operator, so `g(exspecta f())`, `si exspecta f()`,
+    /// `(exspecta f()).run()`, and `exspecta f() + 1`-shaped operands are refused by
+    /// name with the bind-or-lift instruction. The word remains an ordinary
+    /// identifier where a normal expression continues or ends it: a call
+    /// `exspecta(x)`, a member `exspecta.f`, an index `exspecta[i]`, a lone
+    /// `exspecta` operand, or the same word continued on a following line. This
+    /// lookahead consumes nothing.
+    fn nested_await_refusal(&self) -> Option<ParseError> {
+        if !self.check_keyword_ident(TokenKind::Exspecta) {
+            return None;
+        }
+        let next = &self.peek_at(1).kind;
+        // A call, member, index, or construction head continues a normal
+        // identifier expression, so those openers never fire the refusal.
+        let starts_operand = Self::can_start_expression(next)
+            && !matches!(
+                next,
+                TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace
+            );
+        if !starts_operand || !self.operand_starts_same_line() {
+            return None;
+        }
+        Some(ParseError::from_id(
+            DiagnosticId::AwaitRequiresStatementBoundary,
+            ParseErrorKind::ExpressionInvalid,
+            self.current_span(),
+        ))
+    }
+
     /// Reject a literal followed by a same-line operand in the retired predicate form.
     ///
     /// The field-member and line guards keep adjacent declarations/statements from
@@ -3390,6 +3437,13 @@ impl Parser {
     /// Recognized forms propagate their syntax errors; an unmatched token returns
     /// `expected_expression` rather than synthesizing a recovery expression.
     fn parse_primary(&mut self) -> Result<Expr, ParseError> {
+        // Operator ruling 2026-12-04: `await` (la `exspecta`) is a statement-
+        // boundary keyword, never a sub-expression operator, so a claim that
+        // reaches the expression parser is refused by name (see
+        // `nested_await_refusal`).
+        if let Some(error) = self.nested_await_refusal() {
+            return Err(error);
+        }
         if self.is_keyword_key(radix_lexer::KeywordId::Mapa)
             && self.keyword_ident_at(1) == Some(TokenKind::Ex)
         {

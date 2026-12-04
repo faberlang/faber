@@ -1141,7 +1141,7 @@ impl Parser {
 
         if !self.raw_newline_before_next_word() && self.check_keyword_ident(TokenKind::Exspecta) {
             self.advance();
-            let future = Box::new(self.parse_expression()?);
+            let future = Box::new(self.parse_await_promise()?);
             let span = start.merge(self.previous_span());
             return Ok(StmtKind::ReturnAwait(ReturnAwaitStmt { future, span }));
         }

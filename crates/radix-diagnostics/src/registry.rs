@@ -2029,6 +2029,7 @@ define_diagnostic_registry! {
     (TensorSliceViewTargetUnsupported, "E1847", Error),
     (UnsupportedMirLoweringTensorSliceWindowUsedAsAValueNotYet, "E1848", Error),
     (UnsupportedMirLoweringTensorSliceWindowAsACopyIntoTargetNotYet, "E1849", Error),
+    (AwaitRequiresStatementBoundary, "E1850", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

@@ -8435,3 +8435,7 @@ help = "avoid using the window as a value"
 [diagnostics.E1849]
 message = "tensor slice windows cannot be lowered as copy destinations yet"
 help = "copy into a whole tensor instead"
+
+[diagnostics.E1850]
+message = "`{exspecta}` cannot appear inside a sub-expression"
+help = "bind it with `{sit} T name ← {exspecta} f` (or `↢`), or lift it to its own statement"

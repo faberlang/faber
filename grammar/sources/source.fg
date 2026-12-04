@@ -1162,7 +1162,7 @@ statement_core := importa_decl | binding_decl | functio_decl | genus_decl | impl
                | typus_decl | ordo_decl | discretio_decl | schema_decl
                | si_stmt | dum_stmt | itera_stmt
                | elige_stmt | discerne_stmt | custodi_stmt | fac_stmt
-               | redde_stmt | tacebit_stmt | cede_stmt
+               | redde_stmt | exspecta_stmt | cede_stmt
                | rumpe_stmt | perge_stmt | tacet_stmt | siste_stmt | iace_stmt
                | adfirma_stmt | requirit_stmt | reice_stmt | nota_stmt | incipit_stmt
                | ex_stmt | probandum_decl | proba_stmt | block_stmt
@@ -1237,11 +1237,11 @@ insere_expr    := 'insere' STRING
 # below. In particular, `varia`, `de`, and `fixum` name slots remain identifiers.
 name_slot      := IDENTIFIER | '?'
 fixum_decl      := ('fixum' 'magnitudo' IDENTIFIER '=' NATURAL) | ('fixum' type_annotation IDENTIFIER '=' const_init)
-varia_decl      := 'varia' type_annotation IDENTIFIER (('←' value_marker? expression) | (('↤' | '↞') assignment via_clause? inline_default?) | ('↢' expression))?
-sit_decl      := ('sit' 'magnitudo' name_slot '←' expression) | ('sit' type_annotation name_slot (('←' value_marker? expression) | (('↤' | '↞') assignment via_clause? inline_default?) | ('↢' expression))?)
+varia_decl      := 'varia' type_annotation IDENTIFIER (('←' (value_marker? expression | await_rhs)) | (('↤' | '↞') (assignment | await_rhs) via_clause? inline_default?) | ('↢' expression))?
+sit_decl      := ('sit' 'magnitudo' name_slot '←' expression) | ('sit' type_annotation name_slot (('←' (value_marker? expression | await_rhs)) | (('↤' | '↞') (assignment | await_rhs) via_clause? inline_default?) | ('↢' expression))?)
 ref_decl      := 'de' concrete_type IDENTIFIER '←' expression
-array_destruct := ('sit' | 'varia') array_pattern '←' expression
-object_destruct := ('sit' | 'varia') object_pattern '←' expression
+array_destruct := ('sit' | 'varia') array_pattern ('←' (expression | await_rhs))
+object_destruct := ('sit' | 'varia') object_pattern ('←' (expression | await_rhs))
 
 functio_decl     := 'functio' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause? block_stmt
 # Canonical kernel head (operator ruling 2026-10-30): `nucleum` (en `kernel`)
@@ -1733,8 +1733,15 @@ extract_field  := IDENTIFIER ('ut' IDENTIFIER)?
 ceteri_field     := 'ceteri' IDENTIFIER
 
 redde_stmt   := 'redde' ('filum' expression? | 'exspecta' expression | expression?)
-tacebit_stmt := 'exspecta' expression
-cede_stmt    := 'cede' expression
+exspecta_stmt := 'exspecta' expression
+# Operator ruling 2026-12-04: `await` (la `exspecta`) is admitted at flat
+# statement boundaries only — never as a general sub-expression operator.
+# `await_rhs` is the promise operand spelled after an assignment arrow or the
+# `cede` introducer: the arrow binds or converts the resolved value, and the
+# `↢` initializer arrow stays the alternate shorthand for `← await`.
+@status planned
+await_rhs   := 'exspecta' expression
+cede_stmt    := 'cede' ('exspecta' expression | expression)
 rumpe_stmt    := 'rumpe'
 perge_stmt := 'perge'
 tacet_stmt     := 'tacet'
@@ -1763,8 +1770,10 @@ transfer   := ternary ('⇇' ternary)?
 # only when an operand follows; otherwise it is an ordinary identifier.
 value_marker := 'own' | 'copy'
 # `↤` takes the same `via` rounding/convert hint as `↦` (`a ↤ x via trunc ⊥ 0`);
-# the clause binds tighter than the `⊥` default.
-assignment := transfer ('←' 'copy'? assignment | ('↤' | '↞') assignment via_clause? inline_default?)?
+# the clause binds tighter than the `⊥` default. An `await_rhs` after the
+# arrow resolves the promise first; the conversion then runs on the resolved
+# value, with `via` and `⊥` applying to the conversion as usual.
+assignment := transfer ('←' ('copy'? assignment | await_rhs) | ('↤' | '↞') (assignment | await_rhs) via_clause? inline_default?)?
 inc_dec_stmt := place ('↑' | '↓')
 place      := call_expr  (* semantic analysis requires an assignable target *)
 # `c ✓ a ✗ b` is the one value conditional (D4.5), one level only (D4.6): a

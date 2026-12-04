@@ -8308,3 +8308,7 @@ help = "避免将窗口用作值"
 [diagnostics.E1849]
 message = "尚不能将张量窗口降低为复制目标"
 help = "请复制到整个张量"
+
+[diagnostics.E1850]
+message = "`{exspecta}` 不能出现在子表达式中"
+help = "用 `{sit} T name ← {exspecta} f`（或 `↢`）绑定它，或把它提升为单独的语句"

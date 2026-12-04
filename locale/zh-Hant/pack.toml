@@ -8308,3 +8308,7 @@ help = "避免將視窗用作值"
 [diagnostics.E1849]
 message = "尚不能將張量視窗降低為複製目標"
 help = "請複製到整個張量"
+
+[diagnostics.E1850]
+message = "`{exspecta}` 不能出現在子表達式中"
+help = "用 `{sit} T name ← {exspecta} f`（或 `↢`）綁定它，或將它提昇為單獨的陳述式"

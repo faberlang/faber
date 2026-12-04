@@ -8274,3 +8274,7 @@ help = "Vermeide das Fenster als Wert"
 [diagnostics.E1849]
 message = "Tensorfenster können noch nicht als Kopierziel übersetzt werden"
 help = "Kopiere stattdessen in einen ganzen Tensor"
+
+[diagnostics.E1850]
+message = "`{exspecta}` darf nicht innerhalb eines Teilausdrucks stehen"
+help = "Binde ihn mit `{sit} T name ← {exspecta} f` (oder `↢`) oder hebe ihn auf eine eigene Anweisung"

@@ -996,7 +996,7 @@ impl Parser {
         start: radix_lexer::Span,
     ) -> Result<StmtKind, ParseError> {
         self.advance();
-        let future = Box::new(self.parse_expression()?);
+        let future = Box::new(self.parse_await_promise()?);
         let span = start.merge(self.previous_span());
         Ok(StmtKind::AwaitDiscard(AwaitDiscardStmt { future, span }))
     }

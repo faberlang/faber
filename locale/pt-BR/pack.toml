@@ -8274,3 +8274,7 @@ help = "Evite usar a janela como valor"
 [diagnostics.E1849]
 message = "Janelas de tensor ainda não podem ser destinos de cópia"
 help = "Copie para um tensor inteiro"
+
+[diagnostics.E1850]
+message = "`{exspecta}` não pode aparecer dentro de uma subexpressão"
+help = "Associe-o com `{sit} T name ← {exspecta} f` (ou `↢`) ou mova-o para sua própria instrução"
