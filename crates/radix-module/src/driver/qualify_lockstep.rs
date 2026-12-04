@@ -125,6 +125,29 @@ impl HirVisitor for LockstepScan<'_> {
                 )
             });
             let supported = match self.target {
+                // clif folds a written-range primary over its range walk. Extras are
+                // written ranges; a tensor extra has no aligned member read here yet.
+                Target::MirClif => {
+                    matches!(source.kind, HirExpressionKind::Range { .. })
+                        && lockstep
+                            .iter()
+                            .all(|joined| matches!(joined.source.kind, HirExpressionKind::Range { .. }))
+                        && coordinates.is_empty()
+                        && walk_coordinates.is_empty()
+                        && group.is_none()
+                        && !*filum
+                        && matches!(
+                            op,
+                            radix_hir::HirReductionOp::Sum
+                                | radix_hir::HirReductionOp::Product
+                                | radix_hir::HirReductionOp::Max
+                                | radix_hir::HirReductionOp::Min
+                                | radix_hir::HirReductionOp::Count
+                                | radix_hir::HirReductionOp::All
+                                | radix_hir::HirReductionOp::Any
+                                | radix_hir::HirReductionOp::First
+                        )
+                }
                 Target::HirC => {
                     range_led
                         && coordinates.is_empty()
@@ -192,7 +215,7 @@ impl HirVisitor for LockstepScan<'_> {
                         ) && identity.is_some())
                 }
                 _ => false,
-            } && !converted_survivor;
+            } && (!converted_survivor || self.target == Target::MirClif);
             if !supported {
                 self.found = Some(SemanticError::from_id(
                     radix_diagnostics::DiagnosticId::ReductionLockstepUnsupported,

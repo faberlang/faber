@@ -10,6 +10,9 @@ related = ["reducta", "cum", "conversio"]
 locale = "la"
 diagnostics = ["E0734"]
 
+[build]
+target = "c"
+
 [case.expect]
 check_only = true
 

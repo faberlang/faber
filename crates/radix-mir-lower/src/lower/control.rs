@@ -305,7 +305,7 @@ struct RangeLockstepExtra {
 /// The counter carrier comes from typed body uses or bound/step types; `mutable`
 /// changes binder storage, not the hidden counter's progression.
 struct RangeIteraLowering<'a> {
-    /// Prevalidated aligned axes; currently no production caller supplies these.
+    /// Prevalidated aligned axes from a joined reduction head.
     extras: &'a [RangeLockstepExtra],
     binding: Option<DefId>,
     name: Option<Symbol>,

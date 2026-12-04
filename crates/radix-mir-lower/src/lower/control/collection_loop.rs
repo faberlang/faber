@@ -2120,7 +2120,13 @@ struct LockstepRangeAxis {
 /// an implied start only ascends (a lower end holds no members), and explicit
 /// bounds keep their direction: the unsigned distance between the bounds over
 /// the stride, plus one when the far bound is included.
-fn lockstep_range_length(start: i128, end: i128, stride: i128, inclusive: bool, implied_start: bool) -> Option<u64> {
+pub(super) fn lockstep_range_length(
+    start: i128,
+    end: i128,
+    stride: i128,
+    inclusive: bool,
+    implied_start: bool,
+) -> Option<u64> {
     if stride <= 0 {
         return None;
     }

@@ -954,6 +954,22 @@ fn implied_range_reductions_and_explicit_descending_lower_through_pipeline() {
 }
 
 #[test]
+fn joined_range_reduction_corpus_lowers_through_the_pipeline() {
+    for case in [
+        include_str!("../../../../corpus/behavior/reduction/range-lockstep-folds/main.fab"),
+        include_str!("../../../../corpus/behavior/reduction/range-lockstep-implied/main.fab"),
+        include_str!("../../../../corpus/behavior/reduction/range-lockstep-mixed-direction/main.fab"),
+    ] {
+        let body = case
+            .split_once("+++ faber\n")
+            .and_then(|(_, body)| body.split_once("\n+++ "))
+            .map(|(body, _)| body)
+            .expect("behavior case has a Faber source section");
+        lower_case(body, "en");
+    }
+}
+
+#[test]
 fn complex_vector_cross_pipeline() {
     let source = include_str!("../../../../corpus/behavior/complex/vector-cross/main.fab");
     let body = source

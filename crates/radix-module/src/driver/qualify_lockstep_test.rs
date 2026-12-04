@@ -331,8 +331,8 @@ fn authored_range_lockstep_reaches_qualification() {
             let mut unit = analyze_source(&Session::new(analysis_cfg), "ranges.fab", source, AnalyzeRequest::default())
                 .unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
             assert_eq!(lockstep_count(&unit), 1);
-            if matches!(target, Target::HirHaskell | Target::HirCobol | Target::HirC) {
-                // Haskell, COBOL, and C lower plain range walks; COBOL's and C's
+            if matches!(target, Target::HirHaskell | Target::HirCobol | Target::HirC | Target::MirClif) {
+                // Haskell, COBOL, C, and clif lower plain range walks; COBOL's and C's
                 // qualification checks additionally verify the emitter's
                 // result/operator subset.
                 qualify_for_target(&mut unit, &cfg, "ranges.fab", source)
@@ -607,39 +607,47 @@ fn clif_range_lockstep_length_checks_precede_target_refusal() {
 }
 
 #[test]
-fn clif_three_range_lockstep_checks_every_source_before_refusal() {
+fn clif_three_range_lockstep_checks_every_source_before_qualification() {
     let cfg = Config::default()
         .with_dev_locale_root()
         .with_target(Target::MirClif);
     for (source, id) in [
         (
             "main { print reduce via sum exclusive 3 with exclusive 3 with exclusive 3 let x with y with z { return x + y + z } }",
-            DiagnosticId::ReductionLockstepUnsupported,
+            None,
         ),
         (
             "main { print reduce via sum exclusive 3 with exclusive 2 with exclusive 3 let x with y with z { return x + y + z } }",
-            DiagnosticId::ForLoopLockstepLengthMismatch,
+            Some(DiagnosticId::ForLoopLockstepLengthMismatch),
         ),
         (
             "main { print reduce via sum exclusive 3 with exclusive 3 with exclusive 2 let x with y with z { return x + y + z } }",
-            DiagnosticId::ForLoopLockstepLengthMismatch,
+            Some(DiagnosticId::ForLoopLockstepLengthMismatch),
         ),
     ] {
-        let errors = match analyze_source(&Session::new(cfg.clone()), "ranges.fab", source, AnalyzeRequest::default()) {
-            Ok(_) => panic!("expected {id:?}: {source}"),
-            Err(errors) => errors,
-        };
-        assert!(
-            errors.iter().any(|error| error.diagnostic_id == Some(id)),
-            "{source}: {errors:?}"
-        );
+        let result = analyze_source(&Session::new(cfg.clone()), "ranges.fab", source, AnalyzeRequest::default());
+        match id {
+            None => {
+                let unit = result.unwrap_or_else(|errors| panic!("expected qualification: {source}: {errors:?}"));
+                assert_eq!(lockstep_count(&unit), 1, "{source}");
+            }
+            Some(id) => {
+                let Err(errors) = result else {
+                    panic!("expected {id:?}: {source}");
+                };
+                assert!(
+                    errors.iter().any(|error| error.diagnostic_id == Some(id)),
+                    "{source}: {errors:?}"
+                );
+            }
+        }
     }
 }
 
 #[test]
-fn clif_refuses_authored_range_lockstep_corpus_cases() {
-    // The corpus cases declared as clif refusals stay parse-clean and reach the
-    // target refusal, so the retired `and` join cannot creep back in unnoticed.
+fn clif_qualifies_authored_range_lockstep_corpus_cases() {
+    // The corpus cases now lower on clif, so they stay parse-clean and keep the
+    // authored lockstep head through qualification.
     let cfg = Config::default()
         .with_dev_locale_root()
         .with_target(Target::MirClif);
@@ -654,19 +662,9 @@ fn clif_refuses_authored_range_lockstep_corpus_cases() {
         ),
     ] {
         let source = case.split_once("+++ faber\n").expect("faber section").1;
-        let errors = match analyze_source(&Session::new(cfg.clone()), name, source, AnalyzeRequest::default()) {
-            Ok(_) => panic!("expected the clif refusal: {name}"),
-            Err(errors) => errors,
-        };
-        assert_eq!(
-            errors
-                .iter()
-                .filter(|error| error.is_error())
-                .map(|error| error.diagnostic_id)
-                .collect::<Vec<_>>(),
-            vec![Some(DiagnosticId::ReductionLockstepUnsupported)],
-            "{name}: {errors:?}"
-        );
+        let unit = analyze_source(&Session::new(cfg.clone()), name, source, AnalyzeRequest::default())
+            .unwrap_or_else(|errors| panic!("expected qualification: {name}: {errors:?}"));
+        assert!(lockstep_count(&unit) > 0, "{name} keeps its authored heads");
     }
 }
 

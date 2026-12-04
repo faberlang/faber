@@ -4,18 +4,19 @@ term = "reducta"
 kind = "reject"
 grammar = ["reducta_expr", "reducta_op", "reducta_source", "reducta_body"]
 category = "reduction"
-summary = "A parenthesized range lockstep reduction is refused at target qualification by name."
-syntax = "reducta via <op> ex (<range>) cum (<range>) sit x cum y { redde term }"
+summary = "A tensor-primary lockstep reduction with a written-range extra is refused at target qualification by name."
+syntax = "reduce via sum from <tensor> with <range> let x with y { return x + y }"
 related = ["reducta", "cum", "sit"]
-locale = "la"
+locale = "en"
 diagnostics = ["E0734"]
 
 [build]
 target = "clif"
 
-+++ faber
+[case.expect]
+check_only = true
 
-functio total() → numerus {
-    redde reducta via summa ex (0 ‥ 4) cum (0 ‥ 4) sit x cum y { redde x + y }
++++ faber
+fn total(tensor<int, [4]> a) → int {
+    return reduce via sum from a with 0 … 4 let x with y { return x + y }
 }
-incipit { nota total() }

@@ -15,15 +15,9 @@ impl FunctionBuilder<'_> {
     /// carrier from bounds. Mutable binders copy the counter; continue increments, break exits.
     /// Failed bound/step/identity lowering stops before constructing the loop body.
     pub(super) fn lower_range_itera(&mut self, range: &RangeIteraLowering<'_>) -> Option<RangeIteraOutcome> {
-        if !range.extras.is_empty()
-            && (radix_hir::unbounded_range_direction(range.end).is_some()
-                || range.binding.is_none()
-                || range.body.is_none())
-        {
-            self.errors.push(MirError::not_yet(
-                range.span,
-                "lockstep extras on unbounded or binderless range",
-            ));
+        if !range.extras.is_empty() && radix_hir::unbounded_range_direction(range.end).is_some() {
+            self.errors
+                .push(MirError::not_yet(range.span, "lockstep extras on unbounded range"));
             return None;
         }
         if let Some(direction) = radix_hir::unbounded_range_direction(range.end) {
@@ -63,7 +57,7 @@ impl FunctionBuilder<'_> {
         };
 
         // Callers supplying extras must prove that the ordinal and every scaled
-        // offset fit the counter carrier. No production caller supplies them yet.
+        // offset fit the counter carrier.
         let ordinal = if range.extras.is_empty() {
             None
         } else {

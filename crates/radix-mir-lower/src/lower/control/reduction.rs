@@ -6,10 +6,13 @@ use super::{
     HirExpressionLoweringVisitor, HirReductionLockstep, HirStatement, HirStatementKind, HirVisitor, LocalBinding,
     MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinOp, MirBlockId, MirCollectionOp, MirConstant,
     MirError, MirFilumForm, MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand, MirOptionOp, MirOptionUnwrapMode,
-    MirPlace, MirProjection, MirStatement, MirStatementKind, MirSwitchCase, MirTerminatorKind, MirType, MirValueKind,
-    Primitive, RangeIteraLowering, ReductionBucket, ReductionFoldContext, Span, Symbol, Type, TypeId,
-    i64s_from_literal_index, reduction_coordinate_type,
+    MirPlace, MirProjection, MirRuntimeCall, MirStatement, MirStatementKind, MirSwitchCase, MirTerminatorKind, MirType,
+    MirValueKind, Primitive, RangeIteraLowering, RangeLockstepExtra, ReductionBucket, ReductionFoldContext, Span,
+    Symbol, Type, TypeId, i64s_from_literal_index, reduction_coordinate_type,
 };
+
+/// Issue id for a joined reduction head the MIR range walk cannot align.
+const REDUCTA_LOCKSTEP_UNSUPPORTED: &str = "reducta_lockstep_unsupported";
 
 /// Return the source axis named by a grouped arg-extremum's scalar result.
 ///
@@ -75,17 +78,6 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         use radix_hir::HirReductionOp as Op;
-        // Authored `et` clauses reach the analyzed HIR, but no lowering implements a
-        // joined head yet: refuse by name and leave the single source unlowered.
-        if !lockstep.is_empty() {
-            self.errors.push(MirError {
-                message: "unsupported MIR lowering: lockstep reduction sources have no lowering".into(),
-                issue: "reducta_lockstep_unsupported".into(),
-                span: expr.span,
-                definition_span: None,
-            });
-            return None;
-        }
         // Supported binder conversions lower on the sequential tensor fold, range walk,
         // and filum/lane nodes. Device nodes require a recognized plain conversion.
         // The checker pairs a nonempty prelude
@@ -104,7 +96,19 @@ impl FunctionBuilder<'_> {
         // A written range is walked by the range loop; the checker refused every clause a
         // range cannot carry (coordinates, groups, lanes, positional operators).
         if matches!(source.kind, radix_hir::HirExpressionKind::Range { .. }) {
-            return self.lower_range_reduction_expr(op, source, binding, filter, body, identity, conversion, expr);
+            return self
+                .lower_range_reduction_expr(op, source, lockstep, binding, filter, body, identity, conversion, expr);
+        }
+        // A joined head whose primary source is not a written range has no native
+        // walk to align its extra members with.
+        if !lockstep.is_empty() {
+            self.errors.push(MirError {
+                message: "unsupported MIR lowering: lockstep reduction sources have no lowering".into(),
+                issue: REDUCTA_LOCKSTEP_UNSUPPORTED.into(),
+                span: expr.span,
+                definition_span: None,
+            });
+            return None;
         }
         // A grouped reduction a device runs as a whole-grid collective.
         let grouped_grid_op = matches!(op, Op::Sum | Op::Count | Op::Max | Op::Min);
@@ -623,6 +627,7 @@ impl FunctionBuilder<'_> {
         &mut self,
         op: radix_hir::HirReductionOp,
         source: &HirExpression,
+        lockstep: &[HirReductionLockstep],
         binding: Option<&(DefId, Symbol)>,
         filter: Option<&HirExpression>,
         body: Option<&HirBlock>,
@@ -634,6 +639,148 @@ impl FunctionBuilder<'_> {
         let radix_hir::HirExpressionKind::Range { start, end, step, kind, implied_start, .. } = &source.kind else {
             return None;
         };
+        if !lockstep.is_empty() {
+            // The walk currently uses the primary counter type for its ordinal and
+            // every joined member. Refuse other carriers rather than silently
+            // retyping a binder or overflowing a narrowed ordinal.
+            let raw_binding = conversion
+                .and_then(|(_, raw)| raw.map(|(def, _)| *def))
+                .or(binding.map(|(def, _)| *def));
+            let index_ty = body
+                .zip(raw_binding)
+                .and_then(|(body, def)| super::coordinate_type(body, def))
+                .map_or_else(
+                    || self.range_index_ty(&[Some(start), Some(end), step.as_deref()]),
+                    MirType::semantic,
+                );
+            let number = self.types.primitive(Primitive::Int);
+            let compatible = index_ty.semantic_id() == number
+                && source.ty.is_some_and(
+                    |ty| matches!(self.normalized_type(ty), Type::Range(element, _) if *element == number),
+                )
+                && lockstep.iter().all(|extra| {
+                    extra.source.ty.is_some_and(
+                        |ty| matches!(self.normalized_type(ty), Type::Range(element, _) if *element == number),
+                    )
+                });
+            if !compatible {
+                self.errors.push(MirError {
+                    message: "unsupported MIR lowering: joined reduction requires default integer carriers".into(),
+                    issue: REDUCTA_LOCKSTEP_UNSUPPORTED.into(),
+                    span: expr.span,
+                    definition_span: None,
+                });
+                return None;
+            }
+        }
+        let mut extras = Vec::with_capacity(lockstep.len());
+        for extra in lockstep {
+            let radix_hir::HirExpressionKind::Range {
+                start: extra_start,
+                end: extra_end,
+                step: extra_step,
+                kind: extra_kind,
+                implied_start: extra_implied,
+            } = &extra.source.kind
+            else {
+                self.errors.push(MirError {
+                    message: "unsupported MIR lowering: joined reduction extra is not a written range".into(),
+                    issue: REDUCTA_LOCKSTEP_UNSUPPORTED.into(),
+                    span: extra.source.span,
+                    definition_span: None,
+                });
+                return None;
+            };
+            let const_value = radix_semantic::passes::const_int_value;
+            let (Some(extra_start_value), Some(extra_end_value)) = (const_value(extra_start), const_value(extra_end))
+            else {
+                self.errors
+                    .push(MirError::not_yet(extra.source.span, "joined reduction extra range bound"));
+                return None;
+            };
+            let stride = match extra_step.as_deref() {
+                Some(extra_step) => match const_value(extra_step) {
+                    Some(value) => value,
+                    None => {
+                        self.errors
+                            .push(MirError::not_yet(extra_step.span, "joined reduction extra range stride"));
+                        return None;
+                    }
+                },
+                None => 1,
+            };
+            // A matching-length head has already been proven by analysis; recompute
+            // without saturating so an oversized member refuses instead of wrapping.
+            let ascending = *extra_implied || extra_start_value <= extra_end_value;
+            let signed_stride = if ascending { Some(stride) } else { stride.checked_neg() };
+            let Some(signed_stride) = signed_stride else {
+                self.errors
+                    .push(MirError::not_yet(extra.source.span, "joined reduction extra range stride"));
+                return None;
+            };
+            if stride <= 0 {
+                let message =
+                    MirOperand::Constant(MirConstant::String(self.context.diagnostics.range_step_not_positive));
+                let numquam = MirType::semantic(self.types.primitive(Primitive::Never));
+                self.append_stmt(MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: None,
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Panic,
+                            args: vec![message],
+                            return_ty: numquam,
+                        },
+                    },
+                    span: extra.source.span,
+                });
+                self.terminate_current(MirTerminatorKind::Unreachable, extra.source.span);
+                let after_trap = self.fresh_block(extra.source.span);
+                self.switch_to(after_trap);
+            }
+            let inclusive = matches!(extra_kind, radix_hir::HirRangeKind::Inclusive);
+            let Some(length) = super::collection_loop::lockstep_range_length(
+                extra_start_value,
+                extra_end_value,
+                stride,
+                inclusive,
+                *extra_implied,
+            ) else {
+                self.errors
+                    .push(MirError::not_yet(extra.source.span, "joined reduction extra range length"));
+                return None;
+            };
+            let Some(offset) = i128::from(length.saturating_sub(1)).checked_mul(signed_stride) else {
+                self.errors
+                    .push(MirError::not_yet(extra.source.span, "joined reduction extra range member"));
+                return None;
+            };
+            let Some(last) = extra_start_value.checked_add(offset) else {
+                self.errors
+                    .push(MirError::not_yet(extra.source.span, "joined reduction extra range member"));
+                return None;
+            };
+            if i64::try_from(length).is_err()
+                || i64::try_from(offset).is_err()
+                || (length > 0 && i64::try_from(last).is_err())
+            {
+                self.errors
+                    .push(MirError::not_yet(extra.source.span, "joined reduction extra range member"));
+                return None;
+            }
+            let (Ok(extra_start_value), Ok(signed_stride)) =
+                (i64::try_from(extra_start_value), i64::try_from(signed_stride))
+            else {
+                self.errors
+                    .push(MirError::not_yet(extra.source.span, "joined reduction extra range bound"));
+                return None;
+            };
+            extras.push(RangeLockstepExtra {
+                binding: extra.raw_binding.unwrap_or(extra.binding).0,
+                name: extra.binding.1,
+                start: extra_start_value,
+                stride: signed_stride,
+            });
+        }
         let (binding, name) = match (binding, body) {
             (Some((binding, name)), Some(_)) => (Some(*binding), Some(*name)),
             (None, None) => (None, None),
@@ -737,7 +884,7 @@ impl FunctionBuilder<'_> {
         };
         let lowered = self.with_return_target(super::super::ReturnTarget::ReductionFold(Box::new(fold)), |builder| {
             builder.lower_range_itera(&RangeIteraLowering {
-                extras: &[],
+                extras: &extras,
                 // With a binder conversion the counter copy carries the raw binder's
                 // definition; the prelude locals in the walk's leaf rebind the authored
                 // binder before the filter and term run. An extras-only prelude keeps
