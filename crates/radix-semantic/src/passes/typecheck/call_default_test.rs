@@ -126,3 +126,51 @@ fn directional_view_method_rejects_a_written_argument() {
         radix_diagnostics::DiagnosticId::MethodAcceptsNoArguments,
     );
 }
+
+#[test]
+fn complex_tensor_read_cases_respect_proven_bounds() {
+    for corpus in [
+        include_str!("../../../../../corpus/behavior/complex/tensor-f64-cell-reads/main.fab"),
+        include_str!(
+            "../../../../../corpus/behavior/complex/reject-tensor-narrow-optional-read-clif/main.fab"
+        ),
+    ] {
+        let source = corpus
+            .split_once("+++ faber\n")
+            .unwrap()
+            .1
+            .split("\n+++ ")
+            .next()
+            .unwrap();
+        let pack = crate::locale::LocalePack::from_toml_path(
+            crate::locale::workspace_locale_pack_path("en"),
+        )
+        .unwrap();
+        let mut config = crate::PassConfig::for_target(radix_target::Target::MirClif);
+        config.locale_pack = Some(pack);
+        let result = crate::test_support::analyze_source_with_config(source, config);
+        assert!(
+            result.success(),
+            "analysis failed: {:?}",
+            result.diagnostics
+        );
+        let original = if source.contains("get([index()])") {
+            source.replace("get([index()])", "get([0])")
+        } else {
+            source.replace("get([1])", "get([1]) ⊥ (0.0 + 0.0 ⅈ)")
+        };
+        let pack = crate::locale::LocalePack::from_toml_path(
+            crate::locale::workspace_locale_pack_path("en"),
+        )
+        .unwrap();
+        let mut config = crate::PassConfig::for_target(radix_target::Target::MirClif);
+        config.locale_pack = Some(pack);
+        let original = crate::test_support::analyze_source_with_config(&original, config);
+        assert!(
+            original.diagnostics.iter().any(|d| d.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::CallDefaultOnInfallibleCall)),
+            "expected infallible-call refusal: {:?}",
+            original.diagnostics
+        );
+    }
+}
