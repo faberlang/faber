@@ -30,3 +30,38 @@ fn function_fact_wire_orders_map_and_set_rows() {
         assert_eq!(row.captures.iter().map(|c| c.def_id).collect::<Vec<_>>(), ids);
     }
 }
+
+#[test]
+fn tensor_edge_requirement_catalog_has_canonical_wire_order() {
+    use super::tensor_edge_policies_wire;
+    use radix_hir::{TensorEdgePolicyRequirement, TensorEdgePolicyTable};
+    use radix_types::TypeId;
+
+    let rows = [
+        TensorEdgePolicyRequirement { policy_type: TypeId(8), element_type: TypeId(1), rank: 0 },
+        TensorEdgePolicyRequirement { policy_type: TypeId(2), element_type: TypeId(4), rank: 2 },
+        TensorEdgePolicyRequirement { policy_type: TypeId(2), element_type: TypeId(4), rank: 0 },
+        TensorEdgePolicyRequirement { policy_type: TypeId(2), element_type: TypeId(1), rank: 3 },
+    ];
+    let mut first = TensorEdgePolicyTable::default();
+    first.function_requirements.insert(DefId(30), rows.to_vec());
+    first.function_requirements.insert(DefId(10), Vec::new());
+    let mut second = TensorEdgePolicyTable::default();
+    second.function_requirements.insert(DefId(10), Vec::new());
+    second
+        .function_requirements
+        .insert(DefId(30), rows.into_iter().rev().collect());
+
+    let wire = tensor_edge_policies_wire(&first);
+    assert_eq!(wire, tensor_edge_policies_wire(&second));
+    assert_eq!(wire.function_requirements[0].function, DefId(10));
+    assert!(wire.function_requirements[0].requirements.is_empty());
+    let sorted = &wire.function_requirements[1].requirements;
+    assert_eq!(
+        sorted
+            .iter()
+            .map(|r| (r.policy_type.0, r.element_type.0, r.rank))
+            .collect::<Vec<_>>(),
+        vec![(2, 1, 3), (2, 4, 0), (2, 4, 2), (8, 1, 0)]
+    );
+}

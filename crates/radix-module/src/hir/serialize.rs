@@ -224,8 +224,8 @@ fn tensor_shift_context_wire(context: radix_hir::TensorShiftContext) -> TensorSh
 }
 
 /// Convert policy lookups to ordered wire rows without rediscovering requirements or providers.
-/// Hash-backed keys are sorted for repeatable row order; each function's requirement list and
-/// each ordering-comparison row retain their producer order. Empty collections remain empty.
+/// Hash-backed keys and unordered requirement catalogs are sorted for repeatable row order;
+/// ordering-comparison rows retain their producer order. Empty collections remain empty.
 fn tensor_edge_policies_wire(table: &radix_hir::TensorEdgePolicyTable) -> TensorEdgePolicyTableWire {
     let mut calls: Vec<_> = table
         .calls
@@ -262,16 +262,17 @@ fn tensor_edge_policies_wire(table: &radix_hir::TensorEdgePolicyTable) -> Tensor
     let mut function_requirements: Vec<_> = table
         .function_requirements
         .iter()
-        .map(|(function, requirements)| TensorEdgePolicyFunctionRequirementsWire {
-            function: *function,
-            requirements: requirements
+        .map(|(function, requirements)| {
+            let mut requirements: Vec<_> = requirements
                 .iter()
                 .map(|requirement| TensorEdgePolicyRequirementWire {
                     policy_type: requirement.policy_type,
                     element_type: requirement.element_type,
                     rank: requirement.rank,
                 })
-                .collect(),
+                .collect();
+            requirements.sort_by_key(|row| (row.policy_type.0, row.element_type.0, row.rank));
+            TensorEdgePolicyFunctionRequirementsWire { function: *function, requirements }
         })
         .collect();
     function_requirements.sort_by_key(|row| row.function.0);
