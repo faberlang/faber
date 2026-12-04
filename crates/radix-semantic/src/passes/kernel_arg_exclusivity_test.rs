@@ -463,3 +463,38 @@ main {{
         .collect();
     assert!(found.is_empty(), "expected no error, got: {found:?}");
 }
+
+/// Extract the `+++ faber` block of a committed corpus case so the crate test drives the
+/// same authored body the corpus lane runs.
+fn committed_case_body(case: &str) -> String {
+    let body = case
+        .split_once("+++ faber\n")
+        .expect("corpus case carries a faber block")
+        .1;
+    body.split_once("\n+++ ")
+        .map_or(body, |(source, _)| source)
+        .to_owned()
+}
+
+/// The committed read-only-duplicate case analyzes clean at the `MirClif` device target.
+///
+/// Its ported scalar parameter is the sized `i32` the origin fixture declared, so the
+/// kernel legality pass raises no unsized-int refusal (`E0680`) ahead of the exclusivity
+/// rule and the duplicate read-only argument stays legal, as the case asserts.
+#[test]
+fn committed_read_only_duplicates_case_analyzes_clean_at_mir_clif() {
+    let source = committed_case_body(include_str!(
+        "../../../../corpus/behavior/kernel-arg-exclusivity/read-only-duplicates-stay-legal/main.fab"
+    ));
+    let mut config = crate::PassConfig::for_target(radix_target::Target::MirClif);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("load English locale pack"),
+    );
+    let fixture = analyze_source_with_config(&source, config);
+    assert!(
+        fixture.result.success(),
+        "diagnostics: {:?}",
+        fixture.result.diagnostics
+    );
+}
