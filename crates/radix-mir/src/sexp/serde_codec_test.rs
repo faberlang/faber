@@ -326,3 +326,280 @@ fn sexp_codec_variant_indices_match_mir_types() {
         check(value, expected);
     }
 }
+
+#[test]
+fn sexp_codec_rejects_duplicate_map_keys() {
+    use std::collections::BTreeMap;
+
+    for input in ["((1 10) (1 20))", "((+1 10) (1 20))"] {
+        let node = handroll::sexp::parse(input).unwrap();
+        let result: Result<BTreeMap<u32, u32>, _> = from_sexp(node);
+        assert_eq!(
+            result.unwrap_err(),
+            CodecError {
+                message: "duplicate map key".into()
+            },
+            "{input}"
+        );
+    }
+    let node = handroll::sexp::parse("(((+1 2) 10) ((1 2) 20))").unwrap();
+    let result: Result<BTreeMap<(u32, u32), u32>, _> = from_sexp(node);
+    assert_eq!(
+        result.unwrap_err(),
+        CodecError {
+            message: "duplicate map key".into()
+        }
+    );
+
+    let node = handroll::sexp::parse("((1 10) (2 20))").unwrap();
+    let map: BTreeMap<u32, u32> = from_sexp(node).unwrap();
+    assert_eq!(map.into_iter().collect::<Vec<_>>(), vec![(1, 10), (2, 20)]);
+}
+
+#[test]
+fn sexp_codec_rejects_duplicate_record_symbols() {
+    use radix_types::Type;
+
+    // A type snapshot can contain record schemas; two Symbol IDs that decode
+    // identically must not silently replace one field's semantic type.
+    let input = "(Record (newtype ((+1 0) (1 3))))";
+    let node = handroll::sexp::parse(input).unwrap();
+    assert_eq!(
+        from_sexp::<Type>(node).unwrap_err(),
+        CodecError {
+            message: "duplicate map key".into()
+        }
+    );
+
+    let input = "(Record (newtype ((1 0) (2 3))))";
+    let node = handroll::sexp::parse(input).unwrap();
+    let Type::Record(fields) = from_sexp::<Type>(node).unwrap() else {
+        panic!("record")
+    };
+    assert_eq!(fields.len(), 2);
+    assert_eq!(fields[&radix_lexer::Symbol(1)], TypeId(0));
+    assert_eq!(fields[&radix_lexer::Symbol(2)], TypeId(3));
+}
+
+#[test]
+fn sexp_codec_rejects_duplicate_serialized_map_keys() {
+    use serde::ser::SerializeMap;
+    struct Ambiguous;
+    impl serde::Serialize for Ambiguous {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            let mut map = serializer.serialize_map(Some(2))?;
+            map.serialize_entry(&1_i32, &10_u32)?;
+            map.serialize_entry(&1_i32, &20_u32)?;
+            map.end()
+        }
+    }
+    assert_eq!(
+        to_sexp(&Ambiguous).unwrap_err(),
+        CodecError {
+            message: "duplicate map key".into()
+        }
+    );
+}
+
+#[test]
+fn sexp_validated_document_rejects_invalid_layout_and_symbol_references() {
+    use crate::{MirInterner, MirLayoutId};
+    use radix_lexer::{Interner, Symbol};
+
+    let types = TypeTable::new();
+    let mut interner = Interner::new();
+    let valid_symbol = interner.intern_raw("function");
+    let mut program = sample_program();
+    program.functions[0].blocks.push(crate::MirBlock {
+        id: crate::MirBlockId(0),
+        statements: vec![],
+        terminator: crate::MirTerminator {
+            kind: crate::MirTerminatorKind::Return(Some(crate::MirOperand::Constant(
+                crate::MirConstant::Bool(true),
+            ))),
+            span: Span::default(),
+        },
+        span: Span::default(),
+    });
+    program.functions[0].return_ty = MirType::with_layout(TypeId(3), MirLayoutId(u32::MAX));
+    let text = encode_document(&program).unwrap();
+    let context = crate::MirValidationContext::new(&types);
+    let count = context.layouts.layout_count();
+    assert!(matches!(decode_validated(&text, context),
+        Err(ValidatedDocumentError::Document(DocumentError::Codec(error)))
+            if error == (CodecError { message: format!("layout ID 4294967295 out of range (layout count {count})") })));
+
+    let mut context = crate::MirValidationContext::new(&types);
+    let valid_layout = context
+        .layouts
+        .layout_id_for_semantic_type(TypeId(3))
+        .unwrap();
+    program.functions[0].return_ty = MirType::with_layout(TypeId(3), valid_layout);
+    program.functions[0].name = Some(Symbol(u32::MAX));
+    context.interner = MirInterner::Borrowed(&interner);
+    let text = encode_document(&program).unwrap();
+    // Without a resolver the legacy program-only document cannot check names.
+    assert!(decode_validated(&text, crate::MirValidationContext::new(&types)).is_ok());
+    assert!(matches!(decode_validated(&text, context),
+        Err(ValidatedDocumentError::Document(DocumentError::Codec(error)))
+            if error == (CodecError { message: "symbol ID 4294967295 out of range (symbol count 1)".into() })));
+
+    program.functions[0].name = Some(valid_symbol);
+    let text = encode_document(&program).unwrap();
+    let mut context = crate::MirValidationContext::new(&types);
+    context.interner = MirInterner::Borrowed(&interner);
+    assert!(decode_validated(&text, context).is_ok());
+
+    // A symbol inside an enum payload must be bounded just like a name field.
+    program.functions[0].blocks[0].terminator.kind = crate::MirTerminatorKind::Return(Some(
+        crate::MirOperand::Constant(crate::MirConstant::String(Symbol(u32::MAX))),
+    ));
+    let text = encode_document(&program).unwrap();
+    let mut context = crate::MirValidationContext::new(&types);
+    context.interner = MirInterner::Borrowed(&interner);
+    assert!(matches!(decode_validated(&text, context),
+        Err(ValidatedDocumentError::Document(DocumentError::Codec(error)))
+            if error == (CodecError { message: "symbol ID 4294967295 out of range (symbol count 1)".into() })));
+}
+
+#[test]
+fn sexp_validated_document_rejects_invalid_index_references() {
+    use radix_types::{IndexExpr, IndexId};
+    let mut types = TypeTable::new();
+    let valid = types.intern_index(IndexExpr::Literal(3));
+    let mut program = sample_program();
+    program.functions[0].return_ty = MirType::semantic(TypeId(2));
+    program.functions[0].blocks.push(crate::MirBlock {
+        id: crate::MirBlockId(0),
+        statements: vec![],
+        terminator: crate::MirTerminator {
+            kind: crate::MirTerminatorKind::Return(Some(crate::MirOperand::Constant(
+                crate::MirConstant::ShapeSize {
+                    shape: IndexId(u32::MAX),
+                    axis: None,
+                },
+            ))),
+            span: Span::default(),
+        },
+        span: Span::default(),
+    });
+    let text = encode_document(&program).unwrap();
+    assert!(
+        matches!(decode_validated(&text, crate::MirValidationContext::new(&types)),
+        Err(ValidatedDocumentError::Document(DocumentError::Codec(error)))
+            if error == (CodecError { message: "index ID 4294967295 out of range (index count 1)".into() }))
+    );
+    program.functions[0].blocks[0].terminator.kind = crate::MirTerminatorKind::Return(Some(
+        crate::MirOperand::Constant(crate::MirConstant::ShapeSize {
+            shape: valid,
+            axis: None,
+        }),
+    ));
+    let text = encode_document(&program).unwrap();
+    assert!(decode_validated(&text, crate::MirValidationContext::new(&types)).is_ok());
+}
+
+#[test]
+fn sexp_codec_preserves_dynamic_integer_key_kinds() {
+    use serde::de::Visitor;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::collections::BTreeMap;
+    #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+    enum Key {
+        Signed(i128),
+        Unsigned(u64),
+    }
+    impl Serialize for Key {
+        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            match self {
+                Self::Signed(n) => serializer.serialize_i128(*n),
+                Self::Unsigned(n) => serializer.serialize_u64(*n),
+            }
+        }
+    }
+    impl<'de> Deserialize<'de> for Key {
+        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            struct KeyVisitor;
+            impl<'de> Visitor<'de> for KeyVisitor {
+                type Value = Key;
+                fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    f.write_str("an integer key")
+                }
+                fn visit_i128<E: serde::de::Error>(self, value: i128) -> Result<Key, E> {
+                    Ok(Key::Signed(value))
+                }
+                fn visit_u64<E: serde::de::Error>(self, value: u64) -> Result<Key, E> {
+                    Ok(Key::Unsigned(value))
+                }
+            }
+            deserializer.deserialize_any(KeyVisitor)
+        }
+    }
+    let map = BTreeMap::from([(Key::Signed(1), 10_u32), (Key::Unsigned(1), 20)]);
+    let wire = to_sexp(&map).unwrap().to_string_compact();
+    let decoded: BTreeMap<Key, u32> = from_sexp(handroll::sexp::parse(&wire).unwrap()).unwrap();
+    assert_eq!(decoded, map);
+}
+
+#[test]
+fn sexp_codec_rejects_dynamic_atom_aliases() {
+    use serde::de::{Deserialize, Deserializer, Visitor};
+    use std::collections::BTreeMap;
+    #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+    enum Atom {
+        Text(String),
+        Bool(bool),
+    }
+    impl<'de> Deserialize<'de> for Atom {
+        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            struct AtomVisitor;
+            impl<'de> Visitor<'de> for AtomVisitor {
+                type Value = Atom;
+                fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    f.write_str("a text or boolean atom")
+                }
+                fn visit_string<E: serde::de::Error>(self, value: String) -> Result<Atom, E> {
+                    Ok(Atom::Text(value))
+                }
+                fn visit_bool<E: serde::de::Error>(self, value: bool) -> Result<Atom, E> {
+                    Ok(Atom::Bool(value))
+                }
+            }
+            deserializer.deserialize_any(AtomVisitor)
+        }
+    }
+    for input in ["((alpha 1) (\"alpha\" 2))", "((#t 1) (#true 2))"] {
+        let node = handroll::sexp::parse(input).unwrap();
+        let result: Result<BTreeMap<Atom, u32>, _> = from_sexp(node);
+        assert_eq!(
+            result.unwrap_err(),
+            CodecError {
+                message: "duplicate map key".into()
+            }
+        );
+    }
+}
+
+#[test]
+fn sexp_codec_rejects_unfinished_map_serialization() {
+    use serde::ser::SerializeMap;
+    struct Unfinished(bool);
+    impl serde::Serialize for Unfinished {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            let mut map = serializer.serialize_map(None)?;
+            map.serialize_key(&1_u32)?;
+            if self.0 {
+                map.serialize_key(&2_u32)?;
+            }
+            map.end()
+        }
+    }
+    for repeated in [false, true] {
+        assert_eq!(
+            to_sexp(&Unfinished(repeated)).unwrap_err(),
+            CodecError {
+                message: "map key without a value".into(),
+            }
+        );
+    }
+}

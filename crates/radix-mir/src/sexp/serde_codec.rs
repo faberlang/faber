@@ -13,8 +13,48 @@ use serde::ser;
 
 mod deserialize;
 mod serialize;
-use deserialize::Deserializer;
+use deserialize::{Deserializer, ReferenceBounds};
 use serialize::Serializer;
+
+// Fingerprints catch identical wire keys and common decoded atom aliases. They
+// cannot model arbitrary custom Deserialize/Eq implementations or field-order
+// equivalence, so they are not a general decoded-key uniqueness proof.
+#[derive(Hash, PartialEq, Eq)]
+enum KeyFingerprint {
+    List(Vec<Self>),
+    Symbol(String),
+    String(String),
+    Integer(i128),
+    Unsigned(u64),
+    Float(u64),
+    Bool(bool),
+    ShortBool(bool),
+    Nil,
+}
+
+impl KeyFingerprint {
+    fn new(value: &Sexp, normalize_integers: bool, decoding: bool) -> Self {
+        match value {
+            Sexp::List(items) => Self::List(
+                items
+                    .iter()
+                    .map(|item| Self::new(item, normalize_integers, decoding))
+                    .collect(),
+            ),
+            Sexp::Symbol(value) if decoding => Self::String(value.clone()),
+            Sexp::Symbol(value) => Self::Symbol(value.clone()),
+            Sexp::Str(value) => Self::String(value.clone()),
+            Sexp::Int(value) => Self::Integer(*value),
+            Sexp::Uint(value) if normalize_integers => Self::Integer(i128::from(*value)),
+            Sexp::Uint(value) => Self::Unsigned(*value),
+            Sexp::Float(value) => Self::Float(value.to_bits()),
+            Sexp::Bool(value) => Self::Bool(*value),
+            Sexp::ShortBool(value) if decoding => Self::Bool(*value),
+            Sexp::ShortBool(value) => Self::ShortBool(*value),
+            Sexp::Nil => Self::Nil,
+        }
+    }
+}
 
 // Serde variant indices let this codec keep its wire vocabulary separate from
 // the historical labels shared by the other serializers.
@@ -84,9 +124,8 @@ impl de::Error for CodecError {
 /// Encode any serializable MIR value into an S-expression tree.
 ///
 /// # Errors
-/// Returns [`CodecError`] when the serde model uses a form this codec cannot carry
-/// (for example a map with duplicate or non-orderable keys is still carried, but a
-/// custom serializer failure is reported).
+/// Returns [`CodecError`] when the serde model uses a form this codec cannot carry,
+/// including maps with duplicate wire keys.
 pub fn to_sexp<T: serde::Serialize + ?Sized>(value: &T) -> Result<Sexp, CodecError> {
     value.serialize(Serializer)
 }
@@ -94,11 +133,13 @@ pub fn to_sexp<T: serde::Serialize + ?Sized>(value: &T) -> Result<Sexp, CodecErr
 /// Decode a MIR value from an S-expression tree produced by [`to_sexp`].
 ///
 /// # Errors
-/// Returns [`CodecError`] for a wrong node kind, arity, tag, or atom range.
+/// Returns [`CodecError`] for a wrong node kind, arity, tag, atom range, or
+/// repeated wire keys and recognized equivalent atom spellings.
 pub fn from_sexp<T: DeserializeOwned>(value: Sexp) -> Result<T, CodecError> {
     T::deserialize(Deserializer {
         value,
-        type_count: None,
+        bounds: None,
+        dynamic_integer: None,
     })
 }
 
@@ -194,7 +235,9 @@ impl From<DocumentError> for ValidatedDocumentError {
 /// Decode a MIR document and validate it against `context` before returning a proof token.
 ///
 /// The document carries the program only; the caller supplies the companion type,
-/// layout, interner, and metadata that the program's IDs refer to.
+/// layout, interner, and metadata that the program's IDs refer to. Program type,
+/// index and layout IDs are bounded before validation; symbol IDs are bounded
+/// when the context supplies an interner. Bounds do not prove arena identity.
 ///
 /// # Errors
 /// Returns a malformed-document error before validation, or the accumulated
@@ -214,7 +257,16 @@ pub fn decode_validated<'a>(
     };
     let program = serde::Deserialize::deserialize(Deserializer {
         value: value.clone(),
-        type_count: Some(context.types.type_count()),
+        dynamic_integer: None,
+        bounds: Some(ReferenceBounds {
+            type_count: context.types.type_count(),
+            index_count: context.types.index_count(),
+            layout_count: context.layouts.layout_count(),
+            symbol_count: context
+                .interner
+                .as_interner()
+                .map(|interner| interner.strings().len()),
+        }),
     })
     .map_err(DocumentError::Codec)?;
     crate::ValidatedMir::new(program, context).map_err(ValidatedDocumentError::Validation)

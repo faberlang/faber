@@ -744,6 +744,10 @@ pub struct MirLayoutTable {
 }
 
 impl MirLayoutTable {
+    pub(crate) fn layout_count(&self) -> usize {
+        self.layouts.len()
+    }
+
     /// Resolve a layout row for every type in the arena.
     ///
     /// Types that legitimately have no layout (compiler-internal types such

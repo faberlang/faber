@@ -1,4 +1,4 @@
-use super::{CodecError, wire_variant};
+use super::{CodecError, KeyFingerprint, wire_variant};
 use handroll::sexp::Sexp;
 use serde::ser::{
     self, SerializeMap, SerializeSeq, SerializeStruct, SerializeStructVariant, SerializeTuple,
@@ -301,6 +301,11 @@ impl SerializeMap for MapSerializer {
     type Error = CodecError;
 
     fn serialize_key<T: serde::Serialize + ?Sized>(&mut self, key: &T) -> Result<(), Self::Error> {
+        if self.key.is_some() {
+            return Err(CodecError {
+                message: "map key without a value".into(),
+            });
+        }
         self.key = Some(key.serialize(Serializer)?);
         Ok(())
     }
@@ -317,6 +322,19 @@ impl SerializeMap for MapSerializer {
     }
 
     fn end(mut self) -> Result<Self::Ok, Self::Error> {
+        if self.key.is_some() {
+            return Err(CodecError {
+                message: "map key without a value".into(),
+            });
+        }
+        let mut keys = std::collections::HashSet::new();
+        for (key, _) in &self.entries {
+            if !keys.insert(KeyFingerprint::new(key, false, false)) {
+                return Err(CodecError {
+                    message: "duplicate map key".into(),
+                });
+            }
+        }
         self.entries.sort_by_key(|(key, _)| key.to_string_compact());
         Ok(Sexp::List(
             self.entries
