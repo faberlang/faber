@@ -558,3 +558,126 @@ pub fn decode_hir_import(
         target,
     })
 }
+
+/// Encode a schema and its ordered column metadata.
+///
+/// # Panics
+/// Panics if a referenced symbol is absent from the interner.
+pub fn encode_hir_schema(value: &radix_hir::HirSchema, interner: &Interner) -> Sexp {
+    node(
+        "schema",
+        [
+            encode_symbol(value.name, interner),
+            node(
+                "columns",
+                value.columns.iter().map(|c| {
+                    node(
+                        "column",
+                        [
+                            encode_symbol(c.name, interner),
+                            encode_symbol(c.source, interner),
+                            encode_u64(c.ty.0.into()),
+                            Sexp::Bool(c.nullable),
+                            encode_u64(c.order.into()),
+                        ],
+                    )
+                }),
+            ),
+        ],
+    )
+}
+
+/// Decode a schema against the reconstructed symbol and type tables.
+///
+/// # Errors
+/// Rejects malformed nodes, overflowing indices, and out-of-table types.
+pub fn decode_hir_schema(
+    value: &Sexp,
+    interner: &mut Interner,
+    types: &radix_types::TypeTable,
+) -> Result<radix_hir::HirSchema, HirArtifactError> {
+    let a = children(value, "schema", 2)?;
+    let name = decode_symbol(&a[0], interner)?;
+    let (tag, columns) = index_tag(&a[1])?;
+    if tag != "columns" {
+        return Err(invalid("expected schema columns"));
+    }
+    let columns = columns
+        .iter()
+        .map(|column| {
+            let c = children(column, "column", 5)?;
+            let ty = TypeId(index_number(&c[2])?);
+            if ty.0 as usize >= types.type_count() {
+                return Err(invalid("schema type outside table"));
+            }
+            let nullable = match c[3] {
+                Sexp::Bool(b) => b,
+                _ => return Err(invalid("expected nullable boolean")),
+            };
+            Ok(radix_hir::HirSchemaColumn {
+                name: decode_symbol(&c[0], interner)?,
+                source: decode_symbol(&c[1], interner)?,
+                ty,
+                nullable,
+                order: index_number(&c[4])?,
+            })
+        })
+        .collect::<Result<_, HirArtifactError>>()?;
+    Ok(radix_hir::HirSchema { name, columns })
+}
+
+/// Encode a type alias and its ordered generic parameters.
+///
+/// # Errors
+/// Rejects invalid definition identities in parameters.
+///
+/// # Panics
+/// Panics if a referenced symbol is absent from the interner.
+pub fn encode_hir_type_alias(
+    value: &radix_hir::HirTypeAlias,
+    interner: &Interner,
+) -> Result<Sexp, HirArtifactError> {
+    let params = value
+        .type_params
+        .iter()
+        .map(|p| encode_hir_type_param(p, interner))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(node(
+        "type-alias",
+        [
+            encode_symbol(value.name, interner),
+            node("type-params", params),
+            encode_u64(value.ty.0.into()),
+        ],
+    ))
+}
+
+/// Decode a type alias against the reconstructed symbol and type tables.
+///
+/// # Errors
+/// Rejects malformed nodes and types outside the table.
+pub fn decode_hir_type_alias(
+    value: &Sexp,
+    interner: &mut Interner,
+    types: &radix_types::TypeTable,
+) -> Result<radix_hir::HirTypeAlias, HirArtifactError> {
+    let a = children(value, "type-alias", 3)?;
+    let name = decode_symbol(&a[0], interner)?;
+    let (tag, params) = index_tag(&a[1])?;
+    if tag != "type-params" {
+        return Err(invalid("expected type parameters"));
+    }
+    let type_params = params
+        .iter()
+        .map(|p| decode_hir_type_param(p, interner, types))
+        .collect::<Result<_, _>>()?;
+    let ty = TypeId(index_number(&a[2])?);
+    if ty.0 as usize >= types.type_count() {
+        return Err(invalid("alias type outside table"));
+    }
+    Ok(radix_hir::HirTypeAlias {
+        name,
+        type_params,
+        ty,
+    })
+}

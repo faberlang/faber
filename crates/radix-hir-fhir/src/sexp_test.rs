@@ -1662,3 +1662,89 @@ fn sexp_hir_import_roundtrip_and_tamper() {
         );
     }
 }
+
+#[test]
+fn sexp_hir_schema_roundtrip_and_tamper() {
+    use radix_hir::{HirSchema, HirSchemaColumn};
+    use radix_types::{TypeId, TypeTable};
+    let mut src = Interner::new();
+    let schema = HirSchema {
+        name: src.intern_raw("record"),
+        columns: vec![
+            HirSchemaColumn {
+                name: src.intern_raw("a"),
+                source: src.intern_raw("original"),
+                ty: TypeId(0),
+                nullable: true,
+                order: 7,
+            },
+            HirSchemaColumn {
+                name: src.intern_raw("b"),
+                source: src.intern_raw("b"),
+                ty: TypeId(0),
+                nullable: false,
+                order: 0,
+            },
+        ],
+    };
+    let types = TypeTable::new();
+    let mut dst = Interner::new();
+    dst.intern_raw("unrelated");
+    let wire = encode_hir_schema(&schema, &src);
+    let decoded = decode_hir_schema(&text_roundtrip(wire.clone()), &mut dst, &types).unwrap();
+    assert_eq!(encode_hir_schema(&decoded, &dst), wire);
+    assert_eq!(dst.resolve(decoded.columns[0].source), "original");
+    for text in [
+        "(schema \"r\")",
+        "(schema \"r\" (other))",
+        "(schema \"r\" (columns (column \"a\" \"b\" 999999 #t 0)))",
+        "(schema \"r\" (columns (column \"a\" \"b\" 0 1 0)))",
+        "(schema \"r\" (columns (column \"a\" \"b\" 0 #f 4294967296)))",
+        "(schema \"r\" (columns (wrong \"a\" \"b\" 0 #f 0)))",
+    ] {
+        assert!(
+            decode_hir_schema(&parse(text).unwrap(), &mut dst, &types).is_err(),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn sexp_hir_type_alias_roundtrip_and_tamper() {
+    use radix_hir::{HirTypeAlias, HirTypeParam, HirTypeParamConstraint};
+    use radix_syntax::GenericParamKind;
+    use radix_types::{TypeId, TypeTable};
+    let mut src = Interner::new();
+    let alias = HirTypeAlias {
+        name: src.intern_raw("alias"),
+        ty: TypeId(0),
+        type_params: vec![HirTypeParam {
+            def_id: DefId(USER_DEF_ID_BASE),
+            kind: GenericParamKind::Type,
+            name: src.intern_raw("T"),
+            span: radix_lexer::Span { start: 2, end: 3 },
+            constraint: HirTypeParamConstraint::Any,
+            default: None,
+            domain: None,
+        }],
+    };
+    let types = TypeTable::new();
+    let mut dst = Interner::new();
+    dst.intern_raw("unrelated");
+    let wire = encode_hir_type_alias(&alias, &src).unwrap();
+    let decoded = decode_hir_type_alias(&text_roundtrip(wire.clone()), &mut dst, &types).unwrap();
+    assert_eq!(encode_hir_type_alias(&decoded, &dst).unwrap(), wire);
+    assert_eq!(dst.resolve(decoded.type_params[0].name), "T");
+    for text in [
+        "(type-alias \"a\" (type-params))",
+        "(type-alias \"a\" (wrong) 0)",
+        "(type-alias \"a\" (type-params (type-param)) 0)",
+        "(type-alias \"a\" (type-params) 999999)",
+        "(wrong \"a\" (type-params) 0)",
+    ] {
+        assert!(
+            decode_hir_type_alias(&parse(text).unwrap(), &mut dst, &types).is_err(),
+            "{text}"
+        );
+    }
+}
