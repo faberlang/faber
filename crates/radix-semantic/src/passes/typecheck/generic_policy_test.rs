@@ -1286,6 +1286,24 @@ fn en_pass_config() -> crate::PassConfig {
 }
 
 #[test]
+fn list_bisect_default_policy_is_accepted_but_unrelated_policy_is_rejected() {
+    let default = crate::test_support::analyze_source_with_config(
+        "main { let list<int> xs ← [1, 2]\n print xs.bisect(1) }",
+        en_pass_config(),
+    );
+    accepts(&default);
+    let latin = crate::test_support::analyze_source_la(
+        "incipit { sit lista<numerus> xs ← [1, 2]\n nota xs.biseca(1) }",
+    );
+    accepts(&latin);
+    let invalid = crate::test_support::analyze_source_with_config(
+        "main { let list<int> xs ← [1, 2]\n print xs.bisect<via bogus>(1) }",
+        en_pass_config(),
+    );
+    rejects_with_id(&invalid, DiagnosticId::GenericPolicyArgInvalid);
+}
+
+#[test]
 fn list_sort_direction_policy_admits_concrete_default_and_forwarded_in_en_and_la() {
     let en = crate::test_support::analyze_source_with_config(
         r#"class Item {

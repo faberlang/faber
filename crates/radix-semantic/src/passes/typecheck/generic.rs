@@ -2644,11 +2644,14 @@ impl TypeChecker<'_> {
                                     let pack = (!default_is_canonical)
                                         .then_some(self.config.locale_pack)
                                         .flatten();
+                                    // The bisect catalog's default is a canonical lower-bound
+                                    // word, not an authored spelling in the reader locale.
                                     let invalid = self
                                         .interner
                                         .map(|interner| interner.resolve(member).to_owned())
                                         .filter(|name| {
                                             !name.is_empty()
+                                                && !(default_is_canonical && name == radix_lexer::KeywordId::Inferior.canonical_key())
                                                 && !crate::lower::policy_domain::is_canonical_direction_key(name)
                                                 && !is_valid_concrete_policy_name(name, pack)
                                         });
