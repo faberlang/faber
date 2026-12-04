@@ -161,7 +161,7 @@ fn complex_tensor_select_and_unsupported_lift_decline_by_name() {
 }
 
 #[test]
-fn narrow_complex_tensor_reads_and_flatten_decline_but_f64_and_real_neighbors_lower() {
+fn narrow_complex_tensor_flatten_and_reads_preserve_format() {
     for width in [NumericWidth::F32, NumericWidth::F64] {
         for complex_element in [true, false] {
             let mut types = TypeTable::new();
@@ -250,12 +250,8 @@ fn narrow_complex_tensor_reads_and_flatten_decline_but_f64_and_real_neighbors_lo
                     device: None,
                 };
                 let lowered = lower_program(&input);
-                if complex_element && width == NumericWidth::F32 && matches!(route, 1 | 2 | 4) {
-                    let slug = if route == 2 {
-                        "clif_complex_tensor_flatten_not_yet"
-                    } else {
-                        "clif_complex_tensor_read_not_yet"
-                    };
+                if complex_element && width == NumericWidth::F32 && matches!(route, 1 | 4) {
+                    let slug = "clif_complex_tensor_read_not_yet";
                     assert_eq!(
                         lowered.expect_err("complex read must decline").slug,
                         Some(slug),
@@ -272,7 +268,14 @@ fn narrow_complex_tensor_reads_and_flatten_decline_but_f64_and_real_neighbors_lo
                     };
                     if complex_element && width == NumericWidth::F32 {
                         assert!(
-                            names(&object, crate::abi::COMPLEX_NEW.name),
+                            names(
+                                &object,
+                                if route == 2 {
+                                    crate::abi::COMPLEX_LIST_REFORMAT.name
+                                } else {
+                                    crate::abi::COMPLEX_NEW.name
+                                }
+                            ),
                             "narrow read must rebox its format"
                         );
                     }

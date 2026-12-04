@@ -289,11 +289,11 @@ impl FunctionLower<'_, '_> {
     }
 
     fn tensor_cell_list(&mut self, handle: Value, element: TypeId) -> Lowered<Value> {
-        // Runner complex values have no component-width metadata, so only binary64
-        // tensor cells can cross back without losing narrow display semantics.
         if matches!(resolve(self.state.input.types, element), Type::Complex(_))
-            && self.state.input.types.complex_float_format(element)
-                != Some(radix_types::FloatFormat::F64)
+            && !matches!(
+                self.state.input.types.complex_float_format(element),
+                Some(radix_types::FloatFormat::F32 | radix_types::FloatFormat::F64)
+            )
         {
             return Err(crate::lower::decline_not_yet!(
                 "complex_tensor_flatten",
@@ -309,8 +309,21 @@ impl FunctionLower<'_, '_> {
         let element_ty = MirType::semantic(element);
         let rep = rep_of(self.state.input.types, element_ty)?;
         let tag = self.cell_tag_value(rep, element_ty)?;
-        self.call_runtime(&abi::device::TENSOR_FLATTEN, &[handle, tag])?
-            .ok_or_else(|| Decline::new("tensor flatten result"))
+        let list = self
+            .call_runtime(&abi::device::TENSOR_FLATTEN, &[handle, tag])?
+            .ok_or_else(|| Decline::new("tensor flatten result"))?;
+        if self.state.input.types.complex_float_format(element)
+            == Some(radix_types::FloatFormat::F32)
+        {
+            let fmt = self.builder.ins().iconst(
+                types::I32,
+                Self::pack_float_format(radix_types::FloatFormat::F32),
+            );
+            self.call_runtime(&abi::COMPLEX_LIST_REFORMAT, &[list, fmt])?
+                .ok_or_else(|| Decline::new("complex tensor flatten format"))
+        } else {
+            Ok(list)
+        }
     }
 
     /// The element type of a tensor-typed operand's storage, or a named decline.

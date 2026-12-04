@@ -760,3 +760,30 @@ pub extern "C" fn __faber_clif_v1_complex_list_to_bytes(
     }
     list_new_from(arena, &out)
 }
+
+/// Reattach the declared component format to complex values returned by a tensor bridge.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_complex_list_reformat(
+    arena: *const Arena,
+    list_ptr: *const List,
+    packed_fmt: i32,
+) -> *mut List {
+    let list = unsafe { list_ref(list_ptr) };
+    let items: Vec<_> = list
+        .items
+        .as_slice()
+        .iter()
+        .map(|&(_, bits)| {
+            let cell = unsafe { complex_ref(bits as *const u8) };
+            (
+                TAG_COMPLEX,
+                alloc_complex(arena, cell.re, cell.im, packed_fmt) as i64,
+            )
+        })
+        .collect();
+    list_new_from(arena, &items)
+}
+
+#[cfg(test)]
+#[path = "complex_test.rs"]
+mod complex_test;

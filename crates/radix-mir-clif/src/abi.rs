@@ -1334,6 +1334,12 @@ pub const COMPLEX_LIST_TO_BYTES: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, I32, I32],
     ret: Some(Ptr),
 };
+/// Reattach the declared component format to a list of complex cells.
+pub const COMPLEX_LIST_REFORMAT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_complex_list_reformat",
+    params: &[Ptr, I32],
+    ret: Some(Ptr),
+};
 /// Word-lane index on wide `bits[32 * N]` (`N >= 3`, traps on OOB): (ptr, index) -> zero-extended b32.
 pub const WIDE_BITS_GET_WORD: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_wide_bits_get_word",
@@ -4040,6 +4046,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     COMPLEX_TO_BYTES,
     COMPLEX_LIST_FROM_BYTES,
     COMPLEX_LIST_TO_BYTES,
+    COMPLEX_LIST_REFORMAT,
     CONVERT_MESSAGE,
     LIST_COMPARE,
     SET_ALGEBRA,

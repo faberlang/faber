@@ -167,6 +167,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(complex, __faber_clif_v1_complex_to_bytes),
         sym!(complex, __faber_clif_v1_complex_list_from_bytes),
         sym!(complex, __faber_clif_v1_complex_list_to_bytes),
+        sym!(complex, __faber_clif_v1_complex_list_reformat),
         sym!(pages, __faber_clif_v1_pages_to_b32_list),
         sym!(pages, __faber_clif_v1_pages_from_b32_list),
         sym!(pages, __faber_clif_v1_pages_to_b8_list),
