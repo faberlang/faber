@@ -10,7 +10,8 @@
 //! This module matches those chains and emits native `I64` overflow-checked
 //! instructions (`sadd_overflow`, `ssub_overflow`, `smul_overflow`, arithmetic
 //! right shift and mask for positive power-of-two `/` and `%`, and signed
-//! division with floor correction for other positive constants) on the hot path.
+//! division with floor correction for positive constant or dynamic divisors) on the hot path.
+//! Nonpositive dynamic divisors replay the original MIR on the cold path.
 //! If any operation overflows `i64`, control branches to a cold block that replays
 //! the exact original MIR statements so both recoverable intermediates (such as
 //! `(i64::MAX + 1) - 1`) and exact arithmetic/store trap diagnostics remain
@@ -163,6 +164,12 @@ enum FastStep<'a> {
         divisor: i64,
         remainder: bool,
     },
+    DivDynamic {
+        dest: MirTempId,
+        lhs: &'a MirOperand,
+        rhs: &'a MirOperand,
+        remainder: bool,
+    },
     Neg {
         dest: MirTempId,
         operand: &'a MirOperand,
@@ -178,6 +185,7 @@ impl<'a> FastStep<'a> {
             | Self::DivPow2 { dest, .. }
             | Self::ModPow2 { dest, .. }
             | Self::DivConst { dest, .. }
+            | Self::DivDynamic { dest, .. }
             | Self::Neg { dest, .. } => *dest,
         }
     }
@@ -186,7 +194,8 @@ impl<'a> FastStep<'a> {
         match self {
             Self::Add { lhs, rhs, .. }
             | Self::Sub { lhs, rhs, .. }
-            | Self::Mul { lhs, rhs, .. } => {
+            | Self::Mul { lhs, rhs, .. }
+            | Self::DivDynamic { lhs, rhs, .. } => {
                 f(lhs);
                 f(rhs);
             }
@@ -241,6 +250,14 @@ fn classify_fast_value(dest: MirTempId, value: &MirValue) -> Option<FastStep<'_>
                         divisor,
                         remainder: false,
                     })
+                })
+                .or_else(|| {
+                    (!matches!(rhs, MirOperand::Constant(_))).then_some(FastStep::DivDynamic {
+                        dest,
+                        lhs,
+                        rhs,
+                        remainder: false,
+                    })
                 }),
             MirBinOp::Mod => positive_power_of_two_shift(rhs)
                 .map(|shift| FastStep::ModPow2 { dest, lhs, shift })
@@ -249,6 +266,14 @@ fn classify_fast_value(dest: MirTempId, value: &MirValue) -> Option<FastStep<'_>
                         dest,
                         lhs,
                         divisor,
+                        remainder: true,
+                    })
+                })
+                .or_else(|| {
+                    (!matches!(rhs, MirOperand::Constant(_))).then_some(FastStep::DivDynamic {
+                        dest,
+                        lhs,
+                        rhs,
                         remainder: true,
                     })
                 }),
@@ -323,7 +348,10 @@ impl FunctionLower<'_, '_> {
                     let a = self.fast_chain_operand(lhs, &values)?;
                     let b = self.builder.ins().iconst(types::I64, *divisor);
                     let rest = self.builder.ins().srem(a, b);
-                    let negative = self.builder.ins().icmp_imm(IntCC::SignedLessThan, rest, 0);
+                    let negative = self
+                        .builder
+                        .ins()
+                        .icmp_imm_s(IntCC::SignedLessThan, rest, 0);
                     let result = if *remainder {
                         let corrected = self.builder.ins().iadd(rest, b);
                         self.builder.ins().select(negative, corrected, rest)
@@ -333,6 +361,37 @@ impl FunctionLower<'_, '_> {
                         self.builder.ins().isub(quotient, adjust)
                     };
                     (result, None)
+                }
+                FastStep::DivDynamic {
+                    lhs,
+                    rhs,
+                    remainder,
+                    ..
+                } => {
+                    let a = self.fast_chain_operand(lhs, &values)?;
+                    let divisor = self.fast_chain_operand(rhs, &values)?;
+                    // Speculation must never execute a trapping division, including
+                    // when an earlier overflow produced a bogus divisor.
+                    let invalid =
+                        self.builder
+                            .ins()
+                            .icmp_imm_s(IntCC::SignedLessThanOrEqual, divisor, 0);
+                    let one = self.builder.ins().iconst(types::I64, 1);
+                    let b = self.builder.ins().select(invalid, one, divisor);
+                    let rest = self.builder.ins().srem(a, b);
+                    let negative = self
+                        .builder
+                        .ins()
+                        .icmp_imm_s(IntCC::SignedLessThan, rest, 0);
+                    let result = if *remainder {
+                        let corrected = self.builder.ins().iadd(rest, b);
+                        self.builder.ins().select(negative, corrected, rest)
+                    } else {
+                        let quotient = self.builder.ins().sdiv(a, b);
+                        let adjust = self.builder.ins().uextend(types::I64, negative);
+                        self.builder.ins().isub(quotient, adjust)
+                    };
+                    (result, Some(invalid))
                 }
                 FastStep::Neg { operand, .. } => {
                     let a = self.fast_chain_operand(operand, &values)?;

@@ -665,3 +665,76 @@ fn nonpositive_constant_divisors_do_not_fuse() {
         }
     }
 }
+
+#[test]
+fn dynamic_positive_divisor_fuses_and_floors() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let int = MirType::semantic(types.primitive(Primitive::Int));
+    let wide =
+        MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(128)));
+    for (op, input, divisor, expected) in [
+        (MirBinOp::Div, -15, 7, -3),
+        (MirBinOp::Mod, -15, 7, 6),
+        (MirBinOp::Div, i64::MIN, 1, i64::MIN),
+        (MirBinOp::Mod, i64::MIN, 7, 6),
+    ] {
+        let result_ty = if op == MirBinOp::Div { wide } else { int };
+        let mut store = store_convert_stmt(
+            MirPlace::temp(MirTempId(2)),
+            MirOperand::Temp(MirTempId(1)),
+            int,
+            None,
+        );
+        if let MirStatementKind::RuntimeCall { call, .. } = &mut store.kind {
+            if let MirIntrinsic::Convert(conversion) = &mut call.intrinsic {
+                conversion.source_ty = result_ty;
+            }
+        }
+        let (result, ir) = run_single_i64(
+            &types,
+            &interner,
+            vec![local(0, int), local(1, int)],
+            vec![temp(0, wide), temp(1, result_ty), temp(2, int)],
+            vec![
+                assign_stmt(
+                    MirPlace::local(MirLocalId(0)),
+                    0,
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(input))),
+                    int,
+                ),
+                assign_stmt(
+                    MirPlace::local(MirLocalId(1)),
+                    1,
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(divisor))),
+                    int,
+                ),
+                assign_stmt(
+                    MirPlace::temp(MirTempId(0)),
+                    2,
+                    MirValueKind::Binary {
+                        op: MirBinOp::Add,
+                        lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        rhs: MirOperand::Constant(MirConstant::Int(0)),
+                    },
+                    wide,
+                ),
+                assign_stmt(
+                    MirPlace::temp(MirTempId(1)),
+                    3,
+                    MirValueKind::Binary {
+                        op,
+                        lhs: MirOperand::Temp(MirTempId(0)),
+                        rhs: MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                    },
+                    result_ty,
+                ),
+                store,
+            ],
+            MirOperand::Temp(MirTempId(2)),
+        );
+        assert_eq!(result, expected);
+        assert!(ir[0].contains("srem"), "{}", ir[0]);
+        assert!(ir[0].contains("select"), "{}", ir[0]);
+    }
+}
