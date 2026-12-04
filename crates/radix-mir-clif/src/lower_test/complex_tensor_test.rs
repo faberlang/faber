@@ -271,40 +271,40 @@ fn narrow_complex_tensor_flatten_and_reads_preserve_format() {
                     device: None,
                 };
                 let lowered = lower_program(&input);
-                if complex_element && width != NumericWidth::F64 && matches!(route, 1 | 4) {
-                    let slug = "clif_complex_tensor_read_not_yet";
-                    assert_eq!(
-                        lowered.expect_err("complex read must decline").slug,
-                        Some(slug),
-                        "{width:?} route {route}"
-                    );
-                } else {
-                    let object = lowered
-                        .expect("binary64 complex and ordinary float tensor reads still lower");
-                    let symbol = match route {
-                        0 | 5 => crate::abi::device::TENSOR_GET.name,
-                        1 | 4 => crate::abi::device::TENSOR_GET_OPT.name,
-                        2 => crate::abi::device::TENSOR_FLATTEN.name,
-                        _ => crate::abi::device::TENSOR_INDEX.name,
-                    };
-                    if complex_element && width != NumericWidth::F64 {
-                        assert!(
-                            names(
-                                &object,
-                                if route == 2 {
-                                    crate::abi::COMPLEX_LIST_REFORMAT.name
-                                } else {
-                                    crate::abi::COMPLEX_NEW.name
-                                }
-                            ),
-                            "narrow read must rebox its format"
-                        );
-                    }
+                let object =
+                    lowered.expect("binary64 complex and ordinary float tensor reads still lower");
+                let symbol = match route {
+                    0 | 5 => crate::abi::device::TENSOR_GET.name,
+                    1 | 4 => crate::abi::device::TENSOR_GET_OPT.name,
+                    2 => crate::abi::device::TENSOR_FLATTEN.name,
+                    _ => crate::abi::device::TENSOR_INDEX.name,
+                };
+                if complex_element && width != NumericWidth::F64 {
                     assert!(
-                        names(&object, symbol),
-                        "{width:?} route {route}: missing {symbol}"
+                        names(
+                            &object,
+                            if route == 2 {
+                                crate::abi::COMPLEX_LIST_REFORMAT.name
+                            } else {
+                                crate::abi::COMPLEX_NEW.name
+                            }
+                        ),
+                        "narrow read must rebox its format"
+                    );
+                    if matches!(route, 1 | 4) {
+                        assert!(names(&object, crate::abi::OPT_BITS.name));
+                        assert!(names(&object, crate::abi::OPT_SOME.name));
+                    }
+                } else if matches!(route, 1 | 4) {
+                    assert!(
+                        !names(&object, crate::abi::COMPLEX_NEW.name),
+                        "ordinary and binary64 optionals need no complex reboxing"
                     );
                 }
+                assert!(
+                    names(&object, symbol),
+                    "{width:?} route {route}: missing {symbol}"
+                );
             }
         }
     }

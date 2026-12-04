@@ -2,9 +2,9 @@
 
 use crate::abi;
 use crate::lower::{
-    Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirCollectionOp, MirOperand, MirPlace,
-    MirRuntimeCall, MirShapeCheck, MirType, Module, NumericWidth, Primitive, Rep, Type, TypeId,
-    TypeTable, Value, convert, dense_vector_lanes, optional_tensor_kind_code,
+    BlockArg, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirCollectionOp, MirOperand,
+    MirPlace, MirRuntimeCall, MirShapeCheck, MirType, Module, NumericWidth, Primitive, Rep, Type,
+    TypeId, TypeTable, Value, convert, dense_vector_lanes, optional_tensor_kind_code,
     packed_tensor_kind_code, record_tensor_kind_code, rep_of, resolve, tensor_kind_code, trap_text,
     types,
 };
@@ -675,17 +675,13 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("tensor get index operand"));
         }
         let element = self.tensor_element_type(receiver)?;
-        // Optional narrow cells still lack a width-aware boxed crossing.
         if matches!(resolve(self.state.input.types, element), Type::Complex(_))
-            && (self
+            && self
                 .state
                 .input
                 .types
                 .complex_float_format(element)
                 .is_none()
-                || (optional
-                    && self.state.input.types.complex_float_format(element)
-                        != Some(radix_types::FloatFormat::F64)))
         {
             return Err(crate::lower::decline_not_yet!(
                 "complex_tensor_read",
@@ -715,6 +711,30 @@ impl FunctionLower<'_, '_> {
             let value = self
                 .call_runtime(&abi::device::TENSOR_GET_OPT, &[handle, index])?
                 .ok_or_else(|| Decline::new("optional tensor get result"))?;
+            let format = self.state.input.types.complex_float_format(element);
+            let value = if format.is_some() && format != Some(radix_types::FloatFormat::F64) {
+                // The bridge boxes its complex pair as f64. Rebox only a present
+                // payload with the declared format; none must remain a null option.
+                let done = self.builder.create_block();
+                self.builder.append_block_param(done, types::I64);
+                let present = self.builder.create_block();
+                let zero = self.builder.ins().iconst(types::I64, 0);
+                let absent = self.builder.ins().icmp(IntCC::Equal, value, zero);
+                self.builder
+                    .ins()
+                    .brif(absent, done, &[BlockArg::Value(zero)], present, &[]);
+                self.builder.switch_to_block(present);
+                let bits = self
+                    .call_runtime(&abi::OPT_BITS, &[value])?
+                    .ok_or_else(|| Decline::new("optional tensor get payload"))?;
+                let pair = self.complex_tensor_read_format(bits, element)?;
+                let wrapped = self.wrap_some(pair, Rep::Complex)?;
+                self.builder.ins().jump(done, &[BlockArg::Value(wrapped)]);
+                self.builder.switch_to_block(done);
+                self.builder.block_params(done)[0]
+            } else {
+                value
+            };
             return self.define_result(destination, Some(value), Rep::Opt);
         }
         let rep = rep_of(self.state.input.types, MirType::semantic(element))?;
