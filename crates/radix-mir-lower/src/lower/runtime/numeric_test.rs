@@ -223,6 +223,26 @@ fn wrapping_shift_helper_reduces_instead_of_reporting_overflow() {
 }
 
 #[test]
+fn signed_shift_helper_checks_the_sign_bit_before_reporting_overflow() {
+    let types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Int);
+    let builder = lower_shift_helper(&types, numerus, numerus);
+    let helper = builder.synthetics.functions.last().expect("shift helper");
+    assert!(
+        helper
+            .blocks
+            .iter()
+            .any(|block| block.statements.iter().any(|statement| {
+                matches!(&statement.kind, MirStatementKind::Assign { value, .. }
+                if matches!(&value.kind, MirValueKind::Binary {
+                    op: MirBinOp::GtEq,
+                    rhs: MirOperand::Constant(MirConstant::Int(64)), ..
+                }))
+            }))
+    );
+}
+
+#[test]
 fn plain_shift_helper_bounds_the_carrier_not_the_cell() {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Int);

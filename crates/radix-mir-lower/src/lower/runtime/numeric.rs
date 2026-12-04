@@ -1084,7 +1084,7 @@ impl FunctionBuilder<'_> {
 
         self.switch_to(check_limit);
         let limit = match family {
-            IntFamily::Signed { bits, .. } => i64::from(bits - 1),
+            IntFamily::Signed { bits, .. } => i64::from(bits),
             IntFamily::Unsigned { bits, .. } => i64::from(bits),
         };
         let too_far = self.binary_temp(

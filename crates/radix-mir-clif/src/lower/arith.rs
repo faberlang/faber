@@ -1388,7 +1388,7 @@ impl FunctionLower<'_, '_> {
         })
     }
 
-    /// Negative counts trap; counts at least 63 trap for nonzero inputs.
+    /// Negative counts and shifts whose mathematical result exceeds i64 trap.
     pub(super) fn int_shift_left(&mut self, a: Value, count: Value) -> Lowered<Value> {
         let zero = self.builder.ins().iconst(types::I64, 0);
         let negative = self.builder.ins().icmp(IntCC::SignedLessThan, count, zero);
@@ -1398,15 +1398,23 @@ impl FunctionLower<'_, '_> {
             .builder
             .ins()
             .icmp(IntCC::UnsignedGreaterThanOrEqual, count, limit);
+        // -1 << 63 is exactly i64::MIN, although 2^63 has no positive i64 carrier.
+        let at_sign_bit = self.builder.ins().icmp(IntCC::Equal, count, limit);
+        let minus_one = self.builder.ins().iconst(types::I64, -1);
+        let is_minus_one = self.builder.ins().icmp(IntCC::Equal, a, minus_one);
+        let min_result = self.builder.ins().band(at_sign_bit, is_minus_one);
         let one = self.builder.ins().iconst(types::I64, 1);
         let moved = self.builder.ins().ishl(one, count);
         let power = self.builder.ins().select(large, zero, moved);
         let (product, overflow) = self.builder.ins().smul_overflow(a, power);
         let nonzero = self.builder.ins().icmp(IntCC::NotEqual, a, zero);
+        let exceptional = self.builder.ins().bnot(min_result);
         let too_far = self.builder.ins().band(large, nonzero);
+        let too_far = self.builder.ins().band(too_far, exceptional);
         let failed = self.builder.ins().bor(overflow, too_far);
         self.overflow_guard(failed)?;
-        Ok(self.builder.ins().select(large, zero, product))
+        let min = self.builder.ins().iconst(types::I64, i64::MIN);
+        Ok(self.builder.ins().select(min_result, min, product))
     }
 
     /// Floor power-of-two division; negative counts trap, clamp to 63.

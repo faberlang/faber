@@ -3694,6 +3694,22 @@ fn non_native_division_by_zero_failure_parity() {
 }
 
 #[test]
+fn signed_shift_sign_bit_is_exact_in_jit() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let slot = interner.intern("cell");
+    let number = MirType::semantic(types.primitive(Primitive::Int));
+    let cell = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::I64));
+    let structs = crate::StructMeta::default();
+    for (lhs, rhs, expected) in [(-1, 63, i64::MIN), (-1, 62, -(1_i64 << 62)), (0, 64, 0)] {
+        let program = non_native_arithmetic_program(cell, number, slot, MirBinOp::Shl, lhs, rhs);
+        let [tag, value] =
+            run_non_native_arithmetic_image(&types, &interner, &structs, &program, false, false);
+        assert_eq!((tag, value), (crate::abi::TAG_INT, expected));
+    }
+}
+
+#[test]
 fn non_native_policy_arithmetic_matches_interpreter() {
     let structs = crate::StructMeta::default();
     for width in [
