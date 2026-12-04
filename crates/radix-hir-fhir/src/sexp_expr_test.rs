@@ -910,3 +910,66 @@ fn expression_codec_rejects_local_type_inside_guard_block() {
         matches!(decode_hir_expression(&wire, &mut i, &types), Err(HirArtifactError::MalformedSnapshot { kind: "sexp", detail }) if detail == "local type outside table")
     );
 }
+
+#[test]
+fn expression_codec_aggregate_literals_and_malformed_children() {
+    let mut symbols = Interner::new();
+    let field = symbols.intern("field");
+    let types = TypeTable::new();
+    let value = expr(
+        1,
+        HirExpressionKind::Tuple(
+            vec![
+                expr(
+                    2,
+                    HirExpressionKind::Array(vec![
+                        HirArrayElement::Expr(expr(3, HirExpressionKind::Empty)),
+                        HirArrayElement::Spread(expr(4, HirExpressionKind::Empty)),
+                        HirArrayElement::Infer(Span { start: 5, end: 6 }),
+                    ]),
+                ),
+                expr(
+                    5,
+                    HirExpressionKind::Struct(
+                        DefId(USER_DEF_ID_BASE + 1),
+                        vec![(field, expr(6, HirExpressionKind::Empty))],
+                    ),
+                ),
+            ],
+            Some(vec![]),
+        ),
+    );
+    let wire = encode_hir_expression(&value, &symbols).unwrap();
+    assert_eq!(
+        decode_hir_expression(&wire, &mut symbols, &types).unwrap(),
+        value
+    );
+    let mut destination = Interner::new();
+    destination.intern("unrelated");
+    let decoded = decode_hir_expression(&wire, &mut destination, &types).unwrap();
+    assert_eq!(encode_hir_expression(&decoded, &destination).unwrap(), wire);
+
+    let bad_array = expr(
+        7,
+        HirExpressionKind::Array(vec![HirArrayElement::Expr(expr(
+            8,
+            HirExpressionKind::Empty,
+        ))]),
+    );
+    let mut wire = encode_hir_expression(&bad_array, &symbols).unwrap();
+    let Sexp::List(ref mut outer) = wire else {
+        panic!()
+    };
+    let Sexp::List(ref mut array) = outer[4] else {
+        panic!()
+    };
+    array[1] = node("spread", []);
+    assert!(decode_hir_expression(&wire, &mut symbols, &types).is_err());
+
+    let bad_type = expr(
+        9,
+        HirExpressionKind::Tuple(vec![], Some(vec![TypeId(u32::MAX)])),
+    );
+    let wire = encode_hir_expression(&bad_type, &symbols).unwrap();
+    assert!(decode_hir_expression(&wire, &mut symbols, &types).is_err());
+}

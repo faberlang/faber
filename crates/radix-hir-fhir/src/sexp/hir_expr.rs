@@ -160,15 +160,62 @@ pub fn encode_hir_expression(v: &HirExpression, i: &Interner) -> Result<Sexp, Hi
             arms,
             exhaustive,
         } => super::hir_expr_match::encode_match(scrutinees, arms, *exhaustive, i)?,
+        K::Array(elements) => node(
+            "array",
+            elements
+                .iter()
+                .map(|element| match element {
+                    radix_hir::HirArrayElement::Expr(e) => {
+                        Ok(node("element", [encode_hir_expression(e, i)?]))
+                    }
+                    radix_hir::HirArrayElement::Spread(e) => {
+                        Ok(node("spread", [encode_hir_expression(e, i)?]))
+                    }
+                    radix_hir::HirArrayElement::Infer(span) => {
+                        Ok(node("infer", [encode_span(*span)]))
+                    }
+                })
+                .collect::<Result<Vec<_>, HirArtifactError>>()?,
+        ),
+        K::Struct(def, fields) => node(
+            "struct-literal",
+            [
+                encode_def_id(*def)?,
+                node(
+                    "fields",
+                    fields
+                        .iter()
+                        .map(|(name, value)| {
+                            Ok(node(
+                                "field-value",
+                                [encode_symbol(*name, i), encode_hir_expression(value, i)?],
+                            ))
+                        })
+                        .collect::<Result<Vec<_>, HirArtifactError>>()?,
+                ),
+            ],
+        ),
+        K::Tuple(elements, explicit_types) => node(
+            "tuple",
+            [
+                node(
+                    "elements",
+                    elements
+                        .iter()
+                        .map(|e| encode_hir_expression(e, i))
+                        .collect::<Result<Vec<_>, _>>()?,
+                ),
+                explicit_types.as_ref().map_or(Sexp::Nil, |ts| {
+                    node("types", ts.iter().map(|t| encode_u64(t.0.into())))
+                }),
+            ],
+        ),
         K::Gradient { .. }
         | K::OptionalChain(..)
         | K::NonNull(..)
         | K::ForFields { .. }
         | K::Marked { .. }
         | K::ConversionAssign { .. }
-        | K::Array(..)
-        | K::Struct(..)
-        | K::Tuple(..)
         | K::Output(..)
         | K::FormatCall(..)
         | K::Assert(..)
@@ -218,6 +265,71 @@ pub fn decode_hir_expression(
         super::hir_body::decode_typed_block(v, i, &|v, i| decode_hir_expression(v, i, types), types)
     };
     let kind = match index_tag(&a[3])? {
+        ("array", elements) => K::Array(
+            elements
+                .iter()
+                .map(|element| match index_tag(element)? {
+                    ("element", [e]) => Ok(radix_hir::HirArrayElement::Expr(
+                        decode_hir_expression(e, i, types)?,
+                    )),
+                    ("spread", [e]) => Ok(radix_hir::HirArrayElement::Spread(
+                        decode_hir_expression(e, i, types)?,
+                    )),
+                    ("infer", [span]) => Ok(radix_hir::HirArrayElement::Infer(decode_span(span)?)),
+                    _ => Err(invalid("unknown array element or arity")),
+                })
+                .collect::<Result<Vec<_>, HirArtifactError>>()?,
+        ),
+        ("struct-literal", [def, fields]) => {
+            let (tag, fields) = index_tag(fields)?;
+            if tag != "fields" {
+                return Err(invalid("expected struct fields"));
+            }
+            K::Struct(
+                decode_def_id(def)?,
+                fields
+                    .iter()
+                    .map(|field| {
+                        let a = children(field, "field-value", 2)?;
+                        Ok((
+                            decode_symbol(&a[0], i)?,
+                            decode_hir_expression(&a[1], i, types)?,
+                        ))
+                    })
+                    .collect::<Result<Vec<_>, HirArtifactError>>()?,
+            )
+        }
+        ("tuple", [elements, explicit_types]) => {
+            let (tag, elements) = index_tag(elements)?;
+            if tag != "elements" {
+                return Err(invalid("expected tuple elements"));
+            }
+            let elements = elements
+                .iter()
+                .map(|e| decode_hir_expression(e, i, types))
+                .collect::<Result<Vec<_>, _>>()?;
+            let explicit_types = if matches!(explicit_types, Sexp::Nil) {
+                None
+            } else {
+                let (tag, entries) = index_tag(explicit_types)?;
+                if tag != "types" {
+                    return Err(invalid("expected tuple types"));
+                }
+                Some(
+                    entries
+                        .iter()
+                        .map(|entry| {
+                            let ty = TypeId(index_number(entry)?);
+                            if ty.0 as usize >= types.type_count() {
+                                return Err(invalid("tuple type outside table"));
+                            }
+                            Ok(ty)
+                        })
+                        .collect::<Result<Vec<_>, HirArtifactError>>()?,
+                )
+            };
+            K::Tuple(elements, explicit_types)
+        }
         ("literal", [v]) => K::Literal(decode_hir_literal(v, i)?),
         ("path", [v]) => K::Path(decode_def_id(v)?),
         ("empty", []) => K::Empty,

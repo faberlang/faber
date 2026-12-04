@@ -361,3 +361,28 @@ fn sexp_module_empty_entry_roundtrip() {
         })
     ));
 }
+
+#[test]
+fn sexp_module_aggregate_nested_references() {
+    let (mut module, mut symbols) = sexp_module_fixture();
+    let field = symbols.intern_raw("aggregate-field");
+    let mut tuple = expression(200);
+    let mut array = expression(201);
+    let mut structure = expression(202);
+    structure.kind =
+        HirExpressionKind::Struct(DefId(USER_DEF_ID_BASE + 1), vec![(field, expression(203))]);
+    array.kind = HirExpressionKind::Array(vec![HirArrayElement::Spread(structure)]);
+    tuple.kind = HirExpressionKind::Tuple(vec![array], None);
+    module.entry.as_mut().unwrap().expr = Some(Box::new(tuple));
+    let wire = encode_hir_module(&module, &symbols).unwrap();
+    let types = TypeTable::new();
+    decode_hir_module(&wire, &mut symbols, &types, [HirId(203)]).unwrap();
+    assert!(matches!(
+        decode_hir_module(&wire, &mut symbols, &types, [HirId(204)]),
+        Err(HirArtifactError::DanglingIndex {
+            kind: "HirId",
+            index: 204,
+            ..
+        })
+    ));
+}
