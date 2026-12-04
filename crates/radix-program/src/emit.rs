@@ -941,8 +941,28 @@ pub fn compile_package_clif_with_arguments(
     }
 }
 
+/// An accepted timed package CLIF compile.
+///
+/// The timings and the retained analysis diagnostics travel together: a timed run that renders
+/// `diagnostics` reports the same accepted-compile warnings and advisories as the untimed
+/// [`compile_package_clif_with_arguments`] route instead of dropping them with the clocks.
+#[cfg(feature = "mir-clif")]
+pub struct TimedClifCompile {
+    /// The compiled object bytes or JIT program.
+    pub output: radix_module::Output,
+    /// Package-analysis and MIR-preparation timings.
+    pub timing: crate::mir::MirPreparationTiming,
+    /// Host backend compile time in nanoseconds.
+    pub host_compile_ns: u64,
+    /// Non-error diagnostics retained by package analysis; empty when none were retained.
+    pub diagnostics: Vec<Diagnostic>,
+}
+
 /// Compile a package to CLIF while preserving source-analysis, MIR-preparation, and backend-emission
 /// timings for host-JIT run statistics.
+///
+/// Acceptance carries the non-error diagnostics retained by package analysis so a timed run
+/// renders them.
 #[cfg(feature = "mir-clif")]
 #[must_use]
 pub fn compile_package_clif_with_timing(
@@ -950,13 +970,13 @@ pub fn compile_package_clif_with_timing(
     input: &Path,
     mir_seams: &crate::mir::MirSeams,
     argumenta: &[String],
-) -> Result<(radix_module::Output, crate::mir::MirPreparationTiming, u64), Vec<Diagnostic>> {
-    let emitted = crate::mir::with_interpreted_lowered_package_mir_with_timing(
+) -> Result<TimedClifCompile, Vec<Diagnostic>> {
+    let emitted = crate::mir::with_interpreted_lowered_package_mir_with_timing_and_retained(
         config,
         input,
         argumenta,
         mir_seams,
-        |lowered, timing| {
+        |lowered, timing, retained| {
             if let Some(diagnostic) = clif_leaf_gate(lowered, input) {
                 return Err(vec![diagnostic]);
             }
@@ -990,7 +1010,12 @@ pub fn compile_package_clif_with_timing(
                 .map_err(declined),
             };
             let host_compile_ns = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
-            output.map(|output| (output, timing, host_compile_ns))
+            output.map(|output| TimedClifCompile {
+                output,
+                timing,
+                host_compile_ns,
+                diagnostics: retained.to_vec(),
+            })
         },
     );
     match emitted {

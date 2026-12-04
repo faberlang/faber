@@ -699,6 +699,8 @@ pub use driver::with_interpreted_lowered_package_mir;
 pub use driver::with_interpreted_lowered_package_mir_and_native_help;
 /// [`with_interpreted_lowered_package_mir`] with package-analysis and MIR-preparation timings.
 pub use driver::with_interpreted_lowered_package_mir_with_timing;
+/// Timed interpreted-consumer probe that also lends retained analysis diagnostics.
+pub use driver::with_interpreted_lowered_package_mir_with_timing_and_retained;
 /// [`with_linked_test_package_mir`] with the whole lowered unit (device
 /// session test routes).
 pub use driver::with_linked_test_package_lowered_mir;

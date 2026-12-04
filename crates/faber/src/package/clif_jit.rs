@@ -344,7 +344,8 @@ fn refuse_stats(mode: radix::services::DiagnosticMode) -> ! {
 ///
 /// The package-MIR emitter owns distinct source-analysis, lowering, and backend clocks. Inputs that
 /// need CLI/package binding or interpreter-only staging are refused by the caller rather than
-/// producing misleading phase values.
+/// producing misleading phase values. An accepted compile renders the analysis diagnostics it
+/// retained before the image starts, so enabling statistics does not hide the run's warnings.
 fn run_clif_jit_with_stats(
     input: &Path,
     locale: Option<&str>,
@@ -373,24 +374,30 @@ fn run_clif_jit_with_stats(
             .with_clif_engine(radix::module::ClifEngine::Jit(
                 radix::module::ClifRuntimeTable::new(faber_rt_clif::runtime_symbols()),
             ));
-    let (output, timing, host_compile_ns) =
-        match radix::program::emit::compile_package_clif_with_timing(
-            &config,
-            input,
-            &crate::package::mir::faber_mir_seams(),
-            program_args,
-        ) {
-            Ok(result) => result,
-            Err(diagnostics) => {
-                crate::postprocess::print_diagnostics(
-                    &diagnostics,
-                    diagnostic_mode,
-                    locale_pack.as_ref(),
-                );
-                eprintln!("compilation failed");
-                crate::exit_status::exit_for_compile_failure(&diagnostics);
-            }
-        };
+    let compiled = match radix::program::emit::compile_package_clif_with_timing(
+        &config,
+        input,
+        &crate::package::mir::faber_mir_seams(),
+        program_args,
+    ) {
+        Ok(compiled) => compiled,
+        Err(diagnostics) => {
+            crate::postprocess::print_diagnostics(
+                &diagnostics,
+                diagnostic_mode,
+                locale_pack.as_ref(),
+            );
+            eprintln!("compilation failed");
+            crate::exit_status::exit_for_compile_failure(&diagnostics);
+        }
+    };
+    let radix::program::emit::TimedClifCompile {
+        output,
+        timing,
+        host_compile_ns,
+        diagnostics,
+    } = compiled;
+    crate::postprocess::print_diagnostics(&diagnostics, diagnostic_mode, locale_pack.as_ref());
     let radix::module::Output::ClifJit(image) = output else {
         eprintln!("error: timed CLIF-JIT compilation produced no runnable image");
         crate::exit_status::exit_software();

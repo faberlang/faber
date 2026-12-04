@@ -156,6 +156,34 @@ pub fn with_interpreted_lowered_package_mir_with_timing<R>(
     seams: &MirSeams,
     run: impl for<'a> FnOnce(&LoweredMirUnit<'a>, super::MirPreparationTiming) -> R,
 ) -> Result<R, Vec<Diagnostic>> {
+    with_interpreted_lowered_package_mir_with_timing_and_retained(
+        config,
+        input,
+        argumenta,
+        seams,
+        |lowered, timing, _| run(lowered, timing),
+    )
+}
+
+/// [`with_interpreted_lowered_package_mir_with_timing`] that also lends the non-error diagnostics
+/// retained by package analysis.
+///
+/// The diagnostics slice is `PreparedPackageMir::analysis_diagnostics`: warnings and advisories an
+/// accepted compile should still render, empty when analysis retained none. A timed consumer that
+/// renders them keeps the program's compiler diagnostics identical to the untimed route's.
+///
+/// # Errors
+/// As [`with_interpreted_lowered_package_mir`].
+///
+/// # Panics
+/// Panics from the callback or product callbacks propagate without being caught.
+pub fn with_interpreted_lowered_package_mir_with_timing_and_retained<R>(
+    config: &Config,
+    input: &Path,
+    argumenta: &[String],
+    seams: &MirSeams,
+    run: impl for<'a> FnOnce(&LoweredMirUnit<'a>, super::MirPreparationTiming, &[Diagnostic]) -> R,
+) -> Result<R, Vec<Diagnostic>> {
     with_prepared_package_mir_with_cli_mode_and_consumer(
         config,
         input,
@@ -163,7 +191,13 @@ pub fn with_interpreted_lowered_package_mir_with_timing<R>(
         CliPlanningMode::Parsed,
         PackageMirConsumer::Interpreted,
         seams,
-        |prepared, lowered| Ok(run(lowered, prepared.timing)),
+        |prepared, lowered| {
+            Ok(run(
+                lowered,
+                prepared.timing,
+                &prepared.analysis_diagnostics,
+            ))
+        },
     )
 }
 

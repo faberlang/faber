@@ -348,3 +348,77 @@ main {
         "discarded `console.out` must warn W0066 on the run route: {stderr}"
     );
 }
+
+/// Enabling cold-start statistics must not drop the run's accepted compile warnings: the timed
+/// package emitter returns the diagnostics package analysis retained, so a `--stats` run of the
+/// same discarded-`console.out` fixture still renders W0066 while the sink and `console.print`
+/// writes reach stdout. Without the retained diagnostics the timed route renders none.
+#[cfg(feature = "run")]
+#[test]
+fn clif_jit_timed_route_renders_discarded_console_out_warning() {
+    const CHILD: &str = "FABER_TIMED_DISCARDED_CONSOLE_OUT_CHILD";
+    const PROGRAM: &str = r#"+++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+main {
+    console.out "hi"
+    console.out ⇇ "sink\n"
+    console.print("print")
+}
+"#;
+    if std::env::var_os(CHILD).is_some() {
+        let dir = tempfile::Builder::new()
+            .prefix("faber-timed-discarded-console-out-")
+            .tempdir()
+            .expect("temp dir");
+        let entry = dir.path().join("main.fab");
+        std::fs::write(&entry, PROGRAM).expect("write fixture");
+        let analysis =
+            config_with_locale(Target::HirTypeScript, &entry, None, None).expect("analysis config");
+        let reporter: Box<dyn FnOnce((u64, u64, u64, u64, u64, i32))> =
+            Box::new(|_| eprintln!("timing reported"));
+        super::cmd_run_clif_jit(
+            &entry,
+            None,
+            None,
+            super::KernelPolicy::default(),
+            Some(analysis),
+            radix::program::mir::DeviceSelection::Cpu,
+            super::mir::CpuDeviceShape::default(),
+            false,
+            super::HostRunRouting::default(),
+            &[],
+            Some(reporter),
+            radix::services::DiagnosticMode::Normal,
+        );
+        panic!("JIT command returned without exiting");
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "package::package_clif_cli_test::clif_jit_timed_route_renders_discarded_console_out_warning", "--nocapture", "--quiet"])
+        .env(CHILD, "run")
+        .output()
+        .expect("run child test");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "stats: {stdout} {stderr}");
+    assert!(stderr.contains("timing reported"), "stats: {stderr}");
+    assert!(
+        stdout.lines().any(|line| line == "sink"),
+        "stats: sink write missing: {stdout} {stderr}"
+    );
+    assert!(
+        stdout.lines().any(|line| line == "print"),
+        "stats: print write missing: {stdout} {stderr}"
+    );
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
+    assert!(
+        stderr.contains(&format!(
+            "warning[{}]",
+            DiagnosticId::DiscardedPureExpression.code()
+        )),
+        "discarded `console.out` must warn W0066 on the timed run route: {stderr}"
+    );
+}
