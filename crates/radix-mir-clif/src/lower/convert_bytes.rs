@@ -45,9 +45,7 @@ pub(crate) fn tensor_bytes_conversion(
     {
         return None;
     }
-    if let Some(format @ (radix_types::FloatFormat::F32 | radix_types::FloatFormat::F64)) =
-        table.complex_float_format(*element)
-    {
+    if let Some(format) = super::complex::byte_aligned_complex_format(table, *element) {
         if super::complex::is_b8_buffer(table, target)
             && super::complex::target_collection_bound_supported(table, target)
         {
@@ -142,11 +140,9 @@ fn bytes_tensor_target(table: &TypeTable, target: TypeId) -> Option<BytesTensor>
     let Type::Tensor(element, _) = resolve(table, target) else {
         return None;
     };
-    if let Some(format @ (radix_types::FloatFormat::F32 | radix_types::FloatFormat::F64)) =
-        table.complex_float_format(*element)
-    {
+    if let Some(format) = super::complex::byte_aligned_complex_format(table, *element) {
         return Some(BytesTensor::Complex {
-            kind: super::tensor_kind_code(table, *element)?,
+            kind: super::complex_tensor_flat_kind(table, *element),
             format,
         });
     }

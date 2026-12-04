@@ -678,6 +678,14 @@ pub(crate) fn tensor_kind_code(table: &TypeTable, element: TypeId) -> Option<i64
     }
 }
 
+/// The flat-cell kind a complex tensor's cells cross under: `CF32`/`CF64` name their
+/// component width, and every other byte-aligned format keeps the boxed `CF64` marker —
+/// the boxed cell carries its own rounded components, and the declared format rides the
+/// codec call (`COMPLEX_LIST_REFORMAT`, `COMPLEX_LIST_FROM_BYTES`) instead of the kind.
+pub(crate) fn complex_tensor_flat_kind(table: &TypeTable, element: TypeId) -> i64 {
+    tensor_kind_code(table, element).unwrap_or(abi::device::TENSOR_KIND_CF64)
+}
+
 pub(crate) fn record_tensor_kind_code(table: &TypeTable, element: TypeId) -> Option<i64> {
     matches!(resolve(table, element), Type::Struct(_)).then_some(abi::device::TENSOR_KIND_RECORD)
 }

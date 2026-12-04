@@ -44,6 +44,18 @@ fn list_complex_format(types: &TypeTable, ty: TypeId) -> Option<radix_types::Flo
     types.complex_float_format(elem)
 }
 
+/// The declared complex component format when its components are byte aligned — the
+/// admission the scalar, list, and tensor byte codecs share (the ruled `complex_abi`
+/// carrier widths: 8, 16, 32, or 64 component bits).
+pub(super) fn byte_aligned_complex_format(
+    types: &TypeTable,
+    ty: TypeId,
+) -> Option<radix_types::FloatFormat> {
+    types
+        .complex_float_format(ty)
+        .filter(|format| matches!(format.total_bits(), 8 | 16 | 32 | 64))
+}
+
 pub(super) fn complex_tensor_bytes_pair(types: &TypeTable, source: TypeId, target: TypeId) -> bool {
     fn complex_tensor(types: &TypeTable, ty: TypeId) -> bool {
         match resolve(types, ty) {
