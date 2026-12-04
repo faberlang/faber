@@ -574,8 +574,9 @@ main {
             .contains("#pragma clang fp contract(off)")
     );
 
-    // Observe effective `--device-mode` (explicit refuses unmarked kernel helper; eligible accepts)
-    // across single-file and package `check`, `run --device cpu`, and `test --device cpu`.
+    // Observe effective `--device-mode` (a verified local pure helper is admitted in every
+    // mode; a host-effecting helper is refused in every mode) across single-file and package
+    // `check`, `run --device cpu`, and `test --device cpu`.
     let helper_src = r#"+++
 locale = "en"
 +++
@@ -620,9 +621,9 @@ test "runs_kernel" {
     fs::write(helper_pkg.join("faber.toml"), base_manifest).expect("write helper manifest");
     let helper_pkg_arg = helper_pkg.to_str().expect("utf8 helper pkg").to_owned();
 
-    // `check`: explicit (default) refuses; `--device-mode eligible` accepts (both file and package).
-    let (code, _) = faber(&["check", &helper_file]);
-    assert_eq!(code, Some(DATA_ERROR));
+    // `check`: default and `--device-mode eligible` both accept the pure helper (both file and package).
+    let (code, stderr) = faber(&["check", &helper_file]);
+    assert_eq!(code, Some(0), "{stderr}");
     let (code, stderr) = faber(&[
         "check",
         "--device-mode",
@@ -633,8 +634,8 @@ test "runs_kernel" {
     ]);
     assert_eq!(code, Some(0), "{stderr}");
 
-    let (code, _) = faber(&["check", &helper_pkg_arg]);
-    assert_eq!(code, Some(DATA_ERROR));
+    let (code, stderr) = faber(&["check", &helper_pkg_arg]);
+    assert_eq!(code, Some(0), "{stderr}");
     let (code, stderr) = faber(&[
         "check",
         "--device-mode",
@@ -645,9 +646,9 @@ test "runs_kernel" {
     ]);
     assert_eq!(code, Some(0), "{stderr}");
 
-    // `run --device cpu`: explicit refuses; `--device-mode eligible --safe --deterministic` runs.
-    let (code, _) = faber(&["run", "--device", "cpu", &helper_pkg_arg]);
-    assert_eq!(code, Some(DATA_ERROR));
+    // `run --device cpu`: default and `--device-mode eligible --safe --deterministic` both run.
+    let (code, stderr) = faber(&["run", "--device", "cpu", &helper_pkg_arg]);
+    assert_eq!(code, Some(0), "{stderr}");
     let (code, stderr) = faber(&[
         "run",
         "--device",
@@ -660,9 +661,9 @@ test "runs_kernel" {
     ]);
     assert_eq!(code, Some(0), "{stderr}");
 
-    // `test --device cpu`: explicit refuses; `--device-mode eligible --safe --deterministic` runs.
-    let (code, _) = faber(&["test", "--device", "cpu", &helper_pkg_arg]);
-    assert_eq!(code, Some(DATA_ERROR));
+    // `test --device cpu`: default and `--device-mode eligible --safe --deterministic` both run.
+    let (code, stderr) = faber(&["test", "--device", "cpu", &helper_pkg_arg]);
+    assert_eq!(code, Some(0), "{stderr}");
     let (code, stderr) = faber(&[
         "test",
         "--device",
@@ -674,6 +675,58 @@ test "runs_kernel" {
         &helper_pkg_arg,
     ]);
     assert_eq!(code, Some(0), "{stderr}");
+
+    // A genuinely host-effecting helper (`print`) is not a pure kernel helper: `check` refuses
+    // it in both default and eligible mode, and `run`/`test` refuse it before execution.
+    let noisy_src = r#"+++
+locale = "en"
++++
+fn bump(f32 x) → f32 {
+    print x
+    return x + 1.0
+}
+@ kernel
+@ public
+fn inc(tensor<f32, [4]> src, mut tensor<f32, [4]> dst) → void {
+    for from src at [i] thread lane let value {
+        dst[[i]] ← bump(value)
+    }
+}
+main {
+    mut tensor<f32, [4]> dst ← tf32[4] {}
+    let tensor<f32, [4]> src ← tf32[4] {}
+    do device {
+        inc(src, mut dst)
+    }
+    catch err {
+        print "failed"
+    }
+}
+"#;
+    let noisy_file = source(dir.path(), "noisy_kernel.fab", noisy_src);
+    let noisy_pkg = dir.path().join("noisy_pkg");
+    fs::create_dir_all(noisy_pkg.join("src")).expect("create noisy pkg src");
+    fs::write(noisy_pkg.join("src/main.fab"), noisy_src).expect("write noisy pkg main");
+    fs::write(noisy_pkg.join("faber.toml"), base_manifest).expect("write noisy manifest");
+    let noisy_pkg_arg = noisy_pkg.to_str().expect("utf8 noisy pkg").to_owned();
+
+    let (code, _) = faber(&["check", &noisy_file]);
+    assert_eq!(code, Some(DATA_ERROR));
+    let (code, _) = faber(&[
+        "check",
+        "--device-mode",
+        "eligible",
+        "--safe",
+        "--deterministic",
+        &noisy_file,
+    ]);
+    assert_eq!(code, Some(DATA_ERROR));
+    let (code, _) = faber(&["check", &noisy_pkg_arg]);
+    assert_eq!(code, Some(DATA_ERROR));
+    let (code, _) = faber(&["run", "--device", "cpu", &noisy_pkg_arg]);
+    assert_eq!(code, Some(DATA_ERROR));
+    let (code, _) = faber(&["test", "--device", "cpu", &noisy_pkg_arg]);
+    assert_eq!(code, Some(DATA_ERROR));
 }
 
 #[test]
