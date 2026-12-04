@@ -180,7 +180,7 @@ fn byte_slice_view_tensor_conversion_lowers_through_the_pipeline() {
 #[test]
 fn byte_slice_view_forwarded_size_conversion_lowers_through_the_pipeline() {
     let case = include_str!("../../../../corpus/behavior/byte-slice-view/byte-slice-view-forwarded-size-clif/main.fab");
-    let (windows, capability) = with_lowered_case(case_body(case), "en", false, |program, types| {
+    let (windows, capability) = with_lowered_case(case_body(case), "en", true, |program, types| {
         let windows = lowered_view_windows(program, types);
         let capability =
             radix_mir_clif::capability::classify_with_interner(program, types, &radix_lexer::Interner::new());
@@ -194,6 +194,14 @@ fn byte_slice_view_forwarded_size_conversion_lowers_through_the_pipeline() {
         matches!(capability, radix_types::vocabulary::Lowerability::Capable),
         "CLIF capability: {capability:?}"
     );
+}
+
+#[test]
+fn byte_slice_view_multiple_forwarded_sizes_emit_through_the_pipeline() {
+    let case =
+        include_str!("../../../../corpus/behavior/byte-slice-view/byte-slice-view-forwarded-sizes-clif/main.fab");
+    let windows = with_lowered_case(case_body(case), "en", true, lowered_view_windows);
+    assert!(windows.contains(&Some(1)) && windows.contains(&Some(2)), "{windows:?}");
 }
 
 #[test]

@@ -4645,7 +4645,9 @@ pub(super) fn finalize_monomorphized_shapes_with_device_metadata(
         let type_bindings = type_bindings_for_key(params, &monomorphization.key.type_args);
         let shape_bindings = shape_bindings_for_key(params, &monomorphization.key.shape_args);
         let policy_bindings = policy_bindings_for_key(params, &monomorphization.key.policy_args);
+        let mut helpers = Vec::new();
         if let Some(function) = function_index.function_mut(functions, monomorphization.function) {
+            collect_synthetic_calls(function, &mut helpers);
             finalize_instance_function(
                 types,
                 function,
@@ -4661,9 +4663,32 @@ pub(super) fn finalize_monomorphized_shapes_with_device_metadata(
             .and_then(|row| row.prelaunch)
             && let Some(prelaunch) = function_index.function_mut(functions, prelaunch_id)
         {
+            collect_synthetic_calls(prelaunch, &mut helpers);
             finalize_instance_function(
                 types,
                 prelaunch,
+                &type_bindings,
+                &shape_bindings,
+                &policy_bindings,
+                &index,
+                &mut errors,
+            );
+        }
+        let mut visited = FxHashSet::default();
+        while let Some(id) = helpers.pop() {
+            if !visited.insert(id) {
+                continue;
+            }
+            let Some(helper) = function_index.function_mut(functions, id) else {
+                continue;
+            };
+            if helper.source.is_some() || !function_contains_param(types, helper) {
+                continue;
+            }
+            collect_synthetic_calls(helper, &mut helpers);
+            finalize_instance_function(
+                types,
+                helper,
                 &type_bindings,
                 &shape_bindings,
                 &policy_bindings,
@@ -4689,6 +4714,20 @@ pub(super) fn finalize_monomorphized_shapes_with_device_metadata(
         super::expand_deferred_vector_ops(types, function, &mut errors);
     }
     errors
+}
+
+/// Gather direct helper calls; concrete and source-owned callees are filtered by the caller.
+fn collect_synthetic_calls(function: &MirFunction, calls: &mut Vec<MirFunctionId>) {
+    for block in &function.blocks {
+        for statement in &block.statements {
+            if let MirStatementKind::Call { callee: MirCallee::Function(id), .. } = &statement.kind {
+                calls.push(*id);
+            }
+        }
+        if let MirTerminatorKind::TryCall { callee: MirCallee::Function(id), .. } = &block.terminator.kind {
+            calls.push(*id);
+        }
+    }
 }
 
 /// Finalize one monomorphized function (or its prelaunch clone), fold literal
