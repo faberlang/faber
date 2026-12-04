@@ -3,6 +3,7 @@ term = "host lane launch"
 kind = "concept"
 grammar = ["itera_stmt"]
 locale = "en"
+category = "loop"
 
 +++ faber
 main {
