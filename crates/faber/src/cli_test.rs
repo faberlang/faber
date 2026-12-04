@@ -186,6 +186,10 @@ fn cli_build_help_preserves_single_input_usage() {
 
     assert!(help.contains("Usage: faber build [OPTIONS] [PATH]"));
     assert!(!help.contains("Usage: faber build [OPTIONS] <INPUT>..."));
+    assert!(
+        help.contains("target/faber/clif"),
+        "build --help must name the package clif default destination:\n{help}"
+    );
 }
 
 #[test]

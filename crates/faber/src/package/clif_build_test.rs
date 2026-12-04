@@ -242,3 +242,26 @@ main {
         "the hit prints 3 and the miss prints none"
     );
 }
+
+#[test]
+fn refuses_an_executable_path_that_is_a_directory() {
+    // The linker would report an opaque "Is a directory" from `ld`; refuse the
+    // destination before writing the object and point at `--out-dir`.
+    let out = tempfile::tempdir().unwrap();
+    fs::create_dir(out.path().join("hello")).unwrap();
+    let diagnostic = link_executable(b"object", out.path(), "hello").unwrap_err();
+    assert_eq!(
+        diagnostic.diagnostic_id,
+        Some(DiagnosticId::PackageBuildFailed)
+    );
+    assert!(diagnostic_has_arg(&diagnostic, "issue", "clif_link_failed"));
+    assert!(diagnostic_has_arg(
+        &diagnostic,
+        "reason",
+        "output_path_is_directory"
+    ));
+    assert!(
+        !out.path().join("hello.o").exists(),
+        "the refusal must happen before the object is written"
+    );
+}

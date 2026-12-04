@@ -96,8 +96,10 @@ fn ensure_runtime_archive() -> Result<PathBuf, Diagnostic> {
 /// `object` must be compiler-produced relocatable bytes for this host and its
 /// runtime ABI; these bytes are not inspected before linking. The caller must
 /// supply a nonempty file stem without path separators and coordinate concurrent
-/// use of the same output names. The directory is created as needed, and existing
-/// `{stem}.o` and executable outputs may be overwritten. Success returns the path
+/// use of the same output names. The directory is created as needed, existing
+/// `{stem}.o` and executable outputs may be overwritten, and an existing
+/// directory at the executable path is refused before the object is written.
+/// Success returns the path
 /// chosen for the executable; it does not execute it or test its behavior.
 ///
 /// The runtime archive must be embedded in this faber for the current host.
@@ -120,6 +122,21 @@ pub fn link_executable(object: &[u8], out_dir: &Path, stem: &str) -> Result<Path
             crate::exit_status::CLASS_CANT_CREATE,
         )
     })?;
+    let executable = out_dir.join(stem);
+    if executable.is_dir() {
+        return Err(issue(
+            format!(
+                "cannot write the linked executable '{}': that path is a directory; choose another destination with `--out-dir`",
+                executable.display()
+            ),
+            "clif_link_failed",
+        )
+        .with_arg("reason", "output_path_is_directory")
+        .with_arg(
+            crate::exit_status::CLASS_ARG,
+            crate::exit_status::CLASS_CANT_CREATE,
+        ));
+    }
     let object_path = out_dir.join(format!("{stem}.o"));
     fs::write(&object_path, object).map_err(|error| {
         issue(
@@ -132,7 +149,6 @@ pub fn link_executable(object: &[u8], out_dir: &Path, stem: &str) -> Result<Path
         )
     })?;
     let archive = ensure_runtime_archive()?;
-    let executable = out_dir.join(stem);
     let output = Command::new(LINKER)
         .arg(&object_path)
         .arg(&archive)

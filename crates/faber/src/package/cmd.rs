@@ -106,6 +106,44 @@ pub(super) mod build_layout {
                 .any(|dir| dir.join(MANIFEST_FILE).exists())
     }
 }
+/// Choose where a native `clif` build writes its object and executable.
+///
+/// A package-directory build with no explicit destination links inside the
+/// package's `target/faber/clif`, beside the object the artifact plan already
+/// declares, so a package directory named like its executable cannot collide
+/// with `./<name>` in the caller's directory. An explicit `--out-dir` is honored
+/// unchanged, and a single-file build keeps writing to `out_dir` under the
+/// input's file stem. Returns the linker directory and executable name; creates
+/// nothing.
+///
+/// # Errors
+///
+/// Returns a discovery diagnostic when a package layout cannot be read.
+#[cfg(feature = "mir-clif")]
+fn clif_link_destination(
+    input_path: &Path,
+    out_dir: &Path,
+    out_dir_explicit: bool,
+    is_package: bool,
+) -> Result<(PathBuf, String), Box<radix::module::Diagnostic>> {
+    let package_directory_input = input_path.is_dir()
+        || input_path.file_name().and_then(|name| name.to_str()) == Some(MANIFEST_FILE);
+    if is_package && !out_dir_explicit && package_directory_input {
+        let layout = super::discover_build_layout(input_path)?;
+        return Ok((
+            layout.generated_crate_root.join("clif"),
+            layout.binary_name().to_owned(),
+        ));
+    }
+    let stem = input_path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or("out")
+        .to_owned();
+    Ok((out_dir.to_path_buf(), stem))
+}
+
 /// Command-local layout discovery, including relocation for manifestless files.
 #[cfg(any(
     feature = "hir-rust",
@@ -757,12 +795,16 @@ pub fn cmd_build(
         let radix::module::Output::ClifObject(object) = output else {
             fail("clif compilation produced no object");
         };
-        let stem = input_path
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .filter(|stem| !stem.is_empty())
-            .unwrap_or("out");
-        match super::clif_build::link_executable(&object.bytes, &command.out_dir, stem) {
+        let (link_dir, stem) = match clif_link_destination(
+            &input_path,
+            &command.out_dir,
+            command.out_dir_explicit,
+            is_package,
+        ) {
+            Ok(destination) => destination,
+            Err(diagnostic) => fail_with_diagnostic(&diagnostic),
+        };
+        match super::clif_build::link_executable(&object.bytes, &link_dir, &stem) {
             Ok(path) => {
                 println!("{}", path.display());
                 return;

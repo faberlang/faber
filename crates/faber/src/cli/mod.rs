@@ -914,7 +914,8 @@ pub struct BuildArgs {
     pub target: Option<FaberCliTarget>,
 
     /// Output directory for build artifacts; when supplied for a package Rust build, the final
-    /// artifact is copied here while generated sources remain with the package.
+    /// artifact is copied here while generated sources remain with the package. A package `clif`
+    /// build without this flag links under the package's `target/faber/clif`.
     #[arg(short = 'o', long = "out-dir")]
     pub out_dir: Option<PathBuf>,
 

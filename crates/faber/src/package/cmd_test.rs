@@ -568,3 +568,114 @@ functio lane_host(varia tensor<f32, [4]> out, de tensor<f32, [4]> src) → vacuu
         }
     }
 }
+
+#[cfg(feature = "mir-clif")]
+#[test]
+fn clif_package_build_lands_inside_the_package_target_dir() {
+    // `faber build hello` from the directory containing `hello/` must not link
+    // `./hello`, which is the package directory itself.
+    let parent = test_temp_dir("clif-package-default");
+    let package = parent.join("hello");
+    fs::create_dir_all(package.join("src")).expect("src");
+    fs::write(package.join("src/main.fab"), "main { }\n").expect("entry");
+    fs::write(
+        package.join("faber.toml"),
+        "[package]\nname = \"hello\"\nversion = \"0.1.0\"\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n[build]\nkind = \"bin\"\n",
+    )
+    .expect("manifest");
+
+    let (dir, stem) =
+        super::clif_link_destination(&package, std::path::Path::new("."), false, true)
+            .expect("package destination");
+    assert_eq!(dir, package.join("target/faber/clif"));
+    assert_eq!(stem, "hello");
+    assert!(!parent.join("hello").is_file());
+
+    let (dir, stem) =
+        super::clif_link_destination(&package, std::path::Path::new("dist"), true, true)
+            .expect("explicit destination");
+    assert_eq!(dir, std::path::PathBuf::from("dist"));
+    assert_eq!(stem, "hello");
+
+    // A package-shaped single file keeps the caller's directory and its own stem.
+    let single = parent.join("main.fab");
+    fs::write(&single, "main { }\n").expect("single-file source");
+    let (dir, stem) = super::clif_link_destination(&single, std::path::Path::new("."), false, true)
+        .expect("single-file destination");
+    assert_eq!(dir, std::path::Path::new("."));
+    assert_eq!(stem, "main");
+}
+
+#[cfg(feature = "mir-clif")]
+#[test]
+fn clif_package_build_from_parent_directory_writes_inside_the_package() {
+    const ROOT: &str = "FABER_CLIF_PACKAGE_DEST_ROOT";
+    let package = if let Some(root) = std::env::var_os(ROOT) {
+        std::path::PathBuf::from(root)
+    } else {
+        let parent = test_temp_dir("clif-package-build");
+        let package = parent.join("hello");
+        fs::create_dir_all(package.join("src")).expect("src");
+        fs::write(package.join("src/main.fab"), "main {\n}\n").expect("entry");
+        fs::write(
+            package.join("faber.toml"),
+            "[package]\nname = \"hello\"\nversion = \"0.1.0\"\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n[build]\nkind = \"bin\"\n",
+        )
+        .expect("manifest");
+        let module = module_path!().split_once("::").unwrap().1;
+        let test =
+            format!("{module}::clif_package_build_from_parent_directory_writes_inside_the_package");
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .current_dir(parent.path())
+            .env(ROOT, package.display().to_string())
+            .args(["--exact", &test, "--nocapture"])
+            .output()
+            .expect("run isolated test");
+        assert!(
+            output.status.success(),
+            "child failed: {}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let expected = package.join("target/faber/clif/hello");
+        assert!(
+            expected.is_file(),
+            "missing {}: stdout={} stderr={}",
+            expected.display(),
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stdout)
+                .contains(&expected.to_string_lossy().to_string()),
+            "the build must print the package-local executable path"
+        );
+        assert!(
+            !parent.path().join("hello.o").exists(),
+            "the caller's directory must not receive the package object"
+        );
+        return;
+    };
+    super::cmd_build(
+        radix::services::BuildCommand {
+            device_mode: radix::module::driver::DeviceMode::Explicit,
+            input: package.display().to_string(),
+            out_dir: std::path::PathBuf::from("."),
+            out_dir_explicit: false,
+            package: true,
+            release: false,
+            threads: None,
+            target: Target::MirClif,
+            target_explicit: true,
+            diagnostic_policy: radix::module::driver::DiagnosticPolicy::default(),
+            locale: None,
+            diagnostics_locale: None,
+            diagnostic_mode: radix::services::DiagnosticMode::Normal,
+        },
+        false,
+        false,
+        false,
+        false,
+        false,
+    );
+}
