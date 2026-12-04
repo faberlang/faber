@@ -192,3 +192,24 @@ fn a_one_argument_extend_keeps_its_own_lowering() {
     assert!(code.contains("faber_list_i64_push_all("), "{code}");
     assert_eq!(run_c(body), "6\n");
 }
+
+#[test]
+fn checked_byte_list_windows_run_and_report_faults() {
+    let source = r#"
+main {
+    let list<b8> xs ← [1, 2, 3]
+    print xs.take(2) ⊥ [9]
+    print xs.drop(3) ⊥ [9]
+    print xs.take_last(0) ⊥ [9]
+    print xs.slice(1, 3) ⊥ [9]
+    do { print xs.take(-1) } catch err { print err }
+    do { print xs.drop(4) } catch err { print err }
+    do { print xs.take_last(4) } catch err { print err }
+    do { print xs.slice(2, 1) } catch err { print err }
+}
+"#;
+    assert_eq!(
+        run_c(source),
+        "[0x01, 0x02]\n[]\n[]\n[0x02, 0x03]\ntake_out_of_range -1 3\ndrop_out_of_range 4 3\ntake_last_out_of_range 4 3\nslice_out_of_range 2 1 3\n"
+    );
+}
