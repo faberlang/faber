@@ -120,3 +120,50 @@ locale = "en"
         }
     }
 }
+
+#[test]
+fn package_mir_text_slice_direct_length_bounds() {
+    let dir = crate::test_support::test_temp_dir("text-slice-direct-length");
+    let src = dir.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(
+        dir.join("faber.toml"),
+        r#"
+[package]
+name = "text-slice-direct-length"
+version = "1.0.0"
+edition = "balbus"
+[paths]
+source = "src"
+entry = "main.fab"
+[build]
+kind = "bin"
+[locale]
+locale = "en"
+"#,
+    )
+    .unwrap();
+    let entry = src.join("main.fab");
+    fs::write(
+        &entry,
+        r#"+++
+locale = "en"
++++
+main {
+    let string row ← "ab"
+    print row[0 ‥ row.length()]
+    print row[row.length() ‥ row.length()]
+}
+"#,
+    )
+    .unwrap();
+    let mut host = BufferHost::default();
+    run_package_mir(
+        &Config::default(),
+        &entry,
+        &crate::test_support::test_mir_seams(),
+        &mut host,
+    )
+    .expect("direct length bounds should link and execute");
+    assert_eq!(host.stdout_lines, ["ab", ""]);
+}
