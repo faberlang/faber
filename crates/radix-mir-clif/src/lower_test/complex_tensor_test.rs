@@ -194,10 +194,6 @@ fn narrow_complex_tensor_flatten_and_reads_preserve_format() {
             let scalar_alias =
                 MirType::semantic(types.intern(Type::Alias(radix_hir::DefId(44), element)));
             for route in 0..6 {
-                // Narrow flatten is a separate unsupported operation.
-                if route == 2 && !matches!(width, NumericWidth::F32 | NumericWidth::F64) {
-                    continue;
-                }
                 let result = match route {
                     0 => scalar,
                     1 => optional,

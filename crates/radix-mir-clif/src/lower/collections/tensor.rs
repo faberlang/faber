@@ -257,7 +257,14 @@ impl FunctionLower<'_, '_> {
         }
         // A vector element of dense scalar lanes flattens into a list of lane lists: the
         // bridge reads each boxed vector and emits one `TAG_LIST` cell per element.
-        if tensor_kind_code(self.state.input.types, element).is_none() {
+        if tensor_kind_code(self.state.input.types, element).is_none()
+            && self
+                .state
+                .input
+                .types
+                .complex_float_format(element)
+                .is_none()
+        {
             dense_vector_lanes(self.state.input.types, element).ok_or_else(|| {
                 crate::lower::decline_not_yet!("tensor_flatten_element", "tensor flatten element")
             })?;
@@ -290,24 +297,20 @@ impl FunctionLower<'_, '_> {
         handle: Value,
         element: TypeId,
     ) -> Lowered<Value> {
-        if !Self::element_is_decimal(self.state.input.types, element) {
+        if !Self::element_is_decimal(self.state.input.types, element)
+            && self
+                .state
+                .input
+                .types
+                .complex_float_format(element)
+                .is_none()
+        {
             self.flat_kind(element, "tensor flatten")?;
         }
         self.tensor_cell_list(handle, element)
     }
 
     fn tensor_cell_list(&mut self, handle: Value, element: TypeId) -> Lowered<Value> {
-        if matches!(resolve(self.state.input.types, element), Type::Complex(_))
-            && !matches!(
-                self.state.input.types.complex_float_format(element),
-                Some(radix_types::FloatFormat::F32 | radix_types::FloatFormat::F64)
-            )
-        {
-            return Err(crate::lower::decline_not_yet!(
-                "complex_tensor_flatten",
-                "complex tensor flatten"
-            ));
-        }
         if Self::element_is_param_decimal(self.state.input.types, element) {
             return Err(crate::lower::decline_not_yet!(
                 "param_decimal_tensor_flat",
@@ -320,13 +323,13 @@ impl FunctionLower<'_, '_> {
         let list = self
             .call_runtime(&abi::device::TENSOR_FLATTEN, &[handle, tag])?
             .ok_or_else(|| Decline::new("tensor flatten result"))?;
-        if self.state.input.types.complex_float_format(element)
-            == Some(radix_types::FloatFormat::F32)
+        if let Some(format) = self.state.input.types.complex_float_format(element)
+            && format != radix_types::FloatFormat::F64
         {
-            let fmt = self.builder.ins().iconst(
-                types::I32,
-                Self::pack_float_format(radix_types::FloatFormat::F32),
-            );
+            let fmt = self
+                .builder
+                .ins()
+                .iconst(types::I32, Self::pack_float_format(format));
             self.call_runtime(&abi::COMPLEX_LIST_REFORMAT, &[list, fmt])?
                 .ok_or_else(|| Decline::new("complex tensor flatten format"))
         } else {
