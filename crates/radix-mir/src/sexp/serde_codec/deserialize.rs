@@ -131,10 +131,16 @@ impl<'de> de::Deserializer<'de> for Deserializer {
     }
 
     fn deserialize_f32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        if let Some(root) = &self.root_struct {
+            root.set(6);
+        }
         visitor.visit_f32(float_value(&self.value)? as f32)
     }
 
     fn deserialize_f64<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        if let Some(root) = &self.root_struct {
+            root.set(7);
+        }
         visitor.visit_f64(float_value(&self.value)?)
     }
 
@@ -444,6 +450,8 @@ impl<'de> MapAccess<'de> for MapDeserializer {
                 })?;
                 if !self.seen_keys.insert(match root_struct.get() {
                     3 => KeyFingerprint::UnitStruct,
+                    6 => KeyFingerprint::Float(u64::from((float_value(&key)? as f32).to_bits())),
+                    7 => KeyFingerprint::Float(float_value(&key)?.to_bits()),
                     5 => KeyFingerprint::map_key(&key, !dynamic.get()),
                     4 => match &key {
                         Sexp::List(items) => KeyFingerprint::new(&items[0], !dynamic.get(), true),

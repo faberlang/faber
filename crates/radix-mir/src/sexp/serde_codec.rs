@@ -322,6 +322,15 @@ pub fn decode_validated<'a>(
     })
     .map_err(DocumentError::Codec)?;
     context::check_arena(context.types.as_table(), bounds).map_err(DocumentError::Codec)?;
+    if let Some(id) = context.layouts.invalid_type_reference(bounds.type_count) {
+        return Err(DocumentError::Codec(CodecError {
+            message: format!(
+                "layout references type ID {} out of range (type count {})",
+                id.0, bounds.type_count
+            ),
+        })
+        .into());
+    }
     crate::ValidatedMir::new(program, context).map_err(ValidatedDocumentError::Validation)
 }
 

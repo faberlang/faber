@@ -748,6 +748,24 @@ impl MirLayoutTable {
         self.layouts.len()
     }
 
+    // Layouts can be supplied independently of the type arena. Check every stored
+    // type handle before a decoded document is allowed to use that context.
+    pub(crate) fn invalid_type_reference(&self, type_count: usize) -> Option<TypeId> {
+        self.by_type
+            .keys()
+            .chain(self.missing_facts.keys())
+            .copied()
+            .chain(self.layouts.iter().filter_map(|row| match row.kind {
+                MirLayoutKind::DeviceView(MirDeviceViewLayout {
+                    element: MirDeviceViewElement::Record(id),
+                    ..
+                }) => Some(id),
+                _ => None,
+            }))
+            .filter(|id| id.0 as usize >= type_count)
+            .min_by_key(|id| id.0)
+    }
+
     /// Resolve a layout row for every type in the arena.
     ///
     /// Types that legitimately have no layout (compiler-internal types such

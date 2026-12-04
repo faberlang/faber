@@ -834,3 +834,103 @@ fn sexp_validated_document_checks_arena_symbols() {
     context.interner = crate::MirInterner::Borrowed(&interner);
     assert!(decode_validated(&text, context).is_ok());
 }
+
+#[test]
+fn sexp_codec_rejects_equivalent_float_key_spellings() {
+    use serde::Deserialize;
+    use std::collections::BTreeMap;
+
+    #[derive(Debug, Deserialize)]
+    struct Key(f32);
+    impl PartialEq for Key {
+        fn eq(&self, other: &Self) -> bool {
+            self.0.to_bits() == other.0.to_bits()
+        }
+    }
+    impl Eq for Key {}
+    impl PartialOrd for Key {
+        fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+            Some(self.cmp(other))
+        }
+    }
+    impl Ord for Key {
+        fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+            self.0.to_bits().cmp(&other.0.to_bits())
+        }
+    }
+    #[derive(Debug, Deserialize)]
+    struct WideKey(f64);
+    impl PartialEq for WideKey {
+        fn eq(&self, other: &Self) -> bool {
+            self.0.to_bits() == other.0.to_bits()
+        }
+    }
+    impl Eq for WideKey {}
+    impl PartialOrd for WideKey {
+        fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+            Some(self.cmp(other))
+        }
+    }
+    impl Ord for WideKey {
+        fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+            self.0.to_bits().cmp(&other.0.to_bits())
+        }
+    }
+    let bits = 1.0_f64.to_bits();
+    let input = format!("((1.0 1) ((f64-bits {bits}) 2))");
+    let value = handroll::sexp::parse(&input).unwrap();
+    assert_eq!(
+        from_sexp::<BTreeMap<Key, u32>>(value).unwrap_err(),
+        CodecError {
+            message: "duplicate map key".into()
+        }
+    );
+    let value = handroll::sexp::parse(&input).unwrap();
+    assert_eq!(
+        from_sexp::<BTreeMap<WideKey, u32>>(value).unwrap_err(),
+        CodecError {
+            message: "duplicate map key".into()
+        }
+    );
+    let wide_distinct = handroll::sexp::parse("((1.0 1) (1.00000001 2))").unwrap();
+    assert_eq!(
+        from_sexp::<BTreeMap<WideKey, u32>>(wide_distinct)
+            .unwrap()
+            .len(),
+        2
+    );
+    let rounded = handroll::sexp::parse("((1.0 1) (1.00000001 2))").unwrap();
+    assert_eq!(
+        from_sexp::<BTreeMap<Key, u32>>(rounded).unwrap_err(),
+        CodecError {
+            message: "duplicate map key".into()
+        }
+    );
+    let distinct = handroll::sexp::parse("((1.0 1) (2.0 2))").unwrap();
+    assert_eq!(from_sexp::<BTreeMap<Key, u32>>(distinct).unwrap().len(), 2);
+}
+
+#[test]
+fn sexp_validated_document_rejects_layout_table_type_references() {
+    use crate::{MirDeviceViewElement, MirDeviceViewLayout, MirLayoutKind, MirScalarLayout};
+    let types = TypeTable::new();
+    let text = encode_document(&MirProgram::default()).unwrap();
+    for record in [false, true] {
+        let mut context = crate::MirValidationContext::new(&types);
+        if record {
+            let mut view = MirDeviceViewLayout::materialized_row_major(MirScalarLayout::U8, 1);
+            view.element = MirDeviceViewElement::Record(TypeId(u32::MAX));
+            context
+                .layouts
+                .insert_layout(MirLayoutKind::DeviceView(view));
+        } else {
+            context
+                .layouts
+                .set_type_layout(TypeId(u32::MAX), MirLayoutKind::Void);
+        }
+        assert!(matches!(decode_validated(&text, context),
+            Err(ValidatedDocumentError::Document(DocumentError::Codec(error)))
+                if error == (CodecError { message: format!("layout references type ID {} out of range (type count {})", u32::MAX, types.type_count()) })));
+    }
+    assert!(decode_validated(&text, crate::MirValidationContext::new(&types)).is_ok());
+}
