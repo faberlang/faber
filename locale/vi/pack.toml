@@ -8279,3 +8279,19 @@ help = "dùng điểm cuối hữu hạn hoặc khoảng tăng kết thúc tại
 [diagnostics.E1841]
 message = "chưa triển khai hạ cấp cross_entropy với đích số nguyên"
 help = "hãy dùng tensor đích số dày đặc thay thế"
+
+[diagnostics.E1842]
+message = "ánh xạ trường chưa hỗ trợ nhiều nguồn"
+help = "dùng một nguồn duy nhất"
+
+[diagnostics.E1843]
+message = "ánh xạ trường cần đúng một liên kết giá trị"
+help = "liên kết một giá trị trường"
+
+[diagnostics.E1844]
+message = "ánh xạ trường chưa hỗ trợ tọa độ"
+help = "bỏ mệnh đề tọa độ"
+
+[diagnostics.E1845]
+message = "ánh xạ trường chưa hỗ trợ chuyển đổi kiểu kết quả"
+help = "bỏ chuyển đổi kiểu kết quả"

@@ -8279,3 +8279,19 @@ help = "使用有限终点或以 `∞` 结束的升序范围"
 [diagnostics.E1841]
 message = "尚未实现整数目标 cross_entropy 的降级"
 help = "请改用稠密数值目标张量"
+
+[diagnostics.E1842]
+message = "字段映射暂不支持多个来源"
+help = "使用单个来源"
+
+[diagnostics.E1843]
+message = "字段映射需要恰好一个值绑定"
+help = "绑定一个字段值"
+
+[diagnostics.E1844]
+message = "字段映射暂不支持坐标"
+help = "移除坐标子句"
+
+[diagnostics.E1845]
+message = "字段映射暂不支持结果类型转换"
+help = "移除结果类型转换"

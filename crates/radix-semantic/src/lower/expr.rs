@@ -274,9 +274,22 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
         ExprKind::Reduce(reduction) => lower_reducta(lowerer, reduction),
         ExprKind::CarriedReduce(reduction) => lower_carried_reducta(lowerer, reduction, span),
         ExprKind::Scan(scan_expr) => lower_scan(lowerer, scan_expr, id),
-        ExprKind::Map(_) => {
+        ExprKind::Map(map) => {
+            // Reject unsupported head shapes before the staged lowering refusal.
+            // No map reaches typechecking until field-map lowering is implemented.
+            let diagnostic = if map.sources.len() != 1 {
+                radix_diagnostics::DiagnosticId::MapFieldsMultipleSources
+            } else if map.apud.is_some() {
+                radix_diagnostics::DiagnosticId::MapFieldsCoordinatesUnsupported
+            } else if map.conversion.is_some() {
+                radix_diagnostics::DiagnosticId::MapFieldsConversionUnsupported
+            } else if map.binders.len() != 1 {
+                radix_diagnostics::DiagnosticId::MapFieldsRequiresSingleBinder
+            } else {
+                radix_diagnostics::DiagnosticId::MapFieldsLoweringNotYet
+            };
             lowerer.push_error(
-                radix_diagnostics::DiagnosticId::MapFieldsLoweringNotYet,
+                diagnostic,
                 SemanticErrorKind::PraefixumInvalid,
                 Vec::new(),
                 expr.span,

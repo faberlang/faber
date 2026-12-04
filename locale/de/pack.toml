@@ -8245,3 +8245,19 @@ help = "Verwende ein endliches Ende oder einen aufsteigenden Bereich bis `∞`"
 [diagnostics.E1841]
 message = "die Absenkung von cross_entropy mit ganzzahligen Zielen ist noch nicht implementiert"
 help = "verwende stattdessen einen dichten numerischen Zieltensor"
+
+[diagnostics.E1842]
+message = "Feldabbildung unterstützt noch keine mehreren Quellen"
+help = "verwende eine einzelne Quelle"
+
+[diagnostics.E1843]
+message = "Feldabbildung benötigt genau eine Wertbindung"
+help = "binde einen Feldwert"
+
+[diagnostics.E1844]
+message = "Feldabbildung unterstützt noch keine Koordinaten"
+help = "entferne die Koordinatenklausel"
+
+[diagnostics.E1845]
+message = "Feldabbildung unterstützt noch keine Umwandlung des Ergebnistyps"
+help = "entferne die Umwandlung des Ergebnistyps"

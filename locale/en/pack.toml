@@ -8405,3 +8405,19 @@ help = "use a finite end or an ascending unbounded range ending at `∞`"
 [diagnostics.E1841]
 message = "integer-target cross_entropy lowering is not yet implemented"
 help = "the fused integer-ID cross_entropy loss has no lowering yet; pass a dense numeric target tensor instead"
+
+[diagnostics.E1842]
+message = "field map does not support multiple sources yet"
+help = "use a single source"
+
+[diagnostics.E1843]
+message = "field map requires exactly one value binder"
+help = "bind one field value"
+
+[diagnostics.E1844]
+message = "field map does not support coordinates yet"
+help = "remove the coordinate clause"
+
+[diagnostics.E1845]
+message = "field map does not support a result type conversion yet"
+help = "remove the result type conversion"

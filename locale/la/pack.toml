@@ -8087,3 +8087,19 @@ help = "adhibe finem finitum vel intervallum ascendens quod in `∞` terminatur"
 [diagnostics.E1841]
 message = "demissio crux_entropiae destinatarum integrorum nondum implementata est"
 help = "amissio crux_entropiae ID integrorum nondum demittitur; pro nunc tensorem destinatum arithmeticum densum traice"
+
+[diagnostics.E1842]
+message = "mapa agrorum nondum plures fontes admittit"
+help = "uno fonte utere"
+
+[diagnostics.E1843]
+message = "mapa agrorum unum nomen valoris requirit"
+help = "unum valorem agri liga"
+
+[diagnostics.E1844]
+message = "mapa agrorum nondum indices admittit"
+help = "clausulam indicum remove"
+
+[diagnostics.E1845]
+message = "mapa agrorum nondum conversionem generis exitus admittit"
+help = "conversionem generis exitus remove"

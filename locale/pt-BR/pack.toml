@@ -8245,3 +8245,19 @@ help = "use um limite finito ou um intervalo crescente que termine em `∞`"
 [diagnostics.E1841]
 message = "o lowering de cross_entropy com alvos inteiros ainda não foi implementado"
 help = "use um tensor denso de alvos numéricos em vez disso"
+
+[diagnostics.E1842]
+message = "o mapeamento de campos ainda não aceita várias fontes"
+help = "use uma única fonte"
+
+[diagnostics.E1843]
+message = "o mapeamento de campos exige exatamente uma vinculação de valor"
+help = "vincule um valor de campo"
+
+[diagnostics.E1844]
+message = "o mapeamento de campos ainda não aceita coordenadas"
+help = "remova a cláusula de coordenadas"
+
+[diagnostics.E1845]
+message = "o mapeamento de campos ainda não aceita conversão do tipo de resultado"
+help = "remova a conversão do tipo de resultado"

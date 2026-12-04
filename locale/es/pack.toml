@@ -8245,3 +8245,19 @@ help = "usa un extremo finito o un rango ascendente que termine en `∞`"
 [diagnostics.E1841]
 message = "la reducción de cross_entropy con objetivos enteros aún no está implementada"
 help = "usa en su lugar un tensor denso de objetivos numéricos"
+
+[diagnostics.E1842]
+message = "el mapeo de campos aún no admite varias fuentes"
+help = "usa una sola fuente"
+
+[diagnostics.E1843]
+message = "el mapeo de campos requiere exactamente un enlace de valor"
+help = "enlaza un valor de campo"
+
+[diagnostics.E1844]
+message = "el mapeo de campos aún no admite coordenadas"
+help = "elimina la cláusula de coordenadas"
+
+[diagnostics.E1845]
+message = "el mapeo de campos aún no admite conversión del tipo de resultado"
+help = "elimina la conversión del tipo de resultado"

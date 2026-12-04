@@ -8245,3 +8245,19 @@ help = "utilisez une borne finie ou un intervalle croissant se terminant par `�
 [diagnostics.E1841]
 message = "la traduction de cross_entropy avec des cibles entières n'est pas encore implémentée"
 help = "utilise plutôt un tenseur dense de cibles numériques"
+
+[diagnostics.E1842]
+message = "le map de champs ne prend pas encore en charge plusieurs sources"
+help = "utilisez une seule source"
+
+[diagnostics.E1843]
+message = "le map de champs exige exactement une liaison de valeur"
+help = "liez une valeur de champ"
+
+[diagnostics.E1844]
+message = "le map de champs ne prend pas encore en charge les coordonnées"
+help = "supprimez la clause de coordonnées"
+
+[diagnostics.E1845]
+message = "le map de champs ne prend pas encore en charge la conversion du type de résultat"
+help = "supprimez la conversion du type de résultat"

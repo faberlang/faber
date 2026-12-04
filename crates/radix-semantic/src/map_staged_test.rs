@@ -53,8 +53,47 @@ fn map_resolution_checks_sources_and_result_type_before_lowering() {
             .iter()
             .filter_map(|e| e.diagnostic_id)
             .collect::<Vec<_>>(),
-        [DiagnosticId::MapFieldsLoweringNotYet],
+        [DiagnosticId::MapFieldsMultipleSources],
         "{:?}",
         fixture.result.diagnostics
     );
+}
+
+#[test]
+fn map_unsupported_head_shapes_are_named() {
+    for (source, expected) in [
+        (
+            "functio f(ratio<n: numerus> a, ratio<n: numerus> b) → numerus { redde mapa ex a et b sit x et y { redde x } }",
+            DiagnosticId::MapFieldsMultipleSources,
+        ),
+        (
+            "functio f(ratio<n: numerus> a) → numerus { redde mapa ex a { redde a } }",
+            DiagnosticId::MapFieldsRequiresSingleBinder,
+        ),
+        (
+            "functio f(ratio<n: numerus> a) → numerus { redde mapa ex a sit x et y { redde x } }",
+            DiagnosticId::MapFieldsRequiresSingleBinder,
+        ),
+        (
+            "functio f(ratio<n: numerus> a) → numerus { redde mapa ex a apud [i] sit x { redde x } }",
+            DiagnosticId::MapFieldsCoordinatesUnsupported,
+        ),
+        (
+            "functio f(ratio<n: numerus> a) → numerus { redde mapa ex a sit x → numerus { redde x } }",
+            DiagnosticId::MapFieldsConversionUnsupported,
+        ),
+    ] {
+        let fixture = crate::test_support::analyze_source_la(source);
+        assert_eq!(
+            fixture
+                .result
+                .diagnostics
+                .iter()
+                .filter_map(|e| e.diagnostic_id)
+                .collect::<Vec<_>>(),
+            [expected],
+            "{source}: {:?}",
+            fixture.result.diagnostics
+        );
+    }
 }
