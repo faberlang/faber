@@ -322,28 +322,41 @@ pub(super) unsafe extern "C" fn tensor_rows(
                 }
                 let mut loss = 0.0;
                 for (row, targets) in values
-                    .chunks_exact_mut(columns)
+                    .chunks_exact(columns)
                     .zip(targets.chunks_exact(columns))
                 {
                     let max = row
                         .iter()
                         .map(|value| number(arena, value))
                         .fold(f64::NEG_INFINITY, f64::max);
-                    let log_sum = row
-                        .iter()
-                        .map(|value| (number(arena, value) - max).exp())
-                        .sum::<f64>()
-                        .ln();
-                    let mut row_loss = 0.0;
+                    // Exclude one maximum so log1p retains tiny nonmaximum tails.
+                    let mut skipped_max = false;
+                    let tail = row.iter().fold(0.0, |sum, value| {
+                        let value = number(arena, value);
+                        if max.is_finite() && !skipped_max && value == max {
+                            skipped_max = true;
+                            sum
+                        } else {
+                            sum + (value - max).exp()
+                        }
+                    });
+                    let log_sum = tail.ln_1p();
                     for (logit, target) in row.iter().zip(targets) {
-                        let expected = number(arena, target);
-                        if expected != 0.0 {
-                            row_loss -= expected * ((number(arena, logit) - max) - log_sum);
+                        let target = number(arena, target);
+                        if target != 0.0 {
+                            let value = number(arena, logit);
+                            let batch = rows as f64;
+                            let distance = max - value;
+                            loss += if distance.is_infinite() {
+                                target * (max / batch) - target * (value / batch)
+                                    + target * (log_sum / batch)
+                            } else {
+                                (target * distance) / batch + (target * log_sum) / batch
+                            };
                         }
                     }
-                    loss += row_loss;
                 }
-                return i64::from_ne_bytes((loss / rows as f64).to_bits().to_ne_bytes());
+                return i64::from_ne_bytes(loss.to_bits().to_ne_bytes());
             }
             _ => trap(arena, "tensor row operation code"),
         }
