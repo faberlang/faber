@@ -144,12 +144,23 @@ fn encode_local(v: &HirLocal, i: &Interner, e: &Enc<'_>) -> Result<Sexp, HirArti
         ],
     ))
 }
-fn decode_local(v: &Sexp, i: &mut Interner, d: &Dec<'_>) -> Result<HirLocal, HirArtifactError> {
+fn decode_local(
+    v: &Sexp,
+    i: &mut Interner,
+    d: &Dec<'_>,
+    types: Option<&radix_types::TypeTable>,
+) -> Result<HirLocal, HirArtifactError> {
     let a = children(v, "local", 9)?;
     Ok(HirLocal {
         def_id: decode_def_id(&a[0])?,
         name: decode_symbol(&a[1], i)?,
-        ty: unopt(&a[2], |v| Ok(TypeId(index_number(v)?)))?,
+        ty: unopt(&a[2], |v| {
+            let ty = TypeId(index_number(v)?);
+            if types.is_some_and(|types| ty.0 as usize >= types.type_count()) {
+                return Err(invalid("local type outside table"));
+            }
+            Ok(ty)
+        })?,
         init: unopt(&a[3], |v| d(v, i))?,
         mutable: boolean(&a[4])?,
         is_await: boolean(&a[5])?,
@@ -215,12 +226,13 @@ fn decode_statement(
     v: &Sexp,
     i: &mut Interner,
     d: &Dec<'_>,
+    types: Option<&radix_types::TypeTable>,
 ) -> Result<HirStatement, HirArtifactError> {
     use HirStatementKind as K;
     let a = children(v, "statement", 3)?;
     let (tag, x) = index_tag(&a[2])?;
     let kind = match (tag, x) {
-        ("local-statement", [v]) => K::Local(decode_local(v, i, d)?),
+        ("local-statement", [v]) => K::Local(decode_local(v, i, d, types)?),
         ("expr", [v]) => K::Expr(d(v, i)?),
         ("return", [v]) => K::Return(unopt(v, |v| d(v, i))?),
         ("return-thread", [v]) => K::ReturnThread(unopt(v, |v| d(v, i))?),
@@ -245,7 +257,7 @@ fn decode_statement(
                     let a = children(v, "clause", 3)?;
                     Ok(HirGuardClause {
                         cond: d(&a[0], i)?,
-                        body: decode_hir_block(&a[1], i, d)?,
+                        body: decode_block(&a[1], i, d, types)?,
                         span: decode_span(&a[2])?,
                     })
                 })
@@ -303,6 +315,24 @@ pub fn decode_hir_block(
     i: &mut Interner,
     d: &Dec<'_>,
 ) -> Result<HirBlock, HirArtifactError> {
+    decode_block(v, i, d, None)
+}
+
+pub(super) fn decode_typed_block(
+    v: &Sexp,
+    i: &mut Interner,
+    d: &Dec<'_>,
+    types: &radix_types::TypeTable,
+) -> Result<HirBlock, HirArtifactError> {
+    decode_block(v, i, d, Some(types))
+}
+
+fn decode_block(
+    v: &Sexp,
+    i: &mut Interner,
+    d: &Dec<'_>,
+    types: Option<&radix_types::TypeTable>,
+) -> Result<HirBlock, HirArtifactError> {
     let a = children(v, "block", 6)?;
     let (tag, statements) = index_tag(&a[0])?;
     if tag != "statements" {
@@ -310,7 +340,7 @@ pub fn decode_hir_block(
     }
     let statements = statements
         .iter()
-        .map(|s| decode_statement(s, i, d))
+        .map(|s| decode_statement(s, i, d, types))
         .collect::<Result<_, _>>()?;
     let discipline = children(&a[3], "discipline", 3)?;
     Ok(HirBlock {

@@ -1,0 +1,713 @@
+use super::*;
+use radix_hir::*;
+use radix_lexer::Span;
+use radix_types::TypeTable;
+
+fn expr(id: u32, kind: HirExpressionKind) -> HirExpression {
+    HirExpression {
+        id: HirId(id),
+        kind,
+        ty: None,
+        span: Span {
+            start: id,
+            end: id + 1,
+        },
+    }
+}
+fn block(statements: Vec<HirStatement>, tail: Option<HirExpression>) -> HirBlock {
+    HirBlock {
+        statements,
+        expr: tail.map(Box::new),
+        span: Span { start: 0, end: 100 },
+        discipline: Default::default(),
+        breakable: Some(HirBreakableKind::Do),
+        end: Some(HirBlockEnd {
+            id: HirSourceAnchorId(99),
+            span: Span { start: 90, end: 91 },
+        }),
+    }
+}
+fn stmt(id: u32, kind: HirStatementKind) -> HirStatement {
+    HirStatement {
+        id: HirId(id),
+        span: Span {
+            start: id,
+            end: id + 1,
+        },
+        kind,
+    }
+}
+#[test]
+fn expression_codec_nested_scopes_and_errors() {
+    let mut symbols = Interner::new();
+    let name = symbols.intern("counter");
+    let local = HirLocal {
+        def_id: DefId(USER_DEF_ID_BASE + 1),
+        name,
+        ty: None,
+        init: Some(expr(3, HirExpressionKind::Literal(HirLiteral::Int(7)))),
+        mutable: true,
+        is_await: false,
+        runtime_provided: false,
+        await_store: None,
+        size: HirLocalSize::None,
+    };
+    let inner = block(
+        vec![
+            stmt(2, HirStatementKind::Local(local)),
+            stmt(4, HirStatementKind::Break),
+        ],
+        Some(expr(
+            5,
+            HirExpressionKind::Path(DefId(USER_DEF_ID_BASE + 1)),
+        )),
+    );
+    let condition = expr(6, HirExpressionKind::Literal(HirLiteral::Bool(true)));
+    let nested = expr(7, HirExpressionKind::While(Box::new(condition), inner));
+    let root = expr(
+        1,
+        HirExpressionKind::Block(block(vec![stmt(8, HirStatementKind::Expr(nested))], None)),
+    );
+    let types = TypeTable::new();
+    let wire = encode_hir_expression(&root, &symbols).unwrap();
+    assert_eq!(
+        decode_hir_expression(&wire, &mut symbols, &types).unwrap(),
+        root
+    );
+    let mut other = Interner::new();
+    other.intern("unrelated");
+    let decoded = decode_hir_expression(&wire, &mut other, &types).unwrap();
+    assert_eq!(encode_hir_expression(&decoded, &other).unwrap(), wire);
+
+    // Walk down to the nested block and independently corrupt its statement and local type.
+    let Sexp::List(mut top) = wire.clone() else {
+        panic!()
+    };
+    let Sexp::List(ref mut top_kind) = top[4] else {
+        panic!()
+    };
+    let Sexp::List(ref mut outer_block) = top_kind[1] else {
+        panic!()
+    };
+    let Sexp::List(ref mut outer_stmts) = outer_block[1] else {
+        panic!()
+    };
+    let Sexp::List(ref mut outer_stmt) = outer_stmts[1] else {
+        panic!()
+    };
+    let Sexp::List(ref mut stmt_kind) = outer_stmt[3] else {
+        panic!()
+    };
+    let Sexp::List(ref mut while_expr) = stmt_kind[1] else {
+        panic!()
+    };
+    let Sexp::List(ref mut while_kind) = while_expr[4] else {
+        panic!()
+    };
+    let Sexp::List(ref mut inner_block) = while_kind[2] else {
+        panic!()
+    };
+    let Sexp::List(ref mut inner_stmts) = inner_block[1] else {
+        panic!()
+    };
+    let saved = inner_stmts[2].clone();
+    inner_stmts[2] = node("statement", []);
+    assert!(matches!(
+        decode_hir_expression(&Sexp::List(top.clone()), &mut symbols, &types),
+        Err(HirArtifactError::MalformedSnapshot { kind: "sexp", .. })
+    ));
+    // restore and corrupt the local's type; all enclosing expressions are untyped.
+    let Sexp::List(ref mut top_kind) = top[4] else {
+        panic!()
+    };
+    let Sexp::List(ref mut outer_block) = top_kind[1] else {
+        panic!()
+    };
+    let Sexp::List(ref mut outer_stmts) = outer_block[1] else {
+        panic!()
+    };
+    let Sexp::List(ref mut outer_stmt) = outer_stmts[1] else {
+        panic!()
+    };
+    let Sexp::List(ref mut stmt_kind) = outer_stmt[3] else {
+        panic!()
+    };
+    let Sexp::List(ref mut while_expr) = stmt_kind[1] else {
+        panic!()
+    };
+    let Sexp::List(ref mut while_kind) = while_expr[4] else {
+        panic!()
+    };
+    let Sexp::List(ref mut inner_block) = while_kind[2] else {
+        panic!()
+    };
+    let Sexp::List(ref mut inner_stmts) = inner_block[1] else {
+        panic!()
+    };
+    inner_stmts[2] = saved;
+    let Sexp::List(ref mut local_stmt) = inner_stmts[1] else {
+        panic!()
+    };
+    let Sexp::List(ref mut local_kind) = local_stmt[3] else {
+        panic!()
+    };
+    let Sexp::List(ref mut local) = local_kind[1] else {
+        panic!()
+    };
+    local[3] = encode_u64(types.type_count() as u64);
+    assert!(matches!(
+        decode_hir_expression(&Sexp::List(top), &mut symbols, &types),
+        Err(HirArtifactError::MalformedSnapshot { kind: "sexp", .. })
+    ));
+    let mut invalid_block = wire;
+    let Sexp::List(ref mut root) = invalid_block else {
+        panic!()
+    };
+    let Sexp::List(ref mut kind) = root[4] else {
+        panic!()
+    };
+    kind[1] = node("block", []);
+    assert!(matches!(
+        decode_hir_expression(&invalid_block, &mut symbols, &types),
+        Err(HirArtifactError::MalformedSnapshot { kind: "sexp", .. })
+    ));
+}
+
+#[test]
+fn expression_codec_match_catch_and_operators() {
+    let mut i = Interner::new();
+    let name = i.intern("error");
+    let types = TypeTable::new();
+    let span = Span { start: 1, end: 8 };
+    let e = expr(
+        1,
+        HirExpressionKind::If {
+            cond: Box::new(expr(
+                2,
+                HirExpressionKind::Binary(
+                    HirBinOp::NotEq,
+                    Box::new(expr(3, HirExpressionKind::Literal(HirLiteral::Int(1)))),
+                    Box::new(expr(4, HirExpressionKind::Literal(HirLiteral::Int(2)))),
+                ),
+            )),
+            then_block: block(
+                vec![],
+                Some(expr(
+                    5,
+                    HirExpressionKind::Match {
+                        scrutinees: vec![expr(6, HirExpressionKind::Empty)],
+                        exhaustive: true,
+                        arms: vec![HirMatchArm {
+                            patterns: vec![HirPattern::Wildcard],
+                            body: expr(
+                                7,
+                                HirExpressionKind::Loop(block(
+                                    vec![stmt(8, HirStatementKind::Break)],
+                                    None,
+                                )),
+                            ),
+                            span,
+                        }],
+                    },
+                )),
+            ),
+            then_catch: Some(Box::new(HirCatch {
+                binding_def_id: DefId(USER_DEF_ID_BASE + 5),
+                binding_name: name,
+                binding_ty: None,
+                body: block(
+                    vec![],
+                    Some(expr(
+                        9,
+                        HirExpressionKind::Unary(
+                            HirUnOp::Not,
+                            Box::new(expr(
+                                10,
+                                HirExpressionKind::Literal(HirLiteral::Bool(false)),
+                            )),
+                        ),
+                    )),
+                ),
+                span,
+            })),
+            else_block: Some(block(vec![stmt(11, HirStatementKind::Pass)], None)),
+        },
+    );
+    let wire = encode_hir_expression(&e, &i).unwrap();
+    assert_eq!(decode_hir_expression(&wire, &mut i, &types).unwrap(), e);
+    let mut other = Interner::new();
+    other.intern("other");
+    let remapped = decode_hir_expression(&wire, &mut other, &types).unwrap();
+    assert_eq!(encode_hir_expression(&remapped, &other).unwrap(), wire);
+    let Sexp::List(mut root) = wire else { panic!() };
+    let Sexp::List(ref mut payload) = root[4] else {
+        panic!()
+    };
+    let Sexp::List(ref mut catch) = payload[3] else {
+        panic!()
+    };
+    catch[3] = encode_u64(types.type_count() as u64);
+    assert!(decode_hir_expression(&Sexp::List(root), &mut i, &types).is_err());
+}
+
+#[test]
+fn expression_codec_for_family() {
+    let mut i = Interner::new();
+    let x = i.intern("x");
+    let y = i.intern("y");
+    let def = |n| DefId(USER_DEF_ID_BASE + n);
+    let value = || expr(12, HirExpressionKind::Literal(HirLiteral::Int(2)));
+    let body = || block(vec![stmt(13, HirStatementKind::Continue)], None);
+    let guard = || {
+        Some(HirLoopGuard {
+            polarity: HirLoopGuardPolarity::Until,
+            cond: Box::new(expr(
+                14,
+                HirExpressionKind::Literal(HirLiteral::Bool(false)),
+            )),
+        })
+    };
+    let types = TypeTable::new();
+    let cases = vec![
+        expr(
+            1,
+            HirExpressionKind::For {
+                mode: HirForMode::Ref,
+                coordinates: vec![(def(1), x)],
+                filum: Some(HirFilum {
+                    mode: HirFilumMode::Group,
+                    domain: 44,
+                }),
+                binding: def(2),
+                binding_name: y,
+                binding_ty: None,
+                iter: Box::new(value()),
+                guard_prelude_len: 1,
+                guard: guard(),
+                filter: Some(Box::new(value())),
+                body: body(),
+                mutable: true,
+            },
+        ),
+        expr(
+            2,
+            HirExpressionKind::ForLockstep {
+                sources: vec![value(), value()],
+                coordinates: vec![(def(1), x)],
+                bindings: vec![(def(2), y), (def(3), x)],
+                guard_prelude_len: 0,
+                guard: guard(),
+                filter: None,
+                body: body(),
+                mutable: false,
+            },
+        ),
+        expr(
+            3,
+            HirExpressionKind::ForRange {
+                ranges: vec![value(), value()],
+                bindings: vec![(def(2), x), (def(3), y)],
+                body: body(),
+                mutable: true,
+            },
+        ),
+    ];
+    for e in cases {
+        let wire = encode_hir_expression(&e, &i).unwrap();
+        assert_eq!(decode_hir_expression(&wire, &mut i, &types).unwrap(), e);
+        let mut other = Interner::new();
+        other.intern("other");
+        let remapped = decode_hir_expression(&wire, &mut other, &types).unwrap();
+        assert_eq!(encode_hir_expression(&remapped, &other).unwrap(), wire);
+    }
+    let invalid = expr(
+        1,
+        HirExpressionKind::For {
+            mode: HirForMode::From,
+            coordinates: vec![],
+            filum: None,
+            binding: def(1),
+            binding_name: x,
+            binding_ty: Some(TypeId(types.type_count() as u32)),
+            iter: Box::new(value()),
+            guard_prelude_len: 0,
+            guard: None,
+            filter: None,
+            body: body(),
+            mutable: false,
+        },
+    );
+    let wire = encode_hir_expression(&invalid, &i).unwrap();
+    assert!(decode_hir_expression(&wire, &mut i, &types).is_err());
+}
+
+#[test]
+fn expression_codec_error_boundaries() {
+    let mut i = Interner::new();
+    let name = i.intern("err");
+    let types = TypeTable::new();
+    let span = Span { start: 2, end: 3 };
+    let catch = HirCatch {
+        binding_def_id: DefId(USER_DEF_ID_BASE + 1),
+        binding_name: name,
+        binding_ty: None,
+        body: block(vec![stmt(3, HirStatementKind::Pass)], None),
+        span,
+    };
+    let cases = vec![
+        expr(
+            1,
+            HirExpressionKind::Handled {
+                body: block(vec![], None),
+                catch: Box::new(catch),
+            },
+        ),
+        expr(2, HirExpressionKind::Trap(Box::new(block(vec![], None)))),
+        expr(
+            3,
+            HirExpressionKind::CallDefault {
+                body: Box::new(block(vec![], None)),
+                default: Box::new(expr(4, HirExpressionKind::Empty)),
+                err_ty: None,
+            },
+        ),
+    ];
+    for e in cases {
+        let wire = encode_hir_expression(&e, &i).unwrap();
+        assert_eq!(decode_hir_expression(&wire, &mut i, &types).unwrap(), e);
+    }
+    let e = expr(
+        1,
+        HirExpressionKind::CallDefault {
+            body: Box::new(block(vec![], None)),
+            default: Box::new(expr(2, HirExpressionKind::Empty)),
+            err_ty: Some(TypeId(types.type_count() as u32)),
+        },
+    );
+    assert!(
+        decode_hir_expression(&encode_hir_expression(&e, &i).unwrap(), &mut i, &types).is_err()
+    );
+}
+
+#[test]
+fn expression_codec_policy_and_ranges() {
+    let mut i = Interner::new();
+    let param = i.intern("policy");
+    let member = i.intern("fast");
+    let span = Span { start: 1, end: 2 };
+    let value = || expr(3, HirExpressionKind::Literal(HirLiteral::Int(9)));
+    let range = expr(
+        2,
+        HirExpressionKind::Range {
+            start: Box::new(value()),
+            end: Box::new(value()),
+            step: Some(Box::new(value())),
+            implied_start: true,
+            kind: HirRangeKind::Inclusive,
+        },
+    );
+    let policy = expr(
+        1,
+        HirExpressionKind::PolicyDispatch {
+            param,
+            param_span: span,
+            exhaustive: false,
+            arms: vec![HirPolicyDispatchArm {
+                pattern: HirPolicyPattern::Or(vec![
+                    HirPolicyPattern::Member(member),
+                    HirPolicyPattern::Wildcard,
+                ]),
+                is_default: false,
+                body: expr(
+                    4,
+                    HirExpressionKind::Block(block(
+                        vec![stmt(5, HirStatementKind::Expr(range))],
+                        Some(expr(
+                            6,
+                            HirExpressionKind::PolicyTest {
+                                param,
+                                member,
+                                negated: true,
+                                member_span: span,
+                            },
+                        )),
+                    )),
+                ),
+                span,
+            }],
+        },
+    );
+    let types = TypeTable::new();
+    let wire = encode_hir_expression(&policy, &i).unwrap();
+    assert_eq!(
+        decode_hir_expression(&wire, &mut i, &types).unwrap(),
+        policy
+    );
+    let mut other = Interner::new();
+    other.intern("other");
+    let remapped = decode_hir_expression(&wire, &mut other, &types).unwrap();
+    assert_eq!(encode_hir_expression(&remapped, &other).unwrap(), wire);
+    let access = expr(
+        10,
+        HirExpressionKind::Assign(
+            Box::new(expr(
+                11,
+                HirExpressionKind::Field(
+                    Box::new(expr(
+                        12,
+                        HirExpressionKind::Index(Box::new(value()), Box::new(value())),
+                    )),
+                    member,
+                ),
+            )),
+            Box::new(value()),
+        ),
+    );
+    assert_eq!(
+        decode_hir_expression(&encode_hir_expression(&access, &i).unwrap(), &mut i, &types)
+            .unwrap(),
+        access
+    );
+}
+
+#[test]
+fn expression_codec_closure_parameter_scope() {
+    let mut i = Interner::new();
+    let name = i.intern("argument");
+    let types = TypeTable::new();
+    let span = Span { start: 1, end: 2 };
+    let def = DefId(USER_DEF_ID_BASE + 1);
+    let param = HirParam {
+        def_id: def,
+        name,
+        ty: TypeId(0),
+        mode: HirParamMode::Mut,
+        optional: true,
+        sponte: false,
+        default: Some(expr(2, HirExpressionKind::Literal(HirLiteral::Int(4)))),
+        span,
+    };
+    let closure = expr(
+        1,
+        HirExpressionKind::Closure(
+            vec![param],
+            Some(TypeId(0)),
+            None,
+            Box::new(expr(
+                3,
+                HirExpressionKind::Block(block(
+                    vec![],
+                    Some(expr(4, HirExpressionKind::Path(def))),
+                )),
+            )),
+        ),
+    );
+    let wire = encode_hir_expression(&closure, &i).unwrap();
+    assert_eq!(
+        decode_hir_expression(&wire, &mut i, &types).unwrap(),
+        closure
+    );
+    let mut other = Interner::new();
+    other.intern("other");
+    let decoded = decode_hir_expression(&wire, &mut other, &types).unwrap();
+    assert_eq!(encode_hir_expression(&decoded, &other).unwrap(), wire);
+    let Sexp::List(mut root) = wire else { panic!() };
+    let Sexp::List(ref mut closure) = root[4] else {
+        panic!()
+    };
+    let Sexp::List(ref mut params) = closure[1] else {
+        panic!()
+    };
+    let Sexp::List(ref mut param) = params[1] else {
+        panic!()
+    };
+    param[3] = encode_u64(types.type_count() as u64);
+    assert!(matches!(
+        decode_hir_expression(&Sexp::List(root), &mut i, &types),
+        Err(HirArtifactError::MalformedSnapshot { kind: "sexp", .. })
+    ));
+}
+
+#[test]
+fn expression_codec_call_arguments() {
+    let mut i = Interner::new();
+    let name = i.intern("value");
+    let types = TypeTable::new();
+    let def = DefId(USER_DEF_ID_BASE + 1);
+    let span = Span { start: 1, end: 2 };
+    let argument = HirCallArg {
+        name: Some(name),
+        spread: true,
+        marker: Some(HirArgMarker::Copy),
+        expr: expr(
+            3,
+            HirExpressionKind::Block(block(vec![stmt(4, HirStatementKind::Pass)], None)),
+        ),
+        span,
+    };
+    let target = || Box::new(expr(2, HirExpressionKind::Path(def)));
+    let cases = vec![
+        expr(
+            1,
+            HirExpressionKind::Call(target(), vec![TypeId(0)], vec![argument.clone()], Some(def)),
+        ),
+        expr(
+            5,
+            HirExpressionKind::MethodCall(target(), name, vec![], vec![argument], None),
+        ),
+    ];
+    for e in cases {
+        let wire = encode_hir_expression(&e, &i).unwrap();
+        assert_eq!(decode_hir_expression(&wire, &mut i, &types).unwrap(), e);
+        let mut other = Interner::new();
+        other.intern("other");
+        let remapped = decode_hir_expression(&wire, &mut other, &types).unwrap();
+        assert_eq!(encode_hir_expression(&remapped, &other).unwrap(), wire);
+    }
+    let invalid = expr(
+        1,
+        HirExpressionKind::Call(
+            target(),
+            vec![TypeId(types.type_count() as u32)],
+            vec![],
+            None,
+        ),
+    );
+    let wire = encode_hir_expression(&invalid, &i).unwrap();
+    assert!(matches!(
+        decode_hir_expression(&wire, &mut i, &types),
+        Err(HirArtifactError::MalformedSnapshot { kind: "sexp", .. })
+    ));
+}
+
+#[test]
+fn expression_codec_sort_and_carried_reductions() {
+    let mut i = Interner::new();
+    let name = i.intern("item");
+    let policy = i.intern("order");
+    let types = TypeTable::new();
+    let binding = (DefId(USER_DEF_ID_BASE + 1), name);
+    let value = || expr(2, HirExpressionKind::Literal(HirLiteral::Int(1)));
+    let sort = expr(
+        3,
+        HirExpressionKind::Sort {
+            direction: HirSortDirection::Param(policy),
+            source_mode: HirSortSource::Keys,
+            source: Box::new(value()),
+            binding: Some(binding),
+            body: Some(block(
+                vec![stmt(4, HirStatementKind::Pass)],
+                Some(expr(5, HirExpressionKind::Path(binding.0))),
+            )),
+            mutable: true,
+        },
+    );
+    let cases = vec![
+        sort.clone(),
+        expr(
+            6,
+            HirExpressionKind::CarriedReduction {
+                init: Box::new(value()),
+                carry: binding,
+                walk: Box::new(sort.clone()),
+            },
+        ),
+        expr(
+            7,
+            HirExpressionKind::CarriedReduce {
+                init: Box::new(value()),
+                carry: binding,
+                state_ty: Some(TypeId(0)),
+                levels: 2,
+                nest: Box::new(sort),
+            },
+        ),
+    ];
+    for e in cases {
+        let wire = encode_hir_expression(&e, &i).unwrap();
+        assert_eq!(decode_hir_expression(&wire, &mut i, &types).unwrap(), e);
+        let mut other = Interner::new();
+        other.intern("other");
+        let decoded = decode_hir_expression(&wire, &mut other, &types).unwrap();
+        assert_eq!(encode_hir_expression(&decoded, &other).unwrap(), wire);
+    }
+    let e = expr(
+        1,
+        HirExpressionKind::CarriedReduce {
+            init: Box::new(value()),
+            carry: binding,
+            state_ty: Some(TypeId(types.type_count() as u32)),
+            levels: 1,
+            nest: Box::new(value()),
+        },
+    );
+    assert!(matches!(
+        decode_hir_expression(&encode_hir_expression(&e, &i).unwrap(), &mut i, &types),
+        Err(HirArtifactError::MalformedSnapshot { kind: "sexp", .. })
+    ));
+}
+
+#[test]
+fn expression_codec_effect_operands() {
+    let mut i = Interner::new();
+    let types = TypeTable::new();
+    let path = i.intern("file");
+    let child = || {
+        Box::new(expr(
+            2,
+            HirExpressionKind::Block(block(vec![stmt(3, HirStatementKind::Pass)], None)),
+        ))
+    };
+    let values = vec![
+        HirExpressionKind::Comptime(child()),
+        HirExpressionKind::Panic(child()),
+        HirExpressionKind::Throw(child()),
+        HirExpressionKind::LegacySuspend(child()),
+        HirExpressionKind::ReturnAwait(child()),
+        HirExpressionKind::Await(child()),
+        HirExpressionKind::Yield(child()),
+        HirExpressionKind::Deref(child()),
+        HirExpressionKind::ReadLine(true),
+        HirExpressionKind::ReadLine(false),
+        HirExpressionKind::Embed(path),
+    ];
+    for kind in values {
+        let e = expr(1, kind);
+        let wire = encode_hir_expression(&e, &i).unwrap();
+        assert_eq!(decode_hir_expression(&wire, &mut i, &types).unwrap(), e);
+    }
+}
+
+#[test]
+fn expression_codec_rejects_local_type_inside_guard_block() {
+    let mut i = Interner::new();
+    let name = i.intern("local");
+    let types = TypeTable::new();
+    let span = Span { start: 1, end: 2 };
+    let local = HirLocal {
+        def_id: DefId(USER_DEF_ID_BASE + 1),
+        name,
+        ty: Some(TypeId(types.type_count() as u32)),
+        init: None,
+        mutable: false,
+        is_await: false,
+        runtime_provided: false,
+        await_store: None,
+        size: HirLocalSize::None,
+    };
+    let guard = HirGuard {
+        clauses: vec![HirGuardClause {
+            cond: expr(2, HirExpressionKind::Literal(HirLiteral::Bool(true))),
+            body: block(vec![stmt(3, HirStatementKind::Local(local))], None),
+            span,
+        }],
+    };
+    let e = expr(
+        1,
+        HirExpressionKind::Block(block(vec![stmt(4, HirStatementKind::Guard(guard))], None)),
+    );
+    let wire = encode_hir_expression(&e, &i).unwrap();
+    assert!(
+        matches!(decode_hir_expression(&wire, &mut i, &types), Err(HirArtifactError::MalformedSnapshot { kind: "sexp", detail }) if detail == "local type outside table")
+    );
+}

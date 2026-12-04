@@ -1,0 +1,355 @@
+//! Recursive expression envelopes and executable block integration.
+use super::hir_expr_ops::*;
+use super::*;
+use radix_hir::{HirExpression, HirExpressionKind as K, HirId};
+use radix_types::TypeTable;
+
+/// Encode the supported executable expression forms.
+///
+/// # Errors
+/// Rejects unsupported expressions and invalid nested identities.
+pub fn encode_hir_expression(v: &HirExpression, i: &Interner) -> Result<Sexp, HirArtifactError> {
+    let block = |b: &_| encode_hir_block(b, i, &|x| encode_hir_expression(x, i));
+    let kind = match &v.kind {
+        K::Literal(l) => node("literal", [encode_hir_literal(l, i)]),
+        K::Path(d) => node("path", [encode_def_id(*d)?]),
+        K::Empty => node("empty", []),
+        K::Binary(op, l, r) => node(
+            "binary",
+            [
+                encode_binary(*op),
+                encode_hir_expression(l, i)?,
+                encode_hir_expression(r, i)?,
+            ],
+        ),
+        K::Unary(op, x) => node("unary", [encode_unary(*op), encode_hir_expression(x, i)?]),
+        K::Block(b) => node("block-expr", [block(b)?]),
+        K::Loop(b) => node("loop", [block(b)?]),
+        K::While(c, b) => node("while", [encode_hir_expression(c, i)?, block(b)?]),
+        K::If {
+            cond,
+            then_block,
+            then_catch,
+            else_block,
+        } => node(
+            "if",
+            [
+                encode_hir_expression(cond, i)?,
+                block(then_block)?,
+                then_catch
+                    .as_ref()
+                    .map_or(Ok(Sexp::Nil), |c| super::hir_expr_scope::encode_catch(c, i))?,
+                else_block.as_ref().map_or(Ok(Sexp::Nil), block)?,
+            ],
+        ),
+        K::Call(callee, types, args, err) => {
+            let [types, args, err] = super::hir_expr_call::encode_call_args(types, args, *err, i)?;
+            node(
+                "call",
+                [encode_hir_expression(callee, i)?, types, args, err],
+            )
+        }
+        K::MethodCall(receiver, name, types, args, err) => {
+            let [types, args, err] = super::hir_expr_call::encode_call_args(types, args, *err, i)?;
+            node(
+                "method-call",
+                [
+                    encode_hir_expression(receiver, i)?,
+                    encode_symbol(*name, i),
+                    types,
+                    args,
+                    err,
+                ],
+            )
+        }
+        K::Comptime(x) => node("compile-time", [encode_hir_expression(x, i)?]),
+        K::Panic(x) => node("panic", [encode_hir_expression(x, i)?]),
+        K::Throw(x) => node("throw", [encode_hir_expression(x, i)?]),
+        K::LegacySuspend(x) => node("legacy-suspend", [encode_hir_expression(x, i)?]),
+        K::ReturnAwait(x) => node("return-await", [encode_hir_expression(x, i)?]),
+        K::Await(x) => node("await", [encode_hir_expression(x, i)?]),
+        K::Yield(x) => node("yield", [encode_hir_expression(x, i)?]),
+        K::Deref(x) => node("deref", [encode_hir_expression(x, i)?]),
+        K::ReadLine(line) => node("read-line", [Sexp::Bool(*line)]),
+        K::Embed(path) => node("embed", [encode_symbol(*path, i)]),
+        K::Range {
+            start,
+            end,
+            step,
+            implied_start,
+            kind,
+        } => node(
+            "range",
+            [
+                encode_hir_expression(start, i)?,
+                encode_hir_expression(end, i)?,
+                step.as_ref()
+                    .map_or(Ok(Sexp::Nil), |e| encode_hir_expression(e, i))?,
+                Sexp::Bool(*implied_start),
+                Sexp::Symbol(
+                    match kind {
+                        radix_hir::HirRangeKind::Inclusive => "inclusive",
+                        radix_hir::HirRangeKind::Exclusive => "exclusive",
+                    }
+                    .into(),
+                ),
+            ],
+        ),
+        K::Assign(a, b) => node(
+            "assign",
+            [encode_hir_expression(a, i)?, encode_hir_expression(b, i)?],
+        ),
+        K::Index(a, b) => node(
+            "index",
+            [encode_hir_expression(a, i)?, encode_hir_expression(b, i)?],
+        ),
+        K::Field(a, field) => node(
+            "field",
+            [encode_hir_expression(a, i)?, encode_symbol(*field, i)],
+        ),
+        K::PolicyDispatch {
+            param,
+            param_span,
+            arms,
+            exhaustive,
+        } => super::hir_expr_match::encode_policy(*param, *param_span, arms, *exhaustive, i)?,
+        K::PolicyTest {
+            param,
+            member,
+            negated,
+            member_span,
+        } => node(
+            "policy-test",
+            [
+                encode_symbol(*param, i),
+                encode_symbol(*member, i),
+                Sexp::Bool(*negated),
+                encode_span(*member_span),
+            ],
+        ),
+        K::CarriedReduction { .. } | K::CarriedReduce { .. } | K::Sort { .. } => {
+            super::hir_expr_reduce::encode_reduce(&v.kind, i)?
+        }
+        K::For { .. } | K::ForLockstep { .. } | K::ForRange { .. } => {
+            super::hir_expr_loop::encode_loop(&v.kind, i)?
+        }
+        K::Closure(params, ret, err, body) => {
+            super::hir_expr_scope::encode_closure(params, *ret, *err, body, i)?
+        }
+        K::Handled { body, catch } => node(
+            "handled",
+            [block(body)?, super::hir_expr_scope::encode_catch(catch, i)?],
+        ),
+        K::Trap(body) => node("trap", [block(body)?]),
+        K::CallDefault {
+            body,
+            default,
+            err_ty,
+        } => node(
+            "call-default",
+            [
+                block(body)?,
+                encode_hir_expression(default, i)?,
+                err_ty.map_or(Sexp::Nil, |t| encode_u64(t.0.into())),
+            ],
+        ),
+        K::Match {
+            scrutinees,
+            arms,
+            exhaustive,
+        } => super::hir_expr_match::encode_match(scrutinees, arms, *exhaustive, i)?,
+        K::Gradient { .. }
+        | K::OptionalChain(..)
+        | K::NonNull(..)
+        | K::ForFields { .. }
+        | K::Marked { .. }
+        | K::ConversionAssign { .. }
+        | K::Array(..)
+        | K::Struct(..)
+        | K::Tuple(..)
+        | K::Output(..)
+        | K::FormatCall(..)
+        | K::Assert(..)
+        | K::Ascribe { .. }
+        | K::Conversion { .. }
+        | K::Widen { .. }
+        | K::Route { .. }
+        | K::Ref(..)
+        | K::TypeCheck { .. }
+        | K::CopyInto { .. }
+        | K::SinkInto { .. }
+        | K::Format { .. }
+        | K::Error
+        | K::Reduction { .. }
+        | K::Scan { .. }
+        | K::ShapedCompare(..) => return Err(invalid("unsupported expression kind")),
+    };
+    Ok(node(
+        "expression",
+        [
+            encode_u64(v.id.0.into()),
+            encode_span(v.span),
+            v.ty.map_or(Sexp::Nil, |t| encode_u64(t.0.into())),
+            kind,
+        ],
+    ))
+}
+
+/// Decode supported expressions against the destination type and symbol tables.
+///
+/// # Errors
+/// Rejects malformed nested forms and out-of-table types.
+pub fn decode_hir_expression(
+    v: &Sexp,
+    i: &mut Interner,
+    types: &TypeTable,
+) -> Result<HirExpression, HirArtifactError> {
+    let a = children(v, "expression", 4)?;
+    let ty = if matches!(a[2], Sexp::Nil) {
+        None
+    } else {
+        let ty = TypeId(index_number(&a[2])?);
+        if ty.0 as usize >= types.type_count() {
+            return Err(invalid("expression type outside table"));
+        }
+        Some(ty)
+    };
+    let decode_block = |v: &Sexp, i: &mut Interner| {
+        super::hir_body::decode_typed_block(v, i, &|v, i| decode_hir_expression(v, i, types), types)
+    };
+    let kind = match index_tag(&a[3])? {
+        ("literal", [v]) => K::Literal(decode_hir_literal(v, i)?),
+        ("path", [v]) => K::Path(decode_def_id(v)?),
+        ("empty", []) => K::Empty,
+        ("binary", [op, l, r]) => K::Binary(
+            decode_binary(op)?,
+            Box::new(decode_hir_expression(l, i, types)?),
+            Box::new(decode_hir_expression(r, i, types)?),
+        ),
+        ("unary", [op, x]) => K::Unary(
+            decode_unary(op)?,
+            Box::new(decode_hir_expression(x, i, types)?),
+        ),
+        ("block-expr", [v]) => K::Block(decode_block(v, i)?),
+        ("loop", [v]) => K::Loop(decode_block(v, i)?),
+        ("while", [c, b]) => K::While(
+            Box::new(decode_hir_expression(c, i, types)?),
+            decode_block(b, i)?,
+        ),
+        ("if", [c, t, catch, e]) => K::If {
+            cond: Box::new(decode_hir_expression(c, i, types)?),
+            then_block: decode_block(t, i)?,
+            then_catch: if matches!(catch, Sexp::Nil) {
+                None
+            } else {
+                Some(Box::new(super::hir_expr_scope::decode_catch(
+                    catch, i, types,
+                )?))
+            },
+            else_block: if matches!(e, Sexp::Nil) {
+                None
+            } else {
+                Some(decode_block(e, i)?)
+            },
+        },
+        ("call", [callee, ts, args, err]) => {
+            let callee = Box::new(decode_hir_expression(callee, i, types)?);
+            let (ts, args, err) = super::hir_expr_call::decode_call_args(ts, args, err, i, types)?;
+            K::Call(callee, ts, args, err)
+        }
+        ("method-call", [receiver, name, ts, args, err]) => {
+            let receiver = Box::new(decode_hir_expression(receiver, i, types)?);
+            let name = decode_symbol(name, i)?;
+            let (ts, args, err) = super::hir_expr_call::decode_call_args(ts, args, err, i, types)?;
+            K::MethodCall(receiver, name, ts, args, err)
+        }
+        ("compile-time", [x]) => K::Comptime(Box::new(decode_hir_expression(x, i, types)?)),
+        ("panic", [x]) => K::Panic(Box::new(decode_hir_expression(x, i, types)?)),
+        ("throw", [x]) => K::Throw(Box::new(decode_hir_expression(x, i, types)?)),
+        ("legacy-suspend", [x]) => K::LegacySuspend(Box::new(decode_hir_expression(x, i, types)?)),
+        ("return-await", [x]) => K::ReturnAwait(Box::new(decode_hir_expression(x, i, types)?)),
+        ("await", [x]) => K::Await(Box::new(decode_hir_expression(x, i, types)?)),
+        ("yield", [x]) => K::Yield(Box::new(decode_hir_expression(x, i, types)?)),
+        ("deref", [x]) => K::Deref(Box::new(decode_hir_expression(x, i, types)?)),
+        ("read-line", [Sexp::Bool(line)]) => K::ReadLine(*line),
+        ("embed", [path]) => K::Embed(decode_symbol(path, i)?),
+        ("range", [start, end, step, Sexp::Bool(implied_start), kind]) => K::Range {
+            start: Box::new(decode_hir_expression(start, i, types)?),
+            end: Box::new(decode_hir_expression(end, i, types)?),
+            step: if matches!(step, Sexp::Nil) {
+                None
+            } else {
+                Some(Box::new(decode_hir_expression(step, i, types)?))
+            },
+            implied_start: *implied_start,
+            kind: match kind {
+                Sexp::Symbol(s) if s == "inclusive" => radix_hir::HirRangeKind::Inclusive,
+                Sexp::Symbol(s) if s == "exclusive" => radix_hir::HirRangeKind::Exclusive,
+                _ => return Err(invalid("unknown range kind")),
+            },
+        },
+        ("assign", [a, b]) => K::Assign(
+            Box::new(decode_hir_expression(a, i, types)?),
+            Box::new(decode_hir_expression(b, i, types)?),
+        ),
+        ("index", [a, b]) => K::Index(
+            Box::new(decode_hir_expression(a, i, types)?),
+            Box::new(decode_hir_expression(b, i, types)?),
+        ),
+        ("field", [a, field]) => K::Field(
+            Box::new(decode_hir_expression(a, i, types)?),
+            decode_symbol(field, i)?,
+        ),
+        ("policy-dispatch", args) => super::hir_expr_match::decode_policy(args, i, types)?,
+        ("policy-test", [param, member, Sexp::Bool(negated), span]) => K::PolicyTest {
+            param: decode_symbol(param, i)?,
+            member: decode_symbol(member, i)?,
+            negated: *negated,
+            member_span: decode_span(span)?,
+        },
+        (tag @ ("carried-reduction" | "carried-reduce" | "sort"), args) => {
+            super::hir_expr_reduce::decode_reduce(tag, args, i, types)?
+        }
+        (tag @ ("for" | "for-lockstep" | "for-range"), args) => {
+            super::hir_expr_loop::decode_loop(tag, args, i, types)?
+        }
+        ("closure", args) => super::hir_expr_scope::decode_closure(args, i, types)?,
+        ("handled", [body, catch]) => K::Handled {
+            body: decode_block(body, i)?,
+            catch: Box::new(super::hir_expr_scope::decode_catch(catch, i, types)?),
+        },
+        ("trap", [body]) => K::Trap(Box::new(decode_block(body, i)?)),
+        ("call-default", [body, default, err]) => {
+            let err_ty = if matches!(err, Sexp::Nil) {
+                None
+            } else {
+                let ty = TypeId(index_number(err)?);
+                if ty.0 as usize >= types.type_count() {
+                    return Err(invalid("error type outside table"));
+                }
+                Some(ty)
+            };
+            K::CallDefault {
+                body: Box::new(decode_block(body, i)?),
+                default: Box::new(decode_hir_expression(default, i, types)?),
+                err_ty,
+            }
+        }
+        ("match", args) => {
+            let (scrutinees, arms, exhaustive) =
+                super::hir_expr_match::decode_match(args, i, types)?;
+            K::Match {
+                scrutinees,
+                arms,
+                exhaustive,
+            }
+        }
+        _ => return Err(invalid("unknown expression or arity")),
+    };
+    Ok(HirExpression {
+        id: HirId(index_number(&a[0])?),
+        span: decode_span(&a[1])?,
+        ty,
+        kind,
+    })
+}

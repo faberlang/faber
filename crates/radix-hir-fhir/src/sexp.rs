@@ -707,3 +707,15 @@ pub use hir_body::{decode_hir_block, encode_hir_block};
 #[cfg(test)]
 #[path = "sexp_body_test.rs"]
 mod body_test;
+
+mod hir_expr;
+mod hir_expr_call;
+mod hir_expr_loop;
+mod hir_expr_match;
+mod hir_expr_ops;
+mod hir_expr_reduce;
+mod hir_expr_scope;
+pub use hir_expr::{decode_hir_expression, encode_hir_expression};
+#[cfg(test)]
+#[path = "sexp_expr_test.rs"]
+mod expr_test;
