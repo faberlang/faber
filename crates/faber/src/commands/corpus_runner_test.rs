@@ -1251,6 +1251,35 @@ fn behavior_suite_headers_load_for_clif_jit() {
     }
 }
 
+/// The bounded copy-with-changes independence case is the after-merge verification target of the
+/// ruled explicit-value family, and its check names the behavior suite root with a `--filter`
+/// substring: the `bounded-value` group directory is not a suite root, so pointing `--filter` at
+/// it is a usage refusal. The substring must resolve to exactly that one case, so the check
+/// never widens onto a neighbouring case id.
+#[test]
+fn the_bounded_copy_with_changes_independence_filter_selects_one_behavior_case() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/behavior");
+    let suite = super::load_suite(&root, "clif-jit")
+        .unwrap_or_else(|error| panic!("behavior suite: {error}"));
+    let selectors = super::selection::Selectors {
+        filter: Some("copy-with-changes-independence".to_owned()),
+        ..Default::default()
+    };
+    let selected = super::selection::select(suite.cases, suite.domains.as_ref(), &selectors)
+        .unwrap_or_else(|error| match error {
+            super::selection::SelectionError::Usage(reason)
+            | super::selection::SelectionError::Empty(reason) => {
+                panic!("copy-with-changes-independence selection: {reason}")
+            }
+        });
+    let ids: Vec<&str> = selected.iter().map(|case| case.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        ["bounded-value/copy-with-changes-independence/main.fab"],
+        "the filter substring must select exactly the independence case"
+    );
+}
+
 #[test]
 fn the_legacy_header_pair_carries_a_case_table_too() {
     let source = "+++\n[case]\nargs = [\"payload\"]\n+++\nmain {}\n";
