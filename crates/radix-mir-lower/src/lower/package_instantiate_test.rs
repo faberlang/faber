@@ -474,3 +474,252 @@ fn check_imported_map_policy_helper(forwarded: bool) {
         assert_eq!(operation, expected, "{word} helper selects its policy operation");
     }
 }
+
+/// Exported generic bodies keep function-local seeds, while host templates stay unchanged.
+#[test]
+fn exported_device_generic_templates_carry_narrow_stores() {
+    use radix_hir::LibraryRegistry;
+    use radix_runtime_contract::display_tokens::DisplayTokens;
+    use radix_semantic::locale::{LocalePack, workspace_locale_pack_path};
+    use radix_semantic::{
+        FunctionFactTable, PassConfig, QualifiedIdentityTable, ResolvedUseIndex, capability::FunctionProvenanceTable,
+    };
+    use radix_target::Target;
+    let case = include_str!("../../../../corpus/behavior/kernel-carrier/imported-generic-device/math.fab");
+    let source = format!(
+        "{}\nmain {{ let ti32[4] a ← ti32[4] {{}}\n print scaled(a, 6)\n print safe(a, 7) }}",
+        case.split_once("+++ faber\n").unwrap().1
+    );
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).expect("load English locale pack");
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(&source, &pack));
+    assert!(parsed.errors.is_empty(), "source parse failed: {:?}", parsed.errors);
+    let program = parsed.program.as_ref().expect("parsed source");
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(program, &config, &mut parsed.interner);
+    assert!(analysis.success(), "semantic analysis failed: {:?}", analysis.diagnostics);
+    let hir = analysis.hir.as_ref().expect("analyzed HIR");
+    let libraries = LibraryRegistry::default();
+    let function_facts = FunctionFactTable::default();
+    let resolved_uses = ResolvedUseIndex::default();
+    let qualified_identities = QualifiedIdentityTable::default();
+    let provenance = FunctionProvenanceTable::default();
+    let display_tokens = DisplayTokens::latin();
+    let view = AnalyzedModuleApplicationView {
+        stamp: radix_semantic::analyzed_application::AnalysisStamp::from_persisted(1),
+        hir,
+        types: &analysis.types,
+        shape_obligations: &analysis.shape_obligations,
+        kernel_requirements: &analysis.kernel_requirements,
+        kernel_eligibility: &analysis.kernel_eligibility,
+        tensor_edge_policies: &analysis.tensor_edge_policies,
+        resolver: &analysis.resolver,
+        annotation_contracts: &analysis.annotation_contracts,
+        libraries: &libraries,
+        function_facts: &function_facts,
+        resolved_uses: &resolved_uses,
+        qualified_identities: &qualified_identities,
+        package_import_identities: None,
+        provenance: &provenance,
+        radix_lanes: &analysis.radix_lanes,
+        gpu_builtins: &analysis.gpu_builtins,
+        cli_program: None,
+        display_tokens: &display_tokens,
+        interner: &parsed.interner,
+    };
+    let device = lower_analyzed_unit(view, MirLoweringOptions::default()).expect("device lowering");
+    let host = lower_analyzed_unit(
+        view,
+        MirLoweringOptions { kernel_lowering: KernelLowering::Host, ..Default::default() },
+    )
+    .expect("host lowering");
+    let check = |lowered: &LoweredMirUnit<'_>, name: &str| {
+        let function = lowered
+            .generic_templates
+            .iter()
+            .find(|f| f.name.is_some_and(|n| lowered.interner.resolve(n) == name))
+            .expect("generic template");
+        let statements = function
+            .blocks
+            .iter()
+            .flat_map(|b| &b.statements)
+            .collect::<Vec<_>>();
+        let wide = statements.iter().any(|s| matches!(&s.kind, MirStatementKind::Assign { value, .. }
+            if matches!(value.kind, MirValueKind::Binary { op: MirBinOp::Mul, .. })
+            && matches!(lowered.validated.validation().types.get(value.ty.semantic_id()), Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::I64))));
+        let checked = statements.iter().any(|s| matches!(&s.kind, MirStatementKind::RuntimeCall { call, .. }
+            if matches!(&call.intrinsic, radix_mir::MirIntrinsic::Convert(c) if c.store.is_some()
+                && matches!(lowered.validated.validation().types.get(c.source_ty.semantic_id()), Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::I64)))));
+        (wide, checked)
+    };
+    let scaled = device
+        .generic_templates
+        .iter()
+        .find(|f| {
+            f.name
+                .is_some_and(|n| device.interner.resolve(n) == "scaled")
+        })
+        .unwrap();
+    let statements = scaled
+        .blocks
+        .iter()
+        .flat_map(|b| &b.statements)
+        .collect::<Vec<_>>();
+    let product = statements
+        .iter()
+        .find_map(|s| match &s.kind {
+            MirStatementKind::Assign { place: MirPlace { base: MirPlaceBase::Temp(temp), projections }, value }
+                if projections.is_empty() && matches!(value.kind, MirValueKind::Binary { op: MirBinOp::Mul, .. }) =>
+            {
+                Some(*temp)
+            }
+            _ => None,
+        })
+        .expect("product temporary");
+    let copied = statements
+        .iter()
+        .find_map(|s| match &s.kind {
+            MirStatementKind::Assign { place: MirPlace { base: MirPlaceBase::Temp(temp), projections }, value }
+                if projections.is_empty()
+                    && matches!(value.kind, MirValueKind::Operand(MirOperand::Temp(id)) if id == product) =>
+            {
+                Some(*temp)
+            }
+            _ => None,
+        })
+        .expect("wide product copy");
+    assert!(statements.iter().any(|s| matches!(&s.kind, MirStatementKind::RuntimeCall { call, .. }
+        if call.args == [MirOperand::Temp(copied)] && matches!(&call.intrinsic, radix_mir::MirIntrinsic::Convert(c)
+            if c.store.is_some() && matches!(device.validated.validation().types.get(c.target_ty.semantic_id()), Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::I32))))));
+    assert_eq!(check(&device, "scaled"), (true, true));
+    assert_eq!(check(&host, "scaled"), (false, false));
+    assert_eq!(check(&device, "safe"), (false, false));
+    let safe = device
+        .generic_templates
+        .iter()
+        .find(|f| f.name.is_some_and(|n| device.interner.resolve(n) == "safe"))
+        .unwrap();
+    assert!(safe.blocks.iter().flat_map(|b| &b.statements).any(|s| matches!(&s.kind,
+        MirStatementKind::Assign { value, .. } if matches!(value.kind, MirValueKind::Binary { op: MirBinOp::Add, .. })
+        && matches!(device.validated.validation().types.get(value.ty.semantic_id()), Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::I32)))));
+    let binary_id = |function: &MirFunction| {
+        function
+            .blocks
+            .iter()
+            .flat_map(|b| &b.statements)
+            .find_map(|s| match &s.kind {
+                MirStatementKind::Assign { value, .. } if matches!(value.kind, MirValueKind::Binary { .. }) => {
+                    Some(value.id)
+                }
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert_ne!(scaled.id, safe.id);
+    assert_eq!(binary_id(scaled), binary_id(safe), "value IDs are function-local");
+
+    // Model the definition calls emitted by a downstream package, then inspect the
+    // actual package-created instances rather than just the exported templates.
+    let templates = device.generic_templates.clone();
+    let params = device.generic_params.clone();
+    let interner = device.interner.clone();
+    let (mut program, context) = device.validated.into_parts();
+    let mut types = TypeTable::from_snapshot(context.types.snapshot()).unwrap();
+    // Replace unit-local instances with the definition calls a package importer emits.
+    let local_instances: HashMap<_, _> = program
+        .functions
+        .iter()
+        .filter_map(|f| {
+            f.source
+                .filter(|source| templates.iter().any(|t| t.source == Some(*source)))
+                .map(|source| (f.id, source))
+        })
+        .collect();
+    assert_eq!(local_instances.len(), 2);
+    program
+        .functions
+        .retain(|f| !local_instances.contains_key(&f.id));
+    let mut rewritten = 0;
+    for function in &mut program.functions {
+        for statement in function.blocks.iter_mut().flat_map(|b| &mut b.statements) {
+            if let MirStatementKind::Call { callee, .. } = &mut statement.kind {
+                if let MirCallee::Function(id) = callee {
+                    if let Some(source) = local_instances.get(id) {
+                        *callee = MirCallee::Definition { source: *source, type_args: vec![] };
+                        rewritten += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(rewritten, 2);
+    let instances = package_instantiate::instantiate_merged_generic_calls(
+        &mut program,
+        &templates,
+        &params,
+        &mut types,
+        &interner,
+        None,
+    )
+    .expect("downstream specialization succeeds");
+    let instantiated_context = context.with_types(&types);
+    radix_mir::validate::validate_program(&program, &instantiated_context).expect("package-instantiated MIR validates");
+    for name in ["scaled", "safe"] {
+        let template = templates
+            .iter()
+            .find(|f| f.name.is_some_and(|n| interner.resolve(n) == name))
+            .unwrap();
+        let instance = instances
+            .iter()
+            .find(|i| Some(i.key.source) == template.source)
+            .expect("package instance");
+        let function = program
+            .functions
+            .iter()
+            .find(|f| f.id == instance.function)
+            .unwrap();
+        let statements: Vec<_> = function.blocks.iter().flat_map(|b| &b.statements).collect();
+        let product = statements.iter().find_map(|s| match &s.kind {
+            MirStatementKind::Assign { place: MirPlace { base: MirPlaceBase::Temp(temp), projections }, value }
+                if projections.is_empty()
+                    && matches!(value.kind, MirValueKind::Binary { op: MirBinOp::Mul, .. })
+                    && matches!(
+                        types.get(value.ty.semantic_id()),
+                        Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::I64)
+                    ) =>
+            {
+                Some(*temp)
+            }
+            _ => None,
+        });
+        if name == "scaled" {
+            let product = product.expect("specialized multiplication is i64");
+            let copied = statements
+                .iter()
+                .find_map(|s| match &s.kind {
+                    MirStatementKind::Assign {
+                        place: MirPlace { base: MirPlaceBase::Temp(temp), projections },
+                        value,
+                    } if projections.is_empty()
+                        && matches!(value.kind, MirValueKind::Operand(MirOperand::Temp(id)) if id == product) =>
+                    {
+                        Some(*temp)
+                    }
+                    _ => None,
+                })
+                .expect("specialized product copy");
+            assert!(statements.iter().any(|s| matches!(&s.kind, MirStatementKind::RuntimeCall { call, .. }
+                if call.args == [MirOperand::Temp(copied)] && matches!(&call.intrinsic, radix_mir::MirIntrinsic::Convert(c)
+                if c.store.is_some() && matches!(types.get(c.source_ty.semantic_id()), Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::I64))
+                && matches!(types.get(c.target_ty.semantic_id()), Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::I32))))));
+        } else {
+            assert!(product.is_none());
+            assert!(
+                !statements
+                    .iter()
+                    .any(|s| matches!(&s.kind, MirStatementKind::RuntimeCall { call, .. }
+                if matches!(&call.intrinsic, radix_mir::MirIntrinsic::Convert(c) if c.store.is_some())))
+            );
+        }
+    }
+}

@@ -766,6 +766,11 @@ pub fn lower_analyzed_unit(
                 }
             }
             carriers::carry_flagged_intermediates(&seeds, &mut types, &mut program);
+            // Export already-carried templates: downstream specialization clones these bodies
+            // after the emission-time value identities have gone out of scope.
+            let mut templates = MirProgram { functions: generic_templates };
+            carriers::carry_flagged_intermediates(&seeds, &mut types, &mut templates);
+            generic_templates = templates.functions;
         }
         // Host form preserves ordinary copies/calls; only device form checks and composes
         // fragments.
