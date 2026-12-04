@@ -1331,3 +1331,180 @@ fn sexp_type_table_tamper_matrix() {
         );
     }
 }
+
+#[test]
+fn sexp_hir_literals_and_spans() {
+    use radix_hir::HirLiteral as L;
+    use radix_lexer::Span;
+    use radix_syntax::{JsonMember, JsonValue as J};
+    let mut src = Interner::new();
+    let s = src.intern_raw("payload");
+    let span = Span { start: 3, end: 7 };
+    let values = vec![
+        L::Int(u64::MAX),
+        L::BigInt("18446744073709551616".into()),
+        L::Infinity,
+        L::NaN,
+        L::Float(f64::from_bits(0x8000000000000000)),
+        L::FloatText {
+            value: 1.25,
+            text: s,
+        },
+        L::String(s),
+        L::Ascii(s),
+        L::Bytes(s),
+        L::Regex(s, None),
+        L::Regex(s, Some(s)),
+        L::Bool(false),
+        L::Nil,
+        L::JsonValue(J::Object(vec![JsonMember {
+            key_span: span,
+            key: s,
+            value: J::Array(vec![
+                J::String(s),
+                J::Int(i64::MIN),
+                J::Float(2.5),
+                J::Bool(true),
+                J::Null,
+                J::Object(vec![]),
+                J::Array(vec![]),
+            ]),
+        }])),
+    ];
+    let mut dst = Interner::new();
+    dst.intern_raw("unrelated");
+    for value in values {
+        let encoded = encode_hir_literal(&value, &src);
+        let decoded = decode_hir_literal(&text_roundtrip(encoded.clone()), &mut dst).unwrap();
+        assert_eq!(encode_hir_literal(&decoded, &dst), encoded);
+    }
+    assert_ne!(s, dst.intern_raw("payload"));
+    let float = decode_hir_literal(
+        &parse("(float (f64-bits 9223372036854775808))").unwrap(),
+        &mut dst,
+    )
+    .unwrap();
+    assert!(matches!(float, L::Float(n) if n.to_bits() == 0x8000000000000000));
+    let json = decode_hir_literal(
+        &parse("(json (object (member (span 3 7) \"payload\" (int -9))))").unwrap(),
+        &mut dst,
+    )
+    .unwrap();
+    assert!(
+        matches!(json, L::JsonValue(J::Object(m)) if m.len() == 1 && m[0].key_span == span && dst.resolve(m[0].key) == "payload" && matches!(m[0].value, J::Int(-9)))
+    );
+    assert_eq!(
+        encode_hir_literal(&L::Regex(s, None), &src).to_string_compact(),
+        "(regex \"payload\" #nil)"
+    );
+    assert_eq!(
+        decode_span(&text_roundtrip(encode_span(span))).unwrap(),
+        span
+    );
+    for text in [
+        "(span 2 1)",
+        "(span 0 4294967296)",
+        "(span 1)",
+        "(other 1 2)",
+    ] {
+        assert!(decode_span(&parse(text).unwrap()).is_err(), "{text}");
+    }
+    for text in [
+        "(unknown)",
+        "(int)",
+        "(int +1)",
+        "(nil 1)",
+        "(regex \"x\" word)",
+        "(json (object (member (span 2 1) \"x\" (null))))",
+        "(json (int +9223372036854775808))",
+        "(json (array (unknown)))",
+        "(json (bool #t))",
+        "(float (f64-bits +1))",
+    ] {
+        assert!(
+            decode_hir_literal(&parse(text).unwrap(), &mut dst).is_err(),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn sexp_hir_patterns() {
+    use radix_hir::{HirLiteral as L, HirPattern as P, HirPatternFamily as F};
+    use radix_types::{TypeId, TypeTable};
+    let mut source = Interner::new();
+    let name = source.intern_raw("binding");
+    let def = DefId(USER_DEF_ID_BASE);
+    let types = TypeTable::new();
+    let patterns = vec![
+        P::Wildcard,
+        P::Binding(def, name),
+        P::Alias(def, name, Box::new(P::Wildcard)),
+        P::Variant(def, vec![P::Wildcard]),
+        P::Variant(def, vec![]),
+        P::TypeTest {
+            ty: TypeId(0),
+            candidate: Some(def),
+            binding: Some((def, name)),
+        },
+        P::TypeTest {
+            ty: TypeId(1),
+            candidate: None,
+            binding: None,
+        },
+        P::Family {
+            family: F::Record,
+            binding: None,
+            resolved: None,
+        },
+        P::Family {
+            family: F::Tensor,
+            binding: Some((def, name)),
+            resolved: Some(TypeId(0)),
+        },
+        P::Or(vec![
+            P::Literal(L::String(name)),
+            P::NegatedLiteral(L::Int(5)),
+        ]),
+        P::Or(vec![]),
+    ];
+    let mut dest = Interner::new();
+    dest.intern_raw("unrelated");
+    for pattern in patterns {
+        let wire = encode_hir_pattern(&pattern, &source).unwrap();
+        let decoded = decode_hir_pattern(&text_roundtrip(wire.clone()), &mut dest, &types).unwrap();
+        assert_eq!(encode_hir_pattern(&decoded, &dest).unwrap(), wire);
+    }
+    assert_ne!(name, dest.intern_raw("binding"));
+    let decoded = decode_hir_pattern(
+        &parse("(type-test 1 (def user 0) (binding (def user 0) \"binding\"))").unwrap(),
+        &mut dest,
+        &types,
+    )
+    .unwrap();
+    assert!(
+        matches!(decoded, P::TypeTest { ty: TypeId(1), candidate: Some(d), binding: Some((b, n)) } if d == def && b == def && dest.resolve(n) == "binding")
+    );
+    assert_eq!(
+        encode_hir_pattern(&P::Wildcard, &source)
+            .unwrap()
+            .to_string_compact(),
+        "(wildcard)"
+    );
+    for text in [
+        "(wildcard 1)",
+        "(binding (def user 0))",
+        "(variant)",
+        "(alias (def user 0) \"x\" (bad))",
+        "(type-test 9999 #nil #nil)",
+        "(family tensor #nil 9999)",
+        "(family other #nil #nil)",
+        "(or (literal (int)))",
+        "(negated-literal)",
+    ] {
+        assert!(
+            decode_hir_pattern(&parse(text).unwrap(), &mut dest, &types).is_err(),
+            "{text}"
+        );
+    }
+}

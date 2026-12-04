@@ -640,3 +640,6 @@ pub fn decode_type_table(
     ))
     .map_err(|detail| invalid(&detail))
 }
+
+mod hir_leaf;
+pub use hir_leaf::*;
