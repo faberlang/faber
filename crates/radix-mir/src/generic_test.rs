@@ -322,6 +322,28 @@ fn union_mismatch_undoes_partial_bindings() {
 }
 
 #[test]
+fn union_mismatch_preserves_preexisting_bindings() {
+    let mut types = TypeTable::new();
+    let t = types.intern(Type::Param(Symbol(20)));
+    let number = types.primitive(Primitive::Int);
+    let expected = types.intern(Type::Union(vec![t, number]));
+    let text = types.primitive(Primitive::String);
+    let float = types.primitive(Primitive::Float);
+    let actual = types.intern(Type::Union(vec![text, float]));
+    let mut bindings = MirGenericBindings::default();
+    bindings.insert(Symbol(99), MirType::semantic(number));
+
+    assert!(!bind_generic_type_witness(
+        &types,
+        MirType::semantic(expected),
+        MirType::semantic(actual),
+        &mut bindings,
+    ));
+    assert_eq!(bindings.len(), 1);
+    assert_eq!(bindings[&Symbol(99)].semantic_id(), number);
+}
+
+#[test]
 fn union_backtracking_bounded_n8() {
     // N=8 → up to 8! = 40320 permutation paths. Without per-candidate
     // clone this must terminate quickly with one shared bindings map.

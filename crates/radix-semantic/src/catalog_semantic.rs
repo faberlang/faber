@@ -385,39 +385,10 @@ pub fn semantic_spec(kind: SemanticErrorKind) -> DiagnosticSpec {
 
 // ISSUE RENDERING
 
-/// Render optional issue-specific English remediation from a semantic category and named facts.
+/// Look up semantic help using a typed [`DiagnosticId`].
 ///
-/// Pass the kind and argument slice from the same finding. Most arms select on the `issue`
-/// argument and may require additional facts; this function does not check that the issue or
-/// other facts are valid for the kind. Extra facts are ignored. Names and values are matched
-/// exactly, the first duplicate name wins, and empty strings count as supplied values.
-///
-/// `Some` owns only the help text. `None` means this helper has no recommendation for the kind,
-/// issue, or supplied facts, including a missing required argument; it does not suppress or
-/// invalidate the finding. Unlike [`semantic_spec`], this lookup is intentionally partial.
-/// There is no fallback to the spec's generic help, no locale-pack binding, no severity change,
-/// and no diagnostic emission. Missing facts and unrecognized text do not deliberately panic.
-///
-/// # Argument contract
-///
-/// An empty slice still yields help for `ConstSharedIntoVar`, `CopyNonduplicable`, and warnings
-/// `EmptyMarkerShadowing`, `UnboundedTextusIndex`, and `TypeTestMemberAbsent`. These handlers
-/// provide category-level advice without requiring an issue. Other current categories need a
-/// recognized `issue`; supplying an issue alone is not always sufficient:
-///
-/// - Target-bound imports need `target`; output-statement misuse needs `spelling`; suggested
-///   identifiers need `suggestion`; reserved visibility needs both `publica` and `privata`.
-/// - AIR method findings need `method`, even though their shared help does not display it.
-/// - Fragment type/effect findings need a recognized `reason`; expansion findings need `kind`
-///   or, if absent, `reason`. Context and cycle findings have generic defaults without these facts.
-/// - The `value_literal_shadowing` issue needs `keyword`; other issues in its warning category
-///   receive generic marker-shadowing advice instead.
-///
-/// Optional `source`, `head`, `caller`, `cycle`/`chain`, and `op` facts specialize selected
-/// recommendations. Defaults are local to each handler, not a validation of the supplied facts.
-/// Interpolated values are not escaped for terminals or markup; callers presenting this text
-/// must apply their destination's output policy. Message rendering is a separate concern.
-/// Look up semantic help using the typed [`DiagnosticId`].
+/// An explicit `issue` argument takes precedence over the ID-derived issue.
+/// IDs without an issue mapping use the arguments unchanged.
 #[must_use]
 pub fn semantic_help_for_id(
     id: Option<radix_diagnostics::DiagnosticId>,
@@ -463,6 +434,28 @@ pub fn semantic_help_for_id(
     semantic_help(kind, args)
 }
 
+/// Render issue-specific English remediation from a semantic category and named facts.
+///
+/// Pass the kind and arguments from the same finding. Names and values match exactly,
+/// the first duplicate name wins, and empty values count as supplied. Some categories
+/// have generic advice; others require a recognized `issue` and possibly further facts.
+/// `None` means no recommendation, not an invalid or suppressed finding. There is no
+/// fallback to [`semantic_spec`] or locale binding. Interpolated values are not escaped.
+///
+/// An empty slice yields help for `ConstSharedIntoVar`, `CopyNonduplicable`, and warnings
+/// `EmptyMarkerShadowing`, `UnboundedTextusIndex`, and `TypeTestMemberAbsent`. Other categories
+/// generally need a recognized issue, sometimes with additional facts:
+///
+/// - Target-bound imports need `target`; output-statement misuse needs `spelling`; suggested
+///   identifiers need `suggestion`; reserved visibility needs both `publica` and `privata`.
+/// - AIR method findings need `method`, even though their shared help does not display it.
+/// - Fragment type/effect findings need a recognized `reason`; expansion findings need `kind`
+///   or, if absent, `reason`. Context and cycle findings have generic defaults without these facts.
+/// - The `value_literal_shadowing` issue needs `keyword`; other issues in its warning category
+///   receive generic marker-shadowing advice instead.
+///
+/// Optional `source`, `head`, `caller`, `cycle`/`chain`, and `op` facts specialize selected
+/// recommendations. Defaults are local to each handler, not validation of the supplied facts.
 #[must_use]
 pub fn semantic_help(kind: SemanticErrorKind, args: &[DiagnosticArg]) -> Option<String> {
     // TypeMismatch spans independent rules; issue-specific advice keeps ordinary

@@ -873,6 +873,27 @@ fn verte_source_not_constructor_has_catalog_and_locale_rows() {
 }
 
 #[test]
+fn semantic_help_explicit_issue_overrides_typed_id() {
+    let args = [DiagnosticArg::new(
+        "issue",
+        "tensor_slice_view_target_unsupported",
+    )];
+    assert_eq!(
+        super::semantic_help_for_id(
+            Some(DiagnosticId::TensorSliceViewRequiresStaticShape),
+            SemanticErrorKind::LoweringError,
+            &args,
+        )
+        .as_deref(),
+        Some("use a supported target")
+    );
+    assert_eq!(
+        super::semantic_help_for_id(None, SemanticErrorKind::LoweringError, &args).as_deref(),
+        Some("use a supported target")
+    );
+}
+
+#[test]
 fn tensor_window_semantic_ids_have_help() {
     for (id, expected) in [
         (

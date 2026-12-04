@@ -1017,29 +1017,20 @@ fn try_bind_union_member_at(
             .as_deref()
             .map(|bindings| bindings.keys().copied().collect());
 
-        if !try_bind_generic_type_witness(types, expected, actual_members[actual_index], env, seen)
-        {
-            undo_bindings_to(env.generic, &keys_before);
-            undo_bindings_to(env.shape, &shape_keys_before);
-            if let (Some(policy), Some(before)) =
-                (env.policy.as_deref_mut(), policy_keys_before.as_ref())
-            {
-                undo_bindings_to(policy, before);
+        if try_bind_generic_type_witness(types, expected, actual_members[actual_index], env, seen) {
+            matched[actual_index] = true;
+            if try_bind_union_member_at(
+                types,
+                index + 1,
+                expected_members,
+                actual_members,
+                matched,
+                env,
+                seen,
+            ) {
+                return true;
             }
-            continue;
-        }
-
-        matched[actual_index] = true;
-        if try_bind_union_member_at(
-            types,
-            index + 1,
-            expected_members,
-            actual_members,
-            matched,
-            env,
-            seen,
-        ) {
-            return true;
+            matched[actual_index] = false;
         }
 
         undo_bindings_to(env.generic, &keys_before);
@@ -1049,7 +1040,6 @@ fn try_bind_union_member_at(
         {
             undo_bindings_to(policy, before);
         }
-        matched[actual_index] = false;
     }
 
     false
