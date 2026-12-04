@@ -118,13 +118,34 @@ fn complex_tensor_select_for_width(width: NumericWidth) {
     let shape = types.intern_index(IndexExpr::Tuple(vec![extent]));
     let tensor = MirType::semantic(types.intern(Type::Tensor(complex, shape)));
     let mask = MirType::semantic(types.intern(Type::Tensor(flag, shape)));
-    for (op, args, result, slug) in [
-        (MirLiftOp::Select, vec![0, 1, 2], tensor, None),
+    for (op, args, result, slug, symbol) in [
+        (
+            MirLiftOp::Select,
+            vec![0, 1, 2],
+            tensor,
+            None,
+            crate::abi::device::TENSOR_SELECT.name,
+        ),
         (
             MirLiftOp::Eq,
             vec![1, 2],
             mask,
+            None,
+            crate::abi::device::TENSOR_ARITHMETIC.name,
+        ),
+        (
+            MirLiftOp::NotEq,
+            vec![1, 2],
+            mask,
+            None,
+            crate::abi::device::TENSOR_ARITHMETIC.name,
+        ),
+        (
+            MirLiftOp::Lt,
+            vec![1, 2],
+            mask,
             Some("clif_complex_tensor_lift_operator_not_yet"),
+            "",
         ),
     ] {
         let statement = runtime_call(
@@ -166,8 +187,8 @@ fn complex_tensor_select_for_width(width: NumericWidth) {
             let error = lower_program(&input).expect_err("unsupported complex tensor operation");
             assert_eq!(error.slug, Some(slug));
         } else {
-            let object = lower_program(&input).expect("complex select lowers");
-            assert!(names(&object, crate::abi::device::TENSOR_SELECT.name));
+            let object = lower_program(&input).expect("complex tensor operation lowers");
+            assert!(names(&object, symbol));
         }
     }
 }

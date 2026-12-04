@@ -948,7 +948,12 @@ impl FunctionLower<'_, '_> {
             };
             Ok::<_, Decline>(found || matches!(resolve(types, element), Type::Complex(_)))
         })?;
+        // Equality returns a boolean tensor: the generic comparison bridge reads boxed
+        // complex cells directly and compares both components without numeric coercion.
+        let complex_comparison =
+            complex_operand && matches!(op_code, 11 | 12) && kind == abi::device::DENSE_KIND_BOOL;
         if complex_operand
+            && !complex_comparison
             && (!matches!(
                 kind,
                 abi::device::TENSOR_KIND_CF32 | abi::device::TENSOR_KIND_CF64
