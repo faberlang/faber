@@ -208,6 +208,12 @@ impl FunctionBuilder<'_> {
         let object_is_coordinate = object
             .ty
             .is_some_and(|ty| radix_semantic::tensor_bracket::is_coordinate_bracket_receiver(self.types, ty));
+        // A composed slice can itself be indexed to produce a tensor window. Refuse
+        // that value before the slice-alias fast paths construct an ordinary place.
+        if self.is_tensor_window(expr) {
+            self.refuse_tensor_window(expr.span, false);
+            return None;
+        }
         // A kernel range slice is an alias, not a value: an access whose receiver is such a
         // binding or bracket (`row[[k]]`, `base[[i, a ‥ b]][[k]]`) composes into the base's
         // row-major linear index.
@@ -227,10 +233,6 @@ impl FunctionBuilder<'_> {
         if self.is_device_lowering() && object_is_coordinate && tensor_bracket_index_has_range(index) {
             self.errors
                 .push(MirError::unsupported(index.span, "kernel tensor slice used as a value"));
-            return None;
-        }
-        if self.is_tensor_window(expr) {
-            self.refuse_tensor_window(expr.span, false);
             return None;
         }
         // Host coordinate brackets share the `TensorGet` runtime route with `accipe`. Tensor bases
@@ -1401,6 +1403,10 @@ impl FunctionBuilder<'_> {
                 Some(place)
             }
             HirExpressionKind::Index(object, index) => {
+                if self.is_tensor_window(expr) {
+                    self.refuse_tensor_window(expr.span, false);
+                    return None;
+                }
                 if self.is_device_kernel_entry_lowering() {
                     if let HirExpressionKind::Path(def_id) = &object.kind
                         && self.device.slice_views.contains_key(def_id)
@@ -1411,10 +1417,6 @@ impl FunctionBuilder<'_> {
                         let view = self.device_slice_view(base, inner, expr.span)?;
                         return self.lower_device_slice_place(&view, index, expr);
                     }
-                }
-                if self.is_tensor_window(expr) {
-                    self.refuse_tensor_window(expr.span, false);
-                    return None;
                 }
                 if let Some(result) = self.lower_record_tensor_element_place(object, index, expr) {
                     return result.ok();

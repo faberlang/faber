@@ -246,3 +246,66 @@ fn window_projectable_place_refuses_before_base_on_host_and_kernel() {
         );
     }
 }
+
+#[test]
+fn window_kernel_composed_range_scalar_refuses_before_alias_lowering() {
+    let mut types = TypeTable::new();
+    let integer = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let extent = types.intern_index(IndexExpr::Literal(4));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![extent, extent]));
+    let tensor = types.tensor_with_shape(integer, shape);
+    let row = types.tensor_with_shape(integer, extent);
+    let span = Span::default();
+    let literal = || HirExpression {
+        id: HirId(2),
+        kind: HirExpressionKind::Literal(HirLiteral::Int(0)),
+        ty: Some(integer),
+        span,
+    };
+    let range = HirExpression {
+        id: HirId(3),
+        kind: HirExpressionKind::Range {
+            start: Box::new(literal()),
+            end: Box::new(literal()),
+            step: None,
+            kind: HirRangeKind::Exclusive,
+            implied_start: false,
+        },
+        ty: None,
+        span,
+    };
+    let slots = HirExpression {
+        id: HirId(4),
+        kind: HirExpressionKind::Array(vec![HirArrayElement::Expr(range)]),
+        ty: None,
+        span,
+    };
+    let base = HirExpression { id: HirId(1), kind: HirExpressionKind::Path(DefId(1)), ty: Some(tensor), span };
+    let sliced = HirExpression {
+        id: HirId(5),
+        kind: HirExpressionKind::Index(Box::new(base), Box::new(slots)),
+        ty: Some(tensor),
+        span,
+    };
+    let window = HirExpression {
+        id: HirId(6),
+        kind: HirExpressionKind::Index(Box::new(sliced), Box::new(literal())),
+        ty: Some(row),
+        span,
+    };
+    for place in [false, true] {
+        let mut builder = FunctionBuilder::new(&types);
+        builder.device.role = Some(MirDeviceRole::Kernel);
+        builder.device.kernel_slice_aliases_admitted = true;
+        if place {
+            assert!(builder.lower_projectable_place(&window).is_none());
+        } else {
+            assert!(builder.lower_expr_value(&window).is_none());
+        }
+        assert_eq!(builder.errors.len(), 1);
+        assert_eq!(
+            builder.errors[0].issue,
+            "unsupported_mir_lowering_kernel_tensor_slice_used_as_a_value"
+        );
+    }
+}
