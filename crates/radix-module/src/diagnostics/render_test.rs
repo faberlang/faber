@@ -169,6 +169,39 @@ fn en_pkg001_issue_rows_render_with_raising_site_arguments() {
     assert!(rendered_count > 0, "package diagnostic rows exist");
 }
 
+/// `E0475` is the GPU-less default-run refusal. Its rendered message must lead
+/// with the actionable detail (the CPU selection hint), not a generic "device
+/// operation ... failed" envelope; discovery notes stay in named args.
+#[test]
+fn device_none_admitted_renders_the_cpu_hint_first() {
+    use radix_diagnostics::DiagnosticId;
+    let pack = LocalePack::from_toml_str(include_str!("../../../../locale/en/pack.toml")).expect("English locale pack");
+    let detail = "`--device cpu` selects the cpu device class; `auto` admitted zero GPU devices";
+    let diagnostic = Diagnostic::from_id_bridged_with_message(DiagnosticId::DeviceNoneAdmitted, "fallback")
+        .with_phase(DiagnosticPhase::Tool)
+        .with_file("halve.fab")
+        .with_args(vec![
+            DiagnosticArg::new("code", "E_DEVICE_NONE_ADMITTED"),
+            DiagnosticArg::new("detail", detail),
+            DiagnosticArg::new("refusal_note", "amd: no HIP runtime library"),
+        ]);
+
+    let rendered = render_plain_with_pack(&diagnostic, &pack).expect("E0475 renders");
+    assert!(
+        rendered.starts_with("error[E0475]: halve.fab: `--device cpu`"),
+        "the cpu hint leads the rendered message: {rendered}"
+    );
+    assert!(
+        !rendered.contains("device operation"),
+        "the generic device-operation envelope does not bury the hint: {rendered}"
+    );
+    let expanded = render_expanded_with_pack(&diagnostic, &pack).expect("E0475 expanded");
+    assert!(
+        expanded.contains(&format!("message: {detail}")),
+        "the expanded form keeps the detail as the whole message: {expanded}"
+    );
+}
+
 #[test]
 fn reduction_prelude_issue_rows_render_in_english_and_latin() {
     use radix_diagnostics::DiagnosticId;

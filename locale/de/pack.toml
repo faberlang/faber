@@ -2369,7 +2369,7 @@ message = "Geräteoperation {code} fehlgeschlagen: {detail}"
 help = "Die Angaben zu Gerät, Worker, Ressource oder Budget vor einem erneuten Versuch prüfen"
 
 [diagnostics.E0475]
-message = "Geräteoperation {code} fehlgeschlagen: {detail}"
+message = "{detail}"
 help = "Die Angaben zu Gerät, Worker, Ressource oder Budget vor einem erneuten Versuch prüfen"
 
 [diagnostics.E0476]

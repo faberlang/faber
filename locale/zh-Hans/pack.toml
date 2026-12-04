@@ -2196,7 +2196,7 @@ message = "设备操作 {code} 失败：{detail}"
 help = "重试前请检查所涉及的设备、工作节点、资源或预算条件"
 
 [diagnostics.E0475]
-message = "设备操作 {code} 失败：{detail}"
+message = "{detail}"
 help = "重试前请检查所涉及的设备、工作节点、资源或预算条件"
 
 [diagnostics.E0476]

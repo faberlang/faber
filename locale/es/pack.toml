@@ -2369,7 +2369,7 @@ message = "falló la operación de dispositivo {code}: {detail}"
 help = "comprueba los datos del dispositivo, trabajador, recurso o presupuesto indicados antes de reintentar"
 
 [diagnostics.E0475]
-message = "falló la operación de dispositivo {code}: {detail}"
+message = "{detail}"
 help = "comprueba los datos del dispositivo, trabajador, recurso o presupuesto indicados antes de reintentar"
 
 [diagnostics.E0476]

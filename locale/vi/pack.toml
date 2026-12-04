@@ -2196,7 +2196,7 @@ message = "thao tác thiết bị {code} thất bại: {detail}"
 help = "hãy kiểm tra thông tin thiết bị, tiến trình thực thi, tài nguyên hoặc hạn mức được nêu trước khi thử lại"
 
 [diagnostics.E0475]
-message = "thao tác thiết bị {code} thất bại: {detail}"
+message = "{detail}"
 help = "hãy kiểm tra thông tin thiết bị, tiến trình thực thi, tài nguyên hoặc hạn mức được nêu trước khi thử lại"
 
 [diagnostics.E0476]

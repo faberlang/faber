@@ -2207,7 +2207,7 @@ message = "operatio machinae {code} defecit: {detail}"
 help = "facta machinae, operarii, rei aut rationis memoriae nominata ante iterationem inspice"
 
 [diagnostics.E0475]
-message = "operatio machinae {code} defecit: {detail}"
+message = "{detail}"
 help = "facta machinae, operarii, rei aut rationis memoriae nominata ante iterationem inspice"
 
 [diagnostics.E0476]

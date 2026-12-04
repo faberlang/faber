@@ -2500,7 +2500,7 @@ message = "device operation {code} failed: {detail}"
 help = "check the named device, worker, resource, or budget facts before retrying"
 
 [diagnostics.E0475]
-message = "device operation {code} failed: {detail}"
+message = "{detail}"
 help = "check the named device, worker, resource, or budget facts before retrying"
 
 [diagnostics.E0476]

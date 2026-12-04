@@ -2196,7 +2196,7 @@ message = "裝置操作 {code} 失敗：{detail}"
 help = "重試前請檢查指定的裝置、工作程序、資源或預算資訊"
 
 [diagnostics.E0475]
-message = "裝置操作 {code} 失敗：{detail}"
+message = "{detail}"
 help = "重試前請檢查指定的裝置、工作程序、資源或預算資訊"
 
 [diagnostics.E0476]

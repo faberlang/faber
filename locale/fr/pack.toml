@@ -2369,7 +2369,7 @@ message = "échec de l'opération de périphérique {code} : {detail}"
 help = "vérifiez les informations du périphérique, du travailleur, de la ressource ou du budget mentionnés avant de réessayer"
 
 [diagnostics.E0475]
-message = "échec de l'opération de périphérique {code} : {detail}"
+message = "{detail}"
 help = "vérifiez les informations du périphérique, du travailleur, de la ressource ou du budget mentionnés avant de réessayer"
 
 [diagnostics.E0476]
