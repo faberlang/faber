@@ -127,10 +127,7 @@ fn a_witness_cell_on_another_axis_get_needs_a_handler() {
 
 #[test]
 fn a_kernel_binder_on_its_own_axis_stays_proven() {
-    // Kernels refuse ranged cells by name (`nucleum_ranged_policy_not_built`),
-    // so the kernel-side witness cases ride the axis-ended range binder; the
-    // cell form itself is proven in flow_range_index_test, which stays
-    // unchanged.
+    // The axis-ended range binder proves an index on its own axis.
     let source = r"
 @ nucleum
 functio k<magnitudo A>(tensor<f32, [A, 16]> src) → vacuum {
@@ -294,4 +291,21 @@ fn tensor_window_bounds_do_not_change_matrix_or_in_bounds_indices() {
             result.diagnostics
         );
     }
+}
+
+#[test]
+fn contained_kernel_scalar_ranged_index_is_accepted_without_warning() {
+    let source = r"
+@ nucleum
+functio k(tensor<f32, [8]> src, exactus<i32, 0 ‥ 8> idx) → vacuum {
+    sit f32 v ← src[idx]
+}
+";
+    let analysis = test_support::analyze_source_la(source);
+    assert!(
+        analysis.diagnostics.iter().all(|diag| !diag.is_error()),
+        "{:?}",
+        analysis.diagnostics
+    );
+    assert_eq!(unproven_count(source), 0);
 }
