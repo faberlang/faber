@@ -561,7 +561,7 @@ scriptum_expr ::= 'формат' '(' STRING (',' expression)* ')'
 # [275] lege_expr
 lege_expr ::= 'читай' 'строка'?
 # [276] mapa_expr
-mapa_expr ::= 'отображение' 'из' expression ('и' expression)* apud_clause? ('пусть' IDENTIFIER ('и' IDENTIFIER)*)? ('→' type_annotation)? block_stmt
+mapa_expr ::= 'отображение' 'из' equality ('и' equality)* apud_clause? ('пусть' IDENTIFIER ('и' IDENTIFIER)*)? ('→' type_annotation)? block_stmt
 # [277] reducta_head
 reducta_head ::= 'свертка' 'через' reducta_op | '∑' | '∏' | '∀' | '∃'
 # [278] reducta_expr
@@ -1179,7 +1179,7 @@ productions. It is not a second keyword authority.
 | Builtin | `строка` | line |
 | Control | `устройство` | device region modifier after `делай` (en `device`); contextual |
 | Declarations | `размер` | size/index generic parameter |
-| Expression | `отображение` | field map expression head (en `map`; contextual; not yet implemented) |
+| Expression | `отображение` | field map expression head (en `map`; contextual; semantics staged) |
 | Expression | `макс` | maximum reduction operator (en `max`) |
 | Testing | `замер` | benchmark |
 | Expression | `мин` | minimum reduction operator (en `min`) |

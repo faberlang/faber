@@ -561,7 +561,7 @@ scriptum_expr ::= 'लिखित' '(' STRING (',' expression)* ')'
 # [275] lege_expr
 lege_expr ::= 'पढ़ो' 'पंक्ति'?
 # [276] mapa_expr
-mapa_expr ::= 'मैपो' 'सेवन' expression ('और' expression)* apud_clause? ('बैठा' IDENTIFIER ('और' IDENTIFIER)*)? ('→' type_annotation)? block_stmt
+mapa_expr ::= 'मैपो' 'सेवन' equality ('और' equality)* apud_clause? ('बैठा' IDENTIFIER ('और' IDENTIFIER)*)? ('→' type_annotation)? block_stmt
 # [277] reducta_head
 reducta_head ::= 'समेटो' 'द्वारा' reducta_op | '∑' | '∏' | '∀' | '∃'
 # [278] reducta_expr
@@ -1179,7 +1179,7 @@ productions. It is not a second keyword authority.
 | Builtin | `पंक्ति` | line |
 | Control | `उपकरण` | device region modifier after `करो` (en `device`); contextual |
 | Declarations | `आकार` | size/index generic parameter |
-| Expression | `मैपो` | field map expression head (en `map`; contextual; not yet implemented) |
+| Expression | `मैपो` | field map expression head (en `map`; contextual; semantics staged) |
 | Expression | `अधिकतम` | maximum reduction operator (en `max`) |
 | Testing | `मापो` | benchmark |
 | Expression | `न्यूनतम` | minimum reduction operator (en `min`) |

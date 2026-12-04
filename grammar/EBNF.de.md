@@ -561,7 +561,7 @@ scriptum_expr ::= 'formatiere' '(' STRING (',' expression)* ')'
 # [275] lege_expr
 lege_expr ::= 'lies' 'zeile'?
 # [276] mapa_expr
-mapa_expr ::= 'zuordnen' 'aus' expression ('und' expression)* apud_clause? ('sei' IDENTIFIER ('und' IDENTIFIER)*)? ('→' type_annotation)? block_stmt
+mapa_expr ::= 'zuordnen' 'aus' equality ('und' equality)* apud_clause? ('sei' IDENTIFIER ('und' IDENTIFIER)*)? ('→' type_annotation)? block_stmt
 # [277] reducta_head
 reducta_head ::= 'reduziere' 'über' reducta_op | '∑' | '∏' | '∀' | '∃'
 # [278] reducta_expr
@@ -1179,7 +1179,7 @@ productions. It is not a second keyword authority.
 | Builtin | `zeile` | line |
 | Control | `gerät` | device region modifier after `tue` (en `device`); contextual |
 | Declarations | `größe` | size/index generic parameter |
-| Expression | `zuordnen` | field map expression head (en `map`; contextual; not yet implemented) |
+| Expression | `zuordnen` | field map expression head (en `map`; contextual; semantics staged) |
 | Expression | `max` | maximum reduction operator (en `max`) |
 | Testing | `messen` | benchmark |
 | Expression | `min` | minimum reduction operator (en `min`) |

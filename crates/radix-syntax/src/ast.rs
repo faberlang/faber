@@ -1731,6 +1731,8 @@ pub enum ExprKind {
     CarriedReduce(Box<CarriedReduceExpr>),
     /// Ordered prefix expression: `scan via Op [total inclusive|exclusive] ...`.
     Scan(Box<ScanExpr>),
+    /// Field-wise map over one or more record sources.
+    Map(Box<MapExpr>),
     /// Owned sort expression: `ordinata via ascendens ex source [fixum x { key }]`.
     Sort(Box<SortExpr>),
     /// Copy-into statement: `target ⇇ value` (U+21C7).
@@ -1796,7 +1798,7 @@ pub struct CopyIntoExpr {
     pub value: Box<Expr>,
 }
 
-/// Source-owned clauses for a field map, pending parser and semantic support.
+/// Source-owned clauses for a parsed field map, pending semantic support.
 #[derive(Debug)]
 pub struct MapExpr {
     /// Source expressions in lockstep order.

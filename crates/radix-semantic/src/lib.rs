@@ -1904,3 +1904,7 @@ mod corpus_purity_agreement_test;
 #[cfg(test)]
 #[path = "implied_lockstep_corpus_test.rs"]
 mod implied_lockstep_corpus_test;
+
+#[cfg(test)]
+#[path = "map_staged_test.rs"]
+mod map_staged_test;

@@ -561,7 +561,7 @@ scriptum_expr ::= 'scriptum' '(' STRING (',' expression)* ')'
 # [275] lege_expr
 lege_expr ::= 'lege' 'lineam'?
 # [276] mapa_expr
-mapa_expr ::= 'mapa' 'ex' expression ('et' expression)* apud_clause? ('sit' IDENTIFIER ('et' IDENTIFIER)*)? ('→' type_annotation)? block_stmt
+mapa_expr ::= 'mapa' 'ex' equality ('et' equality)* apud_clause? ('sit' IDENTIFIER ('et' IDENTIFIER)*)? ('→' type_annotation)? block_stmt
 # [277] reducta_head
 reducta_head ::= 'reducta' 'via' reducta_op | '∑' | '∏' | '∀' | '∃'
 # [278] reducta_expr
@@ -1179,7 +1179,7 @@ productions. It is not a second keyword authority.
 | Builtin | `lineam` | line |
 | Control | `machina` | device region modifier after `fac` (en `device`); contextual |
 | Declarations | `magnitudo` | size/index generic parameter |
-| Expression | `mapa` | field map expression head (en `map`; contextual; not yet implemented) |
+| Expression | `mapa` | field map expression head (en `map`; contextual; semantics staged) |
 | Expression | `maxima` | maximum reduction operator (en `max`) |
 | Testing | `metior` | benchmark |
 | Expression | `minima` | minimum reduction operator (en `min`) |

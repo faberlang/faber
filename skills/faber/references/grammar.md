@@ -29,7 +29,7 @@ Ruled syntax, not yet implemented:
 
 | en spelling | Canonical (la) | Status |
 | --- | --- | --- |
-| `map from r let x { return x }` | `mapa ex r sit x { redde x }` | First stage targets one record source; lockstep `and`/`et`, `at`/`apud`, and `→` are deferred. |
+| `map from r let x { return x }` | `mapa ex r sit x { redde x }` | Parse implemented, semantics staged: lockstep `and`/`et`, `at`/`apud`, and `→` are retained; lowering is refused with `E1838`. |
 
 The en forms writers most often need (all probed against the built binary):
 

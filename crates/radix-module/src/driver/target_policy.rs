@@ -400,6 +400,12 @@ fn scan_rust_expr(expr: &Expr, file: &str, diagnostics: &mut Vec<Diagnostic>) {
             scan_rust_expr(&reduction.init, file, diagnostics);
             scan_rust_block(&reduction.body, file, diagnostics);
         }
+        ExprKind::Map(map) => {
+            for source in &map.sources {
+                scan_rust_expr(source, file, diagnostics);
+            }
+            scan_rust_block(&map.body, file, diagnostics);
+        }
         ExprKind::Scan(scan) => {
             scan_rust_expr(&scan.source, file, diagnostics);
             if let Some(group) = &scan.group {

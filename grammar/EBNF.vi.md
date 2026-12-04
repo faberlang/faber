@@ -561,7 +561,7 @@ scriptum_expr ::= 'văn_bản_hóa' '(' STRING (',' expression)* ')'
 # [275] lege_expr
 lege_expr ::= 'đọc' 'dòng'?
 # [276] mapa_expr
-mapa_expr ::= 'chiếu' 'từ' expression ('và' expression)* apud_clause? ('đặt' IDENTIFIER ('và' IDENTIFIER)*)? ('→' type_annotation)? block_stmt
+mapa_expr ::= 'chiếu' 'từ' equality ('và' equality)* apud_clause? ('đặt' IDENTIFIER ('và' IDENTIFIER)*)? ('→' type_annotation)? block_stmt
 # [277] reducta_head
 reducta_head ::= 'rút_gọn' 'thông_qua' reducta_op | '∑' | '∏' | '∀' | '∃'
 # [278] reducta_expr
@@ -1179,7 +1179,7 @@ productions. It is not a second keyword authority.
 | Builtin | `dòng` | line |
 | Control | `thiết_bị` | device region modifier after `làm` (en `device`); contextual |
 | Declarations | `kích_thước` | size/index generic parameter |
-| Expression | `chiếu` | field map expression head (en `map`; contextual; not yet implemented) |
+| Expression | `chiếu` | field map expression head (en `map`; contextual; semantics staged) |
 | Expression | `lớn_nhất` | maximum reduction operator (en `max`) |
 | Testing | `đo_lường` | benchmark |
 | Expression | `nhỏ_nhất` | minimum reduction operator (en `min`) |

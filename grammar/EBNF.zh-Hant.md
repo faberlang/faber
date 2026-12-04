@@ -561,7 +561,7 @@ scriptum_expr ::= '格式文字' '(' STRING (',' expression)* ')'
 # [275] lege_expr
 lege_expr ::= '讀取' '行'?
 # [276] mapa_expr
-mapa_expr ::= '映射' '取自' expression ('且' expression)* apud_clause? ('設為' IDENTIFIER ('且' IDENTIFIER)*)? ('→' type_annotation)? block_stmt
+mapa_expr ::= '映射' '取自' equality ('且' equality)* apud_clause? ('設為' IDENTIFIER ('且' IDENTIFIER)*)? ('→' type_annotation)? block_stmt
 # [277] reducta_head
 reducta_head ::= '歸約' '經由' reducta_op | '∑' | '∏' | '∀' | '∃'
 # [278] reducta_expr
@@ -1179,7 +1179,7 @@ productions. It is not a second keyword authority.
 | Builtin | `行` | line |
 | Control | `裝置` | device region modifier after `執行` (en `device`); contextual |
 | Declarations | `尺寸` | size/index generic parameter |
-| Expression | `映射` | field map expression head (en `map`; contextual; not yet implemented) |
+| Expression | `映射` | field map expression head (en `map`; contextual; semantics staged) |
 | Expression | `最大` | maximum reduction operator (en `max`) |
 | Testing | `測量` | benchmark |
 | Expression | `最小` | minimum reduction operator (en `min`) |

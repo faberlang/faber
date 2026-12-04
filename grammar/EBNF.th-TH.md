@@ -561,7 +561,7 @@ scriptum_expr ::= 'จารึก' '(' STRING (',' expression)* ')'
 # [275] lege_expr
 lege_expr ::= 'อ่าน' 'บรรทัด'?
 # [276] mapa_expr
-mapa_expr ::= 'แมป' 'ออก' expression ('และ' expression)* apud_clause? ('กำหนด' IDENTIFIER ('และ' IDENTIFIER)*)? ('→' type_annotation)? block_stmt
+mapa_expr ::= 'แมป' 'ออก' equality ('และ' equality)* apud_clause? ('กำหนด' IDENTIFIER ('และ' IDENTIFIER)*)? ('→' type_annotation)? block_stmt
 # [277] reducta_head
 reducta_head ::= 'ลดรูป' 'ผ่านทาง' reducta_op | '∑' | '∏' | '∀' | '∃'
 # [278] reducta_expr
@@ -1179,7 +1179,7 @@ productions. It is not a second keyword authority.
 | Builtin | `บรรทัด` | line |
 | Control | `อุปกรณ์` | device region modifier after `ทำ` (en `device`); contextual |
 | Declarations | `ขนาด` | size/index generic parameter |
-| Expression | `แมป` | field map expression head (en `map`; contextual; not yet implemented) |
+| Expression | `แมป` | field map expression head (en `map`; contextual; semantics staged) |
 | Expression | `สูงสุด` | maximum reduction operator (en `max`) |
 | Testing | `วัด` | benchmark |
 | Expression | `ต่ำสุด` | minimum reduction operator (en `min`) |

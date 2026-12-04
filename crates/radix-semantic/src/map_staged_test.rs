@@ -1,0 +1,60 @@
+//! Field maps are parsed and resolved but refused until lowering is implemented.
+use radix_diagnostics::DiagnosticId;
+
+#[test]
+fn map_staged_lowering_refusal() {
+    let fixture = crate::test_support::analyze_source_la(
+        "functio f(numerus r) → numerus { redde mapa ex r sit x { redde x } }",
+    );
+    assert_eq!(
+        fixture
+            .result
+            .diagnostics
+            .iter()
+            .filter_map(|e| e.diagnostic_id)
+            .collect::<Vec<_>>(),
+        [DiagnosticId::MapFieldsLoweringNotYet],
+        "{:?}",
+        fixture.result.diagnostics
+    );
+}
+
+#[test]
+fn map_resolution_checks_sources_and_result_type_before_lowering() {
+    for (source, expected) in [
+        (
+            "functio f(numerus r) → numerus { redde mapa ex missing sit x { redde x } }",
+            DiagnosticId::UnknownIdentifier,
+        ),
+        (
+            "functio f(numerus r) → numerus { redde mapa ex r sit x → Missing { redde x } }",
+            DiagnosticId::UnknownType,
+        ),
+    ] {
+        let fixture = crate::test_support::analyze_source_la(source);
+        assert!(!fixture.result.diagnostics.is_empty(), "{source}");
+        assert!(
+            fixture
+                .result
+                .diagnostics
+                .iter()
+                .any(|e| e.diagnostic_id == Some(expected)),
+            "{:?}",
+            fixture.result.diagnostics
+        );
+    }
+    let fixture = crate::test_support::analyze_source_la(
+        "functio f(numerus a, numerus b) → numerus { redde mapa ex a et b apud [i] sit x et y → numerus { redde x + y + i } }",
+    );
+    assert_eq!(
+        fixture
+            .result
+            .diagnostics
+            .iter()
+            .filter_map(|e| e.diagnostic_id)
+            .collect::<Vec<_>>(),
+        [DiagnosticId::MapFieldsLoweringNotYet],
+        "{:?}",
+        fixture.result.diagnostics
+    );
+}

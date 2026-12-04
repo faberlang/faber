@@ -561,7 +561,7 @@ scriptum_expr ::= 'formatear' '(' STRING (',' expression)* ')'
 # [275] lege_expr
 lege_expr ::= 'leer' 'línea'?
 # [276] mapa_expr
-mapa_expr ::= 'transformar' 'desde' expression ('y' expression)* apud_clause? ('sea' IDENTIFIER ('y' IDENTIFIER)*)? ('→' type_annotation)? block_stmt
+mapa_expr ::= 'transformar' 'desde' equality ('y' equality)* apud_clause? ('sea' IDENTIFIER ('y' IDENTIFIER)*)? ('→' type_annotation)? block_stmt
 # [277] reducta_head
 reducta_head ::= 'reducir' 'vía' reducta_op | '∑' | '∏' | '∀' | '∃'
 # [278] reducta_expr
@@ -1179,7 +1179,7 @@ productions. It is not a second keyword authority.
 | Builtin | `línea` | line |
 | Control | `dispositivo` | device region modifier after `hacer` (en `device`); contextual |
 | Declarations | `tamaño` | size/index generic parameter |
-| Expression | `transformar` | field map expression head (en `map`; contextual; not yet implemented) |
+| Expression | `transformar` | field map expression head (en `map`; contextual; semantics staged) |
 | Expression | `máximo` | maximum reduction operator (en `max`) |
 | Testing | `medir` | benchmark |
 | Expression | `mínimo` | minimum reduction operator (en `min`) |

@@ -860,7 +860,7 @@ tree_sitter_missing = []
 # | Expression | `pro` | grouped reduction clause (en `per`; contextual) |
 # | Expression | `quilibet` | any reduction operator (en `any`; contextual) |
 # | Expression | `reducta` | reduction expression head (en `reduce`; contextual) |
-# | Expression | `mapa` | field map expression head (en `map`; contextual; not yet implemented) |
+# | Expression | `mapa` | field map expression head (en `map`; contextual; semantics staged) |
 # | Expression | `cum` | lockstep pairing and multi-subject match separator (en `with`; contextual) |
 # | Expression | `fer` | carried-reduction initializer introducer (en `carry`; contextual) |
 # | Statement | `siste` | carried-reduction stop statement (en `stop`; contextual) |
@@ -1995,12 +1995,11 @@ qualified_ident := IDENTIFIER ('.' IDENTIFIER)*
 praefixum_expr := 'praefixum' block_stmt
 scriptum_expr  := 'scriptum' '(' STRING (',' expression)* ')'
 lege_expr      := 'lege' 'lineam'?
-# Field map syntax is ruled but not yet implemented by the compiler. `et`
-# joins lockstep sources and binders; comma heads are refused. The initial
-# implementation will accept one record source and refuse `et`, `apud`, and
-# `→` until those clauses are supported.
+# Field map parse implemented, semantics staged. `et` joins lockstep sources
+# and binders; comma heads are refused. Unlike itera and reducta, map keeps
+# `et` as its lockstep separator.
 @status planned
-mapa_expr := 'mapa' 'ex' expression ('et' expression)* apud_clause? ('sit' IDENTIFIER ('et' IDENTIFIER)*)? ('→' type_annotation)? block_stmt
+mapa_expr := 'mapa' 'ex' equality ('et' equality)* apud_clause? ('sit' IDENTIFIER ('et' IDENTIFIER)*)? ('→' type_annotation)? block_stmt
 # General shaped-source reduction. `via` is mandatory; the operator is one of
 # the ten locale-pack words below. Grouping is contextual.
 # The first source is tight (ruling 2026-11-16): one operand, a parenthesized

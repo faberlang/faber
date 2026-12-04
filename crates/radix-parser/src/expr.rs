@@ -2813,6 +2813,61 @@ impl Parser {
         })
     }
 
+    /// Parse the staged field map clauses in source order.
+    fn parse_map_expr(&mut self) -> Result<Expr, ParseError> {
+        let start = self.current_span();
+        self.advance();
+        self.expect_keyword_ident(TokenKind::Ex)?;
+        // Unlike itera and reducta, map retains `et` as its lockstep separator.
+        let mut sources = vec![self.with_block_brace_barred(|p| p.parse_equality())?];
+        while self.eat_keyword_ident(TokenKind::Et) {
+            sources.push(self.with_block_brace_barred(|p| p.parse_equality())?);
+        }
+        if self.check(&TokenKind::Comma) {
+            return Err(self.map_comma_error());
+        }
+        let apud = if self.eat_keyword_ident(TokenKind::Apud) {
+            Some(self.parse_coordinate_clause()?)
+        } else {
+            None
+        };
+        let mut bindings = Vec::new();
+        if self.eat_keyword_ident(TokenKind::Sit) {
+            bindings.push(self.parse_ident()?);
+            while self.eat_keyword_ident(TokenKind::Et) {
+                bindings.push(self.parse_ident()?);
+            }
+            if self.check(&TokenKind::Comma) {
+                return Err(self.map_comma_error());
+            }
+        }
+        let conversion = if self.eat(&TokenKind::Arrow) {
+            Some(self.with_block_brace_barred(|p| p.parse_type())?)
+        } else {
+            None
+        };
+        let body = self.parse_block()?;
+        Ok(Expr {
+            id: self.next_id(),
+            kind: ExprKind::Map(Box::new(MapExpr {
+                sources,
+                apud,
+                binders: bindings,
+                conversion,
+                body,
+            })),
+            span: start.merge(self.previous_span()),
+        })
+    }
+
+    fn map_comma_error(&self) -> ParseError {
+        ParseError::from_id(
+            DiagnosticId::MapHeadCommaRefused,
+            ParseErrorKind::DeclarationInvalid,
+            self.current_span(),
+        )
+    }
+
     /// Parse the ordered prefix scan, retaining a required `thread` binder/body.
     ///
     /// The cursor is on the claimed head. `via Op`, `ex source`, `apud`, and
@@ -3329,6 +3384,11 @@ impl Parser {
     /// Recognized forms propagate their syntax errors; an unmatched token returns
     /// `expected_expression` rather than synthesizing a recovery expression.
     fn parse_primary(&mut self) -> Result<Expr, ParseError> {
+        if self.is_keyword_key(radix_lexer::KeywordId::Mapa)
+            && self.keyword_ident_at(1) == Some(TokenKind::Ex)
+        {
+            return self.parse_map_expr();
+        }
         if self.is_keyword_key(radix_lexer::KeywordId::Scan)
             && matches!(
                 self.keyword_ident_at(1),

@@ -274,6 +274,15 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
         ExprKind::Reduce(reduction) => lower_reducta(lowerer, reduction),
         ExprKind::CarriedReduce(reduction) => lower_carried_reducta(lowerer, reduction, span),
         ExprKind::Scan(scan_expr) => lower_scan(lowerer, scan_expr, id),
+        ExprKind::Map(_) => {
+            lowerer.push_error(
+                radix_diagnostics::DiagnosticId::MapFieldsLoweringNotYet,
+                SemanticErrorKind::PraefixumInvalid,
+                Vec::new(),
+                expr.span,
+            );
+            HirExpressionKind::Error
+        }
         ExprKind::Sort(sort) => lower_sort(lowerer, sort),
         // `⇇` copy-into lowers to the typed HIR node; typecheck owns the
         // tensor-storage, exact-type and alias rules.

@@ -36,7 +36,7 @@ use super::ast::{
     CallDefaultExpr, CallExpr, CarriedReduceExpr, CatchClause, ClassMemberKind, ClosureBody,
     ClosureExpr, ConversionExpr, ConversionTail, ConversionTarget, CopyIntoExpr, DescribeBody,
     DoStmt, ElseClause, Expr, ExprKind, FormatCallExpr, FuncDecl, GenericArgExpr,
-    GenericParamDefault, GradientExpr, Ident, IfBody, ImportKind, IndexExpr, LiftExtent,
+    GenericParamDefault, GradientExpr, Ident, IfBody, ImportKind, IndexExpr, LiftExtent, MapExpr,
     MemberExpr, NonNullExpr, NonNullKind, ObjectExpr, ObjectKey, OptionalChainExpr,
     OptionalChainKind, Pattern, PatternBind, Program, RangeBoundExpr, RangeExpr, ReduceExpr,
     RouteExpr, ScanExpr, ShapeExpr, ShapedConversionExpr, SortExpr, Stmt, StmtKind, TernaryExpr,
@@ -158,6 +158,11 @@ pub trait Visitor: Sized {
     /// A parent dispatches here even if the ensuing walker refuses entry.
     fn visit_expr(&mut self, expr: &Expr) {
         walk_expr(self, expr);
+    }
+
+    /// Visit a field map and its clauses in source order.
+    fn visit_map_expr(&mut self, map: &MapExpr) {
+        walk_map_expr(self, map);
     }
 
     /// Visit written type syntax, not a resolved semantic type.
@@ -570,6 +575,7 @@ pub fn walk_expr<V: Visitor>(visitor: &mut V, expr: &Expr) {
         ExprKind::Reduce(reduction) => walk_reducta_expr(visitor, reduction),
         ExprKind::CarriedReduce(reduction) => walk_carried_reducta_expr(visitor, reduction),
         ExprKind::Scan(scan) => walk_scan_expr(visitor, scan),
+        ExprKind::Map(map) => visitor.visit_map_expr(map),
         ExprKind::Sort(sort) => walk_sort_expr(visitor, sort),
         // Leaf payloads: spans, interned symbols, and literal values carry no
         // child syntax. `Vacua` and `KeywordLiteral` do carry authored
@@ -859,6 +865,23 @@ fn walk_scan_expr<V: Visitor>(visitor: &mut V, scan: &ScanExpr) {
         walk_conversio_tail(visitor, tail);
     }
     visitor.visit_block(&scan.body);
+}
+
+/// Walk field map sources, binders, result type, and body in authored order.
+pub fn walk_map_expr<V: Visitor>(visitor: &mut V, map: &MapExpr) {
+    for source in &map.sources {
+        visitor.visit_expr(source);
+    }
+    for coordinate in map.apud.iter().flatten() {
+        visitor.visit_ident(coordinate);
+    }
+    for binding in &map.binders {
+        visitor.visit_ident(binding);
+    }
+    if let Some(ty) = &map.conversion {
+        visitor.visit_type_expr(ty);
+    }
+    visitor.visit_block(&map.body);
 }
 
 /// Source, optional binder, optional key body. Helper of [`walk_expr`].

@@ -2943,3 +2943,7 @@ mod pages_test;
 #[cfg(test)]
 #[path = "underscore_name_test.rs"]
 mod underscore_name_test;
+
+#[cfg(test)]
+#[path = "map_test.rs"]
+mod map_test;

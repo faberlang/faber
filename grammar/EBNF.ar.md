@@ -561,7 +561,7 @@ scriptum_expr ::= 'حرر' '(' STRING (',' expression)* ')'
 # [275] lege_expr
 lege_expr ::= 'اقرأ' 'سطرا'?
 # [276] mapa_expr
-mapa_expr ::= 'ماثل' 'من' expression ('و' expression)* apud_clause? ('ليكن' IDENTIFIER ('و' IDENTIFIER)*)? ('→' type_annotation)? block_stmt
+mapa_expr ::= 'ماثل' 'من' equality ('و' equality)* apud_clause? ('ليكن' IDENTIFIER ('و' IDENTIFIER)*)? ('→' type_annotation)? block_stmt
 # [277] reducta_head
 reducta_head ::= 'اختزل' 'عبر' reducta_op | '∑' | '∏' | '∀' | '∃'
 # [278] reducta_expr
@@ -1179,7 +1179,7 @@ productions. It is not a second keyword authority.
 | Builtin | `سطرا` | line |
 | Control | `جهاز` | device region modifier after `افعل` (en `device`); contextual |
 | Declarations | `حجم` | size/index generic parameter |
-| Expression | `ماثل` | field map expression head (en `map`; contextual; not yet implemented) |
+| Expression | `ماثل` | field map expression head (en `map`; contextual; semantics staged) |
 | Expression | `الأقصى` | maximum reduction operator (en `max`) |
 | Testing | `قس` | benchmark |
 | Expression | `الأدنى` | minimum reduction operator (en `min`) |

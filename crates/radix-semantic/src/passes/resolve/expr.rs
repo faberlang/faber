@@ -191,6 +191,7 @@ pub(super) fn resolve_expr(
             resolve_carried_reducta_clauses(resolver, interner, carried, 0, errors);
         }
         ExprKind::Scan(scan) => resolve_scan_expr(resolver, interner, scan, errors),
+        ExprKind::Map(map) => resolve_map_expr(resolver, interner, map, errors),
         ExprKind::Sort(sort) => resolve_sort_expr(resolver, interner, sort, errors),
         ExprKind::Yield(cede) => resolve_expr(resolver, interner, &cede.expr, errors),
         ExprKind::Array(array) => resolve_array_expr(resolver, interner, array, errors),
@@ -525,6 +526,34 @@ fn resolve_reducta_expr(
     if let Some(body) = &reducta.body {
         resolve_block(resolver, interner, body, errors);
     }
+    resolver.exit_scope();
+}
+
+/// Resolve field map sources outside, and binders inside, the body scope.
+fn resolve_map_expr(
+    resolver: &mut Resolver,
+    interner: &Interner,
+    map: &radix_syntax::MapExpr,
+    errors: &mut Vec<SemanticError>,
+) {
+    for source in &map.sources {
+        resolve_expr(resolver, interner, source, errors);
+    }
+    resolver.enter_scope(ScopeKind::Block);
+    for ident in map.apud.iter().flatten().chain(&map.binders) {
+        define_symbol(
+            resolver,
+            ident.name,
+            ident.span,
+            SymbolKind::Local,
+            false,
+            errors,
+        );
+    }
+    if let Some(ty) = &map.conversion {
+        resolve_type_expr(resolver, interner, ty, errors);
+    }
+    resolve_block(resolver, interner, &map.body, errors);
     resolver.exit_scope();
 }
 
