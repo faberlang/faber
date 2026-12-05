@@ -638,11 +638,10 @@ pub enum MirCollectionOp {
     /// measured Gradus replacement runs within the campaign bound. No new
     /// packed layout, recipe or type id is admitted until then.
     TensorGroupedMatMul,
-    /// Head-batched attention. This is the collection identity the source
-    /// method `.attention` (same spelling in both locales) is to lower to;
-    /// no checked source spelling reaches it yet, so it stays internal
-    /// target-lane vocabulary. The receiver is the query tensor; the uncached
-    /// form takes key and value peers plus an explicit f32 `scale`, the
+    /// Head-batched attention. Checked uncached causal `.attention` (same
+    /// spelling in both locales) reaches this fused path. Internal device-plan
+    /// forms also use this vocabulary. The receiver is the query tensor; the
+    /// uncached form takes key and value peers plus an explicit f32 `scale`, the
     /// cached form adds `valid_len` and `query_pos` cursors. Its
     /// `<via full | causal>` policy selects the mask mode
     /// (`BuiltinAttentionPolicy`); `full` and an omitted policy fail closed.
