@@ -34,7 +34,7 @@ fn range(end: i64, kind: HirRangeKind, implied_start: bool) -> HirExpression {
 fn implied_range_nonempty_proof() {
     for kind in [HirRangeKind::Exclusive, HirRangeKind::Inclusive] {
         assert!(!range_proven_nonempty(&range(-3, kind, true)));
-        assert!(!range_proven_nonempty(&range(-3, kind, false)));
+        assert!(range_proven_nonempty(&range(-3, kind, false)));
         assert!(range_proven_nonempty(&range(3, kind, true)));
     }
     assert!(!range_proven_nonempty(&range(

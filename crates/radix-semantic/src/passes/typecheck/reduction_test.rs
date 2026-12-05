@@ -212,17 +212,17 @@ incipit {
 }
 
 #[test]
-fn inverted_range_extrema_are_optional() {
+fn explicit_range_extrema_follow_direction_and_empty_bounds() {
     use crate::test_support::assert_rejects_with_id_la;
 
     for op in ["maxima", "minima"] {
-        for range in ["3 ‥ 0", "3 … 0", "3 ‥ 3"] {
+        for range in ["3 ‥ 3"] {
             assert_rejects_with_id_la(
                 &format!("incipit {{ sit numerus x ← reducta via {op} ex {range} }}"),
                 radix_diagnostics::DiagnosticId::ReductionNullableResultRequiresCoalesce,
             );
         }
-        for range in ["3 … 3", "0 ‥ 3"] {
+        for range in ["3 ‥ 0", "3 … 0", "3 … 3", "0 ‥ 3"] {
             assert_accepts_la(&format!(
                 "incipit {{ sit numerus x ← reducta via {op} ex {range} }}"
             ));

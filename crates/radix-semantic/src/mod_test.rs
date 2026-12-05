@@ -1044,3 +1044,48 @@ fn generic_widen_accept_and_reject() {
         }
     }
 }
+
+#[test]
+fn optional_reduction_cells_reference_analyzes() {
+    for corpus in [
+        include_str!(
+            "../../../corpus/reference/concept/range-head-sugar-en/optional-reduction-cells.fab"
+        ),
+        include_str!("../../../corpus/behavior/range-reduction-descending/main.fab"),
+    ] {
+        let source = corpus
+            .split_once("+++ faber\n")
+            .unwrap()
+            .1
+            .split_once("\n+++ text stdout")
+            .unwrap()
+            .0;
+        let mut config = PassConfig::for_target(Target::MirClif);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        let fixture = crate::test_support::analyze_source_with_config(source, config);
+        assert!(fixture.result.success(), "{:?}", fixture.result.diagnostics);
+    }
+}
+
+#[test]
+fn empty_explicit_range_reduction_refuses_plain_cell() {
+    let corpus = include_str!("../../../corpus/behavior/range-reduction-empty-refused/main.fab");
+    let source = corpus.split_once("+++ faber\n").unwrap().1;
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap(),
+    );
+    let fixture = crate::test_support::analyze_source_with_config(source, config);
+    assert!(
+        fixture.result.diagnostics.iter().any(|d| d.is_error()
+            && d.diagnostic_id == Some(DiagnosticId::ReductionNullableResultRequiresCoalesce)),
+        "{:?}",
+        fixture.result.diagnostics
+    );
+}
