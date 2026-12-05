@@ -2785,6 +2785,10 @@ mod edge_test;
 mod clif_device_edge_jit_test;
 
 #[cfg(test)]
+#[path = "clif_tensor_rows_test.rs"]
+mod tensor_rows_test;
+
+#[cfg(test)]
 #[path = "clif_device_narrow_test.rs"]
 mod narrow_test;
 
