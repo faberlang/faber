@@ -1,5 +1,16 @@
 use super::{OutputMode, PackageMirArtifactRoute, Target};
 
+#[test]
+fn empty_implied_literal_lockstep_admission_is_pascal_only() {
+    for target in Target::ALL {
+        assert_eq!(
+            target.admits_empty_implied_literal_lockstep(),
+            *target == Target::HirPascal,
+            "{target:?}"
+        );
+    }
+}
+
 /// One arm per variant, no wildcard: adding a `Target` variant fails
 /// this function's compilation, forcing the variant into the walk;
 /// removing one fails the same compilation. This match is the domain

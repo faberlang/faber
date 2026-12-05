@@ -226,7 +226,45 @@ pub(super) fn check_lockstep_expr(
     // unknown source length, so report it once and do not add `unproven` too.
     if all_length_sources && sources.len() > 1 && !tensor_shapes_proven {
         let expected_length = lengths.iter().flatten().copied().next();
-        if let Some(expected) = expected_length
+        // Pascal's literal walk admits an empty implied axis as a no-op, but
+        // retains its extent checks for every axis and all nonempty walks.
+        let pascal_empty_implied = checker
+            .config
+            .target
+            .admits_empty_implied_literal_lockstep()
+            && !carried_head
+            && lengths.iter().all(Option::is_some)
+            && sources.iter().all(|source| {
+                let HirExpressionKind::Range {
+                    start,
+                    end,
+                    step: None,
+                    ..
+                } = &source.kind
+                else {
+                    return false;
+                };
+                let literal = |expr: &HirExpression| match &expr.kind {
+                    HirExpressionKind::Literal(_) => true,
+                    HirExpressionKind::Unary(_, inner) => {
+                        matches!(inner.kind, HirExpressionKind::Literal(_))
+                    }
+                    _ => false,
+                };
+                literal(start) && literal(end)
+            })
+            && sources.iter().zip(&lengths).any(|(source, length)| {
+                *length == Some(0)
+                    && matches!(
+                        source.kind,
+                        HirExpressionKind::Range {
+                            implied_start: true,
+                            ..
+                        }
+                    )
+            });
+        if !pascal_empty_implied
+            && let Some(expected) = expected_length
             && let Some(actual) = lengths.iter().flatten().find(|actual| **actual != expected)
         {
             checker.errors.push(

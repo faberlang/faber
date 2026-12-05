@@ -275,6 +275,13 @@ impl Target {
         )
     }
 
+    /// Whether literal range lockstep admits a zero-length implied axis even
+    /// when another literal axis has a different length.
+    #[must_use]
+    pub const fn admits_empty_implied_literal_lockstep(self) -> bool {
+        matches!(self, Self::HirPascal)
+    }
+
     /// Whether this target belongs to the source-language set allowed in native imports.
     ///
     /// This is an import-policy classification, not a general test for textual source output.
