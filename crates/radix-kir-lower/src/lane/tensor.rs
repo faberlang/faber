@@ -110,6 +110,10 @@ mod axis;
 
 
 
+#[cfg(test)]
+#[path = "tensor_proof_test.rs"]
+mod proof_tests;
+
 /// The elementwise group: four consecutive result elements per lane.
 const GROUP: u32 = 4;
 
@@ -657,12 +661,8 @@ struct Lowering<'a> {
     domain: ResultDomain,
     /// An axis reduction's facts and the phase being read.
     axis: Option<axis::AxisState>,
-    /// Stop reading statements at this index (the reduction's own).
-    stop_at: Option<usize>,
-    /// A whole-tensor operation supplied by an earlier statement in this lowering.
-    skip_at: Option<usize>,
-    /// Read liveness from this operand alone, not from the results.
-    roots: Option<MirOperand>,
+    /// Which statements of the block the current stage reads.
+    window: ReadFrames<MirOperand>,
     /// Variables whose float value is known finite: what a trapping float
     /// cell's store checked. The lifted extremum drops its NaN selects over
     /// such operands.
@@ -684,10 +684,141 @@ struct Lowering<'a> {
     /// cleared between lanes in an elementwise group so multiple shifted views
     /// of the same base share one coordinate decomposition.
     shift_coords: HashMap<MirLocalId, (Vec<Expr>, Vec<Expr>)>,
-    /// Start reading statements at this index (a tail stage's first own
-    /// statement; everything before it is another stage's).
-    start_at: Option<usize>,
     scratch: Vec<(String, ScalarType, Size)>,
+}
+
+/// What the statement loop does at one index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReadStep {
+    /// The stage's own statement: stop before it.
+    Stop,
+    /// A statement another stage already lowered.
+    Skip,
+    /// A statement before this stage's first own one.
+    Before,
+    /// A statement this stage reads.
+    Read,
+}
+
+/// Which statements of the block a stage reads.
+///
+/// The variants name the combinations the lowering actually uses, so a stop
+/// index and a skip index cannot disagree and "from here on" cannot also
+/// "stop before there": the illegal states have no representation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ReadWindow<R> {
+    /// Every live statement of the block.
+    Whole,
+    /// Stop before the reduction's own statement, whose result `roots` names.
+    StopBefore { at: usize, roots: R },
+    /// Skip the one statement a stage already lowered, then read the rest.
+    Skip { skip: usize },
+    /// A tail stage: read only the statements from `start` on.
+    From { start: usize },
+}
+
+/// The frames enclosing the current statement pass.
+///
+/// The active window is the top of the stack: a stage enters its own window
+/// and leaves it on exit, so the enclosing window is never saved in a local
+/// and no early return can lose it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ReadFrames<R> {
+    base: ReadWindow<R>,
+    nested: Vec<ReadWindow<R>>,
+}
+
+impl<R> ReadFrames<R> {
+    fn whole() -> Self {
+        Self {
+            base: ReadWindow::Whole,
+            nested: Vec::new(),
+        }
+    }
+
+    /// The window the statement loop reads.
+    fn top(&self) -> &ReadWindow<R> {
+        self.nested.last().unwrap_or(&self.base)
+    }
+
+    fn enter(&mut self, window: ReadWindow<R>) {
+        self.nested.push(window);
+    }
+
+    fn exit(&mut self) {
+        self.nested.pop();
+    }
+
+    /// A stage that reads the whole block after one statement it lowered.
+    fn set_base(&mut self, window: ReadWindow<R>) {
+        self.base = window;
+    }
+
+    /// Forget every frame: a restart reads the body afresh.
+    fn reset(&mut self) {
+        self.base = ReadWindow::Whole;
+        self.nested.clear();
+    }
+}
+
+#[cfg(test)]
+impl<R> ReadFrames<R> {
+    fn with_base(base: ReadWindow<R>) -> Self {
+        Self {
+            base,
+            nested: Vec::new(),
+        }
+    }
+
+    fn nested_depth(&self) -> usize {
+        self.nested.len()
+    }
+
+    fn base_window(&self) -> &ReadWindow<R> {
+        &self.base
+    }
+
+    fn nested_windows(&self) -> &[ReadWindow<R>] {
+        &self.nested
+    }
+}
+
+impl<R> ReadWindow<R> {
+    /// What the loop does at `index`: at most one of stop, skip, before, read.
+    fn at(&self, index: usize) -> ReadStep {
+        match self {
+            ReadWindow::Whole => ReadStep::Read,
+            ReadWindow::StopBefore { at, .. } => {
+                if index == *at {
+                    ReadStep::Stop
+                } else {
+                    ReadStep::Read
+                }
+            }
+            ReadWindow::Skip { skip } => {
+                if index == *skip {
+                    ReadStep::Skip
+                } else {
+                    ReadStep::Read
+                }
+            }
+            ReadWindow::From { start } => {
+                if index < *start {
+                    ReadStep::Before
+                } else {
+                    ReadStep::Read
+                }
+            }
+        }
+    }
+
+    /// The operand liveness is read from, when the window narrows it.
+    fn roots(&self) -> Option<&R> {
+        match self {
+            ReadWindow::StopBefore { roots, .. } => Some(roots),
+            ReadWindow::Whole | ReadWindow::Skip { .. } | ReadWindow::From { .. } => None,
+        }
+    }
 }
 
 /// Merge only four consecutive, plain stores of the same raw wide load.
@@ -854,16 +985,13 @@ impl<'a> Lowering<'a> {
                 dims: None,
             },
             axis: None,
-            stop_at: None,
-            skip_at: None,
-            roots: None,
+            window: ReadFrames::whole(),
             finite_vars: std::collections::HashSet::new(),
             prologue: Vec::new(),
             tail_from: None,
             tail: None,
             shift_views: HashMap::new(),
             shift_coords: HashMap::new(),
-            start_at: None,
             scratch: Vec::new(),
         };
         this.project(plan)?;
@@ -897,12 +1025,16 @@ impl<'a> Lowering<'a> {
     }
 
     /// Declare the run-time extent of every axis of a tensor buffer, once.
-    fn declare_extents(&mut self, name: &str, shape: &[Axis]) -> Result<(), LowerError> {
+    fn declare_extents(
+        params: &mut Vec<Param>,
+        name: &str,
+        shape: &[Axis],
+    ) -> Result<(), LowerError> {
         for index in 0..shape.len() {
             // target: KIR tensor axes are a u8
             let axis = u8::try_from(index).map_err(|_| impossible("a tensor axis above 255"))?;
-            if !self.params.contains(&Param::extent(name, axis)) {
-                self.params.push(Param::extent(name, axis));
+            if !params.contains(&Param::extent(name, axis)) {
+                params.push(Param::extent(name, axis));
             }
         }
         Ok(())
@@ -913,6 +1045,12 @@ impl<'a> Lowering<'a> {
     /// Project the resources into KIR parameters, in binding order, and sort them
     /// into the parameters the body reads and the buffers it writes.
     fn project(&mut self, plan: &CollectionKernelPlan) -> Result<(), LowerError> {
+        // The parameter list, the outputs and the parameter infos are built
+        // aside and committed together: a refused resource leaves the
+        // lowering's own tables as they were rather than half-projected.
+        let mut params = Vec::new();
+        let mut outs = Vec::new();
+        let mut infos: HashMap<MirLocalId, ParamInfo> = HashMap::new();
         // An axis reduction's result carries the reduced projection.
         let reduces = matches!(plan, CollectionKernelPlan::AxisReduction(_));
         // WHY: Run-time transposes and whole-tensor tree reductions derive their
@@ -956,7 +1094,7 @@ impl<'a> Lowering<'a> {
                     super::extents::tensor_rank(kernel.function, kernel.context, Some(local))
             {
                 for axis in 0..rank {
-                    self.params.push(Param::extent(&name, axis));
+                    params.push(Param::extent(&name, axis));
                 }
             }
             // A resource whose source is a parameter is read (and possibly
@@ -981,7 +1119,7 @@ impl<'a> Lowering<'a> {
                     }
                     let cell = cell(types, element)?;
                     let shape = tensor_axes(kernel.context, ty);
-                    self.params.push(Param::buffer(
+                    params.push(Param::buffer(
                         &name,
                         ElemType::Value(KirType::Scalar(cell.scalar)),
                         access,
@@ -989,7 +1127,7 @@ impl<'a> Lowering<'a> {
                     if resource.element_count == RUNTIME_SHAPED_ELEMENT_COUNT
                         && let Some(axes) = &shape
                     {
-                        self.declare_extents(&name, axes)?;
+                        Self::declare_extents(&mut params, &name, axes)?;
                     }
                     ParamInfo::Tensor {
                         name: name.clone(),
@@ -1003,7 +1141,7 @@ impl<'a> Lowering<'a> {
                     }
                     let cell = cell(types, shape.element)?;
                     // The lanes pack tightly into the parameter's own slot.
-                    self.params.push(Param::buffer(
+                    params.push(Param::buffer(
                         &name,
                         ElemType::Value(KirType::Scalar(cell.scalar)),
                         Access::Read,
@@ -1018,7 +1156,7 @@ impl<'a> Lowering<'a> {
                         return Err(not_yet("a by-value scalar parameter that is written"));
                     }
                     let cell = cell(types, ty)?;
-                    self.params.push(Param::Scalar {
+                    params.push(Param::Scalar {
                         name: name.clone(),
                         ty: KirType::Scalar(cell.scalar),
                     });
@@ -1033,7 +1171,7 @@ impl<'a> Lowering<'a> {
                         cell, count, shape, ..
                     } = &info
                 {
-                    self.outs.push(Out {
+                    outs.push(Out {
                         name: name.clone(),
                         cell: *cell,
                         count: *count,
@@ -1042,7 +1180,7 @@ impl<'a> Lowering<'a> {
                         shape: shape.clone(),
                     });
                 }
-                self.infos.insert(local, info);
+                infos.insert(local, info);
             } else if written {
                 if resource.element_count == RUNTIME_SHAPED_ELEMENT_COUNT
                     && !runtime_non_param_result
@@ -1063,7 +1201,7 @@ impl<'a> Lowering<'a> {
                     return Err(not_yet("a record result of a tensor-expression kernel"));
                 }
                 let cell = cell(types, resource.element_ty)?;
-                self.params.push(Param::buffer(
+                params.push(Param::buffer(
                     &name,
                     ElemType::Value(KirType::Scalar(cell.scalar)),
                     Access::Write,
@@ -1072,7 +1210,7 @@ impl<'a> Lowering<'a> {
                     .source_local
                     .and_then(|local| local_type(kernel.function, local))
                     .and_then(|ty| tensor_axes(kernel.context, ty));
-                self.outs.push(Out {
+                outs.push(Out {
                     name,
                     cell,
                     count: resource.element_count,
@@ -1084,9 +1222,12 @@ impl<'a> Lowering<'a> {
                 return Err(internal("a read resource with no source parameter"));
             }
         }
-        if self.outs.is_empty() {
+        if outs.is_empty() {
             return Err(internal("a tensor expression with no result"));
         }
+        self.params = params;
+        self.outs = outs;
+        self.infos = infos;
         Ok(())
     }
 
@@ -1298,6 +1439,22 @@ impl<'a> Lowering<'a> {
     }
 
     /// Interpret the block's statements; the items its terminator returns.
+    /// Read the block's statements under `window`, restoring the enclosing
+    /// window afterwards.
+    ///
+    /// The restore happens whatever `body` returns, so a refused statement
+    /// cannot leave a later stage reading another stage's span.
+    fn in_read_window<T>(
+        &mut self,
+        window: ReadWindow<MirOperand>,
+        body: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        self.window.enter(window);
+        let out = body(self);
+        self.window.exit();
+        out
+    }
+
     fn statements(&mut self) -> Result<Vec<Item>, LowerError> {
         let function = self.kernel.function;
         let [block] = function.blocks.as_slice() else {
@@ -1306,16 +1463,12 @@ impl<'a> Lowering<'a> {
         let live = self.live(block);
         for (index, (statement, live)) in block.statements.iter().zip(live).enumerate() {
             // An axis reduction's first phase ends at the reduction.
-            if self.stop_at == Some(index) {
-                return Ok(Vec::new());
-            }
-            if self.skip_at == Some(index) {
-                continue;
-            }
-            // A tail stage reads only the statements another stage has not:
-            // the prefix ran as the prologue and the fold.
-            if self.start_at.is_some_and(|start| index < start) {
-                continue;
+            match self.window.top().at(index) {
+                ReadStep::Stop => return Ok(Vec::new()),
+                // A statement another stage already lowered, and one before a
+                // tail stage's own: neither is this stage's to read.
+                ReadStep::Skip | ReadStep::Before => continue,
+                ReadStep::Read => {}
             }
             // A statement nothing reads computes nothing a result needs.
             if !live {
@@ -1418,7 +1571,7 @@ impl<'a> Lowering<'a> {
                 MirOperand::Constant(_) => {}
             }
         };
-        if let Some(root) = &self.roots {
+        if let Some(root) = self.window.top().roots() {
             read(root, &mut keys, &mut values);
         } else {
             for out in &self.outs {
@@ -3113,8 +3266,8 @@ impl<'a> Lowering<'a> {
         let value = self.load(&name, cell, source_index);
         self.slots
             .insert(key_of(&destination.base), Item::One(value));
-        self.skip_at = Some(0);
         self.lane = position;
+        self.window.set_base(ReadWindow::Skip { skip: 0 });
         let returned = self.statements()?;
         self.store_results(&returned)?;
         let mut body = vec![position_stmt, guard];
@@ -3265,6 +3418,7 @@ impl<'a> Lowering<'a> {
             });
         }
         body.push(Stmt::Barrier);
+        self.window.set_base(ReadWindow::Skip { skip: 0 });
         for step in 0..4 {
             let (cond, dest, shared) = tile.write(step);
             body.push(Stmt::If {
@@ -3312,7 +3466,7 @@ impl<'a> Lowering<'a> {
             });
         }
         body.push(Stmt::Barrier);
-        self.skip_at = Some(0);
+        self.window.set_base(ReadWindow::Skip { skip: 0 });
         for step in 0..4 {
             let (cond, index, shared) = tile.write(step);
             let start = self.stmts.len();
@@ -3693,6 +3847,10 @@ impl<'a> Lowering<'a> {
                 ))
             })
             .collect();
+        // The tail's start is accumulated here and committed below once the
+        // body's other refusals have passed, so a refused body leaves the
+        // lowering's own tail state as it was.
+        let mut tail_from: Option<(usize, Key)> = None;
         let mut reduction: Option<(usize, MirOperand, Key)> = None;
         let mut direct_input = None;
         for (index, statement) in block.statements.iter().enumerate() {
@@ -3734,10 +3892,10 @@ impl<'a> Lowering<'a> {
                                 "a computed tree reduction tail over a value that is not an operand, a unary or a binary",
                             ));
                         };
-                        if self.tail_from.is_none()
+                        if tail_from.is_none()
                             && let Some((stop, _, destination_key)) = &reduction
                         {
-                            self.tail_from = Some((stop + 1, *destination_key));
+                            tail_from = Some((stop + 1, *destination_key));
                         }
                         let mut result = false;
                         for read in reads {
@@ -3761,10 +3919,10 @@ impl<'a> Lowering<'a> {
                         }
                         // A statement past the reduction is the body's tail:
                         // the tail stage lowers it over the fold's result.
-                        if self.tail_from.is_none()
+                        if tail_from.is_none()
                             && let Some((stop, _, destination_key)) = &reduction
                         {
-                            self.tail_from = Some((stop + 1, *destination_key));
+                            tail_from = Some((stop + 1, *destination_key));
                         }
                         let mut result = false;
                         for arg in &call.args {
@@ -3820,7 +3978,7 @@ impl<'a> Lowering<'a> {
         // a literal Sum or Mean plan of at most REDUCTION_TAIL_PARTIALS_MAX
         // partials; the rest refuses by name. The refusals guarding what a
         // tail may read and store below are unchanged.
-        if self.tail_from.is_some() && plan.partials != 1 {
+        if tail_from.is_some() && plan.partials != 1 {
             if plan.partials == RUNTIME_SHAPED_ELEMENT_COUNT {
                 return Err(not_yet("a tree reduction tail over a run-time shaped plan"));
             }
@@ -3840,6 +3998,7 @@ impl<'a> Lowering<'a> {
         // the fold: the fold reads the parameter, as a single operation does.
         let direct = direct_input;
         let output = self.operation_output(&origins, false)?;
+        self.tail_from = tail_from;
         self.build_reduction_tail(plan.partials)?;
         if let Some(input) = direct {
             return Ok((ReductionSource::Parameter(input), output));
@@ -3930,9 +4089,13 @@ impl<'a> Lowering<'a> {
             });
             self.lane = position;
         }
-        self.stop_at = Some(stop);
-        self.roots = Some(operand.clone());
-        self.statements()?;
+        self.in_read_window(
+            ReadWindow::StopBefore {
+                at: stop,
+                roots: operand.clone(),
+            },
+            |this| this.statements(),
+        )?;
         let Item::One(value) = self.item(&operand, None)? else {
             return Err(not_yet("a reduction over something that is not a tensor"));
         };
@@ -3979,8 +4142,6 @@ impl<'a> Lowering<'a> {
         self.slots.clear();
         self.values.clear();
         self.stmts.clear();
-        self.stop_at = None;
-        self.roots = None;
         Ok((
             ReductionSource::Computed {
                 cell: Cell {
@@ -4023,14 +4184,12 @@ impl<'a> Lowering<'a> {
                 carrier: Carrier::F32,
             }),
         );
-        self.start_at = Some(start);
-        let returned = self.statements()?;
+        let returned = self.in_read_window(ReadWindow::From { start }, |this| this.statements())?;
         if !self.explicit.is_empty() {
             return Err(not_yet("a tree reduction tail that also stores a result"));
         }
         self.store_results(&returned)?;
         let body = std::mem::take(&mut self.stmts);
-        self.start_at = None;
         self.scratch.push((
             REDUCTION_TOTAL.to_owned(),
             ScalarType::F32,

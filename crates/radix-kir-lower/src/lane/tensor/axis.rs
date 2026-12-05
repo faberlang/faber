@@ -379,8 +379,7 @@ impl Lowering<'_> {
         self.values.clear();
         self.stmts.clear();
         self.axis_mut()?.phase = phase;
-        self.stop_at = None;
-        self.roots = None;
+        self.window.reset();
         Ok(())
     }
 
@@ -410,9 +409,13 @@ impl Lowering<'_> {
     ) -> Result<(Vec<Stmt>, Carrier), LowerError> {
         self.axis_restart(Phase::Operand)?;
         let mut body = self.axis_lane_prologue();
-        self.stop_at = Some(stop);
-        self.roots = Some(operand.clone());
-        self.statements()?;
+        self.in_read_window(
+            ReadWindow::StopBefore {
+                at: stop,
+                roots: operand.clone(),
+            },
+            |this| this.statements(),
+        )?;
         let Item::One(v) = self.item(operand, None)? else {
             return Err(internal(
                 "an axis reduction of something that is not a tensor",
