@@ -1312,7 +1312,10 @@ impl FunctionLower<'_, '_> {
                     "constant fill into a complex cell"
                 ));
             }
-            _ => self.value(value)?,
+            _ => match self.checked_wrapping_product(place, value, target_rep)? {
+                Some((computed, rep)) => (Some(computed), rep),
+                None => self.value(value)?,
+            },
         };
         self.cfg.define_value(value.id, computed, rep, value.ty);
         if rep == Rep::Tensor
@@ -1576,6 +1579,84 @@ impl FunctionLower<'_, '_> {
         let (variable, _) = self.place_slot(destination)?;
         self.builder.def_var(variable, value);
         Ok(())
+    }
+
+    /// Preserve bounded exact multiplication when an inferred wide product feeds a
+    /// narrow wrapping store. Explicitly wide operands keep the wide-limb route.
+    fn checked_wrapping_product(
+        &mut self,
+        place: &MirPlace,
+        value: &MirValue,
+        target_rep: Rep,
+    ) -> Lowered<Option<(Value, Rep)>> {
+        if place.projections.is_empty()
+            && let MirPlaceBase::Temp(temp) = place.base
+            && self
+                .int_carriers
+                .wrapping_width(temp)
+                .is_some_and(|width| width.int_bit_width().is_some_and(|bits| bits <= 64))
+            && let Rep::WideInt(width) = target_rep
+            && rep_of(self.state.input.types, value.ty)? == target_rep
+            && let MirValueKind::Binary {
+                op: MirBinOp::Mul,
+                lhs,
+                rhs,
+            } = &value.kind
+            && self.bounded_product_operand(lhs)
+            && self.bounded_product_operand(rhs)
+        {
+            let (a, _) = self.scalar_wide(lhs)?;
+            let (b, _) = self.scalar_wide(rhs)?;
+            let product = self.wide_arithmetic(MirBinOp::Mul, a, b)?;
+            let bits = width
+                .int_bit_width()
+                .ok_or_else(|| Decline::new("wide integer result width missing"))?;
+            let handle =
+                self.wide_limbs_operand(product, Rep::Int, bits, width.is_signed_int(), false)?;
+            return Ok(Some((handle, target_rep)));
+        }
+        Ok(None)
+    }
+
+    /// Admit fixed-width operands and checked exact temporaries; wider leaves retain
+    /// their normal route rather than being narrowed before multiplication.
+    fn bounded_product_operand(&self, operand: &MirOperand) -> bool {
+        if matches!(
+            operand,
+            MirOperand::Constant(MirConstant::Int(_) | MirConstant::UInt(_))
+        ) {
+            return true;
+        }
+        self.operand_type(operand).is_ok_and(|ty| {
+            let width = match resolve(self.state.input.types, ty.semantic_id()) {
+                // A claimed bare-integer temporary was computed on the checked
+                // exact path; it can include values up to u64::MAX.
+                Type::Primitive(Primitive::Int) => {
+                    let temp = match operand {
+                        MirOperand::Temp(temp) => Some(*temp),
+                        MirOperand::Place(MirPlace {
+                            base: MirPlaceBase::Temp(temp),
+                            projections,
+                        }) if projections.is_empty() => Some(*temp),
+                        _ => None,
+                    };
+                    return temp
+                        .is_some_and(|temp| self.int_carriers.wrapping_width(temp).is_some());
+                }
+                Type::SizedNumeric(Primitive::Int, width)
+                | Type::ModularWord(width)
+                | Type::SaturatingWord(width) => *width,
+                // Ranged u64 cells do not have the unsigned-pattern read used by
+                // scalar_wide; leave their existing wide-limb route unchanged.
+                Type::RangedInt { width, .. } | Type::WitnessRangedInt { width, .. }
+                    if *width != NumericWidth::U64 =>
+                {
+                    *width
+                }
+                _ => return false,
+            };
+            width.int_bit_width().is_some_and(|bits| bits <= 64)
+        })
     }
 
     /// Select computation and round typed floats; unit has no value, tensor extents decline.
