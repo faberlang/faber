@@ -1,0 +1,79 @@
++++ toml
+embed = true
+term = "numerus"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "functio_decl", "param_list", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "additive_expr", "multiplicative_expr", "call_expr", "call_suffix", "argument_list", "expression", "literal", "redde_stmt", "nota_stmt"]
+category = "arithmetic"
+canonical = true
+summary = "A statically fitting wide arithmetic chain stores into i64 locals without a conversion."
+syntax = "<int> % <int>"
+related = ["numerus", "%", "*", "wrapping"]
+locale = "en"
+
+[case.expect]
+exit = 0
+
++++ faber
+# =============================================================================
+# numerus — a wide exact chain whose static interval fits stores node-free.
+# =============================================================================
+#
+# What this teaches:
+#   • Wide intermediates — `i * 7` and `i * i` are exact 128-bit intermediates
+#     over an `int` operand; they are carried as wide integers, not `int`.
+#   • A fitting chain stores bare — the floor remainder bounds `small` to
+#     [-20, 20] and `big` to [0, 2^62 - 1], so both fit `i64` statically, no
+#     store node is inserted, and the plain `let i64` assignment stores the
+#     wide value through its destination bounds without `↦`.
+#   • Floor remainder — `%` floors, so a negative product still lands in
+#     [0, 40]: (-5 * 7) % 41 is 6, not -35 or -6.
+#
+# Expected values, derived by hand from the formulas:
+#   small(i) = (i * 7) % 41 - 20, big(i) = (i * i) % 2^62
+#   i = 0:                  small = 0 - 20 = -20;            big = 0
+#   i = 1:                  small = 7 - 20 = -13;            big = 1
+#   i = -5:                 small = (-35 % 41) - 20 = -14;   big = 25
+#   i = 2147483647:         15032385529 % 41 = 20;           big = 4611686014132420609
+#   i = 3037000499:         21259003493 % 41 = 13;           big = 9223372030926249001 - 2^62
+#                                                          = 4611686012498861097
+#   i = 9223372036854775807: i * 7 = 64572344259883410649;
+#                          64572344259883410649 % 41 = 8;    (2^63 - 1)^2 = 2^126 - 2^64 + 1
+#                                                          ≡ 1 (mod 2^62), big = 1
+#
+# Common mistakes:
+#   • Expecting the multiplication to wrap or trap at the `*`: the check is at
+#     the store, and the store's static interval fits.
+#   • Expecting truncating remainder: (-35) % 41 is 6, not -35 or -6.
+#
+# See also: numerus, %, *, floor-division-proven-carrier
+# =============================================================================
+
+fn cells(int i) → void {
+    let i64 small ← (i * 7) % 41 - 20
+    print small
+    let i64 big ← (i * i) % 4611686018427387904
+    print big
+}
+
+main {
+    cells(0)
+    cells(1)
+    cells(-5)
+    cells(2147483647)
+    cells(3037000499)
+    cells(9223372036854775807)
+}
+
++++ text stdout
+-20
+0
+-13
+1
+-14
+25
+0
+4611686014132420609
+-7
+4611686012498861097
+-12
+1

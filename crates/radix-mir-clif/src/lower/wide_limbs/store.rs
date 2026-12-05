@@ -2,12 +2,86 @@
 //! `Rep::WideInt` values (zero arena allocation).
 
 use super::super::{
-    Decline, FunctionLower, InstBuilder, Lowered, MirPlace, MirType, NumericWidth, Primitive, Rep,
-    Type, Value, Variable, abi, resolve, types,
+    Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirPlace, MirType, NumericWidth,
+    Primitive, Rep, Type, Value, Variable, abi, resolve, trap_text, types,
 };
 use super::split_i128_consts;
 
 impl FunctionLower<'_, '_> {
+    /// Convert a stack-carried `Rep::WideInt` handle into a narrow integer slot's carrier
+    /// without a store site: a null trap suffix, the runtime bounds/policy conversion, and
+    /// a trapping `PARSE_STATUS` overflow check with the shared integer-overflow wording.
+    ///
+    /// The place must be a whole slot; projected destinations keep their own store path. A
+    /// wide carrier slot receives the `I128` join of the conversion's low half and `WIDE_HI`;
+    /// a narrow slot receives the low half alone. Non-integer and wide destinations decline.
+    pub(in super::super) fn wide_limbs_siteless_narrow_store(
+        &mut self,
+        destination: &MirPlace,
+        target_ty: MirType,
+        handle: Value,
+    ) -> Lowered<Value> {
+        let resolved = resolve(self.state.input.types, target_ty.semantic_id());
+        let (policy_code, dst_width, ranged) = match resolved {
+            Type::Primitive(Primitive::Int) => (0_i64, NumericWidth::I64, None),
+            Type::SizedNumeric(Primitive::Int, w) => (0_i64, *w, None),
+            Type::ModularWord(w) => (1_i64, *w, None),
+            Type::SaturatingWord(w) => (2_i64, *w, None),
+            Type::RangedInt {
+                policy,
+                width,
+                lo,
+                hi,
+            } => {
+                let code = match policy {
+                    radix_types::IntPolicy::Trapping => 0,
+                    radix_types::IntPolicy::Wrapping => 1,
+                    radix_types::IntPolicy::Saturating => 2,
+                };
+                (code, *width, Some((*lo, *hi)))
+            }
+            _ => {
+                return Err(Decline::new("unsupported wide store target"));
+            }
+        };
+        let (lo, hi) = ranged
+            .or_else(|| dst_width.integer_range())
+            .ok_or_else(|| Decline::new("missing narrow destination bounds"))?;
+        let (lo_lo, lo_hi) = split_i128_consts(lo);
+        let (hi_lo, hi_hi) = split_i128_consts(hi);
+        let lo_lo_v = self.builder.ins().iconst(types::I64, lo_lo);
+        let lo_hi_v = self.builder.ins().iconst(types::I64, lo_hi);
+        let hi_lo_v = self.builder.ins().iconst(types::I64, hi_lo);
+        let hi_hi_v = self.builder.ins().iconst(types::I64, hi_hi);
+        let policy_v = self.builder.ins().iconst(types::I32, policy_code);
+        let null = self.builder.ins().iconst(self.state.pointer, 0);
+        let zero_len = self.builder.ins().iconst(types::I64, 0);
+        let low = self
+            .call_unrooted(
+                &abi::WIDE_LIMBS_TO_NARROW_STORE,
+                &[
+                    handle, lo_lo_v, lo_hi_v, hi_lo_v, hi_hi_v, policy_v, null, zero_len,
+                ],
+            )?
+            .ok_or_else(|| Decline::new("wide to narrow store low"))?;
+        let stored = if self.int_carriers.is_wide_slot(Self::base_slot(destination)) {
+            let high = self
+                .call_unrooted(&abi::WIDE_HI, &[])?
+                .ok_or_else(|| Decline::new("wide to narrow store high"))?;
+            self.builder.ins().iconcat(low, high)
+        } else {
+            low
+        };
+        if policy_code == 0 {
+            let status = self
+                .call_unrooted(&abi::PARSE_STATUS, &[])?
+                .ok_or_else(|| Decline::new("wide to narrow store status"))?;
+            let failed = self.builder.ins().icmp_imm_s(IntCC::NotEqual, status, 0);
+            self.trap_if(failed, trap_text::NUMERUS_OVERFLOW)?;
+        }
+        Ok(stored)
+    }
+
     /// Lower an implicit store conversion involving `Rep::WideInt` on either side.
     pub(in super::super) fn wide_limbs_implicit_store(
         &mut self,

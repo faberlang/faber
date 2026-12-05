@@ -3394,3 +3394,424 @@ fn wide_valor_struct_conversion_and_repeated_replacement_execute_without_boxing(
     assert_eq!(probe.overwrite_allocs, 0);
     assert_eq!(probe.in_place_record_overwrites, 1000);
 }
+
+/// Shared `PARSE_STATUS`/`WIDE_HI` state for the site-less narrow-store stubs below.
+static mut TEST_NARROW_STORE_HI: i64 = 0;
+static mut TEST_NARROW_STORE_STATUS: i32 = 0;
+
+unsafe extern "C" fn test_wide_limbs_to_narrow_store(
+    arena: *const std::ffi::c_void,
+    handle: i64,
+    lo_lo: i64,
+    lo_hi: i64,
+    hi_lo: i64,
+    hi_hi: i64,
+    policy: i32,
+    _trap: *const u8,
+    _trap_len: i64,
+) -> i64 {
+    assert!(
+        arena.is_null(),
+        "siteless narrow store must not require an arena"
+    );
+    // The bound halves are bit patterns, not signed halves.
+    let lo = i128::from(lo_lo.cast_unsigned()) | (i128::from(lo_hi.cast_unsigned()) << 64);
+    let hi = i128::from(hi_lo.cast_unsigned()) | (i128::from(hi_hi.cast_unsigned()) << 64);
+    // SAFETY: Stack slot allocated by lowered CLIF functions.
+    let (header, limbs) = unsafe { test_wide_read(handle as *const u8) };
+    let stored = handroll::wide_limbs::limbs_narrow_store(
+        limbs,
+        header.bits,
+        header.signed != 0,
+        lo,
+        hi,
+        policy,
+    );
+    let value = stored.unwrap_or(lo);
+    unsafe {
+        TEST_NARROW_STORE_HI = (value >> 64) as i64;
+        TEST_NARROW_STORE_STATUS = i32::from(stored.is_none());
+    }
+    value as i64
+}
+
+unsafe extern "C" fn test_wide_hi(_arena: *const std::ffi::c_void) -> i64 {
+    unsafe { TEST_NARROW_STORE_HI }
+}
+
+unsafe extern "C" fn test_parse_status(_arena: *const std::ffi::c_void) -> i32 {
+    unsafe { TEST_NARROW_STORE_STATUS }
+}
+
+unsafe extern "C" fn test_wide_from_i64(
+    _arena: *const std::ffi::c_void,
+    out: *mut u8,
+    value: i64,
+    bits: i32,
+    signed: i32,
+    is_bits: i32,
+) {
+    let dst_bits = u16::try_from(bits).expect("bits");
+    let count = handroll::wide_limbs::limb_count(dst_bits);
+    let mut limbs = vec![0_u64; count];
+    if value < 0 {
+        limbs.fill(u64::MAX);
+    }
+    limbs[0] = value.cast_unsigned();
+    // SAFETY: Caller supplies a stack slot sized for `dst_bits`.
+    unsafe { test_wide_write(out, dst_bits, signed != 0, is_bits != 0, &limbs) };
+}
+
+/// A node-free `assign` of a wide-limbs result into an integer slot converts through the
+/// runtime narrow store (destination bounds, wrapping/saturating policy, trapping status)
+/// instead of storing the limbs address or declining the representation mismatch: direct
+/// and operand-routed values, signed and unsigned destinations, the `i64` low edge, ranged
+/// wrapping/saturation, and a wide `saturating<u64>` carrier slot all keep exact values.
+#[test]
+fn node_free_wide_chain_assigns_store_through_the_runtime_narrow_store() {
+    let mut types = TypeTable::new();
+    let wide_ty =
+        MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(128)));
+    let int_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let i64_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::I64));
+    let u64_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U64));
+    let wrap_ty = MirType::semantic(types.ranged_int(
+        radix_types::IntPolicy::Wrapping,
+        NumericWidth::I32,
+        0,
+        100,
+    ));
+    let sat_ty = MirType::semantic(types.ranged_int(
+        radix_types::IntPolicy::Saturating,
+        NumericWidth::I64,
+        -3,
+        7,
+    ));
+    let saturating_u64_ty =
+        MirType::semantic(types.intern(radix_types::Type::SaturatingWord(NumericWidth::U64)));
+    let bool_ty = MirType::semantic(types.primitive(Primitive::Bool));
+    let span = Span::default();
+    let mut interner = Interner::new();
+    // One builder owns the value-id counter, so no two closures borrow it at once.
+    struct Values {
+        next: u32,
+        span: Span,
+    }
+    impl Values {
+        fn val(&mut self, kind: MirValueKind, ty: MirType) -> MirValue {
+            let id = MirValueId(self.next);
+            self.next += 1;
+            MirValue {
+                id,
+                ty,
+                kind,
+                span: self.span,
+            }
+        }
+        fn int_val(&mut self, value: i64, ty: MirType) -> MirValue {
+            self.val(
+                MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(value))),
+                ty,
+            )
+        }
+        fn add_wide(&mut self, lhs: u32, rhs: u32, wide_ty: MirType) -> MirValue {
+            self.val(
+                MirValueKind::Binary {
+                    op: MirBinOp::Add,
+                    lhs: MirOperand::Place(MirPlace::local(MirLocalId(lhs))),
+                    rhs: MirOperand::Place(MirPlace::local(MirLocalId(rhs))),
+                },
+                wide_ty,
+            )
+        }
+    }
+    let mut values = Values { next: 0, span };
+    let assign = |place: MirPlace, value: MirValue| MirStatement {
+        kind: MirStatementKind::Assign { place, value },
+        span,
+    };
+
+    // f() -> i64:
+    //   let int a <- 2000000000; let int b <- 3000000000
+    //   let i64 v <- a + b            (direct node-free wide assign, trapping i64 bounds)
+    //   let signed[128] w <- a + b    (a wide slot keeps its handle)
+    //   let i64 v2 <- w               (a node-free assign routed through an operand)
+    //   let u64 u <- a + b            (unsigned trapping bounds)
+    //   let int n <- i64::MIN; let int z <- 0
+    //   let i64 e <- n + z            (the i64 low edge stays exact)
+    //   let wrapping<0..100> r <- a + b     (5000000000 wraps to 50)
+    //   let saturating<-3..7> s <- a + b    (5000000000 saturates to 7)
+    //   let saturating<u64> g <- a + b      (wide carrier slot keeps 5000000000)
+    //   return the conjunction of the seven value checks
+    let a = 0_u32;
+    let b = 1_u32;
+    let v = 2_u32;
+    let w = 3_u32;
+    let v2 = 4_u32;
+    let u = 5_u32;
+    let n = 6_u32;
+    let z = 7_u32;
+    let e = 8_u32;
+    let r = 9_u32;
+    let s = 10_u32;
+    let g = 11_u32;
+    let checks = [
+        (v, 5000000000_i64),
+        (v2, 5000000000),
+        (u, 5000000000),
+        (e, i64::MIN),
+        (r, 50),
+        (s, 7),
+    ];
+    let mut temps = Vec::new();
+    let mut statements = vec![
+        assign(
+            MirPlace::local(MirLocalId(a)),
+            values.int_val(2000000000, int_ty),
+        ),
+        assign(
+            MirPlace::local(MirLocalId(b)),
+            values.int_val(3000000000, int_ty),
+        ),
+        assign(
+            MirPlace::local(MirLocalId(v)),
+            values.add_wide(a, b, wide_ty),
+        ),
+        assign(
+            MirPlace::local(MirLocalId(w)),
+            values.add_wide(a, b, wide_ty),
+        ),
+        assign(
+            MirPlace::local(MirLocalId(v2)),
+            values.val(
+                MirValueKind::Operand(MirOperand::Place(MirPlace::local(MirLocalId(w)))),
+                i64_ty,
+            ),
+        ),
+        assign(
+            MirPlace::local(MirLocalId(u)),
+            values.add_wide(a, b, wide_ty),
+        ),
+        assign(
+            MirPlace::local(MirLocalId(n)),
+            values.int_val(i64::MIN, int_ty),
+        ),
+        assign(MirPlace::local(MirLocalId(z)), values.int_val(0, int_ty)),
+        assign(
+            MirPlace::local(MirLocalId(e)),
+            values.add_wide(n, z, wide_ty),
+        ),
+        assign(
+            MirPlace::local(MirLocalId(r)),
+            values.add_wide(a, b, wide_ty),
+        ),
+        assign(
+            MirPlace::local(MirLocalId(s)),
+            values.add_wide(a, b, wide_ty),
+        ),
+        assign(
+            MirPlace::local(MirLocalId(g)),
+            values.add_wide(a, b, wide_ty),
+        ),
+    ];
+    // Check temps 0..5 hold the six narrow-store value booleans, temp 6 the
+    // `saturating<u64>` wide-slot check, and temp 7 their conjunction.
+    for (index, (slot, expected)) in checks.iter().enumerate() {
+        let id = MirTempId(u32::try_from(index).expect("check temp"));
+        temps.push(MirTemp {
+            id,
+            ty: bool_ty,
+            span,
+        });
+        statements.push(assign(
+            MirPlace::temp(id),
+            values.val(
+                MirValueKind::Binary {
+                    op: MirBinOp::Eq,
+                    lhs: MirOperand::Place(MirPlace::local(MirLocalId(*slot))),
+                    rhs: MirOperand::Constant(MirConstant::Int(*expected)),
+                },
+                bool_ty,
+            ),
+        ));
+    }
+    let g_check = MirTempId(6);
+    temps.push(MirTemp {
+        id: g_check,
+        ty: bool_ty,
+        span,
+    });
+    statements.push(assign(
+        MirPlace::temp(g_check),
+        values.val(
+            MirValueKind::Binary {
+                op: MirBinOp::Eq,
+                lhs: MirOperand::Place(MirPlace::local(MirLocalId(g))),
+                rhs: MirOperand::Constant(MirConstant::UInt(5000000000)),
+            },
+            bool_ty,
+        ),
+    ));
+    let all = MirTempId(7);
+    temps.push(MirTemp {
+        id: all,
+        ty: bool_ty,
+        span,
+    });
+    let mut fold = MirOperand::Temp(MirTempId(0));
+    for index in 1_u32..=6 {
+        statements.push(assign(
+            MirPlace::temp(all),
+            values.val(
+                MirValueKind::Binary {
+                    op: MirBinOp::And,
+                    lhs: fold,
+                    rhs: MirOperand::Temp(MirTempId(index)),
+                },
+                bool_ty,
+            ),
+        ));
+        fold = MirOperand::Temp(all);
+    }
+
+    let entry = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: Some(interner.intern("main")),
+        params: Vec::new(),
+        locals: vec![
+            ("a", a, int_ty),
+            ("b", b, int_ty),
+            ("v", v, i64_ty),
+            ("w", w, wide_ty),
+            ("v2", v2, i64_ty),
+            ("u", u, u64_ty),
+            ("n", n, int_ty),
+            ("z", z, int_ty),
+            ("e", e, i64_ty),
+            ("r", r, wrap_ty),
+            ("s", s, sat_ty),
+            ("g", g, saturating_u64_ty),
+        ]
+        .into_iter()
+        .map(|(text, id, ty)| MirLocal {
+            id: MirLocalId(id),
+            name: Some(interner.intern(text)),
+            ty,
+            mutable: true,
+            span,
+        })
+        .collect(),
+        temps,
+        return_ty: i64_ty,
+        error_ty: None,
+        blocks: vec![
+            MirBlock {
+                id: MirBlockId(0),
+                statements,
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Branch {
+                        condition: MirOperand::Temp(all),
+                        then_block: MirBlockId(1),
+                        else_block: MirBlockId(2),
+                    },
+                    span,
+                },
+                span,
+            },
+            MirBlock {
+                id: MirBlockId(1),
+                statements: Vec::new(),
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(
+                        1,
+                    )))),
+                    span,
+                },
+                span,
+            },
+            MirBlock {
+                id: MirBlockId(2),
+                statements: Vec::new(),
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(
+                        0,
+                    )))),
+                    span,
+                },
+                span,
+            },
+        ],
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+
+    let program = MirProgram {
+        functions: vec![entry],
+    };
+    let structs = crate::StructMeta::default();
+    let runtime_syms = [
+        (
+            crate::abi::SET_DISPLAY_TOKENS.name,
+            bare_int_set_tokens as *const u8,
+        ),
+        (
+            crate::abi::CALL_ENTER.name,
+            call_boundary_value as *const u8,
+        ),
+        (
+            crate::abi::CALL_LEAVE.name,
+            call_boundary_value as *const u8,
+        ),
+        (crate::abi::TRAP.name, trap_value as *const u8),
+        (
+            crate::abi::WIDE_LIMBS_COPY.name,
+            test_wide_copy as *const u8,
+        ),
+        (
+            crate::abi::WIDE_LIMBS_FROM_U64.name,
+            test_wide_from_u64 as *const u8,
+        ),
+        (
+            crate::abi::WIDE_LIMBS_FROM_I64.name,
+            test_wide_from_i64 as *const u8,
+        ),
+        (
+            crate::abi::WIDE_LIMBS_FROM_DEC.name,
+            test_wide_from_dec as *const u8,
+        ),
+        (
+            crate::abi::WIDE_LIMBS_BINOP.name,
+            test_wide_binop as *const u8,
+        ),
+        (crate::abi::WIDE_LIMBS_CMP.name, test_wide_cmp as *const u8),
+        (
+            crate::abi::WIDE_LIMBS_TO_NARROW_STORE.name,
+            test_wide_limbs_to_narrow_store as *const u8,
+        ),
+        (crate::abi::WIDE_HI.name, test_wide_hi as *const u8),
+        (
+            crate::abi::PARSE_STATUS.name,
+            test_parse_status as *const u8,
+        ),
+    ];
+    let input = ProgramInput {
+        structs: &structs,
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: None,
+    };
+    let jit = lower_program_jit_value(&input, &runtime_syms)
+        .expect("node-free wide assigns lower without a representation mismatch");
+    let mut cell = [0_i64; 2];
+    // SAFETY: No arena-allocating runtime helper is invoked by `entry`.
+    let status = unsafe { (jit.value_entry())(std::ptr::null(), cell.as_mut_ptr()) };
+    assert_eq!(status, 0);
+    assert_eq!(cell, [crate::abi::TAG_INT, 1]);
+}

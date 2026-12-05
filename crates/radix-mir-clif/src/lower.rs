@@ -1309,6 +1309,22 @@ impl FunctionLower<'_, '_> {
         {
             self.device.roots.record_block_tensor(handle);
         }
+        // A stack-carried wide-integer handle assigned node-free into an integer slot must
+        // first pass the runtime narrow store (destination bounds, wrapping/saturating policy,
+        // trapping overflow): the handle is a limbs address, so the integer fit arms below
+        // would otherwise store the address itself, and coercion declines the mismatch.
+        // Projected destinations keep their own store path; wide destinations keep coercion.
+        let (computed, rep) = if let (Some(handle), Rep::WideInt(_)) = (computed, rep)
+            && place.projections.is_empty()
+            && target_rep == Rep::Int
+        {
+            let converted = self.wide_limbs_siteless_narrow_store(place, target_ty, handle)?;
+            self.cfg
+                .define_value(value.id, Some(converted), Rep::Int, value.ty);
+            (Some(converted), Rep::Int)
+        } else {
+            (computed, rep)
+        };
         let computed = match computed {
             Some(computed)
                 if rep == Rep::Int && !matches!(target_rep, Rep::Inf | Rep::WideInt(_)) =>
