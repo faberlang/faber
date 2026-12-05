@@ -7,8 +7,8 @@ use super::{
     MirOperand, MirParamMode, MirPlace, MirPlaceBase, MirProviderKind, MirRuntimeCall, MirSermoOp,
     MirStatementKind, MirTerminatorKind, MirType, Module, ModuleState, NumericWidth, Rep,
     SemanticMutability, Signature, Slot, StackSlot, StackSlotData, StackSlotKind, TryCallInfo,
-    TryTarget, Type, TypeTable, Value, abi, cranelift_error, member_tests, param_value_type,
-    rep_of, resolve, trap_text, types,
+    TryTarget, Type, TypeTable, Value, abi, cranelift_error, direct_slot_rep, member_tests,
+    param_value_type, rep_of, resolve, trap_text, types,
 };
 use cranelift_codegen::ir::FuncRef;
 
@@ -150,9 +150,10 @@ impl ModuleState<'_> {
                     )
                 ));
             }
-            let rep = rep_of(
+            let rep = direct_slot_rep(
                 self.input.types,
                 self.param_type(function.id, index, param.ty),
+                self.opaque_maps_safe,
             )?;
             // A unit parameter has no carrier: it is erased from the host ABI, exactly as a
             // unit return is, and callers omit its argument. The local keeps a dummy slot.
@@ -289,9 +290,10 @@ impl FunctionLower<'_, '_> {
                 .iter()
                 .enumerate()
                 .map(|(index, param)| {
-                    rep_of(
+                    direct_slot_rep(
                         self.state.input.types,
                         self.state.param_type(id, index, param.ty),
+                        self.state.opaque_maps_safe,
                     )
                 })
                 .collect::<Lowered<_>>()?;

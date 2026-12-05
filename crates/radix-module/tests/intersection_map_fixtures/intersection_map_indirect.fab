@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+
++++ faber
+interface A {
+    fn a() → int
+}
+
+interface B {
+    fn b() → int
+}
+
+type Reader = (map<string, A ∩ B>) → string
+
+fn fallback(map<string, A ∩ B> m) → string {
+    return "fallback"
+}
+
+main {
+    let Reader reader ← fallback
+    let map<string, A ∩ B> m ← {}
+    print reader(m)
+}

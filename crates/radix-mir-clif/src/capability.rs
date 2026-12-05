@@ -28,6 +28,12 @@
 //! lowering metadata; the package layer separately qualifies native conversation routes
 //! collected by `sermo_opened_routes` and supplies the runtime implementations.
 
+pub(crate) mod opaque_map;
+
+#[cfg(test)]
+#[path = "capability/opaque_map_test.rs"]
+mod opaque_map_test;
+
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::DefId;
 use radix_lexer::Interner;
@@ -212,6 +218,8 @@ pub struct ClifCapability<'a> {
     stepped_walk_temps: FxHashMap<radix_mir::MirTempId, DefId>,
     /// For every function source: why it cannot run as a resumable producer, or `None`.
     stepped_producers: FxHashMap<DefId, Option<&'static str>>,
+    /// Every stored body uses intersection maps only as opaque handles.
+    opaque_intersection_maps: bool,
 }
 
 /// Collect temporary slots read as operands, excluding statement destinations. A cursor result
@@ -586,6 +594,7 @@ impl<'a> ClifCapability<'a> {
             unused_sermo_cursor_temps: FxHashSet::default(),
             stepped_walk_temps: FxHashMap::default(),
             stepped_producers: FxHashMap::default(),
+            opaque_intersection_maps: false,
         }
     }
 
@@ -765,6 +774,21 @@ impl<'a> ClifCapability<'a> {
         self.sermo_handles = sermo_handle_types(program);
         self.host_tensors = Self::host_tensor_types(self.types, program);
         self.patterns = crate::lower::PatternFacts::of_program(self.types, program);
+        self.opaque_intersection_maps =
+            opaque_map::safe_program(self.types, program, self.device)
+                && !program.functions.iter().any(|function| {
+                    function
+                        .source
+                        .and_then(|source| self.signatures.get(&source))
+                        .is_some_and(|signature| {
+                            function.params.iter().zip(&signature.params).any(
+                                |(param, declared)| {
+                                    declared.optional
+                                        && opaque_map::opaque_map(self.types, param.ty).is_some()
+                                },
+                            )
+                        })
+                });
         self.visit_program(program);
         if self.gaps.is_empty() {
             Lowerability::Capable
@@ -1176,6 +1200,24 @@ impl<'a> ClifCapability<'a> {
     fn check_type(&mut self, ty: MirType) {
         if let Some(gap) = self.type_gap(ty) {
             self.record(gap);
+        }
+    }
+
+    /// Only direct slots may use the proven opaque map carrier; recursive type checks
+    /// still refuse the intersection, including nested maps and function values.
+    fn check_slot_type(&mut self, ty: MirType) {
+        if self.opaque_intersection_maps
+            && let Some(map) = opaque_map::opaque_map(self.types, ty)
+            && let Type::Map(key, _) = self.types.get(map)
+        {
+            if let Some(gap) = self.type_gap(MirType::semantic(*key)).or_else(|| {
+                self.is_letter(*key)
+                    .then(|| gap_not_yet!("character_in_map", "character in a map"))
+            }) {
+                self.record(gap);
+            }
+        } else {
+            self.check_type(ty);
         }
     }
 
@@ -1922,7 +1964,7 @@ impl MirVisitor for ClifCapability<'_> {
 
     /// Check access-mode ABI hazards separately from whether the value has a carrier.
     fn visit_param(&mut self, param: &MirParam) {
-        self.check_type(param.ty);
+        self.check_slot_type(param.ty);
     }
 
     /// Inspect declared local carriers, except unknown slots for which no storage is needed.
@@ -1930,7 +1972,7 @@ impl MirVisitor for ClifCapability<'_> {
     // storage; a use of it declines when it is lowered.
     fn visit_local(&mut self, local: &MirLocal) {
         if !self.is_unknown(local.ty) {
-            self.check_type(local.ty);
+            self.check_slot_type(local.ty);
         }
     }
 
@@ -1941,7 +1983,7 @@ impl MirVisitor for ClifCapability<'_> {
                 && !self.object_runtime
                 && self.wide_store_tensors.contains(&temp.id))
         {
-            self.check_type(temp.ty);
+            self.check_slot_type(temp.ty);
         }
     }
 

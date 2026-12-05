@@ -41,3 +41,5 @@ mod types_test;
 mod wide_signed_promotion_test;
 
 mod mask_equality_emit_test;
+
+mod intersection_map_test;

@@ -428,6 +428,25 @@ fn non_native_scalar_carrier(width: NumericWidth) -> Option<ClType> {
     }
 }
 
+/// A direct slot or direct-call parameter may carry the opaque map handle only after the
+/// whole-program use proof. Recursive representations and projected fields stay strict.
+pub(crate) fn direct_slot_rep(
+    table: &TypeTable,
+    ty: MirType,
+    opaque_maps_safe: bool,
+) -> Lowered<Rep> {
+    if opaque_maps_safe
+        && let Some(map) = crate::capability::opaque_map::opaque_map(table, ty)
+        && let Type::Map(key, _) = table.get(map)
+        && !matches!(table.get(*key), Type::Primitive(Primitive::Char))
+    {
+        rep_of(table, MirType::semantic(*key))?;
+        Ok(Rep::Map)
+    } else {
+        rep_of(table, ty)
+    }
+}
+
 /// Choose a carrier, refusing unsupported nested types; IDs must belong to `table`.
 pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
     match resolve(table, ty.semantic_id()) {
@@ -903,6 +922,8 @@ struct ModuleState<'a> {
     sermo_handles: FxHashSet<TypeId>,
     /// Which functions pass an exact `u64` across a call as its pattern.
     patterns: PatternFacts,
+    /// The same proof gates lowering, including the low-level unclassified entry point.
+    opaque_maps_safe: bool,
 }
 
 /// Define entry-reachable bodies/value shims, then entry wrappers; return the incipit ID. Requires
@@ -938,6 +959,19 @@ pub(super) fn lower_module(
         runtime_addresses: FxHashSet::default(),
         sermo_handles: conversation::sermo_handle_types(input.program),
         patterns: PatternFacts::of_program(input.types, input.program),
+        opaque_maps_safe: crate::capability::opaque_map::safe_program(
+            input.types,
+            input.program,
+            input.device,
+        ) && !input.program.functions.iter().any(|function| {
+            function.params.iter().enumerate().any(|(index, param)| {
+                crate::capability::opaque_map::opaque_map(input.types, param.ty).is_some()
+                    && input
+                        .structs
+                        .optional_params
+                        .contains_key(&(function.id, index))
+            })
+        }),
     };
 
     let entry = match input.entry {
@@ -1232,7 +1266,15 @@ impl FunctionLower<'_, '_> {
     /// Record before fitting storage; copy register aggregates, unbox proven union reads.
     fn assign(&mut self, place: &MirPlace, value: &MirValue) -> Lowered<()> {
         let target_ty = self.place_type(place)?;
-        let target_rep = rep_of(self.state.input.types, target_ty)?;
+        let target_rep = if place.projections.is_empty() {
+            direct_slot_rep(
+                self.state.input.types,
+                target_ty,
+                self.state.opaque_maps_safe,
+            )?
+        } else {
+            rep_of(self.state.input.types, target_ty)?
+        };
         // Typed zero matrix initializers arrive as a retyped nested list operand,
         // not an explicit conversion. Normalize that boundary before storing its carrier.
         if place.projections.is_empty()

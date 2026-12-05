@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
++++ faber
+interface A {
+    fn a() → int
+}
+
+interface B {
+    fn b() → int
+}
+
+fn inspect(map<string, A ∩ B> m) → int {
+    print m["key"]
+    return 1
+}
+
+main {
+    let map<string, A ∩ B> m ← {}
+    print inspect(m)
+}
