@@ -695,6 +695,62 @@ impl FunctionBuilder<'_> {
                 return None;
             }
         }
+        // Recheck the semantic length proof at the lowering boundary. In particular,
+        // a count that does not fit the ordinal must never be truncated to fit it.
+        // Leave invalid steps to the walk's unconditional trap, including empty walks.
+        if !lockstep.is_empty() {
+            let length = |source: &HirExpression| -> Option<u64> {
+                match &source.kind {
+                    radix_hir::HirExpressionKind::Range { start, end, step, kind, implied_start } => {
+                        let start = radix_semantic::passes::const_int_value(start)?;
+                        let end = radix_semantic::passes::const_int_value(end)?;
+                        let stride = match step {
+                            Some(step) => radix_semantic::passes::const_int_value(step)?,
+                            None => 1,
+                        };
+                        super::collection_loop::lockstep_range_length(
+                            start,
+                            end,
+                            stride,
+                            matches!(kind, radix_hir::HirRangeKind::Inclusive),
+                            *implied_start,
+                        )
+                    }
+                    _ => {
+                        let shape = match self.normalized_type(source.ty?) {
+                            Type::Tensor(_, shape) | Type::Matrix(_, shape) => *shape,
+                            _ => return None,
+                        };
+                        i64s_from_literal_index(shape, self.types)?
+                            .into_iter()
+                            .try_fold(1_u64, |n, dim| n.checked_mul(u64::try_from(dim).ok()?))
+                    }
+                }
+            };
+            let invalid_step = |source: &HirExpression| {
+                matches!(
+                    &source.kind,
+                    radix_hir::HirExpressionKind::Range { step: Some(step), .. }
+                        if radix_semantic::passes::const_int_value(step).is_some_and(|step| step <= 0)
+                )
+            };
+            if !invalid_step(source) && !lockstep.iter().any(|extra| invalid_step(&extra.source)) {
+                let primary = length(source);
+                if primary.is_none_or(|n| i64::try_from(n).is_err())
+                    || lockstep
+                        .iter()
+                        .any(|extra| length(&extra.source) != primary)
+                {
+                    self.errors.push(MirError {
+                        message: "unsupported MIR lowering: joined reduction lengths are not aligned".into(),
+                        issue: REDUCTA_LOCKSTEP_UNSUPPORTED.into(),
+                        span: expr.span,
+                        definition_span: None,
+                    });
+                    return None;
+                }
+            }
+        }
         let mut extras = Vec::with_capacity(lockstep.len());
         for extra in lockstep {
             if !matches!(extra.source.kind, radix_hir::HirExpressionKind::Range { .. }) {

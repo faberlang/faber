@@ -5090,10 +5090,10 @@ fn range_reduction_binder_conversion_without_a_body_is_refused() {
 fn joined_range_reduction_refuses_incompatible_carriers() {
     let mut types = TypeTable::new();
     let integer = types.primitive(Primitive::Int);
-    let narrow = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let float = types.primitive(Primitive::Float);
     let interval = types.intervallum(integer);
-    let narrow_interval = types.intervallum(narrow);
-    for (primary_ty, extra_ty) in [(narrow, interval), (integer, narrow_interval)] {
+    let float_interval = types.intervallum(float);
+    for (primary_ty, extra_ty) in [(float_interval, interval), (interval, float_interval)] {
         let make_range = |ty| HirExpression {
             id: HirId(3),
             kind: HirExpressionKind::Range {
@@ -5106,7 +5106,7 @@ fn joined_range_reduction_refuses_incompatible_carriers() {
             ty: Some(ty),
             span: Span::default(),
         };
-        let source = make_range(interval);
+        let source = make_range(primary_ty);
         let extras =
             [
                 HirReductionLockstep {
@@ -5121,7 +5121,7 @@ fn joined_range_reduction_refuses_incompatible_carriers() {
                 kind: HirStatementKind::Return(Some(HirExpression {
                     id: HirId(7),
                     kind: HirExpressionKind::Path(BINDER),
-                    ty: Some(primary_ty),
+                    ty: Some(integer),
                     span: Span::default(),
                 })),
                 span: Span::default(),
@@ -5193,9 +5193,7 @@ fn joined_range_reduction_refuses_ordinal_larger_than_carrier() {
     );
     assert!(result.is_none());
     assert!(
-        builder.errors[0]
-            .issue
-            .contains("joined_reduction_extra_range_member"),
+        builder.errors[0].issue == "reducta_lockstep_unsupported",
         "{:?}",
         builder.errors
     );
@@ -5323,3 +5321,6 @@ fn joined_range_reduction_refuses_unhandled_clauses_before_source() {
         assert!(builder.blocks[entry.0 as usize].statements.is_empty());
     }
 }
+
+#[path = "joined_range_length_test.rs"]
+mod joined_range_length_test;

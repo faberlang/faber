@@ -1153,10 +1153,25 @@ fn joined_range_tensor_fold_lowers_through_pipeline() {
 }
 
 #[test]
+fn implied_empty_positive_step_corpus_lowers_through_pipeline() {
+    let source = include_str!("../../../../corpus/behavior/reduction/implied-empty-positive-step/main.fab");
+    let body = source
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("\n+++ ")
+        .unwrap()
+        .0;
+    lower_case(body, "en");
+}
+
+#[test]
 fn implied_empty_invalid_step_corpus_lowers_through_pipeline() {
     for source in [
         include_str!("../../../../corpus/behavior/reduction/implied-empty-zero-step-traps/main.fab"),
+        include_str!("../../../../corpus/behavior/reduction/implied-empty-negative-step-traps/main.fab"),
         include_str!("../../../../corpus/behavior/reduction/implied-negative-bound-step-traps/main.fab"),
+        include_str!("../../../../corpus/behavior/reduction/implied-negative-bound-zero-step-traps/main.fab"),
     ] {
         let body = source
             .split_once("+++ faber\n")
@@ -1331,6 +1346,44 @@ main {}
             "specialized multiplication must use the carrier"
         );
     });
+}
+
+#[test]
+fn joined_range_length_rejections_precede_lowering() {
+    for (case, expected) in [
+        (
+            include_str!("../../../../corpus/behavior/reduction/joined-range-invalid-step-rejected/main.fab"),
+            radix_diagnostics::DiagnosticId::ForLoopLockstepLengthUnproven,
+        ),
+        (
+            include_str!("../../../../corpus/behavior/reduction/joined-range-negative-step-rejected/main.fab"),
+            radix_diagnostics::DiagnosticId::ForLoopLockstepLengthUnproven,
+        ),
+        (
+            include_str!("../../../../corpus/behavior/reduction/joined-range-tensor-length-mismatch/main.fab"),
+            radix_diagnostics::DiagnosticId::ForLoopLockstepLengthMismatch,
+        ),
+        (
+            include_str!("../../../../corpus/behavior/reduction/joined-range-length-unproven/main.fab"),
+            radix_diagnostics::DiagnosticId::ForLoopLockstepLengthUnproven,
+        ),
+    ] {
+        let source = case.split_once("+++ faber\n").unwrap().1;
+        let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).unwrap();
+        let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+        assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+        let mut config = PassConfig::for_target(Target::MirClif);
+        config.locale_pack = Some(pack);
+        let analysis = radix_semantic::analyze(parsed.program.as_ref().unwrap(), &config, &mut parsed.interner);
+        assert!(
+            analysis
+                .diagnostics
+                .iter()
+                .any(|error| error.diagnostic_id == Some(expected)),
+            "{:?}",
+            analysis.diagnostics
+        );
+    }
 }
 
 #[test]
