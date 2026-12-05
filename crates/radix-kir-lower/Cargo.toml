@@ -17,6 +17,11 @@ serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 radix-mir-clif = { path = "../radix-mir-clif" }
+radix-mir-lower = { path = "../radix-mir-lower" }
+radix-parser = { path = "../radix-parser" }
+radix-runtime-contract = { path = "../radix-runtime-contract" }
+radix-semantic = { path = "../radix-semantic" }
+radix-target = { path = "../radix-target" }
 tempfile = "3"
 serde_json = "1"
 

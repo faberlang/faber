@@ -99,6 +99,16 @@ fn scan_term_admits_only_total_element_conversion_and_its_local_copy() {
         panic!()
     };
     conversion.recovery = None;
+    conversion.recovery_block = Some(MirBlockId(1));
+    assert_eq!(term_conversion(&function, 1, &context), None);
+    let MirStatementKind::RuntimeCall { call, .. } = &mut function.blocks[0].statements[0].kind
+    else {
+        panic!()
+    };
+    let MirIntrinsic::Convert(conversion) = &mut call.intrinsic else {
+        panic!()
+    };
+    conversion.recovery_block = None;
     call.args[0] = MirOperand::Place(MirPlace::local(MirLocalId(0)));
     assert_eq!(term_conversion(&function, 1, &context), None);
     let MirStatementKind::RuntimeCall { call, .. } = &mut function.blocks[0].statements[0].kind
