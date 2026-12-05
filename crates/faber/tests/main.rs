@@ -85,3 +85,6 @@ mod tensor_lift_jit_test;
 #[cfg(feature = "interpreter")]
 mod trap_text_parity_test;
 mod verify_library_cli_test;
+
+#[cfg(feature = "mir-clif")]
+mod wide_index_pipeline;
