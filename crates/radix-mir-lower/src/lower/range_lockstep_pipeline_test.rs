@@ -583,6 +583,26 @@ fn decimal_comparison_keeps_exact_value_for_float_and_integer_peers() {
     assert!(dump.contains("== _2"), "integer variable compared directly: {dump}");
 }
 
+/// The behavior case's declared stdout oracle is a runtime receipt as well: the shared
+/// source runs on the MIR interpreter and must match the eleven `+++ text stdout` lines
+/// byte for byte, so an oracle edit cannot silently retarget the clif-jit row. The case
+/// itself still declares clif-jit as its only corpus target route.
+#[test]
+fn decimal_comparison_behavior_case_prints_its_declared_stdout() {
+    let case = include_str!("../../../../corpus/behavior/decimal-comparison/exact-numeric-peers/main.fab");
+    let (body, oracle) = case
+        .split_once("+++ faber\n")
+        .and_then(|(_, rest)| rest.split_once("\n+++ text stdout\n"))
+        .expect("decimal comparison case declares its Faber source and stdout");
+    let printed = with_lowered_case(body, "la", |validated| {
+        let mut host = radix_mir_interpreter::BufferHost::default();
+        radix_mir_interpreter::run_entry(validated, &mut host)
+            .unwrap_or_else(|errors| panic!("decimal comparison case failed: {errors:?}"));
+        host.stdout_lines
+    });
+    assert_eq!(format!("{}\n", printed.join("\n")), oracle);
+}
+
 #[test]
 fn decimal_arithmetic_reference_lowering() {
     let case = include_str!("../../../../corpus/reference/operator-group/d64-arithmetic/arithmetic.fab");
