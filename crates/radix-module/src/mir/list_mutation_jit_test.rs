@@ -481,6 +481,10 @@ fn list_mutation_receiver_failure_precedes_arguments_clif() {
             "member_swap" => "missing_holder!.values.swap(value(), value())",
             "asserted_index_none" => "missing_outer![value()].insert(value(), value())",
             "asserted_index_oob" => "present_outer![bad_index()].swap(value(), value())",
+            "asserted_map_none" => "missing_map![bad_index()].insert(value(), value())",
+            "asserted_map_none_swap" => "missing_map![bad_index()].swap(value(), value())",
+            "asserted_map_key" => "present_map![bad_index()].swap(value(), value())",
+            "asserted_map_key_insert" => "present_map![bad_index()].insert(value(), value())",
             "multiple_assertions_none" => "present_holder!.maybe!.insert(value(), value())",
             "nested_member_none" => "missing_holder!.rows[value()].insert(value(), value())",
             "nested_member_oob" => "present_holder!.rows[bad_index()].swap(value(), value())",
@@ -503,6 +507,14 @@ fn absent_outer() → list<list<int>> ∪ none {{
 }}
 fn present() → list<list<int>> ∪ none {{
     return [[1]]
+}}
+fn absent_map() → map<int, list<int>> ∪ none {{
+    return null
+}}
+fn present_map_value() → map<int, list<int>> ∪ none {{
+    mut map<int, list<int>> values ← empty
+    values[1] ← [2]
+    return values
 }}
 class Holder {{
     mut list<int> values
@@ -527,6 +539,8 @@ main {{
     mut Holder ∪ none present_holder ← make_holder()
     mut list<list<int>> ∪ none missing_outer ← absent_outer()
     mut list<list<int>> ∪ none present_outer ← present()
+    mut map<int, list<int>> ∪ none missing_map ← absent_map()
+    mut map<int, list<int>> ∪ none present_map ← present_map_value()
     {call}
 }}
 "#
@@ -558,6 +572,10 @@ main {{
         "member_swap",
         "asserted_index_none",
         "asserted_index_oob",
+        "asserted_map_none",
+        "asserted_map_none_swap",
+        "asserted_map_key",
+        "asserted_map_key_insert",
         "multiple_assertions_none",
         "nested_member_none",
         "nested_member_oob",
@@ -572,7 +590,9 @@ main {{
             .output()
             .unwrap();
         assert_eq!(output.status.code(), Some(70), "{case}: {output:?}");
-        let expected = if case != "projected_oob"
+        let expected = if case.starts_with("asserted_map_key") {
+            "map missing key"
+        } else if case != "projected_oob"
             && case != "asserted_index_oob"
             && case != "nested_member_oob"
             && (case.starts_with("asserted_")
@@ -587,8 +607,10 @@ main {{
         };
         assert!(String::from_utf8_lossy(&output.stderr).contains(expected), "{case}: {output:?}");
         assert!(!String::from_utf8_lossy(&output.stdout).contains("98765"), "{case}: {output:?}");
-        if case == "asserted_index_oob" || case == "nested_member_oob" {
+        if case == "asserted_index_oob" || case == "nested_member_oob" || case.starts_with("asserted_map_key") {
             assert!(String::from_utf8_lossy(&output.stdout).contains("12345"), "{case}: {output:?}");
+        } else if case.starts_with("asserted_map_none") {
+            assert!(!String::from_utf8_lossy(&output.stdout).contains("12345"), "{case}: {output:?}");
         }
     }
 }
@@ -689,4 +711,101 @@ main {
 }
 "#;
     run_and_assert(source, &[40, 41, 40, 42, 1, 40, 43, 44, 3]);
+}
+
+#[test]
+fn list_mutation_optional_ascii_widening_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn present() → ascii ∪ none {
+    print 10
+    let ascii value ← 'A'
+    return value
+}
+fn bounded() → ascii<size 1> ∪ none {
+    print 15
+    let ascii<size 1> value ← 'B'
+    return value
+}
+fn missing() → ascii ∪ none {
+    print 11
+    return null
+}
+main {
+    mut list<string ∪ none> words ← [null]
+    let ascii ∪ none saved ← present()
+    words.insert(0, saved)
+    words.insert(1, saved)
+    words.insert(2, missing())
+    let ascii<size 1> ∪ none letter ← bounded()
+    words.insert(3, letter)
+    if (words.get(3) coalesce "") ≡ "B" {
+        print 16
+    }
+    if (words.get(0) coalesce "") ≡ "A" {
+        print 12
+    }
+    if (words.get(2) coalesce "missing") ≡ "missing" {
+        print 13
+    }
+    do {
+        words.insert(-1, present())
+    } catch err {
+        print 14
+    }
+    print words.length()
+}
+"#;
+    run_and_assert(source, &[10, 11, 15, 16, 12, 13, 10, 14, 5]);
+}
+
+#[test]
+fn list_mutation_asserted_map_index_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn wrap(map<int, list<int>> values) → map<int, list<int>> ∪ none {
+    return values
+}
+fn wrap_text(map<string, list<int>> values) → map<string, list<int>> ∪ none {
+    return values
+}
+fn key() → int {
+    print 20
+    return 1
+}
+main {
+    mut map<int, list<int>> initial ← empty
+    initial[1] ← [3, 4]
+    mut map<int, list<int>> ∪ none table ← wrap(initial)
+    table![key()].insert(table![1].length(), 5)
+    table![key()].swap(0, table![1].length() - 1)
+    print table![1][0]
+    print table![1][2]
+    do {
+        table![key()].insert(-1, 6)
+    } catch err {
+        print 21
+    }
+    print table![1].length()
+    print table![1][0]
+    do {
+        table![key()].swap(0, 3)
+    } catch err {
+        print 22
+    }
+    print table![1][0]
+    print table![1][2]
+    mut map<string, list<int>> text_initial ← empty
+    text_initial["x"] ← [7, 8]
+    mut map<string, list<int>> ∪ none texts ← wrap_text(text_initial)
+    let string name ← "x"
+    texts![name].insert(texts!["x"].length(), 9)
+    texts!["x"].swap(0, 2)
+    print texts![name][0]
+    print texts![name][2]
+}
+"#;
+    run_and_assert(source, &[20, 20, 5, 3, 20, 21, 3, 5, 20, 22, 5, 3, 9, 7]);
 }

@@ -41,10 +41,7 @@ impl FunctionBuilder<'_> {
             let already_optional = self.types.nullable_inner(second_ty.semantic_id()).is_some();
             let second = if wrap
                 && let Some(source) = self.types.nullable_inner(second_ty.semantic_id())
-                && (radix_types::is_numeric_assignable(self.types, source, payload)
-                    || radix_types::is_instans_assignable(self.types, source, payload)
-                    || (matches!(self.normalized_type(source), Type::Primitive(Primitive::Char))
-                        && matches!(self.normalized_type(payload), Type::Primitive(Primitive::String))))
+                && self.list_mutation_can_widen(source, payload)
             {
                 self.widen_list_mutation_optional(second, source, payload, element, args[1].expr.span)
             } else if self.types.equals(payload, second_ty.semantic_id()) {
@@ -177,7 +174,7 @@ impl FunctionBuilder<'_> {
                 let inner = self.types.nullable_inner(base.ty?).unwrap_or(base.ty?);
                 if !matches!(
                     self.normalized_type(inner),
-                    Type::Array(_) | Type::RangedArray { .. } | Type::BoundedArray { .. }
+                    Type::Array(_) | Type::RangedArray { .. } | Type::BoundedArray { .. } | Type::Map(..)
                 ) {
                     self.errors
                         .push(MirError::not_yet(expr.span, "list mutation indexed receiver"));
