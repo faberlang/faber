@@ -1518,10 +1518,12 @@ fn analyze_swift_product_case(case: &str) -> crate::analyze::AnalyzedProgram {
 /// provider's package namespace instead of a bare (unresolvable) spelling.
 ///
 /// `module-imported-union` and `module-qualified-names` exercise an imported
-/// value union and an imported generic class; `nested-method-calls-across-modules`
-/// chains three modules. The Swift method-call lowering still refuses one
-/// tensor-unit call with SC-004, which is not a name failure and is asserted by
-/// identity so a regression to the missing-`DefId` panic cannot hide behind it.
+/// value union and imported classes; `nested-method-calls-across-modules`
+/// chains three modules. The plain imported class in `module-qualified-names`
+/// is named by its literal, not only by an applied alias type. The Swift
+/// method-call lowering still refuses one tensor-unit call with SC-004, which
+/// is not a name failure and is asserted by identity so a regression to the
+/// missing-`DefId` panic cannot hide behind it.
 #[test]
 fn swift_package_cross_module_units_qualify_imported_names() {
     for (case, expected) in [
@@ -1535,6 +1537,7 @@ fn swift_package_cross_module_units_qualify_imported_names() {
                 "typealias Counter = Kit.Box<Int>",
                 "Kit.result(",
                 "Kit.void()",
+                "Kit.Token(id: 3)",
             ][..],
         ),
         (
