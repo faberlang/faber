@@ -2821,3 +2821,7 @@ mod implied_range_tests;
 #[cfg(test)]
 #[path = "reduction_prelude_test.rs"]
 mod reduction_prelude_tests;
+
+#[cfg(test)]
+#[path = "carried_reduce_corpus_test.rs"]
+mod carried_reduce_corpus_tests;

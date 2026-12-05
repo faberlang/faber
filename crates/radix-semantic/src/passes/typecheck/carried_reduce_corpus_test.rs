@@ -1,0 +1,109 @@
+//! The carried-reduction reject corpus fixtures emit the diagnostics they declare.
+//!
+//! Each case is read from `corpus/reference/reject`, split from its TOML header,
+//! and analyzed through the production semantic pipeline with its own locale
+//! pack. This keeps the fixture header (the nightly's expectation) tied to the
+//! diagnostics the checker actually appends.
+
+use crate::PassConfig;
+use crate::locale::LocalePack;
+use crate::test_support::analyze_source_with_config;
+use radix_diagnostics::DiagnosticId;
+use radix_target::Target;
+use std::path::PathBuf;
+
+const CASES: &[(&str, &str, DiagnosticId)] = &[
+    (
+        "reducta-carry-lockstep-mismatch-en",
+        "en",
+        DiagnosticId::ForLoopLockstepLengthMismatch,
+    ),
+    (
+        "reducta-carry-lockstep-mismatch-la",
+        "la",
+        DiagnosticId::ForLoopLockstepLengthMismatch,
+    ),
+    (
+        "reducta-carry-lockstep-unproven-en",
+        "en",
+        DiagnosticId::ForLoopLockstepLengthUnproven,
+    ),
+    (
+        "reducta-carry-lockstep-unproven-la",
+        "la",
+        DiagnosticId::ForLoopLockstepLengthUnproven,
+    ),
+    (
+        "reducta-carry-next-type-en",
+        "en",
+        DiagnosticId::ReductionCarryNextType,
+    ),
+    (
+        "reducta-carry-next-type-la",
+        "la",
+        DiagnosticId::ReductionCarryNextType,
+    ),
+    (
+        "reducta-carry-stop-in-closure-en",
+        "en",
+        DiagnosticId::ReductionStopInClosure,
+    ),
+    (
+        "reducta-carry-stop-in-closure-la",
+        "la",
+        DiagnosticId::ReductionStopInClosure,
+    ),
+];
+
+fn sections(case: &str) -> (String, String) {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/reference/reject")
+        .join(case)
+        .join(format!("{case}.fab"));
+    let text = std::fs::read_to_string(&path).expect("read the carried reduction reject case");
+    let (header, source) = text
+        .split_once("+++ faber")
+        .expect("the case carries a Faber section");
+    (header.to_string(), source.trim_start().to_string())
+}
+
+fn declared(header: &str) -> Vec<DiagnosticId> {
+    header
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("diagnostics ="))
+        .map(|rest| {
+            rest.trim()
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .split(',')
+                .filter_map(|code| DiagnosticId::from_code(code.trim().trim_matches('"')))
+                .collect()
+        })
+        .expect("the case declares diagnostic codes")
+}
+
+#[test]
+fn carried_reduce_reject_cases_emit_their_declared_diagnostics() {
+    for &(case, locale, expected) in CASES {
+        let (header, source) = sections(case);
+        assert!(
+            declared(&header).contains(&expected),
+            "{case} must declare {expected:?}"
+        );
+        let mut config = PassConfig::for_target(Target::HirRust);
+        config.locale_pack = Some(
+            LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(locale))
+                .expect("installed locale pack"),
+        );
+        let fixture = analyze_source_with_config(&source, config);
+        let ids: Vec<_> = fixture
+            .diagnostics
+            .iter()
+            .filter_map(|diagnostic| diagnostic.diagnostic_id)
+            .collect();
+        assert!(
+            ids.contains(&expected),
+            "{case} must emit {expected:?}: {ids:?}"
+        );
+    }
+}
