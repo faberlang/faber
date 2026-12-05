@@ -2213,7 +2213,17 @@ fn cli_binding_symbols_survive_fhir_round_trip() {
 
     let artifact = crate::hir::serialize::from_analyzed(&direct, "cli-symbols", "cli.fab");
     let bytes = postcard::to_allocvec(&artifact).expect("serialize CLI program");
+    let lean = radix_hir_fhir::loaded::load(&bytes).expect("lean CLI load");
+    assert_eq!(lean.failable_facts.failable, direct.function_facts.failable_defs());
+    assert_eq!(lean.failable_facts.async_defs, direct.function_facts.async_defs());
     let loaded = load_fhir(&bytes).expect("CLI binding symbols survive validated FHIR load");
+    assert_eq!(
+        format!("{:?}", lean.cli_program.as_ref().expect("lean CLI")),
+        format!(
+            "{:?}",
+            crate::codegen::cli_ir::to_cli_ir(loaded.cli_program.as_ref().expect("loaded CLI"))
+        ),
+    );
     assert_eq!(bound(loaded.cli_program.as_ref().expect("loaded CLI program")), expected);
     for (binding, symbol) in expected {
         assert_eq!(loaded.interner.resolve(symbol), binding);

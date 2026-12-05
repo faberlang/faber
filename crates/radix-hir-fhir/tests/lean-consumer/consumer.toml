@@ -1,0 +1,12 @@
+[package]
+name = "lean-fhir-consumer"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+radix-hir-fhir = { path = "@ROOT@/crates/radix-hir-fhir" }
+radix-codegen-shared = { path = "@ROOT@/crates/radix-codegen-shared" }
+radix-hir-ts = { path = "@ROOT@/crates/radix-hir-ts" }

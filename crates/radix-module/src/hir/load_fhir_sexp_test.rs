@@ -155,3 +155,36 @@ fn load_fhir_sexp_real_file_emits_identical_rust() {
     };
     assert_eq!(code(&original), code(&loaded));
 }
+
+#[cfg(feature = "hir-ts")]
+#[test]
+fn lean_loaded_unit_drives_typescript_emission() {
+    use radix_codegen_shared::Codegen;
+    let source = "fn square(float x) → float {\n    return x * x\n}\nmain {\n    print square(3.0)\n}\n";
+    let pack = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+        .expect("English pack");
+    let session = Session::new(Config::default().with_locale_pack(pack));
+    let original = analyze_source(&session, "square.fab", source, AnalyzeRequest::default()).expect("analysis");
+    let artifact = crate::hir::serialize::from_analyzed(&original, "square", "square.fab");
+    let text = radix_hir_fhir::encode_sexp(&artifact).expect("text");
+    let lean = radix_hir_fhir::loaded::load_sexp(&format!("+++ sexp hir\n{text}")).expect("lean load");
+    let mut generator = crate::codegen::ts::TsCodegen::new(&lean.artifact.hir, &lean.types, &lean.interner);
+    generator.set_display_tokens(lean.display_tokens.clone());
+    generator.set_failable_facts(&lean.failable_facts);
+    generator.set_library_registry(&lean.artifact.libraries);
+    generator.set_ordo_order_rows(&lean.tensor_edge_policies.ordo_order.comparisons);
+    let code = generator
+        .generate(&lean.artifact.hir, &lean.types, &lean.interner)
+        .expect("lean emission")
+        .code;
+    let latin = crate::locale::latin_locale_pack();
+    let surface = crate::locale::KeywordSurface::new(&latin);
+    let direct = crate::codegen::generate_from_analyzed(crate::codegen::Target::HirTypeScript, &original, &surface)
+        .expect("direct emission");
+    let crate::Output::TypeScript(direct) = direct else {
+        panic!("expected TypeScript")
+    };
+    assert_eq!(code, direct.code);
+    assert!(code.contains("square"));
+    assert!(radix_hir_fhir::loaded::load_sexp("(artifact").is_err());
+}

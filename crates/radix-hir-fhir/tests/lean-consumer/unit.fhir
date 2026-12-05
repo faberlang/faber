@@ -1,0 +1,409 @@
++++ sexp hir
+(
+  artifact
+  (header 139 2606956737732362175)
+  (source "test_hash" "test.faber")
+  (
+    interner
+    "incipit"
+    "nota"
+    "Salve, Munde!"
+    "transpose"
+    "__faber_glyph_transpose"
+    "__faber_glyph_imaginary"
+    "forma"
+    "template"
+    "params"
+    "global_invocation_x"
+    "global_invocation_y"
+    "global_invocation_z"
+    "global_invocation_id"
+    "workgroup_id_x"
+    "workgroup_id_y"
+    "workgroup_id_z"
+    "workgroup_id"
+    "local_invocation_id_x"
+    "local_invocation_id_y"
+    "local_invocation_id_z"
+    "local_invocation_id"
+    "workgroup_size_x"
+    "workgroup_size_y"
+    "workgroup_size_z"
+    "erratum"
+    "trapped"
+    "returned"
+    "thrown"
+    "policy"
+    "overwrite"
+    "summa"
+    "factum"
+    "maxima"
+    "minima"
+    "direction"
+    "inferior"
+    "superior"
+    "ascendens"
+    "descendens"
+    "N"
+    "mask"
+    "full"
+    "causal"
+    "T"
+    "dim"
+    "layout"
+    "interleaved"
+    "half"
+    "Policy"
+    "commuta"
+    "dot4"
+    "insere"
+    "reperi"
+    "ascii"
+    "atomic"
+    "bivalens"
+    "census"
+    "complexus"
+    "copia"
+    "cursor_t"
+    "exactus"
+    "filtrum"
+    "fractus"
+    "ignotum"
+    "instans"
+    "intervallum"
+    "json"
+    "lista"
+    "littera"
+    "matrix"
+    "modulus_t"
+    "nihil"
+    "numerus"
+    "numquam"
+    "objectum"
+    "paginae"
+    "promissum"
+    "queue"
+    "quidlibet"
+    "ratio"
+    "regex"
+    "saturatus"
+    "series"
+    "sparsa"
+    "stack"
+    "tabula"
+    "tabulae"
+    "tensor"
+    "textus"
+    "vacuum"
+    "valor"
+    "vector"
+    "verba"
+    "vide"
+    "mone"
+    "scribe"
+    "sin"
+    "cos"
+    "tan"
+    "asin"
+    "acos"
+    "atan"
+    "sinh"
+    "cosh"
+    "tanh"
+    "asinh"
+    "acosh"
+    "atanh"
+    "exp"
+    "ln"
+    "abs"
+    "sigmoid"
+    "rsqrt"
+    "siste"
+    "__axis0"
+    "__axis1"
+    "__axis2"
+    "__axis3"
+    "__axis4"
+    "__axis5"
+    "__axis6"
+    "__axis7"
+    "le"
+    "be"
+    "hex"
+    "bin"
+    "oct"
+    "code"
+    "floor"
+    "ceil"
+    "trunc"
+    "half_even"
+  )
+  (
+    type-table
+    (next-index-var 0)
+    (unspecified-shape #nil)
+    (authored-bits 0)
+    (authored-page-width #f)
+    (indices (literal 3) (literal 3) (literal 3))
+    (
+      types
+      (primitive string)
+      (primitive int)
+      (primitive float)
+      (primitive bool)
+      (primitive none)
+      (primitive void)
+      (primitive never)
+      (primitive unknown)
+      (primitive bytes)
+      (primitive regex)
+      (primitive match)
+      (primitive json)
+      (primitive value)
+      (primitive ascii)
+      (primitive char)
+      (primitive instant)
+      (primitive signed)
+      (primitive unsigned)
+      (primitive decimal)
+      (struct (def builtin 1))
+      (sized-numeric int u32)
+      (
+        func
+        (type-params)
+        (params)
+        20
+        #nil
+        #false
+        #false
+        #false
+        #false
+        #false
+        #false
+      )
+      (vector 20 0)
+      (
+        func
+        (type-params)
+        (params)
+        22
+        #nil
+        #false
+        #false
+        #false
+        #false
+        #false
+        #false
+      )
+      (vector 20 1)
+      (
+        func
+        (type-params)
+        (params)
+        24
+        #nil
+        #false
+        #false
+        #false
+        #false
+        #false
+        #false
+      )
+      (vector 20 2)
+      (
+        func
+        (type-params)
+        (params)
+        26
+        #nil
+        #false
+        #false
+        #false
+        #false
+        #false
+        #false
+      )
+      (struct (def builtin 17))
+      (enum (def builtin 18))
+      (bits b8)
+      (array 30)
+      (error)
+      (array 12)
+      (sized-numeric float f64)
+    )
+  )
+  (resolved-generic-calls)
+  (
+    tensor-edge-policies
+    (calls)
+    (shifted-expressions)
+    (shifted-view-expressions)
+    (shifted-bindings)
+    (shifted-view-bindings)
+    (checked-call-contexts)
+    (function-requirements)
+    (provider-impls)
+    (ordering-comparisons)
+    (word-routes)
+  )
+  (
+    shape-obligations
+    (calls)
+    (call-size-bindings)
+    (functions)
+    (stores)
+    (function-size-bindings)
+    (proven-indexes)
+  )
+  (provenance)
+  (kernel-requirements)
+  (discard-exprs)
+  (
+    module
+    (items)
+    (
+      block
+      (
+        statements
+        (
+          statement
+          0
+          (span 14 34)
+          (
+            expr
+            (
+              expression
+              2
+              (span 14 34)
+              5
+              (
+                output
+                print
+                (
+                  arguments
+                  (
+                    expression
+                    1
+                    (span 19 34)
+                    0
+                    (literal (string "Salve, Munde!"))
+                  )
+                )
+              )
+            )
+          )
+        )
+      )
+      #nil
+      (span 8 36)
+      (discipline #false #false #false)
+      #nil
+      (end 1 (span 8 36))
+    )
+    (annotations)
+    #nil
+    #false
+  )
+  (
+    presentation
+    (
+      trivia
+      (
+        owners
+        (owner 0 statement (hir 0))
+        (owner 1 block-end #nil)
+        (owner 2 program-end #nil)
+      )
+      (
+        attachments
+        (attachment 0 (leading (newline (span 9 10))))
+        (attachment 1 (leading (newline (span 34 35))))
+        (attachment 2 (leading (newline (span 36 37))))
+      )
+      (block-ends (block-end 1 (span 8 36)))
+      (program-end 2 (span 0 37))
+      (explicit #nil)
+      #nil
+    )
+    (exprs (marks) (payloads))
+    (
+      loops
+      (conv-binders)
+      (axis-sugar)
+      (scan-conversions)
+      (range-coords)
+    )
+    (bindings (discards) (destructures) (modifiers))
+    (decls (dmarks) (ordered-enums) (variant-paths))
+    (authored-types)
+    (reduction-preludes)
+    (test-hooks)
+  )
+  #nil
+  (
+    resolver
+    (namespace-exports)
+    (file-interfaces)
+    (symbols)
+    (imported-nominal-types)
+    (ambiguous-nominal-types)
+    (
+      conversions
+      (conv 31 0 #nil (span 0 0) #true)
+      (conv 0 31 #nil (span 0 0) #true)
+    )
+    (module-bindings)
+    (shader-roles)
+  )
+  (libraries (bindings) (items) (exports) (reexports))
+  (
+    function-facts
+    (entries)
+    (
+      fact
+      #false
+      #false
+      #false
+      #false
+      #false
+      (calls)
+      (captures)
+      (parameters)
+      #nil
+    )
+  )
+  (resolved-uses)
+  (lanes)
+  (
+    gpu-builtins
+    (builtin (def builtin 2) global-invocation-x)
+    (builtin (def builtin 3) global-invocation-y)
+    (builtin (def builtin 4) global-invocation-z)
+    (builtin (def builtin 5) global-invocation-id)
+    (builtin (def builtin 6) workgroup-id-x)
+    (builtin (def builtin 7) workgroup-id-y)
+    (builtin (def builtin 8) workgroup-id-z)
+    (builtin (def builtin 9) workgroup-id)
+    (builtin (def builtin 10) local-invocation-id-x)
+    (builtin (def builtin 11) local-invocation-id-y)
+    (builtin (def builtin 12) local-invocation-id-z)
+    (builtin (def builtin 13) local-invocation-id)
+    (builtin (def builtin 14) workgroup-size-x)
+    (builtin (def builtin 15) workgroup-size-y)
+    (builtin (def builtin 16) workgroup-size-z)
+  )
+  (providers)
+  (
+    contract-roles
+    (ordering #nil)
+    (ordering-bindings)
+    (closing #nil)
+    (sinking #nil)
+    (sinking-bindings)
+  )
+  (kernel-eligibility)
+  (display-tokens "verum" "falsum" "nihil" "iuncta")
+  #nil
+  (deprecations (module #nil) (policies) (definitions) (members))
+  (stamp 1)
+)

@@ -1396,8 +1396,10 @@ version = "0.84.0"
 dependencies = [
  "handroll",
  "postcard",
+ "radix-codegen-shared",
  "radix-hir",
  "radix-lexer",
+ "radix-runtime-contract",
  "radix-syntax",
  "radix-types",
  "serde",
