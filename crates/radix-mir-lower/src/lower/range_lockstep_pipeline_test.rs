@@ -1435,6 +1435,28 @@ fn narrow_list_window_with_break_lowers_through_pipeline() {
 }
 
 #[test]
+fn constant_lockstep_entries_preserve_arithmetic_evaluation() {
+    for case in [
+        include_str!("../../../../corpus/behavior/lockstep/range-static-intermediate-overflow/main.fab"),
+        include_str!("../../../../corpus/behavior/lockstep/range-static-intermediate-start-overflow/main.fab"),
+        include_str!("../../../../corpus/behavior/lockstep/range-static-intermediate-step-overflow/main.fab"),
+    ] {
+        let source = case
+            .split_once("+++ faber\n")
+            .unwrap()
+            .1
+            .split("\n+++ ")
+            .next()
+            .unwrap();
+        with_lowered_case_allow_empty(source, "en", |validated| {
+            let dump = dump_program(validated.program());
+            assert!(dump.contains("const int 9223372036854775807 + const int 1"), "{dump}");
+            assert!(dump.contains(" - const int 9223372036854775807"), "{dump}");
+        });
+    }
+}
+
+#[test]
 fn range_lockstep_length_regressions_lower_to_clif() {
     for case in [
         include_str!("../../../../corpus/reference/concept/range-head-sugar-en/dynamic-empty-lockstep.fab"),
@@ -1450,7 +1472,14 @@ fn range_lockstep_length_regressions_lower_to_clif() {
         include_str!("../../../../corpus/behavior/lockstep/range-length-full-width-mismatch/main.fab"),
         include_str!("../../../../corpus/behavior/lockstep/range-step-before-length-mismatch/main.fab"),
         include_str!("../../../../corpus/behavior/lockstep/range-step-third-axis-before-mismatch/main.fab"),
+        include_str!("../../../../corpus/behavior/lockstep/range-static-intermediate-overflow/main.fab"),
+        include_str!("../../../../corpus/behavior/lockstep/range-static-intermediate-start-overflow/main.fab"),
+        include_str!("../../../../corpus/behavior/lockstep/range-static-intermediate-step-overflow/main.fab"),
+        include_str!("../../../../corpus/behavior/lockstep/range-static-expression-fits/main.fab"),
         include_str!("../../../../corpus/behavior/lockstep/range-static-step-before-wide-endpoint/main.fab"),
+        include_str!("../../../../corpus/behavior/lockstep/range-static-step-before-wide-start/main.fab"),
+        include_str!("../../../../corpus/behavior/lockstep/range-static-wide-start-before-step/main.fab"),
+        include_str!("../../../../corpus/behavior/lockstep/range-static-wide-stride-before-step/main.fab"),
         include_str!("../../../../corpus/behavior/lockstep/range-static-wide-endpoint-before-step/main.fab"),
         include_str!("../../../../corpus/behavior/lockstep/range-static-wide-explicit-endpoint/main.fab"),
         include_str!("../../../../corpus/behavior/lockstep/range-length-equal-full-width/main.fab"),

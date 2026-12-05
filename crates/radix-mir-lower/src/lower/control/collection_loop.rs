@@ -1227,9 +1227,9 @@ impl FunctionBuilder<'_> {
     /// `start ± k * stride`, with implied starts always ascending. The loop body
     /// runs once per shared member; `perge` advances and `rumpe` leaves.
     ///
-    /// # Errors
+    /// Nonliteral entries, large counts, and out-of-carrier endpoints use
+    /// guarded cursors so entry evaluation and overflow checks are retained.
     /// The indexed path refuses unrepresentable literal starts or strides.
-    /// Large counts, dynamic ranges, and out-of-carrier endpoints use guarded cursors.
     fn lower_itera_lockstep_ranges(
         &mut self,
         sources: &[HirExpression],
@@ -1249,13 +1249,19 @@ impl FunctionBuilder<'_> {
                 .push(MirError::not_yet(span, "iteration source and binder arity before MIR lowering"));
             return None;
         }
+        // Constant folding is mathematical and may hide a trapping intermediate
+        // operation (or a narrowing conversion). Only signed literals can be
+        // elided safely; evaluate every other expression on the checked path.
+        let literal = |value: &HirExpression| match &value.kind {
+            HirExpressionKind::Literal(radix_hir::HirLiteral::Int(_)) => true,
+            HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner) => {
+                matches!(inner.kind, HirExpressionKind::Literal(radix_hir::HirLiteral::Int(n)) if i64::try_from(n).is_ok())
+            }
+            _ => false,
+        };
         if sources.iter().any(|source| match &source.kind {
             HirExpressionKind::Range { start, end, step, .. } => {
-                radix_semantic::passes::const_int_value(start).is_none()
-                    || radix_semantic::passes::const_int_value(end).is_none()
-                    || step
-                        .as_deref()
-                        .is_some_and(|step| radix_semantic::passes::const_int_value(step).is_none())
+                !literal(start) || !literal(end) || step.as_deref().is_some_and(|step| !literal(step))
             }
             _ => false,
         }) {
