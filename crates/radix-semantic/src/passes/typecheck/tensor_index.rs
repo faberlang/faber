@@ -1167,7 +1167,8 @@ pub(super) enum StaticIndexRange {
     RangeNotContained {
         /// Formatted inclusive range `lo…hi`.
         range: String,
-        /// Exclusive upper bound of the failing axis, measured in elements.
+        /// Exclusive upper bound of the failing axis as diagnostic text: a literal
+        /// extent in elements, or the rendered symbolic axis term.
         bound: String,
         /// Zero-based receiver axis; the generic coordinate scan reports the first failure.
         axis: usize,
@@ -1220,15 +1221,75 @@ pub(super) fn classify_static_tensor_slice(
     }
 }
 
+/// One receiver axis extent as the static index classifier sees it.
+///
+/// A literal extent compares numerically. A symbolic extent compares by structural
+/// identity through `index_containment` and keeps its rendered term for a diagnostic's
+/// `bound` argument; the two are never interchangeable.
+#[derive(Clone)]
+enum AxisExtent {
+    /// A folded literal extent, exclusive.
+    Literal(u64),
+    /// A nonliteral extent keyed for identity comparison, with its rendered term.
+    Symbolic { key: BoundKey, text: String },
+}
+
+/// Extract one extent per tensor/matrix axis, keeping symbolic axes.
+///
+/// Resolves the outer shape only. Each axis becomes a literal extent, a symbolic key
+/// with its rendered term, or `None` when the term has no comparable identity or a
+/// symbolic axis has no interner to render. An empty vector means the shape has no
+/// per-axis extents at all (a whole-shape hole, affine, or runtime term), which leaves
+/// the caller's rank comparison unavailable.
+fn static_tensor_axis_extents(
+    checker: &mut TypeChecker<'_>,
+    shape: IndexId,
+) -> Vec<Option<AxisExtent>> {
+    let shape = checker.resolve_index(shape);
+    let dims = match checker.types.get_index(shape).clone() {
+        IndexExpr::Tuple(dims) => dims,
+        IndexExpr::Literal(_) => vec![shape],
+        _ => return Vec::new(),
+    };
+    dims.into_iter()
+        .map(|dim| {
+            let dim = checker.resolve_index(dim);
+            if let IndexExpr::Literal(value) = checker.types.get_index(dim) {
+                return Some(AxisExtent::Literal(*value));
+            }
+            let key = super::flow_range::axis_bound(checker.types, &mut checker.index_infer, dim)?;
+            match key {
+                BoundKey::Const(value) => u64::try_from(value).ok().map(AxisExtent::Literal),
+                key @ BoundKey::Axis(_) => {
+                    let text = crate::shape::format_figura(dim, checker.types, checker.interner?);
+                    Some(AxisExtent::Symbolic { key, text })
+                }
+                BoundKey::LiveLength { .. } | BoundKey::Binding(_) => None,
+            }
+        })
+        .collect()
+}
+
+/// Render a `RangeNotContained` range as an inclusive `lo…hi` with `∞` for an open end.
+fn format_contained_range(lo: i128, hi: Option<i128>) -> String {
+    hi.map_or_else(|| format!("{lo}…∞"), |hi| format!("{lo}…{hi}"))
+}
+
 /// Classify constant coordinates against literal bounded-container or tensor extents.
 ///
 /// Resolves the receiver and peels access markers. Scalar/coordinate-list indices
 /// may fold expressions over recorded module constants or compile-time locals;
 /// runtime bindings are excluded even if their current value is known. Unsupported
 /// expressions and coordinate-rank mismatches yield `Unknown`, not a diagnostic.
-/// Bounded-container capacities must resolve to literals. Tensor/matrix bounds use
-/// `static_tensor_bounds`, which returns no bounds if any axis is nonliteral; an empty
-/// coordinate list then compares equal in length to that unavailable bound list.
+/// Bounded-container capacities must resolve to literals. Tensor/matrix bounds keep
+/// one extent per axis, literal or symbolic (`static_tensor_axis_extents`); an empty
+/// coordinate list then compares equal in length to that unavailable bound list. A
+/// symbolic extent compares by axis identity, so only a witness-ended declared cell
+/// decides against it: a negative literal low end is `NotContained` whatever the
+/// extent, while a positive one or any other shape stays `Unknown`. A folded literal
+/// index against a symbolic extent also stays `Unknown` because the bound has no
+/// numeric value for the out-of-bounds diagnostic. A bracket slot list on any
+/// nonliteral extent stays `Unknown`: the slot-list checker owns that evidence.
 ///
 /// A direct range is special-cased only for rank-one tensors: signed literal
 /// endpoints are checked as start and exclusive-end-minus-one, inclusive end becomes
@@ -1254,13 +1315,13 @@ pub(super) fn classify_static_index_range(
             let IndexExpr::Literal(value) = checker.types.get_index(capacity) else {
                 return StaticIndexRange::Unknown;
             };
-            vec![*value]
+            vec![Some(AxisExtent::Literal(*value))]
         }
         Type::Bits(width) => {
             let Some(word_count) = width.word_count() else {
                 return StaticIndexRange::Unknown;
             };
-            vec![u64::from(word_count)]
+            vec![Some(AxisExtent::Literal(u64::from(word_count)))]
         }
         Type::Pages { count } => {
             let count = checker.resolve_index(count);
@@ -1270,13 +1331,15 @@ pub(super) fn classify_static_index_range(
             let Some(blocks) = value.checked_mul(32) else {
                 return StaticIndexRange::Unknown;
             };
-            vec![blocks]
+            vec![Some(AxisExtent::Literal(blocks))]
         }
-        Type::Tensor(_, shape) | Type::Matrix(_, shape) => static_tensor_bounds(checker, shape),
+        Type::Tensor(_, shape) | Type::Matrix(_, shape) => {
+            static_tensor_axis_extents(checker, shape)
+        }
         _ => return StaticIndexRange::Unknown,
     };
     if is_tensor
-        && bounds.len() == 1
+        && let [Some(AxisExtent::Literal(bound))] = bounds.as_slice()
         && let HirExpressionKind::Range {
             start,
             end,
@@ -1291,7 +1354,7 @@ pub(super) fn classify_static_index_range(
         let Some(end) = static_signed_number_literal(end) else {
             return StaticIndexRange::Unknown;
         };
-        let bound = bounds[0];
+        let bound = *bound;
         let end_eff = if *kind == HirRangeKind::Inclusive {
             end.saturating_add(1)
         } else {
@@ -1333,35 +1396,69 @@ pub(super) fn classify_static_index_range(
     // ranged cell or runtime coordinate, report that failing literal component
     // rather than folding the whole multi-axis index to `Unknown`.
     let values = static_index_values(checker, index);
+    // A bracket slot list (`[[…]]`) routes through the slot-list checker, which owns
+    // its own literal-only bounds. Keep this reader's all-literal-or-`Unknown` answer
+    // for it so a symbolic axis never replaces that path's advisory warning with a
+    // verdict only the direct-coordinate path reports.
+    if matches!(index.kind, HirExpressionKind::Array(_))
+        && bounds
+            .iter()
+            .any(|extent| !matches!(extent, Some(AxisExtent::Literal(_))))
+    {
+        return StaticIndexRange::Unknown;
+    }
     let mut cell_proven = false;
     let mut saw_unknown = false;
-    for (axis, (component, bound)) in components.iter().zip(bounds.iter()).enumerate() {
-        match index_containment(checker, component, &BoundKey::Const(i128::from(*bound))) {
+    for (axis, (component, extent)) in components.iter().zip(bounds.iter()).enumerate() {
+        let Some(extent) = extent else {
+            saw_unknown = true;
+            continue;
+        };
+        let key = match extent {
+            AxisExtent::Literal(bound) => BoundKey::Const(i128::from(*bound)),
+            AxisExtent::Symbolic { key, .. } => key.clone(),
+        };
+        match index_containment(checker, component, &key) {
             Containment::Contained(source) => {
                 cell_proven |= source == ContainmentSource::DeclaredCell;
             }
-            Containment::NotContained { lo, hi, source, .. } => {
-                if let Some(indices) = values {
-                    return StaticIndexRange::OutOfRange {
-                        indices,
-                        bound: *bound,
+            Containment::NotContained { lo, hi, source, .. } => match extent {
+                AxisExtent::Literal(bound) => {
+                    if let Some(indices) = values {
+                        return StaticIndexRange::OutOfRange {
+                            indices,
+                            bound: *bound,
+                            axis,
+                        };
+                    }
+                    if source == ContainmentSource::Literal {
+                        return StaticIndexRange::OutOfRange {
+                            indices: vec![lo],
+                            bound: *bound,
+                            axis,
+                        };
+                    }
+                    return StaticIndexRange::RangeNotContained {
+                        range: format_contained_range(lo, hi),
+                        bound: bound.to_string(),
                         axis,
                     };
                 }
-                if source == ContainmentSource::Literal {
-                    return StaticIndexRange::OutOfRange {
-                        indices: vec![lo],
-                        bound: *bound,
+                // A symbolic extent has no numeric value for the bounds diagnostic, so
+                // only a declared cell's named range is reported; a folded literal index
+                // stays `Unknown` and keeps the ordinary runtime contract.
+                AxisExtent::Symbolic { text, .. } => {
+                    if source != ContainmentSource::DeclaredCell {
+                        saw_unknown = true;
+                        continue;
+                    }
+                    return StaticIndexRange::RangeNotContained {
+                        range: format_contained_range(lo, hi),
+                        bound: text.clone(),
                         axis,
                     };
                 }
-                let range = hi.map_or_else(|| format!("{lo}…∞"), |hi| format!("{lo}…{hi}"));
-                return StaticIndexRange::RangeNotContained {
-                    range,
-                    bound: bound.to_string(),
-                    axis,
-                };
-            }
+            },
             Containment::Unknown => {
                 saw_unknown = true;
             }
@@ -1411,7 +1508,7 @@ pub(super) fn report_static_index_oob(
                 index.span,
                 &[
                     ("range", range.clone()),
-                    ("bound", bound.to_string()),
+                    ("bound", bound.clone()),
                     ("axis", axis.to_string()),
                 ],
             );

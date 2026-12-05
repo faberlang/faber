@@ -236,6 +236,74 @@ functio k<magnitudo A>(tensor<f32, [A]> src, exactus<i32, -1 ‥ A> idx) → vac
 }
 
 #[test]
+fn negative_lo_symbolic_axis_scalar_index_is_refused_by_name() {
+    let source = r"
+@ nucleum
+functio k<magnitudo A>(tensor<f32, [A]> src, exactus<i32, -1 ‥ A> idx) → vacuum {
+    sit f32 v ← src[idx]
+}
+";
+    test_support::assert_rejects_with_id_and_args_la(
+        source,
+        radix_diagnostics::DiagnosticId::IndexRangeNotContained,
+        &[
+            DiagnosticArg::new("range", "-1…∞"),
+            DiagnosticArg::new("bound", "A"),
+            DiagnosticArg::new("axis", "0"),
+        ],
+    );
+    // The decisive classification is the error itself; the advisory warning is silent.
+    assert_eq!(unproven_count(source), 0);
+}
+
+#[test]
+fn negative_lo_symbolic_axis_host_scalar_index_is_refused_by_name() {
+    let source = r"
+functio k<magnitudo A>(tensor<f32, [A]> src, exactus<i32, -1 ‥ A> idx) → vacuum {
+    sit f32 v ← src[idx]
+}
+";
+    test_support::assert_rejects_with_id_la(
+        source,
+        radix_diagnostics::DiagnosticId::IndexRangeNotContained,
+    );
+}
+
+#[test]
+fn contained_witness_cell_on_its_own_symbolic_axis_needs_no_diagnostic() {
+    let source = r"
+@ nucleum
+functio k<magnitudo A>(tensor<f32, [A]> src, exactus<i32, 0 ‥ A> idx) → vacuum {
+    sit f32 v ← src[idx]
+}
+";
+    let analysis = test_support::analyze_source_la(source);
+    assert!(
+        analysis.success(),
+        "diagnostics: {:?}",
+        analysis.diagnostics
+    );
+    assert_eq!(unproven_count(source), 0);
+}
+
+#[test]
+fn a_different_witness_axis_on_a_symbolic_extent_stays_unproven() {
+    let source = r"
+@ nucleum
+functio k<magnitudo A, magnitudo B>(tensor<f32, [A]> src, exactus<i32, 0 ‥ B> idx) → vacuum {
+    sit f32 v ← src[idx]
+}
+";
+    let analysis = test_support::analyze_source_la(source);
+    assert!(
+        analysis.diagnostics.iter().all(|diag| !diag.is_error()),
+        "diagnostics: {:?}",
+        analysis.diagnostics
+    );
+    assert_eq!(unproven_count(source), 1);
+}
+
+#[test]
 fn negative_lo_kernel_scalar_index_with_literal_extent_is_refused_by_name() {
     let source = r"
 @ nucleum

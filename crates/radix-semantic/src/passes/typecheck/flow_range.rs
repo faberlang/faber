@@ -741,8 +741,10 @@ pub(super) fn axis_bound(
 ///
 /// A half-open `lo ‥ A` end is stored as the inclusive `A - 1`; a high side
 /// therefore becomes the strict relation `value < A` when the base is symbolic.
-/// Every other end stays the inclusive `value ≼ term` (or `value ≽ term` for a
-/// low end). This is a read-only view: it does not canonicalize or intern.
+/// A fully literal end keeps its sign: unlike a receiver extent, a cell's low end
+/// may be negative, and the containment reader must see that value. Every other
+/// end stays the inclusive `value ≼ term` (or `value ≽ term` for a low end). This
+/// is a read-only view: it does not canonicalize or intern.
 pub(super) fn witness_endpoint(types: &TypeTable, index: IndexId, high: bool) -> Option<Endpoint> {
     if high
         && let IndexExpr::Affine { base, offset } = types.get_index(index)
@@ -751,11 +753,7 @@ pub(super) fn witness_endpoint(types: &TypeTable, index: IndexId, high: bool) ->
     {
         return Some(Endpoint::new(BoundKey::Axis(base), true));
     }
-    // Witness endpoints are signed integers, unlike nonnegative shape extents.
-    if let IndexExpr::Affine { base, offset } = types.get_index(index)
-        && let Some(AxisTerm::Const(value)) = axis_term(types, *base)
-        && let Some(value) = value.checked_add(*offset)
-    {
+    if let Some(value) = signed_literal_term(types, index) {
         return Some(Endpoint::new(BoundKey::Const(value), false));
     }
     let key = match axis_term(types, index)? {
@@ -763,6 +761,20 @@ pub(super) fn witness_endpoint(types: &TypeTable, index: IndexId, high: bool) ->
         AxisTerm::Symbolic(identity) => BoundKey::Axis(identity),
     };
     Some(Endpoint::new(key, false))
+}
+
+/// Fold a literal term or a constant shift of one, keeping a negative result.
+///
+/// `axis_term` rejects a negative constant because a receiver extent cannot be
+/// negative; a witness-ended cell's end can, so endpoint reading uses this instead.
+fn signed_literal_term(types: &TypeTable, index: IndexId) -> Option<i128> {
+    match types.get_index(index) {
+        IndexExpr::Literal(value) => Some(i128::from(*value)),
+        IndexExpr::Affine { base, offset } => {
+            signed_literal_term(types, *base)?.checked_add(*offset)
+        }
+        _ => None,
+    }
 }
 
 /// Intermediate axis result, separating foldable literals from structural symbolic identity.
