@@ -1662,6 +1662,7 @@ fn direct_entry_outcome(
         scope: Namer::program_scope(),
         items_scope: Namer::program_scope(),
         locals: FxHashMap::default(),
+        range_bounds: FxHashMap::default(),
         functions: FxHashMap::default(),
         scalar_helpers: FxHashMap::default(),
         generator_functions: Vec::new().into_iter().collect(),

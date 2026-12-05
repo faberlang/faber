@@ -903,6 +903,7 @@ impl CCodegen<'_> {
             scope: Namer::program_scope(),
             items_scope: Namer::program_scope(),
             locals: FxHashMap::default(),
+            range_bounds: FxHashMap::default(),
             functions: FxHashMap::default(),
             scalar_helpers: FxHashMap::default(),
             generator_functions: hir
@@ -1034,6 +1035,9 @@ pub(crate) struct Emitter<'a> {
     /// Locals, parameters and module constants, by definition. Definition
     /// ids are unique across the module, so one table serves every function.
     locals: FxHashMap<DefId, Local>,
+    /// Conservative `[lo, hi]` value intervals for immutable range binders,
+    /// by definition. Used only to prove a nested range walk can narrow.
+    range_bounds: FxHashMap<DefId, (i128, i128)>,
     /// All accepted same-module signatures, collected before constants and bodies are emitted.
     functions: FxHashMap<DefId, Function>,
     /// Verified scalar helper kernels, with whether each has a failure channel.

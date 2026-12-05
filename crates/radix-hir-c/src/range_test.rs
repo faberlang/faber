@@ -387,6 +387,7 @@ fn direct_lockstep_error(
         scope: Namer::program_scope(),
         items_scope: Namer::program_scope(),
         locals: FxHashMap::default(),
+        range_bounds: FxHashMap::default(),
         functions: FxHashMap::default(),
         scalar_helpers: FxHashMap::default(),
         generator_functions: hir
@@ -1295,4 +1296,81 @@ main {
         String::from_utf8_lossy(&run.stdout),
         case.split_once("+++ text stdout\n").unwrap().1
     );
+}
+
+/// An inner range whose start is a constant offset of an enclosing bounded
+/// binder narrows to a plain native walk, including its empty final iteration.
+#[test]
+fn triangular_range_with_bounded_dynamic_start_narrows_to_a_plain_native_loop() {
+    let source = "main {\n    let int bodies ← 4\n    for exclusive bodies let i {\n        for range i + 1 ‥ bodies let j {\n            print j\n        }\n    }\n}";
+    let code = emitted(source);
+    assert!(
+        code.contains("for (int64_t faber_r1 = (int64_t)faber_a1; faber_r1 < (int64_t)faber_e1; faber_r1 += 1)"),
+        "{code}"
+    );
+    assert!(!code.contains("faber_range_advance(faber_r1"), "{code}");
+    assert!(!code.contains("faber_range_advance_i64(faber_r1"), "{code}");
+    assert_eq!(run_c(source), "1\n2\n3\n2\n3\n3\n");
+}
+
+/// A descending constant offset of an enclosing binder proves the other direction
+/// and still lowers to a plain native walk.
+#[test]
+fn descending_offset_range_with_bounded_dynamic_start_narrows_and_runs() {
+    let source = "main {\n    for exclusive 4 let i {\n        for range 4 - i ‥ 0 let j {\n            print j\n        }\n    }\n}";
+    let code = emitted(source);
+    assert!(
+        code.contains("for (int64_t faber_r1 = (int64_t)faber_a1; faber_r1 > (int64_t)faber_e1; faber_r1 -= 1)"),
+        "{code}"
+    );
+    assert_eq!(run_c(source), "4\n3\n2\n1\n3\n2\n1\n2\n1\n1\n");
+}
+
+/// An unprovable endpoint interval keeps the checked native advance, and an
+/// inclusive endpoint at the cap keeps the exact fallback rather than overflow.
+#[test]
+fn bounded_dynamic_start_keeps_checked_walks_when_narrowing_is_unproven() {
+    let dynamic_end = "fn walk(int n) {\n    for exclusive 4 let i {\n        for range i + 1 ‥ n let j {\n            print j\n        }\n    }\n}\nmain { walk(4) }";
+    let code = emitted(dynamic_end);
+    assert!(code.contains("faber_range_advance(faber_r1"), "{code}");
+
+    let cap = "main {\n    for exclusive 4 let i {\n        for range i + 1 … 9223372036854775807 let j {\n            print j\n        }\n    }\n}";
+    let code = emitted(cap);
+    assert!(code.contains("faber_range_advance(faber_r1"), "{code}");
+    assert!(
+        !code.contains("for (int64_t faber_r1 = (int64_t)faber_a1; faber_r1 <= (int64_t)faber_e1"),
+        "{code}"
+    );
+
+    let straddling = "main {\n    for exclusive 4 let i {\n        for range i + 2 ‥ 4 let j {\n            print j\n        }\n    }\n}";
+    let code = emitted(straddling);
+    assert!(!code.contains("faber_r1 < (int64_t)faber_e1"), "{code}");
+    assert!(!code.contains("faber_r1 > (int64_t)faber_e1"), "{code}");
+    assert!(
+        code.contains("const bool faber_u1 = faber_a1 <= faber_e1;"),
+        "{code}"
+    );
+    assert_eq!(run_c(straddling), "2\n3\n3\n5\n");
+}
+
+/// A binder-minus-constant start and a local constant far bound both narrow.
+#[test]
+fn bounded_offset_range_with_local_bound_narrows_a_subtracted_start() {
+    let source = "main {\n    let int bodies ← 4\n    for range 1 ‥ bodies let i {\n        for range i - 1 ‥ bodies let j {\n            print j\n        }\n    }\n}";
+    let code = emitted(source);
+    assert!(
+        code.contains("for (int64_t faber_r1 = (int64_t)faber_a1; faber_r1 < (int64_t)faber_e1; faber_r1 += 1)"),
+        "{code}"
+    );
+    assert_eq!(run_c(source), "0\n1\n2\n3\n1\n2\n3\n2\n3\n");
+}
+
+/// A mutable enclosing binder no longer carries its entry interval, so the
+/// nested walk keeps the checked runtime-direction form.
+#[test]
+fn mutable_enclosing_binder_does_not_narrow_a_nested_range() {
+    let source = "main {\n    for exclusive 4 let mut i {\n        i ← 3\n        for range i + 1 ‥ 4 let j {\n            print j\n        }\n    }\n}";
+    let code = emitted(source);
+    assert!(code.contains("faber_range_advance(faber_r1"), "{code}");
+    assert_eq!(run_c(source), "");
 }
