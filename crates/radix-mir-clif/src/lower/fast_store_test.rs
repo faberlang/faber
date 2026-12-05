@@ -888,3 +888,90 @@ fn negative_power_wide_chain_avoids_division_and_helpers_on_hot_path() {
         assert!(!arithmetic.contains("call "), "{hot}");
     }
 }
+
+#[test]
+fn narrow_copy_store_fuses_wide_remainder_chain() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let int = MirType::semantic(types.primitive(Primitive::Int));
+    let wide =
+        MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(128)));
+    let (result, ir) = run_single_i64(
+        &types,
+        &interner,
+        vec![local(0, int), local(1, int)],
+        vec![temp(0, wide), temp(1, int)],
+        vec![
+            assign_stmt(
+                MirPlace::local(MirLocalId(0)),
+                0,
+                MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(-5))),
+                int,
+            ),
+            assign_stmt(
+                MirPlace::temp(MirTempId(0)),
+                1,
+                MirValueKind::Binary {
+                    op: MirBinOp::Mul,
+                    lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    rhs: MirOperand::Constant(MirConstant::Int(3)),
+                },
+                wide,
+            ),
+            assign_stmt(
+                MirPlace::temp(MirTempId(1)),
+                2,
+                MirValueKind::Binary {
+                    op: MirBinOp::Mod,
+                    lhs: MirOperand::Temp(MirTempId(0)),
+                    rhs: MirOperand::Constant(MirConstant::Int(7)),
+                },
+                int,
+            ),
+            assign_stmt(
+                MirPlace::local(MirLocalId(1)),
+                3,
+                MirValueKind::Operand(MirOperand::Temp(MirTempId(1))),
+                int,
+            ),
+        ],
+        MirOperand::Place(MirPlace::local(MirLocalId(1))),
+    );
+    assert_eq!(result, 6);
+    assert!(ir[0].contains("smul_overflow"), "{}", ir[0]);
+    assert!(ir[0].contains("srem"), "{}", ir[0]);
+}
+
+#[test]
+fn copy_store_with_live_value_is_not_fused() {
+    let types = TypeTable::new();
+    let interner = Interner::new();
+    let int = MirType::semantic(types.primitive(Primitive::Int));
+    let (result, ir) = run_single_i64(
+        &types,
+        &interner,
+        vec![local(0, int)],
+        vec![temp(0, int)],
+        vec![
+            assign_stmt(
+                MirPlace::temp(MirTempId(0)),
+                0,
+                MirValueKind::Binary {
+                    op: MirBinOp::Add,
+                    lhs: MirOperand::Constant(MirConstant::Int(3)),
+                    rhs: MirOperand::Constant(MirConstant::Int(4)),
+                },
+                int,
+            ),
+            assign_stmt(
+                MirPlace::local(MirLocalId(0)),
+                1,
+                MirValueKind::Operand(MirOperand::Temp(MirTempId(0))),
+                int,
+            ),
+        ],
+        MirOperand::Value(MirValueId(1)),
+    );
+    assert_eq!(result, 7);
+    assert!(!ir[0].contains("sadd_overflow"), "{}", ir[0]);
+}

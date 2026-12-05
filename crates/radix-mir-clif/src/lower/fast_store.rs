@@ -543,7 +543,10 @@ impl FunctionLower<'_, '_> {
         let mut store_match: Option<(usize, Variable, MirTempId)> = None;
         for (offset, statement) in statements[start..limit].iter().enumerate() {
             let stmt_idx = start + offset;
-            if let Some((dest_var, root_temp)) = self.match_trapping_i64_store(statement) {
+            if let Some((dest_var, root_temp)) = self
+                .match_trapping_i64_store(statement)
+                .or_else(|| self.match_i64_copy_store(statement, temp_uses))
+            {
                 if !steps.is_empty() && chain_temps.contains(&root_temp) {
                     *local_reads.entry(root_temp).or_insert(0) += 1;
                     store_match = Some((stmt_idx, dest_var, root_temp));
@@ -592,6 +595,39 @@ impl FunctionLower<'_, '_> {
             root_temp,
             steps,
         })
+    }
+
+    /// A same-type copy into a plain local needs no conversion. Only accept an
+    /// already narrow root: copying a wide root must retain its checked narrowing.
+    fn match_i64_copy_store(
+        &self,
+        statement: &MirStatement,
+        temp_uses: &TempUses,
+    ) -> Option<(Variable, MirTempId)> {
+        let MirStatementKind::Assign { place, value } = &statement.kind else {
+            return None;
+        };
+        if !matches!(place.base, MirPlaceBase::Local(_))
+            || !place.projections.is_empty()
+            || temp_uses.value_is_read(value.id)
+            || self.int_carriers.is_wide_slot(Self::base_slot(place))
+        {
+            return None;
+        }
+        let MirValueKind::Operand(argument) = &value.kind else {
+            return None;
+        };
+        let types = self.state.input.types;
+        let target = self.place_type(place).ok()?;
+        let source = self.operand_type(argument).ok()?;
+        if !is_trapping_i64(resolve(types, target.semantic_id()))
+            || target != source
+            || value.ty != source
+        {
+            return None;
+        }
+        let (variable, rep) = self.place_slot(place).ok()?;
+        (rep == Rep::Int).then_some((variable, operand_temp(argument)?))
     }
 
     /// Match a trapping `i64` store `RuntimeCall(Convert)` of a single temporary.
