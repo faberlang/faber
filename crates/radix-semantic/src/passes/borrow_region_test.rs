@@ -2183,3 +2183,129 @@ fn bounded_ref_statement_branch_write_before_borrow_is_allowed() {
     .unwrap_or_default();
     assert!(!diagnostics.iter().any(|d| d.is_error()), "{diagnostics:?}");
 }
+
+#[test]
+fn named_call_arguments_preserve_known_bounded_sources_without_proving_escape() {
+    // The reader currently refuses named ordinary calls. Exercise the HIR boundary
+    // directly so synthetic or future producers cannot silently lose the borrow.
+    let result = analyze_en(
+        "fn choose(ref list<int, size 4> a, ref list<int, size 4> b) → ref list<int, size 4> { return true ✓ a ✗ b }\nmain {\n mut list<int, size 4> a ← [1]\n mut list<int, size 4> b ← [2]\n ref list<int, size 4> v ← choose(a, b)\n print v[0]\n}",
+    );
+    assert!(result.is_ok(), "{:?}", result.diagnostics);
+    let mut hir = result.hir.as_ref().expect("HIR").clone();
+    let entry = hir.entry.as_mut().expect("entry");
+    let mut locals = entry
+        .statements
+        .iter_mut()
+        .filter_map(|stmt| match &mut stmt.kind {
+            radix_hir::HirStatementKind::Local(local) => Some(local),
+            _ => None,
+        });
+    let a = locals.next().unwrap().def_id;
+    let b = locals.next().unwrap().def_id;
+    let view = locals.next().unwrap();
+    let view_id = view.def_id;
+    let call = view.init.as_mut().expect("call");
+    let HirExpressionKind::Call(_, _, args, _) = &mut call.kind else {
+        panic!("expected call")
+    };
+    args[0].name = Some(radix_lexer::Symbol(0));
+    let facts = borrow_region::analyze_with_interner(
+        &hir,
+        &result.types,
+        result.access_facts.as_ref().unwrap(),
+        &result.interner,
+    )
+    .expect("regions");
+    let roots: Vec<_> = facts.regions_for(view_id).map(|r| r.source).collect();
+    assert!(roots.contains(&a) && roots.contains(&b), "{roots:?}");
+    assert!(facts.has_unknown_bounded_origin(view_id));
+    let entry = hir.entry.as_ref().unwrap();
+    let radix_hir::HirStatementKind::Local(view) = &entry.statements[2].kind else {
+        panic!("view")
+    };
+    let call = view.init.as_ref().unwrap();
+    assert!(facts.bounded_places(call, false).is_none());
+    assert_eq!(facts.bounded_places(call, true).unwrap().len(), 2);
+
+    // An opaque callee has no positional summary at all. Named and spread
+    // calls still retain their arguments for freezing, not escape proof.
+    for spread in [false, true] {
+        let mut unknown = call.clone();
+        let HirExpressionKind::Call(callee, _, args, _) = &mut unknown.kind else {
+            panic!("expected call")
+        };
+        callee.kind = HirExpressionKind::Path(radix_hir::DefId(u32::MAX));
+        args[0].spread = spread;
+        if spread {
+            args[0].name = None;
+        }
+        let places = facts.bounded_places(&unknown, true).unwrap();
+        assert_eq!(places.len(), 2);
+        assert!(places.iter().any(|(root, _)| *root == a));
+        assert!(places.iter().any(|(root, _)| *root == b));
+        assert!(facts.bounded_places(&unknown, false).is_none());
+    }
+}
+
+#[test]
+fn named_call_regions_block_writes_and_moves_but_end_at_last_use() {
+    let function = "fn choose(ref list<int, size 4> a, ref list<int, size 4> b) → ref list<int, size 4> { return true ✓ a ✗ b }\n";
+    for source_name in ["a", "b"] {
+        for (action, expected) in [
+            (
+                format!("{source_name}[0] ← 9"),
+                radix_diagnostics::DiagnosticId::WriteWhileBorrowed,
+            ),
+            (
+                format!("let _ moved ← own {source_name}"),
+                radix_diagnostics::DiagnosticId::CannotMoveWhileBorrowed,
+            ),
+        ] {
+            for live in [true, false] {
+                let statements = if live {
+                    format!("{action}\n print v[0]")
+                } else {
+                    format!("print v[0]\n {action}")
+                };
+                let text = format!(
+                    "{function}main {{\n mut list<int, size 4> a ← [1]\n mut list<int, size 4> b ← [2]\n ref list<int, size 4> v ← choose(a, b)\n {statements}\n}}"
+                );
+                let result = analyze_en(&text);
+                let mut hir = result.hir.as_ref().expect("typed HIR").clone();
+                let entry = hir.entry.as_mut().unwrap();
+                let radix_hir::HirStatementKind::Local(view) = &mut entry.statements[2].kind else {
+                    panic!("view")
+                };
+                let HirExpressionKind::Call(_, _, args, _) = &mut view.init.as_mut().unwrap().kind
+                else {
+                    panic!("call")
+                };
+                args[0].name = Some(radix_lexer::Symbol(0));
+                let regions = borrow_region::analyze_with_interner(
+                    &hir,
+                    &result.types,
+                    result.access_facts.as_ref().unwrap(),
+                    &result.interner,
+                )
+                .expect("regions");
+                let errors = super::borrow::analyze_modes_with_regions(
+                    &hir,
+                    &result.resolver,
+                    &result.types,
+                    &result.interner,
+                    Some(&regions),
+                )
+                .err()
+                .unwrap_or_default();
+                let found = errors
+                    .iter()
+                    .any(|error| error.diagnostic_id == Some(expected));
+                assert_eq!(
+                    found, live,
+                    "{source_name} {action} live={live}: {errors:?}"
+                );
+            }
+        }
+    }
+}

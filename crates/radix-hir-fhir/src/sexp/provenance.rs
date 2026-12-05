@@ -15,10 +15,16 @@ pub fn encode_provenance(value: &FunctionProvenanceTableWire) -> Result<Sexp, Hi
     let rows = rows
         .into_iter()
         .map(|row| {
-            let returned = match row.returned_borrow {
+            let returned = match &row.returned_borrow {
                 ReturnedBorrowWire::None => node("none", []),
-                ReturnedBorrowWire::Parameter(id) => node("parameter", [encode_def_id(id)?]),
-                ReturnedBorrowWire::Definition(id) => node("definition", [encode_def_id(id)?]),
+                ReturnedBorrowWire::Parameter(id) => node("parameter", [encode_def_id(*id)?]),
+                ReturnedBorrowWire::Parameters(ids) => node(
+                    "parameters",
+                    ids.iter()
+                        .map(|id| encode_def_id(*id))
+                        .collect::<Result<Vec<_>, _>>()?,
+                ),
+                ReturnedBorrowWire::Definition(id) => node("definition", [encode_def_id(*id)?]),
             };
             let regions = row
                 .required_regions
@@ -72,6 +78,11 @@ pub fn decode_provenance(value: &Sexp) -> Result<FunctionProvenanceTableWire, Hi
             ("none", []) => ReturnedBorrowWire::None,
             ("parameter", [id]) => ReturnedBorrowWire::Parameter(decode_def_id(id)?),
             ("definition", [id]) => ReturnedBorrowWire::Definition(decode_def_id(id)?),
+            ("parameters", ids) if ids.len() >= 2 => ReturnedBorrowWire::Parameters(
+                ids.iter()
+                    .map(decode_def_id)
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
             _ => return Err(invalid("invalid returned borrow")),
         };
         let (tag, regions) = index_tag(&args[2])?;

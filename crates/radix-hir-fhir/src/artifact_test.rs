@@ -1359,24 +1359,30 @@ fn capability_provenance_round_trips_through_postcard() {
         ReturnedBorrowWire,
     };
 
-    let mut original = stub_artifact();
-    original.capability_provenance = FunctionProvenanceTableWire {
-        functions: vec![FunctionProvenanceWire {
-            function: DefId(0),
-            returned_borrow: ReturnedBorrowWire::Parameter(DefId(0)),
-            required_regions: vec![RegionRelationshipWire {
-                from: DefId(0),
-                to: DefId(0),
+    for returned_borrow in [
+        ReturnedBorrowWire::Parameter(DefId(0)),
+        ReturnedBorrowWire::Parameters(vec![DefId(0), DefId(1)]),
+    ] {
+        let mut original = stub_artifact();
+        original.capability_provenance = FunctionProvenanceTableWire {
+            functions: vec![FunctionProvenanceWire {
+                function: DefId(0),
+                returned_borrow,
+                required_regions: vec![RegionRelationshipWire {
+                    from: DefId(0),
+                    to: DefId(0),
+                }],
+                last_uses: vec![LastUseWire {
+                    borrower: DefId(0),
+                    site: radix_hir::HirId(0),
+                }],
             }],
-            last_uses: vec![LastUseWire {
-                borrower: DefId(0),
-                site: radix_hir::HirId(0),
-            }],
-        }],
-    };
-    let bytes = postcard::to_allocvec(&original).expect("serialize provenance-carrying artifact");
-    let deserialized: HirArtifact = postcard::from_bytes(&bytes).expect("deserialize");
-    assert_eq!(original, deserialized);
+        };
+        let bytes =
+            postcard::to_allocvec(&original).expect("serialize provenance-carrying artifact");
+        let deserialized: HirArtifact = postcard::from_bytes(&bytes).expect("deserialize");
+        assert_eq!(original, deserialized);
+    }
 }
 
 #[test]

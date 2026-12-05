@@ -345,6 +345,7 @@ impl BorrowChecker<'_> {
             block,
             self.types,
             &mut self.body.aliases.bounded_view_roots,
+            self.regions.map(|facts| &facts.bounded_call_sources),
         );
         for (borrower, source, source_path) in added {
             if self.body.lexical.named_roots.contains(&borrower)
@@ -464,7 +465,11 @@ impl BorrowChecker<'_> {
     /// `bounded_view_roots` so later return and closure escape checks observe the new roots.
     fn repoint_bounded_ref_view(&mut self, local: DefId, value: &HirExpression, rebind: Rebind) {
         let Some(source) = Self::root_def_id(value) else {
-            if let Some(places) = super::super::borrow_region::bounded_ref_known_places(value) {
+            if let Some(places) = self
+                .regions
+                .and_then(|facts| facts.bounded_places(value, true))
+                .or_else(|| super::super::borrow_region::bounded_ref_known_places(value))
+            {
                 let mut roots = FxHashSet::default();
                 for (source, _) in places {
                     if let Some(inherited) = self.body.aliases.bounded_view_roots.get(&source) {
@@ -474,7 +479,12 @@ impl BorrowChecker<'_> {
                     }
                 }
                 let mut provenance = roots.clone();
-                if super::super::borrow_region::bounded_ref_places(value).is_none() {
+                if self
+                    .regions
+                    .and_then(|facts| facts.bounded_places(value, false))
+                    .or_else(|| super::super::borrow_region::bounded_ref_places(value))
+                    .is_none()
+                {
                     provenance.insert(local);
                 }
                 if self.is_must_rebind(local, rebind) {

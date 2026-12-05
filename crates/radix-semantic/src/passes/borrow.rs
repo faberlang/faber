@@ -299,7 +299,17 @@ struct BorrowChecker<'a> {
 /// fresh collection literals contribute no input source, while control-flow
 /// rebindings and other returns leave the summary unavailable so call-site
 /// analysis keeps its conservative type-based fallback.
-fn returned_parameter_indexes(func: &HirFunction) -> Option<FxHashSet<usize>> {
+/// Parameter positions that may supply every value returned by a function, if all are known.
+/// Returns `None` for unsupported control flow or unknown return expressions.
+#[must_use]
+pub fn returned_parameter_indexes(func: &HirFunction) -> Option<FxHashSet<usize>> {
+    returned_parameter_indexes_with_calls(func, &FxHashMap::default())
+}
+
+pub(super) fn returned_parameter_indexes_with_calls(
+    func: &HirFunction,
+    calls: &FxHashMap<DefId, FxHashSet<usize>>,
+) -> Option<FxHashSet<usize>> {
     let body = func.body.as_ref()?;
     let bindings = func
         .params
@@ -313,15 +323,18 @@ fn returned_parameter_indexes(func: &HirFunction) -> Option<FxHashSet<usize>> {
         .collect();
     let mut collector = ReturnedParameterCollector {
         bindings,
+        calls,
         complete: true,
-        ..ReturnedParameterCollector::default()
+        sources: FxHashSet::default(),
+        saw_value_return: false,
+        block_depth: 0,
     };
     collector.visit_block(body);
     (collector.saw_value_return && collector.complete).then_some(collector.sources)
 }
 
-#[derive(Default)]
-struct ReturnedParameterCollector {
+struct ReturnedParameterCollector<'a> {
+    calls: &'a FxHashMap<DefId, FxHashSet<usize>>,
     /// Current parameter-source possibilities for named bindings.
     bindings: FxHashMap<DefId, FxHashSet<usize>>,
     sources: FxHashSet<usize>,
@@ -333,10 +346,47 @@ struct ReturnedParameterCollector {
     block_depth: usize,
 }
 
-impl ReturnedParameterCollector {
+impl ReturnedParameterCollector<'_> {
     fn expression_sources(&self, expression: &HirExpression) -> Option<FxHashSet<usize>> {
         if let Some(root) = BorrowChecker::root_def_id(expression) {
             return self.bindings.get(&root).cloned();
+        }
+        match &expression.kind {
+            HirExpressionKind::Call(callee, _, args, _) => {
+                let HirExpressionKind::Path(id) = callee.kind else {
+                    return None;
+                };
+                let indexes = self.calls.get(&id)?;
+                if args.iter().any(|arg| arg.spread || arg.name.is_some()) {
+                    return None;
+                }
+                let mut result = FxHashSet::default();
+                for &index in indexes {
+                    result.extend(self.expression_sources(&args.get(index)?.expr)?);
+                }
+                return Some(result);
+            }
+            HirExpressionKind::If {
+                then_block,
+                then_catch: None,
+                else_block: Some(other),
+                ..
+            } if then_block.statements.is_empty() && other.statements.is_empty() => {
+                let mut sources = self.expression_sources(then_block.expr.as_deref()?)?;
+                sources.extend(self.expression_sources(other.expr.as_deref()?)?);
+                return Some(sources);
+            }
+            HirExpressionKind::Match { arms, .. } if !arms.is_empty() => {
+                let mut sources = FxHashSet::default();
+                for arm in arms {
+                    sources.extend(self.expression_sources(&arm.body)?);
+                }
+                return Some(sources);
+            }
+            HirExpressionKind::Block(block) if block.statements.is_empty() => {
+                return self.expression_sources(block.expr.as_deref()?);
+            }
+            _ => {}
         }
         // A collection literal allocates a new container. Its elements can be
         // borrowed values, but the container itself does not alias a list
@@ -353,7 +403,7 @@ impl ReturnedParameterCollector {
     }
 }
 
-impl HirVisitor for ReturnedParameterCollector {
+impl HirVisitor for ReturnedParameterCollector<'_> {
     fn visit_block(&mut self, block: &HirBlock) {
         self.block_depth += 1;
         radix_hir::visit::walk_block(self, block);
@@ -821,6 +871,49 @@ impl<'a> BorrowChecker<'a> {
             }
             return;
         }
+        // A conditional or a proven ref-returning call can select a local even when
+        // the expression itself is not a place. Check every possible named origin.
+        if self
+            .body
+            .control
+            .ret_ty
+            .is_some_and(|ty| self.types.is_ref_view(ty) && self.types.is_bounded_buffer(ty))
+            && !matches!(value.kind, HirExpressionKind::Path(_))
+            && let Some(places) = self
+                .regions
+                .and_then(|facts| facts.bounded_places(value, true))
+        {
+            for (source, _) in places {
+                let roots = self.body.aliases.bounded_view_roots.get(&source);
+                let invalid = roots.map_or_else(
+                    || !self.body.control.return_params.contains(&source),
+                    |roots| {
+                        roots
+                            .iter()
+                            .any(|root| !self.body.control.return_params.contains(root))
+                            || self
+                                .regions
+                                .is_some_and(|facts| facts.has_unknown_bounded_origin(source))
+                    },
+                );
+                if invalid {
+                    let name = self
+                        .def_spelling(source)
+                        .unwrap_or_else(|| "<view>".to_owned());
+                    self.errors.push(
+                        SemanticError::from_id(
+                            DiagnosticId::RefViewEscapeReturn,
+                            SemanticErrorKind::LifetimeMismatch,
+                            value.span,
+                        )
+                        .with_arg("name", name)
+                        .with_arg("issue", "ref_view_escape_return"),
+                    );
+                    return;
+                }
+            }
+            return;
+        }
         if let Some(root) = Self::bounded_return_root(value)
             && (!matches!(value.kind, HirExpressionKind::Path(_))
                 || self.body.lexical.bounded_return_params.contains(&root))
@@ -873,7 +966,11 @@ impl<'a> BorrowChecker<'a> {
             && !(local
                 .ty
                 .is_some_and(|ty| self.types.is_ref_view(ty) && self.types.is_bounded_buffer(ty))
-                && super::borrow_region::bounded_ref_places(init).is_some()))
+                && self
+                    .regions
+                    .and_then(|facts| facts.bounded_places(init, false))
+                    .or_else(|| super::borrow_region::bounded_ref_places(init))
+                    .is_some()))
             || (!local.ty.is_some_and(|ty| self.types.is_ref_view(ty))
                 && (local.mutable || local.ty.is_some_and(|ty| self.types.is_mut_or_own_view(ty))))
         {
@@ -916,7 +1013,10 @@ impl<'a> BorrowChecker<'a> {
             .ty
             .is_some_and(|ty| self.types.is_ref_view(ty) && self.types.is_bounded_buffer(ty))
             && Self::root_def_id(init).is_none()
-            && let Some(places) = super::borrow_region::bounded_ref_known_places(init)
+            && let Some(places) = self
+                .regions
+                .and_then(|facts| facts.bounded_places(init, true))
+                .or_else(|| super::borrow_region::bounded_ref_known_places(init))
         {
             let mut roots = handroll::FxHashSet::default();
             for (source, _) in places {
@@ -929,7 +1029,12 @@ impl<'a> BorrowChecker<'a> {
             // A partial set of places is not complete provenance: retain an
             // unreturnable local origin for any temporary alternative.
             let mut provenance = roots.clone();
-            if super::borrow_region::bounded_ref_places(init).is_none() {
+            if self
+                .regions
+                .and_then(|facts| facts.bounded_places(init, false))
+                .or_else(|| super::borrow_region::bounded_ref_places(init))
+                .is_none()
+            {
                 provenance.insert(local.def_id);
             }
             self.body
@@ -955,7 +1060,11 @@ impl<'a> BorrowChecker<'a> {
             .ty
             .is_some_and(|ty| self.types.is_ref_view(ty) && self.types.is_bounded_buffer(ty))
             && Self::root_def_id(init).is_none()
-            && super::borrow_region::bounded_ref_known_places(init).is_none()
+            && self
+                .regions
+                .and_then(|facts| facts.bounded_places(init, true))
+                .or_else(|| super::borrow_region::bounded_ref_known_places(init))
+                .is_none()
         {
             // The source is not a named place; its lifetime is not a parameter's.
             self.body

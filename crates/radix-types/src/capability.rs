@@ -455,12 +455,14 @@ pub struct EffectPosture {
 }
 
 /// Provenance of a returned borrow.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ReturnedBorrowProvenance {
     /// The return value is not a borrow.
     None,
     /// The borrow originates from an existing parameter definition.
     Parameter(DefId),
+    /// The borrow can originate in any of these parameter definitions.
+    Parameters(Vec<DefId>),
     /// The borrow originates from another existing definition.
     Definition(DefId),
 }

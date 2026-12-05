@@ -672,6 +672,7 @@ fn generate_rust_from_analyzed(
     r#gen.set_tensor_edge_policy_callback_identities(callback_identities.iter().cloned());
     r#gen.set_gpu_builtins(&gpu_builtins);
     r#gen.set_function_facts(&function_facts);
+    r#gen.set_returned_borrow_origins(&rust::rust_returned_borrow_origins(analysis.provenance()));
     r#gen.set_used_import_defs(&used_imports);
     r#gen.set_imported_namespace_info(namespace_info);
     if let Some(count) = host_worker_count {
@@ -2708,6 +2709,7 @@ fn emit_provider_module_code(
     let provider_hir = provider
         .hir()
         .without_unavailable_declarations(provider.interner());
+    let returned_borrow_origins = rust::rust_returned_borrow_origins(provider.provenance());
     let module_out = radix_hir_rust::generate_with_library_registry_test_selection_and_imports(
         radix_hir_rust::ModuleGenerationRequest {
             hir: &provider_hir,
@@ -2717,6 +2719,7 @@ fn emit_provider_module_code(
             test_selection: None,
             host_worker_count,
             function_facts: None,
+            returned_borrow_origins: Some(&returned_borrow_origins),
             shape_obligations: Some(&shape_obligations),
             tensor_edge_policies: Some(provider.tensor_edge_policies()),
             tensor_edge_policy_provider_impls_to_emit: Some(&provider_emit_rows),

@@ -147,10 +147,11 @@ fn map_provenance_table(wire: radix_hir_fhir::FunctionProvenanceTableWire) -> Fu
     fn map_row(row: FunctionProvenanceWire) -> crate::semantic::FunctionProvenanceSummary {
         crate::semantic::FunctionProvenanceSummary {
             function: row.function,
-            returned_borrow: match row.returned_borrow {
+            returned_borrow: match &row.returned_borrow {
                 ReturnedBorrowWire::None => ReturnedBorrowProvenance::None,
-                ReturnedBorrowWire::Parameter(def_id) => ReturnedBorrowProvenance::Parameter(def_id),
-                ReturnedBorrowWire::Definition(def_id) => ReturnedBorrowProvenance::Definition(def_id),
+                ReturnedBorrowWire::Parameter(def_id) => ReturnedBorrowProvenance::Parameter(*def_id),
+                ReturnedBorrowWire::Parameters(def_ids) => ReturnedBorrowProvenance::Parameters(def_ids.clone()),
+                ReturnedBorrowWire::Definition(def_id) => ReturnedBorrowProvenance::Definition(*def_id),
             },
             required_regions: row
                 .required_regions

@@ -134,6 +134,13 @@ impl BorrowRegion {
     }
 }
 
+/// A call's candidate parameter positions and whether they cover only proven origins.
+#[derive(Debug, Clone)]
+pub(super) struct BoundedCallSources {
+    indexes: FxHashSet<usize>,
+    complete: bool,
+}
+
 /// Owned CFG and inferred local-borrow liveness for one semantic analysis run.
 ///
 /// Keep this with the HIR and arenas used to construct it. It is transient analysis state rather
@@ -145,6 +152,8 @@ pub struct RegionFacts {
     cfg: HirCfg,
     /// One solved row per collected local/source pair; a borrower may appear more than once.
     regions: Vec<BorrowRegion>,
+    /// Parameter positions proven to supply bounded ref returns of local functions.
+    pub(super) bounded_call_sources: FxHashMap<DefId, BoundedCallSources>,
     /// Views whose provenance includes an unclassified temporary source.
     unknown_bounded_views: FxHashSet<DefId>,
     /// Accounting counter: dead-source row count plus two fact lookups per initialized local.
@@ -192,6 +201,14 @@ impl RegionFacts {
         self.regions
             .iter()
             .filter(move |region| region.borrower == borrower)
+    }
+
+    pub(super) fn bounded_places(
+        &self,
+        expr: &HirExpression,
+        partial: bool,
+    ) -> Option<Vec<(DefId, Vec<radix_lexer::Symbol>)>> {
+        bounded_places_with_calls(expr, &self.bounded_call_sources, partial)
     }
 
     /// Whether a bounded view may refer to storage whose lifetime is not known.
@@ -298,9 +315,9 @@ impl std::error::Error for ProvenanceError {}
 /// Only functions whose declared return type has a `ref` or `mut` marker need returned-borrow
 /// provenance. Their explicit `redde value` statements are inspected recursively, excluding closure
 /// bodies. Each region-backed return is compared against the accumulated source, classified as a
-/// parameter or another definition. A direct parameter return with no matching region overwrites
-/// that accumulator without comparing its previous value. Thus the current reduction does not
-/// establish agreement across every explicit return; traversal order can affect the summary.
+/// parameter or another definition. Bounded `ref` returns union parameter origins; conflicting
+/// local origins still fail closed. For other return types, a direct parameter return without
+/// a matching region overwrites the accumulator, so traversal order can affect the summary.
 /// Required relationships contain the immediate source-to-borrower pairs, not a transitive closure
 /// through chains of borrowing locals.
 ///
@@ -334,11 +351,15 @@ pub fn reduce(
             .ret_ty
             .and_then(|ty| types.peel_access_marker(ty).0);
         let returns_borrow = matches!(ret_marker, Some(AccessMarker::Ref | AccessMarker::Mut));
+        let bounded_ref_return = ret_marker == Some(AccessMarker::Ref)
+            && function
+                .ret_ty
+                .is_some_and(|ty| types.is_bounded_buffer(ty));
 
         let mut returned_borrow = ReturnedBorrowProvenance::None;
         let mut required_regions: Vec<RegionRelationship> = Vec::new();
         if returns_borrow {
-            let returns = collect_returns(body);
+            let returns = collect_returns(body, bounded_ref_return, regions);
             if regions.is_none() && !returns.is_empty() {
                 // The engine did not run (or rejected the CFG): a required
                 // provenance summary is absent, not merely unmatched.
@@ -362,11 +383,8 @@ pub fn reduce(
                     } else {
                         ReturnedBorrowProvenance::Definition(region.source)
                     };
-                    if matches!(returned_borrow, ReturnedBorrowProvenance::None) {
-                        returned_borrow = provenance;
-                    } else if returned_borrow != provenance {
-                        return Err(ProvenanceError::Incoherent { function: def_id });
-                    }
+                    merge_returned_borrow(&mut returned_borrow, provenance, bounded_ref_return)
+                        .ok_or(ProvenanceError::Incoherent { function: def_id })?;
                     required_regions.push(RegionRelationship {
                         from: region.source,
                         to: region.borrower,
@@ -375,9 +393,18 @@ pub fn reduce(
                 if !region_found {
                     if params.iter().any(|param| param.def_id == root) {
                         // Returning a borrow-typed parameter re-exports the caller's borrow;
-                        // no intra-body region is created. This fallback replaces rather than
-                        // merges the accumulator, unlike the region-backed case above.
-                        returned_borrow = ReturnedBorrowProvenance::Parameter(root);
+                        // no intra-body region is created. Bounded ref origins are merged;
+                        // other boundaries retain the existing replacement behavior.
+                        if bounded_ref_return {
+                            merge_returned_borrow(
+                                &mut returned_borrow,
+                                ReturnedBorrowProvenance::Parameter(root),
+                                true,
+                            )
+                            .ok_or(ProvenanceError::Incoherent { function: def_id })?;
+                        } else {
+                            returned_borrow = ReturnedBorrowProvenance::Parameter(root);
+                        }
                     } else {
                         return Err(ProvenanceError::Incoherent { function: def_id });
                     }
@@ -462,29 +489,89 @@ fn functions_with_bodies(
     out
 }
 
+/// Merge possible parameter origins without discarding alternatives. Other conflicting
+/// origins still fail closed, and non-bounded boundaries keep their existing policy.
+fn merge_returned_borrow(
+    current: &mut ReturnedBorrowProvenance,
+    next: ReturnedBorrowProvenance,
+    allow_parameters: bool,
+) -> Option<()> {
+    if *current == ReturnedBorrowProvenance::None {
+        *current = next;
+        return Some(());
+    }
+    if *current == next {
+        return Some(());
+    }
+    if allow_parameters {
+        if let ReturnedBorrowProvenance::Parameter(id) = next {
+            match current {
+                ReturnedBorrowProvenance::Parameter(first) => {
+                    let mut ids = vec![*first, id];
+                    ids.sort_unstable_by_key(|id| id.0);
+                    ids.dedup();
+                    *current = ReturnedBorrowProvenance::Parameters(ids);
+                    return Some(());
+                }
+                ReturnedBorrowProvenance::Parameters(ids) => {
+                    ids.push(id);
+                    ids.sort_unstable_by_key(|id| id.0);
+                    ids.dedup();
+                    return Some(());
+                }
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
 /// Root definition of every `redde value` in the function body, including
 /// those nested in `si`, `custodi`, loops, and handlers. `None` marks a
 /// returned value with no definition root.
 ///
 /// A closure's `redde` returns from the closure, not the function, so closure bodies are not
 /// entered. Bare returns, tail expressions, and `redde filum` statements do not add return roots.
-fn collect_returns(block: &HirBlock) -> Vec<Option<DefId>> {
-    let mut collector = ReturnCollector { roots: Vec::new() };
+fn collect_returns(
+    block: &HirBlock,
+    bounded_ref_return: bool,
+    regions: Option<&RegionFacts>,
+) -> Vec<Option<DefId>> {
+    let mut collector = ReturnCollector {
+        roots: Vec::new(),
+        bounded_ref_return,
+        regions,
+    };
     collector.visit_block(block);
     collector.roots
 }
 
 /// Explicit value-return roots in traversal order, keeping unrecognized expressions as `None`.
-struct ReturnCollector {
+struct ReturnCollector<'a> {
     /// One entry per explicit value return; `None` preserves an unrepresentable return as an error.
     roots: Vec<Option<DefId>>,
+    bounded_ref_return: bool,
+    regions: Option<&'a RegionFacts>,
 }
 
-impl HirVisitor for ReturnCollector {
+impl HirVisitor for ReturnCollector<'_> {
     /// Retain returns nested in ordinary control flow instead of inspecting only the outer block.
     fn visit_stmt(&mut self, statement: &HirStatement) {
         if let HirStatementKind::Return(Some(value)) = &statement.kind {
-            self.roots.push(root_def_id(value));
+            if self.bounded_ref_return {
+                if let Some(places) = self
+                    .regions
+                    .and_then(|facts| facts.bounded_places(value, false))
+                    .or_else(|| bounded_ref_places(value))
+                {
+                    self.roots
+                        .extend(places.into_iter().map(|(root, _)| Some(root)));
+                } else {
+                    self.roots.push(None);
+                }
+            } else {
+                self.roots.push(root_def_id(value));
+            }
         }
         walk_stmt(self, statement);
     }
@@ -582,7 +669,80 @@ pub fn analyze_with_interner(
     interner: &Interner,
 ) -> Result<RegionFacts, RegionError> {
     let cfg = build_cfg(hir)?;
-    let mut collector = EventCollector::new(&cfg, types, access_facts, interner);
+    let functions: Vec<_> = functions_with_bodies(hir)
+        .into_iter()
+        .filter(|(_, function, _, _)| {
+            function
+                .ret_ty
+                .is_some_and(|ty| types.is_ref_view(ty) && types.is_bounded_buffer(ty))
+        })
+        .collect();
+    let mut proven_call_sources: FxHashMap<DefId, FxHashSet<usize>> = FxHashMap::default();
+    // Only proven summaries enter the fixed point; recursive or opaque calls stay unknown.
+    loop {
+        let mut changed = false;
+        for (id, function, _, _) in &functions {
+            if proven_call_sources.contains_key(id) {
+                continue;
+            }
+            let Some(indexes) = super::borrow::returned_parameter_indexes_with_calls(
+                function,
+                &proven_call_sources,
+            ) else {
+                continue;
+            };
+            if !indexes.is_empty()
+                && indexes.iter().all(|&i| {
+                    function
+                        .params
+                        .get(i)
+                        .is_some_and(|p| p.mode == radix_hir::HirParamMode::Ref)
+                })
+            {
+                proven_call_sources.insert(*id, indexes);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let mut bounded_call_sources: FxHashMap<DefId, BoundedCallSources> = proven_call_sources
+        .into_iter()
+        .map(|(id, indexes)| {
+            (
+                id,
+                BoundedCallSources {
+                    indexes,
+                    complete: true,
+                },
+            )
+        })
+        .collect();
+    // Unresolved recursive bodies still freeze eligible arguments, but cannot prove escape safety.
+    for (id, function, _, _) in &functions {
+        if bounded_call_sources.contains_key(id) {
+            continue;
+        }
+        let indexes = function
+            .params
+            .iter()
+            .enumerate()
+            .filter_map(|(i, param)| {
+                (param.mode == radix_hir::HirParamMode::Ref && types.is_bounded_buffer(param.ty))
+                    .then_some(i)
+            })
+            .collect();
+        bounded_call_sources.insert(
+            *id,
+            BoundedCallSources {
+                indexes,
+                complete: false,
+            },
+        );
+    }
+    let mut collector =
+        EventCollector::new(&cfg, types, access_facts, interner, bounded_call_sources);
     collector.visit_program(hir);
     if let Some(error) = collector.missing_location {
         // A borrow bound at a site the CFG builder did not cover is a named
@@ -666,9 +826,11 @@ pub fn analyze_with_interner(
         })
         .map(|(&view, _)| view)
         .collect();
+    let bounded_call_sources = std::mem::take(&mut collector.bounded_call_sources);
     drop(collector);
 
     Ok(RegionFacts {
+        bounded_call_sources,
         cfg,
         regions,
         unknown_bounded_views,
@@ -948,6 +1110,7 @@ struct EventCollector<'a> {
     types: &'a TypeTable,
     access_facts: &'a AccessFactTable,
     interner: &'a Interner,
+    bounded_call_sources: FxHashMap<DefId, BoundedCallSources>,
     /// Previously encountered view-valued locals mapped to every recovered storage root.
     tensor_view_roots: FxHashMap<DefId, FxHashSet<DefId>>,
     /// Bounded reference views and their original storage roots.
@@ -985,6 +1148,7 @@ impl<'a> EventCollector<'a> {
         types: &'a TypeTable,
         access_facts: &'a AccessFactTable,
         interner: &'a Interner,
+        bounded_call_sources: FxHashMap<DefId, BoundedCallSources>,
     ) -> Self {
         let mut source_kills: FxHashMap<DefId, Vec<CfgNodeId>> = FxHashMap::default();
         for fact in access_facts.dead_sources() {
@@ -1003,6 +1167,7 @@ impl<'a> EventCollector<'a> {
             types,
             access_facts,
             interner,
+            bounded_call_sources,
             tensor_view_roots: FxHashMap::default(),
             bounded_view_roots: FxHashMap::default(),
             unknown_bounded_origins: FxHashSet::default(),
@@ -1081,12 +1246,15 @@ impl<'a> EventCollector<'a> {
             .and_then(|ty| {
                 let is_ref = self.types.is_ref_view(ty);
                 let places = if is_ref {
-                    bounded_ref_known_places(init).unwrap_or_default()
+                    bounded_places_with_calls(init, &self.bounded_call_sources, true)
+                        .unwrap_or_default()
                 } else {
-                    bounded_ref_places(init)?
+                    bounded_places_with_calls(init, &self.bounded_call_sources, false)?
                 };
                 let mut roots = FxHashSet::default();
-                if is_ref && bounded_ref_places(init).is_none() {
+                if is_ref
+                    && bounded_places_with_calls(init, &self.bounded_call_sources, false).is_none()
+                {
                     self.unknown_bounded_origins.insert(local.def_id);
                     roots.insert(local.def_id);
                 }
@@ -1213,7 +1381,8 @@ impl<'a> EventCollector<'a> {
         value: &HirExpression,
         node: Option<CfgNodeId>,
     ) {
-        let places = bounded_ref_known_places(value).unwrap_or_default();
+        let places =
+            bounded_places_with_calls(value, &self.bounded_call_sources, true).unwrap_or_default();
         let Some(start) = node else {
             if self.missing_location.is_none() {
                 self.missing_location = Some(RegionError::MissingLocation {
@@ -1224,7 +1393,7 @@ impl<'a> EventCollector<'a> {
             return;
         };
         let mut roots = FxHashSet::default();
-        if bounded_ref_places(value).is_none() {
+        if bounded_places_with_calls(value, &self.bounded_call_sources, false).is_none() {
             self.unknown_bounded_origins.insert(borrower);
             roots.insert(borrower);
         }
@@ -1293,7 +1462,24 @@ struct BoundedViewTransfer {
 /// closure or comptime components.
 struct BoundedViewTransferCollector<'a> {
     types: &'a TypeTable,
+    calls: Option<&'a FxHashMap<DefId, BoundedCallSources>>,
     transfers: Vec<BoundedViewTransfer>,
+}
+
+impl BoundedViewTransferCollector<'_> {
+    fn places(
+        &self,
+        expr: &HirExpression,
+        partial: bool,
+    ) -> Option<Vec<(DefId, Vec<radix_lexer::Symbol>)>> {
+        if let Some(calls) = self.calls {
+            bounded_places_with_calls(expr, calls, partial)
+        } else if partial {
+            bounded_ref_known_places(expr)
+        } else {
+            bounded_ref_places(expr)
+        }
+    }
 }
 
 impl HirVisitor for BoundedViewTransferCollector<'_> {
@@ -1303,16 +1489,16 @@ impl HirVisitor for BoundedViewTransferCollector<'_> {
             && let Some(ty) = local.ty.filter(|ty| self.types.is_bounded_buffer(*ty))
         {
             let places = if self.types.is_ref_view(ty) {
-                bounded_ref_known_places(init)
+                self.places(init, true)
             } else {
-                bounded_ref_places(init)
+                self.places(init, false)
             }
             .unwrap_or_default();
             let explicit_ref = self.types.is_ref_view(ty);
             let unmarked_immutable =
                 !local.mutable && self.types.peel_access_marker(ty).0.is_none();
             if explicit_ref || unmarked_immutable {
-                if explicit_ref && bounded_ref_places(init).is_none() {
+                if explicit_ref && self.places(init, false).is_none() {
                     self.transfers.push(BoundedViewTransfer {
                         dest: local.def_id,
                         source: local.def_id,
@@ -1348,8 +1534,8 @@ impl HirVisitor for BoundedViewTransferCollector<'_> {
                 .ty
                 .is_some_and(|ty| self.types.is_ref_view(ty) && self.types.is_bounded_buffer(ty))
         {
-            let places = bounded_ref_known_places(value).unwrap_or_default();
-            if bounded_ref_places(value).is_none() {
+            let places = self.places(value, true).unwrap_or_default();
+            if self.places(value, false).is_none() {
                 self.transfers.push(BoundedViewTransfer {
                     dest: *dest,
                     source: *dest,
@@ -1385,9 +1571,11 @@ pub(super) fn propagate_loop_bounded_view_roots(
     body: &HirBlock,
     types: &TypeTable,
     bounded_view_roots: &mut FxHashMap<DefId, FxHashSet<DefId>>,
+    calls: Option<&FxHashMap<DefId, BoundedCallSources>>,
 ) -> Vec<(DefId, DefId, Vec<radix_lexer::Symbol>)> {
     let mut collector = BoundedViewTransferCollector {
         types,
+        calls,
         transfers: Vec::new(),
     };
     collector.visit_block(body);
@@ -1526,7 +1714,12 @@ impl HirVisitor for EventCollector<'_> {
             _ => None,
         };
         if let Some(body) = loop_body {
-            propagate_loop_bounded_view_roots(body, self.types, &mut self.bounded_view_roots);
+            propagate_loop_bounded_view_roots(
+                body,
+                self.types,
+                &mut self.bounded_view_roots,
+                Some(&self.bounded_call_sources),
+            );
         }
         // A source loop re-enters its header every iteration to fetch the
         // next element from each source, so a borrower named in a source
@@ -1698,6 +1891,81 @@ fn strict_place_key(expression: &HirExpression) -> Option<(DefId, Vec<radix_lexe
         HirExpressionKind::Ref(_, object) => strict_place_key(object),
         _ => None,
     }
+}
+
+/// Resolve place alternatives, including proven local ref-returning calls. Incomplete
+/// alternatives are retained only for freezing named sources, never for escape proof.
+fn bounded_places_with_calls(
+    expression: &HirExpression,
+    calls: &FxHashMap<DefId, BoundedCallSources>,
+    partial: bool,
+) -> Option<Vec<(DefId, Vec<radix_lexer::Symbol>)>> {
+    if let Some(place) = root_place(expression) {
+        return Some(vec![place]);
+    }
+    let children: Vec<&HirExpression> = match &expression.kind {
+        HirExpressionKind::Call(callee, _, args, _) => {
+            if args.iter().any(|arg| arg.spread || arg.name.is_some()) {
+                // Without a reliable positional mapping, every argument might
+                // supply the result. These are freezes, never escape proof.
+                if !partial {
+                    return None;
+                }
+                args.iter().map(|arg| &arg.expr).collect()
+            } else {
+                let HirExpressionKind::Path(id) = callee.kind else {
+                    return None;
+                };
+                let summary = calls.get(&id)?;
+                if !summary.complete && !partial {
+                    return None;
+                }
+                let mut ordered: Vec<_> = summary.indexes.iter().copied().collect();
+                ordered.sort_unstable();
+                ordered
+                    .into_iter()
+                    .map(|i| args.get(i).map(|arg| &arg.expr))
+                    .collect::<Option<Vec<_>>>()?
+            }
+        }
+        HirExpressionKind::Block(block)
+            if block
+                .statements
+                .iter()
+                .all(|stmt| matches!(stmt.kind, HirStatementKind::Pass)) =>
+        {
+            vec![block.expr.as_deref()?]
+        }
+        HirExpressionKind::If {
+            then_block,
+            then_catch: None,
+            else_block: Some(other),
+            ..
+        } if then_block
+            .statements
+            .iter()
+            .all(|stmt| matches!(stmt.kind, HirStatementKind::Pass))
+            && other
+                .statements
+                .iter()
+                .all(|stmt| matches!(stmt.kind, HirStatementKind::Pass)) =>
+        {
+            vec![then_block.expr.as_deref()?, other.expr.as_deref()?]
+        }
+        HirExpressionKind::Match { arms, .. } if !arms.is_empty() => {
+            arms.iter().map(|arm| &arm.body).collect()
+        }
+        _ => return None,
+    };
+    let mut places = Vec::new();
+    for child in children {
+        match bounded_places_with_calls(child, calls, partial) {
+            Some(found) => places.extend(found),
+            None if partial => {}
+            None => return None,
+        }
+    }
+    (!places.is_empty()).then_some(places)
 }
 
 /// Collect known place alternatives without assigning a lifetime to temporary alternatives.

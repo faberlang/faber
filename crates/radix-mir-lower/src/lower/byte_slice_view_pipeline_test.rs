@@ -463,6 +463,68 @@ fn optional_range_extremum_store_emits_clif() {
 }
 
 #[test]
+fn conditional_bounded_ref_place_sources_lower_without_duplicate() {
+    let source = "main {\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> b ← [2]\n    ref list<int, size 4> view ← true ✓ a ✗ b\n    print view[0]\n}\n";
+    with_lowered_case(source, "en", false, |program, _| {
+        let function = program
+            .functions
+            .iter()
+            .find(|f| {
+                f.blocks
+                    .iter()
+                    .any(|b| matches!(b.terminator.kind, MirTerminatorKind::Branch { .. }))
+            })
+            .expect("conditional branch survives lowering");
+        let calls: Vec<_> = function
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .filter_map(|stmt| {
+                if let MirStatementKind::RuntimeCall { call, .. } = &stmt.kind {
+                    Some(&call.intrinsic)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert!(
+            !calls
+                .iter()
+                .any(|call| matches!(call, MirIntrinsic::Duplicate)),
+            "conditional ref must not duplicate: {calls:?}"
+        );
+        let (then_id, else_id) = function
+            .blocks
+            .iter()
+            .find_map(|block| match block.terminator.kind {
+                MirTerminatorKind::Branch { then_block, else_block, .. } => Some((then_block, else_block)),
+                _ => None,
+            })
+            .unwrap();
+        let source_dest = |id| {
+            let block = function.blocks.iter().find(|block| block.id == id).unwrap();
+            block
+                .statements
+                .iter()
+                .find_map(|stmt| match &stmt.kind {
+                    MirStatementKind::Assign { place, value } => match &value.kind {
+                        radix_mir::MirValueKind::Operand(radix_mir::MirOperand::Place(source)) => {
+                            Some((place.base.clone(), source.base.clone()))
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .expect("branch assigns a source place to the view")
+        };
+        let (then_dest, then_source) = source_dest(then_id);
+        let (else_dest, else_source) = source_dest(else_id);
+        assert_eq!(then_dest, else_dest, "both alternatives must bind the same view");
+        assert_ne!(then_source, else_source, "both source places must be retained");
+    });
+}
+
+#[test]
 fn optional_f32_range_payload_pipeline() {
     let case = include_str!("../../../../corpus/reference/concept/range-head-sugar-en/optional-f32-payload.fab");
     let source = case_body(case);

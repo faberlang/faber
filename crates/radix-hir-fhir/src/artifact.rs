@@ -865,12 +865,14 @@ pub enum GpuBuiltinWire {
 }
 
 /// Origin of a returned borrow, reduced from flow-sensitive analysis.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ReturnedBorrowWire {
     /// Return value is not a borrow; this is a settled result, not a missing analysis marker.
     None,
     /// Borrow originates in the identified parameter definition.
     Parameter(DefId),
+    /// Borrow may originate in any of these parameter definitions.
+    Parameters(Vec<DefId>),
     /// Borrow originates in another existing definition.
     Definition(DefId),
 }
@@ -976,8 +978,8 @@ pub struct FunctionProvenanceTableWire {
 /// and `ResolvedGenericCall::call_id` identifying the checked call expression
 /// beside `call_span`, presentation-independent discard initializer identities,
 /// the pure-static eligibility proof, yield-await and arrow-await presentation marks,
-/// and the `MapFields` expression kind.
-pub const SCHEMA_VERSION: u32 = 141;
+/// the `MapFields` expression kind, and multiple returned-borrow parameter origins.
+pub const SCHEMA_VERSION: u32 = 142;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -653,6 +653,7 @@ fn returned_borrow_to_wire(p: crate::semantic::ReturnedBorrowProvenance) -> Retu
     match p {
         crate::semantic::ReturnedBorrowProvenance::None => ReturnedBorrowWire::None,
         crate::semantic::ReturnedBorrowProvenance::Parameter(def_id) => ReturnedBorrowWire::Parameter(def_id),
+        crate::semantic::ReturnedBorrowProvenance::Parameters(def_ids) => ReturnedBorrowWire::Parameters(def_ids),
         crate::semantic::ReturnedBorrowProvenance::Definition(def_id) => ReturnedBorrowWire::Definition(def_id),
     }
 }
@@ -665,7 +666,7 @@ fn provenance_table_to_wire(table: &crate::semantic::FunctionProvenanceTable) ->
             .iter()
             .map(|row| FunctionProvenanceWire {
                 function: row.function,
-                returned_borrow: returned_borrow_to_wire(row.returned_borrow),
+                returned_borrow: returned_borrow_to_wire(row.returned_borrow.clone()),
                 required_regions: row
                     .required_regions
                     .iter()

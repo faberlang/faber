@@ -1908,3 +1908,119 @@ main {}
         error_diagnostics(replaced)
     );
 }
+
+#[test]
+fn returned_conditional_bounded_view_freezes_both_arguments() {
+    let function = "fn choose(ref list<int, size 4> a, ref list<int, size 4> b) → ref list<int, size 4> {\n    ref list<int, size 4> view ← true ✓ a ✗ b\n    return view\n}\n";
+    for name in ["a", "b"] {
+        let prefix = format!(
+            "{function}main {{\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> b ← [2]\n    ref list<int, size 4> view ← choose(a, b)\n"
+        );
+        for (action, diagnostic) in [
+            (format!("{name}[0] ← 9"), DiagnosticId::WriteWhileBorrowed),
+            (
+                format!("let _ moved ← own {name}"),
+                DiagnosticId::CannotMoveWhileBorrowed,
+            ),
+        ] {
+            let found = error_diagnostics(&format!("{prefix}    {action}\n    print view[0]\n}}"));
+            assert!(
+                found.iter().any(|(_, id)| *id == Some(diagnostic)),
+                "{name}: {found:?}"
+            );
+        }
+        let released =
+            error_diagnostics(&format!("{prefix}    print view[0]\n    {name}[0] ← 9\n}}"));
+        assert!(released.is_empty(), "{name}: {released:?}");
+    }
+}
+
+#[test]
+fn returned_conditional_bounded_view_local_alternative_is_refused() {
+    let source = "fn choose(ref list<int, size 4> a) → ref list<int, size 4> {\n    let list<int, size 4> local ← [2]\n    ref list<int, size 4> view ← true ✓ a ✗ local\n    return view\n}\nmain {}";
+    let found = error_diagnostics(source);
+    assert!(
+        found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeReturn))),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn returned_bounded_view_ignores_unreturned_argument() {
+    let source = "fn first(ref list<int, size 4> a, ref list<int, size 4> b) → ref list<int, size 4> { return a }\nmain {\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> b ← [2]\n    ref list<int, size 4> view ← first(a, b)\n    b[0] ← 9\n    print view[0]\n}";
+    let found = error_diagnostics(source);
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn direct_conditional_return_refuses_local_alternative() {
+    let source = "fn choose(ref list<int, size 4> a) → ref list<int, size 4> {\n    let list<int, size 4> local ← [2]\n    return true ✓ a ✗ local\n}\nmain {}";
+    let found = error_diagnostics(source);
+    assert!(
+        found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeReturn))),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn forwarded_returned_view_freezes_both_arguments() {
+    let funcs = "fn choose(ref list<int, size 4> a, ref list<int, size 4> b) → ref list<int, size 4> {\n    ref list<int, size 4> v ← true ✓ a ✗ b\n    return v\n}\nfn forward(ref list<int, size 4> a, ref list<int, size 4> b) → ref list<int, size 4> {\n    return choose(a, b)\n}\n";
+    for name in ["a", "b"] {
+        let source = format!(
+            "{funcs}main {{\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> b ← [2]\n    ref list<int, size 4> v ← forward(a, b)\n    {name}[0] ← 9\n    print v[0]\n}}"
+        );
+        let found = error_diagnostics(&source);
+        assert!(
+            found.contains(&("SEM052", Some(DiagnosticId::WriteWhileBorrowed))),
+            "{name}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn returned_bounded_view_repoint_tracks_all_call_sources() {
+    let prefix = "fn choose(ref list<int, size 4> a, ref list<int, size 4> b) → ref list<int, size 4> {\n    ref list<int, size 4> v ← true ✓ a ✗ b\n    return v\n}\nmain {\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> b ← [2]\n    mut list<int, size 4> c ← [3]\n    ref list<int, size 4> v ← c\n    v ← choose(a, b)\n";
+    for source in ["a", "b"] {
+        let blocked =
+            error_diagnostics(&format!("{prefix}    {source}[0] ← 9\n    print v[0]\n}}"));
+        assert!(
+            blocked.contains(&("SEM052", Some(DiagnosticId::WriteWhileBorrowed))),
+            "{source}: {blocked:?}"
+        );
+        let released =
+            error_diagnostics(&format!("{prefix}    print v[0]\n    {source}[0] ← 9\n}}"));
+        assert!(released.is_empty(), "{source}: {released:?}");
+    }
+}
+
+#[test]
+fn returned_bounded_view_tracks_loop_carried_call_sources() {
+    let source = "fn choose(ref list<int, size 4> a, ref list<int, size 4> b) → ref list<int, size 4> {\n    ref list<int, size 4> v ← true ✓ a ✗ b\n    return v\n}\nmain {\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> b ← [2]\n    ref list<int, size 4> cur ← a\n    ref list<int, size 4> v ← a\n    mut int i ← 0\n    while i ≺ 2 {\n        v ← cur\n        cur ← choose(a, b)\n        i ← i + 1\n    }\n    b[0] ← 9\n    print v[0]\n}";
+    let found = error_diagnostics(source);
+    assert!(
+        found.contains(&("SEM052", Some(DiagnosticId::WriteWhileBorrowed))),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn recursive_unresolved_bounded_return_still_freezes_known_arguments() {
+    let source = "fn choose(ref list<int, size 4> a, ref list<int, size 4> b, bool again) → ref list<int, size 4> {\n    if again { return choose(a, b, false) }\n    ref list<int, size 4> v ← true ✓ a ✗ b\n    return v\n}\nmain {\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> b ← [2]\n    ref list<int, size 4> v ← choose(a, b, false)\n    b[0] ← 9\n    print v[0]\n}";
+    let found = error_diagnostics(source);
+    assert!(
+        found.contains(&("SEM052", Some(DiagnosticId::WriteWhileBorrowed))),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn named_actuals_on_ordinary_calls_are_refused_by_the_parser() {
+    let source = "fn first(ref list<int, size 4> a) → ref list<int, size 4> { return a }\nmain {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> v ← first(a: a)\n    print v[0]\n}";
+    let found = error_diagnostics(source);
+    assert!(
+        found
+            .iter()
+            .any(|(_, id)| *id == Some(DiagnosticId::ParseLabeledActualNotTemplateCall)),
+        "{found:?}"
+    );
+}

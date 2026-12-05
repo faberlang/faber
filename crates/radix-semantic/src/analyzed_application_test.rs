@@ -413,3 +413,25 @@ incipit { }
         crate::passes::borrow_region::ProvenanceError::Unavailable { .. }
     ));
 }
+
+#[test]
+fn bounded_ref_conditional_return_keeps_both_parameter_origins() {
+    let source = "functio choose(de lista<numerus, [4]> a, de lista<numerus, [4]> b) → de lista<numerus, [4]> {\n    de lista<numerus, [4]> view ← verum ✓ a ✗ b\n    redde view\n}\nincipit {}";
+    let (parts, interner) = analyze_parts(source);
+    let app = AnalyzedApplication::build(parts, &interner)
+        .expect("both parameter origins must be representable");
+    let item = app
+        .hir()
+        .items
+        .iter()
+        .find(|item| matches!(item.kind, radix_hir::HirItemKind::Function(_)))
+        .unwrap();
+    let radix_hir::HirItemKind::Function(function) = &item.kind else {
+        unreachable!()
+    };
+    let expected = vec![function.params[0].def_id, function.params[1].def_id];
+    assert_eq!(
+        app.provenance().get(item.def_id).unwrap().returned_borrow,
+        radix_types::ReturnedBorrowProvenance::Parameters(expected)
+    );
+}

@@ -4775,11 +4775,16 @@ pub(crate) fn validate_referential_integrity(
     // borrow analysis or prove the truth of the recorded region relationships.
     for row in &artifact.capability_provenance.functions {
         checks.check_def(row.function)?;
-        match row.returned_borrow {
+        match &row.returned_borrow {
             crate::artifact::ReturnedBorrowWire::None => {}
+            crate::artifact::ReturnedBorrowWire::Parameters(def_ids) => {
+                for &def_id in def_ids {
+                    checks.check_def(def_id)?;
+                }
+            }
             crate::artifact::ReturnedBorrowWire::Parameter(def_id)
             | crate::artifact::ReturnedBorrowWire::Definition(def_id) => {
-                checks.check_def(def_id)?;
+                checks.check_def(*def_id)?;
             }
         }
         for relationship in &row.required_regions {
