@@ -85,7 +85,7 @@ fn source_tensor_math_no_route_retains_the_operation() {
 
 #[test]
 fn object_route_refuses_unrouted_kernel_dispatch() {
-    use radix_module::diagnostics::DiagnosticPhase;
+    use radix_module::diagnostics::{DiagnosticId, DiagnosticPhase};
     let compiler = Compiler::new(
         Config::default()
             .with_target(Target::MirClif)
@@ -107,6 +107,7 @@ main {
     assert!(
         result.diagnostics.iter().any(|diagnostic| {
             diagnostic.phase == DiagnosticPhase::Codegen
+                && diagnostic.diagnostic_id == Some(DiagnosticId::CodegenUnsupportedNotYet)
                 && diagnostic
                     .args
                     .iter()

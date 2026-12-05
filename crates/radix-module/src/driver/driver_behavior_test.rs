@@ -164,3 +164,49 @@ fn diagnostic_line_adjustment_uses_only_complete_utf8_prefixes() {
     super::adjust_diagnostic_lines_for_body(std::slice::from_mut(&mut invalid_boundary), "é\nbody", 1);
     assert_eq!(invalid_boundary.line, Some(2));
 }
+
+#[cfg(feature = "mir-clif")]
+#[test]
+fn source_math_refusal_no_route_diagnostic_preserves_operation() {
+    use super::{AnalyzeRequest, analyze_source, clif_codegen_error, compile_codegen_error};
+    use crate::diagnostics::DiagnosticPhase;
+    use crate::mir::{MirLoweringOptions, lower_analyzed_unit};
+
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::MirClif)
+            .with_dev_locale_root(),
+    );
+    for method in ["exp2", "log2", "expm1", "log1p", "hypot", "atan2"] {
+        let argument = if matches!(method, "hypot" | "atan2") { "x" } else { "" };
+        let source = format!(
+            "fn probe(tf32[3] x) → tf32[3] {{ return x.{method}({argument}) }}\nmain {{ let tf32[3] x ← tf32[3] {{}} let tf32[3] y ← probe(x) print y.flatten() }}\n"
+        );
+        let analysis = analyze_source(&session, "probe.fab", &source, AnalyzeRequest::default()).unwrap();
+        let error = {
+            let unit = lower_analyzed_unit(analysis.application_view(), MirLoweringOptions::default()).unwrap();
+            radix_mir_clif::emit_object(&unit.validated, &unit.interner)
+                .err()
+                .expect("no route must refuse")
+        };
+        let result = compile_codegen_error(analysis, "probe.fab", &source, clif_codegen_error(error).into());
+        assert!(result.output.is_none());
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.phase == DiagnosticPhase::Codegen
+                    && d.diagnostic_id == Some(DiagnosticId::CodegenUnsupportedNotYet)
+                    && d.code == Some("E1765")
+                    && d.args
+                        .iter()
+                        .any(|a| a.name == "category" && a.value == "clif-policy")
+                    && d.args.iter().any(|a| a.name == "detail"
+                        && a.value
+                            .split(", ")
+                            .any(|v| v == format!("runtime call tensor {method}")))),
+            "{method}: {:?}",
+            result.diagnostics
+        );
+    }
+}

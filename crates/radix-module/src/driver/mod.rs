@@ -996,10 +996,13 @@ fn compile_codegen_error(
             )
     });
     let mut diagnostic = Diagnostic::codegen_error(&err.message).with_args(err.args);
-    // CODEGEN001 is an uncatalogued backend envelope. EVM and kernel target
-    // requirement refusals use the catalogued lowering/package family so packs
-    // can render their structured reason and shape.
-    if is_pkg_refusal {
+    // CLIF policy gaps use the unsupported-codegen identity; EVM and kernel
+    // target requirements use their catalogued lowering/package identities.
+    if diagnostic.issue() == Some("clif-policy") {
+        diagnostic = diagnostic
+            .with_bridged_id(crate::diagnostics::DiagnosticId::CodegenUnsupportedNotYet)
+            .with_arg("issue", "clif-policy");
+    } else if is_pkg_refusal {
         let id = match diagnostic.issue() {
             Some("contract_target_mismatch") => crate::diagnostics::DiagnosticId::ContractTargetMismatch,
             Some("kernel_target_requirements_not_met") => {
@@ -1367,6 +1370,19 @@ fn generate_evm_output(
     }))
 }
 
+#[cfg(feature = "mir-clif")]
+fn clif_codegen_error(error: radix_mir_clif::ClifError) -> codegen::CodegenError {
+    codegen::CodegenError {
+        message: error.message,
+        args: vec![
+            DiagnosticArg::new("issue", error.category.clone()),
+            DiagnosticArg::new("category", error.category),
+            DiagnosticArg::new("shape", error.shape),
+            DiagnosticArg::new("detail", error.detail),
+        ],
+    }
+}
+
 /// Lower one unit with the Cranelift backend (public `clif` target): a native
 /// object for the linker, or an in-memory image, per the configured engine.
 #[cfg(feature = "mir-clif")]
@@ -1383,15 +1399,6 @@ fn generate_clif_output(
         .as_ref()
         .and_then(codegen::cli_ir::native_entry_help);
     let mir = lower_mir_with_context_for_target(analysis, no_fuse, device_mode)?;
-    let codegen_error = |error: radix_mir_clif::ClifError| codegen::CodegenError {
-        message: error.message,
-        args: vec![
-            DiagnosticArg::new("issue", error.category.clone()),
-            DiagnosticArg::new("category", error.category),
-            DiagnosticArg::new("shape", error.shape),
-            DiagnosticArg::new("detail", error.detail),
-        ],
-    };
     match engine {
         crate::ClifEngine::Object => {
             // The empty route binds the runtime archive's host-tensor entries
@@ -1399,7 +1406,7 @@ fn generate_clif_output(
             // operations); kernel dispatch stays refused by name.
             let route = radix_mir_clif::capability::DeviceRoute::default();
             let object = radix_mir_clif::emit_object_with_cli_help(&mir.validated, &mir.interner, &route, cli_help)
-                .map_err(codegen_error)?;
+                .map_err(clif_codegen_error)?;
             Ok(crate::Output::ClifObject(crate::ClifObjectOutput { bytes: object.bytes }))
         }
         crate::ClifEngine::Jit(runtime) => {
@@ -1408,7 +1415,7 @@ fn generate_clif_output(
             let route = radix_mir_clif::capability::DeviceRoute::default();
             let program =
                 radix_mir_clif::emit_jit_with_device(&mir.validated, &mir.interner, &runtime.symbols(), &route)
-                    .map_err(codegen_error)?;
+                    .map_err(clif_codegen_error)?;
             Ok(crate::Output::ClifJit(crate::ClifJitOutput { program }))
         }
     }
