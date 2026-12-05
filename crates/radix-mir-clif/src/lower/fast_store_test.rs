@@ -761,3 +761,61 @@ fn dynamic_divisor_fuses_and_floors() {
         assert!(ir[0].contains("select"), "{}", ir[0]);
     }
 }
+
+#[test]
+fn negative_constant_division_specializes_floor_and_minus_one() {
+    let types = TypeTable::new();
+    let interner = Interner::new();
+    let int = MirType::semantic(types.primitive(Primitive::Int));
+    for (op, input, divisor, expected) in [
+        (MirBinOp::Div, 15, -7, -3),
+        (MirBinOp::Mod, 15, -7, -6),
+        (MirBinOp::Div, -15, -7, 2),
+        (MirBinOp::Mod, -15, -7, -1),
+        (MirBinOp::Div, i64::MIN, i64::MIN, 1),
+        (MirBinOp::Mod, 1, i64::MIN, i64::MIN + 1),
+        (MirBinOp::Div, 15, -1, -15),
+        (MirBinOp::Mod, i64::MIN, -1, 0),
+    ] {
+        let (result, ir) = run_single_i64(
+            &types,
+            &interner,
+            vec![local(0, int)],
+            vec![temp(0, int), temp(1, int)],
+            vec![
+                assign_stmt(
+                    MirPlace::local(MirLocalId(0)),
+                    0,
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(input))),
+                    int,
+                ),
+                assign_stmt(
+                    MirPlace::temp(MirTempId(0)),
+                    1,
+                    MirValueKind::Binary {
+                        op,
+                        lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        rhs: MirOperand::Constant(MirConstant::Int(divisor)),
+                    },
+                    int,
+                ),
+                store_convert_stmt(
+                    MirPlace::temp(MirTempId(1)),
+                    MirOperand::Temp(MirTempId(0)),
+                    int,
+                    None,
+                ),
+            ],
+            MirOperand::Temp(MirTempId(1)),
+        );
+        assert_eq!(result, expected);
+        let hot = ir[0].split("block1 cold:").next().unwrap();
+        if divisor == -1 {
+            assert!(!hot.contains("srem"), "{}", hot);
+            assert!(!hot.contains("sdiv"), "{}", hot);
+        } else {
+            assert!(hot.contains("srem"), "{}", hot);
+            assert!(!hot.contains("select") || op == MirBinOp::Mod, "{}", hot);
+        }
+    }
+}

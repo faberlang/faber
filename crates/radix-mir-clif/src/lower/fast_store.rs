@@ -164,6 +164,12 @@ enum FastStep<'a> {
         divisor: i64,
         remainder: bool,
     },
+    DivNegConst {
+        dest: MirTempId,
+        lhs: &'a MirOperand,
+        divisor: i64,
+        remainder: bool,
+    },
     DivDynamic {
         dest: MirTempId,
         lhs: &'a MirOperand,
@@ -185,6 +191,7 @@ impl<'a> FastStep<'a> {
             | Self::DivPow2 { dest, .. }
             | Self::ModPow2 { dest, .. }
             | Self::DivConst { dest, .. }
+            | Self::DivNegConst { dest, .. }
             | Self::DivDynamic { dest, .. }
             | Self::Neg { dest, .. } => *dest,
         }
@@ -199,9 +206,10 @@ impl<'a> FastStep<'a> {
                 f(lhs);
                 f(rhs);
             }
-            Self::DivPow2 { lhs, .. } | Self::ModPow2 { lhs, .. } | Self::DivConst { lhs, .. } => {
-                f(lhs)
-            }
+            Self::DivPow2 { lhs, .. }
+            | Self::ModPow2 { lhs, .. }
+            | Self::DivConst { lhs, .. }
+            | Self::DivNegConst { lhs, .. } => f(lhs),
             Self::Neg { operand, .. } => f(operand),
         }
     }
@@ -251,6 +259,10 @@ fn classify_fast_value(dest: MirTempId, value: &MirValue) -> Option<FastStep<'_>
                         remainder: false,
                     })
                 })
+                .or_else(|| match rhs {
+                    MirOperand::Constant(MirConstant::Int(divisor)) if *divisor < 0 => Some(FastStep::DivNegConst { dest, lhs, divisor: *divisor, remainder: false }),
+                    _ => None,
+                })
                 .or_else(|| {
                     (!matches!(rhs, MirOperand::Constant(c) if !matches!(c, MirConstant::Int(n) if *n < 0))).then_some(FastStep::DivDynamic {
                         dest,
@@ -268,6 +280,10 @@ fn classify_fast_value(dest: MirTempId, value: &MirValue) -> Option<FastStep<'_>
                         divisor,
                         remainder: true,
                     })
+                })
+                .or_else(|| match rhs {
+                    MirOperand::Constant(MirConstant::Int(divisor)) if *divisor < 0 => Some(FastStep::DivNegConst { dest, lhs, divisor: *divisor, remainder: true }),
+                    _ => None,
                 })
                 .or_else(|| {
                     (!matches!(rhs, MirOperand::Constant(c) if !matches!(c, MirConstant::Int(n) if *n < 0))).then_some(FastStep::DivDynamic {
@@ -361,6 +377,39 @@ impl FunctionLower<'_, '_> {
                         self.builder.ins().isub(quotient, adjust)
                     };
                     (result, None)
+                }
+                FastStep::DivNegConst {
+                    lhs,
+                    divisor,
+                    remainder,
+                    ..
+                } => {
+                    let a = self.fast_chain_operand(lhs, &values)?;
+                    if *divisor == -1 {
+                        if *remainder {
+                            (self.builder.ins().iconst(types::I64, 0), None)
+                        } else {
+                            let zero = self.builder.ins().iconst(types::I64, 0);
+                            let (value, overflow) = self.builder.ins().ssub_overflow(zero, a);
+                            (value, Some(overflow))
+                        }
+                    } else {
+                        let b = self.builder.ins().iconst(types::I64, *divisor);
+                        let rest = self.builder.ins().srem(a, b);
+                        let positive =
+                            self.builder
+                                .ins()
+                                .icmp_imm_s(IntCC::SignedGreaterThan, rest, 0);
+                        let result = if *remainder {
+                            let corrected = self.builder.ins().iadd(rest, b);
+                            self.builder.ins().select(positive, corrected, rest)
+                        } else {
+                            let quotient = self.builder.ins().sdiv(a, b);
+                            let adjust = self.builder.ins().uextend(types::I64, positive);
+                            self.builder.ins().isub(quotient, adjust)
+                        };
+                        (result, None)
+                    }
                 }
                 FastStep::DivDynamic {
                     lhs,
