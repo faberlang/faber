@@ -764,7 +764,7 @@ impl TypeChecker<'_> {
             Type::Applied(base, args) => {
                 let mut err = false;
                 // Distinct substitutions can grow forever (e.g. Carrier<array<T>>).
-                // Bound repetitions of this genus on the path, but still inspect the arguments.
+                // Bound repetitions of this genus on the path.
                 const MAX_NOMINAL_REENTRIES: usize = 64;
                 let reentries = seen.iter().filter(|prior| {
                     matches!(self.types.get(**prior), Type::Applied(prior_base, _)
@@ -793,9 +793,17 @@ impl TypeChecker<'_> {
                     let def = *def;
                     err |= self.validate_applied_struct_complex_fields(def, &args, span, seen);
                 }
-                for arg in args {
-                    if let AppliedArg::Type(arg_ty) = arg {
-                        err |= self.validate_complex_types_in_inner(arg_ty, span, seen);
+                // A refused expansion can leave exponentially large substituted arguments
+                // on every stack frame. Do not walk them while unwinding the refusal.
+                let refused = self.errors.iter().any(|error| {
+                    error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::InvalidMirAppliedClassFieldMaterializationLimitExceeded)
+                        && error.span == span
+                });
+                if !refused {
+                    for arg in args {
+                        if let AppliedArg::Type(arg_ty) = arg {
+                            err |= self.validate_complex_types_in_inner(arg_ty, span, seen);
+                        }
                     }
                 }
                 err

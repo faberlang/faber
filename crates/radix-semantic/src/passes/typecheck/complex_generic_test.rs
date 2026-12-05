@@ -310,6 +310,18 @@ fn take(Carrier<f32> carrier) → void {}",
 }
 
 #[test]
+fn duplicating_recursive_reapplication_refuses_unvalidated_fields() {
+    expect_sem008(
+        r"class Carrier<T> {
+    let Carrier<tuple<T, T>> next optional
+}
+
+fn take(Carrier<f32> carrier) → void {}",
+        DiagnosticId::InvalidMirAppliedClassFieldMaterializationLimitExceeded,
+    );
+}
+
+#[test]
 fn growing_recursive_reapplication_refuses_unvalidated_fields() {
     expect_sem008(
         r"class Carrier<T> {
