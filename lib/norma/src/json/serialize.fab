@@ -10,11 +10,11 @@ locale = "en"
 
 import from "norma:json/lexer"
 
-import from "norma:text"
-
 @ public
 fn stringify(json document) → string {
-    return encode(document ↦ value)
+    mut list<u8> parts ← empty
+    encode(mut parts, document ↦ value)
+    return (parts ↦ list<b8>) ↦ string ⊥ ""
 }
 
 # Each scalar extraction below follows an `is` test on the same node in encode,
@@ -39,41 +39,57 @@ fn as_float(value node) → float {
     return node ↦ float ⊥ 0.0
 }
 
-fn encode(value node) → string {
-    if node is none then return "null"
-
-    if node is bool {
-        if as_bool(node) then return "true"
-
-        return "false"
+fn encode(mut list<u8> parts, value node) → void {
+    if node is none {
+        append_text(mut parts, "null")
+        return
     }
 
-    if node is string then return quote(as_text(node))
+    if node is bool {
+        if as_bool(node) then append_text(mut parts, "true")
+        else then append_text(mut parts, "false")
 
-    if node is int then return as_integer(node) ↦ string
+        return
+    }
 
-    if node is float then return as_float(node) ↦ string
+    if node is string {
+        quote(mut parts, as_text(node))
+        return
+    }
+
+    if node is int {
+        append_text(mut parts, as_integer(node) ↦ string)
+        return
+    }
+
+    if node is float {
+        append_text(mut parts, as_float(node) ↦ string)
+        return
+    }
 
     # An integer beyond `int` is not `is int` (the carrier law: `is int` holds
     # only when the integer fits i64); the scalar tests above have removed every
     # other scalar, so only such an `inf` converts here.
     do {
         let inf big ↤ node
-        return big ↦ string
+        append_text(mut parts, big ↦ string)
+        return
     }
     catch err {
     }
 
     do {
         let map<string, value> fields ↤ node
-        return encode_object(fields)
+        encode_object(mut parts, fields)
+        return
     }
     catch err {
     }
 
     do {
         let list<value> items ↤ node
-        return encode_array(items)
+        encode_array(mut parts, items)
+        return
     }
     catch err {
     }
@@ -81,31 +97,48 @@ fn encode(value node) → string {
     panic "invalid value in JSON document"
 }
 
-fn encode_array(list<value> items) → string {
-    mut list<string> encoded ← empty
+fn encode_array(mut list<u8> parts, list<value> items) → void {
+    parts.append(91 ↦ u8 ⊥ 0)
+    mut bool first ← true
 
     for from items let item {
-        encoded.append(encode(item))
+        if not first then parts.append(44 ↦ u8 ⊥ 0)
+
+        first ← false
+        encode(mut parts, item)
     }
 
-    return text.join(["[", text.join(encoded, ","), "]"], "")
+    parts.append(93 ↦ u8 ⊥ 0)
 }
 
-fn encode_object(map<string, value> fields) → string {
+fn encode_object(mut list<u8> parts, map<string, value> fields) → void {
     mut list<string> keys ← fields.keys()
     keys.sort()
-    mut list<string> members ← empty
+    parts.append(123 ↦ u8 ⊥ 0)
+    mut bool first ← true
 
     for from keys let key {
-        members.append(text.join([quote(key), ":", encode(fields[key])], ""))
+        if not first then parts.append(44 ↦ u8 ⊥ 0)
+
+        first ← false
+        quote(mut parts, key)
+        parts.append(58 ↦ u8 ⊥ 0)
+        encode(mut parts, fields[key])
     }
 
-    return text.join(["{", text.join(members, ","), "}"], "")
+    parts.append(125 ↦ u8 ⊥ 0)
 }
 
-fn quote(string raw) → string {
+fn append_text(mut list<u8> parts, string raw) → void {
     let list<b8> bytes ← raw ↦ list<b8>
-    mut list<u8> parts ← empty
+
+    for from bytes let byte {
+        parts.append(byte ↦ u8)
+    }
+}
+
+fn quote(mut list<u8> parts, string raw) → void {
+    let list<b8> bytes ← raw ↦ list<b8>
     parts.append(34 ↦ u8 ⊥ 0)
 
     for exclusive bytes.length() let index {
@@ -130,5 +163,4 @@ fn quote(string raw) → string {
     }
 
     parts.append(34 ↦ u8 ⊥ 0)
-    return (parts ↦ list<b8>) ↦ string ⊥ ""
 }

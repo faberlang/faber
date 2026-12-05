@@ -19,6 +19,9 @@ main {
 
         let json nested ← json.parse("  {\"a\":[ {\"b\":\"λ\"}, true, -12 ]} \n")
         print json.stringify(nested)
+
+        let json empty ← json.parse("{\"z\":[[],{},[1,{\"x\":[]}]],\"a\":{}}")
+        print json.stringify(empty)
     }
     catch err {
         print err
@@ -79,7 +82,8 @@ fn package_mir_norma_json_links_and_runs_on_clif() {
         [
             "{\"n\":42}",
             "{\"ok\":true}",
-            "{\"a\":[{\"b\":\"λ\"},true,-12]}"
+            "{\"a\":[{\"b\":\"λ\"},true,-12]}",
+            "{\"a\":{},\"z\":[[],{},[1,{\"x\":[]}]]}"
         ]
     );
 }
