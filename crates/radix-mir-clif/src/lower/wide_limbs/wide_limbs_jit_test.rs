@@ -3462,6 +3462,33 @@ unsafe extern "C" fn test_wide_from_i64(
     unsafe { test_wide_write(out, dst_bits, signed != 0, is_bits != 0, &limbs) };
 }
 
+unsafe extern "C" fn narrow_overflow_trap(
+    _arena: *mut std::ffi::c_void,
+    text: *const u8,
+    len: i64,
+) {
+    // SAFETY: The JIT passes a live static diagnostic and its byte length.
+    let bytes = unsafe { std::slice::from_raw_parts(text, usize::try_from(len).unwrap()) };
+    eprintln!("{}", std::str::from_utf8(bytes).unwrap());
+    std::process::exit(86);
+}
+
+#[test]
+fn node_free_wide_narrow_store_overflow_traps() {
+    for route in ["direct", "operand"] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "lower::wide_limbs::wide_limbs_jit_test::node_free_wide_chain_assigns_store_through_the_runtime_narrow_store", "--nocapture"])
+            .env("RADIX_TEST_NARROW_OVERFLOW", route)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(86), "{route}: {output:?}");
+        assert_eq!(
+            String::from_utf8(output.stderr).unwrap().trim(),
+            "integer overflow"
+        );
+    }
+}
+
 /// A node-free `assign` of a wide-limbs result into an integer slot converts through the
 /// runtime narrow store (destination bounds, wrapping/saturating policy, trapping status)
 /// instead of storing the limbs address or declining the representation mismatch: direct
@@ -3614,6 +3641,19 @@ fn node_free_wide_chain_assigns_store_through_the_runtime_narrow_store() {
             values.add_wide(a, b, wide_ty),
         ),
     ];
+    let overflow = std::env::var("RADIX_TEST_NARROW_OVERFLOW").ok();
+    if let Some(route) = overflow.as_deref() {
+        let (lhs, rhs) = if route == "operand" {
+            (i64::MIN, -1)
+        } else {
+            (i64::MAX, 1)
+        };
+        statements[0] = assign(MirPlace::local(MirLocalId(a)), values.int_val(lhs, int_ty));
+        statements[1] = assign(MirPlace::local(MirLocalId(b)), values.int_val(rhs, int_ty));
+        if route == "operand" {
+            statements.remove(2);
+        }
+    }
     // Check temps 0..5 hold the six narrow-store value booleans, temp 6 the
     // `saturating<u64>` wide-slot check, and temp 7 their conjunction.
     for (index, (slot, expected)) in checks.iter().enumerate() {
@@ -3765,7 +3805,14 @@ fn node_free_wide_chain_assigns_store_through_the_runtime_narrow_store() {
             crate::abi::CALL_LEAVE.name,
             call_boundary_value as *const u8,
         ),
-        (crate::abi::TRAP.name, trap_value as *const u8),
+        (
+            crate::abi::TRAP.name,
+            if overflow.is_some() {
+                narrow_overflow_trap as *const u8
+            } else {
+                trap_value as *const u8
+            },
+        ),
         (
             crate::abi::WIDE_LIMBS_COPY.name,
             test_wide_copy as *const u8,
