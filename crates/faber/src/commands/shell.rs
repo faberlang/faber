@@ -433,6 +433,13 @@ fn execute_shell_clif(
     match source {
         ShellSource::File(raw_path) => {
             let input_path = package::absolutize_path(&raw_path);
+            let input_path = std::fs::canonicalize(&input_path).unwrap_or_else(|error| {
+                eprintln!(
+                    "error: cannot resolve script path `{}`: {error}",
+                    input_path.display()
+                );
+                exit_status::exit_usage();
+            });
             if input_path.is_dir() {
                 eprintln!(
                     "error: `{program}` expects a script file, not a directory (use `faber run` to run a package)"

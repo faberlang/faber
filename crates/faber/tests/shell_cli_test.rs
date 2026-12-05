@@ -114,6 +114,81 @@ fn faber_shell_inline_command_eval_and_stdin_have_clean_stderr() {
 
 #[cfg(unix)]
 #[test]
+fn shell_script_symlink_resolves_imports_from_target_directory() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().expect("temp dir");
+    let scripts = temp.path().join("scripts");
+    let bin = temp.path().join("bin");
+    fs::create_dir(&scripts).expect("scripts dir");
+    fs::create_dir(&bin).expect("bin dir");
+    fs::write(
+        scripts.join("helper.fab"),
+        "@ public\nfn greeting() → string {\n    return \"target\"\n}\n",
+    )
+    .expect("write helper");
+    // A decoy makes a wrong import base observable even if compilation succeeds.
+    fs::write(
+        bin.join("helper.fab"),
+        "@ public\nfn greeting() → string {\n    return \"link\"\n}\n",
+    )
+    .expect("write decoy");
+    let script = scripts.join("app.fab");
+    fs::write(
+        &script,
+        "#!/usr/bin/env fsh\n+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./helper\"\nmain {\n    print helper.greeting()\n}\n",
+    )
+    .expect("write script");
+    let link = bin.join("app");
+    symlink("../scripts/app.fab", &link).expect("link script");
+    let chained_link = bin.join("chained");
+    symlink("app", &chained_link).expect("chain script link");
+    let fsh = create_fsh_symlink(&bin);
+
+    for (program, shell_arg, path) in [
+        (faber_bin(), true, &script),
+        (faber_bin(), true, &link),
+        (fsh, false, &chained_link),
+    ] {
+        let mut command = Command::new(program);
+        if shell_arg {
+            command.arg("shell");
+        }
+        let output = command.arg(path).output().expect("run script");
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"target\n");
+        assert!(output.stderr.is_empty(), "{output:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn shell_rejects_unresolvable_script_symlinks() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().expect("temp dir");
+    let broken = temp.path().join("broken");
+    let cyclic = temp.path().join("cyclic");
+    symlink("missing", &broken).expect("broken link");
+    symlink("cyclic", &cyclic).expect("cyclic link");
+    let fsh = create_fsh_symlink(temp.path());
+
+    for (program, shell_arg, path) in [(faber_bin(), true, &broken), (fsh, false, &cyclic)] {
+        let mut command = Command::new(program);
+        if shell_arg {
+            command.arg("shell");
+        }
+        let output = command.arg(path).output().expect("run script");
+        assert!(!output.status.success(), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("cannot resolve script path"), "{stderr}");
+        assert!(stderr.contains(&*path.display().to_string()), "{stderr}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn fsh_symlink_executes_extensionless_shebang_script_with_imports_and_tests() {
     use std::os::unix::fs::PermissionsExt;
 
