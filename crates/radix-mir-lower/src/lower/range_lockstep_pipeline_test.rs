@@ -98,7 +98,11 @@ fn with_lowered_case_capability<R>(
     with_lowered_case_mode(source, locale, false, check_capability, inspect)
 }
 
-fn with_lowered_case_allow_empty<R>(source: &str, locale: &str, inspect: impl FnOnce(&ValidatedMir<'_>) -> R) -> R {
+pub(super) fn with_lowered_case_allow_empty<R>(
+    source: &str,
+    locale: &str,
+    inspect: impl FnOnce(&ValidatedMir<'_>) -> R,
+) -> R {
     with_lowered_case_capability(source, locale, true, inspect)
 }
 

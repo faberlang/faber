@@ -472,22 +472,37 @@ impl FunctionBuilder<'_> {
         body_ok?;
         self.terminate_open_current(MirTerminatorKind::Goto(increment_id), range.span);
 
-        self.switch_to(increment_id);
-        if track_counter {
-            let op = match direction {
-                radix_hir::HirUnboundedRangeDirection::Ascending => MirBinOp::Add,
-                radix_hir::HirUnboundedRangeDirection::Descending => MirBinOp::Sub,
+        if self.range_increment_has_predecessor(increment_id) {
+            self.switch_to(increment_id);
+            if track_counter {
+                let op = match direction {
+                    radix_hir::HirUnboundedRangeDirection::Ascending => MirBinOp::Add,
+                    radix_hir::HirUnboundedRangeDirection::Descending => MirBinOp::Sub,
+                };
+                let next = self.binary_temp(
+                    op,
+                    MirOperand::Place(MirPlace::local(index)),
+                    step_operand,
+                    index_ty,
+                    range.span,
+                );
+                self.assign(MirPlace::local(index), next, index_ty, range.span);
+            }
+            // MIR requires a path to an exit even for a diverging cycle. The false
+            // edge is statically impossible and preserves the unbounded walk.
+            let back_edge = if loop_rumpe_used {
+                MirTerminatorKind::Goto(body_id)
+            } else {
+                MirTerminatorKind::Branch {
+                    condition: MirOperand::Constant(MirConstant::Bool(true)),
+                    then_block: body_id,
+                    else_block: after_id,
+                }
             };
-            let next = self.binary_temp(
-                op,
-                MirOperand::Place(MirPlace::local(index)),
-                step_operand,
-                index_ty,
-                range.span,
-            );
-            self.assign(MirPlace::local(index), next, index_ty, range.span);
+            self.terminate_current(back_edge, range.span);
+        } else {
+            self.seal_unreachable(increment_id, range.span);
         }
-        self.terminate_current(MirTerminatorKind::Goto(body_id), range.span);
 
         if loop_rumpe_used {
             self.switch_to(after_id);

@@ -17,6 +17,68 @@
 use super::*;
 use radix_hir::HirId;
 
+#[test]
+fn diverging_unbounded_loop_without_return_lowers() {
+    let case = include_str!("../../../../corpus/behavior/return-path/accepts-diverging-loop-without-rumpe/main.fab");
+    let source = case.split_once("+++ faber\n").unwrap().1;
+    super::range_lockstep_pipeline_test::with_lowered_case_allow_empty(source, "la", |validated| {
+        assert!(
+            validated
+                .program()
+                .functions
+                .iter()
+                .flat_map(|f| &f.blocks)
+                .any(|block| {
+                    matches!(
+                        block.terminator.kind,
+                        MirTerminatorKind::Branch { condition: MirOperand::Constant(MirConstant::Bool(true)), .. }
+                    )
+                }),
+            "the back edge retains the statically impossible exit"
+        );
+    });
+}
+
+#[test]
+fn unbounded_loop_early_return_and_break_lower() {
+    let source = r#"
+functio early() → numerus {
+    itera ∞ { redde 7 }
+}
+functio exit() → numerus {
+    itera ∞ { rumpe }
+    redde 9
+}
+"#;
+    super::range_lockstep_pipeline_test::with_lowered_case_allow_empty(source, "la", |validated| {
+        let returns = validated
+            .program()
+            .functions
+            .iter()
+            .flat_map(|f| &f.blocks)
+            .filter(|block| matches!(block.terminator.kind, MirTerminatorKind::Return(_)))
+            .count();
+        assert!(returns >= 2, "both early return and break continuation must remain");
+    });
+}
+
+#[test]
+fn unbounded_loop_with_binder_continue_and_guard_lowers() {
+    let source = r#"
+functio forever() → numerus {
+    itera ∞ sit i {
+        nota i
+        perge
+    }
+}
+functio guarded() → numerus {
+    itera ∞ donec verum { nota "running" }
+    redde 3
+}
+"#;
+    super::range_lockstep_pipeline_test::with_lowered_case_allow_empty(source, "la", |_| {});
+}
+
 const BINDER: DefId = DefId(31);
 const ITEM: Symbol = Symbol(7);
 
