@@ -641,6 +641,12 @@ fn constrain_gather_result_shape(
 }
 
 /// Replace the selected receiver extent with the rank-one ID extent.
+///
+/// The receiver and ids shapes accept both an authored tuple and a bare scalar
+/// dimension form, which also denotes a rank-one tensor: `tensor<T, 3>` and
+/// `tensor<T, [3]>` carry the same rank here. The checked result keeps the
+/// scalar form when it was authored that way, so a form change alone is not a
+/// shape contradiction.
 fn constrain_indexed_gather_result_shape(
     checker: &mut TypeChecker<'_>,
     receiver_ty: TypeId,
@@ -657,7 +663,7 @@ fn constrain_indexed_gather_result_shape(
     };
     let receiver_shape = checker.resolve_index(receiver_shape);
     let ids_shape = checker.resolve_index(ids_shape);
-    let IndexExpr::Tuple(mut dims) = checker.types.get_index(receiver_shape).clone() else {
+    let Some(mut dims) = TypeChecker::shape_dimensions(receiver_shape, checker.types) else {
         return;
     };
     let Ok(axis) = usize::try_from(axis) else {
@@ -676,15 +682,22 @@ fn constrain_indexed_gather_result_shape(
         );
         return;
     }
-    let IndexExpr::Tuple(ids) = checker.types.get_index(ids_shape).clone() else {
+    let Some(ids) = TypeChecker::shape_dimensions(ids_shape, checker.types) else {
         return;
     };
     let [extent] = ids.as_slice() else {
         return;
     };
-    let dim = &mut dims[axis];
-    *dim = *extent;
-    let shape = checker.types.intern_index(IndexExpr::Tuple(dims));
+    dims[axis] = *extent;
+    let result_shape = checker.resolve_index(result_shape);
+    let result_is_scalar_form =
+        !matches!(checker.types.get_index(result_shape), IndexExpr::Tuple(_))
+            && TypeChecker::shape_dimensions(result_shape, checker.types).is_some();
+    let shape = if result_is_scalar_form && dims.len() == 1 {
+        dims[0]
+    } else {
+        checker.types.intern_index(IndexExpr::Tuple(dims))
+    };
     checker.constrain_index_equal(result_shape, shape, span);
 }
 

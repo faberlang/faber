@@ -291,3 +291,44 @@ fn axis_indexed_english_surfaces_and_rejections() {
         );
     }
 }
+
+#[test]
+fn axis_indexed_scalar_form_rank_one_shape_checks() {
+    // A bare extent such as `tensor<f32, 3>` is a rank-one shape, so the axis
+    // and replaced/update extents are checked exactly as for `tensor<f32, [3]>`.
+    let _ = analyze_ok_la(
+        "functio f(tensor<f32, 3> x, tensor<u32, [4]> ids) → tensor<f32, 4> { redde x.gather(axis 0, ids) }",
+    );
+    // The updates shape keeps its authored tuple form while the receiver is a
+    // bare one-axis extent: the extents agree, so the call is valid.
+    let _ = analyze_ok_la(
+        "functio f(tensor<f32, 3> x, tensor<u32, [4]> ids, tf32[4] updates) → tensor<f32, 3> { redde x.scatter(axis 0, ids, updates) }",
+    );
+    let _ = analyze_ok_la(
+        "functio f(tensor<f32, 3> x, tensor<u32, [4]> ids, tensor<f32, 4> updates) → tensor<f32, 3> { redde x.scatter(axis 0, ids, updates) }",
+    );
+    // A tuple receiver and a bare updates extent are the same rank-one law.
+    let _ = analyze_ok_la(
+        "functio f(tf32[3] x, tensor<u32, [4]> ids, tensor<f32, 4> updates) → tf32[3] { redde x.scatter(axis 0, ids, updates) }",
+    );
+    for (source, id) in [
+        (
+            "functio f(tensor<f32, 3> x, tensor<u32, [4]> ids) → tensor<f32, 4> { redde x.gather(axis 1, ids) }",
+            radix_diagnostics::DiagnosticId::AxisReductionOutOfRange,
+        ),
+        (
+            "functio f(tensor<f32, 3> x, tensor<u32, [4]> ids, tensor<f32, 5> updates) → tensor<f32, 3> { redde x.scatter(axis 0, ids, updates) }",
+            radix_diagnostics::DiagnosticId::IncompatibleTensorIndex,
+        ),
+        (
+            "functio f(tensor<f32, 3> x, tensor<u32, [4]> ids, tf32[5] updates) → tensor<f32, 3> { redde x.scatter(axis 0, ids, updates) }",
+            radix_diagnostics::DiagnosticId::IncompatibleTensorIndex,
+        ),
+        (
+            "functio f(tf32[3] x, tensor<u32, [4]> ids, tensor<f32, 5> updates) → tf32[3] { redde x.scatter(axis 0, ids, updates) }",
+            radix_diagnostics::DiagnosticId::IncompatibleTensorIndex,
+        ),
+    ] {
+        assert_rejects_with_id_la(source, id);
+    }
+}
