@@ -126,3 +126,87 @@ fn narrow_store_fuses_only_after_checking_destination_bounds() {
         assert!(ir[0].contains("cold"), "no exact replay: {}", ir[0]);
     }
 }
+
+#[test]
+fn narrow_widening_conversion_fuses_before_arithmetic_store() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let int = MirType::semantic(types.primitive(Primitive::Int));
+    let wide =
+        MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(128)));
+    for (width, input, intermediate) in [
+        (NumericWidth::I8, -128, wide),
+        (NumericWidth::U32, 4_294_967_295, wide),
+        (NumericWidth::U64, 5, wide),
+        (NumericWidth::I8, -128, int),
+        (NumericWidth::U32, 4_294_967_295, int),
+    ] {
+        let source = MirType::semantic(types.sized_numeric(Primitive::Int, width));
+        let mut conversion = store_convert_stmt(
+            MirPlace::temp(MirTempId(0)),
+            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+            source,
+            None,
+        );
+        if let MirStatementKind::RuntimeCall { call, .. } = &mut conversion.kind {
+            call.return_ty = intermediate;
+            if let MirIntrinsic::Convert(convert) = &mut call.intrinsic {
+                convert.store = None;
+                convert.flavor = MirConversionFlavor::Cast;
+                convert.target_ty = intermediate;
+            }
+        }
+        let mut store = store_convert_stmt(
+            MirPlace::temp(MirTempId(2)),
+            MirOperand::Temp(MirTempId(1)),
+            int,
+            None,
+        );
+        if let MirStatementKind::RuntimeCall { call, .. } = &mut store.kind
+            && let MirIntrinsic::Convert(convert) = &mut call.intrinsic
+        {
+            convert.source_ty = wide;
+        }
+        let (result, ir) = run_single_i64(
+            &types,
+            &interner,
+            vec![local(0, source)],
+            vec![temp(0, intermediate), temp(1, wide), temp(2, int)],
+            vec![
+                assign_stmt(
+                    MirPlace::local(MirLocalId(0)),
+                    0,
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(input))),
+                    source,
+                ),
+                conversion,
+                assign_stmt(
+                    MirPlace::temp(MirTempId(1)),
+                    1,
+                    MirValueKind::Binary {
+                        op: MirBinOp::Add,
+                        lhs: MirOperand::Temp(MirTempId(0)),
+                        rhs: MirOperand::Constant(MirConstant::Int(1)),
+                    },
+                    wide,
+                ),
+                store,
+            ],
+            MirOperand::Temp(MirTempId(2)),
+        );
+        assert_eq!(result, input + 1);
+        let hot = ir[0].split("block1 cold:").next().unwrap();
+        assert!(hot.contains("sadd_overflow"), "{hot}");
+        if width == NumericWidth::U64 {
+            assert!(
+                hot.contains("icmp slt"),
+                "missing unsigned upper-half guard: {hot}"
+            );
+        }
+        assert_eq!(
+            hot.matches("call ").count(),
+            1,
+            "only the function boundary call is allowed: {hot}"
+        );
+    }
+}

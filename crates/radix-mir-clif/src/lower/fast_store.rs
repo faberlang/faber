@@ -133,6 +133,22 @@ fn is_signed_wide(ty: &Type) -> bool {
     matches!(ty, Type::SizedNumeric(Primitive::Int, NumericWidth::SignedBits(bits)) if *bits > 64)
 }
 
+/// A conversion is a no-op on the hot path when the source is already signed-carrier
+/// representable. A `u64` source may also widen to a signed wide target: its upper half
+/// selects the exact cold replay before the speculative result is committed.
+fn exact_i64_widening(source: &Type, target: &Type) -> bool {
+    if !(is_trapping_i64(target) || is_signed_wide(target)) || source == target {
+        return false;
+    }
+    super::trapping_int_width(source).is_some_and(|width| {
+        width.integer_range().is_some_and(|(low, high)| {
+            low >= i128::from(i64::MIN)
+                && (high <= i128::from(i64::MAX)
+                    || (is_signed_wide(target) && width == NumericWidth::U64))
+        })
+    })
+}
+
 /// One pure `i64` arithmetic step inside a matched store chain.
 enum FastStep<'a> {
     Add {
@@ -343,6 +359,26 @@ impl FunctionLower<'_, '_> {
         let mut overflow: Option<Value> = None;
 
         for step in &chain.steps {
+            // An unmodified u64 slot is its bit pattern, not a signed value. Speculate
+            // only on its lower half; the upper half replays the original wide chain.
+            let mut inputs = Vec::new();
+            step.for_each_input(|operand| inputs.push(operand));
+            for operand in inputs {
+                if operand_temp(operand).is_some_and(|temp| values.contains_key(&temp)) {
+                    continue;
+                }
+                if self.u64_sized_operand(operand) {
+                    let value = self.fast_chain_operand(operand, &values)?;
+                    let upper_half = self
+                        .builder
+                        .ins()
+                        .icmp_imm_s(IntCC::SignedLessThan, value, 0);
+                    overflow = Some(match overflow {
+                        None => upper_half,
+                        Some(previous) => self.builder.ins().bor(previous, upper_half),
+                    });
+                }
+            }
             let (result, step_overflow) = match step {
                 FastStep::Add { lhs, rhs, .. } => {
                     let a = self.fast_chain_operand(lhs, &values)?;
@@ -781,14 +817,10 @@ impl FunctionLower<'_, '_> {
                             && conversion.params.is_empty()
                             && conversion.struct_defaults.is_empty()
                             && conversion.target_ty == call.return_ty
-                            && is_signed_wide(resolve(
-                                self.state.input.types,
-                                conversion.target_ty.semantic_id(),
-                            ))
-                            && is_trapping_i64(resolve(
-                                self.state.input.types,
-                                conversion.source_ty.semantic_id(),
-                            )) =>
+                            && exact_i64_widening(
+                                resolve(self.state.input.types, conversion.source_ty.semantic_id()),
+                                resolve(self.state.input.types, conversion.target_ty.semantic_id()),
+                            ) =>
                     {
                         let [operand] = call.args.as_slice() else {
                             return None;
@@ -821,8 +853,8 @@ impl FunctionLower<'_, '_> {
         Some(step)
     }
 
-    /// Prove statically that a leaf operand evaluates to an exact signed `I64`
-    /// carrier without traps, memory loads, or unsigned 64-bit bit patterns.
+    /// Prove statically that a leaf operand reads an `I64` carrier without traps or
+    /// memory loads. The upper half of a trapping u64 is guarded during emission.
     fn leaf_is_signed_i64(&self, operand: &MirOperand) -> bool {
         match operand {
             MirOperand::Constant(MirConstant::Int(_)) => true,
@@ -847,9 +879,8 @@ impl FunctionLower<'_, '_> {
             return false;
         };
         if self.u64_word_operand(operand)
-            || self.u64_sized_operand(operand)
             || self.u64_saturating_operand(operand)
-            || self.pattern_param_operand(operand)
+            || (self.pattern_param_operand(operand) && !self.u64_sized_operand(operand))
         {
             return false;
         }

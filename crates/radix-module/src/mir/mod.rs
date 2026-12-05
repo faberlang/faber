@@ -70,6 +70,9 @@ mod fmir_target_delegation_test;
 #[cfg(test)]
 #[path = "float_literal_receiver_test.rs"]
 mod float_literal_receiver_test;
+#[cfg(all(test, feature = "mir-clif"))]
+#[path = "fused_widening_test.rs"]
+mod fused_widening_test;
 #[cfg(test)]
 #[path = "integer_literal_method_test.rs"]
 mod integer_literal_method_test;
