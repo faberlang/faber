@@ -696,6 +696,10 @@ fn dynamic_divisor_fuses_and_floors() {
         (MirBinOp::Div, -15, 7, -3),
         (MirBinOp::Mod, -15, 7, 6),
         (MirBinOp::Div, i64::MIN, 1, i64::MIN),
+        (MirBinOp::Div, 15, -1, -15),
+        (MirBinOp::Div, -15, -1, 15),
+        (MirBinOp::Mod, i64::MIN, -1, 0),
+        (MirBinOp::Mod, 15, -1, 0),
         (MirBinOp::Mod, i64::MIN, 7, 6),
     ] {
         let result_ty = if op == MirBinOp::Div { wide } else { int };

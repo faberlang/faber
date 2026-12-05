@@ -11,7 +11,7 @@
 //! instructions (`sadd_overflow`, `ssub_overflow`, `smul_overflow`, arithmetic
 //! right shift and mask for positive power-of-two `/` and `%`, and signed
 //! division with floor correction for constant or dynamic divisors) on the hot path.
-//! Zero and minus-one divisors replay the original MIR on the cold path.
+//! Zero divisors and signed division overflow replay the original MIR on the cold path.
 //! If any operation overflows `i64`, control branches to a cold block that replays
 //! the exact original MIR statements so both recoverable intermediates (such as
 //! `(i64::MAX + 1) - 1`) and exact arithmetic/store trap diagnostics remain
@@ -374,9 +374,11 @@ impl FunctionLower<'_, '_> {
                     // when an earlier overflow produced a bogus divisor.
                     let zero = self.builder.ins().icmp_imm_s(IntCC::Equal, divisor, 0);
                     let minus_one = self.builder.ins().icmp_imm_s(IntCC::Equal, divisor, -1);
-                    let invalid = self.builder.ins().bor(zero, minus_one);
+                    let min = self.builder.ins().icmp_imm_s(IntCC::Equal, a, i64::MIN);
+                    let signed_overflow = self.builder.ins().band(minus_one, min);
+                    let unsafe_division = self.builder.ins().bor(zero, signed_overflow);
                     let one = self.builder.ins().iconst(types::I64, 1);
-                    let b = self.builder.ins().select(invalid, one, divisor);
+                    let b = self.builder.ins().select(unsafe_division, one, divisor);
                     let rest = self.builder.ins().srem(a, b);
                     let nonzero = self.builder.ins().icmp_imm_s(IntCC::NotEqual, rest, 0);
                     let signs = self.builder.ins().bxor(rest, b);
@@ -393,7 +395,12 @@ impl FunctionLower<'_, '_> {
                         let adjust = self.builder.ins().uextend(types::I64, adjust);
                         self.builder.ins().isub(quotient, adjust)
                     };
-                    (result, Some(invalid))
+                    // MIN % -1 is exactly zero; substituting 1 is safe for
+                    // remainder, but MIN / -1 must replay the wide chain.
+                    (
+                        result,
+                        Some(if *remainder { zero } else { unsafe_division }),
+                    )
                 }
                 FastStep::Neg { operand, .. } => {
                     let a = self.fast_chain_operand(operand, &values)?;
