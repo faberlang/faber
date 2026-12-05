@@ -66,7 +66,168 @@ pub(super) enum AxisReduction {
     Expanded,
 }
 
+/// Validated axis selection for one axis-marked reduction probe.
+///
+/// Every field is derived only after every axis and mean refusal has passed, so the caller never
+/// holds a partly validated axis list. `axes` keeps argument order for extent multiplication and
+/// presentation; `kept` is derived from it in source-axis order by the caller.
+struct AxisPlan {
+    /// Distinct in-range axes in argument order.
+    axes: Vec<usize>,
+    /// The same axes as `u32` for the presentation witnesses.
+    axes_u32: Vec<u32>,
+    /// Literal product of the removed extents for a static `mean`.
+    divisor: Option<u64>,
+    /// Whether a `mean` divides by a counted grouped element count instead.
+    dynamic_mean: bool,
+    /// Float element an integer `mean` converts to after the exact integer sum.
+    mean_float_element: Option<TypeId>,
+}
+
 impl TypeChecker<'_> {
+    /// Validate the axis arguments of one axis-marked reduction and derive its plan.
+    ///
+    /// `dims` are the source tensor's dimensions, so axes are numbered in the source shape, not
+    /// the progressively reduced one. Every refusal appends its diagnostic and returns `None`;
+    /// the caller then refuses without rewriting the receiver. Nothing here mutates the checker
+    /// except diagnostics.
+    fn validate_axis_reduction(
+        &mut self,
+        op: HirReductionOp,
+        mean: bool,
+        element: TypeId,
+        dims: &[IndexId],
+        args: &[HirCallArg],
+        span: Span,
+    ) -> Option<AxisPlan> {
+        let rank = dims.len();
+        // Axes are numbered in the source tensor, not the progressively reduced shape.
+        // Retain argument order for extent multiplication and presentation; the kept-coordinate
+        // list below is independently built in source-axis order.
+        let mut axes: Vec<usize> = Vec::with_capacity(args.len());
+        for arg in args.iter() {
+            // A named compile-time integer binding (an immutable `const int`
+            // local or a module constant) is a constant axis; a run-time
+            // variable has no recorded value and stays refused.
+            let Some(position) =
+                super::integer_range::const_int_value_resolved(&arg.expr, &self.const_int_values)
+            else {
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    radix_diagnostics::DiagnosticId::AxisReductionNotConstant,
+                    arg.span,
+                );
+                return None;
+            };
+            if !(0..rank as i128).contains(&position) {
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    radix_diagnostics::DiagnosticId::AxisReductionOutOfRange,
+                    arg.span,
+                );
+                return None;
+            }
+            let Ok(index) = usize::try_from(position) else {
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    radix_diagnostics::DiagnosticId::AxisReductionOutOfRange,
+                    arg.span,
+                );
+                return None;
+            };
+            if axes.contains(&index) {
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    radix_diagnostics::DiagnosticId::AxisReductionRepeated,
+                    arg.span,
+                );
+                return None;
+            }
+            axes.push(index);
+        }
+        // Removing every axis would leave a rank-zero result; the closed
+        // family covers rank 2 to 8, not the scalar collapse.
+        if axes.len() >= rank {
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::AxisReductionRankUnsupported,
+                span,
+            );
+            return None;
+        }
+        if matches!(op, HirReductionOp::ArgMax | HirReductionOp::ArgMin) && axes.len() != 1 {
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::AxisReductionRankUnsupported,
+                span,
+            );
+            return None;
+        }
+        let Some(axes_u32) = axes
+            .iter()
+            .copied()
+            .map(u32::try_from)
+            .collect::<Result<Vec<_>, _>>()
+            .ok()
+        else {
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::AxisReductionRankUnsupported,
+                span,
+            );
+            return None;
+        };
+        let mut divisor = None;
+        let mut dynamic_mean = false;
+        // An integer-element `mean` converts after the exact integer sum; a
+        // float element keeps its own type.
+        let mut mean_float_element = None;
+        if mean {
+            if self.is_integer(element) {
+                mean_float_element = Some(self.types.primitive(Primitive::Float));
+            } else if !self.is_float(element) {
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    radix_diagnostics::DiagnosticId::AxisReductionMeanRequiresFloat,
+                    span,
+                );
+                return None;
+            }
+            if axes
+                .iter()
+                .all(|&axis| matches!(self.types.get_index(dims[axis]), IndexExpr::Literal(_)))
+            {
+                let product = axes.iter().try_fold(1_u64, |product, &axis| {
+                    let IndexExpr::Literal(count) = self.types.get_index(dims[axis]) else {
+                        return None;
+                    };
+                    product.checked_mul(*count)
+                });
+                let Some(product) = product else {
+                    self.error_id(
+                        SemanticErrorKind::TypeMismatch,
+                        radix_diagnostics::DiagnosticId::AxisReductionExtentUnknown,
+                        span,
+                    );
+                    return None;
+                };
+                divisor = Some(product);
+            } else {
+                // Runtime dimensions need not be materialized as scalar HIR values. A
+                // grouped count over the same coordinates supplies each bucket's exact
+                // element count, including when the receiver's shape comes from a caller.
+                dynamic_mean = true;
+            }
+        }
+        Some(AxisPlan {
+            axes,
+            axes_u32,
+            divisor,
+            dynamic_mean,
+            mean_float_element,
+        })
+    }
+
     /// Normalize axis-marked tensor sum/mean calls before ordinary expression checking.
     ///
     /// Recognizes a method call with no type arguments or conversion and a nonempty list of
@@ -188,124 +349,16 @@ impl TypeChecker<'_> {
             );
             return AxisReduction::Refused;
         };
-        // Axes are numbered in the source tensor, not the progressively reduced shape.
-        // Retain argument order for extent multiplication and presentation; the kept-coordinate
-        // list below is independently built in source-axis order.
-        let mut axes: Vec<usize> = Vec::with_capacity(args.len());
-        for arg in args.iter() {
-            // A named compile-time integer binding (an immutable `const int`
-            // local or a module constant) is a constant axis; a run-time
-            // variable has no recorded value and stays refused.
-            let Some(position) =
-                super::integer_range::const_int_value_resolved(&arg.expr, &self.const_int_values)
-            else {
-                self.error_id(
-                    SemanticErrorKind::TypeMismatch,
-                    radix_diagnostics::DiagnosticId::AxisReductionNotConstant,
-                    arg.span,
-                );
-                return AxisReduction::Refused;
-            };
-            if !(0..rank as i128).contains(&position) {
-                self.error_id(
-                    SemanticErrorKind::TypeMismatch,
-                    radix_diagnostics::DiagnosticId::AxisReductionOutOfRange,
-                    arg.span,
-                );
-                return AxisReduction::Refused;
-            }
-            let Ok(index) = usize::try_from(position) else {
-                self.error_id(
-                    SemanticErrorKind::TypeMismatch,
-                    radix_diagnostics::DiagnosticId::AxisReductionOutOfRange,
-                    arg.span,
-                );
-                return AxisReduction::Refused;
-            };
-            if axes.contains(&index) {
-                self.error_id(
-                    SemanticErrorKind::TypeMismatch,
-                    radix_diagnostics::DiagnosticId::AxisReductionRepeated,
-                    arg.span,
-                );
-                return AxisReduction::Refused;
-            }
-            axes.push(index);
-        }
-        // Removing every axis would leave a rank-zero result; the closed
-        // family covers rank 2 to 8, not the scalar collapse.
-        if axes.len() >= rank {
-            self.error_id(
-                SemanticErrorKind::TypeMismatch,
-                radix_diagnostics::DiagnosticId::AxisReductionRankUnsupported,
-                span,
-            );
-            return AxisReduction::Refused;
-        }
-        if matches!(op, HirReductionOp::ArgMax | HirReductionOp::ArgMin) && axes.len() != 1 {
-            self.error_id(
-                SemanticErrorKind::TypeMismatch,
-                radix_diagnostics::DiagnosticId::AxisReductionRankUnsupported,
-                span,
-            );
-            return AxisReduction::Refused;
-        }
-        let Some(axes_u32) = axes
-            .iter()
-            .copied()
-            .map(u32::try_from)
-            .collect::<Result<Vec<_>, _>>()
-            .ok()
-        else {
-            self.error_id(
-                SemanticErrorKind::TypeMismatch,
-                radix_diagnostics::DiagnosticId::AxisReductionRankUnsupported,
-                span,
-            );
+        let Some(plan) = self.validate_axis_reduction(op, mean, element, &dims, args, span) else {
             return AxisReduction::Refused;
         };
-        let mut divisor = None;
-        let mut dynamic_mean = false;
-        // An integer-element `mean` converts after the exact integer sum; a
-        // float element keeps its own type.
-        let mut mean_float_element = None;
-        if mean {
-            if self.is_integer(element) {
-                mean_float_element = Some(self.types.primitive(Primitive::Float));
-            } else if !self.is_float(element) {
-                self.error_id(
-                    SemanticErrorKind::TypeMismatch,
-                    radix_diagnostics::DiagnosticId::AxisReductionMeanRequiresFloat,
-                    span,
-                );
-                return AxisReduction::Refused;
-            }
-            if axes
-                .iter()
-                .all(|&axis| matches!(self.types.get_index(dims[axis]), IndexExpr::Literal(_)))
-            {
-                let product = axes.iter().try_fold(1_u64, |product, &axis| {
-                    let IndexExpr::Literal(count) = self.types.get_index(dims[axis]) else {
-                        return None;
-                    };
-                    product.checked_mul(*count)
-                });
-                let Some(product) = product else {
-                    self.error_id(
-                        SemanticErrorKind::TypeMismatch,
-                        radix_diagnostics::DiagnosticId::AxisReductionExtentUnknown,
-                        span,
-                    );
-                    return AxisReduction::Refused;
-                };
-                divisor = Some(product);
-            } else {
-                // Runtime dimensions need not be materialized as scalar HIR values. A
-                // grouped count over the same coordinates supplies each bucket's exact
-                // element count, including when the receiver's shape comes from a caller.
-                dynamic_mean = true;
-            }
-        }
+        let AxisPlan {
+            axes,
+            axes_u32,
+            divisor,
+            dynamic_mean,
+            mean_float_element,
+        } = plan;
         let kept: Vec<usize> = (0..rank).filter(|index| !axes.contains(index)).collect();
         // A rank-one result keeps its ordered tuple spelling. A bare dimension is
         // also a whole-shape size parameter (`size Shape` in `tensor<T, Shape>`),
@@ -1159,7 +1212,6 @@ pub(super) fn check_reduction_expr(
             span,
         );
     }
-    let boolean = checker.types.primitive(Primitive::Bool);
     let converted = prelude_binder_defs(prelude);
     let term_ty = if let (Some(binding), Some(body)) = (binding, body) {
         if prelude.is_empty() {
@@ -1229,42 +1281,16 @@ pub(super) fn check_reduction_expr(
             span,
         );
     }
-    let bool_op = matches!(
+    check_reduction_term_type(checker, op, term_ty, body_missing, span);
+    let result = reduction_result_type(
+        checker,
         op,
-        HirReductionOp::All | HirReductionOp::Any | HirReductionOp::Count | HirReductionOp::First
+        element,
+        term_ty,
+        rank,
+        grouped,
+        grouped_arg_axis,
     );
-    // A missing `first` body is already refused by name; its element is not a
-    // predicate, so the term law below would only repeat that error.
-    if bool_op {
-        if term_ty != boolean && !(op == HirReductionOp::First && body_missing) {
-            checker.error_id(
-                SemanticErrorKind::TypeMismatch,
-                radix_diagnostics::DiagnosticId::ReductionTermTypeNotBool,
-                span,
-            );
-        }
-    } else if !is_numeric_scalar(checker.types, term_ty) {
-        checker.error_id(
-            SemanticErrorKind::TypeMismatch,
-            radix_diagnostics::DiagnosticId::ReductionTermTypeNotScalar,
-            span,
-        );
-    }
-    let result = match op {
-        HirReductionOp::All | HirReductionOp::Any => boolean,
-        // `argmax`/`argmin` name a position: one coordinate per axis over a
-        // rank-N source, a single integer over a flat one.
-        HirReductionOp::ArgMax | HirReductionOp::ArgMin
-            if rank > 1 && (!grouped || grouped_arg_axis.is_none()) =>
-        {
-            checker.types.tuple(vec![integer; rank])
-        }
-        HirReductionOp::Count | HirReductionOp::ArgMax | HirReductionOp::ArgMin => integer,
-        HirReductionOp::Sum | HirReductionOp::Product => checker.sum_result_type(term_ty),
-        // The selected element, not the predicate term; always optional.
-        HirReductionOp::First => element,
-        _ => term_ty,
-    };
     let extremum = matches!(
         op,
         HirReductionOp::Max | HirReductionOp::Min | HirReductionOp::ArgMax | HirReductionOp::ArgMin
@@ -1316,27 +1342,14 @@ pub(super) fn check_reduction_expr(
             // the read-only table lowering reads. A max/min with no empty-bucket
             // fill has per-bucket optional cells: a bucket no element reached is
             // none (ruling 2026-11-16).
-            let cell = if extremum && identity_absent {
-                // A bucket no element reached has no extremum: the cells are optional, and a
-                // destination whose cells cannot be none needs `coalesce each`.
-                if let Some((expected_cell, _)) = expected_group {
-                    let expected_cell = checker.resolve_inferred_type(expected_cell);
-                    if !matches!(
-                        checker.types.get(expected_cell),
-                        Type::Option(_) | Type::Union(_) | Type::Infer(_)
-                    ) && expected_cell != checker.error_type
-                    {
-                        checker.error_id(
-                            SemanticErrorKind::TypeMismatch,
-                            radix_diagnostics::DiagnosticId::ReductionGroupCellsMayBeEmpty,
-                            span,
-                        );
-                    }
-                }
-                checker.types.option(result)
-            } else {
-                result
-            };
+            let cell = grouped_result_cell(
+                checker,
+                result,
+                extremum,
+                identity_absent,
+                expected_group,
+                span,
+            );
             checker.types.array(cell);
             return checker.types.tensor_with_shape(cell, shape);
         }
@@ -1345,6 +1358,108 @@ pub(super) fn check_reduction_expr(
         return checker.error_type;
     }
     result
+}
+
+/// Refuse a term whose type the operator cannot consume.
+///
+/// Boolean terms serve all/any/count/first; every other operator needs a plain numeric scalar.
+/// A missing `first` body is already refused by name, so its element is not re-diagnosed as a
+/// non-predicate. Emits at most one diagnostic.
+fn check_reduction_term_type(
+    checker: &mut TypeChecker<'_>,
+    op: HirReductionOp,
+    term_ty: TypeId,
+    body_missing: bool,
+    span: Span,
+) {
+    let bool_op = matches!(
+        op,
+        HirReductionOp::All | HirReductionOp::Any | HirReductionOp::Count | HirReductionOp::First
+    );
+    let boolean = checker.types.primitive(Primitive::Bool);
+    if bool_op {
+        if term_ty != boolean && !(op == HirReductionOp::First && body_missing) {
+            checker.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::ReductionTermTypeNotBool,
+                span,
+            );
+        }
+    } else if !is_numeric_scalar(checker.types, term_ty) {
+        checker.error_id(
+            SemanticErrorKind::TypeMismatch,
+            radix_diagnostics::DiagnosticId::ReductionTermTypeNotScalar,
+            span,
+        );
+    }
+}
+
+/// Ungrouped result type for one reduction operator, before nullability and bucket shaping.
+///
+/// All/any return `bivalens`; argmax/argmin name a position (one coordinate per axis over a
+/// rank-N source, a single integer over a flat one); count returns the coordinate integer;
+/// sum/product use `sum_result_type`; first selects the source element, not its predicate
+/// term. Pure apart from interning the coordinate tuple.
+fn reduction_result_type(
+    checker: &mut TypeChecker<'_>,
+    op: HirReductionOp,
+    element: TypeId,
+    term_ty: TypeId,
+    rank: usize,
+    grouped: bool,
+    grouped_arg_axis: Option<usize>,
+) -> TypeId {
+    let boolean = checker.types.primitive(Primitive::Bool);
+    let integer = if checker.body.posture.is_nucleum_entry() {
+        checker.width_type(radix_types::NumericWidth::I32)
+    } else {
+        checker.number_type()
+    };
+    match op {
+        HirReductionOp::All | HirReductionOp::Any => boolean,
+        HirReductionOp::ArgMax | HirReductionOp::ArgMin
+            if rank > 1 && (!grouped || grouped_arg_axis.is_none()) =>
+        {
+            checker.types.tuple(vec![integer; rank])
+        }
+        HirReductionOp::Count | HirReductionOp::ArgMax | HirReductionOp::ArgMin => integer,
+        HirReductionOp::Sum | HirReductionOp::Product => checker.sum_result_type(term_ty),
+        HirReductionOp::First => element,
+        _ => term_ty,
+    }
+}
+
+/// Element type of one grouped bucket: optional cells when a max/min bucket may stay empty.
+///
+/// A bucket no element reached has no extremum, so its cells are `none`; a destination whose
+/// cells cannot be none needs `coalesce each` (ruling 2026-11-16). Every other grouped result
+/// keeps its element unchanged. Pure apart from diagnostics and type interning.
+fn grouped_result_cell(
+    checker: &mut TypeChecker<'_>,
+    result: TypeId,
+    extremum: bool,
+    identity_absent: bool,
+    expected_group: Option<(TypeId, IndexId)>,
+    span: Span,
+) -> TypeId {
+    if !extremum || !identity_absent {
+        return result;
+    }
+    if let Some((expected_cell, _)) = expected_group {
+        let expected_cell = checker.resolve_inferred_type(expected_cell);
+        if !matches!(
+            checker.types.get(expected_cell),
+            Type::Option(_) | Type::Union(_) | Type::Infer(_)
+        ) && expected_cell != checker.error_type
+        {
+            checker.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::ReductionGroupCellsMayBeEmpty,
+                span,
+            );
+        }
+    }
+    checker.types.option(result)
 }
 
 /// Check an authored reduction prelude in the caller's current scope.
@@ -1964,32 +2079,175 @@ pub(crate) fn is_numeric_scalar(types: &TypeTable, ty: TypeId) -> bool {
 /// The set grows across lexical blocks because definition IDs are unique within the analysis.
 /// This walk counts syntax, including nested branches; it does not prove a return on every path.
 struct ReductionBodyState {
-    /// Coordinates, lane and element binders, plus encountered local declarations.
-    /// Writes through other root definitions diagnose `captured_mut_host`. This set does not
-    /// add match or nested-loop binders merely because they occur in a nested construct.
-    own_ids: FxHashSet<DefId>,
-    /// Visited ordinary `redde` statements, whether valued or not; lane exits do not count.
-    redde_count: usize,
-    /// Visited ordinary `redde` statements with a value; must equal one along with the total.
-    valued_redde: usize,
+    machine: TermBodyMachine<DefId>,
+}
+
+/// Pure term-body frame. Loop children inherit all visibility and accumulated returns;
+/// on exit their accumulated facts survive, but loop depth returns to the parent depth.
+/// Roots are write-eligible definitions, not ownership in the language sense: the initial
+/// coordinates and binder and each visited local are adopted, including before its initializer.
+/// Match and loop binders are not adopted merely by appearing in those constructs.
+#[derive(Clone, Debug)]
+pub(super) struct TermBodyMachine<H: Eq + std::hash::Hash> {
+    roots: FxHashSet<H>,
+    returns: TermReturnProgress,
     map_term: bool,
     loop_depth: usize,
+}
+
+impl<H: Copy + Eq + std::hash::Hash> TermBodyMachine<H> {
+    pub(super) fn new(roots: impl IntoIterator<Item = H>, map_term: bool) -> Self {
+        Self {
+            roots: roots.into_iter().collect(),
+            returns: TermReturnProgress::START,
+            map_term,
+            loop_depth: 0,
+        }
+    }
+
+    pub(super) fn enter_loop(&self) -> Self {
+        Self {
+            roots: self.roots.clone(),
+            returns: self.returns,
+            map_term: self.map_term,
+            loop_depth: self.loop_depth + 1,
+        }
+    }
+
+    pub(super) fn finish_loop(&self, child: Self) -> Self {
+        debug_assert_eq!(child.loop_depth, self.loop_depth + 1);
+        debug_assert_eq!(child.map_term, self.map_term);
+        Self {
+            roots: child.roots,
+            returns: child.returns,
+            map_term: self.map_term,
+            loop_depth: self.loop_depth,
+        }
+    }
+
+    pub(super) fn adopt(&self, root: H) -> Self {
+        let mut roots = self.roots.clone();
+        roots.insert(root);
+        Self {
+            roots,
+            returns: self.returns,
+            map_term: self.map_term,
+            loop_depth: self.loop_depth,
+        }
+    }
+    pub(super) fn admits_write(&self, root: H) -> bool {
+        self.roots.contains(&root)
+    }
+    pub(super) fn observe_return(&self, valued: bool) -> Self {
+        Self {
+            roots: self.roots.clone(),
+            returns: self.returns.observe(valued),
+            map_term: self.map_term,
+            loop_depth: self.loop_depth,
+        }
+    }
+    pub(super) fn permits_break(&self) -> bool {
+        self.map_term && self.loop_depth > 0
+    }
+    pub(super) fn visits_nested_heads(&self) -> bool {
+        self.map_term
+    }
+    pub(super) fn returns(&self) -> TermReturnProgress {
+        self.returns
+    }
+}
+
+struct TermReductionHead<'a> {
+    source: &'a HirExpression,
+    lockstep: &'a [radix_hir::HirReductionLockstep],
+    group: Option<&'a HirExpression>,
+    filter: Option<&'a HirExpression>,
+    identity: Option<&'a HirExpression>,
+    prelude: &'a [HirStatement],
+}
+
+/// Progress of the term-body single-return law across one already-typechecked body.
+///
+/// The law needs exactly one ordinary `redde`, and that one must carry a value. Two free
+/// counters can disagree in states the law has no name for, so the visited returns collapse
+/// into this one value: each transition consumes the old progress and returns the new one, and
+/// reaching `Repeated` is permanent. `Repeated { valued }` records whether any repeated return
+/// carried a value, which keeps the value-carrying fact from being lost when a later bare
+/// `redde filum` is visited.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TermReturnProgress {
+    /// No ordinary `redde` visited yet.
+    None,
+    /// Exactly one ordinary `redde` visited, and it carried a value.
+    SingleValued,
+    /// Exactly one ordinary `redde` visited, and it carried no value.
+    SingleBare,
+    /// More than one ordinary `redde` visited; `valued` is true when any carried a value.
+    Repeated { valued: bool },
+}
+
+impl TermReturnProgress {
+    /// Progress before any statement of the body is visited.
+    pub(super) const START: Self = Self::None;
+
+    /// Record one visited ordinary `redde`; `valued` is false for `redde filum`.
+    ///
+    /// Pure: the old progress is consumed and no field is assigned in place.
+    pub(super) fn observe(self, valued: bool) -> Self {
+        match (self, valued) {
+            (Self::None, true) => Self::SingleValued,
+            (Self::None, false) => Self::SingleBare,
+            (Self::SingleValued, _) => Self::Repeated { valued: true },
+            (Self::SingleBare, valued) => Self::Repeated { valued },
+            (Self::Repeated { valued: true }, _) => Self::Repeated { valued: true },
+            (Self::Repeated { valued: false }, valued) => Self::Repeated { valued },
+        }
+    }
+
+    /// Whether the body has satisfied the exactly-one-valued-`redde` law.
+    pub(super) fn satisfies_single_valued_return(self) -> bool {
+        match self {
+            Self::None | Self::SingleBare | Self::Repeated { .. } => false,
+            Self::SingleValued => true,
+        }
+    }
 }
 
 /// Structural exit checks for a source-shaped carried walk. Kept separate from
 /// term-body effects: a carried body can have zero or several valued returns.
 /// Nested carried reductions own their exits; closures own their returns but
 /// cannot stop the surrounding reduction.
+/// Closure nesting has two observable states: a closure is never the carried body.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CarriedScope {
+    Body,
+    Closure,
+}
+
+impl CarriedScope {
+    pub(super) fn enter_closure(self) -> Self {
+        match self {
+            Self::Body | Self::Closure => Self::Closure,
+        }
+    }
+    pub(super) fn is_body(self) -> bool {
+        match self {
+            Self::Body => true,
+            Self::Closure => false,
+        }
+    }
+}
+
 struct CarriedBodyState<'a, 'b> {
     checker: &'a mut TypeChecker<'b>,
-    closure_depth: usize,
+    scope: CarriedScope,
 }
 
 fn check_carried_body_laws(checker: &mut TypeChecker<'_>, walk: &HirExpression) {
     use radix_hir::visit::HirVisitor;
     CarriedBodyState {
         checker,
-        closure_depth: 0,
+        scope: CarriedScope::Body,
     }
     .visit_expr(walk);
 }
@@ -1997,13 +2255,13 @@ fn check_carried_body_laws(checker: &mut TypeChecker<'_>, walk: &HirExpression) 
 impl radix_hir::visit::HirVisitor for CarriedBodyState<'_, '_> {
     fn visit_stmt(&mut self, stmt: &HirStatement) {
         let issue = match &stmt.kind {
-            HirStatementKind::Break if self.closure_depth == 0 => {
+            HirStatementKind::Break if self.scope.is_body() => {
                 Some(radix_diagnostics::DiagnosticId::ReductionBodyForbidsBreak)
             }
-            HirStatementKind::Return(None) if self.closure_depth == 0 => {
+            HirStatementKind::Return(None) if self.scope.is_body() => {
                 Some(radix_diagnostics::DiagnosticId::ReductionCarryBareReturn)
             }
-            HirStatementKind::UnsupportedReduceStop if self.closure_depth > 0 => {
+            HirStatementKind::UnsupportedReduceStop if !self.scope.is_body() => {
                 Some(radix_diagnostics::DiagnosticId::ReductionStopInClosure)
             }
             _ => None,
@@ -2023,13 +2281,15 @@ impl radix_hir::visit::HirVisitor for CarriedBodyState<'_, '_> {
                 return;
             }
             HirExpressionKind::Closure(..) => {
-                self.closure_depth += 1;
-                radix_hir::visit::walk_expr(self, expr);
-                self.closure_depth -= 1;
+                let mut child = CarriedBodyState {
+                    checker: self.checker,
+                    scope: self.scope.enter_closure(),
+                };
+                radix_hir::visit::walk_expr(&mut child, expr);
                 return;
             }
             HirExpressionKind::LegacySuspend(_) | HirExpressionKind::Yield(_)
-                if self.closure_depth == 0 =>
+                if self.scope.is_body() =>
             {
                 self.checker.error_id(
                     SemanticErrorKind::TypeMismatch,
@@ -2038,7 +2298,7 @@ impl radix_hir::visit::HirVisitor for CarriedBodyState<'_, '_> {
                 );
             }
             HirExpressionKind::Trap(_) | HirExpressionKind::CallDefault { .. }
-                if self.closure_depth == 0 =>
+                if self.scope.is_body() =>
             {
                 self.checker.error_id(
                     SemanticErrorKind::TypeMismatch,
@@ -2052,7 +2312,7 @@ impl radix_hir::visit::HirVisitor for CarriedBodyState<'_, '_> {
     }
 
     fn visit_cape(&mut self, cape: &HirCatch) {
-        if self.closure_depth == 0 {
+        if self.scope.is_body() {
             self.checker.error_id(
                 SemanticErrorKind::TypeMismatch,
                 radix_diagnostics::DiagnosticId::ReductionBodyForbidsCatch,
@@ -2189,24 +2449,27 @@ fn check_term_body_laws(
     map_term: bool,
 ) {
     let mut state = ReductionBodyState {
-        own_ids: coordinates
-            .iter()
-            .map(|(def_id, _)| *def_id)
-            .chain(std::iter::once(binding.0))
-            .collect(),
-        redde_count: 0,
-        valued_redde: 0,
-        map_term,
-        loop_depth: 0,
+        machine: TermBodyMachine::new(
+            coordinates
+                .iter()
+                .map(|(def_id, _)| *def_id)
+                .chain(std::iter::once(binding.0)),
+            map_term,
+        ),
     };
     state.walk_block(checker, body);
-    if state.redde_count != 1 || state.valued_redde != 1 {
+    if !state.machine.returns().satisfies_single_valued_return() {
         checker.error_id(
             SemanticErrorKind::TypeMismatch,
             radix_diagnostics::DiagnosticId::ReductionBodyRequiresSingleReturn,
             body.span,
         );
     }
+}
+
+/// The last carried head owns its leaf; zero follows the existing single-head rule.
+pub(super) fn next_carried_head(levels: usize) -> Option<usize> {
+    if levels > 1 { Some(levels - 1) } else { None }
 }
 
 impl ReductionBodyState {
@@ -2273,24 +2536,26 @@ impl ReductionBodyState {
                 return;
             }
         };
-        if levels > 1 {
+        if let Some(next_level) = next_carried_head(levels) {
             for stmt in &body.statements {
                 if let HirStatementKind::Expr(inner) = &stmt.kind {
-                    self.walk_carried_head(checker, inner, levels - 1);
+                    self.walk_carried_head(checker, inner, next_level);
                 } else {
                     self.walk_stmt(checker, stmt);
                 }
             }
             if let Some(inner) = &body.expr {
-                self.walk_carried_head(checker, inner, levels - 1);
+                self.walk_carried_head(checker, inner, next_level);
             }
         }
     }
 
     fn walk_loop_block(&mut self, checker: &mut TypeChecker<'_>, block: &HirBlock) {
-        self.loop_depth += 1;
-        self.walk_block(checker, block);
-        self.loop_depth -= 1;
+        let mut child = Self {
+            machine: self.machine.enter_loop(),
+        };
+        child.walk_block(checker, block);
+        self.machine = self.machine.finish_loop(child.machine);
     }
 
     /// Walk a block's statements and trailing expression.
@@ -2308,15 +2573,14 @@ impl ReductionBodyState {
     fn walk_stmt(&mut self, checker: &mut TypeChecker<'_>, stmt: &HirStatement) {
         match &stmt.kind {
             HirStatementKind::Local(local) => {
-                self.own_ids.insert(local.def_id);
+                self.machine = self.machine.adopt(local.def_id);
                 if let Some(init) = &local.init {
                     self.walk_expr(checker, init);
                 }
             }
             HirStatementKind::Return(value) => {
-                self.redde_count += 1;
+                self.machine = self.machine.observe_return(value.is_some());
                 if let Some(value) = value {
-                    self.valued_redde += 1;
                     self.walk_expr(checker, value);
                 }
             }
@@ -2330,7 +2594,7 @@ impl ReductionBodyState {
             HirStatementKind::ReduceNext(value) => self.walk_expr(checker, value),
             HirStatementKind::ReduceStop | HirStatementKind::UnsupportedReduceStop => {}
             HirStatementKind::Expr(expr) => self.walk_expr(checker, expr),
-            HirStatementKind::Break if self.map_term && self.loop_depth > 0 => {}
+            HirStatementKind::Break if self.machine.permits_break() => {}
             HirStatementKind::Break => checker.error_id(
                 SemanticErrorKind::TypeMismatch,
                 radix_diagnostics::DiagnosticId::ReductionBodyForbidsBreak,
@@ -2397,28 +2661,7 @@ impl ReductionBodyState {
                 self.walk_method_call(checker, receiver, *method, args, expr.span);
             }
             HirExpressionKind::Field(object, _) => self.walk_expr(checker, object),
-            HirExpressionKind::Index(object, index) => {
-                self.walk_expr(checker, object);
-                // `x[[t, k]]` writes its coordinates as an array literal, but a tensor read
-                // allocates nothing: walk the coordinates as the plain values they are.
-                match (&index.kind, is_shaped_read(checker, object)) {
-                    (HirExpressionKind::Array(elements), true) => {
-                        for element in elements {
-                            match element {
-                                HirArrayElement::Expr(inner) => self.walk_expr(checker, inner),
-                                HirArrayElement::Spread(inner) => {
-                                    if !self.map_term {
-                                        effect(checker, inner.span, "host_allocation");
-                                    }
-                                    self.walk_expr(checker, inner);
-                                }
-                                HirArrayElement::Infer(_) => {}
-                            }
-                        }
-                    }
-                    _ => self.walk_expr(checker, index),
-                }
-            }
+            HirExpressionKind::Index(object, index) => self.walk_index(checker, object, index),
             HirExpressionKind::OptionalChain(object, _) | HirExpressionKind::NonNull(object, _) => {
                 effect(checker, expr.span, "unapproved_effect");
                 self.walk_expr(checker, object);
@@ -2434,14 +2677,13 @@ impl ReductionBodyState {
                 then_catch,
                 else_block,
             } => {
-                self.walk_expr(checker, cond);
-                if let Some(catch) = then_catch {
-                    self.walk_cape(checker, catch);
-                }
-                self.walk_block(checker, then_block);
-                if let Some(else_block) = else_block {
-                    self.walk_block(checker, else_block);
-                }
+                self.walk_if(
+                    checker,
+                    cond,
+                    then_block,
+                    then_catch.as_deref(),
+                    else_block.as_ref(),
+                );
             }
             HirExpressionKind::Match {
                 scrutinees, arms, ..
@@ -2464,20 +2706,19 @@ impl ReductionBodyState {
                 self.walk_loop_block(checker, block);
             }
             HirExpressionKind::For {
-                iter: source,
+                iter,
                 guard,
                 filter,
-                body: block,
+                body,
                 ..
             } => {
-                self.walk_expr(checker, source);
-                if let Some(guard) = guard {
-                    self.walk_expr(checker, &guard.cond);
-                }
-                if let Some(filter) = filter {
-                    self.walk_expr(checker, filter);
-                }
-                self.walk_loop_block(checker, block);
+                self.walk_loop_head(
+                    checker,
+                    std::slice::from_ref(iter.as_ref()),
+                    guard.as_ref(),
+                    filter.as_deref(),
+                    body,
+                );
             }
             HirExpressionKind::ForLockstep {
                 sources,
@@ -2486,16 +2727,7 @@ impl ReductionBodyState {
                 body,
                 ..
             } => {
-                for source in sources {
-                    self.walk_expr(checker, source);
-                }
-                if let Some(guard) = guard {
-                    self.walk_expr(checker, &guard.cond);
-                }
-                if let Some(filter) = filter {
-                    self.walk_expr(checker, filter);
-                }
-                self.walk_loop_block(checker, body);
+                self.walk_loop_head(checker, sources, guard.as_ref(), filter.as_deref(), body);
             }
             HirExpressionKind::ForFields {
                 source,
@@ -2533,31 +2765,28 @@ impl ReductionBodyState {
                 identity,
                 prelude,
                 ..
-            } if self.map_term => {
-                for stmt in prelude {
-                    self.walk_stmt(checker, stmt);
-                }
-                self.walk_expr(checker, source);
-                for extra in lockstep {
-                    self.walk_expr(checker, &extra.source);
-                }
-                if let Some(group) = group {
-                    self.walk_expr(checker, group);
-                }
-                if let Some(filter) = filter {
-                    self.walk_expr(checker, filter);
-                }
-                if let Some(identity) = identity {
-                    self.walk_expr(checker, identity);
-                }
+            } if self.machine.visits_nested_heads() => {
+                self.walk_reduction_head(
+                    checker,
+                    TermReductionHead {
+                        source,
+                        lockstep,
+                        group: group.as_deref(),
+                        filter: filter.as_deref(),
+                        identity: identity.as_deref(),
+                        prelude,
+                    },
+                );
             }
-            HirExpressionKind::CarriedReduction { init, walk, .. } if self.map_term => {
+            HirExpressionKind::CarriedReduction { init, walk, .. }
+                if self.machine.visits_nested_heads() =>
+            {
                 self.walk_expr(checker, init);
                 self.walk_carried_head(checker, walk, 1);
             }
             HirExpressionKind::CarriedReduce {
                 init, nest, levels, ..
-            } if self.map_term => {
+            } if self.machine.visits_nested_heads() => {
                 self.walk_expr(checker, init);
                 self.walk_carried_head(checker, nest, *levels);
             }
@@ -2601,7 +2830,7 @@ impl ReductionBodyState {
                 }
             }
             HirExpressionKind::Array(elements) => {
-                if !self.map_term {
+                if !self.machine.map_term {
                     effect(checker, expr.span, "host_allocation");
                 }
                 for element in elements {
@@ -2741,6 +2970,92 @@ impl ReductionBodyState {
         }
     }
 
+    /// Branch conditions, handlers, and both bodies contribute in source order.
+    fn walk_if(
+        &mut self,
+        checker: &mut TypeChecker<'_>,
+        cond: &HirExpression,
+        then_block: &HirBlock,
+        catch: Option<&HirCatch>,
+        else_block: Option<&HirBlock>,
+    ) {
+        self.walk_expr(checker, cond);
+        if let Some(catch) = catch {
+            self.walk_cape(checker, catch);
+        }
+        self.walk_block(checker, then_block);
+        if let Some(block) = else_block {
+            self.walk_block(checker, block);
+        }
+    }
+
+    /// Loop heads stay in the parent frame; only the body enters loop scope.
+    fn walk_loop_head(
+        &mut self,
+        checker: &mut TypeChecker<'_>,
+        sources: &[HirExpression],
+        guard: Option<&radix_hir::HirLoopGuard>,
+        filter: Option<&HirExpression>,
+        body: &HirBlock,
+    ) {
+        for source in sources {
+            self.walk_expr(checker, source);
+        }
+        if let Some(guard) = guard {
+            self.walk_expr(checker, &guard.cond);
+        }
+        if let Some(filter) = filter {
+            self.walk_expr(checker, filter);
+        }
+        self.walk_loop_block(checker, body);
+    }
+
+    /// Nested map reductions visit heads, but their body owns its returns.
+    fn walk_reduction_head(&mut self, checker: &mut TypeChecker<'_>, head: TermReductionHead<'_>) {
+        for stmt in head.prelude {
+            self.walk_stmt(checker, stmt);
+        }
+        self.walk_expr(checker, head.source);
+        for extra in head.lockstep {
+            self.walk_expr(checker, &extra.source);
+        }
+        for expr in [head.group, head.filter, head.identity]
+            .into_iter()
+            .flatten()
+        {
+            self.walk_expr(checker, expr);
+        }
+    }
+
+    /// Visit a shaped read without treating its coordinate tuple as an allocation.
+    fn walk_index(
+        &mut self,
+        checker: &mut TypeChecker<'_>,
+        object: &HirExpression,
+        index: &HirExpression,
+    ) {
+        self.walk_expr(checker, object);
+        // `x[[t, k]]` writes its coordinates as an array literal, but a tensor read
+        // allocates nothing: walk the coordinates as the plain values they are.
+        match (&index.kind, is_shaped_read(checker, object)) {
+            (HirExpressionKind::Array(elements), true) => {
+                for element in elements {
+                    match element {
+                        HirArrayElement::Expr(inner) => self.walk_expr(checker, inner),
+                        HirArrayElement::Spread(inner) => {
+                            if !self.machine.map_term {
+                                effect(checker, inner.span, "host_allocation");
+                            }
+                            self.walk_expr(checker, inner);
+                        }
+                        HirArrayElement::Infer(_) => {}
+                    }
+                }
+            }
+            _ => self.walk_expr(checker, index),
+        }
+    }
+
     /// Assignment-target walk: a path here is a write, so a binding the body
     /// does not own is captured-state mutation; fields and indexes continue
     /// down the place chain, and anything else is an ordinary expression
@@ -2748,7 +3063,7 @@ impl ReductionBodyState {
     fn walk_place(&mut self, checker: &mut TypeChecker<'_>, expr: &HirExpression) {
         match &expr.kind {
             HirExpressionKind::Path(def_id) => {
-                if !self.own_ids.contains(def_id) {
+                if !self.machine.admits_write(*def_id) {
                     effect(checker, expr.span, "captured_mut_host");
                 }
             }
@@ -2797,12 +3112,12 @@ impl ReductionBodyState {
         span: Span,
     ) {
         match &callee.kind {
-            HirExpressionKind::Path(def_id) if !self.map_term => {
+            HirExpressionKind::Path(def_id) if !self.machine.map_term => {
                 Self::classify_callee(checker, *def_id, span)
             }
             HirExpressionKind::Path(_) => {}
             other => {
-                if !self.map_term && !matches!(other, HirExpressionKind::Error) {
+                if !self.machine.map_term && !matches!(other, HirExpressionKind::Error) {
                     effect(checker, span, "dynamic_function");
                 }
                 self.walk_expr(checker, callee);
@@ -2825,7 +3140,7 @@ impl ReductionBodyState {
         args: &[HirCallArg],
         span: Span,
     ) {
-        if self.map_term {
+        if self.machine.map_term {
             // Purity analysis classifies host callables for maps; the device
             // reduction whitelist does not apply to a host field map.
         } else if is_kernel_method(checker, receiver, method) {

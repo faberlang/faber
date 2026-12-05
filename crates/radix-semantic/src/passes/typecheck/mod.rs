@@ -372,6 +372,9 @@ pub mod reduction;
 /// Shape evidence and element bindings for lockstep reductions.
 mod reduction_lockstep;
 #[cfg(test)]
+#[path = "reduction_proof_test.rs"]
+mod reduction_proof_test;
+#[cfg(test)]
 #[path = "reduction_test.rs"]
 mod reduction_test;
 /// Regression coverage for declared contract conformance and nominal relations.

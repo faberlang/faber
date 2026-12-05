@@ -734,3 +734,70 @@ fn optional_range_extremum_store_retains_rust_refusal() {
         result.diagnostics
     );
 }
+
+#[test]
+fn reduction_term_nested_loop_still_forbids_break() {
+    use crate::test_support::assert_rejects_with_id_la;
+    assert_rejects_with_id_la(
+        "incipit { nota reducta via summa usque 1 sit k { dum verum { rumpe } redde k } }",
+        radix_diagnostics::DiagnosticId::ReductionBodyForbidsBreak,
+    );
+}
+
+#[test]
+fn reduction_loop_writes_distinguish_local_and_captured_roots() {
+    use crate::test_support::{assert_accepts_la, assert_rejects_with_id_la};
+    assert_accepts_la(
+        "functio f() → numerus { redde reducta via summa usque 1 sit k { dum falsum { varia numerus x ← 0\n x ← 1 }\n redde k } }",
+    );
+    assert_rejects_with_id_la(
+        "functio f() → numerus { varia numerus x ← 0\n redde reducta via summa usque 1 sit k { dum falsum { x ← 1 }\n redde k } }",
+        radix_diagnostics::DiagnosticId::ReductionBodyEffect,
+    );
+}
+
+#[test]
+fn refused_axis_expansions_do_not_publish_sugar() {
+    let result = crate::test_support::analyze_source_la(
+        r#"
+functio repeated(tensor<f32, [2, 3, 4]> t) → tensor<f32, [2, 4]> {
+    redde t.summa(axis 1, axis 1)
+}
+functio outside(tensor<f32, [2, 3, 4]> t) → tensor<f32, [2, 4]> {
+    redde t.summa(axis 3)
+}
+functio valid(tensor<f32, [2, 3, 4]> t) → tensor<f32, [2, 4]> {
+    redde t.summa(axis 1)
+}
+"#,
+    );
+    for id in [
+        radix_diagnostics::DiagnosticId::AxisReductionRepeated,
+        radix_diagnostics::DiagnosticId::AxisReductionOutOfRange,
+    ] {
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.diagnostic_id == Some(id)),
+            "{id:?}: {:?}",
+            result.diagnostics
+        );
+    }
+    let sugar = &result.presentation.loops.axis_sugar;
+    assert_eq!(
+        sugar.len(),
+        1,
+        "only the valid expansion publishes a witness: {sugar:?}"
+    );
+    assert_eq!(sugar[0].axis, 1);
+}
+
+#[test]
+fn reduction_loop_return_contributes_to_outer_return_count() {
+    use crate::test_support::assert_rejects_with_id_la;
+    assert_rejects_with_id_la(
+        "functio f() → numerus { redde reducta via summa usque 1 sit k { dum falsum { redde k }\n redde k } }",
+        radix_diagnostics::DiagnosticId::ReductionBodyRequiresSingleReturn,
+    );
+}
