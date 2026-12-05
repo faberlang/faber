@@ -57,7 +57,7 @@ class Subprocess {
 @ public
 fn spawn(list<string> args) → Subprocess ⇥ fault.IoFault {
     let int child ← call 'processus:genera' (args) ↦ int
-    return Subprocess { pid = child }
+    return Subprocess { pid ← child }
 }
 
 # =========================================================================

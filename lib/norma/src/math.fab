@@ -508,7 +508,7 @@ fn reduce_half_pi(float a) → AngleReduction {
         f ← -f
     }
 
-    return AngleReduction { quadrant = quadrant ∧ 3, angle = f * 1.5707963267948966 }
+    return AngleReduction { quadrant ← quadrant ∧ 3, angle ← f * 1.5707963267948966 }
 }
 
 # -------------------------------------------------------------------------

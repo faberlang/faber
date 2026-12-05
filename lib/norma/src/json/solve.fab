@@ -42,7 +42,7 @@ fn try_parse(string wire) → json ∪ none {
 }
 
 fn result(value payload, int index) → cursor.ScanResult {
-    return cursor.ScanResult { payload = payload, index = index }
+    return cursor.ScanResult { payload ← payload, index ← index }
 }
 
 fn parse_value(string wire, int start) → cursor.ScanResult ⇥ string {

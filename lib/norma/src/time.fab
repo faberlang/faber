@@ -196,7 +196,7 @@ fn tick(Ticker ticks) → instant<ns> {
 
 @ public
 fn interval(int ms) → Ticker {
-    return Ticker { period_ms = ms }
+    return Ticker { period_ms ← ms }
 }
 
 # =========================================================================

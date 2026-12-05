@@ -150,7 +150,7 @@ fn empty<K, V, via Dir ∈ [asc, desc] = asc>() → SortedMap<K, V, via Dir> {
 # iteration, which is the common ordinata use case.
 @ public
 fn from_map<K, V, via Dir ∈ [asc, desc] = asc>(map<K, V> source_map) → SortedMap<K, V, via Dir> {
-    mut SortedMap<K, V, via Dir> out ← SortedMap { entries = source_map }
+    mut SortedMap<K, V, via Dir> out ← SortedMap { entries ← source_map }
     mut list<K> keys ← source_map.keys()
     keys.sort<via Dir>()
     out.index ← keys

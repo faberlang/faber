@@ -72,7 +72,7 @@ fn sample(int deadline_ms) → Sample ⇥ fault.IoFault {
 fn sample_of(value raw) → Sample {
     do {
         let map<string, value> fields ↤ raw
-        return Sample { stale = fields["stale"] ↦ bool, age_ms = fields["age_ms"] ↦ int, cores = cores_of(fields["cores"]), memory = memory_of(fields["memory"]), procs = procs_of(fields["procs"]) }
+        return Sample { stale ← fields["stale"] ↦ bool, age_ms ← fields["age_ms"] ↦ int, cores ← cores_of(fields["cores"]), memory ← memory_of(fields["memory"]), procs ← procs_of(fields["procs"]) }
     }
     catch err {
         panic "norma:machine.sample: malformed carrier: §"(err)
@@ -90,7 +90,7 @@ fn cores_of(value raw) → list<Core> {
         for from items let item {
             if item is map<string, value> {
                 let map<string, value> row ↤ item
-                out.append(Core { name = row["name"] ↦ string, busy_ns = row["busy_ns"] ↦ int, total_ns = row["total_ns"] ↦ int })
+                out.append(Core { name ← row["name"] ↦ string, busy_ns ← row["busy_ns"] ↦ int, total_ns ← row["total_ns"] ↦ int })
             }
         }
 
@@ -112,7 +112,7 @@ fn procs_of(value raw) → list<Proc> {
         for from items let item {
             if item is map<string, value> {
                 let map<string, value> row ↤ item
-                out.append(Proc { pid = row["pid"] ↦ int, command = row["command"] ↦ string, cpu_ns = row["cpu_ns"] ↦ int, mem_bytes = row["mem_bytes"] ↦ int })
+                out.append(Proc { pid ← row["pid"] ↦ int, command ← row["command"] ↦ string, cpu_ns ← row["cpu_ns"] ↦ int, mem_bytes ← row["mem_bytes"] ↦ int })
             }
         }
 
@@ -126,7 +126,7 @@ fn procs_of(value raw) → list<Proc> {
 fn memory_of(value raw) → Memory {
     do {
         let map<string, value> fields ↤ raw
-        return Memory { used_bytes = fields["used_bytes"] ↦ int, total_bytes = fields["total_bytes"] ↦ int }
+        return Memory { used_bytes ← fields["used_bytes"] ↦ int, total_bytes ← fields["total_bytes"] ↦ int }
     }
     catch err {
         panic "norma:machine.sample: malformed memory carrier: §"(err)

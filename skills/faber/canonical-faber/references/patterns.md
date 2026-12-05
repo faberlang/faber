@@ -35,7 +35,7 @@ Entry shape: `id` heading, bold one-line claim, one metadata line
 | nullable-union | canon-violation | nullability is `T ∪ none`, never an invented suffix |
 | flat-norma-imports | canon-violation | `norma:*` imports are flat English module names |
 | externa-subsidia-library-source | canon-violation | `@ externa` / `@ subsidia` are rejected (`E1451`); library source uses native Faber, `ad` templates, or explicit `panic` deferral |
-| anonymous-object-literal | non-preferred | construction states its destination: `Type { field = expr }`, `_ { … }` or bare `{ field = expr }` for a typed cell; quoted-key `{ "k": v }` is JSON, not a record |
+| anonymous-object-literal | non-preferred | construction states its destination: `Type { field ← expr }`, `_ { … }` or bare `{ field ← expr }` for a typed cell; quoted-key `{ "k": v }` is JSON, not a record |
 | empty-collection-type | canon-violation | empty collections carry a declared type with `empty`; the untyped `let x ← empty` is rejected |
 | optional-slot-sponte | non-preferred | omittable slots use the optional marker, not `∪ none` |
 | guard-ergo-redde | non-preferred | single-statement guards use the `then return` consequent (la `ergo redde`); `∴` is the compact-closure and compact-reduction-body joint only (rejected as a statement joint, `E0374`) |
@@ -156,9 +156,9 @@ canon-violation · Evidence: the compiler rejects both annotations (`E1451`); a 
 
 ## anonymous-object-literal
 
-**Construct with a form whose destination is clear: `Type { field = expr }`, `_ { field = expr }` with an expected type, or bare `{ field = expr }` into a typed cell. A quoted-key `{ "key": constant }` is a JSON literal, a different thing.**
+**Construct with a form whose destination is clear: `Type { field ← expr }`, `_ { field ← expr }` with an expected type, or bare `{ field ← expr }` into a typed cell. A quoted-key `{ "key": constant }` is a JSON literal, a different thing.**
 
-non-preferred · Evidence: `grammar/EBNF.md` ("The typed zero `Type {}`" and "The inferred constructor `_ { … }`"); `corpus/reference/keyword/genus/inferred-constructor.fab`; `corpus/reference/type/json/json.fab`. All the forms below check: bare `{ field = expr }` takes the expected class or record type (without one it is an inferred `record<*>`, while `_ { … }` without an expected type is `E1371`). Do not confuse it with the JSON form, which has quoted keys and colons.
+non-preferred · Evidence: `grammar/EBNF.md` ("The typed zero `Type {}`" and "The inferred constructor `_ { … }`"); `corpus/reference/keyword/genus/inferred-constructor.fab`; `corpus/reference/type/json/json.fab`. All the forms below check: bare `{ field ← expr }` takes the expected class or record type (without one it is an inferred `record<*>`, while `_ { … }` without an expected type is `E1371`). Do not confuse it with the JSON form, which has quoted keys and colons.
 
 ```fab
 class Config {
@@ -166,9 +166,9 @@ class Config {
 }
 
 main {
-    let Config explicit ← Config { count = 1 + 1 }
-    let Config inferred ← _ { count = 1 + 1 }
-    let Config bare ← { count = 1 + 1 }
+    let Config explicit ← Config { count ← 1 + 1 }
+    let Config inferred ← _ { count ← 1 + 1 }
+    let Config bare ← { count ← 1 + 1 }
     let json data ← { "count": 2 }
     print explicit.count
 }
@@ -203,7 +203,7 @@ main {
 
 **Omittable parameters and fields use the optional-slot marker `optional` (la `sponte`), not a nullable union — the marker expresses omission, `∪ none` expresses absence. A `∪ none` parameter must still be passed; a `∪ none` field must still be written.**
 
-non-preferred · Evidence: `corpus/reference/keyword/sponte/sponte.fab` (common-mistakes note); verified: `paginate()` against an `int ∪ none page` parameter is `E1323`, and `Q { name = "x" }` against an `int ∪ none limit` field is `E0536`, while both omissions pass with `optional`
+non-preferred · Evidence: `corpus/reference/keyword/sponte/sponte.fab` (common-mistakes note); verified: `paginate()` against an `int ∪ none page` parameter is `E1323`, and `Q { name ← "x" }` against an `int ∪ none limit` field is `E0536`, while both omissions pass with `optional`
 
 ```text
 # ✗ nullable union modeling an omittable argument
@@ -391,7 +391,7 @@ describe "math catalog" {
 
 **Failable operations with distinct failure identities return `T ⇥ XError` over a `union` whose variants each carry a `string message`, guarded by `require … throw variant` — not bare string throws.**
 
-non-preferred · Evidence: the `union ShapeError` + `⇥` + `require … throw variant` shape and `MetricError` (`variant Invalid { message = … }`) in library source. Known weakness: the per-variant `string message` plus a hand-written `message()` mirror states the same fact twice per union; the union/`⇥`/`require throw variant` core is the pattern, the mirror boilerplate is not required. Both forms below check today (the string form is non-canonical, not rejected).
+non-preferred · Evidence: the `union ShapeError` + `⇥` + `require … throw variant` shape and `MetricError` (`variant Invalid { message ← … }`) in library source. Known weakness: the per-variant `string message` plus a hand-written `message()` mirror states the same fact twice per union; the union/`⇥`/`require throw variant` core is the pattern, the mirror boilerplate is not required. Both forms below check today (the string form is non-canonical, not rejected).
 
 ```text
 # ✗ untyped string throw as the operation's error surface
@@ -859,14 +859,14 @@ return "unknown digest algorithm: §"(algorithm)
 
 **A binding states its type on one side only. When the initializer already fixes the type, use an explicit inference slot (`let _ x ← …`, writable `mut _ x ← …`); when the declaration carries the type, let the right side infer (`let list<f32> xs ← empty`). An ordinary declaration always writes its type slot: `let x ← …` is `E0288`. `_` fills type/shape holes; `?` fills a positional name slot when the value is intentionally not bound. Never write the same type on both sides.**
 
-non-preferred · Evidence: `corpus/reference/type/type-hole-union/type-hole-union.fab` (canonical exemplar: `_` solves one inhabitant, `∪` accumulates members across flows, `list<∪>` learns heterogeneous elements; `W0029`/`W0031` police cross-shape solves); `corpus/reference/keyword/ego/ego.fab` (`let Capsa capsa ← Capsa { titulus = "prima" }`); `corpus/reference/existing-home/named-holes/named-holes.fab` (`let _ named ← …`); `../SKILL.md` (type-hole/name-hole distinction); typical offender: `let Quaternion av ← Quaternion {…}`
+non-preferred · Evidence: `corpus/reference/type/type-hole-union/type-hole-union.fab` (canonical exemplar: `_` solves one inhabitant, `∪` accumulates members across flows, `list<∪>` learns heterogeneous elements; `W0029`/`W0031` police cross-shape solves); `corpus/reference/keyword/ego/ego.fab` (`let Capsa capsa ← Capsa { titulus ← "prima" }`); `corpus/reference/existing-home/named-holes/named-holes.fab` (`let _ named ← …`); `../SKILL.md` (type-hole/name-hole distinction); typical offender: `let Quaternion av ← Quaternion {…}`
 
 ```text
 # ✗ type restated on both sides — the constructor already names it
-let Quaternion av ← Quaternion { w = 1.0, x = 0.0, y = 0.0, z = 0.0 }
+let Quaternion av ← Quaternion { w ← 1.0, x ← 0.0, y ← 0.0, z ← 0.0 }
 
 # ✓ left-inferred: the initializer fixes the type
-let _ av ← Quaternion { w = 1.0, x = 0.0, y = 0.0, z = 0.0 }
+let _ av ← Quaternion { w ← 1.0, x ← 0.0, y ← 0.0, z ← 0.0 }
 ```
 
 ```fab
@@ -881,7 +881,7 @@ main {
     # ✗ type restated on both sides — the constructor already names it:
     #   let Quaternion av ← Quaternion { … }
     # ✓ left-inferred: the initializer fixes the type
-    let _ av ← Quaternion { w = 1.0, x = 0.0, y = 0.0, z = 0.0 }
+    let _ av ← Quaternion { w ← 1.0, x ← 0.0, y ← 0.0, z ← 0.0 }
     print av.w
 }
 ```

@@ -37,13 +37,13 @@ class Socket {
 @ public
 fn connect(string url) → Socket ⇥ fault.IoFault {
     let int id ↤ call 'websocket:connect' ([url ↦ value])
-    return Socket { id = id }
+    return Socket { id ← id }
 }
 
 @ public
 fn connect_tls(string url, string ca_path) → Socket ⇥ fault.IoFault {
     let int id ↤ call 'websocket:connect' ([url ↦ value, ca_path ↦ value])
-    return Socket { id = id }
+    return Socket { id ← id }
 }
 
 # Split handshake: connect_open writes the upgrade request and returns;
@@ -53,7 +53,7 @@ fn connect_tls(string url, string ca_path) → Socket ⇥ fault.IoFault {
 @ public
 fn connect_open(string url) → Socket ⇥ fault.IoFault {
     let int id ↤ call 'websocket:connect_open' ([url ↦ value])
-    return Socket { id = id }
+    return Socket { id ← id }
 }
 
 @ public
@@ -64,7 +64,7 @@ fn connect_finish(Socket socket) → void ⇥ fault.IoFault {
 @ public
 fn accept(string request_id) → Socket ⇥ fault.IoFault {
     let int id ↤ call 'websocket:accept' ([request_id ↦ value])
-    return Socket { id = id }
+    return Socket { id ← id }
 }
 
 @ public

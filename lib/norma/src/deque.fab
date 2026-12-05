@@ -162,5 +162,5 @@ fn empty<T>() → Deque<T> {
 # First element of the source becomes the queue head (`tail = res` with empty `head`).
 @ public
 fn from_list<T>(list<T> items) → Deque<T> {
-    return Deque { tail = items }
+    return Deque { tail ← items }
 }
