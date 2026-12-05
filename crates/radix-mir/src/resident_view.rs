@@ -2,10 +2,11 @@
 //!
 //! A candidate reads an unprojected, unwritten parameter into an unprojected temp,
 //! optionally forwarded once into an unwritten non-parameter local. The view must have
-//! exactly one whole-tensor read in a runtime call and no terminator reads. A shape operand
-//! is considered only when it is a literal integer array matching the result shape. Literal
-//! shapes do not distinguish static views from runtime reshapes and are not an admission proof.
-//! This is only a structural prefilter: it does not verify static result dimensions,
+//! exactly one whole-tensor read in a runtime call and no terminator reads. A two-operand
+//! shape is considered only when it is a literal integer array matching the result shape and
+//! is synthesized at the reshape call itself, which is how static `formata`/`view` builds its
+//! target; a user-written literal list for runtime `forma`/`reshape` keeps its own span and is
+//! refused. This is only a structural prefilter: it does not verify result dimensions,
 //! dominance, aliasing, or the read-analysis coverage of arbitrary MIR. Callers must prove
 //! those separately before admitting or lowering a view on any target.
 
@@ -75,8 +76,9 @@ pub fn resident_views(function: &MirFunction) -> Vec<ResidentView> {
 }
 
 /// Structural candidates including two-operand views whose shape operand is a literal
-/// integer array. The shape is only checked structurally here; [`static_resident_views`]
-/// proves that it matches the result type and that the element counts agree.
+/// integer array synthesized at the call. The shape is only checked structurally here;
+/// [`static_resident_views`] proves that it matches the result type and that the element
+/// counts agree. A literal runtime shape is not this provenance.
 fn resident_candidates(function: &MirFunction, allow_static_shape: bool) -> Vec<ResidentView> {
     let statements = || function.blocks.iter().flat_map(|block| &block.statements);
     statements()
@@ -264,7 +266,8 @@ fn resident_candidate(
     let source_place = match args.as_slice() {
         [MirOperand::Place(source_place)] => source_place,
         [MirOperand::Place(source_place), shape]
-            if allow_static_shape && static_shape_operand_dims(function, shape).is_some() =>
+            if allow_static_shape
+                && static_shape_operand_dims(function, shape, statement.span).is_some() =>
         {
             source_place
         }
@@ -332,7 +335,14 @@ fn resident_candidate(
 
 /// Dimensions of a literal integer shape operand, if `operand` names a slot whose only
 /// write is an integer-constant array. A runtime list or a rewritten binding is not static.
-fn static_shape_operand_dims(function: &MirFunction, operand: &MirOperand) -> Option<Vec<i64>> {
+/// The definition must carry the reshape call's span: static `formata`/`view` synthesizes
+/// its shape array at the call, while a runtime `forma`/`reshape` shape is a user expression
+/// with its own span even when that expression is a literal list.
+fn static_shape_operand_dims(
+    function: &MirFunction,
+    operand: &MirOperand,
+    reshape_span: radix_lexer::Span,
+) -> Option<Vec<i64>> {
     let base = operand_slot(operand)?;
     // This prefilter is also used to record shape facts. Limit it to straight-line
     // temporaries and forms whose reads/writes the census can account for.
@@ -395,7 +405,7 @@ fn static_shape_operand_dims(function: &MirFunction, operand: &MirOperand) -> Op
                 .is_some_and(|place| place.base == base)
         });
     let statement = writes.next()?;
-    if writes.next().is_some() {
+    if writes.next().is_some() || statement.span != reshape_span {
         return None;
     }
     let statements = &function.blocks[0].statements;
@@ -450,7 +460,7 @@ fn view_shape_operand_dims(function: &MirFunction, view: &ResidentView) -> Optio
                 MirIntrinsic::Collection(MirCollectionOp::TensorReshape) => call
                     .args
                     .get(1)
-                    .and_then(|shape| static_shape_operand_dims(function, shape)),
+                    .and_then(|shape| static_shape_operand_dims(function, shape, statement.span)),
                 _ => None,
             }
         })

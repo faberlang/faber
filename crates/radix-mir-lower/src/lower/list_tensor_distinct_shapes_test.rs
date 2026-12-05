@@ -193,7 +193,7 @@ fn optional_tensor_conversion_returns_and_local_validate() {
 }
 
 #[test]
-fn real_lowered_literal_reshape_candidates_have_no_static_provenance() {
+fn real_lowered_static_views_require_formata_provenance() {
     let (program, types) = lower_case(
         r#"+++ faber
 @ kernel
@@ -222,11 +222,10 @@ fn runtime_shape(tf32[4] x) → tf32[2, 2] {
         .functions
         .iter()
         .map(|function| radix_mir::resident_view::static_resident_views(function, &validation).len())
-        .filter(|&count| count > 0)
         .collect();
     assert_eq!(
-        counts.len(),
-        3,
-        "both view spellings and a runtime reshape are literal-shape candidates"
+        counts,
+        [1, 1, 0],
+        "the formata spellings are static views; a literal runtime reshape stays refused"
     );
 }

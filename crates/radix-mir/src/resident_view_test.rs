@@ -312,6 +312,18 @@ fn static_resident_view_accepts_literal_shape_operand_and_refuses_runtime_shape(
     };
     call.args[1] = MirOperand::Place(MirPlace::local(MirLocalId(0)));
     assert!(static_resident_views(&function, &validation).is_empty());
+
+    // A literal list a runtime `forma`/`reshape` lowers keeps its own span; only the
+    // call-span array synthesized for `formata`/`view` is static provenance.
+    let mut runtime_literal = function.clone();
+    let MirStatementKind::RuntimeCall { call, .. } =
+        &mut runtime_literal.blocks[0].statements[1].kind
+    else {
+        unreachable!()
+    };
+    call.args[1] = MirOperand::Temp(MirTempId(7));
+    runtime_literal.blocks[0].statements[0].span = Span::new(4, 5);
+    assert!(static_resident_views(&runtime_literal, &validation).is_empty());
 }
 
 #[test]
