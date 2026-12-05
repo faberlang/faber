@@ -281,18 +281,21 @@ fn nonunit_upstream_gradient_corpus_analyzes_at_mir_clif() {
     let corpus = include_str!(
         "../../../../../../corpus/behavior/ad-activation/backward-nonunit-gradient/main.fab"
     );
-    let source = corpus
+    let (source, declared_stdout) = corpus
         .split_once("+++ faber\n")
         .expect("corpus faber section")
         .1
-        .split_once("\n+++ text stdout")
-        .expect("corpus stdout section")
-        .0;
+        .split_once("\n+++ text stdout\n")
+        .expect("corpus stdout section");
     let result = crate::test_support::analyze_source_with_config(source, mir_clif_english());
     assert!(
         result.is_ok(),
         "non-unit upstream gradient corpus refused: {:?}",
         result.diagnostics
+    );
+    assert_eq!(
+        declared_stdout, "1.0\n0.5\n0.25\n2.0\n0.0\n2.0\ntrue\n1.0\n",
+        "the corpus stdout oracle still declares the doubled, non-unit gradients"
     );
 }
 
@@ -302,6 +305,7 @@ fn equality_with_void_operand_still_refuses() {
     for source in [
         "main {\n    print nil() ≡ 0.0\n}\nfn nil() → void { pass }\n",
         "main {\n    print nil() ≡ nil()\n}\nfn nil() → void { pass }\n",
+        "main {\n    print 0.0 ≡ nil()\n}\nfn nil() → void { pass }\n",
     ] {
         let result = crate::test_support::analyze_source_with_config(source, mir_clif_english());
         assert!(
