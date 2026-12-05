@@ -1,0 +1,50 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "range_expr"]
+canonical = false
+summary = "A double converted to f32 is rounded before becoming an optional payload."
+syntax = "<float> ↦ f32"
+related = ["reduce", "first"]
+
++++ faber
+main {
+    let float value ← 16777217.0
+    let f32 rounded ← value ↦ f32
+    let f32 ∪ none held ← rounded
+    print held
+    let f32 ∪ none direct ← value ↦ f32
+    print direct
+    print reduce via first from 16777217 … 16777219 let x ↦ f32 {
+        let f32 y ← x + 1.0
+        return y ≻ 16777216.0
+    }
+    print reduce via first from 16777217 … 16777219 let x ↦ f32 {
+        let f32 wider ← (x + 1.0) - x
+        return wider ≻ 0.0
+    }
+    print reduce via first from 16777217 … 16777219 let x ↦ f32 {
+        let f32 delta ← ((x + 1.0) ↦ f32) - x
+        return delta ≻ 0.0
+    }
+    print reduce via first from 16777217 … 16777219 let x ↦ f32 {
+        let f32 y ← -(x + 1.0)
+        return y ≺ -16777216.0
+    }
+    print reduce via first from 16777217 … 16777219 let x ↦ f32 {
+        let f32 y ← (x + 1.0) ↦ f32
+        return y ≻ 16777216.0
+    }
+}
+
++++ text stdout
+16777216.0
+16777216.0
+16777218
+16777217
+16777218
+16777218
+16777218

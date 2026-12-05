@@ -1,0 +1,71 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr"]
+canonical = false
+summary = "Copying optional records preserves aliases within the copied graph."
+syntax = "<class> ∪ none"
+related = ["reduce", "first"]
+
++++ faber
+class Inner { mut int value }
+class Branch { let Inner item }
+class Outer { let Inner ∪ none item
+    let Inner ∪ none other
+    let Inner separate
+    let Branch branch }
+
+fn cloned(copy Outer value) → Outer {
+    return value
+}
+
+type MaybeOuter = Outer ∪ none
+
+fn cloned_optional(copy MaybeOuter value) → MaybeOuter {
+    return value
+}
+
+main {
+    mut Inner original ← Inner { value = 1 }
+    mut Inner separate ← Inner { value = 4 }
+    let Branch branch ← Branch { item = original }
+    let Outer outer ← Outer { item = original, other = original, separate = separate, branch = branch }
+    let Outer ∪ none held ← outer
+    let Outer ∪ none snapshot ← copy held
+    print snapshot is none
+    let Outer ∪ none passed ← cloned_optional(copy held)
+    print passed is none
+    mut Outer duplicate ← copy outer
+    mut Inner first ← duplicate.item coalesce separate
+    let Inner second ← duplicate.other coalesce separate
+    first.value ← 9
+    print second.value
+    print duplicate.branch.item.value
+    print original.value
+    print duplicate.separate.value
+    mut Outer parameter_copy ← cloned(copy outer)
+    mut Inner param_first ← parameter_copy.item coalesce separate
+    let Inner param_second ← parameter_copy.other coalesce separate
+    param_first.value ← 7
+    print param_second.value
+    print original.value
+    let Outer ∪ none absent ← null
+    let Outer ∪ none absent_copy ← copy absent
+    print absent_copy is none
+    print cloned_optional(copy absent) is none
+}
+
++++ text stdout
+false
+false
+9
+9
+1
+4
+7
+1
+true
+true
