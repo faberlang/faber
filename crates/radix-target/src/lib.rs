@@ -715,6 +715,22 @@ impl Target {
         self.lowers_cli_entry() || matches!(self, Target::HirFaber | Target::MirStepper)
     }
 
+    /// Whether this target natively lowers or serializes unbounded range loops
+    /// (`for ∞` / `for range start ‥ ±∞`).
+    ///
+    /// Every MIR and host target walks the loop itself; of the HIR source emitters only the Rust,
+    /// C, Python and TypeScript backends have an unbounded walk. This is a static admission
+    /// policy: a positive result does not prove a particular loop or surrounding program can be
+    /// emitted.
+    #[must_use]
+    pub fn supports_unbounded_range_loop(self) -> bool {
+        !self.is_source_language()
+            || matches!(
+                self,
+                Target::HirRust | Target::HirC | Target::HirPython | Target::HirTypeScript
+            )
+    }
+
     /// Return whole native effect families declared for target admission.
     ///
     /// Empty means no families in the [`Leaf`] vocabulary are declared. [`Leaf::ALL`] means the
