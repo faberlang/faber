@@ -2860,6 +2860,35 @@ fn planted_single_word_and_multiline_trap_arguments_are_detected() {
 }
 
 #[test]
+fn swift_json_value_helper_trap_text_is_english() {
+    let source = fs::read_to_string(workspace_root().join("crates/radix-hir-swift/src/lib.rs"))
+        .expect("read Swift helpers");
+    let helper = source
+        .split_once("const JSON_VALOR_HELPERS: &str = r#\"")
+        .expect("JSON value helper")
+        .1
+        .split_once("\"#;")
+        .expect("end of JSON value helper")
+        .0;
+    let pack = fs::read_to_string(workspace_root().join("locale/en/pack.toml")).unwrap();
+    let words = pack_words(&pack);
+    let functions = HashSet::new();
+    assert!(trap_literal_hits(helper, Language::Rust, &words, &functions).is_empty());
+    let planted = r#"faberFail("JSON number is outside the valor range", 65)"#;
+    assert_eq!(
+        hit_words(trap_literal_hits(
+            planted,
+            Language::Rust,
+            &words,
+            &functions
+        )),
+        ["valor"]
+    );
+    let display = r#"let label = "valor""#;
+    assert!(trap_literal_hits(display, Language::Rust, &words, &functions).is_empty());
+}
+
+#[test]
 fn planted_emitter_trap_literals_are_enforced_and_scoped() {
     let (core, functions) = planted_words_and_tables();
     // An emitter template embedding a foreign trap call is trap context, even
