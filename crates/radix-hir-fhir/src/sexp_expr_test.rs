@@ -973,3 +973,140 @@ fn expression_codec_aggregate_literals_and_malformed_children() {
     let wire = encode_hir_expression(&bad_type, &symbols).unwrap();
     assert!(decode_hir_expression(&wire, &mut symbols, &types).is_err());
 }
+
+#[test]
+fn sexp_output_and_conversion_roundtrip_and_reject_bad_fields() {
+    let mut symbols = Interner::new();
+    let slot = symbols.intern_raw("slot");
+    let hint = symbols.intern_raw("hex");
+    let types = TypeTable::new();
+    let converted = expr(
+        2,
+        HirExpressionKind::Conversion {
+            source: Box::new(expr(3, HirExpressionKind::Literal(HirLiteral::Int(42)))),
+            target: HirConversionTarget::Type(TypeId(0)),
+            params: vec![hint],
+            recovery: Some(Box::new(expr(
+                4,
+                HirExpressionKind::Literal(HirLiteral::Int(0)),
+            ))),
+            route: Some(HirConversionRoute::Function {
+                def_id: DefId(USER_DEF_ID_BASE),
+                failable: true,
+            }),
+            implicit: Some(HirStoreSite {
+                kind: HirStoreKind::Assignment,
+                slot: Some(slot),
+                inferred_from: Some(Span { start: 2, end: 5 }),
+                inferred_text: Some("expr".into()),
+            }),
+        },
+    );
+    for kind in [
+        HirOutputKind::Print,
+        HirOutputKind::Debug,
+        HirOutputKind::Warn,
+        HirOutputKind::Write,
+    ] {
+        let original = expr(1, HirExpressionKind::Output(kind, vec![converted.clone()]));
+        let wire = encode_hir_expression(&original, &symbols).unwrap();
+        assert_eq!(
+            decode_hir_expression(&wire, &mut symbols, &types).unwrap(),
+            original
+        );
+        let Sexp::List(mut outer) = wire else {
+            panic!()
+        };
+        let Sexp::List(ref mut output) = outer[4] else {
+            panic!()
+        };
+        output[1] = Sexp::Symbol("unknown".into());
+        assert!(decode_hir_expression(&Sexp::List(outer), &mut symbols, &types).is_err());
+    }
+    let mut wire = encode_hir_expression(&converted, &symbols).unwrap();
+    let Sexp::List(ref mut outer) = wire else {
+        panic!()
+    };
+    let Sexp::List(ref mut conversion) = outer[4] else {
+        panic!()
+    };
+    conversion[2] = encode_u64(u32::MAX.into());
+    assert!(decode_hir_expression(&wire, &mut symbols, &types).is_err());
+}
+
+#[test]
+fn sexp_assert_and_format_call_roundtrip() {
+    let mut symbols = Interner::new();
+    let template = symbols.intern_raw("value: §");
+    let types = TypeTable::new();
+    let condition = expr(2, HirExpressionKind::Literal(HirLiteral::Bool(false)));
+    let message = expr(
+        3,
+        HirExpressionKind::FormatCall(
+            template,
+            vec![expr(4, HirExpressionKind::Literal(HirLiteral::Int(4)))],
+        ),
+    );
+    for msg in [None, Some(Box::new(message.clone()))] {
+        let original = expr(
+            1,
+            HirExpressionKind::Assert(Box::new(condition.clone()), msg),
+        );
+        let wire = encode_hir_expression(&original, &symbols).unwrap();
+        let parsed = parse_text(&wire.to_string_compact()).unwrap();
+        assert_eq!(
+            decode_hir_expression(&parsed, &mut symbols, &types).unwrap(),
+            original
+        );
+    }
+    let mut wire = encode_hir_expression(&message, &symbols).unwrap();
+    let Sexp::List(ref mut outer) = wire else {
+        panic!()
+    };
+    let Sexp::List(ref mut format) = outer[4] else {
+        panic!()
+    };
+    format[2] = node("not-arguments", []);
+    assert!(decode_hir_expression(&wire, &mut symbols, &types).is_err());
+}
+
+#[test]
+fn sexp_widen_and_type_check_reject_invalid_types() {
+    let mut symbols = Interner::new();
+    let types = TypeTable::new();
+    let value = expr(2, HirExpressionKind::Literal(HirLiteral::Int(1)));
+    let widen = expr(
+        1,
+        HirExpressionKind::Widen {
+            operand: Box::new(value.clone()),
+            from: TypeId(0),
+            to: TypeId(0),
+        },
+    );
+    for original in [
+        widen,
+        expr(
+            1,
+            HirExpressionKind::TypeCheck {
+                positive: false,
+                expr: Box::new(value),
+                ty: TypeId(0),
+            },
+        ),
+    ] {
+        let mut wire = encode_hir_expression(&original, &symbols).unwrap();
+        assert_eq!(
+            decode_hir_expression(&wire, &mut symbols, &types).unwrap(),
+            original
+        );
+        let Sexp::List(ref mut outer) = wire else {
+            panic!()
+        };
+        let Sexp::List(ref mut kind) = outer[4] else {
+            panic!()
+        };
+        let last = kind.len() - 1;
+        kind[last] = encode_u64(u32::MAX.into());
+        assert!(decode_hir_expression(&wire, &mut symbols, &types).is_err());
+    }
+}

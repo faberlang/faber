@@ -210,21 +210,98 @@ pub fn encode_hir_expression(v: &HirExpression, i: &Interner) -> Result<Sexp, Hi
                 }),
             ],
         ),
+        K::Widen { operand, from, to } => node(
+            "widen",
+            [
+                encode_hir_expression(operand, i)?,
+                encode_u64(from.0.into()),
+                encode_u64(to.0.into()),
+            ],
+        ),
+        K::TypeCheck { positive, expr, ty } => node(
+            "type-check",
+            [
+                Sexp::Bool(*positive),
+                encode_hir_expression(expr, i)?,
+                encode_u64(ty.0.into()),
+            ],
+        ),
+        K::Conversion {
+            source,
+            target,
+            params,
+            recovery,
+            route,
+            implicit,
+        } => node(
+            "conversion",
+            [
+                encode_hir_expression(source, i)?,
+                match target {
+                    radix_hir::HirConversionTarget::Type(t) => encode_u64(t.0.into()),
+                },
+                node("parameters", params.iter().map(|s| encode_symbol(*s, i))),
+                recovery
+                    .as_ref()
+                    .map_or(Ok(Sexp::Nil), |e| encode_hir_expression(e, i))?,
+                route
+                    .as_ref()
+                    .map_or(Ok(Sexp::Nil), |r| encode_hir_conversion_route(r, i))?,
+                implicit
+                    .as_ref()
+                    .map_or(Ok(Sexp::Nil), |s| super::hir_body::encode_store(s, i))?,
+            ],
+        ),
+        K::FormatCall(template, args) => node(
+            "format-call",
+            [
+                encode_symbol(*template, i),
+                node(
+                    "arguments",
+                    args.iter()
+                        .map(|arg| encode_hir_expression(arg, i))
+                        .collect::<Result<Vec<_>, _>>()?,
+                ),
+            ],
+        ),
+        K::Assert(condition, message) => node(
+            "assert",
+            [
+                encode_hir_expression(condition, i)?,
+                message
+                    .as_ref()
+                    .map_or(Ok(Sexp::Nil), |m| encode_hir_expression(m, i))?,
+            ],
+        ),
+        K::Output(kind, args) => node(
+            "output",
+            [
+                Sexp::Symbol(
+                    match kind {
+                        radix_hir::HirOutputKind::Print => "print",
+                        radix_hir::HirOutputKind::Debug => "debug",
+                        radix_hir::HirOutputKind::Warn => "warn",
+                        radix_hir::HirOutputKind::Write => "write",
+                    }
+                    .into(),
+                ),
+                node(
+                    "arguments",
+                    args.iter()
+                        .map(|arg| encode_hir_expression(arg, i))
+                        .collect::<Result<Vec<_>, _>>()?,
+                ),
+            ],
+        ),
         K::Gradient { .. }
         | K::OptionalChain(..)
         | K::NonNull(..)
         | K::ForFields { .. }
         | K::Marked { .. }
         | K::ConversionAssign { .. }
-        | K::Output(..)
-        | K::FormatCall(..)
-        | K::Assert(..)
         | K::Ascribe { .. }
-        | K::Conversion { .. }
-        | K::Widen { .. }
         | K::Route { .. }
         | K::Ref(..)
-        | K::TypeCheck { .. }
         | K::CopyInto { .. }
         | K::SinkInto { .. }
         | K::Format { .. }
@@ -329,6 +406,102 @@ pub fn decode_hir_expression(
                 )
             };
             K::Tuple(elements, explicit_types)
+        }
+        ("widen", [operand, from, to]) => {
+            let from = TypeId(index_number(from)?);
+            let to = TypeId(index_number(to)?);
+            if from.0 as usize >= types.type_count() || to.0 as usize >= types.type_count() {
+                return Err(invalid("widen type outside table"));
+            }
+            K::Widen {
+                operand: Box::new(decode_hir_expression(operand, i, types)?),
+                from,
+                to,
+            }
+        }
+        ("type-check", [Sexp::Bool(positive), expr, ty]) => {
+            let ty = TypeId(index_number(ty)?);
+            if ty.0 as usize >= types.type_count() {
+                return Err(invalid("type-check type outside table"));
+            }
+            K::TypeCheck {
+                positive: *positive,
+                expr: Box::new(decode_hir_expression(expr, i, types)?),
+                ty,
+            }
+        }
+        ("conversion", [source, target, params, recovery, route, implicit]) => {
+            let target = TypeId(index_number(target)?);
+            if target.0 as usize >= types.type_count() {
+                return Err(invalid("conversion type outside table"));
+            }
+            let (tag, params) = index_tag(params)?;
+            if tag != "parameters" {
+                return Err(invalid("expected conversion parameters"));
+            }
+            K::Conversion {
+                source: Box::new(decode_hir_expression(source, i, types)?),
+                target: radix_hir::HirConversionTarget::Type(target),
+                params: params
+                    .iter()
+                    .map(|p| decode_symbol(p, i))
+                    .collect::<Result<Vec<_>, _>>()?,
+                recovery: if matches!(recovery, Sexp::Nil) {
+                    None
+                } else {
+                    Some(Box::new(decode_hir_expression(recovery, i, types)?))
+                },
+                route: if matches!(route, Sexp::Nil) {
+                    None
+                } else {
+                    Some(decode_hir_conversion_route(route, i)?)
+                },
+                implicit: if matches!(implicit, Sexp::Nil) {
+                    None
+                } else {
+                    Some(super::hir_body::decode_store(implicit, i)?)
+                },
+            }
+        }
+        ("format-call", [template, args]) => {
+            let template = decode_symbol(template, i)?;
+            let (tag, args) = index_tag(args)?;
+            if tag != "arguments" {
+                return Err(invalid("expected format arguments"));
+            }
+            K::FormatCall(
+                template,
+                args.iter()
+                    .map(|arg| decode_hir_expression(arg, i, types))
+                    .collect::<Result<Vec<_>, _>>()?,
+            )
+        }
+        ("assert", [condition, message]) => K::Assert(
+            Box::new(decode_hir_expression(condition, i, types)?),
+            if matches!(message, Sexp::Nil) {
+                None
+            } else {
+                Some(Box::new(decode_hir_expression(message, i, types)?))
+            },
+        ),
+        ("output", [Sexp::Symbol(kind), args]) => {
+            let kind = match kind.as_str() {
+                "print" => radix_hir::HirOutputKind::Print,
+                "debug" => radix_hir::HirOutputKind::Debug,
+                "warn" => radix_hir::HirOutputKind::Warn,
+                "write" => radix_hir::HirOutputKind::Write,
+                _ => return Err(invalid("unknown output kind")),
+            };
+            let (tag, args) = index_tag(args)?;
+            if tag != "arguments" {
+                return Err(invalid("expected output arguments"));
+            }
+            K::Output(
+                kind,
+                args.iter()
+                    .map(|arg| decode_hir_expression(arg, i, types))
+                    .collect::<Result<Vec<_>, _>>()?,
+            )
         }
         ("literal", [v]) => K::Literal(decode_hir_literal(v, i)?),
         ("path", [v]) => K::Path(decode_def_id(v)?),

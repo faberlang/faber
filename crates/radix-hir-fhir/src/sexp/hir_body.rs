@@ -98,7 +98,7 @@ fn parse_store_kind(v: &Sexp) -> Result<HirStoreKind, HirArtifactError> {
         _ => Err(invalid("expected store kind")),
     }
 }
-fn encode_store(v: &HirStoreSite, i: &Interner) -> Result<Sexp, HirArtifactError> {
+pub(super) fn encode_store(v: &HirStoreSite, i: &Interner) -> Result<Sexp, HirArtifactError> {
     Ok(node(
         "store",
         [
@@ -109,7 +109,7 @@ fn encode_store(v: &HirStoreSite, i: &Interner) -> Result<Sexp, HirArtifactError
         ],
     ))
 }
-fn decode_store(v: &Sexp, i: &mut Interner) -> Result<HirStoreSite, HirArtifactError> {
+pub(super) fn decode_store(v: &Sexp, i: &mut Interner) -> Result<HirStoreSite, HirArtifactError> {
     let a = children(v, "store", 4)?;
     Ok(HirStoreSite {
         kind: parse_store_kind(&a[0])?,
