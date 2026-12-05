@@ -6372,6 +6372,16 @@ fn unplanned_tensor_math_names_survive_both_plan_scans() {
     use radix_types::{MirBinaryMathFunction, MirMathFunction};
     for (op, name, args) in [
         (
+            MirCollectionOp::TensorMath(MirMathFunction::Exp2),
+            "exp2",
+            vec![0],
+        ),
+        (
+            MirCollectionOp::TensorMath(MirMathFunction::Log2),
+            "log2",
+            vec![0],
+        ),
+        (
             MirCollectionOp::TensorMath(MirMathFunction::Expm1),
             "expm1",
             vec![0],
@@ -6399,7 +6409,10 @@ fn unplanned_tensor_math_names_survive_both_plan_scans() {
             .expect_err("unplanned operation");
         let slice = resolve_subchain_plan(&function, &function, &validation)
             .expect_err("unplanned slice operation");
-        for error in [whole, slice] {
+        let decomposition =
+            crate::kernel_decomposition::decompose_kernel_function(&function, &validation)
+                .expect_err("unplanned decomposed operation");
+        for error in [whole, slice, decomposition] {
             assert!(error.message.contains(&format!("`{name}`")), "{error}");
         }
     }

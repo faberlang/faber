@@ -108,6 +108,7 @@ main {
         result.diagnostics.iter().any(|diagnostic| {
             diagnostic.phase == DiagnosticPhase::Codegen
                 && diagnostic.diagnostic_id == Some(DiagnosticId::CodegenUnsupportedNotYet)
+                && diagnostic.code == Some("E1765")
                 && diagnostic
                     .args
                     .iter()

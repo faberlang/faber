@@ -1006,10 +1006,7 @@ pub fn decompose_kernel_function_split(
                     index += 1;
                     continue;
                 }
-                return Err(PlanMappingError::mapping(format!(
-                    "collection op {op:?} has no kernel plan \
-                     (no recipe and not an elementwise transform)"
-                )));
+                return Err(crate::device_program_plans::unplanned_collection_op(op));
             }
         } else if is_return_assembly(statement) {
             // The returned tuple assembly folds into the open slice

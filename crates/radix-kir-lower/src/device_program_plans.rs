@@ -122,7 +122,7 @@ pub(crate) fn is_device_scalar_sqrt(op: radix_mir::MirCollectionOp) -> bool {
     )
 }
 
-fn unplanned_collection_op(op: radix_mir::MirCollectionOp) -> PlanMappingError {
+pub(crate) fn unplanned_collection_op(op: radix_mir::MirCollectionOp) -> PlanMappingError {
     use radix_mir::MirCollectionOp;
     let name = match op {
         MirCollectionOp::ScalarMath(function) | MirCollectionOp::TensorMath(function) => {
