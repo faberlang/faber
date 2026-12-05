@@ -1,0 +1,34 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "implied_range"]
+canonical = false
+summary = "An empty unsigned range validates a signed step after evaluating both entries."
+syntax = "reduce via count exclusive <end> step <step>"
+related = ["reduce", "exclusive"]
+
+[case.expect]
+exit = 70
+stderr_contains = "range step must be positive"
+
++++ faber
+fn bound() → u64 {
+    print "bound"
+    return 0
+}
+
+fn stride() → int {
+    print "step"
+    return -2
+}
+
+main {
+    print reduce via count exclusive bound() step stride()
+}
+
++++ text stdout
+bound
+step
