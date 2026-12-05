@@ -415,3 +415,128 @@ fn empty_rank_two_arg_extrema_validate_in_package() {
         ).unwrap_or_else(|errors| panic!("{case} must validate: {errors:?}"));
     }
 }
+
+#[test]
+fn whole_tensor_scalar_sqrt_corpus_compiles() {
+    let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let source = manifest.join("../../corpus/device/whole-tensor-scalar-sqrt/src/main.fab");
+    let body = fs::read_to_string(source).unwrap();
+    let dir = crate::test_support::test_temp_dir("whole-tensor-scalar-sqrt");
+    let entry = write_package(dir.as_ref(), &[("main.fab", &body)]);
+    with_prepared_package_mir_with_cli_mode_and_consumer(
+        &Config::default(), &entry, &[], CliPlanningMode::Parsed, PackageMirConsumer::Interpreted,
+        &crate::test_support::test_mir_seams(), |_, lowered| {
+            use radix_kir::{Determinism, KernelTier, ScalarType, Target};
+            use radix_kir_lower::{kernel_decomposition::decompose_kernel_function, lane::{LaneKernel, lower_tensor_kernel, param_name}};
+            use radix_kir_oracle::{Buffer, Memory, Value, run};
+            let function = lowered.validated.program().functions.iter()
+                .find(|f| f.name.is_some_and(|name| lowered.interner.resolve(name) == "normalize"))
+                .expect("normalize kernel");
+            let context = lowered.validated.validation();
+            let decomposition = decompose_kernel_function(function, context).expect("decompose source kernel");
+            assert_eq!(decomposition.subchains.len(), 1);
+            let signature = radix_mir::MirKernelSignature::storage_buffer_kernel_with_interner_for_target_entry(function, context, &lowered.interner).expect("source kernel ABI");
+            let kernel = LaneKernel { name: "normalize", function, signature: &signature, context, domain: 0, rank: 1, nested_workgroup: None, functions: &[], recoverable: &[], checked_slots: &[] };
+            let target = Target::cranelift();
+            let program = lower_tensor_kernel(&kernel, &decomposition.subchains[0].plan, &target, KernelTier::Default, Determinism::Bounded).expect("lower source kernel");
+            radix_kir::validate(&program, &target).expect("validate source KIR");
+            let name = |local| param_name(signature.resources().find(|r| r.source_local == Some(radix_mir::MirLocalId(local))).unwrap().binding);
+            for (input, sum, eps, expected) in [([3.0, 4.0], 25.0, 1.0, [0.5, 2.0 / 3.0]), ([0.0, 0.0], 0.0, 0.25, [0.0, 0.0])] {
+                let mut memory = Memory::new().with_buffer(&name(0), Buffer::from_f32(&input))
+                    .with_buffer(&name(1), Buffer::from_f32(&[sum]))
+                    .with_buffer(&name(2), Buffer::zeroed(ScalarType::F32, 2))
+                    .with_scalar(&name(3), Value::F32(eps));
+                run(&program, &mut memory).expect("execute source kernel KIR");
+                for (got, want) in memory.buffer(&name(2)).unwrap().f32s().iter().zip(expected) {
+                    assert!((got - want).abs() < 0.00001, "{got} != {want}");
+                }
+            }
+            Ok(())
+        },
+    ).expect("scalar normalization corpus compiles");
+}
+
+#[test]
+fn whole_tensor_scalar_sqrt_rejects_unsafe_neighbors() {
+    let source = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/device/whole-tensor-scalar-sqrt/src/main.fab");
+    let body = fs::read_to_string(source).unwrap();
+    for (label, replacement, refusal) in [
+        (
+            "sin",
+            "let f32 inv ← 1.0 / (ss[0].sin() + eps)",
+            "ScalarMath(Sin)",
+        ),
+        (
+            "alias",
+            "let f32 inv ← 1.0 / (dst[[0]].sqrt() + eps)",
+            "reads its output parameter",
+        ),
+        (
+            "integer",
+            "let f32 inv ← 1.0 / ((1 ↦ i32).sqrt() + eps)",
+            "E0547",
+        ),
+        (
+            "effect",
+            "print \"effect\"\n    let f32 inv ← 1.0 / (ss[0].sqrt() + eps)",
+            "E0678",
+        ),
+    ] {
+        let changed = body.replace("let f32 inv ← 1.0 / (ss[0].sqrt() + eps)", replacement);
+        let dir = crate::test_support::test_temp_dir(label);
+        let entry = write_package(dir.as_ref(), &[("main.fab", &changed)]);
+        let result = with_prepared_package_mir_with_cli_mode_and_consumer(
+            &Config::default(),
+            &entry,
+            &[],
+            CliPlanningMode::Parsed,
+            PackageMirConsumer::Interpreted,
+            &crate::test_support::test_mir_seams(),
+            |_, lowered| {
+                let function = lowered
+                    .validated
+                    .program()
+                    .functions
+                    .iter()
+                    .find(|f| {
+                        f.name
+                            .is_some_and(|name| lowered.interner.resolve(name) == "normalize")
+                    })
+                    .expect("normalize kernel");
+                if label == "alias" {
+                    let signature = radix_mir::MirKernelSignature::storage_buffer_kernel_with_interner_for_target_entry(
+                        function, lowered.validated.validation(), &lowered.interner,
+                    ).expect("alias source ABI");
+                    let error = radix_kir_lower::device_program_plans::kernel_plan_for_function(
+                        function,
+                        &signature,
+                        lowered.validated.validation(),
+                    )
+                    .expect_err("whole-function plan must reject output aliasing");
+                    let detail = error.message;
+                    assert!(detail.contains("reads a mutable output parameter"));
+                }
+                let error = radix_kir_lower::kernel_decomposition::decompose_kernel_function(
+                    function,
+                    lowered.validated.validation(),
+                )
+                .expect_err("unsupported source must not decompose");
+                let detail = error.message;
+                assert!(detail.contains(refusal), "{label}: {detail}");
+                Ok(())
+            },
+        );
+        if matches!(label, "integer" | "effect") {
+            let diagnostics = result.expect_err("unsupported source must fail analysis");
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|diagnostic| diagnostic.code.as_deref() == Some(refusal)),
+                "{label}: {diagnostics:?}"
+            );
+        } else {
+            result.unwrap_or_else(|errors| panic!("{label}: {errors:?}"));
+        }
+    }
+}
