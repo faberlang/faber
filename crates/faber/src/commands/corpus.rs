@@ -32,6 +32,9 @@ mod external;
 mod file_oracle_test;
 mod fixture;
 #[cfg(test)]
+#[path = "corpus/reference_discovery_test.rs"]
+mod reference_discovery_test;
+#[cfg(test)]
 #[path = "corpus_runner_test.rs"]
 mod runner_test;
 #[cfg(feature = "hir-rust")]
@@ -243,6 +246,22 @@ struct LoadedSuite {
     /// Selected recipe with resolved runtime context; `None` for `interpreter` and `clif-jit`.
     recipe: Option<SuiteTarget>,
     /// Validated category partition, or `None` when the suite declares no domains.
+    domains: Option<selection::DomainTable>,
+}
+
+/// A suite after discovery: manifest parsed, cases found and loaded, tags validated.
+/// Carries the manifest fields the recipe phase still needs, so
+/// `load_suite_with_profile` can continue from this result without re-reading
+/// the manifest. Discovery resolves no recipe and checks no runtime, so a
+/// host without a target's toolchain can still prove the walk completes.
+struct DiscoveredSuite {
+    /// The manifest's `[targets]` recipe overrides, consumed by the recipe phase.
+    targets: BTreeMap<String, SuiteTarget>,
+    /// Whether `rust`/`canonical` lanes pin the embedded runtime.
+    embedded_only: bool,
+    /// Discovered cases in deterministic path order, domains filled from the table.
+    cases: Vec<Case>,
+    /// Validated category partition when the manifest declares one.
     domains: Option<selection::DomainTable>,
 }
 
@@ -1383,15 +1402,15 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
     load_suite_with_profile(root, target, standard_targets::RecipeProfile::Correctness)
 }
 
-/// Load a corpus suite manifest, discover its cases, and resolve target recipes under `profile`.
-/// `UNAVAILABLE`, and invalid versions, manifests, cases, domains, or missing runtime directories
-/// use `CONFIG`. External command-template validation remains in the external executor.
-/// Unrooted input existence is deliberately not checked here.
-fn load_suite_with_profile(
-    root: &Path,
-    target: &str,
-    profile: standard_targets::RecipeProfile,
-) -> Result<LoadedSuite, SuiteError> {
+/// Parse a suite manifest, discover its cases, and validate their tags for `target`.
+///
+/// Invalid versions, manifests, cases, or domains — including a case with no category under a
+/// `[domains]` table — use `CONFIG`; a target neither the suite nor the harness's standard set
+/// can serve is a usage error found before any case is read. Discovery is target-parameterized
+/// only through each case's resolved expectations, and resolves no recipe or runtime, so a
+/// missing tool or runtime directory cannot fail here. External command-template validation
+/// remains in the external executor. Unrooted input existence is deliberately not checked here.
+fn discover_suite(root: &Path, target: &str) -> Result<DiscoveredSuite, SuiteError> {
     let manifest_path = root.join("corpus.toml");
     let text = fs::read_to_string(&manifest_path).map_err(|error| {
         SuiteError::with_status(
@@ -1496,10 +1515,32 @@ fn load_suite_with_profile(
         }
     }
     selection::DomainTable::tag_cases(domains.as_ref(), &mut cases)?;
+    Ok(DiscoveredSuite {
+        targets: suite.targets,
+        embedded_only: suite.embedded_only,
+        cases,
+        domains,
+    })
+}
+
+/// Load a corpus suite manifest, discover its cases, and resolve target recipes under `profile`.
+/// A missing runtime tool uses `UNAVAILABLE`; invalid versions, manifests, cases, domains, or
+/// missing runtime directories use `CONFIG` (see `discover_suite` for the discovery half).
+fn load_suite_with_profile(
+    root: &Path,
+    target: &str,
+    profile: standard_targets::RecipeProfile,
+) -> Result<LoadedSuite, SuiteError> {
+    let DiscoveredSuite {
+        targets: suite_targets,
+        embedded_only: suite_embedded_only,
+        cases,
+        domains,
+    } = discover_suite(root, target)?;
     // A suite table overrides the harness default whole (no field merge); the
     // default exists so a suite need not duplicate recipes for standard
     // targets. `interpreter` and `clif-jit` stay recipe-less built-in executors.
-    let suite_recipe = suite.targets.get(target);
+    let suite_recipe = suite_targets.get(target);
     // A recipe from the harness defaults is not a suite configuration: an
     // embedded_only suite may still substitute the embedded runtime for it.
     let from_default = !matches!(target, "interpreter" | "clif-jit") && suite_recipe.is_none();
@@ -1530,7 +1571,7 @@ fn load_suite_with_profile(
         // An embedded_only suite runs the Rust lanes against the runtime
         // compiled into this binary (a self-contained checkout): it must not
         // also name a runtime path, and the embedded one must actually exist.
-        if matches!(target, "rust" | "canonical") && suite.embedded_only {
+        if matches!(target, "rust" | "canonical") && suite_embedded_only {
             if recipe.runtime.is_some() && !from_default {
                 return Err(format!(
                     "embedded_only suite must not set [targets.{target}] runtime in corpus.toml"
