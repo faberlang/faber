@@ -167,6 +167,11 @@ impl Body<'_> {
             MirIntrinsic::Collection(MirCollectionOp::TensorFromFlat) => {
                 self.tensor_from_flat(destination, &call.args)
             }
+            MirIntrinsic::Collection(MirCollectionOp::TensorReshape) => {
+                let destination =
+                    destination.ok_or_else(|| internal("a reshape without a destination"))?;
+                self.tensor_reshape_view(destination, &call.args, call.return_ty)
+            }
             MirIntrinsic::ShapedCompare(compare) => {
                 let destination =
                     destination.ok_or_else(|| internal("shaped compare without a destination"))?;

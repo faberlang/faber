@@ -205,6 +205,10 @@ pub(super) struct Body<'a> {
     records: RecordSlots,
     vectors: VectorSlots,
     private: PrivateArrays,
+    /// Tensor reshape views: names whose reads and stores address the buffer
+    /// of the tensor they reshape, in the same flat element order (see
+    /// `tensor::reshape`). A view never allocates storage of its own.
+    views: HashMap<Slot, Buffer>,
     scratch: Vec<radix_kir::Scratch>,
     consts: ConstTrack,
     facts: LoweringFacts,
@@ -295,6 +299,7 @@ impl<'a> Body<'a> {
             records: RecordSlots::default(),
             vectors: VectorSlots::default(),
             private: PrivateArrays::new(0),
+            views: HashMap::new(),
             scratch: Vec::new(),
             consts: ConstTrack::default(),
             facts: LoweringFacts::default(),
@@ -335,6 +340,7 @@ impl<'a> Body<'a> {
             records: RecordSlots::default(),
             vectors: VectorSlots::default(),
             private: PrivateArrays::new(cursor.first_private),
+            views: HashMap::new(),
             scratch: Vec::new(),
             consts: ConstTrack::default(),
             facts: LoweringFacts::default(),

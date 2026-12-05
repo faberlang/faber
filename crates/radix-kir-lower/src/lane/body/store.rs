@@ -282,8 +282,7 @@ impl Body<'_> {
         if self.is_lane_place(place) {
             return self.store_lane(place, value);
         }
-        if let Some((buffer, projections)) = self.bindings().buffer_for_place(place) {
-            let buffer = buffer.clone();
+        if let Some((buffer, projections)) = self.buffer_for_place(place) {
             return self.store_buffer_place(&buffer, projections, value);
         }
         if let Some(private) = self.private_tensor_of(place)? {

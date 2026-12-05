@@ -354,7 +354,9 @@ impl Body<'_> {
                     carrier: scalar.carrier,
                 });
             }
-            if self.bindings().buffers.map.contains_key(&(local, None)) {
+            if self.bindings().buffers.map.contains_key(&(local, None))
+                || self.views.contains_key(&Slot::Local(local))
+            {
                 return Err(not_yet("a tensor used as a value"));
             }
         }
@@ -399,10 +401,9 @@ impl Body<'_> {
         if let Some(private) = self.private_tensor_of(place)? {
             return self.read_private_place(private, &place.projections);
         }
-        let Some((buffer, projections)) = self.bindings().buffer_for_place(place) else {
+        let Some((buffer, projections)) = self.buffer_for_place(place) else {
             return Err(not_yet("a read through a place projection"));
         };
-        let buffer = buffer.clone();
         self.read_buffer_place(buffer, projections)
     }
 
