@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "tensor"
 canonical = false
 summary = "A tensor's shape() is a bounded list sized by its static rank, so one extent reads directly as t.shape()[1]."
-syntax = "t.shape()[k] | let list<int, size _> dims ← t.shape() | t.shape() ↦ list<int>"
+syntax = "t.shape()[k] | let list<int, [_]> dims ← t.shape() | t.shape() ↦ list<int>"
 related = ["tensor", "lista", "magnitudo"]
 locale = "en"
 
@@ -16,10 +16,10 @@ locale = "en"
 # =============================================================================
 #
 # What this teaches:
-#   • a tensor of static rank R yields `list<int, size R>`; the extents may be
+#   • a tensor of static rank R yields `list<int, [R]>`; the extents may be
 #     compile-time literals (`tf32[2, 3]`) or run-time values (`tf32[2, size n]`)
 #   • one extent reads straight from the call: `t.shape()[1]`
-#   • `let list<int, size _> dims ← t.shape()` infers the capacity from the source
+#   • `let list<int, [_]> dims ← t.shape()` infers the capacity from the source
 #   • widening to an unbounded `list<int>` is always explicit (`↦ list<int>`)
 #
 # See also: tensor, lista, magnitudo
@@ -36,7 +36,7 @@ main {
     let tf32[2, size n] dynamic ← plana ↦ tensor<f32, [2, size n]>
     print fixed.shape()[1]
     print dynamic.shape()[1]
-    let list<int, size 2> dims ← fixed.shape()
+    let list<int, [2]> dims ← fixed.shape()
     print dims
     print fixed.shape().length()
     mut list<int> wide ← dynamic.shape() ↦ list<int>

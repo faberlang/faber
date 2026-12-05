@@ -5,8 +5,8 @@ kind = "type"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "annotation", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "expression", "assignment", "call_expr", "call_suffix", "argument_list", "argument", "itera_stmt", "nota_stmt"]
 category = "list"
 canonical = false
-summary = "Value iteration over a runtime-length list<T, size N> with N above 10 lowers to the plain runtime-length loop an unbounded list uses, so any capacity runs."
-syntax = "for from list<T and size N> let x { }"
+summary = "Value iteration over a runtime-length list<T, [N]> with N above 10 lowers to the plain runtime-length loop an unbounded list uses, so any capacity runs."
+syntax = "for from list<T, [N]> let x { }"
 related = ["itera-ex-bounded-lista", "lista", "ex", "itera", "longitudo"]
 locale = "en"
 
@@ -30,7 +30,7 @@ locale = "en"
 # See also: itera-ex-bounded-lista, lista, itera-ex-air-lista
 # =============================================================================
 
-fn total(list<f32, size 12> w) → f32 {
+fn total(list<f32, [12]> w) → f32 {
     mut f32 s ← 0.0
 
     for from w let x {
@@ -40,7 +40,7 @@ fn total(list<f32, size 12> w) → f32 {
     return s
 }
 
-fn count(list<int, size 64> xs) → int {
+fn count(list<int, [64]> xs) → int {
     mut int n ← 0
 
     for from xs let x {
@@ -51,9 +51,9 @@ fn count(list<int, size 64> xs) → int {
 }
 
 main {
-    let list<f32, size 12> w ← [1.5, 2.5]
+    let list<f32, [12]> w ← [1.5, 2.5]
     print total(w)
-    let list<int, size 64> xs ← [1, 2, 3]
+    let list<int, [64]> xs ← [1, 2, 3]
     print count(xs)
 }
 

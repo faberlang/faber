@@ -4,21 +4,21 @@ kind = "type"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "incipit_stmt", "fixum_decl", "varia_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "expression", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "literal", "nota_stmt"]
 category = "text"
 canonical = false
-summary = "Direct string literal initialization of bounded `string<size N>` slots checked by Unicode scalar count, with uniform `char` reads and failable `.slice()`."
-syntax = "let string<size 8> s ← \"hello\""
+summary = "Direct string literal initialization of bounded `string[N]` slots checked by Unicode scalar count, with uniform `char` reads and failable `.slice()`."
+syntax = "let string[8] s ← \"hello\""
 related = ["textus", "ascii", "littera", "slice-window"]
 locale = "en"
 
 +++ faber
 # =============================================================================
-# string<size N> — bounded string literal initialization
+# string[N] — bounded string literal initialization
 # =============================================================================
 #
 # What this teaches:
-#   • A bounded `string<size N>` slot accepts a string literal directly when
+#   • A bounded `string[N]` slot accepts a string literal directly when
 #     its Unicode scalar count is at most `N`.
 #   • Capacity is counted in Unicode scalars, not UTF-8 bytes: `"héll"` has
-#     4 scalars (5 UTF-8 bytes) and fits `string<size 4>`.
+#     4 scalars (5 UTF-8 bytes) and fits `string[4]`.
 #   • Element reads (`s[i]`, `s.get(i)`, `s.at(i)`) uniformly yield `char` /
 #     `char ∪ none` / `char ⇥ E`, and `.slice(a, b)` is failable while
 #     `s[a ‥ b]` is the unchecked window.
@@ -26,22 +26,22 @@ locale = "en"
 # See also: textus, slice-window, ascii-methods
 # =============================================================================
 
-fn take_bounded(string<size 4> s) → int {
+fn take_bounded(string[4] s) → int {
     return s.length()
 }
 
-fn make_bounded() → string<size 4> {
+fn make_bounded() → string[4] {
     return "héll"
 }
 
 main {
-    let string<size 8> greeting ← "hello"
-    let string<size 4> accented ← "héll"
-    let string<size 2> pair ← "🚀✨"
-    mut string<size 4> cell ← "ok"
+    let string[8] greeting ← "hello"
+    let string[4] accented ← "héll"
+    let string[2] pair ← "🚀✨"
+    mut string[4] cell ← "ok"
     cell ← "héll"
     let int taken ← take_bounded("héll")
-    let string<size 4> made ← make_bounded()
+    let string[4] made ← make_bounded()
 
     let char c0 ← accented[1]
     let char c1 ← accented.get(1) coalesce '?'

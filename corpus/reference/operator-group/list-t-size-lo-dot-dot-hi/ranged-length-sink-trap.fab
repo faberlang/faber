@@ -16,7 +16,7 @@ stderr_contains = "list length range: push past the maximum"
 
 +++ faber
 # =============================================================================
-# list<T, size lo ‥ hi> — ⇇ past the maximum aborts
+# list<T, [lo ‥ hi]> — ⇇ past the maximum aborts
 # =============================================================================
 # This exemplum intentionally aborts. `xs` holds lengths 1 and 2, so the
 # second `⇇` fits and the third dies with
@@ -24,7 +24,7 @@ stderr_contains = "list length range: push past the maximum"
 # the same failure on the error channel instead.
 
 main {
-    mut list<int, size 1 … 2> xs ← [1]
+    mut list<int, [1 … 2]> xs ← [1]
     xs ⇇ 2
     print xs
     xs ⇇ 3

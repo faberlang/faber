@@ -1611,12 +1611,12 @@ labeled_type_argument := IDENTIFIER ':' type_annotation
 # bound on that side. A bound may also be a float literal (`trapping<f32, 0.0…1.0>`),
 # which refines a float width. The policy word is mandatory: `u8<0 ‥ 8>` is
 # `ranged_policy_word_required`. The same slot is the second argument of `lista`
-# (`lista<T, magnitudo 1 … ∞>`): a list size range, trapping only, with no
-# policy word; there the range follows the `magnitudo` marker (`sized_range_argument`),
-# because a bare range bounds a value and a list's bound is a count. A bare
+# (`lista<T, [1 … ∞]>`): a list size range, trapping only, with no
+# policy word; brackets distinguish the count from a bare value range,
+# which instead bounds a value. A bare
 # `lista<T, 4>` or `lista<T, 4 ‥ 8>` is `list_count_needs_size`, and a bare
 # `queue<T, 4>`, `stack<T, 4>`, `textus<4>` or `ascii<4>` is `capacity_needs_size`:
-# a capacity is written after `magnitudo`.
+# a capacity is written in brackets.
 range_argument  := range_bound range_glyph range_bound
 sized_range_argument := 'magnitudo' range_argument
 range_glyph     := '‥' | '…'
@@ -1715,7 +1715,7 @@ negated_number := '-' NUMBER
 # Type arguments name a generic member type (`casu lista<numerus>`). `discerne`
 # matches a closed set only (a union's members, an enum's variants), so a type
 # pattern that is not a member of the scrutinee's closed set — a length-shaped
-# collection (`lista<T, magnitudo 4>`) or a numeric width (`u32` over `numerus`) — parses
+# collection (`lista<T, [4]>`) or a numeric width (`u32` over `numerus`) — parses
 # but is rejected (`SEM010 discerne_pattern_not_in_closed_set`). The bare family atoms
 # are canonical `ratio` (English `record`) and `tensor`; these select exactly one
 # matching record/tensor member of the closed set, otherwise they diagnose no match or ambiguity.

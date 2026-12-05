@@ -156,7 +156,7 @@ main {
     # 10. Text: parse and render at a radix.
     print "ff" ↦ inf via hex
     print big ↦ string
-    print big ↦ ascii<size 17> via hex
+    print big ↦ ascii[17] via hex
 
     # 11. `¶` formats like any integer.
     print big ¶ "x"
