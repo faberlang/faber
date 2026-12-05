@@ -163,6 +163,59 @@ fn shell_script_symlink_resolves_imports_from_target_directory() {
 
 #[cfg(unix)]
 #[test]
+fn shell_script_parent_follows_symlink_before_resolution() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().expect("temp dir");
+    let cwd = temp.path().join("cwd");
+    let target = temp.path().join("target");
+    fs::create_dir(&cwd).expect("cwd");
+    fs::create_dir_all(target.join("sub")).expect("target subdir");
+    fs::write(target.join("app.fab"), "main {\n    print \"target\"\n}\n").expect("target script");
+    symlink("../target/sub", cwd.join("link")).expect("directory symlink");
+
+    // Exercise both an existing lexical alternative and a missing one.
+    let decoy = cwd.join("app.fab");
+    fs::write(&decoy, "main {\n    print \"decoy\"\n}\n").expect("decoy script");
+    for with_decoy in [true, false] {
+        if !with_decoy {
+            fs::remove_file(&decoy).expect("remove decoy");
+        }
+        let output = Command::new(faber_bin())
+            .current_dir(&cwd)
+            .args(["shell", "link/../app.fab"])
+            .output()
+            .expect("run script");
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"target\n");
+        assert!(output.stderr.is_empty(), "{output:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn shell_script_parent_does_not_hide_missing_component() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    fs::write(
+        temp.path().join("app.fab"),
+        "main {\n    print \"decoy\"\n}\n",
+    )
+    .expect("decoy script");
+    let path = temp.path().join("missing/../app.fab");
+    let output = Command::new(faber_bin())
+        .arg("shell")
+        .arg(&path)
+        .output()
+        .expect("run script");
+    assert!(!output.status.success(), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("cannot resolve script path"), "{stderr}");
+    assert!(stderr.contains(&*path.display().to_string()), "{stderr}");
+}
+
+#[cfg(unix)]
+#[test]
 fn shell_rejects_unresolvable_script_symlinks() {
     use std::os::unix::fs::symlink;
 

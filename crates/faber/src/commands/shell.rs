@@ -432,11 +432,10 @@ fn execute_shell_clif(
 
     match source {
         ShellSource::File(raw_path) => {
-            let input_path = package::absolutize_path(&raw_path);
-            let input_path = std::fs::canonicalize(&input_path).unwrap_or_else(|error| {
+            let input_path = std::fs::canonicalize(&raw_path).unwrap_or_else(|error| {
                 eprintln!(
                     "error: cannot resolve script path `{}`: {error}",
-                    input_path.display()
+                    raw_path.display()
                 );
                 exit_status::exit_usage();
             });
