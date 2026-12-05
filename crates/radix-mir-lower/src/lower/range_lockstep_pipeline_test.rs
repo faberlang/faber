@@ -542,8 +542,9 @@ fn decimal_comparison_keeps_exact_value_for_float_and_integer_peers() {
 
 /// The behavior case's declared stdout oracle is a runtime receipt as well: the shared
 /// source runs on the MIR interpreter and must match the eleven `+++ text stdout` lines
-/// byte for byte, so an oracle edit cannot silently retarget the clif-jit row. The case
-/// itself still declares clif-jit as its only corpus target route.
+/// byte for byte, so an oracle edit cannot silently retarget the row. Corpus CI runs the
+/// behavior suite on clif-jit only; this Rust receipt is what exercises the interpreter
+/// route for the case.
 #[test]
 fn decimal_comparison_behavior_case_prints_its_declared_stdout() {
     let case = include_str!("../../../../corpus/behavior/decimal-comparison/exact-numeric-peers/main.fab");
