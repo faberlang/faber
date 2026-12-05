@@ -22,29 +22,37 @@
 //! `md3h_distributed_test.rs` (this module stays the MD2-W1 two-partition
 //! admission surface).
 
+#[cfg(feature = "kir")]
 use super::{
-    FMIR_TARGET_NAME, FmirBinaryImageFile, FmirDeviceArtifactsSection, FmirDeviceProgramSection,
-    FmirDeviceSection, FmirDeviceSelection, FmirDistributedExecutionSection,
-    FmirTextRuntimeSection, FmirTextSourceIdentity, FmirTextSourcesSection,
-    FmirTextToolchainSection, FmirTextTypesSection, PACKAGE_MIR_ARTIFACT_VERSION,
-    SHA256_IDENTITY_PREFIX, WIRE_DEVICE_PROGRAM_VERSION, WIRE_DISTRIBUTED_SECTION_VERSION,
-    WireBinding, WireBufferIdentity, WireBufferLifetime, WireBufferRole, WireBufferVersion,
-    WireCollectionKernelPlan, WireDependencyEdge, WireDeviceProgram, WireDeviceResource,
-    WireDispatchSize, WireExecutionOperation, WireKernelLaunchPlan, WireKernelUnit, WireLaunchUnit,
-    WireObservationCadence, WireObservationFact, WirePlacementContract, WirePlacementFact,
-    WireProgramLifetime, WireResourceAccess, WireResultBuffer, WireSemanticValue,
-    WireSemanticValueOrigin, WireStorageLayout, WireWorkgroupCount, WireWorkgroupSize,
-    admit_device_section, admit_distributed_section, canonical_program_bytes, device_identity_hash,
-    equivalence_gate, logical_distributed_plan_hash, plan_to_wire_plan, wire_facts_to_facts,
-    wire_plan_to_plan, wire_program_to_program,
+    FMIR_TARGET_NAME, FmirBinaryImageFile, FmirTextRuntimeSection, FmirTextSourceIdentity,
+    FmirTextSourcesSection, FmirTextToolchainSection, FmirTextTypesSection,
+    PACKAGE_MIR_ARTIFACT_VERSION, SHA256_IDENTITY_PREFIX, WIRE_DISTRIBUTED_SECTION_VERSION,
+    WireExecutionOperation, WirePlacementContract, WirePlacementFact, admit_distributed_section,
+    canonical_program_bytes, device_identity_hash, equivalence_gate, logical_distributed_plan_hash,
+    plan_to_wire_plan, wire_facts_to_facts, wire_plan_to_plan, wire_program_to_program,
 };
+use super::{
+    FmirDeviceArtifactsSection, FmirDeviceProgramSection, FmirDeviceSection, FmirDeviceSelection,
+    FmirDistributedExecutionSection, WIRE_DEVICE_PROGRAM_VERSION, WireBinding, WireBufferIdentity,
+    WireBufferLifetime, WireBufferRole, WireBufferVersion, WireCollectionKernelPlan,
+    WireDependencyEdge, WireDeviceProgram, WireDeviceResource, WireDispatchSize,
+    WireKernelLaunchPlan, WireKernelUnit, WireLaunchUnit, WireObservationCadence,
+    WireObservationFact, WireProgramLifetime, WireResourceAccess, WireResultBuffer,
+    WireSemanticValue, WireSemanticValueOrigin, WireStorageLayout, WireWorkgroupCount,
+    WireWorkgroupSize, admit_device_section,
+};
+#[cfg(feature = "kir")]
 use crate::error::FmirImageError;
+#[cfg(feature = "kir")]
 use crate::{decode_binary_image, encode_binary_image};
+#[cfg(feature = "kir")]
 use radix_kir_lower::distributed::{
     DeclaredPlacement, DistributedExecutionPlan, LOGICAL_PLAN_VERSION, LogicalPlacement,
     PartitionId, PlacementConstraint, PlacementObjective, PlanVersion,
 };
+#[cfg(feature = "kir")]
 use radix_mir::MirProgram;
+#[cfg(feature = "kir")]
 use radix_types::TypeTable;
 
 /// The single-device program fixture (the section-level A10 substrate): the
@@ -225,6 +233,7 @@ fn wire_program_fixture() -> WireDeviceProgram {
 
 /// The declared placement facts: `w` and `m` owned by partition 0, `o` owned
 /// by partition 1, each with a declared byte contract.
+#[cfg(feature = "kir")]
 fn wire_facts_fixture() -> Vec<WirePlacementFact> {
     vec![
         WirePlacementFact {
@@ -251,6 +260,7 @@ fn wire_facts_fixture() -> Vec<WirePlacementFact> {
 /// Assemble the logical plan the fixture derives: the declared placement
 /// (facts + the CS-1 160 MiB partition budgets + one objective) + the
 /// deterministic derivation.
+#[cfg(feature = "kir")]
 fn sample_plan() -> DistributedExecutionPlan {
     let facts = wire_facts_to_facts(&wire_facts_fixture());
     let program = wire_program_to_program(&wire_program_fixture()).expect("fixture reconstructs");
@@ -282,6 +292,7 @@ fn sample_plan() -> DistributedExecutionPlan {
 /// The honest section: the wire mirror of the derived logical plan + the
 /// declared placement facts + the H1 hash over the **wire-reconstructed**
 /// plan (the schema's element-type reconstruction contract).
+#[cfg(feature = "kir")]
 fn honest_section() -> FmirDistributedExecutionSection {
     let plan = sample_plan();
     let wire_plan = plan_to_wire_plan(&plan);
@@ -322,6 +333,7 @@ fn device_section_with_distributed(
 // ---------------------------------------------------------------------------
 
 #[test]
+#[cfg(feature = "kir")]
 fn distributed_section_round_trips_through_admission() {
     let section = honest_section();
     admit_distributed_section(&section, &wire_program_fixture()).expect("honest section admits");
@@ -331,6 +343,7 @@ fn distributed_section_round_trips_through_admission() {
 }
 
 #[test]
+#[cfg(feature = "kir")]
 fn distributed_image_round_trips_through_the_binary_codec() {
     let image = FmirBinaryImageFile {
         version: PACKAGE_MIR_ARTIFACT_VERSION,
@@ -380,6 +393,7 @@ fn distributed_image_round_trips_through_the_binary_codec() {
 // ---------------------------------------------------------------------------
 
 #[test]
+#[cfg(feature = "kir")]
 fn equivalence_gate_passes_for_the_unmutated_fixture() {
     let section = honest_section();
     equivalence_gate(&section, &wire_program_fixture()).expect("equivalence gate passes");
@@ -403,6 +417,7 @@ fn equivalence_gate_passes_for_the_unmutated_fixture() {
 
 /// The delivered plan's canonical bytes for a mutated section must differ
 /// from the honest plan's canonical bytes, so the equivalence gate fails.
+#[cfg(feature = "kir")]
 fn assert_equivalence_gate_fails(section: &FmirDistributedExecutionSection) {
     match equivalence_gate(section, &wire_program_fixture()) {
         Err(FmirImageError::DistributedSectionEquivalenceMismatch { .. }) => {}
@@ -411,6 +426,7 @@ fn assert_equivalence_gate_fails(section: &FmirDistributedExecutionSection) {
 }
 
 #[test]
+#[cfg(feature = "kir")]
 fn mutated_delivered_partition_owner_fails_admission() {
     let mut section = honest_section();
     // Re-own value 1 (`w`) to partition 1 in the DELIVERED plan only; the
@@ -425,6 +441,7 @@ fn mutated_delivered_partition_owner_fails_admission() {
 }
 
 #[test]
+#[cfg(feature = "kir")]
 fn mutated_delivered_partition_placement_owner_fails_admission() {
     let mut section = honest_section();
     // Re-own value 2 (`m`) inside partition 0's placement records only.
@@ -438,6 +455,7 @@ fn mutated_delivered_partition_placement_owner_fails_admission() {
 }
 
 #[test]
+#[cfg(feature = "kir")]
 fn flipped_graph_edge_fails_admission() {
     let mut section = honest_section();
     // Flip the M transfer edge: P0 → P1 becomes P1 → P0.
@@ -459,6 +477,7 @@ fn flipped_graph_edge_fails_admission() {
 }
 
 #[test]
+#[cfg(feature = "kir")]
 fn altered_transfer_byte_contract_fails_admission() {
     let mut section = honest_section();
     // Alter the M transfer's declared byte contract (512 → 1024) in the
@@ -483,6 +502,7 @@ fn altered_transfer_byte_contract_fails_admission() {
 }
 
 #[test]
+#[cfg(feature = "kir")]
 fn mutated_declared_placement_fails_admission() {
     let mut section = honest_section();
     // Re-own value 1 in the DECLARED PLACEMENT FACTS (derivation input) —
@@ -498,6 +518,7 @@ fn mutated_declared_placement_fails_admission() {
 }
 
 #[test]
+#[cfg(feature = "kir")]
 fn mutated_byte_in_the_serialized_plan_fails_admission() {
     // Change a byte in the serialized section's PLAN region: the plan's
     // shape version varint (the last field of the wire plan) is flipped
@@ -525,6 +546,7 @@ fn mutated_byte_in_the_serialized_plan_fails_admission() {
 }
 
 #[test]
+#[cfg(feature = "kir")]
 fn mutated_byte_in_the_serialized_hash_fails_admission() {
     // Change a byte in the serialized section's HASH region: a hex digit of
     // the declared `logical_distributed_plan_hash` is flipped. The section
@@ -554,6 +576,7 @@ fn mutated_byte_in_the_serialized_hash_fails_admission() {
 }
 
 #[test]
+#[cfg(feature = "kir")]
 fn declared_hash_mismatch_fails_closed() {
     // The equivalence gate never trusts the self-declared hash: an honest
     // plan with a wrong declared hash fails the H1 cross-check.
@@ -570,6 +593,7 @@ fn declared_hash_mismatch_fails_closed() {
 // ---------------------------------------------------------------------------
 
 #[test]
+#[cfg(feature = "kir")]
 fn stale_distributed_section_version_fails_closed() {
     for stale in [
         WIRE_DISTRIBUTED_SECTION_VERSION - 1,
@@ -599,6 +623,7 @@ fn stale_distributed_section_version_fails_closed() {
 // ---------------------------------------------------------------------------
 
 #[test]
+#[cfg(feature = "kir")]
 fn unresolved_placement_fact_fails_wire_validation() {
     // A fact naming an undeclared semantic value cannot resolve against the
     // single-device program.
@@ -637,6 +662,7 @@ fn unresolved_placement_fact_fails_wire_validation() {
 }
 
 #[test]
+#[cfg(feature = "kir")]
 fn non_canonical_declared_hash_spelling_fails_wire_validation() {
     let mut section = honest_section();
     section.logical_distributed_plan_hash = "md5:deadbeef".to_owned();
@@ -647,6 +673,7 @@ fn non_canonical_declared_hash_spelling_fails_wire_validation() {
 }
 
 #[test]
+#[cfg(feature = "kir")]
 fn unknown_element_type_spelling_fails_closed() {
     // The campaign dtype surface is f32; an unknown transfer element-type
     // spelling fails the reconstruction closed — never a silent default.
@@ -677,6 +704,7 @@ fn single_device_section_without_distributed_admits_unchanged() {
 }
 
 #[test]
+#[cfg(feature = "kir")]
 fn device_identity_hash_is_identical_with_and_without_the_distributed_section() {
     // Section-level A10 exclusion (naming contract §2): the A10 identity is
     // a function of source hashes + `canonical_program_bytes(&WireDeviceProgram)`
@@ -713,6 +741,7 @@ fn device_identity_hash_is_identical_with_and_without_the_distributed_section() 
 // ---------------------------------------------------------------------------
 
 #[test]
+#[cfg(feature = "kir")]
 fn wire_plan_mirror_round_trips_the_derived_plan() {
     let plan = sample_plan();
     let wire = plan_to_wire_plan(&plan);

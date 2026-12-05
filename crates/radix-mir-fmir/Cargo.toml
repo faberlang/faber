@@ -6,6 +6,10 @@ description = "Portable MIR package image (FMIR) schema, codec, and validation f
 license = "MIT OR Apache-2.0"
 publish = false
 
+# The public export strips KIR and this feature; host codecs remain available.
+[features]
+default = []
+
 [dependencies]
 radix-mir = { path = "../radix-mir" }
 radix-types = { path = "../radix-types" }

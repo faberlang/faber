@@ -51,7 +51,7 @@ pub use scatter::*;
 pub(crate) use validate::*;
 pub use wire::*;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "kir"))]
 #[path = "distributed_identity_test.rs"]
 mod distributed_identity_test;
 
@@ -59,11 +59,11 @@ mod distributed_identity_test;
 #[path = "distributed_test.rs"]
 mod distributed_test;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "kir"))]
 #[path = "md3h_distributed_test.rs"]
 mod md3h_distributed_test;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "kir"))]
 #[path = "md3j_distributed_test.rs"]
 mod md3j_distributed_test;
 
@@ -241,6 +241,7 @@ pub const ARTIFACT_ABI_VERSION: u32 = 8;
 /// `admit_device_section` rejects a mismatched nested version before any
 /// field-level interpretation, with a focused diagnostic
 /// ([`UnsupportedDeviceProgramVersion`](crate::error::FmirImageError::DeviceProgramVersionMismatch)).
+/// Readers without KIR support refuse class records instead of admitting them unchecked.
 pub const WIRE_DEVICE_PROGRAM_VERSION: u32 = 22;
 
 /// The version ratchet of the optional distributed execution section. The

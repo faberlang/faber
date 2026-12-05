@@ -3,6 +3,7 @@
 //! Decoding this record is not device admission: resource bindings and dispatch must be
 //! checked separately when a containing program representation is introduced.
 
+#[cfg(feature = "kir")]
 use radix_kir_lower::kernel_plan::{PlanDim, ScatterAddPlan};
 use radix_mir::MirScalarLayout;
 use serde::{Deserialize, Serialize};
@@ -36,6 +37,7 @@ pub struct WireScatterAddFacts {
     pub element_layout: MirScalarLayout,
 }
 
+#[cfg(feature = "kir")]
 impl From<PlanDim> for WireScatterExtent {
     fn from(value: PlanDim) -> Self {
         match value {
@@ -45,6 +47,7 @@ impl From<PlanDim> for WireScatterExtent {
     }
 }
 
+#[cfg(feature = "kir")]
 impl From<WireScatterExtent> for PlanDim {
     fn from(value: WireScatterExtent) -> Self {
         match value {
@@ -54,6 +57,7 @@ impl From<WireScatterExtent> for PlanDim {
     }
 }
 
+#[cfg(feature = "kir")]
 impl From<ScatterAddPlan> for WireScatterAddFacts {
     fn from(plan: ScatterAddPlan) -> Self {
         Self {
@@ -68,10 +72,9 @@ impl From<ScatterAddPlan> for WireScatterAddFacts {
     }
 }
 
-impl TryFrom<WireScatterAddFacts> for ScatterAddPlan {
-    type Error = &'static str;
-
-    fn try_from(facts: WireScatterAddFacts) -> Result<Self, Self::Error> {
+impl WireScatterAddFacts {
+    pub(crate) fn validate(self) -> Result<(), &'static str> {
+        let facts = self;
         if facts.id_count != facts.update_rows || facts.update_cols != facts.result_cols {
             return Err("scatter-add paired extents differ");
         }
@@ -91,6 +94,16 @@ impl TryFrom<WireScatterAddFacts> for ScatterAddPlan {
         {
             return Err("scatter-add has unsupported element layouts");
         }
+        Ok(())
+    }
+}
+
+#[cfg(feature = "kir")]
+impl TryFrom<WireScatterAddFacts> for ScatterAddPlan {
+    type Error = &'static str;
+
+    fn try_from(facts: WireScatterAddFacts) -> Result<Self, Self::Error> {
+        facts.validate()?;
         Ok(Self {
             id_count: facts.id_count.into(),
             update_rows: facts.update_rows.into(),

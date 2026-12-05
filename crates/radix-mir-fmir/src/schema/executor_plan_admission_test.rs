@@ -104,6 +104,7 @@ fn v2_runtime_sources_and_views_round_trip() {
 }
 
 #[test]
+#[cfg(feature = "kir")]
 fn producer_v2_facts_project_to_the_fmir_mirror() {
     let producer = radix_kir_lower::device_program_plans::ExecutorPlanExtensionV2 {
         abi_version: radix_kir_lower::device_program_plans::EXECUTOR_PLAN_RUNTIME_BIND_ABI_VERSION,
@@ -1797,6 +1798,7 @@ fn gea3_program_rejects_missing_edges_or_undeclared_facts() {
 }
 
 #[test]
+#[cfg(feature = "kir")]
 fn wire_reconstruction_preserves_legacy_elementwise_library_selection() {
     // PD-29 oracle (Option A): the persisted wire entry name
     // is the legacy ABI discriminant. A wire-reconstructed Elementwise unit

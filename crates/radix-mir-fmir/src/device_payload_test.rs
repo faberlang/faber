@@ -15,13 +15,12 @@ use crate::codec::{
 use crate::error::FmirImageError;
 use crate::schema::{
     ARTIFACT_ABI_VERSION, DeviceArtifactFormat, DevicePayloadEncoding, DeviceTargetId,
-    EXECUTOR_PLAN_SECTION_VERSION, FMIR_TARGET_NAME, FMIR_TEXT_TARGET_NAME, FmirArtifactReflection,
-    FmirBinaryImageFile, FmirDeviceArtifact, FmirDeviceArtifactsSection, FmirDeviceBackend,
-    FmirDeviceInput, FmirDeviceProgramSection, FmirDeviceSection, FmirDeviceSelection,
-    FmirDeviceSymbol, FmirExecutorPlanSection, FmirExecutorPlanSectionV2, FmirReflectedKernel,
-    FmirReflectedResource, FmirTextCliRootSection, FmirTextCliSection, FmirTextImageFile,
-    FmirTextProgramSection, FmirTextRuntimeSection, FmirTextSourceIdentity, FmirTextSourcesSection,
-    FmirTextToolchainSection, FmirTextTypesSection, LEGACY_EXECUTOR_PLAN_SECTION_VERSION,
+    FMIR_TARGET_NAME, FMIR_TEXT_TARGET_NAME, FmirArtifactReflection, FmirBinaryImageFile,
+    FmirDeviceArtifact, FmirDeviceArtifactsSection, FmirDeviceBackend, FmirDeviceInput,
+    FmirDeviceProgramSection, FmirDeviceSection, FmirDeviceSelection, FmirDeviceSymbol,
+    FmirExecutorPlanSection, FmirReflectedKernel, FmirReflectedResource, FmirTextCliRootSection,
+    FmirTextCliSection, FmirTextImageFile, FmirTextProgramSection, FmirTextRuntimeSection,
+    FmirTextSourceIdentity, FmirTextSourcesSection, FmirTextToolchainSection, FmirTextTypesSection,
     MaterializationStage, PACKAGE_MIR_ARTIFACT_VERSION, WIRE_DEVICE_PROGRAM_VERSION,
     WireAxisReductionPlan, WireBarrierPhase, WireBarrierPoint, WireBatchedMatMulPlan,
     WireBatchedRowSoftmaxPlan, WireBatchedTransposePlan, WireBinding, WireBroadcastDeclaration,
@@ -36,9 +35,13 @@ use crate::schema::{
     WireReducedProjection, WireResourceAccess, WireResultBuffer, WireRmsNormalizationPlan,
     WireRopePlan, WireRowSoftmaxPlan, WireScatterAddFacts, WireScatterExtent, WireSemanticValue,
     WireSemanticValueOrigin, WireSharedMemoryLayout, WireSsmConv1dPlan, WireSsmScanPlan,
-    WireStorageLayout, WireWorkgroupCount, WireWorkgroupSize,
-    admit_executor_plan_section_v2_with_version, canonical_program_bytes,
+    WireStorageLayout, WireWorkgroupCount, WireWorkgroupSize, canonical_program_bytes,
     canonical_unpadded_base64, device_identity_hash, packet_sha256_canonical, sha256_digest,
+};
+#[cfg(feature = "kir")]
+use crate::schema::{
+    EXECUTOR_PLAN_SECTION_VERSION, FmirExecutorPlanSectionV2, LEGACY_EXECUTOR_PLAN_SECTION_VERSION,
+    admit_executor_plan_section_v2_with_version,
 };
 use radix_mir::MirProgram;
 use radix_types::TypeTable;
@@ -263,6 +266,7 @@ fn executor_plan_section_version_skew_fails_closed_before_field_admission() {
     ));
 }
 
+#[cfg(feature = "kir")]
 fn static_executor_plan() -> radix_kir_lower::ExecutorPlanExtension {
     radix_kir_lower::ExecutorPlanExtension {
         abi_version: 1,
@@ -294,6 +298,7 @@ fn static_executor_plan() -> radix_kir_lower::ExecutorPlanExtension {
     }
 }
 
+#[cfg(feature = "kir")]
 fn runtime_executor_plan_v2() -> radix_kir_lower::device_program_plans::ExecutorPlanExtensionV2 {
     use radix_kir_lower::device_program_plans::{
         AllocationFact, EXECUTOR_PLAN_RUNTIME_BIND_ABI_VERSION, ExecutorPlanExtensionV2,
@@ -337,6 +342,7 @@ fn runtime_executor_plan_v2() -> radix_kir_lower::device_program_plans::Executor
 }
 
 #[test]
+#[cfg(feature = "kir")]
 fn producer_executor_plan_round_trips_through_binary_image() {
     let mut section = sample_device_section();
     let produced = FmirExecutorPlanSection::from_executor_plan(&static_executor_plan());
@@ -359,6 +365,7 @@ fn producer_executor_plan_round_trips_through_binary_image() {
 }
 
 #[test]
+#[cfg(feature = "kir")]
 fn producer_runtime_bindings_admit_and_decode_at_v2() {
     let produced = FmirExecutorPlanSectionV2::from_executor_plan(&runtime_executor_plan_v2());
     assert_eq!(produced.v, EXECUTOR_PLAN_SECTION_VERSION);
@@ -373,6 +380,7 @@ fn producer_runtime_bindings_admit_and_decode_at_v2() {
 }
 
 #[test]
+#[cfg(feature = "kir")]
 fn producer_static_v2_plan_stays_on_legacy_version() {
     let mut plan = runtime_executor_plan_v2();
     plan.launch_bindings[0].runtime_source =
@@ -3890,6 +3898,7 @@ fn lane_grid_plan_round_trips_on_the_wire() {
 
 /// One class record of a row kernel: a launch over extents, a split over the
 /// row window, one owned write, scratch and an extent map.
+#[cfg(feature = "kir")]
 fn kir_class(
     name: &str,
     target: &str,
@@ -3970,6 +3979,7 @@ fn kir_class(
 }
 
 /// A narrow class chosen by width, then the always class, for two targets.
+#[cfg(feature = "kir")]
 fn kir_kernel() -> crate::schema::WireKirKernel {
     use crate::schema::{WireKirClasses, WireKirKernel};
     use radix_kir::{ClassPredicate, Size, ir::CompareOp};
@@ -3991,8 +4001,10 @@ fn kir_kernel() -> crate::schema::WireKirKernel {
     }
 }
 
+#[cfg(feature = "kir")]
 use radix_kir::DispatchRecord;
 
+#[cfg(feature = "kir")]
 fn section_with_kir(kir: Vec<crate::schema::WireKirKernel>) -> FmirDeviceSection {
     let mut section = sample_device_section();
     section.device_program.kir = kir;
@@ -4002,6 +4014,7 @@ fn section_with_kir(kir: Vec<crate::schema::WireKirKernel>) -> FmirDeviceSection
 /// Both codecs carry the class records: predicate, launch, bindings, split
 /// facts, extent map and scratch come back equal.
 #[test]
+#[cfg(feature = "kir")]
 fn kir_class_records_round_trip_through_both_codecs() {
     let section = section_with_kir(vec![kir_kernel()]);
     let text = encode_text_image(&text_image_with_device(Some(section.clone())))
@@ -4020,6 +4033,7 @@ fn kir_class_records_round_trip_through_both_codecs() {
     );
 }
 
+#[cfg(feature = "kir")]
 fn kir_admission(kir: Vec<crate::schema::WireKirKernel>) -> Result<(), FmirImageError> {
     crate::schema::admit_device_section_with_compat(
         &section_with_kir(kir),
@@ -4028,15 +4042,37 @@ fn kir_admission(kir: Vec<crate::schema::WireKirKernel>) -> Result<(), FmirImage
 }
 
 #[test]
+#[cfg(feature = "kir")]
 fn kir_class_records_admit_when_well_formed() {
     kir_admission(vec![kir_kernel()]).expect("a checked class list per target admits");
     kir_admission(Vec::new()).expect("no KIR kernel admits");
+}
+
+#[test]
+#[cfg(feature = "kir")]
+fn wire_22_kir_records_admit_but_wire_23_is_refused() {
+    let mut section = section_with_kir(vec![kir_kernel()]);
+    section.device_program.v = 22;
+    crate::schema::admit_device_section_with_compat(
+        &section,
+        &crate::schema::default_compatibility_table(),
+    )
+    .expect("compatible wire-22 KIR records admit");
+    section.device_program.v = 23;
+    assert!(matches!(
+        crate::schema::admit_device_section_with_compat(
+            &section,
+            &crate::schema::default_compatibility_table(),
+        ),
+        Err(FmirImageError::DeviceProgramVersionMismatch { .. })
+    ));
 }
 
 /// Admission refuses by name a record set the program does not declare, a
 /// duplicated kernel or target, an empty target list, and a class list that
 /// is not total.
 #[test]
+#[cfg(feature = "kir")]
 fn malformed_kir_class_records_fail_admission() {
     let detail = |kir| match kir_admission(kir) {
         Err(FmirImageError::WireProgramInvalid { detail }) => detail,

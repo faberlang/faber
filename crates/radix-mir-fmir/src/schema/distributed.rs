@@ -29,12 +29,15 @@
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(feature = "kir")]
 use radix_kir_lower::device_program::{
     Binding, BufferId, BufferIdentity, BufferLifetime, BufferRole, BufferVersion, DeviceProgram,
     DeviceProgramLifetime, DeviceResource, KernelLaunchPlan, KernelUnit, LaunchId, LaunchUnit,
     ObservationCadence, ResultBuffer,
 };
+#[cfg(feature = "kir")]
 use radix_kir_lower::device_semantics::SemanticValueId;
+#[cfg(feature = "kir")]
 use radix_kir_lower::distributed::{
     BarrierId, BarrierOperation, CollectiveId, CollectiveKind, CollectiveOperation,
     DeclaredPlacement, DeviceProgramPartition, DistributedExecutionGraph, DistributedExecutionPlan,
@@ -42,6 +45,7 @@ use radix_kir_lower::distributed::{
     PlacementConstraint, PlacementContract, PlacementFact, PlacementObjective, PlanVersion,
     ResultRef, TransferDirection, TransferId, TransferOperation, TransportPath,
 };
+#[cfg(feature = "kir")]
 use radix_kir_lower::kernel_plan::{
     AxisReductionPlan, BarrierPhase, BarrierPoint, BatchedAttentionKind, BatchedAttentionPlan,
     CausalMaskedSoftmaxPlan, CollectionKernelPlan, GatherPlan, GroupedMatMulPlan,
@@ -50,21 +54,30 @@ use radix_kir_lower::kernel_plan::{
     RowSoftmaxBatch, RowSoftmaxMask, RowSoftmaxPlan, ScatterAddPlan, SharedMemoryLayout,
     SsmConv1dPlan, SsmScanPlan, TransposePlan,
 };
+use radix_mir::MirType;
+#[cfg(feature = "kir")]
 use radix_mir::abi::{
     MirKernelDispatchSize, MirKernelResourceAccess, MirKernelWorkgroupCount, MirWorkgroupSize,
 };
+#[cfg(feature = "kir")]
 use radix_mir::abi::{PackedStorageLayout, ReducedProjection};
+#[cfg(feature = "kir")]
 use radix_mir::layout::MirTensorStorageLayout;
-use radix_mir::{MirFunctionId, MirScalarLayout, MirType};
+#[cfg(feature = "kir")]
+use radix_mir::{MirFunctionId, MirScalarLayout};
+#[cfg(feature = "kir")]
 use radix_types::TypeId;
 
+use super::wire::WireStorageLayout;
+#[cfg(feature = "kir")]
 use super::wire::{
     WireBarrierPhase, WireBarrierPoint, WireBatchedAttentionKind, WireBufferIdentity,
     WireBufferLifetime, WireBufferRole, WireBufferVersion, WireCollectionKernelPlan,
     WireDeviceProgram, WireEpsilon, WireKernelUnit, WireMatMulLayout, WireOobPaddingPolicy,
     WirePackedStorageLayout, WireProgramLifetime, WireReduceOp, WireResourceAccess,
-    WireResultBuffer, WireSharedMemoryLayout, WireStorageLayout,
+    WireResultBuffer, WireSharedMemoryLayout,
 };
+#[cfg(feature = "kir")]
 use crate::error::FmirImageError;
 
 // ---------------------------------------------------------------------------
@@ -449,6 +462,7 @@ pub enum WireTransportPath {
 ///
 /// Only `f32` maps to semantic type ID 1 without a layout ID. Other spellings return
 /// `FmirImageError::DistributedSectionInvalid`; no producer arena is available to resolve them.
+#[cfg(feature = "kir")]
 fn mir_type_from_spelling(spelling: &str) -> Result<MirType, FmirImageError> {
     match spelling {
         // A fixed ID makes the two independently reconstructed plans comparable without a
@@ -473,6 +487,7 @@ pub fn spelling_from_mir_type(_ty: MirType) -> String {
 }
 
 /// Retain the declared buffer access role; it does not determine initialization.
+#[cfg(feature = "kir")]
 fn wire_role_to_role(role: WireBufferRole) -> BufferRole {
     match role {
         WireBufferRole::Input => BufferRole::Input,
@@ -482,6 +497,7 @@ fn wire_role_to_role(role: WireBufferRole) -> BufferRole {
 }
 
 /// Retain allocation lifetime independently of program repetition and observation cadence.
+#[cfg(feature = "kir")]
 fn wire_lifetime_to_lifetime(lifetime: WireBufferLifetime) -> BufferLifetime {
     match lifetime {
         WireBufferLifetime::PerProgram => BufferLifetime::PerProgram,
@@ -491,6 +507,7 @@ fn wire_lifetime_to_lifetime(lifetime: WireBufferLifetime) -> BufferLifetime {
 }
 
 /// Map storage layout markers without selecting a backend or allocating storage.
+#[cfg(feature = "kir")]
 fn wire_storage_to_storage(storage: WireStorageLayout) -> MirTensorStorageLayout {
     match storage {
         WireStorageLayout::HostOwned => MirTensorStorageLayout::HostOwned,
@@ -501,6 +518,7 @@ fn wire_storage_to_storage(storage: WireStorageLayout) -> MirTensorStorageLayout
 }
 
 /// Preserve resource access posture used by derivation to locate launch owners and movers.
+#[cfg(feature = "kir")]
 fn wire_access_to_access(access: WireResourceAccess) -> MirKernelResourceAccess {
     match access {
         WireResourceAccess::Read => MirKernelResourceAccess::Read,
@@ -510,6 +528,7 @@ fn wire_access_to_access(access: WireResourceAccess) -> MirKernelResourceAccess 
 }
 
 /// Rebuild program-local identity and residency facts, not a physical buffer handle.
+#[cfg(feature = "kir")]
 fn wire_buffer_identity(identity: &WireBufferIdentity) -> BufferIdentity {
     BufferIdentity {
         id: BufferId(identity.id),
@@ -522,6 +541,7 @@ fn wire_buffer_identity(identity: &WireBufferIdentity) -> BufferIdentity {
 
 /// Preserve shape and optional reduction projection while resolving the restricted element
 /// spelling.
+#[cfg(feature = "kir")]
 fn wire_buffer_version(version: &WireBufferVersion) -> Result<BufferVersion, FmirImageError> {
     Ok(BufferVersion {
         version: version.version,
@@ -542,6 +562,7 @@ fn wire_buffer_version(version: &WireBufferVersion) -> Result<BufferVersion, Fmi
 }
 
 /// Preserve workgroup size, dispatch size, and workgroup counts as distinct launch facts.
+#[cfg(feature = "kir")]
 fn wire_launch_plan(launch: &super::wire::WireKernelLaunchPlan) -> KernelLaunchPlan {
     KernelLaunchPlan {
         workgroup: MirWorkgroupSize {
@@ -563,6 +584,7 @@ fn wire_launch_plan(launch: &super::wire::WireKernelLaunchPlan) -> KernelLaunchP
 }
 
 /// Copy shared-storage geometry; the byte-width cast assumes it fits the host index width.
+#[cfg(feature = "kir")]
 fn wire_shared_layout(layout: &WireSharedMemoryLayout) -> SharedMemoryLayout {
     SharedMemoryLayout {
         element_byte_width: layout.element_byte_width as usize,
@@ -572,6 +594,7 @@ fn wire_shared_layout(layout: &WireSharedMemoryLayout) -> SharedMemoryLayout {
 }
 
 /// Retain the recipe phase at which a shared-memory barrier is declared.
+#[cfg(feature = "kir")]
 fn wire_barrier_point(point: &WireBarrierPoint) -> BarrierPoint {
     BarrierPoint {
         after: match point.after {
@@ -583,6 +606,7 @@ fn wire_barrier_point(point: &WireBarrierPoint) -> BarrierPoint {
 }
 
 /// Preserve the sole represented out-of-bounds padding policy rather than inventing one.
+#[cfg(feature = "kir")]
 fn wire_oob_padding(padding: WireOobPaddingPolicy) -> OobPaddingPolicy {
     match padding {
         WireOobPaddingPolicy::ZeroFill => OobPaddingPolicy::ZeroFill,
@@ -590,6 +614,7 @@ fn wire_oob_padding(padding: WireOobPaddingPolicy) -> OobPaddingPolicy {
 }
 
 /// Preserve operand scalar layout independently of the transfer element-type restriction.
+#[cfg(feature = "kir")]
 fn wire_matmul_layout(layout: WireMatMulLayout) -> MirScalarLayout {
     match layout {
         WireMatMulLayout::F32 => MirScalarLayout::F32,
@@ -598,6 +623,7 @@ fn wire_matmul_layout(layout: WireMatMulLayout) -> MirScalarLayout {
 }
 
 /// Preserve the declared reduction operation without executing or reordering it.
+#[cfg(feature = "kir")]
 fn wire_reduce_op(op: WireReduceOp) -> ReduceOp {
     match op {
         WireReduceOp::Sum => ReduceOp::Sum,
@@ -615,6 +641,7 @@ fn wire_reduce_op(op: WireReduceOp) -> ReduceOp {
 /// bits. Batched variants carry their own facts rather than defaulting to unbatched plans.
 /// Resource indices too wide for `usize` use `usize::MAX` in lane/grid/scan recipes. No
 /// recipe validation is performed by this mechanical projection.
+#[cfg(feature = "kir")]
 fn wire_kernel_plan(plan: &WireCollectionKernelPlan) -> CollectionKernelPlan {
     match plan {
         WireCollectionKernelPlan::Elementwise | WireCollectionKernelPlan::RankExtensionAdd(_) => {
@@ -756,6 +783,7 @@ fn wire_kernel_plan(plan: &WireCollectionKernelPlan) -> CollectionKernelPlan {
 }
 
 /// Rebuild literal rank-two matmul facts; absent batch axes mean one batch on each side.
+#[cfg(feature = "kir")]
 fn wire_tiled_matmul_plan(plan: &super::wire::WireMatMulPlan) -> CollectionKernelPlan {
     CollectionKernelPlan::TiledMatMul(MatMulPlan {
         dims: radix_kir_lower::MatMulDims::Literal {
@@ -787,6 +815,7 @@ fn wire_tiled_matmul_plan(plan: &super::wire::WireMatMulPlan) -> CollectionKerne
 }
 
 /// Rebuild literal matmul dimensions and explicit left/right batch counts without defaulting.
+#[cfg(feature = "kir")]
 fn wire_batched_tiled_matmul_plan(
     plan: &super::wire::WireBatchedMatMulPlan,
 ) -> CollectionKernelPlan {
@@ -817,6 +846,7 @@ fn wire_batched_tiled_matmul_plan(
 }
 
 /// Retain reduction geometry, shared storage, barriers, and padding as carried recipe facts.
+#[cfg(feature = "kir")]
 fn wire_tree_reduction_plan(plan: &super::wire::WireReductionPlan) -> CollectionKernelPlan {
     CollectionKernelPlan::TreeReduction(ReductionPlan {
         op: wire_reduce_op(plan.op),
@@ -830,6 +860,7 @@ fn wire_tree_reduction_plan(plan: &super::wire::WireReductionPlan) -> Collection
 }
 
 /// Rebuild an unbatched transpose; this variant carries no leading batch axes.
+#[cfg(feature = "kir")]
 fn wire_transpose_plan(plan: &super::wire::WireTransposePlan) -> CollectionKernelPlan {
     CollectionKernelPlan::Transpose(TransposePlan {
         m: plan.m,
@@ -844,6 +875,7 @@ fn wire_transpose_plan(plan: &super::wire::WireTransposePlan) -> CollectionKerne
 }
 
 /// Retain explicit batch axes as `Some`, rather than silently producing an unbatched transpose.
+#[cfg(feature = "kir")]
 fn wire_batched_transpose_plan(
     plan: &super::wire::WireBatchedTransposePlan,
 ) -> CollectionKernelPlan {
@@ -857,6 +889,7 @@ fn wire_batched_transpose_plan(
 }
 
 /// Preserve the reduction axis and producer-defined resource projection together.
+#[cfg(feature = "kir")]
 fn wire_axis_reduction_plan(plan: &super::wire::WireAxisReductionPlan) -> CollectionKernelPlan {
     CollectionKernelPlan::AxisReduction(AxisReductionPlan {
         op: wire_reduce_op(plan.op),
@@ -870,6 +903,7 @@ fn wire_axis_reduction_plan(plan: &super::wire::WireAxisReductionPlan) -> Collec
 }
 
 /// Use carried batch/width as literal dimensions; `None` mask count means no additive mask.
+#[cfg(feature = "kir")]
 fn wire_batched_row_softmax_plan(
     plan: &super::wire::WireBatchedRowSoftmaxPlan,
 ) -> CollectionKernelPlan {
@@ -893,6 +927,7 @@ fn wire_batched_row_softmax_plan(
 }
 
 /// Retain packed matmul geometry and storage layout without interpreting packed payload bytes.
+#[cfg(feature = "kir")]
 fn wire_quantized_matmul_plan(plan: &super::wire::WireQuantizedMatMulPlan) -> CollectionKernelPlan {
     CollectionKernelPlan::QuantizedMatMul(QuantizedMatMulPlan {
         m: plan.m,
@@ -906,6 +941,7 @@ fn wire_quantized_matmul_plan(plan: &super::wire::WireQuantizedMatMulPlan) -> Co
 }
 
 /// Retain grouped matmul geometry, group count, and storage layout without deriving new facts.
+#[cfg(feature = "kir")]
 fn wire_grouped_matmul_plan(plan: &super::wire::WireGroupedMatMulPlan) -> CollectionKernelPlan {
     CollectionKernelPlan::GroupedMatMul(GroupedMatMulPlan {
         m: plan.m,
@@ -920,6 +956,7 @@ fn wire_grouped_matmul_plan(plan: &super::wire::WireGroupedMatMulPlan) -> Collec
 }
 
 /// Preserve attention shape, optional packed layout, fixed strides/scale bits, and decode geometry.
+#[cfg(feature = "kir")]
 fn wire_batched_attention_plan(
     plan: &super::wire::WireBatchedAttentionPlan,
 ) -> CollectionKernelPlan {
@@ -949,6 +986,7 @@ fn wire_batched_attention_plan(
 
 /// Preserve group shape and partial layout; an oversized source-resource index becomes
 /// `usize::MAX`.
+#[cfg(feature = "kir")]
 fn wire_grid_reduce_plan(plan: &super::wire::WireGridReducePlan) -> CollectionKernelPlan {
     CollectionKernelPlan::GridReduce {
         source_resource: usize::try_from(plan.source_resource).unwrap_or(usize::MAX),
@@ -965,6 +1003,7 @@ fn wire_grid_reduce_plan(plan: &super::wire::WireGridReducePlan) -> CollectionKe
 }
 
 /// Map every packed-storage tag explicitly; no packed type falls back to dense `f32`.
+#[cfg(feature = "kir")]
 fn wire_packed_layout(layout: WirePackedStorageLayout) -> PackedStorageLayout {
     match layout {
         WirePackedStorageLayout::F32 => PackedStorageLayout::F32,
@@ -983,6 +1022,7 @@ fn wire_packed_layout(layout: WirePackedStorageLayout) -> PackedStorageLayout {
 /// selects `SwiGlu`; otherwise `*residual*` or `sum_o_*` selects `ResidualRmsNorm`; all other
 /// names and recipes select `Generated`. This is persisted-name interpretation, not
 /// recognition by inspecting an emitted kernel body.
+#[cfg(feature = "kir")]
 fn wire_library_operation(
     kernel: &WireKernelUnit,
 ) -> radix_kir_lower::device_plan_compiler::LibraryOperation {
@@ -1001,6 +1041,7 @@ fn wire_library_operation(
 }
 
 /// Rebuild buffer identity, version, binding slot, and access; unsupported element spellings fail.
+#[cfg(feature = "kir")]
 fn wire_resource(
     resource: &super::wire::WireDeviceResource,
 ) -> Result<DeviceResource, FmirImageError> {
@@ -1016,6 +1057,7 @@ fn wire_resource(
 }
 
 /// Rebuild a kernel descriptor for derivation, not its body or a callable backend artifact.
+#[cfg(feature = "kir")]
 fn wire_kernel(kernel: &WireKernelUnit) -> Result<KernelUnit, FmirImageError> {
     Ok(KernelUnit {
         function: MirFunctionId(kernel.function),
@@ -1032,6 +1074,7 @@ fn wire_kernel(kernel: &WireKernelUnit) -> Result<KernelUnit, FmirImageError> {
 }
 
 /// Preserve result identity and observation cadence; reject unsupported result element spellings.
+#[cfg(feature = "kir")]
 fn wire_result(result: &WireResultBuffer) -> Result<ResultBuffer, FmirImageError> {
     Ok(ResultBuffer {
         buffer: wire_buffer_identity(&result.buffer),
@@ -1061,6 +1104,7 @@ fn wire_result(result: &WireResultBuffer) -> Result<ResultBuffer, FmirImageError
 ///
 /// Returns `FmirImageError::DistributedSectionInvalid` for resource or result element
 /// spellings other than `f32`. Other structural failures are left to admission.
+#[cfg(feature = "kir")]
 pub(crate) fn wire_program_to_program(
     wire: &WireDeviceProgram,
 ) -> Result<DeviceProgram, FmirImageError> {
@@ -1091,6 +1135,7 @@ pub(crate) fn wire_program_to_program(
 }
 
 /// Wrap partition IDs without sorting or deduplicating the declared replica list.
+#[cfg(feature = "kir")]
 fn wire_contract(contract: &WirePlacementContract) -> PlacementContract {
     match contract {
         WirePlacementContract::Owned { owner } => PlacementContract::Owned {
@@ -1104,6 +1149,7 @@ fn wire_contract(contract: &WirePlacementContract) -> PlacementContract {
 }
 
 /// Rebuild a value ownership record without consulting the companion program.
+#[cfg(feature = "kir")]
 fn wire_placement(placement: &WireLogicalPlacement) -> LogicalPlacement {
     LogicalPlacement {
         value: SemanticValueId(placement.value),
@@ -1117,6 +1163,7 @@ fn wire_placement(placement: &WireLogicalPlacement) -> LogicalPlacement {
 /// check is performed. Empty input yields an empty vector. Callers must admit facts against
 /// the same companion program before treating them as a valid derivation input.
 #[must_use]
+#[cfg(feature = "kir")]
 pub fn wire_facts_to_facts(facts: &[WirePlacementFact]) -> Vec<PlacementFact> {
     facts
         .iter()
@@ -1130,6 +1177,7 @@ pub fn wire_facts_to_facts(facts: &[WirePlacementFact]) -> Vec<PlacementFact> {
 }
 
 /// Retain declared hard-constraint metadata without choosing a new placement.
+#[cfg(feature = "kir")]
 fn wire_constraint(constraint: &WirePlacementConstraint) -> PlacementConstraint {
     match constraint {
         WirePlacementConstraint::PartitionBudgetBytes {
@@ -1149,6 +1197,7 @@ fn wire_constraint(constraint: &WirePlacementConstraint) -> PlacementConstraint 
 }
 
 /// Retain objective metadata without optimizing or claiming satisfaction.
+#[cfg(feature = "kir")]
 fn wire_objective(objective: WirePlacementObjective) -> PlacementObjective {
     match objective {
         WirePlacementObjective::MinimizeTransferBytes => PlacementObjective::MinimizeTransferBytes,
@@ -1160,11 +1209,13 @@ fn wire_objective(objective: WirePlacementObjective) -> PlacementObjective {
 ///
 /// Constraints are plan declarations, not inputs to `derive`. Copying preserves the declared
 /// policy without claiming to have optimized or independently inferred it.
+#[cfg(feature = "kir")]
 fn wire_constraints(wire: &WireDeclaredPlacement) -> Vec<PlacementConstraint> {
     wire.constraints.iter().map(wire_constraint).collect()
 }
 
 /// Copy delivered objectives into both plan projections because derivation does not consume them.
+#[cfg(feature = "kir")]
 fn wire_objectives(wire: &WireDeclaredPlacement) -> Vec<PlacementObjective> {
     wire.objectives
         .iter()
@@ -1173,6 +1224,7 @@ fn wire_objectives(wire: &WireDeclaredPlacement) -> Vec<PlacementObjective> {
 }
 
 /// Preserve the buffer/version/producer triple rather than a result-vector position.
+#[cfg(feature = "kir")]
 fn wire_result_ref(result: &WireResultRef) -> ResultRef {
     ResultRef {
         buffer: BufferId(result.buffer),
@@ -1182,6 +1234,7 @@ fn wire_result_ref(result: &WireResultRef) -> ResultRef {
 }
 
 /// Keep barrier and launch dependency namespaces distinct, including empty dependency lists.
+#[cfg(feature = "kir")]
 fn wire_boundary(boundary: &WireExecutionCommitBoundary) -> ExecutionCommitBoundary {
     ExecutionCommitBoundary {
         barriers: boundary.barriers.iter().map(|id| BarrierId(*id)).collect(),
@@ -1190,6 +1243,7 @@ fn wire_boundary(boundary: &WireExecutionCommitBoundary) -> ExecutionCommitBound
 }
 
 /// Reconstruct one operation payload; only transfer element spelling can fail this conversion.
+#[cfg(feature = "kir")]
 fn wire_operation(
     operation: &WireExecutionOperation,
 ) -> Result<ExecutionOperation, FmirImageError> {
@@ -1260,6 +1314,7 @@ fn wire_operation(
 ///
 /// Returns `FmirImageError::DistributedSectionInvalid` for a non-`f32` transfer element
 /// spelling or a partition kernel index that cannot fit the host's `usize`.
+#[cfg(feature = "kir")]
 pub(crate) fn wire_plan_to_plan(
     wire: &WireDistributedExecutionPlan,
 ) -> Result<DistributedExecutionPlan, FmirImageError> {
@@ -1334,6 +1389,7 @@ pub(crate) fn wire_plan_to_plan(
 // ---------------------------------------------------------------------------
 
 /// Unwrap logical owner/replica IDs without introducing physical device identity.
+#[cfg(feature = "kir")]
 fn contract_to_wire(contract: &PlacementContract) -> WirePlacementContract {
     match contract {
         PlacementContract::Owned { owner } => WirePlacementContract::Owned { owner: owner.0 },
@@ -1345,6 +1401,7 @@ fn contract_to_wire(contract: &PlacementContract) -> WirePlacementContract {
 }
 
 /// Preserve a logical value placement and its explicit contract.
+#[cfg(feature = "kir")]
 fn placement_to_wire(placement: &LogicalPlacement) -> WireLogicalPlacement {
     WireLogicalPlacement {
         value: placement.value.0,
@@ -1353,6 +1410,7 @@ fn placement_to_wire(placement: &LogicalPlacement) -> WireLogicalPlacement {
 }
 
 /// Preserve hard-constraint metadata in its declared order.
+#[cfg(feature = "kir")]
 fn constraint_to_wire(constraint: &PlacementConstraint) -> WirePlacementConstraint {
     match constraint {
         PlacementConstraint::PartitionBudgetBytes {
@@ -1372,6 +1430,7 @@ fn constraint_to_wire(constraint: &PlacementConstraint) -> WirePlacementConstrai
 }
 
 /// Preserve the declared preference tag without asserting optimization.
+#[cfg(feature = "kir")]
 fn objective_to_wire(objective: PlacementObjective) -> WirePlacementObjective {
     match objective {
         PlacementObjective::MinimizeTransferBytes => WirePlacementObjective::MinimizeTransferBytes,
@@ -1380,6 +1439,7 @@ fn objective_to_wire(objective: PlacementObjective) -> WirePlacementObjective {
 }
 
 /// Encode observation identity by its triple, independent of result ordering.
+#[cfg(feature = "kir")]
 fn result_ref_to_wire(result: &ResultRef) -> WireResultRef {
     WireResultRef {
         buffer: result.buffer.0,
@@ -1389,6 +1449,7 @@ fn result_ref_to_wire(result: &ResultRef) -> WireResultRef {
 }
 
 /// Unwrap completion references without conflating them with content generations.
+#[cfg(feature = "kir")]
 fn boundary_to_wire(boundary: &ExecutionCommitBoundary) -> WireExecutionCommitBoundary {
     WireExecutionCommitBoundary {
         barriers: boundary.barriers.iter().map(|id| id.0).collect(),
@@ -1397,6 +1458,7 @@ fn boundary_to_wire(boundary: &ExecutionCommitBoundary) -> WireExecutionCommitBo
 }
 
 /// Project operation fields; transfer type IDs are intentionally reduced to the `f32` spelling.
+#[cfg(feature = "kir")]
 fn operation_to_wire(operation: &ExecutionOperation) -> WireExecutionOperation {
     match operation {
         ExecutionOperation::Launch(launch) => WireExecutionOperation::Launch(WireLaunchOperation {
@@ -1462,6 +1524,7 @@ fn operation_to_wire(operation: &ExecutionOperation) -> WireExecutionOperation {
 /// For a section hash, reconstruct the wire plan first so synthetic type IDs match those
 /// used by admission. The result contains no physical device identities or bindings.
 #[must_use]
+#[cfg(feature = "kir")]
 pub fn plan_to_wire_plan(plan: &DistributedExecutionPlan) -> WireDistributedExecutionPlan {
     WireDistributedExecutionPlan {
         declared_placement: WireDeclaredPlacement {
@@ -1525,6 +1588,7 @@ pub fn plan_to_wire_plan(plan: &DistributedExecutionPlan) -> WireDistributedExec
 ///
 /// Returns reconstruction errors from `wire_program_to_program`, notably unsupported element
 /// spellings. This helper does not itself validate the derived or delivered plan.
+#[cfg(feature = "kir")]
 pub(crate) fn expected_plan_for_section(
     section: &FmirDistributedExecutionSection,
     wire_program: &WireDeviceProgram,

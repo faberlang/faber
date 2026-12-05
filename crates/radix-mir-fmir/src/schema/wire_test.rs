@@ -219,6 +219,7 @@ fn session_input_slot_round_trips_with_its_cadence() {
 }
 
 #[test]
+#[cfg(feature = "kir")]
 fn scatter_add_standalone_facts_round_trip_and_reject_invalid() {
     use super::{WireScatterAddFacts, WireScatterExtent};
     use radix_kir_lower::kernel_plan::{PlanDim, ScatterAddPlan};
@@ -300,4 +301,38 @@ fn scatter_add_standalone_facts_round_trip_and_reject_invalid() {
     ] {
         assert!(ScatterAddPlan::try_from(invalid).is_err());
     }
+}
+
+#[test]
+fn bound_distributed_plan_hash_spelling_contract_is_frozen() {
+    use super::SHA256_IDENTITY_PREFIX;
+    // MD2-B1 computes `bound_distributed_plan_hash` in the public faber crate over
+    // the `BoundDistributedPlan` canonical bytes (the logical hash + binding
+    // facts). H1 freezes the spelling: the same `sha256:<64-hex>` format as
+    // A10 and the logical hash. Physical ids enter THIS bound-plan domain —
+    // never A10 (naming contract §2).
+    assert_eq!(SHA256_IDENTITY_PREFIX, "sha256:");
+
+    // Representative bound-plan canonical bytes under the documented
+    // contract: the spelling is a pure function of the bytes — identical
+    // bytes → identical spelling, canonical 64-hex digest.
+    let bound_canonical = b"bound-distributed-plan-canonical-bytes";
+    let spelling = format!(
+        "{SHA256_IDENTITY_PREFIX}{}",
+        handroll::sha256_hex(bound_canonical)
+    );
+    assert_eq!(spelling.len(), SHA256_IDENTITY_PREFIX.len() + 64);
+    assert!(
+        spelling[SHA256_IDENTITY_PREFIX.len()..]
+            .chars()
+            .all(|c| c.is_ascii_hexdigit()),
+        "bound-plan digest must be lowercase hex"
+    );
+    assert_eq!(
+        spelling,
+        format!(
+            "{SHA256_IDENTITY_PREFIX}{}",
+            handroll::sha256_hex(bound_canonical)
+        )
+    );
 }

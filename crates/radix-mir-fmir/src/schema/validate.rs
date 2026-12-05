@@ -27,7 +27,6 @@ use super::wire::{
     WireKvCacheDtype, WireObservationCadence, WireReduceOp, WireReducedProjection,
     WireResourceAccess, WireSessionInput, WireSessionObservationCadence,
 };
-use radix_kir_lower::kernel_plan::ScatterAddPlan;
 
 // ---------------------------------------------------------------------------
 // Device program
@@ -91,7 +90,7 @@ fn validate_wire_scatter_add_facts(
         let WireCollectionKernelPlan::ScatterAdd(facts) = &kernel.plan else {
             continue;
         };
-        if let Err(detail) = ScatterAddPlan::try_from(*facts) {
+        if let Err(detail) = facts.validate() {
             return Err(wire_invalid(format!(
                 "kernel '{}' carries a scatter-add plan violating its fact laws: {detail}",
                 kernel.entry

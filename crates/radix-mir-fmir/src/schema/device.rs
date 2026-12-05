@@ -126,7 +126,12 @@ pub struct WireKirKernel {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireKirClasses {
+    #[cfg(feature = "kir")]
     pub classes: Vec<radix_kir::DispatchRecord>,
+    // Preserve the text carrier without interpreting private KIR records. Admission
+    // rejects every nonempty KIR record set when that validator is unavailable.
+    #[cfg(not(feature = "kir"))]
+    pub classes: Vec<serde_json::Value>,
 }
 
 /// Static executor selections carried in [`FmirDeviceSection::executor_plan`].
@@ -153,6 +158,7 @@ impl FmirExecutorPlanSection {
     /// The wire projection substitutes `u32::MAX` for an unrepresentable index. Empty selections
     /// remain empty. The result still uses static records, not runtime binding facts.
     #[must_use]
+    #[cfg(feature = "kir")]
     pub fn from_executor_plan(plan: &radix_kir_lower::ExecutorPlanExtension) -> Self {
         Self {
             v: EXECUTOR_PLAN_SECTION_VERSION,
@@ -211,6 +217,7 @@ impl FmirExecutorPlanSectionV2 {
     /// for an unrepresentable index. It does not run v2 admission, so a current version is
     /// not proof that a source, allocation, or view is valid.
     #[must_use]
+    #[cfg(feature = "kir")]
     pub fn from_executor_plan(
         plan: &radix_kir_lower::device_program_plans::ExecutorPlanExtensionV2,
     ) -> Self {

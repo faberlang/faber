@@ -19,9 +19,11 @@ use super::device::{
     EXECUTOR_PLAN_SECTION_VERSION, FmirDeviceSection, FmirExecutorPlanSection, FmirSessionSection,
     WIRE_SESSION_SECTION_VERSION,
 };
-use super::distributed::{
-    FmirDistributedExecutionSection, expected_plan_for_section, wire_plan_to_plan,
-};
+use super::distributed::FmirDistributedExecutionSection;
+#[cfg(feature = "kir")]
+use super::distributed::{expected_plan_for_section, wire_plan_to_plan};
+#[cfg(feature = "kir")]
+use super::logical_distributed_plan_hash;
 use super::requirements::{
     ArtifactCompatibilityTable, default_compatibility_table, validate_artifact_combination,
     validate_compiled_in_target_in, validate_duplicate_target_features,
@@ -30,7 +32,7 @@ use super::requirements::{
 use super::wire::WireDeviceProgram;
 use super::{
     FmirDeviceBackend, FmirDeviceSelection, MaterializationStage, PACKAGE_MIR_ARTIFACT_VERSION,
-    WIRE_DEVICE_PROGRAM_VERSION, WIRE_DISTRIBUTED_SECTION_VERSION, logical_distributed_plan_hash,
+    WIRE_DEVICE_PROGRAM_VERSION, WIRE_DISTRIBUTED_SECTION_VERSION,
     validate_wire_distributed_section, validate_wire_program, validate_wire_session_section,
 };
 use crate::schema::{ARTIFACT_ABI_VERSION, ARTIFACT_REFLECTION_VERSION};
@@ -525,6 +527,7 @@ pub fn admit_device_section_with_compat(
 /// class list (`radix_kir::check_classes`: one target, the last class
 /// `Always`, no other class `Always`); and no two lists share a target.
 /// Record bodies are not checked here: they are the artifacts' business.
+#[cfg(feature = "kir")]
 fn check_kir_records(
     section: &crate::schema::FmirDeviceProgramSection,
 ) -> Result<(), crate::error::FmirImageError> {
@@ -575,6 +578,19 @@ fn check_kir_records(
     Ok(())
 }
 
+#[cfg(not(feature = "kir"))]
+fn check_kir_records(
+    section: &crate::schema::FmirDeviceProgramSection,
+) -> Result<(), crate::error::FmirImageError> {
+    if section.kir.is_empty() {
+        Ok(())
+    } else {
+        Err(crate::error::FmirImageError::WireProgramInvalid {
+            detail: "KIR class admission is unavailable".to_owned(),
+        })
+    }
+}
+
 /// Use the default Metal/CUDA/AMD compatibility rows for device admission.
 ///
 /// Both codecs call this wrapper after their outer gates. It delegates all checks
@@ -618,6 +634,7 @@ pub(crate) fn admit_session_section(
 /// and finally recompute its logical-plan hash. A self-declared hash alone cannot
 /// establish equivalence. Returns the first version, reconstruction/validation,
 /// equivalence, or hash error; neither argument is modified and nothing is launched.
+#[cfg(feature = "kir")]
 pub(crate) fn admit_distributed_section(
     section: &FmirDistributedExecutionSection,
     wire_program: &WireDeviceProgram,
@@ -660,6 +677,7 @@ pub(crate) fn admit_distributed_section(
 /// not trust `logical_distributed_plan_hash` as evidence of equivalence. A difference
 /// returns `DistributedSectionEquivalenceMismatch`; reconstruction/derivation errors
 /// propagate first. This check does not perform the separate stored-hash comparison.
+#[cfg(feature = "kir")]
 pub(crate) fn equivalence_gate(
     section: &FmirDistributedExecutionSection,
     wire_program: &WireDeviceProgram,
@@ -680,4 +698,23 @@ pub(crate) fn equivalence_gate(
         );
     }
     Ok(())
+}
+
+#[cfg(not(feature = "kir"))]
+pub(crate) fn admit_distributed_section(
+    section: &FmirDistributedExecutionSection,
+    wire_program: &WireDeviceProgram,
+) -> Result<(), crate::error::FmirImageError> {
+    if section.v != WIRE_DISTRIBUTED_SECTION_VERSION {
+        return Err(
+            crate::error::FmirImageError::DistributedSectionVersionMismatch {
+                actual: section.v,
+                expected: WIRE_DISTRIBUTED_SECTION_VERSION,
+            },
+        );
+    }
+    validate_wire_distributed_section(section, wire_program)?;
+    Err(crate::error::FmirImageError::DistributedSectionInvalid {
+        detail: "distributed plan admission is unavailable".to_owned(),
+    })
 }

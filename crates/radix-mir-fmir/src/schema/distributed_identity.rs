@@ -11,6 +11,7 @@
 //! For an FMIR section, hash the wire-reconstructed plan: its synthetic element-type IDs
 //! need not equal the producer's arena-local IDs. No files, devices, or processes are used.
 
+#[cfg(feature = "kir")]
 use radix_kir_lower::distributed::{DistributedExecutionPlan, encode_logical_plan};
 
 /// Prefix for SHA-256 identities, followed by 64 lowercase hexadecimal digits.
@@ -29,6 +30,7 @@ pub const SHA256_IDENTITY_PREFIX: &str = "sha256:";
 /// one containing producer-local type IDs. This function has no type table with which to
 /// translate those IDs. It allocates the encoding and the returned identity string only.
 #[must_use]
+#[cfg(feature = "kir")]
 pub fn logical_distributed_plan_hash(plan: &DistributedExecutionPlan) -> String {
     format!(
         "{SHA256_IDENTITY_PREFIX}{}",
