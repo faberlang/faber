@@ -10,8 +10,8 @@
 //! This module matches those chains and emits native `I64` overflow-checked
 //! instructions (`sadd_overflow`, `ssub_overflow`, `smul_overflow`, arithmetic
 //! right shift and mask for positive power-of-two `/` and `%`, and signed
-//! division with floor correction for positive constant or dynamic divisors) on the hot path.
-//! Nonpositive dynamic divisors replay the original MIR on the cold path.
+//! division with floor correction for constant or dynamic divisors) on the hot path.
+//! Zero and minus-one divisors replay the original MIR on the cold path.
 //! If any operation overflows `i64`, control branches to a cold block that replays
 //! the exact original MIR statements so both recoverable intermediates (such as
 //! `(i64::MAX + 1) - 1`) and exact arithmetic/store trap diagnostics remain
@@ -252,7 +252,7 @@ fn classify_fast_value(dest: MirTempId, value: &MirValue) -> Option<FastStep<'_>
                     })
                 })
                 .or_else(|| {
-                    (!matches!(rhs, MirOperand::Constant(_))).then_some(FastStep::DivDynamic {
+                    (!matches!(rhs, MirOperand::Constant(c) if !matches!(c, MirConstant::Int(n) if *n < 0))).then_some(FastStep::DivDynamic {
                         dest,
                         lhs,
                         rhs,
@@ -270,7 +270,7 @@ fn classify_fast_value(dest: MirTempId, value: &MirValue) -> Option<FastStep<'_>
                     })
                 })
                 .or_else(|| {
-                    (!matches!(rhs, MirOperand::Constant(_))).then_some(FastStep::DivDynamic {
+                    (!matches!(rhs, MirOperand::Constant(c) if !matches!(c, MirConstant::Int(n) if *n < 0))).then_some(FastStep::DivDynamic {
                         dest,
                         lhs,
                         rhs,
@@ -372,23 +372,25 @@ impl FunctionLower<'_, '_> {
                     let divisor = self.fast_chain_operand(rhs, &values)?;
                     // Speculation must never execute a trapping division, including
                     // when an earlier overflow produced a bogus divisor.
-                    let invalid =
-                        self.builder
-                            .ins()
-                            .icmp_imm_s(IntCC::SignedLessThanOrEqual, divisor, 0);
+                    let zero = self.builder.ins().icmp_imm_s(IntCC::Equal, divisor, 0);
+                    let minus_one = self.builder.ins().icmp_imm_s(IntCC::Equal, divisor, -1);
+                    let invalid = self.builder.ins().bor(zero, minus_one);
                     let one = self.builder.ins().iconst(types::I64, 1);
                     let b = self.builder.ins().select(invalid, one, divisor);
                     let rest = self.builder.ins().srem(a, b);
-                    let negative = self
+                    let nonzero = self.builder.ins().icmp_imm_s(IntCC::NotEqual, rest, 0);
+                    let signs = self.builder.ins().bxor(rest, b);
+                    let different = self
                         .builder
                         .ins()
-                        .icmp_imm_s(IntCC::SignedLessThan, rest, 0);
+                        .icmp_imm_s(IntCC::SignedLessThan, signs, 0);
+                    let adjust = self.builder.ins().band(nonzero, different);
                     let result = if *remainder {
                         let corrected = self.builder.ins().iadd(rest, b);
-                        self.builder.ins().select(negative, corrected, rest)
+                        self.builder.ins().select(adjust, corrected, rest)
                     } else {
                         let quotient = self.builder.ins().sdiv(a, b);
-                        let adjust = self.builder.ins().uextend(types::I64, negative);
+                        let adjust = self.builder.ins().uextend(types::I64, adjust);
                         self.builder.ins().isub(quotient, adjust)
                     };
                     (result, Some(invalid))

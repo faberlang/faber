@@ -646,10 +646,10 @@ fn inferred_wide_modulo_chain_avoids_limbs_on_hot_path() {
 }
 
 #[test]
-fn nonpositive_constant_divisors_do_not_fuse() {
+fn zero_constant_divisors_do_not_fuse() {
     let types = TypeTable::new();
     let int = MirType::semantic(types.primitive(Primitive::Int));
-    for divisor in [0, -1, -7] {
+    for divisor in [0] {
         for op in [MirBinOp::Div, MirBinOp::Mod] {
             let value = MirValue {
                 id: MirValueId(0),
@@ -664,16 +664,35 @@ fn nonpositive_constant_divisors_do_not_fuse() {
             assert!(super::classify_fast_value(MirTempId(0), &value).is_none());
         }
     }
+    for divisor in [-1, -7] {
+        for op in [MirBinOp::Div, MirBinOp::Mod] {
+            let value = MirValue {
+                id: MirValueId(0),
+                kind: MirValueKind::Binary {
+                    op,
+                    lhs: MirOperand::Constant(MirConstant::Int(3)),
+                    rhs: MirOperand::Constant(MirConstant::Int(divisor)),
+                },
+                ty: int,
+                span: Span::default(),
+            };
+            assert!(super::classify_fast_value(MirTempId(0), &value).is_some());
+        }
+    }
 }
 
 #[test]
-fn dynamic_positive_divisor_fuses_and_floors() {
+fn dynamic_divisor_fuses_and_floors() {
     let mut types = TypeTable::new();
     let interner = Interner::new();
     let int = MirType::semantic(types.primitive(Primitive::Int));
     let wide =
         MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(128)));
     for (op, input, divisor, expected) in [
+        (MirBinOp::Div, 15, -7, -3),
+        (MirBinOp::Mod, 15, -7, -6),
+        (MirBinOp::Div, -15, -7, 2),
+        (MirBinOp::Mod, -15, -7, -1),
         (MirBinOp::Div, -15, 7, -3),
         (MirBinOp::Mod, -15, 7, 6),
         (MirBinOp::Div, i64::MIN, 1, i64::MIN),
