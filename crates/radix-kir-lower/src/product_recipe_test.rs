@@ -462,6 +462,11 @@ fn literal_outer_update_is_admitted_but_gemv_still_refused() {
 #[test]
 fn permuted_product_recipe_refuses_a_source_window_of_a_larger_buffer() {
     let mut emission = xxt_emission();
+    let mut source = emission.signature.input.clone();
+    source.binding = 2;
+    source.source_local = Some(MirLocalId(2));
+    source.source_name = Some("source".to_owned());
+    emission.signature.extra_inputs.push(source);
     let MirStatementKind::RuntimeCall { call, .. } =
         &mut emission.function.blocks[0].statements[0].kind
     else {
@@ -469,18 +474,19 @@ fn permuted_product_recipe_refuses_a_source_window_of_a_larger_buffer() {
     };
     call.intrinsic =
         MirIntrinsic::TensorPermute(radix_mir::MirTensorPermute::from_usizes(&[1, 0]).unwrap());
+    call.args[0] = MirOperand::Place(MirPlace::local(MirLocalId(2)));
     let mut plan = runtime_transposed_plan();
     let CollectionKernelPlan::TiledMatMul(mm) = &mut plan else {
         unreachable!();
     };
-    // Whole buffers of the plan's extents: the input resource (both the left operand
-    // and the swap's source, 6 = m * k = k * n) and the output (4 = m * n).
+    // Both distinct inputs are whole buffers of their plan extents (6 elements),
+    // and the output has 4 elements.
     mm.dims = MatMulDims::Literal { m: 2, k: 3, n: 2 };
     let operands = product_operands(&emission, &plan).unwrap();
+    assert_eq!((operands.left, operands.right, operands.output), (0, 2, 1));
     assert_eq!(operands.layout, RightLayout::OutIn);
-    // A source buffer larger than k * n is a window of a larger buffer, not the
-    // whole swap source: the fold refuses it instead of binding the window.
-    emission.signature.input.element_count = 8;
+    // Enlarge only the swap source, so the right-operand window check must refuse it.
+    emission.signature.extra_inputs[0].element_count = 8;
     assert!(matches!(
         product_operands(&emission, &plan),
         Err(LowerError::NotYet { recipe })
