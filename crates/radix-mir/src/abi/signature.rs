@@ -2582,6 +2582,18 @@ impl MirKernelSignature {
             );
         }
 
+        // A void body whose parameters are all read-only device views has no
+        // output slot. It runs as one sequential kernel; the signature carries
+        // the read inputs and a vacuous output alias that `resources()` omits.
+        if Self::is_read_only_kernel_form(function, validation) {
+            return Self::read_only_kernel(
+                function,
+                validation,
+                interner,
+                allow_host_owned_tensor_entry,
+            );
+        }
+
         match function.params.as_slice() {
             [param] => Self::return_buffer_kernel(
                 function,
@@ -4147,6 +4159,91 @@ impl MirKernelSignature {
             })
     }
 
+    /// Whether a void kernel has only read-only tensor parameters: a body with
+    /// no output slot at all. Lane, mutable, and recipe-bearing forms keep their
+    /// existing ABI selection.
+    #[must_use]
+    pub fn is_read_only_kernel_form(
+        function: &MirFunction,
+        validation: &MirValidationContext<'_>,
+    ) -> bool {
+        if !is_vacuum(function.return_ty, validation) || is_lane_form(function) {
+            return false;
+        }
+        if function.params.is_empty()
+            || function.params.iter().any(|param| {
+                matches!(
+                    param.mode,
+                    MirParamMode::MutRef | MirParamMode::Lane | MirParamMode::LaneInherited
+                )
+            })
+        {
+            return false;
+        }
+        if crate::collection_ops::collection_ops_for_function(function)
+            .into_iter()
+            .any(crate::collection_recipe_ops::is_recipe_op)
+        {
+            return false;
+        }
+        function.params.iter().all(|param| {
+            matches!(
+                validation.types.get(param.ty.semantic_id()),
+                Type::Tensor(..)
+            )
+        })
+    }
+
+    /// Build the read-only ABI: every tensor parameter is a read input, and
+    /// the primary output is a vacuous alias of the first input so
+    /// `resources()` exposes each physical slot once.
+    fn read_only_kernel(
+        function: &MirFunction,
+        validation: &MirValidationContext<'_>,
+        interner: Option<&Interner>,
+        allow_host_owned_tensor_entry: bool,
+    ) -> Result<Self, MirAbiError> {
+        let mut input_resources = Vec::with_capacity(function.params.len());
+        for (binding, param) in function.params.iter().enumerate() {
+            input_resources.push(MirKernelResource {
+                group: DEFAULT_KERNEL_RESOURCE_GROUP,
+                binding: u32::try_from(binding)
+                    .map_err(|_| MirAbiError::new(ERR_KERNEL_RESOURCE_BINDING_OVERFLOW))?,
+                kind: MirKernelResourceKind::StorageBuffer,
+                role: MirKernelResourceRole::Input,
+                access: MirKernelResourceAccess::Read,
+                element_ty: device_view_element_type(
+                    param.ty,
+                    validation,
+                    allow_host_owned_tensor_entry,
+                )?,
+                element_count: device_view_element_count_or_runtime(param.ty, validation)?,
+                source_local: Some(param.local),
+                source_name: param_source_name(param, interner),
+                reduced_projection: None,
+                class_origin: None,
+            });
+        }
+        let input = input_resources
+            .first()
+            .cloned()
+            .ok_or_else(|| MirAbiError::new(ERR_INDEXED_VIEW_REQUIRES_INPUT))?;
+        let extra_inputs = input_resources.into_iter().skip(1).collect();
+        Ok(Self {
+            function: function.id,
+            input: input.clone(),
+            extra_inputs,
+            output: input,
+            extra_outputs: Vec::new(),
+            accumulation_buffers: Vec::new(),
+            builtin_inputs: Vec::new(),
+            called_builtins: called_builtins_for_function(function),
+            workgroup: MirWorkgroupSize { x: 1, y: 1, z: 1 },
+            // The body is sequential: one lane, independent of the input extents.
+            dispatch_size: dispatch_size_for_1d_elements(1),
+        })
+    }
+
     /// Delegate implicit output-parameter binding while omitting the output from the input list.
     ///
     /// `output_position` must be a valid index selected from the one mutable tensor parameter.
@@ -4225,8 +4322,13 @@ impl MirKernelSignature {
             && self.input.class_origin == self.output.class_origin
             && self.input.kind == MirKernelResourceKind::StorageBuffer
             && self.output.kind == MirKernelResourceKind::StorageBuffer
-            && self.input.access == MirKernelResourceAccess::ReadWrite
-            && self.output.access == MirKernelResourceAccess::ReadWrite
+            && matches!(
+                (self.input.access, self.output.access),
+                (
+                    MirKernelResourceAccess::ReadWrite,
+                    MirKernelResourceAccess::ReadWrite
+                ) | (MirKernelResourceAccess::Read, MirKernelResourceAccess::Read)
+            )
             && self.input.element_ty == self.output.element_ty
             && self.input.element_count == self.output.element_count;
         self.input_resources()

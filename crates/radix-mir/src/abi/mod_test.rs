@@ -352,6 +352,39 @@ fn multi_input_return_kernel_function(
 }
 
 #[test]
+fn read_only_multi_input_vacuum_kernel_synthesizes_input_only_signature() {
+    let mut types = TypeTable::new();
+    let f32 = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let shape = types.intern_index(IndexExpr::Literal(4));
+    let tensor_ty = MirType::semantic(types.tensor_with_shape(f32, shape));
+    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Void));
+    let validation = validation_with_device_tensor_layouts(&types);
+    let function = multi_input_return_kernel_function(tensor_ty, tensor_ty, vacuum_ty);
+
+    let signature =
+        MirKernelSignature::storage_buffer_kernel(&function, &validation).expect("signature");
+
+    assert_eq!(signature.input.binding, 0);
+    assert_eq!(signature.input.role, MirKernelResourceRole::Input);
+    assert_eq!(signature.input.access, MirKernelResourceAccess::Read);
+    assert_eq!(signature.input.source_local, Some(MirLocalId(0)));
+    assert_eq!(signature.extra_inputs.len(), 1);
+    assert_eq!(signature.extra_inputs[0].binding, 1);
+    assert_eq!(
+        signature.extra_inputs[0].access,
+        MirKernelResourceAccess::Read
+    );
+    assert_eq!(signature.extra_inputs[0].source_local, Some(MirLocalId(1)));
+    assert_eq!(
+        signature.resources().count(),
+        2,
+        "the vacuous output alias of the first input adds no resource slot"
+    );
+    assert_eq!(signature.output.binding, signature.input.binding);
+    assert_eq!(signature.output.access, MirKernelResourceAccess::Read);
+}
+
+#[test]
 fn multi_input_return_buffer_kernel_synthesizes_signature() {
     // C3-a: `addita(tf32[4] a, tf32[4] b) -> tf32[4]` matches the new
     // multi-input return-buffer arm instead of the fallthrough — one
