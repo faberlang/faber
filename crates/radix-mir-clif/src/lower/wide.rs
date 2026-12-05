@@ -1302,7 +1302,7 @@ impl FunctionLower<'_, '_> {
     /// emission failures. Overflow, zero division, and negative shifts are generated runtime traps,
     /// not compiler errors. Comparisons belong to `wide_compare`.
     pub(super) fn wide_arithmetic(&mut self, op: MirBinOp, a: Value, b: Value) -> Lowered<Value> {
-        self.wide_arithmetic_with_message(op, a, b, trap_text::NUMERUS_DIVISION_FAILED)
+        self.wide_arithmetic_with_message(op, a, b, trap_text::NUMERUS_DIVISION_FAILED, None)
     }
 
     /// Emit integer arithmetic with a caller-selected zero-divisor diagnostic.
@@ -1312,6 +1312,7 @@ impl FunctionLower<'_, '_> {
         a: Value,
         b: Value,
         zero_message: &'static str,
+        constant_divisor: Option<i64>,
     ) -> Lowered<Value> {
         let (a, b) = (self.widen(a), self.widen(b));
         // `wide_values` records the wide values `widen` produced, so after the two
@@ -1373,7 +1374,13 @@ impl FunctionLower<'_, '_> {
                 if both_narrow {
                     let a64 = self.builder.ins().ireduce(types::I64, a);
                     let b64 = self.builder.ins().ireduce(types::I64, b);
-                    return self.floor_div_exact(a64, b64, remainder, zero_message);
+                    return self.floor_div_exact(
+                        a64,
+                        b64,
+                        remainder,
+                        zero_message,
+                        constant_divisor,
+                    );
                 }
                 // PERF: an operand without the static sign-extension proof is an `i64`
                 // at run time in nearly every division, so a dynamic carrier check
@@ -1392,7 +1399,8 @@ impl FunctionLower<'_, '_> {
                 self.builder.switch_to_block(fast);
                 let a64 = self.builder.ins().ireduce(types::I64, a);
                 let b64 = self.builder.ins().ireduce(types::I64, b);
-                let inline = self.floor_div_exact(a64, b64, remainder, zero_message)?;
+                let inline =
+                    self.floor_div_exact(a64, b64, remainder, zero_message, constant_divisor)?;
                 self.builder.ins().jump(join, &[inline.into()]);
                 self.builder.switch_to_block(slow);
                 let flag = self.builder.ins().iconst(types::I32, i64::from(remainder));
@@ -1440,7 +1448,12 @@ impl FunctionLower<'_, '_> {
         b: Value,
         remainder: bool,
         zero_message: &'static str,
+        constant_divisor: Option<i64>,
     ) -> Lowered<Value> {
+        if let Some(divisor) = constant_divisor {
+            let computed = self.floor_div_positive_constant(a, divisor, remainder)?;
+            return Ok(self.builder.ins().sextend(types::I128, computed));
+        }
         let zero = self.builder.ins().iconst(types::I64, 0);
         let is_zero = self.builder.ins().icmp(IntCC::Equal, b, zero);
         self.trap_if(is_zero, zero_message)?;

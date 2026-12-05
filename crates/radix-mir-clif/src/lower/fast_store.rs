@@ -487,21 +487,10 @@ impl FunctionLower<'_, '_> {
                     ..
                 } => {
                     let a = self.fast_chain_operand(lhs, &values)?;
-                    let b = self.builder.ins().iconst(types::I64, *divisor);
-                    let rest = self.builder.ins().srem(a, b);
-                    let negative = self
-                        .builder
-                        .ins()
-                        .icmp_imm_s(IntCC::SignedLessThan, rest, 0);
-                    let result = if *remainder {
-                        let corrected = self.builder.ins().iadd(rest, b);
-                        self.builder.ins().select(negative, corrected, rest)
-                    } else {
-                        let quotient = self.builder.ins().sdiv(a, b);
-                        let adjust = self.builder.ins().uextend(types::I64, negative);
-                        self.builder.ins().isub(quotient, adjust)
-                    };
-                    (result, None)
+                    (
+                        self.floor_div_positive_constant(a, *divisor, *remainder)?,
+                        None,
+                    )
                 }
                 FastStep::DivNegConst {
                     lhs,

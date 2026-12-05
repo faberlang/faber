@@ -15,6 +15,28 @@ pub(super) fn positive_power_of_two_shift(operand: &MirOperand) -> Option<u32> {
     (*divisor > 0 && divisor.count_ones() == 1).then(|| divisor.trailing_zeros())
 }
 
+/// The positive compile-time divisor of a division or remainder operand.
+pub(super) fn positive_divisor(operand: &MirOperand) -> Option<i64> {
+    match operand {
+        MirOperand::Constant(MirConstant::Int(value)) if *value > 0 => Some(*value),
+        _ => None,
+    }
+}
+
+/// Decompose a positive `divisor` into an unsigned multiply-high multiplier.
+///
+/// For every dividend below `2^63`, the truncating quotient is
+/// `(dividend + (add ? umulhi(multiplier, dividend) : 0)) >> shift` in unsigned
+/// arithmetic. `add` is set when the exact multiplier reaches `2^64`; its low
+/// half is returned because CLIF immediates are 64-bit.
+fn unsigned_division_magic(divisor: i64) -> (u64, u32, bool) {
+    debug_assert!(divisor > 0);
+    let shift = 64 - ((divisor - 1) as u64).leading_zeros();
+    let numerator = 1u128 << (64 + shift);
+    let magic = numerator / divisor as u128 + 1;
+    (magic as u64, shift, magic > u128::from(u64::MAX))
+}
+
 /// A tensor-valued `MirUnOp` whose elementwise bridge row `TENSOR_MAP` already carries.
 /// `Exp` and `Log` keep their checked codes 103 and 105; relu and gelu are the activation
 /// rows 100 and 101. `Tanh` keeps code 14 for the declared-width `TensorMath` row and uses
@@ -677,6 +699,7 @@ impl FunctionLower<'_, '_> {
                         op.without_word_route() == MirBinOp::Mod,
                         trap_text::MODULUS_DIVISION_FAILED,
                         true,
+                        positive_divisor(rhs),
                     )?,
                     MirBinOp::BitAnd => self.builder.ins().band(a, b),
                     MirBinOp::BitOr => self.builder.ins().bor(a, b),
@@ -921,6 +944,7 @@ impl FunctionLower<'_, '_> {
         // Word-origin tags retain the ordinary exact arithmetic and strength reductions.
         let word_remainder = matches!(op, MirBinOp::ModWord(_));
         let op = op.without_word_route();
+        let constant_divisor = positive_divisor(rhs);
         let (mut a, a_rep) = self.scalar_wide(lhs)?;
         let (mut b, b_rep) = self.scalar_wide(rhs)?;
         let modular_operand = [lhs, rhs].into_iter().any(|operand| {
@@ -1057,7 +1081,7 @@ impl FunctionLower<'_, '_> {
             };
             let is_zero = self.builder.ins().icmp(IntCC::Equal, b, zero);
             self.trap_if(is_zero, trap_text::MODULUS_DIVISION_FAILED)?;
-            return self.int_binary(op, a, b, cap, division_failure);
+            return self.int_binary(op, a, b, cap, division_failure, constant_divisor);
         }
         if matches!(
             (a_rep, b_rep),
@@ -1077,11 +1101,13 @@ impl FunctionLower<'_, '_> {
                         let mask = self.builder.ins().iconst(types::I64, (1i64 << shift) - 1);
                         self.builder.ins().band(a, mask)
                     }
-                    _ => return self.int_binary(op, a, b, cap, division_failure),
+                    _ => {
+                        return self.int_binary(op, a, b, cap, division_failure, constant_divisor);
+                    }
                 };
                 return Ok((computed, Rep::Int));
             }
-            return self.int_binary(op, a, b, cap, division_failure);
+            return self.int_binary(op, a, b, cap, division_failure, constant_divisor);
         }
         if a_rep == Rep::Int {
             a = self.narrow(a)?;
@@ -1135,7 +1161,7 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("mixed-representation operands"));
         }
         match a_rep {
-            Rep::Int => self.int_binary(op, a, b, cap, division_failure),
+            Rep::Int => self.int_binary(op, a, b, cap, division_failure, constant_divisor),
             Rep::Float => self.float_binary(op, a, b, narrow),
             Rep::Bool => self.bool_binary(op, a, b),
             Rep::Text => self.text_binary(op, a, b),
@@ -1311,6 +1337,7 @@ impl FunctionLower<'_, '_> {
         b: Value,
         cap: bool,
         division_failure: &'static str,
+        constant_divisor: Option<i64>,
     ) -> Lowered<(Value, Rep)> {
         // Operand width matters: `(max + 1) % 1000` has a narrow result type but a wide dividend.
         // Exact integer division can produce `2^63` from two `i64` inputs, so even a
@@ -1322,7 +1349,7 @@ impl FunctionLower<'_, '_> {
                 || matches!(op, MirBinOp::Div | MirBinOp::Mod))
         {
             return Ok((
-                self.wide_arithmetic_with_message(op, a, b, division_failure)?,
+                self.wide_arithmetic_with_message(op, a, b, division_failure, constant_divisor)?,
                 Rep::Int,
             ));
         }
@@ -1332,11 +1359,11 @@ impl FunctionLower<'_, '_> {
             MirBinOp::Sub => (self.checked_sub(a, b)?, Rep::Int),
             MirBinOp::Mul => (self.checked_mul(a, b)?, Rep::Int),
             MirBinOp::Div => (
-                self.floor_div_with_message(a, b, false, division_failure)?,
+                self.floor_div_with_message(a, b, false, division_failure, constant_divisor)?,
                 Rep::Int,
             ),
             MirBinOp::Mod => (
-                self.floor_div_with_message(a, b, true, division_failure)?,
+                self.floor_div_with_message(a, b, true, division_failure, constant_divisor)?,
                 Rep::Int,
             ),
             MirBinOp::BitAnd => (self.builder.ins().band(a, b), Rep::Int),
@@ -1707,8 +1734,61 @@ impl FunctionLower<'_, '_> {
         b: Value,
         remainder: bool,
         zero_message: &'static str,
+        constant_divisor: Option<i64>,
     ) -> Lowered<Value> {
-        self.floor_div_inner(a, b, remainder, zero_message, false)
+        self.floor_div_inner(a, b, remainder, zero_message, false, constant_divisor)
+    }
+
+    /// Exact floor quotient or remainder of two `I64`s by a positive constant.
+    ///
+    /// Powers of two use an arithmetic shift or mask. Other divisors use the
+    /// unsigned multiply-high multiplier on the dividend's magnitude and then
+    /// restore the floor sign, so no hardware divide or zero/`-1` guard is emitted.
+    pub(super) fn floor_div_positive_constant(
+        &mut self,
+        a: Value,
+        divisor: i64,
+        remainder: bool,
+    ) -> Lowered<Value> {
+        debug_assert!(divisor > 0);
+        if divisor.count_ones() == 1 {
+            let shift = divisor.trailing_zeros();
+            return Ok(if remainder {
+                let mask = self.builder.ins().iconst(types::I64, divisor - 1);
+                self.builder.ins().band(a, mask)
+            } else {
+                self.builder.ins().sshr_imm_u(a, i64::from(shift))
+            });
+        }
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let negative = self.builder.ins().icmp(IntCC::SignedLessThan, a, zero);
+        let negated = self.builder.ins().isub(zero, a);
+        let magnitude = self.builder.ins().select(negative, negated, a);
+        let (magic, shift, add) = unsigned_division_magic(divisor);
+        let multiplier = self.builder.ins().iconst(types::I64, magic as i64);
+        let high = self.builder.ins().umulhi(magnitude, multiplier);
+        let quotient = if add {
+            let adjusted = self.builder.ins().iadd(magnitude, high);
+            self.builder.ins().ushr_imm_u(adjusted, i64::from(shift))
+        } else {
+            self.builder.ins().ushr_imm_u(high, i64::from(shift))
+        };
+        let divisor_value = self.builder.ins().iconst(types::I64, divisor);
+        let product = self.builder.ins().imul(quotient, divisor_value);
+        let rest = self.builder.ins().isub(magnitude, product);
+        let nonzero = self.builder.ins().icmp(IntCC::NotEqual, rest, zero);
+        if remainder {
+            let corrected = self.builder.ins().isub(divisor_value, rest);
+            let negative_rest = self.builder.ins().select(nonzero, corrected, zero);
+            return Ok(self.builder.ins().select(negative, negative_rest, rest));
+        }
+        let bump = self.builder.ins().uextend(types::I64, nonzero);
+        let sum = self.builder.ins().iadd(quotient, bump);
+        let negative_quotient = self.builder.ins().isub(zero, sum);
+        Ok(self
+            .builder
+            .ins()
+            .select(negative, negative_quotient, quotient))
     }
 
     fn floor_div_inner(
@@ -1718,7 +1798,11 @@ impl FunctionLower<'_, '_> {
         remainder: bool,
         zero_message: &'static str,
         wrapping: bool,
+        constant_divisor: Option<i64>,
     ) -> Lowered<Value> {
+        if let Some(divisor) = constant_divisor {
+            return self.floor_div_positive_constant(a, divisor, remainder);
+        }
         let zero = self.builder.ins().iconst(types::I64, 0);
         let is_zero = self.builder.ins().icmp(IntCC::Equal, b, zero);
         self.trap_if(is_zero, zero_message)?;
