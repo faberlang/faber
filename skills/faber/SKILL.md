@@ -76,6 +76,7 @@ optional access (`x?.field`); those are not name holes.
 
 
 - List search: `xs.bisect(value)` (la `biseca`) returns the lower-bound insertion index, and `xs.bisect<via upper>(value)` (la `biseca<via superior>`) the upper bound; `xs.position(pred)` (la `positio`) returns the first matching index as `int ∪ none`. The element type must be orderable for `bisect` (`E1064`).
+- Checked mutation: `xs.insert(i, value)` (la `insere`) admits `0 ≤ i ≤ length`, while `xs.swap(i, j)` (la `commuta`) requires both indices below length. Both need a mutable receiver; invalid method indices fail without mutation after evaluating both arguments, while receiver access fails before arguments. Rust supports unbounded local list places with field/list/map-index projections; bounded carriers, other receiver shapes and MIR lowering remain not yet supported.
 
 ## Character classification
 

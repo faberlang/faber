@@ -71,14 +71,37 @@ fn constant_list_swap_is_rejected() {
 
 #[test]
 fn mutable_list_insert_and_swap_are_accepted() {
-    let source = "incipit {\n    varia lista<numerus> ys ← [3, 1, 2]\n    ys.insere(1, 9)\n    ys.commuta(0, 2)\n    nota ys\n}";
+    let source = "incipit {\n    varia lista<numerus> ys ← [3, 1, 2]\n    ys.insere(1, 9)\n    ys.commuta(0, 2)\n}";
     let result = test_support::analyze_source_la(source);
-    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
+    assert!(
+        result.diagnostics.is_empty(),
+        "unexpected diagnostics: {:?}",
+        result.diagnostics
+    );
     assert!(
         !warns_unnecessary_mutable(source),
         "in-place insere/commuta are mutations; WARN013 must stay silent: {:?}",
         result.diagnostics
     );
+}
+
+#[test]
+fn list_mutation_argument_types_are_checked() {
+    for call in [
+        "insere(\"x\", 1)",
+        "insere(0, \"x\")",
+        "commuta(\"x\", 0)",
+        "commuta(0, \"x\")",
+    ] {
+        let source = format!("incipit {{\n    varia lista<numerus> xs ← [1]\n    xs.{call}\n}}");
+        let result = test_support::analyze_source_la(&source);
+        assert!(
+            result.diagnostics.iter().any(|diag| diag.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch)),
+            "{call}: {:?}",
+            result.diagnostics
+        );
+    }
 }
 
 #[test]
