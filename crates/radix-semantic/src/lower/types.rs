@@ -1293,6 +1293,19 @@ impl Lowerer<'_> {
                     // Enum variants are literal identities, not locale policy keys.
                     radix_types::GenericPolicyArg::Policy(ident.name)
                 } else if domain.is_some_and(|domain| domain.contains(ident.name))
+                    // A reader spelling the active locale resolves is a reduction or
+                    // sort direction identity, never an ordinary member that shares
+                    // its spelling: let the canonical branch below bind it.
+                    && super::policy_domain::canonical_direction_policy_word(
+                        self.interner.resolve(ident.name),
+                        self.locale_pack,
+                    )
+                    .is_none()
+                    && super::policy_domain::canonical_builtin_policy_word(
+                        self.interner.resolve(ident.name),
+                        self.locale_pack,
+                    )
+                    .is_none()
                     && !super::policy_domain::is_foreign_direction_spelling(
                         self.interner.resolve(ident.name),
                         self.locale_pack,

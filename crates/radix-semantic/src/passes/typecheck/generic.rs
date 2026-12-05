@@ -2344,26 +2344,29 @@ impl TypeChecker<'_> {
         let interner = self.interner?;
         let sym = interner.lookup(name)?;
         if self.is_policy_param_symbol(sym) {
-            Some(radix_types::GenericPolicyArg::Param(sym))
-        } else if domain.is_some_and(|domain| domain.contains(sym)) {
-            Some(radix_types::GenericPolicyArg::Policy(sym))
-        } else if domain.is_some_and(|domain| domain.kind == radix_types::PolicyDomainKind::Named) {
+            return Some(radix_types::GenericPolicyArg::Param(sym));
+        }
+        if domain.is_some_and(|domain| domain.kind == radix_types::PolicyDomainKind::Named) {
             // A named enum domain admits only its authored member spellings;
             // the canonical reduction/direction fallbacks would let a reader
             // spelling acquire a member identity it was never written as.
-            Some(radix_types::GenericPolicyArg::Policy(sym))
-        } else if let Some(canonical) =
-            crate::lower::policy_domain::canonical_direction_policy_word(
+            return Some(radix_types::GenericPolicyArg::Policy(sym));
+        }
+        // A listed domain stores its members as declaration-locale identities:
+        // reductions and sort directions hold canonical keys, ordinary members
+        // their authored spelling. When the reader locale resolves this
+        // spelling, it names that identity, not an ordinary member that happens
+        // to share the spelling, so resolve before accepting literal membership.
+        if let Some(canonical) = crate::lower::policy_domain::canonical_direction_policy_word(
+            name,
+            self.config.locale_pack,
+        )
+        .or_else(|| {
+            crate::lower::policy_domain::canonical_builtin_policy_word(
                 name,
                 self.config.locale_pack,
             )
-            .or_else(|| {
-                crate::lower::policy_domain::canonical_builtin_policy_word(
-                    name,
-                    self.config.locale_pack,
-                )
-            })
-            && let Some(canonical_sym) = interner.lookup(canonical)
+        }) && let Some(canonical_sym) = interner.lookup(canonical)
         {
             Some(radix_types::GenericPolicyArg::Policy(canonical_sym))
         } else {
@@ -2378,6 +2381,11 @@ impl TypeChecker<'_> {
     /// compare literally: the reader pack must not resolve `sum` onto the
     /// variant `summa`, and an authored member spelling is not a foreign key
     /// even when it coincides with a canonical builtin word.
+    ///
+    /// A listed domain holds declaration-locale identities. When the reader
+    /// pack resolves the spelling to a reduction or sort direction, only that
+    /// canonical identity is compared: the same spelling can also be an
+    /// ordinary member in the declaring locale, which it does not name.
     fn concrete_policy_in_domain(&self, name: &str, domain: &radix_types::PolicyDomain) -> bool {
         let Some(interner) = self.interner else {
             return false;
@@ -2393,10 +2401,7 @@ impl TypeChecker<'_> {
         ) {
             return interner
                 .lookup(canonical)
-                .is_some_and(|sym| domain.contains(sym))
-                || interner
-                    .lookup(name)
-                    .is_some_and(|sym| domain.contains(sym));
+                .is_some_and(|sym| domain.contains(sym));
         }
         if let Some(canonical) = crate::lower::policy_domain::canonical_direction_policy_word(
             name,
@@ -2404,10 +2409,7 @@ impl TypeChecker<'_> {
         ) {
             return interner
                 .lookup(canonical)
-                .is_some_and(|sym| domain.contains(sym))
-                || interner
-                    .lookup(name)
-                    .is_some_and(|sym| domain.contains(sym));
+                .is_some_and(|sym| domain.contains(sym));
         }
         // Canonical keys from another locale must not bypass locale sealing.
         if crate::lower::policy_domain::canonical_builtin_policy_word(name, None).is_some() {
