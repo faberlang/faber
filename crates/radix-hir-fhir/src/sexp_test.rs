@@ -1617,6 +1617,75 @@ fn sexp_hir_type_param_roundtrip_and_tamper() {
 }
 
 #[test]
+fn sexp_hir_type_param_sort_compatibility() {
+    use radix_hir::{HirTypeParam, HirTypeParamConstraint, HirTypeParamDomain};
+    use radix_syntax::GenericParamKind as K;
+    use radix_types::{GenericPolicyArg, SemanticGenericParamDefault as D, TypeId, TypeTable};
+
+    let mut src = Interner::new();
+    let name = src.intern_raw("P");
+    let member = src.intern_raw("fast");
+    let types = TypeTable::new();
+    let mut dst = Interner::new();
+    let defaults = [
+        D::Type(TypeId(0)),
+        D::Size(7),
+        D::PolicyName(member),
+        D::Policy(GenericPolicyArg::Policy(member)),
+        D::Policy(GenericPolicyArg::Param(name)),
+    ];
+    for kind in [K::Type, K::Size, K::Policy] {
+        for (index, default) in defaults.iter().enumerate() {
+            let param = HirTypeParam {
+                def_id: DefId(USER_DEF_ID_BASE),
+                kind,
+                name,
+                span: radix_lexer::Span { start: 0, end: 1 },
+                constraint: HirTypeParamConstraint::Any,
+                default: Some(default.clone()),
+                domain: None,
+            };
+            let wire = text_roundtrip(encode_hir_type_param(&param, &src).unwrap());
+            let result = decode_hir_type_param(&wire, &mut dst, &types);
+            let valid = matches!(
+                (kind, index),
+                (K::Type, 0) | (K::Size, 1) | (K::Policy, 2..=4)
+            );
+            if valid {
+                assert_eq!(encode_hir_type_param(&result.unwrap(), &dst).unwrap(), wire);
+            } else {
+                assert!(result.is_err(), "accepted {kind:?} default {default:?}");
+            }
+        }
+        for domain in [
+            HirTypeParamDomain::Members(vec![member]),
+            HirTypeParamDomain::Named {
+                enum_name: name,
+                members: vec![member],
+            },
+        ] {
+            let param = HirTypeParam {
+                def_id: DefId(USER_DEF_ID_BASE),
+                kind,
+                name,
+                span: radix_lexer::Span { start: 0, end: 1 },
+                constraint: HirTypeParamConstraint::Any,
+                default: None,
+                domain: Some(domain),
+            };
+            // Encoding projects the same members into both domain payloads.
+            let wire = text_roundtrip(encode_hir_type_param(&param, &src).unwrap());
+            let result = decode_hir_type_param(&wire, &mut dst, &types);
+            if matches!(kind, K::Policy) {
+                assert_eq!(encode_hir_type_param(&result.unwrap(), &dst).unwrap(), wire);
+            } else {
+                assert!(result.is_err(), "accepted domain on {kind:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn sexp_hir_import_roundtrip_and_tamper() {
     use radix_hir::{HirImport, HirImportItem};
     use radix_syntax::Visibility;
@@ -1735,6 +1804,10 @@ fn sexp_hir_type_alias_roundtrip_and_tamper() {
     let decoded = decode_hir_type_alias(&text_roundtrip(wire.clone()), &mut dst, &types).unwrap();
     assert_eq!(encode_hir_type_alias(&decoded, &dst).unwrap(), wire);
     assert_eq!(dst.resolve(decoded.type_params[0].name), "T");
+    let mut tampered = alias.clone();
+    tampered.type_params[0].default = Some(radix_types::SemanticGenericParamDefault::Size(1));
+    let wire = text_roundtrip(encode_hir_type_alias(&tampered, &src).unwrap());
+    assert!(decode_hir_type_alias(&wire, &mut dst, &types).is_err());
     for text in [
         "(type-alias \"a\" (type-params))",
         "(type-alias \"a\" (wrong) 0)",
@@ -1879,6 +1952,18 @@ fn sexp_hir_enum_roundtrip_and_tamper() {
     assert_eq!(encode_hir_enum(&decoded, &dst).unwrap(), wire);
     assert_eq!(decoded.variants[0].def_id, value.variants[0].def_id);
     assert_eq!(dst.resolve(decoded.commune_fields[0].name), "common");
+    let mut tampered = value.clone();
+    tampered.type_params.push(radix_hir::HirTypeParam {
+        def_id: DefId(USER_DEF_ID_BASE),
+        kind: radix_syntax::GenericParamKind::Size,
+        name,
+        span,
+        constraint: radix_hir::HirTypeParamConstraint::Any,
+        default: None,
+        domain: Some(radix_hir::HirTypeParamDomain::Members(vec![common])),
+    });
+    let wire = text_roundtrip(encode_hir_enum(&tampered, &src).unwrap());
+    assert!(decode_hir_enum(&wire, &mut dst, &types).is_err());
     for text in [
         "(enum)",
         "(wrong \"E\" (type-params) (common-fields) (variants))",

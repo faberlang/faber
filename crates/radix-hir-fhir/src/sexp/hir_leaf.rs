@@ -416,6 +416,26 @@ pub fn decode_hir_type_param(
         TypeParamConstraint::Page => C::Page,
         TypeParamConstraint::Decimal => C::Decimal,
     };
+    if let Some(default) = &descriptor.default {
+        if !matches!(
+            (descriptor.sort, default),
+            (GenericParamSort::Type, SemanticGenericParamDefault::Type(_))
+                | (GenericParamSort::Size, SemanticGenericParamDefault::Size(_))
+                | (
+                    GenericParamSort::Policy,
+                    SemanticGenericParamDefault::PolicyName(_)
+                )
+                | (
+                    GenericParamSort::Policy,
+                    SemanticGenericParamDefault::Policy(_)
+                )
+        ) {
+            return Err(invalid("parameter default sort mismatch"));
+        }
+    }
+    if descriptor.sort != GenericParamSort::Policy && descriptor.domain.is_some() {
+        return Err(invalid("domain on non-policy parameter"));
+    }
     if let Some(SemanticGenericParamDefault::Type(ty)) = &descriptor.default {
         valid_ty(*ty)?;
     }
