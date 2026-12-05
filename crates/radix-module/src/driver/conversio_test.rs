@@ -130,8 +130,8 @@ fn bytes_to_text_conversion_emits_from_utf8_with_expect() {
     let code = super::rust_output(result).code;
     assert!(code.contains("std::str::from_utf8("), "expected from_utf8, got:\n{code}");
     assert!(
-        code.contains("faber::trap::ok(std::str::from_utf8(")
-            && code.contains("faber::Trap::Other(\"list<b8> to text conversion failed: invalid UTF-8\")"),
+        code.contains("faber::trap::some(std::str::from_utf8(")
+            && code.contains("faber::Trap::Conversion(\"list<b8>\", \"text\")"),
         "expected expect, got:\n{code}"
     );
 }

@@ -1662,11 +1662,6 @@ const TRAP_LITERAL_EXCEPTIONS: &[(&str, &str, &str)] = &[
         "does not fit in `{}` (collection element)",
         "in",
     ),
-    (
-        "crates/radix-hir-go/src/expr/convert/dynamic_numeric.rs",
-        "non-ASCII byte",
-        "non",
-    ),
     // crates/radix-hir-go/src/expr/ops.rs
     (
         "crates/radix-hir-go/src/expr/ops.rs",
@@ -1820,12 +1815,6 @@ const TRAP_LITERAL_EXCEPTIONS: &[(&str, &str, &str)] = &[
     (
         "crates/radix-hir-ts/src/expr/control.rs",
         "((__s, __i) => { const __c = Array.from(__s); if (__i < 0) throw __faberRaise(\"expected non-negative integer index\",70,false); if (__i >= __c.length) throw __faberRaise(\"text index out of bounds\",70,false); return __c[__i]; })(",
-        "non",
-    ),
-    // crates/radix-hir-ts/src/expr/convert.rs
-    (
-        "crates/radix-hir-ts/src/expr/convert.rs",
-        "; if ([...text].some((ch) => ch.charCodeAt(0) > 0x7f)) { throw __faberRaise(\"ascii conversion non-ascii byte\",70,false); } return text; } catch { ",
         "non",
     ),
 ];
