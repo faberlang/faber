@@ -1272,7 +1272,7 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
             }
             _ => None,
         };
-        self.lower_reduction_expr(
+        self.lower_reduction_expr(crate::lower::control::reduction::ReductionExpr {
             op,
             source,
             lockstep,
@@ -1285,7 +1285,7 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
             identity,
             conversion,
             expr,
-        )
+        })
     }
     fn visit_scan_expr(&mut self, expr: &HirExpression) -> Option<MirOperand> {
         self.lower_scan_expr(expr)

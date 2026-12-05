@@ -179,20 +179,20 @@ fn joined_range_reduction_primary_invalid_step_traps_before_empty_walk() {
             let mut builder = FunctionBuilder::new(&types);
             let entry = builder.fresh_block(Span::default());
             builder.switch_to(entry);
-            let lowered = builder.lower_reduction_expr(
-                radix_hir::HirReductionOp::Sum,
-                &source,
-                &[lockstep(extra)],
-                &[],
-                None,
-                false,
-                Some(&(BINDER, ITEM)),
-                None,
-                Some(&body),
-                None,
-                None,
-                &expr,
-            );
+            let lowered = builder.lower_reduction_expr(crate::lower::control::reduction::ReductionExpr {
+                op: radix_hir::HirReductionOp::Sum,
+                source: &source,
+                lockstep: &[lockstep(extra)],
+                coordinates: &[],
+                group: None,
+                filum: false,
+                binding: Some(&(BINDER, ITEM)),
+                filter: None,
+                body: Some(&body),
+                identity: None,
+                conversion: None,
+                expr: &expr,
+            });
             assert!(lowered.is_some(), "end={end}, stride={stride}: {:?}", builder.errors);
             assert!(builder.errors.is_empty(), "end={end}, stride={stride}: {:?}", builder.errors);
             builder.terminate_current(MirTerminatorKind::Return(lowered), Span::default());
@@ -263,20 +263,20 @@ fn joined_range_reduction_empty_walk_keeps_each_operator_identity() {
             let entry = builder.fresh_block(Span::default());
             builder.switch_to(entry);
             let lowered = builder
-                .lower_reduction_expr(
+                .lower_reduction_expr(crate::lower::control::reduction::ReductionExpr {
                     op,
-                    &source,
-                    &[lockstep(extra)],
-                    &[],
-                    None,
-                    false,
-                    Some(&(BINDER, ITEM)),
-                    None,
-                    Some(&body),
-                    identity_expr.as_ref(),
-                    None,
-                    &expr,
-                )
+                    source: &source,
+                    lockstep: &[lockstep(extra)],
+                    coordinates: &[],
+                    group: None,
+                    filum: false,
+                    binding: Some(&(BINDER, ITEM)),
+                    filter: None,
+                    body: Some(&body),
+                    identity: identity_expr.as_ref(),
+                    conversion: None,
+                    expr: &expr,
+                })
                 .unwrap_or_else(|| panic!("{op:?}: {:?}", builder.errors));
             let MirOperand::Temp(result) = lowered else {
                 panic!("{op:?}: the empty fold yields its accumulator");
@@ -314,20 +314,20 @@ fn joined_range_reduction_refuses_extra_offset_overflow_past_the_carrier() {
     let mut builder = FunctionBuilder::new(&types);
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
-    let lowered = builder.lower_reduction_expr(
-        radix_hir::HirReductionOp::Sum,
-        &source,
-        &[lockstep(extra)],
-        &[],
-        None,
-        false,
-        None,
-        None,
-        None,
-        None,
-        None,
-        &expr,
-    );
+    let lowered = builder.lower_reduction_expr(crate::lower::control::reduction::ReductionExpr {
+        op: radix_hir::HirReductionOp::Sum,
+        source: &source,
+        lockstep: &[lockstep(extra)],
+        coordinates: &[],
+        group: None,
+        filum: false,
+        binding: None,
+        filter: None,
+        body: None,
+        identity: None,
+        conversion: None,
+        expr: &expr,
+    });
     assert!(lowered.is_none(), "an overflowing inclusive member must not lower");
     assert_eq!(builder.errors.len(), 1, "{:?}", builder.errors);
     assert_eq!(
