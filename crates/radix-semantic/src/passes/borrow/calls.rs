@@ -79,7 +79,21 @@ impl BorrowChecker<'_> {
         // borrows must end with the call rather than inheriting the legacy
         // typed-callee simulation's block lifetime; a later statement may use
         // the storage again. Ownership transfers still run below.
+        // For bounded ref results, the call's argument borrows end at the call;
+        // the result's region carries the possible sources until its last use.
+        let bounded_ref_result = callee
+            .ty
+            .and_then(|ty| Self::callee_signature(self.types, ty))
+            .is_some_and(|sig| {
+                self.types.is_ref_view(sig.ret) && self.types.is_bounded_buffer(sig.ret)
+            });
+        if bounded_ref_result {
+            self.push_scope();
+        }
         self.check_args_against(&params, callee.ty.is_some(), args);
+        if bounded_ref_result {
+            self.pop_scope();
+        }
     }
 
     /// The parameters a user `MethodCall` is checked against: the receiver's

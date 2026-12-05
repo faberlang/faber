@@ -146,6 +146,8 @@ pub(super) struct BoundedCallSources {
 pub(super) struct BoundedCalls {
     functions: FxHashMap<DefId, BoundedCallSources>,
     methods: FxHashMap<HirId, BoundedCallSources>,
+    /// Opaque typed calls exclude by-value scalar arguments from conservative roots.
+    opaque_args: FxHashMap<HirId, FxHashSet<usize>>,
 }
 
 /// Owned CFG and inferred local-borrow liveness for one semantic analysis run.
@@ -687,27 +689,85 @@ pub fn analyze_with_interner(
     // Resolve only concrete local struct methods; contracts, namespace calls and
     // missing bodies do not establish a return-source proof.
     let mut method_defs = FxHashMap::default();
+    let mut interface_args = FxHashMap::default();
     for item in &hir.items {
-        if let HirItemKind::Struct(strukt) = &item.kind {
-            for method in &strukt.methods {
-                method_defs.insert((item.def_id, method.func.name), method.def_id);
+        match &item.kind {
+            HirItemKind::Struct(strukt) => {
+                for method in &strukt.methods {
+                    method_defs.insert((item.def_id, method.func.name), method.def_id);
+                }
             }
+            HirItemKind::Interface(interface) => {
+                for method in &interface.methods {
+                    let candidates = method
+                        .params
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, param)| {
+                            (!(param.mode == radix_hir::HirParamMode::Owned
+                                && types.is_scalar_for_access_marker(param.ty)))
+                            .then_some(index)
+                        })
+                        .collect();
+                    interface_args.insert((item.def_id, method.name), candidates);
+                }
+            }
+            _ => {}
+        }
+    }
+    fn interface_def(types: &TypeTable, ty: radix_types::TypeId) -> Option<DefId> {
+        match types.get(ty) {
+            crate::Type::Interface(def) => Some(*def),
+            crate::Type::Ref(_, inner) | crate::Type::Alias(_, inner) => {
+                interface_def(types, *inner)
+            }
+            crate::Type::Applied(base, _) => interface_def(types, *base),
+            _ => None,
         }
     }
     struct MethodSites<'a> {
         types: &'a TypeTable,
         defs: &'a FxHashMap<(DefId, radix_lexer::Symbol), DefId>,
+        interface_args: &'a FxHashMap<(DefId, radix_lexer::Symbol), FxHashSet<usize>>,
         sites: FxHashMap<HirId, DefId>,
+        opaque_args: FxHashMap<HirId, FxHashSet<usize>>,
     }
     impl HirVisitor for MethodSites<'_> {
         fn visit_expr(&mut self, expr: &HirExpression) {
-            if let HirExpressionKind::MethodCall(receiver, method, _, _, _) = &expr.kind
-                && let Some(owner) = receiver
+            if let HirExpressionKind::Call(callee, _, _, _) = &expr.kind
+                && let Some(ty) = callee.ty
+            {
+                let mut ty = ty;
+                while let crate::Type::Alias(_, inner) = self.types.get(ty) {
+                    ty = *inner;
+                }
+                if let crate::Type::Func(sig) = self.types.get(ty) {
+                    let candidates = sig
+                        .params
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, param)| {
+                            (!(param.mode == crate::SemanticParamMode::Owned
+                                && self.types.is_scalar_for_access_marker(param.ty)))
+                            .then_some(index)
+                        })
+                        .collect();
+                    self.opaque_args.insert(expr.id, candidates);
+                }
+            }
+            if let HirExpressionKind::MethodCall(receiver, method, _, _, _) = &expr.kind {
+                if let Some(owner) = receiver.ty.and_then(|ty| interface_def(self.types, ty))
+                    && let Some(args) = self.interface_args.get(&(owner, *method))
+                {
+                    self.opaque_args.insert(expr.id, args.clone());
+                }
+                if let Some(owner) = receiver
                     .ty
                     .and_then(|ty| super::method_receiver_mutation::class_def(self.types, ty))
-                && let Some(def) = self.defs.get(&(owner, *method))
-            {
-                self.sites.insert(expr.id, *def);
+                    && let Some(def) = self.defs.get(&(owner, *method))
+                {
+                    self.sites.insert(expr.id, *def);
+                }
             }
             walk_expr(self, expr);
         }
@@ -715,10 +775,13 @@ pub fn analyze_with_interner(
     let mut sites = MethodSites {
         types,
         defs: &method_defs,
+        interface_args: &interface_args,
         sites: FxHashMap::default(),
+        opaque_args: FxHashMap::default(),
     };
     sites.visit_program(hir);
     let method_sites = sites.sites;
+    let opaque_args = sites.opaque_args;
     let mut proven_call_sources: FxHashMap<DefId, FxHashSet<usize>> = FxHashMap::default();
     // Only proven summaries enter the fixed point; recursive or opaque calls stay unknown.
     loop {
@@ -796,6 +859,7 @@ pub fn analyze_with_interner(
     let calls = BoundedCalls {
         functions: bounded_call_sources,
         methods,
+        opaque_args,
     };
     let mut collector = EventCollector::new(&cfg, types, access_facts, interner, calls);
     collector.visit_program(hir);
@@ -1968,38 +2032,74 @@ fn bounded_places_with_calls(
                 }
                 args.iter().map(|arg| &arg.expr).collect()
             } else {
-                let HirExpressionKind::Path(id) = callee.kind else {
-                    return None;
+                let summary = match &callee.kind {
+                    HirExpressionKind::Path(id) => calls.functions.get(id),
+                    _ => None,
                 };
-                let summary = calls.functions.get(&id)?;
-                if !summary.complete && !partial {
+                if let Some(summary) = summary {
+                    if !summary.complete && !partial {
+                        return None;
+                    }
+                    let mut ordered: Vec<_> = summary.indexes.iter().copied().collect();
+                    ordered.sort_unstable();
+                    ordered
+                        .into_iter()
+                        .map(|i| args.get(i).map(|arg| &arg.expr))
+                        .collect::<Option<Vec<_>>>()?
+                } else if partial {
+                    // An indirect or opaque callee may return any borrowed actual.
+                    // Keep their storage frozen, but do not use this as escape proof.
+                    args.iter()
+                        .enumerate()
+                        .filter(|(index, _)| {
+                            calls
+                                .opaque_args
+                                .get(&expression.id)
+                                .is_none_or(|indices| indices.contains(index))
+                        })
+                        .map(|(_, arg)| &arg.expr)
+                        .collect()
+                } else {
                     return None;
                 }
-                let mut ordered: Vec<_> = summary.indexes.iter().copied().collect();
-                ordered.sort_unstable();
-                ordered
-                    .into_iter()
-                    .map(|i| args.get(i).map(|arg| &arg.expr))
-                    .collect::<Option<Vec<_>>>()?
             }
         }
-        HirExpressionKind::MethodCall(_, _, _, args, _) => {
-            let summary = calls.methods.get(&expression.id)?;
-            if args.iter().any(|arg| arg.spread || arg.name.is_some()) {
+        HirExpressionKind::MethodCall(receiver, _, _, args, _) => {
+            let summary = calls.methods.get(&expression.id);
+            let named = args.iter().any(|arg| arg.spread || arg.name.is_some());
+            if named || summary.is_none() {
                 if !partial {
                     return None;
                 }
-                args.iter().map(|arg| &arg.expr).collect()
+                std::iter::once(receiver.as_ref())
+                    .chain(
+                        args.iter()
+                            .enumerate()
+                            .filter(|(index, _)| {
+                                named
+                                    || calls
+                                        .opaque_args
+                                        .get(&expression.id)
+                                        .is_none_or(|indices| indices.contains(index))
+                            })
+                            .map(|(_, arg)| &arg.expr),
+                    )
+                    .collect()
             } else {
+                let summary = summary?;
                 if !summary.complete && !partial {
                     return None;
                 }
                 let mut ordered: Vec<_> = summary.indexes.iter().copied().collect();
                 ordered.sort_unstable();
-                ordered
+                let mut children = ordered
                     .into_iter()
                     .map(|i| args.get(i).map(|arg| &arg.expr))
-                    .collect::<Option<Vec<_>>>()?
+                    .collect::<Option<Vec<_>>>()?;
+                if !summary.complete {
+                    children.push(receiver);
+                }
+                children
             }
         }
         HirExpressionKind::Block(block)

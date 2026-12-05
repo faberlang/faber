@@ -2078,3 +2078,89 @@ fn method_return_cannot_hide_a_local_origin() {
         "{found:?}"
     );
 }
+
+#[test]
+fn indirect_bounded_ref_call_freezes_argument_until_last_use() {
+    let prefix = "main {\n let _ id ← (ref list<int, size 4> a) → ref list<int, size 4> ∴ a\n mut list<int, size 4> source ← [1]\n ref list<int, size 4> view ← id(source)\n";
+    for (action, id) in [
+        ("source[0] ← 9", DiagnosticId::WriteWhileBorrowed),
+        (
+            "let _ moved ← own source",
+            DiagnosticId::CannotMoveWhileBorrowed,
+        ),
+    ] {
+        let found = error_diagnostics(&format!("{prefix} {action}\n print view[0]\n}}"));
+        assert!(
+            found.iter().any(|(_, found)| *found == Some(id)),
+            "{found:?}"
+        );
+    }
+    let found = error_diagnostics(&format!("{prefix} print view[0]\n source[0] ← 9\n}}"));
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn indirect_bounded_return_is_not_treated_as_proven_parameter_provenance() {
+    let source = "fn forward(ref list<int, size 4> p) → ref list<int, size 4> {\n let _ id ← (ref list<int, size 4> a) → ref list<int, size 4> ∴ a\n return id(p)\n}\nmain {}";
+    let found = error_diagnostics(source);
+    assert!(
+        found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeReturn))),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn opaque_method_result_freezes_all_possible_sources_until_last_use() {
+    let prefix = "interface Selector {\n fn choose(ref list<int, size 4> a) → ref list<int, size 4>\n}\nclass Pick implements Selector {\n fn choose(ref list<int, size 4> a) → ref list<int, size 4> { return a }\n}\nmain {\n mut Selector selector ← Pick {}\n mut list<int, size 4> a ← [1]\n ref list<int, size 4> view ← selector.choose(a)\n";
+    for action in ["a[0] ← 9", "selector ← Pick {}"] {
+        let found = error_diagnostics(&format!("{prefix} {action}\n print view[0]\n}}"));
+        assert!(
+            found.contains(&("SEM052", Some(DiagnosticId::WriteWhileBorrowed))),
+            "{action}: {found:?}"
+        );
+    }
+    let found = error_diagnostics(&format!(
+        "{prefix} print view[0]\n a[0] ← 9\n selector ← Pick {{}}\n}}"
+    ));
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn indirect_bounded_ref_call_does_not_freeze_by_value_arguments() {
+    let source = "main {\n let _ choose ← (ref list<int, size 4> a, bool flag) → ref list<int, size 4> ∴ a\n mut list<int, size 4> source ← [1]\n mut bool flag ← true\n ref list<int, size 4> view ← choose(source, flag)\n flag ← false\n print view[0]\n}";
+    let found = error_diagnostics(source);
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn indirect_bounded_return_cannot_hide_in_conditional() {
+    let source = "fn forward(ref list<int, size 4> p) → ref list<int, size 4> {\n let _ id ← (ref list<int, size 4> a) → ref list<int, size 4> ∴ a\n return true ✓ id(p) ✗ p\n}\nmain {}";
+    let found = error_diagnostics(source);
+    assert!(
+        found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeReturn))),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn opaque_method_view_does_not_freeze_by_value_scalar_argument() {
+    let source = "interface Selector {\n fn choose(ref list<int, size 4> a, bool flag) → ref list<int, size 4>\n}\nclass Pick implements Selector {\n fn choose(ref list<int, size 4> a, bool flag) → ref list<int, size 4> { return a }\n}\nmain {\n let Selector selector ← Pick {}\n mut list<int, size 4> a ← [1]\n mut bool flag ← true\n ref list<int, size 4> view ← selector.choose(a, flag)\n flag ← false\n print view[0]\n}";
+    let found = error_diagnostics(source);
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn indirect_bounded_repoint_freezes_every_possible_argument() {
+    let prefix = "main {\n let _ choose ← (ref list<int, size 4> a, ref list<int, size 4> b, bool flag) → ref list<int, size 4> ∴ flag ✓ a ✗ b\n mut list<int, size 4> a ← [1]\n mut list<int, size 4> b ← [2]\n mut list<int, size 4> c ← [3]\n ref list<int, size 4> view ← c\n view ← choose(a, b, true)\n";
+    for name in ["a", "b"] {
+        let found = error_diagnostics(&format!("{prefix} {name}[0] ← 9\n print view[0]\n}}"));
+        assert!(
+            found.contains(&("SEM052", Some(DiagnosticId::WriteWhileBorrowed))),
+            "{name}: {found:?}"
+        );
+    }
+    let found = error_diagnostics(&format!(
+        "{prefix} c[0] ← 9\n print view[0]\n a[0] ← 8\n b[0] ← 7\n}}"
+    ));
+    assert!(found.is_empty(), "{found:?}");
+}

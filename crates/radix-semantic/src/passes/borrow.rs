@@ -885,6 +885,31 @@ impl<'a> BorrowChecker<'a> {
             }
             return;
         }
+        // An opaque call's candidate arguments are sufficient to freeze storage,
+        // but cannot establish that its result is derived only from those arguments.
+        if matches!(
+            value.kind,
+            HirExpressionKind::Call(..) | HirExpressionKind::MethodCall(..)
+        ) && self
+            .body
+            .control
+            .ret_ty
+            .is_some_and(|ty| self.types.is_ref_view(ty) && self.types.is_bounded_buffer(ty))
+            && self
+                .regions
+                .is_some_and(|facts| facts.bounded_places(value, false).is_none())
+        {
+            self.errors.push(
+                SemanticError::from_id(
+                    DiagnosticId::RefViewEscapeReturn,
+                    SemanticErrorKind::LifetimeMismatch,
+                    value.span,
+                )
+                .with_arg("name", "<view>")
+                .with_arg("issue", "ref_view_escape_return"),
+            );
+            return;
+        }
         // A conditional or a proven ref-returning call can select a local even when
         // the expression itself is not a place. Check every possible named origin.
         if self
