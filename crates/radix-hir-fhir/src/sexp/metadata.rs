@@ -42,7 +42,7 @@ fn read_deprecation(
     })
 }
 
-/// Encode deprecations and module diagnostic policies, preserving row and policy order.
+/// Encode deprecations in key order and preserve module policy order.
 ///
 /// # Errors
 /// Rejects invalid definition identities.
@@ -72,9 +72,10 @@ pub fn encode_deprecations(
             ],
         )
     });
-    let defs = value
-        .defs
-        .iter()
+    let mut defs = value.defs.iter().collect::<Vec<_>>();
+    defs.sort_by_key(|(id, _)| id.0);
+    let defs = defs
+        .into_iter()
         .map(|(id, dep)| {
             Ok(node(
                 "def-deprecation",
@@ -82,9 +83,13 @@ pub fn encode_deprecations(
             ))
         })
         .collect::<Result<Vec<_>, HirArtifactError>>()?;
-    let members = value
-        .members
-        .iter()
+    let mut members = value.members.iter().collect::<Vec<_>>();
+    members.sort_by(|(a, an, _), (b, bn, _)| {
+        a.0.cmp(&b.0)
+            .then_with(|| interner.resolve(*an).cmp(interner.resolve(*bn)))
+    });
+    let members = members
+        .into_iter()
         .map(|(id, name, dep)| {
             Ok(node(
                 "member-deprecation",

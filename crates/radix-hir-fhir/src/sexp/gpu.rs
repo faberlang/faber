@@ -45,13 +45,15 @@ fn read_name(value: &Sexp) -> Result<G, HirArtifactError> {
     })
 }
 
-/// Encode builtin assignments in their original order.
+/// Encode builtin assignments in definition order.
 ///
 /// # Errors
 /// Rejects invalid definition identities.
 pub fn encode_gpu_builtins(rows: &[(DefId, G)]) -> Result<Sexp, HirArtifactError> {
+    let mut rows = rows.iter().collect::<Vec<_>>();
+    rows.sort_by_key(|(id, _)| id.0);
     let rows = rows
-        .iter()
+        .into_iter()
         .map(|(id, builtin)| {
             Ok(node(
                 "builtin",

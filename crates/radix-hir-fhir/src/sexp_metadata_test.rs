@@ -54,7 +54,7 @@ fn sexp_metadata_roundtrip_preserves_policies_and_rows() {
     );
     assert_eq!(
         decoded.defs.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
-        vec![DefId(10002), DefId(10001)]
+        vec![DefId(10001), DefId(10002)]
     );
     assert_eq!(
         decoded
@@ -133,6 +133,12 @@ fn sexp_gpu_builtins_roundtrip_all_variants() {
         .map(|(i, b)| (DefId(10001 + i as u32), b))
         .collect::<Vec<_>>();
     let text = encode_gpu_builtins(&rows).unwrap().to_string_compact();
+    let mut reversed = rows.clone();
+    reversed.reverse();
+    assert_eq!(
+        encode_gpu_builtins(&reversed).unwrap().to_string_compact(),
+        text
+    );
     assert_eq!(
         decode_gpu_builtins(&parse_text(&text).unwrap()).unwrap(),
         rows
@@ -146,5 +152,46 @@ fn sexp_gpu_builtins_roundtrip_all_variants() {
     assert_eq!(
         decode_gpu_builtins(&parse_text("(gpu-builtins)").unwrap()).unwrap(),
         vec![]
+    );
+}
+
+#[test]
+fn sexp_metadata_key_order_uses_text_not_symbol_slots() {
+    fn fixture(reverse: bool) -> (HirDeprecationTable, Interner) {
+        let mut i = Interner::new();
+        let (a, z) = if reverse {
+            let z = i.intern_raw("zebra");
+            let a = i.intern_raw("alpha");
+            (a, z)
+        } else {
+            (i.intern_raw("alpha"), i.intern_raw("zebra"))
+        };
+        let mut table = HirDeprecationTable::default();
+        let mut rows = vec![(DefId(10002), z), (DefId(10001), z), (DefId(10001), a)];
+        if !reverse {
+            rows.reverse();
+        }
+        for (id, name) in rows {
+            table.insert_member(id, name, HirDeprecation::default());
+            table.insert_def(id, HirDeprecation::default());
+        }
+        (table, i)
+    }
+    let (a, ai) = fixture(false);
+    let (b, bi) = fixture(true);
+    let encoded = encode_deprecations(&a, &ai).unwrap().to_string_compact();
+    assert_eq!(
+        encoded,
+        encode_deprecations(&b, &bi).unwrap().to_string_compact()
+    );
+    let mut dest = Interner::new();
+    let decoded = decode_deprecations(&parse_text(&encoded).unwrap(), &mut dest).unwrap();
+    assert_eq!(
+        decoded
+            .members
+            .iter()
+            .map(|(id, name, _)| (id.0, dest.resolve(*name)))
+            .collect::<Vec<_>>(),
+        vec![(10001, "alpha"), (10001, "zebra"), (10002, "zebra")]
     );
 }

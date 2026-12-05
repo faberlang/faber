@@ -1,18 +1,19 @@
-//! Borrow provenance summaries in their recorded order.
+//! Borrow provenance summaries in canonical function order.
 use super::*;
 use crate::{
     FunctionProvenanceTableWire, FunctionProvenanceWire, LastUseWire, RegionRelationshipWire,
     ReturnedBorrowWire,
 };
 
-/// Encode provenance, preserving row and fact order.
+/// Encode provenance in function order, preserving each row's fact order.
 ///
 /// # Errors
 /// Rejects invalid definition identities.
 pub fn encode_provenance(value: &FunctionProvenanceTableWire) -> Result<Sexp, HirArtifactError> {
-    let rows = value
-        .functions
-        .iter()
+    let mut rows = value.functions.iter().collect::<Vec<_>>();
+    rows.sort_by_key(|row| row.function.0);
+    let rows = rows
+        .into_iter()
         .map(|row| {
             let returned = match row.returned_borrow {
                 ReturnedBorrowWire::None => node("none", []),

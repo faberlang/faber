@@ -36,9 +36,17 @@ fn sexp_provenance_round_trip_and_order() {
         encoded,
         encode_provenance(&value).unwrap().to_string_compact()
     );
+    let mut canonical = value.clone();
+    canonical.functions.sort_by_key(|row| row.function.0);
     assert_eq!(
         decode_provenance(&parse_text(&encoded).unwrap()).unwrap(),
-        value
+        canonical
+    );
+    let mut reversed = value.clone();
+    reversed.functions.reverse();
+    assert_eq!(
+        encode_provenance(&reversed).unwrap().to_string_compact(),
+        encoded
     );
     // Rows are an ordered vector, including duplicate keys; consumers use the first match.
     let duplicate = FunctionProvenanceTableWire {
