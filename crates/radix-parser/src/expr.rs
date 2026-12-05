@@ -2882,15 +2882,29 @@ impl Parser {
         })
     }
 
+    /// Parse one map source at the equality tier under the nesting budget.
+    ///
+    /// A source such as `mapa ex …` re-enters [`Self::parse_map_expr`] through
+    /// the primary atom without passing through the budgeted
+    /// [`Self::parse_expression`] entry, so the source charges a grammar level
+    /// here; a deep chain of map heads then fails closed instead of exhausting
+    /// the stack. The enclosing block body keeps `{` reserved.
+    fn parse_map_source(&mut self) -> Result<Expr, ParseError> {
+        let start = self.current_span();
+        self.nested(ParseErrorKind::ExpressionInvalid, start, |parser| {
+            parser.with_block_brace_barred(Self::parse_equality)
+        })
+    }
+
     /// Parse the staged field map clauses in source order.
     fn parse_map_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         self.advance();
         self.expect_keyword_ident(TokenKind::Ex)?;
         // Unlike itera and reducta, map retains `et` as its lockstep separator.
-        let mut sources = vec![self.with_block_brace_barred(|p| p.parse_equality())?];
+        let mut sources = vec![self.parse_map_source()?];
         while self.eat_keyword_ident(TokenKind::Et) {
-            sources.push(self.with_block_brace_barred(|p| p.parse_equality())?);
+            sources.push(self.parse_map_source()?);
         }
         if self.check(&TokenKind::Comma) {
             return Err(self.map_comma_error());
