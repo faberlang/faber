@@ -163,6 +163,65 @@ fn shell_script_symlink_resolves_imports_from_target_directory() {
 
 #[cfg(unix)]
 #[test]
+fn shell_script_symlink_uses_target_side_library_home() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().expect("temp dir");
+    for (project, marker) in [
+        ("target", "target"),
+        ("link", "link"),
+        ("override", "override"),
+    ] {
+        let root = temp.path().join(project);
+        let provider = root.join("libs/gradus");
+        fs::create_dir_all(provider.join("src")).expect("provider dir");
+        fs::write(
+            provider.join("faber.toml"),
+            "[package]\nname = \"gradus\"\nversion = \"0.1.0\"\n\n[library]\nprovider = \"gradus\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n",
+        )
+        .expect("provider manifest");
+        fs::write(
+            provider.join("src/gradient.fab"),
+            format!("+++\nlocale = \"en\"\n+++\n\n@ public\nfn marker() → string {{\n    return \"{marker}\"\n}}\n"),
+        )
+        .expect("provider module");
+        fs::write(
+            root.join("faber.toml"),
+            "[package]\nname = \"consumer\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\nlibrary_home = \"libs\"\n",
+        )
+        .expect("consumer manifest");
+    }
+    let target = temp.path().join("target/src/main.fab");
+    fs::create_dir_all(target.parent().unwrap()).expect("source dir");
+    fs::write(
+        &target,
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"gradus:gradient\" let gradient\nmain {\n    print gradient.marker()\n}\n",
+    )
+    .expect("script");
+    let link = temp.path().join("link/app.fab");
+    symlink(&target, &link).expect("script link");
+
+    for (path, flag, expected) in [
+        (&target, false, b"target\n".as_slice()),
+        (&link, false, b"target\n".as_slice()),
+        (&link, true, b"override\n".as_slice()),
+    ] {
+        let mut command = Command::new(faber_bin());
+        command.arg("shell");
+        if flag {
+            command
+                .arg("--library-home")
+                .arg(temp.path().join("override/libs"));
+        }
+        let output = command.arg(path).output().expect("run script");
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, expected);
+        assert!(output.stderr.is_empty(), "{output:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn shell_script_parent_follows_symlink_before_resolution() {
     use std::os::unix::fs::symlink;
 
