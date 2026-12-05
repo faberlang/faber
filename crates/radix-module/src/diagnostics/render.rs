@@ -426,11 +426,13 @@ fn diagnostic_display_text(
 
     // Issue-less package failures have no structured issue to display, so their ad-hoc prose
     // must survive. Structured package failures stay compact without a matching issue row:
-    // raw filesystem prose must not displace their stable identity. Codegen envelope
-    // diagnostics retain their backend detail message.
+    // raw filesystem prose must not displace their stable identity. A span-bearing package
+    // refusal already identifies a source site, so its prose (for example the invalid-MIR
+    // reason in a failing module) must reach the report instead of leaving an empty block.
+    // Codegen envelope diagnostics retain their backend detail message.
     if effective_code.is_none()
         || (diag.phase == DiagnosticPhase::Codegen && (!is_flat || is_codegen_envelope))
-        || (is_pkg_envelope && diag.issue().is_none())
+        || (is_pkg_envelope && (diag.issue().is_none() || diag.span.is_some()))
     {
         return Ok(Some(DiagnosticDisplayText {
             message: diag.message.clone(),

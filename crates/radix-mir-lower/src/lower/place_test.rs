@@ -424,7 +424,10 @@ fn fragment_body_range_slice_is_refused_instead_of_becoming_an_alias() {
     );
 }
 
-fn assert_window_indices_lower(source: &str) {
+/// Lower a source through analysis and MIR validation, reporting whether the
+/// result contains a converted runtime operand. Panics with the diagnostics
+/// when analysis, lowering, or validation refuses the source.
+fn lower_window_source(source: &str) -> bool {
     use radix_hir::LibraryRegistry;
     use radix_runtime_contract::display_tokens::DisplayTokens;
     use radix_semantic::locale::{LocalePack, workspace_locale_pack_path};
@@ -471,9 +474,13 @@ fn assert_window_indices_lower(source: &str) {
     let lowered =
         lower_analyzed_unit(view, MirLoweringOptions::default()).expect("marked text indices lower to validated MIR");
     let program = lowered.validated.program();
-    assert!(program.functions.iter().flat_map(|f| &f.blocks).flat_map(|b| &b.statements).any(|s| matches!(
+    program.functions.iter().flat_map(|f| &f.blocks).flat_map(|b| &b.statements).any(|s| matches!(
         &s.kind, MirStatementKind::RuntimeCall { call, .. } if matches!(call.intrinsic, MirIntrinsic::Convert(_))
-    )), "wide index must be converted");
+    ))
+}
+
+fn assert_window_indices_lower(source: &str) {
+    assert!(lower_window_source(source), "wide index must be converted");
 }
 
 #[test]
@@ -494,4 +501,17 @@ fn marked_text_parameter_indices_lower_through_pipeline() {
 #[test]
 fn ascii_computed_index_lowers_through_pipeline() {
     assert_window_indices_lower("fn last(ascii s) → string { return s[s.length() - 1] }\nmain { print last('abc') }");
+}
+
+#[test]
+fn computed_text_range_bounds_lower_through_pipeline() {
+    let case = include_str!("../../../../corpus/behavior/textus/computed-range-window-reads-the-substring/main.fab");
+    let source = case
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("\n+++ ")
+        .unwrap()
+        .0;
+    lower_window_source(source);
 }
