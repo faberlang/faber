@@ -2129,3 +2129,260 @@ module_path = ["crypto"]
 kind = "function"
 canonical = "hmac"
 surface = "hmac"
+
+# norma:sexp — S-expression codec (identity rows, canonical spellings).
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "max_depth"
+surface = "max_depth"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "max_depth"
+surface = "max_depth"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "parse"
+surface = "parse"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "parse"
+surface = "parse"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "try_parse"
+surface = "try_parse"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "try_parse"
+surface = "try_parse"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "parse_all"
+surface = "parse_all"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "parse_all"
+surface = "parse_all"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "print"
+surface = "print"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "print"
+surface = "print"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "print_forms"
+surface = "print_forms"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "print_forms"
+surface = "print_forms"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "node"
+surface = "node"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "node"
+surface = "node"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "count"
+surface = "count"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "count"
+surface = "count"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "kids_of"
+surface = "kids_of"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "kids_of"
+surface = "kids_of"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "text"
+surface = "text"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "text"
+surface = "text"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "is_list"
+surface = "is_list"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "is_list"
+surface = "is_list"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "is_symbol"
+surface = "is_symbol"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "is_symbol"
+surface = "is_symbol"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "is_string"
+surface = "is_string"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "is_string"
+surface = "is_string"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "describe"
+surface = "describe"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "describe"
+surface = "describe"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "type"
+canonical = "Tree"
+surface = "Tree"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "type"
+canonical = "Tree"
+surface = "Tree"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "type"
+canonical = "SexpNode"
+surface = "SexpNode"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "type"
+canonical = "SexpNode"
+surface = "SexpNode"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "type"
+canonical = "SexpError"
+surface = "SexpError"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "type"
+canonical = "SexpError"
+surface = "SexpError"

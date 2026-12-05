@@ -1,0 +1,14 @@
++++ toml
+locale = "la"
+
++++ faber
+importa ex "norma:sexp"
+
+incipit {
+    nota sexp.tempta("(α (β γ))") non est nihil
+    nota sexp.tempta("(α") est nihil
+}
+
++++ text stdout
+verum
+verum

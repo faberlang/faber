@@ -36,3 +36,7 @@ mod keyword_completeness_tests;
 #[cfg(test)]
 #[path = "diagnostic_pack_completeness_test.rs"]
 mod diagnostic_completeness_tests;
+
+#[cfg(test)]
+#[path = "locale_norma_sexp_test.rs"]
+mod norma_sexp_tests;
