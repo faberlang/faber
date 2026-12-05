@@ -2031,11 +2031,11 @@ help = "Die Konvertierung einklammern und den Operator auf ihr Ergebnis anwenden
 
 [diagnostics.E0389]
 message = "Ein Konvertierungshinweis folgt nicht in spitzen Klammern auf das Ziel"
-help = "Den Hinweis als via-Klausel nach dem Ziel schreiben: `{lista}<b8, {magnitudo} 16> {via} {le}`"
+help = "Den Hinweis als {via}-Klausel nach dem Ziel schreiben: `{lista}<b8, {magnitudo} 16> {via} {le}`"
 
 [diagnostics.E0390]
 message = "Ein Konvertierungshinweis ist kein Typargument"
-help = "Den Hinweis als via-Klausel nach dem Ziel schreiben: `u32 {via} {le}`, `{ascii}<{magnitudo} 8> {via} {hex}`, `{littera} {via} {code}`"
+help = "Den Hinweis als {via}-Klausel nach dem Ziel schreiben: `u32 {via} {le}`, `{ascii}<{magnitudo} 8> {via} {hex}`, `{littera} {via} {code}`"
 
 [diagnostics.E0391]
 message = "⊥ für einen Konvertierungs-Standardwert verwenden"
@@ -5823,8 +5823,8 @@ message = "ein bN konvertiert nur in einen Zahlen- oder Bit-Typ derselben Breite
 help = "ein bN nur in einen Ganzzahl-, Gleitkomma- oder Bit-Typ derselben Breite konvertieren, wie b8 nach u8 oder b32 nach f32"
 
 [diagnostics.E1348]
-message = "Eine Bits-Umwandlung gleicher Breite akzeptiert keine via-Klausel"
-help = "Entferne die via-Klausel; eine bN-Umwandlung gleicher Breite behält das Bitmuster bei und nimmt keinen Hinweis"
+message = "Eine Bits-Umwandlung gleicher Breite akzeptiert keine {via}-Klausel"
+help = "Entferne die {via}-Klausel; eine bN-Umwandlung gleicher Breite behält das Bitmuster bei und nimmt keinen Hinweis"
 
 [diagnostics.E1349]
 message = "Eine Bitlisten-Umwandlung, die die Bitbreite ändert, benötigt eine Klausel `{via} {le}` oder `{via} {be}`"
@@ -5835,8 +5835,8 @@ message = "Eine Umwandlung nach {bivalens} kann nicht fehlschlagen und nimmt dah
 help = "Entferne den Wiederherstellungszweig; verwende das Wahrheitswert-Ergebnis direkt"
 
 [diagnostics.E1351]
-message = "Der Hinweis code wandelt nur `{littera} ↦ u32 {via} {code}` (Codepunkt lesen) und `{numerus} ↦ {littera} {via} {code}` (Codepunkt erzeugen) um"
-help = "Verwende `{littera} ↦ u32 {via} {code}` oder `{numerus} ↦ {littera} {via} {code}`; ohne code wird eine Zahl in ihre Ziffern umgewandelt"
+message = "Der Hinweis {code} wandelt nur `{littera} ↦ u32 {via} {code}` (Codepunkt lesen) und `{numerus} ↦ {littera} {via} {code}` (Codepunkt erzeugen) um"
+help = "Verwende `{littera} ↦ u32 {via} {code}` oder `{numerus} ↦ {littera} {via} {code}`; ohne {code} wird eine Zahl in ihre Ziffern umgewandelt"
 
 [diagnostics.E1352]
 message = "Die Umwandlung zwischen komplexen Werten und `{lista}<b8>` erfordert eine explizite Byte-Reihenfolge"
@@ -5867,7 +5867,7 @@ message = "Ein nach oder von value umgewandelter Zuordnungsschlüssel muss Text 
 help = "Schreibe die Zuordnung mit `{textus}`-Schlüsseln; eine Umwandlung parst niemals Schlüssel, und `@ {json}` an einer Klasse definiert die Übertragungszuordnung"
 
 [diagnostics.E1359]
-message = "`via Bits` ist veraltet: ein Bitmuster wird in einer bN-Markierung gehalten und nicht über einen Hinweis ausgewählt"
+message = "`{via} Bits` ist veraltet: ein Bitmuster wird in einer bN-Markierung gehalten und nicht über einen Hinweis ausgewählt"
 help = "Schreibe `x ↦ b32`, um eine Gleitkommazahl als ihr Bitmuster zu lesen (b16, b32 oder b64 je nach Breite), und `b32 ↦ f32`, um eine zu erzeugen; ein in einer Zahl gehaltenes Muster durchläuft zuerst seine Markierung, wie in `u16 ↦ b16 ↦ f16`"
 
 [diagnostics.E1360]

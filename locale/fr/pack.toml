@@ -5867,7 +5867,7 @@ message = "une clé de table convertie vers ou depuis value doit être du texte"
 help = "écrivez la table avec des clés `{textus}` ; une conversion n'analyse jamais les clés, et `@ {json}` sur une classe définit le mappage sur le fil"
 
 [diagnostics.E1359]
-message = "`via Bits` est retiré : un motif binaire est porté par un marqueur bN, et non sélectionné par un indicateur"
+message = "`{via} Bits` est retiré : un motif binaire est porté par un marqueur bN, et non sélectionné par un indicateur"
 help = "écrivez `x ↦ b32` pour lire un flottant sous forme de motif binaire (b16, b32 ou b64 selon la largeur) et `b32 ↦ f32` pour en construire un ; un motif contenu dans un nombre passe d'abord par son marqueur, comme dans `u16 ↦ b16 ↦ f16`"
 
 [diagnostics.E1360]

@@ -1854,11 +1854,11 @@ help = "请用括号包裹转换操作，再对其结果应用运算符：`(x �
 
 [diagnostics.E0389]
 message = "转换提示不能以尖括号形式跟在目标类型之后"
-help = "请将提示作为 via 子句写在目标类型之后：`{lista}<b8, {magnitudo} 16> {via} {le}`"
+help = "请将提示作为 {via} 子句写在目标类型之后：`{lista}<b8, {magnitudo} 16> {via} {le}`"
 
 [diagnostics.E0390]
 message = "转换提示不是类型参数"
-help = "请将提示作为 via 子句写在目标类型之后：`u32 {via} {le}`、`{ascii}<{magnitudo} 8> {via} {hex}`、`{littera} {via} {code}`"
+help = "请将提示作为 {via} 子句写在目标类型之后：`u32 {via} {le}`、`{ascii}<{magnitudo} 8> {via} {hex}`、`{littera} {via} {code}`"
 
 [diagnostics.E0391]
 message = "转换默认值请使用 ⊥"
@@ -5646,8 +5646,8 @@ message = "bN 只能转换为相同位宽的数值类型或位类型"
 help = "仅将 bN 转换为相同位宽的整数、浮点数或位类型，例如将 b8 转为 u8，或将 b32 转为 f32"
 
 [diagnostics.E1348]
-message = "相同位宽的位类型转换不接受 via 子句"
-help = "请移除 via 子句；相同位宽的 bN 转换会保留原始位模式，不需要转换提示"
+message = "相同位宽的位类型转换不接受 {via} 子句"
+help = "请移除 {via} 子句；相同位宽的 bN 转换会保留原始位模式，不需要转换提示"
 
 [diagnostics.E1349]
 message = "改变位宽的位列表转换需要 `{via} {le}` 或 `{via} {be}` 子句"
@@ -5658,8 +5658,8 @@ message = "向 {bivalens} 的转换不会失败，因此不能带有 `⊥` 默�
 help = "请移除恢复分支，直接使用真值转换结果"
 
 [diagnostics.E1351]
-message = "code 提示仅用于 `{littera} ↦ u32 {via} {code}`（读取码点）和 `{numerus} ↦ {littera} {via} {code}`（构造字符）"
-help = "请使用 `{littera} ↦ u32 {via} {code}` 或 `{numerus} ↦ {littera} {via} {code}`；不带 code 时，数值会按数字字符进行转换"
+message = "{code} 提示仅用于 `{littera} ↦ u32 {via} {code}`（读取码点）和 `{numerus} ↦ {littera} {via} {code}`（构造字符）"
+help = "请使用 `{littera} ↦ u32 {via} {code}` 或 `{numerus} ↦ {littera} {via} {code}`；不带 {code} 时，数值会按数字字符进行转换"
 
 [diagnostics.E1352]
 message = "复数值与 `{lista}<b8>` 之间的转换需要显式指定字节序"
@@ -5690,7 +5690,7 @@ message = "与 value 相互转换的映射键必须是文本类型"
 help = "请将映射的键类型声明为 `{textus}`；转换不会解析键，且类上的 `@ {json}` 会定义线格式映射"
 
 [diagnostics.E1359]
-message = "`via Bits` 已废弃：位模式应由 bN 标记承载，而非通过提示指定"
+message = "`{via} Bits` 已废弃：位模式应由 bN 标记承载，而非通过提示指定"
 help = "请使用 `x ↦ b32` 将浮点数读取为位模式（按位宽使用 b16、b32 或 b64），并使用 `b32 ↦ f32` 构造浮点数；若位模式保存在数值中，需先经过对应标记，例如 `u16 ↦ b16 ↦ f16`"
 
 [diagnostics.E1360]

@@ -2031,11 +2031,11 @@ help = "envuelve la conversión entre paréntesis y aplica el operador a su resu
 
 [diagnostics.E0389]
 message = "una sugerencia de conversión no sigue al destino dentro de paréntesis angulares"
-help = "escribe la sugerencia como una cláusula via después del destino: `{lista}<b8, {magnitudo} 16> {via} {le}`"
+help = "escribe la sugerencia como una cláusula {via} después del destino: `{lista}<b8, {magnitudo} 16> {via} {le}`"
 
 [diagnostics.E0390]
 message = "una sugerencia de conversión no es un argumento de tipo"
-help = "escribe la sugerencia como una cláusula via después del destino: `u32 {via} {le}`, `{ascii}<{magnitudo} 8> {via} {hex}`, `{littera} {via} {code}`"
+help = "escribe la sugerencia como una cláusula {via} después del destino: `u32 {via} {le}`, `{ascii}<{magnitudo} 8> {via} {hex}`, `{littera} {via} {code}`"
 
 [diagnostics.E0391]
 message = "usa ⊥ para un valor por defecto de conversión"
@@ -5823,8 +5823,8 @@ message = "un bN se convierte solo a un tipo numérico o de bits del mismo ancho
 help = "convierte un bN solo a un tipo entero, flotante o de bits del mismo ancho, como b8 a u8 o b32 a f32"
 
 [diagnostics.E1348]
-message = "una conversión de bits del mismo ancho no lleva cláusula via"
-help = "elimina la cláusula via; una conversión bN del mismo ancho conserva el patrón de bits y no acepta ninguna indicación"
+message = "una conversión de bits del mismo ancho no lleva cláusula {via}"
+help = "elimina la cláusula {via}; una conversión bN del mismo ancho conserva el patrón de bits y no acepta ninguna indicación"
 
 [diagnostics.E1349]
 message = "una conversión de lista de bits que cambia el ancho de bits necesita una cláusula `{via} {le}` o `{via} {be}`"
@@ -5835,8 +5835,8 @@ message = "una conversión a {bivalens} no puede fallar, por lo que no acepta un
 help = "elimina la rama de recuperación; usa el resultado booleano directamente"
 
 [diagnostics.E1351]
-message = "la indicación code convierte solo `{littera} ↦ u32 {via} {code}` (lee un punto de código) e `{numerus} ↦ {littera} {via} {code}` (construye uno)"
-help = "usa `{littera} ↦ u32 {via} {code}` o `{numerus} ↦ {littera} {via} {code}`; sin code, un número se convierte a sus dígitos"
+message = "la indicación {code} convierte solo `{littera} ↦ u32 {via} {code}` (lee un punto de código) e `{numerus} ↦ {littera} {via} {code}` (construye uno)"
+help = "usa `{littera} ↦ u32 {via} {code}` o `{numerus} ↦ {littera} {via} {code}`; sin {code}, un número se convierte a sus dígitos"
 
 [diagnostics.E1352]
 message = "la conversión entre valores complejos y `{lista}<b8>` requiere un orden de bytes explícito"
@@ -5867,7 +5867,7 @@ message = "una clave de mapa convertida hacia o desde value debe ser texto"
 help = "escribe el mapa con claves `{textus}`; una conversión nunca analiza claves, y `@ {json}` en una clase define el mapeo de intercambio"
 
 [diagnostics.E1359]
-message = "`via Bits` está retirado: un patrón de bits se almacena en un marcador bN, no se selecciona mediante una indicación"
+message = "`{via} Bits` está retirado: un patrón de bits se almacena en un marcador bN, no se selecciona mediante una indicación"
 help = "escribe `x ↦ b32` para leer un flotante como su patrón de bits (b16, b32 o b64 según el ancho) y `b32 ↦ f32` para construir uno; un patrón almacenado en un número pasa primero por su marcador, como en `u16 ↦ b16 ↦ f16`"
 
 [diagnostics.E1360]

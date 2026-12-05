@@ -1854,11 +1854,11 @@ help = "請將轉換運算加上括號，再對其結果套用運算子：`(x �
 
 [diagnostics.E0389]
 message = "轉換提示不應置於目標型別的角括號之內"
-help = "請將提示以 via 子句形式寫在目標型別之後：`{lista}<b8, {magnitudo} 16> {via} {le}`"
+help = "請將提示以 {via} 子句形式寫在目標型別之後：`{lista}<b8, {magnitudo} 16> {via} {le}`"
 
 [diagnostics.E0390]
 message = "轉換提示不是型別引數"
-help = "請將提示以 via 子句形式寫在目標型別之後：`u32 {via} {le}`、`{ascii}<{magnitudo} 8> {via} {hex}`、`{littera} {via} {code}`"
+help = "請將提示以 {via} 子句形式寫在目標型別之後：`u32 {via} {le}`、`{ascii}<{magnitudo} 8> {via} {hex}`、`{littera} {via} {code}`"
 
 [diagnostics.E0391]
 message = "請使用 ⊥ 作為轉換的預設值"
@@ -5646,8 +5646,8 @@ message = "bN 僅能轉換為相同位元寬度的數值或 bits 型別"
 help = "請僅將 bN 轉換為相同位元寬度的整數、浮點數或 bits 型別，例如將 b8 轉為 u8 或將 b32 轉為 f32"
 
 [diagnostics.E1348]
-message = "相同位元寬度的 bits 轉換不接受 via 子句"
-help = "請移除 via 子句；相同寬度的 bN 轉換會保留位元模式且不接受提示"
+message = "相同位元寬度的 bits 轉換不接受 {via} 子句"
+help = "請移除 {via} 子句；相同寬度的 bN 轉換會保留位元模式且不接受提示"
 
 [diagnostics.E1349]
 message = "改變位元寬度的 bits 列表轉換需要 `{via} {le}` 或 `{via} {be}` 子句"
@@ -5658,8 +5658,8 @@ message = "轉換為 {bivalens} 不會失敗，因此不接受 `⊥` 預設值"
 help = "請移除復原分支；直接使用真值結果即可"
 
 [diagnostics.E1351]
-message = "code 提示僅支援 `{littera} ↦ u32 {via} {code}`（讀取碼位）以及 `{numerus} ↦ {littera} {via} {code}`（建構字元）"
-help = "請使用 `{littera} ↦ u32 {via} {code}` 或 `{numerus} ↦ {littera} {via} {code}`；不使用 code 時，數值會轉換為其數字字元"
+message = "{code} 提示僅支援 `{littera} ↦ u32 {via} {code}`（讀取碼位）以及 `{numerus} ↦ {littera} {via} {code}`（建構字元）"
+help = "請使用 `{littera} ↦ u32 {via} {code}` 或 `{numerus} ↦ {littera} {via} {code}`；不使用 {code} 時，數值會轉換為其數字字元"
 
 [diagnostics.E1352]
 message = "在複數值與 `{lista}<b8>` 之間轉換需要明確指定位元組序"
@@ -5690,7 +5690,7 @@ message = "與 value 互相轉換的映射表鍵必須為文字型別"
 help = "請改寫為使用 `{textus}` 鍵的映射表；轉換不會剖析鍵，而類別上的 `@ {json}` 則定義了序列化對應"
 
 [diagnostics.E1359]
-message = "`via Bits` 已停用：位元模式應保存在 bN 標記中，而非由提示選擇"
+message = "`{via} Bits` 已停用：位元模式應保存在 bN 標記中，而非由提示選擇"
 help = "請寫作 `x ↦ b32` 來將浮點數讀取為其位元模式（依寬度使用 b16、b32 或 b64），並寫作 `b32 ↦ f32` 來建構浮點數；保存在數值中的位元模式須先經由其標記轉換，例如 `u16 ↦ b16 ↦ f16`"
 
 [diagnostics.E1360]

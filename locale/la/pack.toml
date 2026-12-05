@@ -5706,7 +5706,7 @@ message = "clavis tabulae ad valorem vel a valore conversa textus esse debet"
 help = "scribe tabulam cum clavibus `textus`; conversio claves numquam legit, et `@ {json}` in genere mappationem fili definit"
 
 [diagnostics.E1359]
-message = "`via Bits` retractum est: exemplar bitorum in nota `bN` tenetur, non indicio eligitur"
+message = "`{via} Bits` retractum est: exemplar bitorum in nota `bN` tenetur, non indicio eligitur"
 help = "scribe `x ↦ b32` ad fractum ut exemplar bitorum legendum (`b16`, `b32` aut `b64` pro latitudine) et `b32 ↦ f32` ad unum construendum; exemplar in numero tentum per notam suam prius transit, ut in `u16 ↦ b16 ↦ f16`"
 
 [diagnostics.E1360]
