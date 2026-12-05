@@ -1691,6 +1691,23 @@ impl FunctionLower<'_, '_> {
                 target: Num::Int(to),
                 ..
             }) if to.policy == IntPolicy::Wrap => Ok(self.builder.ins().ireduce(types::I64, value)),
+            // Clamp before narrowing: an exact u64 may exceed i64::MAX, but that is a
+            // perfectly valid input to a saturating word conversion. Full-range u64 targets
+            // cannot use this signed carrier; ranged u64 targets have representable bounds.
+            Some(Plan {
+                source: Num::Int(from),
+                target: Num::Int(to),
+            }) if from.policy == IntPolicy::Trap
+                && from.width == NumericWidth::U64
+                && !from.ranged
+                && to.policy == IntPolicy::Saturate
+                && (to.width != NumericWidth::U64 || to.ranged) =>
+            {
+                let low = self.wide_const(i128::from(to.low));
+                let high = self.wide_const(i128::from(to.high));
+                let clamped = self.clamp_signed(value, low, high);
+                Ok(self.builder.ins().ireduce(types::I64, clamped))
+            }
             Some(Plan {
                 target: Num::Inf, ..
             }) => Ok(value),

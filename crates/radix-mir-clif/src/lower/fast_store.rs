@@ -12,8 +12,10 @@
 //! instructions (`sadd_overflow`, `ssub_overflow`, `smul_overflow`, arithmetic
 //! right shift and mask for positive power-of-two `/` and `%`, and signed
 //! division with floor correction for constant or dynamic divisors, and signed extrema)
-//! on the hot path. Exact signed widening conversions are no-ops on that path.
-//! Zero divisors and signed division overflow replay the original MIR on the cold path.
+//! on the hot path. Exact widenings are no-ops; checked conversions guard their
+//! own target range, and bounded word conversions apply their wrapping or saturating
+//! policy before later steps. Zero divisors, failed conversions and signed division
+//! overflow replay the original MIR on the cold path.
 //! If any operation overflows `i64`, control branches to a cold block that replays
 //! the exact original MIR statements so both recoverable intermediates (such as
 //! `(i64::MAX + 1) - 1`) and exact arithmetic/store trap diagnostics remain
@@ -133,20 +135,74 @@ fn is_signed_wide(ty: &Type) -> bool {
     matches!(ty, Type::SizedNumeric(Primitive::Int, NumericWidth::SignedBits(bits)) if *bits > 64)
 }
 
-/// A conversion is a no-op on the hot path when the source is already signed-carrier
-/// representable. A `u64` source may also widen to a signed wide target: its upper half
+fn source_integer_width(source: &Type) -> Option<NumericWidth> {
+    match source {
+        Type::ModularWord(width) | Type::SaturatingWord(width) => Some(*width),
+        _ => super::trapping_int_width(source),
+    }
+}
+
+/// A conversion is a no-op on the hot path only if its entire source interval fits
+/// the target. A `u64` source may widen to a signed wide target: its upper half
 /// selects the exact cold replay before the speculative result is committed.
 fn exact_i64_widening(source: &Type, target: &Type) -> bool {
-    if !(is_trapping_i64(target) || is_signed_wide(target)) || source == target {
+    if source == target {
         return false;
     }
-    super::trapping_int_width(source).is_some_and(|width| {
-        width.integer_range().is_some_and(|(low, high)| {
-            low >= i128::from(i64::MIN)
-                && (high <= i128::from(i64::MAX)
-                    || (is_signed_wide(target) && width == NumericWidth::U64))
-        })
-    })
+    let Some(source_width) = source_integer_width(source) else {
+        return false;
+    };
+    let Some((low, high)) = source_width.integer_range() else {
+        return false;
+    };
+    if low < i128::from(i64::MIN)
+        || (high > i128::from(i64::MAX)
+            && !(is_signed_wide(target) && source_width == NumericWidth::U64))
+    {
+        return false;
+    }
+    if is_signed_wide(target) {
+        return true;
+    }
+    super::trapping_int_width(target)
+        .and_then(NumericWidth::integer_range)
+        .is_some_and(|(target_low, target_high)| low >= target_low && high <= target_high)
+}
+
+/// A checked integer conversion can speculate on its signed carrier and replay the
+/// original conversion on failure, preserving its own failure channel before later work.
+fn checked_i64_conversion(source: &Type, target: &Type) -> Option<(i64, i64)> {
+    let source_width = source_integer_width(source)?;
+    if !is_signed_wide(source) && source_width.integer_range().is_none() {
+        return None;
+    }
+    let target_width = super::trapping_int_width(target)?;
+    if target_width.int_bit_width()? > 64 {
+        return None;
+    }
+    let (low, high) = target_width.integer_range()?;
+    Some((
+        i64::try_from(low).ok()?,
+        i64::try_from(high).unwrap_or(i64::MAX),
+    ))
+}
+
+/// A word conversion's range must fit the signed carrier; full-width unsigned words
+/// keep their ordinary lowering because their upper half is not a signed value.
+fn word_i64_conversion(source: &Type, target: &Type) -> Option<(NumericWidth, bool)> {
+    let source_width = source_integer_width(source)?;
+    if !is_signed_wide(source) && source_width.integer_range().is_none() {
+        return None;
+    }
+    let (width, saturating) = match target {
+        Type::ModularWord(width) => (*width, false),
+        Type::SaturatingWord(width) => (*width, true),
+        _ => return None,
+    };
+    let (low, high) = width.integer_range()?;
+    i64::try_from(low).ok()?;
+    i64::try_from(high).ok()?;
+    (width.int_bit_width()? <= 64).then_some((width, saturating))
 }
 
 /// One pure `i64` arithmetic step inside a matched store chain.
@@ -198,6 +254,18 @@ enum FastStep<'a> {
         dest: MirTempId,
         operand: &'a MirOperand,
     },
+    CheckedConvert {
+        dest: MirTempId,
+        operand: &'a MirOperand,
+        low: i64,
+        high: i64,
+    },
+    WordConvert {
+        dest: MirTempId,
+        operand: &'a MirOperand,
+        width: NumericWidth,
+        saturating: bool,
+    },
     Extremum {
         dest: MirTempId,
         lhs: &'a MirOperand,
@@ -223,6 +291,8 @@ impl<'a> FastStep<'a> {
             | Self::DivDynamic { dest, .. }
             | Self::Extremum { dest, .. }
             | Self::Widen { dest, .. }
+            | Self::CheckedConvert { dest, .. }
+            | Self::WordConvert { dest, .. }
             | Self::Neg { dest, .. } => *dest,
         }
     }
@@ -241,7 +311,10 @@ impl<'a> FastStep<'a> {
             | Self::ModPow2 { lhs, .. }
             | Self::DivConst { lhs, .. }
             | Self::DivNegConst { lhs, .. } => f(lhs),
-            Self::Neg { operand, .. } | Self::Widen { operand, .. } => f(operand),
+            Self::Neg { operand, .. }
+            | Self::Widen { operand, .. }
+            | Self::CheckedConvert { operand, .. }
+            | Self::WordConvert { operand, .. } => f(operand),
         }
     }
 }
@@ -528,6 +601,51 @@ impl FunctionLower<'_, '_> {
                 }
                 FastStep::Widen { operand, .. } => {
                     (self.fast_chain_operand(operand, &values)?, None)
+                }
+                FastStep::CheckedConvert {
+                    operand, low, high, ..
+                } => {
+                    let value = self.fast_chain_operand(operand, &values)?;
+                    let too_low = self
+                        .builder
+                        .ins()
+                        .icmp_imm_s(IntCC::SignedLessThan, value, *low);
+                    let too_high =
+                        self.builder
+                            .ins()
+                            .icmp_imm_s(IntCC::SignedGreaterThan, value, *high);
+                    (value, Some(self.builder.ins().bor(too_low, too_high)))
+                }
+                FastStep::WordConvert {
+                    operand,
+                    width,
+                    saturating,
+                    ..
+                } => {
+                    let value = self.fast_chain_operand(operand, &values)?;
+                    let (low, high) = width
+                        .integer_range()
+                        .ok_or_else(|| super::Decline::new("invalid fused word range"))?;
+                    let result = if *saturating {
+                        let low = self.builder.ins().iconst(types::I64, low as i64);
+                        let high = self.builder.ins().iconst(types::I64, high as i64);
+                        let raised = self.builder.ins().smax(value, low);
+                        self.builder.ins().smin(raised, high)
+                    } else {
+                        let bits = width
+                            .int_bit_width()
+                            .ok_or_else(|| super::Decline::new("invalid fused word width"))?;
+                        if bits == 64 {
+                            value
+                        } else if width.is_signed_int() {
+                            let shift = i64::from(64 - bits);
+                            let shifted = self.builder.ins().ishl_imm_u(value, shift);
+                            self.builder.ins().sshr_imm_u(shifted, shift)
+                        } else {
+                            self.builder.ins().band_imm_s(value, high as i64)
+                        }
+                    };
+                    (result, None)
                 }
                 FastStep::Extremum {
                     lhs, rhs, minimum, ..
@@ -816,16 +934,35 @@ impl FunctionLower<'_, '_> {
                             && conversion.recovery_block.is_none()
                             && conversion.params.is_empty()
                             && conversion.struct_defaults.is_empty()
-                            && conversion.target_ty == call.return_ty
-                            && exact_i64_widening(
-                                resolve(self.state.input.types, conversion.source_ty.semantic_id()),
-                                resolve(self.state.input.types, conversion.target_ty.semantic_id()),
-                            ) =>
+                            && conversion.target_ty == call.return_ty =>
                     {
                         let [operand] = call.args.as_slice() else {
                             return None;
                         };
-                        FastStep::Widen { dest, operand }
+                        let source =
+                            resolve(self.state.input.types, conversion.source_ty.semantic_id());
+                        let target =
+                            resolve(self.state.input.types, conversion.target_ty.semantic_id());
+                        if exact_i64_widening(source, target) {
+                            FastStep::Widen { dest, operand }
+                        } else if let Some((width, saturating)) =
+                            word_i64_conversion(source, target)
+                        {
+                            FastStep::WordConvert {
+                                dest,
+                                operand,
+                                width,
+                                saturating,
+                            }
+                        } else {
+                            let (low, high) = checked_i64_conversion(source, target)?;
+                            FastStep::CheckedConvert {
+                                dest,
+                                operand,
+                                low,
+                                high,
+                            }
+                        }
                     }
                     _ => return None,
                 };
@@ -840,13 +977,20 @@ impl FunctionLower<'_, '_> {
             || self.place_type(place).ok()? != ty
             || temp_uses.write_count(dest) != 1
             || temp_uses.read_count(dest) == 0
-            || self.int_carriers.wrapping_width(dest).is_some()
+            || (self.int_carriers.wrapping_width(dest).is_some()
+                && !matches!(step, FastStep::WordConvert { .. }))
         {
             return None;
         }
         let types = self.state.input.types;
         if !is_trapping_i64(resolve(types, ty.semantic_id()))
             && !is_signed_wide(resolve(types, ty.semantic_id()))
+            && !matches!(
+                step,
+                FastStep::Widen { .. }
+                    | FastStep::CheckedConvert { .. }
+                    | FastStep::WordConvert { .. }
+            )
         {
             return None;
         }
