@@ -265,3 +265,4 @@ pub use radix_kir as kir;
 
 #[cfg(all(test, any(feature = "mir-clif", feature = "mir-fmir")))]
 mod package_mir_facade_test;
+

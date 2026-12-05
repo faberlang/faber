@@ -282,8 +282,9 @@ pub struct ManifestProductShaders {
 /// Optional recipe for packaging prebuilt, already-linked wasm modules into a browser product.
 ///
 /// The product build copies top-level `.wasm` files below `out/generated/wasm/` and records
-/// their identities in `product.json`. This is packaging only: it does not compile modules,
-/// generate loader glue, or select wasm instead of the TypeScript controller route.
+/// their identities in `product.json`. Generated page and worklet loaders instantiate a
+/// caller-selected module; TypeScript remains the controller route. Modules are not compiled
+/// by the product builder.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManifestProductWasm {
