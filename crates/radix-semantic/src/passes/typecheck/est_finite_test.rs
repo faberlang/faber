@@ -97,3 +97,18 @@ fn is_finite_is_no_longer_a_float_value_class() {
         la.diagnostics
     );
 }
+
+#[test]
+fn float_classification_corpus_parses_with_english_pack() {
+    let case = include_str!(
+        "../../../../../corpus/behavior/est-finite/every-ieee-value-class-in-f64-and-f32/main.fab"
+    );
+    let source = case
+        .split("+++ faber\n")
+        .nth(1)
+        .unwrap()
+        .split("+++ text stdout")
+        .next()
+        .unwrap();
+    analyze_ok_en(source);
+}
