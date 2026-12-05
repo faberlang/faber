@@ -29,8 +29,8 @@ check_only = true
 
 @ public
 kernel productum(f32 x) → f32 {
-    let vf32[4] a ← [x, 2.0, 3.0, 4.0] ↦ vector<f32, size 4>
-    let vf32[4] b ← [1.0, 1.0, 1.0, 1.0] ↦ vector<f32, size 4>
+    let vf32[4] a ← [x, 2.0, 3.0, 4.0] ↦ vector<f32, [4]>
+    let vf32[4] b ← [1.0, 1.0, 1.0, 1.0] ↦ vector<f32, [4]>
     let f32 d ← a.dot(b)
     return d
 }

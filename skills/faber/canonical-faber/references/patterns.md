@@ -58,7 +58,7 @@ Entry shape: `id` heading, bold one-line claim, one metadata line
 | exact-list-equality-through-cast | non-preferred | strict list equality states the concrete bound with `↦`, not a loose untyped literal comparison |
 | equality-ladder-tier-choice | non-preferred | choose strict `≡`, promoted-exact `≅`, or fuzzy `≈` in the operands' own joined precision by intent; do not swap tiers |
 | redundant-ascription | non-preferred | no `∷` cast when the receiver is already typed and auto-conversion applies |
-| dimensional-types-when-fixed | non-preferred | fixed-size data uses dimensional types (`vf32[3]`, `tf32[4]`) or the bounded `list<T, size N>` family |
+| dimensional-types-when-fixed | non-preferred | fixed-size data uses dimensional types (`vf32[3]`, `tf32[4]`) or the bounded `list<T, [N]>` family |
 | numeric-type-sugar-by-context | non-preferred | bare widths everywhere (wrapped forms are rejected); collection sugar only in numeric modules per the sugar guide |
 | endian-conversion-not-manual-packing | non-preferred | `list<b8>` + `↦ u32 via be|le` instead of hand-rolled shift packing |
 | range-loop-over-open-while | non-preferred | `for range a ‥ b` over open-ended index `while` — ranges are unrollable |
@@ -444,7 +444,7 @@ Limits (probed): narrowing applies to a visible immutable binding. A field place
 
 **Pass the structured value a call site already holds; exploding it into a positional scalar fan-out discards structure the code just built.**
 
-non-preferred · Evidence: a positional fan-out discards the structure the caller just built; the repaired shape takes four `vector<f32, size 3>` corners and a `Color` instead of 18 positional scalars
+non-preferred · Evidence: a positional fan-out discards the structure the caller just built; the repaired shape takes four `vector<f32, [3]>` corners and a `Color` instead of 18 positional scalars
 
 ```text
 # ✗ scalar fan-out — the quad and color just built are flattened away
@@ -621,7 +621,7 @@ Keep `∷` where the receiver is untyped or no auto-conversion exists (`0x80 ∷
 
 ## dimensional-types-when-fixed
 
-**Data whose size is a compile-time fact uses dimensional types — `vf32[3]`, `tf32[4]`, `matrix<f32, [3, 2]>` — or, for a capacity bound on a list or string, the bounded forms `list<T, size N>` / `string<size N>`; not un-sized collections. `vector` and `matrix` are register-class values on the semantic and MIR layers (every bind and store copies, and `ref`/`copy`/`own` are refused with `E0739`), while statically shaped `tensor` values are aliasing containers whose shape is a compile-time fact the compiler reads (unmarked bind shares storage; `copy`/`own`/`ref` apply). For the bounded list family, the size is a capacity/length contract, not a reserve hint: reservation removes reallocation (18-21 reallocations to zero in the counted list-append receipt) but its measured wall time was mixed — no-reservation/reserved medians of 1.023x and 0.659x, no consistent elapsed-time win — and a bound can add shape guards (the LLVM backend's emitted append enforces the capacity). Write the size where the bound is a real invariant; the reconciled guidance lives in [`../../references/performance.md`](../../references/performance.md).**
+**Data whose size is a compile-time fact uses dimensional types — `vf32[3]`, `tf32[4]`, `matrix<f32, [3, 2]>` — or, for a capacity bound on a list or string, the bounded forms `list<T, [N]>` / `string[N]`; not un-sized collections. `vector` and `matrix` are register-class values on the semantic and MIR layers (every bind and store copies, and `ref`/`copy`/`own` are refused with `E0739`), while statically shaped `tensor` values are aliasing containers whose shape is a compile-time fact the compiler reads (unmarked bind shares storage; `copy`/`own`/`ref` apply). For the bounded list family, the size is a capacity/length contract, not a reserve hint: reservation removes reallocation (18-21 reallocations to zero in the counted list-append receipt) but its measured wall time was mixed — no-reservation/reserved medians of 1.023x and 0.659x, no consistent elapsed-time win — and a bound can add shape guards (the LLVM backend's emitted append enforces the capacity). Write the size where the bound is a real invariant; the reconciled guidance lives in [`../../references/performance.md`](../../references/performance.md).**
 
 non-preferred · Evidence: `corpus/reference/type/tensor/bracket-access.fab` (`mut tf32[4] input ← tf32[4] {}`), `glyph-elementwise.fab` (`let vf32[3] a ← …`); sizing caveat (`matrix<T, [R,C]>` and `mf32[R,C]` are register types of the semantic and MIR layers; Rust/Go/TS package targets reject them until host representations exist)
 
@@ -640,7 +640,7 @@ main {
 }
 ```
 
-**Bounded-buffer family — shipped.** `list<T, size N>` (la `lista<T, magnitudo N>`), `string<size N>` and `ascii<size N>` (beside `list<b8, size N>`, `queue<T, size N>`, `stack<T, size N>`, and upper-bounded `list<T, size lo…hi>`) are the explicit-value capacity-bearing forms (`grammar/EBNF.md` Generic Collections lists the bounded list form as the shipped one): they do not alias, so an unmarked bind from a named place is refused (`E1666`; spell `copy`, `own`, or `ref` for a borrowed freezing read-only view), whereas `pages[N]`/`pN` remain aliasing containers. `list<T, size N>` is a capacity, at most N elements (`size 0 … N`), not an exact length; a length range is `size lo ‥ hi` (half open) or `size lo … hi`, and a fresh literal takes its destination's capacity, so `let list<int, size 0 … 3> pair ← [1, 2]` is legal (`corpus/reference/operator-group/list-t-size-lo-dot-dot-hi/ranged-short-literal.fab`, `corpus/reference/keyword/genus/sized-list-field-literal.fab`). Probed: `mut list<f32, size 2> a ← [1.0, 2.0, 3.0]` is rejected (`E0899`), the type works in parameter position, and `append` on a bounded list is a failable call (`E1137` without a handler). The `string<size _>` / `ascii<size _>` capacity-hole forms are admitted but not fully shipped (EBNF row); bare `_` in those count slots is `E0593`. Bounded `map` / `set` are not implied by the family.
+**Bounded-buffer family — shipped.** `list<T, [N]>` (la `lista<T, [N]>`), `string[N]` and `ascii[N]` (beside `list<b8, [N]>`, `queue<T, [N]>`, `stack<T, [N]>`, and upper-bounded `list<T, [lo…hi]>`) are the explicit-value capacity-bearing forms (`grammar/EBNF.md` Generic Collections lists the bounded list form as the shipped one): they do not alias, so an unmarked bind from a named place is refused (`E1666`; spell `copy`, `own`, or `ref` for a borrowed freezing read-only view), whereas `pages[N]`/`pN` remain aliasing containers. `list<T, [N]>` is a capacity, at most N elements (`[0 … N]`), not an exact length; a length range is `[lo ‥ hi]` (half open) or `[lo … hi]`, and a fresh literal takes its destination's capacity, so `let list<int, [0 … 3]> pair ← [1, 2]` is legal (`corpus/reference/operator-group/list-t-size-lo-dot-dot-hi/ranged-short-literal.fab`, `corpus/reference/keyword/genus/sized-list-field-literal.fab`). Probed: `mut list<f32, [2]> a ← [1.0, 2.0, 3.0]` is rejected (`E0899`), the type works in parameter position, and `append` on a bounded list is a failable call (`E1137` without a handler). The `string[_]` / `ascii[_]` forms infer capacity; a bare `_` in a legacy angle-list count slot is `E0593`. Bounded `map` / `set` are not implied by the family.
 
 **Hardcoded-width variant spellings in closed host-vocabulary enums are temporary.** A graphics library's `VertexFormat` (`Float32x4`, `Uint32`, …) mirrors WebGPU `GPUVertexFormat` (itself inherited from three.js); the spellings are accepted only because component width is a runtime value generics cannot parameterize — not because they are canonical. The intent is to convert such unions to proper generics once value-parameterized generics land; the library marks them with a TEMPORARY SHAPE note, so do not flag them today, and treat new ones that mirror a host vocabulary the same way.
 
@@ -669,7 +669,7 @@ main {
 
 ## endian-conversion-not-manual-packing
 
-**Byte payloads are `list<b8>` (la `lista<b8>`) with typed endian conversion (`↦ u32 via be|le`), never hand-rolled shift-and-append packing. The reverse direction is native too: `x ↦ list<b8, size N> via le|be` for one number, `list<f32> ↦ list<b8> via le|be` or `tensor<E, shape> ↦ list<b8> via le|be` for a whole list or tensor (`corpus/reference/conversio/bits/bits-tensor-bytes.fab`), and `out.extend(part)` (la `extende`) joins byte lists (`corpus/reference/concept/extende/methodi-extende-octeti.fab`). The hint is a `via` clause.**
+**Byte payloads are `list<b8>` (la `lista<b8>`) with typed endian conversion (`↦ u32 via be|le`), never hand-rolled shift-and-append packing. The reverse direction is native too: `x ↦ list<b8, [N]> via le|be` for one number, `list<f32> ↦ list<b8> via le|be` or `tensor<E, shape> ↦ list<b8> via le|be` for a whole list or tensor (`corpus/reference/conversio/bits/bits-tensor-bytes.fab`), and `out.extend(part)` (la `extende`) joins byte lists (`corpus/reference/concept/extende/methodi-extende-octeti.fab`). The hint is a `via` clause.**
 
 non-preferred · Evidence: `corpus/reference/operator-group/conversion/octeti-endian.fab` (`|de ad be ef|[0 ‥ 4] ↦ u32 via be`; endian-omitted conversion is rejected, `E1397`); `grammar/EBNF.md` (the `via` clause: hints are `hex` `bin` `oct` `be` `le` `code`); the manual form (eight `(n ⇒ k) ↦ u8` appends assembling a little-endian u64 by hand) also needs a `⊥` handler outside `main`
 
@@ -684,7 +684,7 @@ fn header8(int n) → list<u8> {
 
 # ✓ typed endian conversion over a byte window; hint is a `via` clause
 let u32 word ↤ window[0 ‥ 4] via le
-let ascii<size 4> hex ↤ 255 via hex
+let ascii[4] hex ↤ 255 via hex
 
 # ✓ a whole buffer or weight file at once: `via le|be` for elements wider than
 #   one byte, byte length exactly product(shape) x width (a run-time extent such
@@ -697,7 +697,7 @@ let tf32[2, 3] weights ↤ raw via le
 main {
     let list<b8> window ← |de ad be ef|
     let u32 word ↤ window[0 ‥ 4] via le
-    let ascii<size 4> hex ↤ 255 via hex
+    let ascii[4] hex ↤ 255 via hex
     let tensor<f32, [2]> floats ↤ [1.0, -2.0]
     let list<b8> raw ↤ floats via le
     let tensor<f32, [2]> back ↤ raw via le

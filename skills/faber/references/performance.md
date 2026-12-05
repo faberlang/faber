@@ -54,7 +54,7 @@ stay launch-bound however many threads you add.
 |---|---|---|
 | Computed offsets such as `values[3 * node + component]` | When data is a flat sequence, walk `for from values let value` directly; if the computation needs coordinates, state the range and index clearly. | A computed offset does not expose a simple relation to the collection's length and needs a checked read. The direct element binder avoids an element-index operation and is the only host form that currently emits no per-element index check. The contrast is in `corpus/reference/concept/performance-computed-index/performance-computed-index.fab`. |
 | A sequential loop over independent work | `for … thread` when host work is independent; a lane `kernel` for numeric tensor work that should run on a device. | Parallel scheduling costs can outweigh a small loop; kernels keep tensor work in the device execution path instead of doing scalar host element traffic. The same map appears as sequential host, host-threaded, and kernel forms in `corpus/reference/concept/performance-host-thread-kernel/performance-host-thread-kernel.fab`. |
-| Append into a dynamically growing result list | Declare the known capacity with `list<T, size N>` when it is a real contract. | Dynamic append may grow storage and reallocate; a sized list exposes the capacity fact. See the reconciliation below — it is a size contract, not a reserve hint. Both append-built alternatives are in `corpus/reference/concept/performance-sized-list/performance-sized-list.fab`. |
+| Append into a dynamically growing result list | Declare the known capacity with `list<T, [N]>` when it is a real contract. | Dynamic append may grow storage and reallocate; a sized list exposes the capacity fact. See the reconciliation below — it is a size contract, not a reserve hint. Both append-built alternatives are in `corpus/reference/concept/performance-sized-list/performance-sized-list.fab`. |
 | Call a small helper for every item in a hot loop | Inline only if measurements justify it; otherwise retain the abstraction. | A non-inlined call adds call overhead and can limit optimization, but inlining varies by compiler and backend. The helper and equivalent inlined arithmetic are paired in `corpus/reference/concept/performance-helper-hot-loop/performance-helper-hot-loop.fab`. |
 | Host-threaded iteration over tensor elements | Use a lane kernel when the work is numeric tensor work and device placement is appropriate. | Host threading still performs host-side element work; a kernel maps independent coordinates to device lanes. Device dispatch is not free, so keep small work on the host. Both host-thread and kernel forms, alongside sequential host, are in `corpus/reference/concept/performance-host-thread-kernel/performance-host-thread-kernel.fab`. |
 
@@ -115,7 +115,7 @@ main {
 
 ### Sized lists: a capacity contract, not a reserve hint
 
-`list<T, size N>` (and the ranged `size lo ‥ hi` forms) state a capacity
+`list<T, [N]>` (and the ranged `[lo ‥ hi]` forms) state a capacity
 contract the checker and the runtime enforce. What they buy is workload
 specific:
 
@@ -144,7 +144,7 @@ plain-slice lowering; they are retained as the original pair receipts.
 | Pair and engine | Input/work | Form A: 3 runs; median | Form B: 3 runs; median |
 |---|---|---|---|
 | Computed index vs direct binder — Rust release executable | 200,000 nodes × 3 components (600,000 list elements), 50 sum sweeps (30,000,000 element visits), checksum `8999985000000` | `values[3 * node + component]`: 0.024665 s, 0.024695 s, 0.024424 s; **median 0.024665 s** | `for from values let value`: 0.025701 s, 0.025668 s, 0.025036 s; **median 0.025668 s** |
-| Dynamic append vs sized-list append — Rust release executable | 200,000 integers (`0 ‥ 199999`) appended and summed 50 times, checksum `999995000000` | unbounded `list<int>`: 0.022833 s, 0.023296 s, 0.023249 s; **median 0.023249 s** | `list<int, size 200000>`: 0.015161 s, 0.014722 s, 0.014899 s; **median 0.014899 s** |
+| Dynamic append vs sized-list append — Rust release executable | 200,000 integers (`0 ‥ 199999`) appended and summed 50 times, checksum `999995000000` | unbounded `list<int>`: 0.022833 s, 0.023296 s, 0.023249 s; **median 0.023249 s** | `list<int, [200000]>`: 0.015161 s, 0.014722 s, 0.014899 s; **median 0.014899 s** |
 
 These results are specific to those workloads and that machine. The direct
 binder avoids the host element-index check, but its median was about 4% slower
