@@ -1143,6 +1143,34 @@ fn implied_lockstep_reductions_exclusive_source() {
         .unwrap()
         .code;
     assert_eq!(crate::test_support::run_c_code(&code), "6\n0\nverum\n");
+    // The frontend refuses a literal mismatch, so exercise the shared walker
+    // with a checked reduction whose primary range is made statically empty.
+    let mut mismatch = analyzed.hir.clone();
+    let radix_hir::HirStatementKind::Expr(print) =
+        &mut mismatch.entry.as_mut().unwrap().statements[0].kind
+    else {
+        panic!("print")
+    };
+    let radix_hir::HirExpressionKind::Output(_, args) = &mut print.kind else {
+        panic!("output")
+    };
+    let radix_hir::HirExpressionKind::Reduction { source, .. } = &mut args[0].kind else {
+        panic!("reduction")
+    };
+    let radix_hir::HirExpressionKind::Range { end, .. } = &mut source.kind else {
+        panic!("range")
+    };
+    end.kind = radix_hir::HirExpressionKind::Literal(radix_hir::HirLiteral::Int(0));
+    let code = crate::CCodegen::new(&mismatch, &analyzed.interner)
+        .generate(&mismatch, &analyzed.types, &analyzed.interner)
+        .unwrap()
+        .code;
+    let output = crate::test_support::run_c_output(&code);
+    assert_eq!(output.status.code(), Some(70));
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("iteration sources must have equal length")
+    );
 }
 
 #[test]
