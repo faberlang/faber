@@ -678,12 +678,22 @@ fn reject_tensor_policy_args(
             }
             continue;
         }
-        let canonical = crate::lower::policy_domain::canonical_builtin_policy_word(
-            word,
-            checker.config.locale_pack,
-        )
-        .unwrap_or(word);
-        if !entry.admits_via_word(canonical) {
+        let admitted =
+            if IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Scatter) {
+                crate::lower::policy_domain::canonical_builtin_policy_word(
+                    word,
+                    checker.config.locale_pack,
+                )
+                .is_some_and(|canonical| entry.admits_via_word(canonical))
+            } else {
+                let canonical = crate::lower::policy_domain::canonical_builtin_policy_word(
+                    word,
+                    checker.config.locale_pack,
+                )
+                .unwrap_or(word);
+                entry.admits_via_word(canonical)
+            };
+        if !admitted {
             let id = match tensor_policy_invalid_issue(entry.faber_name) {
                 "rope_policy_invalid" => radix_diagnostics::DiagnosticId::RopePolicyInvalid,
                 "scatter_policy_invalid" => radix_diagnostics::DiagnosticId::ScatterPolicyInvalid,

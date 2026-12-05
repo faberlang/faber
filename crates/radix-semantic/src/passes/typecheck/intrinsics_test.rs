@@ -263,3 +263,21 @@ fn shaped_compare_classifier_matches_every_catalog_row() {
     // Four fused comparisons registered on tensor, vector, and matrix.
     assert_eq!(classified, 12);
 }
+
+#[test]
+fn scatter_packless_keeps_canonical_policies() {
+    for word in ["summa", "factum", "maxima", "minima"] {
+        let source = format!(
+            "functio f(tf32[2, 3] x, tensor<i32, [2]> ids, tf32[2, 2] values) → tf32[2, 3] {{ redde x.scatter<via {word}>(axis 1, ids, values) }}"
+        );
+        let mut parsed = radix_parser::parse(radix_lexer::lex(&source));
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = None;
+        let result = crate::analyze(
+            parsed.program.as_ref().expect("parse"),
+            &config,
+            &mut parsed.interner,
+        );
+        assert!(result.success(), "{word}: {:?}", result.diagnostics);
+    }
+}
