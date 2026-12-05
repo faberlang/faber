@@ -236,3 +236,44 @@ fn rust_wide_gate_prefers_authored_over_inferred_marker() {
     inferred.inferred_int(NumericWidth::SignedBits(256));
     assert!(reject_wide_int_type(&inferred, Target::HirRust).is_err());
 }
+
+#[test]
+fn inferred_over_128_refused_only_on_three_carrier_targets_after_authored() {
+    let targets = [Target::HirFortran, Target::HirCobol, Target::HirPascal];
+    for target in targets {
+        let mut types = TypeTable::new();
+        types.inferred_int(NumericWidth::SignedBits(128));
+        assert!(reject_wide_int_type(&types, target).is_ok());
+        types.inferred_int(NumericWidth::SignedBits(256));
+        let err = reject_wide_int_type(&types, target).unwrap_err();
+        assert!(
+            err.args
+                .iter()
+                .any(|a| a.name == "type" && a.value == "i256")
+        );
+        assert!(
+            err.args
+                .iter()
+                .any(|a| a.name == "target" && a.value == format!("{target:?}"))
+        );
+        types.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(128));
+        let err = reject_wide_int_type(&types, target).unwrap_err();
+        assert!(
+            err.args
+                .iter()
+                .any(|a| a.name == "type" && a.value == "u128")
+        );
+    }
+    let mut types = TypeTable::new();
+    types.inferred_int(NumericWidth::SignedBits(256));
+    for target in [
+        Target::HirGo,
+        Target::HirC,
+        Target::HirSwift,
+        Target::HirPython,
+        Target::HirTypeScript,
+        Target::HirOdin,
+    ] {
+        assert!(reject_wide_int_type(&types, target).is_ok(), "{target:?}");
+    }
+}

@@ -25,7 +25,9 @@ const WIDE_INT_ISSUE: &str = "wide_int_width_target_unsupported_not_yet";
 /// admits up to 128 bits (`i128`/`u128`/`signed[65..=127]`/`unsigned[65..=127]`) and
 /// refuses wider widths by name. Checked-carrier text emitters admit inferred wide
 /// arithmetic intermediates (the lowering traps in its native carrier) and refuse an
-/// authored wide slot by name. Every other target refuses widths above 64 bits,
+/// authored wide slot by name. Fortran, COBOL and Pascal also refuse inferred
+/// widths above 128 bits when retained in the type table. Every other target
+/// refuses widths above 64 bits,
 /// inferred intermediates included.
 ///
 /// # Errors
@@ -38,7 +40,12 @@ pub fn reject_wide_int_type(types: &TypeTable, target: Target) -> Result<(), Cod
         IntWidthAdmission::UpTo128 => types
             .first_authored_over_128_int()
             .or_else(|| types.first_over_128_int()),
-        IntWidthAdmission::NativeAndInferredWide => types.first_authored_wide_int(),
+        IntWidthAdmission::NativeAndInferredWide => types.first_authored_wide_int().or_else(|| {
+            target
+                .limits_inferred_int_to_128()
+                .then(|| types.first_over_128_int())
+                .flatten()
+        }),
         IntWidthAdmission::NativeOnly => types
             .first_authored_wide_int()
             .or_else(|| types.first_wide_int()),

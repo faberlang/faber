@@ -523,6 +523,12 @@ impl Target {
         self.is_faber_execution_target() || matches!(self, Self::HirFhir)
     }
 
+    /// Whether inferred host integer results above 128 bits must be refused.
+    #[must_use]
+    pub const fn limits_inferred_int_to_128(self) -> bool {
+        matches!(self, Self::HirFortran | Self::HirCobol | Self::HirPascal)
+    }
+
     /// Static integer width admission policy for non-native (`< 64`) and wide (`> 64`) widths.
     ///
     /// Exhaustively enumerates every [`Target`] variant so adding a new backend forces an
