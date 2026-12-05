@@ -120,7 +120,7 @@ radix-target = { path = "../radix-target" }
 
 
 [features]
-default = ["run", "prebuilt-clif-runtime", "hir-faber", "kir"]
+default = ["run", "prebuilt-clif-runtime", "hir-faber", "hir-fhir", "kir"]
 prebuilt-clif-runtime = []
 full-targets = ["hir-faber", "hir-c", "hir-fhir", "mir-fmir", "mir-clif", "run"]
 hir-faber = ["radix/hir-faber", "dep:radix-hir-faber"]

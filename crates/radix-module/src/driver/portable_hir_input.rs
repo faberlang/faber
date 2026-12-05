@@ -177,6 +177,166 @@ pub(super) fn reader_policy(reader: &crate::locale::LocalePack) -> Option<String
     Some(format!("neutral-v1:{}", handroll::sha256_hex(&bytes)))
 }
 
+// A neutral producer does not check target-specific availability. Inspect HIR
+// references using the owning unit's type and symbol arenas; the serialized use
+// index is not a proof that every reference was recorded.
+fn local_availability_diagnostics(unit: &AnalyzedModule, target: Target, name: &str) -> Vec<Diagnostic> {
+    use crate::hir::visit::HirVisitor;
+    type Gate = (DiagnosticId, &'static str, String, Option<String>);
+    let applicable = |annotations: &[crate::hir::HirAnnotation]| {
+        annotations.iter().find_map(|annotation| {
+            let crate::hir::HirAvailability::NotYet { target: gate_target, reason } =
+                crate::semantic::try_parse_nondum_annotation(annotation, &unit.interner)?;
+            gate_target
+                .is_none_or(|symbol| {
+                    target
+                        .availability_spellings()
+                        .contains(&unit.interner.resolve(symbol))
+                })
+                .then(|| reason.map(|s| unit.interner.resolve(s).to_owned()))
+        })
+    };
+    let mut functions = handroll::FxHashMap::default();
+    let mut methods = handroll::FxHashMap::default();
+    for item in &unit.hir.items {
+        match &item.kind {
+            crate::hir::HirItemKind::Function(function) => {
+                if let Some(reason) = applicable(&item.annotations) {
+                    functions.insert(
+                        item.def_id,
+                        (
+                            DiagnosticId::NondumFunctionForTarget,
+                            "function",
+                            unit.interner.resolve(function.name).to_owned(),
+                            reason,
+                        ),
+                    );
+                }
+            }
+            crate::hir::HirItemKind::Struct(structure) => {
+                for method in &structure.methods {
+                    if let Some(reason) = applicable(&method.annotations) {
+                        let qualified = format!(
+                            "{}.{}",
+                            unit.interner.resolve(structure.name),
+                            unit.interner.resolve(method.func.name)
+                        );
+                        methods.insert(
+                            (item.def_id, method.func.name),
+                            (DiagnosticId::NondumFunctionForTarget, "function", qualified, reason),
+                        );
+                    }
+                }
+            }
+            crate::hir::HirItemKind::Interface(interface) => {
+                for method in &interface.methods {
+                    let gate = method.availability.iter().find_map(|gate| {
+                        let crate::hir::HirAvailability::NotYet { target: gate_target, reason } = gate;
+                        gate_target
+                            .is_none_or(|symbol| {
+                                target
+                                    .availability_spellings()
+                                    .contains(&unit.interner.resolve(symbol))
+                            })
+                            .then(|| reason.map(|s| unit.interner.resolve(s).to_owned()))
+                    });
+                    if let Some(reason) = gate {
+                        methods.insert(
+                            (item.def_id, method.name),
+                            (
+                                DiagnosticId::NondumMethodForTarget,
+                                "method",
+                                unit.interner.resolve(method.name).to_owned(),
+                                reason,
+                            ),
+                        );
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if functions.is_empty() && methods.is_empty() {
+        return Vec::new();
+    }
+    struct Uses<'a> {
+        functions: handroll::FxHashMap<crate::hir::DefId, Gate>,
+        methods: handroll::FxHashMap<(crate::hir::DefId, crate::lexer::Symbol), Gate>,
+        types: &'a crate::semantic::TypeTable,
+        name: &'a str,
+        diagnostics: Vec<Diagnostic>,
+    }
+    impl Uses<'_> {
+        fn method_gate(
+            &self,
+            ty: radix_types::TypeId,
+            method: crate::lexer::Symbol,
+            seen: &mut handroll::FxHashSet<radix_types::TypeId>,
+        ) -> Option<Gate> {
+            if !seen.insert(ty) {
+                return None;
+            }
+            match self.types.get(ty) {
+                radix_types::Type::Struct(owner) | radix_types::Type::Interface(owner) => {
+                    self.methods.get(&(*owner, method)).cloned()
+                }
+                radix_types::Type::Ref(_, inner)
+                | radix_types::Type::Alias(_, inner)
+                | radix_types::Type::Applied(inner, _)
+                | radix_types::Type::Option(inner) => self.method_gate(*inner, method, seen),
+                radix_types::Type::Union(members) => members
+                    .iter()
+                    .find_map(|ty| self.method_gate(*ty, method, seen)),
+                _ => None,
+            }
+        }
+        fn report(&mut self, (id, arg, function, reason): Gate) {
+            let mut diagnostic = Diagnostic::from_id_bridged_with_message(
+                id,
+                format!("function {function} is unavailable for this target"),
+            )
+            .with_phase(DiagnosticPhase::Typecheck)
+            .with_file(self.name.to_owned())
+            .with_arg(arg, function);
+            if let Some(reason) = reason {
+                diagnostic = diagnostic.with_arg("reason", reason);
+            }
+            self.diagnostics.push(diagnostic);
+        }
+    }
+    impl HirVisitor for Uses<'_> {
+        fn visit_expr(&mut self, expr: &crate::hir::HirExpression) {
+            let gate = match &expr.kind {
+                crate::hir::HirExpressionKind::Path(def) => self.functions.get(def).cloned(),
+                crate::hir::HirExpressionKind::MethodCall(receiver, method, ..) => {
+                    if receiver.ty.is_none() && self.methods.keys().any(|(_, name)| name == method) {
+                        self.diagnostics.push(
+                            Diagnostic::from_id_bridged_with_message(
+                                DiagnosticId::CodegenUnsupportedNotYet,
+                                "cannot prove target availability for an untyped portable method receiver".to_owned(),
+                            )
+                            .with_phase(DiagnosticPhase::Typecheck)
+                            .with_file(self.name.to_owned())
+                            .with_arg("issue", "portable_hir_method_availability_unproven"),
+                        );
+                    }
+                    receiver
+                        .ty
+                        .and_then(|ty| self.method_gate(ty, *method, &mut handroll::FxHashSet::default()))
+                }
+                _ => None,
+            };
+            if let Some(gate) = gate {
+                self.report(gate);
+            }
+            crate::hir::visit::walk_expr(self, expr);
+        }
+    }
+    let mut visitor = Uses { functions, methods, types: &unit.types, name, diagnostics: Vec::new() };
+    visitor.visit_program(&unit.hir);
+    visitor.diagnostics
+}
+
 fn admit_loaded(
     session: &Session,
     name: &str,
@@ -209,6 +369,7 @@ fn admit_loaded(
         ]);
     }
     let mut diagnostics = section_warning_diagnostics(name, &peeled.warnings);
+    diagnostics.extend(local_availability_diagnostics(&unit, session.config.target, name));
     if super::resolve_peeled_edition(session, peeled, name, &mut diagnostics).is_err()
         || super::resolve_peeled_lex_pack(session, peeled, &mut diagnostics).is_err()
     {

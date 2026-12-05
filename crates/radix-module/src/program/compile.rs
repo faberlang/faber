@@ -367,7 +367,7 @@ pub fn compile_cli_input_with_library_bindings(
         locale_base,
         None,
     ));
-    match prepare_program_module_with_bindings(&path, &source, &session, Some(library_bindings)) {
+    match prepare_program_module_with_bindings(&path, &source, &session, Some(library_bindings), true) {
         Ok(prepared) => crate::driver::compile(
             &prepared.session,
             &path.display().to_string(),
@@ -897,7 +897,7 @@ pub fn prepare_program_module(
     source: &str,
     session: &crate::driver::Session,
 ) -> Result<PreparedProgramModule, Box<crate::Diagnostic>> {
-    prepare_program_module_with_bindings(path, source, session, None)
+    prepare_program_module_with_bindings(path, source, session, None, true)
 }
 
 /// Prepare context and optionally replace target bindings with the product callback's map.
@@ -910,9 +910,50 @@ fn prepare_program_module_with_bindings(
     source: &str,
     session: &crate::driver::Session,
     library_bindings: Option<LibraryBindingsResolver<'_>>,
+    #[cfg_attr(not(feature = "hir-fhir"), allow(unused_variables))] allow_cache: bool,
 ) -> Result<PreparedProgramModule, Box<crate::Diagnostic>> {
     #[cfg(feature = "hir-fhir")]
-    if library_bindings.is_none()
+    if let Ok(peeled) = crate::driver::peel_raw_source(&path.display().to_string(), source)
+        && !peeled.has_program
+        && !peeled.ir.is_empty()
+    {
+        // A source-less document has no source imports to discover. The driver
+        // validates its payload, reader policy and target admission; parsing the
+        // empty body here would neither discover carried providers nor validate IR.
+        // An IR-only unit still has the same declared-reader and product binding
+        // policy as a source unit; only import discovery is unnecessary.
+        let pack = if session.config.locale_pack_explicit {
+            session.config.locale_pack.clone()
+        } else {
+            frontmatter_locale_pack_from_frontmatter(&session.config, peeled.frontmatter.as_ref())?
+                .or_else(|| session.config.locale_pack.clone())
+        };
+        let mut config = session.config.clone();
+        if let Some(pack) = pack {
+            config = config.with_resolved_locale_pack(pack);
+        }
+        let roots = BTreeSet::new();
+        if let Some(resolve) = library_bindings {
+            config = config.with_target_bindings(resolve(&roots));
+        } else {
+            for (route, symbols) in load_library_annotation_bindings_for_config(&config, &roots, None) {
+                config
+                    .lint_annotation_bindings
+                    .entry(route)
+                    .or_default()
+                    .extend(symbols);
+            }
+        }
+        return Ok(PreparedProgramModule {
+            session: session.re_wrap(config),
+            contract: crate::driver::ModuleImportContract::default(),
+            package_identities: None,
+            provider_units: crate::driver::ProviderUnitView::default(),
+        });
+    }
+    #[cfg(feature = "hir-fhir")]
+    if allow_cache
+        && library_bindings.is_none()
         && crate::driver::can_select_import_free_dual(session, &path.display().to_string(), source)
     {
         // This cache proves an import-free unit without parsing the consumer.
@@ -1079,6 +1120,32 @@ pub fn analyze_prepared_program_path(
     Ok(unit)
 }
 
+/// Analyze authored source after discovering its actual imports, ignoring any cached HIR.
+///
+/// Reader selection, edition, import discovery and provider carriage match the ordinary
+/// path; neither discovery nor the driver may select a dual cache. An IR-only input is
+/// rejected because it has no authored program.
+///
+/// # Errors
+/// Returns preparation or forced-source diagnostics; no output is emitted.
+pub fn analyze_prepared_program_path_forced_source(
+    session: &crate::driver::Session,
+    path: &Path,
+    source: &str,
+) -> Result<crate::driver::AnalyzedModule, Vec<crate::Diagnostic>> {
+    let prepared = prepare_program_module_with_bindings(path, source, session, None, false)
+        .map_err(|diagnostic| vec![*diagnostic])?;
+    let PreparedProgramModule { session: analysis_session, contract, package_identities: _, provider_units } = prepared;
+    let mut unit = crate::driver::analyze_source_forced(
+        &analysis_session,
+        &path.display().to_string(),
+        source,
+        crate::driver::AnalyzeRequest { cli_program: None, contract },
+    )?;
+    unit.provider_units = provider_units;
+    Ok(unit)
+}
+
 /// Analyze raw source, discovering imports only when its diagnostic name is an existing file.
 ///
 /// Combines [`prepare_program_module_for_name`] with [`crate::driver::analyze_source`] and attaches
@@ -1111,6 +1178,25 @@ pub fn analyze_prepared_program_name(
     // `analyze_prepared_program_path`.
     unit.provider_units = provider_units;
     Ok(unit)
+}
+
+/// Force authored-source analysis with the same name-based discovery policy as
+/// [`analyze_prepared_program_name`]. Existing files discover imports; in-memory
+/// names retain the caller's session and an empty import contract.
+///
+/// # Errors
+/// Returns preparation or forced-source diagnostics, including for IR-only input.
+pub fn analyze_prepared_program_name_forced_source(
+    session: &crate::driver::Session,
+    name: &str,
+    source: &str,
+) -> Result<crate::driver::AnalyzedModule, Vec<crate::Diagnostic>> {
+    let path = Path::new(name);
+    if path.is_file() {
+        analyze_prepared_program_path_forced_source(session, path, source)
+    } else {
+        crate::driver::analyze_source_forced(session, name, source, crate::driver::AnalyzeRequest::default())
+    }
 }
 
 /// Resolve, parse, snapshot, and analyze an import target through a shared session memo.

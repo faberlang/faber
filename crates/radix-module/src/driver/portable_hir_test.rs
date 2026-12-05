@@ -394,6 +394,169 @@ fn portable_hir_source_less_applies_consumer_import_policy() {
 
 #[cfg(all(feature = "hir-fhir", feature = "hir-rust"))]
 #[test]
+fn portable_hir_source_less_checks_local_function_availability() {
+    use crate::codegen::Target;
+    let neutral = Session::new(Config::default().with_target(Target::HirFhir));
+    let rust = Session::new(Config::default().with_target(Target::HirRust));
+    for (body, refused) in [
+        ("@ unstable rs\nfn later() → int { return 2 }\nmain { print later() }\n", true),
+        ("@ unstable rs\nfn later() → int { return 2 }\nmain { print 1 }\n", false),
+        ("@ unstable ts\nfn later() → int { return 2 }\nmain { print later() }\n", false),
+    ] {
+        let unit = analyze_source_forced(&neutral, "unit.fab", body, AnalyzeRequest::default()).unwrap();
+        let payload =
+            radix_hir_fhir::encode_sexp(&crate::hir::serialize::from_analyzed(&unit, "", "unit.fab")).unwrap();
+        let document = format!("+++ sexp hir\n{payload}");
+        let loaded = super::analyze_source(&rust, "unit.fab", &document, AnalyzeRequest::default());
+        let direct = analyze_source_forced(&rust, "unit.fab", body, AnalyzeRequest::default());
+        assert_eq!(direct.is_err(), refused, "source: {body}");
+        assert_eq!(loaded.is_err(), refused, "portable: {body}");
+        if refused {
+            assert!(
+                loaded
+                    .err()
+                    .unwrap()
+                    .iter()
+                    .any(|d| d.diagnostic_id == Some(DiagnosticId::NondumFunctionForTarget))
+            );
+        }
+    }
+}
+
+#[cfg(all(feature = "hir-fhir", feature = "hir-rust"))]
+#[test]
+fn portable_hir_source_less_checks_function_values() {
+    use crate::codegen::Target;
+    let config = Config::default().with_latin_locale();
+    let neutral = Session::new(config.clone().with_target(Target::HirFhir));
+    let rust = Session::new(config.with_target(Target::HirRust));
+    let source = "@ nondum rs \"rust only\"\nfunctio later(textus s) → textus { redde s }\nincipit { sit _ f ← later\n tacet }\n";
+    let unit = analyze_source_forced(&neutral, "unit.fab", source, AnalyzeRequest::default()).unwrap();
+    let payload = radix_hir_fhir::encode_sexp(&crate::hir::serialize::from_analyzed(&unit, "", "unit.fab")).unwrap();
+    let document = format!("+++ sexp hir\n{payload}");
+    let direct = analyze_source_forced(&rust, "unit.fab", source, AnalyzeRequest::default())
+        .err()
+        .unwrap();
+    let loaded = super::analyze_source(&rust, "unit.fab", &document, AnalyzeRequest::default())
+        .err()
+        .unwrap();
+    for errors in [direct, loaded] {
+        assert!(
+            errors
+                .iter()
+                .any(|d| d.diagnostic_id == Some(DiagnosticId::NondumFunctionForTarget)),
+            "{errors:?}"
+        );
+    }
+}
+
+#[cfg(all(feature = "hir-fhir", feature = "hir-rust"))]
+#[test]
+fn portable_hir_source_less_checks_local_method_availability() {
+    use crate::codegen::Target;
+    let config = Config::default().with_latin_locale();
+    let neutral = Session::new(config.clone().with_target(Target::HirFhir));
+    let rust = Session::new(config.with_target(Target::HirRust));
+    for (call, refused) in [("n.mitte(\"x\")", true), ("nota n.nomen", false)] {
+        let body = format!(
+            "genus Nexus {{\n varia textus nomen\n @ nondum rs \"rust only\"\n functio mitte(textus data) → vacuum {{ nota data }}\n}}\nfunctio demo(Nexus n) → vacuum {{\n {call}\n}}\nincipit {{}}\n"
+        );
+        let unit = analyze_source_forced(&neutral, "unit.fab", &body, AnalyzeRequest::default()).unwrap();
+        let payload =
+            radix_hir_fhir::encode_sexp(&crate::hir::serialize::from_analyzed(&unit, "", "unit.fab")).unwrap();
+        let document = format!("+++ sexp hir\n{payload}");
+        let loaded = super::analyze_source(&rust, "unit.fab", &document, AnalyzeRequest::default());
+        let direct = analyze_source_forced(&rust, "unit.fab", &body, AnalyzeRequest::default());
+        assert_eq!(direct.is_err(), refused, "source: {body}");
+        assert_eq!(loaded.is_err(), refused, "portable: {body}");
+        if refused {
+            let errors = loaded.err().unwrap();
+            let diagnostic = errors
+                .iter()
+                .find(|d| d.diagnostic_id == Some(DiagnosticId::NondumFunctionForTarget))
+                .expect("method availability diagnostic");
+            assert!(
+                diagnostic
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "function" && arg.value == "Nexus.mitte")
+            );
+            assert!(
+                diagnostic
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "reason" && arg.value == "rust only")
+            );
+            assert!(diagnostic.span.is_none(), "source spans do not index the IR document");
+
+            // The codec permits paths without expression types. It must not let
+            // an untyped receiver hide a target-gated method from admission.
+            use crate::hir::visit::HirVisitorMut;
+            struct EraseReceiver(bool);
+            impl HirVisitorMut for EraseReceiver {
+                fn visit_expr_mut(&mut self, expr: &mut crate::hir::HirExpression) {
+                    if let crate::hir::HirExpressionKind::MethodCall(receiver, ..) = &mut expr.kind {
+                        self.0 = receiver.ty.take().is_some();
+                    }
+                    crate::hir::visit::walk_expr_mut(self, expr);
+                }
+            }
+            let mut artifact = crate::hir::serialize::from_analyzed(&unit, "", "unit.fab");
+            let mut eraser = EraseReceiver(false);
+            eraser.visit_program_mut(&mut artifact.hir);
+            assert!(eraser.0);
+            let payload = radix_hir_fhir::encode_sexp(&artifact).unwrap();
+            let errors = super::analyze_source(
+                &rust,
+                "unit.fab",
+                &format!("+++ sexp hir\n{payload}"),
+                AnalyzeRequest::default(),
+            )
+            .err()
+            .unwrap();
+            assert!(
+                errors
+                    .iter()
+                    .any(|d| d.issue() == Some("portable_hir_method_availability_unproven")),
+                "{errors:?}"
+            );
+        }
+    }
+}
+
+#[cfg(all(feature = "hir-fhir", feature = "hir-rust"))]
+#[test]
+fn portable_hir_source_less_checks_interface_method_availability() {
+    use crate::codegen::Target;
+    let config = Config::default().with_latin_locale();
+    let neutral = Session::new(config.clone().with_target(Target::HirFhir));
+    let rust = Session::new(config.with_target(Target::HirRust));
+    let body = "implendum Porta {\n @ nondum rs \"rust only\"\n functio lege() → numerus\n}\nfunctio demo(Porta p) → numerus { redde p.lege() }\nincipit {}\n";
+    let unit = analyze_source_forced(&neutral, "unit.fab", body, AnalyzeRequest::default()).unwrap();
+    let payload = radix_hir_fhir::encode_sexp(&crate::hir::serialize::from_analyzed(&unit, "", "unit.fab")).unwrap();
+    let document = format!("+++ sexp hir\n{payload}");
+    let direct = analyze_source_forced(&rust, "unit.fab", body, AnalyzeRequest::default())
+        .err()
+        .unwrap();
+    assert!(
+        direct
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::NondumMethodForTarget)),
+        "{direct:?}"
+    );
+    let errors = super::analyze_source(&rust, "unit.fab", &document, AnalyzeRequest::default())
+        .err()
+        .unwrap();
+    assert!(
+        errors
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::NondumMethodForTarget)),
+        "{errors:?}"
+    );
+}
+
+#[cfg(all(feature = "hir-fhir", feature = "hir-rust"))]
+#[test]
 fn portable_hir_source_less_refuses_unqualified_carried_providers() {
     use crate::codegen::Target;
     let dir = tempfile::tempdir().unwrap();
@@ -633,6 +796,87 @@ fn portable_hir_dual_unproven_imports_do_not_enter_fast_path() {
 
 #[cfg(feature = "hir-fhir")]
 #[test]
+fn portable_hir_source_less_prepared_path_skips_discovery_parse() {
+    use crate::codegen::Target;
+    use crate::program::compile::DISCOVERY_PARSE_COUNT;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.fab");
+    let name = path.display().to_string();
+    let neutral = Session::new(Config::default().with_target(Target::HirFhir));
+    let source = "main { print 7 }\n";
+    let original = analyze_source_forced(&neutral, &name, source, AnalyzeRequest::default()).unwrap();
+    let payload =
+        radix_hir_fhir::encode_sexp(&crate::hir::serialize::from_analyzed(&original, "", "main.fab")).unwrap();
+    let digest = super::portable_hir_payload_digest(&payload);
+    let document = format!("+++ sexp hir sha256:{digest}\n{payload}");
+    std::fs::write(&path, &document).unwrap();
+    DISCOVERY_PARSE_COUNT.with(|count| count.set(0));
+    let loaded = crate::program::analyze_prepared_program_path(&neutral, &path, &document).unwrap();
+    assert_eq!(loaded.hir, original.hir);
+    DISCOVERY_PARSE_COUNT.with(|count| assert_eq!(count.get(), 0));
+
+    let bad = format!("+++ sexp hir sha256:{}\n{payload}", "0".repeat(64));
+    DISCOVERY_PARSE_COUNT.with(|count| count.set(0));
+    let errors = crate::program::analyze_prepared_program_path(&neutral, &path, &bad)
+        .err()
+        .unwrap();
+    assert!(
+        errors
+            .iter()
+            .any(|d| d.issue() == Some("invalid_portable_hir")),
+        "{errors:?}"
+    );
+    DISCOVERY_PARSE_COUNT.with(|count| assert_eq!(count.get(), 0));
+
+    let bad_locale = format!("+++ toml\nlocale = 42\n\n+++ sexp hir\n{payload}");
+    let error = crate::program::prepare_program_module(&path, &bad_locale, &neutral)
+        .err()
+        .unwrap();
+    assert_eq!(error.diagnostic_id, Some(DiagnosticId::NotAString));
+    let explicit = Session::new(
+        Config::default()
+            .with_target(Target::HirFhir)
+            .with_resolved_locale_pack(crate::locale::latin_locale_pack()),
+    );
+    let overridden = crate::program::analyze_prepared_program_path(&explicit, &path, &bad_locale);
+    assert!(overridden.is_ok(), "{:?}", overridden.err());
+}
+
+#[cfg(all(feature = "hir-fhir", feature = "hir-rust"))]
+#[test]
+fn portable_hir_source_less_cli_bindings_skip_discovery_parse() {
+    use crate::codegen::{OutputMode, Target};
+    use crate::program::compile::DISCOVERY_PARSE_COUNT;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.fab");
+    let neutral = Session::new(Config::default().with_target(Target::HirFhir));
+    let unit = analyze_source_forced(&neutral, "main.fab", "main { print 7 }\n", AnalyzeRequest::default()).unwrap();
+    let payload = radix_hir_fhir::encode_sexp(&crate::hir::serialize::from_analyzed(&unit, "", "main.fab")).unwrap();
+    std::fs::write(&path, format!("+++ sexp hir\n{payload}")).unwrap();
+    let calls = std::cell::Cell::new(0);
+    let bindings = |roots: &std::collections::BTreeSet<std::path::PathBuf>| {
+        assert!(roots.is_empty());
+        calls.set(calls.get() + 1);
+        Default::default()
+    };
+    DISCOVERY_PARSE_COUNT.with(|count| count.set(0));
+    let result = crate::program::compile::compile_cli_input_with_library_bindings(
+        &[path.display().to_string()],
+        false,
+        Target::HirRust,
+        None,
+        OutputMode::Application,
+        None,
+        &bindings,
+        None,
+    );
+    assert!(result.output.is_some(), "{:?}", result.diagnostics);
+    assert_eq!(calls.get(), 1);
+    DISCOVERY_PARSE_COUNT.with(|count| assert_eq!(count.get(), 0));
+}
+
+#[cfg(feature = "hir-fhir")]
+#[test]
 fn portable_hir_prepared_path_selects_before_discovery_parse() {
     use crate::codegen::Target;
     use crate::program::compile::DISCOVERY_PARSE_COUNT;
@@ -658,6 +902,65 @@ fn portable_hir_prepared_path_selects_before_discovery_parse() {
     assert_eq!(analyzed.hir, fresh.hir);
     assert_ne!(analyzed.hir, unit.hir);
     DISCOVERY_PARSE_COUNT.with(|count| assert!(count.get() > 0, "stale cache must discover source imports"));
+}
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn portable_hir_prepared_forced_source_preserves_discovery_context() {
+    use crate::codegen::Target;
+    use crate::program::compile::DISCOVERY_PARSE_COUNT;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("main.fab");
+    let name = root.display().to_string();
+    let session = Session::new(Config::default().with_target(Target::HirFhir));
+    let cached = analyze_source_forced(&session, &name, "main {}\n", AnalyzeRequest::default()).unwrap();
+    let payload = radix_hir_fhir::encode_sexp(&crate::hir::serialize::from_analyzed(&cached, "", "main.fab")).unwrap();
+    let body = "main { print 2 }\n";
+    let stamp = super::portable_hir_freshness_stamp(body, &[]);
+    let dual = format!("+++ faber\n{body}\n+++ sexp hir sha256:{stamp}\n{payload}");
+    DISCOVERY_PARSE_COUNT.with(|count| count.set(0));
+    let selected = crate::program::analyze_prepared_program_path(&session, &root, &dual).unwrap();
+    DISCOVERY_PARSE_COUNT.with(|count| assert_eq!(count.get(), 0));
+    assert_eq!(selected.hir, cached.hir);
+    let forced = crate::program::analyze_prepared_program_path_forced_source(&session, &root, &dual).unwrap();
+    DISCOVERY_PARSE_COUNT.with(|count| assert!(count.get() > 0));
+    let direct = analyze_source_forced(&session, &name, body, AnalyzeRequest::default()).unwrap();
+    assert_eq!(forced.hir, direct.hir);
+    assert_ne!(forced.hir, selected.hir);
+    let in_memory = crate::program::analyze_prepared_program_name_forced_source(&session, "<stdin>", &dual).unwrap();
+    assert_eq!(in_memory.hir, direct.hir);
+
+    std::fs::write(dir.path().join("provider.fab"), "@ public\nfn value() → int { return 7 }\n").unwrap();
+    let source = "+++ toml\nlocale = \"la\"\nedition = \"hyginus\"\n\n+++ faber\nimport from \"./provider\" provider\n@ public\n@ radix contract \"ordering\"\ninterface LegacyOrderable<T> { fn compare(T other) → int }\nmain { print provider.value() }\n\n+++ sexp hir\n(invalid)\n";
+    let english = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en")).unwrap();
+    let config = Config::default()
+        .with_target(Target::HirFhir)
+        .with_resolved_locale_pack(english)
+        .with_explicit_edition(crate::diagnostics::Edition::Balbus);
+    let selected_context = Session::new(config.clone());
+    let forced = crate::program::analyze_prepared_program_path_forced_source(&selected_context, &root, source).unwrap();
+    let ordinary = crate::program::analyze_prepared_program_path(&selected_context, &root, source).unwrap();
+    assert_eq!(forced.hir, ordinary.hir);
+    assert!(
+        forced
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::RadixAnnotationDeprecated))
+    );
+    assert!(forced.provider_units.get("./provider").is_some());
+    let newer = Session::new(config.with_explicit_edition(crate::diagnostics::Edition::Hyginus));
+    let errors = crate::program::analyze_prepared_program_path_forced_source(&newer, &root, source)
+        .err()
+        .unwrap();
+    assert!(
+        errors
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::RadixAnnotationDeprecated) && d.is_error())
+    );
+    let broken = source.replace("provider.value()", "provider.missing()");
+    assert!(crate::program::analyze_prepared_program_path_forced_source(&selected_context, &root, &broken).is_err());
+    let ir_only = format!("+++ sexp hir\n{payload}");
+    assert!(crate::program::analyze_prepared_program_path_forced_source(&session, &root, &ir_only).is_err());
 }
 
 #[cfg(feature = "hir-fhir")]
