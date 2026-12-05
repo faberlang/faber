@@ -576,3 +576,101 @@ fn not_yet_details_carry_the_not_yet_suffix() {
     };
     assert!(detail.ends_with("_not_yet"), "{detail}");
 }
+
+#[cfg(feature = "kir")]
+#[test]
+fn permute_wire_roundtrip_and_admission_reject_invalid_facts() {
+    use super::super::wire::WirePermutePlan;
+    let mut wire = reduced_projection_fixture();
+    let plan = WirePermutePlan {
+        dims: vec![2, 3, 4],
+        map: vec![1, 2, 0],
+        elements: 24,
+        workgroup: 64,
+    };
+    let kernel = &mut wire.kernels[0];
+    kernel.plan = WireCollectionKernelPlan::Permute(plan);
+    kernel.resources[0].version.element_count = 24;
+    kernel.resources[0].version.shape = Some(vec![2, 3, 4]);
+    kernel.resources[1].version.element_count = 24;
+    kernel.resources[1].version.shape = Some(vec![3, 4, 2]);
+    kernel.resources[1].version.reduced_projection = None;
+    kernel.launch.workgroup.x = 64;
+    kernel.launch.dispatch_size.x = 24;
+    kernel.launch.workgroup_count.x = 1;
+    wire.results[0].version = kernel.resources[1].version.clone();
+    validate_wire_program(&wire).unwrap();
+    let bytes = postcard::to_allocvec(&wire).unwrap();
+    let decoded: WireDeviceProgram = postcard::from_bytes(&bytes).unwrap();
+    assert_eq!(decoded, wire);
+    validate_wire_program(&decoded).unwrap();
+    let text = serde_json::to_string(&wire).unwrap();
+    let decoded_text: WireDeviceProgram = serde_json::from_str(&text).unwrap();
+    assert_eq!(decoded_text, wire);
+    validate_wire_program(&decoded_text).unwrap();
+    let reconstructed = super::super::distributed::wire_program_to_program(&wire).unwrap();
+    assert_eq!(
+        reconstructed.kernels[0].plan,
+        radix_kir_lower::kernel_plan::CollectionKernelPlan::Permute(
+            radix_kir_lower::kernel_plan::PermutePlan {
+                dims: vec![2, 3, 4],
+                map: vec![1, 2, 0],
+                elements: 24,
+                workgroup: 64,
+            }
+        )
+    );
+
+    // Binding order does not change the input/output access roles.
+    let mut reordered = wire.clone();
+    reordered.kernels[0].resources.swap(0, 1);
+    validate_wire_program(&reordered).unwrap();
+    // A non-multiple of the workgroup width requires a ceiling-divided grid.
+    let mut larger = wire.clone();
+    let WireCollectionKernelPlan::Permute(plan) = &mut larger.kernels[0].plan else {
+        unreachable!()
+    };
+    plan.dims = vec![2, 3, 17];
+    plan.elements = 102;
+    let kernel = &mut larger.kernels[0];
+    kernel.resources[0].version.shape = Some(vec![2, 3, 17]);
+    kernel.resources[1].version.shape = Some(vec![3, 17, 2]);
+    kernel.resources[0].version.element_count = 102;
+    kernel.resources[1].version.element_count = 102;
+    kernel.launch.dispatch_size.x = 102;
+    kernel.launch.workgroup_count.x = 2;
+    larger.results[0].version = kernel.resources[1].version.clone();
+    validate_wire_program(&larger).unwrap();
+    larger.kernels[0].launch.workgroup_count.x = 1;
+    assert!(validate_wire_program(&larger).is_err());
+
+    let mut bad = wire.clone();
+    let WireCollectionKernelPlan::Permute(plan) = &mut bad.kernels[0].plan else {
+        unreachable!()
+    };
+    plan.map = vec![1, 1, 0];
+    assert!(validate_wire_program(&bad).is_err());
+    let mut bad = wire.clone();
+    bad.kernels[0].resources[1].version.shape = Some(vec![2, 3, 4]);
+    assert!(validate_wire_program(&bad).is_err());
+    let mut bad = wire.clone();
+    bad.kernels[0].resources[1].buffer.id = bad.kernels[0].resources[0].buffer.id;
+    assert!(validate_wire_permute_facts(&bad).is_err());
+    let mut bad = wire.clone();
+    bad.kernels[0].launch.workgroup_count.x = 2;
+    assert!(validate_wire_program(&bad).is_err());
+}
+
+#[cfg(not(feature = "kir"))]
+#[test]
+fn permute_wire_refused_without_kir_validation() {
+    let mut wire = reduced_projection_fixture();
+    wire.kernels[0].plan = WireCollectionKernelPlan::Permute(super::super::wire::WirePermutePlan {
+        dims: vec![2, 3, 4],
+        map: vec![1, 2, 0],
+        elements: 24,
+        workgroup: 64,
+    });
+    let error = validate_wire_permute_facts(&wire).unwrap_err();
+    assert!(error.to_string().contains("requiring KIR validation"));
+}

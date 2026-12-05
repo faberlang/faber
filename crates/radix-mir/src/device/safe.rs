@@ -1755,7 +1755,8 @@ fn is_admitted_recipe_intrinsic(intrinsic: &MirIntrinsic) -> bool {
                 )
                 | MirCollectionOp::TensorLdexp
                 | MirCollectionOp::TensorFma,
-        ) | MirIntrinsic::ThreadReduce(_)
+        ) | MirIntrinsic::TensorPermute(_)
+            | MirIntrinsic::ThreadReduce(_)
             | MirIntrinsic::Scan(_)
             | MirIntrinsic::ShapedCompare(_)
             // Pointwise lifts share the tensor-expression path. Operators outside this closed

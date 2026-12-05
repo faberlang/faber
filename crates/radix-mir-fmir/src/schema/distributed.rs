@@ -652,6 +652,14 @@ fn wire_kernel_plan(plan: &WireCollectionKernelPlan) -> CollectionKernelPlan {
         WireCollectionKernelPlan::BatchedTiledMatMul(plan) => wire_batched_tiled_matmul_plan(plan),
         WireCollectionKernelPlan::TreeReduction(plan) => wire_tree_reduction_plan(plan),
         WireCollectionKernelPlan::Transpose(plan) => wire_transpose_plan(plan),
+        WireCollectionKernelPlan::Permute(plan) => {
+            CollectionKernelPlan::Permute(radix_kir_lower::kernel_plan::PermutePlan {
+                dims: plan.dims.clone(),
+                map: plan.map.clone(),
+                elements: plan.elements,
+                workgroup: plan.workgroup,
+            })
+        }
         // Preserve the leading batch axes rather than treating the trailing swap as rank two.
         WireCollectionKernelPlan::BatchedTranspose(plan) => wire_batched_transpose_plan(plan),
         WireCollectionKernelPlan::AxisReduction(plan) => wire_axis_reduction_plan(plan),

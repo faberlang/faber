@@ -612,6 +612,8 @@ pub enum WireCollectionKernelPlan {
     GridReduce(WireGridReducePlan),
     /// Ordered scan's three launch stages and scratch layout.
     Scan(WireScanPlan),
+    /// Static permutation materialization in logical output order.
+    Permute(WirePermutePlan),
 }
 
 /// Axis-reduction recipe plan, the wire mirror of
@@ -1111,6 +1113,20 @@ pub struct WireScanPlan {
     pub reverse: bool,
 }
 
+/// Static permutation facts, with output axis `j` sourced from `map[j]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WirePermutePlan {
+    /// Source extents in logical order.
+    pub dims: Vec<u64>,
+    /// Source axis for each output axis.
+    pub map: Vec<u8>,
+    /// Number of output elements.
+    pub elements: u64,
+    /// Linear workgroup width.
+    pub workgroup: u32,
+}
+
 /// Rank-2 transpose recipe (`[M,N] → [N,M]`), the wire mirror of
 /// `kernel_plan::TransposePlan`: one thread per output element with a
 /// column-major index remap, no shared memory, no barriers.
@@ -1583,3 +1599,17 @@ pub struct WireSessionInput {
 #[cfg(test)]
 #[path = "wire_gea3_test.rs"]
 mod gea3_wire_tests;
+
+/// Whether the package's current `f32` wire spelling preserves this scalar carrier.
+/// Unknown type IDs fail closed; non-f32 carriers need a typed wire projection.
+#[must_use]
+pub fn permute_wire_f32_carrier(types: &radix_types::TypeTable, ty: radix_mir::MirType) -> bool {
+    use radix_types::{NumericWidth, Primitive, Type};
+    matches!(
+        types.types().get(ty.semantic_id().0 as usize),
+        Some(
+            Type::SizedNumeric(Primitive::Float, NumericWidth::F32)
+                | Type::PolicyFloat(_, NumericWidth::F32)
+        )
+    )
+}

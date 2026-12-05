@@ -61,3 +61,14 @@ fn binary_scalar_calls_and_unrelated_collection_name() {
         assert_eq!(runtime_call_op_name(&MirIntrinsic::Collection(op)), name);
     }
 }
+
+#[test]
+fn permute_recipe_admission_does_not_admit_unrelated_tensor_slices() {
+    let map = crate::MirTensorPermute::from_usizes(&[1, 2, 0]).unwrap();
+    assert!(super::is_admitted_recipe_intrinsic(
+        &MirIntrinsic::TensorPermute(map)
+    ));
+    assert!(!super::is_admitted_recipe_intrinsic(
+        &MirIntrinsic::Collection(MirCollectionOp::TensorSlice)
+    ));
+}

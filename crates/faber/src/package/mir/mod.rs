@@ -168,6 +168,23 @@ fn device_section_builder(
             .with_arg("detail", located),
         ]);
     }
+    // The current wire spells buffer elements as f32. Do not let a newly
+    // representable permutation silently package a different scalar carrier.
+    let types = lowered.validated.validation().types.as_table();
+    if program.kernels.iter().any(|kernel| {
+        matches!(
+            kernel.plan,
+            radix_kir_lower::kernel_plan::CollectionKernelPlan::Permute(_)
+        ) && kernel.resources.iter().any(|resource| {
+            !radix_mir_fmir::schema::permute_wire_f32_carrier(types, resource.version.element_ty)
+        })
+    }) {
+        return Err(vec![mir_issue_diag(
+            diagnostic_path,
+            "permute_wire_element_type_not_yet",
+            "permutation wire projection currently supports only f32 carriers",
+        )]);
+    }
     let device_inputs = resolve_device_inputs(prepared, lowered, &program, diagnostic_path)?;
     let selection = prepared.device_selection.unwrap_or(DeviceSelection::Auto);
     // Each kernel's emitted body, by entry: KIR lowering reads them.

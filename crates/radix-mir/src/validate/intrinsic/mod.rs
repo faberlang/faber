@@ -61,7 +61,7 @@ use super::{
 };
 use crate::{
     MirCollectionOp, MirDeviceBlockOp, MirIntrinsic, MirKernelBuiltin, MirPlace, MirRuntimeCall,
-    MirStatementKind, MirTensorPermute, MirType, MirTypeCheckOp, MirVectorOp,
+    MirTensorPermute, MirType, MirTypeCheckOp, MirVectorOp,
 };
 use radix_lexer::Span;
 use radix_types::{NumericWidth, Primitive, Type};
@@ -508,11 +508,8 @@ impl Validator<'_, '_> {
         call: &MirRuntimeCall,
         span: Span,
     ) {
-        // A staged axis permutation reaches executable MIR only as the resident rank-2
-        // swap a matrix product reads out-major; every other form keeps the survivor
-        // refusal (the carrier has no executor of its own). Check the arity, operands,
-        // and the receiver/result contract before deciding, so malformed calls retain
-        // useful diagnostics too.
+        // Static, well-typed views have a KIR materialization path. Dynamic views still
+        // retain the staging refusal, and malformed calls must not bypass their diagnostics.
         self.require_arg_count(call.args.len(), 1, span, "tensor permute runtime call");
         let mut source_ty = None;
         for (index, arg) in call.args.iter().enumerate() {
@@ -524,29 +521,7 @@ impl Validator<'_, '_> {
         let conforms = source_ty
             .map(|source_ty| self.validate_tensor_permute_contract(payload, source_ty, call, span))
             .unwrap_or(false);
-        // The statement is located by call identity: validation walks the same function
-        // the resident analysis reads, so a call no statement owns cannot be resident.
-        let statement = scope
-            .function
-            .blocks
-            .iter()
-            .flat_map(|block| &block.statements)
-            .find(|statement| {
-                matches!(
-                    &statement.kind,
-                    MirStatementKind::RuntimeCall { call: found, .. } if std::ptr::eq(found, call)
-                )
-            });
-        let resident = payload.as_slice() == [1, 0]
-            && conforms
-            && statement.is_some_and(|statement| {
-                crate::resident_transpose::is_resident_transpose_statement(
-                    scope.function,
-                    self.context,
-                    statement,
-                )
-            });
-        if resident {
+        if conforms && call.args.len() == 1 {
             return;
         }
         self.errors.push(MirValidationError::with_issue(

@@ -1003,8 +1003,7 @@ fn byte_view_accepts_only_a_byte_list_receiver_with_a_numerus_offset() {
     );
 }
 
-/// A staged `TensorPermute` carrier must never validate: the survivor is
-/// rejected by its stable issue identity even when arity and operands are valid.
+/// A well-formed static `TensorPermute` validates; malformed arity retains its refusal.
 #[test]
 fn unconsumed_tensor_permute_staging_is_rejected_by_name() {
     use crate::{MirTensorPermute, UNCONSUMED_PERMUTE_STAGING};
@@ -1026,11 +1025,7 @@ fn unconsumed_tensor_permute_staging_is_rejected_by_name() {
             Some(1),
         )],
     );
-    assert_eq!(
-        issues(&mir, &types),
-        [UNCONSUMED_PERMUTE_STAGING.to_owned()],
-        "a well-formed staging carrier is still rejected"
-    );
+    assert_eq!(issues(&mir, &types), Vec::<String>::new());
 
     // Malformed calls retain their arity diagnostic alongside the survivor.
     let bad_arity = program(
@@ -1047,16 +1042,9 @@ fn unconsumed_tensor_permute_staging_is_rejected_by_name() {
     assert_eq!(found.len(), 2, "{found:?}");
     assert!(found.contains(&UNCONSUMED_PERMUTE_STAGING.to_owned()));
 
-    // The survivor blocks `ValidatedMir` construction, not just validation.
+    // Static calls pass the `ValidatedMir` boundary too.
     let context = crate::MirValidationContext::new(&types);
-    let Err(errors) = crate::ValidatedMir::new(mir, context) else {
-        panic!("a surviving TensorPermute must not validate");
-    };
-    assert!(
-        errors
-            .iter()
-            .any(|error| error.issue == UNCONSUMED_PERMUTE_STAGING)
-    );
+    crate::ValidatedMir::new(mir, context).expect("a static TensorPermute validates");
 }
 
 /// Build the resident rank-2 permute-swap kernel shape: parameters `x` and `w`, the
@@ -1142,10 +1130,9 @@ fn resident_rank2_permute_swap_validates_with_its_product() {
     assert_eq!(issues(&mir, &types), Vec::<String>::new());
 }
 
-/// A dynamic, rank-3, or shape-mismatched permute survivor keeps the staging refusal;
-/// a mismatched static result additionally names the mismatch diagnostic.
+/// Dynamic and shape-mismatched permutes retain the staging refusal; static rank 3 validates.
 #[test]
-fn dynamic_rank3_and_mismatched_permute_survivors_keep_the_staging_refusal() {
+fn dynamic_and_mismatched_permute_survivors_keep_the_staging_refusal() {
     let mut types = TypeTable::new();
     let f32_id = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
     let left = literal_rank2_ty(&mut types, f32_id, [4, 3]);
@@ -1168,8 +1155,13 @@ fn dynamic_rank3_and_mismatched_permute_survivors_keep_the_staging_refusal() {
         "a dynamic swap keeps the survivor refusal"
     );
 
-    // Rank 3: the map is not the rank-2 swap this part admits, even when its extents
-    // agree with the mapped source.
+    let dynamic_result = permute_swap_program(&mut types, source, dynamic, left, result, &[1, 0]);
+    assert!(
+        issues(&dynamic_result, &types).contains(&UNCONSUMED_PERMUTE_STAGING.to_owned()),
+        "a dynamic result remains refused even with a static source"
+    );
+
+    // Rank 3: a mapped static result is accepted independently of product use.
     let rank3 = |types: &mut TypeTable, dims: [u64; 3]| {
         let dim_ids = dims
             .iter()
@@ -1188,11 +1180,7 @@ fn dynamic_rank3_and_mismatched_permute_survivors_keep_the_staging_refusal() {
         rank3_view,
         &[0, 2, 1],
     );
-    assert_eq!(
-        issues(&rank3_mir, &types),
-        [UNCONSUMED_PERMUTE_STAGING.to_owned()],
-        "a rank-3 survivor keeps the survivor refusal"
-    );
+    assert_eq!(issues(&rank3_mir, &types), Vec::<String>::new());
 
     // Shape mismatch: static extents that disagree with the mapped source.
     let mismatched_view = literal_rank2_ty(&mut types, f32_id, [3, 2]);
@@ -1210,7 +1198,7 @@ fn dynamic_rank3_and_mismatched_permute_survivors_keep_the_staging_refusal() {
 }
 
 #[test]
-fn nonresident_permute_and_element_mismatch_are_refused() {
+fn static_nonresident_permute_is_admitted_and_element_mismatch_is_refused() {
     let mut types = TypeTable::new();
     let f32_id = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
     let i32_id = types.sized_numeric(Primitive::Int, radix_types::NumericWidth::I32);
@@ -1220,7 +1208,8 @@ fn nonresident_permute_and_element_mismatch_are_refused() {
     let result = literal_rank2_ty(&mut types, f32_id, [4, 2]);
     let mut nonresident = permute_swap_program(&mut types, source, view, left, result, &[1, 0]);
     nonresident.functions[0].blocks[0].terminator.kind = MirTerminatorKind::Return(Some(place(2)));
-    assert!(issues(&nonresident, &types).contains(&UNCONSUMED_PERMUTE_STAGING.to_owned()));
+    nonresident.functions[0].return_ty = view;
+    assert_eq!(issues(&nonresident, &types), Vec::<String>::new());
     let wrong_element = literal_rank2_ty(&mut types, i32_id, [2, 3]);
     let mismatch = permute_swap_program(&mut types, source, wrong_element, left, result, &[1, 0]);
     let found = issues(&mismatch, &types);

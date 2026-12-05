@@ -50,10 +50,97 @@ pub(crate) fn validate_wire_program(
     validate_wire_matmul_batch_facts(wire)?;
     validate_wire_row_softmax_batch_facts(wire)?;
     validate_wire_transpose_batch_facts(wire)?;
+    validate_wire_permute_facts(wire)?;
     validate_wire_reduced_projections(wire)?;
     validate_wire_scatter_add_facts(wire)?;
     validate_wire_group_axes(wire)?;
     validate_wire_buffer_shapes(wire)?;
+    Ok(())
+}
+
+/// Check permutation facts and the exact non-aliasing input/output ABI.
+#[cfg(feature = "kir")]
+fn validate_wire_permute_facts(
+    wire: &WireDeviceProgram,
+) -> Result<(), crate::error::FmirImageError> {
+    use radix_kir_lower::kernel_plan::{CollectionKernelPlan, PermutePlan};
+    for kernel in &wire.kernels {
+        let WireCollectionKernelPlan::Permute(facts) = &kernel.plan else {
+            continue;
+        };
+        let plan = PermutePlan {
+            dims: facts.dims.clone(),
+            map: facts.map.clone(),
+            elements: facts.elements,
+            workgroup: facts.workgroup,
+        };
+        let invalid = || {
+            wire_invalid(format!(
+                "kernel '{}' carries invalid permute facts or bindings",
+                kernel.entry
+            ))
+        };
+        CollectionKernelPlan::Permute(plan)
+            .validate()
+            .map_err(|_| invalid())?;
+        if kernel.resources.len() != 2 {
+            return Err(invalid());
+        }
+        let input = kernel
+            .resources
+            .iter()
+            .find(|r| r.access == WireResourceAccess::Read)
+            .ok_or_else(invalid)?;
+        let output = kernel
+            .resources
+            .iter()
+            .find(|r| r.access == WireResourceAccess::Write)
+            .ok_or_else(invalid)?;
+        let mapped: Vec<_> = facts
+            .map
+            .iter()
+            .map(|&axis| facts.dims[axis as usize])
+            .collect();
+        let launch = &kernel.launch;
+        if input.binding == output.binding
+            || input.buffer.id == output.buffer.id
+            || input.version.shape.as_ref() != Some(&facts.dims)
+            || output.version.shape.as_ref() != Some(&mapped)
+            || input.version.element_count != facts.elements
+            || output.version.element_count != facts.elements
+            || input.version.element_ty != output.version.element_ty
+            || (launch.workgroup.x, launch.workgroup.y, launch.workgroup.z)
+                != (facts.workgroup, 1, 1)
+            || (
+                launch.dispatch_size.x,
+                launch.dispatch_size.y,
+                launch.dispatch_size.z,
+            ) != (facts.elements, 1, 1)
+            || (
+                launch.workgroup_count.x,
+                launch.workgroup_count.y,
+                launch.workgroup_count.z,
+            ) != (facts.elements.div_ceil(u64::from(facts.workgroup)), 1, 1)
+        {
+            return Err(invalid());
+        }
+    }
+    Ok(())
+}
+
+/// Without the plan validator, permutation facts must not be admitted unchecked.
+#[cfg(not(feature = "kir"))]
+fn validate_wire_permute_facts(
+    wire: &WireDeviceProgram,
+) -> Result<(), crate::error::FmirImageError> {
+    for kernel in &wire.kernels {
+        if matches!(kernel.plan, WireCollectionKernelPlan::Permute(_)) {
+            return Err(wire_invalid(format!(
+                "kernel '{}' carries permute facts requiring KIR validation",
+                kernel.entry
+            )));
+        }
+    }
     Ok(())
 }
 

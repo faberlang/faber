@@ -3494,7 +3494,7 @@ fn gi3_inference_recipe_plans_round_trip_on_the_wire() {
 /// semantic facts, no version bump.
 #[test]
 fn r_pack_packed_kernel_plans_round_trip_on_the_wire() {
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 22);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 23);
     let plans = [
         WireCollectionKernelPlan::QuantizedMatMul(WireQuantizedMatMulPlan {
             m: 8,
@@ -3551,7 +3551,7 @@ fn r_pack_packed_kernel_plans_round_trip_on_the_wire() {
 /// wire-10 un-ratcheted; the S2 clean break records it at wire 11.
 #[test]
 fn batched_matmul_wire_plan_round_trips_with_batch_facts() {
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 22);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 23);
     let shared = || WireMatMulSharedMemory {
         shared_a: WireSharedMemoryLayout {
             element_byte_width: 4,
@@ -3665,7 +3665,7 @@ fn batched_matmul_wire_plan_batch_law_fails_closed() {
 /// records it at wire 11.
 #[test]
 fn batched_softmax_wire_plan_round_trips_with_batch_facts() {
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 22);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 23);
     // Decode attention: scores [5,3,1,76] + declared-length mask [1,76].
     let decode = WireCollectionKernelPlan::BatchedRowSoftmax(WireBatchedRowSoftmaxPlan {
         axis: 3,
@@ -3738,7 +3738,7 @@ fn batched_softmax_wire_plan_batch_law_fails_closed() {
 /// records it at wire 11.
 #[test]
 fn batched_transpose_wire_plan_round_trips_with_batch_facts() {
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 22);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 23);
     // Decode attention: K [5,76,64] → Kᵀ [5,64,76] over the row-major
     // [76,320] arena.
     let decode = WireCollectionKernelPlan::BatchedTranspose(WireBatchedTransposePlan {
@@ -3803,7 +3803,7 @@ fn batched_transpose_wire_plan_batch_law_fails_closed() {
 /// through the text codec on the accepted wire version.
 #[test]
 fn lane_grid_plan_round_trips_on_the_wire() {
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 22);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 23);
     let plan = WireCollectionKernelPlan::LaneGrid(crate::schema::WireLaneGridPlan {
         source_resource: 0,
         rank: 2,
@@ -3844,17 +3844,17 @@ fn lane_grid_plan_round_trips_on_the_wire() {
         group
     );
 
-    // A stale producer cannot silently erase group ownership.
-    let mut old = sample_device_section();
-    old.device_program.v = 21;
-    let old_image = text_image_with_device(Some(old));
-    assert!(matches!(
-        decode_text_image(&encode_text_image(&old_image).unwrap(), TOOLCHAIN),
-        Err(FmirImageError::DeviceProgramVersionMismatch {
-            actual: 21,
-            expected: 22
-        })
-    ));
+    // Stale producers cannot silently erase group ownership or permutation facts.
+    for version in [21, 22] {
+        let mut old = sample_device_section();
+        old.device_program.v = version;
+        let old_image = text_image_with_device(Some(old));
+        assert!(matches!(
+            decode_text_image(&encode_text_image(&old_image).unwrap(), TOOLCHAIN),
+            Err(FmirImageError::DeviceProgramVersionMismatch { actual, expected })
+                if actual == version && expected == WIRE_DEVICE_PROGRAM_VERSION
+        ));
+    }
 
     // A partial or zero group axis count never admits: the group owns the
     // whole source rank.
@@ -4365,3 +4365,6 @@ fn scatter_add_literal_extent_product_overflow_is_rejected() {
     program.results[0].version = program.kernels[0].resources[2].version.clone();
     assert!(decode_scatter_binary(program).is_err());
 }
+
+#[path = "permutation_wire_test.rs"]
+mod permutation_wire_test;

@@ -1363,6 +1363,7 @@ fn plan_spelling(plan: &CollectionKernelPlan) -> &'static str {
         CollectionKernelPlan::SharedInputGemv(_) => "shared-input-gemv",
         CollectionKernelPlan::TreeReduction(_) => "tree-reduction",
         CollectionKernelPlan::Transpose(_) => "transpose",
+        CollectionKernelPlan::Permute(_) => "permute",
         CollectionKernelPlan::AxisReduction(_) => "axis-reduction",
         CollectionKernelPlan::RowSoftmax(_) => "row-softmax",
         CollectionKernelPlan::CruxEntropia(_) => "crux-entropia",
