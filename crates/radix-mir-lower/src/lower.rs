@@ -1596,6 +1596,11 @@ fn ensure_itera_coordinate_array_types(hir: &radix_hir::HirModule, types: &mut T
                 HirExpressionKind::For { iter, .. } => {
                     self.collect_shaped_element(iter);
                 }
+                HirExpressionKind::ForLockstep { sources, .. } => {
+                    for source in sources {
+                        self.collect_shaped_element(source);
+                    }
+                }
                 HirExpressionKind::Reduction { source, .. } | HirExpressionKind::Scan { source, .. } => {
                     self.collect_shaped_element(source);
                     self.collect_shaped_element(expr);
@@ -4166,6 +4171,10 @@ mod return_shape_test;
 #[cfg(test)]
 #[path = "lower/host_lane_test.rs"]
 mod host_lane_test;
+#[cfg(test)]
+#[path = "lower/tensor_lockstep_pipeline_test.rs"]
+mod tensor_lockstep_pipeline_test;
+
 #[cfg(test)]
 #[path = "lower/range_lockstep_pipeline_test.rs"]
 mod range_lockstep_pipeline_test;

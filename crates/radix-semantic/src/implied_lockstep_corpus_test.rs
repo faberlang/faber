@@ -139,3 +139,43 @@ fn range_lockstep_reject_cases_keep_e0924_after_dynamic_admission() {
         }
     }
 }
+
+#[test]
+fn tensor_lockstep_reject_fixtures_report_independence_reasons() {
+    for (fixture, reason, expected) in [
+        (
+            include_str!(
+                "../../../corpus/reference/reject/itera/lockstep-tensor-alias-decline.fab"
+            ),
+            "source_alias",
+            2,
+        ),
+        (
+            include_str!(
+                "../../../corpus/reference/reject/itera/lockstep-tensor-neighbour-read-decline.fab"
+            ),
+            "written_storage_neighbor_read",
+            1,
+        ),
+    ] {
+        let source = fixture.split_once("+++ faber\n").unwrap().1;
+        for target in [radix_target::Target::MirClif, radix_target::Target::HirRust] {
+            let mut config = crate::PassConfig::for_target(target);
+            config.locale_pack =
+                Some(LocalePack::from_toml_path(workspace_locale_pack_path("en")).unwrap());
+            let result = crate::test_support::analyze_source_with_config(source, config);
+            let matching = result
+                .diagnostics
+                .iter()
+                .filter(|d| {
+                    d.diagnostic_id
+                        == Some(radix_diagnostics::DiagnosticId::LaneIndependenceUnproven)
+                        && d.args
+                            .iter()
+                            .any(|arg| arg.name == "reason" && arg.value == reason)
+                })
+                .count();
+            assert_eq!(matching, expected, "{target:?}: {:?}", result.diagnostics);
+        }
+    }
+}
