@@ -46,9 +46,7 @@ fn range_lockstep_length_evidence_and_binder_types() {
         (
             range(integer(-3), true, HirRangeKind::Exclusive, None),
             range(integer(-3), false, HirRangeKind::Exclusive, None),
-            // An empty implied range walks no member, so the explicit three-member
-            // axis never pairs: unequal lengths are admitted as a no-op.
-            None,
+            Some(DiagnosticId::ForLoopLockstepLengthMismatch),
         ),
         (
             range(integer(3), true, HirRangeKind::Exclusive, None),

@@ -46,6 +46,7 @@ mod error_boundary;
 mod grouped_reduction;
 mod host_lane;
 pub(in crate::lower) use grouped_reduction::finalize_filum_group_dimensions;
+mod range_lockstep_length;
 mod range_loop;
 mod reduction;
 mod regions;

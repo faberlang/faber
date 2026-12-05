@@ -780,11 +780,9 @@ fn lockstep_empty_implied_range_rejects_nonpositive_step() {
     }
 }
 
-/// A statically empty implied axis makes an all-range lockstep head a clean
-/// no-op even when the companion length differs. Nonempty all-range heads walk
-/// to the shortest length; a mixed list companion keeps the equal-length guard.
+/// Unequal literal extents, including empty implied ranges, are rejected.
 #[test]
-fn lockstep_empty_implied_head_is_a_no_op() {
+fn lockstep_empty_implied_head_rejects_unequal_lengths() {
     for head in [
         "exclusive 0 with exclusive 2",
         "inclusive -1 with inclusive 6",
@@ -792,13 +790,15 @@ fn lockstep_empty_implied_head_is_a_no_op() {
         "exclusive 0 with inclusive 0",
     ] {
         let source = format!("main {{\n for {head} let i with j {{ print i, j }}\n print 9\n}}");
-        assert_eq!(run_c(&source), "9\n", "{head}");
+        let result = crate::test_support::compile_c("empty-lockstep-mismatch.fab", &source);
+        assert!(result.output.is_none(), "{head}");
         assert!(
-            !emitted(&source).contains("iteration sources must have equal length"),
-            "{head}"
+            result.diagnostics.iter().any(|d| d.code == Some("E0924")),
+            "{head}: {:?}",
+            result.diagnostics
         );
     }
-    let dynamic_step = "fn stride() → int { print 7\n return 1 }\nmain {\n for exclusive -1 step stride() with exclusive 2 let i with j { print i, j }\n print 9\n}";
+    let dynamic_step = "fn stride() → int { print 7\n return 1 }\nmain {\n for exclusive -1 step stride() with exclusive 0 let i with j { print i, j }\n print 9\n}";
     assert_eq!(run_c(dynamic_step), "7\n9\n");
     let aligned = "main {\n for exclusive 2 with inclusive 1 let i with j { print i, j }\n}";
     assert_eq!(run_c(aligned), "0 0\n1 1\n");

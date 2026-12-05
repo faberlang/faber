@@ -3121,10 +3121,7 @@ fn implied_lockstep_ranges_walk_aligned_members() {
 }
 
 #[test]
-fn implied_lockstep_with_an_empty_axis_is_a_no_op() {
-    // Any provably empty implied axis walks no shared member, so unequal
-    // literal lengths never pair mismatched elements (the ruling's zero-run
-    // guarantee) and no admission branch is emitted.
+fn implied_lockstep_with_unequal_empty_axis_is_refused() {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Int);
     let interval = types.intervallum(numerus);
@@ -3140,14 +3137,12 @@ fn implied_lockstep_with_an_empty_axis_is_a_no_op() {
     let expr = HirExpression { id: HirId(5), kind: HirExpressionKind::Empty, ty: Some(vacuum), span: Span::default() };
     let result =
         builder.lower_itera_lockstep_expr(&sources, &[], &[(BINDER, ITEM), (DefId(32), Symbol(8))], &body, &expr);
-    assert!(result.is_some(), "an empty implied axis admits the aligned head");
-    assert!(builder.errors.is_empty(), "{:?}", builder.errors);
-    assert_eq!(builder.blocks.len(), 1, "the no-op walk adds no loop block");
-    assert!(builder.blocks[entry.0 as usize].statements.is_empty(), "no member is bound");
+    assert!(result.is_none());
+    assert_eq!(builder.errors.len(), 1);
 }
 
 #[test]
-fn implied_lockstep_ranges_with_unequal_literal_lengths_use_shortest() {
+fn implied_lockstep_ranges_with_unequal_literal_lengths_are_refused() {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Int);
     let interval = types.intervallum(numerus);
@@ -3163,29 +3158,8 @@ fn implied_lockstep_ranges_with_unequal_literal_lengths_use_shortest() {
     let expr = HirExpression { id: HirId(5), kind: HirExpressionKind::Empty, ty: Some(vacuum), span: Span::default() };
     let result =
         builder.lower_itera_lockstep_expr(&sources, &[], &[(BINDER, ITEM), (DefId(32), Symbol(8))], &body, &expr);
-    assert!(result.is_some(), "unequal literal lengths must lower");
-    assert!(builder.errors.is_empty(), "{:?}", builder.errors);
-    assert!(
-        builder
-            .blocks
-            .iter()
-            .flat_map(|block| &block.statements)
-            .any(|statement| matches!(
-                &statement.kind,
-                MirStatementKind::Assign {
-                    value: MirValue {
-                        kind: MirValueKind::Binary {
-                            op: MirBinOp::Lt,
-                            rhs: MirOperand::Constant(MirConstant::Int(2)),
-                            ..
-                        },
-                        ..
-                    },
-                    ..
-                }
-            )),
-        "the shared walk must stop at the shortest length"
-    );
+    assert!(result.is_none());
+    assert_eq!(builder.errors.len(), 1);
 }
 
 #[test]

@@ -1,4 +1,4 @@
-use super::literal_range_length;
+use super::literal_range_length_wide;
 
 #[test]
 fn lockstep_reduction_literal_range_lengths() {
@@ -28,7 +28,8 @@ fn lockstep_reduction_literal_range_lengths() {
         (0, i128::from(u64::MAX), 1, true, true, None),
     ] {
         assert_eq!(
-            literal_range_length(start, end, step, inclusive, ascending),
+            literal_range_length_wide(start, end, step, inclusive, ascending)
+                .and_then(|length| u64::try_from(length).ok()),
             expected
         );
     }

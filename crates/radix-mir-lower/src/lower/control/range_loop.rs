@@ -773,7 +773,7 @@ impl FunctionBuilder<'_> {
 
     /// An unconditional break or return leaves the increment without an incoming edge.
     /// Do not emit its back edge: that would make an unreachable CFG cycle.
-    fn range_increment_has_predecessor(&self, increment: MirBlockId) -> bool {
+    pub(super) fn range_increment_has_predecessor(&self, increment: MirBlockId) -> bool {
         self.blocks.iter().any(|block| {
             block
                 .terminator

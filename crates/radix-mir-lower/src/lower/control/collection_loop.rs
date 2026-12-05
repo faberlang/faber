@@ -1311,7 +1311,6 @@ impl FunctionBuilder<'_> {
                 start,
                 stride,
                 authored,
-                implied: *implied_start,
                 ascending: *implied_start || start_value <= end_value,
                 length,
             });
@@ -1336,31 +1335,26 @@ impl FunctionBuilder<'_> {
             return Some(MirOperand::Constant(MirConstant::Unit));
         }
 
-        // A provably empty implied range walks no member at all, so unequal
-        // lengths never pair mismatched elements: the head is a clean no-op
-        // after the entry stride trap above.
-        if axes
-            .iter()
-            .any(|axis| axis.implied && axis.length == Some(0))
-        {
-            return Some(MirOperand::Constant(MirConstant::Unit));
-        }
-
-        // Advance all axes together until the shortest one is exhausted.
-        let shared_length = match axes
+        // The checker rejects unequal literal extents. Defend this invariant
+        // here as well rather than silently lowering a shortest-source walk.
+        let Some(lengths) = axes
             .iter()
             .map(|axis| axis.length)
             .collect::<Option<Vec<_>>>()
-            .and_then(|lengths| lengths.into_iter().min())
-            .and_then(|length| i64::try_from(length).ok())
-        {
-            Some(length) => length,
-            None => {
-                self.errors
-                    .push(MirError::not_yet(span, "iteration lockstep range length before MIR lowering"));
-                return None;
-            }
+        else {
+            return self.lower_dynamic_lockstep_ranges(sources, coordinates, bindings, body, expr);
         };
+        if !lengths.iter().all(|length| *length == lengths[0]) {
+            self.errors
+                .push(MirError::not_yet(span, "iteration lockstep range length before MIR lowering"));
+            return None;
+        }
+        let Ok(shared_length) = i64::try_from(lengths[0]) else {
+            return self.lower_dynamic_lockstep_ranges(sources, coordinates, bindings, body, expr);
+        };
+        if shared_length == 0 {
+            return Some(MirOperand::Constant(MirConstant::Unit));
+        }
 
         // The indexed offset is multiplied in signed i64 before the start is
         // applied. A representable final member alone does not prove that
@@ -1373,9 +1367,7 @@ impl FunctionBuilder<'_> {
                 i128::from(axis.start) - offset
             };
             if i64::try_from(offset).is_err() || (shared_length > 0 && i64::try_from(last).is_err()) {
-                self.errors
-                    .push(MirError::not_yet(span, "iteration lockstep range member before MIR lowering"));
-                return None;
+                return self.lower_dynamic_lockstep_ranges(sources, coordinates, bindings, body, expr);
             }
         }
 
@@ -1465,16 +1457,20 @@ impl FunctionBuilder<'_> {
         self.scopes.breakables.pop();
         self.terminate_open_current(MirTerminatorKind::Goto(increment_id), span);
 
-        self.switch_to(increment_id);
-        let next = self.binary_temp(
-            MirBinOp::Add,
-            MirOperand::Place(MirPlace::local(index)),
-            MirOperand::Constant(MirConstant::Int(1)),
-            numerus,
-            span,
-        );
-        self.assign(MirPlace::local(index), next, numerus, span);
-        self.terminate_current(MirTerminatorKind::Goto(cond_id), span);
+        if self.range_increment_has_predecessor(increment_id) {
+            self.switch_to(increment_id);
+            let next = self.binary_temp(
+                MirBinOp::Add,
+                MirOperand::Place(MirPlace::local(index)),
+                MirOperand::Constant(MirConstant::Int(1)),
+                numerus,
+                span,
+            );
+            self.assign(MirPlace::local(index), next, numerus, span);
+            self.terminate_current(MirTerminatorKind::Goto(cond_id), span);
+        } else {
+            self.seal_unreachable(increment_id, span);
+        }
 
         self.switch_to(after_id);
         Some(MirOperand::Constant(MirConstant::Unit))
@@ -1544,7 +1540,47 @@ impl FunctionBuilder<'_> {
                 self.terminate_current(MirTerminatorKind::Goto(guard_next), span);
             }
             self.switch_to(guard_next);
-            axes.push((index, bound, stride, *kind, facts.ascending_walk(), guard));
+            axes.push((index, bound, stride, *kind, facts.ascending_walk(), guard, *implied_start));
+        }
+        // Every axis has been evaluated and its step validated before any
+        // length comparison, including when an earlier axis is empty.
+        let keys: Vec<_> = axes
+            .iter()
+            .map(|(index, bound, stride, kind, _, _, implied)| {
+                self.lockstep_extent_key(*index, *bound, *stride, *kind, *implied, span)
+            })
+            .collect();
+        for key in &keys[1..] {
+            let first_q = MirOperand::Place(MirPlace::local(keys[0].0));
+            let first_bit = MirOperand::Place(MirPlace::local(keys[0].1));
+            let equal_q =
+                self.binary_temp(MirBinOp::Eq, first_q, MirOperand::Place(MirPlace::local(key.0)), boolean, span);
+            let equal_bit = self.binary_temp(
+                MirBinOp::Eq,
+                first_bit,
+                MirOperand::Place(MirPlace::local(key.1)),
+                boolean,
+                span,
+            );
+            let equal = self.binary_temp(MirBinOp::And, equal_q, equal_bit, boolean, span);
+            let ok = self.fresh_block(span);
+            let mismatch = self.fresh_block(span);
+            self.terminate_current(
+                MirTerminatorKind::Branch { condition: equal, then_block: ok, else_block: mismatch },
+                span,
+            );
+            self.switch_to(mismatch);
+            let message = MirOperand::Constant(MirConstant::String(self.context.diagnostics.lockstep_length_mismatch));
+            let numquam = MirType::semantic(self.types.primitive(Primitive::Never));
+            self.append_stmt(MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: None,
+                    call: MirRuntimeCall { intrinsic: MirIntrinsic::Panic, args: vec![message], return_ty: numquam },
+                },
+                span,
+            });
+            self.terminate_current(MirTerminatorKind::Unreachable, span);
+            self.switch_to(ok);
         }
         let coordinate = self.next_local_id();
         self.storage.locals.push(MirLocalDecl {
@@ -1580,9 +1616,7 @@ impl FunctionBuilder<'_> {
         let after = self.fresh_block(span);
         self.terminate_current(MirTerminatorKind::Goto(cond), span);
         let mut check = cond;
-        // Dynamic range lockstep zips to the shortest axis; unlike collection
-        // lockstep, unequal runtime lengths are not a mismatch trap.
-        for (i, (index, bound, stride, kind, ascending, _)) in axes.iter().enumerate() {
+        for (i, (index, bound, stride, kind, ascending, _, _)) in axes.iter().enumerate() {
             let next = if i + 1 == axes.len() {
                 body_id
             } else {
@@ -1624,27 +1658,31 @@ impl FunctionBuilder<'_> {
         self.lower_guarded_loop_body(body, guard_prelude_len, guard, filter)?;
         self.scopes.breakables.pop();
         self.terminate_open_current(MirTerminatorKind::Goto(increment), span);
-        self.switch_to(increment);
-        if !coordinates.is_empty() {
-            let next_coordinate = self.binary_temp(
-                MirBinOp::Add,
-                MirOperand::Place(MirPlace::local(coordinate)),
-                MirOperand::Constant(MirConstant::Int(1)),
-                number,
-                span,
-            );
-            self.assign(MirPlace::local(coordinate), next_coordinate, number, span);
-        }
-        for (i, (index, _, stride, _, _, guard)) in axes.iter().enumerate() {
-            let next = if i + 1 == axes.len() {
-                cond
-            } else {
-                self.fresh_block(span)
-            };
-            self.lower_guarded_range_increment(*index, *stride, guard.as_ref(), next, after, boolean, number, span);
-            if next != cond {
-                self.switch_to(next);
+        if self.range_increment_has_predecessor(increment) {
+            self.switch_to(increment);
+            if !coordinates.is_empty() {
+                let next_coordinate = self.binary_temp(
+                    MirBinOp::Add,
+                    MirOperand::Place(MirPlace::local(coordinate)),
+                    MirOperand::Constant(MirConstant::Int(1)),
+                    number,
+                    span,
+                );
+                self.assign(MirPlace::local(coordinate), next_coordinate, number, span);
             }
+            for (i, (index, _, stride, _, _, guard, _)) in axes.iter().enumerate() {
+                let next = if i + 1 == axes.len() {
+                    cond
+                } else {
+                    self.fresh_block(span)
+                };
+                self.lower_guarded_range_increment(*index, *stride, guard.as_ref(), next, after, boolean, number, span);
+                if next != cond {
+                    self.switch_to(next);
+                }
+            }
+        } else {
+            self.seal_unreachable(increment, span);
         }
         self.switch_to(after);
         Some(MirOperand::Constant(MirConstant::Unit))
@@ -2109,7 +2147,6 @@ struct LockstepRangeAxis {
     start: i64,
     stride: i64,
     authored: bool,
-    implied: bool,
     ascending: bool,
     length: Option<u64>,
 }

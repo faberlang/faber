@@ -117,7 +117,7 @@ pub(super) fn check_lockstep_expr(
         {
             all_tensor_sources = false;
             element_tys.push(bound);
-            lengths.push(range_length(source));
+            lengths.push(range_length_wide(source));
             continue;
         }
         let dispatch_ty = checker
@@ -181,7 +181,7 @@ pub(super) fn check_lockstep_expr(
             }
         };
         element_tys.push(element);
-        lengths.push(length);
+        lengths.push(length.map(u128::from));
     }
 
     // Only tensor terms participate in shape comparison, even when the head
@@ -212,33 +212,10 @@ pub(super) fn check_lockstep_expr(
         }
     }
 
-    // A provably empty implied range makes the whole aligned walk a no-op, so
-    // unequal lengths never reach a member count worth refusing. Only an
-    // all-range head lowers that no-op; mixed carriers keep their length law.
-    let empty_implied = sources.iter().all(|source| match &source.kind {
-        HirExpressionKind::Range {
-            start, end, step, ..
-        } => {
-            super::integer_range::const_int_value(start).is_some()
-                && super::integer_range::const_int_value(end).is_some()
-                && step
-                    .as_deref()
-                    .is_none_or(|step| super::integer_range::const_int_value(step).is_some())
-        }
-        _ => false,
-    }) && sources.iter().any(|source| {
-        matches!(
-            source.kind,
-            HirExpressionKind::Range {
-                implied_start: true,
-                ..
-            }
-        ) && range_length(source) == Some(0)
-    });
     // Known mismatches are rejected; unknown implied-zero lengths require a runtime guard.
     // A mismatch among exact witnesses is more informative than an unrelated
     // unknown source length, so report it once and do not add `unproven` too.
-    if all_length_sources && sources.len() > 1 && !tensor_shapes_proven && !empty_implied {
+    if all_length_sources && sources.len() > 1 && !tensor_shapes_proven {
         let expected_length = lengths.iter().flatten().copied().next();
         if let Some(expected) = expected_length
             && let Some(actual) = lengths.iter().flatten().find(|actual| **actual != expected)
@@ -349,6 +326,10 @@ pub(super) fn check_range_lockstep_lengths(
 
 /// Exact count for a literal interval, without assuming dynamic steps are valid.
 pub(super) fn range_length(source: &HirExpression) -> Option<u64> {
+    u64::try_from(range_length_wide(source)?).ok()
+}
+
+fn range_length_wide(source: &HirExpression) -> Option<u128> {
     let HirExpressionKind::Range {
         start,
         end,
@@ -365,7 +346,7 @@ pub(super) fn range_length(source: &HirExpression) -> Option<u64> {
         Some(step) => super::integer_range::const_int_value(step)?,
         None => 1,
     };
-    literal_range_length(
+    literal_range_length_wide(
         start,
         end,
         step,
@@ -374,13 +355,13 @@ pub(super) fn range_length(source: &HirExpression) -> Option<u64> {
     )
 }
 
-fn literal_range_length(
+fn literal_range_length_wide(
     start: i128,
     end: i128,
     step: i128,
     inclusive: bool,
     implied_start: bool,
-) -> Option<u64> {
+) -> Option<u128> {
     if step <= 0 {
         return None;
     }
@@ -397,7 +378,7 @@ fn literal_range_length(
         let quotient = distance / step;
         quotient.checked_add(u128::from(distance % step != 0))?
     };
-    u64::try_from(count).ok()
+    Some(count)
 }
 
 /// Exact length evidence for a list source, including immutable local snapshots.
