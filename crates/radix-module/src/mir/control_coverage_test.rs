@@ -480,48 +480,116 @@ main {}
         dump_program(lowered.validated.program()),
         "shape folding must leave this kernel unchanged"
     );
-    // Pin the full data flow, including which successor reads and which supplies
-    // the fallback. The snapshots checked here must also form the read index.
+    // Capture identifiers rather than pinning allocation or type-table numbering.
+    // Repeated captures require the checked snapshots to feed the guarded read.
+    let pattern = r"    %?rem = _?lane % const int 3: ty#?lane_ty
+    %?div = _?lane / const int 3: ty#?lane_ty
+    _?i = %?div: ty#?local_ty
+    _?j = %?rem: ty#?local_ty
+    _?value = _?src[_?lane]: ty#?float_ty
+    %?out_mul = _?i * const int 3: ty#?index_ty
+    %?out_index = %?out_mul + _?j: ty#?index_ty
+    %?i_plus = _?i + const int 1: ty#?index_ty
+    %?i_snap = %?i_plus: ty#?index_ty
+    %?j_plus = _?j + const int 1: ty#?index_ty
+    %?j_snap = %?j_plus: ty#?index_ty
+    %?i_nonneg = %?i_snap >= const int 0: ty#?bool_ty
+    %?i_upper = %?i_snap < const int 2: ty#?bool_ty
+    %?i_ok = %?i_nonneg and %?i_upper: ty#?bool_ty
+    %?j_nonneg = %?j_snap >= const int 0: ty#?bool_ty
+    %?j_upper = %?j_snap < const int 3: ty#?bool_ty
+    %?j_ok = %?j_nonneg and %?j_upper: ty#?bool_ty
+    %?in_range = %?i_ok and %?j_ok: ty#?bool_ty
+    branch %?in_range bb?read bb?default";
+    let mut captures = std::collections::HashMap::new();
+    let params = r"  params:
+    _?src: ty#?src_ty
+    _?out: ty#?out_ty
+    _?lane: ty#?lane_ty";
+    assert!(match_mir_lines(&dump, params, &mut captures), "kernel parameters:\n{dump}");
+    assert!(match_mir_lines(&dump, pattern, &mut captures), "shifted bounds:\n{dump}");
+    let arms = r"  bb?read:
+    %?read_mul = %?i_snap * const int 3: ty#?index_ty
+    %?read_index = %?read_mul + %?j_snap: ty#?index_ty
+    %?result = _?src[%?read_index]: ty#?float_ty
+    goto bb?join
+  bb?default:
+    %?fallback = const float 99.0: ty#?float_ty
+    %?result = %?fallback: ty#?float_ty
+    goto bb?join
+  bb?join:
+    _?out[%?out_index] = %?result: ty#?float_ty";
     assert!(
-        dump.contains(
-            r"    %2 = _2 % const int 3: ty#17
-    %3 = _2 / const int 3: ty#17
-    _3 = %3: ty#1
-    _4 = %2: ty#1
-    _5 = _0[_2]: ty#29
-    %4 = _3 * const int 3: ty#35
-    %5 = %4 + _4: ty#35
-    %6 = _3 + const int 1: ty#35
-    %7 = %6: ty#35
-    %8 = _4 + const int 1: ty#35
-    %9 = %8: ty#35
-    %10 = %7 >= const int 0: ty#3
-    %11 = %7 < const int 2: ty#3
-    %12 = %10 and %11: ty#3
-    %13 = %9 >= const int 0: ty#3
-    %14 = %9 < const int 3: ty#3
-    %15 = %13 and %14: ty#3
-    %16 = %12 and %15: ty#3
-    branch %16 bb4 bb5"
-        ),
-        "shifted snapshots and bounds branch:\n{dump}"
+        match_mir_lines(&dump, arms, &mut captures),
+        "guarded read and fallback:\n{dump}"
     );
-    assert!(
-        dump.contains(
-            r"  bb4:
-    %18 = %7 * const int 3: ty#35
-    %19 = %18 + %9: ty#35
-    %17 = _0[%19]: ty#29
-    goto bb6
-  bb5:
-    %20 = const float 99.0: ty#29
-    %17 = %20: ty#29
-    goto bb6
-  bb6:
-    _1[%5] = %17: ty#29"
-        ),
-        "guarded row-major read and fallback join:\n{dump}"
+    // Demonstrate that the captured relationships, not just the opcode sequence,
+    // reject a read using the wrong axis and a branch with swapped successors.
+    let wrong_axis = dump.replace(
+        &format!("%{} + %{}:", captures["read_mul"], captures["j_snap"]),
+        &format!("%{} + %{}:", captures["read_mul"], captures["i_snap"]),
     );
+    assert_ne!(wrong_axis, dump);
+    assert!(!match_mir_lines(&wrong_axis, arms, &mut captures.clone()));
+    let swapped = dump.replace(
+        &format!(
+            "branch %{} bb{} bb{}",
+            captures["in_range"], captures["read"], captures["default"]
+        ),
+        &format!(
+            "branch %{} bb{} bb{}",
+            captures["in_range"], captures["default"], captures["read"]
+        ),
+    );
+    assert_ne!(swapped, dump);
+    let mut swapped_captures = std::collections::HashMap::new();
+    assert!(match_mir_lines(&swapped, params, &mut swapped_captures));
+    assert!(match_mir_lines(&swapped, pattern, &mut swapped_captures));
+    assert!(!match_mir_lines(&swapped, arms, &mut swapped_captures));
+}
+
+// `?name` captures a decimal MIR identifier; repeated names must agree.
+fn match_mir_lines<'a>(
+    dump: &'a str,
+    pattern: &str,
+    captures: &mut std::collections::HashMap<String, &'a str>,
+) -> bool {
+    let lines: Vec<_> = dump.lines().collect();
+    let expected: Vec<_> = pattern.lines().collect();
+    for window in lines.windows(expected.len()) {
+        let mut candidate = captures.clone();
+        let matched = window.iter().zip(&expected).all(|(line, pattern)| {
+            let (mut actual, mut spec) = (*line, *pattern);
+            while let Some((literal, rest)) = spec.split_once('?') {
+                let Some(tail) = actual.strip_prefix(literal) else {
+                    return false;
+                };
+                let name_len = rest
+                    .bytes()
+                    .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                    .count();
+                let number_len = tail.bytes().take_while(u8::is_ascii_digit).count();
+                if name_len == 0 || number_len == 0 {
+                    return false;
+                }
+                let (name, rest) = rest.split_at(name_len);
+                let (number, tail) = tail.split_at(number_len);
+                if let Some(previous) = candidate.insert(name.to_owned(), number) {
+                    if previous != number {
+                        return false;
+                    }
+                }
+                actual = tail;
+                spec = rest;
+            }
+            actual == spec
+        });
+        if matched {
+            *captures = candidate;
+            return true;
+        }
+    }
+    false
 }
 
 #[test]
