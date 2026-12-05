@@ -8,7 +8,7 @@ use crate::lower::{
     Value, packed_tensor_kind_code, rep_of, resolve, tensor_kind_code, tensor_store_kind_code,
     types,
 };
-use radix_mir::MirShapedCompare;
+use radix_mir::{MirConstant, MirShapedCompare};
 use radix_types::shaped_compare::{ShapedCompareBroadcast, ShapedCompareOp, ShapedFamily};
 
 use super::scalar::is_unsigned_int_type;
@@ -78,16 +78,20 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("tensor row receiver"));
         };
         let receiver_ty = self.operand_type(receiver)?;
-        // Gather copies cells without interpreting them, on any axis; the arithmetic row
-        // operations (including scatter's policies) do not.
-        if !matches!(
+        // Gather and overwrite scatter copy cells without interpreting them; arithmetic
+        // scatter policies and the other row operations still require numeric support.
+        let copies_cells = matches!(
             op,
             MirCollectionOp::TensorGather | MirCollectionOp::TensorIndexedGather
-        ) && matches!(
-            resolve(self.state.input.types, receiver_ty.semantic_id()),
-            Type::Tensor(element, _)
-                if matches!(resolve(self.state.input.types, *element), Type::Complex(_))
-        ) {
+        ) || (op == MirCollectionOp::TensorIndexedScatter
+            && matches!(args.get(4), Some(MirOperand::Constant(MirConstant::Int(0)))));
+        if !copies_cells
+            && matches!(
+                resolve(self.state.input.types, receiver_ty.semantic_id()),
+                Type::Tensor(element, _)
+                    if matches!(resolve(self.state.input.types, *element), Type::Complex(_))
+            )
+        {
             return Err(crate::lower::decline_not_yet!(
                 "complex_tensor_row_operation",
                 "complex tensor row operation"
