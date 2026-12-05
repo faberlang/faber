@@ -91,3 +91,47 @@ fn build_and_emit_refuse_the_runner_by_name() {
         );
     }
 }
+
+/// Compiled host runners must preserve the leaf-gate reason and report it once.
+#[cfg(any(feature = "hir-python", feature = "hir-c"))]
+fn run_unsupported_stdio_leaf(target: &str) -> Outcome {
+    let dir = tempfile::tempdir().expect("scratch");
+    let source = write(
+        dir.path(),
+        "leaf",
+        "import from \"norma:console\"\nimport from \"norma:text\"\n\nmain {\n    console.print(text.join([\"a\", \"b\"], \",\"))\n}\n",
+    );
+    outcome(faber().args(["run", "--target", target]).arg(source))
+}
+
+#[cfg(feature = "hir-python")]
+#[test]
+fn python_run_reports_leaf_failure_once() {
+    let result = run_unsupported_stdio_leaf("python");
+    assert_ne!(result.status, Some(0), "{}", result.stderr);
+    assert_eq!(
+        result.stderr.matches("error[E1741]").count(),
+        1,
+        "{}",
+        result.stderr
+    );
+    assert!(result.stderr.contains("stdio leaf"), "{}", result.stderr);
+    assert!(
+        result.stderr.contains("consolum:hauri"),
+        "{}",
+        result.stderr
+    );
+}
+
+#[cfg(feature = "hir-c")]
+#[test]
+fn c_run_reports_leaf_failure_reason() {
+    let result = run_unsupported_stdio_leaf("c");
+    assert_ne!(result.status, Some(0), "{}", result.stderr);
+    assert!(result.stderr.contains("stdio leaf"), "{}", result.stderr);
+    assert!(
+        result.stderr.contains("consolum:hauri"),
+        "{}",
+        result.stderr
+    );
+}

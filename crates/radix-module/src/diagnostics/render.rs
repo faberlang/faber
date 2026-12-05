@@ -9,10 +9,10 @@
 //! facts, warning policy, or locale choice. These are display formats, not a diagnostic wire codec.
 //!
 //! Without a pack, most coded diagnostics show compact code/issue identities rather than prose.
-//! Uncoded and codegen diagnostics, plus issue-less `PKG001`, retain message/help text. An explicit
+//! Uncoded and codegen diagnostics, plus package envelopes, retain message/help text. An explicit
 //! pack can supply localized text; malformed templates fail, while missing argument values fall
-//! back to base prose with a visible note. Package catch-all diagnostics use a pack only for an
-//! existing issue row. Catalog ownership and phase conversion live in the neighbouring modules.
+//! back to base prose with a visible note. Package catch-all diagnostics retain their specific
+//! base prose. Catalog ownership and phase conversion live in the neighbouring modules.
 //!
 //! Plain/expanded snippets escape controls and are isolated when stderr is a terminal;
 //! redirected text stays copyable. Ariadne reads raw source and its final report is sanitized,
@@ -55,7 +55,7 @@ pub fn render_diagnostics(diagnostics: &[Diagnostic], sources: &[(String, String
 /// Source lookup and span requirements match `render_diagnostics`; the pack affects text only,
 /// not how source is parsed. Missing template rows use the pack-less compact/prose policy, not
 /// an unconditional message fallback. A missing issue row may carry a pack-generated note;
-/// `PKG001` bypasses pack rendering unless its specific issue row exists.
+/// `PKG001` bypasses pack rendering.
 ///
 /// Reports are printed in input order; an empty batch succeeds silently. Earlier reports are
 /// already printed if rendering a later diagnostic fails. Internal ariadne write errors are
@@ -395,7 +395,7 @@ impl SanitizedDiagnosticText {
 ///
 /// `None` means omit both message and help. Missing placeholder values become a visible note
 /// on base prose; malformed template syntax propagates as an error. The `PKG001` catch-all and
-/// uncatalogued `CODEGEN001` backend envelope use pack text only for a matching issue row.
+/// uncatalogued `CODEGEN001` backend envelope retain base prose.
 fn diagnostic_display_text(
     diag: &Diagnostic,
     pack: Option<&LocalePack>,
@@ -444,15 +444,10 @@ fn diagnostic_display_text(
         }
     }
 
-    // Issue-less package failures have no structured issue to display, so their ad-hoc prose
-    // must survive. Structured package failures stay compact without a matching issue row:
-    // raw filesystem prose must not displace their stable identity. A span-bearing package
-    // refusal already identifies a source site, so its prose (for example the invalid-MIR
-    // reason in a failing module) must reach the report instead of leaving an empty block.
-    // Codegen envelope diagnostics retain their backend detail message.
+    // Package and codegen envelopes carry their specific failure in the base prose.
     if effective_code.is_none()
         || (diag.phase == DiagnosticPhase::Codegen && (!is_flat || is_codegen_envelope))
-        || (is_pkg_envelope && (diag.issue().is_none() || diag.span.is_some()))
+        || is_pkg_envelope
     {
         return Ok(Some(DiagnosticDisplayText {
             message: diag.message.clone(),

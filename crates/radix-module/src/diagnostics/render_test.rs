@@ -90,8 +90,7 @@ fn plain_render_omits_issue_suffix_from_flat_code_label() {
     assert_eq!(render_plain(&diagnostic), "error[E0510]: input.fab:5");
 }
 
-/// Package envelope (`E0470`) with no unregistered sub-issue renders its ad-hoc prose;
-/// an issue-bearing package envelope stays compact so raw IO prose never leaks.
+/// Package envelopes retain their specific failure prose.
 #[test]
 fn plain_render_shows_message_for_issueless_package_envelope() {
     let diagnostic = Diagnostic::from_id_bridged_with_message(
@@ -107,7 +106,7 @@ fn plain_render_shows_message_for_issueless_package_envelope() {
 }
 
 #[test]
-fn plain_render_keeps_compact_header_for_package_envelope_with_issue() {
+fn plain_render_shows_package_envelope_with_issue() {
     let diagnostic = Diagnostic::from_id_bridged_with_message(
         radix_diagnostics::DiagnosticId::PackageBuildFailed,
         "could not encode FHIR package: boom",
@@ -118,7 +117,46 @@ fn plain_render_keeps_compact_header_for_package_envelope_with_issue() {
     let rendered = render_plain(&diagnostic);
 
     assert!(rendered.contains("error[E0470]: foo"), "{rendered}");
-    assert!(!rendered.contains(diagnostic.message.as_str()), "{rendered}");
+    assert!(rendered.contains(diagnostic.message.as_str()), "{rendered}");
+}
+
+#[test]
+fn spanless_structured_package_envelopes_render_in_all_modes() {
+    let pack = LocalePack::from_toml_str(PKG_ROW_PACK).expect("pack");
+    for (id, issue, detail) in [
+        (
+            radix_diagnostics::DiagnosticId::PackageBuildFailed,
+            "go_toolchain_unavailable",
+            "Go toolchain unavailable",
+        ),
+        (
+            radix_diagnostics::DiagnosticId::PackageFeatureNotYet,
+            "leaf_unsupported_on_target_not_yet",
+            "stdio leaf unsupported (route consolum:hauri)",
+        ),
+    ] {
+        let diagnostic = Diagnostic::from_id_bridged_with_message(id, detail)
+            .with_args(vec![DiagnosticArg::new("issue", issue)])
+            .with_help("specific help");
+        let plain = render_plain(&diagnostic);
+        assert!(plain.contains(detail));
+        assert!(plain.contains("specific help"));
+        assert!(
+            render_plain_with_pack(&diagnostic, &pack)
+                .expect("plain")
+                .contains(detail)
+        );
+        let expanded = render_expanded(&diagnostic);
+        assert!(expanded.contains(detail));
+        assert!(expanded.contains("specific help"));
+        assert!(
+            render_expanded_with_pack(&diagnostic, &pack)
+                .expect("expanded")
+                .contains(detail)
+        );
+        let pretty = render_one_text(&diagnostic, &[], Some(&pack)).expect("pretty");
+        assert!(pretty.contains(detail), "{pretty}");
+    }
 }
 
 /// A span-bearing package refusal names a source site, so its own reason must
@@ -351,7 +389,7 @@ fn pack_render_keeps_rowless_and_issueless_package_envelope_unchanged() {
     let rowless = render_plain_with_pack(&rowless, &pack).expect("render");
     let issueless = render_plain_with_pack(&issueless, &pack).expect("render");
 
-    assert_eq!(rowless, "error[E0470]: foo");
+    assert_eq!(rowless, "error[E0470]: foo: prose fallback");
     assert_eq!(issueless, "error[E0470]: foo: prose fallback");
 }
 
