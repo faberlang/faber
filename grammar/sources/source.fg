@@ -1056,13 +1056,16 @@ STREAM_MARKER ::=
 @status capture-pending
 STREAM_LINES ::=
 
-# Whole-line S-expression IR markers and their raw payload up to the next marker or EOF.
+# Whole line `+++ sexp hir`; optional ` sha256:` plus exactly 64 lowercase hex digits.
 @status capture-pending
 SEXP_HIR_MARKER ::=
+# Whole line `+++ sexp mir`; optional ` sha256:` plus exactly 64 lowercase hex digits.
 @status capture-pending
 SEXP_MIR_MARKER ::=
+# Whole line `+++ sexp kir`; optional ` sha256:` plus exactly 64 lowercase hex digits.
 @status capture-pending
 SEXP_KIR_MARKER ::=
+# Raw S-expression IR payload up to the next marker or EOF; must contain non-whitespace text.
 @status capture-pending
 SEXP_IR_LINES ::=
 

@@ -1078,10 +1078,10 @@ driver. `capture-pending` rows intentionally carry no invented token shape.
 | `FABER_TEST_MARKER` | `capture-pending` | driver peels a whole line that is exactly `+++ фабер test` before lexing; `test` is reserved on faber sections beside the reserved stream names stdin/stdout/stderr. The test section is compiled and run only by `фабер test`; a file whose only Faber section is the tests is a test-only file (its first marker line declares what the file is), which nothing imports and `фабер run`/`фабер build` refuse or skip |
 | `STREAM_MARKER` | `capture-pending` | driver peels a whole line `+++ <text|json|jsonl|base64> <stdin|stdout|stderr>` before lexing; a base64 stream ends with ` sha256:<64 lowercase hex>`, the digest of its decoded bytes; other recognized markers include the S-expression IR markers below |
 | `STREAM_LINES` | `capture-pending` | driver; raw lines of a stream section, up to the next marker line or end of file |
-| `SEXP_HIR_MARKER` | `capture-pending` | Whole-line S-expression IR markers and their raw payload up to the next marker or EOF. |
-| `SEXP_MIR_MARKER` | `capture-pending` | — |
-| `SEXP_KIR_MARKER` | `capture-pending` | — |
-| `SEXP_IR_LINES` | `capture-pending` | — |
+| `SEXP_HIR_MARKER` | `capture-pending` | Whole line `+++ sexp hir`; optional ` sha256:` plus exactly 64 lowercase hex digits. |
+| `SEXP_MIR_MARKER` | `capture-pending` | Whole line `+++ sexp mir`; optional ` sha256:` plus exactly 64 lowercase hex digits. |
+| `SEXP_KIR_MARKER` | `capture-pending` | Whole line `+++ sexp kir`; optional ` sha256:` plus exactly 64 lowercase hex digits. |
+| `SEXP_IR_LINES` | `capture-pending` | Raw S-expression IR payload up to the next marker or EOF; must contain non-whitespace text. |
 | `ANNOTATION_NAME` | `capture-pending` | parser; identifier spelling after @, including keyword spellings |
 | `ANNOTATION_FIELD_NAME` | `capture-pending` | parser; identifier spelling in annotation field position |
 | `NON_NEWLINE_TOKEN` | `capture-pending` | parser; one ordinary token other than TokenKind::Newline |
