@@ -307,3 +307,29 @@ fn rejects_await_in_json_values() {
     assert!(result.errors.iter().any(|error| error.diagnostic_id
         == Some(radix_diagnostics::DiagnosticId::JsonUnknownIdentifierValue)));
 }
+
+#[test]
+fn rejects_nested_await_at_literal_field_boundaries() {
+    for source in [
+        "functio f() fiet { sit _ x ← {\"a\": 1, exspecta fut(): 2} }",
+        "functio f() fiet { sit _ x ← Res { a ← 1, exspecta fut() } }",
+        "functio f() fiet { sit _ x ← finge Res { a ← 1, exspecta fut() } }",
+    ] {
+        assert_refused_la(source);
+    }
+    for source in [
+        "fn f() async { let _ x ← {\"a\": 1, await fut(): 2} }",
+        "fn f() async { let _ x ← Res { a ← 1, await fut() } }",
+    ] {
+        assert_refused_en(source);
+    }
+    // Ordinary field names and JSON's existing quoted-key diagnostic survive.
+    let result = parse_program_la("functio f() { sit _ x ← Res { a ← 1, exspecta } }");
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    let result = parse_program_la("functio f() { sit _ x ← {\"a\": 1, ignotus: 2} }");
+    assert!(
+        result.errors.iter().any(
+            |error| error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::JsonQuotedKey)
+        )
+    );
+}

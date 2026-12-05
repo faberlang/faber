@@ -4473,6 +4473,9 @@ impl Parser {
             let mut fields = Vec::new();
             while !self.check(&TokenKind::RBrace) && !self.is_at_end() {
                 let field_start = self.current_span();
+                if let Some(error) = self.nested_await_refusal() {
+                    return Err(error);
+                }
                 let name = self.parse_ident()?;
                 let op = self.expect_field_value_separator()?;
                 let (value, via, recovery) = self.parse_field_init_value(op)?;
@@ -5237,6 +5240,9 @@ impl Parser {
 
         while !self.check(&TokenKind::RBrace) && !self.is_at_end() {
             let start = self.current_span();
+            if let Some(error) = self.nested_await_refusal() {
+                return Err(error);
+            }
 
             // Construction copies use a trailing `ex source`, not a spread
             // field among overrides; keep the retired form's specific error.
@@ -5349,6 +5355,9 @@ impl Parser {
     /// JSON keys must be quoted strings. Bare identifiers are rejected to keep
     /// JSON grammar unambiguous with Faber shorthand.
     fn parse_json_key(&mut self) -> Result<Symbol, ParseError> {
+        if let Some(error) = self.nested_await_refusal() {
+            return Err(error);
+        }
         match self.peek().kind {
             TokenKind::String(sym) => {
                 self.advance();
