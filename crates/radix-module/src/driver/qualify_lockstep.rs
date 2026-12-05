@@ -2,8 +2,8 @@
 //!
 //! Authored `et` clauses can join sources onto a reduction head, and the analyzed HIR keeps
 //! them as `lockstep` entries. Supported tensor heads are desugared before this scan;
-//! remaining heads are refused by name except plain range forms supported by Haskell and
-//! COBOL, the range-led heads C folds, and MIR range walks. Faber re-emission and
+//! remaining heads are refused by name except plain range forms supported by TypeScript,
+//! Haskell and COBOL, the range-led heads C folds, and MIR range walks. Faber re-emission and
 //! the FHIR artifact return before this check. The visitor
 //! reads the module without mutation, loading, or I/O and reports the first offending
 //! reduction in walk order.
@@ -55,6 +55,22 @@ fn range_source(types: &TypeTable, expr: &HirExpression) -> bool {
     cobol_integer_cell(types, *bound)
 }
 
+// Range lockstep cursors and their exact length checks require integer members.
+fn ts_integer_range(types: &TypeTable, expr: &HirExpression) -> bool {
+    let Some(ty) = expr.ty else { return false };
+    let Type::Range(element, _) = types.get(types.peel_access_marker(ty).1) else {
+        return false;
+    };
+    fn integer(types: &TypeTable, ty: TypeId) -> bool {
+        match types.get(types.peel_access_marker(ty).1) {
+            Type::Alias(_, inner) => integer(types, *inner),
+            Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _) => true,
+            _ => false,
+        }
+    }
+    integer(types, *element)
+}
+
 fn single_term(body: &HirBlock) -> bool {
     matches!((body.statements.as_slice(), body.expr.as_deref()), ([], Some(_)))
         || matches!((body.statements.as_slice(), body.expr.as_deref()), ([statement], None) if matches!(statement.kind, HirStatementKind::Return(Some(_))))
@@ -98,6 +114,7 @@ impl HirVisitor for LockstepScan<'_> {
             identity,
             mutable,
             prelude,
+            raw_binding,
             ..
         } = &expr.kind
             && !lockstep.is_empty()
@@ -169,6 +186,33 @@ impl HirVisitor for LockstepScan<'_> {
                         && group.is_none()
                         && !*filum
                         && identity.is_none()
+                        && matches!(
+                            op,
+                            radix_hir::HirReductionOp::Sum
+                                | radix_hir::HirReductionOp::Product
+                                | radix_hir::HirReductionOp::Max
+                                | radix_hir::HirReductionOp::Min
+                                | radix_hir::HirReductionOp::Count
+                                | radix_hir::HirReductionOp::All
+                                | radix_hir::HirReductionOp::Any
+                                | radix_hir::HirReductionOp::First
+                        )
+                }
+                Target::HirTypeScript => {
+                    binding.is_some()
+                        && prelude.is_empty()
+                        && raw_binding.is_none()
+                        && lockstep.iter().all(|joined| joined.raw_binding.is_none())
+                        && range_kinds
+                        && ts_integer_range(self.types, source)
+                        && lockstep
+                            .iter()
+                            .all(|joined| ts_integer_range(self.types, &joined.source))
+                        && coordinates.is_empty()
+                        && walk_coordinates.is_empty()
+                        && group.is_none()
+                        && !*filum
+                        && !*mutable
                         && matches!(
                             op,
                             radix_hir::HirReductionOp::Sum

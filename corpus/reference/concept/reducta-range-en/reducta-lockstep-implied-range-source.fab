@@ -9,9 +9,6 @@ syntax = "reduce via sum exclusive 3 with exclusive 3 let i with j { return i + 
 related = ["reducta", "cum", "itera"]
 locale = "en"
 
-[build]
-target = "clif"
-
 +++ faber
 main {
     print reduce via sum exclusive 3 with exclusive 3 let i with j { return i + j }
