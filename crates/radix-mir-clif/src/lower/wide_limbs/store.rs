@@ -12,9 +12,9 @@ impl FunctionLower<'_, '_> {
     /// without a store site: a null trap suffix, the runtime bounds/policy conversion, and
     /// a trapping `PARSE_STATUS` overflow check with the shared integer-overflow wording.
     ///
-    /// The place must be a whole slot; projected destinations keep their own store path. A
-    /// wide carrier slot receives the `I128` join of the conversion's low half and `WIDE_HI`;
-    /// a narrow slot receives the low half alone. Non-integer and wide destinations decline.
+    /// Projected destinations use a narrow carrier regardless of the base slot's carrier.
+    /// A wide local slot receives the `I128` join of the conversion's low half and `WIDE_HI`;
+    /// other slots receive the low half alone. Non-integer and wide destinations decline.
     pub(in super::super) fn wide_limbs_siteless_narrow_store(
         &mut self,
         destination: &MirPlace,
@@ -64,7 +64,9 @@ impl FunctionLower<'_, '_> {
                 ],
             )?
             .ok_or_else(|| Decline::new("wide to narrow store low"))?;
-        let stored = if self.int_carriers.is_wide_slot(Self::base_slot(destination)) {
+        let stored = if destination.projections.is_empty()
+            && self.int_carriers.is_wide_slot(Self::base_slot(destination))
+        {
             let high = self
                 .call_unrooted(&abi::WIDE_HI, &[])?
                 .ok_or_else(|| Decline::new("wide to narrow store high"))?;

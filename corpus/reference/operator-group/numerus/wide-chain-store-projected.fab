@@ -1,0 +1,41 @@
++++ toml
+embed = true
+term = "numerus"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "genus_decl", "genus_member", "field_decl", "incipit_stmt", "functio_decl", "param_list", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "additive_expr", "multiplicative_expr", "call_expr", "call_suffix", "argument_list", "expression", "literal", "nota_stmt"]
+category = "arithmetic"
+canonical = false
+summary = "A statically fitting wide integer chain stores into a projected field and list cell."
+syntax = "<int> % <int>"
+related = ["numerus", "%", "*"]
+locale = "en"
+
+[case.expect]
+exit = 0
+
++++ faber
+# The remainder is in [0, 40], so both stores fit i64 without a store node.
+# For -5 the floor remainder of -35 by 41 is 6; for 1 it is 7.
+class Box {
+    mut i64 value
+}
+
+fn cells(int i) → void {
+    mut Box box ← Box { value = 0 }
+    mut list<i64> values ← [0]
+    box.value ← (i * 7) % 41 - 20
+    values[0] ← (i * 7) % 41 - 20
+    print box.value
+    print values[0]
+}
+
+main {
+    cells(-5)
+    cells(1)
+}
+
++++ text stdout
+-14
+-14
+-13
+-13
