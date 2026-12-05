@@ -492,12 +492,10 @@ impl FunctionBuilder<'_> {
             None => None,
         };
         let interval_element = iter.materialized.as_ref().map(|(_, element)| *element);
-        let collection_kind = match &enum_member_array {
-            Some(_) => CollectionIteraKind::Array(iter_ty),
-            None => match interval_element {
-                Some(element) => CollectionIteraKind::Array(element),
-                None => self.classify_collection_itera(iter_ty, iter.mode, iter.coordinates.len()),
-            },
+        let collection_kind = match (&enum_member_array, interval_element) {
+            (Some(_), _) => CollectionIteraKind::Array(iter_ty),
+            (None, Some(element)) => CollectionIteraKind::Array(element),
+            (None, None) => self.classify_collection_itera(iter_ty, iter.mode, iter.coordinates.len()),
         };
         if matches!(&collection_kind, CollectionIteraKind::Unsupported) {
             let is_map = matches!(self.normalized_type(iter_ty), Type::Map(_, _) | Type::Ledger(_, _));
@@ -781,7 +779,7 @@ impl FunctionBuilder<'_> {
             // Stacks reverse the source index, not the zero-based visit counter.
             let from_end = self.binary_temp(
                 MirBinOp::Sub,
-                length.clone(),
+                length,
                 MirOperand::Place(MirPlace::local(index)),
                 numerus,
                 iter.span,
@@ -796,29 +794,28 @@ impl FunctionBuilder<'_> {
         } else {
             MirOperand::Place(MirPlace::local(index))
         };
-        let value = if let (CollectionIteraKind::MapEntries { key, .. }, Some(map_place)) =
-            (&collection_kind, entries_map.clone())
-        {
-            let mut key_place = iteration_place;
-            key_place
-                .projections
-                .push(MirProjection::Index(source_index));
-            self.lower_map_entry_key_binding(iter, *key, key_place, map_place)
-        } else if matches!(&collection_kind, CollectionIteraKind::Queue(_) | CollectionIteraKind::Stack(_)) {
-            // Opaque queue/stack handles need runtime indexing, not physical projections.
-            self.runtime_call_value(
-                MirIntrinsic::Collection(MirCollectionOp::Index),
-                vec![MirOperand::Place(iteration_place.clone()), source_index],
-                binding_ty,
-                iter.span,
-            )
-        } else if array_de {
-            source_index
-        } else {
-            let mut indexed = iteration_place;
-            indexed.projections.push(MirProjection::Index(source_index));
-            MirOperand::Place(indexed)
-        };
+        let value =
+            if let (CollectionIteraKind::MapEntries { key, .. }, Some(map_place)) = (&collection_kind, entries_map) {
+                let mut key_place = iteration_place;
+                key_place
+                    .projections
+                    .push(MirProjection::Index(source_index));
+                self.lower_map_entry_key_binding(iter, *key, key_place, map_place)
+            } else if matches!(&collection_kind, CollectionIteraKind::Queue(_) | CollectionIteraKind::Stack(_)) {
+                // Opaque queue/stack handles need runtime indexing, not physical projections.
+                self.runtime_call_value(
+                    MirIntrinsic::Collection(MirCollectionOp::Index),
+                    vec![MirOperand::Place(iteration_place.clone()), source_index],
+                    binding_ty,
+                    iter.span,
+                )
+            } else if array_de {
+                source_index
+            } else {
+                let mut indexed = iteration_place;
+                indexed.projections.push(MirProjection::Index(source_index));
+                MirOperand::Place(indexed)
+            };
         self.assign(MirPlace::local(binding), value, binding_ty, iter.span);
         self.scopes.breakables.push(BreakableContext {
             perge_target: Some(increment_id),

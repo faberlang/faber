@@ -572,22 +572,9 @@ fn resolve_lift_extent(
 fn generic_arg_span(arg: &GenericArgExpr) -> radix_lexer::Span {
     match arg {
         GenericArgExpr::Type(ty) => ty.span,
-        GenericArgExpr::Size(ShapeExpr::Infer | ShapeExpr::Literal(_)) => {
-            radix_lexer::Span::default()
-        }
-        GenericArgExpr::Size(ShapeExpr::Range(range)) | GenericArgExpr::Range(range) => range.span,
-        GenericArgExpr::Size(ShapeExpr::Var(ident)) | GenericArgExpr::Name(ident) => ident.span,
-        GenericArgExpr::Size(ShapeExpr::Lift(extent)) => lift_extent_span(extent),
-        GenericArgExpr::Size(
-            ShapeExpr::Add(value, _)
-            | ShapeExpr::Subtract(value, _)
-            | ShapeExpr::AddExpr(value, _)
-            | ShapeExpr::SubtractExpr(value, _)
-            | ShapeExpr::Divide(value, _),
-        ) => generic_figura_span(value),
-        GenericArgExpr::Size(ShapeExpr::Tuple(dims)) => {
-            dims.first().map(generic_figura_span).unwrap_or_default()
-        }
+        GenericArgExpr::Size(figura) => generic_figura_span(figura),
+        GenericArgExpr::Range(range) => range.span,
+        GenericArgExpr::Name(ident) => ident.span,
         GenericArgExpr::Policy { span, .. } => *span,
         GenericArgExpr::PolicyInfer { span } => *span,
     }
