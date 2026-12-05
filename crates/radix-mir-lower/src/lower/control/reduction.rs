@@ -14,6 +14,7 @@ use super::{
 /// Issue id for a joined reduction head the MIR range walk cannot align.
 const REDUCTA_LOCKSTEP_UNSUPPORTED: &str = "reducta_lockstep_unsupported";
 const REDUCTION_RANK_ZERO_UNSUPPORTED: &str = "reducta_rank_zero_not_lowered";
+const REDUCTION_BLOCK_CLOSED_UNSUPPORTED: &str = "reduction_walk_body_block_closed";
 
 /// Return the source axis named by a grouped arg-extremum's scalar result.
 ///
@@ -58,6 +59,26 @@ pub(in crate::lower) struct ReductionExpr<'a> {
     pub identity: Option<&'a HirExpression>,
     pub conversion: Option<(&'a [HirStatement], Option<&'a (DefId, Symbol)>)>,
     pub expr: &'a HirExpression,
+}
+
+/// A staged frame either publishes all of its state or returns it for diagnostics only.
+/// A sealed frontier alone is not evidence of divergence: partial CFG can seal it too.
+enum ReductionOutcome<T> {
+    Value(T),
+    Diverged(T),
+    Abort(T),
+}
+
+fn finish_reduction_frame<T>(staged: T, has_value: bool, new_errors: bool, diverged: bool) -> ReductionOutcome<T> {
+    if new_errors {
+        ReductionOutcome::Abort(staged)
+    } else if has_value {
+        ReductionOutcome::Value(staged)
+    } else if diverged {
+        ReductionOutcome::Diverged(staged)
+    } else {
+        ReductionOutcome::Abort(staged)
+    }
 }
 
 enum ReductionRoute {
@@ -151,7 +172,97 @@ struct TensorReductionResult<'a> {
     span: Span,
 }
 
-impl FunctionBuilder<'_> {
+impl<'a> FunctionBuilder<'a> {
+    /// Copy the complete function-local construction state. Deferred queues are replaced
+    /// before lowering because the context's queue handles are shared across builders.
+    fn reduction_snapshot(&self) -> Self {
+        Self {
+            carried_hir_ids: self.carried_hir_ids.clone(),
+            carried_seeds: self.carried_seeds.clone(),
+            awaited_operand: self.awaited_operand,
+            types: self.types,
+            context: self.context.clone(),
+            bindings: self.bindings.clone(),
+            temps: self.temps.clone(),
+            blocks: self.blocks.clone(),
+            errors: self.errors.clone(),
+            storage: self.storage.clone(),
+            signature: self.signature.clone(),
+            scopes: self.scopes.clone(),
+            device: self.device.clone(),
+            closures: self.closures.clone(),
+            synthetics: self.synthetics.clone(),
+            aux: self.aux.clone(),
+        }
+    }
+
+    /// An outward edge is not sufficient if another newly created, reachable branch is
+    /// unfinished. Original blocks other than the entry belong to the enclosing context.
+    fn reduction_outward_terminator(&self, enclosing: &Self) -> bool {
+        let Some(entry) = enclosing.storage.frontier.current() else {
+            return false;
+        };
+        let Some(last) = self.storage.frontier.last_terminated() else {
+            return false;
+        };
+        let block = &self.blocks[last.0 as usize];
+        let Some(terminator) = &block.terminator else {
+            return false;
+        };
+        let outward = match &terminator.kind {
+            MirTerminatorKind::Return(_) | MirTerminatorKind::ReturnError(_) => true,
+            MirTerminatorKind::Goto(target) => {
+                enclosing
+                    .scopes
+                    .breakables
+                    .iter()
+                    .any(|scope| scope.perge_target == Some(*target) || scope.rumpe_target == *target)
+                    || enclosing
+                        .scopes
+                        .handlers
+                        .iter()
+                        .any(|scope| scope.error_block == *target)
+                    || enclosing
+                        .scopes
+                        .traps
+                        .iter()
+                        .any(|scope| scope.join_block == *target)
+            }
+            MirTerminatorKind::Unreachable => block.statements.iter().any(|statement| {
+                matches!(
+                    &statement.kind,
+                    MirStatementKind::RuntimeCall { call, .. } if call.intrinsic == MirIntrinsic::Abort
+                )
+            }),
+            MirTerminatorKind::ReturnThread
+            | MirTerminatorKind::TryCall { .. }
+            | MirTerminatorKind::Branch { .. }
+            | MirTerminatorKind::Switch { .. } => false,
+        };
+        if !outward {
+            return false;
+        }
+        let mut pending = vec![entry];
+        let mut seen = vec![false; self.blocks.len()];
+        while let Some(id) = pending.pop() {
+            let index = id.0 as usize;
+            if index >= self.blocks.len() {
+                return false;
+            }
+            if std::mem::replace(&mut seen[index], true) {
+                continue;
+            }
+            if id != entry && index < enclosing.blocks.len() {
+                continue;
+            }
+            let Some(terminator) = &self.blocks[index].terminator else {
+                return false;
+            };
+            pending.extend(radix_mir::visit::terminator_successors(&terminator.kind));
+        }
+        true
+    }
+
     /// Lower a typed tensor/matrix reduction, choosing sequential or `filum` form.
     ///
     /// Absent `body` folds source elements; a body yields terms through valued
@@ -168,8 +279,74 @@ impl FunctionBuilder<'_> {
     /// # Errors
     /// Unsupported source/rank/device placement records errors. Missing metadata,
     /// unsupported result shapes, or failed nested lowering can return `None`.
-    /// Bindings and fold state are restored even when nested lowering returns `None`.
+    /// Diagnosed failures and silent failures without a closed outward CFG discard staged state.
+    /// Intentional divergence commits its terminating control flow. Bindings and fold state are
+    /// restored even when nested lowering returns `None`.
+    /// A walk whose block closes mid-body (control leaving through an enclosing
+    /// `perge`/`redde` edge) refuses by `reduction_walk_body_block_closed` so a
+    /// half-emitted loop body is always discarded with the lowering errors.
     pub(in crate::lower) fn lower_reduction_expr(&mut self, reduction: ReductionExpr<'_>) -> Option<MirOperand> {
+        self.with_reduction_transaction(reduction.expr.span, |staged| staged.lower_reduction_expr_staged(reduction))
+    }
+
+    fn with_reduction_transaction<T>(&mut self, span: Span, lower: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
+        // Nested lowering may change existing blocks, scopes, and auxiliary tables, not just
+        // append storage. Stage the entire builder and publish only a completed reduction.
+        // Deferred-policy queues are shared across builders, so stage those separately too.
+        let mut staged = self.reduction_snapshot();
+        let queues = self.context.tensor_edges.clone();
+        staged.context.tensor_edges.pending_limes = Default::default();
+        staged.context.tensor_edges.pending_sort_directions = Default::default();
+        staged.context.tensor_edges.pending_tensor_policies = Default::default();
+        let error_count = self.errors.len();
+        let was_open = self.storage.frontier.current().is_some();
+        let result = lower(&mut staged);
+        let new_errors = staged.errors.len() != error_count;
+        let diverged =
+            was_open && staged.storage.frontier.current().is_none() && staged.reduction_outward_terminator(self);
+        let mut staged = match finish_reduction_frame(staged, result.is_some(), new_errors, diverged) {
+            ReductionOutcome::Value(staged) | ReductionOutcome::Diverged(staged) => staged,
+            ReductionOutcome::Abort(mut staged) => {
+                if staged.errors.len() == error_count {
+                    self.errors
+                        .push(MirError::validation(span, "reduction lowering failed without a diagnostic"));
+                } else {
+                    self.errors.extend(staged.errors.drain(error_count..));
+                }
+                return None;
+            }
+        };
+        // Take all locks before publishing any queue entries or builder state.
+        let staged_queues = staged.context.tensor_edges.clone();
+        let (
+            Ok(mut limes),
+            Ok(mut sorts),
+            Ok(mut policies),
+            Ok(mut new_limes),
+            Ok(mut new_sorts),
+            Ok(mut new_policies),
+        ) = (
+            queues.pending_limes.lock(),
+            queues.pending_sort_directions.lock(),
+            queues.pending_tensor_policies.lock(),
+            staged_queues.pending_limes.lock(),
+            staged_queues.pending_sort_directions.lock(),
+            staged_queues.pending_tensor_policies.lock(),
+        )
+        else {
+            self.errors
+                .push(MirError::validation(span, "reduction deferred policy queue was poisoned"));
+            return None;
+        };
+        limes.extend(new_limes.drain(..));
+        sorts.extend(new_sorts.drain(..));
+        policies.extend(new_policies.drain(..));
+        staged.context.tensor_edges = queues.clone();
+        *self = staged;
+        result
+    }
+
+    fn lower_reduction_expr_staged(&mut self, reduction: ReductionExpr<'_>) -> Option<MirOperand> {
         let ReductionExpr {
             op,
             source,
@@ -1074,6 +1251,8 @@ impl FunctionBuilder<'_> {
                 };
                 let value = self.lower_expr_value(&extra.source)?;
                 if !self.current_is_open() {
+                    self.errors
+                        .push(MirError::not_yet(extra.source.span, REDUCTION_BLOCK_CLOSED_UNSUPPORTED));
                     return None;
                 }
                 // Capture even a place operand: later source evaluation may rebind it.
@@ -1663,12 +1842,16 @@ impl FunctionBuilder<'_> {
             // The binder-conversion prelude runs once per iteration, after the raw
             // element lands in its local and before the filter reads the converted
             // binder: each statement initializes one local, and the last local is the
-            // authored binder the filter and term see.
+            // authored binder the filter and term see. A prelude that closed the block
+            // (control left through an enclosing `perge`/`redde` edge) refuses by name:
+            // the half-emitted loop body must never be consumed without an error.
             if let Some(prelude) = prelude {
                 for stmt in prelude {
                     self.visit_stmt(stmt);
                 }
                 if !self.current_is_open() {
+                    self.errors
+                        .push(MirError::not_yet(span, REDUCTION_BLOCK_CLOSED_UNSUPPORTED));
                     return None;
                 }
             }
@@ -2029,3 +2212,7 @@ impl FunctionBuilder<'_> {
 #[cfg(test)]
 #[path = "reduction_test.rs"]
 mod reduction_test;
+
+#[cfg(test)]
+#[path = "reduction_proof_test.rs"]
+mod reduction_proof_test;

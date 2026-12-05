@@ -3198,6 +3198,7 @@ pub struct LocalBinding {
 ///
 /// A missing terminator means unfinished construction; extraction supplies `Unreachable`. Only
 /// validation of the completed program establishes well-formedness.
+#[derive(Clone)]
 pub struct OpenBlock {
     id: MirBlockId,
     /// Ordered effects and assignments; append only while the block is open. Direct mutation
@@ -3595,6 +3596,7 @@ impl HirVisitor for TopLevelConstCollector<'_> {
 /// One record tensor element an assignment target reaches through: the receiver and coordinate list
 /// it was read with, and the decoded copy the target's field store mutates (see
 /// `ControlScopeState::writebacks`).
+#[derive(Clone)]
 pub(crate) struct ElementWriteback {
     receiver: MirOperand,
     index: MirOperand,
