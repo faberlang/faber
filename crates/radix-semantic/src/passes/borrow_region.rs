@@ -1052,18 +1052,20 @@ impl<'a> EventCollector<'a> {
             .ty
             .filter(|ty| self.types.is_bounded_buffer(*ty))
             .and_then(|ty| {
-                let (root, _) = root_place(init)?;
-                let inherited = self.bounded_view_roots.get(&root);
-                if self.types.is_ref_view(ty)
-                    || (!local.mutable
-                        && inherited.is_some()
-                        && self.types.peel_access_marker(ty).0.is_none())
-                {
-                    Some(
-                        inherited
-                            .cloned()
-                            .unwrap_or_else(|| FxHashSet::from_iter([root])),
-                    )
+                let places = bounded_ref_places(init)?;
+                let is_ref = self.types.is_ref_view(ty);
+                let mut roots = FxHashSet::default();
+                for (root, _) in places {
+                    if let Some(inherited) = self.bounded_view_roots.get(&root) {
+                        roots.extend(inherited.iter().copied());
+                    } else if is_ref {
+                        roots.insert(root);
+                    } else {
+                        return None;
+                    }
+                }
+                if is_ref || (!local.mutable && self.types.peel_access_marker(ty).0.is_none()) {
+                    Some(roots)
                 } else {
                     None
                 }
@@ -1173,7 +1175,7 @@ impl<'a> EventCollector<'a> {
         value: &HirExpression,
         node: Option<CfgNodeId>,
     ) {
-        let Some(source_place) = root_place(value) else {
+        let Some(places) = bounded_ref_places(value) else {
             return;
         };
         let Some(start) = node else {
@@ -1185,10 +1187,19 @@ impl<'a> EventCollector<'a> {
             }
             return;
         };
-        let inherited = self.bounded_view_roots.get(&source_place.0).cloned();
-        let roots = inherited.unwrap_or_else(|| FxHashSet::from_iter([source_place.0]));
-        let direct_bounded_source =
-            (roots.len() == 1 && roots.contains(&source_place.0)).then_some(source_place);
+        let mut roots = FxHashSet::default();
+        let mut sources = Vec::new();
+        for (root, path) in places {
+            if let Some(inherited) = self.bounded_view_roots.get(&root) {
+                for &source in inherited {
+                    roots.insert(source);
+                    sources.push((source, Vec::new()));
+                }
+            } else {
+                roots.insert(root);
+                sources.push((root, path));
+            }
+        }
         if self.control_depth == 0 {
             self.bounded_view_roots.insert(borrower, roots.clone());
         } else {
@@ -1197,14 +1208,8 @@ impl<'a> EventCollector<'a> {
                 .or_default()
                 .extend(roots.iter().copied());
         }
-        let sources: Vec<(DefId, Vec<radix_lexer::Symbol>)> =
-            if let Some(source) = direct_bounded_source {
-                vec![source]
-            } else {
-                let mut sorted: Vec<DefId> = roots.into_iter().collect();
-                sorted.sort_unstable_by_key(|def_id| def_id.0);
-                sorted.into_iter().map(|root| (root, Vec::new())).collect()
-            };
+        sources.sort_unstable_by_key(|(source, _)| source.0);
+        sources.dedup();
         self.repointed_borrowers.insert(borrower);
         for (source, source_path) in sources {
             self.borrows.push(BorrowCandidate {
@@ -1252,18 +1257,20 @@ impl HirVisitor for BoundedViewTransferCollector<'_> {
         if let HirStatementKind::Local(local) = &statement.kind
             && let Some(init) = &local.init
             && let Some(ty) = local.ty.filter(|ty| self.types.is_bounded_buffer(*ty))
-            && let Some((source, source_path)) = root_place(init)
+            && let Some(places) = bounded_ref_places(init)
         {
             let explicit_ref = self.types.is_ref_view(ty);
             let unmarked_immutable =
                 !local.mutable && self.types.peel_access_marker(ty).0.is_none();
             if explicit_ref || unmarked_immutable {
-                self.transfers.push(BoundedViewTransfer {
-                    dest: local.def_id,
-                    source,
-                    source_path,
-                    explicit_ref,
-                });
+                for (source, source_path) in places {
+                    self.transfers.push(BoundedViewTransfer {
+                        dest: local.def_id,
+                        source,
+                        source_path,
+                        explicit_ref,
+                    });
+                }
             }
         }
         walk_stmt(self, statement);
@@ -1281,14 +1288,16 @@ impl HirVisitor for BoundedViewTransferCollector<'_> {
             && target
                 .ty
                 .is_some_and(|ty| self.types.is_ref_view(ty) && self.types.is_bounded_buffer(ty))
-            && let Some((source, source_path)) = root_place(value)
+            && let Some(places) = bounded_ref_places(value)
         {
-            self.transfers.push(BoundedViewTransfer {
-                dest: *dest,
-                source,
-                source_path,
-                explicit_ref: true,
-            });
+            for (source, source_path) in places {
+                self.transfers.push(BoundedViewTransfer {
+                    dest: *dest,
+                    source,
+                    source_path,
+                    explicit_ref: true,
+                });
+            }
         }
         walk_expr(self, expression);
     }
@@ -1608,6 +1617,41 @@ fn strict_place_key(expression: &HirExpression) -> Option<(DefId, Vec<radix_lexe
             Some((root, path))
         }
         HirExpressionKind::Ref(_, object) => strict_place_key(object),
+        _ => None,
+    }
+}
+
+/// Named places selected by a bounded ref expression; conditions are not sources.
+pub(super) fn bounded_ref_places(
+    expression: &HirExpression,
+) -> Option<Vec<(DefId, Vec<radix_lexer::Symbol>)>> {
+    if let Some(place) = root_place(expression) {
+        return Some(vec![place]);
+    }
+    match &expression.kind {
+        HirExpressionKind::Block(block) if block.statements.is_empty() => {
+            bounded_ref_places(block.expr.as_deref()?)
+        }
+        HirExpressionKind::If {
+            then_block,
+            then_catch: None,
+            else_block: Some(other),
+            ..
+        } => {
+            if !then_block.statements.is_empty() || !other.statements.is_empty() {
+                return None;
+            }
+            let mut places = bounded_ref_places(then_block.expr.as_deref()?)?;
+            places.extend(bounded_ref_places(other.expr.as_deref()?)?);
+            Some(places)
+        }
+        HirExpressionKind::Match { arms, .. } if !arms.is_empty() => {
+            let mut places = Vec::new();
+            for arm in arms {
+                places.extend(bounded_ref_places(&arm.body)?);
+            }
+            Some(places)
+        }
         _ => None,
     }
 }

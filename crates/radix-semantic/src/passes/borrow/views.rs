@@ -204,6 +204,47 @@ impl BorrowChecker<'_> {
                     })
                 })
                 .or_else(|| self.stored_bounded_view(source)),
+            HirExpressionKind::Block(block) => block
+                .expr
+                .as_deref()
+                .and_then(|value| self.stored_bounded_view(value)),
+            HirExpressionKind::If {
+                then_block,
+                then_catch,
+                else_block,
+                ..
+            } => then_block
+                .expr
+                .as_deref()
+                .and_then(|value| self.stored_bounded_view(value))
+                .or_else(|| {
+                    then_catch.as_ref().and_then(|catch| {
+                        catch
+                            .body
+                            .expr
+                            .as_deref()
+                            .and_then(|value| self.stored_bounded_view(value))
+                    })
+                })
+                .or_else(|| {
+                    else_block.as_ref().and_then(|block| {
+                        block
+                            .expr
+                            .as_deref()
+                            .and_then(|value| self.stored_bounded_view(value))
+                    })
+                }),
+            HirExpressionKind::Match { arms, .. } => arms
+                .iter()
+                .find_map(|arm| self.stored_bounded_view(&arm.body)),
+            HirExpressionKind::CallDefault { body, default, .. } => body
+                .expr
+                .as_deref()
+                .and_then(|value| self.stored_bounded_view(value))
+                .or_else(|| self.stored_bounded_view(default)),
+            HirExpressionKind::Binary(radix_hir::HirBinOp::Coalesce, left, right) => self
+                .stored_bounded_view(left)
+                .or_else(|| self.stored_bounded_view(right)),
             HirExpressionKind::Path(id)
                 if self.body.aliases.bounded_view_roots.contains_key(id) =>
             {

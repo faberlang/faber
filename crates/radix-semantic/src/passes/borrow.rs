@@ -866,7 +866,11 @@ impl<'a> BorrowChecker<'a> {
     fn check_local_init(&mut self, local: &radix_hir::HirLocal, init: &HirExpression) {
         self.check_local_mut_init_origins(local, init);
         let direct_view = matches!(init.kind, HirExpressionKind::Path(_));
-        if !direct_view
+        if (!direct_view
+            && !(local
+                .ty
+                .is_some_and(|ty| self.types.is_ref_view(ty) && self.types.is_bounded_buffer(ty))
+                && super::borrow_region::bounded_ref_places(init).is_some()))
             || (!local.ty.is_some_and(|ty| self.types.is_ref_view(ty))
                 && (local.mutable || local.ty.is_some_and(|ty| self.types.is_mut_or_own_view(ty))))
         {
@@ -899,6 +903,34 @@ impl<'a> BorrowChecker<'a> {
                 self.note_local_mutability_alias(local);
                 return;
             }
+        }
+        if local
+            .ty
+            .is_some_and(|ty| self.types.is_ref_view(ty) && self.types.is_bounded_buffer(ty))
+            && Self::root_def_id(init).is_none()
+            && let Some(places) = super::borrow_region::bounded_ref_places(init)
+        {
+            let mut roots = handroll::FxHashSet::default();
+            for (source, _) in places {
+                if let Some(inherited) = self.body.aliases.bounded_view_roots.get(&source) {
+                    roots.extend(inherited.iter().copied());
+                } else {
+                    roots.insert(source);
+                }
+            }
+            self.body
+                .aliases
+                .bounded_view_roots
+                .insert(local.def_id, roots.clone());
+            self.check_expr(init);
+            let mut sorted: Vec<_> = roots.into_iter().collect();
+            sorted.sort_unstable_by_key(|root| root.0);
+            for root in sorted {
+                self.borrow_shared_with(root, Some(local.def_id), init.span);
+            }
+            self.note_bind_alias(local.def_id, local.ty, init, Rebind::Fresh);
+            self.note_local_mutability_alias(local);
+            return;
         }
         if self.try_region_explicit_ref_init(local, init) {
             return;

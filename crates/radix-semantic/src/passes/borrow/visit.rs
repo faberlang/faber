@@ -464,7 +464,37 @@ impl BorrowChecker<'_> {
     /// `bounded_view_roots` so later return and closure escape checks observe the new roots.
     fn repoint_bounded_ref_view(&mut self, local: DefId, value: &HirExpression, rebind: Rebind) {
         let Some(source) = Self::root_def_id(value) else {
-            self.visit_expr(value);
+            if let Some(places) = super::super::borrow_region::bounded_ref_places(value) {
+                let mut roots = FxHashSet::default();
+                for (source, _) in places {
+                    if let Some(inherited) = self.body.aliases.bounded_view_roots.get(&source) {
+                        roots.extend(inherited.iter().copied());
+                    } else {
+                        roots.insert(source);
+                    }
+                }
+                if self.is_must_rebind(local, rebind) {
+                    self.body
+                        .aliases
+                        .bounded_view_roots
+                        .insert(local, roots.clone());
+                } else {
+                    self.body
+                        .aliases
+                        .bounded_view_roots
+                        .entry(local)
+                        .or_default()
+                        .extend(roots.iter().copied());
+                }
+                self.visit_expr(value);
+                let mut sorted: Vec<_> = roots.into_iter().collect();
+                sorted.sort_unstable_by_key(|root| root.0);
+                for root in sorted {
+                    self.borrow_shared_with(root, Some(local), value.span);
+                }
+            } else {
+                self.visit_expr(value);
+            }
             return;
         };
         let inherited = self.body.aliases.bounded_view_roots.get(&source).cloned();

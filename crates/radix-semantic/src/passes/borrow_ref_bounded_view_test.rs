@@ -1680,3 +1680,105 @@ fn bounded_view_escape_corpus_sources_report_the_pinned_diagnostics() {
         );
     }
 }
+
+#[test]
+fn bounded_view_store_conditional_cannot_hide_view() {
+    for value in ["true ✓ b ✗ [3]", "true ✓ [3] ✗ b"] {
+        let source = format!(
+            "main {{\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    mut list<int, size 4> dst ← [2]\n    dst ← {value}\n}}"
+        );
+        let found = error_diagnostics(&source);
+        assert!(
+            found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeStore))),
+            "{value}: {found:?}"
+        );
+    }
+    // A scalar read in the condition does not make the resulting value a view.
+    let source = "main {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    mut int dst ← 0\n    dst ← b[0] ≻ 0 ✓ 1 ✗ 2\n}";
+    let found = error_diagnostics(source);
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn conditional_bounded_ref_tracks_both_sources_and_last_use() {
+    for bind in [
+        "ref list<int, size 4> b ← true ✓ a ✗ other",
+        "ref list<int, size 4> b ← a\n    b ← true ✓ other ✗ a",
+    ] {
+        for source in ["a", "other"] {
+            let prefix = format!(
+                "main {{\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> other ← [2]\n    {bind}\n"
+            );
+            let blocked = format!("{prefix}    {source}[0] ← 9\n    print b[0]\n}}");
+            let found = error_diagnostics(&blocked);
+            assert!(
+                found.contains(&("SEM052", Some(DiagnosticId::WriteWhileBorrowed))),
+                "{bind} {source}: {found:?}"
+            );
+            let released = format!("{prefix}    print b[0]\n    {source}[0] ← 9\n}}");
+            let found = error_diagnostics(&released);
+            assert!(found.is_empty(), "{bind} {source}: {found:?}");
+        }
+    }
+}
+
+#[test]
+fn conditional_bounded_ref_escape_and_move_are_refused() {
+    let source = "fn make() → ref list<int, size 4> {\n    let list<int, size 4> a ← [1]\n    let list<int, size 4> other ← [2]\n    ref list<int, size 4> b ← true ✓ a ✗ other\n    return b\n}\nmain {}";
+    let found = error_diagnostics(source);
+    assert!(
+        found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeReturn))),
+        "{found:?}"
+    );
+    let source = "main {\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> other ← [2]\n    ref list<int, size 4> b ← true ✓ a ✗ other\n    let _ moved ← own other\n    print b[0]\n}";
+    let found = error_diagnostics(source);
+    assert!(
+        found.contains(&("SEM053", Some(DiagnosticId::CannotMoveWhileBorrowed))),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn conditional_repoint_inherits_view_roots_across_loop_iterations() {
+    let source = "main {\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> other ← [2]\n    ref list<int, size 4> first ← a\n    ref list<int, size 4> second ← other\n    ref list<int, size 4> cur ← first\n    mut int i ← 0\n    while i ≺ 2 {\n        cur ← true ✓ first ✗ second\n        i ← i + 1\n    }\n    other[0] ← 9\n    print cur[0]\n}";
+    let found = error_diagnostics(source);
+    assert!(
+        found.contains(&("SEM052", Some(DiagnosticId::WriteWhileBorrowed))),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn conditional_repoint_corpus_reports_write_while_borrowed() {
+    for (corpus, locale) in [
+        (
+            include_str!(
+                "../../../../corpus/reference/reject/ref-bounded-view-conditional-source-en/ref-bounded-view-conditional-source-en.fab"
+            ),
+            "en",
+        ),
+        (
+            include_str!(
+                "../../../../corpus/reference/reject/ref-bounded-view-conditional-source/ref-bounded-view-conditional-source.fab"
+            ),
+            "la",
+        ),
+    ] {
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                locale,
+            ))
+            .unwrap(),
+        );
+        let source = corpus.split_once("+++ faber\n").unwrap().1;
+        let result = analyze_source_with_config(source, config);
+        let errors: Vec<_> = result
+            .diagnostics
+            .iter()
+            .filter(|d| d.is_error())
+            .map(|d| d.diagnostic_id)
+            .collect();
+        assert_eq!(errors, [Some(DiagnosticId::WriteWhileBorrowed)], "{locale}");
+    }
+}
