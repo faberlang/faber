@@ -5031,6 +5031,14 @@ fn annotation_foreign_family_and_value_surfaces_match_installed_packs() {
         .filter_map(|f| f.keyword_id())
         .collect();
     families.extend([KeywordId::Obsoletum, KeywordId::Responsum]);
+    for locale in crate::locale::installed_locale_registry().all_ids() {
+        assert!(
+            owned_pack(locale)
+                .keywords
+                .contains_key(KeywordId::Purus.canonical_key()),
+            "{locale} lacks the purity family spelling"
+        );
+    }
     let values = [KeywordId::Verum, KeywordId::Falsum, KeywordId::Nulla];
     for (ids, table) in [
         (families.into_iter().collect::<Vec<_>>(), FOREIGN_ANNOTATION_FAMILY_SURFACES),
@@ -5106,6 +5114,57 @@ fn locale_pack_completeness_rounding_help_renders_local_policy_words() {
                 help.contains(surface),
                 "{locale}: `{key}` surface `{surface}` missing from {help:?}"
             );
+        }
+    }
+}
+
+#[test]
+fn annotation_purity_and_payload_reader_seals_reach_compiler() {
+    for (locale, family, payload, valid) in [
+        (
+            "en",
+            "@ purus\nfn probe() {}",
+            "@ cli { name = falsum }\nfn probe() {}",
+            "@ pure\nfn probe() {}",
+        ),
+        (
+            "la",
+            "@ pure\nfunctio probe() {}",
+            "@ cli { nomen = false }\nfunctio probe() {}",
+            "@ purus\nfunctio probe() {}",
+        ),
+    ] {
+        let compiler = crate::Compiler::new(crate::Config::default().with_locale_pack(installed_pack(locale)));
+        for (source, expected) in [
+            (family, DiagnosticId::WrongLocaleAnnotation),
+            (payload, DiagnosticId::WrongLocaleKeyword),
+        ] {
+            let result = compiler.compile_str("seal.fab", source);
+            assert!(
+                result
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.diagnostic_id == Some(expected)),
+                "{locale}: {:?}",
+                result.diagnostics
+            );
+        }
+        let result = compiler.compile_str("seal.fab", valid);
+        assert!(result.success(), "{locale}: {:?}", result.diagnostics);
+    }
+}
+
+#[test]
+fn purity_family_active_spelling_compiles_in_installed_packs() {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
+        let pack = installed_pack(locale);
+        let pure = pack.keywords["purus"].canonical.clone();
+        let function = pack.keywords["functio"].canonical.clone();
+        let compiler = crate::Compiler::new(crate::Config::default().with_locale_pack(pack));
+        for suffix in ["", " {}"] {
+            let source = format!("@ {pure}{suffix}\n{function} probe() {{}}\n");
+            let result = compiler.compile_str("pure.fab", &source);
+            assert!(result.success(), "{locale}: {:?}", result.diagnostics);
         }
     }
 }

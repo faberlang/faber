@@ -78,7 +78,7 @@ pub enum AnnotationFamily {
     Contract,
     /// `@ shader_contract` — compiler-recognized shader contract family.
     ShaderContract,
-    /// `@ pure` — purity metadata family.
+    /// `@ purus` — purity metadata family.
     Pure,
     /// `@ meta` — declaration metadata family.
     Meta,
@@ -123,7 +123,7 @@ impl AnnotationFamily {
     ];
 
     /// Backing [`KeywordId`] for keyword-registered annotation families, or `None` for
-    /// non-keyword English families.
+    /// families without a registry row.
     #[must_use]
     pub const fn keyword_id(self) -> Option<KeywordId> {
         match self {
@@ -154,12 +154,8 @@ impl AnnotationFamily {
             Self::Commands => Some(KeywordId::Imperia),
             Self::Version => Some(KeywordId::Versio),
             Self::Name => Some(KeywordId::Nomen),
-            Self::Alias
-            | Self::Json
-            | Self::Contract
-            | Self::ShaderContract
-            | Self::Pure
-            | Self::Meta => None,
+            Self::Pure => Some(KeywordId::Purus),
+            Self::Alias | Self::Json | Self::Contract | Self::ShaderContract | Self::Meta => None,
         }
     }
 
@@ -198,7 +194,7 @@ impl AnnotationFamily {
             Self::Json => "json",
             Self::Contract => "contract",
             Self::ShaderContract => "shader_contract",
-            Self::Pure => "pure",
+            Self::Pure => KeywordId::Purus.canonical_key(),
             Self::Meta => "meta",
         }
     }
@@ -251,6 +247,7 @@ impl AnnotationFamily {
             KeywordId::Imperia => Some(Self::Commands),
             KeywordId::Versio => Some(Self::Version),
             KeywordId::Nomen => Some(Self::Name),
+            KeywordId::Purus => Some(Self::Pure),
             _ => None,
         }
     }

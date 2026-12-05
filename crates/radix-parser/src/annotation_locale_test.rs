@@ -23,12 +23,18 @@ impl KeywordPack for EnAnnotationPack {
 
     fn keyword_latin_key(&self, text: &str) -> Option<&str> {
         match text {
+            "cli" => Some("cli"),
+            "pure" => Some("purus"),
             "deprecated" => Some("obsoletum"),
             "faber" => Some("faber"),
             "option" => Some("optio"),
+            "unstable" => Some("nondum"),
+            "rename" => Some("verte"),
             "fn" => Some("functio"),
             "name" => Some("nomen"),
             "short" => Some("brevis"),
+            "long" => Some("longum"),
+            "description" => Some("descriptio"),
             "class" => Some("genus"),
             "const" => Some("fixum"),
             "let" => Some("sit"),
@@ -54,12 +60,18 @@ impl KeywordPack for EnAnnotationPack {
 
     fn keyword_spelling(&self, latin_key: &str) -> Option<&str> {
         match latin_key {
+            "cli" => Some("cli"),
+            "purus" => Some("pure"),
             "obsoletum" => Some("deprecated"),
             "faber" => Some("faber"),
             "optio" => Some("option"),
+            "nondum" => Some("unstable"),
+            "verte" => Some("rename"),
             "functio" => Some("fn"),
             "nomen" => Some("name"),
             "brevis" => Some("short"),
+            "longum" => Some("long"),
+            "descriptio" => Some("description"),
             "genus" => Some("class"),
             "nucleum" => Some("kernel"),
             "annotatio" => Some("annotation"),
@@ -802,4 +814,123 @@ fn contract_target_values_are_locale_sealed() {
         .success()
     );
     assert!(parse_en("@ custom { target = verum }\nfn probe() {}\n").success());
+}
+
+#[test]
+fn compiler_string_payload_slots_seal_foreign_values() {
+    for (source, expected, en) in [
+        ("@ cli { name = falsum }\nfn probe() {}\n", "false", true),
+        ("@ option { short = verum }\nfn probe() {}\n", "true", true),
+        ("@ option { long = falsum }\nfn probe() {}\n", "false", true),
+        (
+            "@ option flag description verum\nfn probe() {}\n",
+            "true",
+            true,
+        ),
+        (
+            "@ rename { methodus = falsum }\nfn probe() {}\n",
+            "false",
+            true,
+        ),
+        (
+            "@ verte { forma = true }\nfunctio probe() {}\n",
+            "verum",
+            false,
+        ),
+        (
+            "@ cli { nomen = false }\nfunctio probe() {}\n",
+            "falsum",
+            false,
+        ),
+        (
+            "@ optio { brevis = true }\nfunctio probe() {}\n",
+            "verum",
+            false,
+        ),
+        ("@ json { name = falsum }\nfn probe() {}\n", "false", true),
+        ("@ cli falsum\nfn probe() {}\n", "false", true),
+        ("@ version falsum\nfn probe() {}\n", "false", true),
+        ("@ alias falsum\nfn probe() {}\n", "false", true),
+        ("@ ad false\nfunctio probe() {}\n", "falsum", false),
+        ("@ versio false\nfunctio probe() {}\n", "falsum", false),
+        ("@ faber lane false\nfunctio probe() {}\n", "falsum", false),
+        (
+            "@ unstable { ratio = verum }\nfn probe() {}\n",
+            "true",
+            true,
+        ),
+        (
+            "@ nondum { ratio = false }\nfunctio probe() {}\n",
+            "falsum",
+            false,
+        ),
+        (
+            "@ faber { lane = false }\nfunctio probe() {}\n",
+            "falsum",
+            false,
+        ),
+        (
+            "@ optio flag brevis true\nfunctio probe() {}\n",
+            "verum",
+            false,
+        ),
+    ] {
+        let result = if en {
+            parse_en(source)
+        } else {
+            parse(radix_lexer::lex(source))
+        };
+        let error = result
+            .errors
+            .iter()
+            .find(|e| e.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WrongLocaleKeyword))
+            .unwrap_or_else(|| panic!("{source}: {:?}", result.errors));
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|a| a.name == "expected" && a.value == expected)
+        );
+    }
+    assert!(parse_en("@ custom { name = falsum }\nfn probe() {}\n").success());
+    assert!(parse_en("@ custom falsum\nfn probe() {}\n").success());
+    assert!(parse_en("@ option { binding = falsum }\nfn probe() {}\n").success());
+}
+
+#[test]
+fn pure_family_uses_active_locale() {
+    assert_wrong_locale_annotation("@ purus\nfn probe() {}\n", "pure");
+    assert_wrong_locale_annotation("@ purus {}\nfn probe() {}\n", "pure");
+    let result = parse(radix_lexer::lex("@ pure\nfunctio probe() {}\n"));
+    assert!(
+        result.errors.iter().any(
+            |e| e.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WrongLocaleAnnotation)
+        ),
+        "{:?}",
+        result.errors
+    );
+    for result in [
+        parse_en("@ pure {}\nfn probe() {}\n"),
+        parse(radix_lexer::lex("@ purus {}\nfunctio probe() {}\n")),
+    ] {
+        assert!(result.success(), "{:?}", result.errors);
+        let annotation = &result.program.as_ref().unwrap().statements[0].annotations[0];
+        let AnnotationKind::Braced(braced) = &annotation.kind else {
+            panic!("expected braced annotation")
+        };
+        assert_eq!(braced.family, Some(radix_syntax::AnnotationFamily::Pure));
+        assert_eq!(result.interner.resolve(braced.name.name), "purus");
+    }
+    for result in [
+        parse_en("@ pure\nfn probe() {}\n"),
+        parse(radix_lexer::lex("@ purus\nfunctio probe() {}\n")),
+    ] {
+        assert!(result.success(), "{:?}", result.errors);
+        let annotation = &result.program.as_ref().unwrap().statements[0].annotations[0];
+        let AnnotationKind::Statement(stmt) = &annotation.kind else {
+            panic!("expected statement annotation")
+        };
+        assert_eq!(stmt.family, Some(radix_syntax::AnnotationFamily::Pure));
+        assert_eq!(result.interner.resolve(stmt.name.name), "purus");
+    }
 }

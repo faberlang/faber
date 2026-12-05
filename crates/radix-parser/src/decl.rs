@@ -3888,21 +3888,17 @@ impl Parser {
         }
 
         let spec = lookup_keyword_spec(raw)?;
-        let annotation_owned = matches!(spec.category, KeywordKind::Annotation)
+        let annotation_owned = AnnotationFamily::from_keyword_id(spec.id).is_some()
+            || matches!(spec.category, KeywordKind::Annotation)
             || matches!(
                 spec.scope,
                 KeywordScope::Contextual(owners)
                     if owners.contains(&KeywordOwner::AnnotationName)
             )
-            // The handler annotation shares its token identity with the route
-            // opener row: an undeclared Latin spelling of either registry row
-            // is the annotation family's Latin form in annotation-name
-            // position, and the expected spelling is the annotation row's own.
             || spec.token_kind.as_ref() == Some(&TokenKind::Ad);
         if !annotation_owned {
             return None;
         }
-
         // The handler annotation's expected spelling is its own registry
         // row's, not the route opener row the shared token identity points at.
         let expected_key = if spec.token_kind.as_ref() == Some(&TokenKind::Ad) {
@@ -3910,10 +3906,12 @@ impl Parser {
         } else {
             spec.text
         };
-        self.reader_keyword_surfaces
+        let expected = self
+            .reader_keyword_surfaces
             .get(expected_key)
             .cloned()
-            .or_else(|| Some(expected_key.to_owned()))
+            .unwrap_or_else(|| expected_key.to_owned());
+        (expected != raw).then_some(expected)
     }
 
     /// Parse one annotation after `@`, selecting structured forms before generic fallbacks.
@@ -4098,12 +4096,23 @@ impl Parser {
         }
 
         let mut args = Vec::new();
+        let family = AnnotationFamily::from_symbol(name.name, &self.interner);
 
         while self.is_annotation_arg() {
+            if matches!(
+                family,
+                Some(
+                    AnnotationFamily::Version
+                        | AnnotationFamily::Description
+                        | AnnotationFamily::Alias
+                        | AnnotationFamily::ShaderContract
+                )
+            ) {
+                self.seal_annotation_value_word()?;
+            }
             args.push(self.advance_non_keyword().clone());
         }
 
-        let family = AnnotationFamily::from_symbol(name.name, &self.interner);
         Ok(AnnotationKind::Statement(AnnotationStmt {
             name,
             family,
@@ -4124,6 +4133,7 @@ impl Parser {
     /// this helper does not follow a remaining stack to validate its eventual declaration.
     /// Top-level placement, handler shape, and reserved-route checks belong to semantic analysis.
     fn parse_route_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
+        self.seal_annotation_value_word()?;
         if self.next_word_is("sed") {
             return Err(self.invalid_annotation_error(DiagnosticId::AnswerPatternRouteDeferred));
         }
@@ -4165,19 +4175,39 @@ impl Parser {
             } else if Self::braced_annotation_field_uses_type(family, field_key) {
                 AnnotationFieldValue::Type(self.parse_type()?)
             } else {
-                if (matches!(
-                    family,
-                    Some(AnnotationFamily::Option | AnnotationFamily::Operand)
-                ) && matches!(
-                    field_key,
-                    Some(
-                        AnnotationFieldKey::Default
-                            | AnnotationFieldKey::Global
-                            | AnnotationFieldKey::Rest
+                if matches!(
+                    (family, field_key),
+                    (
+                        Some(AnnotationFamily::Option | AnnotationFamily::Operand),
+                        Some(
+                            AnnotationFieldKey::Default
+                                | AnnotationFieldKey::Global
+                                | AnnotationFieldKey::Rest
+                                | AnnotationFieldKey::Description
+                                | AnnotationFieldKey::Short
+                                | AnnotationFieldKey::Long
+                        ),
+                    ) | (
+                        Some(
+                            AnnotationFamily::Cli
+                                | AnnotationFamily::Command
+                                | AnnotationFamily::Json
+                        ),
+                        Some(AnnotationFieldKey::Name),
+                    ) | (
+                        Some(AnnotationFamily::Contract),
+                        Some(AnnotationFieldKey::Target),
+                    ) | (
+                        Some(AnnotationFamily::Unimplemented),
+                        Some(AnnotationFieldKey::Reason),
+                    ) | (
+                        Some(AnnotationFamily::Translate),
+                        Some(AnnotationFieldKey::Method | AnnotationFieldKey::Template),
+                    ) | (
+                        Some(AnnotationFamily::Faber | AnnotationFamily::Radix),
+                        Some(AnnotationFieldKey::Lane),
                     )
-                )) || (family == Some(AnnotationFamily::Contract)
-                    && field_key == Some(AnnotationFieldKey::Target))
-                {
+                ) {
                     self.seal_annotation_value_word()?;
                 }
                 AnnotationFieldValue::Expr(Box::new(self.parse_expression()?))
@@ -4314,6 +4344,7 @@ impl Parser {
 
     /// Read the CLI command name as one interned string, rejecting extra same-line arguments.
     fn parse_cli_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
+        self.seal_annotation_value_word()?;
         let name = self.parse_string()?;
         self.expect_annotation_end("unexpected token after @ cli name")?;
         Ok(AnnotationKind::Cli(CliAnnotation { name }))
@@ -4321,6 +4352,7 @@ impl Parser {
 
     /// Read a subcommand name as one interned string, without constructing command metadata.
     fn parse_command_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
+        self.seal_annotation_value_word()?;
         let name = self.parse_string()?;
         self.expect_annotation_end("unexpected token after @ imperium name")?;
         Ok(AnnotationKind::Command(CommandAnnotation { name }))
@@ -4344,12 +4376,15 @@ impl Parser {
 
         while self.is_annotation_arg() || self.check_keyword_ident(TokenKind::Typus) {
             if self.eat_annotation_ident(TokenKind::Brevis) {
+                self.seal_annotation_value_word()?;
                 short = Some(self.parse_string()?);
             } else if self.eat_annotation_ident(TokenKind::Longum) {
+                self.seal_annotation_value_word()?;
                 long = Some(self.parse_string()?);
             } else if self.eat_annotation_ident(TokenKind::Typus) {
                 ty = Some(self.parse_type()?);
             } else if self.eat_annotation_ident(TokenKind::Descriptio) {
+                self.seal_annotation_value_word()?;
                 description = Some(self.parse_string()?);
             } else if self.eat_annotation_ident(TokenKind::Ubique) {
                 global = true;
@@ -4393,6 +4428,7 @@ impl Parser {
 
         while self.is_annotation_arg() {
             if self.eat_annotation_ident(TokenKind::Descriptio) {
+                self.seal_annotation_value_word()?;
                 description = Some(self.parse_string()?);
             } else if self.eat_annotation_ident(TokenKind::Ubique) {
                 global = true;
@@ -4447,6 +4483,7 @@ impl Parser {
     /// The returned lane symbol is not validated against a supported-lane catalog here.
     fn parse_radix_lane_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
         self.expect_annotation_word("lane", "expected 'lane' after @ faber")?;
+        self.seal_annotation_value_word()?;
         let lane = self.parse_lane_value()?;
         self.expect_annotation_end("unexpected token after @ faber lane value")?;
         Ok(AnnotationKind::RadixLane(RadixLaneAnnotation { lane }))
