@@ -49,6 +49,40 @@ main {
 
     print sequential[2]
 
+    mut list<int> mixed ← [0, 0, 0]
+
+    for from input at [i] thread lane let value {
+        let int first ← other[i]
+        mixed[i] ← first
+        let int second ← input[i]
+        mixed[i] ← second
+    }
+
+    print mixed[0]
+    print mixed[2]
+
+    mut list<int> ordinary ← [0, 0, 0]
+
+    for from input at [i] let value {
+        let int first ← other[i]
+        ordinary[i] ← first
+        let int second ← input[i]
+        ordinary[i] ← second
+    }
+
+    print ordinary[0]
+    print ordinary[2]
+
+    let list<int> empty ← []
+    mut list<int> untouched ← [11]
+
+    for from empty at [i] thread lane let value {
+        untouched[i] ← value
+        untouched[i] ← other[i]
+    }
+
+    print untouched[0]
+
     mut list<int> broadcast ← [0, 0, 0]
 
     for from input at [i] thread lane let value {
@@ -70,5 +104,10 @@ main {
 2
 6
 9
+2
+6
+2
+6
+11
 7
 7

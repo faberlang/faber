@@ -108,7 +108,7 @@ fn host_lane_tensor_map_extracts_and_refused_tensor_stays_sequential() {
 }
 
 #[test]
-fn host_lane_indexed_read_extracts_only_single_copy() {
+fn host_lane_indexed_reads_and_multiple_lane_stores() {
     let source = include_str!("../../../../corpus/reference/concept/host-lane-launch/indexed-read.fab");
     let body = source
         .split_once("+++ faber\n")
@@ -133,11 +133,14 @@ fn host_lane_indexed_read_extracts_only_single_copy() {
                 _ => None,
             })
             .collect();
-        assert_eq!(launches.len(), 3, "{}", dump_program(program));
+        assert_eq!(launches.len(), 6, "{}", dump_program(program));
         use radix_mir::MirHostLaneCaptureMode::{MutRef, Ref};
         assert_eq!(launches[0].captures, [Ref, MutRef, Ref]);
         assert_eq!(launches[1].captures, [Ref, Ref, MutRef]);
         assert_eq!(launches[2].captures, [Ref, MutRef]);
+        assert_eq!(launches[3].captures, [Ref, MutRef, Ref]);
+        assert_eq!(launches[4].captures, [Ref, Ref, MutRef]);
+        assert_eq!(launches[5].captures, [Ref, MutRef, Ref]);
     });
 }
 
@@ -307,5 +310,30 @@ fn host_lane_computed_source_evaluates_once_before_launch() {
             dump.find("runtime collection tensor_slice_nd").unwrap() < dump.find("host_lane_launch").unwrap(),
             "{dump}"
         );
+    });
+}
+
+#[test]
+fn host_lane_list_slice_and_refused_neighbor() {
+    let source = include_str!("../../../../corpus/reference/concept/host-lane-launch/list-slice.fab");
+    let body = source
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("\n+++ ")
+        .unwrap()
+        .0;
+    with_lowered_case_mode_and_interner(body, "en", false, true, |validated, interner| {
+        radix_mir_clif::emit_object(validated, interner).expect("CLIF emits list slice host lanes");
+        let program = validated.program();
+        let dump = dump_program(program);
+        assert_eq!(dump.matches("host_lane_launch").count(), 2, "{dump}");
+        assert_eq!(dump.matches(" = call def#").count(), 1, "{dump}");
+        let call = dump.find(" = call def#").unwrap();
+        let slice = dump.find("runtime collection index").unwrap();
+        let launch = dump.find("host_lane_launch").unwrap();
+        assert!(call < slice && slice < launch, "{dump}");
+        assert!(dump.contains("captures=[Ref, MutRef]"), "{dump}");
+        assert!(dump.contains("runtime convert"), "refused loop remains sequential: {dump}");
     });
 }

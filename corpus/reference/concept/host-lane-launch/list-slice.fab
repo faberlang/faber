@@ -1,0 +1,47 @@
++++ toml
+term = "host lane launch"
+kind = "concept"
+grammar = ["itera_stmt"]
+locale = "en"
+category = "loop"
+
++++ faber
+fn start() → int {
+    print 42
+    return 0
+}
+
+main {
+    let list<int> input ← [2, 4, 6]
+    mut list<int> output ← [0, 0, 0]
+
+    for from input[start() ‥ 3] at [i] thread lane let value {
+        output[i] ← value
+    }
+
+    print output[0]
+    print output[1]
+    print output[2]
+
+    for from input[0 ‥ 3] at [i] thread lane let value {
+        output[i] ← value + 1
+    }
+
+    print output[0]
+
+    mut list<int> untouched ← [9]
+
+    for from input[0 ‥ 0] at [i] thread lane let value {
+        untouched[i] ← value
+    }
+
+    print untouched[0]
+}
+
++++ text stdout
+42
+2
+4
+6
+3
+9

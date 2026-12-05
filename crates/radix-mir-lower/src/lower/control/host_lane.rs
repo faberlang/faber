@@ -29,8 +29,7 @@ impl FunctionBuilder<'_> {
         else {
             return None;
         };
-        // Tensor slices materialize a view before the launch. Other computed
-        // or projected sources retain ordinary lowering.
+        // Materialize collection slices once before the launch.
         let source = match iter.kind {
             HirExpressionKind::Path(source) => Some(source),
             HirExpressionKind::Index(_, ref index) if matches!(index.kind, HirExpressionKind::Range { .. }) => None,
@@ -42,7 +41,7 @@ impl FunctionBuilder<'_> {
             Type::Tensor(inner, shape) => inner == element && self.tensor_shape_rank(*shape) == Some(1),
             _ => false,
         };
-        if !supported_source || (source.is_none() && !matches!(self.normalized_type(source_ty), Type::Tensor(..))) {
+        if !supported_source {
             return None;
         }
         if source.is_some_and(|id| self.closures.captured_bindings.contains_key(&id)) {
@@ -88,12 +87,9 @@ impl FunctionBuilder<'_> {
             },
             _ => false,
         };
-        // A sequence of lane-indexed scalar reads followed by one store also
-        // reads all collection operands before the only write in each lane.
-        // Restrict every read to the same coordinate so aliases cannot observe
+        // Lane-indexed scalar reads and stores may be interleaved when every
+        // collection read uses the same coordinate, so aliases cannot observe
         // another lane's write.
-        // Scalar expressions may also read collections directly, but only at
-        // this lane's coordinate and before the single store.
         fn indexed_scalar_value(
             value: &HirExpression,
             prefix: &[HirStatement],
@@ -154,9 +150,12 @@ impl FunctionBuilder<'_> {
                         }),
                         HirStatementKind::Expr(expr) => match &expr.kind {
                             HirExpressionKind::Assign(target, value) => {
-                                matches!(target.kind, HirExpressionKind::Path(id)
+                                (matches!(target.kind, HirExpressionKind::Path(id)
                                     if prefix[..i].iter().any(|s| matches!(&s.kind,
                                         HirStatementKind::Local(local) if local.def_id == id)))
+                                    || matches!(&target.kind, HirExpressionKind::Index(object, index)
+                                        if matches!(object.kind, HirExpressionKind::Path(id) if id == written_root)
+                                        && matches!(index.kind, HirExpressionKind::Path(id) if id == *coordinate)))
                                     && indexed_scalar_value(
                                         value,
                                         &prefix[..i],
