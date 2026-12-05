@@ -375,6 +375,8 @@ appende = "append"
 argmaxima = "argmax"
 argminima = "argmin"
 biseca = "bisect"
+# Checked in-place element exchange (`commuta`): strict index bounds.
+commuta = "swap"
 continet = "contains"
 cumulata = "cumulate"
 decapita = "remove_first"
@@ -386,6 +388,8 @@ immerge = "sink"
 # `inversa` serves two owners: Lista (immutable reverse) and Matrix
 # (square-matrix inverse). "invert" reads naturally for both.
 inversa = "invert"
+# Checked in-place insertion at an index (`insere`): inclusive bounds.
+insere = "insert"
 inverte = "reverse"
 longitudo = "length"
 mappata = "map"

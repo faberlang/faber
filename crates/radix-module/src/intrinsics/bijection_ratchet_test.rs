@@ -620,7 +620,15 @@ fn probe(source: &str, session: &Session) -> ProbeOutcome {
 /// 9b076c25-4 emptied it a third time by lowering `Tensor.formata` onto
 /// `MirCollectionOp::TensorReshape` (Q-X10) — an empty ratchet is the armed
 /// state, not drift.
-const RATCHET: &[(&str, &str)] = &[];
+const RATCHET: &[(&str, &str)] = &[
+    // #9994: `insere`/`commuta` are registered, typed, and mutably checked,
+    // but their checked in-place MIR mutation lowering (inclusive insert / strict
+    // swap bounds, once-only source-ordered operands, unchanged list on failure)
+    // is the next unit. The probes fall through to the not-yet method-call
+    // diagnostic until it lands; the Rust emitter refuses them the same way.
+    ("List.insere/2", "need 9994: checked list insert MIR lowering"),
+    ("List.commuta/2", "need 9994: checked list swap MIR lowering"),
+];
 
 /// Permanent AIR-lane class list (goal mir-completeness §1 direction 3) — the
 /// 11 DOCUMENT-AS-DESIGNED rows moved off the ratchet by MC4. A design fact,

@@ -56,6 +56,32 @@ fn constant_list_append_is_rejected() {
 }
 
 #[test]
+fn constant_list_insert_is_rejected() {
+    rejects_with_mutating_receiver_issue(
+        "incipit {\n    sit lista<numerus> xs ← [3, 1, 2]\n    xs.insere(1, 9)\n}",
+    );
+}
+
+#[test]
+fn constant_list_swap_is_rejected() {
+    rejects_with_mutating_receiver_issue(
+        "incipit {\n    sit lista<numerus> xs ← [3, 1, 2]\n    xs.commuta(0, 2)\n}",
+    );
+}
+
+#[test]
+fn mutable_list_insert_and_swap_are_accepted() {
+    let source = "incipit {\n    varia lista<numerus> ys ← [3, 1, 2]\n    ys.insere(1, 9)\n    ys.commuta(0, 2)\n    nota ys\n}";
+    let result = test_support::analyze_source_la(source);
+    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
+    assert!(
+        !warns_unnecessary_mutable(source),
+        "in-place insere/commuta are mutations; WARN013 must stay silent: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
 fn constant_integer_add_still_rejected() {
     rejects_with_mutating_receiver_issue(
         "incipit {\n    sit numerus n ← 1\n    n.adde(2)\n    nota n\n}",

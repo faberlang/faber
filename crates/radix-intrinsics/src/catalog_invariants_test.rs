@@ -114,9 +114,14 @@ fn macro_rows_keep_default_policy_unless_named() {
         (IntrinsicReceiver::List, "ultima", 1),
         (IntrinsicReceiver::List, "omissa", 1),
         (IntrinsicReceiver::List, "sectio", 2),
-        // `lista<b8>.sectio<magnitudo N>(off)` requires its static size and
+        // `lista<T>.sectio<magnitudo N>(off)` requires its static size and
         // reports a bounds failure on `⇥`.
         (IntrinsicReceiver::List, "sectio", 1),
+        // Checked list mutation: an out-of-range index reports on `⇥` with the
+        // list unchanged, so both rows deviate from the `intrinsic!` default
+        // policy like the trims and window reads do.
+        (IntrinsicReceiver::List, "insere", 2),
+        (IntrinsicReceiver::List, "commuta", 2),
         (IntrinsicReceiver::Map, "apud", 1),
         (IntrinsicReceiver::String, "apud", 1),
         (IntrinsicReceiver::String, "sectio", 2),

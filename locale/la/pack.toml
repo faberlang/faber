@@ -311,6 +311,9 @@ tuus = "tuus"
 [intrinsics]
 dot4 = "dot4"
 reperi = "reperi"
+# Checked list mutation stems pair with the en rows (`insere`/`commuta`).
+insere = "insere"
+commuta = "commuta"
 
 [diagnostics.E0001]
 message = "annotatio nuclei non est declarationi nuclei adnexa"

@@ -205,7 +205,9 @@ intrinsic_ids! {
     Relu => "relu",
     FindMatching => "reperta",
     Bisect => "biseca",
+    Commuta => "commuta",
     Position => "positio",
+    Insere => "insere",
     Fill => "reple",
     Reshape => "reshape",
     RmsNorm => "rms_norm",
@@ -1039,6 +1041,20 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         )
     },
     intrinsic!(List, "continet", 1, &[IntrinsicParamKind::Inner], Bool, collection Contains),
+    // Checked in-place element exchange: both indices are strict bounds
+    // (`0 ≤ i, j < longitudo`), reported on the error channel with the list
+    // unchanged. Registration and typing precede the backend units.
+    MethodIntrinsic {
+        failable: true,
+        ..intrinsic!(
+            List,
+            "commuta",
+            2,
+            &[IntrinsicParamKind::IntIndex, IntrinsicParamKind::IntIndex],
+            Void,
+            CodegenOnly
+        )
+    },
     intrinsic!(
         List,
         "cumulata",
@@ -1086,6 +1102,20 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         ListExtend
     ),
     intrinsic!(List, "inversa", 0, &[], ArrayInner, collection Reverse),
+    // Checked in-place insertion at an index: the bounds are inclusive
+    // (`0 ≤ i ≤ longitudo`), and the value evaluates once before the bounds
+    // check. Registration and typing precede the backend units.
+    MethodIntrinsic {
+        failable: true,
+        ..intrinsic!(
+            List,
+            "insere",
+            2,
+            &[IntrinsicParamKind::IntIndex, IntrinsicParamKind::Inner],
+            Void,
+            CodegenOnly
+        )
+    },
     intrinsic!(List, "inverte", 0, &[], Void, collection ReverseInPlace),
     intrinsic!(List, "longitudo", 0, &[], Int, collection Length),
     intrinsic!(List, "maximus", 1, &[IntrinsicParamKind::Inner], SameAsReceiver, collection Maximum),
