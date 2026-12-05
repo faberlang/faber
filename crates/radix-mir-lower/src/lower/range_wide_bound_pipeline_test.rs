@@ -255,3 +255,60 @@ fn wide_remainder_emits_clif() {
         with_lowered_source(source, |_, _| ());
     }
 }
+
+/// A dynamic lockstep head evaluates its endpoints instead of taking them from constants, so its
+/// start and end take the same checked narrowing as an ordinary walk. The first source runs
+/// `limit - 1 ‥ limit + 1`, exercising both wide endpoint stores before CLIF emission.
+#[test]
+fn wide_dynamic_lockstep_bounds_narrow_into_the_walk_carrier() {
+    let source = r#"
+fn walk(int limit) → int {
+    mut int out ← 0
+
+    for range limit - 1 ‥ limit + 1 with exclusive 10 let i with j {
+        out ← out + i + j
+    }
+
+    return out
+}
+
+main {
+    print walk(10)
+}
+"#;
+    let conversions = with_lowered_source(source, |validated, _| wide_int_narrowing_conversions(validated));
+    let checked = conversions
+        .iter()
+        .filter(|(store, recovery)| !store && !recovery)
+        .count();
+    assert!(
+        checked >= 2,
+        "both dynamic lockstep endpoints must narrow through a checked conversion: {conversions:?}"
+    );
+}
+
+/// A dynamic lockstep endpoint whose exact value does not fit the `int` carrier still reaches
+/// CLIF as a checked widening-and-narrowing walk, so the trap happens at the endpoint store.
+#[test]
+fn wide_dynamic_lockstep_bound_beyond_the_carrier_still_emits_a_checked_walk() {
+    let source = r#"
+fn walk(int limit) → int {
+    for exclusive limit + 1 with inclusive limit + 1 let i with j {
+        print "unreachable"
+    }
+
+    return 0
+}
+
+main {
+    print walk(9223372036854775807)
+}
+"#;
+    let conversions = with_lowered_source(source, |validated, _| wide_int_narrowing_conversions(validated));
+    assert!(
+        conversions
+            .iter()
+            .any(|(store, recovery)| !store && !recovery),
+        "an out-of-carrier dynamic lockstep bound must narrow through the checked conversion: {conversions:?}"
+    );
+}

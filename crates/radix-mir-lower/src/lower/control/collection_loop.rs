@@ -1510,11 +1510,11 @@ impl FunctionBuilder<'_> {
             let index = local(self);
             let bound = local(self);
             let stride = local(self);
-            self.lower_expr_to_destination(start, MirPlace::local(index), number)?;
+            self.lower_range_bound(start, MirPlace::local(index), number)?;
             if !self.current_is_open() {
                 return None;
             }
-            self.lower_expr_to_destination(end, MirPlace::local(bound), number)?;
+            self.lower_range_bound(end, MirPlace::local(bound), number)?;
             if !self.current_is_open() {
                 return None;
             }

@@ -787,7 +787,12 @@ impl FunctionBuilder<'_> {
     /// stored straight into that local leaves MIR with an i128 value in an `int` slot. A wide
     /// endpoint takes the checked narrowing a narrow assignment uses, so the carrier keeps the
     /// index type the walk admits and an endpoint that does not fit traps instead of truncating.
-    fn lower_range_bound(&mut self, bound: &HirExpression, destination: MirPlace, index_ty: MirType) -> Option<()> {
+    pub(super) fn lower_range_bound(
+        &mut self,
+        bound: &HirExpression,
+        destination: MirPlace,
+        index_ty: MirType,
+    ) -> Option<()> {
         let Some(source) = bound.ty else {
             return self.lower_expr_to_destination(bound, destination, index_ty);
         };
