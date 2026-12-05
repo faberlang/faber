@@ -1109,7 +1109,7 @@ impl TypeChecker<'_> {
 
     /// Whether `expr` can evaluate to an unrounded decimal intermediate:
     /// decimal `+ - * / ÷ %` and unary `-`, an extremum (`minimus`, `maximus`) with
-    /// one such operand, or a conditional, `discerne` or
+    /// one such operand, `sqrt` or `abs` over one, or a conditional, `discerne` or
     /// block that yields one from any branch. `÷` over decimal
     /// operands is `/` in decimal arithmetic, so its store rounds like one; an
     /// integer `÷` is float-typed and never reaches this gate.
@@ -1132,10 +1132,10 @@ impl TypeChecker<'_> {
             {
                 self.carries_exact_decimal(receiver) || self.carries_exact_decimal(&args[0].expr)
             }
-            // `sqrt` computes at the receiver's own scale without rounding to scale 8,
-            // so its result remains an unrounded intermediate whenever the receiver is one.
+            // `sqrt` computes at the receiver's scale and `abs` preserves it;
+            // neither rounds an exact receiver into a decimal slot.
             HirExpressionKind::MethodCall(receiver, name, _, args, _)
-                if args.is_empty() && self.is_sqrt_method(*name) =>
+                if args.is_empty() && self.is_exact_decimal_unary_method(*name) =>
             {
                 self.carries_exact_decimal(receiver)
             }
@@ -1157,12 +1157,12 @@ impl TypeChecker<'_> {
         })
     }
 
-    /// Whether `name` is the canonical (post-typecheck) `sqrt` method symbol.
-    fn is_sqrt_method(&self, name: Symbol) -> bool {
+    /// Whether `name` is a canonical unary method preserving an exact decimal tail.
+    fn is_exact_decimal_unary_method(&self, name: Symbol) -> bool {
         self.interner.is_some_and(|interner| {
             matches!(
                 radix_intrinsics::IntrinsicId::from_canonical_key(interner.resolve(name)),
-                Some(radix_intrinsics::IntrinsicId::Sqrt)
+                Some(radix_intrinsics::IntrinsicId::Sqrt | radix_intrinsics::IntrinsicId::Abs)
             )
         })
     }

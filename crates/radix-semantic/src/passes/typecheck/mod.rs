@@ -2342,3 +2342,7 @@ mod closure_qualifier_widen_test;
 #[cfg(test)]
 #[path = "assoc_size_witness_test.rs"]
 mod assoc_size_witness_test;
+
+#[cfg(test)]
+#[path = "decimal_abs_store_test.rs"]
+mod decimal_abs_store_test;
