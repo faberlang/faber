@@ -5,8 +5,8 @@ kind = "annotation"
 grammar = ["fab_file", "program", "statement", "statement_core", "genus_decl", "genus_member", "nondum_method_decl", "nondum_annotation", "genus_field_decl", "functio_method_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "block_stmt", "redde_stmt", "member_suffix", "call_expr", "call_suffix", "argument_list", "argument", "incipit_stmt", "expression", "literal", "nota_stmt"]
 category = "annotation"
 canonical = false
-summary = "A genus method marked @ nondum may omit its body; any call of it is refused."
-syntax = "@ nondum [target] [reason] <method signature>"
+summary = "A genus method marked @ unstable may omit its body; any call of it is refused."
+syntax = "@ unstable [target] [reason] <method signature>"
 related = ["nondum", "functio", "genus", "@"]
 locale = "en"
 
@@ -16,11 +16,11 @@ locale = "en"
 # =============================================================================
 #
 # What this teaches:
-#   • `@ nondum` on a genus method declares it without a body: the method is
+#   • `@ unstable` on a genus method declares it without a body: the method is
 #     part of the genus (and of its imported interface) but it is unavailable,
 #     and no backend emits it
 #   • without a target the method is unavailable on every target;
-#     `@ nondum rs "reason"` limits the gate to one target
+#     `@ unstable rs "reason"` limits the gate to one target
 #   • the genus and its other methods work normally; declaring such a method
 #     costs nothing, and a program that never calls it compiles and runs
 #
@@ -28,7 +28,7 @@ locale = "en"
 #   • calling the method — through an instance (`s.send("x")`) or through `self`
 #     inside another method — fails with SEM017
 #     (`nondum_function_for_target`), wherever the genus is declared
-#   • leaving the body off a method that is not marked `@ nondum`
+#   • leaving the body off a method that is not marked `@ unstable`
 #     (PARSE012, `function_body_absent`)
 #
 # See also: nondum, functio, genus, @
@@ -37,7 +37,7 @@ locale = "en"
 # meta/nondum-method — a bodiless genus method declared unavailable
 #
 # GRAMMAR:
-#   nondum_method_decl :← annotation* '@' 'nondum' payload? functio-signature
+#   nondum_method_decl :← annotation* '@' 'unstable' payload? functio-signature
 #
 # EXPECTED OUTPUT:
 #   declared, never called

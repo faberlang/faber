@@ -497,6 +497,31 @@ fn deprecated_braced_fields_are_family_scoped_and_locale_sealed() {
 }
 
 #[test]
+fn deprecated_unknown_registered_keys_still_obey_locale_seal() {
+    assert_wrong_locale_annotation_field(
+        &parse_en("@ faber deprecated { brevis = \"v\" }\nfn probe() {}\n"),
+        "brevis",
+        "short",
+    );
+    assert_wrong_locale_annotation_field(
+        &parse(radix_lexer::lex(
+            "@ faber obsoletum { short = \"v\" }\nfunctio probe() {}\n",
+        )),
+        "short",
+        "brevis",
+    );
+    // A local but unrecognized key remains a malformed deprecation, not a locale error.
+    let result = parse_en("@ faber deprecated { short = \"v\" }\nfn probe() {}\n");
+    assert!(result.success(), "{:?}", result.errors);
+    let AnnotationKind::FaberDeprecated(dep) =
+        &result.program.as_ref().unwrap().statements[0].annotations[0].kind
+    else {
+        panic!("expected deprecation annotation");
+    };
+    assert!(dep.malformed.is_some());
+}
+
+#[test]
 fn short_field_keys_follow_reader_locale_in_both_directions() {
     assert!(parse_en("@ option { short = \"v\" }\nfn probe() {}\n").success());
     assert_wrong_locale_annotation_field(

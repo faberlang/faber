@@ -7,7 +7,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "annotation"
 canonical = true
 summary = "Marks an interface method as planned but unavailable for a target."
-syntax = "@ nondum [target] [reason]"
+syntax = "@ unstable [target] [reason]"
 related = ["implendum", "@"]
 locale = "en"
 
@@ -17,11 +17,11 @@ locale = "en"
 # =============================================================================
 #
 # What this teaches:
-#   • the `@nondum` annotation — marks interface methods as planned but not yet implemented for a target backend
+#   • the `@unstable` annotation — marks interface methods as planned but not yet implemented for a target backend
 #   • target-specific availability annotations with optional reason strings
 #
 # Common mistakes:
-#   • Calling a method marked @ nondum — the compiler rejects calls to nondum methods for the current target (SEM017).
+#   • Calling a method marked @ unstable — the compiler rejects calls to nondum methods for the current target (SEM017).
 #
 # See also: implendum, @
 # =============================================================================
@@ -29,13 +29,13 @@ locale = "en"
 # meta/nondum — planned-but-unavailable interface methods
 #
 # GRAMMAR:
-#   interfaceMethod :← '@' 'nondum' target? stringLit
+#   interfaceMethod :← '@' 'unstable' target? stringLit
 #
 # EXPECTED OUTPUT:
 #   nondum implendum declared
 #
 # BACKEND:
-#   Calls to @ nondum methods fail semantic check (SEM017); do not invoke here.
+#   Calls to @ unstable methods fail semantic check (SEM017); do not invoke here.
 
 interface tempus {
     @ unstable { target = rs, ratio = "timer handles are not implemented yet" }

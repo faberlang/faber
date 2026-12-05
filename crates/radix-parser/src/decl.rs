@@ -4538,6 +4538,26 @@ impl Parser {
                     .with_arg("field", raw_key.as_str())
                     .with_arg("expected", expected));
                 }
+                // The deprecation slots have family-specific Latin spellings, but
+                // other registered record keys must still obey the shared seal.
+                let is_local_slot = if is_latin {
+                    [
+                        radix_lexer::KeywordId::Ex.canonical_key(),
+                        AnnotationFieldKey::Reason.canonical_name(),
+                        radix_lexer::KeywordId::Pro.canonical_key(),
+                        radix_lexer::ANNOTATION_FIELD_FINIS,
+                    ]
+                    .contains(&raw_key.as_str())
+                } else {
+                    ["since", "note", "replace", "retired"].contains(&raw_key.as_str())
+                };
+                if !is_local_slot {
+                    let canonical = self
+                        .reader_keyword_latin_keys
+                        .get(&raw_key)
+                        .map_or(raw_key.as_str(), String::as_str);
+                    self.seal_annotation_field_word(&raw_key, canonical, key_span)?;
+                }
                 self.expect_issue(&TokenKind::Eq, DiagnosticId::AnnotationFieldValueSeparator)?;
                 self.seal_annotation_value_word()?;
                 let value_expr = self.parse_expression()?;
@@ -4904,22 +4924,7 @@ impl Parser {
                 // Latin under a non-`la` pack) stay as authored.
                 let source = self.interner.resolve(sym);
                 let latin = self.keyword_claim_key(sym).unwrap_or(source).to_owned();
-                if family.is_some()
-                    && let Some(id) = AnnotationFieldKey::from_canonical_name(&latin)
-                        .and_then(|key| key.keyword_id())
-                        .or_else(|| lookup_foreign_annotation_field_surface(source))
-                {
-                    let expected = self.keyword_surface(id);
-                    if expected != source {
-                        return Err(ParseError::from_id(
-                            DiagnosticId::WrongLocaleAnnotationField,
-                            ParseErrorKind::AnnotationInvalid,
-                            span,
-                        )
-                        .with_arg("field", source)
-                        .with_arg("expected", expected));
-                    }
-                }
+                self.seal_annotation_field_word(source, &latin, span)?;
                 Ok(self.keyword_ident(&latin, span))
             }
             TokenKind::Ceteri => Ok(self.keyword_ident_id(radix_lexer::KeywordId::Ceteri, span)),
@@ -4931,6 +4936,31 @@ impl Parser {
             )
             .with_arg("expected", "identifier")),
         }
+    }
+
+    /// Refuse registered field spellings from another reader locale.
+    fn seal_annotation_field_word(
+        &self,
+        source: &str,
+        canonical: &str,
+        span: Span,
+    ) -> Result<(), ParseError> {
+        if let Some(id) = AnnotationFieldKey::from_canonical_name(canonical)
+            .and_then(|key| key.keyword_id())
+            .or_else(|| lookup_foreign_annotation_field_surface(source))
+        {
+            let expected = self.keyword_surface(id);
+            if expected != source {
+                return Err(ParseError::from_id(
+                    DiagnosticId::WrongLocaleAnnotationField,
+                    ParseErrorKind::AnnotationInvalid,
+                    span,
+                )
+                .with_arg("field", source)
+                .with_arg("expected", expected));
+            }
+        }
+        Ok(())
     }
 
     /// Read and intern a canonical annotation family name while retaining its source span.
