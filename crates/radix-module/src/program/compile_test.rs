@@ -5853,3 +5853,49 @@ fn listed<via V ∈ [sum] = sum>(Listed<via sum> x) → int { return 0 }
         Some(&["sum".to_owned(), "custom".to_owned(), "asc".to_owned()][..])
     );
 }
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn portable_hir_preparation_installs_product_target_bindings() {
+    use crate::driver::{AnalyzeRequest, Config, Session, TargetBindings};
+    let (_td, dir) = temp_dir("portable-hir-product-bindings");
+    let path = dir.join("main.fab");
+    let session = Session::new(Config::default().with_target(crate::codegen::Target::HirFhir));
+    let original =
+        crate::driver::analyze_source_forced(&session, "main.fab", "main {}\n", AnalyzeRequest::default()).unwrap();
+    let payload =
+        radix_hir_fhir::encode_sexp(&crate::hir::serialize::from_analyzed(&original, "", "main.fab")).unwrap();
+    let document = format!("+++ sexp hir\n{payload}");
+    fs::write(&path, &document).unwrap();
+    let resolve = |roots: &std::collections::BTreeSet<PathBuf>| {
+        assert!(roots.is_empty());
+        let mut bindings = TargetBindings::default();
+        bindings
+            .annotations
+            .insert("provider:module.Stage".to_owned(), "vertex".to_owned());
+        bindings
+    };
+    super::DISCOVERY_PARSE_COUNT.with(|count| count.set(0));
+    let prepared =
+        super::prepare_program_module_with_bindings(&path, &document, &session, Some(&resolve), true).unwrap();
+    super::DISCOVERY_PARSE_COUNT.with(|count| assert_eq!(count.get(), 0));
+    assert!(prepared.session.config.has_explicit_target_bindings());
+    assert_eq!(
+        prepared
+            .session
+            .config
+            .target_bindings
+            .annotations
+            .get("provider:module.Stage")
+            .map(String::as_str),
+        Some("vertex")
+    );
+    let loaded = crate::driver::analyze_source(
+        &prepared.session,
+        &path.display().to_string(),
+        &document,
+        AnalyzeRequest::default(),
+    )
+    .unwrap();
+    assert_eq!(loaded.hir, original.hir);
+}

@@ -217,8 +217,9 @@ pub fn compile_cli_input(input: &[String], package: bool, target: crate::codegen
 ///
 /// Returns generated output and diagnostics without writing files or launching tools. Source read
 /// failures return `IO001`; preparation, analysis, and emission errors return diagnostics with no
-/// output. A successful path-based `HirFaber` result preserves the peeled source body rather than
-/// the driver's generated text. In-memory/stdin compilation uses the driver's output unchanged.
+/// output. A successful path-based `HirFaber` result preserves an authored program body rather than
+/// the driver's generated text; source-less input keeps generated text. In-memory/stdin compilation
+/// uses the driver's output unchanged.
 #[must_use]
 pub fn compile_cli_input_with_locale_pack(
     input: &[String],
@@ -451,8 +452,9 @@ pub fn compile_cli_path(path: &Path, package: bool, target: crate::codegen::Targ
 /// default. Locale lookup uses development-default configuration, with no product loader supplied.
 ///
 /// Read failures return `IO001`; discovery or driver failures return diagnostics and no output. On
-/// successful `HirFaber` compilation the returned code is the original frontmatter-stripped body,
-/// not a reformatted body. Other targets retain driver output. No output file is written and no
+/// successful `HirFaber` compilation with authored source the returned code is the original
+/// frontmatter-stripped body, not a reformatted body. Source-less IR retains the driver's
+/// generated output. Other targets retain driver output. No output file is written and no
 /// external tool is launched.
 #[must_use]
 pub fn compile_cli_path_with_locale_pack(
@@ -550,10 +552,11 @@ fn compile_cli_path_with_locale_pack_inner(
 
     // Preserve authored text only after the normal driver has accepted it. This shortcut must
     // not turn a failed analysis or an unavailable target into a successful source echo.
-    if target == crate::codegen::Target::HirFaber && result.success() {
-        result.output = Some(crate::Output::Faber(crate::FaberOutput {
-            code: peeled_source_body(&name, &source).unwrap_or(source),
-        }));
+    if target == crate::codegen::Target::HirFaber
+        && result.success()
+        && let Some(body) = peeled_source_body(&name, &source)
+    {
+        result.output = Some(crate::Output::Faber(crate::FaberOutput { code: body }));
     }
 
     result
@@ -873,8 +876,10 @@ pub struct PreparedProgramModule {
 ///
 /// `path` anchors relative imports, package lookup, and diagnostics; this function neither reads
 /// the root source nor requires it to match a file on disk. `source` must include frontmatter if
-/// its reader declaration is to participate. The AST and its interner are constructed together,
-/// then discarded after producing portable interfaces and binding-keyed facts.
+/// its reader declaration is to participate. Authored source normally constructs an AST with its
+/// interner, then discards both after producing portable interfaces and binding-keyed facts.
+/// Source-less IR and provably import-free dual caches bypass source import discovery; the driver
+/// still validates and admits them using the returned session.
 ///
 /// Resolves the reader policy, discovers imports, merges library reader fragments, rewrites default
 /// names for identity collection, and returns a rewrapped session sharing the caller's memos.
@@ -3001,12 +3006,13 @@ fn unavailable_gates_from_annotations(
         .collect()
 }
 
-/// Copy the body for the path CLI's source-preserving output; `None` leaves original text to the
-/// caller if peeling fails. Normal compilation has already supplied authoritative diagnostics.
+/// Copy authored source for the path CLI's source-preserving output. A source-less
+/// artifact retains the driver's generated output instead of echoing an empty body.
 fn peeled_source_body(name: &str, source: &str) -> Option<String> {
-    crate::driver::peel_raw_source(name, source)
-        .ok()
-        .map(|peeled| peeled.body.to_owned())
+    match crate::driver::peel_raw_source(name, source) {
+        Ok(peeled) => peeled.has_program.then(|| peeled.body.to_owned()),
+        Err(_) => Some(source.to_owned()),
+    }
 }
 
 /// Index local nominal declaration categories before walking signatures, allowing forward names.

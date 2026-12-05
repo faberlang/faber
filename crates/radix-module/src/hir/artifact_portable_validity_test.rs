@@ -66,3 +66,70 @@ fn portable_hir_validity_rejects_unresolved_type_in_each_unit_arena() {
         );
     }
 }
+
+#[test]
+fn portable_hir_validity_rejects_untyped_returned_locals_in_each_unit() {
+    use crate::hir::visit::{HirVisitor, walk_stmt};
+    use crate::hir::{HirStatement, HirStatementKind};
+    struct FindReturn(Option<crate::hir::HirId>);
+    impl HirVisitor for FindReturn {
+        fn visit_stmt(&mut self, stmt: &HirStatement) {
+            if let HirStatementKind::Return(Some(expr)) = &stmt.kind
+                && matches!(expr.kind, HirExpressionKind::Path(_))
+                && expr.ty.is_some()
+            {
+                self.0 = Some(expr.id);
+            }
+            walk_stmt(self, stmt);
+        }
+    }
+    struct RemoveType(crate::hir::HirId);
+    impl HirVisitorMut for RemoveType {
+        fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+            if expr.id == self.0 {
+                expr.ty = None;
+            }
+            walk_expr_mut(self, expr);
+        }
+    }
+    let session = Session::new(Config::default().with_target(crate::codegen::Target::HirFhir));
+    let source = "fn identity(int x) → int { return x }\nmain { mut int y ← 1\n y ← identity(y)\n print y }\n";
+    let mut unit = analyze_source(&session, "unit.fab", source, AnalyzeRequest::default()).unwrap();
+    let provider = crate::program::provider_unit_for_target(
+        &session,
+        std::path::Path::new("provider.fab"),
+        "fn identity(int x) → int { return x }\n",
+    );
+    assert!(provider.lock_unit().is_some());
+    unit.provider_units.insert("./provider", provider);
+    let artifact = crate::hir::serialize::from_analyzed(&unit, "", "unit.fab");
+    let valid = radix_hir_fhir::encode_sexp(&artifact).unwrap();
+    crate::hir::artifact::load_fhir_sexp(&valid).expect("analyzed assignment and provider load");
+
+    for provider in [false, true] {
+        let mut invalid = artifact.clone();
+        let hir = if provider {
+            let Some(ProviderCarriageEntryWire::Unit(provider)) = invalid.provider_units.get_mut("./provider") else {
+                panic!("provider missing")
+            };
+            &mut provider.hir
+        } else {
+            &mut invalid.hir
+        };
+        let mut find = FindReturn(None);
+        find.visit_program(hir);
+        let id = find.0.expect("fixture has a typed returned local");
+        RemoveType(id).visit_program_mut(hir);
+        let text = radix_hir_fhir::encode_sexp(&invalid).unwrap();
+        radix_hir_fhir::decode_sexp(&text).expect("codec accepts missing optional type");
+        let document = format!("+++ sexp hir\n{text}");
+        let error = analyze_source(&session, "unit.fab", &document, AnalyzeRequest::default())
+            .err()
+            .expect("untyped returned local must fail before admission");
+        assert!(
+            error
+                .iter()
+                .any(|error| error.issue() == Some("invalid_portable_hir"))
+        );
+    }
+}

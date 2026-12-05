@@ -585,6 +585,7 @@ fn portable_hir_source_less_refuses_unqualified_carried_providers() {
     std::fs::remove_file(dir.path().join("inner.fab")).unwrap();
     std::fs::remove_file(dir.path().join("outer.fab")).unwrap();
     let rust = Session::new(Config::default().with_target(Target::HirRust));
+    crate::program::compile::DISCOVERY_PARSE_COUNT.with(|count| count.set(0));
     for result in [
         crate::program::analyze_prepared_program_path(&rust, &root, &document),
         crate::program::analyze_prepared_program_name(&rust, &root.display().to_string(), &document),
@@ -602,6 +603,7 @@ fn portable_hir_source_less_refuses_unqualified_carried_providers() {
                 .any(|d| d.issue() == Some("invalid_portable_hir"))
         );
     }
+    crate::program::compile::DISCOVERY_PARSE_COUNT.with(|count| assert_eq!(count.get(), 0));
     let compiled = crate::program::compile_prepared_program_path(&rust, &root, &document);
     assert!(compiled.output.is_none());
 
@@ -643,6 +645,15 @@ fn portable_hir_source_less_lowers_validated_mir() {
     let actual = dump_program(b.validated.program());
     assert_eq!(actual, expected);
     assert!(!b.validated.program().functions.is_empty());
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unit.fab");
+    std::fs::write(&path, &document).unwrap();
+    crate::program::compile::DISCOVERY_PARSE_COUNT.with(|count| count.set(0));
+    let prepared = crate::program::analyze_prepared_program_path(&target, &path, &document).unwrap();
+    crate::program::compile::DISCOVERY_PARSE_COUNT.with(|count| assert_eq!(count.get(), 0));
+    let c = lower_analyzed_unit(prepared.application_view(), MirLoweringOptions::default()).expect("prepared MIR");
+    assert_eq!(dump_program(c.validated.program()), expected);
 }
 
 #[cfg(all(feature = "hir-fhir", feature = "hir-rust"))]
@@ -1012,4 +1023,219 @@ fn portable_hir_dual_target_specific_semantic_refusal_is_preserved() {
             .any(|d| d.diagnostic_id == Some(DiagnosticId::NondumFunctionForTarget)),
         "{errors:?}"
     );
+}
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn portable_hir_prepared_source_less_skips_discovery_even_on_failure() {
+    use crate::codegen::Target;
+    use crate::program::compile::DISCOVERY_PARSE_COUNT;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.fab");
+    let neutral = Session::new(Config::default().with_target(Target::HirFhir));
+    let original =
+        analyze_source_forced(&neutral, "main.fab", "main { print 1 }\n", AnalyzeRequest::default()).unwrap();
+    let payload =
+        radix_hir_fhir::encode_sexp(&crate::hir::serialize::from_analyzed(&original, "", "main.fab")).unwrap();
+    let document = format!("+++ faber test\nnot valid !\n\n+++ sexp hir\n{payload}");
+    std::fs::write(&path, &document).unwrap();
+    DISCOVERY_PARSE_COUNT.with(|count| count.set(0));
+    let loaded = crate::program::analyze_prepared_program_path(&neutral, &path, &document).unwrap();
+    assert_eq!(loaded.hir, original.hir);
+    DISCOVERY_PARSE_COUNT.with(|count| assert_eq!(count.get(), 0));
+
+    let bad = format!("+++ sexp hir sha256:{}\n{payload}", "0".repeat(64));
+    DISCOVERY_PARSE_COUNT.with(|count| count.set(0));
+    let errors = crate::program::analyze_prepared_program_path(&neutral, &path, &bad)
+        .err()
+        .unwrap();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.issue() == Some("invalid_portable_hir"))
+    );
+    DISCOVERY_PARSE_COUNT.with(|count| assert_eq!(count.get(), 0));
+
+    let mut old = crate::hir::serialize::from_analyzed(&original, "", "main.fab");
+    old.schema_version -= 1;
+    let old_document = format!("+++ sexp hir\n{}", radix_hir_fhir::encode_sexp(&old).unwrap());
+    DISCOVERY_PARSE_COUNT.with(|count| count.set(0));
+    let errors = crate::program::analyze_prepared_program_path(&neutral, &path, &old_document)
+        .err()
+        .unwrap();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.issue() == Some("invalid_portable_hir"))
+    );
+    DISCOVERY_PARSE_COUNT.with(|count| assert_eq!(count.get(), 0));
+
+    let bad_locale = format!("+++ toml\nlocale = 17\n\n+++ sexp hir\n{payload}");
+    let errors = crate::program::analyze_prepared_program_path(&neutral, &path, &bad_locale)
+        .err()
+        .unwrap();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.diagnostic_id == Some(DiagnosticId::NotAString))
+    );
+
+    let override_session = Session::new(
+        Config::default()
+            .with_resolved_locale_pack(crate::locale::latin_locale_pack())
+            .with_target(Target::HirFhir),
+    );
+    assert!(
+        crate::program::analyze_prepared_program_path(&override_session, &path, &bad_locale).is_ok(),
+        "an explicit reader must take precedence over source metadata"
+    );
+    let bad_edition = format!("+++ toml\nedition = \"future\"\n\n+++ sexp hir\n{payload}");
+    let errors = crate::program::analyze_prepared_program_path(&neutral, &path, &bad_edition)
+        .err()
+        .unwrap();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.diagnostic_id == Some(DiagnosticId::PackageEditionUnsupported))
+    );
+
+    // A decoded native import still needs the consumer target's admission.
+    let latin = Session::new(
+        Config::default()
+            .with_latin_locale()
+            .with_target(Target::HirFhir),
+    );
+    let source = "importa python \"math\" m\nincipit { scribe m.pi }\n";
+    let native = analyze_source_forced(&latin, "main.fab", source, AnalyzeRequest::default()).unwrap();
+    let payload = radix_hir_fhir::encode_sexp(&crate::hir::serialize::from_analyzed(&native, "", "main.fab")).unwrap();
+    let document = format!("+++ sexp hir\n{payload}");
+    let rust = Session::new(
+        Config::default()
+            .with_latin_locale()
+            .with_target(Target::HirRust),
+    );
+    DISCOVERY_PARSE_COUNT.with(|count| count.set(0));
+    let errors = crate::program::analyze_prepared_program_path(&rust, &path, &document)
+        .err()
+        .unwrap();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.diagnostic_id == Some(DiagnosticId::ImportTargetBound))
+    );
+    DISCOVERY_PARSE_COUNT.with(|count| assert_eq!(count.get(), 0));
+}
+
+#[cfg(all(feature = "hir-fhir", feature = "hir-rust"))]
+#[test]
+fn portable_hir_source_less_product_binding_callback_runs_before_admission() {
+    use crate::codegen::{OutputMode, Target};
+    use crate::program::compile::DISCOVERY_PARSE_COUNT;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.fab");
+    let neutral = Session::new(Config::default().with_target(Target::HirFhir));
+    let original = analyze_source_forced(&neutral, "main.fab", "main {}\n", AnalyzeRequest::default()).unwrap();
+    let payload =
+        radix_hir_fhir::encode_sexp(&crate::hir::serialize::from_analyzed(&original, "", "main.fab")).unwrap();
+    std::fs::write(&path, format!("+++ sexp hir\n{payload}")).unwrap();
+    let calls = std::cell::Cell::new(0);
+    let bindings = |roots: &std::collections::BTreeSet<std::path::PathBuf>| {
+        assert!(roots.is_empty());
+        calls.set(calls.get() + 1);
+        super::TargetBindings::default()
+    };
+    DISCOVERY_PARSE_COUNT.with(|count| count.set(0));
+    let result = crate::program::compile_cli_input_with_library_bindings(
+        &[path.display().to_string()],
+        false,
+        Target::HirRust,
+        None,
+        OutputMode::Application,
+        None,
+        &bindings,
+        None,
+    );
+    assert!(result.output.is_some(), "{:?}", result.diagnostics);
+    assert_eq!(calls.get(), 1);
+    DISCOVERY_PARSE_COUNT.with(|count| assert_eq!(count.get(), 0));
+
+    std::fs::write(&path, format!("+++ toml\nlocale = 17\n\n+++ sexp hir\n{payload}")).unwrap();
+    calls.set(0);
+    let result = crate::program::compile_cli_input_with_library_bindings(
+        &[path.display().to_string()],
+        false,
+        Target::HirRust,
+        None,
+        OutputMode::Application,
+        None,
+        &bindings,
+        None,
+    );
+    assert!(result.output.is_none());
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|error| error.diagnostic_id == Some(DiagnosticId::NotAString))
+    );
+    assert_eq!(calls.get(), 0, "invalid reader selection must fail before product callbacks");
+}
+
+#[cfg(all(feature = "hir-fhir", feature = "hir-rust"))]
+#[test]
+fn portable_hir_source_less_prepared_path_emits_without_discovery() {
+    use crate::codegen::Target;
+    use crate::program::compile::DISCOVERY_PARSE_COUNT;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.fab");
+    let source = "fn square(float x) → float { return x * x }\nmain { print square(3.0) }\n";
+    let neutral = Session::new(Config::default().with_target(Target::HirFhir));
+    let original = analyze_source_forced(&neutral, "main.fab", source, AnalyzeRequest::default()).unwrap();
+    let payload =
+        radix_hir_fhir::encode_sexp(&crate::hir::serialize::from_analyzed(&original, "", "main.fab")).unwrap();
+    let document = format!("+++ sexp hir\n{payload}");
+    std::fs::write(&path, &document).unwrap();
+    let rust = Session::new(Config::default().with_target(Target::HirRust));
+    let direct = super::compile(&rust, &path.display().to_string(), source, Default::default());
+    DISCOVERY_PARSE_COUNT.with(|count| count.set(0));
+    let loaded = crate::program::compile_prepared_program_path(&rust, &path, &document);
+    DISCOVERY_PARSE_COUNT.with(|count| assert_eq!(count.get(), 0));
+    let (Some(crate::Output::Rust(direct)), Some(crate::Output::Rust(loaded))) = (direct.output, loaded.output) else {
+        panic!("both source and portable input must emit Rust: {:?}", loaded.diagnostics);
+    };
+    assert_eq!(direct.code, loaded.code);
+}
+
+#[cfg(all(feature = "hir-fhir", feature = "hir-faber"))]
+#[test]
+fn portable_hir_source_less_path_keeps_generated_faber() {
+    use crate::codegen::Target;
+    use crate::program::compile::DISCOVERY_PARSE_COUNT;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.fab");
+    let source = "main { print 1 }\n";
+    let neutral = Session::new(Config::default().with_target(Target::HirFhir));
+    let original = analyze_source_forced(&neutral, "main.fab", source, AnalyzeRequest::default()).unwrap();
+    let payload =
+        radix_hir_fhir::encode_sexp(&crate::hir::serialize::from_analyzed(&original, "", "main.fab")).unwrap();
+    let document = format!("+++ sexp hir\n{payload}");
+    std::fs::write(&path, &document).unwrap();
+    let session = Session::new(Config::default().with_target(Target::HirFaber));
+    let direct = super::compile(&session, &path.display().to_string(), &document, Default::default());
+    DISCOVERY_PARSE_COUNT.with(|count| count.set(0));
+    let path_result = crate::program::compile_cli_path(&path, false, Target::HirFaber);
+    DISCOVERY_PARSE_COUNT.with(|count| assert_eq!(count.get(), 0));
+    let (Some(crate::Output::Faber(direct)), Some(crate::Output::Faber(loaded))) = (direct.output, path_result.output)
+    else {
+        panic!("both paths must emit Faber: {:?}", path_result.diagnostics);
+    };
+    assert!(!direct.code.trim().is_empty());
+    assert_eq!(loaded.code, direct.code);
+
+    std::fs::write(&path, format!("+++ faber\n{source}")).unwrap();
+    let result = crate::program::compile_cli_path(&path, false, Target::HirFaber);
+    let Some(crate::Output::Faber(authored)) = result.output else {
+        panic!("authored source must emit")
+    };
+    assert_eq!(authored.code, source);
 }
