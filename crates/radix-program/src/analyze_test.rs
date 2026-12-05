@@ -78,6 +78,7 @@ fn package_test_analysis_deadline_fails_closed() {
         None,
         Some(expired),
         &test_seams(),
+        SourceSelection::Automatic,
     );
     let Err(diagnostics) = diagnostics else {
         panic!("expired package test analysis must fail closed");
@@ -724,6 +725,7 @@ fn unknown_library_module_diagnostic(source: &str, label: &str) -> Diagnostic {
         None,
         None,
         &test_seams(),
+        SourceSelection::Automatic,
     ) else {
         panic!("unknown library module must fail package analysis");
     };
@@ -1573,3 +1575,6 @@ fn swift_package_cross_module_units_qualify_imported_names() {
         }
     }
 }
+
+#[path = "portable_hir_test.rs"]
+mod portable_hir_tests;

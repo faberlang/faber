@@ -55,6 +55,7 @@ use radix_module::driver::ProviderUnit;
 use radix_module::driver::{
     AnalyzeRequest, AnalyzedModule, CarriedProviderUnit, Config, ModuleImportContract,
     PackageKernelTemplateAdmissions, ProviderUnitView, Session,
+    analyze_source_forced_with_kernel_template_admissions,
     analyze_source_with_kernel_template_admissions,
 };
 use radix_module::lexer::{Interner, Span};
@@ -471,6 +472,29 @@ pub fn analyze_package(
     analyze_package_retaining_library_cache(config, input, seams).map(|(package, _)| package)
 }
 
+/// Analyze every authored package unit without selecting a portable HIR cache.
+///
+/// Discovery, reader and edition selection, import resolution, and target policy match
+/// [`analyze_package`]. A source-less IR unit cannot satisfy this request.
+///
+/// # Errors
+/// Returns the same setup and analysis diagnostics as [`analyze_package`], including
+/// a source-required diagnostic for a source-less unit.
+pub fn analyze_package_forced_source(
+    config: &Config,
+    input: &Path,
+    seams: &AnalysisSeams,
+) -> Result<AnalyzedProgram, Vec<Diagnostic>> {
+    analyze_package_with_selection(config, input, seams, SourceSelection::Forced)
+        .map(|(package, _)| package)
+}
+
+#[derive(Clone, Copy)]
+enum SourceSelection {
+    Automatic,
+    Forced,
+}
+
 /// Redirect a staged inline/stdin entry's package and source roots to the caller's anchor
 /// directory so relative imports (`./helper`) resolve and contain against CWD even when CWD is
 /// read-only and the staged source lives in a temporary directory.
@@ -497,6 +521,15 @@ pub(crate) fn analyze_package_retaining_library_cache(
     input: &Path,
     seams: &AnalysisSeams,
 ) -> Result<(AnalyzedProgram, LibraryInterfaceCache), Vec<Diagnostic>> {
+    analyze_package_with_selection(config, input, seams, SourceSelection::Automatic)
+}
+
+fn analyze_package_with_selection(
+    config: &Config,
+    input: &Path,
+    seams: &AnalysisSeams,
+    selection: SourceSelection,
+) -> Result<(AnalyzedProgram, LibraryInterfaceCache), Vec<Diagnostic>> {
     let config = effective_package_config(config, input, seams.locale_loader)?;
     let mut spec = discover_package(input).map_err(|diag| vec![*diag])?;
     apply_import_base_override(&config, &mut spec);
@@ -509,6 +542,7 @@ pub(crate) fn analyze_package_retaining_library_cache(
         false,
         None,
         seams,
+        selection,
     )
 }
 
@@ -681,6 +715,7 @@ pub fn analyze_package_spec(
         include_proba,
         proba_filter,
         seams,
+        SourceSelection::Automatic,
     )
     .map(|(package, _)| package)
 }
@@ -696,6 +731,7 @@ fn analyze_package_spec_retaining_library_cache(
     include_proba: bool,
     proba_filter: Option<&TestSourceFilter>,
     seams: &AnalysisSeams,
+    selection: SourceSelection,
 ) -> Result<(AnalyzedProgram, LibraryInterfaceCache), Vec<Diagnostic>> {
     let deadline = include_proba.then(|| Instant::now() + PACKAGE_TEST_ANALYSIS_BUDGET);
     analyze_package_spec_with_deadline(
@@ -706,6 +742,7 @@ fn analyze_package_spec_retaining_library_cache(
         proba_filter,
         deadline,
         seams,
+        selection,
     )
 }
 
@@ -729,6 +766,7 @@ fn analyze_package_spec_with_deadline(
     proba_filter: Option<&TestSourceFilter>,
     deadline: Option<Instant>,
     seams: &AnalysisSeams,
+    selection: SourceSelection,
 ) -> Result<(AnalyzedProgram, LibraryInterfaceCache), Vec<Diagnostic>> {
     // Sharing one session's memo identity avoids repeating import-target parsing
     // and package-root discovery when loading and per-file analysis revisit paths.
@@ -952,7 +990,11 @@ fn analyze_package_spec_with_deadline(
         // module has `comptime` sites whose values importers read through the
         // interface. The published node keeps the authored unit.
         let mut evaluated_shadow: Option<AnalyzedModule> = None;
-        let analyzed = analyze_source_with_kernel_template_admissions(
+        let analyze_unit = match selection {
+            SourceSelection::Automatic => analyze_source_with_kernel_template_admissions,
+            SourceSelection::Forced => analyze_source_forced_with_kernel_template_admissions,
+        };
+        let analyzed = analyze_unit(
             &file_session,
             &file.path.display().to_string(),
             &analysis_source,
@@ -1973,6 +2015,8 @@ fn load_package_with_session(
             raw_source: loaded.raw_source,
             source: loaded.body,
             body_byte_offset: loaded.body_byte_offset,
+            has_program: loaded.has_program,
+            ir_sections: loaded.ir_sections,
             frontmatter: loaded.frontmatter,
             locale_pack: loaded.locale_pack,
             locale_declared: loaded.locale_declared,

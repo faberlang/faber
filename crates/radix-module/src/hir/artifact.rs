@@ -41,6 +41,9 @@ use radix_hir_fhir::{
 use radix_types::TypeTable;
 use std::collections::BTreeMap;
 
+#[path = "artifact_portable_validity.rs"]
+mod portable_validity;
+
 // ---------------------------------------------------------------------------
 // Wire-to-live mappings preserve identities; they do not repeat semantic analysis.
 // ---------------------------------------------------------------------------
@@ -330,16 +333,20 @@ pub fn load_fhir(bytes: &[u8]) -> Result<AnalyzedModule, HirArtifactError> {
 /// `(artifact ...)` document, and runs the same referential-integrity walk as [`load_fhir`]
 /// before this adapter rebuilds live arenas through [`reconstruct_unit`]. Both loaders share
 /// that reconstruction path, so arena, side-table, presentation, and carried-fact behavior is
-/// identical between the postcard and S-expression forms; only the wire format differs. The
-/// same acceptance limits apply: success establishes format and reconstruction acceptance,
-/// not semantic validity, target permission, or source authenticity.
+/// identical between the postcard and S-expression forms after acceptance. Success establishes
+/// format and reconstruction acceptance, not semantic validity, target permission, or source
+/// authenticity. Unlike the postcard loader and codec, this analyzed-unit adapter conservatively
+/// rejects untyped executable expressions other than paths in the unit or its providers. Paths
+/// can be untyped assignment places after successful analysis.
 ///
 /// # Errors
 /// Returns `HirArtifactError` for malformed or trailing text, an unsupported schema version
-/// or wire shape, failed referential integrity, or an invalid type snapshot in the unit or a
-/// nested provider. No partially reconstructed module is returned on any error.
+/// or wire shape, failed referential integrity, incomplete executable expressions, or an invalid
+/// type snapshot in the unit or a nested provider. No partially reconstructed module is returned
+/// on any error.
 pub fn load_fhir_sexp(text: &str) -> Result<AnalyzedModule, HirArtifactError> {
     let artifact = radix_hir_fhir::decode_sexp(text)?;
+    portable_validity::check(&artifact)?;
     reconstruct_unit(artifact)
 }
 

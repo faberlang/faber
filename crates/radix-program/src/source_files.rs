@@ -41,8 +41,8 @@ pub const MAX_PACKAGE_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
 
 use radix_module::diagnostics::Diagnostic;
 use radix_module::driver::{
-    Config, FileFrontmatter, peel_raw_source, section_warning_diagnostics, source_load_diagnostic,
-    source_reads_as_other_locale, split_frontmatter,
+    Config, FileFrontmatter, SourceIrSectionRange, peel_raw_source, section_warning_diagnostics,
+    source_load_diagnostic, source_reads_as_other_locale, split_frontmatter,
 };
 use radix_module::lexer::Interner;
 use radix_module::syntax::Program;
@@ -76,6 +76,10 @@ pub struct LoadedPackageSource {
     /// may follow it, so it is not necessarily the source suffix.
     /// Add this offset to a body-relative span to locate the same bytes in the raw file.
     pub body_byte_offset: u32,
+    /// Whether this unit is an authored program body, not a synthesized test section.
+    pub has_program: bool,
+    /// IR payload ranges and marker digests in `raw_source`, in file order.
+    pub ir_sections: Vec<SourceIrSectionRange>,
     /// Parsed `+++` metadata, or `None` when the file has no frontmatter block.
     /// `Some` may contain an empty table; presence does not imply a locale declaration.
     pub frontmatter: Option<FileFrontmatter>,
@@ -337,6 +341,19 @@ pub fn load_package_source(
             return None;
         }
     };
+    // Package graph construction currently requires parsed source imports. Do not
+    // parse an empty body and publish it as a successfully analyzed IR-only unit.
+    // Test sections are not a substitute for an authored program either.
+    if !peeled.has_program && !peeled.ir.is_empty() {
+        diagnostics.push(
+            crate::package_diagnostic_error(
+                "package discovery cannot yet analyze a source-less IR unit",
+            )
+            .with_file(display_name.clone())
+            .with_arg("issue", "portable_hir_source_required"),
+        );
+        return None;
+    }
     // Section warnings carry physical lines, so they go in before the body-relative adjustment range.
     diagnostics.extend(section_warning_diagnostics(
         &path.display().to_string(),
@@ -346,8 +363,11 @@ pub fn load_package_source(
         body,
         frontmatter,
         body_byte_offset,
+        has_program,
+        ir,
         ..
     } = peeled;
+    let ir_sections = ir.into_iter().map(SourceIrSectionRange::from).collect();
     let body = body.to_owned();
     load_peeled_body(
         path,
@@ -357,6 +377,8 @@ pub fn load_package_source(
             frontmatter,
             body,
             body_byte_offset,
+            has_program,
+            ir_sections,
         },
         manifest,
         config,
@@ -415,6 +437,8 @@ pub fn load_package_test_section(
             frontmatter,
             body: test.content.to_owned(),
             body_byte_offset: test.byte_offset,
+            has_program: false,
+            ir_sections: Vec::new(),
         },
         manifest,
         config,
@@ -462,6 +486,8 @@ pub fn append_test_section_source(
             frontmatter: unit.frontmatter.clone(),
             body,
             body_byte_offset,
+            has_program: false,
+            ir_sections: Vec::new(),
         },
         manifest,
         config,
@@ -477,6 +503,8 @@ struct PeeledBody {
     frontmatter: Option<FileFrontmatter>,
     body: String,
     body_byte_offset: u32,
+    has_program: bool,
+    ir_sections: Vec<SourceIrSectionRange>,
 }
 
 /// Shared body of the program and test-section loaders: validate, lex, parse.
@@ -498,6 +526,8 @@ fn load_peeled_body(
         frontmatter,
         body,
         body_byte_offset,
+        has_program,
+        ir_sections,
     } = peeled;
     let display_name = path.display().to_string();
     if let Some(manifest) = manifest
@@ -655,6 +685,8 @@ fn load_peeled_body(
         raw_source,
         body,
         body_byte_offset,
+        has_program,
+        ir_sections,
         frontmatter,
         locale_pack,
         locale_declared,

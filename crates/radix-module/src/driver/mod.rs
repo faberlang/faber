@@ -96,8 +96,8 @@ pub use session::{
     SessionMemos, is_known_diagnostic_selector, resolve_diagnostic_entry,
 };
 pub use source::{
-    PeeledSource, SourceFile, SourceLoadError, SourceSectionRange, peel_raw_source, section_warning_diagnostics,
-    source_load_diagnostic,
+    PeeledSource, SourceFile, SourceIrSectionRange, SourceLoadError, SourceSectionRange, peel_raw_source,
+    section_warning_diagnostics, source_load_diagnostic,
 };
 /// Caller-resolved target binding contracts implemented in `target_bindings`.
 pub use target_bindings::TargetBindings;
@@ -2689,6 +2689,29 @@ pub fn analyze_source(
     )
 }
 
+/// Analyze the authored program without selecting a portable HIR cache.
+///
+/// The session, reader locale, edition, import contract, and target admission are
+/// identical to source analysis through [`analyze_source`]. Test sections are not
+/// program bodies. An IR-only document has no source to force.
+///
+/// # Errors
+/// Returns diagnostics when the document has no authored program or source analysis fails.
+pub fn analyze_source_forced(
+    session: &Session,
+    name: &str,
+    source: &str,
+    request: AnalyzeRequest,
+) -> Result<AnalyzedModule, Vec<Diagnostic>> {
+    analyze_source_forced_with_kernel_template_admissions(
+        session,
+        name,
+        source,
+        request,
+        &PackageKernelTemplateAdmissions::default(),
+    )
+}
+
 /// [`analyze_source`] with explicit package kernel-template admissions.
 ///
 /// Identical pipeline; the admissions only widen the orphaned-annotation
@@ -2712,7 +2735,42 @@ pub fn analyze_source_with_kernel_template_admissions(
     request: AnalyzeRequest,
     admissions: &PackageKernelTemplateAdmissions,
 ) -> Result<AnalyzedModule, Vec<Diagnostic>> {
+    analyze_source_impl(session, name, source, request, admissions, false)
+}
+
+/// Force source analysis with the same package admission facts as ordinary analysis.
+///
+/// # Errors
+/// Returns diagnostics when the document has no authored program or source analysis fails.
+pub fn analyze_source_forced_with_kernel_template_admissions(
+    session: &Session,
+    name: &str,
+    source: &str,
+    request: AnalyzeRequest,
+    admissions: &PackageKernelTemplateAdmissions,
+) -> Result<AnalyzedModule, Vec<Diagnostic>> {
+    analyze_source_impl(session, name, source, request, admissions, true)
+}
+
+fn analyze_source_impl(
+    session: &Session,
+    name: &str,
+    source: &str,
+    request: AnalyzeRequest,
+    admissions: &PackageKernelTemplateAdmissions,
+    force_source: bool,
+) -> Result<AnalyzedModule, Vec<Diagnostic>> {
     let peeled = peel_raw_source(name, source).map_err(|error| vec![source_load_diagnostic(name, &error)])?;
+    if !peeled.has_program && (force_source || !peeled.ir.is_empty()) {
+        return Err(vec![
+            Diagnostic::from_id_bridged_with_message(
+                crate::diagnostics::DiagnosticId::MissingFaberSection,
+                "document does not contain an authored program",
+            )
+            .with_phase(DiagnosticPhase::Parse)
+            .with_file(name.to_owned()),
+        ]);
+    }
     let body_byte_offset = peeled.body_byte_offset;
     let section_warnings = section_warning_diagnostics(name, &peeled.warnings);
     // Reader-locale suggestions wait here until the analysis result is known:
@@ -4333,6 +4391,10 @@ mod driver_behavior_tests;
 #[cfg(test)]
 #[path = "carried_reduce_refusal_test.rs"]
 mod carried_reduce_refusal_tests;
+
+#[cfg(test)]
+#[path = "portable_hir_test.rs"]
+mod portable_hir_tests;
 
 #[cfg(test)]
 #[path = "faber_annotation_test.rs"]

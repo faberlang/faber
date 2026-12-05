@@ -264,8 +264,10 @@ pub struct SplitFrontmatter<'a> {
     /// line before the next marker; `None` means no header and `Some("")` is explicitly empty.
     pub frontmatter_text: Option<&'a str>,
     /// Program-only slice. Sections may follow it, so it is not necessarily the source suffix.
-    /// Empty for a test-only or IR-only file.
+    /// Empty for a test-only or IR-only file, or an empty marker-free program.
     pub body: &'a str,
+    /// Whether a program is structurally present, including an empty marker-free program.
+    pub has_program: bool,
     /// Byte offset at which `body` begins in the original source; zero for a code-first file.
     /// For a test-only or IR-only file this points at the first relevant section's content.
     pub body_byte_offset: u32,
@@ -645,6 +647,7 @@ pub fn split_frontmatter(source: &str) -> Result<SplitFrontmatter<'_>, Frontmatt
             shebang,
             frontmatter_text: None,
             body: &source[content_start..],
+            has_program: true,
             body_byte_offset,
             test: None,
             ir: Vec::new(),
@@ -845,6 +848,7 @@ impl<'a> SectionCollector<'a> {
             shebang: self.shebang,
             frontmatter_text: self.frontmatter_text,
             body,
+            has_program: self.program.is_some(),
             body_byte_offset,
             test: self.test,
             ir: self.ir,
