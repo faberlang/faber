@@ -191,3 +191,20 @@ fn portable_hir_dual_with_package_admissions_uses_source() {
         "{errors:?}"
     );
 }
+
+#[test]
+fn portable_hir_dual_default_pack_uses_actual_reader_identity() {
+    use crate::codegen::Target;
+    let config = Config::default().with_target(Target::HirFhir);
+    let producer = Session::new(config.clone());
+    let unit = analyze_source_forced(&producer, "unit.fab", "main {}\n", AnalyzeRequest::default()).unwrap();
+    let payload = radix_hir_fhir::encode_sexp(&crate::hir::serialize::from_analyzed(&unit, "", "unit.fab")).unwrap();
+    let body = "not valid !\n";
+    let stamp = super::portable_hir_freshness_stamp(body, &[]);
+    let doc = format!("+++ faber\n{body}\n+++ sexp hir sha256:{stamp}\n{payload}");
+    let english = super::default_code_pack(&config).unwrap();
+    let equal = Session::new(config.clone().with_locale_pack(english));
+    assert!(super::analyze_source(&equal, "unit.fab", &doc, AnalyzeRequest::default()).is_ok());
+    let different = Session::new(config.with_locale_pack(crate::locale::latin_locale_pack()));
+    assert!(super::analyze_source(&different, "unit.fab", &doc, AnalyzeRequest::default()).is_err());
+}

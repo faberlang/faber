@@ -2819,6 +2819,40 @@ pub(crate) fn can_select_import_free_dual(session: &Session, name: &str, source:
     portable_hir_input::decode_import_free_dual(session, &peeled, &AnalyzeRequest::default()).is_some()
 }
 
+/// Whether the loaded HIR needs no package graph declarations or import edges.
+///
+/// This deliberately accepts only unannotated, non-generic private functions;
+/// other declarations may contribute exports, routes, tests, or package policy.
+/// It is not an admission or integrity check.
+#[cfg(feature = "hir-fhir")]
+#[must_use]
+pub fn portable_hir_has_standalone_graph(unit: &AnalyzedModule) -> bool {
+    unit.cli_program.is_none()
+        && unit.hir.items.iter().all(|item| {
+            item.annotations.is_empty()
+                && matches!(&item.kind, HirItemKind::Function(function)
+                    if function.type_params.is_empty()
+                        && function.cli_args.is_none()
+                        && !function.is_kernel
+                        && function.test.is_none()
+                        && !function.field_walk_template
+                        && !function.field_walk_instance)
+        })
+}
+
+/// Check the narrower case in which a standalone package entry needs no
+/// declarations or CLI graph for package discovery. Admission remains the
+/// driver's responsibility; `false` requires normal source discovery.
+#[cfg(feature = "hir-fhir")]
+#[must_use]
+pub fn can_select_standalone_dual(session: &Session, name: &str, source: &str) -> bool {
+    let Ok(peeled) = peel_raw_source(name, source) else {
+        return false;
+    };
+    portable_hir_input::decode_import_free_dual(session, &peeled, &AnalyzeRequest::default())
+        .is_some_and(|unit| portable_hir_has_standalone_graph(&unit))
+}
+
 fn analyze_source_impl(
     session: &Session,
     name: &str,

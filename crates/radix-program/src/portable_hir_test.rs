@@ -15,10 +15,20 @@ fn portable_hir_package_refuses_source_less_ir_but_keeps_authored_source() {
         let Err(diagnostics) = analyze_package(&config, &entry, &test_seams()) else {
             panic!("source-less IR must not become an empty analyzed package");
         };
+        let expected_issue = if cfg!(feature = "hir-fhir") {
+            "invalid_portable_hir"
+        } else {
+            "portable_hir_source_required"
+        };
+        let expected_id = if cfg!(feature = "hir-fhir") {
+            DiagnosticId::InvalidFrontmatter
+        } else {
+            DiagnosticId::PackageBuildFailed
+        };
         assert!(
             diagnostics.iter().any(|diagnostic| {
-                diagnostic.diagnostic_id == Some(DiagnosticId::PackageBuildFailed)
-                    && diagnostic.issue() == Some("portable_hir_source_required")
+                diagnostic.diagnostic_id == Some(expected_id)
+                    && diagnostic.issue() == Some(expected_issue)
             }),
             "unexpected diagnostics: {diagnostics:?}"
         );
@@ -153,4 +163,251 @@ fn portable_hir_package_forced_source_preserves_import_context() {
         "{diagnostics:?}"
     );
     fs::remove_dir_all(&dir).unwrap();
+}
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn portable_hir_package_selects_standalone_before_source_frontend() {
+    use radix_module::codegen::Target;
+    use radix_module::driver::{
+        AnalyzeRequest, Session, analyze_source_forced, portable_hir_freshness_stamp,
+    };
+
+    let dir = temp_root("portable-hir-preparse");
+    let entry = dir.join("main.fab");
+    let config = Config::default().with_target(Target::HirFhir);
+    let session = Session::new(config.clone());
+    let original = analyze_source_forced(
+        &session,
+        "main.fab",
+        "fn square(int x) → int { return x * x }\nmain { square(7) }\n",
+        AnalyzeRequest::default(),
+    )
+    .unwrap();
+    assert!(radix_module::driver::portable_hir_has_standalone_graph(
+        &original
+    ));
+    let payload = radix_hir_fhir::encode_sexp(&radix_module::hir::serialize::from_analyzed(
+        &original, "", "main.fab",
+    ))
+    .unwrap();
+    // The stamp is not an equivalence proof: this deliberately malformed body
+    // makes any discovery lex/parse or semantic analysis fail.
+    let body = "not valid !\n";
+    let stamp = portable_hir_freshness_stamp(body, &[]);
+    let document = format!("+++ faber\n{body}\n+++ sexp hir sha256:{stamp}\n{payload}");
+    fs::write(&entry, &document).unwrap();
+    let package =
+        analyze_package(&config, &entry, &test_seams()).expect("cache hit must not parse source");
+    assert_eq!(package.entry_node().unwrap().analysis.hir, original.hir);
+    let with_test = document.replace(
+        "\n+++ sexp hir",
+        "\n+++ faber test\ntest \"separate\" {}\n\n+++ sexp hir",
+    );
+    fs::write(&entry, &with_test).unwrap();
+    let package = analyze_package(&config, &entry, &test_seams())
+        .expect("a test section is not the authored program body");
+    assert_eq!(package.entry_node().unwrap().analysis.hir, original.hir);
+    assert!(analyze_package_forced_source(&config, &entry, &test_seams()).is_err());
+    fs::write(&entry, document.replace("not valid !", "still invalid !")).unwrap();
+    assert!(
+        analyze_package(&config, &entry, &test_seams()).is_err(),
+        "stale cache must parse source"
+    );
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[cfg(all(feature = "hir-fhir", feature = "hir-rust", feature = "mir-clif"))]
+#[test]
+fn portable_hir_package_loads_source_less_standalone_and_checks_integrity() {
+    use radix_module::codegen::Target;
+    use radix_module::driver::{
+        AnalyzeRequest, Session, analyze_source_forced, portable_hir_payload_digest,
+    };
+    let dir = temp_root("portable-hir-source-less-entry");
+    let entry = dir.join("main.fab");
+    let neutral = Session::new(Config::default().with_target(Target::HirFhir));
+    let source = "fn square(int x) → int { return x * x }\nmain { print square(7) }\n";
+    let original =
+        analyze_source_forced(&neutral, "main.fab", source, AnalyzeRequest::default()).unwrap();
+    assert!(!original.hir.items.is_empty());
+    assert!(radix_module::driver::portable_hir_has_standalone_graph(
+        &original
+    ));
+    let payload = radix_hir_fhir::encode_sexp(&radix_module::hir::serialize::from_analyzed(
+        &original, "", "main.fab",
+    ))
+    .unwrap();
+    let digest = portable_hir_payload_digest(&payload);
+    let document = format!("+++ sexp hir sha256:{digest}\n{payload}");
+    fs::write(&entry, &document).unwrap();
+    for target in [Target::HirRust, Target::MirClif] {
+        let config = Config::default().with_target(target);
+        let package = analyze_package(&config, &entry, &test_seams())
+            .expect("load and admit source-less entry");
+        let unit = &package.entry_node().unwrap().analysis;
+        assert!(unit.hir.entry.is_some());
+        if target == Target::HirRust {
+            let output = radix_module::driver::compile_analyzed(
+                &Session::new(config),
+                "main.fab",
+                "",
+                unit.clone(),
+            );
+            assert!(matches!(output.output, Some(radix_module::Output::Rust(_))));
+        } else {
+            radix_module::mir::lower_analyzed_unit(
+                unit.application_view(),
+                radix_module::mir::MirLoweringOptions::default(),
+            )
+            .expect("lower source-less entry to MIR");
+            crate::mir::check_package_scena_route(
+                &config,
+                &entry,
+                &crate::test_support::test_mir_seams(),
+            )
+            .expect("package MIR route accepts source-less entry");
+        }
+        assert!(
+            analyze_package_forced_source(
+                &Config::default().with_target(target),
+                &entry,
+                &test_seams()
+            )
+            .is_err()
+        );
+    }
+    // A public declaration needs an export inventory, so it cannot be
+    // silently represented by the empty standalone discovery graph.
+    let public = analyze_source_forced(
+        &neutral,
+        "main.fab",
+        "@ public\nfn value() → int { return 1 }\nmain {}\n",
+        AnalyzeRequest::default(),
+    )
+    .unwrap();
+    assert!(!radix_module::driver::portable_hir_has_standalone_graph(
+        &public
+    ));
+    let public_payload = radix_hir_fhir::encode_sexp(&radix_module::hir::serialize::from_analyzed(
+        &public, "", "main.fab",
+    ))
+    .unwrap();
+    fs::write(&entry, format!("+++ sexp hir\n{public_payload}")).unwrap();
+    let Err(errors) = analyze_package(&Config::default(), &entry, &test_seams()) else {
+        panic!("a missing export inventory must fail closed");
+    };
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.issue() == Some("portable_hir_source_required"))
+    );
+
+    let with_test = format!("+++ faber test\ntest \"separate\" {{}}\n\n{document}");
+    fs::write(&entry, &with_test).unwrap();
+    assert!(
+        analyze_package(
+            &Config::default().with_target(Target::HirRust),
+            &entry,
+            &test_seams()
+        )
+        .is_ok()
+    );
+    assert!(analyze_package_forced_source(&Config::default(), &entry, &test_seams()).is_err());
+
+    let with_metadata = format!("+++ toml\nlocale = \"en\"\nedition = \"balbus\"\n\n{document}");
+    fs::write(&entry, &with_metadata).unwrap();
+    let package = analyze_package(
+        &Config::default().with_target(Target::HirRust),
+        &entry,
+        &test_seams(),
+    )
+    .expect("metadata and source-less HIR share the package reader context");
+    assert_eq!(
+        package
+            .entry_node()
+            .unwrap()
+            .locale_pack
+            .as_ref()
+            .unwrap()
+            .metadata
+            .id,
+        "en"
+    );
+    fs::write(&entry, with_metadata.replace("balbus", "not-an-edition")).unwrap();
+    let Err(errors) = analyze_package(&Config::default(), &entry, &test_seams()) else {
+        panic!("invalid edition must be rejected before HIR admission");
+    };
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.diagnostic_id == Some(DiagnosticId::PackageEditionUnsupported)),
+        "{errors:?}"
+    );
+
+    let mut old = radix_module::hir::serialize::from_analyzed(&original, "", "main.fab");
+    old.schema_version -= 1;
+    fs::write(
+        &entry,
+        format!(
+            "+++ sexp hir\n{}",
+            radix_hir_fhir::encode_sexp(&old).unwrap()
+        ),
+    )
+    .unwrap();
+    let Err(errors) = analyze_package(&Config::default(), &entry, &test_seams()) else {
+        panic!("unsupported schema must fail without source fallback");
+    };
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.issue() == Some("invalid_portable_hir")),
+        "{errors:?}"
+    );
+
+    // A valid wire payload is not target admission: a Python-native import
+    // cannot be consumed by the Rust target, even without provider files.
+    let source = "import python \"math\" m\nmain { print m.pi }\n";
+    let native =
+        analyze_source_forced(&neutral, "main.fab", source, AnalyzeRequest::default()).unwrap();
+    let native = radix_hir_fhir::encode_sexp(&radix_module::hir::serialize::from_analyzed(
+        &native, "", "main.fab",
+    ))
+    .unwrap();
+    fs::write(&entry, format!("+++ sexp hir\n{native}")).unwrap();
+    let direct = radix_module::driver::analyze_source(
+        &Session::new(Config::default().with_target(Target::HirRust)),
+        "main.fab",
+        &format!("+++ sexp hir\n{native}"),
+        AnalyzeRequest::default(),
+    )
+    .err()
+    .expect("target admission must reject native Python import");
+    let Err(package_errors) = analyze_package(
+        &Config::default().with_target(Target::HirRust),
+        &entry,
+        &test_seams(),
+    ) else {
+        panic!("package must not treat decoding as target admission");
+    };
+    assert!(
+        direct.iter().any(|a| a.diagnostic_id.is_some()
+            && package_errors
+                .iter()
+                .any(|b| a.diagnostic_id == b.diagnostic_id)),
+        "{package_errors:?}"
+    );
+
+    fs::write(&entry, document.replace(&digest, &"0".repeat(64))).unwrap();
+    let errors = match analyze_package(&Config::default(), &entry, &test_seams()) {
+        Ok(_) => panic!("tampered IR must fail closed"),
+        Err(errors) => errors,
+    };
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.issue() == Some("invalid_portable_hir")),
+        "{errors:?}"
+    );
+    fs::remove_dir_all(dir).unwrap();
 }

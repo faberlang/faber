@@ -1715,6 +1715,7 @@ dependencies = [
  "postcard",
  "proba",
  "radix-codegen-shared",
+ "radix-hir-fhir",
  "radix-kir",
  "radix-kir-lower",
  "radix-mir",

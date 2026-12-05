@@ -133,43 +133,49 @@ pub(super) fn decode_import_free_dual(
 // This predicate is applied both when recording producer provenance and when
 // consuming it. The stamp alone says nothing about the producer's policy.
 pub(super) fn neutral_policy(session: &Session, peeled: &PeeledSource<'_>, request: &AnalyzeRequest) -> Option<String> {
-    if session.config.target != Target::HirFhir
-        || peeled.body.contains(['"', '«'])
-        || peeled.frontmatter.is_some()
-        || session.config.diagnostic_policy != super::DiagnosticPolicy::default()
-        || session.config.library_home.is_some()
-        || session.config.locale_pack.is_some()
-        || session.config.locale_pack_explicit
-        || session.config.edition_explicit
-        || session.config.edition != crate::diagnostics::Edition::DEFAULT
-        || session.config.allow_bodyless_functions
-        || session.config.identity_library_member_surfaces
-        || session.config.import_path_templates.is_some()
-        || session.config.complexity_budget.is_some()
-        || session.config.kernel_complexity_budget.is_some()
-        || session.config.deny_kernel_tiers
-        || session.config.deterministic_kernels
-        || session.config.providers_none
-        || session.config.defer_imported_praefixum
-        || !session.config.preserve_imported_param_access_markers
-        || session.config.cross_module_numeric_specialize != super::CrossModuleNumericSpecializePolicy::default()
-        || session.config.keep_authored_constants
-        || session.config.device_mode != radix_types::DeviceMode::Explicit
-        || session.config.has_explicit_target_bindings()
-        || !session.config.lint_annotation_bindings.is_empty()
-        || request.cli_program.is_some()
-        || !request.contract.namespace_exports.is_empty()
-        || !request.contract.file_interfaces.is_empty()
-        || !request.contract.namespace_seams.is_empty()
-        || !request.contract.namespace_declarations.is_empty()
-        || !request.contract.default_import_names.is_empty()
-        || request.contract.self_test_import.is_some()
-    {
-        return None;
+    macro_rules! bail {
+        ($cond:expr) => {
+            if $cond {
+                return None;
+            }
+        };
     }
+    bail!(session.config.target != Target::HirFhir);
+    bail!(peeled.body.contains(['"', '«']));
+    bail!(peeled.frontmatter.is_some());
+    bail!(session.config.diagnostic_policy != super::DiagnosticPolicy::default());
+    bail!(session.config.library_home.is_some());
+    bail!(session.config.locale_pack_explicit);
+    bail!(session.config.edition_explicit);
+    bail!(session.config.edition != crate::diagnostics::Edition::DEFAULT);
+    bail!(session.config.allow_bodyless_functions);
+    bail!(session.config.identity_library_member_surfaces);
+    bail!(session.config.import_path_templates.is_some());
+    bail!(session.config.complexity_budget.is_some());
+    bail!(session.config.kernel_complexity_budget.is_some());
+    bail!(session.config.deny_kernel_tiers);
+    bail!(session.config.deterministic_kernels);
+    bail!(session.config.providers_none);
+    bail!(session.config.defer_imported_praefixum);
+    bail!(!session.config.preserve_imported_param_access_markers);
+    bail!(session.config.cross_module_numeric_specialize != super::CrossModuleNumericSpecializePolicy::default());
+    bail!(session.config.keep_authored_constants);
+    bail!(session.config.device_mode != radix_types::DeviceMode::Explicit);
+    bail!(session.config.has_explicit_target_bindings());
+    bail!(!session.config.lint_annotation_bindings.is_empty());
+    bail!(request.cli_program.is_some());
+    bail!(!request.contract.namespace_exports.is_empty());
+    bail!(!request.contract.file_interfaces.is_empty());
+    bail!(!request.contract.namespace_seams.is_empty());
+    bail!(!request.contract.namespace_declarations.is_empty());
+    bail!(!request.contract.default_import_names.is_empty());
+    bail!(request.contract.self_test_import.is_some());
     // The actual merged reader rows, not merely a locale name or file path,
     // establish that producer and consumer lex and resolve the same vocabulary.
-    reader_policy(&super::default_code_pack(&session.config).ok()?)
+    match session.config.locale_pack.as_ref() {
+        Some(reader) => reader_policy(reader),
+        None => reader_policy(&super::default_code_pack(&session.config).ok()?),
+    }
 }
 
 pub(super) fn reader_policy(reader: &crate::locale::LocalePack) -> Option<String> {
