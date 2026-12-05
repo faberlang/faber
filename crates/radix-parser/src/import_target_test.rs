@@ -373,3 +373,29 @@ fn latin_misspelling_gets_the_same_diagnostic() {
     );
     assert!(has_arg(error, "suggestion", "go"));
 }
+
+#[test]
+fn braced_selective_import_reports_missing_separator_and_wildcard() {
+    use radix_diagnostics::DiagnosticId;
+    for (source, id) in [
+        (include_str!("../../../corpus/behavior/import-declaration/eot-selective-import-missing-separator-rejected/main.fab").split_once("+++ faber\n").unwrap().1, DiagnosticId::ItemListMissingSeparator),
+        (include_str!("../../../corpus/behavior/import-declaration/eot-selective-import-wildcard-mixing-rejected-3/main.fab").split_once("+++ faber\n").unwrap().1, DiagnosticId::SelectiveImportWildcardMixing),
+        ("importa ex \"norma:consolum\" sit { dic, * }", DiagnosticId::SelectiveImportWildcardMixing),
+        ("importa ex \"norma:consolum\" sit { dic, }", DiagnosticId::SelectiveImportTrailingComma),
+    ] {
+        let result = parse_program_la(source);
+        issue_error(&result, id);
+    }
+    for (source, id) in [
+        (
+            "import python \"os\" let { path name }",
+            DiagnosticId::ItemListMissingSeparator,
+        ),
+        (
+            "import python \"os\" let { path * }",
+            DiagnosticId::SelectiveImportWildcardMixing,
+        ),
+    ] {
+        issue_error(&parse_en(source), id);
+    }
+}

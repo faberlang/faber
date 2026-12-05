@@ -3235,6 +3235,15 @@ impl Parser {
             }
             members.push(self.parse_import_value_binding()?);
             if !self.eat(&TokenKind::Comma) {
+                if self.check(&TokenKind::Star) {
+                    return Err(
+                        self.invalid_import_error(DiagnosticId::SelectiveImportWildcardMixing)
+                    );
+                }
+                if Self::is_import_binding_name(&self.peek().kind) && !self.is_import_alias_marker()
+                {
+                    return Err(self.missing_import_separator_error());
+                }
                 break;
             }
             if self.check(&TokenKind::RBrace) {
