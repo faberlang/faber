@@ -2101,6 +2101,38 @@ fn concrete_intersection_fallback_rejects_an_unassignable_type() {
     assert!(bindings.is_empty());
 }
 
+/// An expected intersection carrying more than one parameter member is never
+/// inferred by the witness helper; the caller's assignability fallback must
+/// decide. An identical operand is accepted with no binding inserted, and an
+/// operand the fallback refuses leaves the bindings empty.
+#[test]
+fn multi_parameter_intersection_witness_still_takes_the_assignability_fallback() {
+    let mut types = TypeTable::new();
+    let number = types.primitive(Primitive::Int);
+    let text = types.primitive(Primitive::String);
+    let first_param = types.intern(Type::Param(Symbol(303)));
+    let second_param = types.intern(Type::Param(Symbol(304)));
+    let expected = types.intern(Type::Intersection(vec![first_param, second_param]));
+    let mut bindings = MirGenericBindings::default();
+
+    assert!(bind_generic_type_witness(
+        &types,
+        MirType::semantic(expected),
+        MirType::semantic(expected),
+        &mut bindings,
+    ));
+    assert!(bindings.is_empty());
+
+    let refused = types.intern(Type::Intersection(vec![text, number]));
+    assert!(!bind_generic_type_witness(
+        &types,
+        MirType::semantic(expected),
+        MirType::semantic(refused),
+        &mut bindings,
+    ));
+    assert!(bindings.is_empty());
+}
+
 /// `T ∩ Nomen` against a reordered intersection operand binds the parameter to the
 /// one leftover member, whichever side carries the parameter (the corpus cluster
 /// `inferred-generic-intersection-*`). Concrete members consume by identity, so
