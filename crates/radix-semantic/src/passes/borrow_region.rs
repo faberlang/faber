@@ -1714,7 +1714,7 @@ pub(super) fn bounded_ref_known_places(
             then_catch: None,
             else_block: Some(other),
             ..
-        } if then_block.statements.is_empty() && other.statements.is_empty() => {
+        } => {
             for expr in [then_block.expr.as_deref(), other.expr.as_deref()]
                 .into_iter()
                 .flatten()
@@ -1722,7 +1722,7 @@ pub(super) fn bounded_ref_known_places(
                 places.extend(bounded_ref_known_places(expr).unwrap_or_default());
             }
         }
-        HirExpressionKind::Block(block) if block.statements.is_empty() => {
+        HirExpressionKind::Block(block) => {
             places.extend(bounded_ref_known_places(block.expr.as_deref()?).unwrap_or_default());
         }
         HirExpressionKind::Match { arms, .. } => {
@@ -1743,18 +1743,13 @@ pub(super) fn bounded_ref_places(
         return Some(vec![place]);
     }
     match &expression.kind {
-        HirExpressionKind::Block(block) if block.statements.is_empty() => {
-            bounded_ref_places(block.expr.as_deref()?)
-        }
+        HirExpressionKind::Block(block) => bounded_ref_places(block.expr.as_deref()?),
         HirExpressionKind::If {
             then_block,
             then_catch: None,
             else_block: Some(other),
             ..
         } => {
-            if !then_block.statements.is_empty() || !other.statements.is_empty() {
-                return None;
-            }
             let mut places = bounded_ref_places(then_block.expr.as_deref()?)?;
             places.extend(bounded_ref_places(other.expr.as_deref()?)?);
             Some(places)

@@ -1974,3 +1974,212 @@ fn mixed_temporary_return_provenance_is_not_a_parameter_summary() {
         );
     }
 }
+
+#[test]
+fn bounded_ref_statement_branch_tail_places() {
+    use radix_hir::{DefId, HirStatementKind};
+    let block = |id, tail: HirExpression| HirBlock {
+        statements: vec![hand_statement(id, HirStatementKind::Pass)],
+        expr: Some(Box::new(tail)),
+        ..HirBlock::default()
+    };
+    let place = |id| hand_expression(id, HirExpressionKind::Path(DefId(id)));
+    let conditional = |other| {
+        hand_expression(
+            1,
+            HirExpressionKind::If {
+                cond: Box::new(place(2)),
+                then_block: block(
+                    3,
+                    hand_expression(4, HirExpressionKind::Block(block(5, place(6)))),
+                ),
+                then_catch: None,
+                else_block: Some(block(7, other)),
+            },
+        )
+    };
+    let both = conditional(place(8));
+    assert_eq!(
+        borrow_region::bounded_ref_places(&both),
+        Some(vec![(DefId(6), vec![]), (DefId(8), vec![])])
+    );
+    let effect_only = hand_expression(
+        10,
+        HirExpressionKind::Block(HirBlock {
+            statements: vec![hand_statement(11, HirStatementKind::Pass)],
+            ..HirBlock::default()
+        }),
+    );
+    assert_eq!(borrow_region::bounded_ref_places(&effect_only), None);
+    assert_eq!(borrow_region::bounded_ref_known_places(&effect_only), None);
+    let mixed = conditional(hand_expression(
+        9,
+        HirExpressionKind::Literal(radix_hir::HirLiteral::Int(1)),
+    ));
+    assert_eq!(borrow_region::bounded_ref_places(&mixed), None);
+    assert_eq!(
+        borrow_region::bounded_ref_known_places(&mixed),
+        Some(vec![(DefId(6), vec![])])
+    );
+}
+
+#[test]
+fn bounded_ref_statement_branch_freezes_both_sources() {
+    use radix_diagnostics::DiagnosticId;
+    use radix_hir::HirStatementKind;
+    for (operation, expected) in [
+        ("a[0] ← 9", DiagnosticId::WriteWhileBorrowed),
+        ("other[0] ← 9", DiagnosticId::WriteWhileBorrowed),
+        (
+            "let _ moved ← own other",
+            DiagnosticId::CannotMoveWhileBorrowed,
+        ),
+    ] {
+        let source = format!(
+            "main {{\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> other ← [2]\n    ref list<int, size 4> b ← true ✓ a ✗ other\n    {operation}\n    print b[0]\n}}"
+        );
+        let mut fixture = analyze_en(&source);
+        let hir = fixture.result.hir.as_mut().expect("typed HIR");
+        let entry = hir.entry.as_mut().unwrap();
+        let HirStatementKind::Local(local) = &mut entry.statements[2].kind else {
+            panic!("view binding")
+        };
+        let HirExpressionKind::If {
+            then_block,
+            else_block: Some(other),
+            ..
+        } = &mut local.init.as_mut().unwrap().kind
+        else {
+            panic!("conditional")
+        };
+        then_block
+            .statements
+            .push(hand_statement(100_001, HirStatementKind::Pass));
+        other
+            .statements
+            .push(hand_statement(100_002, HirStatementKind::Pass));
+        let hir = fixture.result.hir.as_ref().unwrap();
+        let regions = borrow_region::analyze_with_interner(
+            hir,
+            &fixture.result.types,
+            fixture.result.access_facts.as_ref().unwrap(),
+            &fixture.interner,
+        )
+        .unwrap();
+        let ids: Vec<_> = hir.entry.as_ref().unwrap().statements[..3]
+            .iter()
+            .map(|statement| match &statement.kind {
+                HirStatementKind::Local(local) => local.def_id,
+                _ => panic!("expected local"),
+            })
+            .collect();
+        let mut roots: Vec<_> = regions.regions_for(ids[2]).map(|r| r.source).collect();
+        roots.sort_by_key(|id| id.0);
+        let mut expected_roots = vec![ids[0], ids[1]];
+        expected_roots.sort_by_key(|id| id.0);
+        assert_eq!(roots, expected_roots);
+        assert!(!regions.has_unknown_bounded_origin(ids[2]));
+        let diagnostics = super::borrow::analyze_with_regions(
+            hir,
+            &fixture.result.resolver,
+            &fixture.result.types,
+            &fixture.interner,
+            Some(&regions),
+        )
+        .unwrap_err();
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.diagnostic_id == Some(expected)),
+            "{operation}: {diagnostics:?}"
+        );
+    }
+}
+
+#[test]
+fn bounded_ref_statement_branch_repoint_tracks_partial_origin() {
+    use radix_diagnostics::DiagnosticId;
+    use radix_hir::HirStatementKind;
+    let source = "main {\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> other ← [2]\n    ref list<int, size 4> b ← a\n    b ← true ✓ other ✗ [3]\n    other[0] ← 9\n    print b[0]\n}";
+    let mut fixture = analyze_en(source);
+    let hir = fixture.result.hir.as_mut().expect("typed HIR");
+    let entry = hir.entry.as_mut().unwrap();
+    let HirStatementKind::Expr(assign) = &mut entry.statements[3].kind else {
+        panic!("repoint statement")
+    };
+    let HirExpressionKind::Assign(_, value) = &mut assign.kind else {
+        panic!("repoint")
+    };
+    let HirExpressionKind::If {
+        then_block,
+        else_block: Some(other),
+        ..
+    } = &mut value.kind
+    else {
+        panic!("conditional")
+    };
+    then_block
+        .statements
+        .push(hand_statement(100_001, HirStatementKind::Pass));
+    other
+        .statements
+        .push(hand_statement(100_002, HirStatementKind::Pass));
+    let hir = fixture.result.hir.as_ref().unwrap();
+    let regions = borrow_region::analyze_with_interner(
+        hir,
+        &fixture.result.types,
+        fixture.result.access_facts.as_ref().unwrap(),
+        &fixture.interner,
+    )
+    .unwrap();
+    let diagnostics = super::borrow::analyze_with_regions(
+        hir,
+        &fixture.result.resolver,
+        &fixture.result.types,
+        &fixture.interner,
+        Some(&regions),
+    )
+    .unwrap_err();
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::WriteWhileBorrowed)),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn bounded_ref_statement_branch_write_before_borrow_is_allowed() {
+    use radix_hir::HirStatementKind;
+    let source = "main {\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> other ← [2]\n    a[0] ← 9\n    ref list<int, size 4> b ← true ✓ a ✗ other\n    print b[0]\n}";
+    let mut fixture = analyze_en(source);
+    assert!(fixture.success(), "{:?}", fixture.result.diagnostics);
+    let hir = fixture.result.hir.as_mut().unwrap();
+    let entry = hir.entry.as_mut().unwrap();
+    let write = entry.statements.remove(2);
+    let HirStatementKind::Local(local) = &mut entry.statements[2].kind else {
+        panic!("view binding")
+    };
+    let HirExpressionKind::If { then_block, .. } = &mut local.init.as_mut().unwrap().kind else {
+        panic!("conditional")
+    };
+    then_block.statements.push(write);
+    let hir = fixture.result.hir.as_ref().unwrap();
+    let regions = borrow_region::analyze_with_interner(
+        hir,
+        &fixture.result.types,
+        fixture.result.access_facts.as_ref().unwrap(),
+        &fixture.interner,
+    )
+    .unwrap();
+    let diagnostics = super::borrow::analyze_with_regions(
+        hir,
+        &fixture.result.resolver,
+        &fixture.result.types,
+        &fixture.interner,
+        Some(&regions),
+    )
+    .err()
+    .unwrap_or_default();
+    assert!(!diagnostics.iter().any(|d| d.is_error()), "{diagnostics:?}");
+}
