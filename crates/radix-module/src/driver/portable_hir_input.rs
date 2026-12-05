@@ -21,6 +21,27 @@ pub fn portable_hir_payload_digest(payload: &str) -> String {
     handroll::sha256_hex(payload.as_bytes())
 }
 
+/// Compute the dual-document freshness stamp from the authored body and current
+/// direct imported interface digests. The caller must resolve every direct import;
+/// an incomplete list cannot prove freshness. Body bytes are kept verbatim (in
+/// particular, UTF-8 literals are never rewritten). Digests are sorted and each
+/// input is length-prefixed so different input sequences cannot collide by
+/// concatenation. This is freshness, not payload authentication.
+#[must_use]
+pub fn portable_hir_freshness_stamp(body: &str, imported_interface_digests: &[String]) -> String {
+    let mut digests = imported_interface_digests.to_vec();
+    digests.sort_unstable();
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&radix_hir_fhir::SCHEMA_VERSION.to_be_bytes());
+    bytes.extend_from_slice(&(body.len() as u64).to_be_bytes());
+    bytes.extend_from_slice(body.as_bytes());
+    for digest in digests {
+        bytes.extend_from_slice(&(digest.len() as u64).to_be_bytes());
+        bytes.extend_from_slice(digest.as_bytes());
+    }
+    handroll::sha256_hex(&bytes)
+}
+
 fn invalid(name: &str, detail: impl std::fmt::Display) -> Vec<Diagnostic> {
     vec![
         Diagnostic::from_id_bridged_with_message(
@@ -53,7 +74,120 @@ pub(super) fn load_ir_only(
     {
         return Err(invalid(name, "payload digest mismatch"));
     }
-    let mut unit = crate::hir::artifact::load_fhir_sexp(section.content).map_err(|error| invalid(name, error))?;
+    let unit = crate::hir::artifact::load_fhir_sexp(section.content).map_err(|error| invalid(name, error))?;
+    admit_loaded(session, name, peeled, request, admissions, unit)
+}
+
+/// Select a dual cache only for the currently provable import-free case. Any
+/// imports require the caller's resolved current interfaces, which this entry
+/// point cannot establish without a package graph. Invalid or old caches fall
+/// back to source; target admission failures do not.
+pub(super) fn try_load_dual(
+    session: &Session,
+    name: &str,
+    peeled: &PeeledSource<'_>,
+    request: &AnalyzeRequest,
+    admissions: &PackageKernelTemplateAdmissions,
+) -> Option<Result<AnalyzedModule, Vec<Diagnostic>>> {
+    if !admissions.exports.is_empty() {
+        return None;
+    }
+    let unit = decode_import_free_dual(session, peeled, request)?;
+    Some(admit_loaded(session, name, peeled, request, admissions, unit))
+}
+
+pub(super) fn decode_import_free_dual(
+    session: &Session,
+    peeled: &PeeledSource<'_>,
+    request: &AnalyzeRequest,
+) -> Option<AnalyzedModule> {
+    if !peeled.has_program {
+        return None;
+    }
+    let policy = neutral_policy(session, peeled, request)?;
+    let section = peeled
+        .ir
+        .iter()
+        .find(|section| section.kind == SexpIrKind::Hir)?;
+    let stamp = section.digest?;
+    if stamp != portable_hir_freshness_stamp(peeled.body, &[]) {
+        return None;
+    }
+    let artifact = radix_hir_fhir::decode_sexp(section.content).ok()?;
+    if artifact.portable_policy != policy {
+        return None;
+    }
+    let unit = crate::hir::artifact::load_fhir_sexp(section.content).ok()?;
+    if !unit.provider_units.is_empty()
+        || unit
+            .hir
+            .items
+            .iter()
+            .any(|item| matches!(&item.kind, crate::hir::HirItemKind::Import(_)))
+    {
+        return None;
+    }
+    Some(unit)
+}
+
+// This predicate is applied both when recording producer provenance and when
+// consuming it. The stamp alone says nothing about the producer's policy.
+pub(super) fn neutral_policy(session: &Session, peeled: &PeeledSource<'_>, request: &AnalyzeRequest) -> Option<String> {
+    if session.config.target != Target::HirFhir
+        || peeled.body.contains(['"', '«'])
+        || peeled.frontmatter.is_some()
+        || session.config.diagnostic_policy != super::DiagnosticPolicy::default()
+        || session.config.library_home.is_some()
+        || session.config.locale_pack.is_some()
+        || session.config.locale_pack_explicit
+        || session.config.edition_explicit
+        || session.config.edition != crate::diagnostics::Edition::DEFAULT
+        || session.config.allow_bodyless_functions
+        || session.config.identity_library_member_surfaces
+        || session.config.import_path_templates.is_some()
+        || session.config.complexity_budget.is_some()
+        || session.config.kernel_complexity_budget.is_some()
+        || session.config.deny_kernel_tiers
+        || session.config.deterministic_kernels
+        || session.config.providers_none
+        || session.config.defer_imported_praefixum
+        || !session.config.preserve_imported_param_access_markers
+        || session.config.cross_module_numeric_specialize != super::CrossModuleNumericSpecializePolicy::default()
+        || session.config.keep_authored_constants
+        || session.config.device_mode != radix_types::DeviceMode::Explicit
+        || session.config.has_explicit_target_bindings()
+        || !session.config.lint_annotation_bindings.is_empty()
+        || request.cli_program.is_some()
+        || !request.contract.namespace_exports.is_empty()
+        || !request.contract.file_interfaces.is_empty()
+        || !request.contract.namespace_seams.is_empty()
+        || !request.contract.namespace_declarations.is_empty()
+        || !request.contract.default_import_names.is_empty()
+        || request.contract.self_test_import.is_some()
+    {
+        return None;
+    }
+    // The actual merged reader rows, not merely a locale name or file path,
+    // establish that producer and consumer lex and resolve the same vocabulary.
+    reader_policy(&super::default_code_pack(&session.config).ok()?)
+}
+
+pub(super) fn reader_policy(reader: &crate::locale::LocalePack) -> Option<String> {
+    let bytes = postcard::to_allocvec(&reader.to_image()).ok()?;
+    Some(format!("neutral-v1:{}", handroll::sha256_hex(&bytes)))
+}
+
+fn admit_loaded(
+    session: &Session,
+    name: &str,
+    peeled: &PeeledSource<'_>,
+    request: &AnalyzeRequest,
+    admissions: &PackageKernelTemplateAdmissions,
+    mut unit: AnalyzedModule,
+) -> Result<AnalyzedModule, Vec<Diagnostic>> {
+    if request.cli_program.is_some() {
+        return Err(invalid(name, "a source-less unit cannot use a source CLI override"));
+    }
     // The current provider wire contains arenas but not all target-qualification
     // facts, and the single-module MIR path does not link carried providers.
     // Do not admit an imported unit until those paths can qualify and link it.

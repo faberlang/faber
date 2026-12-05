@@ -979,7 +979,7 @@ pub struct FunctionProvenanceTableWire {
 /// beside `call_span`, presentation-independent discard initializer identities,
 /// the pure-static eligibility proof, yield-await and arrow-await presentation marks,
 /// the `MapFields` expression kind, and multiple returned-borrow parameter origins.
-pub const SCHEMA_VERSION: u32 = 142;
+pub const SCHEMA_VERSION: u32 = 143;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1578,6 +1578,10 @@ pub struct HirArtifact {
     /// Caller-supplied content digest and project-relative source path, not verified against files
     /// by the unit codec.
     pub source_identity: SourceIdentity,
+
+    /// Driver producer policy and reader fingerprint; empty means unknown.
+    /// This is a producer assertion, not artifact authentication or source equivalence.
+    pub portable_policy: String,
 
     /// Analyzed module tree, serialized directly with its semantic identities.
     pub hir: radix_hir::HirModule,

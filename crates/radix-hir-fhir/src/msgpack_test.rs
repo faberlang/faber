@@ -40,10 +40,11 @@ fn get<'a>(value: &'a Value, path: &[&str]) -> Option<&'a Value> {
 }
 
 /// The unit's named top-level keys, in declaration order.
-const UNIT_KEYS: [&str; 27] = [
+const UNIT_KEYS: [&str; 28] = [
     "schema_version",
     "shape_hash",
     "source_identity",
+    "portable_policy",
     "hir",
     "presentation",
     "cli_program",

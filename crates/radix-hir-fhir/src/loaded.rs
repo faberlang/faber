@@ -133,6 +133,7 @@ pub fn reconstruct(artifact: HirArtifact) -> Result<LoadedUnit, HirArtifactError
         schema_version,
         shape_hash,
         source_identity,
+        portable_policy: _,
         hir,
         presentation,
         cli_program,

@@ -82,6 +82,7 @@ pub(crate) fn stub_artifact() -> HirArtifact {
     let types = TypeTable::new();
     HirArtifact {
         schema_version: SCHEMA_VERSION,
+        portable_policy: String::new(),
         shape_hash: crate::wire_shape_hash(),
         source_identity: SourceIdentity {
             content_hash: "abc123".to_string(),

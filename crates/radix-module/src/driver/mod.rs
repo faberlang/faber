@@ -44,7 +44,7 @@ mod insere;
 #[cfg(feature = "hir-fhir")]
 mod portable_hir_input;
 #[cfg(feature = "hir-fhir")]
-pub use portable_hir_input::portable_hir_payload_digest;
+pub use portable_hir_input::{portable_hir_freshness_stamp, portable_hir_payload_digest};
 mod praefixum;
 mod qualify;
 mod session;
@@ -2055,6 +2055,8 @@ fn is_cli_scalar_type(ty: &crate::cli::CliType) -> bool {
 /// bypassing that entry must enforce their own required gates.
 #[derive(Clone)]
 pub struct AnalyzedModule {
+    /// Source driver certification for portable dual-cache policy; never inferred from loaded HIR.
+    pub(crate) portable_policy: String,
     /// Coherence stamp shared by every fact family on this unit.
     pub analysis_stamp: semantic::AnalysisStamp,
 
@@ -2283,6 +2285,7 @@ impl AnalyzedModule {
         diagnostics: Vec<Diagnostic>,
     ) -> Self {
         Self {
+            portable_policy: String::new(),
             analysis_stamp,
             graphics_stage_roots: handroll::FxHashSet::default(),
             interner,
@@ -2659,8 +2662,11 @@ impl PackageKernelTemplateAdmissions {
 /// typed HIR and diagnostics but not a backend artifact. With `hir-fhir`, an
 /// IR-only document without provider imports is decoded and qualified before
 /// any source frontend stage. Source-less provider imports are refused until
-/// their target qualification and MIR linking are available. Dual documents
-/// still use authored source. Source analysis performs the same
+/// their target qualification and MIR linking are available. For a dual document,
+/// a stamped, valid import-free cache can be used for neutral analysis when the
+/// reader and semantic policy are default and no string-path embed is possible. Other dual
+/// documents use authored source until their freshness can be established.
+/// Source analysis performs the same
 /// lex, parse, target-policy, CLI, and semantic phases as [`compile`], followed
 /// by target qualification, Rust borrow checks when selected, and kernel-template
 /// admission. The session target therefore affects analysis even without emission.
@@ -2760,6 +2766,14 @@ pub fn analyze_source_forced_with_kernel_template_admissions(
     analyze_source_impl(session, name, source, request, admissions, true)
 }
 
+#[cfg(feature = "hir-fhir")]
+pub(crate) fn can_select_import_free_dual(session: &Session, name: &str, source: &str) -> bool {
+    let Ok(peeled) = peel_raw_source(name, source) else {
+        return false;
+    };
+    portable_hir_input::decode_import_free_dual(session, &peeled, &AnalyzeRequest::default()).is_some()
+}
+
 fn analyze_source_impl(
     session: &Session,
     name: &str,
@@ -2773,6 +2787,13 @@ fn analyze_source_impl(
     if !force_source && !peeled.has_program && !peeled.ir.is_empty() {
         return portable_hir_input::load_ir_only(session, name, &peeled, &request, admissions);
     }
+    #[cfg(feature = "hir-fhir")]
+    if !force_source
+        && peeled.has_program
+        && let Some(result) = portable_hir_input::try_load_dual(session, name, &peeled, &request, admissions)
+    {
+        return result;
+    }
     if !peeled.has_program && (force_source || !peeled.ir.is_empty()) {
         return Err(vec![
             Diagnostic::from_id_bridged_with_message(
@@ -2783,6 +2804,14 @@ fn analyze_source_impl(
             .with_file(name.to_owned()),
         ]);
     }
+    #[cfg(feature = "hir-fhir")]
+    let producer_policy = if admissions.exports.is_empty() {
+        portable_hir_input::neutral_policy(session, &peeled, &request)
+    } else {
+        None
+    };
+    #[cfg(feature = "hir-fhir")]
+    let policy_request = request.clone();
     let body_byte_offset = peeled.body_byte_offset;
     let section_warnings = section_warning_diagnostics(name, &peeled.warnings);
     // Reader-locale suggestions wait here until the analysis result is known:
@@ -2802,6 +2831,24 @@ fn analyze_source_impl(
             adjust_diagnostic_lines_for_body(&mut analysis.diagnostics, source, body_byte_offset);
             // Section warnings already carry physical lines; append them after the adjustment.
             analysis.diagnostics.extend(section_warnings);
+            // Diagnostics are not serialized in portable HIR. Certify only a
+            // warning-free producer so a hit cannot silently suppress them.
+            #[cfg(feature = "hir-fhir")]
+            if producer_policy.is_some()
+                && producer_policy == portable_hir_input::neutral_policy(session, &peeled, &policy_request)
+                && producer_policy.as_deref() == Some(analysis.portable_policy.as_str())
+                && analysis.diagnostics.is_empty()
+                && analysis.provider_units.is_empty()
+                && !analysis
+                    .hir
+                    .items
+                    .iter()
+                    .any(|item| matches!(&item.kind, crate::hir::HirItemKind::Import(_)))
+            {
+                analysis.portable_policy = producer_policy.unwrap_or_default();
+            } else {
+                analysis.portable_policy.clear();
+            }
             Ok(analysis)
         }
         Err(mut diagnostics) => {
@@ -3007,6 +3054,10 @@ fn analyze_source_with_kernel_template_admissions_unadjusted(
     else {
         return Err(diagnostics);
     };
+    #[cfg(feature = "hir-fhir")]
+    let actual_reader_policy = lex_pack
+        .as_ref()
+        .and_then(portable_hir_input::reader_policy);
     crate::program::apply_default_import_names(&mut program, &mut interner, &contract.default_import_names);
 
     collect_target_policy_diagnostics(session.config.target, &program, name, &mut diagnostics);
@@ -3073,6 +3124,10 @@ fn analyze_source_with_kernel_template_admissions_unadjusted(
     let mut unit =
         analyzed_unit_from_semantic(interner, cli_program, semantic_result, display_tokens, name, &mut diagnostics)
             .map_err(|()| diagnostics)?;
+    #[cfg(feature = "hir-fhir")]
+    {
+        unit.portable_policy = actual_reader_policy.unwrap_or_default();
+    }
     unit.embedded_inputs = insere.inputs;
     // Target qualification settles import bindings and, where enabled, float
     // folds and build-time evaluation before emission. Source-preserving Faber
@@ -4083,6 +4138,7 @@ fn analyzed_unit_from_semantic(
     let graphics_source =
         collect_graphics_source_facts(&fields.hir, &fields.types, &interner, &fields.resolver, name, diagnostics);
     Ok(AnalyzedModule {
+        portable_policy: String::new(),
         analysis_stamp: fields.stamp,
         graphics_stage_roots: handroll::FxHashSet::default(),
         interner,
@@ -4407,6 +4463,10 @@ mod carried_reduce_refusal_tests;
 #[cfg(test)]
 #[path = "portable_hir_test.rs"]
 mod portable_hir_tests;
+
+#[cfg(all(test, feature = "hir-fhir"))]
+#[path = "portable_hir_policy_test.rs"]
+mod portable_hir_policy_tests;
 
 #[cfg(test)]
 #[path = "faber_annotation_test.rs"]

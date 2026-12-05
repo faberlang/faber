@@ -100,12 +100,13 @@ fn encode_artifact(artifact: &HirArtifact, interner: &Interner) -> Result<Sexp, 
             },
             encode_deprecations(&artifact.deprecations, interner)?,
             node("stamp", [encode_u64(artifact.analysis_stamp)]),
+            node("portable-policy", [text(&artifact.portable_policy)]),
         ],
     ))
 }
 
 fn read_artifact(v: &Sexp) -> Result<HirArtifact, HirArtifactError> {
-    let args = children(v, "artifact", 26)?;
+    let args = children(v, "artifact", 27)?;
     let header = children(&args[0], "header", 2)?;
     let schema_version = u32::try_from(decode_u64(&header[0])?).map_err(|_| {
         HirArtifactError::MalformedSnapshot {
@@ -186,10 +187,12 @@ fn read_artifact(v: &Sexp) -> Result<HirArtifact, HirArtifactError> {
     };
     let deprecations = decode_deprecations(&args[24], &mut live_interner)?;
     let analysis_stamp = decode_u64(&children(&args[25], "stamp", 1)?[0])?;
+    let portable_policy = read_text(&children(&args[26], "portable-policy", 1)?[0])?;
     let artifact = HirArtifact {
         schema_version,
         shape_hash,
         source_identity,
+        portable_policy,
         hir,
         presentation,
         cli_program,

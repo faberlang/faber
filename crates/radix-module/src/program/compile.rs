@@ -911,6 +911,19 @@ fn prepare_program_module_with_bindings(
     session: &crate::driver::Session,
     library_bindings: Option<LibraryBindingsResolver<'_>>,
 ) -> Result<PreparedProgramModule, Box<crate::Diagnostic>> {
+    #[cfg(feature = "hir-fhir")]
+    if library_bindings.is_none()
+        && crate::driver::can_select_import_free_dual(session, &path.display().to_string(), source)
+    {
+        // This cache proves an import-free unit without parsing the consumer.
+        // Admission still runs in the driver using the unchanged session.
+        return Ok(PreparedProgramModule {
+            session: session.re_wrap(session.config.clone()),
+            contract: crate::driver::ModuleImportContract::default(),
+            package_identities: None,
+            provider_units: crate::driver::ProviderUnitView::default(),
+        });
+    }
     let templates = session.config.import_path_templates.as_ref();
     let mut pack = if session.config.locale_pack_explicit {
         session.config.locale_pack.clone()
@@ -4199,12 +4212,19 @@ fn parse_program_for_namespace_exports(
     parse_program_for_namespace_exports_with_config(name, source, code_pack, &crate::driver::Config::default())
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static DISCOVERY_PARSE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn parse_program_for_namespace_exports_with_config(
     name: &str,
     source: &str,
     code_pack: ReaderPackRef<'_>,
     config: &crate::driver::Config,
 ) -> Option<(Program, crate::lexer::Interner)> {
+    #[cfg(test)]
+    DISCOVERY_PARSE_COUNT.with(|count| count.set(count.get() + 1));
     let peeled = crate::driver::peel_raw_source(name, source).ok()?;
     let lex_result = if let Some(pack) = code_pack {
         crate::lexer::lex_with_locale_pack(peeled.body, pack)

@@ -517,3 +517,196 @@ fn portable_hir_source_less_applies_lane_refusal_and_library_omission() {
         }
     }
 }
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn portable_hir_dual_import_free_selects_before_frontend_and_falls_back() {
+    use crate::codegen::Target;
+    let session = Session::new(Config::default().with_target(Target::HirFhir));
+    let original =
+        analyze_source_forced(&session, "unit.fab", "main {}\n", AnalyzeRequest::default()).expect("analyze producer");
+    let artifact = crate::hir::serialize::from_analyzed(&original, "source", "unit.fab");
+    let payload = radix_hir_fhir::encode_sexp(&artifact).unwrap();
+    // A freshness stamp is deliberately not an equivalence proof. This body
+    // cannot lex/parse, so success demonstrates that no frontend ran on a hit.
+    let body = "not valid !\n";
+    let stamp = super::portable_hir_freshness_stamp(body, &[]);
+    let document = format!("+++ faber\n{body}\n+++ sexp hir sha256:{stamp}\n{payload}");
+    let cached = super::analyze_source(&session, "unit.fab", &document, AnalyzeRequest::default())
+        .expect("matching cache bypasses frontend");
+    assert_eq!(cached.hir, original.hir);
+    assert!(analyze_source_forced(&session, "unit.fab", &document, AnalyzeRequest::default()).is_err());
+    let edited = document.replace("not valid !", "still not valid !");
+    assert!(super::analyze_source(&session, "unit.fab", &edited, AnalyzeRequest::default()).is_err());
+
+    let valid_body = "main { print 2 }\n";
+    let valid_stamp = super::portable_hir_freshness_stamp(valid_body, &[]);
+    let invalid_cache = format!("+++ faber\n{valid_body}\n+++ sexp hir sha256:{valid_stamp}\n(invalid)\n");
+    let fallback = super::analyze_source(&session, "unit.fab", &invalid_cache, AnalyzeRequest::default())
+        .expect("invalid cache falls back to source");
+    let fresh = analyze_source_forced(&session, "unit.fab", valid_body, AnalyzeRequest::default()).unwrap();
+    assert_eq!(fallback.hir, fresh.hir);
+    let mut old = artifact;
+    old.schema_version -= 1;
+    let old_payload = radix_hir_fhir::encode_sexp(&old).unwrap();
+    let old_document = format!("+++ faber\n{valid_body}\n+++ sexp hir sha256:{valid_stamp}\n{old_payload}");
+    let fallback = super::analyze_source(&session, "unit.fab", &old_document, AnalyzeRequest::default())
+        .expect("old schema falls back to source");
+    assert_eq!(fallback.hir, fresh.hir);
+}
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn portable_hir_freshness_stamp_orders_and_frames_inputs() {
+    let a = vec!["first".to_owned(), "second".to_owned()];
+    let b = vec!["second".to_owned(), "first".to_owned()];
+    let stamp = super::portable_hir_freshness_stamp("λ\n", &a);
+    assert_eq!(stamp, super::portable_hir_freshness_stamp("λ\n", &b));
+    assert_ne!(stamp, super::portable_hir_freshness_stamp("λ!\n", &b));
+    assert_ne!(stamp, super::portable_hir_freshness_stamp("λ\n", &["firstsecond".to_owned()]));
+}
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn portable_hir_dual_target_requiring_semantic_checks_uses_source() {
+    use crate::codegen::Target;
+    let neutral = Session::new(Config::default().with_target(Target::HirFhir));
+    let rust = Session::new(Config::default().with_target(Target::HirRust));
+    let unit = analyze_source_forced(&neutral, "unit.fab", "main {}\n", AnalyzeRequest::default()).unwrap();
+    let text = radix_hir_fhir::encode_sexp(&crate::hir::serialize::from_analyzed(&unit, "", "unit.fab")).unwrap();
+    let body = "not valid !\n";
+    let stamp = super::portable_hir_freshness_stamp(body, &[]);
+    let doc = format!("+++ faber\n{body}\n+++ sexp hir sha256:{stamp}\n{text}");
+    assert!(super::analyze_source(&neutral, "unit.fab", &doc, AnalyzeRequest::default()).is_ok());
+    assert!(super::analyze_source(&rust, "unit.fab", &doc, AnalyzeRequest::default()).is_err());
+}
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn portable_hir_dual_does_not_reuse_cache_with_reader_overrides_or_metadata() {
+    use crate::codegen::Target;
+    let config = Config::default().with_target(Target::HirFhir);
+    let neutral = Session::new(config.clone());
+    let unit = analyze_source_forced(&neutral, "unit.fab", "main {}\n", AnalyzeRequest::default()).unwrap();
+    let text = radix_hir_fhir::encode_sexp(&crate::hir::serialize::from_analyzed(&unit, "", "unit.fab")).unwrap();
+    let body = "not valid !\n";
+    let stamp = super::portable_hir_freshness_stamp(body, &[]);
+    let dual = format!("+++ faber\n{body}\n+++ sexp hir sha256:{stamp}\n{text}");
+    assert!(super::analyze_source(&neutral, "unit.fab", &dual, AnalyzeRequest::default()).is_ok());
+    let explicit = Session::new(config.with_latin_locale());
+    assert!(super::analyze_source(&explicit, "unit.fab", &dual, AnalyzeRequest::default()).is_err());
+    let metadata = format!("+++ toml\nlocale = \"en\"\n\n{dual}");
+    assert!(super::analyze_source(&neutral, "unit.fab", &metadata, AnalyzeRequest::default()).is_err());
+}
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn portable_hir_dual_unproven_imports_do_not_enter_fast_path() {
+    use crate::codegen::Target;
+    let session = Session::new(Config::default().with_target(Target::HirFhir));
+    let producer = analyze_source_forced(&session, "unit.fab", "main {}\n", AnalyzeRequest::default()).unwrap();
+    let payload =
+        radix_hir_fhir::encode_sexp(&crate::hir::serialize::from_analyzed(&producer, "", "unit.fab")).unwrap();
+    let body = "not valid !\n";
+    let stamp = super::portable_hir_freshness_stamp(body, &[]);
+    let doc = format!("+++ faber\n{body}\n+++ sexp hir sha256:{stamp}\n{payload}");
+    let mut request = AnalyzeRequest::default();
+    request
+        .contract
+        .namespace_seams
+        .insert("provider".into(), true);
+    assert!(
+        super::analyze_source(&session, "unit.fab", &doc, request).is_err(),
+        "an unresolved import contract must fall back"
+    );
+
+    let source = "import python \"math\" m\nmain { print m.pi }\n";
+    let imported = analyze_source_forced(&session, "unit.fab", source, AnalyzeRequest::default()).unwrap();
+    let payload =
+        radix_hir_fhir::encode_sexp(&crate::hir::serialize::from_analyzed(&imported, "", "unit.fab")).unwrap();
+    let doc = format!("+++ faber\n{body}\n+++ sexp hir sha256:{stamp}\n{payload}");
+    assert!(
+        super::analyze_source(&session, "unit.fab", &doc, AnalyzeRequest::default()).is_err(),
+        "a cached import needs current import resolution"
+    );
+}
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn portable_hir_prepared_path_selects_before_discovery_parse() {
+    use crate::codegen::Target;
+    use crate::program::compile::DISCOVERY_PARSE_COUNT;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.fab");
+    let name = path.display().to_string();
+    let neutral = Session::new(Config::default().with_target(Target::HirFhir));
+    let source = "main {}\n";
+    let unit = analyze_source_forced(&neutral, &name, source, AnalyzeRequest::default()).unwrap();
+    let payload = radix_hir_fhir::encode_sexp(&crate::hir::serialize::from_analyzed(&unit, "", "main.fab")).unwrap();
+    let stamp = super::portable_hir_freshness_stamp(source, &[]);
+    let doc = format!("+++ faber\n{source}\n+++ sexp hir sha256:{stamp}\n{payload}");
+    std::fs::write(&path, &doc).unwrap();
+    DISCOVERY_PARSE_COUNT.with(|count| count.set(0));
+    let cached = crate::program::analyze_prepared_program_path(&neutral, &path, &doc).unwrap();
+    assert_eq!(cached.hir, unit.hir);
+    DISCOVERY_PARSE_COUNT.with(|count| assert_eq!(count.get(), 0, "a fresh cache must skip discovery parsing"));
+
+    let stale = doc.replace("main {}", "main { print 8 }");
+    DISCOVERY_PARSE_COUNT.with(|count| count.set(0));
+    let analyzed = crate::program::analyze_prepared_program_path(&neutral, &path, &stale).unwrap();
+    let fresh = analyze_source_forced(&neutral, &name, "main { print 8 }\n", AnalyzeRequest::default()).unwrap();
+    assert_eq!(analyzed.hir, fresh.hir);
+    assert_ne!(analyzed.hir, unit.hir);
+    DISCOVERY_PARSE_COUNT.with(|count| assert!(count.get() > 0, "stale cache must discover source imports"));
+}
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn portable_hir_dual_external_embed_is_never_hidden_by_stamp() {
+    use crate::codegen::Target;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.fab");
+    let name = path.display().to_string();
+    let session = Session::new(Config::default().with_target(Target::HirFhir));
+    let data = dir.path().join("data.txt");
+    for delimiter in ["\"data.txt\"", "«data.txt»"] {
+        std::fs::write(&data, "old embedded contents").unwrap();
+        let body = format!("const string VALUE = embed {delimiter}\nmain {{ print VALUE }}\n");
+        std::fs::write(&path, &body).unwrap();
+        let unit = analyze_source_forced(&session, &name, &body, AnalyzeRequest::default()).unwrap();
+        let payload =
+            radix_hir_fhir::encode_sexp(&crate::hir::serialize::from_analyzed(&unit, "", "main.fab")).unwrap();
+        let stamp = super::portable_hir_freshness_stamp(&body, &[]);
+        let doc = format!("+++ faber\n{body}\n+++ sexp hir sha256:{stamp}\n{payload}");
+        std::fs::write(&path, &doc).unwrap();
+        std::fs::write(&data, "new embedded contents").unwrap();
+        let loaded = super::analyze_source(&session, &name, &doc, AnalyzeRequest::default()).unwrap();
+        assert_eq!(loaded.embedded_inputs, vec![data.canonicalize().unwrap()]);
+        let strings = loaded.interner.to_string_table();
+        assert!(strings.iter().any(|s| s == "new embedded contents"), "{strings:?}");
+        assert!(!strings.iter().any(|s| s == "old embedded contents"));
+    }
+}
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn portable_hir_dual_target_specific_semantic_refusal_is_preserved() {
+    use crate::codegen::Target;
+    let neutral = Session::new(Config::default().with_target(Target::HirFhir));
+    let rust = Session::new(Config::default().with_target(Target::HirRust));
+    let source = "@ unstable rs\nfn later() → int { return 2 }\nmain { later() }\n";
+    let unit = analyze_source_forced(&neutral, "unit.fab", source, AnalyzeRequest::default()).unwrap();
+    let payload = radix_hir_fhir::encode_sexp(&crate::hir::serialize::from_analyzed(&unit, "", "unit.fab")).unwrap();
+    let stamp = super::portable_hir_freshness_stamp(source, &[]);
+    let doc = format!("+++ faber\n{source}\n+++ sexp hir sha256:{stamp}\n{payload}");
+    assert!(super::can_select_import_free_dual(&neutral, "unit.fab", &doc));
+    let errors = super::analyze_source(&rust, "unit.fab", &doc, AnalyzeRequest::default())
+        .err()
+        .unwrap();
+    assert!(
+        errors
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::NondumFunctionForTarget)),
+        "{errors:?}"
+    );
+}
