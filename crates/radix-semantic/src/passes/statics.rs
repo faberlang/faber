@@ -905,8 +905,17 @@ impl Evaluator<'_> {
                     });
                 }
                 Type::SizedNumeric(Primitive::Int, width) => {
-                    // Deliberate: `inf` has no range and no constant class yet.
-                    let (lo, hi) = width.integer_range()?;
+                    // Fixed widths beyond the i128 carrier still cover its
+                    // representable values; inf remains deliberately opaque.
+                    let (lo, hi) = width.integer_range().or_else(|| match width {
+                        radix_types::NumericWidth::SignedBits(bits) if *bits > 128 => {
+                            Some((i128::MIN, i128::MAX))
+                        }
+                        radix_types::NumericWidth::UnsignedBits(bits) if *bits >= 128 => {
+                            Some((0, i128::MAX))
+                        }
+                        _ => None,
+                    })?;
                     return Some(Class::Int {
                         policy: IntPolicy::Trapping,
                         lo,

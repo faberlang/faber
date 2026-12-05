@@ -106,8 +106,8 @@ fn float_param_comparisons_and_finite_test() {
     let bool h ← x ≈ 1.0
     let bool k ← x ≇ y
     let bool l ← x ≇ 1.0
-    let bool i ← x is finite
-    let bool j ← x not is finite
+    let bool i ← x.finite()
+    let bool j ← not x.finite()
     return a and b and c and d and e and f and g and h and k and l and i and j
 }
 

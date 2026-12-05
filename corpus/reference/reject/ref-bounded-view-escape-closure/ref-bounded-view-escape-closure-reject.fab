@@ -9,7 +9,7 @@ summary = "Capturing a ref view in a closure is always refused: ref_view_escape_
 syntax = "de lista<numerus, [4]> b ← a; sit () captura → numerus read ← () captura → numerus ∴ b[0]"
 related = ["de", "captura", "clausura", "lista<T, magnitudo N>", "ref"]
 no_expected = "rejects"
-diagnostic = "E1538"
+diagnostics = ["E1538", "E1664"]
 
 [case.expect]
 check_only = true

@@ -138,6 +138,17 @@ fn intermediates_are_exact_over_the_64_bit_range() {
 }
 
 #[test]
+fn wide_intermediates_keep_cancellation_and_store_bounds() {
+    let source = "fixum u64 M = 9223372036854775807\nfixum u64 N = M * 2 - M\n";
+    let (konst, _) = static_const(source, "N");
+    assert_eq!(int_value(&konst.value), i128::from(i64::MAX));
+    assert_rejects_with_id_la(
+        "fixum u64 M = 9223372036854775807\nfixum u64 N = M * 2 + 2\n",
+        radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
+    );
+}
+
+#[test]
 fn shifts_fold_as_pure_math() {
     let (shl, _) = static_const("fixum u64 S = 1 ⇐ 63\n", "S");
     assert_eq!(int_value(&shl.value), 1_i128 << 63);

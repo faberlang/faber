@@ -186,9 +186,9 @@ fn the_other_locale_word_is_not_a_tier() {
     assert!(diagnostic_ids(&unit).contains(&DiagnosticId::UnknownKernelTier));
 }
 
-/// The IEEE tests `x ≢ x` and `x is finite` survive every kernel tier on every
+/// The IEEE tests `x ≢ x` and `x.finite()` survive every kernel tier on every
 /// target. No tier (including relaxed/unsafe) may fold either away: NaN makes
-/// `x ≢ x` true and `x is finite` false, and both are source-visible.
+/// `x ≢ x` true and `x.finite()` false, and both are source-visible.
 #[test]
 fn ieee_self_comparison_and_finite_survive_every_tier_and_target() {
     for target in Target::ALL {
@@ -200,7 +200,7 @@ fn ieee_self_comparison_and_finite_survive_every_tier_and_target() {
             let source = format!(
                 r#"@ kernel{annotation}
 @ public
-fn probe(f64 x) → bool {{ return x ≢ x or x not is finite }}
+fn probe(f64 x) → bool {{ return x ≢ x or not x.finite() }}
 main {{ }}
 "#
             );
@@ -268,7 +268,8 @@ main {{ }}
                         ref inner
                     ) if matches!(
                         inner.kind,
-                        radix_hir::HirExpressionKind::Binary(radix_hir::HirBinOp::Lt, ..)
+                        radix_hir::HirExpressionKind::MethodCall(_, method, _, ref args, _)
+                            if fixture.interner.resolve(method) == "finite" && args.is_empty()
                     )
                 ),
                 "{target:?} {tier:?}: the finite test was folded"

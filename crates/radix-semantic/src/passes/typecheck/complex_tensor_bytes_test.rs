@@ -46,9 +46,15 @@ fn complex_bounded_byte_buffer_tensors_are_not_admitted() {
 
 #[test]
 fn complex_sparse_tensor_bytes_are_not_admitted() {
+    // Complex elements are numeric; the sparse conversion row itself does
+    // not accept an endian hint (unlike dense tensor byte conversions).
     test_support::assert_rejects_with_id_la(
         "functio f(lista<b8> a) → sparsa<cf32, [2]> ⇥ textus { redde a ↦ sparsa<cf32, [2]> via le }",
-        radix_diagnostics::DiagnosticId::SparsaElementNotNumeric,
+        radix_diagnostics::DiagnosticId::ConversionViaTargetTakesNoHint,
+    );
+    test_support::assert_rejects_with_id_la(
+        "functio f(lista<b8> a) → sparsa<cf32, [2]> ⇥ textus { redde a ↦ sparsa<cf32, [2]> }",
+        radix_diagnostics::DiagnosticId::SparsaCollectionUnsupported,
     );
 }
 
