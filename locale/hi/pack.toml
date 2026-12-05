@@ -8087,6 +8087,8 @@ immerge = "डुबो"
 inversa = "व्युत्क्रम"
 # Checked in-place list insertion and exchange (`insere`/`commuta`).
 insere = "जोड़ें"
+# Linear text-list join; the receiver returns one joined `textus`.
+conglutina = "एकसाथ_जोड़ो"
 inverte = "उलटो"
 longitudo = "लंबाई"
 mappata = "रूपांतरित"

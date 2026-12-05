@@ -8087,6 +8087,8 @@ immerge = "chìm"
 inversa = "nghịch_đảo"
 # Checked in-place list insertion and exchange (`insere`/`commuta`).
 insere = "chèn"
+# Linear text-list join; the receiver returns one joined `textus`.
+conglutina = "nối"
 inverte = "đảo"
 longitudo = "độ_dài"
 mappata = "ánh_xạ"

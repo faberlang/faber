@@ -447,6 +447,7 @@ impl FunctionBuilder<'_> {
             MirCollectionOp::StartsWith
             | MirCollectionOp::EndsWith
             | MirCollectionOp::Split
+            | MirCollectionOp::Join
             | MirCollectionOp::Find => index == 0,
             MirCollectionOp::Replace => index < 2,
             _ => false,

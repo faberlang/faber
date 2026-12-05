@@ -8087,6 +8087,8 @@ immerge = "จม"
 inversa = "ผกผัน"
 # Checked in-place list insertion and exchange (`insere`/`commuta`).
 insere = "แทรก"
+# Linear text-list join; the receiver returns one joined `textus`.
+conglutina = "เชื่อม"
 inverte = "กลับลําดับ"
 longitudo = "ความยาว"
 mappata = "แปลง"

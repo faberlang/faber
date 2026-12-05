@@ -866,6 +866,14 @@ pub enum MirCollectionOp {
     /// Character-indexed text search: [text, needle, offset], returning an optional index.
     /// A negative or past-end offset returns absence.
     Find,
+    /// Linear join of a `lista<textus>` with a separator (`conglutina`): operands
+    /// `[receiver, separator]`. The pieces are concatenated in list order with the
+    /// separator between neighbours and none at either end; an empty list yields the
+    /// empty text and an empty separator concatenates the pieces directly. The result
+    /// is built in one pass, so its cost is `O(total_len)` rather than the quadratic
+    /// cost of folding pair concatenations. Appended to preserve the postcard
+    /// discriminants of preceding `MirCollectionOp` variants in FMIR artifacts.
+    Join,
 }
 
 /// Identity of a binary math function lifted over equal-shape tensors.

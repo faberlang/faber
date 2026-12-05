@@ -145,6 +145,7 @@ intrinsic_ids! {
     StartsWith => "initium",
     Intersect => "inter",
     Intersection => "intersectio",
+    Join => "conglutina",
     Find => "inventa",
     TextFind => "reperi",
     Text => "inventum",
@@ -1104,12 +1105,17 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     // receiver to an unbounded list/byte buffer; source lists can be bounded.
     intrinsic!(
         List,
-        "extende",
+        IntrinsicId::Extend.canonical_key(),
         1,
         &[IntrinsicParamKind::ElementArray],
         Void,
         ListExtend
     ),
+    // Linear join of a text list with a separator: the separator is an ordinary
+    // text argument, and the result is one text built in a single pass over the
+    // receiver, not a left fold of pair concatenations. The receiver element type
+    // is constrained to `textus` by the checker, which a recipe cannot express.
+    intrinsic!(List, IntrinsicId::Join.canonical_key(), 1, &[IntrinsicParamKind::String], String, collection Join),
     intrinsic!(List, "inversa", 0, &[], ArrayInner, collection Reverse),
     // Checked in-place insertion at an index: the bounds are inclusive
     // (`0 ≤ i ≤ longitudo`), and the value evaluates once before the bounds

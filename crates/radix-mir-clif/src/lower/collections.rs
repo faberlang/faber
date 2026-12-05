@@ -348,6 +348,10 @@ impl FunctionLower<'_, '_> {
             (MirCollectionOp::Split, Rep::Text) => {
                 self.collection_split_text(destination, args, handle)
             }
+            // A list receiver joined by a text separator produces one text.
+            (MirCollectionOp::Join, Rep::List) => {
+                self.collection_join_list(destination, args, handle)
+            }
             (MirCollectionOp::Replace, Rep::Text) => {
                 self.collection_replace_text(destination, args, handle)
             }

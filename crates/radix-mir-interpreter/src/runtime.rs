@@ -1165,6 +1165,32 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     .collect::<Vec<_>>();
                 Ok(Value::Array(Rc::new(RefCell::new(parts))))
             }
+            // Linear text-list join: one pass over the pieces appends each one and the
+            // separators between neighbours into a single buffer, so the cost is the
+            // total text length rather than a pair-concatenation fold.
+            MirCollectionOp::Join => {
+                let [receiver, separator] = args else {
+                    return Err(RunnerError::internal(span, "collection join arity"));
+                };
+                let Value::Array(cell) = self.eval_operand(receiver, span)? else {
+                    return Err(RunnerError::internal(span, "join receiver is not a list"));
+                };
+                let Some(separator) = as_text_str(self.eval_operand(separator, span)?) else {
+                    return Err(RunnerError::internal(span, "join separator is not text"));
+                };
+                let items = cell.borrow();
+                let mut joined = String::new();
+                for (index, item) in items.iter().enumerate() {
+                    if index > 0 {
+                        joined.push_str(separator.as_str());
+                    }
+                    let Some(text) = as_text_str(item.clone()) else {
+                        return Err(RunnerError::internal(span, "join element is not text"));
+                    };
+                    joined.push_str(text.as_str());
+                }
+                Ok(Value::Str(joined.into()))
+            }
             MirCollectionOp::Replace => {
                 let [receiver, from, to] = args else {
                     return Err(RunnerError::internal(span, "collection replace arity"));

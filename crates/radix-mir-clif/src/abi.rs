@@ -795,6 +795,12 @@ pub const TEXT_JOIN: RuntimeSymbol = RuntimeSymbol {
     params: &[I64, Ptr],
     ret: Some(Ptr),
 };
+/// Join a text list with a separator in one pass: (list, separator) -> new text handle.
+pub const TEXT_JOIN_LIST: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_text_join_list",
+    params: &[Ptr, Ptr],
+    ret: Some(Ptr),
+};
 /// Render an integer as text: value -> text handle.
 pub const TEXT_FROM_I64: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_text_from_i64",

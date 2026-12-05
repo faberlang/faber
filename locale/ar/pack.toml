@@ -8087,6 +8087,8 @@ immerge = "اغمر"
 inversa = "معكوس"
 # Checked in-place list insertion and exchange (`insere`/`commuta`).
 insere = "أدرج"
+# Linear text-list join; the receiver returns one joined `textus`.
+conglutina = "اضمم"
 inverte = "اعكس"
 longitudo = "طول"
 mappata = "حول"

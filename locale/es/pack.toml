@@ -373,6 +373,8 @@ inventum = "texto"
 inversa = "inverso"
 # Checked in-place list insertion and exchange (`insere`/`commuta`).
 insere = "insertar"
+# Linear text-list join; the receiver returns one joined `textus`.
+conglutina = "une"
 inverte = "invertir"
 layer_norm = "layer_norm"
 ldexp = "ldexp"

@@ -524,6 +524,30 @@ fn reperta_is_an_optional_predicate_search_row_beside_primus() {
 }
 
 #[test]
+fn list_join_catalog_lookup_preserves_receiver_and_arity() {
+    let name = super::IntrinsicId::Join.canonical_key();
+    let row = lookup_method(IntrinsicReceiver::List, name, 1).expect("join row");
+    assert_eq!(row.params, &[IntrinsicParamKind::String]);
+    assert_eq!(row.return_kind, IntrinsicReturnKind::String);
+    assert_eq!(mir_collection_op(row), Some(MirCollectionOp::Join));
+    assert!(!is_mutating_receiver(row));
+    assert!(lookup_method(IntrinsicReceiver::List, name, 0).is_none());
+    assert!(lookup_method_for_type(&Type::Primitive(Primitive::String), name, 1).is_none());
+    let mut types = radix_types::TypeTable::new();
+    let element = types.primitive(Primitive::String);
+    let list = types.array(element);
+    assert!(lookup_method_for_type_id(list, &types, name, 1).is_some());
+    assert!(
+        lookup_method(
+            IntrinsicReceiver::List,
+            super::IntrinsicId::Extend.canonical_key(),
+            1
+        )
+        .is_some()
+    );
+}
+
+#[test]
 fn extende_is_a_vacuum_list_join_row_beside_appende() {
     let entry = lookup_method(IntrinsicReceiver::List, "extende", 1).expect("lista extende row");
     assert_eq!(entry.params, &[IntrinsicParamKind::ElementArray]);

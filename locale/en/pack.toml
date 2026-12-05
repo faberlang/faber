@@ -391,6 +391,8 @@ immerge = "sink"
 inversa = "invert"
 # Checked in-place insertion at an index (`insere`): inclusive bounds.
 insere = "insert"
+# Linear text-list join; the receiver returns one joined `textus`.
+conglutina = "join"
 inverte = "reverse"
 longitudo = "length"
 mappata = "map"

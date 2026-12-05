@@ -1103,6 +1103,24 @@ pub(super) fn check_intrinsic_method_call(
         return Some(checker.error_type);
     }
 
+    // Linear `lista<textus>` join: the receiver must be a plain list whose element
+    // is unbounded `textus`. A recipe row carries the receiver family and the text
+    // separator parameter, but not the element type, so the gate lives here and
+    // applies to the method spelling only (there is no infix twin).
+    if matches!(
+        entry.mir_kind,
+        IntrinsicMirKind::Collection(radix_types::MirCollectionOp::Join)
+    ) && !(plain_list_receiver
+        && ctx
+            .components
+            .inner()
+            .is_some_and(|inner| checker.is_text(inner)))
+    {
+        checker.invalid_operand_types(radix_diagnostics::DiagnosticId::TypeMismatch, span);
+        checker.typecheck_call_arg_exprs(args);
+        return Some(checker.error_type);
+    }
+
     // The extrema twins are elementwise clamp methods on numeric lists. Keep
     // the element gate here with the method registry path so infix sugar and
     // an explicit `.maximus(n)` / `.minimus(n)` call cannot diverge.
@@ -4621,6 +4639,10 @@ pub(super) fn check_intrinsic_lifecycle(
 #[cfg(test)]
 #[path = "intrinsics_attention_test.rs"]
 mod attention_policy_tests;
+
+#[cfg(test)]
+#[path = "list_join_test.rs"]
+mod list_join_tests;
 
 #[cfg(test)]
 #[path = "intrinsic_lifecycle_test.rs"]

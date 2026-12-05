@@ -315,6 +315,7 @@ reperi = "reperi"
 # Checked list mutation stems pair with the en rows (`insere`/`commuta`).
 insere = "insere"
 commuta = "commuta"
+conglutina = "conglutina"
 
 [diagnostics.E0001]
 message = "annotatio nuclei non est declarationi nuclei adnexa"

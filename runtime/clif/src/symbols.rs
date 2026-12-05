@@ -242,6 +242,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(text, __faber_clif_v1_text_index),
         sym!(text, __faber_clif_v1_text_index_opt),
         sym!(text, __faber_clif_v1_text_join),
+        sym!(text, __faber_clif_v1_text_join_list),
         sym!(text, __faber_clif_v1_text_len),
         sym!(text, __faber_clif_v1_text_map),
         sym!(text, __faber_clif_v1_text_pack),

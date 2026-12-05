@@ -409,3 +409,21 @@ fn standalone_interval_keeps_monotonic_bounds_guard() {
         assert_eq!(intervals, 1, "standalone interval retains the unstepped guard");
     });
 }
+
+#[test]
+fn list_join_corpus_lowers_with_ascii_separator() {
+    let case = include_str!("../../../../corpus/behavior/conglutina/join-typical-pieces/main.fab");
+    with_lowered_case(case_body(case), "en", true, |program, _| {
+        let count = program
+            .functions
+            .iter()
+            .flat_map(|f| &f.blocks)
+            .flat_map(|b| &b.statements)
+            .filter(|s| {
+                matches!(&s.kind, MirStatementKind::RuntimeCall { call, .. }
+                if call.intrinsic == MirIntrinsic::Collection(MirCollectionOp::Join))
+            })
+            .count();
+        assert_eq!(count, 5);
+    });
+}
