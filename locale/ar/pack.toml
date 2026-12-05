@@ -1021,7 +1021,7 @@ message = "روابط `{itera}` `{de}` ثابتة دائمًا (المتوقع `
 help = "يربط `{de}` فهرسًا أو مفتاحًا، وليس عنصرًا قابلًا للتغيير؛ استخدم `{sit}`"
 
 [diagnostics.E0181]
-message = "مطلوب {expected}"
+message = "مطلوب `{ex}` أو `{de}` أو `{ab}`"
 help = "اختر `{ex}` أو `{de}` أو `{ab}` قبل التعبير القابل للتكرار"
 
 [diagnostics.E0182]
@@ -8322,3 +8322,11 @@ help = "انسخ إلى الموتر كله"
 [diagnostics.E1850]
 message = "لا يمكن أن يظهر `{exspecta}` داخل تعبير فرعي"
 help = "اربطه بـ `{sit} T name ← {exspecta} f` (أو `↢`)، أو انقله إلى تعليمه مستقلة"
+
+[diagnostics.E1851]
+message = "`{operator}` بصيغة ASCII ليس صيغة Faber؛ اكتب `{glyph}`"
+help = "الأسهم هي `←` و`→`، والنفي `{non}`، والاتحاد `∪`؛ و`|…|` يحدّ حرفًا بايتيًا"
+
+[diagnostics.E1852]
+message = "هذا التصريح ليس صيغة Faber"
+help = "اكتب النوع قبل الاسم (`{sit} int x ← 5`) وعرّف الدوال بـ `{functio} add(int a, int b) → int`"

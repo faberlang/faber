@@ -1411,13 +1411,8 @@ fn pack_render_returns_none_when_code_has_no_template_row() {
 #[test]
 fn parse022_body_keyword_uses_the_source_reader_surface_in_message_and_help() {
     let cases = [
-        ("en", "main {\n    let int a ← 1\n    if a == 1 { print a }\n}", "then", "ergo"),
-        (
-            "la",
-            "incipit {\n    sit numerus a ← 1\n    si a == 1 { nota a }\n}",
-            "ergo",
-            "then",
-        ),
+        ("en", "main {\n    let int a ← 1\n    if a ≡ 1 print a\n}", "then", "ergo"),
+        ("la", "incipit {\n    sit numerus a ← 1\n    si a ≡ 1 nota a\n}", "ergo", "then"),
     ];
 
     for (locale, source, expected_word, foreign_word) in cases {
@@ -5348,5 +5343,53 @@ fn spanish_lane_directives_use_installed_spelling() {
             "{source}: {:?}",
             result.diagnostics
         );
+    }
+}
+
+/// E0181 spells the three loop heads from the pack's keyword rows, so the
+/// English message names `from`/`ref`/`range` instead of the Latin registry keys
+/// the parser used to carry as an `expected` argument.
+#[test]
+fn en_pack_for_loop_mode_names_keywords_in_english() {
+    let pack = owned_pack("en");
+    let diagnostic = diagnostic_with_id(DiagnosticId::ForLoopMode, Vec::new());
+    let rendered = pack
+        .render_diagnostic_text(&diagnostic)
+        .expect("E0181 template should render")
+        .expect("en pack owns E0181");
+
+    let message = rendered.message;
+    assert!(
+        message.contains("`from`") && message.contains("`ref`") && message.contains("`range`"),
+        "E0181 message should name the English loop heads: {message:?}"
+    );
+    assert!(
+        !message.contains("'ex'") && !message.contains("'de'") && !message.contains("'ab'"),
+        "E0181 message must not leak Latin registry keys: {message:?}"
+    );
+    let help = rendered.help.expect("E0181 help row");
+    assert!(
+        help.contains("`from`") && help.contains("`ref`") && help.contains("`range`"),
+        "E0181 help should name the English loop heads: {help:?}"
+    );
+}
+
+#[test]
+fn ascii_operator_help_projects_negation_in_installed_packs() {
+    for locale in ["en", "la", "es", "ar"] {
+        let pack = installed_pack(locale);
+        let diagnostic = diagnostic_with_id(
+            DiagnosticId::AsciiOperatorRetired,
+            vec![
+                diagnostic_arg("operator", "!"),
+                diagnostic_arg("glyph", &pack.keywords["non"].canonical),
+            ],
+        );
+        let rendered = pack.render_diagnostic_text(&diagnostic).unwrap().unwrap();
+        let spelling = &pack.keywords["non"].canonical;
+        assert!(rendered.message.contains(spelling), "{locale}: {:?}", rendered.message);
+        let help = rendered.help.unwrap();
+        assert!(help.contains(&format!("`{spelling}`")), "{locale}: {help:?}");
+        assert!(!help.contains("{non}"), "{locale}: {help:?}");
     }
 }

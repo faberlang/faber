@@ -1021,7 +1021,7 @@ message = "`{itera}` `{de}` 绑定始终是不可变的（应为 `{expected}`）
 help = "`{de}` 绑定的是索引或键，而不是可变元素；请使用 `{sit}`"
 
 [diagnostics.E0181]
-message = "应为 {expected}"
+message = "应为 `{ex}`、`{de}` 或 `{ab}`"
 help = "请在可迭代表达式前选择 `{ex}`、`{de}` 或 `{ab}`"
 
 [diagnostics.E0182]
@@ -8322,3 +8322,11 @@ help = "请复制到整个张量"
 [diagnostics.E1850]
 message = "`{exspecta}` 不能出现在子表达式中"
 help = "用 `{sit} T name ← {exspecta} f`（或 `↢`）绑定它，或把它提升为单独的语句"
+
+[diagnostics.E1851]
+message = "ASCII `{operator}` 不是 Faber 语法；请写 `{glyph}`"
+help = "箭头是 `←` 和 `→`，否定是 `{non}`，联合是 `∪`；`|…|` 界定字节字面量"
+
+[diagnostics.E1852]
+message = "此声明不是 Faber 语法"
+help = "先写类型再写名称（`{sit} int x ← 5`），函数写作 `{functio} add(int a, int b) → int`"

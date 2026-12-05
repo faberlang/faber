@@ -1333,7 +1333,7 @@ message = "`{itera}` `{de}` bindings are always fixed (expected `{expected}`)"
 help = "`{de}` binds an index or key, not a mutable element; use `{sit}`"
 
 [diagnostics.E0181]
-message = "expected {expected}"
+message = "expected `{ex}`, `{de}`, or `{ab}`"
 help = "choose `{ex}`, `{de}`, or `{ab}` before the iterable expression"
 
 [diagnostics.E0182]
@@ -8447,3 +8447,11 @@ help = "copy into a whole tensor instead"
 [diagnostics.E1850]
 message = "`{exspecta}` cannot appear inside a sub-expression"
 help = "bind it with `{sit} T name ← {exspecta} f` (or `↢`), or lift it to its own statement"
+
+[diagnostics.E1851]
+message = "the ASCII `{operator}` is not Faber syntax; the Faber spelling is `{glyph}`"
+help = "arrows are `←` and `→`, negation is `{non}`, and a union is `∪`; `|…|` delimits a byte literal"
+
+[diagnostics.E1852]
+message = "this declaration is not Faber syntax"
+help = "write the type before the name (`{sit} int x ← 5`) and declare functions with `{functio} add(int a, int b) → int`"

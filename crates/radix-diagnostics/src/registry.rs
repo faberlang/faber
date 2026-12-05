@@ -2030,6 +2030,8 @@ define_diagnostic_registry! {
     (UnsupportedMirLoweringTensorSliceWindowUsedAsAValueNotYet, "E1848", Error),
     (UnsupportedMirLoweringTensorSliceWindowAsACopyIntoTargetNotYet, "E1849", Error),
     (AwaitRequiresStatementBoundary, "E1850", Error),
+    (AsciiOperatorRetired, "E1851", Error),
+    (ForeignDeclarationHabit, "E1852", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

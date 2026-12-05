@@ -1203,7 +1203,7 @@ message = "los enlaces `{itera}` `{de}` son siempre fijos (se esperaba `{expecte
 help = "`{de}` enlaza un índice o clave, no un elemento mutable; usa `{sit}`"
 
 [diagnostics.E0181]
-message = "se esperaba {expected}"
+message = "se esperaba `{ex}`, `{de}` o `{ab}`"
 help = "elige `{ex}`, `{de}` o `{ab}` antes de la expresión iterable"
 
 [diagnostics.E0182]
@@ -8287,3 +8287,11 @@ help = "Copia en un tensor completo"
 [diagnostics.E1850]
 message = "`{exspecta}` no puede aparecer dentro de una subexpresión"
 help = "Enlázalo con `{sit} T name ← {exspecta} f` (o `↢`) o muévelo a su propia sentencia"
+
+[diagnostics.E1851]
+message = "`{operator}` en ASCII no es sintaxis de Faber; escribe `{glyph}`"
+help = "las flechas son `←` y `→`, la negación es `{non}` y la unión es `∪`; `|…|` delimita un literal de bytes"
+
+[diagnostics.E1852]
+message = "esta declaración no es sintaxis de Faber"
+help = "escribe el tipo antes del nombre (`{sit} int x ← 5`) y declara funciones con `{functio} add(int a, int b) → int`"

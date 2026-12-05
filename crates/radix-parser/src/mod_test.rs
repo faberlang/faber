@@ -817,10 +817,7 @@ fn ex_without_mutability_marker_rejected() {
 fn itera_pro_mode_rejected() {
     assert_parse_error_matches_la(
         r"itera pro 0‥3 fixum i { nota i }",
-        ParseExpectation::IdAndArgs(
-            radix_diagnostics::DiagnosticId::ForLoopMode,
-            &[("expected", "'ex', 'de', or 'ab'")],
-        ),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ForLoopMode),
     );
 }
 

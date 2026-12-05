@@ -14,8 +14,9 @@
 //! back to base prose with a visible note. Package catch-all diagnostics use a pack only for an
 //! existing issue row. Catalog ownership and phase conversion live in the neighbouring modules.
 //!
-//! Plain/expanded snippets escape controls and receive bidi isolation. Ariadne reads raw source
-//! and its final report is sanitized, preserving only layout newlines and bounded SGR sequences.
+//! Plain/expanded snippets escape controls but insert no directional marks; plain text stays
+//! copyable. Ariadne reads raw source and its final report is sanitized, preserving only layout
+//! newlines and bounded SGR sequences.
 //! Message/help sanitization before layout escapes bidi controls only, not all terminal controls;
 //! plain/expanded headers also insert filenames and code/issue labels without sanitizing them.
 //! Returned strings are therefore not a general-purpose safe terminal encoding of arbitrary
@@ -27,11 +28,6 @@ use super::{Diagnostic, DiagnosticFix, DiagnosticPhase, Severity};
 use crate::locale::{DiagnosticTemplateRenderError, LocalePack, TemplateField};
 use ariadne::{Color, Label, Report, ReportKind, Source};
 use std::fmt::Write;
-
-/// Start bidi isolation around a plain/expanded source line without reordering its characters.
-const FIRST_STRONG_ISOLATE: char = '\u{2068}';
-/// End the source-line isolation so it cannot change surrounding diagnostic layout.
-const POP_DIRECTIONAL_ISOLATE: char = '\u{2069}';
 
 /// Render a batch of normalized diagnostics to stderr with source snippets.
 ///
@@ -136,7 +132,7 @@ fn render_one_text(
 
     if safe_text.message().is_some() {
         for fix in &diag.fixes {
-            if let Some(line) = render_fix_summary(fix, false) {
+            if let Some(line) = render_fix_summary(fix) {
                 builder = builder.with_note(line);
             }
         }
@@ -155,7 +151,7 @@ fn render_one_text(
 /// This mirrors the same semantic pieces as the ariadne renderer while keeping
 /// output stable for snapshots and environments that cannot render rich spans. Uses the
 /// diagnostic's display location and optional attached source line; `None` omits the snippet,
-/// while `Some("")` prints an empty isolated snippet. It does not look up files or source maps.
+/// while `Some("")` prints an empty snippet. It does not look up files or source maps.
 ///
 /// Most coded diagnostics omit prose/help without a pack; uncoded, codegen, and issue-less
 /// `PKG001` diagnostics retain them. Location prefers `diag.line`; without it, a span start is
@@ -204,7 +200,7 @@ fn render_plain_text(diag: &Diagnostic, pack: Option<&LocalePack>) -> Result<Str
     let mut output = plain_header(severity, label.as_deref(), &location, safe_text.message());
 
     if let Some(line) = &diag.source_line {
-        write!(output, "\n  | {}", bidi_isolate_code(&sanitize_snippet_text(line))).ok();
+        write!(output, "\n  | {}", sanitize_snippet_text(line)).ok();
     }
 
     if let Some(help) = safe_text.help() {
@@ -272,7 +268,7 @@ fn render_expanded_text(diag: &Diagnostic, pack: Option<&LocalePack>) -> Result<
     let mut output = expanded_header(severity, &label, diag.phase, file, &span);
 
     if let Some(line) = &diag.source_line {
-        write!(output, "\nsource: {}", bidi_isolate_code(&sanitize_snippet_text(line))).ok();
+        write!(output, "\nsource: {}", sanitize_snippet_text(line)).ok();
     }
 
     if let Some(message) = safe_text.message() {
@@ -284,7 +280,7 @@ fn render_expanded_text(diag: &Diagnostic, pack: Option<&LocalePack>) -> Result<
     }
 
     for fix in &diag.fixes {
-        if let Some(line) = render_fix_summary(fix, true) {
+        if let Some(line) = render_fix_summary(fix) {
             write!(output, "\n{line}").ok();
         }
     }
@@ -507,16 +503,8 @@ fn expanded_header(severity: &str, label: &str, phase: impl std::fmt::Display, f
     format!("{severity}[{label}] {phase} {file}\nphase: {phase}\nfile: {file}\nspan: {span}")
 }
 
-/// Isolate an already-sanitized plain/expanded snippet so its direction cannot affect the header.
-fn bidi_isolate_code(text: &str) -> String {
-    format!("{FIRST_STRONG_ISOLATE}{text}{POP_DIRECTIONAL_ISOLATE}")
-}
-
 /// Format one structured fix as a single sanitized preview line, or `None` when it has no edits.
-///
-/// `isolate` wraps each replacement in Unicode bidi-isolation marks for plain/expanded text;
-/// ariadne reports pass `false` because `sanitize_rendered_output` escapes bidi controls.
-fn render_fix_summary(fix: &DiagnosticFix, isolate: bool) -> Option<String> {
+fn render_fix_summary(fix: &DiagnosticFix) -> Option<String> {
     if fix.edits.is_empty() {
         return None;
     }
@@ -525,8 +513,7 @@ fn render_fix_summary(fix: &DiagnosticFix, isolate: bool) -> Option<String> {
         .iter()
         .map(|edit| {
             let clean = sanitize_snippet_text(&edit.replacement);
-            let replacement = if isolate { bidi_isolate_code(&clean) } else { clean };
-            format!("{}..{} => `{replacement}`", edit.span.start, edit.span.end)
+            format!("{}..{} => `{clean}`", edit.span.start, edit.span.end)
         })
         .collect::<Vec<_>>()
         .join(", ");

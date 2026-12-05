@@ -1203,7 +1203,7 @@ message = "les liaisons `{itera}` `{de}` sont toujours fixes (`{expected}` atten
 help = "`{de}` lie un indice ou une clé, pas un élément mutable ; utilisez `{sit}`"
 
 [diagnostics.E0181]
-message = "{expected} attendu"
+message = "`{ex}`, `{de}` ou `{ab}` attendu"
 help = "choisissez `{ex}`, `{de}` ou `{ab}` avant l'expression itérable"
 
 [diagnostics.E0182]
@@ -8287,3 +8287,11 @@ help = "Copiez plutôt dans un tenseur entier"
 [diagnostics.E1850]
 message = "`{exspecta}` ne peut pas apparaître dans une sous-expression"
 help = "Liez-le avec `{sit} T name ← {exspecta} f` (ou `↢`) ou remontez-le dans sa propre instruction"
+
+[diagnostics.E1851]
+message = "`{operator}` en ASCII n'est pas de la syntaxe Faber ; écrivez `{glyph}`"
+help = "les flèches sont `←` et `→`, la négation est `{non}`, une union est `∪` ; `|…|` délimite un littéral d'octets"
+
+[diagnostics.E1852]
+message = "cette déclaration n'est pas de la syntaxe Faber"
+help = "écrivez le type avant le nom (`{sit} int x ← 5`) et déclarez les fonctions avec `{functio} add(int a, int b) → int`"

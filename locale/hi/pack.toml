@@ -1021,7 +1021,7 @@ message = "`{itera}` `{de}` बाइंडिंग हमेशा स्थ�
 help = "`{de}` सूचकांक या कुंजी बाँधता है, परिवर्तनीय तत्व नहीं; `{sit}` का उपयोग करें"
 
 [diagnostics.E0181]
-message = "{expected} अपेक्षित"
+message = "`{ex}`, `{de}`, या `{ab}` अपेक्षित"
 help = "इटरेबल एक्सप्रेशन से पहले `{ex}`, `{de}`, या `{ab}` चुनें"
 
 [diagnostics.E0182]
@@ -8322,3 +8322,11 @@ help = "पूरे टेंसर में प्रतिलिपि ब�
 [diagnostics.E1850]
 message = "`{exspecta}` उप-व्यंजक के भीतर नहीं आ सकता"
 help = "इसे `{sit} T name ← {exspecta} f` (या `↢`) से बाँधें, या इसे अपने कथन में उठाएँ"
+
+[diagnostics.E1851]
+message = "ASCII `{operator}` Faber वाक्यविन्यास नहीं है; `{glyph}` लिखें"
+help = "तीर `←` और `→` हैं, निषेध `{non}` है, और संघ `∪` है; `|…|` बाइट लिटरल को घेरता है"
+
+[diagnostics.E1852]
+message = "यह घोषणा Faber वाक्यविन्यास नहीं है"
+help = "नाम से पहले प्रकार लिखें (`{sit} int x ← 5`) और फ़ंक्शन `{functio} add(int a, int b) → int` से घोषित करें"

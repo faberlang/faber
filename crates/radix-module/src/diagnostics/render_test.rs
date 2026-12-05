@@ -21,10 +21,7 @@ fn plain_render_includes_code_location_source_and_help() {
         .with_source_line("fixum 123")
         .with_help("add a name");
 
-    assert_eq!(
-        render_plain(&diagnostic),
-        "error[PARSE001]: input.fab:4\n  | \u{2068}fixum 123\u{2069}"
-    );
+    assert_eq!(render_plain(&diagnostic), "error[PARSE001]: input.fab:4\n  | fixum 123");
 }
 
 /// Byte offsets printed as `file:N` leak past physical EOF (`main.fab:1846` in a 93-line file).
@@ -342,7 +339,7 @@ fn plain_render_omits_the_empty_location_slot_of_a_file_less_diagnostic() {
 }
 
 #[test]
-fn plain_render_wraps_embedded_source_line_in_bidi_isolation() {
+fn plain_render_keeps_embedded_source_line_copyable_without_isolation() {
     let diagnostic = Diagnostic::error("expected identifier")
         .with_phase(DiagnosticPhase::Parse)
         .with_code("PARSE001")
@@ -352,7 +349,7 @@ fn plain_render_wraps_embedded_source_line_in_bidi_isolation() {
 
     assert_eq!(
         render_plain(&diagnostic),
-        "error[PARSE001]: arabic.fab:0\n  | \u{2068}إذا x { nota \"ok\" }\u{2069}"
+        "error[PARSE001]: arabic.fab:0\n  | إذا x { nota \"ok\" }"
     );
 }
 
@@ -374,7 +371,7 @@ fn text_render_escapes_bidi_controls_in_message_and_help() {
 }
 
 /// A hostile source line must not drive the terminal: OSC, C0, and DEL bytes
-/// render as their `U+XXXX` spellings, and bidi isolation still wraps the snippet.
+/// render as their `U+XXXX` spellings without adding directional marks around the excerpt.
 #[test]
 fn plain_render_escapes_osc_c0_and_del_bytes_in_source_line() {
     let line = "ok \u{1B}]0;pwned\u{7}x \u{1}mid\u{7F}";
@@ -398,9 +395,28 @@ fn plain_render_escapes_osc_c0_and_del_bytes_in_source_line() {
         "escaped form missing: {rendered:?}"
     );
     assert!(
-        rendered.contains('\u{2068}'),
-        "bidi isolation must still wrap the snippet: {rendered:?}"
+        !rendered.contains('\u{2068}') && !rendered.contains('\u{2069}'),
+        "plain output must not add bidi isolation: {rendered:?}"
     );
+}
+
+/// Renderer-added isolation is gone, but isolates genuinely present in the
+/// source are still escaped so a copy cannot smuggle directional controls.
+#[test]
+fn plain_and_expanded_renderers_escape_source_supplied_isolates() {
+    let diagnostic = Diagnostic::error("bad token")
+        .with_phase(DiagnosticPhase::Parse)
+        .with_file("bidi.fab")
+        .with_span(Span { start: 0, end: 1 })
+        .with_source_line("a \u{2068}b\u{2069}");
+
+    let plain = render_plain(&diagnostic);
+    let expanded = render_expanded(&diagnostic);
+
+    assert!(plain.contains("a U+2068bU+2069"), "{plain:?}");
+    assert!(expanded.contains("source: a U+2068bU+2069"), "{expanded:?}");
+    assert!(!plain.contains('\u{2068}') && !plain.contains('\u{2069}'), "{plain:?}");
+    assert!(!expanded.contains('\u{2068}') && !expanded.contains('\u{2069}'), "{expanded:?}");
 }
 
 #[test]
@@ -418,7 +434,7 @@ fn expanded_render_escapes_osc_c0_and_del_bytes_in_source_line() {
         "raw control byte survived: {rendered:?}"
     );
     assert!(
-        rendered.contains("source: \u{2068}ok U+001B]0;pwnedU+0007x U+0001midU+007F\u{2069}"),
+        rendered.contains("source: ok U+001B]0;pwnedU+0007x U+0001midU+007F"),
         "escaped, isolated source line missing: {rendered:?}"
     );
 }
@@ -500,7 +516,7 @@ fn expanded_batch_uses_blank_line_separators() {
 }
 
 #[test]
-fn expanded_render_wraps_source_line_in_bidi_isolation() {
+fn expanded_render_keeps_source_line_copyable_without_isolation() {
     let diagnostic = Diagnostic::error("expected identifier")
         .with_phase(DiagnosticPhase::Parse)
         .with_code("PARSE001")
@@ -510,7 +526,7 @@ fn expanded_render_wraps_source_line_in_bidi_isolation() {
 
     assert_eq!(
         render_expanded(&diagnostic),
-        "error[PARSE001] parse arabic.fab\nphase: parse\nfile: arabic.fab\nspan: 0..9\nsource: \u{2068}إذا x { nota \"ok\" }\u{2069}"
+        "error[PARSE001] parse arabic.fab\nphase: parse\nfile: arabic.fab\nspan: 0..9\nsource: إذا x { nota \"ok\" }"
     );
 }
 
@@ -526,7 +542,7 @@ fn plain_render_with_pack_uses_explicit_pack_template_text() {
 
     assert_eq!(
         render_plain_with_pack(&diagnostic, &pack).expect("pack plain render"),
-        "error[E0326]: token.fab:0: MSG:salve:KW_FUNCTIO\n  | \u{2068}functio\u{2069}\n  = help: HELP:TY_TEXTUS"
+        "error[E0326]: token.fab:0: MSG:salve:KW_FUNCTIO\n  | functio\n  = help: HELP:TY_TEXTUS"
     );
 }
 
@@ -1115,7 +1131,7 @@ fn expanded_render_shows_sanitized_fixes_while_compact_plain_omits_them() {
 
     let expanded = render_expanded(&diag);
     assert!(
-        expanded.contains("fix (machine-applicable): 3..6 => `\u{2068}batchU+202EU+001B\u{2069}`"),
+        expanded.contains("fix (machine-applicable): 3..6 => `batchU+202EU+001B`"),
         "expanded output must include sanitized fix preview and skip empty fixes: {expanded}"
     );
     assert_eq!(

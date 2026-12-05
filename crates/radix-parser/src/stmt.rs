@@ -484,9 +484,7 @@ impl Parser {
                         self.current_span(),
                     ));
                 } else if clauses.is_empty() {
-                    return Err(self
-                        .expected_statement_error(DiagnosticId::ForLoopMode)
-                        .with_arg("expected", "'ex', 'de', or 'ab'"));
+                    return Err(self.expected_statement_error(DiagnosticId::ForLoopMode));
                 } else {
                     return Err(ParseError::from_id(
                         DiagnosticId::ForLoopBareCommaSource,

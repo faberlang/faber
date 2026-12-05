@@ -483,6 +483,41 @@ impl Parser {
         let mut left = self.parse_comparison()?;
 
         loop {
+            // `==` / `!=` are ASCII look-alikes, not comparison tokens. Report
+            // them at the operator and recover as the glyph they meant so one
+            // mistake does not also displace the following block or operand.
+            if self.eq_ascii_pair() {
+                self.errors.push(
+                    ParseError::from_id(
+                        DiagnosticId::ComparisonAsciiRetired,
+                        ParseErrorKind::ExpressionInvalid,
+                        self.current_span().merge(self.peek_at(1).span),
+                    )
+                    .with_arg("operator", "==")
+                    .with_arg("glyph", "≡"),
+                );
+                self.advance();
+                self.advance();
+                let right = self.parse_comparison()?;
+                left = self.binary_expr(start, left, BinOp::Eq, right)?;
+                continue;
+            }
+            if self.bang_eq_ascii_pair() {
+                self.errors.push(
+                    ParseError::from_id(
+                        DiagnosticId::ComparisonAsciiRetired,
+                        ParseErrorKind::ExpressionInvalid,
+                        self.current_span().merge(self.peek_at(1).span),
+                    )
+                    .with_arg("operator", "!=")
+                    .with_arg("glyph", "≢"),
+                );
+                self.advance();
+                self.advance();
+                let right = self.parse_comparison()?;
+                left = self.binary_expr(start, left, BinOp::NotEq, right)?;
+                continue;
+            }
             let op = if self.eat_keyword_ident(TokenKind::Non) {
                 if self.eat_keyword_ident(TokenKind::Est) {
                     BinOp::IsNot
@@ -547,6 +582,47 @@ impl Parser {
         }
 
         Ok(left)
+    }
+
+    /// Whether the cursor holds two adjacent ASCII `=` tokens (`==`).
+    fn eq_ascii_pair(&self) -> bool {
+        self.check(&TokenKind::Eq)
+            && self.peek_at(1).kind == TokenKind::Eq
+            && self.peek_at(1).span.start == self.peek().span.end
+    }
+
+    /// Whether the cursor holds adjacent ASCII `!` and `=` tokens (`!=`).
+    fn bang_eq_ascii_pair(&self) -> bool {
+        self.check(&TokenKind::Bang)
+            && self.peek_at(1).kind == TokenKind::Eq
+            && self.peek_at(1).span.start == self.peek().span.end
+    }
+
+    /// Whether the cursor holds an adjacent ASCII arrow `<-` or `->`.
+    fn ascii_arrow_pair(&self, left: &TokenKind, right: &TokenKind) -> bool {
+        self.peek().kind == *left
+            && self.peek_at(1).kind == *right
+            && self.peek_at(1).span.start == self.peek().span.end
+    }
+
+    /// Report an ASCII arrow at its own span and recover as the value it introduced.
+    fn ascii_arrow_expression(
+        &mut self,
+        operator: &'static str,
+        glyph: &'static str,
+    ) -> Result<Expr, ParseError> {
+        self.errors.push(
+            ParseError::from_id(
+                DiagnosticId::AsciiOperatorRetired,
+                ParseErrorKind::ExpressionInvalid,
+                self.current_span().merge(self.peek_at(1).span),
+            )
+            .with_arg("operator", operator)
+            .with_arg("glyph", glyph),
+        );
+        self.advance();
+        self.advance();
+        self.parse_expression()
     }
 
     /// Fold comparisons and membership with format-tier expressions as operands.
@@ -1237,6 +1313,34 @@ impl Parser {
         let start = self.current_span();
 
         self.reject_retired_literal_prefix_predicate()?;
+
+        if self.ascii_arrow_pair(&TokenKind::Minus, &TokenKind::GtAscii) {
+            return self.ascii_arrow_expression("->", "→");
+        }
+
+        if self.check(&TokenKind::Bang) {
+            self.errors.push(
+                ParseError::from_id(
+                    DiagnosticId::AsciiOperatorRetired,
+                    ParseErrorKind::ExpressionInvalid,
+                    start,
+                )
+                .with_arg("operator", "!")
+                .with_arg("glyph", self.keyword_surface(radix_lexer::KeywordId::Non)),
+            );
+            self.advance();
+            let operand = Box::new(self.parse_unary_inner()?);
+            let span = start.merge(self.previous_span());
+            let id = self.next_id();
+            return Ok(Expr {
+                id,
+                kind: ExprKind::Unary(UnaryExpr {
+                    op: UnOp::Not,
+                    operand,
+                }),
+                span,
+            });
+        }
 
         let op = match self.peek().kind {
             _ if let Some(key) = self.math_prefix_word() => Some(UnOp::MathWord(key)),
@@ -4016,6 +4120,9 @@ impl Parser {
                 ExprKind::Paren(Box::new(inner))
             }
 
+            TokenKind::LtAscii if self.ascii_arrow_pair(&TokenKind::LtAscii, &TokenKind::Minus) => {
+                return self.ascii_arrow_expression("<-", "←");
+            }
             _ => {
                 return Err(self.invalid_expression_error(DiagnosticId::ExpectedExpression));
             }

@@ -1042,7 +1042,7 @@ message = "ligamina `{itera}` `{de}` semper fixa sunt (`{expected}` exspectabatu
 help = "`{de}` indicem aut clavem ligat, non elementum mutabile; `{sit}` utere"
 
 [diagnostics.E0181]
-message = "exspectabatur {expected}"
+message = "exspectabatur `{ex}`, `{de}`, aut `{ab}`"
 help = "elige `{ex}`, `{de}`, aut `{ab}` ante expressionem iterabilem"
 
 [diagnostics.E0182]
@@ -8130,3 +8130,11 @@ help = "in tensorem integrum copia"
 [diagnostics.E1850]
 message = "`{exspecta}` in subexpressione admittere non potest"
 help = "liga valorem `{sit} T nomen ← {exspecta} f` (aut `↢`), aut tolle `{exspecta}` in suam sententiam"
+
+[diagnostics.E1851]
+message = "the ASCII `{operator}` is not Faber syntax; the Faber spelling is `{glyph}`"
+help = "arrows are `←` and `→`, negation is `{non}`, and a union is `∪`; `|…|` delimits a byte literal"
+
+[diagnostics.E1852]
+message = "this declaration is not Faber syntax"
+help = "write the type before the name (`{sit} int x ← 5`) and declare functions with `{functio} add(int a, int b) → int`"

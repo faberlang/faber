@@ -1203,7 +1203,7 @@ message = "`{itera}`-`{de}`-Bindungen sind immer fest (erwartet: `{expected}`)"
 help = "`{de}` bindet einen Index oder Schlüssel, kein veränderliches Element; verwende `{sit}`"
 
 [diagnostics.E0181]
-message = "{expected} erwartet"
+message = "`{ex}`, `{de}` oder `{ab}` erwartet"
 help = "wähle `{ex}`, `{de}` oder `{ab}` vor dem iterierbaren Ausdruck"
 
 [diagnostics.E0182]
@@ -8287,3 +8287,11 @@ help = "Kopiere stattdessen in einen ganzen Tensor"
 [diagnostics.E1850]
 message = "`{exspecta}` darf nicht innerhalb eines Teilausdrucks stehen"
 help = "Binde ihn mit `{sit} T name ← {exspecta} f` (oder `↢`) oder hebe ihn auf eine eigene Anweisung"
+
+[diagnostics.E1851]
+message = "`{operator}` in ASCII ist keine Faber-Syntax; schreibe `{glyph}`"
+help = "Pfeile sind `←` und `→`, Negation ist `{non}`, eine Union ist `∪`; `|…|` begrenzt ein Byte-Literal"
+
+[diagnostics.E1852]
+message = "diese Deklaration ist keine Faber-Syntax"
+help = "schreibe den Typ vor den Namen (`{sit} int x ← 5`) und deklariere Funktionen mit `{functio} add(int a, int b) → int`"

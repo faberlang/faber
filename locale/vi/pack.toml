@@ -1021,7 +1021,7 @@ message = "ràng buộc `{itera}` `{de}` luôn là cố định (cần `{expecte
 help = "`{de}` ràng buộc một chỉ số hoặc khóa, không phải phần tử có thể thay đổi; hãy dùng `{sit}`"
 
 [diagnostics.E0181]
-message = "cần {expected}"
+message = "cần `{ex}`, `{de}`, hoặc `{ab}`"
 help = "hãy chọn `{ex}`, `{de}`, hoặc `{ab}` trước biểu thức có thể lặp"
 
 [diagnostics.E0182]
@@ -8322,3 +8322,11 @@ help = "Sao chép vào toàn bộ tensor"
 [diagnostics.E1850]
 message = "`{exspecta}` không thể xuất hiện bên trong một biểu thức con"
 help = "hãy gán bằng `{sit} T name ← {exspecta} f` (hoặc `↢`) hoặc tách thành một câu lệnh riêng"
+
+[diagnostics.E1851]
+message = "`{operator}` dạng ASCII không phải cú pháp Faber; viết `{glyph}`"
+help = "mũi tên là `←` và `→`, phủ định là `{non}`, hợp là `∪`; `|…|` bao một literal byte"
+
+[diagnostics.E1852]
+message = "khai báo này không phải cú pháp Faber"
+help = "viết kiểu trước tên (`{sit} int x ← 5`) và khai báo hàm bằng `{functio} add(int a, int b) → int`"
