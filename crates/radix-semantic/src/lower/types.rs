@@ -753,21 +753,19 @@ impl Lowerer<'_> {
         // members because `union_member_sort_key` does not cluster different
         // integer policies adjacently.
         let mut seen_widths: Vec<(radix_types::NumericWidth, bool)> = Vec::new();
-        let mut filtered: Vec<TypeId> = Vec::with_capacity(cleaned.len());
-        for id in cleaned {
+        cleaned.retain(|&id| {
             if let Some(width) = self.union_int_carrier_width(id) {
                 if let Some((_, reported)) = seen_widths.iter_mut().find(|(w, _)| *w == width) {
                     if !*reported {
                         self.error(radix_diagnostics::DiagnosticId::UnionMembersDifferOnlyInPolicy);
                         *reported = true;
                     }
-                    continue;
+                    return false;
                 }
                 seen_widths.push((width, false));
             }
-            filtered.push(id);
-        }
-        let cleaned = filtered;
+            true
+        });
 
         if cleaned.is_empty() {
             self.error(radix_diagnostics::DiagnosticId::UnionOnlyNone);

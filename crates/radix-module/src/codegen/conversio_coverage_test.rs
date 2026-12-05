@@ -114,8 +114,8 @@ fn rust_instant_to_integer_is_fallback_integer_to_instant_is_dedicated() {
     // `instans ↦ numerus`: semantic accepts, no Rust arm, fallback won't compile.
     assert_eq!(
         classify_conversio_coverage(
-            ConversioTypeFamily::Instans,
-            ConversioTypeFamily::Numerus,
+            ConversioTypeFamily::Instant,
+            ConversioTypeFamily::Int,
             ConversioCoverageTarget::Rust
         ),
         ConversioCoverage::Fallback
@@ -124,8 +124,8 @@ fn rust_instant_to_integer_is_fallback_integer_to_instant_is_dedicated() {
     // (rg1 `55a44a9fc`): a dedicated arm.
     assert_eq!(
         classify_conversio_coverage(
-            ConversioTypeFamily::Numerus,
-            ConversioTypeFamily::Instans,
+            ConversioTypeFamily::Int,
+            ConversioTypeFamily::Instant,
             ConversioCoverageTarget::Rust
         ),
         ConversioCoverage::Dedicated
@@ -137,16 +137,16 @@ fn bytes_integer_is_rejected_in_both_directions() {
     // Byte reinterpretation is denied by the typechecker before any backend.
     assert_eq!(
         classify_conversio_coverage(
-            ConversioTypeFamily::Octeti,
-            ConversioTypeFamily::Numerus,
+            ConversioTypeFamily::Bytes,
+            ConversioTypeFamily::Int,
             ConversioCoverageTarget::Rust
         ),
         ConversioCoverage::Rejected
     );
     assert_eq!(
         classify_conversio_coverage(
-            ConversioTypeFamily::Numerus,
-            ConversioTypeFamily::Octeti,
+            ConversioTypeFamily::Int,
+            ConversioTypeFamily::Bytes,
             ConversioCoverageTarget::Rust
         ),
         ConversioCoverage::Rejected
@@ -154,8 +154,8 @@ fn bytes_integer_is_rejected_in_both_directions() {
     // Rejection is target-independent.
     assert_eq!(
         classify_conversio_coverage(
-            ConversioTypeFamily::Octeti,
-            ConversioTypeFamily::Numerus,
+            ConversioTypeFamily::Bytes,
+            ConversioTypeFamily::Int,
             ConversioCoverageTarget::WasmText
         ),
         ConversioCoverage::Rejected
@@ -168,7 +168,7 @@ fn rust_ascii_integer_is_fallback() {
     assert_eq!(
         classify_conversio_coverage(
             ConversioTypeFamily::Ascii,
-            ConversioTypeFamily::Numerus,
+            ConversioTypeFamily::Int,
             ConversioCoverageTarget::Rust
         ),
         ConversioCoverage::Fallback
@@ -194,7 +194,7 @@ fn rust_regex_to_text_is_fallback() {
     assert_eq!(
         classify_conversio_coverage(
             ConversioTypeFamily::Regex,
-            ConversioTypeFamily::Textus,
+            ConversioTypeFamily::Text,
             ConversioCoverageTarget::Rust
         ),
         ConversioCoverage::Fallback
@@ -208,12 +208,12 @@ fn rust_scalar_bridges_are_dedicated() {
     use ConversioCoverageTarget::Rust;
     use ConversioTypeFamily::*;
     let dedicated = [
-        (Textus, Numerus),
-        (Numerus, Fractus),
-        (Numerus, Ascii),
-        (Octeti, Textus),
+        (Text, Int),
+        (Int, Float),
+        (Int, Ascii),
+        (Bytes, Text),
         (Ascii, Regex),
-        (Instans, Textus),
+        (Instant, Text),
     ];
     for (src, tgt) in dedicated {
         assert_eq!(
@@ -229,11 +229,11 @@ fn rust_cross_collection_bridges_are_dedicated() {
     use ConversioCoverageTarget::Rust;
     use ConversioTypeFamily::*;
     let dedicated = [
-        (Lista, Copia),
-        (Copia, Lista),
-        (Tensor, Lista),
-        (Lista, Cursor),
-        (Tabula, Lista),
+        (Array, Set),
+        (Set, Array),
+        (Tensor, Array),
+        (Array, Cursor),
+        (Map, Array),
     ];
     for (src, tgt) in dedicated {
         assert_eq!(
@@ -249,16 +249,16 @@ fn rust_value_extraction_and_boxing_are_dedicated() {
     use ConversioCoverageTarget::Rust;
     use ConversioTypeFamily::*;
     // `valor ↦ T` scalar extraction.
-    assert_eq!(classify_conversio_coverage(Valor, Numerus, Rust), ConversioCoverage::Dedicated);
-    assert_eq!(classify_conversio_coverage(Valor, Fractus, Rust), ConversioCoverage::Dedicated);
-    assert_eq!(classify_conversio_coverage(Valor, Ascii, Rust), ConversioCoverage::Dedicated);
-    assert_eq!(classify_conversio_coverage(Valor, Octeti, Rust), ConversioCoverage::Dedicated);
+    assert_eq!(classify_conversio_coverage(Value, Int, Rust), ConversioCoverage::Dedicated);
+    assert_eq!(classify_conversio_coverage(Value, Float, Rust), ConversioCoverage::Dedicated);
+    assert_eq!(classify_conversio_coverage(Value, Ascii, Rust), ConversioCoverage::Dedicated);
+    assert_eq!(classify_conversio_coverage(Value, Bytes, Rust), ConversioCoverage::Dedicated);
     // `valor ↦ instans` precision bridge.
-    assert_eq!(classify_conversio_coverage(Valor, Instans, Rust), ConversioCoverage::Dedicated);
+    assert_eq!(classify_conversio_coverage(Value, Instant, Rust), ConversioCoverage::Dedicated);
     // `T ↦ valor` boxing.
-    assert_eq!(classify_conversio_coverage(Numerus, Valor, Rust), ConversioCoverage::Dedicated);
-    assert_eq!(classify_conversio_coverage(Tensor, Valor, Rust), ConversioCoverage::Dedicated);
-    assert_eq!(classify_conversio_coverage(Instans, Valor, Rust), ConversioCoverage::Dedicated);
+    assert_eq!(classify_conversio_coverage(Int, Value, Rust), ConversioCoverage::Dedicated);
+    assert_eq!(classify_conversio_coverage(Tensor, Value, Rust), ConversioCoverage::Dedicated);
+    assert_eq!(classify_conversio_coverage(Instant, Value, Rust), ConversioCoverage::Dedicated);
 }
 
 // --- semantic rejection (✕) categories --------------------------------------
@@ -268,15 +268,15 @@ fn promise_boundary_is_rejected() {
     use ConversioTypeFamily::*;
     // Exactly one side `promissum` is rejected; both sides accepted.
     assert_eq!(
-        classify_conversio_coverage(Numerus, Promissum, ConversioCoverageTarget::Rust),
+        classify_conversio_coverage(Int, Promise, ConversioCoverageTarget::Rust),
         ConversioCoverage::Rejected
     );
     assert_eq!(
-        classify_conversio_coverage(Promissum, Numerus, ConversioCoverageTarget::Rust),
+        classify_conversio_coverage(Promise, Int, ConversioCoverageTarget::Rust),
         ConversioCoverage::Rejected
     );
     assert_ne!(
-        classify_conversio_coverage(Promissum, Promissum, ConversioCoverageTarget::Rust),
+        classify_conversio_coverage(Promise, Promise, ConversioCoverageTarget::Rust),
         ConversioCoverage::Rejected
     );
 }
@@ -285,19 +285,19 @@ fn promise_boundary_is_rejected() {
 fn sparse_only_bridges_tensor_or_sparse() {
     use ConversioTypeFamily::*;
     assert_eq!(
-        classify_conversio_coverage(Sparsa, Numerus, ConversioCoverageTarget::Rust),
+        classify_conversio_coverage(Sparse, Int, ConversioCoverageTarget::Rust),
         ConversioCoverage::Rejected
     );
     assert_eq!(
-        classify_conversio_coverage(Lista, Sparsa, ConversioCoverageTarget::Rust),
+        classify_conversio_coverage(Array, Sparse, ConversioCoverageTarget::Rust),
         ConversioCoverage::Rejected
     );
     assert_ne!(
-        classify_conversio_coverage(Sparsa, Tensor, ConversioCoverageTarget::Rust),
+        classify_conversio_coverage(Sparse, Tensor, ConversioCoverageTarget::Rust),
         ConversioCoverage::Rejected
     );
     assert_ne!(
-        classify_conversio_coverage(Sparsa, Sparsa, ConversioCoverageTarget::Rust),
+        classify_conversio_coverage(Sparse, Sparse, ConversioCoverageTarget::Rust),
         ConversioCoverage::Rejected
     );
 }
@@ -306,11 +306,11 @@ fn sparse_only_bridges_tensor_or_sparse() {
 fn tensor_scalar_extract_is_rejected() {
     use ConversioTypeFamily::*;
     assert_eq!(
-        classify_conversio_coverage(Tensor, Numerus, ConversioCoverageTarget::Rust),
+        classify_conversio_coverage(Tensor, Int, ConversioCoverageTarget::Rust),
         ConversioCoverage::Rejected
     );
     assert_eq!(
-        classify_conversio_coverage(Fractus, Tensor, ConversioCoverageTarget::Rust),
+        classify_conversio_coverage(Float, Tensor, ConversioCoverageTarget::Rust),
         ConversioCoverage::Rejected
     );
 }
@@ -319,7 +319,7 @@ fn tensor_scalar_extract_is_rejected() {
 fn regex_target_requires_text_source() {
     use ConversioTypeFamily::*;
     assert_eq!(
-        classify_conversio_coverage(Textus, Regex, ConversioCoverageTarget::Rust),
+        classify_conversio_coverage(Text, Regex, ConversioCoverageTarget::Rust),
         ConversioCoverage::Dedicated
     );
     assert_eq!(
@@ -327,7 +327,7 @@ fn regex_target_requires_text_source() {
         ConversioCoverage::Dedicated
     );
     assert_eq!(
-        classify_conversio_coverage(Numerus, Regex, ConversioCoverageTarget::Rust),
+        classify_conversio_coverage(Int, Regex, ConversioCoverageTarget::Rust),
         ConversioCoverage::Rejected
     );
 }
@@ -337,16 +337,16 @@ fn cross_collection_outside_allow_list_is_rejected() {
     use ConversioTypeFamily::*;
     // `lista → tabula` is explicitly unsupported; `copia → tensor` is not allowed.
     assert_eq!(
-        classify_conversio_coverage(Lista, Tabula, ConversioCoverageTarget::Rust),
+        classify_conversio_coverage(Array, Map, ConversioCoverageTarget::Rust),
         ConversioCoverage::Rejected
     );
     assert_eq!(
-        classify_conversio_coverage(Copia, Tensor, ConversioCoverageTarget::Rust),
+        classify_conversio_coverage(Set, Tensor, ConversioCoverageTarget::Rust),
         ConversioCoverage::Rejected
     );
     // Same-family collection pairs are not cross-collection rejections.
     assert_ne!(
-        classify_conversio_coverage(Lista, Lista, ConversioCoverageTarget::Rust),
+        classify_conversio_coverage(Array, Array, ConversioCoverageTarget::Rust),
         ConversioCoverage::Rejected
     );
 }
@@ -361,16 +361,16 @@ fn wasm_text_conversion_pairs_match_v1_allow_list() {
     // NotEmitted (mir-gap:convert_*).
     assert_eq!(
         classify_conversio_coverage(
-            ConversioTypeFamily::Numerus,
-            ConversioTypeFamily::Fractus,
+            ConversioTypeFamily::Int,
+            ConversioTypeFamily::Float,
             ConversioCoverageTarget::WasmText
         ),
         ConversioCoverage::NotEmitted
     );
     assert_eq!(
         classify_conversio_coverage(
-            ConversioTypeFamily::Textus,
-            ConversioTypeFamily::Numerus,
+            ConversioTypeFamily::Text,
+            ConversioTypeFamily::Int,
             ConversioCoverageTarget::WasmText
         ),
         ConversioCoverage::Dedicated
@@ -388,14 +388,14 @@ fn wasm_text_ml_families_are_not_emitted() {
     // (non-representable family, semantically-valid partner) -> NotEmitted.
     let cases = [
         (Tensor, Tensor),
-        (Sparsa, Tensor),
-        (Vector, Lista),
-        (Matrix, Lista),
-        (Intervallum, Lista),
-        (Ascii, Numerus),
-        (Instans, Numerus),
-        (Valor, Numerus),
-        (Modulus, Numerus),
+        (Sparse, Tensor),
+        (Vector, Array),
+        (Matrix, Array),
+        (Interval, Array),
+        (Ascii, Int),
+        (Instant, Int),
+        (Value, Int),
+        (Modular, Int),
     ];
     for (src, tgt) in cases {
         assert_eq!(
@@ -431,16 +431,10 @@ fn wasm_binary_lane_mirrors_wasm_text_and_sexp_regex_sources_fail_closed() {
     // lanes refuse every regex source (RX-10f) before the tensor allow-list
     // runs, so no regex cell can be dedicated on either lane.
     use ConversioCoverageTarget::{Sexp, SexpStructural, Wasm, WasmText};
-    use ConversioTypeFamily::{Fractus, Numerus, Regex, Tensor, Textus};
+    use ConversioTypeFamily::{Float, Int, Regex, Tensor, Text};
     for target in [WasmText, Wasm] {
-        assert_eq!(
-            classify_conversio_coverage(Textus, Numerus, target),
-            ConversioCoverage::Dedicated
-        );
-        assert_eq!(
-            classify_conversio_coverage(Numerus, Fractus, target),
-            ConversioCoverage::NotEmitted
-        );
+        assert_eq!(classify_conversio_coverage(Text, Int, target), ConversioCoverage::Dedicated);
+        assert_eq!(classify_conversio_coverage(Int, Float, target), ConversioCoverage::NotEmitted);
     }
     for target in [SexpStructural, Sexp] {
         assert_eq!(
@@ -458,16 +452,16 @@ fn ts_blocks_wrapping_words_and_go_lowers_them() {
     // accepted word cell is emitted, scalar targets through a dedicated arm.
     assert_eq!(
         classify_conversio_coverage(
-            ConversioTypeFamily::Modulus,
-            ConversioTypeFamily::Textus,
+            ConversioTypeFamily::Modular,
+            ConversioTypeFamily::Text,
             ConversioCoverageTarget::Go
         ),
         ConversioCoverage::Dedicated
     );
     assert_eq!(
         classify_conversio_coverage(
-            ConversioTypeFamily::Numerus,
-            ConversioTypeFamily::Modulus,
+            ConversioTypeFamily::Int,
+            ConversioTypeFamily::Modular,
             ConversioCoverageTarget::Go
         ),
         ConversioCoverage::Dedicated
@@ -476,7 +470,7 @@ fn ts_blocks_wrapping_words_and_go_lowers_them() {
     // every target.
     for &target in ConversioCoverageTarget::ALL {
         assert_eq!(
-            classify_conversio_coverage(ConversioTypeFamily::Textus, ConversioTypeFamily::Modulus, target),
+            classify_conversio_coverage(ConversioTypeFamily::Text, ConversioTypeFamily::Modular, target),
             ConversioCoverage::Rejected,
             "{target:?}: textus ↦ modulus is unsupported_conversio"
         );
@@ -486,12 +480,12 @@ fn ts_blocks_wrapping_words_and_go_lowers_them() {
             // Semantic rejections (Rejected) win over the driver block
             // (NotEmitted) — `✕ > —`; the modulus block must still deny
             // every semantic-accepted modulus cell.
-            let verdict = classify_conversio_coverage(ConversioTypeFamily::Modulus, tgt, target);
+            let verdict = classify_conversio_coverage(ConversioTypeFamily::Modular, tgt, target);
             assert!(
                 matches!(verdict, ConversioCoverage::NotEmitted | ConversioCoverage::Rejected),
                 "{target:?} must block modulus sources ({tgt:?}), got {verdict:?}"
             );
-            let verdict = classify_conversio_coverage(tgt, ConversioTypeFamily::Modulus, target);
+            let verdict = classify_conversio_coverage(tgt, ConversioTypeFamily::Modular, target);
             assert!(
                 matches!(verdict, ConversioCoverage::NotEmitted | ConversioCoverage::Rejected),
                 "{target:?} must block modulus targets ({tgt:?}), got {verdict:?}"
@@ -504,22 +498,22 @@ fn ts_blocks_wrapping_words_and_go_lowers_them() {
 fn ts_mirrors_rust_scalar_bridges_and_clamp() {
     use ConversioCoverageTarget::TypeScript;
     assert_eq!(
-        classify_conversio_coverage(ConversioTypeFamily::Textus, ConversioTypeFamily::Numerus, TypeScript),
+        classify_conversio_coverage(ConversioTypeFamily::Text, ConversioTypeFamily::Int, TypeScript),
         ConversioCoverage::Dedicated
     );
     assert_eq!(
-        classify_conversio_coverage(ConversioTypeFamily::Numerus, ConversioTypeFamily::Ascii, TypeScript),
+        classify_conversio_coverage(ConversioTypeFamily::Int, ConversioTypeFamily::Ascii, TypeScript),
         ConversioCoverage::Dedicated
     );
     // The operand clamp (`x ↦ 0‥100`) is dedicated via FaberIntervallum.coerce.
     assert_eq!(
-        classify_conversio_coverage(ConversioTypeFamily::Numerus, ConversioTypeFamily::Intervallum, TypeScript),
+        classify_conversio_coverage(ConversioTypeFamily::Int, ConversioTypeFamily::Interval, TypeScript),
         ConversioCoverage::Dedicated
     );
     // No json arm — the type-assertion fallback covers it (frontend rejects
     // json-family conversions anyway, so the measured cell is ✕).
     assert_eq!(
-        classify_conversio_coverage(ConversioTypeFamily::Textus, ConversioTypeFamily::Json, TypeScript),
+        classify_conversio_coverage(ConversioTypeFamily::Text, ConversioTypeFamily::Json, TypeScript),
         ConversioCoverage::Fallback
     );
 }
@@ -528,24 +522,24 @@ fn ts_mirrors_rust_scalar_bridges_and_clamp() {
 fn go_scalar_bridges_are_dedicated_collections_fallback() {
     use ConversioCoverageTarget::Go;
     assert_eq!(
-        classify_conversio_coverage(ConversioTypeFamily::Textus, ConversioTypeFamily::Numerus, Go),
+        classify_conversio_coverage(ConversioTypeFamily::Text, ConversioTypeFamily::Int, Go),
         ConversioCoverage::Dedicated
     );
     assert_eq!(
-        classify_conversio_coverage(ConversioTypeFamily::Numerus, ConversioTypeFamily::Ascii, Go),
+        classify_conversio_coverage(ConversioTypeFamily::Int, ConversioTypeFamily::Ascii, Go),
         ConversioCoverage::Dedicated
     );
     assert_eq!(
-        classify_conversio_coverage(ConversioTypeFamily::Valor, ConversioTypeFamily::Numerus, Go),
+        classify_conversio_coverage(ConversioTypeFamily::Value, ConversioTypeFamily::Int, Go),
         ConversioCoverage::Dedicated
     );
     // Collections fall to the `.(T)` type-assertion fallback.
     assert_eq!(
-        classify_conversio_coverage(ConversioTypeFamily::Lista, ConversioTypeFamily::Lista, Go),
+        classify_conversio_coverage(ConversioTypeFamily::Array, ConversioTypeFamily::Array, Go),
         ConversioCoverage::Fallback
     );
     assert_eq!(
-        classify_conversio_coverage(ConversioTypeFamily::Numerus, ConversioTypeFamily::Lista, Go),
+        classify_conversio_coverage(ConversioTypeFamily::Int, ConversioTypeFamily::Array, Go),
         ConversioCoverage::Fallback
     );
 }
@@ -571,7 +565,7 @@ fn rejected_is_target_independent() {
     // The byte-reinterpretation denial must hold for every target.
     for &target in ConversioCoverageTarget::ALL {
         assert_eq!(
-            classify_conversio_coverage(ConversioTypeFamily::Octeti, ConversioTypeFamily::Bivalens, target),
+            classify_conversio_coverage(ConversioTypeFamily::Bytes, ConversioTypeFamily::Bool, target),
             ConversioCoverage::Rejected,
             "{target:?} must honor the octeti/bivalens rejection"
         );
@@ -614,13 +608,13 @@ fn from_type_maps_semantic_types_to_families() {
         assert_eq!(ConversioTypeFamily::from_type_id(&types, ty), expected, "type id {ty:?}");
     };
 
-    case(numerus, Some(ConversioTypeFamily::Numerus));
-    case(fractus, Some(ConversioTypeFamily::Fractus));
-    case(textus, Some(ConversioTypeFamily::Textus));
-    case(valor, Some(ConversioTypeFamily::Valor));
-    case(lista, Some(ConversioTypeFamily::Lista));
+    case(numerus, Some(ConversioTypeFamily::Int));
+    case(fractus, Some(ConversioTypeFamily::Float));
+    case(textus, Some(ConversioTypeFamily::Text));
+    case(valor, Some(ConversioTypeFamily::Value));
+    case(lista, Some(ConversioTypeFamily::Array));
     case(tensor, Some(ConversioTypeFamily::Tensor));
-    case(promissum, Some(ConversioTypeFamily::Promissum));
+    case(promissum, Some(ConversioTypeFamily::Promise));
     case(nihil, None);
 }
 
@@ -642,7 +636,7 @@ fn from_type_maps_collection_and_ml_families() {
     );
     assert_eq!(
         ConversioTypeFamily::from_type_id(&types, octeti),
-        Some(ConversioTypeFamily::Octeti)
+        Some(ConversioTypeFamily::Bytes)
     );
     assert_eq!(
         ConversioTypeFamily::from_type_id(&types, regex),
@@ -651,24 +645,21 @@ fn from_type_maps_collection_and_ml_families() {
     assert_eq!(ConversioTypeFamily::from_type_id(&types, json), Some(ConversioTypeFamily::Json));
     assert_eq!(
         ConversioTypeFamily::from_type_id(&types, instans),
-        Some(ConversioTypeFamily::Instans)
+        Some(ConversioTypeFamily::Instant)
     );
     assert_eq!(
         ConversioTypeFamily::from_type_id(&types, bivalens),
-        Some(ConversioTypeFamily::Bivalens)
+        Some(ConversioTypeFamily::Bool)
     );
 
     // Sized numeric, modular words, and the remaining aggregates map to their
     // families.
     let sized = types.sized_numeric(Primitive::Int, crate::semantic::NumericWidth::U32);
-    assert_eq!(
-        ConversioTypeFamily::from_type_id(&types, sized),
-        Some(ConversioTypeFamily::Numerus)
-    );
+    assert_eq!(ConversioTypeFamily::from_type_id(&types, sized), Some(ConversioTypeFamily::Int));
     let modular = types.intern(Type::ModularWord(crate::semantic::NumericWidth::U32));
     assert_eq!(
         ConversioTypeFamily::from_type_id(&types, modular),
-        Some(ConversioTypeFamily::Modulus)
+        Some(ConversioTypeFamily::Modular)
     );
     let shape4 = types.intern_index(crate::semantic::IndexExpr::Literal(4));
     let vector = types.intern(Type::Vector(numerus, shape4));
@@ -685,17 +676,14 @@ fn from_type_maps_collection_and_ml_families() {
     let sparsa = types.intern(Type::Sparse(numerus, shape2));
     assert_eq!(
         ConversioTypeFamily::from_type_id(&types, sparsa),
-        Some(ConversioTypeFamily::Sparsa)
+        Some(ConversioTypeFamily::Sparse)
     );
     let copia = types.set(numerus);
-    assert_eq!(
-        ConversioTypeFamily::from_type_id(&types, copia),
-        Some(ConversioTypeFamily::Copia)
-    );
+    assert_eq!(ConversioTypeFamily::from_type_id(&types, copia), Some(ConversioTypeFamily::Set));
     let tabula = types.map(numerus, numerus);
     assert_eq!(
         ConversioTypeFamily::from_type_id(&types, tabula),
-        Some(ConversioTypeFamily::Tabula)
+        Some(ConversioTypeFamily::Map)
     );
     let cursor = types.cursor(numerus);
     assert_eq!(
@@ -705,15 +693,15 @@ fn from_type_maps_collection_and_ml_families() {
     let intervallum = types.intervallum(numerus);
     assert_eq!(
         ConversioTypeFamily::from_type_id(&types, intervallum),
-        Some(ConversioTypeFamily::Intervallum)
+        Some(ConversioTypeFamily::Interval)
     );
 }
 
 #[test]
 fn tensor_bytes_is_dedicated_on_rust_and_declined_by_name_on_go_sexp_and_ts_encode() {
     use ConversioCoverageTarget::{Go, Rust, Sexp, TypeScript};
-    use ConversioTypeFamily::{Octeti, Tensor};
-    for (src, tgt) in [(Tensor, Octeti), (Octeti, Tensor)] {
+    use ConversioTypeFamily::{Bytes, Tensor};
+    for (src, tgt) in [(Tensor, Bytes), (Bytes, Tensor)] {
         assert_eq!(classify_conversio_coverage(src, tgt, Rust), ConversioCoverage::Dedicated);
         for target in [Go, Sexp] {
             assert_eq!(classify_conversio_coverage(src, tgt, target), ConversioCoverage::NotEmitted);
@@ -721,11 +709,11 @@ fn tensor_bytes_is_dedicated_on_rust_and_declined_by_name_on_go_sexp_and_ts_enco
     }
     // TypeScript reads bytes into a tensor and declines only the encode.
     assert_eq!(
-        classify_conversio_coverage(Tensor, Octeti, TypeScript),
+        classify_conversio_coverage(Tensor, Bytes, TypeScript),
         ConversioCoverage::NotEmitted
     );
     assert_ne!(
-        classify_conversio_coverage(Octeti, Tensor, TypeScript),
+        classify_conversio_coverage(Bytes, Tensor, TypeScript),
         ConversioCoverage::NotEmitted
     );
 }

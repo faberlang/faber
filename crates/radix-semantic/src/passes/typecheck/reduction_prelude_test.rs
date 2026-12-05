@@ -997,6 +997,128 @@ fn carried_dispatch_checks_next_and_siste() {
     );
 }
 
+#[test]
+fn carried_dispatch_runs_the_shared_lockstep_length_proof() {
+    let int = |id, value| expr(id, HirExpressionKind::Literal(HirLiteral::Int(value)));
+    let array = |id: u32, values: &[u64]| {
+        expr(
+            id,
+            HirExpressionKind::Array(
+                values
+                    .iter()
+                    .enumerate()
+                    .map(|(offset, value)| {
+                        HirArrayElement::Expr(int(id + 1 + offset as u32, *value))
+                    })
+                    .collect(),
+            ),
+        )
+    };
+    let lockstep = |id, sources| {
+        expr(
+            id,
+            HirExpressionKind::ForLockstep {
+                sources,
+                coordinates: Vec::new(),
+                bindings: vec![(DefId(910), NAME), (DefId(911), NAME)],
+                guard_prelude_len: 0,
+                guard: None,
+                filter: None,
+                body: HirBlock::simple(Vec::new(), None, span()),
+                mutable: false,
+            },
+        )
+    };
+    let reduction = |id, walk| {
+        expr(
+            id,
+            HirExpressionKind::CarriedReduction {
+                init: Box::new(int(id + 1, 0)),
+                carry: (DefId(912), NAME),
+                walk: Box::new(walk),
+            },
+        )
+    };
+
+    let resolver = Resolver::new();
+    let mut types = TypeTable::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    let mut mismatched = reduction(
+        100,
+        lockstep(110, vec![array(120, &[1, 2]), array(130, &[3, 4, 5])]),
+    );
+    checker.check_expr(&mut mismatched);
+    assert!(
+        has_id(
+            &checker,
+            radix_diagnostics::DiagnosticId::ForLoopLockstepLengthMismatch,
+        ),
+        "{:?}",
+        checker.errors
+    );
+
+    let mut types = TypeTable::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    let number = checker.number_type();
+    checker.push_scope();
+    checker.insert_binding_with_scalar(BINDER, number, false, false);
+    checker.insert_binding_with_scalar(OTHER, number, false, false);
+    let unknown_range = |id, end| {
+        expr(
+            id,
+            HirExpressionKind::Range {
+                start: Box::new(int(id + 1, 0)),
+                end: Box::new(path(id + 2, end)),
+                step: None,
+                kind: HirRangeKind::Exclusive,
+                implied_start: false,
+            },
+        )
+    };
+    let mut unproven = reduction(
+        200,
+        lockstep(
+            210,
+            vec![unknown_range(220, BINDER), unknown_range(230, OTHER)],
+        ),
+    );
+    checker.check_expr(&mut unproven);
+    assert!(
+        has_id(
+            &checker,
+            radix_diagnostics::DiagnosticId::ForLoopLockstepLengthUnproven,
+        ),
+        "{:?}",
+        checker.errors
+    );
+
+    let mut types = TypeTable::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    let mut mismatched_term = expr(
+        300,
+        HirExpressionKind::CarriedReduction {
+            init: Box::new(int(301, 0)),
+            carry: (DefId(913), NAME),
+            walk: Box::new(expr(
+                310,
+                HirExpressionKind::Block(term_body(expr(
+                    311,
+                    HirExpressionKind::Literal(HirLiteral::Bool(true)),
+                ))),
+            )),
+        },
+    );
+    checker.check_expr(&mut mismatched_term);
+    assert!(
+        has_id(
+            &checker,
+            radix_diagnostics::DiagnosticId::ReductionCarryTermTypeMismatch,
+        ),
+        "{:?}",
+        checker.errors
+    );
+}
+
 /// The reduction stop case's own source (`corpus/reference/keyword/itera/
 /// binder-conversio-reduce-stop.fab`), without the corpus frontmatter these
 /// semantic helpers do not peel.

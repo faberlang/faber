@@ -50,7 +50,7 @@ use radix_hir::{
     HirTypeForm, HirTypeFormArg, HirTypeParam,
 };
 use radix_lexer::{Interner, Span, Symbol};
-use radix_target::Target;
+use radix_target::{IntWidthAdmission, Target};
 use radix_types::RuntimeExtentId;
 use std::cell::RefCell;
 

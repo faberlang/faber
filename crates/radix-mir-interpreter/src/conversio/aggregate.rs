@@ -270,10 +270,10 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         struct_defaults: &[MirStructFieldDefaults],
         span: Span,
     ) -> Result<Value, RunnerError> {
-        if let Value::Octeti(bytes) = value {
+        if let Value::Bytes(bytes) = value {
             return self.convert_octeti_to_lista_u8(bytes, element, recovery, span);
         }
-        if let Value::Sermo(sermo) = value {
+        if let Value::Conversation(sermo) = value {
             // Observe the terminal before extracting items: a producer failure must not expose
             // a partially converted list. Consuming the conversation itself is not reversible.
             let items = self.sermo_items(&sermo, span)?;
@@ -285,7 +285,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                         element,
                         struct_defaults,
                         span,
-                        MissingFieldPolicy::Valor,
+                        MissingFieldPolicy::Zero,
                     )
                 })
                 .collect::<Result<Vec<_>, _>>();
@@ -722,7 +722,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                         target_element,
                         struct_defaults,
                         span,
-                        MissingFieldPolicy::Valor,
+                        MissingFieldPolicy::Zero,
                     )
                 } else {
                     self.convert_to_target(
@@ -770,7 +770,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     target_value,
                     struct_defaults,
                     span,
-                    MissingFieldPolicy::Valor,
+                    MissingFieldPolicy::Zero,
                 )?
             } else {
                 self.convert_to_target(
@@ -1229,7 +1229,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         ) {
             MissingFieldPolicy::Json
         } else {
-            MissingFieldPolicy::Valor
+            MissingFieldPolicy::Zero
         };
         match value {
             Value::Struct(source_def, cell) if source_def == def_id => {
@@ -1447,7 +1447,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 span,
                 missing_policy,
             ),
-            MissingFieldPolicy::Valor => {
+            MissingFieldPolicy::Zero => {
                 self.convert_to_struct_field(value, target, struct_defaults, span)
             }
         }
@@ -1516,7 +1516,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             },
             // An unbounded target must accept every integer carrier without truncating it.
             Type::SizedNumeric(Primitive::Int, NumericWidth::Inf) => match value {
-                Value::Int(_) | Value::UInt(_) | Value::Magnus(_) => Ok(value),
+                Value::Int(_) | Value::UInt(_) | Value::BigInt(_) => Ok(value),
                 _ => Err(RunnerError::conversion(
                     span,
                     trap_text::conversion_failed("valor", "numerus"),
@@ -1567,7 +1567,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             },
             Type::Primitive(Primitive::String) => match value {
                 Value::Str(value) => Ok(Value::Str(value)),
-                Value::Instans(value) => Ok(Value::Str(value.to_rfc3339().into())),
+                Value::Instant(value) => Ok(Value::Str(value.to_rfc3339().into())),
                 _ => Err(RunnerError::conversion(
                     span,
                     trap_text::conversion_failed("valor", "textus"),
@@ -1576,7 +1576,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             // Authored bytes box as a numeric list; native hosts may supply
             // opaque bytes. Both carriers must extract without text coercion.
             Type::Primitive(Primitive::Bytes) => match value {
-                Value::Octeti(_) | Value::Array(_) => self.convert_to_octeti(value, span),
+                Value::Bytes(_) | Value::Array(_) => self.convert_to_octeti(value, span),
                 _ => Err(RunnerError::conversion(
                     span,
                     trap_text::conversion_failed("valor", "list<b8>"),
@@ -1598,7 +1598,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             Type::Primitive(Primitive::Instant) | Type::SizedInstant(_) => {
                 let precision = instans_precision(self.types.get(target));
                 let instans = match &value {
-                    Value::Instans(v) => Some(v.ad_praecisionem(precision)),
+                    Value::Instant(v) => Some(v.ad_praecisionem(precision)),
                     Value::Str(text) => Instans::from_rfc3339(text, precision),
                     Value::Int(epoch) => Some(Instans::from_epoch_integer(*epoch, precision)),
                     other => {
@@ -1608,7 +1608,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                         ));
                     }
                 };
-                instans.map(Value::Instans).ok_or_else(|| {
+                instans.map(Value::Instant).ok_or_else(|| {
                     RunnerError::conversion(span, trap_text::VALOR_TO_INSTANS_CONVERSION_FAILED)
                 })
             }
@@ -1635,7 +1635,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             }
             Type::Array(element) => {
                 // Normalize opaque host bytes to the language-visible unsigned byte list.
-                if matches!(value, Value::Octeti(_))
+                if matches!(value, Value::Bytes(_))
                     && matches!(
                         self.types.get(self.resolve_conversion_target(*element)),
                         Type::Bits(radix_types::BitsWidth::B8)
@@ -1797,7 +1797,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                         Type::Primitive(Primitive::None)
                     )
             }
-            MissingFieldPolicy::Valor => matches!(
+            MissingFieldPolicy::Zero => matches!(
                 self.types.get(target),
                 Type::Primitive(Primitive::None) | Type::Option(_)
             ),
@@ -1820,7 +1820,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 Some(Value::Str(String::new().into()))
             }
             Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. } => {
-                Some(Value::Octeti(Vec::new()))
+                Some(Value::Bytes(Vec::new()))
             }
             Type::Array(element) => {
                 if let Some(format) = self.packed_complex_element_format(*element)

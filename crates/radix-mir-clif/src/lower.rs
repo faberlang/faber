@@ -56,11 +56,12 @@ mod collections;
 pub(crate) mod complex;
 pub(crate) mod convert;
 pub(crate) mod convert_bytes;
+pub(crate) mod convert_words;
 mod decimal_methods;
 mod device;
 mod display;
 mod entry_shims;
-mod fast_store;
+pub(crate) mod fast_store;
 mod frame;
 mod jit;
 pub(crate) use jit::jit_libcall_symbols;
@@ -86,8 +87,8 @@ pub(crate) use convert::{
     optional_numeric_conversion, sequence_conversion, tensor_array_conversion,
     tensor_bytes_conversion, tensor_float_conversion, tensor_float_to_int_conversion,
     tensor_identity_conversion, tensor_integer_conversion, tensor_integer_store,
-    tensor_representation_conversion, tensor_store_kind_code, u64_to_trapping_int,
-    wrapping_u64_to_u64,
+    tensor_representation_conversion, tensor_store_kind_code, tensor_word_list_conversion,
+    u64_to_trapping_int, words_tensor_conversion, wrapping_u64_to_u64,
 };
 /// Entry-surface selection implemented in `lower/jit.rs`.
 pub(crate) use jit::EntryMode;
@@ -427,6 +428,41 @@ fn non_native_scalar_carrier(width: NumericWidth) -> Option<ClType> {
     }
 }
 
+// The u64 carrier stores its unsigned bit pattern; other ranges retain the
+// existing signed-carrier and span restriction.
+pub(crate) fn supported_static_int_range(width: NumericWidth, lo: i128, hi: i128) -> bool {
+    if width == NumericWidth::U64 && 0 <= lo && lo <= hi && hi <= i128::from(u64::MAX) {
+        return true;
+    }
+    width.integer_range().is_some()
+        && i64::try_from(lo).is_ok()
+        && i64::try_from(hi).is_ok()
+        && hi
+            .checked_sub(lo)
+            .and_then(|span| span.checked_add(1))
+            .and_then(|span| i64::try_from(span).ok())
+            .is_some()
+}
+
+/// A direct slot or direct-call parameter may carry the opaque map handle only after the
+/// whole-program use proof. Recursive representations and projected fields stay strict.
+pub(crate) fn direct_slot_rep(
+    table: &TypeTable,
+    ty: MirType,
+    opaque_maps_safe: bool,
+) -> Lowered<Rep> {
+    if opaque_maps_safe
+        && let Some(map) = crate::capability::opaque_map::opaque_map(table, ty)
+        && let Type::Map(key, _) = table.get(map)
+        && !matches!(table.get(*key), Type::Primitive(Primitive::Char))
+    {
+        rep_of(table, MirType::semantic(*key))?;
+        Ok(Rep::Map)
+    } else {
+        rep_of(table, ty)
+    }
+}
+
 /// Choose a carrier, refusing unsupported nested types; IDs must belong to `table`.
 pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
     match resolve(table, ty.semantic_id()) {
@@ -537,16 +573,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
             "witness_ended_ranged_integer_store",
             "witness-ended ranged integer store"
         )),
-        Type::RangedInt { width, lo, hi, .. }
-            if width.integer_range().is_some()
-                && i64::try_from(*lo).is_ok()
-                && i64::try_from(*hi).is_ok()
-                && hi
-                    .checked_sub(*lo)
-                    .and_then(|span| span.checked_add(1))
-                    .and_then(|span| i64::try_from(span).ok())
-                    .is_some() =>
-        {
+        Type::RangedInt { width, lo, hi, .. } if supported_static_int_range(*width, *lo, *hi) => {
             Ok(Rep::Int)
         }
         Type::SizedNumeric(Primitive::Int, width) => match width {
@@ -604,6 +631,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         // carrier as the runner; atomic values keep falling through.
         Type::Tensor(element, _)
             if tensor_kind_code(table, *element).is_some()
+                || is_wide_tensor_element(table, *element)
                 || table.complex_float_format(*element).is_some()
                 || dense_vector_lanes(table, *element).is_some()
                 || optional_tensor_kind_code(table, *element).is_some()
@@ -640,6 +668,15 @@ pub(crate) fn dense_vector_lanes(table: &TypeTable, element: TypeId) -> Option<(
         }
         _ => None,
     }
+}
+
+/// The exact signed intermediate used by host integer tensor arithmetic.
+/// This is not a general tensor storage kind; only the guarded lift-to-store path uses it.
+pub(crate) fn is_wide_tensor_element(table: &TypeTable, element: TypeId) -> bool {
+    matches!(
+        resolve(table, element),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::SignedBits(128))
+    )
 }
 
 /// Bridge storage code for a scalar tensor element. F16 and BF16 have no typed dense backing:
@@ -805,13 +842,11 @@ fn rounds_f32(table: &TypeTable, ty: MirType) -> bool {
 /// none member is the box's null, with the optional's nested-optional refusal and payload
 /// rules. Every other none/dynamic/optional/bits/nested-union member mix is refused.
 fn union_rep(table: &TypeTable, members: &[TypeId]) -> Lowered<Rep> {
-    let others: Vec<TypeId> = members
+    let mut others = members
         .iter()
         .copied()
-        .filter(|member| !matches!(resolve(table, *member), Type::Primitive(Primitive::None)))
-        .collect();
-    if others.len() == 1 && members.len() == 2 {
-        let member = others[0];
+        .filter(|member| !matches!(resolve(table, *member), Type::Primitive(Primitive::None)));
+    if let (2, Some(member), None) = (members.len(), others.next(), others.next()) {
         if matches!(resolve(table, member), Type::Option(_)) {
             return Err(crate::lower::decline_not_yet!(
                 "nested_optional_value",
@@ -894,6 +929,8 @@ struct ModuleState<'a> {
     sermo_handles: FxHashSet<TypeId>,
     /// Which functions pass an exact `u64` across a call as its pattern.
     patterns: PatternFacts,
+    /// The same proof gates lowering, including the low-level unclassified entry point.
+    opaque_maps_safe: bool,
 }
 
 /// Define entry-reachable bodies/value shims, then entry wrappers; return the incipit ID. Requires
@@ -929,6 +966,19 @@ pub(super) fn lower_module(
         runtime_addresses: FxHashSet::default(),
         sermo_handles: conversation::sermo_handle_types(input.program),
         patterns: PatternFacts::of_program(input.types, input.program),
+        opaque_maps_safe: crate::capability::opaque_map::safe_program(
+            input.types,
+            input.program,
+            input.device,
+        ) && !input.program.functions.iter().any(|function| {
+            function.params.iter().enumerate().any(|(index, param)| {
+                crate::capability::opaque_map::opaque_map(input.types, param.ty).is_some()
+                    && input
+                        .structs
+                        .optional_params
+                        .contains_key(&(function.id, index))
+            })
+        }),
     };
 
     let entry = match input.entry {
@@ -1223,7 +1273,15 @@ impl FunctionLower<'_, '_> {
     /// Record before fitting storage; copy register aggregates, unbox proven union reads.
     fn assign(&mut self, place: &MirPlace, value: &MirValue) -> Lowered<()> {
         let target_ty = self.place_type(place)?;
-        let target_rep = rep_of(self.state.input.types, target_ty)?;
+        let target_rep = if place.projections.is_empty() {
+            direct_slot_rep(
+                self.state.input.types,
+                target_ty,
+                self.state.opaque_maps_safe,
+            )?
+        } else {
+            rep_of(self.state.input.types, target_ty)?
+        };
         // Typed zero matrix initializers arrive as a retyped nested list operand,
         // not an explicit conversion. Normalize that boundary before storing its carrier.
         if place.projections.is_empty()
@@ -1301,7 +1359,10 @@ impl FunctionLower<'_, '_> {
                     "constant fill into a complex cell"
                 ));
             }
-            _ => self.value(value)?,
+            _ => match self.checked_wrapping_product(place, value, target_rep)? {
+                Some((computed, rep)) => (Some(computed), rep),
+                None => self.value(value)?,
+            },
         };
         self.cfg.define_value(value.id, computed, rep, value.ty);
         if rep == Rep::Tensor
@@ -1347,6 +1408,20 @@ impl FunctionLower<'_, '_> {
                 let unsigned_u64 = !wide
                     && self.is_wide(computed)
                     && is_trapping_u64(resolve(self.state.input.types, target_type.semantic_id()));
+                // Folded ranged stores arrive as already-policy-fitted constants. Preserve
+                // their unsigned pattern when placing them in a narrow typed temporary.
+                let ranged_u64 = !wide
+                    && self.is_wide(computed)
+                    && matches!(
+                        resolve(self.state.input.types, target_type.semantic_id()),
+                        Type::RangedInt {
+                            width: NumericWidth::U64,
+                            ..
+                        } | Type::WitnessRangedInt {
+                            width: NumericWidth::U64,
+                            ..
+                        }
+                    );
                 let mutable_u64_parameter = unsigned_u64
                     && matches!(
                         &place.base,
@@ -1361,6 +1436,8 @@ impl FunctionLower<'_, '_> {
                     let high = self.wide_const(i128::from(u64::MAX));
                     let clamped = self.clamp_signed(computed, low, high);
                     Some(self.builder.ins().ireduce(types::I64, clamped))
+                } else if ranged_u64 {
+                    Some(self.u64_pattern(computed)?)
                 } else if unsigned_u64 {
                     let low = self.wide_const(0);
                     let high = self.wide_const(i128::from(u64::MAX));
@@ -1565,6 +1642,79 @@ impl FunctionLower<'_, '_> {
         let (variable, _) = self.place_slot(destination)?;
         self.builder.def_var(variable, value);
         Ok(())
+    }
+
+    /// Preserve bounded exact multiplication when an inferred wide product feeds a
+    /// narrow wrapping store. Explicitly wide operands keep the wide-limb route.
+    fn checked_wrapping_product(
+        &mut self,
+        place: &MirPlace,
+        value: &MirValue,
+        target_rep: Rep,
+    ) -> Lowered<Option<(Value, Rep)>> {
+        if place.projections.is_empty()
+            && let MirPlaceBase::Temp(temp) = place.base
+            && self
+                .int_carriers
+                .wrapping_width(temp)
+                .is_some_and(|width| width.int_bit_width().is_some_and(|bits| bits <= 64))
+            && let Rep::WideInt(width) = target_rep
+            && rep_of(self.state.input.types, value.ty)? == target_rep
+            && let MirValueKind::Binary {
+                op: MirBinOp::Mul,
+                lhs,
+                rhs,
+            } = &value.kind
+            && self.bounded_product_operand(lhs)
+            && self.bounded_product_operand(rhs)
+        {
+            let (a, _) = self.scalar_wide(lhs)?;
+            let (b, _) = self.scalar_wide(rhs)?;
+            let product = self.wide_arithmetic(MirBinOp::Mul, a, b)?;
+            let bits = width
+                .int_bit_width()
+                .ok_or_else(|| Decline::new("wide integer result width missing"))?;
+            let handle =
+                self.wide_limbs_operand(product, Rep::Int, bits, width.is_signed_int(), false)?;
+            return Ok(Some((handle, target_rep)));
+        }
+        Ok(None)
+    }
+
+    /// Admit fixed-width operands and checked exact temporaries; wider leaves retain
+    /// their normal route rather than being narrowed before multiplication.
+    fn bounded_product_operand(&self, operand: &MirOperand) -> bool {
+        if matches!(
+            operand,
+            MirOperand::Constant(MirConstant::Int(_) | MirConstant::UInt(_))
+        ) {
+            return true;
+        }
+        self.operand_type(operand).is_ok_and(|ty| {
+            let width = match resolve(self.state.input.types, ty.semantic_id()) {
+                // A claimed bare-integer temporary was computed on the checked
+                // exact path; it can include values up to u64::MAX.
+                Type::Primitive(Primitive::Int) => {
+                    let temp = match operand {
+                        MirOperand::Temp(temp) => Some(*temp),
+                        MirOperand::Place(MirPlace {
+                            base: MirPlaceBase::Temp(temp),
+                            projections,
+                        }) if projections.is_empty() => Some(*temp),
+                        _ => None,
+                    };
+                    return temp
+                        .is_some_and(|temp| self.int_carriers.wrapping_width(temp).is_some());
+                }
+                Type::SizedNumeric(Primitive::Int, width)
+                | Type::ModularWord(width)
+                | Type::SaturatingWord(width)
+                | Type::RangedInt { width, .. }
+                | Type::WitnessRangedInt { width, .. } => *width,
+                _ => return false,
+            };
+            width.int_bit_width().is_some_and(|bits| bits <= 64)
+        })
     }
 
     /// Select computation and round typed floats; unit has no value, tensor extents decline.
@@ -1898,3 +2048,7 @@ mod char_classification_dispatch_test;
 #[cfg(test)]
 #[path = "lower/set_relation_dispatch_test.rs"]
 mod set_relation_dispatch_test;
+
+#[cfg(test)]
+#[path = "lower/union_rep_test.rs"]
+mod union_rep_test;

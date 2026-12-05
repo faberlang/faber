@@ -53,7 +53,7 @@ fn raw_entry_args_are_initialized_once_before_the_body() {
                     && call.args.is_empty()
                     && call.return_ty == argv.ty
                     && matches!(&call.intrinsic, MirIntrinsic::Provider(provider)
-                        if provider.kind == MirProviderKind::Kernel(radix_mir::KernelModule::Processus)
+                        if provider.kind == MirProviderKind::Kernel(radix_mir::KernelModule::Process)
                             && lowered.interner.resolve(provider.name) == "argv")
         )
     };

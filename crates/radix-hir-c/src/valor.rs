@@ -26,7 +26,7 @@ impl Emitter<'_> {
         value: &radix_syntax::JsonValue,
     ) -> Result<Operand, CodegenError> {
         use radix_syntax::JsonValue;
-        self.support.need(Helper::Valor);
+        self.support.need(Helper::Dynamic);
         let text = match value {
             JsonValue::Null => "faber_valor_nihil(faber_a)".to_owned(),
             JsonValue::Bool(value) => {
@@ -83,7 +83,7 @@ impl Emitter<'_> {
                 format!("(__extension__ ({{ {body}faber_json; }}))")
             }
         };
-        Ok(Operand::new(text, Value::Valor).with_effect(true))
+        Ok(Operand::new(text, Value::Dynamic).with_effect(true))
     }
 
     /// Lower an ordinary `lista<valor>` literal to one dynamic list node, boxing members
@@ -95,7 +95,7 @@ impl Emitter<'_> {
         let count = elements.len();
         let temp = format!("faber_valor_list_{}", self.temps);
         self.temps += 1;
-        self.support.need(Helper::Valor);
+        self.support.need(Helper::Dynamic);
         let mut body =
             format!("faber_valor *{temp} = faber_valor_lista_new(faber_a, INT64_C({count})); ");
         for (index, element) in elements.iter().enumerate() {
@@ -107,7 +107,7 @@ impl Emitter<'_> {
                 .ty
                 .map(|ty| crate::ty::classify(self.type_view(), ty))
                 .transpose()?;
-            let item = if item.value == Value::Valor {
+            let item = if item.value == Value::Dynamic {
                 item
             } else {
                 self.valor_box(item, source)?
@@ -119,7 +119,7 @@ impl Emitter<'_> {
         }
         Ok(Operand::new(
             format!("(__extension__ ({{ {body}{temp}; }}))"),
-            Value::Valor,
+            Value::Dynamic,
         )
         .with_effect(true))
     }
@@ -133,7 +133,7 @@ impl Emitter<'_> {
         literal: &HirLiteral,
     ) -> Result<Operand, CodegenError> {
         use HirLiteral as L;
-        self.support.need(Helper::Valor);
+        self.support.need(Helper::Dynamic);
         let text = match literal {
             L::JsonValue(value) => return self.valor_json_literal(value),
             L::Int(value) => {
@@ -176,7 +176,7 @@ impl Emitter<'_> {
             L::Bytes(_) => return Err(not_yet("byte buffer literal as valor")),
             L::Regex(..) => return Err(not_yet("regex literal as valor")),
         };
-        Ok(Operand::new(text, Value::Valor).with_effect(true))
+        Ok(Operand::new(text, Value::Dynamic).with_effect(true))
     }
 
     /// Convert a dynamic value by strict tag extraction, or box the supported scalar source.
@@ -192,18 +192,18 @@ impl Emitter<'_> {
         recovery: Option<&radix_hir::HirExpression>,
         allow_missing_defaults: bool,
     ) -> Result<Operand, CodegenError> {
-        self.support.need(Helper::Valor);
-        if target == Ty::Valor && value.value == Value::Valor {
+        self.support.need(Helper::Dynamic);
+        if target == Ty::Value && value.value == Value::Dynamic {
             return Ok(value);
         }
-        if target == Ty::Valor {
+        if target == Ty::Value {
             return self.valor_box(value, source);
         }
-        if value.value != Value::Valor {
+        if value.value != Value::Dynamic {
             return Err(not_yet("conversion to valor from this value class"));
         }
         self.need_class(target);
-        if let Ty::Genus(def_id) = target {
+        if let Ty::Class(def_id) = target {
             return self.valor_genus_conversion(&value, def_id, recovery, allow_missing_defaults);
         }
         let (extract, result_type, helper) = match target {
@@ -212,8 +212,8 @@ impl Emitter<'_> {
                 "int64_t",
                 "value to integer conversion failed",
             ),
-            Ty::Inf => {
-                self.support.need(Helper::Magnus);
+            Ty::BigInt => {
+                self.support.need(Helper::BigInt);
                 (
                     "faber_valor_inf",
                     "faber_magnus",
@@ -240,16 +240,16 @@ impl Emitter<'_> {
         let temp = format!("faber_valor_result_{}", self.temps);
         self.temps += 1;
         let (declaration, success_expr) = match target {
-            Ty::Int | Ty::Float | Ty::Inf => (
+            Ty::Int | Ty::Float | Ty::BigInt => (
                 format!(
                     "{result_type} {temp} = {}; ",
-                    if target == Ty::Inf {
+                    if target == Ty::BigInt {
                         "(faber_magnus){0}"
                     } else {
                         "0"
                     }
                 ),
-                if target == Ty::Inf {
+                if target == Ty::BigInt {
                     format!("{extract}(faber_a, {}, &{temp})", value.text)
                 } else {
                     format!("{extract}({}, &{temp})", value.text)
@@ -407,10 +407,10 @@ impl Emitter<'_> {
             body.push_str("} ");
         }
         body.push_str("} ");
-        let target_type = self.c_type(Ty::Genus(def_id))?;
+        let target_type = self.c_type(Ty::Class(def_id))?;
         let failure = if let Some(recovery) = recovery {
             let fallback = self.expr(recovery)?;
-            if fallback.value != Value::Genus(def_id) {
+            if fallback.value != Value::Class(def_id) {
                 return Err(unsupported("recovery value of a different class"));
             }
             format!(
@@ -425,14 +425,14 @@ impl Emitter<'_> {
             "(__extension__ ({{ {body}{target_type}{output} = NULL; {failure}{output}; }}))"
         );
         let effect = value.effect || recovery.is_some();
-        Ok(Operand::new(text, Value::Genus(def_id)).with_effect(effect))
+        Ok(Operand::new(text, Value::Class(def_id)).with_effect(effect))
     }
 
     /// Box a statically typed scalar or byte list into a fresh dynamic node tree.
     fn valor_box(&mut self, value: Operand, source: Option<Ty>) -> Result<Operand, CodegenError> {
         let text = match (source, value.value) {
-            (Some(Ty::Inf), Value::Inf) => {
-                self.support.need(Helper::Magnus);
+            (Some(Ty::BigInt), Value::BigInt) => {
+                self.support.need(Helper::BigInt);
                 format!("faber_valor_magnus(faber_a, {})", value.text)
             }
             (Some(Ty::Int | Ty::Sized(_) | Ty::Modular(_) | Ty::Saturating(_)), Value::Int) => {
@@ -465,12 +465,12 @@ impl Emitter<'_> {
                          (int64_t)(({})->items[faber_valor_i]))); }} {temp}; }}))",
                         value.text, value.text, value.text
                     ),
-                    Value::Valor,
+                    Value::Dynamic,
                 )
                 .with_effect(true));
             }
             _ => return Err(not_yet("conversion to valor from this value class")),
         };
-        Ok(Operand::new(text, Value::Valor).with_effect(true))
+        Ok(Operand::new(text, Value::Dynamic).with_effect(true))
     }
 }

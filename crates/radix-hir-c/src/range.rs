@@ -103,6 +103,10 @@ pub(crate) struct Axis {
     /// condition uses inclusive-style bounds and the advance helper receives this
     /// expression, so the stored struct's tag decides the endpoint at run time.
     inclusive_expr: Option<String>,
+    /// A literal implied range whose held bounds prove it holds no member. An
+    /// aligned walk over such a head visits nothing, so an unequal companion
+    /// length is not a mismatch there.
+    empty_implied: bool,
 }
 
 impl Axis {
@@ -248,10 +252,29 @@ fn bounded_walk(
     i64::try_from(overshoot).is_ok().then_some(rising)
 }
 
+/// Whether a literal implied range provably holds no member. An implied zero start
+/// only ascends, so a far bound at or below the start holds nothing: equal bounds
+/// are empty when exclusive, and a lower far bound is empty either way. A known
+/// nonpositive stride is left to the entry abort instead of being folded in.
+fn implied_empty(
+    start: Option<i128>,
+    end: Option<i128>,
+    stride: Option<i128>,
+    inclusive: bool,
+) -> bool {
+    let (Some(start), Some(end)) = (start, end) else {
+        return false;
+    };
+    if stride.is_some_and(|stride| stride <= 0) {
+        return false;
+    }
+    end < start || (!inclusive && end == start)
+}
+
 impl Emitter<'_> {
     /// Emit aligned finite integer-range sources for one reduction fold or statement walk.
-    /// All source expressions are held before exact lengths are compared;
-    /// unequal lengths trap before the body.
+    /// All source expressions are held before exact lengths are known; an all-range
+    /// statement walks to the shortest axis, while other mismatches trap before the body.
     /// Each range step is checked while its axis is prepared, before emptiness can skip the walk. A missing binding is used for bodyless folds; the primary
     /// value is always supplied to the callback. Companions may be ranges, lists, or integer
     /// tensors; they share one index rather than forming a Cartesian product. A statement walk
@@ -345,6 +368,21 @@ impl Emitter<'_> {
                 }
             }
         }
+        // A statically empty implied range on an all-range head walks no member:
+        // the checker admits it and the MIR runner drops the walk, so an unequal
+        // companion length must not reach the runtime equal-length guard. Every
+        // source's bounds and written stride were still evaluated and validated
+        // above, including the entry stride abort on an empty axis.
+        if statement
+            && held.iter().all(|walk| matches!(walk, Walk::Range(_)))
+            && held
+                .iter()
+                .any(|walk| matches!(walk, Walk::Range(axis) if axis.empty_implied))
+        {
+            self.depth = base;
+            self.line(out, "}");
+            return Ok(());
+        }
         let lengths = held
             .iter()
             .map(|walk| {
@@ -361,28 +399,36 @@ impl Emitter<'_> {
                 Ok(name)
             })
             .collect::<Result<Vec<_>, CodegenError>>()?;
-        for length in &lengths[1..] {
-            self.line(
-                out,
-                &format!(
-                    "if ({length} != {}) {{ {}; }}",
-                    lengths[0],
-                    crate::trap::c_abort_lit(
-                        "iteration sources must have equal length",
-                        radix_runtime_contract::trap::TrapKind::ProgramLogic
+        let all_ranges = held.iter().all(|walk| matches!(walk, Walk::Range(_)));
+        let trip_count = if statement && all_ranges {
+            let count = format!("faber_t{}", self.temps);
+            self.temps += 1;
+            self.line(out, &format!("faber_i128 {count} = {};", lengths[0]));
+            for length in &lengths[1..] {
+                self.line(out, &format!("if ({length} < {count}) {count} = {length};"));
+            }
+            count
+        } else {
+            for length in &lengths[1..] {
+                self.line(
+                    out,
+                    &format!(
+                        "if ({length} != {}) {{ {}; }}",
+                        lengths[0],
+                        crate::trap::c_abort_lit(
+                            "iteration sources must have equal length",
+                            radix_runtime_contract::trap::TrapKind::ProgramLogic
+                        ),
                     ),
-                ),
-            );
-        }
-        let trip_count = &lengths[0];
+                );
+            }
+            lengths[0].clone()
+        };
         let index = format!("faber_i{}", self.temps);
         self.temps += 1;
         self.line(
             out,
-            &format!(
-                "for (faber_i128 {index} = 0; {index} < {}; {index}++) {{",
-                trip_count
-            ),
+            &format!("for (faber_i128 {index} = 0; {index} < {trip_count}; {index}++) {{"),
         );
         self.depth = base + 2;
         for (walk, (_, binding)) in held.iter().zip(sources) {
@@ -660,12 +706,12 @@ impl Emitter<'_> {
             .into_iter()
             .flatten()
             .filter_map(|expression| expression.ty)
-            .any(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::Inf)))
+            .any(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::BigInt)))
             || iter.ty.is_some_and(|ty| {
                 matches!(
                     self.type_view().get(ty),
                     radix_types::Type::Range(bound, _)
-                        if matches!(classify(self.type_view(), *bound), Ok(Ty::Inf))
+                        if matches!(classify(self.type_view(), *bound), Ok(Ty::BigInt))
                 )
             });
         self.support.need(Helper::Types);
@@ -695,7 +741,7 @@ impl Emitter<'_> {
                 };
                 self.support.need(Helper::Trap);
                 if magnus {
-                    self.support.need(Helper::Magnus);
+                    self.support.need(Helper::BigInt);
                     self.line(
                         out,
                         &format!(
@@ -721,9 +767,9 @@ impl Emitter<'_> {
                 name
             }
             None if magnus && track_counter => {
-                self.support.need(Helper::Magnus);
+                self.support.need(Helper::BigInt);
                 let step_raw = format!("faber_s{n}");
-                let held = self.hold(Ty::Inf, &step_raw, true)?;
+                let held = self.hold(Ty::BigInt, &step_raw, true)?;
                 self.line(out, &format!("{held} = faber_magnus_from_i64(faber_a, 1);"));
                 if self.frame.is_some() { held } else { step_raw }
             }
@@ -744,7 +790,7 @@ impl Emitter<'_> {
         }
         let counter_raw = format!("faber_i{n}");
         let (counter, counter_init) = if magnus {
-            let held = self.hold(Ty::Inf, &counter_raw, true)?;
+            let held = self.hold(Ty::BigInt, &counter_raw, true)?;
             if self.frame.is_some() {
                 (held.clone(), held)
             } else {
@@ -783,12 +829,12 @@ impl Emitter<'_> {
         let raw = self.names.resolve_symbol(bind_sym);
         let c_name = self.scope.claim(&prefixed_binding_name(kind, raw));
         let local = if magnus {
-            self.support.need(Helper::Magnus);
-            let held = self.hold(Ty::Inf, &c_name, mutable)?;
+            self.support.need(Helper::BigInt);
+            let held = self.hold(Ty::BigInt, &c_name, mutable)?;
             self.line(out, &format!("{held} = {counter};"));
             Local {
                 name: if self.frame.is_some() { held } else { c_name },
-                ty: Ty::Inf,
+                ty: Ty::BigInt,
                 constant: None,
             }
         } else {
@@ -991,7 +1037,7 @@ impl Emitter<'_> {
             .into_iter()
             .flatten()
             .filter_map(|expression| expression.ty)
-            .any(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::Inf)));
+            .any(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::BigInt)));
         let start = self.range_bound(out, start, &start_raw, magnus)?;
         let end = self.range_bound(out, end, &end_raw, magnus)?;
         let start_name = if self.frame.is_some() {
@@ -1014,7 +1060,7 @@ impl Emitter<'_> {
                     step_raw
                 };
                 if magnus {
-                    self.support.need(Helper::Magnus);
+                    self.support.need(Helper::BigInt);
                     self.support.need(Helper::Trap);
                     self.line(out, &format!("if (!(faber_magnus_cmp({step_name}, (faber_magnus){{0}}) > 0)) {{ {abort}; }}", abort = crate::trap::c_abort_lit("range step must be positive", radix_runtime_contract::trap::TrapKind::ProgramLogic)));
                 } else {
@@ -1033,9 +1079,9 @@ impl Emitter<'_> {
                 (step_name, bound.constant, bound.fits)
             }
             None if magnus => {
-                self.support.need(Helper::Magnus);
+                self.support.need(Helper::BigInt);
                 let step_raw = format!("faber_s{n}");
-                let held = self.hold(Ty::Inf, &step_raw, true)?;
+                let held = self.hold(Ty::BigInt, &step_raw, true)?;
                 if self.frame.is_some() {
                     self.line(
                         out,
@@ -1080,7 +1126,7 @@ impl Emitter<'_> {
             let condition = if implied {
                 "true".to_owned()
             } else if magnus {
-                self.support.need(Helper::Magnus);
+                self.support.need(Helper::BigInt);
                 format!("faber_magnus_cmp({start_name}, {end_name}) <= 0")
             } else {
                 format!("{start_name} <= {end_name}")
@@ -1107,7 +1153,7 @@ impl Emitter<'_> {
         };
         let counter_raw = format!("faber_r{n}");
         let counter_ty = if magnus || (narrow.is_some() || native) {
-            Some(if magnus { Ty::Inf } else { Ty::Int })
+            Some(if magnus { Ty::BigInt } else { Ty::Int })
         } else {
             None
         };
@@ -1143,6 +1189,13 @@ impl Emitter<'_> {
                 Carrier::Exact
             },
             inclusive_expr: None,
+            empty_implied: implied
+                && implied_empty(
+                    start.constant,
+                    end.constant,
+                    stride,
+                    matches!(kind, HirRangeKind::Inclusive),
+                ),
         })
     }
 
@@ -1238,6 +1291,7 @@ impl Emitter<'_> {
             narrow: None,
             carrier: Carrier::Exact,
             inclusive_expr: Some(format!("{name}.inclusive")),
+            empty_implied: false,
         })
     }
 
@@ -1253,12 +1307,12 @@ impl Emitter<'_> {
     ) -> Result<RangeBound, CodegenError> {
         let value = self.expr(expr)?;
         let held = if magnus {
-            self.hold(Ty::Inf, name, true)?
+            self.hold(Ty::BigInt, name, true)?
         } else {
             self.hold_c_type("faber_i128", name)
         };
         if magnus {
-            if !matches!(value.value, Value::Int | Value::Exact | Value::Inf) {
+            if !matches!(value.value, Value::Int | Value::Exact | Value::BigInt) {
                 return Err(unsupported("range bound that is not an integer"));
             }
             let text = self.magnus_value(&value);
@@ -1305,12 +1359,12 @@ impl Emitter<'_> {
         let raw = self.names.resolve_symbol(name);
         let c_name = self.scope.claim(&prefixed_binding_name(kind, raw));
         if axis.carrier == Carrier::Magnus {
-            self.support.need(Helper::Magnus);
-            let held = self.hold(Ty::Inf, &c_name, mutable)?;
+            self.support.need(Helper::BigInt);
+            let held = self.hold(Ty::BigInt, &c_name, mutable)?;
             self.line(out, &format!("{held} = {};", axis.counter));
             return Ok(Local {
                 name: if self.frame.is_some() { held } else { c_name },
-                ty: Ty::Inf,
+                ty: Ty::BigInt,
                 constant: None,
             });
         }

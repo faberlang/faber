@@ -135,3 +135,46 @@ fn manifest_target_diagnostics_override_the_input_header() {
         assert_eq!(case.target.reject_tokens, [code]);
     }
 }
+
+/// Drive the roundtrip executor's own judgement for the case, not a reimplementation of it:
+/// the case's `E1137` pin is what makes the row a designed refusal, and swapping in the
+/// shared `E1248` pin fails, because the executor emits no such token on this lane.
+#[cfg(feature = "hir-faber")]
+#[test]
+fn roundtrip_executor_judges_the_case_by_its_target_pin() {
+    let suite = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/behavior");
+    let id =
+        "closing/retained-channel-resource-identity-requires-a-text-kind-and-error-sink-2/main.fab";
+    let suite = load_suite(&suite, "roundtrip").unwrap_or_else(|error| panic!("{error}"));
+    let case = suite.cases.iter().find(|case| case.id == id).expect("case");
+    let emit_pack = latin_locale_pack();
+    let second_session = Session::new(
+        super::external::corpus_locale_base().with_resolved_locale_pack(emit_pack.clone()),
+    );
+    let verdict = |case: &super::Case| {
+        super::external::roundtrip_case_verdict(
+            case,
+            &Session::new(super::external::corpus_locale_base()),
+            &emit_pack,
+            &second_session,
+        )
+    };
+    assert_eq!(
+        verdict(case),
+        (
+            "refused",
+            Some("E1137".to_owned()),
+            Some(RefusalClass::Designed)
+        )
+    );
+    let source = std::fs::read_to_string(&case.input).expect("source");
+    let dir = tempfile::tempdir().unwrap();
+    let stale = dir.path().join("main.fab");
+    std::fs::write(&stale, source.replace("[\"E1137\"]", "[\"E1248\"]")).unwrap();
+    let stale = super::single_case(&stale, "roundtrip").unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(stale.target.reject_tokens, ["E1248"]);
+    // The shared pin is not a diagnosis this lane produces, so the executor must not pass it.
+    let (status, _, refusal) = verdict(&stale);
+    assert_eq!(status, "fail");
+    assert_eq!(refusal, None);
+}

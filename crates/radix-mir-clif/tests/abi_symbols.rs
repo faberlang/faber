@@ -80,6 +80,11 @@ fn byte_view_signatures_match_runtime() {
     use AbiTy::{I64, Ptr};
     for (name, params, ret) in [
         ("__faber_clif_v1_byte_view", &[Ptr, I64, I64][..], Ptr),
+        (
+            "__faber_clif_v1_byte_list_view",
+            &[I64, Ptr, I64, I64][..],
+            Ptr,
+        ),
         ("__faber_clif_v1_byte_view_get", &[Ptr, I64][..], I64),
         (
             "__faber_clif_v1_byte_list_read_scalar",

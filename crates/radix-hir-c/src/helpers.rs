@@ -48,9 +48,9 @@ pub(crate) enum Helper {
     /// Regex carrier construction and its dialect scanner; construction allocates in the arena.
     Regex,
     /// Tagged dynamic-value tree construction and display, backed by the current arena.
-    Valor,
+    Dynamic,
     /// Runtime Magnus arbitrary-precision integer values; construction and arithmetic allocate.
-    Magnus,
+    BigInt,
     /// A concrete element family and operation; allocation depends on the operation.
     List(Elem, ListOp),
     /// A concrete tensor element family; unlike arena collections it allocates on the C heap.
@@ -66,7 +66,7 @@ pub(crate) enum Helper {
     /// The checked exact whole-tensor integer sum in the shared exact window.
     TensorExactSum(TensorElem),
     /// The binary64 whole-tensor mean; an empty tensor yields NaN.
-    TensorMedia(TensorElem),
+    TensorMean(TensorElem),
     /// The whole-tensor binary64 extremum fold (`max`/`min`); an empty tensor traps.
     TensorExtremum(TensorElem, &'static str),
     /// The binary64 Euclidean norm of a whole tensor.
@@ -189,8 +189,8 @@ impl Helper {
             | Helper::AsciiPack
             | Helper::TextAlloc
             | Helper::Regex
-            | Helper::Valor
-            | Helper::Magnus
+            | Helper::Dynamic
+            | Helper::BigInt
             | Helper::List(_, ListOp::New | ListOp::Of | ListOp::Push | ListOp::Show) => true,
             Helper::Types
             | Helper::Trap
@@ -227,7 +227,7 @@ impl Helper {
             | Helper::TensorAbsInt(_, _)
             | Helper::TensorSum(_)
             | Helper::TensorExactSum(_)
-            | Helper::TensorMedia(_)
+            | Helper::TensorMean(_)
             | Helper::TensorExtremum(_, _)
             | Helper::TensorNorm(_)
             | Helper::TensorCopy(_)
@@ -283,7 +283,7 @@ impl Support {
     /// Whether Magnus list storage needs its generated family declaration.
     pub(crate) fn has_magnus_list_family(&self) -> bool {
         self.helpers
-            .contains(&Helper::List(Elem::Inf, ListOp::Struct))
+            .contains(&Helper::List(Elem::BigInt, ListOp::Struct))
     }
 
     /// Whether regex runtime support was requested by emitted code.
@@ -361,7 +361,7 @@ impl Support {
         if self.helpers.contains(&Helper::LaneLaunch) {
             out.push_str("#include \"faber_lane_launch.h\"\n");
         }
-        if self.helpers.contains(&Helper::Magnus) {
+        if self.helpers.contains(&Helper::BigInt) {
             out.push_str("#include \"faber_magnus.h\"\n");
         }
         for helper in &self.helpers {
@@ -431,7 +431,7 @@ impl Support {
                 Helper::TensorExactSum(elem) => {
                     out.push_str(&format!("FABER_TENSOR_EXACT_SUM({})\n", elem.marker()));
                 }
-                Helper::TensorMedia(elem) => {
+                Helper::TensorMean(elem) => {
                     out.push_str(&format!("FABER_TENSOR_MEDIA({})\n", elem.marker()));
                 }
                 Helper::TensorExtremum(elem, direction) => {

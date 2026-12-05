@@ -227,7 +227,9 @@ impl Body<'_> {
         if self.is_tensor(value.ty) {
             return self.assign_tensor(place, value);
         }
-        if self.is_const_array_assign(value) && self.place_is_array(place) {
+        if self.place_is_array(place)
+            && (self.is_const_array_assign(value) || self.is_operand_array_assign(value))
+        {
             return self.assign_const_array(place, value);
         }
         self.assign_scalar(place, value)

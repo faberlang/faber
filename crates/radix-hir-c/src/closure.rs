@@ -476,7 +476,7 @@ impl Emitter<'_> {
                 Some(class) => class,
                 None => classify(self.type_view(), param.ty)?,
             };
-            let shared = matches!(class, Ty::List(_) | Ty::Tensor(_) | Ty::Genus(_));
+            let shared = matches!(class, Ty::List(_) | Ty::Tensor(_) | Ty::Class(_));
             match param.mode {
                 HirParamMode::Owned | HirParamMode::From => {}
                 HirParamMode::Ref if shared || pointee.is_some() || class == Ty::Text => {}

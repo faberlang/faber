@@ -67,6 +67,7 @@ mod public_cut_target_gate_test;
 mod record_gradient_ad_test;
 mod reduction_jit_test;
 mod ref_param_struct_literal_test;
+mod route_signed_width_test;
 #[cfg(feature = "interpreter")]
 mod run_default_engine_test;
 mod run_host_tensor_jit_test;

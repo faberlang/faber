@@ -110,7 +110,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             return Ok(from_magnus(Magnus::from_i128(rounded)));
         }
         match value {
-            Value::Int(_) | Value::UInt(_) | Value::Magnus(_) => Ok(value),
+            Value::Int(_) | Value::UInt(_) | Value::BigInt(_) => Ok(value),
             Value::Bool(v) => Ok(Value::Int(i64::from(v))),
             Value::Float(v) => match Magnus::from_f64(
                 self.rounding_hint(params)
@@ -146,7 +146,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     ),
                 }
             }
-            Value::Octeti(bytes) => match self.inf_endian(params) {
+            Value::Bytes(bytes) => match self.inf_endian(params) {
                 Some(EndianHint::Be) => Ok(from_magnus(Magnus::from_bytes_be(&bytes))),
                 Some(EndianHint::Le) => Ok(from_magnus(Magnus::from_bytes_le(&bytes))),
                 None => Err(RunnerError::internal(
@@ -154,7 +154,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     "unsupported conversio to numerus from list<b8>",
                 )),
             },
-            Value::Sermo(sermo) => {
+            Value::Conversation(sermo) => {
                 let first = self.sermo_first_item(&sermo, span)?;
                 self.convert_to_inf(first, source_ty, params, recovery, span)
             }
@@ -189,7 +189,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     ) -> Result<Value, RunnerError> {
         // Consume the reply through its terminal before selecting content: reading only one
         // item would hide later producer failures and effects.
-        if let Value::Sermo(sermo) = value {
+        if let Value::Conversation(sermo) = value {
             let item = self.sermo_first_item(&sermo, span)?;
             return self.convert_to_octeti_from(item, source_ty, params, span);
         }
@@ -201,7 +201,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     "inf to list<b8> conversio carried a non-integer value",
                 ));
             };
-            return Ok(Value::Octeti(match endian {
+            return Ok(Value::Bytes(match endian {
                 EndianHint::Be => exact.to_bytes_be(),
                 EndianHint::Le => exact.to_bytes_le(),
             }));

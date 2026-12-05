@@ -110,6 +110,25 @@ fn static_faber_handler_reply_and_error_are_cached_as_conversation_outcomes() {
 }
 
 #[test]
+fn integer_materialization_preserves_handler_error_instead_of_serving_leaf() {
+    let arena = crate::test_arena_ptr();
+    let handle = open("runtime:echo");
+    __faber_clif_v1_sermo_set_opener_i64(arena, handle, 5);
+    let failure = crate::text_new(arena, b"handler failed");
+    unsafe { super::__faber_clif_v1_sermo_set_handler_error(arena, handle, failure) };
+    assert_eq!(__faber_clif_v1_sermo_materialize_i64(arena, handle, -1), -1);
+    assert_eq!(super::__faber_clif_v1_sermo_failed(arena, handle), 1);
+    let message = super::__faber_clif_v1_sermo_fault_message(arena, handle);
+    assert_eq!(
+        unsafe { crate::text_str(crate::text_bytes(message)) },
+        "handler failed"
+    );
+    super::__faber_clif_v1_sermo_set_handler_reply(arena, handle, crate::TAG_INT, 42);
+    assert_eq!(__faber_clif_v1_sermo_materialize_i64(arena, handle, -1), 42);
+    assert_eq!(super::__faber_clif_v1_sermo_failed(arena, handle), 0);
+}
+
+#[test]
 fn closing_a_finished_conversation_is_verum_once_and_reports_no_error() {
     let arena = crate::test_arena_ptr();
     let handle = open("runtime:echo");

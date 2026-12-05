@@ -87,7 +87,7 @@ use crate::kernel_plan::{CollectionKernelPlan, ReduceOp};
 use radix_kir::build::expr;
 use radix_kir::fold::{FoldOp, FoldOrder, FoldScope};
 use radix_kir::ir::{ArithOp, CompareOp, Constant, MathFn, Rounding, StorePolicy, UnaryOp};
-use radix_kir::param::{Access, Param};
+use radix_kir::param::{Access, AlignFact, Param};
 use radix_kir::program::KernelDomain;
 use radix_kir::range::Facts;
 use radix_kir::types::{AccessWidth, ElemType, Type as KirType};
@@ -346,17 +346,11 @@ fn lower_tensor_kernel_impl(
         // The stages' shared writes are proven where they can be; a lane
         // program the validator cannot prove store ownership for runs
         // cooperative, as the axis reduction's stages do.
-        let program = assemble(KernelDomain::Lane);
-        let unproven = radix_kir::validate(&program, target).is_err_and(|errors| {
-            errors
-                .iter()
-                .any(|error| matches!(error, radix_kir::ValidationError::StoreOwnership { .. }))
-        });
-        return Ok(if unproven {
-            assemble(KernelDomain::Cooperative)
-        } else {
-            program
-        });
+        return Ok(proven_lane_or_cooperative(
+            target,
+            assemble(KernelDomain::Lane),
+            || assemble(KernelDomain::Cooperative),
+        ));
     }
     let build = |domain: KernelDomain, body: Vec<Stmt>| {
         let stage = Kernel {
@@ -374,22 +368,30 @@ fn lower_tensor_kernel_impl(
         builder.stage(stage, launch.clone());
         builder.build()
     };
-    // A reduction is cooperative: its lanes share a fold. A lane program owns
-    // its stores when the validator can prove it, and is cooperative otherwise.
+    // A reduction is cooperative: its lanes share a fold.
     if shared_fold {
         return Ok(build(KernelDomain::Cooperative, body));
     }
     let program = build(KernelDomain::Lane, body.clone());
-    let unproven = radix_kir::validate(&program, target).is_err_and(|errors| {
+    Ok(proven_lane_or_cooperative(target, program, || {
+        build(KernelDomain::Cooperative, body)
+    }))
+}
+
+/// A lane program the validator cannot prove store ownership for runs
+/// cooperative, as the axis reduction's stages do; a proven one stays a lane
+/// program.
+fn proven_lane_or_cooperative(
+    target: &Target,
+    lane: Program,
+    cooperative: impl FnOnce() -> Program,
+) -> Program {
+    let unproven = radix_kir::validate(&lane, target).is_err_and(|errors| {
         errors
             .iter()
             .any(|error| matches!(error, radix_kir::ValidationError::StoreOwnership { .. }))
     });
-    Ok(if unproven {
-        build(KernelDomain::Cooperative, body)
-    } else {
-        program
-    })
+    if unproven { cooperative() } else { lane }
 }
 
 /// One per-element value: its KIR expression and the carrier it is held in.
@@ -646,6 +648,11 @@ struct Lowering<'a> {
     explicit: std::collections::HashSet<String>,
     /// The position of the lane in the result, as a `u32`.
     lane: Expr,
+    /// Aligned group base and cached wide reads for the current elementwise group.
+    group_base: Option<Expr>,
+    group_lane: u8,
+    group_reads: HashMap<String, Expr>,
+    group_scalar_reads: std::collections::HashSet<String>,
     /// The element count of the result domain.
     domain: ResultDomain,
     /// An axis reduction's facts and the phase being read.
@@ -681,6 +688,115 @@ struct Lowering<'a> {
     /// statement; everything before it is another stage's).
     start_at: Option<usize>,
     scratch: Vec<(String, ScalarType, Size)>,
+}
+
+/// Merge only four consecutive, plain stores of the same raw wide load.
+/// Keep the scalar definitions: other statements may still use them.
+fn coalesce_copy_stores(
+    groups: &mut [Vec<Stmt>],
+    output: &str,
+    base: &Expr,
+    wide_reads: &HashMap<String, Expr>,
+) {
+    if groups.len() != 4 {
+        return;
+    }
+    let mut matches = Vec::new();
+    let mut source = None;
+    for (lane, group) in groups.iter().enumerate() {
+        let mut found = None;
+        for (index, stmt) in group.iter().enumerate() {
+            // Moving stores across other operations could change fault or
+            // memory effects. Only the proven load and its extracts are safe.
+            match stmt {
+                Stmt::Let {
+                    var,
+                    value:
+                        Expr::Load {
+                            width: AccessWidth::W4,
+                            ..
+                        },
+                } if wide_reads.values().any(|value| *value == Expr::Var(*var)) => {}
+                Stmt::Let {
+                    value: Expr::Extract { vector, .. },
+                    ..
+                } if wide_reads.values().any(|value| value == vector.as_ref()) => {}
+                Stmt::Store {
+                    target: Place::Buffer { param, .. },
+                    ..
+                } if param == output => {}
+                _ => return,
+            }
+            if let Stmt::Store {
+                target: Place::Buffer { param, .. },
+                ..
+            } = stmt
+            {
+                if param == output
+                    && !matches!(
+                        stmt,
+                        Stmt::Store {
+                            value: Expr::Var(_),
+                            width: AccessWidth::W1,
+                            policy: StorePolicy::Plain,
+                            ..
+                        }
+                    )
+                {
+                    return;
+                }
+            }
+            let Stmt::Store {
+                target: Place::Buffer { param, index: at },
+                value: Expr::Var(value),
+                width: AccessWidth::W1,
+                policy: StorePolicy::Plain,
+            } = stmt
+            else {
+                continue;
+            };
+            if param != output {
+                continue;
+            }
+            if **at != expr::add(base.clone(), expr::lit_u32(lane as u32)) || found.is_some() {
+                return;
+            }
+            let Some(Expr::Extract {
+                vector,
+                lane: extracted,
+            }) = group.iter().find_map(|stmt| match stmt {
+                Stmt::Let { var, value: expr } if var == value => Some(expr),
+                _ => None,
+            })
+            else {
+                return;
+            };
+            let Expr::Var(wide) = &**vector else { return };
+            if *extracted != lane as u8
+                || !wide_reads.values().any(|value| *value == Expr::Var(*wide))
+                || source.is_some_and(|v| v != *wide)
+            {
+                return;
+            }
+            source = Some(*wide);
+            found = Some(index);
+        }
+        let Some(index) = found else { return };
+        matches.push(index);
+    }
+    let Some(source) = source else { return };
+    groups[0][matches[0]] = Stmt::Store {
+        target: Place::Buffer {
+            param: output.to_owned(),
+            index: Box::new(base.clone()),
+        },
+        value: Expr::Var(source),
+        width: AccessWidth::W4,
+        policy: StorePolicy::Plain,
+    };
+    for lane in 1..4 {
+        groups[lane].remove(matches[lane]);
+    }
 }
 
 impl<'a> Lowering<'a> {
@@ -729,6 +845,10 @@ impl<'a> Lowering<'a> {
             values: HashMap::new(),
             explicit: std::collections::HashSet::new(),
             lane: expr::lit_u32(0),
+            group_base: None,
+            group_lane: 0,
+            group_reads: HashMap::new(),
+            group_scalar_reads: std::collections::HashSet::new(),
             domain: ResultDomain::Literal {
                 count: 1,
                 dims: None,
@@ -1116,11 +1236,28 @@ impl<'a> Lowering<'a> {
         });
         let base_form = expr::mul(position.clone(), expr::lit_u32(GROUP));
         let base = self.bind(base_form.clone());
+        // A multiple-of-four element index alone is not a byte-alignment proof.
+        // The runtime binds buffer bases at 16-byte aligned offsets (the
+        // same contract used by product::group_align and session_args).
+        if wide
+            && super::vectorize::multiple_of_group(
+                &base_form,
+                &HashMap::new(),
+                &HashMap::new(),
+                &mut std::collections::HashSet::new(),
+            )
+        {
+            self.group_base = Some(base.clone());
+        }
+        self.group_reads.clear();
+        self.group_scalar_reads.clear();
         // The position and base were bound first; keep them ahead of the guard.
         let bound = std::mem::take(&mut self.stmts);
         // The four copies of the body, each at its own element of the group.
         let mut copies = Vec::new();
+        let mut groups = Vec::new();
         for lane in 0..GROUP {
+            self.group_lane = lane as u8;
             self.slots.clear();
             self.values.clear();
             self.shift_coords.clear();
@@ -1131,7 +1268,7 @@ impl<'a> Lowering<'a> {
             // A whole literal group needs no tail guard; any other group may
             // hold fewer than four elements in the result.
             if wide {
-                copies.extend(std::mem::take(&mut self.stmts));
+                groups.push(std::mem::take(&mut self.stmts));
             } else {
                 copies.push(Stmt::If {
                     cond: expr::lt(at, past.clone()),
@@ -1140,6 +1277,20 @@ impl<'a> Lowering<'a> {
                 });
             }
         }
+        // With multiple outputs a later scalar computation or store can trap;
+        // moving this output's later writes ahead of it would change effects.
+        if wide && self.group_base.is_some() && self.outs.len() == 1 {
+            for out in &self.outs {
+                if !self.group_scalar_reads.contains(&out.name)
+                    && !self.group_reads.contains_key(&out.name)
+                {
+                    coalesce_copy_stores(&mut groups, &out.name, &base, &self.group_reads);
+                }
+            }
+        }
+        copies.extend(groups.into_iter().flatten());
+        self.group_base = None;
+        self.group_reads.clear();
         let mut body = bound;
         body.extend(prologue);
         body.extend(copies);
@@ -1601,6 +1752,35 @@ impl<'a> Lowering<'a> {
                 [],
             ) => {
                 let index = self.read_index(&name, count, shape.as_deref())?;
+                if self.domain.literal_count() == Some(count)
+                    && !self.outs.iter().any(|out| out.name == name)
+                    && matches!(cell.scalar, ScalarType::F32 | ScalarType::I32)
+                    && let Some(base) = self.group_base.clone()
+                {
+                    let vector = if let Some(vector) = self.group_reads.get(&name) {
+                        vector.clone()
+                    } else {
+                        let vector = self.bind(expr::load_wide(
+                            Place::Buffer {
+                                param: name.clone(),
+                                index: Box::new(base),
+                            },
+                            AccessWidth::W4,
+                            AlignFact::Bytes(16),
+                        ));
+                        self.group_reads.insert(name.clone(), vector.clone());
+                        vector
+                    };
+                    let value = V {
+                        expr: widen(
+                            expr::extract(vector, self.group_lane),
+                            cell.scalar,
+                            cell.carrier,
+                        ),
+                        carrier: cell.carrier,
+                    };
+                    return Ok(Item::One(self.bind_v(value)));
+                }
                 Ok(Item::One(self.load(&name, cell, index)))
             }
             (
@@ -1723,7 +1903,11 @@ impl<'a> Lowering<'a> {
     }
 
     fn load(&mut self, name: &str, cell: Cell, index: Expr) -> V {
-        // Tensor parameters guarantee only element alignment, not a 16-byte base.
+        if self.group_base.is_some() {
+            self.group_scalar_reads.insert(name.to_owned());
+        }
+        // This access has only element alignment; the group proof is not in
+        // scope for projected, shifted, broadcast or otherwise scalar reads.
         let load = expr::load(Place::Buffer {
             param: name.to_owned(),
             index: Box::new(index),
@@ -2135,6 +2319,17 @@ impl<'a> Lowering<'a> {
                     one(self, value)?
                 }
                 MirCollectionOp::TensorSumAxis => self.reduced_value(args)?,
+                MirCollectionOp::ScalarMath(MirMathFunction::Sqrt) => {
+                    let v = one(self, single(args)?)?;
+                    self.check_carrier(v.carrier)?;
+                    if !v.carrier.is_float() {
+                        return Err(not_yet("scalar sqrt over a non-float element"));
+                    }
+                    V {
+                        expr: expr::math1(MathFn::Sqrt, v.expr),
+                        carrier: v.carrier,
+                    }
+                }
                 MirCollectionOp::TensorMath(function) => {
                     let v = one(self, single(args)?)?;
                     self.check_carrier(v.carrier)?;

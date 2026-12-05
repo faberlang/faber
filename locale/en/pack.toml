@@ -391,6 +391,8 @@ immerge = "sink"
 inversa = "invert"
 # Checked in-place insertion at an index (`insere`): inclusive bounds.
 insere = "insert"
+# Linear text-list join; the receiver returns one joined `textus`.
+conglutina = "join"
 inverte = "reverse"
 longitudo = "length"
 mappata = "map"
@@ -543,6 +545,7 @@ ldexp = "ldexp"
 fma = "fma"
 lerp = "lerp"
 relu = "relu"
+# Shared stem for dense and reserved integer-target calls.
 cross_entropy = "cross_entropy"
 softmax = "softmax"
 eq = "eq"
@@ -6023,7 +6026,7 @@ message = "a map key converted to or from value must be text"
 help = "write the map with `string` keys; a conversion never parses keys, and `@ json` on a class defines the wire mapping"
 
 [diagnostics.E1359]
-message = "`via Bits` is retired: a bit pattern is held in a bN marker, not selected by a hint"
+message = "`{via} Bits` is retired: a bit pattern is held in a bN marker, not selected by a hint"
 help = "write `x ↦ b32` to read a float as its bit pattern (b16, b32 or b64 by width) and `b32 ↦ f32` to build one; a pattern held in a number goes through its marker first, as in `u16 ↦ b16 ↦ f16`"
 
 [diagnostics.E1360]

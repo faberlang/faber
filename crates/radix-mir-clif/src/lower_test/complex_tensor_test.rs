@@ -811,3 +811,272 @@ fn complex_zero_fill_lowers_and_other_constants_decline() {
         }
     }
 }
+
+// Test bridge for the JIT lowering contract. It records the exact cells and formats passed
+// across the ABI; it is not a substitute for the production CPU tensor bridge.
+#[repr(C)]
+struct ProbeList {
+    header: radix_runtime_contract::clif_shapes::FaberClifListHeader,
+    cells: Vec<radix_runtime_contract::clif_shapes::FaberClifListCell>,
+}
+
+#[derive(Default)]
+struct ProbeArena {
+    lists: Vec<Box<ProbeList>>,
+    complexes: Vec<Box<(f64, f64, i32)>>,
+    tensors: Vec<Vec<i64>>,
+    frames: Vec<Box<[i64]>>,
+}
+
+unsafe extern "C" fn probe_list_new(arena: *mut ProbeArena) -> *mut ProbeList {
+    let mut list = Box::new(ProbeList {
+        header: radix_runtime_contract::clif_shapes::FaberClifListHeader {
+            items: std::ptr::null_mut(),
+            len: 0,
+            capacity: 0,
+            wide_storage: std::ptr::null_mut(),
+            wide_len: 0,
+            wide_capacity: 0,
+        },
+        cells: Vec::new(),
+    });
+    let ptr = &raw mut *list;
+    unsafe { &mut *arena }.lists.push(list);
+    ptr
+}
+
+unsafe extern "C" fn probe_list_push(
+    _: *mut ProbeArena,
+    list: *mut ProbeList,
+    tag: i32,
+    bits: i64,
+) {
+    let list = unsafe { &mut *list };
+    list.cells
+        .push(radix_runtime_contract::clif_shapes::FaberClifListCell { tag, _pad: 0, bits });
+    list.header.items = list.cells.as_mut_ptr();
+    list.header.len = list.cells.len();
+    list.header.capacity = list.cells.capacity();
+}
+
+unsafe extern "C" fn probe_complex_new(
+    arena: *mut ProbeArena,
+    re: f64,
+    im: f64,
+    format: i32,
+) -> *mut (f64, f64, i32) {
+    let mut cell = Box::new((re, im, format));
+    let ptr = &raw mut *cell;
+    unsafe { &mut *arena }.complexes.push(cell);
+    ptr
+}
+
+thread_local! {
+    static FLAT_CALL: std::cell::RefCell<Option<(i64, i32, Vec<(i32, i64)>, Vec<i64>)>> = const { std::cell::RefCell::new(None) };
+    static FILL_CELL: std::cell::RefCell<(i32, i64)> = const { std::cell::RefCell::new((0, 0)) };
+}
+
+unsafe extern "C" fn recording_flat(
+    arena: *mut ProbeArena,
+    flat: *const ProbeList,
+    shape: *const ProbeList,
+    kind: i64,
+    fill_tag: i32,
+    fill_bits: i64,
+    flags: i32,
+) -> i64 {
+    let flat = unsafe { &*flat };
+    let shape = unsafe { &*shape };
+    let cells: Vec<_> = flat.cells.iter().map(|c| (c.tag, c.bits)).collect();
+    let dims: Vec<_> = shape.cells.iter().map(|c| c.bits).collect();
+    let mut tensor: Vec<_> = cells.iter().map(|c| c.1).collect();
+    if flags != 0 {
+        tensor.resize(dims.iter().product::<i64>() as usize, fill_bits);
+    }
+    FLAT_CALL.with(|call| *call.borrow_mut() = Some((kind, flags, cells, dims)));
+    FILL_CELL.with(|fill| *fill.borrow_mut() = (fill_tag, fill_bits));
+    let arena = unsafe { &mut *arena };
+    arena.tensors.push(tensor);
+    arena.tensors.len() as i64
+}
+
+unsafe extern "C" fn probe_frame_enter(arena: *mut ProbeArena, words: i64) -> *mut i64 {
+    let mut frame = vec![0; words as usize].into_boxed_slice();
+    let ptr = frame.as_mut_ptr();
+    unsafe { &mut *arena }.frames.push(frame);
+    ptr
+}
+unsafe extern "C" fn probe_frame_leave(_: *mut ProbeArena, _: *mut i64) {}
+unsafe extern "C" fn probe_trap(_: *mut ProbeArena, _: *const u8, _: i64) {
+    std::process::abort()
+}
+unsafe extern "C" fn probe_failure(_: *mut ProbeArena) -> *mut u8 {
+    std::ptr::null_mut()
+}
+unsafe extern "C" fn probe_boundary(_: *mut ProbeArena) {}
+unsafe extern "C" fn probe_tokens(
+    _: *mut ProbeArena,
+    _: *const u8,
+    _: i64,
+    _: *const u8,
+    _: i64,
+    _: *const u8,
+    _: i64,
+    _: *const u8,
+    _: i64,
+) {
+}
+
+#[test]
+fn narrow_complex_padded_fill_executes() {
+    for (width, format) in [
+        (NumericWidth::F16, (1 << 16) | (5 << 8) | 10),
+        (NumericWidth::BF16, (1 << 16) | (8 << 8) | 7),
+        (
+            NumericWidth::FloatBits(radix_types::FloatFormat::new(true, 4, 3).unwrap()),
+            (1 << 16) | (4 << 8) | 3,
+        ),
+    ] {
+        for padded in [true, false] {
+            let mut types = TypeTable::new();
+            let component = types.sized_numeric(Primitive::Float, width);
+            let element = types.complex(component);
+            let complex = MirType::semantic(element);
+            let extent = types.intern_index(IndexExpr::Literal(if padded { 3 } else { 1 }));
+            let tensor = MirType::semantic(types.intern(Type::Tensor(element, extent)));
+            let list = MirType::semantic(types.intern(Type::Array(element)));
+            let place = |n| MirOperand::Place(MirPlace::local(MirLocalId(n)));
+            let construct = |n, kind, ty, values: Vec<MirOperand>| MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(n)),
+                    aggregate: MirAggregate {
+                        kind,
+                        ty,
+                        fields: MirAggregateFields::Ordered(
+                            values.into_iter().map(MirAggregateItem::Operand).collect(),
+                        ),
+                    },
+                },
+                span: sample_span(),
+            };
+            let mut args = vec![place(1), place(1), place(1)];
+            if padded {
+                args.push(place(3));
+            }
+            let program = single_function(FunctionShape {
+                params: vec![],
+                locals: vec![
+                    local(0, complex),
+                    local(1, list),
+                    local(2, tensor),
+                    local(3, complex),
+                ],
+                temps: vec![],
+                statements: vec![
+                    construct(
+                        0,
+                        MirAggregateKind::Complex,
+                        complex,
+                        vec![
+                            MirOperand::Constant(MirConstant::Float(1.5)),
+                            MirOperand::Constant(MirConstant::Float(-2.0)),
+                        ],
+                    ),
+                    construct(1, MirAggregateKind::Array, list, vec![place(0)]),
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(3)),
+                            value: MirValue {
+                                id: MirValueId(0),
+                                kind: MirValueKind::Operand(MirOperand::Constant(
+                                    MirConstant::Int(0),
+                                )),
+                                ty: complex,
+                                span: sample_span(),
+                            },
+                        },
+                        span: sample_span(),
+                    },
+                    runtime_call(
+                        MirIntrinsic::Collection(MirCollectionOp::TensorFromFlat),
+                        args,
+                        Some(MirPlace::local(MirLocalId(2))),
+                        tensor,
+                    ),
+                ],
+                terminator: MirTerminatorKind::Return(Some(place(2))),
+                return_ty: tensor,
+                error_ty: None,
+                is_async: false,
+                is_generator: false,
+            });
+            let interner = Interner::new();
+            let structs = StructMeta::default();
+            let input = complex_entry_input(&types, &interner, &program, &structs);
+            let symbols = [
+                (
+                    crate::abi::SET_DISPLAY_TOKENS.name,
+                    probe_tokens as *const u8,
+                ),
+                (crate::abi::CALL_ENTER.name, probe_boundary as *const u8),
+                (crate::abi::CALL_LEAVE.name, probe_boundary as *const u8),
+                (crate::abi::TRAP_CONVERSION.name, probe_trap as *const u8),
+                (
+                    crate::abi::device::TENSOR_FLAT_FAILURE.name,
+                    probe_failure as *const u8,
+                ),
+                (
+                    crate::abi::device::FRAME_ENTER.name,
+                    probe_frame_enter as *const u8,
+                ),
+                (
+                    crate::abi::device::FRAME_LEAVE.name,
+                    probe_frame_leave as *const u8,
+                ),
+                (crate::abi::LIST_NEW.name, probe_list_new as *const u8),
+                (crate::abi::LIST_PUSH.name, probe_list_push as *const u8),
+                (crate::abi::COMPLEX_NEW.name, probe_complex_new as *const u8),
+                (
+                    crate::abi::device::TENSOR_FROM_FLAT.name,
+                    recording_flat as *const u8,
+                ),
+            ];
+            let jit = crate::lower::lower_program_jit_value(&input, &symbols)
+                .expect("tensor image lowers");
+            let mut arena = ProbeArena::default();
+            let mut cell = [0_i64; 2];
+            // SAFETY: the probe implements the imported ABI and lives through the JIT call.
+            assert_eq!(
+                unsafe { (jit.value_entry())((&raw mut arena).cast(), cell.as_mut_ptr()) },
+                0
+            );
+            FLAT_CALL.with(|call| {
+                let call = call.borrow();
+                let (kind, flags, cells, dims) = call.as_ref().unwrap();
+                assert_eq!(*kind, crate::abi::device::TENSOR_KIND_CF64);
+                assert_eq!(*flags, i32::from(padded));
+                assert_eq!(dims, &[if padded { 3 } else { 1 }]);
+                assert_eq!(cells.len(), 1);
+                assert_eq!(i64::from(cells[0].0), crate::abi::TAG_COMPLEX);
+                let tensor = &arena.tensors[(cell[1] - 1) as usize];
+                assert_eq!(tensor.len(), if padded { 3 } else { 1 });
+                assert_eq!(tensor[0], cells[0].1);
+                if padded {
+                    let fill = FILL_CELL.with(|v| *v.borrow());
+                    assert_eq!(i64::from(fill.0), crate::abi::TAG_COMPLEX);
+                    assert_eq!(&tensor[1..], &[fill.1, fill.1]);
+                }
+                for (i, &handle) in tensor.iter().enumerate() {
+                    let value = arena
+                        .complexes
+                        .iter()
+                        .find(|c| (&***c as *const _ as i64) == handle)
+                        .expect("complex handle from allocator");
+                    let expected = if i == 0 { (1.5, -2.0) } else { (0.0, 0.0) };
+                    assert_eq!((value.0, value.1), expected, "{width:?} cell {i}");
+                    assert_eq!(value.2, format, "{width:?} cell {i} format");
+                }
+            });
+        }
+    }
+}

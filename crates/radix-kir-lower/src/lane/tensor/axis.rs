@@ -22,6 +22,9 @@
 //! each partial ascending, the halving tree over the partials. The fold's
 //! order is data, so the bits do not depend on the layout of the axis in
 //! memory (a column reduction reads with stride `I`; it is the same fold).
+//! Metal's eligible rank-two f32 column folds process 32 adjacent columns
+//! in one workgroup, keeping the same 128 partials and halving tree in shared
+//! memory. Other shapes and targets use the original fold.
 //!
 //! # The stages
 //!
@@ -29,9 +32,9 @@
 //!    tensor of the full shape): a lane program over the `F` positions reads
 //!    the body up to the reduction as one element would and writes the value
 //!    to a scratch.
-//! 2. **Reduce:** `R` workgroups, each folding one cell's axis, storing the
-//!    sum to the reduced scratch and to the kernel's result for the reduction,
-//!    if it has one.
+//! 2. **Reduce:** one workgroup per reduced cell, or per 32 columns on the
+//!    tiled Metal path, stores sums to reduced scratch and to the kernel's
+//!    reduction result, if it has one.
 //! 3. **Tail** (only when the kernel has any other result): a lane program
 //!    over the `F` positions reads the whole body as one element would. The
 //!    reduction is the reduced scratch at the position's projection; the
@@ -55,6 +58,9 @@ const OPERAND: &str = "axis_operand";
 
 /// The reduced values, one per reduced cell.
 const REDUCED: &str = "axis_reduced";
+
+/// The partials of 32 adjacent columns, in defined-fold order.
+const COLUMN_PARTIALS: &str = "axis_column_partials";
 
 /// Which part of the body is being read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,6 +172,8 @@ impl Lowering<'_> {
                     _ => None,
                 })
             });
+        let rank_two_axis_zero =
+            plan.axis == 0 && dims.as_deref().is_some_and(|d| d == [extent, inner]);
         self.domain = ResultDomain::Literal { count: full, dims };
         let sum = match destination {
             Some(MirPlace {
@@ -263,13 +271,34 @@ impl Lowering<'_> {
                 "an axis reduction over elements that are not floats",
             ));
         }
-        let body = self.axis_reduce_stage(&source, stored)?;
-        stages.push((
-            "reduce",
-            body,
-            Launch::linear(Size::lit(self.fold_lanes(FOLD_LANES)), Size::lit(reduced)),
-            false,
-        ));
+        let tiled = target.kind == radix_kir::TargetKind::Metal
+            && self.tiled_transpose
+            && target.shared_bytes >= 128 * 32 * 4
+            && target.max_workgroup >= 256
+            && reduced.div_ceil(32) <= target.max_grid[0]
+            // This specialization encodes the 128-partial defined tree.
+            && FOLD_LANES == 128
+            && carrier == Carrier::F32
+            && match &source {
+                Source::Param { cell, .. } => cell.scalar == ScalarType::F32,
+                Source::Scratch => true,
+            }
+            && rank_two_axis_zero
+            // Bound unrolled code size and keep small reductions on the original launch.
+            && (128..=512).contains(&extent)
+            && reduced >= 960;
+        let (body, launch) = if tiled {
+            (
+                self.axis_column_stage(&source, stored)?,
+                Launch::linear(Size::lit(256), Size::lit(reduced.div_ceil(32))),
+            )
+        } else {
+            (
+                self.axis_reduce_stage(&source, stored)?,
+                Launch::linear(Size::lit(self.fold_lanes(FOLD_LANES)), Size::lit(reduced)),
+            )
+        };
+        stages.push(("reduce", body, launch, false));
         if needs_tail {
             let body = self.axis_tail_stage()?;
             stages.push(("tail", body, Self::lane_launch(full), true));
@@ -294,7 +323,17 @@ impl Lowering<'_> {
                         },
                         name: format!("{}.{label}", self.kernel.name),
                         params: self.params.clone(),
-                        shared: Vec::new(),
+                        shared: if tiled && *label == "reduce" {
+                            vec![radix_kir::program::SharedArray {
+                                name: COLUMN_PARTIALS.to_owned(),
+                                elem: KirType::Scalar(ScalarType::F32),
+                                len: Size::lit(128 * 32),
+                                stride: None,
+                                max_len: None,
+                            }]
+                        } else {
+                            Vec::new()
+                        },
                         private: Vec::new(),
                         body: body.clone(),
                         assumptions: Vec::new(),
@@ -387,6 +426,120 @@ impl Lowering<'_> {
             policy: StorePolicy::Plain,
         });
         Ok((body, v.carrier))
+    }
+
+    /// Fold 32 adjacent columns together. Each shared row is one of the 128
+    /// defined partials; all threads reach every barrier in the halving tree.
+    fn axis_column_stage(
+        &mut self,
+        source: &Source,
+        stored: Option<usize>,
+    ) -> Result<Vec<Stmt>, LowerError> {
+        self.axis_restart(Phase::Operand)?;
+        let (inner, extent) = {
+            let axis = self.axis_mut()?;
+            (axis.inner as u32, axis.extent as u32)
+        };
+        // All index calculations stay inside the validated 32-bit full shape.
+        let add = |a, b| Expr::arith(ArithOp::WrapAdd, a, b);
+        let mul = |a, b| Expr::arith(ArithOp::WrapMul, a, b);
+        let x = expr::rem(expr::thread_x(), expr::lit_u32(32));
+        let y = expr::div(expr::thread_x(), expr::lit_u32(32));
+        let column = self.bind(add(mul(expr::group_x(), expr::lit_u32(32)), x.clone()));
+        let within = self.bind(expr::rem(column.clone(), expr::lit_u32(inner)));
+        let at_partial = |partial: Expr| add(mul(partial, expr::lit_u32(32)), x.clone());
+        for k in 0..16 {
+            let partial = add(y.clone(), expr::lit_u32(k * 8));
+            let slot = at_partial(partial.clone());
+            self.stmts.push(Stmt::Store {
+                target: expr::shared_at(COLUMN_PARTIALS, slot.clone()),
+                value: expr::lit_f32(0.0),
+                width: AccessWidth::W1,
+                policy: StorePolicy::Plain,
+            });
+            for offset in (0..extent).step_by(128) {
+                let row = add(partial.clone(), expr::lit_u32(offset));
+                let at = add(mul(row.clone(), expr::lit_u32(inner)), within.clone());
+                let value = match source {
+                    Source::Param { name, cell } => widen(
+                        expr::load(expr::buffer_at(name, at)),
+                        cell.scalar,
+                        cell.carrier,
+                    ),
+                    Source::Scratch => expr::load(expr::scratch_at(OPERAND, at)),
+                };
+                self.stmts.push(Stmt::If {
+                    cond: expr::and(
+                        expr::lt(column.clone(), expr::lit_u32(inner)),
+                        expr::lt(row, expr::lit_u32(extent)),
+                    ),
+                    then_block: vec![Stmt::Store {
+                        target: expr::shared_at(COLUMN_PARTIALS, slot.clone()),
+                        value: expr::add(
+                            expr::load(expr::shared_at(COLUMN_PARTIALS, slot.clone())),
+                            value,
+                        ),
+                        width: AccessWidth::W1,
+                        policy: StorePolicy::Plain,
+                    }],
+                    else_block: Vec::new(),
+                });
+            }
+        }
+        self.stmts.push(Stmt::Barrier);
+        for step in [64, 32, 16, 8, 4, 2, 1] {
+            for k in 0..(step + 7) / 8 {
+                let partial = add(y.clone(), expr::lit_u32(k * 8));
+                let left = at_partial(partial.clone());
+                let right = at_partial(add(partial.clone(), expr::lit_u32(step)));
+                self.stmts.push(Stmt::If {
+                    cond: expr::lt(partial, expr::lit_u32(step)),
+                    then_block: vec![Stmt::Store {
+                        target: expr::shared_at(COLUMN_PARTIALS, left.clone()),
+                        value: expr::add(
+                            expr::load(expr::shared_at(COLUMN_PARTIALS, left)),
+                            expr::load(expr::shared_at(COLUMN_PARTIALS, right)),
+                        ),
+                        width: AccessWidth::W1,
+                        policy: StorePolicy::Plain,
+                    }],
+                    else_block: Vec::new(),
+                });
+            }
+            self.stmts.push(Stmt::Barrier);
+        }
+        let total = expr::load(expr::shared_at(COLUMN_PARTIALS, x));
+        let mut stores = vec![Stmt::Store {
+            target: expr::scratch_at(REDUCED, column.clone()),
+            value: total.clone(),
+            width: AccessWidth::W1,
+            policy: StorePolicy::Plain,
+        }];
+        if let Some(position) = stored {
+            let (name, cell) = (self.outs[position].name.clone(), self.outs[position].cell);
+            let value = self.fit(
+                V {
+                    expr: total,
+                    carrier: Carrier::F32,
+                },
+                cell,
+            )?;
+            stores.push(Stmt::Store {
+                target: expr::buffer_at(&name, column.clone()),
+                value,
+                width: AccessWidth::W1,
+                policy: cell.policy,
+            });
+        }
+        self.stmts.push(Stmt::If {
+            cond: expr::and(
+                expr::eq(y, expr::lit_u32(0)),
+                expr::lt(column, expr::lit_u32(inner)),
+            ),
+            then_block: stores,
+            else_block: Vec::new(),
+        });
+        Ok(std::mem::take(&mut self.stmts))
     }
 
     /// The reduce stage: reduced cell `o` is workgroup `o`.

@@ -283,6 +283,9 @@ system_prompt_snippet = "Emit Brazilian Portuguese (pt-BR) reader-locale Faber u
 exemplars = ["./exemplars/salve-munde.pt-BR.fab"]
 
 [intrinsics]
+biseca = "bissectar"
+positio = "posição"
+dot4 = "dot4"
 abs = "abs"
 accipe = "obtenha"
 acos = "acos"
@@ -373,6 +376,8 @@ inventum = "trecho"
 inversa = "invertido"
 # Checked in-place list insertion and exchange (`insere`/`commuta`).
 insere = "inserir"
+# Linear text-list join; the receiver returns one joined `textus`.
+conglutina = "junte"
 inverte = "inverta"
 layer_norm = "layer_norm"
 ldexp = "ldexp"
@@ -5835,8 +5840,8 @@ message = "uma conversão para {bivalens} não pode falhar, portanto não aceita
 help = "remova o ramo de recuperação; use o resultado lógico diretamente"
 
 [diagnostics.E1351]
-message = "a dica code converte apenas `{littera} ↦ u32 {via} {code}` (ler um ponto de código) e `{numerus} ↦ {littera} {via} {code}` (construir um)"
-help = "use `{littera} ↦ u32 {via} {code}` ou `{numerus} ↦ {littera} {via} {code}`; sem code, um número é convertido em seus dígitos"
+message = "a dica {code} converte apenas `{littera} ↦ u32 {via} {code}` (ler um ponto de código) e `{numerus} ↦ {littera} {via} {code}` (construir um)"
+help = "use `{littera} ↦ u32 {via} {code}` ou `{numerus} ↦ {littera} {via} {code}`; sem {code}, um número é convertido em seus dígitos"
 
 [diagnostics.E1352]
 message = "a conversão entre valores complexos e `{lista}<b8>` requer uma ordem de bytes explícita"
@@ -5867,7 +5872,7 @@ message = "uma chave de mapa convertida para ou a partir de valor deve ser texto
 help = "escreva o mapa com chaves `{textus}`; uma conversão nunca analisa chaves, e `@ {json}` em uma classe define o mapeamento de serialização"
 
 [diagnostics.E1359]
-message = "`via Bits` foi descontinuado: um padrão de bits é mantido em um marcador bN, não selecionado por uma dica"
+message = "`{via} Bits` foi descontinuado: um padrão de bits é mantido em um marcador bN, não selecionado por uma dica"
 help = "escreva `x ↦ b32` para ler um ponto flutuante como seu padrão de bits (b16, b32 ou b64 conforme a largura) e `b32 ↦ f32` para construir um; um padrão mantido em um número passa primeiro pelo seu marcador, como em `u16 ↦ b16 ↦ f16`"
 
 [diagnostics.E1360]

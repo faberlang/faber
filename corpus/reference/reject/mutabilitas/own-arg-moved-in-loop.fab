@@ -5,7 +5,7 @@ kind = "reject"
 grammar = ["fab_file", "program", "incipit_stmt", "statement", "statement_core", "block_stmt", "binding_decl", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "expression", "literal", "array_literal", "expr_stmt", "call_expr", "member_suffix", "functio_decl", "param_list", "parameter", "argument_list", "argument", "call_marker", "itera_stmt"]
 category = "binding"
 summary = "A name declared outside a loop and given away inside its body moves on every iteration: moved_in_loop."
-syntax = "for ∞ until not c { eat(own a) }"
+syntax = "for ∞ while c { eat(own a) }"
 related = ["own", "copy"]
 locale = "en"
 no_expected = "rejects"
@@ -28,7 +28,7 @@ main {
     mut list<int> a ← [1, 2, 3]
     mut bool again ← true
 
-    for ∞ until not again {
+    for ∞ while again {
         eat(own a)
         again ← false
     }

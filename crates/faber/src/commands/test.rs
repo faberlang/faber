@@ -634,7 +634,7 @@ fn record_case_results(
 fn is_solum_case(case: &TestCase) -> bool {
     case.modifiers
         .iter()
-        .any(|modifier| matches!(modifier, proba::ProbaModifierView::Solum))
+        .any(|modifier| matches!(modifier, proba::ProbaModifierView::Only))
 }
 
 /// Retain only source-focused cases in inventory order; a requested focus with no marks is empty.

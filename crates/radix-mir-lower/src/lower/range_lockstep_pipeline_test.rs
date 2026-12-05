@@ -68,8 +68,8 @@ pub(super) fn with_lowered_case_mode_and_interner<R>(
     } else {
         radix_mir_clif::capability::classify_with_interner(
             lowered.validated.program(),
-            &analysis.types,
-            &parsed.interner,
+            &lowered.validated.validation().types,
+            &lowered.interner,
         )
     };
     assert!(
@@ -560,44 +560,18 @@ incipit {
 /// dec1 (ruling 22): a `d64` compares on its true value against a written constant of
 /// either numeric family and against a float/integer variable. The written constant joins
 /// the decimal at its scale-8 carrier; integer and decimal literals share that carrier.
+///
+/// The run-this-program oracle lives in the behavior case's `+++ text stdout` section; this
+/// test shares its source and pins the MIR carriers and conversions that make it exact.
 #[test]
 fn decimal_comparison_keeps_exact_value_for_float_and_integer_peers() {
-    let source = r"
-incipit {
-    varia d64 a ← 4.2
-    varia fractus f ← 4.2
-    varia numerus n ← 4
-    nota a ≅ 4.2
-    nota a ≅ f
-    nota a ≺ f
-    nota a ≅ 4
-    varia d64 b ← 1.0
-    nota b ≅ 1
-    nota 1 ≅ b
-    varia numerus m ← 1
-    nota b ≅ m
-    nota m ≅ b
-    nota b ≅ n
-    nota n ≻ b
-    si a ≅ 4.2 { nota 1 }
-}
-";
-    let (printed, dump) = with_lowered_case(source, "la", |validated| {
-        let dump = dump_program(validated.program());
-        let mut host = radix_mir_interpreter::BufferHost::default();
-        radix_mir_interpreter::run_entry(validated, &mut host)
-            .unwrap_or_else(|errors| panic!("the decimal comparison case failed: {errors:?}"));
-        (host.stdout_lines, dump)
-    });
-    // 4.2 ≅ 4.2 at the carrier, 4.2 < the nearest f64, 1.0 ≅ 1 in both operand orders,
-    // 1.0 ≅ an equal-valued integer variable in both operand orders, 1.0 ≠ 4 as a value,
-    // and the `si` sees the same exact equality.
-    assert_eq!(
-        printed,
-        [
-            "verum", "falsum", "verum", "falsum", "verum", "verum", "verum", "verum", "falsum", "verum", "1"
-        ]
-    );
+    let case = include_str!("../../../../corpus/behavior/decimal-comparison/exact-numeric-peers/main.fab");
+    let source = case
+        .split_once("+++ faber\n")
+        .and_then(|(_, body)| body.split_once("\n+++ "))
+        .map(|(body, _)| body)
+        .expect("behavior case has a Faber source section");
+    let dump = with_lowered_case(source, "la", |validated| dump_program(validated.program()));
     // The written 4.2 beside `d64` is already the scale-8 carrier 420000000: the variable's
     // store and both comparisons (the `≅ 4.2` and the `si`) read that one exact value.
     assert_eq!(dump.matches("const int 420000000").count(), 3, "{dump}");
@@ -607,6 +581,26 @@ incipit {
     assert!(dump.contains("== _1"), "float variable compared directly: {dump}");
     assert!(dump.contains("< _1"), "float variable ordered directly: {dump}");
     assert!(dump.contains("== _2"), "integer variable compared directly: {dump}");
+}
+
+/// The behavior case's declared stdout oracle is a runtime receipt as well: the shared
+/// source runs on the MIR interpreter and must match the eleven `+++ text stdout` lines
+/// byte for byte, so an oracle edit cannot silently retarget the clif-jit row. The case
+/// itself still declares clif-jit as its only corpus target route.
+#[test]
+fn decimal_comparison_behavior_case_prints_its_declared_stdout() {
+    let case = include_str!("../../../../corpus/behavior/decimal-comparison/exact-numeric-peers/main.fab");
+    let (body, oracle) = case
+        .split_once("+++ faber\n")
+        .and_then(|(_, rest)| rest.split_once("\n+++ text stdout\n"))
+        .expect("decimal comparison case declares its Faber source and stdout");
+    let printed = with_lowered_case(body, "la", |validated| {
+        let mut host = radix_mir_interpreter::BufferHost::default();
+        radix_mir_interpreter::run_entry(validated, &mut host)
+            .unwrap_or_else(|errors| panic!("decimal comparison case failed: {errors:?}"));
+        host.stdout_lines
+    });
+    assert_eq!(format!("{}\n", printed.join("\n")), oracle);
 }
 
 #[test]
@@ -1427,4 +1421,36 @@ fn early_exit_range_cases_print_their_declared_stdout() {
         });
         assert_eq!(format!("{}\n", printed.join("\n")), oracle);
     }
+}
+
+#[test]
+fn proven_length_reference_lowers_through_pipeline() {
+    let source = include_str!("../../../../corpus/reference/keyword/itera/lockstep-proven-length.fab");
+    let body = source
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("\n+++ ")
+        .unwrap()
+        .0;
+    with_lowered_case_mode_and_interner(body, "en", false, true, |validated, interner| {
+        let object = radix_mir_clif::emit_object(validated, interner).expect("CLIF object emission");
+        assert!(!object.bytes.is_empty());
+    });
+}
+
+#[test]
+fn narrow_list_window_with_break_lowers_through_pipeline() {
+    let source = include_str!("../../../../corpus/behavior/lockstep/narrow-list-windows/main.fab");
+    let body = source
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("\n+++ ")
+        .unwrap()
+        .0;
+    with_lowered_case_mode_and_interner(body, "en", false, true, |validated, interner| {
+        let object = radix_mir_clif::emit_object(validated, interner).expect("CLIF object emission");
+        assert!(!object.bytes.is_empty());
+    });
 }

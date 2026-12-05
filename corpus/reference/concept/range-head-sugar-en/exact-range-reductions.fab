@@ -12,6 +12,10 @@ related = ["reduce", "sum", "product", "range"]
 
 +++ faber
 main {
+    let int max ← 9223372036854775807
+    print reduce via product inclusive 0 let k {
+        return max
+    }
     print reduce via sum exclusive -3
     print reduce via sum inclusive 0
     print reduce via product exclusive -3
@@ -27,6 +31,7 @@ main {
 }
 
 +++ text stdout
+9223372036854775807
 0
 0
 1

@@ -755,7 +755,16 @@ impl FunctionLower<'_, '_> {
             && (super::is_trapping_u64(resolved)
                 || matches!(
                     resolved,
-                    Type::ModularWord(NumericWidth::U64) | Type::SaturatingWord(NumericWidth::U64)
+                    Type::ModularWord(NumericWidth::U64)
+                        | Type::SaturatingWord(NumericWidth::U64)
+                        | Type::RangedInt {
+                            width: NumericWidth::U64,
+                            ..
+                        }
+                        | Type::WitnessRangedInt {
+                            width: NumericWidth::U64,
+                            ..
+                        }
                 ))
         {
             return Ok(abi::TAG_U64);

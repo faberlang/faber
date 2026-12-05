@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+
++++ faber
+interface A {
+    fn a() → int
+}
+
+interface B {
+    fn b() → int
+}
+
+fn fallback(ref map<string, A ∩ B> m) → string {
+    return "fallback"
+}
+
+main {
+    let map<string, A ∩ B> m ← {}
+    print fallback(ref m)
+}

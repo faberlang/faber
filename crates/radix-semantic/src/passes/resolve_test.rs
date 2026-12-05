@@ -3805,6 +3805,48 @@ fn analyze_english(source: &str) -> crate::test_support::AnalyzedFixture {
 }
 
 #[test]
+fn unshadowed_output_statement_forms_resolve_unchanged() {
+    // The refusal guards only the shadowed prefix form: with no same-named
+    // binding in scope, the bare statement resolves its argument and emits
+    // neither the refusal nor the declaration warning.
+    for source in [
+        "main { print \"a\" }",
+        "main { let string greeting ← \"a\" print greeting }",
+    ] {
+        let result = analyze_english(source);
+        assert!(result.success(), "diagnostics: {:?}", result.diagnostics);
+        assert!(
+            !result
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.diagnostic_id.is_some_and(|id| {
+                    matches!(
+                        id,
+                        DiagnosticId::OutputWordShadowed | DiagnosticId::BuiltinWordShadowed
+                    )
+                })),
+            "unshadowed output statement must stay silent: {:?}",
+            result.diagnostics
+        );
+    }
+    let la =
+        crate::test_support::analyze_source_la("incipit { sit textus salve ← \"a\" nota salve }");
+    assert!(la.is_ok(), "diagnostics: {:?}", la.diagnostics);
+    assert!(
+        !la.diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.diagnostic_id.is_some_and(|id| {
+                matches!(
+                    id,
+                    DiagnosticId::OutputWordShadowed | DiagnosticId::BuiltinWordShadowed
+                )
+            })),
+        "unshadowed nota statement must stay silent: {:?}",
+        la.diagnostics
+    );
+}
+
+#[test]
 fn english_frame_and_directional_view_type_heads_resolve_in_annotations() {
     // The English pack spells the conversation family `channel`, `frame`,
     // `send`, and `receive`. The parser wall keeps those authored words and

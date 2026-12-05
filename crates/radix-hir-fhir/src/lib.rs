@@ -27,11 +27,13 @@
 //!
 //! This crate works on in-memory data, returning structured errors rather than emitting
 //! diagnostics, reading source files, launching tools, or executing programs. Snapshot
-//! assembly and live-arena reconstruction belong to `radix-module/src/hir/serialize.rs`
-//! and `radix-module/src/hir/artifact.rs`; package graph assembly belongs to
+//! assembly belongs to `radix-module/src/hir/serialize.rs`; [`loaded`] reconstructs
+//! neutral arenas and facts, and the module driver restores compiler-only state. Package graph assembly belongs to
 //! `radix-program/src/fhir.rs`. Reconstruction can reject further structural errors;
 //! downstream HIR consumers and MIR lowering still apply their own admission checks.
 
+/// Lean reconstruction of decoded units and provider arenas.
+pub mod loaded;
 mod validate;
 
 #[cfg(test)]

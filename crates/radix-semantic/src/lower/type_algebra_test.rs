@@ -396,3 +396,21 @@ functio probe() → numerus {
         unit.diagnostics
     );
 }
+
+#[test]
+fn union_policy_conflicts_and_distinct_widths() {
+    let result = analyze_source_with_config(
+        "type Bad = u8 ∪ saturating<u8> ∪ wrapping<u8> ∪ u16 ∪ saturating<u16>\n",
+        en_config(),
+    );
+    let count = result
+        .diagnostics
+        .iter()
+        .filter(|d| d.diagnostic_id == Some(DiagnosticId::UnionMembersDifferOnlyInPolicy))
+        .count();
+    assert_eq!(count, 1, "{:?}", result.diagnostics);
+    analyze_en(
+        "type Good = u8 ∪ u16 ∪ string
+",
+    );
+}

@@ -239,8 +239,8 @@ impl Emitter<'_> {
                 self.support.need(Helper::ExactText);
                 Ok(format!("faber_exact_text(faber_a, {})", operand.text))
             }
-            Value::Inf => {
-                self.support.need(Helper::Magnus);
+            Value::BigInt => {
+                self.support.need(Helper::BigInt);
                 Ok(format!("faber_magnus_decimal(faber_a, {})", operand.text))
             }
             Value::Truth => {
@@ -264,7 +264,7 @@ impl Emitter<'_> {
             Value::Matrix(element, rows, columns) => {
                 Ok(self.matrix_show(operand, element, rows, columns))
             }
-            Value::Genus(def_id) => self.show_genus(&operand.text, def_id),
+            Value::Class(def_id) => self.show_genus(&operand.text, def_id),
             Value::Record(_) => Err(not_yet("showing a structural record as text")),
             Value::Range => Err(not_yet("showing a range value as text")),
             Value::Float => {
@@ -279,7 +279,7 @@ impl Emitter<'_> {
             Value::None => Ok(self.text_literal(&self.names.display_tokens().none)?),
             Value::Void => Err(unsupported("showing a call with no result")),
             Value::Func(_) => Err(not_yet("showing a function value")),
-            Value::Valor => Err(not_yet("showing valor as text")),
+            Value::Dynamic => Err(not_yet("showing valor as text")),
         }
     }
 }

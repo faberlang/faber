@@ -96,7 +96,7 @@ fn echo_conversations(count: usize) -> Vec<Value> {
     (0..count)
         .map(
             |_| match runner.sermo_open("runtime:echo".to_owned(), Span::default()) {
-                Ok(Value::Sermo(sermo)) => Value::Sermo(sermo),
+                Ok(Value::Conversation(sermo)) => Value::Conversation(sermo),
                 other => panic!("sermo_open did not return a sermo: {other:?}"),
             },
         )
@@ -384,24 +384,24 @@ fn shares_storage_walks_only_self_so_containment_is_directional() {
 #[test]
 fn sermo_shares_storage_compares_conversation_identity_across_view_handles() {
     let conversations = echo_conversations(2);
-    let Value::Sermo(first) = &conversations[0] else {
+    let Value::Conversation(first) = &conversations[0] else {
         panic!("the first conversation must be a sermo");
     };
-    let Value::Sermo(second) = &conversations[1] else {
+    let Value::Conversation(second) = &conversations[1] else {
         panic!("the second conversation must be a sermo");
     };
 
     // A view handle (`s.meus`/`s.tuus`) shares the underlying conversation, so
     // teardown sees one resource however many handles exist.
-    let view = Value::Sermo(Rc::new(RefCell::new(
-        first.borrow().with_view(crate::sermo::SermoView::Meus),
+    let view = Value::Conversation(Rc::new(RefCell::new(
+        first.borrow().with_view(crate::sermo::SermoView::Outbound),
     )));
-    let whole = Value::Sermo(Rc::clone(first));
+    let whole = Value::Conversation(Rc::clone(first));
     assert!(whole.shares_storage(&view));
     assert!(view.shares_storage(&whole));
 
     // Two opens are two conversations, whatever their route.
-    let other = Value::Sermo(Rc::clone(second));
+    let other = Value::Conversation(Rc::clone(second));
     assert!(!whole.shares_storage(&other));
     assert!(!other.shares_storage(&whole));
     assert!(!view.shares_storage(&other));
@@ -410,10 +410,10 @@ fn sermo_shares_storage_compares_conversation_identity_across_view_handles() {
 #[test]
 fn sermo_release_keeps_a_cached_aggregate_containing_the_released_conversation() {
     let conversations = echo_conversations(1);
-    let Value::Sermo(handle) = &conversations[0] else {
+    let Value::Conversation(handle) = &conversations[0] else {
         panic!("the conversation must be a sermo");
     };
-    let bare = Value::Sermo(Rc::clone(handle));
+    let bare = Value::Conversation(Rc::clone(handle));
     let cached_aggregate = storage_list(vec![bare.clone()]);
 
     // The probe for the directional case: the implicit-value cache holds an

@@ -105,6 +105,7 @@ const fn collection_arity(op: MirCollectionOp) -> CollectionArity {
         | MirCollectionOp::StartsWith
         | MirCollectionOp::EndsWith
         | MirCollectionOp::Split
+        | MirCollectionOp::Join
         | MirCollectionOp::Minimum
         | MirCollectionOp::Maximum
         | MirCollectionOp::Atan2
@@ -333,6 +334,7 @@ impl Validator<'_, '_> {
                 self.validate_text_transform(first_arg_ty, call, span);
             }
             MirCollectionOp::Split => self.validate_text_split(scope, first_arg_ty, call, span),
+            MirCollectionOp::Join => self.validate_list_join(scope, first_arg_ty, call, span),
             MirCollectionOp::Replace => self.validate_text_replace(scope, first_arg_ty, call, span),
             MirCollectionOp::CordCursor => self.validate_cord_cursor(first_arg_ty, call, span),
             MirCollectionOp::ScalarMath(function) => {

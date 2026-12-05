@@ -163,7 +163,7 @@ impl Emitter<'_> {
         // below holds it as a plain C temporary.
         if end
             .ty
-            .is_some_and(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::Inf)))
+            .is_some_and(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::BigInt)))
         {
             return Ok(false);
         }
@@ -2789,7 +2789,7 @@ impl Emitter<'_> {
             | radix_types::Type::BoundedAscii { .. }
             | radix_types::Type::BoundedString { .. } => false,
             _ => classify(self.type_view(), ty).is_ok_and(|class| {
-                !matches!(class, Ty::Genus(_) | Ty::Opt(crate::ty::Inner::Genus(_)))
+                !matches!(class, Ty::Class(_) | Ty::Opt(crate::ty::Inner::Class(_)))
             }),
         }
     }
@@ -2826,7 +2826,11 @@ impl Emitter<'_> {
             && operands.iter().any(|operand| {
                 matches!(
                     operand.value,
-                    Value::List(_) | Value::Set(_) | Value::Genus(_) | Value::Opt(_)
+                    Value::List(_)
+                        | Value::Set(_)
+                        | Value::Class(_)
+                        | Value::Opt(_)
+                        | Value::Tensor(_)
                 )
             });
         let tokens = self.names.display_tokens().clone();
@@ -2881,7 +2885,7 @@ impl Emitter<'_> {
                             let call = self.fprint_list(stream, &value.text, elem, as_float)?;
                             stmts.push(format!("{call};"));
                         }
-                        Value::Genus(def_id) => {
+                        Value::Class(def_id) => {
                             let call = self.fprint_genus(stream, &value.text, def_id)?;
                             stmts.push(format!("{call};"));
                         }
@@ -2951,15 +2955,38 @@ impl Emitter<'_> {
                             let shown = self.matrix_show(&value, element, rows, columns);
                             stmts.push(format!("fputs({shown}, {stream});"));
                         }
-                        Value::Tensor(_) => {
-                            let shown = self.tensor_show(
-                                &value,
-                                arg.ty,
-                                u8::from(crate::tensor::is_fresh_tensor(
-                                    arg, self.names, self.types,
-                                )),
-                            )?;
-                            stmts.push(format!("fputs({shown}, {stream});"));
+                        Value::Tensor(element) => {
+                            match element {
+                                crate::ty::TensorElem::Opt => {
+                                    return Err(not_yet(crate::list::DISPLAY_OPTIONAL_LIST));
+                                }
+                                crate::ty::TensorElem::Class(_) => {
+                                    return Err(not_yet(crate::list::DISPLAY_CLASS_LIST));
+                                }
+                                _ => {}
+                            }
+                            let ty = arg.ty.ok_or_else(|| {
+                                not_yet("showing a tensor without a resolved shape")
+                            })?;
+                            let marker = element.marker();
+                            let name = format!("faber_print_tensor{}", self.temps);
+                            self.temps += 1;
+                            let read = format!("faber_tensor_{marker}_flat_at({name}, faber_i)");
+                            let print = self.fprint_field(stream, &read, element.ty())?;
+                            let rank_zero =
+                                crate::tensor::tensor_shape_rank(self.types, ty) == Some(0);
+                            let length = if rank_zero {
+                                "0".to_owned()
+                            } else {
+                                format!("faber_tensor_{marker}_length({name})")
+                            };
+                            let release =
+                                if crate::tensor::is_fresh_tensor(arg, self.names, self.types) {
+                                    format!("faber_tensor_{marker}_release(&{name});")
+                                } else {
+                                    String::new()
+                                };
+                            stmts.push(format!("{{ faber_tensor_{marker} {name} = {}; fputc('[', {stream}); for (int64_t faber_i = 0; faber_i < {length}; ++faber_i) {{ if (faber_i) fputs(\", \", {stream}); {print} }} fputc(']', {stream}); {release} }}", value.text));
                         }
                         Value::None => {
                             let none = self.text_literal(&tokens.none)?;
@@ -2969,8 +2996,8 @@ impl Emitter<'_> {
                             let shown = self.show(&value)?;
                             stmts.push(format!("fputs({shown}, {stream});"));
                         }
-                        Value::Inf => return Err(not_yet("arena-free printing of inf")),
-                        Value::Valor => return Err(not_yet("arena-free printing of valor")),
+                        Value::BigInt => return Err(not_yet("arena-free printing of inf")),
+                        Value::Dynamic => return Err(not_yet("arena-free printing of valor")),
                         Value::Map(..) => return Err(not_yet("printing a map")),
                         Value::Match => return Err(not_yet("printing a regex match value")),
                         Value::Record(_) => return Err(not_yet("printing a structural record")),
@@ -3037,16 +3064,16 @@ impl Emitter<'_> {
                             format!("faber_i128_text({}, (char[41]){{0}})", value.text),
                         )
                     }
-                    Value::Inf => {
-                        self.support.need(Helper::Magnus);
+                    Value::BigInt => {
+                        self.support.need(Helper::BigInt);
                         (
                             "%s",
                             format!("faber_magnus_decimal(faber_a, {})", value.text),
                         )
                     }
                     Value::Text => ("%s", value.text),
-                    Value::Valor => {
-                        self.support.need(Helper::Valor);
+                    Value::Dynamic => {
+                        self.support.need(Helper::Dynamic);
                         (
                             "%s",
                             format!(
@@ -3088,7 +3115,7 @@ impl Emitter<'_> {
                     Value::Matrix(element, rows, columns) => {
                         ("%s", self.matrix_show(&value, element, rows, columns))
                     }
-                    Value::Genus(def_id) => ("%s", self.show_genus(&value.text, def_id)?),
+                    Value::Class(def_id) => ("%s", self.show_genus(&value.text, def_id)?),
                     Value::Record(_) => return Err(not_yet("printing a structural record")),
                     Value::Range => return Err(not_yet("printing a range value")),
                     Value::Opt(inner) => ("%s", self.show_option(&value.text, inner)?),

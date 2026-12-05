@@ -3489,3 +3489,109 @@ fn packed_image_conversion_classifiers() {
         })
     );
 }
+
+#[test]
+fn packed_word_conversion_classifiers() {
+    let mut table = TypeTable::new();
+    let word = table.bits(BitsWidth::B32);
+    let words = table.array(word);
+    let byte = table.bits(BitsWidth::B8);
+    let bytes = table.array(byte);
+    let length = table.intern_index(radix_types::IndexExpr::Literal(4));
+    let other = table.intern_index(radix_types::IndexExpr::Literal(2));
+    let shape = table.intern_index(radix_types::IndexExpr::Tuple(vec![length]));
+    for (element, bits, signed) in [
+        (
+            table.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(3)),
+            3,
+            false,
+        ),
+        (
+            table.sized_numeric(Primitive::Int, NumericWidth::SignedBits(63)),
+            63,
+            true,
+        ),
+    ] {
+        let alias = table.intern(Type::Alias(radix_hir::DefId(992), element));
+        for tensor_element in [element, alias] {
+            let tensor = table.intern(Type::Tensor(tensor_element, shape));
+            assert_eq!(
+                super::tensor_word_list_conversion(&table, tensor, words),
+                Some((bits, signed))
+            );
+            assert_eq!(
+                super::words_tensor_conversion(&table, words, tensor),
+                Some((bits, signed))
+            );
+        }
+    }
+    // A packed float has no word image, and the dense and flatten pairs stay unplanned.
+    let float = table.sized_numeric(
+        Primitive::Float,
+        NumericWidth::FloatBits(radix_types::FloatFormat::new(true, 4, 3).unwrap()),
+    );
+    let float_tensor = table.intern(Type::Tensor(float, shape));
+    assert!(super::tensor_word_list_conversion(&table, float_tensor, words).is_none());
+    assert!(super::words_tensor_conversion(&table, words, float_tensor).is_none());
+    let bits_cell = table.bits(BitsWidth::Width(3));
+    let bits_tensor = table.intern(Type::Tensor(bits_cell, shape));
+    assert!(super::tensor_word_list_conversion(&table, bits_tensor, words).is_none());
+    assert!(super::words_tensor_conversion(&table, words, bits_tensor).is_none());
+    let dense = table.sized_numeric(Primitive::Int, NumericWidth::U16);
+    let dense_tensor = table.intern(Type::Tensor(dense, shape));
+    assert!(super::tensor_word_list_conversion(&table, dense_tensor, words).is_none());
+    assert!(super::words_tensor_conversion(&table, words, dense_tensor).is_none());
+    let element = table.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(3));
+    let tensor = table.intern(Type::Tensor(element, shape));
+    let tensor_alias = table.intern(Type::Alias(radix_hir::DefId(993), tensor));
+    let words_alias = table.intern(Type::Alias(radix_hir::DefId(994), words));
+    assert_eq!(
+        super::tensor_word_list_conversion(&table, tensor_alias, words_alias),
+        Some((3, false))
+    );
+    assert_eq!(
+        super::words_tensor_conversion(&table, words_alias, tensor_alias),
+        Some((3, false))
+    );
+    // Only a `b32` list is the word image: the byte and element-typed pairs decline.
+    assert!(super::tensor_word_list_conversion(&table, tensor, bytes).is_none());
+    assert!(super::words_tensor_conversion(&table, bytes, tensor).is_none());
+    let element_words = table.array(element);
+    assert!(super::tensor_word_list_conversion(&table, tensor, element_words).is_none());
+    assert!(super::words_tensor_conversion(&table, element_words, tensor).is_none());
+    // Other list-like carriers are not the interpreter's unbounded word image.
+    let bounded = table.intern(Type::BoundedArray {
+        element: word,
+        capacity: length,
+    });
+    assert!(super::tensor_word_list_conversion(&table, tensor, bounded).is_none());
+    assert!(super::words_tensor_conversion(&table, bounded, tensor).is_none());
+    let queue = table.intern(Type::Queue(word));
+    assert!(super::tensor_word_list_conversion(&table, tensor, queue).is_none());
+    assert!(super::words_tensor_conversion(&table, queue, tensor).is_none());
+    // The word import holds the image against literal target dimensions only.
+    let unshaped = table.intern_index(radix_types::IndexExpr::Unspecified);
+    let inferred_tensor = table.intern(Type::Tensor(element, unshaped));
+    assert!(super::words_tensor_conversion(&table, words, inferred_tensor).is_none());
+    assert_eq!(
+        super::tensor_word_list_conversion(&table, inferred_tensor, words),
+        Some((3, false))
+    );
+    let zero = table.intern_index(radix_types::IndexExpr::Literal(0));
+    let zero_shape = table.intern_index(radix_types::IndexExpr::Tuple(vec![zero]));
+    let empty_tensor = table.intern(Type::Tensor(element, zero_shape));
+    assert_eq!(
+        super::words_tensor_conversion(&table, words, empty_tensor),
+        Some((3, false))
+    );
+    let other_shape = table.intern_index(radix_types::IndexExpr::Tuple(vec![other]));
+    let other_tensor = table.intern(Type::Tensor(element, other_shape));
+    assert_eq!(
+        super::tensor_word_list_conversion(&table, tensor, words),
+        Some((3, false))
+    );
+    assert_eq!(
+        super::words_tensor_conversion(&table, words, other_tensor),
+        Some((3, false))
+    );
+}

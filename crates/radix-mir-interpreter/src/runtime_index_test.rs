@@ -993,7 +993,7 @@ fn complex_list_nested_conversion_and_dynamic_extraction_pack_results() {
             list32,
             &[],
             Span::default(),
-            crate::conversio::MissingFieldPolicy::Valor,
+            crate::conversio::MissingFieldPolicy::Zero,
         )
         .unwrap();
     assert!(matches!(extracted_list, Value::ComplexList(_)));
@@ -1004,7 +1004,7 @@ fn complex_list_nested_conversion_and_dynamic_extraction_pack_results() {
             tensor1,
             &[],
             Span::default(),
-            crate::conversio::MissingFieldPolicy::Valor,
+            crate::conversio::MissingFieldPolicy::Zero,
         )
         .unwrap();
     assert!(matches!(
@@ -1018,7 +1018,7 @@ fn complex_list_nested_conversion_and_dynamic_extraction_pack_results() {
             list32,
             &[],
             Span::default(),
-            crate::conversio::MissingFieldPolicy::Valor,
+            crate::conversio::MissingFieldPolicy::Zero,
         )
         .unwrap();
     assert!(matches!(empty_extracted, Value::ComplexList(cell) if cell.borrow().is_empty()));

@@ -5,7 +5,7 @@
 //! all installed packs. The `locale_pack_completeness` prefix puts these
 //! tests under `scripta/check-reader-pack-completeness`.
 
-use crate::diagnostics::DiagnosticId;
+use crate::diagnostics::{Diagnostic, DiagnosticId};
 use crate::locale::{LocalePack, installed_locale_registry};
 use std::collections::BTreeMap;
 
@@ -98,55 +98,48 @@ fn locale_pack_completeness_conversion_policy_words_are_distinct_within_each_pac
 }
 
 fn contains_ascii_word(haystack: &str, needle: &str) -> bool {
-    let bytes = haystack.as_bytes();
-    let needle_bytes = needle.as_bytes();
-    let mut start = 0;
-    while let Some(pos) = haystack[start..].find(needle) {
-        let abs = start + pos;
-        let left_ok = abs == 0 || !(bytes[abs - 1].is_ascii_alphanumeric() || bytes[abs - 1] == b'_');
-        let end = abs + needle_bytes.len();
-        let right_ok = end == bytes.len() || !(bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_');
-        if left_ok && right_ok {
-            return true;
-        }
-        start = abs + needle_bytes.len();
+    haystack.match_indices(needle).any(|(start, _)| {
+        let is_word = |ch: char| ch.is_alphanumeric() || ch == '_';
+        !haystack[..start].chars().next_back().is_some_and(is_word)
+            && !haystack[start + needle.len()..]
+                .chars()
+                .next()
+                .is_some_and(is_word)
+    })
+}
+
+fn diagnostic_row_field(pack: &LocalePack, locale: &str, id: DiagnosticId, field: &str) -> String {
+    let diagnostic = Diagnostic::from_id_bridged(id)
+        .with_arg("hint", "unknown_policy")
+        .with_arg("source", "source_type")
+        .with_arg("target", "target_type");
+    let rendered = pack
+        .render_diagnostic_text(&diagnostic)
+        .unwrap_or_else(|err| panic!("{locale}: {id:?} failed to render: {err:?}"))
+        .unwrap_or_else(|| panic!("{locale}: missing {id:?} diagnostic"));
+    match field {
+        "message" => rendered.message,
+        "help" => rendered
+            .help
+            .unwrap_or_else(|| panic!("{locale}: missing {id:?} help")),
+        _ => panic!("unexpected diagnostic field {field}"),
     }
-    false
-}
-
-fn owned_installed_pack_toml(locale: &str) -> toml::Value {
-    let path = crate::locale::workspace_locale_pack_path(locale);
-    let source = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read installed {locale} pack: {err:?}"));
-    toml::from_str(&source).unwrap_or_else(|err| panic!("installed {locale} pack should be valid TOML: {err:?}"))
-}
-
-fn diagnostic_row_field<'a>(pack: &'a toml::Value, locale: &str, id: DiagnosticId, field: &str) -> &'a str {
-    let code = id.code();
-    pack.get("diagnostics")
-        .and_then(|v| v.get(code))
-        .and_then(|v| v.get(field))
-        .and_then(toml::Value::as_str)
-        .unwrap_or_else(|| panic!("{locale}: missing [diagnostics.{code}].{field} ({id:?})"))
 }
 
 #[test]
 fn locale_pack_completeness_unknown_hint_help_names_policy_words_without_title_case() {
     for locale in installed_locale_registry().all_ids() {
         let pack = owned_installed_pack(locale);
-        let raw_pack = owned_installed_pack_toml(locale);
-        let help = diagnostic_row_field(&raw_pack, locale, DiagnosticId::ConversionViaUnknownHint, "help");
+        let help = diagnostic_row_field(&pack, locale, DiagnosticId::ConversionViaUnknownHint, "help");
         for &key in POLICY_KEYS {
             let surface = keyword(&pack, locale, key);
-            assert!(
-                help.contains(surface) || contains_ascii_word(help, key),
-                "{locale}: unknown hint help lacks `{key}`: {help:?}"
-            );
+            assert!(help.contains(surface), "{locale}: unknown hint help lacks `{key}`: {help:?}");
         }
         for retired in [
             "Le", "Be", "Hex", "Bin", "Oct", "Code", "Floor", "Ceil", "Trunc", "HalfEven",
         ] {
             assert!(
-                !contains_ascii_word(help, retired),
+                !contains_ascii_word(&help, retired),
                 "{locale}: unknown hint help contains `{retired}`: {help:?}"
             );
         }
@@ -155,9 +148,8 @@ fn locale_pack_completeness_unknown_hint_help_names_policy_words_without_title_c
 
 #[test]
 fn locale_pack_completeness_conversion_policy_diagnostics_name_pack_spellings() {
-    for locale in installed_locale_registry().translated_ids() {
+    for locale in installed_locale_registry().all_ids() {
         let pack = owned_installed_pack(locale);
-        let raw_pack = owned_installed_pack_toml(locale);
         let via = keyword(&pack, locale, "via");
         let assert_no_stale_words = |label: &str, text: &str, keys: &[&str]| {
             if via != "via" {
@@ -177,25 +169,24 @@ fn locale_pack_completeness_conversion_policy_diagnostics_name_pack_spellings() 
             }
         };
 
-        let missing_help = diagnostic_row_field(&raw_pack, locale, DiagnosticId::ConversionViaMissingHint, "help");
+        let missing_help = diagnostic_row_field(&pack, locale, DiagnosticId::ConversionViaMissingHint, "help");
         assert!(
             missing_help.contains(via),
             "{locale}: missing_hint help lacks `{via}`: {missing_help:?}"
         );
-        for &key in &["hex", "bin", "oct", "be", "le", "code"] {
-            let surface = keyword(&pack, locale, key);
-            assert!(
-                missing_help.contains(surface),
-                "{locale}: ConversionViaMissingHint help lacks `{key}` surface `{surface}`: {missing_help:?}"
-            );
-        }
+        assert!(
+            ["hex", "bin", "oct", "be", "le", "code"]
+                .iter()
+                .any(|key| missing_help.contains(&format!("{via} {}", keyword(&pack, locale, key)))),
+            "{locale}: missing_hint help needs a localized example: {missing_help:?}"
+        );
         assert_no_stale_words(
             "ConversionViaMissingHint.help",
-            missing_help,
+            &missing_help,
             &["hex", "bin", "oct", "be", "le", "code"],
         );
 
-        let unknown_help = diagnostic_row_field(&raw_pack, locale, DiagnosticId::ConversionViaUnknownHint, "help");
+        let unknown_help = diagnostic_row_field(&pack, locale, DiagnosticId::ConversionViaUnknownHint, "help");
         assert!(
             unknown_help.contains(via),
             "{locale}: unknown_hint help lacks `{via}`: {unknown_help:?}"
@@ -207,10 +198,9 @@ fn locale_pack_completeness_conversion_policy_diagnostics_name_pack_spellings() 
                 "{locale}: ConversionViaUnknownHint help lacks `{key}` surface `{surface}`: {unknown_help:?}"
             );
         }
-        assert_no_stale_words("ConversionViaUnknownHint.help", unknown_help, POLICY_KEYS);
+        assert_no_stale_words("ConversionViaUnknownHint.help", &unknown_help, POLICY_KEYS);
 
-        let rounding_help =
-            diagnostic_row_field(&raw_pack, locale, DiagnosticId::FloatToIntegerRequiresRounding, "help");
+        let rounding_help = diagnostic_row_field(&pack, locale, DiagnosticId::FloatToIntegerRequiresRounding, "help");
         assert!(
             rounding_help.contains(via),
             "{locale}: rounding help lacks `{via}`: {rounding_help:?}"
@@ -224,18 +214,19 @@ fn locale_pack_completeness_conversion_policy_diagnostics_name_pack_spellings() 
         }
         assert_no_stale_words(
             "FloatToIntegerRequiresRounding.help",
-            rounding_help,
+            &rounding_help,
             &["floor", "ceil", "trunc", "half_even"],
         );
 
         for (id, keys) in [
             (DiagnosticId::ConversionHintTypeArgument, &["le", "hex", "code"][..]),
             (DiagnosticId::ConversionHintTailArgument, &["le"][..]),
+            (DiagnosticId::BitsViaClauseNotAllowed, &[][..]),
             (DiagnosticId::BitsViaClauseRequired, &["le"][..]),
             (DiagnosticId::ListB8ToTensorRecordBigEndian, &["le"][..]),
             (DiagnosticId::CodeHintPairMismatch, &["code"][..]),
         ] {
-            let help = diagnostic_row_field(&raw_pack, locale, id, "help");
+            let help = diagnostic_row_field(&pack, locale, id, "help");
             assert!(help.contains(via), "{locale}: {id:?}.help lacks `{via}`: {help:?}");
             for &key in keys {
                 let surface = keyword(&pack, locale, key);
@@ -244,18 +235,23 @@ fn locale_pack_completeness_conversion_policy_diagnostics_name_pack_spellings() 
                     "{locale}: {id:?}.help lacks `{key}` surface `{surface}`: {help:?}"
                 );
             }
-            assert_no_stale_words(&format!("{id:?}.help"), help, keys);
+            assert_no_stale_words(&format!("{id:?}.help"), &help, keys);
         }
+
+        // This message describes the fixed byte layout rather than spelling a
+        // policy clause; its help above provides the localized `via le` example.
+        let record_message =
+            diagnostic_row_field(&pack, locale, DiagnosticId::ListB8ToTensorRecordBigEndian, "message");
+        assert_no_stale_words("ListB8ToTensorRecordBigEndian.message", &record_message, &["le", "be"]);
 
         for (id, keys) in [
             (DiagnosticId::ConversionViaMissingHint, &[][..]),
             (DiagnosticId::BitsViaClauseNotAllowed, &[][..]),
             (DiagnosticId::BitsViaClauseRequired, &["le", "be"][..]),
-            (DiagnosticId::ListB8ToTensorRecordBigEndian, &["le", "be"][..]),
             (DiagnosticId::CodeHintPairMismatch, &["code"][..]),
             (DiagnosticId::ConversionViaBitsRetired, &[][..]),
         ] {
-            let msg = diagnostic_row_field(&raw_pack, locale, id, "message");
+            let msg = diagnostic_row_field(&pack, locale, id, "message");
             assert!(msg.contains(via), "{locale}: {id:?}.message lacks `{via}`: {msg:?}");
             for &key in keys {
                 let surface = keyword(&pack, locale, key);
@@ -264,7 +260,80 @@ fn locale_pack_completeness_conversion_policy_diagnostics_name_pack_spellings() 
                     "{locale}: {id:?}.message lacks `{key}` surface `{surface}`: {msg:?}"
                 );
             }
-            assert_no_stale_words(&format!("{id:?}.message"), msg, keys);
+            assert_no_stale_words(&format!("{id:?}.message"), &msg, keys);
         }
     }
+}
+
+#[test]
+fn conversion_policy_diagnostics_render_from_checked_source() {
+    use crate::driver::{AnalyzeRequest, Session, analyze_source};
+
+    let session = Session::new(crate::Config::default().with_latin_locale());
+    for (source, id) in [
+        (
+            "functio f(u16 n) → f32 { redde n ↦ f32 via Bits }",
+            DiagnosticId::ConversionViaBitsRetired,
+        ),
+        (
+            "functio f(lista<fractus> a) → lista<b64> { redde a ↦ lista<b64> via le }",
+            DiagnosticId::BitsViaClauseNotAllowed,
+        ),
+        (
+            "functio f(textus s) → u32 { redde s ↦ u32 via code }",
+            DiagnosticId::CodeHintPairMismatch,
+        ),
+        (
+            "functio f(textus s) → i32 { redde s ↦ i32 via Hexx }",
+            DiagnosticId::ConversionViaUnknownHint,
+        ),
+    ] {
+        let diagnostics = match analyze_source(&session, "policy.fab", source, AnalyzeRequest::default()) {
+            Ok(unit) => unit.diagnostics,
+            Err(diagnostics) => diagnostics,
+        };
+        let diagnostic = diagnostics
+            .iter()
+            .find(|d| d.diagnostic_id == Some(id))
+            .unwrap_or_else(|| panic!("{source}: missing {id:?}: {diagnostics:?}"));
+        assert_eq!(diagnostic.code, Some(id.code()));
+        if id == DiagnosticId::ConversionViaUnknownHint {
+            assert!(
+                diagnostic
+                    .args
+                    .iter()
+                    .any(|a| a.name == "hint" && a.value == "Hexx")
+            );
+        }
+        for locale in installed_locale_registry().all_ids() {
+            let pack = owned_installed_pack(locale);
+            let rendered = pack
+                .render_diagnostic_text(diagnostic)
+                .unwrap_or_else(|err| panic!("{locale}: {id:?}: {err:?}"))
+                .expect("diagnostic row");
+            let text = if id == DiagnosticId::ConversionViaBitsRetired {
+                &rendered.message
+            } else {
+                rendered.help.as_ref().expect("help")
+            };
+            assert!(text.contains(keyword(&pack, locale, "via")), "{locale}: {text:?}");
+            if id == DiagnosticId::CodeHintPairMismatch {
+                for field in [&rendered.message, text] {
+                    assert!(field.contains(keyword(&pack, locale, "code")), "{locale}: {field:?}");
+                    assert!(field.contains(keyword(&pack, locale, "via")), "{locale}: {field:?}");
+                }
+            }
+            if id == DiagnosticId::BitsViaClauseNotAllowed {
+                let message = &rendered.message;
+                assert!(message.contains(keyword(&pack, locale, "via")), "{locale}: {message:?}");
+            }
+            assert!(!text.contains("{via}") && !text.contains("{code}"), "{locale}: {text:?}");
+        }
+    }
+}
+
+#[test]
+fn policy_word_boundaries_include_non_ascii_letters() {
+    assert!(!contains_ascii_word("binário", "bin"));
+    assert!(contains_ascii_word("`bin`", "bin"));
 }

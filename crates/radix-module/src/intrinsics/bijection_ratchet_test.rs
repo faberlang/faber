@@ -334,6 +334,10 @@ fn row_override(key: &str, dtype: &Dtype) -> Option<(Option<String>, Vec<String>
         "Tensor.crea/2" => (None, vec![el.clone(), "[3]".into()]),
         // Row gather selects rows of a `[rows, D]` table by a `tensor<u32, [n]>` id vector.
         "Tensor.gather/1" => (Some(format!("{sugar}[4, 3] r, tensor<u32, [4]> ids")), vec!["ids".into()]),
+        "Tensor.gather/2" => (
+            Some(format!("{sugar}[4, 3] r, tensor<i32, [2]> ids")),
+            vec!["axis 1".into(), "ids".into()],
+        ),
         "Tensor.matmul/1" => (Some(format!("{sugar}[2, 3] r, {sugar}[3, 2] p")), vec!["p".into()]),
         "Tensor.rms_norm/3" => (None, vec!["axis 0".into(), el.clone(), "r".into()]),
         "Tensor.rope/2" => (Some(format!("{sugar}[2, 4, 3] r")), vec!["0".into(), "r".into()]),
@@ -407,6 +411,13 @@ fn integer_id_probe_arguments_use_ids_for_both_gather_signatures() {
     let dtype = &numeric_dtypes()[0];
     assert_eq!(arg_expr(IntrinsicParamKind::TensorIntegerIds, dtype, "r"), "ids");
     assert_eq!(arg_expr(IntrinsicParamKind::TensorIndexIds, dtype, "r"), "ids");
+    let row = INTRINSICS
+        .iter()
+        .find(|row| row_key(row) == "Tensor.gather/2")
+        .unwrap();
+    let source = probe_source(row, &dtypes_for(IntrinsicReceiver::Tensor)[0], false);
+    assert!(source.contains("tensor<i32, [2]> ids"));
+    assert!(source.contains("r.gather(axis 1, ids)"));
 }
 
 fn row_key(row: &crate::intrinsics::MethodIntrinsic) -> String {
@@ -973,6 +984,7 @@ fn every_mir_collection_op_variant_is_reachable_or_permanently_allowed() {
         MirCollectionOp::TensorRope,
         MirCollectionOp::TensorRopeHalf,
         MirCollectionOp::TensorGather,
+        MirCollectionOp::TensorIndexedGather,
         MirCollectionOp::TensorCausalMaskedSoftmax,
         MirCollectionOp::TensorQuantizedMatMul,
         MirCollectionOp::TensorGroupedMatMul,

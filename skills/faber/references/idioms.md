@@ -779,7 +779,7 @@ reminders, not a second EBNF.
 ### Kernel composition mode and manifest-bound graphics stages
 
 - **Mode:** `kernel` heads dispatchable entries and `fn` shared helpers.
-- **Retired mode:** `fragment` on a kernel declaration or legacy kernel annotation is refused with `E0350`.
+- **Retired mode:** `fragment` on a kernel declaration or legacy kernel annotation is refused with `E0350` (`PARSE018:nucleum_fragment_mode_retired`).
 - **Graphics stages:** They are not compiler built-ins and inject no stage names.
   A library declares `@ annotation { target = fn } class Vertex { }`,
   `@ annotation { target = fn } class Fragment { }`, and

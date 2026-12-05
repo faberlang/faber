@@ -553,7 +553,9 @@ fn lower_declared_term(
         &emission.signature,
         context,
         args,
-        false,
+        // Declared terms use the same staged grid lowering as helper terms.
+        // Faulting reads stay in the per-element terms stage and retain its fault record.
+        true,
         TERM_VAR_BASE + coord_count + 1,
     )
     .map_err(|_| refuse("a declared distributed sum term the term lowering does not take"))?;

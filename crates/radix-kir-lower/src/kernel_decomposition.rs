@@ -114,6 +114,14 @@ pub struct KernelSubchain {
     /// of the stored parameter rejects decomposition rather than silently losing the write.
     /// Slicing itself closes each group right after its non-returned output-parameter store,
     /// so one group per stored parameter is the ordinary shape, not the exception.
+    /// Independent whole-tensor parameter stores therefore do not currently fuse: supporting
+    /// them requires multi-destination slicing, synthetic parameters and ABI resources together;
+    /// removing this boundary alone still hits the single-output refusal and is not sufficient.
+    /// `build_subchain_function` retains this parameter; the device-program constructor selects
+    /// `explicit_output_subchain_signature`, which verifies its ABI `source_local`, before
+    /// emitting resources. The elementwise planner also selects one output root. The tests
+    /// `independent_elementwise_output_stores_record_decomposition` and
+    /// `reading_the_output_parameter_fails_closed` pin the group and read barriers.
     pub output_param: Option<MirLocalId>,
 }
 
@@ -507,6 +515,22 @@ pub fn decompose_kernel_function_split(
                     .is_none_or(|op| !is_recipe_op(op))
         })
     };
+    // An `assert` is a control check, not a value prefix. A row recipe keeps a leading guard in
+    // its own group so the prelaunch-companion recognizer can skip it and the literal constants
+    // it precedes (the row epsilon) stay in the row slice.
+    let group_computes_before_row = |current: &[usize]| {
+        current.iter().any(|&at| {
+            let held = &block.statements[at];
+            !is_plain_move(held)
+                && !matches!(
+                    &held.kind,
+                    MirStatementKind::RuntimeCall { call, .. }
+                        if matches!(call.intrinsic, radix_mir::MirIntrinsic::Assert)
+                )
+                && radix_mir::collection_ops::statement_collection_op(held)
+                    .is_none_or(|op| !is_recipe_op(op))
+        })
+    };
     // The recipe op the open group holds, when a split-able one.
     let group_recipe = |current: &[usize]| {
         current.iter().find_map(|&at| {
@@ -732,7 +756,7 @@ pub fn decompose_kernel_function_split(
                 // consumer did not ask for split recipes: keeping it in the group would
                 // drop it from the emitted row kernel and compute the wrong tensor.
                 let row_stages_prefix = is_row_recipe(op)
-                    && group_computes(&current)
+                    && group_computes_before_row(&current)
                     && !row_keeps_mask_prefix(&current, index);
                 // Scatter-add consumes two materialized buffers and its
                 // isolated recipe cannot execute a computed prefix.
@@ -768,7 +792,9 @@ pub fn decompose_kernel_function_split(
                 index += 1;
                 continue;
             }
-            if !is_elementwise_collection_op(op) {
+            if !is_elementwise_collection_op(op)
+                && !crate::device_program_plans::is_device_scalar_sqrt(op)
+            {
                 // Reverse-AD companions retain the primal scalar result as a dead call while
                 // materializing the VJP. Drop that generated-only dead loss; live cross-entropy
                 // calls on ordinary kernels remain unplannable.

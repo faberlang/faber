@@ -920,6 +920,32 @@ exemplars = ["./exemplars/salve-munde.zh-Hans.fab"]
 }
 
 #[test]
+fn translated_list_search_methods_resolve_through_compiler() {
+    for (locale, source) in [
+        (
+            "fr",
+            "principal { soit liste<entier> xs ← [1, 2]\n afficher xs.bissecter(2)\n afficher xs.position(entier v ∴ v ≻ 1) }",
+        ),
+        (
+            "ar",
+            "بداية { ليكن قائمة<عدد> xs ← [1, 2]\n اعرض xs.اقسم_نصفين(2)\n اعرض xs.موضع(عدد v ∴ v ≻ 1) }",
+        ),
+        (
+            "la",
+            "incipit { sit lista<numerus> xs ← [1, 2]\n nota xs.biseca(2)\n nota xs.positio(numerus v ∴ v ≻ 1) }",
+        ),
+    ] {
+        let compiler = crate::Compiler::new(crate::Config::default().with_resolved_locale_pack(installed_pack(locale)));
+        let result = compiler.compile_str("search.fab", source);
+        assert!(
+            !result.diagnostics.iter().any(Diagnostic::is_error),
+            "{locale}: {:?}",
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
 fn await_keyword_is_checked_through_the_compiler() {
     for (locale, source) in [
         ("la", "functio f() fiet → vacuum {}\nincipit fiet { exspecta f() }"),

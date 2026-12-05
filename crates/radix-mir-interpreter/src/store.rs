@@ -180,7 +180,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         // A canonical `Magnus` value (from `inf` or wide/exact intermediate arithmetic):
         // check against the declared width (including wide widths up to 65535 bits),
         // or apply wrap/clamp policy.
-        if let Value::Magnus(big) = value {
+        if let Value::BigInt(big) = value {
             if let Some((lo, hi)) = ranged {
                 return Some(match policy {
                     SlotPolicy::Trapping => Err(self.ranged_store_trap(
@@ -277,7 +277,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         let (value_text, negative) = match value {
             Value::Int(value) => (value.to_string(), *value < 0),
             Value::UInt(value) => (value.to_string(), false),
-            Value::Magnus(value) => (value.to_string(), value.is_negative()),
+            Value::BigInt(value) => (value.to_string(), value.is_negative()),
             _ => return None,
         };
         let policy = match policy {
@@ -290,7 +290,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 site, value_text, negative, policy, width, span,
             )));
         }
-        if let Value::Magnus(big) = value {
+        if let Value::BigInt(big) = value {
             return Some(match policy {
                 SlotPolicy::Trapping => {
                     match big.to_i128().filter(|exact| (low..=high).contains(exact)) {

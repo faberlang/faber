@@ -1854,11 +1854,11 @@ help = "hãy bọc phép chuyển đổi trong ngoặc rồi áp dụng toán t�
 
 [diagnostics.E0389]
 message = "gợi ý chuyển đổi không nằm trong dấu ngoặc góc sau kiểu đích"
-help = "hãy viết gợi ý dưới dạng mệnh đề via sau kiểu đích: `{lista}<b8, {magnitudo} 16> {via} {le}`"
+help = "hãy viết gợi ý dưới dạng mệnh đề {via} sau kiểu đích: `{lista}<b8, {magnitudo} 16> {via} {le}`"
 
 [diagnostics.E0390]
 message = "gợi ý chuyển đổi không phải là đối số kiểu"
-help = "hãy viết gợi ý dưới dạng mệnh đề via sau kiểu đích: `u32 {via} {le}`, `{ascii}<{magnitudo} 8> {via} {hex}`, `{littera} {via} {code}`"
+help = "hãy viết gợi ý dưới dạng mệnh đề {via} sau kiểu đích: `u32 {via} {le}`, `{ascii}<{magnitudo} 8> {via} {hex}`, `{littera} {via} {code}`"
 
 [diagnostics.E0391]
 message = "hãy dùng ⊥ cho giá trị mặc định của phép chuyển đổi"
@@ -5646,8 +5646,8 @@ message = "một bN chỉ chuyển đổi sang kiểu số hoặc kiểu bits c�
 help = "chỉ chuyển đổi bN sang kiểu số nguyên, số thực hoặc kiểu bits có cùng độ rộng, chẳng hạn b8 sang u8 hoặc b32 sang f32"
 
 [diagnostics.E1348]
-message = "phép chuyển đổi bits cùng độ rộng không nhận mệnh đề via"
-help = "hãy bỏ mệnh đề via; phép chuyển đổi bN cùng độ rộng giữ nguyên mẫu bit và không nhận gợi ý"
+message = "phép chuyển đổi bits cùng độ rộng không nhận mệnh đề {via}"
+help = "hãy bỏ mệnh đề {via}; phép chuyển đổi bN cùng độ rộng giữ nguyên mẫu bit và không nhận gợi ý"
 
 [diagnostics.E1349]
 message = "phép chuyển đổi danh sách bits làm thay đổi độ rộng bit cần mệnh đề `{via} {le}` hoặc `{via} {be}`"
@@ -5658,8 +5658,8 @@ message = "phép chuyển đổi sang {bivalens} không thể thất bại nên 
 help = "hãy bỏ nhánh phục hồi; dùng trực tiếp kết quả đúng/sai"
 
 [diagnostics.E1351]
-message = "gợi ý code chỉ chuyển đổi `{littera} ↦ u32 {via} {code}` (đọc mã điểm) và `{numerus} ↦ {littera} {via} {code}` (tạo ký tự)"
-help = "hãy dùng `{littera} ↦ u32 {via} {code}` hoặc `{numerus} ↦ {littera} {via} {code}`; không có code thì số sẽ chuyển đổi thành các chữ số của nó"
+message = "gợi ý {code} chỉ chuyển đổi `{littera} ↦ u32 {via} {code}` (đọc mã điểm) và `{numerus} ↦ {littera} {via} {code}` (tạo ký tự)"
+help = "hãy dùng `{littera} ↦ u32 {via} {code}` hoặc `{numerus} ↦ {littera} {via} {code}`; không có {code} thì số sẽ chuyển đổi thành các chữ số của nó"
 
 [diagnostics.E1352]
 message = "việc chuyển đổi giữa giá trị phức và `{lista}<b8>` yêu cầu thứ tự byte tường minh"
@@ -5690,7 +5690,7 @@ message = "khóa của ánh xạ khi chuyển đổi sang hoặc từ value ph�
 help = "hãy viết ánh xạ với khóa kiểu `{textus}`; phép chuyển đổi không bao giờ phân tích cú pháp khóa, và `@ {json}` trên một lớp sẽ định nghĩa ánh xạ truyền tải"
 
 [diagnostics.E1359]
-message = "`via Bits` đã ngừng hỗ trợ: mẫu bit được giữ trong kiểu đánh dấu bN chứ không chọn bằng gợi ý"
+message = "`{via} Bits` đã ngừng hỗ trợ: mẫu bit được giữ trong kiểu đánh dấu bN chứ không chọn bằng gợi ý"
 help = "hãy viết `x ↦ b32` để đọc số thực dưới dạng mẫu bit của nó (b16, b32 hoặc b64 tùy độ rộng) và `b32 ↦ f32` để tạo lại; mẫu bit giữ trong một số phải đi qua kiểu đánh dấu trước, như `u16 ↦ b16 ↦ f16`"
 
 [diagnostics.E1360]
@@ -8054,6 +8054,10 @@ exemplars = ["./exemplars/salve-munde.vi.fab"]
 # only for the technical names en also keeps (rms_norm, rope, gelu, silu,
 # swizzle).
 [intrinsics]
+scatter = "phân_tán"
+biseca = "chia_đôi"
+positio = "vị_trí"
+dot4 = "dot4"
 finite = "huuhan"
 infinite = "vohan"
 nan = "nan"
@@ -8087,6 +8091,8 @@ immerge = "chìm"
 inversa = "nghịch_đảo"
 # Checked in-place list insertion and exchange (`insere`/`commuta`).
 insere = "chèn"
+# Linear text-list join; the receiver returns one joined `textus`.
+conglutina = "nối"
 inverte = "đảo"
 longitudo = "độ_dài"
 mappata = "ánh_xạ"

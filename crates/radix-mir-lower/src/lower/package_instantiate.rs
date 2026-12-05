@@ -2326,6 +2326,7 @@ impl PackageInstantiate<'_> {
                 let kind = match site.op {
                     MirTensorPolicyOp::RopeLayout => "rope layout",
                     MirTensorPolicyOp::SoftmaxMask => "softmax mask",
+                    MirTensorPolicyOp::AttentionMask => "attention mask",
                 };
                 self.errors.push(MirError::not_yet(
                     span,

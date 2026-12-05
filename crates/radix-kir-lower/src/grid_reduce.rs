@@ -109,7 +109,7 @@
 //!
 //! # Grouped reductions
 //!
-//! A grouped sum or product folds each bucket in a blocked order of its own:
+//! A grouped sum, product or extremum folds each bucket in a blocked order of its own:
 //! see [`build_grouped`] (private; the form is [`GridReduceSpec::group`]).
 //!
 //! # Argmax and argmin
@@ -172,7 +172,7 @@
 //! # Not admitted (refused by name)
 //!
 //! A zero-element source (the dispatcher answers it before launch), grouped
-//! maxima and minima and arg reductions, a grouped reduction
+//! arg reductions, a grouped reduction
 //! whose term captures, and every `d64` form
 //! other than an ungrouped exact sum, maximum or minimum (a product, an arg
 //! extremum, a grouped reduction, and a single-pass sum or extremum).
@@ -180,8 +180,8 @@
 use crate::LowerError;
 use radix_kir::build::expr::{
     add, and, bit_and, bit_or, buffer_at, convert, div, eq, ge, group_x, index, le, lit_f32,
-    lit_f64, lit_int, lit_u32, lit_u64, load, lt, mul, rem, select, shr, sub, thread_x,
-    workgroup_broadcast,
+    lit_f64, lit_int, lit_u32, lit_u64, load, lt, mul, ne, not, or, rem, select, shr, sub,
+    thread_x, workgroup_broadcast,
 };
 use radix_kir::build::{KernelBuilder, ProgramBuilder};
 use radix_kir::fold::{GridStage, HalvingTree, SlotOrder};
@@ -244,7 +244,7 @@ pub struct GridReduceSpec {
     pub term: Option<TermStage>,
     /// Bucket keys: the reduction is grouped, `output` is the tensor of
     /// buckets (row-major over the key axes) and `out_index` is unused. Sum
-    /// and product only; see [`build_grouped`].
+    /// product and float extrema (with infinity for empty buckets); see [`build_grouped`].
     pub group: Option<crate::scan::ScanGroup>,
     /// The source buffer parameter's name.
     pub input: String,
@@ -745,7 +745,7 @@ mod fault_walk_tests;
 
 /// The explicit fault and capture prerequisite for statement fusion. This
 /// alone does not prove that arbitrary expression evaluation is non-faulting.
-fn no_fault_or_tensor_capture(term: &TermStage) -> bool {
+pub(crate) fn no_fault_or_tensor_capture(term: &TermStage) -> bool {
     !contains_fault(&term.block)
         && !term
             .captures
@@ -756,7 +756,7 @@ fn no_fault_or_tensor_capture(term: &TermStage) -> bool {
 // Prove every expression safe independently of the term's result type: a
 // float result can still evaluate a faulting integer intermediate. Unknown
 // expressions and statement forms stay in the element-indexed stage.
-fn safe_statement_term(term: &TermStage) -> bool {
+pub(crate) fn safe_statement_term(term: &TermStage) -> bool {
     use radix_kir::Type;
     use radix_kir::ir::{ArithOp, Constant, UnaryOp};
 
@@ -2024,7 +2024,7 @@ pub(crate) fn build_into_with_tier(
     Ok(())
 }
 
-/// A grouped grid reduction (sum or product): every bucket folds its own
+/// A grouped grid reduction (sum, product or float extremum): every bucket folds its own
 /// elements.
 ///
 /// The element order is cut into `C` chunks of `B` elements, `B` the larger of
@@ -2034,6 +2034,9 @@ pub(crate) fn build_into_with_tier(
 /// chunk's elements, of the terms of the elements whose key is `g`, from the
 /// operation's identity. The order is data, as for a scan; it is not the
 /// ungrouped reduction's 256-partial tree.
+///
+/// Empty extrema return their infinity identity; separate seen flags retain the first
+/// NaN and signed-zero winner instead of folding the identity into nonempty buckets.
 ///
 /// 1. **Init.** Every partial `c * G + g` takes the identity.
 /// 2. **Chunks.** Lane `c` walks its chunk once; each element's key picks the
@@ -2062,9 +2065,29 @@ fn build_grouped(
     let Some(group) = &spec.group else {
         return Err(shape("a grouped reduction with no group"));
     };
-    if !matches!(spec.op, FoldOp::Sum | FoldOp::Product) {
-        return Err(shape("a grouped grid reduction other than sum or product"));
+    #[derive(Clone, Copy)]
+    enum GroupedOp {
+        Sum,
+        Product,
+        Max,
+        Min,
     }
+    let op = match spec.op {
+        FoldOp::Sum => GroupedOp::Sum,
+        FoldOp::Product => GroupedOp::Product,
+        FoldOp::Max => GroupedOp::Max,
+        FoldOp::Min => GroupedOp::Min,
+        FoldOp::ArgMax
+        | FoldOp::ArgMin
+        | FoldOp::All
+        | FoldOp::Any
+        | FoldOp::Count
+        | FoldOp::Mean => {
+            return Err(shape(
+                "a grouped grid reduction other than sum, product or extrema",
+            ));
+        }
+    };
     if spec.combine != GridCombine::TwoStage {
         return Err(shape("a single-pass grouped grid reduction"));
     }
@@ -2075,6 +2098,13 @@ fn build_grouped(
     let compute = fold_type(value_ty).ok_or(shape(
         "a grid reduction over elements that are not floats or integers",
     ))?;
+    let extremum = matches!(spec.op, FoldOp::Max | FoldOp::Min);
+    if extremum && spec.term.is_some() {
+        return Err(shape("a grouped grid extremum with a computed term"));
+    }
+    if extremum && !compute.is_float() {
+        return Err(shape("a grouped grid extremum over non-float values"));
+    }
     let Some(rank) = group.axes.first().map(|axis| axis.coords.len()) else {
         return Err(shape("a grouped reduction with no key"));
     };
@@ -2098,14 +2128,35 @@ fn build_grouped(
         .filter(|count| *count > 0)
         .ok_or(shape("a group domain with no buckets or too many"))?;
     let lanes = u64::from(GRID_LANES);
-    let combine = |a: Expr, b: Expr| {
-        if spec.op == FoldOp::Sum {
-            add(a, b)
-        } else {
-            mul(a, b)
+    let combine = |a: Expr, b: Expr| match op {
+        GroupedOp::Sum => add(a, b),
+        GroupedOp::Product => mul(a, b),
+        GroupedOp::Max | GroupedOp::Min => {
+            let better = if matches!(op, GroupedOp::Max) {
+                lt(a.clone(), b.clone())
+            } else {
+                lt(b.clone(), a.clone())
+            };
+            let b_nan = ne(b.clone(), b.clone());
+            let a_nan = ne(a.clone(), a.clone());
+            select(and(not(b_nan), or(a_nan, better)), b, a)
         }
     };
-    let identity = || identity(spec.op, compute).expect("sum and product have an identity");
+    let initial = if extremum {
+        let value = if matches!(op, GroupedOp::Max) {
+            f64::NEG_INFINITY
+        } else {
+            f64::INFINITY
+        };
+        if compute == ScalarType::F32 {
+            lit_f32(value as f32)
+        } else {
+            lit_f64(value)
+        }
+    } else {
+        identity(spec.op, compute).ok_or(shape("a grouped grid reduction without an identity"))?
+    };
+    let identity = || initial.clone();
     let count = spec.count.clone();
     let block = Size::Max(
         Box::new(Size::lit(BLOCK)),
@@ -2131,6 +2182,15 @@ fn build_grouped(
     let mut program = ProgramBuilder::new(&spec.name, target, tier);
     program.determinism(spec.determinism);
     let partials = program.scratch("partials", compute, slots.clone(), ScratchInit::Undefined);
+    // An empty partial must not replace a NaN or a signed-zero winner.
+    let seen = extremum.then(|| {
+        program.scratch(
+            "seen",
+            ScalarType::U32,
+            slots.clone(),
+            ScratchInit::Undefined,
+        )
+    });
 
     // Stage 1: every partial takes the identity.
     let mut kernel = KernelBuilder::new(&format!("{}.init", spec.name));
@@ -2140,6 +2200,9 @@ fn build_grouped(
     let lane = lane_id(&mut kernel);
     kernel.if_then(lt(lane.clone(), slot_count), |kernel| {
         kernel.store(partials.at(lane.clone()), identity());
+        if let Some(seen) = &seen {
+            kernel.store(seen.at(lane.clone()), lit_u32(0));
+        }
     });
     program.stage(
         kernel.finish(),
@@ -2200,7 +2263,18 @@ fn build_grouped(
                 }
             };
             let slot = kernel.bind(add(lane_base.clone(), bucket));
-            let total = combine(partials.load(slot.clone()), value);
+            let total = if let Some(seen) = &seen {
+                let was_seen = ne(seen.load(slot.clone()), lit_u32(0));
+                let total = kernel.bind(select(
+                    was_seen,
+                    combine(partials.load(slot.clone()), value.clone()),
+                    value,
+                ));
+                kernel.store(seen.at(slot.clone()), lit_u32(1));
+                total
+            } else {
+                combine(partials.load(slot.clone()), value)
+            };
             kernel.store(partials.at(slot), total);
         });
     });
@@ -2222,12 +2296,30 @@ fn build_grouped(
     let lane = lane_id(&mut kernel);
     kernel.if_then(lt(lane.clone(), lit_u64(groups)), |kernel| {
         let acc = kernel.var(compute, identity());
+        let has_value = seen
+            .as_ref()
+            .map(|_| kernel.var(ScalarType::U32, lit_u32(0)));
         kernel.for_range(lit_u32(0), chunk_count, Size::lit(1), |kernel, c| {
             let slot = kernel.bind(add(
                 mul(convert(c, ScalarType::U64), lit_u64(groups)),
                 lane.clone(),
             ));
-            kernel.assign(acc, combine(acc.get(), partials.load(slot)));
+            if let (Some(seen), Some(has_value)) = (&seen, has_value) {
+                kernel.if_then(ne(seen.load(slot.clone()), lit_u32(0)), |kernel| {
+                    let value = partials.load(slot);
+                    kernel.assign(
+                        acc,
+                        select(
+                            ne(has_value.get(), lit_u32(0)),
+                            combine(acc.get(), value.clone()),
+                            value,
+                        ),
+                    );
+                    kernel.assign(has_value, lit_u32(1));
+                });
+            } else {
+                kernel.assign(acc, combine(acc.get(), partials.load(slot)));
+            }
         });
         if compute.is_float() {
             kernel.store(

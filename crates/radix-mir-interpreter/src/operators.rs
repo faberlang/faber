@@ -241,7 +241,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         let as_magnus = |value: &Value| match value {
             Value::Int(v) => Some(handroll::Magnus::from_i64(*v)),
             Value::UInt(v) => Some(handroll::Magnus::from_u64(*v)),
-            Value::Magnus(big) => Some((**big).clone()),
+            Value::BigInt(big) => Some((**big).clone()),
             _ => None,
         };
         let ordering =
@@ -283,7 +283,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                             exact_int::cmp_scaled_float(scaled, decimal::pow10(scale)?, *f)
                         }
                         // Do not round an arbitrary-precision integer through a float for comparison.
-                        Value::Magnus(big) => Some(
+                        Value::BigInt(big) => Some(
                             inf::cmp_magnus_scaled(big, scaled, decimal::pow10(scale)?).reverse(),
                         ),
                         other => Some(decimal::compare((scaled, scale), (as_i128(other)?, 0))),
@@ -293,7 +293,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                             exact_int::cmp_scaled_float(scaled, decimal::pow10(scale)?, *f)
                                 .map(std::cmp::Ordering::reverse)
                         }
-                        Value::Magnus(big) => {
+                        Value::BigInt(big) => {
                             Some(inf::cmp_magnus_scaled(big, scaled, decimal::pow10(scale)?))
                         }
                         other => Some(decimal::compare((as_i128(other)?, 0), (scaled, scale))),

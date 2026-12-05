@@ -180,7 +180,27 @@ impl super::FaberCodegen<'_> {
             }
             return;
         }
-        writer.write(" ← ");
+        let mut authored = value;
+        loop {
+            match &authored.kind {
+                HirExpressionKind::Conversion {
+                    implicit: Some(_),
+                    source,
+                    ..
+                } => authored = source,
+                HirExpressionKind::Widen { operand, .. } => authored = operand,
+                _ => break,
+            }
+        }
+        if self
+            .presentation
+            .expr_surface
+            .has_flag(authored.id, ExprWitnessFlags::FIELD_EQUALS)
+        {
+            writer.write(" = ");
+        } else {
+            writer.write(" ← ");
+        }
         self.write_expr(value, names, surface, writer);
     }
 

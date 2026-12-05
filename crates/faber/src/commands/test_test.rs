@@ -571,7 +571,7 @@ fn a_failed_case_reports_its_message_and_keeps_the_output_it_printed() {
 #[test]
 fn an_overrunning_case_is_killed_and_fails_without_ending_the_run() {
     let report = run_english(
-        "test \"spins\" timeout 1 {\n    mut int i ← 0\n    for ∞ until false { i ← i + 1 }\n}\n\ntest \"after\" {\n    assert 1 ≡ 1\n}\n",
+        "test \"spins\" timeout 1 {\n    mut int i ← 0\n    for ∞ while true { i ← i + 1 }\n}\n\ntest \"after\" {\n    assert 1 ≡ 1\n}\n",
         &super::TestRunOptions::default(),
     );
     assert_eq!(report.failed(), 1, "{report:?}");
@@ -605,4 +605,193 @@ fn a_call_the_jit_does_not_serve_blocks_only_the_case_that_reaches_it() {
         matches!(&blocked.outcome, proba::CaseOutcome::Blocked { reason } if reason.contains("random")),
         "{blocked:?}"
     );
+}
+
+fn standalone_temp_dir(label: &str) -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix(&format!("faber-{label}-"))
+        .tempdir()
+        .expect("create temp dir")
+}
+
+/// Write a two-hop local import chain beside a standalone entry.
+fn write_standalone_chain(dir: &std::path::Path) {
+    fs::write(
+        dir.join("inner.fab"),
+        "@ public\nfn seven() → int {\n    return 7\n}\n",
+    )
+    .expect("inner.fab");
+    fs::write(
+        dir.join("helper.fab"),
+        "import from \"./inner\" inner\n\n@ public\nfn seven() → int {\n    return inner.seven()\n}\n",
+    )
+    .expect("helper.fab");
+}
+
+#[cfg(unix)]
+fn write_unrelated_broken_symlink(dir: &std::path::Path) {
+    fs::create_dir_all(dir.join("unrelated")).expect("unrelated dir");
+    std::os::unix::fs::symlink(
+        dir.join("unrelated/missing-target"),
+        dir.join("unrelated/broken"),
+    )
+    .expect("broken symlink");
+}
+
+/// Drive the `faber test` package runner, not compiler analysis alone.
+fn run_standalone_package(input: &std::path::Path) -> proba::ProbaReport {
+    let (report, unmatched, _) = super::run_package_with_options(
+        &Config::default(),
+        input,
+        &super::TestRunOptions::default(),
+        None,
+        false,
+        false,
+    )
+    .unwrap_or_else(|failure| {
+        panic!(
+            "standalone package run failed for {}: {failure}",
+            input.display()
+        )
+    });
+    assert!(
+        !unmatched,
+        "standalone run must not be an unmatched include"
+    );
+    report
+}
+
+#[cfg(unix)]
+#[test]
+fn standalone_fab_test_runs_through_the_package_runner_despite_broken_symlink() {
+    let dir = standalone_temp_dir("standalone-runner-fab");
+    write_standalone_chain(dir.path());
+    write_unrelated_broken_symlink(dir.path());
+    let input = dir.path().join("hello.fab");
+    fs::write(
+        &input,
+        r#"+++ toml
+locale = "en"
+
++++ faber
+import from "./helper" helper
+
+@ public
+fn value() → int {
+    return helper.seven()
+}
+
++++ faber test
+test "standalone fab imports transitively" {
+    assert value() ≡ 7
+}
+"#,
+    )
+    .expect("hello.fab");
+
+    let report = run_standalone_package(&input);
+    assert_eq!(report.passed(), 1, "{report:?}");
+    assert_eq!(report.failed(), 0, "{report:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn standalone_shebang_script_runs_through_the_package_runner_despite_broken_symlink() {
+    let dir = standalone_temp_dir("standalone-runner-script");
+    write_standalone_chain(dir.path());
+    write_unrelated_broken_symlink(dir.path());
+    let input = dir.path().join("flow");
+    fs::write(
+        &input,
+        r#"#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+import from "./helper" helper
+
+@ public
+fn value() → int {
+    return helper.seven()
+}
+
++++ faber test
+test "standalone shebang script imports transitively" {
+    assert value() ≡ 7
+}
+"#,
+    )
+    .expect("flow");
+
+    let report = run_standalone_package(&input);
+    assert_eq!(report.passed(), 1, "{report:?}");
+    assert_eq!(report.failed(), 0, "{report:?}");
+}
+
+/// Restore a path's permissions when dropped so temporary-directory cleanup can proceed.
+#[cfg(unix)]
+struct RestorePermissions {
+    path: PathBuf,
+    permissions: fs::Permissions,
+}
+
+#[cfg(unix)]
+impl Drop for RestorePermissions {
+    fn drop(&mut self) {
+        let _ = fs::set_permissions(&self.path, self.permissions.clone());
+    }
+}
+
+/// Deny read on `path` only when the process actually loses access; otherwise return `None`.
+#[cfg(unix)]
+fn deny_directory_read(path: &std::path::Path) -> Option<RestorePermissions> {
+    use std::os::unix::fs::PermissionsExt;
+    let original = fs::metadata(path).ok()?.permissions();
+    let mut denied = original.clone();
+    denied.set_mode(0o000);
+    fs::set_permissions(path, denied).ok()?;
+    if fs::read_dir(path).is_ok() {
+        let _ = fs::set_permissions(path, original);
+        return None;
+    }
+    Some(RestorePermissions {
+        path: path.to_path_buf(),
+        permissions: original,
+    })
+}
+
+#[cfg(unix)]
+#[test]
+fn standalone_fab_test_runs_despite_unreadable_unrelated_directory() {
+    let dir = standalone_temp_dir("standalone-runner-unreadable");
+    write_standalone_chain(dir.path());
+    let blocked = dir.path().join("unrelated/blocked");
+    fs::create_dir_all(&blocked).expect("blocked dir");
+    let Some(guard) = deny_directory_read(&blocked) else {
+        eprintln!("skipping: this process can still read a 0o000 directory");
+        return;
+    };
+    let input = dir.path().join("hello.fab");
+    fs::write(
+        &input,
+        r#"+++ toml
+locale = "en"
+
++++ faber
+@ public
+fn value() → int {
+    return 1
+}
+
++++ faber test
+test "standalone fab ignores unreadable sibling" {
+    assert value() ≡ 1
+}
+"#,
+    )
+    .expect("hello.fab");
+
+    let report = run_standalone_package(&input);
+    assert_eq!(report.passed(), 1, "{report:?}");
+    drop(guard);
 }

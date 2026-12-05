@@ -74,10 +74,10 @@ incipit {
 fn mir_provider_kernel_discriminator_round_trips_module() {
     for module in [
         KernelModule::Solum,
-        KernelModule::Processus,
-        KernelModule::Aleator,
+        KernelModule::Process,
+        KernelModule::Random,
         KernelModule::Json,
-        KernelModule::Consolum,
+        KernelModule::Console,
         KernelModule::Toml,
     ] {
         let provider =

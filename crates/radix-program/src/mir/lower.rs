@@ -1808,7 +1808,7 @@ fn rewrite_tensor_edge_type_identity(
         | MirTensorEdgeTypeIdentity::Tensor(inner, _)
         | MirTensorEdgeTypeIdentity::Vector(inner, _)
         | MirTensorEdgeTypeIdentity::Matrix(inner, _)
-        | MirTensorEdgeTypeIdentity::Sparsa(inner, _) => {
+        | MirTensorEdgeTypeIdentity::Sparse(inner, _) => {
             rewrite_tensor_edge_type_identity(inner, rewrites);
         }
         MirTensorEdgeTypeIdentity::Tuple(items)
@@ -1829,7 +1829,7 @@ fn rewrite_tensor_edge_type_identity(
         | MirTensorEdgeTypeIdentity::ModularWord(_)
         | MirTensorEdgeTypeIdentity::SaturatingWord(_)
         | MirTensorEdgeTypeIdentity::PolicyFloat(_, _)
-        | MirTensorEdgeTypeIdentity::SizedInstans(_) => {}
+        | MirTensorEdgeTypeIdentity::SizedInstant(_) => {}
     }
 }
 

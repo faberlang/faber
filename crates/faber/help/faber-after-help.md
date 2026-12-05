@@ -103,13 +103,24 @@ Common flows:
     faber explain ≡
     faber explain --json fn
 
-  Run single files, packages, archives, or interpreter REPL:
+  Run single files, packages, or archives:
     faber run corpus/reference/keyword/incipit/salve-munde.fab
     faber run path/to/pkg           # package directory or faber.toml
-    faber run --device interpreter app.zip  # source archive (requires interpreter-enabled build)
+    faber run --device interpreter app.zip  # source archive (source builds only, see below)
     faber run corpus/reference/existing-home/argumenta/argumenta-raw.fab -- alpha beta
+
+  Snippet runner on the Cranelift JIT (official release binaries):
+    fsh -c 'print "hi"'            # statements wrapped in the locale entry block
+    fsh -e 'main { print 42 }'      # complete program, run verbatim
+
+  Interpreter one-liners and REPL (source builds only):
     faber --device interpreter -c 'main { print 1 }'
     faber repl --device interpreter
+
+    `--device interpreter`, `-c` and `faber repl` need a source build with cargo
+    feature `interpreter`. Official release binaries omit that runner: these
+    commands stop with "this faber build has no interpreter" (exit 69,
+    `ENGINE001`). Use `fsh -c` / `fsh -e` above for snippets on a release binary.
 
   Format and convert complete Faber source units:
     faber format path/to/file.fab           # report drift, writes nothing; exit 1

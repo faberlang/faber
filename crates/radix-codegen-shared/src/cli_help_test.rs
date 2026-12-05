@@ -8,11 +8,7 @@ fn option(binding: &str, short: Option<&str>, long: Option<&str>, flag: bool) ->
     CliOption {
         binding: binding.to_owned(),
         binding_symbol: Symbol(0),
-        ty: if flag {
-            CliType::Bivalens
-        } else {
-            CliType::Textus
-        },
+        ty: if flag { CliType::Bool } else { CliType::Text },
         short: short.map(str::to_owned),
         long: long.map(str::to_owned),
         description: Some(format!("{binding} with {{braces}} and \"quotes\"")),

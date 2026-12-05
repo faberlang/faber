@@ -1436,9 +1436,6 @@ struct KernelBuilder<'a> {
     /// Nonempty parameter-input leaf endpoints expected to resolve, keyed by the folded
     /// program's parameter local and leaf.
     expected_param_leaves: BTreeSet<(MirFunctionId, MirLocalId, TrainingLeafPath)>,
-    /// Nonempty update-output leaf endpoints expected to resolve, keyed like the parameter
-    /// inputs they alias.
-    expected_update_leaves: BTreeSet<(MirFunctionId, MirLocalId, TrainingLeafPath)>,
     /// Nonempty persistent-buffer leaf endpoints expected to resolve during emission.
     expected_persistent_leaves: BTreeSet<(MirFunctionId, MirLocalId, TrainingLeafPath)>,
     /// Gradient-leaf endpoints an emitted consumer input actually matched, with its
@@ -1516,7 +1513,6 @@ impl<'a> KernelBuilder<'a> {
         // field resource, or the build refuses it by name after emission.
         let mut expected_gradient_leaves = BTreeSet::new();
         let mut expected_param_leaves = BTreeSet::new();
-        let mut expected_update_leaves = BTreeSet::new();
         let mut expected_persistent_leaves = BTreeSet::new();
         if let Some(training) = training {
             for link in &training.gradients {
@@ -1544,11 +1540,6 @@ impl<'a> KernelBuilder<'a> {
                     })
                 {
                     expected_param_leaves.insert((
-                        param.step_function,
-                        local,
-                        param.leaf_path.clone(),
-                    ));
-                    expected_update_leaves.insert((
                         param.step_function,
                         local,
                         param.leaf_path.clone(),
@@ -1585,7 +1576,6 @@ impl<'a> KernelBuilder<'a> {
             gradient_buffers: BTreeMap::new(),
             expected_gradient_leaves,
             expected_param_leaves,
-            expected_update_leaves,
             expected_persistent_leaves,
             resolved_gradient_leaves: BTreeSet::new(),
             resolved_param_leaves: BTreeSet::new(),
@@ -3667,6 +3657,10 @@ fn semantic_facts(
 
     // Persistent trainable-parameter state: the step's write feeds the NEXT
     // step's read — excluded from this step's dependency graph.
+    // A launch can bind the same buffer in multiple resource slots. The registry
+    // preserves those occurrences, but the semantic graph has one edge per
+    // producer/consumer/buffer/version, regardless of the number of slots.
+    let mut seen = std::collections::HashSet::new();
     let dependencies: Vec<DependencyEdge> = program
         .buffer_registry()
         .data_flow_pairs()
@@ -3674,6 +3668,7 @@ fn semantic_facts(
         .filter(|pair| !param_buffer_ids.contains(&pair.buffer))
         .filter(|pair| !is_loop_carried_edge(program, wiring, pair))
         .filter(|pair| !write_follows_initial_read(program, wiring, pair))
+        .filter(|pair| seen.insert(*pair))
         .map(|pair| DependencyEdge {
             producer: pair.producer,
             consumer: pair.consumer,

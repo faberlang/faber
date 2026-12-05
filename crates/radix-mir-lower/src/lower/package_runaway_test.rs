@@ -383,7 +383,7 @@ fn synthetic_helper_tensor_policy_resolves_from_parent_bindings() {
             tensor_policy_templates: vec![],
             tensor_policy_helper_templates: vec![MirTensorPolicyHelperTemplate {
                 helper: helper_id,
-                destination,
+                destination: crate::lower::MirTensorPolicyDestination::Temp(destination),
                 policy_param: layout,
                 op: policy_op,
             }],

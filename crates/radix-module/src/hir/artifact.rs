@@ -37,7 +37,7 @@ use radix_hir_fhir::{
     CaptureFactWire, CaptureModeWire, CliProgramWire, FunctionFactTableWire, FunctionFactWire, GpuBuiltinWire,
     HirArtifactError, RadixLaneWire, ResolvedUseKeyWire, ResolvedUseKindWire, ResolvedUseWire,
 };
-use radix_lexer::Interner;
+#[cfg(test)]
 use radix_types::TypeTable;
 use std::collections::BTreeMap;
 
@@ -63,94 +63,6 @@ fn map_gpu_builtin(wire: GpuBuiltinWire) -> radix_types::MirKernelBuiltin {
         GpuBuiltinWire::WorkgroupSizeX => radix_types::MirKernelBuiltin::WorkgroupSizeX,
         GpuBuiltinWire::WorkgroupSizeY => radix_types::MirKernelBuiltin::WorkgroupSizeY,
         GpuBuiltinWire::WorkgroupSizeZ => radix_types::MirKernelBuiltin::WorkgroupSizeZ,
-    }
-}
-
-/// Retain builtin, custom-provider, and deferred policies as distinct carried decisions.
-fn map_tensor_edge_policy(wire: radix_hir_fhir::ResolvedTensorEdgePolicyWire) -> radix_hir::ResolvedTensorEdgePolicy {
-    match wire {
-        radix_hir_fhir::ResolvedTensorEdgePolicyWire::Builtin(policy) => {
-            radix_hir::ResolvedTensorEdgePolicy::Builtin(policy)
-        }
-        radix_hir_fhir::ResolvedTensorEdgePolicyWire::Custom { policy_def, remap, transform } => {
-            radix_hir::ResolvedTensorEdgePolicy::Custom { policy_def, remap, transform }
-        }
-        radix_hir_fhir::ResolvedTensorEdgePolicyWire::Deferred { policy_type } => {
-            radix_hir::ResolvedTensorEdgePolicy::Deferred { policy_type }
-        }
-    }
-}
-
-/// Keep shape and shift-expression identities in the artifact's original namespaces.
-fn map_tensor_shift_context(wire: radix_hir_fhir::TensorShiftContextWire) -> radix_hir::TensorShiftContext {
-    radix_hir::TensorShiftContext { source_shape: wire.source_shape, shift_expression: wire.shift_expression }
-}
-
-/// Rebuild policy lookups and provider requirements without rerunning policy selection.
-/// The codec must already have validated referenced expressions, bindings, and types.
-fn map_tensor_edge_policy_table(wire: radix_hir_fhir::TensorEdgePolicyTableWire) -> radix_hir::TensorEdgePolicyTable {
-    radix_hir::TensorEdgePolicyTable {
-        calls: wire
-            .calls
-            .into_iter()
-            .map(|row| (row.call, map_tensor_edge_policy(row.policy)))
-            .collect(),
-        shifted_expressions: wire.shifted_expressions.into_iter().collect(),
-        shifted_view_expressions: wire
-            .shifted_view_expressions
-            .into_iter()
-            .map(|(id, context)| (id, map_tensor_shift_context(context)))
-            .collect(),
-        shifted_bindings: wire.shifted_bindings.into_iter().collect(),
-        shifted_view_bindings: wire
-            .shifted_view_bindings
-            .into_iter()
-            .map(|(id, context)| (id, map_tensor_shift_context(context)))
-            .collect(),
-        limes_contexts: wire
-            .limes_contexts
-            .into_iter()
-            .map(|(id, context)| (id, map_tensor_shift_context(context)))
-            .collect(),
-        function_requirements: wire
-            .function_requirements
-            .into_iter()
-            .map(|row| {
-                (
-                    row.function,
-                    row.requirements
-                        .into_iter()
-                        .map(|requirement| radix_hir::TensorEdgePolicyRequirement {
-                            policy_type: requirement.policy_type,
-                            element_type: requirement.element_type,
-                            rank: requirement.rank,
-                        })
-                        .collect(),
-                )
-            })
-            .collect(),
-        provider_impls: wire
-            .provider_impls
-            .into_iter()
-            .map(|provider| radix_hir::TensorEdgePolicyProviderImpl {
-                policy_type: provider.policy_type,
-                element_type: provider.element_type,
-                rank: provider.rank,
-                policy: map_tensor_edge_policy(provider.policy),
-            })
-            .collect(),
-        ordo_order: radix_hir::OrdoOrderTable {
-            comparisons: wire
-                .ordo_order
-                .into_iter()
-                .map(|row| (row.lhs, row.rows))
-                .collect(),
-        },
-        word_routes: wire
-            .word_routes
-            .into_iter()
-            .map(|row| (row.site, row.route))
-            .collect(),
     }
 }
 
@@ -445,27 +357,17 @@ pub fn load_fhir_sexp(text: &str) -> Result<AnalyzedModule, HirArtifactError> {
 /// Returns `HirArtifactError::MalformedSnapshot` if a unit or provider type snapshot cannot be
 /// rebuilt. Other integrity failures must have been caught by the caller's decode step.
 pub(crate) fn reconstruct_unit(artifact: radix_hir_fhir::HirArtifact) -> Result<AnalyzedModule, HirArtifactError> {
-    // Rebuild caches before installing the binder's generic call vectors. Specialization needs
-    // the original explicit/inferred/defaulted choices, not inference rerun against loaded HIR.
-    let mut types = TypeTable::from_snapshot(artifact.types)
-        .map_err(|msg| HirArtifactError::MalformedSnapshot { kind: "types", detail: msg })?;
-    types.resolved_generic_calls = artifact.resolved_generic_calls;
-    types.ordering_contract = artifact.contract_roles.ordering;
-    types.ordering_contract_bindings = artifact
-        .contract_roles
-        .ordering_bindings
-        .into_iter()
-        .collect();
-    types.closing_contract = artifact.contract_roles.closing;
-    types.sinking_contract = artifact.contract_roles.sinking;
-    types.sinking_contract_bindings = artifact
-        .contract_roles
-        .sinking_bindings
-        .into_iter()
-        .collect();
-
-    // Preserve order: a symbol is an index into this exact string table, not a textual lookup key.
-    let interner = Interner::from_string_table(artifact.interner);
+    let radix_hir_fhir::loaded::LoadedUnit {
+        artifact,
+        types,
+        interner,
+        tensor_edge_policies,
+        provider_units,
+        shape_obligations,
+        failable_facts: _,
+        cli_program: _,
+        display_tokens: _,
+    } = radix_hir_fhir::loaded::reconstruct(artifact)?;
 
     // The emission-facing import snapshot omits ordinary definitions, scopes, and builtin
     // registrations. Do not resume source resolution against the resulting reset counters.
@@ -515,8 +417,7 @@ pub(crate) fn reconstruct_unit(artifact: radix_hir_fhir::HirArtifact) -> Result<
     // posture, not a fresh device-eligibility or numeric-requirement analysis.
     let kernel_tiers = crate::semantic::passes::kernel_requirements::declared_kernel_tiers(&artifact.hir, &interner);
 
-    let provider_units = provider_units_live(artifact.provider_units)?;
-    let tensor_edge_policies = map_tensor_edge_policy_table(artifact.tensor_edge_policies);
+    let provider_units = provider_units_live(provider_units);
 
     let mut unit = AnalyzedModule::from_loaded_with_presentation(
         analysis_stamp,
@@ -544,7 +445,7 @@ pub(crate) fn reconstruct_unit(artifact: radix_hir_fhir::HirArtifact) -> Result<
     unit.provider_units = provider_units;
     unit.discard_binding_exprs = artifact.discard_binding_exprs;
     unit.deprecations = artifact.deprecations;
-    unit.shape_obligations = map_shape_obligations(artifact.shape_obligations);
+    unit.shape_obligations = shape_obligations;
     unit.kernel_requirements = map_kernel_requirements(artifact.kernel_requirements);
     unit.kernel_requirements.apply_tiers(&kernel_tiers);
     #[cfg(feature = "mir-core")]
@@ -732,71 +633,6 @@ fn map_kernel_requirement_failure(
     }
 }
 
-/// Rebuild call, function, store, and size-binding lookups together with proven index sites.
-/// Shape relations remain runtime obligations, not proofs of equality; only `proven_indexes`
-/// carries the producer's bounds proofs. No relation is discharged and no bounds proof is
-/// recomputed during loading. The consumer must retain the matching HIR and index arena.
-fn map_shape_obligations(wire: radix_hir_fhir::ShapeObligationTableWire) -> crate::semantic::ShapeObligationTable {
-    let map_relations = |relations: Vec<radix_hir_fhir::ShapeRelationWire>| {
-        relations
-            .into_iter()
-            .map(|relation| crate::semantic::ShapeRelation {
-                left: relation.left,
-                right: relation.right,
-                span: relation.span,
-                boundary: match relation.boundary {
-                    radix_hir_fhir::ShapeRelationBoundaryWire::Call => crate::semantic::ShapeRelationBoundary::Call,
-                    radix_hir_fhir::ShapeRelationBoundaryWire::FunctionEntry => {
-                        crate::semantic::ShapeRelationBoundary::FunctionEntry
-                    }
-                    radix_hir_fhir::ShapeRelationBoundaryWire::FunctionReturn => {
-                        crate::semantic::ShapeRelationBoundary::FunctionReturn
-                    }
-                    radix_hir_fhir::ShapeRelationBoundaryWire::Store => crate::semantic::ShapeRelationBoundary::Store,
-                },
-            })
-            .collect()
-    };
-    let map_bindings = |bindings: Vec<radix_hir_fhir::RuntimeSizeBindingWire>| {
-        bindings
-            .into_iter()
-            .map(|binding| crate::semantic::RuntimeSizeBinding {
-                parameter: binding.parameter,
-                witness: binding.witness,
-                span: binding.span,
-            })
-            .collect()
-    };
-    crate::semantic::ShapeObligationTable {
-        calls: wire
-            .calls
-            .into_iter()
-            .map(|entry| (entry.call, map_relations(entry.relations)))
-            .collect(),
-        call_size_bindings: wire
-            .call_size_bindings
-            .into_iter()
-            .map(|entry| (entry.call, map_bindings(entry.bindings)))
-            .collect(),
-        functions: wire
-            .functions
-            .into_iter()
-            .map(|entry| (entry.function, map_relations(entry.relations)))
-            .collect(),
-        stores: wire
-            .stores
-            .into_iter()
-            .map(|entry| (entry.initializer, map_relations(entry.relations)))
-            .collect(),
-        function_size_bindings: wire
-            .function_size_bindings
-            .into_iter()
-            .map(|entry| (entry.function, map_bindings(entry.bindings)))
-            .collect(),
-        proven_indexes: wire.proven_indexes.into_iter().collect(),
-    }
-}
-
 /// Rebuild nested provider analyses in fresh `Arc<Mutex<_>>` containers without source access.
 ///
 /// Failed carriage entries keep their messages rather than becoming missing imports. Unit entries
@@ -807,35 +643,41 @@ fn map_shape_obligations(wire: radix_hir_fhir::ShapeObligationTableWire) -> crat
 /// IDs refer to its own reconstructed arenas, not the importing unit's. This restores a tree of
 /// carried snapshots rather than interning shared provider analyses across equal import paths.
 fn provider_units_live(
-    wire: BTreeMap<String, radix_hir_fhir::ProviderCarriageEntryWire>,
-) -> Result<crate::driver::ProviderUnitView, HirArtifactError> {
+    wire: BTreeMap<String, radix_hir_fhir::loaded::LoadedProviderEntry>,
+) -> crate::driver::ProviderUnitView {
     use crate::driver::{CarriedProviderUnit, ProviderUnit};
+    use radix_hir_fhir::loaded::LoadedProviderEntry;
 
-    let mut units = BTreeMap::new();
-    for (import_path, entry) in wire {
-        let carried = match entry {
-            radix_hir_fhir::ProviderCarriageEntryWire::Failed { message } => CarriedProviderUnit::Failed { message },
-            radix_hir_fhir::ProviderCarriageEntryWire::Unit(fragment) => {
-                let fragment = *fragment;
-                let mut types = TypeTable::from_snapshot(fragment.types)
-                    .map_err(|msg| HirArtifactError::MalformedSnapshot { kind: "types", detail: msg })?;
-                types.resolved_generic_calls = fragment.resolved_generic_calls;
-                let nested = provider_units_live(fragment.nested)?;
-                CarriedProviderUnit::Unit(std::sync::Arc::new(std::sync::Mutex::new(ProviderUnit {
-                    hir: fragment.hir,
-                    types,
-                    interner: Interner::from_string_table(fragment.interner),
-                    resolver: Resolver::from_snapshot(fragment.resolver),
-                    tensor_edge_policies: map_tensor_edge_policy_table(fragment.tensor_edge_policies),
-                    shape_obligations: map_shape_obligations(fragment.shape_obligations),
-                    diagnostics: Vec::new(),
-                    nested,
-                })))
-            }
-        };
-        units.insert(import_path, carried);
-    }
-    Ok(crate::driver::ProviderUnitView { units })
+    let units = wire
+        .into_iter()
+        .map(|(import_path, entry)| {
+            let carried = match entry {
+                LoadedProviderEntry::Failed { message } => CarriedProviderUnit::Failed { message },
+                LoadedProviderEntry::Unit(unit) => {
+                    let radix_hir_fhir::loaded::LoadedProvider {
+                        artifact,
+                        types,
+                        interner,
+                        tensor_edge_policies,
+                        shape_obligations,
+                        nested,
+                    } = *unit;
+                    CarriedProviderUnit::Unit(std::sync::Arc::new(std::sync::Mutex::new(ProviderUnit {
+                        hir: artifact.hir,
+                        types,
+                        interner,
+                        resolver: Resolver::from_snapshot(artifact.resolver),
+                        tensor_edge_policies,
+                        shape_obligations,
+                        diagnostics: Vec::new(),
+                        nested: provider_units_live(nested),
+                    })))
+                }
+            };
+            (import_path, carried)
+        })
+        .collect();
+    crate::driver::ProviderUnitView { units }
 }
 
 /// Restore the original typed-body eligibility report without rerunning its checker.

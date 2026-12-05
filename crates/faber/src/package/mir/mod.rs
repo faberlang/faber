@@ -1530,6 +1530,20 @@ pub(crate) fn session_dispatcher(
         partition_count,
         ..
     } = admitted;
+    let stream_enabled = stream_chunk_bytes.is_some();
+    // A streamed launch cuts one lane range into chunks, so its class must state
+    // the lane window even when the session has a single partition. The plain
+    // image lowers lane grids without that window, which leaves the call on the
+    // ordinary path with `lane_range_absent`.
+    let backend = match backend {
+        super::device::DeviceImageBackend::Metal if stream_enabled => {
+            super::device::DeviceImageBackend::MetalSpanned
+        }
+        super::device::DeviceImageBackend::Cuda if stream_enabled => {
+            super::device::DeviceImageBackend::CudaSpanned
+        }
+        backend => backend,
+    };
     let image_start = Instant::now();
     let cuda = matches!(
         backend,
@@ -1715,6 +1729,8 @@ on the CPU device",
                         radix_kir::Determinism::Bounded
                     },
                     device: device.clone(),
+                    // CPU KIR execution does not yet support private streaming windows.
+                    // Keep lane grids unspanned so streaming requests fall back safely.
                     spanned: false,
                     gpu_library: None,
                 },

@@ -349,8 +349,9 @@ pub const LIST_SUM_U64: RuntimeSymbol = RuntimeSymbol {
     ret: Some(I64),
 };
 /// Exact sum of an integer list, returned as an `i128` through the low/high result channel.
-/// `mode` 0 reads signed payloads; mode 1 reads unsigned 64-bit payloads. Intermediates outside
-/// the exact `i64`/`u64` range trap before a typed store is applied.
+/// `mode` 0 reads signed payloads; mode 1 reads unsigned 64-bit payloads.
+/// Signed intermediates outside the exact `i64`/`u64` range trap before a typed store; unsigned
+/// intermediates use the positive `i128` range.
 pub const LIST_SUM_WIDE: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_list_sum_wide",
     params: &[Ptr, I32],
@@ -600,6 +601,12 @@ pub const BYTE_VIEW: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, I64, I64],
     ret: Some(Ptr),
 };
+/// Construct a prevalidated byte-list window from a tagged carrier.
+pub const BYTE_LIST_VIEW: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_byte_list_view",
+    params: &[I64, Ptr, I64, I64],
+    ret: Some(Ptr),
+};
 /// Read from a view after checking the index against its static length.
 pub const BYTE_VIEW_GET: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_byte_view_get",
@@ -787,6 +794,12 @@ pub const TEXT_CONCAT: RuntimeSymbol = RuntimeSymbol {
 pub const TEXT_JOIN: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_text_join",
     params: &[I64, Ptr],
+    ret: Some(Ptr),
+};
+/// Join a text list with a separator in one pass: (list, separator) -> new text handle.
+pub const TEXT_JOIN_LIST: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_text_join_list",
+    params: &[Ptr, Ptr],
     ret: Some(Ptr),
 };
 /// Render an integer as text: value -> text handle.
@@ -2705,6 +2718,9 @@ pub mod device {
     pub const TENSOR_KIND_CF32: i64 = 16;
     /// Boxed binary64 complex cells (`cf64`), carried as the runner's complex value.
     pub const TENSOR_KIND_CF64: i64 = 17;
+    /// JIT-only sentinel for a boxed exact signed-128 lift-to-store intermediate.
+    /// Negative so it cannot collide with dense, sparse, or packed element codes.
+    pub const TENSOR_KIND_WIDE_I128: i64 = -1;
 
     /// First packed element-kind code, above every sparse code: the dense and boxed kinds own
     /// `0..=17`, so no packed code can collide with a sparse member and the sparse admission
@@ -3922,6 +3938,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     LIST_PUSH,
     LIST_EXTEND,
     BYTE_VIEW,
+    BYTE_LIST_VIEW,
     BYTE_VIEW_GET,
     BYTE_VIEW_READ_SCALAR,
     BYTE_VIEW_BYTES,

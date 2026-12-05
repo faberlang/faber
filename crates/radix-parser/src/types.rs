@@ -1080,6 +1080,7 @@ impl Parser {
     fn parse_param_float(&mut self, head_span: Span) -> Result<TypeExprKind, ParseError> {
         let dims = self.parse_shape_dimensions()?;
         let span = head_span.merge(self.previous_span());
+        let count = dims.len();
         let mut iter = dims.into_iter();
         match (iter.next(), iter.next(), iter.next(), iter.next()) {
             (Some(exp), Some(mant), None, None) => Ok(TypeExprKind::ParamFloat {
@@ -1092,19 +1093,12 @@ impl Parser {
                 exp: Box::new(exp),
                 mant: Box::new(mant),
             }),
-            (first, second, third, fourth) => {
-                let count = usize::from(first.is_some())
-                    + usize::from(second.is_some())
-                    + usize::from(third.is_some())
-                    + usize::from(fourth.is_some())
-                    + iter.count();
-                Err(ParseError::from_id(
-                    DiagnosticId::ParamFloatArity,
-                    ParseErrorKind::TypeInvalid,
-                    span,
-                )
-                .with_arg("count", count.to_string()))
-            }
+            _ => Err(ParseError::from_id(
+                DiagnosticId::ParamFloatArity,
+                ParseErrorKind::TypeInvalid,
+                span,
+            )
+            .with_arg("count", count.to_string())),
         }
     }
 
@@ -1112,6 +1106,7 @@ impl Parser {
     fn parse_param_decimal(&mut self, head_span: Span) -> Result<TypeExprKind, ParseError> {
         let dims = self.parse_shape_dimensions()?;
         let span = head_span.merge(self.previous_span());
+        let count = dims.len();
         let mut iter = dims.into_iter();
         match (iter.next(), iter.next(), iter.next()) {
             (Some(scale), None, None) => Ok(TypeExprKind::ParamDecimal {
@@ -1122,18 +1117,12 @@ impl Parser {
                 width: Some(Box::new(width)),
                 scale: Box::new(scale),
             }),
-            (first, second, third) => {
-                let count = usize::from(first.is_some())
-                    + usize::from(second.is_some())
-                    + usize::from(third.is_some())
-                    + iter.count();
-                Err(ParseError::from_id(
-                    DiagnosticId::ParamDecimalArity,
-                    ParseErrorKind::TypeInvalid,
-                    span,
-                )
-                .with_arg("count", count.to_string()))
-            }
+            _ => Err(ParseError::from_id(
+                DiagnosticId::ParamDecimalArity,
+                ParseErrorKind::TypeInvalid,
+                span,
+            )
+            .with_arg("count", count.to_string())),
         }
     }
 

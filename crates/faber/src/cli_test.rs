@@ -210,6 +210,37 @@ fn cli_parses_repl_subcommand_with_forwarded_args() {
 }
 
 #[test]
+fn cli_help_marks_repl_and_interpreter_as_source_build_only() {
+    let help = Cli::command().render_long_help().to_string();
+    let repl_line = help
+        .lines()
+        .find(|line| line.trim_start().starts_with("repl "))
+        .expect("faber --help lists repl");
+    assert!(
+        repl_line.contains("source build") && repl_line.contains("interpreter"),
+        "repl must be advertised as a source-build feature only:\n{repl_line}"
+    );
+    assert!(
+        help.contains("fsh -c") && help.contains("fsh -e"),
+        "root help must name the release-path snippet runner:\n{help}"
+    );
+
+    let mut command = Cli::command();
+    let repl = command
+        .find_subcommand_mut("repl")
+        .expect("repl subcommand is registered");
+    let repl_help = repl.render_long_help().to_string();
+    assert!(
+        repl_help.contains("source build") && repl_help.contains("interpreter"),
+        "repl --help must name the source-build feature requirement:\n{repl_help}"
+    );
+    assert!(
+        repl_help.contains("fsh -c"),
+        "repl --help must name the release-path snippet runner:\n{repl_help}"
+    );
+}
+
+#[test]
 fn cli_parses_targets_subcommand() {
     let cli = Cli::try_parse_from(["faber", "targets"]).expect("parse targets");
     assert!(cli.eval_source.is_none());

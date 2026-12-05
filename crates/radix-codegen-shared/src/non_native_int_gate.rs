@@ -23,7 +23,10 @@ const WIDE_INT_ISSUE: &str = "wide_int_width_target_unsupported_not_yet";
 /// Artifact targets (`HirFaber`, `HirFhir`) and the host MIR backends (`MirStepper`,
 /// `MirClif`) admit all widths up to 65535. `HirRust`
 /// admits up to 128 bits (`i128`/`u128`/`signed[65..=127]`/`unsigned[65..=127]`) and
-/// refuses wider widths by name. Every other target refuses widths above 64 bits.
+/// refuses wider widths by name. Checked-carrier text emitters admit inferred wide
+/// arithmetic intermediates (the lowering traps in its native carrier) and refuse an
+/// authored wide slot by name. Every other target refuses widths above 64 bits,
+/// inferred intermediates included.
 ///
 /// # Errors
 ///
@@ -33,7 +36,10 @@ pub fn reject_wide_int_type(types: &TypeTable, target: Target) -> Result<(), Cod
     let width = match target.int_width_admission() {
         IntWidthAdmission::All | IntWidthAdmission::NativeAndWide => return Ok(()),
         IntWidthAdmission::UpTo128 => types.first_over_128_int(),
-        IntWidthAdmission::NativeOnly => types.first_wide_int(),
+        IntWidthAdmission::NativeAndInferredWide => types.first_authored_wide_int(),
+        IntWidthAdmission::NativeOnly => types
+            .first_authored_wide_int()
+            .or_else(|| types.first_wide_int()),
     };
     let Some(width) = width else {
         return Ok(());
@@ -60,7 +66,9 @@ pub fn reject_wide_int_type(types: &TypeTable, target: Target) -> Result<(), Cod
 pub fn reject_non_native_int_type(types: &TypeTable, target: Target) -> Result<(), CodegenError> {
     if matches!(
         target.int_width_admission(),
-        IntWidthAdmission::NativeAndWide | IntWidthAdmission::NativeOnly
+        IntWidthAdmission::NativeAndWide
+            | IntWidthAdmission::NativeAndInferredWide
+            | IntWidthAdmission::NativeOnly
     ) && let Some(width) = types.first_authored_non_native_int()
     {
         let marker = width.faber_marker().into_owned();

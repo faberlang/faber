@@ -32,6 +32,8 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct HirId(pub u32);
 
+/// Shared static shape contract for fused attention.
+pub mod attention;
 /// Exact large-integer literal parsing and the shared bignum re-export.
 pub mod big_literal;
 mod capability;

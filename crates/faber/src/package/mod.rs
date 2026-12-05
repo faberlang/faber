@@ -616,20 +616,10 @@ fn is_test_source_file(path: &Path) -> bool {
         )
 }
 
-/// Recognize a standalone legacy `.proba` source, which has no embedded Faber section.
-fn is_legacy_proba_file(path: &Path) -> bool {
-    path.is_file()
-        && path
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| ext == "proba")
-}
-
 /// Select the `faber test` route for `path`.
 ///
-/// A single `.fab`/`.proba` under a discoverable manifest-backed package root uses package
-/// analysis so in-package imports resolve. A standalone legacy `.proba` outside a manifest keeps
-/// the bare single-file route; a standalone `.fab` retains its legacy package analysis. The
+/// A single `.fab`, `.proba`, or extensionless script uses package analysis, whether or not a
+/// manifest backs it, so imports resolve and a standalone file loads only its own closure. The
 /// `--no-package` override forces the single-file route for source-file inputs. A directory without
 /// `faber.toml` is rejected with [`MANIFEST_LESS_TEST_MESSAGE`] instead of the legacy `main.fab`
 /// fallback.
@@ -644,7 +634,6 @@ pub fn test_input_route(path: &Path, no_package: bool) -> TestInputRoute {
     }
     match discover_package(&path) {
         Ok(spec) if spec.manifest_backed => TestInputRoute::Package,
-        Ok(_) if is_legacy_proba_file(&path) => TestInputRoute::SingleFile,
         Ok(_) if is_test_source_file(&path) => TestInputRoute::Package,
         Ok(_) if path.is_dir() => TestInputRoute::ManifestLessDirectory,
         _ if is_test_source_file(&path) => TestInputRoute::SingleFile,

@@ -885,6 +885,10 @@ mod ordering_import_link_tests;
 #[path = "monomorphization_budget_test.rs"]
 mod monomorphization_budget_tests;
 
+#[cfg(test)]
+#[path = "muon_scalar_sqrt_test.rs"]
+mod muon_scalar_sqrt_tests;
+
 #[cfg(all(test, feature = "interpreter"))]
 #[path = "generic_pin_link_test.rs"]
 mod generic_pin_link_tests;
@@ -947,6 +951,10 @@ mod const_index_link_tests;
 #[cfg(all(test, feature = "interpreter"))]
 #[path = "csv_link_test.rs"]
 mod csv_link_tests;
+
+#[cfg(all(test, feature = "mir-clif"))]
+#[path = "package_json_link_test.rs"]
+mod package_json_link_tests;
 
 #[cfg(all(test, feature = "mir-clif"))]
 #[path = "deque_link_test.rs"]

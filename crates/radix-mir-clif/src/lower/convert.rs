@@ -729,6 +729,8 @@ pub(crate) use super::convert_bytes::{
     tensor_bytes_conversion,
 };
 
+pub(crate) use super::convert_words::{tensor_word_list_conversion, words_tensor_conversion};
+
 /// Dense/sparse representation changes share the runner's tensor cell, not a copy.
 /// Only matching element types and shapes are representation-only conversions.
 pub(crate) fn tensor_representation_conversion(
@@ -1418,6 +1420,10 @@ impl Failure {
     }
 }
 
+/// The shared `lista ↦ tensor` conversion failure identity, used by both the flat
+/// import and the packed word import.
+const LIST_TO_TENSOR_FAILURE: Failure = Failure::conversion("Failed", "lista", "tensor");
+
 /// Context shared by field recursion while decoding one open-data record.
 #[derive(Clone, Copy)]
 struct StructDecodeContext<'a> {
@@ -2095,6 +2101,84 @@ impl FunctionLower<'_, '_> {
         }
     }
 
+    /// Encode a packed tensor's row-padded words as a fresh `lista<b32>`.
+    ///
+    /// The export has no failure mode and no byte-order hint: the bridge takes the
+    /// words at the handle's snapshot shape, exactly as the interpreter's word
+    /// export does.
+    ///
+    /// # Errors
+    ///
+    /// A non-tensor operand or a missing runtime result declines.
+    pub(super) fn tensor_words_convert(
+        &mut self,
+        destination: &MirPlace,
+        argument: &MirOperand,
+    ) -> Lowered<()> {
+        let (tensor, rep) = self.scalar(argument)?;
+        if rep != Rep::Tensor {
+            return Err(Decline::new("tensor word source"));
+        }
+        let words = self
+            .call_runtime(&abi::device::PACKED_TENSOR_TO_WORDS, &[tensor])?
+            .ok_or_else(|| Decline::new("tensor word encoding result"))?;
+        self.define_result(destination, Some(words), Rep::List)
+    }
+
+    /// Build a packed tensor from a `lista<b32>` word image, routing a wrong word
+    /// count as conversion failure.
+    ///
+    /// The target's literal dimensions (a plan invariant) give the extents; the
+    /// bridge returns the zero handle when the word count is not the shape's padded
+    /// layout, which follows the conversion's recovery or error route with the
+    /// interpreter's own `lista ↦ tensor` failure identity.
+    ///
+    /// # Errors
+    ///
+    /// A non-list operand or a runtime result mismatch declines.
+    pub(super) fn words_to_tensor_convert(
+        &mut self,
+        destination: &MirPlace,
+        conversion: &MirConversion,
+        plan: (u8, bool),
+        argument: &MirOperand,
+    ) -> Lowered<()> {
+        let region = self.recovery_region(conversion);
+        let recovery = match (&conversion.recovery, region) {
+            (Some(operand), None) => Some(self.scalar(operand)?),
+            _ => None,
+        };
+        let (words, rep) = self.scalar(argument)?;
+        if rep != Rep::List {
+            return Err(Decline::new("tensor from words source"));
+        }
+        let extents = self.tensor_extents(conversion.target_ty, None, "tensor from words")?;
+        let (bits, signed) = plan;
+        let bits = self.builder.ins().iconst(types::I64, i64::from(bits));
+        let signed = self.builder.ins().iconst(types::I32, i64::from(signed));
+        let handle = self
+            .call_runtime(
+                &abi::device::PACKED_TENSOR_FROM_WORDS,
+                &[words, extents, bits, signed],
+            )?
+            .ok_or_else(|| Decline::new("tensor from words result"))?;
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let failed = self.builder.ins().icmp(IntCC::Equal, handle, zero);
+        let converted = self.finish_conversion(
+            handle,
+            Some((failed, LIST_TO_TENSOR_FAILURE)),
+            recovery,
+            Rep::Tensor,
+            region,
+        )?;
+        let (variable, slot_rep) = self.place_slot(destination)?;
+        if slot_rep != Rep::Tensor {
+            return Err(Decline::new("result representation mismatch"));
+        }
+        self.builder.def_var(variable, converted);
+        Ok(())
+    }
+
     /// Decode a byte list into a bridge tensor, routing a wrong byte count as conversion failure.
     ///
     /// The target's literal dimensions win over the evaluated shape operand, exactly as in the
@@ -2364,7 +2448,7 @@ impl FunctionLower<'_, '_> {
         ) {
             Failure::conversion("Failed", "vector", "tensor")
         } else {
-            Failure::conversion("Failed", "lista", "tensor")
+            LIST_TO_TENSOR_FAILURE
         };
         let converted = self.finish_conversion(
             handle,
@@ -5184,26 +5268,38 @@ impl FunctionLower<'_, '_> {
     /// difference is bounded by `span`, and adding its normalized result to `low` lands inside the
     /// admitted interval.
     pub(super) fn wrap_ranged_int(&mut self, value: Value, low: i64, high: i64) -> Lowered<Value> {
+        let result = self.wrap_ranged_int_wide(value, i128::from(low), i128::from(high))?;
+        self.narrow(result)
+    }
+
+    /// Reduce into an inclusive range in the exact carrier, without narrowing its bounds.
+    pub(super) fn wrap_ranged_int_wide(
+        &mut self,
+        value: Value,
+        low: i128,
+        high: i128,
+    ) -> Lowered<Value> {
         let span = high
             .checked_sub(low)
             .and_then(|distance| distance.checked_add(1))
-            .expect("ranged integer span was admitted");
+            .ok_or_else(|| Decline::new("ranged integer span"))?;
         let value = self.widen(value);
-        let span = self.wide_const(i128::from(span));
-        let lower = self.wide_const(i128::from(low));
+        let span = self.wide_const(span);
+        let lower = self.wide_const(low);
         let value_mod = self.wide_arithmetic(radix_mir::MirBinOp::Mod, value, span)?;
         let lower_mod = self.wide_arithmetic(radix_mir::MirBinOp::Mod, lower, span)?;
-        let difference = self.wide_arithmetic(radix_mir::MirBinOp::Sub, value_mod, lower_mod)?;
+        // Remainders can straddle zero, so their difference may temporarily
+        // leave the language's exact integer interval even though it fits i128.
+        let difference = self.builder.ins().isub(value_mod, lower_mod);
         let remainder = self.wide_arithmetic(radix_mir::MirBinOp::Mod, difference, span)?;
         let zero = self.wide_const(0);
         let negative = self
             .builder
             .ins()
             .icmp(IntCC::SignedLessThan, remainder, zero);
-        let adjusted = self.wide_arithmetic(radix_mir::MirBinOp::Add, remainder, span)?;
-        let remainder = self.builder.ins().select(negative, adjusted, remainder);
-        let result = self.wide_arithmetic(radix_mir::MirBinOp::Add, remainder, lower)?;
-        self.narrow(result)
+        let adjustment = self.builder.ins().select(negative, span, zero);
+        let remainder = self.builder.ins().iadd(remainder, adjustment);
+        Ok(self.builder.ins().iadd(remainder, lower))
     }
 
     /// Apply an admitted integer target's range policy to a signed carrier value.
@@ -5211,7 +5307,7 @@ impl FunctionLower<'_, '_> {
     /// A source interval contained by the target needs no check, clamp, or mask. Trapping policy
     /// returns the unchanged candidate plus a failure flag; wrapping/saturating policies produce
     /// the reduced/clamped value without failure. `Plan` must have excluded unsupported widths.
-    fn int_to_int(
+    pub(super) fn int_to_int(
         &mut self,
         from: IntKind,
         to: IntKind,

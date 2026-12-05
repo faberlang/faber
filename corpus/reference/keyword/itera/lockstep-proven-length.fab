@@ -17,35 +17,35 @@ check_only = false
 fn kept(list<f64> xs, list<bool> keep) → int ⇥ string {
     require xs.length() ≡ keep.length() throw "lengths differ"
 
-    mut int n ← 0
+    mut i32 n ← 0
 
     for from xs with keep let x with k {
         if k {
-            n ← n + 1
+            n ← n + (1 ↦ i32)
         }
     }
 
     return n
 }
 
-fn guarded_by_reject(list<int> xs, list<int> ys) → int ⇥ string {
+fn guarded_by_reject(list<i16> xs, list<i16> ys) → int ⇥ string {
     reject xs.length() ≢ ys.length() throw "lengths differ"
 
-    mut int total ← 0
+    mut i32 total ← 0
 
     for from xs with ys let x with y {
-        total ← total + x - y
+        total ← total + (x - y)
     }
 
     return total
 }
 
-fn adjacent_pairs(list<int> xs) → int {
-    let int n ← xs.length()
-    mut int total ← 0
+fn adjacent_pairs(list<i16> xs) → int {
+    let i32 n ← xs.length()
+    mut i32 total ← 0
 
     for from xs[0 ‥ n - 1] with xs[1 ‥ n] let left with right {
-        total ← total + left + right
+        total ← total + (left + right)
     }
 
     return total

@@ -46,9 +46,9 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShapeFactSource {
     /// `magnitudines()` on a static tensor folded to its literal dims.
-    Magnitudines,
+    Dims,
     /// `crea(lr, shape)` folded to a scalar-broadcast fill.
-    Crea,
+    Create,
     /// `TensorFromFlat` whose direct result type has concrete dimensions; the call is retained.
     FromFlat,
 }
@@ -573,7 +573,7 @@ fn fold_statement(
                     dims: dims.clone(),
                     element_ty: receiver_tensor_element_ty(call, function, validation)?,
                     element_count: element_count_for_dims(&dims)?,
-                    source: ShapeFactSource::Magnitudines,
+                    source: ShapeFactSource::Dims,
                 });
             }
             Ok(MirStatement {
@@ -617,7 +617,7 @@ fn fold_statement(
                 dims: dims.clone(),
                 element_ty: tensor_element_ty(call.return_ty, validation)?,
                 element_count: element_count_for_dims(&dims)?,
-                source: ShapeFactSource::Crea,
+                source: ShapeFactSource::Create,
             });
             Ok(MirStatement {
                 kind: MirStatementKind::RuntimeCall {

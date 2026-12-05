@@ -155,6 +155,58 @@ fn equality_comparability_rejects_deep_aliased_field() {
 }
 
 #[test]
+fn equality_comparability_refuses_exhausted_walk_before_a_named_field() {
+    // Each nullable layer is one `Option` node on the walk. 200 layers stay
+    // inside the 256-node budget, so the comparable class admits; 260 exhaust
+    // it while peeling wrappers, before the class's named field is reached.
+    // The caller must reject that undecided walk even though it has no field
+    // name to report.
+    let source = |levels: usize| {
+        let mut source =
+            String::from("genus Capsa { varia numerus valor }\ntypus Level0 = Capsa\n");
+        for i in 1..=levels {
+            source.push_str(&format!("typus Level{i} = Level{} ∪ nihil\n", i - 1));
+        }
+        source.push_str(&format!(
+            "functio eq(Level{levels} a, Level{levels} b) → bivalens {{ redde a ≡ b }}"
+        ));
+        source
+    };
+    assert_accepts_la(&source(200));
+    let result = analyze_source_la(&source(260));
+    assert!(
+        result.diagnostics.iter().any(|diag| {
+            diag.diagnostic_id == Some(radix_diagnostics::DiagnosticId::EqualityFieldNotComparable)
+                && diag
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "field" && arg.value == "?")
+        }),
+        "expected an unnamed comparability refusal: {:?}",
+        result.diagnostics
+    );
+    let corpus = include_str!(
+        "../../../../../../corpus/behavior/genus-equality/exhausted-walk-without-a-field-name-refuses-equality/main.fab"
+    );
+    let source = corpus
+        .split_once("+++ faber\n")
+        .expect("corpus faber section")
+        .1;
+    let result = crate::test_support::analyze_source_with_config(source, mir_clif_english());
+    assert!(
+        result.diagnostics.iter().any(|diag| {
+            diag.diagnostic_id == Some(radix_diagnostics::DiagnosticId::EqualityFieldNotComparable)
+                && diag
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "field" && arg.value == "?")
+        }),
+        "corpus case must refuse the exhausted walk: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
 fn exact_integer_equality_accepts_policies_and_ranges_but_not_other_families() {
     for source in [
         "functio eq(saturatus<u8> a, modulus<u8> b) → bivalens { redde a ≡ b }",
@@ -229,18 +281,21 @@ fn nonunit_upstream_gradient_corpus_analyzes_at_mir_clif() {
     let corpus = include_str!(
         "../../../../../../corpus/behavior/ad-activation/backward-nonunit-gradient/main.fab"
     );
-    let source = corpus
+    let (source, declared_stdout) = corpus
         .split_once("+++ faber\n")
         .expect("corpus faber section")
         .1
-        .split_once("\n+++ text stdout")
-        .expect("corpus stdout section")
-        .0;
+        .split_once("\n+++ text stdout\n")
+        .expect("corpus stdout section");
     let result = crate::test_support::analyze_source_with_config(source, mir_clif_english());
     assert!(
         result.is_ok(),
         "non-unit upstream gradient corpus refused: {:?}",
         result.diagnostics
+    );
+    assert_eq!(
+        declared_stdout, "1.0\n0.5\n0.25\n2.0\n0.0\n2.0\ntrue\n1.0\n",
+        "the corpus stdout oracle still declares the doubled, non-unit gradients"
     );
 }
 
@@ -250,6 +305,7 @@ fn equality_with_void_operand_still_refuses() {
     for source in [
         "main {\n    print nil() ≡ 0.0\n}\nfn nil() → void { pass }\n",
         "main {\n    print nil() ≡ nil()\n}\nfn nil() → void { pass }\n",
+        "main {\n    print 0.0 ≡ nil()\n}\nfn nil() → void { pass }\n",
     ] {
         let result = crate::test_support::analyze_source_with_config(source, mir_clif_english());
         assert!(

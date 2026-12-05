@@ -157,7 +157,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         // Flatten once so a target group may straddle source cells without losing byte order.
         let (from_bytes, to_bytes) = ((from.bits() / 8) as usize, (to.bits() / 8) as usize);
         let bytes = match value {
-            Value::Octeti(bytes) if matches!(source, Type::Primitive(Primitive::Bytes)) => {
+            Value::Bytes(bytes) if matches!(source, Type::Primitive(Primitive::Bytes)) => {
                 bytes.clone()
             }
             Value::Array(cell) => {
@@ -183,7 +183,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             _ => return None,
         };
         if matches!(target, Type::Primitive(Primitive::Bytes)) {
-            return Some(Ok(Value::Octeti(bytes)));
+            return Some(Ok(Value::Bytes(bytes)));
         }
         // Require whole groups before decoding: otherwise chunks_exact would silently discard
         // a trailing partial element, violating the pattern-preserving conversion contract.

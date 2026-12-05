@@ -381,6 +381,21 @@ impl FunctionLower<'_, '_> {
             let element_ty = MirType::semantic(element);
             let rep = super::rep_of(self.state.input.types, element_ty)?;
             let value = self.element_value(bits, rep);
+            let value = if rep == Rep::Int
+                && matches!(
+                    resolve(self.state.input.types, element),
+                    Type::RangedInt {
+                        width: NumericWidth::U64,
+                        ..
+                    } | Type::WitnessRangedInt {
+                        width: NumericWidth::U64,
+                        ..
+                    }
+                ) {
+                self.builder.ins().uextend(types::I128, value)
+            } else {
+                value
+            };
             let rendered = if matches!(rep, Rep::Text | Rep::Char) {
                 self.call_runtime(&abi::TEXT_DEBUG, &[value])?
                     .ok_or_else(|| Decline::new("tuple text element"))?

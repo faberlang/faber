@@ -1244,3 +1244,43 @@ fn via_policy_domain_round_trips_through_the_interface() {
         vec!["par".to_owned(), "impar".to_owned()]
     );
 }
+
+#[test]
+fn callable_import_preserves_existing_async_wrapper_and_error() {
+    let callable = InterfaceCallable {
+        mutates_receiver: None,
+        type_params: Vec::new(),
+        tensor_edge_policy_requirements: Vec::new(),
+        params: Vec::new(),
+        ret: Box::new(InterfaceTypeSnapshot::Promissum(Box::new(
+            InterfaceTypeSnapshot::Primitive(Primitive::Int),
+        ))),
+        err: Some(Box::new(InterfaceTypeSnapshot::Primitive(
+            Primitive::String,
+        ))),
+        is_async: true,
+        is_generator: false,
+        eligibility: None,
+        device: None,
+        is_capturing: false,
+        is_pure: false,
+        is_readonly: false,
+        is_static: false,
+    };
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let imported = import_interface_type(
+        &InterfaceTypeSnapshot::Func(callable),
+        &mut types,
+        &mut interner,
+    )
+    .unwrap();
+    let Type::Func(sig) = types.get(imported) else {
+        panic!("expected callable")
+    };
+    let Type::Promise(inner) = types.get(sig.ret) else {
+        panic!("expected existing promise")
+    };
+    assert_eq!(*inner, types.primitive(Primitive::Int));
+    assert_eq!(sig.err, Some(types.primitive(Primitive::String)));
+}

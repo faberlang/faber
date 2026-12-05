@@ -57,6 +57,7 @@ pub(super) const ALLOWED_TENSOR_INTRINSICS: &[IntrinsicId] = &[
     // Forward admission does not promise a reverse rule for normalization or gather.
     IntrinsicId::RmsNorm,
     IntrinsicId::Rope,
+    IntrinsicId::Attention,
     IntrinsicId::Gather,
     IntrinsicId::Scatter,
     // Higher-order callbacks need their own AIR checks; name admission alone cannot

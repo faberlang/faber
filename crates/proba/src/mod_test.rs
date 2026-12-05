@@ -241,10 +241,7 @@ probandum "s" {
     );
     assert_eq!(cases.len(), 2);
     assert_eq!(cases[0].name, "a");
-    assert!(matches!(
-        cases[0].modifiers[0],
-        ProbaModifierView::Omitte(_)
-    ));
+    assert!(matches!(cases[0].modifiers[0], ProbaModifierView::Skip(_)));
     assert_eq!(cases[1].name, "b");
     assert_eq!(cases[1].suite_path, "s");
 }

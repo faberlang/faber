@@ -423,3 +423,95 @@ fn fragment_body_range_slice_is_refused_instead_of_becoming_an_alias() {
         "unsupported_mir_lowering_kernel_tensor_slice_used_as_a_value"
     );
 }
+
+/// Lower a source through analysis and MIR validation, reporting whether the
+/// result contains a converted runtime operand. Panics with the diagnostics
+/// when analysis, lowering, or validation refuses the source.
+fn lower_window_source(source: &str) -> bool {
+    use radix_hir::LibraryRegistry;
+    use radix_runtime_contract::display_tokens::DisplayTokens;
+    use radix_semantic::locale::{LocalePack, workspace_locale_pack_path};
+    use radix_semantic::{
+        FunctionFactTable, PassConfig, QualifiedIdentityTable, ResolvedUseIndex, capability::FunctionProvenanceTable,
+    };
+    use radix_target::Target;
+
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).unwrap();
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(parsed.program.as_ref().unwrap(), &config, &mut parsed.interner);
+    assert!(analysis.success(), "{:?}", analysis.diagnostics);
+    let libraries = LibraryRegistry::default();
+    let function_facts = FunctionFactTable::default();
+    let resolved_uses = ResolvedUseIndex::default();
+    let qualified_identities = QualifiedIdentityTable::default();
+    let provenance = FunctionProvenanceTable::default();
+    let display_tokens = DisplayTokens::latin();
+    let view = AnalyzedModuleApplicationView {
+        stamp: radix_semantic::analyzed_application::AnalysisStamp::from_persisted(1),
+        hir: analysis.hir.as_ref().unwrap(),
+        types: &analysis.types,
+        shape_obligations: &analysis.shape_obligations,
+        kernel_requirements: &analysis.kernel_requirements,
+        kernel_eligibility: &analysis.kernel_eligibility,
+        tensor_edge_policies: &analysis.tensor_edge_policies,
+        resolver: &analysis.resolver,
+        annotation_contracts: &analysis.annotation_contracts,
+        libraries: &libraries,
+        function_facts: &function_facts,
+        resolved_uses: &resolved_uses,
+        qualified_identities: &qualified_identities,
+        package_import_identities: None,
+        provenance: &provenance,
+        radix_lanes: &analysis.radix_lanes,
+        gpu_builtins: &analysis.gpu_builtins,
+        cli_program: None,
+        display_tokens: &display_tokens,
+        interner: &parsed.interner,
+    };
+    let lowered =
+        lower_analyzed_unit(view, MirLoweringOptions::default()).expect("marked text indices lower to validated MIR");
+    let program = lowered.validated.program();
+    program.functions.iter().flat_map(|f| &f.blocks).flat_map(|b| &b.statements).any(|s| matches!(
+        &s.kind, MirStatementKind::RuntimeCall { call, .. } if matches!(call.intrinsic, MirIntrinsic::Convert(_))
+    ))
+}
+
+fn assert_window_indices_lower(source: &str) {
+    assert!(lower_window_source(source), "wide index must be converted");
+}
+
+#[test]
+fn marked_text_parameter_indices_lower_through_pipeline() {
+    let case = include_str!(
+        "../../../../corpus/behavior/marked-parameter-index/own-and-copy-text-parameters-index-as-text/main.fab"
+    );
+    let source = case
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("\n+++ ")
+        .unwrap()
+        .0;
+    assert_window_indices_lower(source);
+}
+
+#[test]
+fn ascii_computed_index_lowers_through_pipeline() {
+    assert_window_indices_lower("fn last(ascii s) → string { return s[s.length() - 1] }\nmain { print last('abc') }");
+}
+
+#[test]
+fn computed_text_range_bounds_lower_through_pipeline() {
+    let case = include_str!("../../../../corpus/behavior/textus/computed-range-window-reads-the-substring/main.fab");
+    let source = case
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("\n+++ ")
+        .unwrap()
+        .0;
+    lower_window_source(source);
+}

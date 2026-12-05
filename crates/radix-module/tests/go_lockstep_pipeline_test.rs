@@ -179,7 +179,7 @@ fn lockstep_range_heads_corpus_executes_on_go() {
     assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
     assert_eq!(
         String::from_utf8_lossy(&run.stdout),
-        "0 0\n1 1\n2 2\nempty heads\none member\n0 0\nauthored strides\n0 0\n2 1\n4 2\ndescending explicit heads\n3 2\n2 1\n1 0\ncomma heads stay products\n0 0\n0 1\n1 0\n1 1\n"
+        "0 0\n1 1\n2 2\nempty heads\none member\n0 0\nauthored strides\n0 0\n2 1\n4 2\ndescending explicit heads\n3 2\n2 1\n1 0\nnested lockstep\n0 0 0\n0 2 1\n1 0 0\n1 2 1\nnested implied joined heads\n0 0 0\n0 1 1\n1 0 0\n1 1 1\nnested explicit joined heads\n0 3 0\n0 2 1\n1 3 0\n1 2 1\ncomma heads stay products\n0 0\n0 1\n1 0\n1 1\n"
     );
     std::fs::remove_dir_all(dir).unwrap();
 }

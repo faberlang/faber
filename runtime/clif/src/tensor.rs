@@ -148,6 +148,22 @@ fn float_format_from_code(code: i64) -> Option<i32> {
     None
 }
 
+/// The dense kind and packed float format for a float ABI code: a packed-format
+/// code names binary64 storage, otherwise the dense code must be `f32` or `f64`.
+fn float_target_kind_and_format(code: i64) -> (DenseKind, i32) {
+    if let Some(packed_fmt) = float_format_from_code(code) {
+        return (DenseKind::F64, packed_fmt);
+    }
+    let target_kind = DenseKind::from_code(code)
+        .unwrap_or_else(|| exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic));
+    let packed_fmt = match target_kind {
+        DenseKind::F32 => (1 << 16) | (8 << 8) | 23,
+        DenseKind::F64 => (1 << 16) | (11 << 8) | 52,
+        _ => exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic),
+    };
+    (target_kind, packed_fmt)
+}
+
 /// Checked row-padded layout for a packed tensor allocation.
 #[derive(Clone, Copy)]
 struct PackedLayout {
@@ -2782,13 +2798,21 @@ pub unsafe extern "C" fn __faber_clif_v1_byte_view_tensor(
     if count.checked_mul(dense_element_width(kind)) != Some(size) {
         return 0;
     }
-    let image = unsafe { &*view }.window_items(size);
+    let image = unsafe { &*view }.view();
+    if image.len() != size {
+        return 0;
+    }
     // SAFETY: live arena for the call.
     unsafe {
         tensor_from_image(
             arena,
             image.len(),
-            |index| image[index].1 as u8,
+            |index| {
+                image
+                    .get(index as i64)
+                    .unwrap_or_else(|| crate::exact_trap("invalid byte view index"))
+                    as u8
+            },
             shape,
             kind,
             flags,
@@ -3094,7 +3118,8 @@ unsafe fn series(host: &TensorHost, tag: i32, bits: i64) -> Series<'_> {
     match tag {
         TAG_TENSOR => Series::Tensor(host.get(bits)),
         TAG_FLOAT | TAG_FLOAT32 => Series::Float(f64::from_bits(bits as u64)),
-        TAG_INT | TAG_U64 => Series::Int(i128::from(bits)),
+        TAG_INT => Series::Int(i128::from(bits)),
+        TAG_U64 => Series::Int(i128::from(bits.cast_unsigned())),
         _ => exit_trap(trap_text::TENSOR_LIFT_ELEMENT_TYPE, TrapKind::ProgramLogic),
     }
 }
@@ -4826,20 +4851,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_ldexp_scalar(
     unsigned_exp: i32,
     code: i64,
 ) -> i64 {
-    let (target_kind, packed_fmt): (DenseKind, i32) =
-        if let Some(packed_fmt) = float_format_from_code(code) {
-            (DenseKind::F64, packed_fmt)
-        } else {
-            let target_kind = DenseKind::from_code(code).unwrap_or_else(|| {
-                exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic)
-            });
-            let packed_fmt = match target_kind {
-                DenseKind::F32 => (1 << 16) | (8 << 8) | 23,
-                DenseKind::F64 => (1 << 16) | (11 << 8) | 52,
-                _ => exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic),
-            };
-            (target_kind, packed_fmt)
-        };
+    let (target_kind, packed_fmt) = float_target_kind_and_format(code);
     let unsigned_flag = i8::from(unsigned_exp != 0);
     let scaled = {
         // SAFETY: live arena; handle names a registry tensor.
@@ -4877,20 +4889,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_ldexp_tensor(
     unsigned_exp: i32,
     code: i64,
 ) -> i64 {
-    let (target_kind, packed_fmt): (DenseKind, i32) =
-        if let Some(packed_fmt) = float_format_from_code(code) {
-            (DenseKind::F64, packed_fmt)
-        } else {
-            let target_kind = DenseKind::from_code(code).unwrap_or_else(|| {
-                exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic)
-            });
-            let packed_fmt = match target_kind {
-                DenseKind::F32 => (1 << 16) | (8 << 8) | 23,
-                DenseKind::F64 => (1 << 16) | (11 << 8) | 52,
-                _ => exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic),
-            };
-            (target_kind, packed_fmt)
-        };
+    let (target_kind, packed_fmt) = float_target_kind_and_format(code);
     let scaled = {
         // SAFETY: live arena; handles name registry tensors.
         let host = unsafe { host(arena) };
@@ -4937,20 +4936,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_fma(
     c_handle: i64,
     code: i64,
 ) -> i64 {
-    let (target_kind, packed_fmt): (DenseKind, i32) =
-        if let Some(packed_fmt) = float_format_from_code(code) {
-            (DenseKind::F64, packed_fmt)
-        } else {
-            let target_kind = DenseKind::from_code(code).unwrap_or_else(|| {
-                exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic)
-            });
-            let packed_fmt = match target_kind {
-                DenseKind::F32 => (1 << 16) | (8 << 8) | 23,
-                DenseKind::F64 => (1 << 16) | (11 << 8) | 52,
-                _ => exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic),
-            };
-            (target_kind, packed_fmt)
-        };
+    let (target_kind, packed_fmt) = float_target_kind_and_format(code);
     let fused = {
         // SAFETY: live arena; handles name registry tensors.
         let host = unsafe { host(arena) };

@@ -1714,14 +1714,20 @@ impl TypeChecker<'_> {
             return ty;
         };
         let base_resolved = self.resolve_inferred_type(base);
-        // Imported alias applications carry the alias body (a register
-        // carrier with free index params) as the base — the interface route
-        // stores no `Type::Alias` wrapper — so they expand by binding the
-        // applied size args onto the base's free params.
-        if matches!(
-            self.types.get(base_resolved),
-            Type::Vector(_, _) | Type::Matrix(_, _) | Type::Tensor(_, _) | Type::Sparse(_, _)
-        ) {
+        // A local tensor alias with size parameters retains its declaration
+        // metadata; substituting those parameters preserves fixed dimensions.
+        // The wrapper-free imported route still reconstructs the whole shape.
+        let local_tensor_sizes = matches!(self.types.get(base), Type::Alias(def, _) if self.alias_type_params.get(def).is_some_and(|params| params.len() == args.len()))
+            && matches!(self.types.get(base_resolved), Type::Tensor(_, _))
+            && args
+                .iter()
+                .all(|arg| matches!(arg, radix_types::AppliedArg::Size(_)));
+        if !local_tensor_sizes
+            && matches!(
+                self.types.get(base_resolved),
+                Type::Vector(_, _) | Type::Matrix(_, _) | Type::Tensor(_, _) | Type::Sparse(_, _)
+            )
+        {
             return self
                 .rebuild_carrier_with_size_args(base_resolved, &args)
                 .unwrap_or(ty);

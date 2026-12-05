@@ -8,8 +8,9 @@ use super::{
     TrapCode, Type, Value, Variable, abi, bytes_tensor_conversion, bytes_u64_read,
     bytes_view_tensor_conversion, dynamic_collection_conversion, flat_tensor_conversion,
     is_byte_list, numeric_conversion, rep_of, resolve, sequence_conversion,
-    tensor_array_conversion, tensor_bytes_conversion, tensor_integer_store, trap_text, types,
-    u64_to_trapping_int, wrapping_u64_to_u64,
+    tensor_array_conversion, tensor_bytes_conversion, tensor_integer_store,
+    tensor_word_list_conversion, trap_text, types, u64_to_trapping_int, words_tensor_conversion,
+    wrapping_u64_to_u64,
 };
 
 /// Unbounded `numerus <-> fractus` tensor retags keep the shared handle contract.
@@ -255,6 +256,33 @@ impl FunctionLower<'_, '_> {
                 return Err(Decline::new("conversion without destination"));
             };
             return self.bytes_to_tensor_convert(destination, conversion, plan, argument, shape);
+        }
+        if conversion.store.is_none()
+            && shape.is_none()
+            && tensor_word_list_conversion(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
+            .is_some()
+        {
+            let Some(destination) = destination else {
+                return Err(Decline::new("conversion without destination"));
+            };
+            return self.tensor_words_convert(destination, argument);
+        }
+        if conversion.store.is_none()
+            && shape.is_none()
+            && let Some(plan) = words_tensor_conversion(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
+        {
+            let Some(destination) = destination else {
+                return Err(Decline::new("conversion without destination"));
+            };
+            return self.words_to_tensor_convert(destination, conversion, plan, argument);
         }
         if conversion.store.is_none()
             && shape.is_none()
@@ -1641,6 +1669,38 @@ impl FunctionLower<'_, '_> {
             };
             bounds
         };
+        // A ranged u64 may cross the signed carrier boundary. Do its policy in
+        // the exact carrier, then retain the low 64-bit pattern in the slot.
+        if width == NumericWidth::U64
+            && ranged_bounds.is_some()
+            && (high > i128::from(i64::MAX) || high - low + 1 > i128::from(i64::MAX))
+        {
+            let value = self.widen(value);
+            let low_bound = self.wide_const(low);
+            let high_bound = self.wide_const(high);
+            let result = match policy {
+                StorePolicy::Trapping => {
+                    let below = self
+                        .builder
+                        .ins()
+                        .icmp(IntCC::SignedLessThan, value, low_bound);
+                    let above =
+                        self.builder
+                            .ins()
+                            .icmp(IntCC::SignedGreaterThan, value, high_bound);
+                    let outside = self.builder.ins().bor(below, above);
+                    self.trap_store_if(outside, value, site, width, ranged_type.as_deref(), true)?;
+                    value
+                }
+                StorePolicy::Saturating => self.clamp_signed(value, low_bound, high_bound),
+                StorePolicy::Wrapping => self.wrap_ranged_int_wide(value, low, high)?,
+            };
+            return if keep_wide {
+                Ok(result)
+            } else {
+                Ok(self.builder.ins().ireduce(types::I64, result))
+            };
+        }
         if ranged_bounds.is_some() {
             i64::try_from(low).map_err(|_| {
                 crate::lower::decline_not_yet!(

@@ -906,10 +906,11 @@ pub(super) fn check_intrinsic_method_call(
     expected: Option<TypeId>,
     span: radix_lexer::Span,
 ) -> Option<TypeId> {
-    // Applied aliases dispatch on their substituted builtin carrier rather
-    // than acquiring a separate compiler-owned method surface.
+    // Normalize both outside and inside the access marker: a borrowed
+    // applied alias can otherwise miss its carrier's intrinsic family.
     let receiver_resolved = checker.value_carrier_type(receiver_ty);
     let (_, payload_ty) = checker.types.peel_access_marker(receiver_resolved);
+    let payload_ty = checker.value_carrier_type(payload_ty);
     let method_name = checker.interner.map_or_else(
         || "method".to_owned(),
         |interner| interner.resolve(*name).to_owned(),
@@ -1065,7 +1066,7 @@ pub(super) fn check_intrinsic_method_call(
         ctx.expected_ty = expected;
         let params = resolve_param_types(checker, entry, &ctx);
         let ret = resolve_return_type(checker, entry, &ctx, span);
-        check_tensor_method_args(checker, entry, &params, args, ret, span);
+        check_tensor_method_args(checker, entry, &params, args, ret, receiver_ty, span);
         return Some(check_tensor_shift(
             checker,
             receiver,
@@ -1099,6 +1100,24 @@ pub(super) fn check_intrinsic_method_call(
             radix_diagnostics::DiagnosticId::ExtendRequiresPlainList,
             span,
         );
+        checker.typecheck_call_arg_exprs(args);
+        return Some(checker.error_type);
+    }
+
+    // Linear `lista<textus>` join: the receiver must be a plain list whose element
+    // is unbounded `textus`. A recipe row carries the receiver family and the text
+    // separator parameter, but not the element type, so the gate lives here and
+    // applies to the method spelling only (there is no infix twin).
+    if matches!(
+        entry.mir_kind,
+        IntrinsicMirKind::Collection(radix_types::MirCollectionOp::Join)
+    ) && !(plain_list_receiver
+        && ctx
+            .components
+            .inner()
+            .is_some_and(|inner| checker.is_text(inner)))
+    {
+        checker.invalid_operand_types(radix_diagnostics::DiagnosticId::TypeMismatch, span);
         checker.typecheck_call_arg_exprs(args);
         return Some(checker.error_type);
     }
@@ -1407,8 +1426,24 @@ fn check_collection_callback(
             }
         }
         CollectionCallback::Reduce(carrier) => {
-            // The seed and both accumulator positions share one inference hole.
-            let acc = checker.fresh_infer();
+            // A written accumulator type is a concrete return store, not a generic
+            // witness. Keep it concrete so arithmetic gets its checked store node.
+            // Otherwise the seed and accumulator positions share an inference hole.
+            let acc = args
+                .first()
+                .and_then(|arg| match &arg.expr.kind {
+                    HirExpressionKind::Closure(params, ..) => params.first().map(|param| param.ty),
+                    _ => None,
+                })
+                .map(|ty| checker.resolve_inferred_type(ty))
+                .filter(|ty| {
+                    checker.is_declared_slot(*ty)
+                        && !matches!(
+                            checker.types.get(checker.peel_nominal_aliases(*ty)),
+                            Type::Param(_)
+                        )
+                })
+                .unwrap_or_else(|| checker.fresh_infer());
             let reducer_ty = checker
                 .types
                 .function(simple_callback_sig(vec![acc, inner], acc));
@@ -2015,7 +2050,8 @@ fn check_registered_intrinsic(
             | radix_intrinsics::IntrinsicReceiver::Sparse
             | radix_intrinsics::IntrinsicReceiver::Matrix
     ) {
-        let value_ty = check_tensor_method_args(checker, entry, &params, args, ret, span);
+        let value_ty =
+            check_tensor_method_args(checker, entry, &params, args, ret, receiver_ty, span);
         if entry.failable {
             if IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Slice) {
                 // Proven windows need no sink. Even literal invalid windows must
@@ -3784,6 +3820,7 @@ fn check_tensor_method_args(
     params: &[ParamType],
     args: &mut [HirCallArg],
     ret: TypeId,
+    receiver_ty: TypeId,
     span: radix_lexer::Span,
 ) -> TypeId {
     let required = params.iter().filter(|param| !param.optional).count();
@@ -3797,6 +3834,9 @@ fn check_tensor_method_args(
     // as a whole. Its peer operands are checked against intrinsic parameter
     // types, so inheriting that boundary would reject a fresh TensorPeer shape
     // hole before the intrinsic can relate it to the receiver.
+    let weighted_cross_entropy = entry.faber_name
+        == radix_intrinsics::IntrinsicId::CrossEntropy.canonical_key()
+        && args.len() == 2;
     checker.with_cleared_shape_boundary(|tc| {
         for (arg_index, ((arg, kind), param)) in args
             .iter_mut()
@@ -3851,8 +3891,16 @@ fn check_tensor_method_args(
                 // numeric peer unifies against the dense row exactly as before.
                 let arg_ty = tc.check_expr(&mut arg.expr);
                 if tensor_integer_class_ids(tc, arg_ty) {
+                    check_integer_cross_entropy_batch(tc, receiver_ty, arg_ty, span, arg.span);
                     tc.invalid_operand_types(
                         radix_diagnostics::DiagnosticId::TensorCrossEntropyIntegerLoweringNotYet,
+                        arg.span,
+                    );
+                } else if weighted_cross_entropy {
+                    // Dense cross-entropy has no mask operand. In particular it
+                    // must never reach the dense MIR operation with three args.
+                    tc.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
                         arg.span,
                     );
                 } else {
@@ -3863,6 +3911,9 @@ fn check_tensor_method_args(
                         radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
                     );
                 }
+            } else if weighted_cross_entropy && arg_index == 1 {
+                let weights_ty = tc.check_expr(&mut arg.expr);
+                check_integer_cross_entropy_weights(tc, receiver_ty, weights_ty, arg.span);
             } else {
                 let site = argument_site(arg.name);
                 let arg_ty = tc.check_store_expr(&mut arg.expr, param.ty, site);
@@ -3880,14 +3931,132 @@ fn check_tensor_method_args(
     ret
 }
 
+/// Normalize tensor aliases inside and outside borrowed access markers.
+fn cross_entropy_carrier(checker: &mut TypeChecker<'_>, ty: TypeId) -> TypeId {
+    let resolved = checker.value_carrier_type(ty);
+    let (_, payload) = checker.types.peel_access_marker(resolved);
+    checker.value_carrier_type(payload)
+}
+
+/// Validate the rank, element type and batch extent of the optional row weights.
+fn check_integer_cross_entropy_weights(
+    checker: &mut TypeChecker<'_>,
+    receiver_ty: TypeId,
+    weights_ty: TypeId,
+    span: radix_lexer::Span,
+) {
+    let receiver_ty = cross_entropy_carrier(checker, receiver_ty);
+    let Type::Tensor(element, receiver_shape) = checker.types.get(receiver_ty).clone() else {
+        return;
+    };
+    let weights_ty = cross_entropy_carrier(checker, weights_ty);
+    let Type::Tensor(weight_element, weight_shape) = checker.types.get(weights_ty).clone() else {
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
+            span,
+        );
+        return;
+    };
+    // A tensor is passed as a buffer, not elementwise through a store; do
+    // not accept a scalar widening that the fused kernel would never perform.
+    checker.unify_invariant_issue(
+        weight_element,
+        element,
+        span,
+        radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
+    );
+    let receiver_shape = checker.resolve_index(receiver_shape);
+    let weight_shape = checker.resolve_index(weight_shape);
+    let receiver_dims = checker.types.get_index(receiver_shape).clone();
+    let weight_dims = checker.types.get_index(weight_shape).clone();
+    match (receiver_dims, weight_dims) {
+        (IndexExpr::Tuple(receiver_dims), IndexExpr::Tuple(weight_dims)) => {
+            if let ([batch, _], [weight_batch]) = (receiver_dims.as_slice(), weight_dims.as_slice())
+            {
+                if super::tensor_index::unify_tensor_shape_indices(
+                    checker,
+                    *batch,
+                    *weight_batch,
+                    span,
+                )
+                .is_err()
+                {
+                    return;
+                }
+            } else {
+                checker.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
+                    span,
+                );
+            }
+        }
+        (_, IndexExpr::Tuple(weight_dims)) if weight_dims.len() != 1 => {
+            checker.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
+                span,
+            );
+        }
+        _ => {}
+    }
+}
+
+/// Check the statically known batch relation even while integer lowering is
+/// refused. An unresolved whole shape remains a later lowering obligation.
+fn check_integer_cross_entropy_batch(
+    checker: &mut TypeChecker<'_>,
+    receiver_ty: TypeId,
+    ids_ty: TypeId,
+    receiver_span: radix_lexer::Span,
+    ids_span: radix_lexer::Span,
+) {
+    let receiver_ty = cross_entropy_carrier(checker, receiver_ty);
+    let Type::Tensor(element, receiver_shape) = checker.types.get(receiver_ty).clone() else {
+        return;
+    };
+    let element = checker.resolve_inferred_type(element);
+    if !matches!(checker.types.get(element), Type::Error | Type::Infer(_))
+        && !checker.is_tensor_float_element(element)
+    {
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
+            receiver_span,
+        );
+    }
+    let receiver_shape = checker.resolve_index(receiver_shape);
+    let IndexExpr::Tuple(receiver_dims) = checker.types.get_index(receiver_shape).clone() else {
+        return;
+    };
+    let [batch, _] = receiver_dims.as_slice() else {
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
+            receiver_span,
+        );
+        return;
+    };
+    let ids_ty = cross_entropy_carrier(checker, ids_ty);
+    let Type::Tensor(_, ids_shape) = checker.types.get(ids_ty).clone() else {
+        return;
+    };
+    let ids_shape = checker.resolve_index(ids_shape);
+    let IndexExpr::Tuple(ids_dims) = checker.types.get_index(ids_shape).clone() else {
+        return;
+    };
+    if let [id_batch] = ids_dims.as_slice() {
+        if super::tensor_index::unify_tensor_shape_indices(checker, *batch, *id_batch, ids_span)
+            .is_err()
+        {
+            return;
+        }
+    }
+}
+
 /// Whether a type is the ruled integer-target cross-entropy class-ID operand:
 /// a rank-one tensor of `i32` or `u32` elements.
 ///
-/// Only the element and rank are recognized here; extent relation to the
-/// receiver batch dimension and the optional weight operand are validated by
-/// the fused lowering's checking once it lands.
+/// Extent relation to the receiver batch dimension and optional weight
+/// validation are checked separately.
 fn tensor_integer_class_ids(checker: &mut TypeChecker<'_>, ty: TypeId) -> bool {
-    let resolved = checker.resolve_inferred_type(ty);
+    let resolved = cross_entropy_carrier(checker, ty);
     match checker.types.get(resolved).clone() {
         Type::Tensor(element, shape) => {
             let element = checker.resolve_inferred_type(element);
@@ -4577,6 +4746,10 @@ pub(super) fn check_intrinsic_lifecycle(
 #[cfg(test)]
 #[path = "intrinsics_attention_test.rs"]
 mod attention_policy_tests;
+
+#[cfg(test)]
+#[path = "list_join_test.rs"]
+mod list_join_tests;
 
 #[cfg(test)]
 #[path = "intrinsic_lifecycle_test.rs"]

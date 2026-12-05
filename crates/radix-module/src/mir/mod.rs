@@ -63,6 +63,10 @@ mod corpus_u64_jit_test;
 #[path = "corpus_euler_jit_test.rs"]
 mod corpus_euler_jit_test;
 
+#[cfg(all(test, feature = "mir-clif"))]
+#[path = "corpus_lockstep_jit_test.rs"]
+mod corpus_lockstep_jit_test;
+
 #[cfg(test)]
 #[path = "fmir_target_delegation_test.rs"]
 mod fmir_target_delegation_test;
@@ -70,6 +74,13 @@ mod fmir_target_delegation_test;
 #[cfg(test)]
 #[path = "float_literal_receiver_test.rs"]
 mod float_literal_receiver_test;
+#[cfg(all(test, feature = "mir-clif"))]
+#[path = "list_mutation_jit_test.rs"]
+mod list_mutation_jit_test;
+#[cfg(all(test, feature = "mir-clif"))]
+#[path = "wide_tensor_store_test.rs"]
+mod wide_tensor_store_test;
+
 #[cfg(all(test, feature = "mir-clif"))]
 #[path = "fused_widening_test.rs"]
 mod fused_widening_test;

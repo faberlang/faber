@@ -524,6 +524,30 @@ fn reperta_is_an_optional_predicate_search_row_beside_primus() {
 }
 
 #[test]
+fn list_join_catalog_lookup_preserves_receiver_and_arity() {
+    let name = super::IntrinsicId::Join.canonical_key();
+    let row = lookup_method(IntrinsicReceiver::List, name, 1).expect("join row");
+    assert_eq!(row.params, &[IntrinsicParamKind::String]);
+    assert_eq!(row.return_kind, IntrinsicReturnKind::String);
+    assert_eq!(mir_collection_op(row), Some(MirCollectionOp::Join));
+    assert!(!is_mutating_receiver(row));
+    assert!(lookup_method(IntrinsicReceiver::List, name, 0).is_none());
+    assert!(lookup_method_for_type(&Type::Primitive(Primitive::String), name, 1).is_none());
+    let mut types = radix_types::TypeTable::new();
+    let element = types.primitive(Primitive::String);
+    let list = types.array(element);
+    assert!(lookup_method_for_type_id(list, &types, name, 1).is_some());
+    assert!(
+        lookup_method(
+            IntrinsicReceiver::List,
+            super::IntrinsicId::Extend.canonical_key(),
+            1
+        )
+        .is_some()
+    );
+}
+
+#[test]
 fn extende_is_a_vacuum_list_join_row_beside_appende() {
     let entry = lookup_method(IntrinsicReceiver::List, "extende", 1).expect("lista extende row");
     assert_eq!(entry.params, &[IntrinsicParamKind::ElementArray]);
@@ -1478,6 +1502,15 @@ fn canonical_method_ids_cover_catalog_and_round_trip() {
             .unwrap_or_else(|| panic!("missing intrinsic identity for {key}"));
         assert_eq!(id.canonical_key(), key);
     }
+    for row in INTRINSICS {
+        let id = row
+            .id()
+            .unwrap_or_else(|| panic!("missing row identity for {}", row.faber_name));
+        assert_eq!(
+            id,
+            super::IntrinsicId::from_canonical_key(row.faber_name).unwrap()
+        );
+    }
     assert_eq!(super::IntrinsicId::from_canonical_key("not_a_method"), None);
 }
 
@@ -1495,4 +1528,61 @@ fn text_find_catalog_keeps_receiver_and_arity_distinct() {
     assert!(lookup_method(IntrinsicReceiver::List, "reperi", 1).is_none());
     assert!(lookup_method(IntrinsicReceiver::List, "reperta", 1).is_some());
     assert!(lookup_method(IntrinsicReceiver::Regex, "inventa", 1).is_some());
+}
+
+#[test]
+fn cross_entropy_arity_lookup_keeps_dense_and_weighted_rows_separate() {
+    let mut types = radix_types::TypeTable::new();
+    let float = types.intern(Type::SizedNumeric(
+        Primitive::Float,
+        radix_types::NumericWidth::F32,
+    ));
+    let rows = types.intern_index(IndexExpr::Literal(2));
+    let cols = types.intern_index(IndexExpr::Literal(4));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![rows, cols]));
+    let tensor = types.intern(Type::Tensor(float, shape));
+    for arity in [1, 2] {
+        let row = lookup_method(IntrinsicReceiver::Tensor, "cross_entropy", arity).unwrap();
+        assert_eq!(row.arg_count, arity);
+        assert!(std::ptr::eq(
+            row,
+            lookup_method_for_type_id(tensor, &types, "cross_entropy", arity).unwrap()
+        ));
+    }
+    let dense = lookup_method(IntrinsicReceiver::Tensor, "cross_entropy", 1).unwrap();
+    assert_eq!(
+        mir_collection_op(dense),
+        Some(MirCollectionOp::TensorCruxEntropia)
+    );
+    let weighted = lookup_method(IntrinsicReceiver::Tensor, "cross_entropy", 2).unwrap();
+    assert_eq!(mir_collection_op(weighted), None);
+    assert!(lookup_method(IntrinsicReceiver::Tensor, "cross_entropy", 0).is_none());
+    assert!(lookup_method(IntrinsicReceiver::Tensor, "cross_entropy", 3).is_none());
+    assert!(lookup_method(IntrinsicReceiver::List, "cross_entropy", 2).is_none());
+}
+
+#[test]
+fn list_mutations_have_specialized_mir_owners() {
+    for (name, kind, params) in [
+        (
+            "insere",
+            IntrinsicMirKind::ListInsert,
+            &[IntrinsicParamKind::IntIndex, IntrinsicParamKind::Inner][..],
+        ),
+        (
+            "commuta",
+            IntrinsicMirKind::ListSwap,
+            &[IntrinsicParamKind::IntIndex, IntrinsicParamKind::IntIndex][..],
+        ),
+    ] {
+        let row = lookup_method(IntrinsicReceiver::List, name, 2).unwrap();
+        assert_eq!(row.mir_kind, kind);
+        assert_eq!(row.params, params);
+        assert!(row.failable);
+        assert!(is_mutating_receiver(row));
+        assert_eq!(mir_collection_op(row), None);
+        assert_eq!(mir_atomic_op(row), None);
+        assert!(lookup_method(IntrinsicReceiver::Queue, name, 2).is_none());
+        assert!(lookup_method(IntrinsicReceiver::List, name, 1).is_none());
+    }
 }

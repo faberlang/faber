@@ -262,7 +262,7 @@ impl FunctionBuilder<'_> {
         // type distinguishes the `Index` collection call from a byte-carrier read in the runner.
         if self.is_list_window(object, index) {
             let receiver = self.lower_expr_value(object)?;
-            let range = self.lower_window_range(index, false)?;
+            let range = self.lower_window_range(index, false, true)?;
             let ty = self.expr_ty(expr)?;
             return Some(self.runtime_call_value(
                 MirIntrinsic::Collection(MirCollectionOp::Index),
@@ -405,7 +405,7 @@ impl FunctionBuilder<'_> {
             )
         });
         let operand = if window {
-            self.lower_window_range(index, text_window)?
+            self.lower_window_range(index, text_window, false)?
         } else {
             self.lower_expr_value(index)?
         };
@@ -413,15 +413,37 @@ impl FunctionBuilder<'_> {
     }
 
     /// Window endpoints cross the runtime's signed index boundary individually.
-    fn lower_window_range(&mut self, index: &HirExpression, text_window: bool) -> Option<MirOperand> {
+    fn lower_window_range(
+        &mut self,
+        index: &HirExpression,
+        text_window: bool,
+        list_window: bool,
+    ) -> Option<MirOperand> {
         let HirExpressionKind::Range { start, end, step: None, kind, .. } = &index.kind else {
-            return self.lower_expr_value(index);
+            if matches!(index.kind, HirExpressionKind::Range { .. }) {
+                return self.lower_expr_value(index);
+            }
+            let source = self.expr_ty(index)?;
+            let value = self.lower_expr_value(index)?;
+            if matches!(self.normalized_type(source.semantic_id()), Type::Range(..)) {
+                return Some(value);
+            }
+            let integer = self.types.primitive(Primitive::Int);
+            return Some(if self.types.is_assignable(source.semantic_id(), integer) {
+                value
+            } else {
+                self.convert_operand_to(value, source, integer, index.span)
+            });
         };
         let integer = self.types.primitive(Primitive::Int);
         let Type::Range(bound, step) = self.normalized_type(index.ty?) else {
             return self.lower_expr_value(index);
         };
-        let already_integer = self.types.is_assignable(*bound, integer);
+        // List windows need a plain-integer interval carrier: an assignable
+        // narrow bound alone still leaves a narrow interval in MIR. Convert
+        // each endpoint in evaluation order, as for byte/text windows.
+        let already_integer =
+            self.types.is_assignable(*bound, integer) && (!list_window || self.types.equals(*bound, integer));
         if already_integer && !text_window {
             return self.lower_expr_value(index);
         }
@@ -1577,6 +1599,15 @@ impl FunctionBuilder<'_> {
     /// not suppress unwrapping. The outer `None` means place/type lowering failed.
     fn lower_non_null_base(&mut self, object: &HirExpression) -> Option<(MirPlace, Option<(MirPlace, MirType)>)> {
         let place = self.lower_projectable_place(object)?;
+        self.lower_non_null_base_at_place(object, place)
+    }
+
+    /// Assert an already stabilized place without evaluating its projections again.
+    pub(super) fn lower_non_null_base_at_place(
+        &mut self,
+        object: &HirExpression,
+        place: MirPlace,
+    ) -> Option<(MirPlace, Option<(MirPlace, MirType)>)> {
         if let Some(inner_ty) = self.nullable_inner_ty(object) {
             // Typecheck wraps `sponte` field loads as `T ∪ nihil`, but MIR
             // stores those fields as `T` (omitted construction is `nihil` in
@@ -1607,7 +1638,8 @@ impl FunctionBuilder<'_> {
     /// Method lowering saves the vector length before evaluating a receiver and calls this only for
     /// receiver-writing methods; nonmutating methods discard their records instead. Rewrapping is
     /// necessary when mutation replaces a payload value rather than updating shared backing
-    /// storage. Records are stored in insertion order and removed from the builder even when the
+    /// storage. Records are collected from outer to inner and written back in reverse order, then
+    /// removed from the builder even when the
     /// suffix is empty. `mark` must be a saved length from this builder and must not exceed the
     /// current length. Earlier records stay intact. `span` labels generated wraps and stores,
     /// not the original assertion. No new unwrap or assertion is emitted.
@@ -1617,7 +1649,7 @@ impl FunctionBuilder<'_> {
     /// Panics if `mark` exceeds the current `asserted_receivers` length.
     pub(super) fn store_back_asserted_receivers(&mut self, mark: usize, span: Span) {
         let recorded = self.aux.asserted_receivers.split_off(mark);
-        for (storage, payload, storage_ty) in recorded {
+        for (storage, payload, storage_ty) in recorded.into_iter().rev() {
             let wrapped = self.assign_temp(
                 MirValueKind::Option(MirOptionOp::Some(MirOperand::Place(payload))),
                 storage_ty,

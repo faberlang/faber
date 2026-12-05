@@ -225,22 +225,22 @@ main {
     print reduce via sum exclusive zero_bound
     print reduce via sum inclusive zero_bound
     print reduce via sum exclusive 0 let k {
-        return k + 1
+        return (k ↦ i32) + 1
     }
     print reduce via sum inclusive negative_bound let k {
-        return k + 1
+        return (k ↦ i32) + 1
     }
     print reduce via sum exclusive negative_bound let k {
-        return k + 1
+        return (k ↦ i32) + 1
     }
     print reduce via sum inclusive 0 let k {
-        return k + 1
+        return (k ↦ i32) + 1
     }
     print reduce via count exclusive zero_bound
     print reduce via count inclusive zero_bound
     print reduce via count inclusive negative_bound
     print reduce via sum inclusive 0 let k {
-        return k * 2
+        return (k ↦ i32) * 2
     }
     print reduce via all inclusive negative_bound let k {
         return k ≻ 0
@@ -300,41 +300,41 @@ main {
         return true
     }
     print reduce via product inclusive negative_bound let k {
-        return k + 1
+        return (k ↦ i32) + 1
     }
     print reduce via count exclusive negative_bound let k {
         return k ≻ 0
     }
     print reduce via max exclusive negative_bound let k {
-        return k + 1
+        return (k ↦ i32) + 1
     }
     print reduce via min inclusive negative_bound let k {
-        return k + 1
+        return (k ↦ i32) + 1
     }
 
     print "empty reduction bodies are not evaluated"
     print reduce via sum exclusive negative_bound let k {
-        return 1 / (k - k)
+        return 1 / ((k ↦ i32) - (k ↦ i32))
     }
     print reduce via product inclusive negative_bound let k {
-        return 1 / (k - k)
+        return 1 / ((k ↦ i32) - (k ↦ i32))
     }
     print reduce via sum inclusive 0 let k {
-        return 1 / (k + 1)
+        return 1 / ((k ↦ i32) + 1)
     }
 
     print "dynamic reduction bodies"
     print reduce via sum exclusive zero_bound let k {
-        return k + 1
+        return (k ↦ i32) + 1
     }
     print reduce via sum inclusive zero_bound let k {
-        return k + 1
+        return (k ↦ i32) + 1
     }
     print reduce via sum exclusive negative_bound let k {
-        return k + 1
+        return (k ↦ i32) + 1
     }
     print reduce via sum inclusive negative_bound let k {
-        return k + 1
+        return (k ↦ i32) + 1
     }
 
     let u64 wide_bound ← 3

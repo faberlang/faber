@@ -21,7 +21,7 @@ locale = "en"
 #   • Overflow, negatives, and floats fail closed (not shown here).
 #
 # Common mistakes:
-#   • `n ↦ ascii<Hex>` — a type argument is never a hint; write `ascii[N] via hex`.
+#   • `n ↦ ascii<hex>` — a type argument is never a hint; write `ascii[N] via hex`.
 #   • Expecting `-ff` or two's-complement blowout from a negative source.
 #
 # See also: ↦, ascii, numerus

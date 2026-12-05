@@ -2,7 +2,7 @@
 //!
 //! The conversion dispatcher supplies a value, its semantic type, a literal capacity, and hints
 //! belonging to the runner's type table and interner. Only 16-, 32-, and 64-bit integers and
-//! `f32`/`f64` are supported; the result is an owned `Value::Octeti` of exactly the scalar's byte
+//! `f32`/`f64` are supported; the result is an owned `Value::Bytes` of exactly the scalar's byte
 //! width. Integers contribute their low-width two's-complement bits, and floats contribute IEEE
 //! bits at the declared width. This is encoding, not numeric range conversion.
 //!
@@ -106,7 +106,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 "scalar bounded list<b8> conversio length is not the literal capacity",
             ));
         }
-        Ok(Value::Octeti(bytes))
+        Ok(Value::Bytes(bytes))
     }
 }
 

@@ -76,6 +76,13 @@ impl FunctionLower<'_, '_> {
             {
                 Reply::Int
             }
+            Type::SizedNumeric(
+                Primitive::Int,
+                radix_types::NumericWidth::I8
+                | radix_types::NumericWidth::I16
+                | radix_types::NumericWidth::I32
+                | radix_types::NumericWidth::I64,
+            ) => Reply::Int,
             Type::Primitive(Primitive::Float) => Reply::Float,
             Type::Primitive(Primitive::Bool) => Reply::Bool,
             Type::Primitive(Primitive::String) => Reply::Text,
@@ -235,6 +242,29 @@ impl FunctionLower<'_, '_> {
         }
         let value = value.ok_or_else(|| Decline::new("sermo materialize result"))?;
         let value = self.finish_sermo_region(handle, value, rep, region)?;
+        // The conversation ABI returns an i64 carrier, so narrow replies must apply the
+        // same checked conversion as an ordinary integer before entering a typed slot.
+        let value = if matches!(target, Type::SizedNumeric(Primitive::Int, _)) {
+            let convert::Num::Int(from) =
+                convert::num_of(types, types.primitive(Primitive::Int))
+                    .ok_or_else(|| Decline::new("conversation integer source"))?
+            else {
+                return Err(Decline::new("conversation integer source"));
+            };
+            let convert::Num::Int(to) = convert::num_of(types, conversion.target_ty.semantic_id())
+                .ok_or_else(|| Decline::new("conversation integer target"))?
+            else {
+                return Err(Decline::new("conversation integer target"));
+            };
+            let (value, failed) = self.int_to_int(from, to, value)?;
+            let recovery = match (&conversion.recovery, region) {
+                (Some(operand), None) => Some(self.scalar(operand)?),
+                _ => None,
+            };
+            self.finish_conversion(value, failed, recovery, Rep::Int, region)?
+        } else {
+            value
+        };
         let value = if rep == Rep::List {
             let recovery = match (&conversion.recovery, region, list_fallback) {
                 (Some(_), None, Some(fallback)) => Some((fallback, Rep::List)),

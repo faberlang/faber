@@ -866,6 +866,14 @@ pub enum MirCollectionOp {
     /// Character-indexed text search: [text, needle, offset], returning an optional index.
     /// A negative or past-end offset returns absence.
     Find,
+    /// Linear join of a `lista<textus>` with a separator (`conglutina`): operands
+    /// `[receiver, separator]`. The pieces are concatenated in list order with the
+    /// separator between neighbours and none at either end; an empty list yields the
+    /// empty text and an empty separator concatenates the pieces directly. The result
+    /// is built in one pass, so its cost is `O(total_len)` rather than the quadratic
+    /// cost of folding pair concatenations. Appended to preserve the postcard
+    /// discriminants of preceding `MirCollectionOp` variants in FMIR artifacts.
+    Join,
 }
 
 /// Identity of a binary math function lifted over equal-shape tensors.
@@ -1310,13 +1318,16 @@ pub enum KernelModule {
     /// The retained `solum` coordinate, spelled `faber:solum` in kernel paths.
     Solum,
     /// The retained `processus` coordinate, spelled `faber:processus` in kernel paths.
-    Processus,
+    #[serde(rename = "Processus")]
+    Process,
     /// The retained `aleator` coordinate, spelled `faber:aleator` in kernel paths.
-    Aleator,
+    #[serde(rename = "Aleator")]
+    Random,
     /// The retained `json` coordinate, spelled `faber:json` in kernel paths.
     Json,
     /// The retained `consolum` coordinate, spelled `faber:consolum` in kernel paths.
-    Consolum,
+    #[serde(rename = "Consolum")]
+    Console,
     /// The retained `toml` coordinate, spelled `faber:toml` in kernel paths.
     Toml,
 }
@@ -1330,10 +1341,10 @@ impl KernelModule {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Solum => "solum",
-            Self::Processus => "processus",
-            Self::Aleator => "aleator",
+            Self::Process => "processus",
+            Self::Random => "aleator",
             Self::Json => "json",
-            Self::Consolum => "consolum",
+            Self::Console => "consolum",
             Self::Toml => "toml",
         }
     }

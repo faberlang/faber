@@ -26,7 +26,7 @@
 use crate::Emitter;
 use crate::error::{impossible, not_yet, unsupported};
 use crate::expr::{Operand, Value, c_int64};
-use crate::genus::{Field, Genus, Shape, Variant};
+use crate::genus::{Class, Field, Shape, Variant};
 use crate::helpers::Helper;
 use crate::names::Namer;
 use crate::ty::{Ty, classify};
@@ -104,7 +104,7 @@ impl Emitter<'_> {
         self.support.need_ints();
         self.genera.insert(
             def_id,
-            Genus {
+            Class {
                 c_name,
                 name,
                 fields,
@@ -140,7 +140,7 @@ impl Emitter<'_> {
         }
         Some(Operand::new(
             format!("(&{})", variant.static_name),
-            Value::Genus(enum_def),
+            Value::Class(enum_def),
         ))
     }
 
@@ -224,7 +224,7 @@ impl Emitter<'_> {
             write!(body, "{target}->{} = {}; ", field.c_name, operand.text).ok();
         }
         let text = format!("(__extension__ ({{ {body}{target}; }}))");
-        Ok(Operand::new(text, Value::Genus(enum_def)).with_effect(effect))
+        Ok(Operand::new(text, Value::Class(enum_def)).with_effect(effect))
     }
 
     /// Adapt a variant-constructor call to the named-field constructor.
@@ -272,7 +272,7 @@ impl Emitter<'_> {
     /// Inactive payload fields are storage only, not extra semantic fields. Canonical statics
     /// make unit-only enum equality possible without allocating a fresh object per occurrence.
     /// Returns a rejection for a non-enum record or a field that cannot be declared in C.
-    pub(crate) fn enum_body(&self, genus: &Genus) -> Result<String, CodegenError> {
+    pub(crate) fn enum_body(&self, genus: &Class) -> Result<String, CodegenError> {
         let Shape::Enum { variants } = &genus.shape else {
             return Err(unsupported("enumeration outside the program"));
         };
@@ -492,8 +492,8 @@ impl Emitter<'_> {
         );
         match field.ty {
             Ty::Int | Ty::Char | Ty::Sized(_) | Ty::Bool | Ty::None => Ok(format!("({a} == {b})")),
-            Ty::Inf => {
-                self.support.need(crate::helpers::Helper::Magnus);
+            Ty::BigInt => {
+                self.support.need(crate::helpers::Helper::BigInt);
                 Ok(format!("(faber_magnus_cmp({a}, {b}) == 0)"))
             }
 
@@ -503,7 +503,7 @@ impl Emitter<'_> {
             }
             Ty::Regex => Err(not_yet("equality of a union with a regex payload")),
             Ty::Match => Err(not_yet("equality of a union with a regex match payload")),
-            Ty::Genus(def_id) => self.enum_equal(def_id, &a, &b),
+            Ty::Class(def_id) => self.enum_equal(def_id, &a, &b),
             Ty::Tensor(_) => Err(not_yet("equality of a union with a tensor payload")),
             Ty::Vector(..) => Err(not_yet("equality of a union with a vector payload")),
             Ty::Matrix(..) => Err(not_yet("equality of a union with a matrix payload")),
@@ -514,7 +514,7 @@ impl Emitter<'_> {
             | Ty::Set(_)
             | Ty::Map(..)
             | Ty::Decimal
-            | Ty::Valor
+            | Ty::Value
             | Ty::Modular(_)
             | Ty::Saturating(_)
             | Ty::Bits(_)
@@ -560,7 +560,7 @@ impl Emitter<'_> {
         match (row, value.value) {
             (
                 HirEnumConversionRow::ToInt | HirEnumConversionRow::ToString,
-                Value::Genus(def_id),
+                Value::Class(def_id),
             ) => {
                 let c_name = self
                     .genera
@@ -600,7 +600,7 @@ impl Emitter<'_> {
                 let mut effect = effect;
                 let mut chain = if let Some(recovery) = recovery {
                     let fallback = self.expr(recovery)?;
-                    let Value::Genus(_) = fallback.value else {
+                    let Value::Class(_) = fallback.value else {
                         return Err(unsupported("recovery value of a different class"));
                     };
                     effect |= fallback.effect;
@@ -625,7 +625,7 @@ impl Emitter<'_> {
                     let Some(object) = self.unit_variant(member.variant) else {
                         return Err(not_yet("ordo member that is not a unit variant"));
                     };
-                    if let Value::Genus(enum_def) = object.value {
+                    if let Value::Class(enum_def) = object.value {
                         def = Some(enum_def);
                     }
                     self.support.need_ints();
@@ -643,7 +643,7 @@ impl Emitter<'_> {
                     "(__extension__ ({{ const faber_i128 {held} = {}; {chain}; }}))",
                     value.text
                 );
-                Ok(Operand::new(body, Value::Genus(def)).with_effect(effect))
+                Ok(Operand::new(body, Value::Class(def)).with_effect(effect))
             }
             _ => Err(not_yet("ordo conversion between these value classes")),
         }

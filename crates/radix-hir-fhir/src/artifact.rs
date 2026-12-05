@@ -1,7 +1,7 @@
 //! Wire records for one analyzed-HIR module and its persisted semantic side tables.
 //!
-//! The module driver assembles and reconstructs these records in
-//! `radix-module/src/hir/serialize.rs` and `radix-module/src/hir/artifact.rs`;
+//! The module driver assembles these records in `radix-module/src/hir/serialize.rs`.
+//! `crate::loaded` reconstructs neutral arenas; the module driver restores compiler-only state;
 //! resolver snapshot mapping lives in `radix-semantic/src/scope.rs`. Live compiler
 //! passes, lookup caches, and diagnostics deliberately stay outside this data model.
 //!

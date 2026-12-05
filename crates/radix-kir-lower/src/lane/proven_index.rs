@@ -93,7 +93,6 @@ pub(super) fn wrap_proven_index_definitions_with_assumptions(
                 &mut body,
                 var,
                 TempChainProof {
-                    proven_count,
                     temp_results,
                     let_values: &let_values,
                     definitions: &definitions,
@@ -131,7 +130,6 @@ fn collect_lets(block: &Block, values: &mut HashMap<VarId, Expr>) {
 }
 
 struct TempChainProof<'a> {
-    proven_count: usize,
     temp_results: &'a HashMap<VarId, VarId>,
     let_values: &'a HashMap<VarId, Expr>,
     definitions: &'a HashMap<VarId, usize>,
@@ -199,13 +197,6 @@ fn wrap_proven_temp_chain(body: &mut Block, var: VarId, proof: TempChainProof<'_
         {
             return;
         }
-    }
-    if proof
-        .reads
-        .get(&var)
-        .is_none_or(|(count, _)| *count != proof.proven_count)
-    {
-        return;
     }
     for (owner, paths) in selected {
         if let Some(result) = proof.temp_results.get(&owner) {

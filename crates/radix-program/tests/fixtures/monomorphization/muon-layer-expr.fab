@@ -67,10 +67,7 @@ args = ["1"]
 #   3. Scalar-scalar arithmetic inside whole-tensor statements (known from adamw-layer-expr):
 #      `p * (1.0 - lr * wd)` is refused on Metal (`unassigned kernel place`), so `decay` and
 #      `step_scale = lr * scale` are precomputed on the host.
-#   4. Whole-tensor Frobenius norm requires a host round-trip:
-#      `reduce via sum` writes into a [1] device tensor; computing `1 / (sqrt(ss[0]) + eps)`
-#      on the device inside a whole-tensor kernel is refused (`ScalarMath(Sqrt) has no kernel
-#      plan`), so -expr reads `ss` on the host. muon-layer-lane keeps norm + scaling on device.
+#   4. Frobenius normalization reads the reduction buffer in the consuming device kernel.
 #   5. This fixture unpacks host-side generic `class MuonParam<size R, size C>` at kernel calls.
 #      Size-generic tensor-bearing class kernel parameters are covered by
 #      corpus/behavior/kernel-launch/a-size-generic-class-kernel-parameter-runs-two-sizes.
@@ -193,7 +190,8 @@ kernel frob_sumsq<size R, size C>(tensor<f32, [R, C]> m, mut tensor<f32, [1]> ss
 }
 
 @ public
-kernel scale_2d<size R, size C>(tensor<f32, [R, C]> src, mut tensor<f32, [R, C]> dst, f32 s) → void {
+kernel scale_2d<size R, size C>(tensor<f32, [R, C]> src, tensor<f32, [1]> ss, mut tensor<f32, [R, C]> dst, f32 eps) → void {
+    let f32 s ← 1.0 / (ss[0].sqrt() + eps)
     dst ⇇ src * s
 }
 
@@ -287,9 +285,7 @@ fn ns5_wide<size M, size N>(mut MuonScratch<size M, size N> sc, MuonHypers hp) �
 fn muon_step_wide<size R, size C>(mut MuonParam<size R, size C> st, mut MuonScratch<size R, size C> sc, MuonHypers hp, f32 scale) → void {
     muon_momentum(st.b, st.g, mut st.bn, hp.beta)
     frob_sumsq(st.bn, mut sc.ss)
-    let list<f32> ssf ← sc.ss.flatten()
-    let f32 inv_norm ← 1.0 / ((ssf[0] ↦ f64).sqrt() + (hp.eps ↦ f64)) ↦ f32
-    scale_2d(st.bn, mut sc.x0, inv_norm)
+    scale_2d(st.bn, sc.ss, mut sc.x0, hp.eps)
     ns5_wide(mut sc, hp)
     let f32 step_scale ← hp.lr * scale
     muon_update(st.p, sc.x1, mut st.pn, hp.decay, step_scale)
@@ -298,9 +294,7 @@ fn muon_step_wide<size R, size C>(mut MuonParam<size R, size C> st, mut MuonScra
 fn muon_step_tall<size R, size C>(mut MuonParam<size R, size C> st, mut MuonScratch<size C, size R> sc, mut tensor<f32, [R, C]> tmp_norm, mut tensor<f32, [R, C]> tmp_orth, MuonHypers hp, f32 scale) → void {
     muon_momentum(st.b, st.g, mut st.bn, hp.beta)
     frob_sumsq(st.bn, mut sc.ss)
-    let list<f32> ssf ← sc.ss.flatten()
-    let f32 inv_norm ← 1.0 / ((ssf[0] ↦ f64).sqrt() + (hp.eps ↦ f64)) ↦ f32
-    scale_2d(st.bn, mut tmp_norm, inv_norm)
+    scale_2d(st.bn, sc.ss, mut tmp_norm, hp.eps)
     transpose_into(tmp_norm, mut sc.x0)
     ns5_wide(mut sc, hp)
     transpose_into(sc.x1, mut tmp_orth)

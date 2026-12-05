@@ -145,6 +145,7 @@ intrinsic_ids! {
     StartsWith => "initium",
     Intersect => "inter",
     Intersection => "intersectio",
+    Join => "conglutina",
     Find => "inventa",
     TextFind => "reperi",
     Text => "inventum",
@@ -483,6 +484,10 @@ pub enum IntrinsicMirKind {
     /// Append each source element in order, in place, through a dedicated loop expansion.
     /// There is no callback and no single collection operation for the whole join.
     ListExtend,
+    /// Checked in-place insertion, expanded to MIR control flow.
+    ListInsert,
+    /// Checked in-place exchange, expanded to MIR control flow.
+    ListSwap,
     /// A checked, source-bound byte slice view, requiring specialized lowering.
     ByteSliceView,
     /// A checked, source-bound contiguous tensor window; requires specialized lowering.
@@ -719,6 +724,15 @@ impl MethodIntrinsic {
     #[must_use]
     pub fn generic_arity(&self) -> usize {
         self.generic.len()
+    }
+
+    /// Canonical identity of this row's method name, for target-side dispatch.
+    ///
+    /// Every catalog row has an identity (`canonical_method_ids_cover_catalog_and_round_trip`),
+    /// so a `None` here means the caller built a row outside the catalog.
+    #[must_use]
+    pub fn id(&self) -> Option<IntrinsicId> {
+        IntrinsicId::from_canonical_key(self.faber_name)
     }
 
     /// Whether the canonical name is a first/last read or removal.
@@ -1043,7 +1057,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(List, "continet", 1, &[IntrinsicParamKind::Inner], Bool, collection Contains),
     // Checked in-place element exchange: both indices are strict bounds
     // (`0 ≤ i, j < longitudo`), reported on the error channel with the list
-    // unchanged. Registration and typing precede the backend units.
+    // unchanged.
     MethodIntrinsic {
         failable: true,
         ..intrinsic!(
@@ -1052,7 +1066,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
             2,
             &[IntrinsicParamKind::IntIndex, IntrinsicParamKind::IntIndex],
             Void,
-            CodegenOnly
+            ListSwap
         )
     },
     intrinsic!(
@@ -1095,16 +1109,21 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     // receiver to an unbounded list/byte buffer; source lists can be bounded.
     intrinsic!(
         List,
-        "extende",
+        IntrinsicId::Extend.canonical_key(),
         1,
         &[IntrinsicParamKind::ElementArray],
         Void,
         ListExtend
     ),
+    // Linear join of a text list with a separator: the separator is an ordinary
+    // text argument, and the result is one text built in a single pass over the
+    // receiver, not a left fold of pair concatenations. The receiver element type
+    // is constrained to `textus` by the checker, which a recipe cannot express.
+    intrinsic!(List, IntrinsicId::Join.canonical_key(), 1, &[IntrinsicParamKind::String], String, collection Join),
     intrinsic!(List, "inversa", 0, &[], ArrayInner, collection Reverse),
     // Checked in-place insertion at an index: the bounds are inclusive
     // (`0 ≤ i ≤ longitudo`), and the value evaluates once before the bounds
-    // check. Registration and typing precede the backend units.
+    // check.
     MethodIntrinsic {
         failable: true,
         ..intrinsic!(
@@ -1113,7 +1132,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
             2,
             &[IntrinsicParamKind::IntIndex, IntrinsicParamKind::Inner],
             Void,
-            CodegenOnly
+            ListInsert
         )
     },
     intrinsic!(List, "inverte", 0, &[], Void, collection ReverseInPlace),
@@ -1978,6 +1997,19 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         &[IntrinsicParamKind::TensorPeer],
         NumericInner,
         collection TensorCruxEntropia
+    ),
+    // This arity is typechecked as the integer-ID overload. It remains
+    // refused until the distinct fused operation is connected end to end.
+    intrinsic!(
+        Tensor,
+        "cross_entropy",
+        2,
+        &[
+            IntrinsicParamKind::TensorPeer,
+            IntrinsicParamKind::TensorPeer
+        ],
+        NumericInner,
+        CodegenOnly
     ),
     MethodIntrinsic {
         receiver: IntrinsicReceiver::Tensor,

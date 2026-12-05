@@ -2073,3 +2073,181 @@ main {{ let int a ← tag(1)
     assert!(witnesses.contains(&"custom"), "{witnesses:?}");
     rejects_with_id(&check("other"), DiagnosticId::PolicyArgOutsideDomain);
 }
+
+#[test]
+fn forwarded_bisect_domain_seals_foreign_bound_spelling() {
+    // A list domain that names the Latin upper bound in an English file holds a
+    // foreign spelling that survives canonicalization unchanged, so raw symbol
+    // membership alone would let it match bisect's canonical `superior` member.
+    // Forwarding must refuse it exactly as a direct `via superior` argument does.
+    for source in [
+        r#"fn search<via Bound ∈ [superior]>(list<int> xs) → int {
+    return xs.bisect<via Bound>(1)
+}
+main { }"#,
+        r#"fn search<via Bound ∈ [superior] = superior>(list<int> xs) → int {
+    return xs.bisect<via Bound>(1)
+}
+main { }"#,
+        // Mixed domain: English `lower` canonicalizes while `superior` stays foreign.
+        r#"fn search<via Bound ∈ [lower, superior]>(list<int> xs) → int {
+    return xs.bisect<via Bound>(1)
+}
+main { }"#,
+        // The default supplies the foreign spelling when the call omits a witness.
+        r#"fn search<via Bound ∈ [lower, superior] = superior>(list<int> xs) → int {
+    return xs.bisect<via Bound>(1)
+}
+main {
+    let list<int> xs ← [1, 2]
+    print search(xs)
+}"#,
+        r#"fn search<via Bound ∈ [ascendens, descendens]>(list<int> xs) → int {
+    return xs.bisect<via Bound>(1)
+}
+main { }"#,
+    ] {
+        let fixture = crate::test_support::analyze_source_with_config(source, en_pass_config());
+        rejects_with_id(&fixture, DiagnosticId::GenericPolicyArgInvalid);
+    }
+
+    // Mirror the seal in Latin: an English bound spelling is foreign there. It
+    // survives canonicalization unchanged, so it must not reach bisect through
+    // forwarding or a default witness; the forwarded subset check refuses it
+    // against bisect's canonical members.
+    for source in [
+        r#"functio quaere<via Bound ∈ [upper]>(lista<numerus> xs) → numerus {
+    redde xs.biseca<via Bound>(1)
+}
+incipit { }"#,
+        r#"functio quaere<via Bound ∈ [upper] = upper>(lista<numerus> xs) → numerus {
+    redde xs.biseca<via Bound>(1)
+}
+incipit { }"#,
+        // Mixed domain: Latin `superior` canonicalizes while `upper` stays foreign.
+        r#"functio quaere<via Bound ∈ [superior, upper]>(lista<numerus> xs) → numerus {
+    redde xs.biseca<via Bound>(1)
+}
+incipit { }"#,
+        // The default supplies the foreign spelling when the call omits a witness.
+        r#"functio quaere<via Bound ∈ [inferior, upper] = upper>(lista<numerus> xs) → numerus {
+    redde xs.biseca<via Bound>(1)
+}
+incipit {
+    sit lista<numerus> xs ← [1, 2]
+    nota quaere(xs)
+}"#,
+    ] {
+        let fixture = crate::test_support::analyze_source_la(source);
+        rejects_with_id(&fixture, DiagnosticId::PolicyDomainNotSubset);
+    }
+
+    // Paired direct-versus-forwarded: the direct call refuses the same spelling.
+    let direct = crate::test_support::analyze_source_with_config(
+        r#"fn search<via Bound ∈ [lower, upper]>(list<int> xs) → int {
+    return xs.bisect<via Bound>(1)
+}
+main {
+    let list<int> xs ← [1, 2]
+    print xs.bisect<via superior>(1)
+}"#,
+        en_pass_config(),
+    );
+    rejects_with_id(&direct, DiagnosticId::PolicyArgOutsideDomain);
+
+    let la_direct = crate::test_support::analyze_source_la(
+        r#"functio quaere<via Bound ∈ [inferior, superior]>(lista<numerus> xs) → numerus {
+    redde xs.biseca<via Bound>(1)
+}
+incipit {
+    sit lista<numerus> xs ← [1, 2]
+    nota xs.biseca<via upper>(1)
+}"#,
+    );
+    rejects_with_id(&la_direct, DiagnosticId::PolicyArgOutsideDomain);
+
+    // Already-canonicalized descriptors from valid localized declarations stay
+    // usable through forwarding, with and without a default witness.
+    let en = crate::test_support::analyze_source_with_config(
+        r#"fn search<via Bound ∈ [lower, upper] = upper>(list<int> xs) → int {
+    return xs.bisect<via Bound>(1)
+}
+main {
+    let list<int> xs ← [1, 2]
+    print search(xs)
+    print search<via lower>(xs)
+}"#,
+        en_pass_config(),
+    );
+    accepts(&en);
+    let la = crate::test_support::analyze_source_la(
+        r#"functio quaere<via Bound ∈ [inferior, superior] = superior>(lista<numerus> xs) → numerus {
+    redde xs.biseca<via Bound>(1)
+}
+incipit {
+    sit lista<numerus> xs ← [1, 2]
+    nota quaere(xs)
+    nota quaere<via inferior>(xs)
+}"#,
+    );
+    accepts(&la);
+}
+
+#[test]
+fn forwarded_genus_bisect_domain_seals_foreign_bound_spelling() {
+    // A genus policy domain reaches its method bodies, so the same foreign
+    // spelling must not enter bisect through a genus-level declaration either.
+    let genus = crate::test_support::analyze_source_with_config(
+        r#"class Search<via Bound ∈ [superior]> {
+    fn find(list<int> xs) → int {
+        return xs.bisect<via Bound>(1)
+    }
+}
+main { }"#,
+        en_pass_config(),
+    );
+    rejects_with_id(&genus, DiagnosticId::GenericPolicyArgInvalid);
+
+    let genus_default = crate::test_support::analyze_source_with_config(
+        r#"class Search<via Bound ∈ [lower, superior] = superior> {
+    fn find(list<int> xs) → int {
+        return xs.bisect<via Bound>(1)
+    }
+}
+main { }"#,
+        en_pass_config(),
+    );
+    rejects_with_id(&genus_default, DiagnosticId::GenericPolicyArgInvalid);
+
+    // The same refusal holds in Latin for an English bound spelling, whether
+    // the genus domain forwards it or its default supplies it.
+    let la_genus = crate::test_support::analyze_source_la(
+        r#"genus Quaesitum<via Bound ∈ [upper]> {
+    functio inveni(lista<numerus> xs) → numerus {
+        redde xs.biseca<via Bound>(1)
+    }
+}
+incipit { }"#,
+    );
+    rejects_with_id(&la_genus, DiagnosticId::PolicyDomainNotSubset);
+
+    let la_genus_default = crate::test_support::analyze_source_la(
+        r#"genus Quaesitum<via Bound ∈ [inferior, upper] = upper> {
+    functio inveni(lista<numerus> xs) → numerus {
+        redde xs.biseca<via Bound>(1)
+    }
+}
+incipit { }"#,
+    );
+    rejects_with_id(&la_genus_default, DiagnosticId::PolicyDomainNotSubset);
+
+    let la = crate::test_support::analyze_source_la(
+        r#"genus Quaesitum<via Bound ∈ [inferior, superior] = superior> {
+    functio inveni(lista<numerus> xs) → numerus {
+        redde xs.biseca<via Bound>(1)
+    }
+}
+incipit { }"#,
+    );
+    accepts(&la);
+}

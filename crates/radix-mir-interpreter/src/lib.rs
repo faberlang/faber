@@ -3339,7 +3339,7 @@ fn constant_equals_value(constant: &MirConstant, value: &Value, interner: &Inter
         (MirConstant::Bool(left), Value::Bool(right)) => left == right,
         // A switch case on an `inf` subject beyond the 64-bit carriers
         // (canonical `Magnus` values never equal an `Int`/`UInt` constant).
-        (MirConstant::Magnus(digits), Value::Magnus(right)) => {
+        (MirConstant::Magnus(digits), Value::BigInt(right)) => {
             handroll::Magnus::parse_decimal(digits).is_ok_and(|left| left == **right)
         }
         (MirConstant::Decimal { carrier, scale, .. }, Value::Dec(rc, rs)) => {

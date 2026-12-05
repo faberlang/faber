@@ -265,27 +265,40 @@ impl FunctionLower<'_, '_> {
         let wide_destination =
             destination.is_some_and(|place| self.int_carriers.is_wide_slot(Self::base_slot(place)));
         let result = match rep_of(self.state.input.types, element)? {
-            Rep::Int if super::super::wide::is_u64_sized(self.state.input.types, element) => {
-                let total = self.call_runtime(&abi::LIST_SUM_U64, &[handle])?;
-                let total = total.map(|bits| {
-                    if wide_destination {
-                        self.builder.ins().uextend(types::I128, bits)
-                    } else {
-                        bits
-                    }
-                });
-                (total, Rep::Int)
-            }
             Rep::Int if wide_destination => {
                 let unsigned = super::super::wide::is_u64_sized(self.state.input.types, element)
                     || matches!(
                         resolve(self.state.input.types, element.semantic_id()),
                         Type::ModularWord(NumericWidth::U64)
                             | Type::SaturatingWord(NumericWidth::U64)
+                            | Type::RangedInt {
+                                width: NumericWidth::U64,
+                                ..
+                            }
+                            | Type::WitnessRangedInt {
+                                width: NumericWidth::U64,
+                                ..
+                            }
                     );
                 let mode = self.builder.ins().iconst(types::I32, i64::from(unsigned));
                 let sum = self.runtime_wide(&abi::LIST_SUM_WIDE, &[handle, mode])?;
                 (Some(sum), Rep::Int)
+            }
+            Rep::Int
+                if super::super::wide::is_u64_sized(self.state.input.types, element)
+                    || matches!(
+                        resolve(self.state.input.types, element.semantic_id()),
+                        Type::RangedInt {
+                            width: NumericWidth::U64,
+                            ..
+                        } | Type::WitnessRangedInt {
+                            width: NumericWidth::U64,
+                            ..
+                        }
+                    ) =>
+            {
+                let total = self.call_runtime(&abi::LIST_SUM_U64, &[handle])?;
+                (total, Rep::Int)
             }
             Rep::Int => (self.call_runtime(&abi::LIST_SUM_I64, &[handle])?, Rep::Int),
             Rep::Float => (

@@ -452,6 +452,155 @@ fn from_flat_static_function(types: &mut TypeTable) -> MirFunction {
     }
 }
 
+/// A device-resident body with one `view` reshape (two MIR operands) feeding a pointwise
+/// consumer. A literal shape operand mirrors `formata`; a bare local mirrors a runtime
+/// `forma` shape and must stay refused.
+fn static_view_function(
+    types: &mut TypeTable,
+    literal_shape: bool,
+    view_dims: [u64; 2],
+) -> MirFunction {
+    let source = rank2_tensor_ty(types, [2, 3]);
+    let view = rank2_tensor_ty(types, view_dims);
+    let list = shape_list_ty(types);
+    MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: source,
+            mode: MirParamMode::Owned,
+            span: test_span(),
+        }],
+        locals: vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: source,
+                mutable: false,
+                span: test_span(),
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: None,
+                ty: view,
+                mutable: false,
+                span: test_span(),
+            },
+            MirLocal {
+                id: MirLocalId(2),
+                name: None,
+                ty: view,
+                mutable: false,
+                span: test_span(),
+            },
+            MirLocal {
+                id: MirLocalId(3),
+                name: None,
+                ty: list,
+                mutable: false,
+                span: test_span(),
+            },
+        ],
+        temps: if literal_shape {
+            vec![
+                MirTemp {
+                    id: MirTempId(0),
+                    ty: view,
+                    span: test_span(),
+                },
+                MirTemp {
+                    id: MirTempId(1),
+                    ty: list,
+                    span: test_span(),
+                },
+            ]
+        } else {
+            vec![MirTemp {
+                id: MirTempId(0),
+                ty: view,
+                span: test_span(),
+            }]
+        },
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: {
+                let mut statements = Vec::new();
+                if literal_shape {
+                    let mut shape = construct_statement(
+                        3,
+                        list,
+                        MirAggregateKind::Array,
+                        vec![
+                            MirOperand::Constant(MirConstant::Int(
+                                i64::try_from(view_dims[0]).unwrap(),
+                            )),
+                            MirOperand::Constant(MirConstant::Int(
+                                i64::try_from(view_dims[1]).unwrap(),
+                            )),
+                        ],
+                    );
+                    let MirStatementKind::Construct { destination, .. } = &mut shape.kind else {
+                        unreachable!()
+                    };
+                    *destination = MirPlace::temp(MirTempId(1));
+                    statements.push(shape);
+                }
+                let shape = if literal_shape {
+                    MirOperand::Temp(MirTempId(1))
+                } else {
+                    MirOperand::Place(MirPlace::local(MirLocalId(3)))
+                };
+                statements.push(MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::temp(MirTempId(0))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorReshape),
+                            args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0))), shape],
+                            return_ty: view,
+                        },
+                    },
+                    span: test_span(),
+                });
+                statements.push(MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(1)),
+                        value: MirValue {
+                            id: MirValueId(0),
+                            kind: MirValueKind::Operand(MirOperand::Temp(MirTempId(0))),
+                            ty: view,
+                            span: test_span(),
+                        },
+                    },
+                    span: test_span(),
+                });
+                statements.push(collection_statement(
+                    MirCollectionOp::TensorNeg,
+                    &[1],
+                    2,
+                    view,
+                ));
+                statements
+            },
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(2),
+                )))),
+                span: test_span(),
+            },
+            span: test_span(),
+        }],
+        return_ty: view,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: test_span(),
+    }
+}
+
 /// The collection ops a function body carries, in statement order.
 fn body_collection_ops(function: &MirFunction) -> Vec<MirCollectionOp> {
     function
@@ -587,9 +736,9 @@ fn train_step_4x4_fold_reports_literal_shape_facts() {
         assert_eq!(fact.dims, vec![4, 4], "fact {index} dims are literal 4×4");
         assert_eq!(fact.element_count, 16, "fact {index} flat element count");
         let expected_source = if index < 4 {
-            ShapeFactSource::Magnitudines
+            ShapeFactSource::Dims
         } else {
-            ShapeFactSource::Crea
+            ShapeFactSource::Create
         };
         assert_eq!(fact.source, expected_source, "fact {index} source op");
     }
@@ -891,7 +1040,7 @@ fn lowered_temp_destination_create_folds_through_the_local_copy() {
         .report
         .facts
         .iter()
-        .filter(|fact| fact.source == ShapeFactSource::Crea)
+        .filter(|fact| fact.source == ShapeFactSource::Create)
         .collect();
     assert_eq!(crea_facts.len(), 1);
     assert_eq!(
@@ -901,6 +1050,28 @@ fn lowered_temp_destination_create_folds_through_the_local_copy() {
     );
     assert_eq!(crea_facts[0].dims, vec![2, 2]);
     assert_eq!(crea_facts[0].element_count, 4);
+}
+
+#[test]
+fn literal_and_runtime_shape_reshapes_remain_refused() {
+    for literal in [true, false] {
+        let mut types = TypeTable::new();
+        let function = static_view_function(&mut types, literal, [3, 2]);
+        let validation = device_validation(&types, &[function.params[0].ty, function.return_ty]);
+        let sources = resolve_shape_sources(&function, &validation, &BTreeMap::new()).unwrap();
+        assert_eq!(
+            sources.get(&MirLocalId(1)),
+            literal.then_some(&ShapeSource {
+                dims: vec![3, 2],
+                source_receiver: Some(MirLocalId(1)),
+            })
+        );
+        let folded = fold_static_shapes(&function, &validation).unwrap().function;
+        assert!(body_collection_ops(&folded).contains(&MirCollectionOp::TensorReshape));
+        let error = admit_device_shape_materialization(&function, &validation)
+            .expect_err("a shape operand alone cannot prove a static view");
+        assert_eq!(error.kind, ShapeFoldKind::NotDeviceMaterializable);
+    }
 }
 
 #[test]

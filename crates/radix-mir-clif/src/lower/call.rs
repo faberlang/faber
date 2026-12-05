@@ -7,8 +7,8 @@ use super::{
     MirOperand, MirParamMode, MirPlace, MirPlaceBase, MirProviderKind, MirRuntimeCall, MirSermoOp,
     MirStatementKind, MirTerminatorKind, MirType, Module, ModuleState, NumericWidth, Rep,
     SemanticMutability, Signature, Slot, StackSlot, StackSlotData, StackSlotKind, TryCallInfo,
-    TryTarget, Type, TypeTable, Value, abi, cranelift_error, member_tests, param_value_type,
-    rep_of, resolve, trap_text, types,
+    TryTarget, Type, TypeTable, Value, abi, cranelift_error, direct_slot_rep, member_tests,
+    param_value_type, rep_of, resolve, trap_text, types,
 };
 use cranelift_codegen::ir::FuncRef;
 
@@ -150,9 +150,10 @@ impl ModuleState<'_> {
                     )
                 ));
             }
-            let rep = rep_of(
+            let rep = direct_slot_rep(
                 self.input.types,
                 self.param_type(function.id, index, param.ty),
+                self.opaque_maps_safe,
             )?;
             // A unit parameter has no carrier: it is erased from the host ABI, exactly as a
             // unit return is, and callers omit its argument. The local keeps a dummy slot.
@@ -289,9 +290,10 @@ impl FunctionLower<'_, '_> {
                 .iter()
                 .enumerate()
                 .map(|(index, param)| {
-                    rep_of(
+                    direct_slot_rep(
                         self.state.input.types,
                         self.state.param_type(id, index, param.ty),
+                        self.state.opaque_maps_safe,
                     )
                 })
                 .collect::<Lowered<_>>()?;
@@ -1777,7 +1779,7 @@ impl FunctionLower<'_, '_> {
                 self.tensor_shape_size(destination, expression, &call.args)
             }
             MirIntrinsic::Provider(provider)
-                if provider.kind == MirProviderKind::Kernel(radix_mir::KernelModule::Processus)
+                if provider.kind == MirProviderKind::Kernel(radix_mir::KernelModule::Process)
                     && self.state.input.interner.resolve(provider.name) == "argv" =>
             {
                 let Some(destination) = destination else {
@@ -2619,6 +2621,14 @@ impl FunctionLower<'_, '_> {
                         resolve(self.state.input.types, ty.semantic_id()),
                         Type::ModularWord(NumericWidth::U64)
                             | Type::SaturatingWord(NumericWidth::U64)
+                            | Type::RangedInt {
+                                width: NumericWidth::U64,
+                                ..
+                            }
+                            | Type::WitnessRangedInt {
+                                width: NumericWidth::U64,
+                                ..
+                            }
                     )
             });
             // A 64-bit word parameter always crosses as its bit pattern: its exact value may be

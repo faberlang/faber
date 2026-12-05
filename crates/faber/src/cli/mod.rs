@@ -365,9 +365,9 @@ Package & Execution:
   check      Run semantic analysis on a file or package
   build      Compile a file or package and write output to disk
   run        Run Faber source (single file, package, or archive)
-  shell      Run Faber scripts and inline snippets (`fsh` entry point)
+  shell      Run Faber scripts and inline snippets (`fsh`, `fsh -c`, `fsh -e`)
   test       Run test cases on the Cranelift JIT (no Cargo / rustc on the package)
-  repl       Interactive runner REPL (requires `--device interpreter`)
+  repl       Interactive runner REPL (source builds with feature `interpreter` only)
 
 Source & Reference:
   format     Format Faber source (HIR re-emit at the source's own locale)
@@ -418,7 +418,9 @@ pub struct Cli {
     pub eval_source: Option<String>,
 
     /// Device for command-string evaluation. Command strings run only on the MIR interpreter,
-    /// so `interpreter` is required; anything else is refused (`ENGINE001`).
+    /// so `interpreter` is required; anything else is refused (`ENGINE001`). Only a source
+    /// build with cargo feature `interpreter` compiles that runner in: official release
+    /// binaries omit it, and `fsh -c` / `fsh -e` run snippets on the Cranelift JIT instead.
     #[arg(long, value_enum, value_name = "DEVICE", requires = "eval_source")]
     pub device: Option<DeviceChoice>,
 
@@ -496,7 +498,14 @@ pub enum Command {
     /// Execute prepared device entries as a worker using an explicit membership configuration
     Worker(WorkerArgs),
 
-    /// Interactive runner REPL (accumulating cells, re-lowers each line); requires `--device interpreter`
+    /// Interactive runner REPL (accumulating cells, re-lowers each line)
+    #[command(
+        long_about = "Interactive runner REPL (accumulating cells, re-lowers each line).\n\n\
+Runs only on the MIR interpreter, which a source build compiles in with cargo\n\
+feature `interpreter`; official release binaries omit that runner and refuse the\n\
+command (exit 69, `ENGINE001`). On a release binary, `fsh -c` / `fsh -e` run\n\
+snippets on the Cranelift JIT."
+    )]
     Repl(ReplArgs),
 
     /// Run test cases on the Cranelift JIT (no Cargo / rustc on the package)
@@ -1547,12 +1556,14 @@ pub struct ExplainArgs {
     pub term: Option<String>,
 }
 
-/// Arguments for `faber repl`; execution requires the runner feature.
+/// Arguments for `faber repl`; execution requires a source build with cargo feature
+/// `interpreter`. Official release binaries omit that runner and refuse the command.
 /// The handler accumulates source cells and re-lowers them for evaluation after each input line.
 #[derive(clap::Args, Debug)]
 pub struct ReplArgs {
     /// Device for the REPL. The REPL runs only on the MIR interpreter, so `interpreter` is
-    /// required; anything else is refused (`ENGINE001`).
+    /// required; anything else is refused (`ENGINE001`). The runner exists only in a source
+    /// build with cargo feature `interpreter`; use `fsh -c` for snippets on a release binary.
     #[arg(long, value_enum, value_name = "DEVICE")]
     pub device: Option<DeviceChoice>,
 

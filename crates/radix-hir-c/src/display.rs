@@ -214,7 +214,7 @@ impl Emitter<'_> {
             Ty::List(elem) | Ty::Set(elem) => {
                 Ok(format!("{};", self.fprint_list(stream, read, elem, false)?))
             }
-            Ty::Genus(def_id) => Ok(format!("{};", self.fprint_genus(stream, read, def_id)?)),
+            Ty::Class(def_id) => Ok(format!("{};", self.fprint_genus(stream, read, def_id)?)),
             Ty::Vector(elem, width) => {
                 let operand = Operand::new(read.to_owned(), Value::Vector(elem, width));
                 let shown = self.vector_show(&operand, elem, width)?;
@@ -244,8 +244,8 @@ impl Emitter<'_> {
                 let none = self.text_literal(&tokens.none)?;
                 Ok(format!("fputs({none}, {stream});"))
             }
-            Ty::Inf
-            | Ty::Valor
+            Ty::BigInt
+            | Ty::Value
             | Ty::Regex
             | Ty::Match
             | Ty::Map(..)
@@ -264,13 +264,13 @@ impl Emitter<'_> {
         elem: Elem,
         as_float: bool,
     ) -> Result<String, CodegenError> {
-        if matches!(elem, Elem::Genus(_)) {
+        if matches!(elem, Elem::Class(_)) {
             return Err(not_yet("display of a list of genus"));
         }
         if matches!(elem, Elem::Tensor(_)) {
             return Err(not_yet("display of a list of tensors"));
         }
-        if elem == Elem::Inf {
+        if elem == Elem::BigInt {
             return Err(not_yet("arena-free display of a list of inf"));
         }
         self.support.need(Helper::List(elem, ListOp::Struct));

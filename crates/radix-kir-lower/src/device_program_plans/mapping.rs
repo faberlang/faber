@@ -190,6 +190,28 @@ fn kernel_plan_for_function_with_options(
         )
         .with_arg("reason", crate::elementwise_plan::COMPLEX_ELEMENT_NOT_YET));
     }
+    // A scalar load from an output can observe another lane's write. Do not
+    // apply this restriction to sequential or explicit lane-form bodies.
+    if MirKernelSignature::is_elementwise_output_form(function, validation)
+        && function.blocks.iter().flat_map(|b| &b.statements).any(|s| {
+            radix_mir::collection_ops::statement_collection_op(s)
+                .is_some_and(super::is_device_scalar_sqrt)
+        })
+        && function.blocks.iter().flat_map(|b| &b.statements).any(|s| {
+            radix_mir::read_analysis::statement_read_locals(s)
+                .iter()
+                .any(|local| {
+                    function
+                        .params
+                        .iter()
+                        .any(|p| p.local == *local && p.mode == radix_mir::MirParamMode::MutRef)
+                })
+        })
+    {
+        return Err(PlanMappingError::mapping(
+            "scalar sqrt tensor expression reads a mutable output parameter",
+        ));
+    }
     // Static expansion is a typed barrier: every `TensorExpand` statement
     // must resolve an exact compatible static tensor witness before any
     // recipe is considered. A body whose expansion has no witness has no
@@ -563,7 +585,7 @@ fn resolve_recipe_for_ops(
                     ))
                 })?;
             adopt_recipe(&mut recipe, op, plan)?;
-        } else if is_elementwise_collection_op(op) {
+        } else if is_elementwise_collection_op(op) || super::is_device_scalar_sqrt(op) {
             // Elementwise transforms contribute no recipe; the function-level
             // scan decides them elementwise.
         } else {

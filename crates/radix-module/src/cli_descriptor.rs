@@ -390,12 +390,12 @@ pub fn build_sexp_cli_plan(
     let spelling = |symbol: radix_lexer::Symbol| interner.resolve(symbol).to_owned();
     let plan_field = |draft: &SexpFieldDraft<'_>| -> Result<SexpCliField, radix_mir_sexp::SexpCliPlanError> {
         let ty = match draft.ty {
-            CliType::Text => SexpCliType::Textus,
-            CliType::Int => SexpCliType::Numerus,
-            CliType::Float => SexpCliType::Fractus,
-            CliType::Bool => SexpCliType::Bivalens,
-            CliType::TextList => SexpCliType::ListaTextus,
-            CliType::IntList => SexpCliType::ListaNumerus,
+            CliType::Text => SexpCliType::Text,
+            CliType::Int => SexpCliType::Int,
+            CliType::Float => SexpCliType::Float,
+            CliType::Bool => SexpCliType::Bool,
+            CliType::TextList => SexpCliType::TextList,
+            CliType::IntList => SexpCliType::IntList,
             CliType::Bytes | CliType::Unknown => {
                 return Err(radix_mir_sexp::SexpCliPlanError::unsupported_operand_type(&draft.spelling));
             }

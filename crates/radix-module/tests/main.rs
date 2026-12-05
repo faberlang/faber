@@ -11,6 +11,8 @@ mod backend_presentation_guard;
 mod backward_emit_test;
 mod backward_skip_test;
 #[cfg(feature = "hir-ts")]
+mod bare_block_ts_test;
+#[cfg(feature = "hir-ts")]
 mod bits_list_conversion_test;
 mod c_binder_conversion_test;
 mod c_discard_binding_test;
@@ -39,3 +41,5 @@ mod types_test;
 mod wide_signed_promotion_test;
 
 mod mask_equality_emit_test;
+
+mod intersection_map_test;

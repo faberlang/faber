@@ -38,7 +38,7 @@ use std::fmt::Write as _;
 ///
 /// Stored under its declaration `DefId` in `Emitter::genera`. Fields retain declaration order;
 /// enumeration records instead flatten variant payloads, with tag-specific metadata in `shape`.
-pub(crate) struct Genus {
+pub(crate) struct Class {
     /// Claimed C typedef/struct name, based on `g_<Name>` and suffixed on collision.
     pub(crate) c_name: String,
     /// Source type spelling used in generated display text.
@@ -220,7 +220,7 @@ impl Emitter<'_> {
         elements.sort_by(|left, right| left.1.cmp(&right.1));
         for (def_id, c_name) in elements {
             self.support.need(crate::helpers::Helper::List(
-                Elem::Genus(def_id),
+                Elem::Class(def_id),
                 ListOp::Struct,
             ));
             writeln!(out, "typedef {c_name} *faber_elem_{c_name};").ok();
@@ -405,7 +405,7 @@ impl Emitter<'_> {
             Elem::Float => "double".to_owned(),
             Elem::Float32 => "float".to_owned(),
             Elem::Decimal => "faber_dec".to_owned(),
-            Elem::Inf => "faber_magnus".to_owned(),
+            Elem::BigInt => "faber_magnus".to_owned(),
             Elem::Match => "faber_elem_match".to_owned(),
             Elem::Sized(width) | Elem::Modular(width) | Elem::Saturating(width) => {
                 width.c_type().to_owned()
@@ -415,7 +415,7 @@ impl Emitter<'_> {
             // The cell is the family's by-value handle struct, so a list
             // element shares storage with the tensor it was built from.
             Elem::Tensor(element) => format!("faber_tensor_{}", element.family().marker()),
-            Elem::Genus(def_id) => {
+            Elem::Class(def_id) => {
                 let genus = self
                     .genera
                     .get(&def_id)
@@ -444,7 +444,7 @@ impl Emitter<'_> {
             Elem::Float => "f64".to_owned(),
             Elem::Float32 => "f32".to_owned(),
             Elem::Decimal => "d64".to_owned(),
-            Elem::Inf => "magnus".to_owned(),
+            Elem::BigInt => "magnus".to_owned(),
             Elem::Match => "match".to_owned(),
             Elem::Sized(width) | Elem::Modular(width) | Elem::Saturating(width) => {
                 width.marker().to_owned()
@@ -453,7 +453,7 @@ impl Emitter<'_> {
             Elem::OptionalInt => "opt_i64".to_owned(),
             // Keep tensor families apart from same-width scalar cells.
             Elem::Tensor(element) => format!("tensor_{}", element.family().marker()),
-            Elem::Genus(def_id) => self
+            Elem::Class(def_id) => self
                 .genera
                 .get(&def_id)
                 .map(|genus| genus.c_name.clone())
@@ -570,7 +570,7 @@ impl Emitter<'_> {
         if let Ty::Record(id) = ty {
             return Ok(format!("faber_record_{id}"));
         }
-        let Ty::Genus(def_id) = ty else {
+        let Ty::Class(def_id) = ty else {
             return Err(not_yet("type without a C spelling"));
         };
         match self.genera.get(&def_id) {
@@ -726,7 +726,7 @@ impl Emitter<'_> {
             };
             if matches!(
                 ty,
-                Ty::List(Elem::Genus(_)) | Ty::Opt(Inner::List(Elem::Genus(_)))
+                Ty::List(Elem::Class(_)) | Ty::Opt(Inner::List(Elem::Class(_)))
             ) {
                 self.need_class(ty);
             }
@@ -755,7 +755,7 @@ impl Emitter<'_> {
         }
         self.genera.insert(
             layout_id,
-            Genus {
+            Class {
                 c_name,
                 name,
                 fields,
@@ -821,7 +821,7 @@ impl Emitter<'_> {
     }
 
     /// Borrow a collected layout, returning a named error instead of inventing an external type.
-    pub(crate) fn genus(&self, def_id: DefId) -> Result<&Genus, CodegenError> {
+    pub(crate) fn genus(&self, def_id: DefId) -> Result<&Class, CodegenError> {
         self.genera
             .get(&def_id)
             .ok_or_else(|| unsupported("genus outside the program"))
@@ -943,7 +943,7 @@ impl Emitter<'_> {
             effect = true;
         }
         let text = format!("(__extension__ ({{ {body}{target}; }}))");
-        Ok(Operand::new(text, Value::Genus(def_id)).with_effect(effect))
+        Ok(Operand::new(text, Value::Class(def_id)).with_effect(effect))
     }
 
     /// Adapt a genus-typed object literal to `construct` without changing field order.
@@ -1025,7 +1025,7 @@ impl Emitter<'_> {
                 .find(|field| field.name == name)
                 .ok_or_else(|| unsupported("field the record does not declare"));
         }
-        let Value::Genus(def_id) = base.value else {
+        let Value::Class(def_id) = base.value else {
             return Err(unsupported(
                 "field access on a value that is not a genus or record",
             ));
@@ -1266,7 +1266,7 @@ impl Emitter<'_> {
         method: Symbol,
         args: &[radix_hir::HirCallArg],
     ) -> Result<Operand, CodegenError> {
-        let Value::Genus(def_id) = receiver.value else {
+        let Value::Class(def_id) = receiver.value else {
             return Err(unsupported("method call on a value that is not a genus"));
         };
         let name = self.names.resolve_symbol(method);

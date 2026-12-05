@@ -132,7 +132,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         {
             self.sermo_start(&sermo, span)?;
         }
-        Ok(Value::Sermo(sermo))
+        Ok(Value::Conversation(sermo))
     }
 
     /// Retain the opener and start a static handler if this route has one. Other tiers remain lazy.
@@ -275,7 +275,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 *ty,
                 &[],
                 span,
-                MissingFieldPolicy::Valor,
+                MissingFieldPolicy::Zero,
             ) {
                 Ok(argument) => locals.push((*local, argument)),
                 Err(error) => {
@@ -533,7 +533,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             let handle = sermo.borrow();
             (handle.view, Rc::clone(&handle.conversation))
         };
-        if view == SermoView::Meus {
+        if view == SermoView::Outbound {
             conversation.borrow_mut().meus_closed = true;
             return Ok(SermoTerminal::Done);
         }

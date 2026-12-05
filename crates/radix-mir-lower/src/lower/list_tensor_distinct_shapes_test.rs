@@ -21,7 +21,7 @@ fn corpus_body(case: &str) -> &str {
     &rest[..end]
 }
 
-fn lower_case(case: &str) -> MirProgram {
+fn lower_case(case: &str) -> (MirProgram, radix_types::TypeTable) {
     let source = corpus_body(case);
     let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).expect("load English locale pack");
     let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
@@ -62,7 +62,10 @@ fn lower_case(case: &str) -> MirProgram {
     };
     let lowered = lower_analyzed_unit(view, MirLoweringOptions::default())
         .unwrap_or_else(|errors| panic!("three-sums case failed to lower: {errors:?}"));
-    lowered.validated.program().clone()
+    (
+        lowered.validated.program().clone(),
+        lowered.validated.validation().types.as_table().clone(),
+    )
 }
 
 /// The ordered integer fields of the `Array` construction that defines `temp`,
@@ -106,7 +109,7 @@ fn intrinsic_count(function: &MirFunction, intrinsic: MirIntrinsic) -> usize {
 
 #[test]
 fn three_flat_literals_with_distinct_shapes_lower_through_tensor_from_flat() {
-    let program = lower_case(include_str!(
+    let (program, _) = lower_case(include_str!(
         "../../../../corpus/behavior/kernel-launch/three-sums-distinct-shapes/main.fab"
     ));
     let mut converted_extents: Vec<Vec<i64>> = Vec::new();
@@ -169,7 +172,7 @@ fn caller_witness_call_cases_lower() {
 
 #[test]
 fn optional_tensor_conversion_returns_and_local_validate() {
-    let program = lower_case(include_str!(
+    let (program, _) = lower_case(include_str!(
         "../../../../corpus/behavior/optional/composite-tensor-present-absent-fallback/main.fab"
     ));
     let count: usize = program
@@ -178,7 +181,7 @@ fn optional_tensor_conversion_returns_and_local_validate() {
         .map(|function| intrinsic_count(function, MirIntrinsic::Collection(MirCollectionOp::TensorFromFlat)))
         .sum();
     assert!(count >= 3, "all tensor literals must lower through TensorFromFlat: {count}");
-    let neighbor = lower_case(include_str!(
+    let (neighbor, _) = lower_case(include_str!(
         "../../../../corpus/behavior/optional/tensor-conversion-local/main.fab"
     ));
     assert!(
@@ -186,5 +189,44 @@ fn optional_tensor_conversion_returns_and_local_validate() {
             .functions
             .iter()
             .any(|function| intrinsic_count(function, MirIntrinsic::Collection(MirCollectionOp::TensorFromFlat)) > 0)
+    );
+}
+
+#[test]
+fn real_lowered_literal_reshape_candidates_have_no_static_provenance() {
+    let (program, types) = lower_case(
+        r#"+++ faber
+@ kernel
+@ public
+fn static_view(tf32[4] x) → tf32[2, 2] {
+    let tf32[2, 2] y ← x.view<tf32[2, 2]>()
+    return -y
+}
+
+@ kernel
+@ public
+fn inferred_view(tf32[4] x) → tf32[2, 2] {
+    let tf32[2, 2] y ← x.view<_>()
+    return -y
+}
+
+@ public
+fn runtime_shape(tf32[4] x) → tf32[2, 2] {
+    let tf32[2, 2] y ← x.reshape([2, 2])
+    return -y
+}
+"#,
+    );
+    let validation = radix_mir::MirValidationContext::new(&types);
+    let counts: Vec<_> = program
+        .functions
+        .iter()
+        .map(|function| radix_mir::resident_view::static_resident_views(function, &validation).len())
+        .filter(|&count| count > 0)
+        .collect();
+    assert_eq!(
+        counts.len(),
+        3,
+        "both view spellings and a runtime reshape are literal-shape candidates"
     );
 }

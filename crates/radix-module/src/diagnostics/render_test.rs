@@ -99,6 +99,37 @@ fn plain_render_keeps_compact_header_for_package_envelope_with_issue() {
     assert!(!rendered.contains(diagnostic.message.as_str()), "{rendered}");
 }
 
+/// A span-bearing package refusal names a source site, so its own reason must
+/// render instead of leaving the E0470 block blank. The observed case is an
+/// invalid-MIR validation failure in an imported Norma module.
+#[test]
+fn plain_and_expanded_package_envelope_with_issue_and_span_render_the_reason() {
+    let diagnostic = Diagnostic::from_id_bridged_with_message(
+        radix_diagnostics::DiagnosticId::PackageBuildFailed,
+        "textus index range bounds are not numerus",
+    )
+    .with_phase(DiagnosticPhase::Mir)
+    .with_file("lib/norma/src/text.fab")
+    .with_span(Span { start: 1330, end: 1350 })
+    .with_source_line("        out ← out + s[i ‥ i + 1]")
+    .with_args(vec![DiagnosticArg::new(
+        "issue",
+        "mir_validation_textus_index_range_bounds_are_not_numerus",
+    )]);
+
+    let plain = render_plain(&diagnostic);
+    assert!(
+        plain.contains("error[E0470]: lib/norma/src/text.fab:1330: textus index range bounds are not numerus"),
+        "{plain}"
+    );
+
+    let expanded = render_expanded(&diagnostic);
+    assert!(
+        expanded.contains("message: textus index range bounds are not numerus"),
+        "{expanded}"
+    );
+}
+
 #[test]
 fn en_pkg001_issue_rows_render_with_raising_site_arguments() {
     use radix_diagnostics::DiagnosticId;

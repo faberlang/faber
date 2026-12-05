@@ -5,7 +5,7 @@ use super::{
     Block, FunctionLower, FxHashSet, InstBuilder, Lowered, MemFlagsData, MirBlockId,
     MirClosureEnvironment, MirConstant, MirFunction, MirIntrinsic, MirOperand, MirParamMode,
     MirPlaceBase, MirRuntimeCall, MirStatementKind, MirTempId, MirValueKind, NumericWidth, Rep,
-    Slot, Type, call, closure, rep_of, resolve, types, wide::bit_pattern_plan,
+    Slot, Type, call, closure, direct_slot_rep, resolve, types, wide::bit_pattern_plan,
 };
 
 impl FunctionLower<'_, '_> {
@@ -118,7 +118,7 @@ impl FunctionLower<'_, '_> {
             } else if env_slot {
                 Rep::Record
             } else {
-                rep_of(table, declared)?
+                direct_slot_rep(table, declared, self.state.opaque_maps_safe)?
             };
             self.declare(slot, rep, declared);
         }
@@ -168,7 +168,7 @@ impl FunctionLower<'_, '_> {
             } else if nil_staged.contains(&temp.id) {
                 Rep::Opt
             } else {
-                rep_of(table, temp.ty)?
+                direct_slot_rep(table, temp.ty, self.state.opaque_maps_safe)?
             };
             self.declare(slot, rep, temp.ty);
         }
@@ -208,7 +208,11 @@ impl FunctionLower<'_, '_> {
             cursor += 1;
         }
         for (index, param) in function.params.iter().enumerate() {
-            let rep = rep_of(table, self.state.param_type(function.id, index, param.ty))?;
+            let rep = direct_slot_rep(
+                table,
+                self.state.param_type(function.id, index, param.ty),
+                self.state.opaque_maps_safe,
+            )?;
             // A unit parameter is erased from the signature, so it consumes no entry-block
             // parameter and its dummy slot stays unbound; the cursor follows the layout.
             let Some(cl) = rep.cl_type() else {
