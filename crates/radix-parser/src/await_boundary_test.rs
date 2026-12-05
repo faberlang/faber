@@ -6,7 +6,7 @@
 //! reaching the expression parser is a nested use: call arguments, conditions,
 //! parenthesized receiver chains, and binary operands are all refused with the
 //! named bind-or-lift diagnostic. The word stays an ordinary identifier where an
-//! expression cannot continue it (a call, a member, an index, a lone operand).
+//! expression cannot continue it (an adjacent call or index, a member, a lone operand).
 
 use crate::ParseResult;
 use crate::test_support::{parse_ok_la, parse_program_la};
@@ -332,4 +332,14 @@ fn rejects_nested_await_at_literal_field_boundaries() {
             |error| error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::JsonQuotedKey)
         )
     );
+}
+
+#[test]
+fn rejects_nested_await_with_array_operand() {
+    assert_refused_la("functio f() fiet { g(exspecta [fut()]) }");
+    assert_refused_en("fn f() async { g(await [fut()]) }");
+    assert_refused_la("functio f() fiet { si exspecta [paratus()] { tacet } }");
+    assert_refused_en("fn f() async { if await [ready()] { } }");
+    let result = parse_program_la("functio f() { sit _ x ← exspecta[0] }");
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
 }
