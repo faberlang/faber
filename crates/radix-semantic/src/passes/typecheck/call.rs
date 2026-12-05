@@ -2956,7 +2956,15 @@ impl TypeChecker<'_> {
 
         let value_ty =
             self.check_store_expr(value, target_ty, StoreSite::new(HirStoreKind::Assignment));
-        if self.resolve_inferred_type(value_ty) == self.error_type {
+        let resolved_value = self.resolve_inferred_type(value_ty);
+        if resolved_value == self.error_type {
+            return CopyIntoDecision::Checked(self.error_type);
+        }
+        if !self.is_unresolved(resolved_value)
+            && !self.is_infer(resolved_value)
+            && !crate::tensor_bracket::is_tensor_type(self.types, resolved_value)
+        {
+            self.report_into_pair_undefined(resolved, resolved_value, target.span);
             return CopyIntoDecision::Checked(self.error_type);
         }
         let before = self.errors.len();

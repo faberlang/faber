@@ -54,6 +54,17 @@ fn undefined_scalar_matrix_and_list_pairs_name_both_types() {
     );
 }
 
+#[test]
+fn tensor_target_non_tensor_values_name_both_types() {
+    for source in [
+        "fn send(mut tf32[2] target, int value) → void { target ⇇ value }\nmain {}",
+        "fn send(mut tf32[2] target, string value) → void { target ⇇ value }\nmain {}",
+        "fn send(mut tf32[2] target, vector<f32, size 2> value) → void { target ⇇ value }\nmain {}",
+    ] {
+        assert_pair_error(source);
+    }
+}
+
 #[derive(Default)]
 struct IntoKinds(Vec<&'static str>);
 
