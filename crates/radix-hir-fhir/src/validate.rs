@@ -423,6 +423,18 @@ fn validate_implied_range_starts(
     #[derive(Default)]
     struct Collector(Vec<(radix_hir::HirId, bool)>);
     impl radix_hir::visit::HirVisitor for Collector {
+        fn visit_item(&mut self, item: &radix_hir::HirItem) {
+            // The generic item walker omits associated-size annotations.
+            if let radix_hir::HirItemKind::Interface(interface) = &item.kind {
+                for size in &interface.sizes {
+                    for annotation in &size.annotations {
+                        self.visit_annotation(annotation);
+                    }
+                }
+            }
+            radix_hir::visit::walk_item(self, item);
+        }
+
         fn visit_method(&mut self, method: &radix_hir::HirMethod) {
             for annotation in &method.annotations {
                 self.visit_annotation(annotation);

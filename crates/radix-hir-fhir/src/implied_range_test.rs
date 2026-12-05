@@ -697,3 +697,69 @@ fn ordered_lockstep_ranges_preserve_zero_provenance() {
             if detail == "lockstep walk requires at least two sources, one binder per source, and at most one coordinate"
     ));
 }
+
+#[test]
+fn interface_size_annotation_ranges_validate_the_implied_start() {
+    for (implied, start) in [(false, 1), (true, 0), (true, 1)] {
+        let mut artifact = range_artifact(HirLiteral::Int(start), implied);
+        let HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
+            panic!("expected function");
+        };
+        let range = function.body.take().unwrap().expr.unwrap();
+        artifact.hir.items.push(radix_hir::HirItem {
+            annotations: Vec::new(),
+            id: HirId(100),
+            def_id: radix_types::DefId(radix_types::USER_DEF_ID_BASE + 9),
+            kind: HirItemKind::Interface(radix_hir::HirInterface {
+                name: radix_lexer::Symbol(0),
+                type_params: Vec::new(),
+                sizes: vec![radix_hir::HirInterfaceSize {
+                    def_id: radix_types::DefId(42),
+                    name: radix_lexer::Symbol(1),
+                    annotations: vec![radix_hir::HirAnnotation::with_fields(
+                        radix_lexer::Symbol(0),
+                        vec![radix_hir::HirAnnotationField {
+                            name: radix_lexer::Symbol(1),
+                            value: radix_hir::HirAnnotationValue::Expr(range),
+                            span: Span::default(),
+                        }],
+                        Span::default(),
+                    )],
+                    span: Span::default(),
+                }],
+                methods: Vec::new(),
+            }),
+            span: Span::default(),
+        });
+        let postcard = decode(&encode(&artifact).unwrap());
+        let msgpack =
+            crate::msgpack::decode_msgpack(&crate::msgpack::encode_msgpack(&artifact).unwrap());
+        if implied && start != 0 {
+            assert!(
+                matches!(
+                    postcard,
+                    Err(HirArtifactError::InvalidPresentation {
+                        issue: "implied_range_start_not_zero",
+                        anchor: 77
+                    })
+                ),
+                "{postcard:?}"
+            );
+            assert!(
+                matches!(
+                    msgpack,
+                    Err(crate::msgpack::MsgpackError::Invalid(
+                        HirArtifactError::InvalidPresentation {
+                            issue: "implied_range_start_not_zero",
+                            anchor: 77
+                        }
+                    ))
+                ),
+                "{msgpack:?}"
+            );
+        } else {
+            postcard.expect("valid annotation range in postcard");
+            msgpack.expect("valid annotation range in msgpack");
+        }
+    }
+}
