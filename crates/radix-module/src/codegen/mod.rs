@@ -223,6 +223,10 @@ mod swift_shape_boundary_run_test;
 #[path = "swift_keyword_names_run_test.rs"]
 mod swift_keyword_names_run_test;
 
+#[cfg(all(test, feature = "hir-swift"))]
+#[path = "swift_lockstep_shortest_run_test.rs"]
+mod swift_lockstep_shortest_run_test;
+
 #[cfg(all(
     test,
     feature = "hir-rust",
