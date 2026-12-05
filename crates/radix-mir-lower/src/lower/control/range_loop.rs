@@ -57,23 +57,25 @@ impl FunctionBuilder<'_> {
             }
         };
 
-        // Callers supplying extras must prove that the ordinal and every scaled
-        // offset fit the counter carrier.
+        // Callers supplying extras prove every member fits its binder's element
+        // type; the hidden ordinal itself runs on the default integer carrier so
+        // a walk longer than a narrow element type still counts its members.
         let ordinal = if range.extras.is_empty() {
             None
         } else {
+            let ordinal_ty = MirType::semantic(self.types.primitive(Primitive::Int));
             let local = self.next_local_id();
             self.storage.locals.push(MirLocalDecl {
                 id: local,
                 name: None,
-                ty: index_ty,
+                ty: ordinal_ty,
                 mutable: true,
                 span: range.span,
             });
             self.assign(
                 MirPlace::local(local),
                 MirOperand::Constant(MirConstant::Int(0)),
-                index_ty,
+                ordinal_ty,
                 range.span,
             );
             Some(local)
@@ -81,7 +83,7 @@ impl FunctionBuilder<'_> {
         let mut extra_locals = Vec::with_capacity(range.extras.len());
         for extra in range.extras {
             let member_ty = match &extra.kind {
-                RangeLockstepExtraKind::Range { .. } => index_ty,
+                RangeLockstepExtraKind::Range { ty, .. } => MirType::semantic(*ty),
                 RangeLockstepExtraKind::Tensor { element, .. } => MirType::semantic(*element),
             };
             let local = self.next_local_id();
@@ -216,24 +218,33 @@ impl FunctionBuilder<'_> {
                     if let Some(ordinal) = ordinal {
                         for (extra, local) in range.extras.iter().zip(&extra_locals) {
                             let (member, member_ty) = match &extra.kind {
-                                RangeLockstepExtraKind::Range { start, stride } => {
+                                RangeLockstepExtraKind::Range { start, stride, ty } => {
+                                    // The scaled member is computed on the default
+                                    // integer carrier, then narrowed into the extra's
+                                    // own element type so a narrow binder keeps its
+                                    // type without overflowing the scaled offset.
+                                    let ordinal_ty = MirType::semantic(self.types.primitive(Primitive::Int));
                                     let scaled = builder.binary_temp(
                                         MirBinOp::Mul,
                                         MirOperand::Place(MirPlace::local(ordinal)),
                                         MirOperand::Constant(MirConstant::Int(*stride)),
-                                        index_ty,
+                                        ordinal_ty,
                                         range.span,
                                     );
-                                    (
-                                        builder.binary_temp(
-                                            MirBinOp::Add,
-                                            MirOperand::Constant(MirConstant::Int(*start)),
-                                            scaled,
-                                            index_ty,
-                                            range.span,
-                                        ),
-                                        index_ty,
-                                    )
+                                    let member = builder.binary_temp(
+                                        MirBinOp::Add,
+                                        MirOperand::Constant(MirConstant::Int(*start)),
+                                        scaled,
+                                        ordinal_ty,
+                                        range.span,
+                                    );
+                                    let member_ty = MirType::semantic(*ty);
+                                    let member = if builder.types.equals(*ty, ordinal_ty.semantic_id()) {
+                                        member
+                                    } else {
+                                        builder.convert_operand_to(member, ordinal_ty, *ty, range.span)
+                                    };
+                                    (member, member_ty)
                                 }
                                 RangeLockstepExtraKind::Tensor { base, element } => {
                                     let indexes = builder.scan_index_list(
@@ -297,14 +308,15 @@ impl FunctionBuilder<'_> {
 
         self.switch_to(increment_id);
         if let Some(ordinal) = ordinal {
+            let ordinal_ty = MirType::semantic(self.types.primitive(Primitive::Int));
             let next = self.binary_temp(
                 MirBinOp::Add,
                 MirOperand::Place(MirPlace::local(ordinal)),
                 MirOperand::Constant(MirConstant::Int(1)),
-                index_ty,
+                ordinal_ty,
                 range.span,
             );
-            self.assign(MirPlace::local(ordinal), next, index_ty, range.span);
+            self.assign(MirPlace::local(ordinal), next, ordinal_ty, range.span);
         }
         self.lower_guarded_range_increment(
             index,

@@ -302,7 +302,7 @@ struct RangeLockstepExtra {
 }
 
 enum RangeLockstepExtraKind {
-    Range { start: i64, stride: i64 },
+    Range { start: i64, stride: i64, ty: TypeId },
     Tensor { base: MirPlace, element: TypeId },
 }
 

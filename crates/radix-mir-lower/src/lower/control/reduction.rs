@@ -659,40 +659,35 @@ impl FunctionBuilder<'_> {
             return None;
         };
         if !lockstep.is_empty() {
-            // The walk currently uses the primary counter type for its ordinal and
-            // every joined member. Refuse other carriers rather than silently
-            // retyping a binder or overflowing a narrowed ordinal.
-            let raw_binding = conversion
-                .and_then(|(_, raw)| raw.map(|(def, _)| *def))
-                .or(binding.map(|(def, _)| *def));
-            let index_ty = body
-                .zip(raw_binding)
-                .and_then(|(body, def)| super::coordinate_type(body, def))
-                .map_or_else(
-                    || self.range_index_ty(&[Some(start), Some(end), step.as_deref()]),
-                    MirType::semantic,
-                );
-            let number = self.types.primitive(Primitive::Int);
-            let compatible = index_ty.semantic_id() == number
-                && source.ty.is_some_and(
-                    |ty| matches!(self.normalized_type(ty), Type::Range(element, _) if *element == number),
+            // The walk binds each joined member at its own range's element type and
+            // runs the hidden ordinal on the default integer carrier, so every
+            // range carrier must be an integer and each member must fit its own
+            // element type. Refuse anything else rather than silently retyping a
+            // binder or trapping a narrowed member.
+            let integer_element = |ty: TypeId| {
+                matches!(
+                    self.normalized_type(ty),
+                    Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _)
                 )
-                && lockstep.iter().all(|extra| {
-                    extra
-                        .source
-                        .ty
-                        .is_some_and(|ty| match self.normalized_type(ty) {
-                            Type::Range(element, _) => *element == number,
-                            Type::Tensor(element, shape) | Type::Matrix(element, shape) => {
-                                !matches!(self.normalized_type(*element), Type::Option(_) | Type::Union(_))
-                                    && i64s_from_literal_index(*shape, self.types).is_some_and(|dims| dims.len() == 1)
-                            }
-                            _ => false,
-                        })
-                });
+            };
+            let compatible = source.ty.is_some_and(
+                |ty| matches!(self.normalized_type(ty), Type::Range(element, _) if integer_element(*element)),
+            ) && lockstep.iter().all(|extra| {
+                extra
+                    .source
+                    .ty
+                    .is_some_and(|ty| match self.normalized_type(ty) {
+                        Type::Range(element, _) => integer_element(*element),
+                        Type::Tensor(element, shape) | Type::Matrix(element, shape) => {
+                            !matches!(self.normalized_type(*element), Type::Option(_) | Type::Union(_))
+                                && i64s_from_literal_index(*shape, self.types).is_some_and(|dims| dims.len() == 1)
+                        }
+                        _ => false,
+                    })
+            });
             if !compatible {
                 self.errors.push(MirError {
-                    message: "unsupported MIR lowering: joined reduction requires default integer carriers".into(),
+                    message: "unsupported MIR lowering: joined reduction requires integer range carriers".into(),
                     issue: REDUCTA_LOCKSTEP_UNSUPPORTED.into(),
                     span: expr.span,
                     definition_span: None,
@@ -821,6 +816,27 @@ impl FunctionBuilder<'_> {
                     .push(MirError::not_yet(extra.source.span, "joined reduction extra range member"));
                 return None;
             }
+            // The members run from the first to the last value in one monotone
+            // progression, so both endpoints fitting the extra's own element
+            // type proves every member fits. The walk narrows each member into
+            // that type, so a literal-proven member outside it refuses rather
+            // than trapping at run time.
+            let element = match self.normalized_type(extra.source.ty?) {
+                Type::Range(element, _) => *element,
+                _ => return None,
+            };
+            let element_edges = match self.normalized_type(element) {
+                Type::SizedNumeric(Primitive::Int, width) => width.integer_range(),
+                Type::Primitive(Primitive::Int) => Some((i128::from(i64::MIN), i128::from(i64::MAX))),
+                _ => None,
+            };
+            if let Some((min, max)) = element_edges
+                && (extra_start_value < min || extra_start_value > max || (length > 0 && (last < min || last > max)))
+            {
+                self.errors
+                    .push(MirError::not_yet(extra.source.span, "joined reduction extra range member"));
+                return None;
+            }
             let (Ok(extra_start_value), Ok(signed_stride)) =
                 (i64::try_from(extra_start_value), i64::try_from(signed_stride))
             else {
@@ -831,7 +847,7 @@ impl FunctionBuilder<'_> {
             extras.push(RangeLockstepExtra {
                 binding: extra.raw_binding.unwrap_or(extra.binding).0,
                 name: extra.binding.1,
-                kind: RangeLockstepExtraKind::Range { start: extra_start_value, stride: signed_stride },
+                kind: RangeLockstepExtraKind::Range { start: extra_start_value, stride: signed_stride, ty: element },
             });
         }
         let (binding, name) = match (binding, body) {
