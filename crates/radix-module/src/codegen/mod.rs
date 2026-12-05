@@ -1157,6 +1157,77 @@ fn ts_gpu_builtins(
         .collect()
 }
 
+/// Register cross-file `DefIds` from sibling module imports into the Swift codegen.
+///
+/// A package unit's HIR references types and value variants declared by a
+/// sibling module. The Swift name catalog collects only local HIR
+/// declarations, so those `DefIds` have no row, and the provider's nominals
+/// live inside its package namespace enum rather than at the fold's file
+/// scope. Mirroring the Go and TypeScript adapters, register each exported
+/// nominal's canonical spelling and route it through the provider namespace;
+/// register each imported enum variant with its parent and payload labels.
+///
+/// The interface's member is the consumer-locale surface spelling; the
+/// exporting unit declares the canonical spelling, so every registration maps
+/// through `Resolver::imported_export_canonical_name`. Library items keep
+/// their library-registry spelling: the bindingless walk skips them so a file
+/// interface cannot shadow `libraries`.
+#[cfg(feature = "hir-swift")]
+fn register_swift_cross_file_defids(
+    r#gen: &mut swift::SwiftCodegen<'_>,
+    hir: &HirModule,
+    analysis: &dyn CodegenAnalysis,
+    alias_namespaces: &std::collections::HashMap<String, String>,
+) {
+    let resolver = analysis.resolver();
+    let libraries = analysis.libraries();
+    let interner = analysis.interner();
+    for item in &hir.items {
+        let crate::hir::HirItemKind::Import(import) = &item.kind else {
+            continue;
+        };
+        for import_item in &import.items {
+            let binding = import_item.alias.unwrap_or(import_item.name);
+            if !resolver.namespace_has_file_interface(binding) {
+                continue;
+            }
+            let Some(namespace) = alias_namespaces.get(interner.resolve(binding)) else {
+                continue;
+            };
+            for export in resolver.imported_file_type_exports(binding) {
+                let canonical = resolver.imported_export_canonical_name(binding, export.member);
+                r#gen.register_external_def(export.def_id, canonical);
+                r#gen.register_external_namespace(export.def_id, namespace);
+            }
+        }
+    }
+    for namespace in resolver.file_interface_namespaces() {
+        for export in resolver.imported_file_type_exports(namespace) {
+            if libraries.items.contains_key(&export.def_id) {
+                continue;
+            }
+            let canonical = resolver.imported_export_canonical_name(namespace, export.member);
+            r#gen.register_external_def(export.def_id, canonical);
+        }
+    }
+    for (enum_def, _, variants) in resolver.imported_file_enums() {
+        let commune: Vec<_> = resolver
+            .commune_fields(enum_def)
+            .iter()
+            .map(|field| field.name)
+            .collect();
+        for variant in variants {
+            let fields = commune
+                .iter()
+                .copied()
+                .chain(variant.fields.iter().map(|field| field.name))
+                .collect();
+            r#gen.register_external_def(variant.def_id, variant.name);
+            r#gen.register_external_variant(variant.def_id, enum_def, fields);
+        }
+    }
+}
+
 /// Register cross-file `DefIds` from sibling module imports into the Go codegen.
 ///
 /// When a package file imports another local file, the type checker assigns
@@ -2012,6 +2083,7 @@ pub fn generate_swift_package_member_from_analyzed(
 
     let routes = swift_alias_routes(hir, analysis.interner(), alias_namespaces);
     generator.set_alias_namespaces(&routes);
+    register_swift_cross_file_defids(&mut generator, hir, analysis, alias_namespaces);
 
     let (needs, helpers) = package_member_seed(helper_seed);
     generator.set_runtime_helper_seed(&needs, helpers);
@@ -2076,6 +2148,7 @@ pub fn generate_swift_package_entry_from_analyzed(
     generator.set_output_mode(swift::OutputMode::Application, None);
     generator.set_package_imports_elided(true);
     generator.set_alias_namespaces(&swift_alias_routes(hir, analysis.interner(), alias_namespaces));
+    register_swift_cross_file_defids(&mut generator, hir, analysis, alias_namespaces);
     let (needs, helpers) = package_member_seed(helper_seed);
     generator.set_runtime_helper_seed(&needs, helpers);
     let output = generator.generate(hir, analysis.types(), analysis.interner())?;
