@@ -969,6 +969,7 @@ impl CCodegen<'_> {
             thunk_names: FxHashMap::default(),
             mutable_defs: FxHashSet::default(),
             captured_cells,
+            captured_values: radix_hir::capture::CaptureFacts::for_module(hir).captured,
             text_literals: Vec::new(),
             text_literal_index: FxHashMap::default(),
             modular_mode: crate::expr::ModularMode::CheckBounds,
@@ -1167,6 +1168,8 @@ pub(crate) struct Emitter<'a> {
     /// `mut` locals some closure captures, collected before any body is emitted. Their C
     /// declaration is an arena-allocated pointer cell and they join `ref_params`.
     captured_cells: FxHashSet<DefId>,
+    /// All closure-captured definitions, including immutable values.
+    captured_values: FxHashSet<DefId>,
     /// Text literals interned as they are met: the escaped C source, the
     /// byte count, and the code-point count of each.
     text_literals: Vec<(String, i64, i64)>,

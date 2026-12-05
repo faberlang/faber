@@ -453,6 +453,7 @@ fn direct_lockstep_error(
         thunk_names: FxHashMap::default(),
         mutable_defs: FxHashSet::default(),
         captured_cells,
+        captured_values: Default::default(),
         text_literals: Vec::new(),
         text_literal_index: FxHashMap::default(),
         modular_mode: crate::expr::ModularMode::PreserveWide,

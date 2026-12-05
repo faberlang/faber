@@ -131,8 +131,8 @@ impl Emitter<'_> {
     /// Lower a constant-append initialization loop to a pre-sized list fill.
     ///
     /// The recognized shape is a zero-based exclusive range loop whose body
-    /// appends one scalar literal to each empty mutable list declared
-    /// immediately before it:
+    /// appends one scalar literal or earlier immutable local to each empty
+    /// mutable list declared immediately before it:
     ///
     /// ```faber
     /// mut list<bool> composite ← []
@@ -224,11 +224,20 @@ impl Emitter<'_> {
                 return Ok(false);
             };
             let value = &args[0].expr;
-            // Repeated bulk storage is limited to scalar literals: they are
-            // Copy, loop-invariant, and cannot trap when the count is zero.
-            let value_ty = value.ty;
-            if !matches!(value.kind, HirExpressionKind::Literal(_))
-                || !value_ty.is_some_and(|ty| self.types.equals(ty, element_ty))
+            // Read only an already initialized immutable local, never its initializer.
+            let invariant = match value.kind {
+                HirExpressionKind::Literal(_) => true,
+                HirExpressionKind::Path(id) => preceding.iter().any(|stmt| {
+                    matches!(&stmt.kind, HirStatementKind::Local(local)
+                        if local.def_id == id && !local.mutable && !local.runtime_provided
+                            && local.init.is_some() && !local.is_await
+                            && local.ty.is_some_and(|ty| self.types.equals(ty, element_ty))
+                            && !self.captured_values.contains(&id) && self.locals.contains_key(&id))
+                }),
+                _ => false,
+            };
+            if !invariant
+                || !value.ty.is_some_and(|ty| self.types.equals(ty, element_ty))
                 || !matches!(
                     elem,
                     Elem::Int
