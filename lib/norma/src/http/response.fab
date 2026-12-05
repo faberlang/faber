@@ -45,5 +45,5 @@ class Response {
 
 @ public
 fn of(int status, headers.Headers headers, string body) → Response {
-    return Response { status = status, headers = headers, body = body }
+    return Response { status ← status, headers ← headers, body ← body }
 }

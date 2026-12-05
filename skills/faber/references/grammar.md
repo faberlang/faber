@@ -635,7 +635,7 @@ union BoundaryError {
 
 @ conversion
 fn from_wire_error(WireError err) → BoundaryError {
-    return variant WireFailure { message = err.message, inner = err }
+    return variant WireFailure { message ← err.message, inner ← err }
 }
 ```
 

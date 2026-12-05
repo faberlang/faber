@@ -34,7 +34,7 @@ class Request {
 fn from_target(string method, string target, headers.Headers headers, string body) → Request {
     let string path ← target_path(target)
     let string query ← target_query(target)
-    return Request { method = method, path = path, query = query, headers = headers, body = body }
+    return Request { method ← method, path ← path, query ← query, headers ← headers, body ← body }
 }
 
 fn target_path(string target) → string {
@@ -192,7 +192,7 @@ fn byte_char(int n) → string {
 
 describe "request" {
     test "target splits path query headers and body" {
-        let headers.Headers head ← headers.Headers { entries = [headers.Header { name = "X-Trace", value = "yes" }] }
+        let headers.Headers head ← headers.Headers { entries ← [headers.Header { name ← "X-Trace", value ← "yes" }] }
         let Request req ← from_target("GET", "/search?q=hello+world&tag=%2B#ignored", head, "body")
         assert req.method ≡ "GET"
         assert req.path ≡ "/search"

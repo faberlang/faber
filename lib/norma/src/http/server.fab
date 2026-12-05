@@ -140,32 +140,32 @@ fn stop(int handle) → void ⇥ fault.IoFault {
 @ public
 fn bind(int port) → Listener ⇥ fault.IoFault {
     let int handle ← listen([port ↦ value])
-    return Listener { handle = handle }
+    return Listener { handle ← handle }
 }
 
 # Two-argument listen: text second item is bind_host (provider default body cap).
 @ public
 fn bind_at(int port, string host) → Listener ⇥ fault.IoFault {
     let int handle ← listen([port ↦ value, host ↦ value])
-    return Listener { handle = handle }
+    return Listener { handle ← handle }
 }
 
 @ public
 fn bind_limited(int port, int max_body_bytes) → Listener ⇥ fault.IoFault {
     let int handle ← listen([port ↦ value, max_body_bytes ↦ value])
-    return Listener { handle = handle }
+    return Listener { handle ← handle }
 }
 
 @ public
 fn bind_full(int port, int max_body_bytes, string host) → Listener ⇥ fault.IoFault {
     let int handle ← listen([port ↦ value, max_body_bytes ↦ value, host ↦ value])
-    return Listener { handle = handle }
+    return Listener { handle ← handle }
 }
 
 @ public
 fn bind_tls(int port, string cert, string key) → Listener ⇥ fault.IoFault {
     let int handle ← call 'http:listen_tls' ([port ↦ value, cert ↦ value, key ↦ value]) ↦ int
-    return Listener { handle = handle }
+    return Listener { handle ← handle }
 }
 
 @ public
@@ -180,7 +180,7 @@ fn incoming_of(value raw) → Incoming {
     # defaulting an id or connection.
     do {
         let map<string, value> fields ↤ raw
-        return Incoming { id = fields["id"] ↦ string, connection = fields["connection"] ↦ int, req = httpreq.from_target(fields["method"] ↦ string, fields["path"] ↦ string, headers_from_carrier(fields["headers"]), body_text(fields["body"])) }
+        return Incoming { id ← fields["id"] ↦ string, connection ← fields["connection"] ↦ int, req ← httpreq.from_target(fields["method"] ↦ string, fields["path"] ↦ string, headers_from_carrier(fields["headers"]), body_text(fields["body"])) }
     }
     catch err {
         panic "norma:http/server.incoming_of: malformed accept response: §"(err)
@@ -224,7 +224,7 @@ fn reply_with(Incoming incoming, response.Response response) → void ⇥ fault.
 @ public
 fn open(Incoming incoming, int status, headers.Headers headers) → Stream ⇥ fault.IoFault {
     let list<value> args ← [incoming.id ↦ value, status ↦ value, headers_carrier(headers) ↦ value]
-    return Stream { writer = respond_open(args) }
+    return Stream { writer ← respond_open(args) }
 }
 
 # SSE helper: content-type text/event-stream, then chunked frames.
@@ -398,37 +398,37 @@ fn lower_char(string c) → string {
 
 describe "server" {
     test "http11 default keep-alive" {
-        let headers.Headers blank ← headers.Headers { entries = [] }
+        let headers.Headers blank ← headers.Headers { entries ← [] }
         assert keep_alive(blank)
         assert keep_alive_version("HTTP/1.1", blank)
         assert keep_alive_version("1.1", blank)
     }
 
     test "http11 honors connection close" {
-        let headers.Headers closed ← headers.Headers { entries = [headers.Header { name = "Connection", value = "close" }] }
+        let headers.Headers closed ← headers.Headers { entries ← [headers.Header { name ← "Connection", value ← "close" }] }
         assert not keep_alive(closed)
     }
 
     test "http11 close is case-insensitive and list-aware" {
-        let headers.Headers mixed ← headers.Headers { entries = [headers.Header { name = "Connection", value = "Keep-Alive, Close" }] }
+        let headers.Headers mixed ← headers.Headers { entries ← [headers.Header { name ← "Connection", value ← "Keep-Alive, Close" }] }
         assert not keep_alive(mixed)
-        let headers.Headers titled ← headers.Headers { entries = [headers.Header { name = "CONNECTION", value = "Close" }] }
+        let headers.Headers titled ← headers.Headers { entries ← [headers.Header { name ← "CONNECTION", value ← "Close" }] }
         assert not keep_alive(titled)
     }
 
     test "http10 default off unless keep-alive named" {
-        let headers.Headers blank ← headers.Headers { entries = [] }
+        let headers.Headers blank ← headers.Headers { entries ← [] }
         assert not keep_alive_version("HTTP/1.0", blank)
         assert not keep_alive_version("1.0", blank)
-        let headers.Headers named ← headers.Headers { entries = [headers.Header { name = "Connection", value = "Keep-Alive" }] }
+        let headers.Headers named ← headers.Headers { entries ← [headers.Header { name ← "Connection", value ← "Keep-Alive" }] }
         assert keep_alive_version("HTTP/1.0", named)
-        assert not keep_alive_version("HTTP/1.0", headers.Headers { entries = [headers.Header { name = "Connection", value = "close" }] })
+        assert not keep_alive_version("HTTP/1.0", headers.Headers { entries ← [headers.Header { name ← "Connection", value ← "close" }] })
     }
 
     test "incoming and stream genera construct" {
-        let Listener listener ← Listener { handle = 7 }
-        let Incoming incoming ← Incoming { id = "http-1", connection = 3, req = httpreq.Request { method = "GET", path = "/x", query = "", body = "" } }
-        let Stream stream ← Stream { writer = 9 }
+        let Listener listener ← Listener { handle ← 7 }
+        let Incoming incoming ← Incoming { id ← "http-1", connection ← 3, req ← httpreq.Request { method ← "GET", path ← "/x", query ← "", body ← "" } }
+        let Stream stream ← Stream { writer ← 9 }
         assert listener.handle ≡ 7
         assert incoming.id ≡ "http-1"
         assert incoming.connection ≡ 3
@@ -450,12 +450,12 @@ import from "./server"
 
 describe "server_construct" {
     test "Listener Incoming and Stream construct" {
-        let server.Listener listener ← server.Listener { handle = 2 }
+        let server.Listener listener ← server.Listener { handle ← 2 }
         let server.Incoming incoming ← server.Incoming {
-            id = "http-1",
-            connection = 4
+            id ← "http-1",
+            connection ← 4
         }
-        let server.Stream stream ← server.Stream { writer = 8 }
+        let server.Stream stream ← server.Stream { writer ← 8 }
         assert listener.handle ≡ 2
         assert incoming.id ≡ "http-1"
         assert incoming.connection ≡ 4

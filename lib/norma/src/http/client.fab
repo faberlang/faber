@@ -99,13 +99,13 @@ fn empty() → Client {
 fn session() → Client {
     let list<value> none ← []
     let int handle ↤ call 'http:agent' (none)
-    return Client { agent = handle }
+    return Client { agent ← handle }
 }
 
 @ public
 fn session_timeout(int timeout_ms) → Client {
     let int handle ↤ call 'http:agent' ([timeout_ms ↦ value])
-    return Client { agent = handle }
+    return Client { agent ← handle }
 }
 
 # Split an absolute URL. Invalid input yields an empty scheme (no host).
@@ -141,7 +141,7 @@ fn split(string url) → Url {
 
     let string path ← remainder_path(remainder)
     let string query ← remainder_query(remainder)
-    return Url { scheme = scheme, host = host, port = port ↦ int, path = path, query = query }
+    return Url { scheme ← scheme, host ← host, port ← port ↦ int, path ← path, query ← query }
 }
 
 @ public
@@ -294,7 +294,7 @@ fn open_pending(string method, string url, headers.Headers headers, string body)
     require_url(url, "http:request_send")
     let list<value> args ← [method ↦ value, url ↦ value, headers_carrier(headers) ↦ value, body ↦ value]
     let int id ↤ call 'http:request_send' (args) ↦ int
-    return Request { id = id }
+    return Request { id ← id }
 }
 
 @ public
@@ -388,7 +388,7 @@ fn receive_of(value raw) → Receive {
     # defaulting a reader or status.
     do {
         let map<string, value> fields ↤ raw
-        return Receive { reader = fields["reader"] ↦ int, status = fields["status"] ↦ int, headers = headers_from_carrier(fields["headers"]) }
+        return Receive { reader ← fields["reader"] ↦ int, status ← fields["status"] ↦ int, headers ← headers_from_carrier(fields["headers"]) }
     }
     catch err {
         panic "norma:http/client: malformed stream response: §"(err)
@@ -425,7 +425,7 @@ fn response_of(value raw) → response.Response {
 fn chunk_of(value raw) → Chunk {
     do {
         let map<string, value> fields ↤ raw
-        return Chunk { text = body_text(fields["bytes"]), done = fields["done"] ↦ bool }
+        return Chunk { text ← body_text(fields["bytes"]), done ← fields["done"] ↦ bool }
     }
     catch err {
         panic "norma:http/client.receive: malformed http:read response: §"(err)
@@ -763,11 +763,11 @@ import from "./client"
 describe "client_construct" {
     test "Url and Client construct" {
         let client.Url url ← client.Url {
-            scheme = "http",
-            host = "127.0.0.1",
-            port = 9,
-            path = "/test",
-            query = "q=1"
+            scheme ← "http",
+            host ← "127.0.0.1",
+            port ← 9,
+            path ← "/test",
+            query ← "q=1"
         }
         let client.Client session ← client.Client { }
         assert url.scheme ≡ "http"
@@ -780,12 +780,12 @@ describe "client_construct" {
 
     test "Receive and Chunk construct" {
         let client.Receive stream ← client.Receive {
-            reader = 1,
-            status = 200
+            reader ← 1,
+            status ← 200
         }
         let Chunk chunk ← Chunk {
-            text = "data: one\n\n",
-            done = false
+            text ← "data: one\n\n",
+            done ← false
         }
         assert stream.reader ≡ 1
         assert stream.status ≡ 200
@@ -795,7 +795,7 @@ describe "client_construct" {
     }
 
     test "Request construct" {
-        let Request pending ← Request { id = 7 }
+        let Request pending ← Request { id ← 7 }
         assert pending.id ≡ 7
         print "request constructed"
     }

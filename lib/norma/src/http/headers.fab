@@ -33,7 +33,7 @@ class Headers {
 
         if not is_field_value(value) then return false
 
-        self.entries.append(Header { name = name, value = value })
+        self.entries.append(Header { name ← name, value ← value })
         return true
     }
 

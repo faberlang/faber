@@ -571,7 +571,7 @@ union BoundaryError {
 }
 
 fn read_wire() → string ⇥ WireError {
-    throw variant Invalid { message = "wire rejected" }
+    throw variant Invalid { message ← "wire rejected" }
 }
 
 fn inspect_before() → string ⇥ BoundaryError {
@@ -579,7 +579,7 @@ fn inspect_before() → string ⇥ BoundaryError {
         return read_wire()
     }
     catch err {
-        throw variant WireFailure { message = err.message, inner = err }
+        throw variant WireFailure { message ← err.message, inner ← err }
     }
 }
 ```
@@ -603,11 +603,11 @@ union BoundaryError {
 
 @ conversion
 fn from_wire_error(WireError err) → BoundaryError {
-    return variant WireFailure { message = err.message, inner = err }
+    return variant WireFailure { message ← err.message, inner ← err }
 }
 
 fn read_wire() → string ⇥ WireError {
-    throw variant Invalid { message = "wire rejected" }
+    throw variant Invalid { message ← "wire rejected" }
 }
 
 fn inspect_after() → string ⇥ BoundaryError {

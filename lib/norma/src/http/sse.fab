@@ -229,7 +229,7 @@ fn finish_event(string name, string data, string id, string retry, string last_i
         evid ← id
     }
 
-    return Event { name = name, data = payload, id = evid, retry = retry }
+    return Event { name ← name, data ← payload, id ← evid, retry ← retry }
 }
 
 fn must_parse(string wire) → list<Event> {
@@ -264,7 +264,7 @@ fn parse_msg(string wire) → string {
 
 describe "sse" {
     test "serialize data hello golden" {
-        let Event ev ← Event { data = "hello" }
+        let Event ev ← Event { data ← "hello" }
         assert stringify(ev) ≡ "data: hello\n\n"
     }
 
@@ -278,14 +278,14 @@ describe "sse" {
     }
 
     test "roundtrip hello" {
-        let Event ev ← Event { data = "hello" }
+        let Event ev ← Event { data ← "hello" }
         let list<Event> evs ← must_parse(stringify(ev))
         assert evs.length() ≡ 1
         assert evs[0].data ≡ "hello"
     }
 
     test "serialize and parse multi-line data" {
-        let Event ev ← Event { data = "hello\nworld" }
+        let Event ev ← Event { data ← "hello\nworld" }
         assert stringify(ev) ≡ "data: hello\ndata: world\n\n"
         let list<Event> evs ← must_parse(stringify(ev))
         assert evs.length() ≡ 1
@@ -299,7 +299,7 @@ describe "sse" {
     }
 
     test "serialize and parse id and retry" {
-        let Event ev ← Event { name = "token", data = "hello", id = "42", retry = "3000" }
+        let Event ev ← Event { name ← "token", data ← "hello", id ← "42", retry ← "3000" }
         let string wire ← stringify(ev)
         assert wire ≡ "event: token\nid: 42\nretry: 3000\ndata: hello\n\n"
         let list<Event> evs ← must_parse(wire)

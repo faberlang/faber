@@ -218,7 +218,7 @@ union BoundaryError {
 }
 
 fn read_wire() → string ⇥ WireError {
-    throw variant Invalid { message = "wire rejected" }
+    throw variant Invalid { message ← "wire rejected" }
 }
 
 fn inspect_before() → string ⇥ BoundaryError {
@@ -226,7 +226,7 @@ fn inspect_before() → string ⇥ BoundaryError {
         return read_wire()
     }
     catch err {
-        throw variant WireFailure { message = err.message, inner = err }
+        throw variant WireFailure { message ← err.message, inner ← err }
     }
 }
 ```
@@ -250,11 +250,11 @@ union BoundaryError {
 
 @ conversion
 fn from_wire_error(WireError err) → BoundaryError {
-    return variant WireFailure { message = err.message, inner = err }
+    return variant WireFailure { message ← err.message, inner ← err }
 }
 
 fn read_wire() → string ⇥ WireError {
-    throw variant Invalid { message = "wire rejected" }
+    throw variant Invalid { message ← "wire rejected" }
 }
 
 fn inspect_after() → string ⇥ BoundaryError {
@@ -398,7 +398,7 @@ This is the conversion that `range-loop-over-open-while` in
 mut int i ← 0
 while i ≺ target_ids.length() and i ≺ candidate_ids.length() {
     if (target_ids.get(i) coalesce -1) ≢ (candidate_ids.get(i) coalesce -1) {
-        return GreedyAcceptance {accepted_prefix = i, divergence = i}
+        return GreedyAcceptance {accepted_prefix ← i, divergence ← i}
     }
     i ← i + 1
 }
@@ -413,7 +413,7 @@ if candidate_ids.length() ≺ bound {
 }
 for exclusive bound let i {
     if (target_ids.get(i) coalesce -1) ≢ (candidate_ids.get(i) coalesce -1) {
-        return GreedyAcceptance {accepted_prefix = i, divergence = i}
+        return GreedyAcceptance {accepted_prefix ← i, divergence ← i}
     }
 }
 ```
@@ -734,7 +734,7 @@ fn pin_rank1<size N>(tensor.NumericBlock t, string name) → tensor<f32, [N]> �
         return t.data ↦ tensor<f32, [N]>
     }
     catch conv {
-        throw variant BadShape {message = "canonical tensor § pin failed"(name)}
+        throw variant BadShape {message ← "canonical tensor § pin failed"(name)}
     }
 }
 ```
