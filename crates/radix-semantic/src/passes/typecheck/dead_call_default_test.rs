@@ -48,6 +48,29 @@ fn a_proven_default_inside_an_error_channel_is_recorded() {
 }
 
 #[test]
+fn dead_default_survives_an_unrelated_typecheck_error() {
+    let source = int_fn(
+        "lista<numerus> xs",
+        "    itera ab 0‥xs.longitudo() sit i {\n        n ← xs.apud(i) ⊥ 0\n    }\n    n ← \"bad\"",
+    );
+    let result = test_support::analyze_source_la(&source);
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.kind == crate::SemanticErrorKind::TypeMismatch),
+        "expected a type mismatch: {:?}",
+        result.diagnostics
+    );
+    assert_eq!(
+        result.dead_call_defaults.len(),
+        1,
+        "{:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
 fn an_unproven_slice_default_is_not_recorded() {
     let source = int_fn(
         "lista<numerus> xs, numerus k",

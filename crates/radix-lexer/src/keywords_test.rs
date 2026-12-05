@@ -323,6 +323,19 @@ fn registry_texts_are_unique() {
 }
 
 #[test]
+fn text_index_includes_tokenless_rows_without_claiming_unknown_words() {
+    for spec in keyword_specs() {
+        assert_eq!(
+            lookup_keyword_spec(spec.text).map(|row| row.id),
+            Some(spec.id)
+        );
+    }
+    assert!(lookup_keyword_spec("vacua").is_some());
+    assert_eq!(keyword_token_kind("vacua"), None);
+    assert!(lookup_keyword_spec("not_a_latin_keyword").is_none());
+}
+
+#[test]
 fn every_registered_keyword_token_round_trips_through_registry() {
     for spec in keyword_specs() {
         let Some(kind) = &spec.token_kind else {

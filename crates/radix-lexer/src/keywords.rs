@@ -3548,14 +3548,7 @@ pub fn keyword_group_specs() -> &'static [KeywordGroupSpec] {
 /// row; registry tests, rather than this initializer, enforce text uniqueness.
 fn keyword_by_text() -> &'static FxHashMap<&'static str, &'static KeywordSpec> {
     static MAP: OnceLock<FxHashMap<&'static str, &'static KeywordSpec>> = OnceLock::new();
-    MAP.get_or_init(|| {
-        let mut map =
-            FxHashMap::with_capacity_and_hasher(KEYWORD_SPECS.len(), handroll::FxBuildHasher);
-        for spec in KEYWORD_SPECS {
-            map.insert(spec.text, spec);
-        }
-        map
-    })
+    MAP.get_or_init(|| KEYWORD_SPECS.iter().map(|spec| (spec.text, spec)).collect())
 }
 
 /// Lazily index token-bearing rows by unit-variant discriminant.
@@ -3570,14 +3563,14 @@ fn keyword_by_kind() -> &'static FxHashMap<mem::Discriminant<TokenKind>, &'stati
     static MAP: OnceLock<FxHashMap<mem::Discriminant<TokenKind>, &'static KeywordSpec>> =
         OnceLock::new();
     MAP.get_or_init(|| {
-        let mut map =
-            FxHashMap::with_capacity_and_hasher(KEYWORD_SPECS.len(), handroll::FxBuildHasher);
-        for spec in KEYWORD_SPECS {
-            if let Some(kind) = &spec.token_kind {
-                map.insert(mem::discriminant(kind), spec);
-            }
-        }
-        map
+        KEYWORD_SPECS
+            .iter()
+            .filter_map(|spec| {
+                spec.token_kind
+                    .as_ref()
+                    .map(|kind| (mem::discriminant(kind), spec))
+            })
+            .collect()
     })
 }
 
@@ -3640,11 +3633,10 @@ fn validate_keyword_groups() -> Vec<KeywordGroupValidationError> {
 
         for member in group.members {
             if lookup_keyword_spec(member).is_none() {
-                let error = KeywordGroupValidationError::UnknownMember {
+                errors.push(KeywordGroupValidationError::UnknownMember {
                     group: group.id,
                     key: member.to_string(),
-                };
-                errors.push(error);
+                });
             }
         }
     }
@@ -3740,7 +3732,6 @@ fn keyword_owner_is_identifier_like(owner: KeywordOwner) -> bool {
 
 /// Apply name-slot exemptions before specialized scope rules; do not follow aliases.
 fn keyword_owner_allows_spec(owner: KeywordOwner, spec: &KeywordSpec) -> bool {
-    // Name slots accept every keyword spelling. TypeName stays out.
     if keyword_owner_is_identifier_like(owner) {
         return true;
     }

@@ -269,7 +269,14 @@ fn define_modifier_locals(
     modifiers: &[radix_syntax::FuncModifier],
     errors: &mut Vec<SemanticError>,
 ) {
-    for ident in modifier_bindings(modifiers) {
+    for modifier in modifiers {
+        let ident = match modifier {
+            radix_syntax::FuncModifier::Arguments(ident)
+            | radix_syntax::FuncModifier::Errors(ident)
+            | radix_syntax::FuncModifier::Options(ident)
+            | radix_syntax::FuncModifier::Exit(radix_syntax::ExitValue::Name(ident)) => ident,
+            _ => continue,
+        };
         define_symbol(
             resolver,
             ident.name,
@@ -1478,24 +1485,6 @@ fn resolve_contract_ref(
     }
 }
 
-/// Collect function modifiers that introduce body-visible local names, in source order.
-///
-/// Argument/error/options captures and a named exit value participate. Literal
-/// exit values and other modifiers introduce no binding; an empty vector is normal.
-/// Borrowed identifiers remain owned by the AST, and duplicate checking is deferred
-/// to insertion into the function scope.
-fn modifier_bindings(modifiers: &[radix_syntax::FuncModifier]) -> Vec<&radix_syntax::Ident> {
-    let mut out = Vec::new();
-    for modifier in modifiers {
-        match modifier {
-            radix_syntax::FuncModifier::Arguments(ident)
-            | radix_syntax::FuncModifier::Errors(ident)
-            | radix_syntax::FuncModifier::Options(ident) => out.push(ident),
-            radix_syntax::FuncModifier::Exit(radix_syntax::ExitValue::Name(ident)) => {
-                out.push(ident);
-            }
-            _ => {}
-        }
-    }
-    out
-}
+#[cfg(test)]
+#[path = "stmt_test.rs"]
+mod tests;

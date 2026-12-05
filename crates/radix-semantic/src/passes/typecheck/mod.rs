@@ -61,8 +61,6 @@ pub mod aggregate;
 #[cfg(test)]
 #[path = "applied_nullable_fields_test.rs"]
 mod applied_nullable_fields_test;
-/// Compile-time `(SemanticErrorKind, issue)` to `DiagnosticId` mapping for typecheck helpers.
-
 #[cfg(test)]
 #[path = "at_read_test.rs"]
 mod at_read_test;
@@ -1101,10 +1099,10 @@ pub(crate) fn typecheck_with_config(
     }
     // Preserve partial facts alongside partial HIR for diagnostics; the result below, not the
     // mere presence of output tables, determines whether this run was diagnostic-free.
-    shape_obligations.clone_from(&checker.shape_obligations);
-    tensor_edge_policies.clone_from(&checker.tensor_edge_policies);
-    dead_call_defaults.clone_from(&checker.failable_calls.dead_defaults);
-    callable_coercions.clone_from(&checker.callable_coercions);
+    *shape_obligations = checker.shape_obligations;
+    *tensor_edge_policies = checker.tensor_edge_policies;
+    *dead_call_defaults = checker.failable_calls.dead_defaults;
+    *callable_coercions = checker.callable_coercions;
 
     if checker.errors.is_empty() {
         Ok(())
