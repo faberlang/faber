@@ -361,7 +361,7 @@ The stable core:
 ```bash
 faber check [path]                   # full check (defaults to `.`); prints ok or diagnostics; exit 65 on error
 cat file.fab | faber check -         # stdin, import-free sources only; reads en unless frontmatter says otherwise
-faber run [path]                     # Cranelift JIT by default (defaults to `.`; `faber run -` is not supported). The MIR interpreter exists only in a build with cargo feature `interpreter`; without it `--device interpreter` is refused by name
+faber run [path]                     # Cranelift JIT by default (defaults to `.`; `faber run -` is not supported). The MIR interpreter exists only in a build with cargo feature `interpreter`; without it `--device interpreter` is refused by name. Official release binaries omit that feature; use `fsh -c` / `fsh -e` for snippets
 faber shell [opts] <script> [args]   # Cranelift JIT script runner (also `fsh` symlink); `-c <stmts|->`, `-e <prog|->`, `-`, or bare on a TTY for the paste sandbox
 faber --device interpreter -c '+++ toml
 locale = "en"
@@ -405,7 +405,7 @@ faber check <package> --device cpu|metal|cuda  # build the device image without 
 faber run <package> --safe                     # lower every kernel to the default tier (also `build --safe`, `[device] safe = true`)
 faber run <package>                            # never falls back: a run that would land on the MIR interpreter (JIT decline, `--stats` on a kernel-free program, `--shuffle-seed`, archive, `--cluster`) is refused with `E0051`, a CPU kernel without a native executor with `E0052` (exit 69); `--device interpreter` is the interpreter by request
 faber test <package>                            # every case runs on the Cranelift JIT in its own process; a case the JIT declines is blocked by name, never passed; `--device interpreter` and the GPU devices are refused; `--test-timeout <s>` kills an overrun case; `--only-in <environment>`
-faber --device interpreter -c '<source>'          # command strings and `faber repl --device interpreter` run only on the interpreter and require it
+faber --device interpreter -c '<source>'          # source builds only (cargo feature `interpreter`); command strings and `faber repl --device interpreter` need that runner. Official release binaries refuse them with exit 69; use `fsh -c` / `fsh -e` below for snippets
 ```
 
 `fmir` and `fmir-text` are image outputs, not inputs to `faber run`.

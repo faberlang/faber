@@ -63,7 +63,9 @@ The `radix` crate is a library only: it has no binary.
 
 `faber debug` carries single-file phase commands (`lex`, `parse`, `hir`, `mir`,
 `cli-ir`), alongside `faber emit`, so most probes need only that binary. `faber --device interpreter -c '<source>'`
-and `faber repl --device interpreter` interpret one-liners. Read diagnostics with the default expanded `faber check` output or
+and `faber repl --device interpreter` interpret one-liners in a source build with
+cargo feature `interpreter`; official release binaries omit that runner, so use
+`fsh -c` / `fsh -e` there. Read diagnostics with the default expanded `faber check` output or
 `faber explain <CODE>`; `--no-diagnostics` selects the compact code-first identity (`error[E####]`).
 
 `faber check --lower <file-or-package>` also lowers what it checked to MIR (the
