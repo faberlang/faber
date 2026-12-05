@@ -584,3 +584,73 @@ main {
 "#;
     run_and_assert(source, &[40, 40, 41, 7, 9, 2]);
 }
+
+#[test]
+fn list_mutation_instant_list_value_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn stamps(list<instant> seed) → list<instant> {
+    print 80
+    return seed
+}
+main {
+    let instant first ← "1979-05-27T07:32:00Z" ↦ instant
+    mut list<instant> seed ← [first]
+    mut list<value> xs ← []
+    xs.insert(0, stamps(seed))
+    do { xs.insert(-1, stamps(seed)) } catch err { print 81 }
+    let list<value> boxed ← xs[0] ↦ list<value>
+    let instant back ← boxed[0] ↦ instant
+    if (back ↦ string) ≡ "1979-05-27T07:32:00Z" { print 82 }
+    print xs.length()
+}
+"#;
+    run_and_assert(source, &[80, 80, 81, 82, 1]);
+}
+
+#[test]
+fn list_mutation_instant_map_value_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn stamps(instant stamp) → map<string, instant> {
+    print 83
+    mut map<string, instant> item ← empty
+    item["stamp"] ← stamp
+    return item
+}
+main {
+    let instant stamp ← "1970-01-01T00:00:00Z" ↦ instant
+    mut list<value> xs ← []
+    xs.insert(0, stamps(stamp))
+    do { xs.insert(-1, stamps(stamp)) } catch err { print 84 }
+    let map<string, value> boxed ← xs[0] ↦ map<string, value>
+    let instant back ← boxed["stamp"] ↦ instant
+    if (back ↦ string) ≡ "1970-01-01T00:00:00Z" { print 85 }
+    print xs.length()
+}
+"#;
+    run_and_assert(source, &[83, 83, 84, 85, 1]);
+}
+
+#[test]
+fn list_mutation_byte_list_value_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn blobs() → list<b8> {
+    print 86
+    return |41 42|
+}
+main {
+    mut list<value> xs ← []
+    xs.insert(0, blobs())
+    do { xs.insert(-1, blobs()) } catch err { print 87 }
+    let list<b8> back ← xs[0] ↦ list<b8>
+    if (back ↦ string) ≡ "AB" { print 88 }
+    print xs.length()
+}
+"#;
+    run_and_assert(source, &[86, 86, 87, 88, 1]);
+}

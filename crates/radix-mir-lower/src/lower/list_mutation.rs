@@ -151,8 +151,11 @@ impl FunctionBuilder<'_> {
                 | Primitive::Bool
                 | Primitive::String
                 | Primitive::Ascii
-                | Primitive::Value,
+                | Primitive::Value
+                | Primitive::Instant,
             )
+            | Type::SizedInstant(_)
+            | Type::Bits(radix_types::BitsWidth::B8)
             | Type::SizedNumeric(
                 Primitive::Int,
                 NumericWidth::I8
