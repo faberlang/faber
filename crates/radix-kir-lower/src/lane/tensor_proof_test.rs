@@ -19,7 +19,12 @@
 //!   the enclosing window exactly, so no later stage reads another stage's
 //!   span.
 
-use super::{ReadFrames, ReadStep, ReadWindow};
+use super::tests::elementwise_neg_fixture;
+use super::{
+    CollectionKernelPlan, LaneKernel, Lowering, MirOperand, MirTempId, ReadFrames, ReadStep,
+    ReadWindow, Target, internal,
+};
+use radix_mir::MirValidationContext;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 type Window = ReadWindow<()>;
@@ -272,6 +277,84 @@ fn a_failing_body_still_restores_the_enclosing_window() {
             }
         }
     }
+}
+
+/// The production wrapper `Lowering::in_read_window` restores the enclosing
+/// window on the body's success and on its failure, including when a failing
+/// stage is nested inside a live one.
+#[test]
+fn the_production_read_window_wrapper_restores_on_ok_and_err() {
+    let (function, signature, types) = elementwise_neg_fixture(4);
+    let context = MirValidationContext::new(&types);
+    let kernel = LaneKernel {
+        name: "production_read_window",
+        function: &function,
+        signature: &signature,
+        context: &context,
+        domain: 0,
+        rank: 1,
+        nested_workgroup: None,
+        functions: &[],
+        recoverable: &[],
+        checked_slots: &[],
+    };
+    let target = Target::cranelift();
+    let mut lowering = Lowering::new(&kernel, &target, &CollectionKernelPlan::Elementwise).unwrap();
+    assert_eq!(lowering.state.window.nested_depth(), 0);
+    let restored = window_stack(&lowering.state.window);
+
+    // A body that returns `Ok` leaves its window when it returns.
+    let value = lowering.in_read_window(ReadWindow::From { start: 1 }, |this| {
+        assert_eq!(this.state.window.top(), &ReadWindow::From { start: 1 });
+        assert_eq!(this.state.window.nested_depth(), 1);
+        Ok::<u32, crate::LowerError>(7)
+    });
+    assert_eq!(value.unwrap(), 7);
+    assert_eq!(window_stack(&lowering.state.window), restored);
+
+    // A body that returns `Err` leaves its window too.
+    let error = lowering.in_read_window(ReadWindow::Skip { skip: 0 }, |this| {
+        assert_eq!(this.state.window.top(), &ReadWindow::Skip { skip: 0 });
+        Err::<u32, crate::LowerError>(internal("a refused statement"))
+    });
+    assert!(error.is_err());
+    assert_eq!(window_stack(&lowering.state.window), restored);
+
+    // Nesting: a refused inner stage leaves the enclosing stage's window
+    // active, and both paths restore the frame stack the outer stage entered.
+    lowering.in_read_window(ReadWindow::Whole, |this| {
+        let outer = window_stack(&this.state.window);
+        assert_eq!(this.state.window.nested_depth(), 1);
+
+        let ok = this.in_read_window(ReadWindow::From { start: 2 }, |inner| {
+            assert_eq!(inner.state.window.top(), &ReadWindow::From { start: 2 });
+            Ok::<u32, crate::LowerError>(11)
+        });
+        assert_eq!(ok.unwrap(), 11);
+        assert_eq!(window_stack(&this.state.window), outer);
+
+        let failed = this.in_read_window(
+            ReadWindow::StopBefore {
+                at: 1,
+                roots: MirOperand::Temp(MirTempId(0)),
+            },
+            |inner| {
+                assert_eq!(inner.state.window.nested_depth(), 2);
+                Err::<u32, crate::LowerError>(internal("a refused nested statement"))
+            },
+        );
+        assert!(failed.is_err());
+        assert_eq!(window_stack(&this.state.window), outer);
+    });
+    assert_eq!(window_stack(&lowering.state.window), restored);
+    assert_eq!(lowering.state.window.nested_depth(), 0);
+}
+
+/// The base frame and the nested windows above it.
+fn window_stack(frames: &ReadFrames<MirOperand>) -> Vec<ReadWindow<MirOperand>> {
+    let mut stack = vec![frames.base_window().clone()];
+    stack.extend(frames.nested_windows().iter().cloned());
+    stack
 }
 
 /// Group entry resets both caches; lane changes preserve them, and leaving a
