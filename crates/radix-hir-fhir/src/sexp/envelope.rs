@@ -1,0 +1,260 @@
+//! Whole-artifact S-expression envelope: one unit as a single canonical document.
+//!
+//! Composes the component codecs into [`encode_sexp`] / [`decode_sexp`]: the HIR module,
+//! presentation sidecar, type snapshot, interner, resolver snapshot, and every semantic side
+//! table of [`crate::HirArtifact`] travel as tagged sections of one `(artifact ...)` node.
+//! Decoding checks the schema version and wire-shape hash before the payload, then runs the
+//! same referential-integrity walk as the postcard decoder, so a reconstructed artifact
+//! passes the same acceptance boundary. Providers carry their own arenas and decode against
+//! their own tables, never the root's.
+
+use super::*;
+use crate::{
+    CliCommandWire, CliDefaultWire, CliExitWire, CliModeWire, CliOperandWire, CliOptionWire,
+    CliProgramWire, CliTypeWire, ConstValueWire, ConversionRowSnapshot, DeprecationWire,
+    DeviceBodyChannelWire, DeviceContractWire, DeviceRoleWire, DeviceVisibilityWire,
+    EligibilityContractWire, EligibilityDiagnosticWire, EligibilityProofWire,
+    EligibilityReasonWire, EligibilityStatusWire, EnumVariantSnapshot, FileExportSnapshot,
+    FileInterfaceSnapshot, FunctionEligibilityWire, HirArtifact, InterfaceLibraryIdentityWire,
+    KernelEligibilityWire, KernelExtentConditionWire, KernelNumericPolicyWire, KernelPrimitiveWire,
+    KernelRangeExprWire, KernelRequirementFailureWire, KernelRequirementWire,
+    KernelRequirementsWire, KernelTargetRequirementWire, KernelTargetWire, KernelTrappingStoreWire,
+    KernelValueRangeWire, KernelWidthRequirementWire, NominalKind, ProviderCarriageEntryWire,
+    ProviderUnitWire, RadixBackwardWire, RadixLaneEntryWire, RadixLaneWire, ResolvedUseKeyWire,
+    ResolvedUseKindWire, ResolvedUseWire, SCHEMA_VERSION, SourceIdentity,
+};
+use radix_hir::{
+    HirAuthoredTypeUse, HirAxisMethod, HirAxisSugar, HirBindingPresentation, HirBlock, HirBlockEnd,
+    HirConvertedBinder, HirDeclPresentation, HirDestructureBinding, HirDestructurePattern,
+    HirDiscardAwait, HirDiscardBinding, HirEmbed, HirEntryPresentation, HirEnumMemberPresentation,
+    HirEnumPresentation, HirEnumValuePresentation, HirExprMark, HirExprPayload,
+    HirExprPresentation, HirFunctionModifierBinding, HirFunctionModifierKind, HirLoopPresentation,
+    HirModuleEnd, HirOwnerRef, HirPresentation, HirRangeArgument, HirRangeBound,
+    HirRangeCoordinate, HirReductionPrelude, HirRegion, HirScanBinderConversion, HirSourceAnchorId,
+    HirTemplateHoles, HirTestHook, HirTestHookKind, HirTrivia, HirTriviaAttachment, HirTriviaOwner,
+    HirTriviaOwnerKind, HirTriviaSidecar, HirTupleLabelAccess, HirTypeForm, HirTypeFormArg,
+    HirTypeFormHead, HirTypeSite, HirTypeSlot, HirVariantPath,
+};
+use radix_syntax::{FieldModifier, MemberVisibility, TypeFormLevel};
+use radix_types::{IndexId, TypeId};
+
+mod common;
+use common::*;
+mod presentation_nodes;
+use presentation_nodes::*;
+mod presentation;
+use presentation::*;
+mod resolver_values;
+use resolver_values::*;
+mod resolver;
+use resolver::*;
+mod cli;
+use cli::*;
+mod kernel;
+use kernel::*;
+mod carriage;
+use carriage::*;
+
+fn encode_artifact(artifact: &HirArtifact, interner: &Interner) -> Result<Sexp, HirArtifactError> {
+    Ok(node(
+        "artifact",
+        [
+            node(
+                "header",
+                [
+                    encode_u64(u64::from(artifact.schema_version)),
+                    encode_u64(artifact.shape_hash),
+                ],
+            ),
+            source_identity(&artifact.source_identity),
+            node("interner", artifact.interner.iter().map(|s| text(s))),
+            encode_type_table_snapshot(&artifact.types, interner)?,
+            encode_resolved_generic_calls(&artifact.resolved_generic_calls, interner)?,
+            encode_tensor_edge_policies(&artifact.tensor_edge_policies)?,
+            encode_shape_obligations(&artifact.shape_obligations)?,
+            encode_provenance(&artifact.capability_provenance)?,
+            kernel_requirements(&artifact.kernel_requirements)?,
+            node(
+                "discard-exprs",
+                artifact.discard_binding_exprs.iter().map(|id| hir_id(*id)),
+            ),
+            encode_hir_module(&artifact.hir, interner)?,
+            presentation(&artifact.presentation, interner)?,
+            artifact
+                .cli_program
+                .as_ref()
+                .map_or(Ok(Sexp::Nil), |program| Ok(cli_program(program, interner)))?,
+            resolver_snapshot(&artifact.resolver, interner)?,
+            encode_libraries(&artifact.libraries)?,
+            encode_function_facts(&artifact.function_facts)?,
+            resolved_uses(&artifact.resolved_uses)?,
+            radix_lanes(&artifact.radix_lanes, interner)?,
+            encode_gpu_builtins(&artifact.gpu_builtins)?,
+            providers(&artifact.provider_units)?,
+            encode_contract_roles(&artifact.contract_roles)?,
+            kernel_eligibility(&artifact.kernel_eligibility)?,
+            encode_display_tokens(&artifact.display_tokens),
+            match artifact.conversation_constructor {
+                None => Sexp::Nil,
+                Some(def_id) => encode_def_id(def_id)?,
+            },
+            encode_deprecations(&artifact.deprecations, interner)?,
+            node("stamp", [encode_u64(artifact.analysis_stamp)]),
+        ],
+    ))
+}
+
+fn read_artifact(v: &Sexp) -> Result<HirArtifact, HirArtifactError> {
+    let args = children(v, "artifact", 26)?;
+    let header = children(&args[0], "header", 2)?;
+    let schema_version = u32::try_from(decode_u64(&header[0])?).map_err(|_| {
+        HirArtifactError::MalformedSnapshot {
+            kind: "sexp",
+            detail: "version overflow".into(),
+        }
+    })?;
+    if schema_version != SCHEMA_VERSION {
+        return Err(HirArtifactError::UnsupportedSchemaVersion {
+            found: schema_version,
+            expected: SCHEMA_VERSION,
+        });
+    }
+    let shape_hash = decode_u64(&header[1])?;
+    let expected = crate::wire_shape_hash();
+    if shape_hash != expected {
+        return Err(HirArtifactError::UnsupportedWireShape {
+            found: shape_hash,
+            expected,
+        });
+    }
+    let source_identity = read_source_identity(&args[1])?;
+    let interner = {
+        let (tag, strings) = index_tag(&args[2])?;
+        if tag != "interner" {
+            return Err(invalid("expected interner node"));
+        }
+        strings
+            .iter()
+            .map(read_text)
+            .collect::<Result<Vec<String>, _>>()?
+    };
+    let mut live_interner = Interner::from_string_table(interner.clone());
+    let types = decode_type_table(&args[3], &mut live_interner)?;
+    let resolved_generic_calls = decode_resolved_generic_calls(&args[4], &mut live_interner)?;
+    let tensor_edge_policies = decode_tensor_edge_policies(&args[5])?;
+    let shape_obligations = decode_shape_obligations(&args[6])?;
+    let capability_provenance = decode_provenance(&args[7])?;
+    let kernel_requirements = read_kernel_requirements(&args[8])?;
+    let discard_binding_exprs = {
+        let (tag, rest) = index_tag(&args[9])?;
+        if tag != "discard-exprs" {
+            return Err(invalid("expected discard-exprs node"));
+        }
+        rest.iter()
+            .map(read_hir_id)
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    let tables = ModuleSideTables {
+        resolved_generic_calls: &resolved_generic_calls,
+        tensor_edge_policies: Some(&tensor_edge_policies),
+        shape_obligations: Some(&shape_obligations),
+        capability_provenance: Some(&capability_provenance),
+        kernel_requirements: Some(&kernel_requirements),
+        discard_binding_exprs: &discard_binding_exprs,
+    };
+    let hir = decode_hir_module(&args[10], &mut live_interner, &types, &tables)?;
+    let presentation = read_presentation(&args[11], &mut live_interner, &types)?;
+    let cli_program = if matches!(&args[12], Sexp::Nil) {
+        None
+    } else {
+        Some(read_cli_program(&args[12], &mut live_interner)?)
+    };
+    let resolver = read_resolver_snapshot(&args[13], &mut live_interner, &types)?;
+    let libraries = decode_libraries(&args[14])?;
+    let function_facts = decode_function_facts(&args[15])?;
+    let resolved_uses = read_resolved_uses(&args[16])?;
+    let radix_lanes = read_radix_lanes(&args[17], &mut live_interner)?;
+    let gpu_builtins = decode_gpu_builtins(&args[18])?;
+    let provider_units = read_providers(&args[19])?;
+    let contract_roles = decode_contract_roles(&args[20])?;
+    let kernel_eligibility = read_kernel_eligibility(&args[21])?;
+    let display_tokens = decode_display_tokens(&args[22])?;
+    let conversation_constructor = if matches!(&args[23], Sexp::Nil) {
+        None
+    } else {
+        Some(decode_def_id(&args[23])?)
+    };
+    let deprecations = decode_deprecations(&args[24], &mut live_interner)?;
+    let analysis_stamp = decode_u64(&children(&args[25], "stamp", 1)?[0])?;
+    let artifact = HirArtifact {
+        schema_version,
+        shape_hash,
+        source_identity,
+        hir,
+        presentation,
+        cli_program,
+        types: types.snapshot(),
+        resolved_generic_calls,
+        radix_lanes,
+        interner,
+        resolver,
+        libraries,
+        function_facts,
+        resolved_uses,
+        analysis_stamp,
+        gpu_builtins,
+        capability_provenance,
+        provider_units,
+        shape_obligations,
+        contract_roles,
+        kernel_requirements,
+        kernel_eligibility,
+        tensor_edge_policies,
+        display_tokens,
+        conversation_constructor,
+        discard_binding_exprs,
+        deprecations,
+    };
+    // Mirror the postcard boundary: same integrity walk, same acceptance meaning.
+    let type_count = artifact.types.type_count();
+    let interner_len = artifact.interner.len();
+    crate::validate::validate_referential_integrity(&artifact, type_count, interner_len)?;
+    Ok(artifact)
+}
+
+/// Serialize one unit snapshot as a canonical pretty-printed S-expression document.
+///
+/// Field order is fixed and every section is tagged; the interner section precedes the HIR so a
+/// reader can resolve symbol text before interpreting the tree. The header carries the artifact's
+/// schema version and wire-shape hash exactly as supplied, matching what [`decode_sexp`] checks.
+/// No validation, sorting, or canonicalization is performed: successful serialization does not
+/// prove the loader will accept the document.
+///
+/// # Errors
+/// Returns [`HirArtifactError::MalformedSnapshot`] when a component codec rejects a value, for
+/// example an invalid definition identity.
+pub fn encode_sexp(artifact: &HirArtifact) -> Result<String, HirArtifactError> {
+    let interner = Interner::from_string_table(artifact.interner.clone());
+    let document = encode_artifact(artifact, &interner)?;
+    Ok(document.to_string_pretty())
+}
+
+/// Decode one S-expression document into a unit snapshot and check its integrity.
+///
+/// The header is checked first: the schema version must equal [`SCHEMA_VERSION`] and the shape
+/// hash must equal [`crate::wire_shape_hash()`]. The payload is then decoded section by section
+/// and the same referential-integrity walk as the postcard decoder runs before the artifact is
+/// returned; rejection is ordered the same way, and no partial snapshot is returned on failure.
+///
+/// # Errors
+/// Returns [`HirArtifactError::UnsupportedSchemaVersion`] or
+/// [`HirArtifactError::UnsupportedWireShape`] for a header mismatch, and the walk's
+/// [`HirArtifactError`] variants for malformed sections or dangling references.
+pub fn decode_sexp(text: &str) -> Result<HirArtifact, HirArtifactError> {
+    let document = parse_text(text)?;
+    read_artifact(&document)
+}
+
+#[cfg(test)]
+#[path = "envelope/arity_test.rs"]
+mod arity_tests;

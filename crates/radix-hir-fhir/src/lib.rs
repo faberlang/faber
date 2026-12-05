@@ -57,6 +57,8 @@ mod msgpack;
 pub mod package;
 /// Canonical S-expression primitives for portable HIR values.
 pub mod sexp;
+/// Whole-artifact S-expression codec over the same integrity boundary as postcard.
+pub use sexp::{decode_sexp, encode_sexp};
 mod shape;
 
 #[cfg(test)]

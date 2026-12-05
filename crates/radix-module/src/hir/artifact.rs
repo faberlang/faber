@@ -412,6 +412,25 @@ pub fn load_fhir(bytes: &[u8]) -> Result<AnalyzedModule, HirArtifactError> {
     reconstruct_unit(artifact)
 }
 
+/// Load a single-unit S-expression artifact as an owned analyzed module, without frontend re-entry.
+///
+/// The text codec checks the unit schema version and wire-shape hash, decodes exactly one
+/// `(artifact ...)` document, and runs the same referential-integrity walk as [`load_fhir`]
+/// before this adapter rebuilds live arenas through [`reconstruct_unit`]. Both loaders share
+/// that reconstruction path, so arena, side-table, presentation, and carried-fact behavior is
+/// identical between the postcard and S-expression forms; only the wire format differs. The
+/// same acceptance limits apply: success establishes format and reconstruction acceptance,
+/// not semantic validity, target permission, or source authenticity.
+///
+/// # Errors
+/// Returns `HirArtifactError` for malformed or trailing text, an unsupported schema version
+/// or wire shape, failed referential integrity, or an invalid type snapshot in the unit or a
+/// nested provider. No partially reconstructed module is returned on any error.
+pub fn load_fhir_sexp(text: &str) -> Result<AnalyzedModule, HirArtifactError> {
+    let artifact = radix_hir_fhir::decode_sexp(text)?;
+    reconstruct_unit(artifact)
+}
+
 /// Reconstruct a unit already accepted by the FHIR codec's integrity checks.
 ///
 /// Both standalone and package loaders use this adapter so their arenas and side tables are
@@ -877,6 +896,10 @@ fn map_kernel_eligibility(
 #[cfg(test)]
 #[path = "artifact_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "load_fhir_sexp_test.rs"]
+mod load_fhir_sexp_tests;
 
 #[cfg(test)]
 #[path = "discard_test.rs"]

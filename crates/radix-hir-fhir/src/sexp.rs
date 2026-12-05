@@ -732,3 +732,10 @@ pub use hir_module::{ModuleSideTables, decode_hir_module, encode_hir_module};
 #[cfg(test)]
 #[path = "sexp_module_test.rs"]
 mod module_test;
+
+mod envelope;
+pub use envelope::{decode_sexp, encode_sexp};
+
+#[cfg(test)]
+#[path = "sexp_envelope_test.rs"]
+mod envelope_test;

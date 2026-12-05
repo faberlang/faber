@@ -1,0 +1,297 @@
+use super::*;
+
+pub(super) fn radix_lanes(
+    v: &[RadixLaneEntryWire],
+    interner: &Interner,
+) -> Result<Sexp, HirArtifactError> {
+    Ok(node(
+        "lanes",
+        v.iter()
+            .map(|entry| {
+                let lane = match entry.lane {
+                    RadixLaneWire::Air => "air",
+                    RadixLaneWire::Mir => "mir",
+                    RadixLaneWire::HirDirect => "hir-direct",
+                };
+                let backward = match &entry.backward {
+                    None => Sexp::Nil,
+                    Some(backward) => node(
+                        "backward",
+                        [
+                            encode_symbol(backward.companion_name, interner),
+                            encode_def_id(backward.companion_def_id)?,
+                            match &backward.selected_params {
+                                None => Sexp::Nil,
+                                Some(params) => symbols(params, interner),
+                            },
+                        ],
+                    ),
+                };
+                Ok(node(
+                    "lane",
+                    [
+                        encode_def_id(entry.def_id)?,
+                        Sexp::Symbol(lane.into()),
+                        backward,
+                    ],
+                ))
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+    ))
+}
+
+pub(super) fn read_radix_lanes(
+    v: &Sexp,
+    interner: &mut Interner,
+) -> Result<Vec<RadixLaneEntryWire>, HirArtifactError> {
+    let (tag, rest) = index_tag(v)?;
+    if tag != "lanes" {
+        return Err(invalid("expected lanes node"));
+    }
+    rest.iter()
+        .map(|lane| {
+            let entry = children(lane, "lane", 3)?;
+            let Sexp::Symbol(lane_tag) = &entry[1] else {
+                return Err(invalid("expected lane"));
+            };
+            let lane = match lane_tag.as_str() {
+                "air" => RadixLaneWire::Air,
+                "mir" => RadixLaneWire::Mir,
+                "hir-direct" => RadixLaneWire::HirDirect,
+                _ => return Err(invalid("unknown lane")),
+            };
+            let backward = if matches!(&entry[2], Sexp::Nil) {
+                None
+            } else {
+                let fields = children(&entry[2], "backward", 3)?;
+                Some(RadixBackwardWire {
+                    companion_name: decode_symbol(&fields[0], interner)?,
+                    companion_def_id: decode_def_id(&fields[1])?,
+                    selected_params: if matches!(&fields[2], Sexp::Nil) {
+                        None
+                    } else {
+                        Some(read_symbols(&fields[2], interner)?)
+                    },
+                })
+            };
+            Ok(RadixLaneEntryWire {
+                def_id: decode_def_id(&entry[0])?,
+                lane,
+                backward,
+            })
+        })
+        .collect()
+}
+
+pub(super) fn resolved_uses(v: &[ResolvedUseWire]) -> Result<Sexp, HirArtifactError> {
+    Ok(node(
+        "resolved-uses",
+        v.iter()
+            .map(|use_| {
+                let key = match &use_.key {
+                    ResolvedUseKeyWire::Local(def_id) => node("local", [encode_def_id(*def_id)?]),
+                    ResolvedUseKeyWire::Portable(name) => node("portable", [text(name)]),
+                };
+                let kind = match use_.kind {
+                    ResolvedUseKindWire::Path => "path",
+                    ResolvedUseKindWire::Call => "call",
+                    ResolvedUseKindWire::MethodCall => "method-call",
+                    ResolvedUseKindWire::TypeRef => "type-ref",
+                    ResolvedUseKindWire::ImportBinding => "import-binding",
+                };
+                Ok(node(
+                    "use",
+                    [
+                        key,
+                        Sexp::Symbol(kind.into()),
+                        match use_.enclosing {
+                            None => Sexp::Nil,
+                            Some(def_id) => encode_def_id(def_id)?,
+                        },
+                        match use_.local {
+                            None => Sexp::Nil,
+                            Some(def_id) => encode_def_id(def_id)?,
+                        },
+                    ],
+                ))
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+    ))
+}
+
+pub(super) fn read_resolved_uses(v: &Sexp) -> Result<Vec<ResolvedUseWire>, HirArtifactError> {
+    let (tag, rest) = index_tag(v)?;
+    if tag != "resolved-uses" {
+        return Err(invalid("expected resolved-uses node"));
+    }
+    rest.iter()
+        .map(|use_| {
+            let entry = children(use_, "use", 4)?;
+            let (key_tag, key_rest) = index_tag(&entry[0])?;
+            let expected = match key_tag {
+                "local" | "portable" => 1,
+                _ => return Err(invalid("unknown node variant")),
+            };
+            if key_rest.len() != expected {
+                return Err(invalid("node arity mismatch"));
+            }
+            let key = match key_tag {
+                "local" => ResolvedUseKeyWire::Local(decode_def_id(&key_rest[0])?),
+                "portable" => ResolvedUseKeyWire::Portable(read_text(&key_rest[0])?),
+                _ => return Err(invalid("unknown resolved-use key")),
+            };
+            let Sexp::Symbol(kind) = &entry[1] else {
+                return Err(invalid("expected resolved-use kind"));
+            };
+            let kind = match kind.as_str() {
+                "path" => ResolvedUseKindWire::Path,
+                "call" => ResolvedUseKindWire::Call,
+                "method-call" => ResolvedUseKindWire::MethodCall,
+                "type-ref" => ResolvedUseKindWire::TypeRef,
+                "import-binding" => ResolvedUseKindWire::ImportBinding,
+                _ => return Err(invalid("unknown resolved-use kind")),
+            };
+            Ok(ResolvedUseWire {
+                key,
+                kind,
+                enclosing: if matches!(&entry[2], Sexp::Nil) {
+                    None
+                } else {
+                    Some(decode_def_id(&entry[2])?)
+                },
+                local: if matches!(&entry[3], Sexp::Nil) {
+                    None
+                } else {
+                    Some(decode_def_id(&entry[3])?)
+                },
+            })
+        })
+        .collect()
+}
+
+pub(super) fn source_identity(v: &SourceIdentity) -> Sexp {
+    node("source", [text(&v.content_hash), text(&v.relative_path)])
+}
+
+pub(super) fn read_source_identity(v: &Sexp) -> Result<SourceIdentity, HirArtifactError> {
+    let args = children(v, "source", 2)?;
+    Ok(SourceIdentity {
+        content_hash: read_text(&args[0])?,
+        relative_path: read_text(&args[1])?,
+    })
+}
+
+pub(super) fn provider_carriage(v: &ProviderCarriageEntryWire) -> Result<Sexp, HirArtifactError> {
+    match v {
+        ProviderCarriageEntryWire::Failed { message } => Ok(node("failed", [text(message)])),
+        ProviderCarriageEntryWire::Unit(unit) => {
+            let unit = unit.as_ref();
+            let unit_interner = Interner::from_string_table(unit.interner.clone());
+            Ok(node(
+                "unit",
+                [
+                    encode_hir_module(&unit.hir, &unit_interner)?,
+                    encode_type_table_snapshot(&unit.types, &unit_interner)?,
+                    encode_resolved_generic_calls(&unit.resolved_generic_calls, &unit_interner)?,
+                    node("interner", unit.interner.iter().map(|s| text(s))),
+                    resolver_snapshot(&unit.resolver, &unit_interner)?,
+                    encode_tensor_edge_policies(&unit.tensor_edge_policies)?,
+                    encode_shape_obligations(&unit.shape_obligations)?,
+                    providers(&unit.nested)?,
+                ],
+            ))
+        }
+    }
+}
+
+pub(super) fn read_provider_carriage(
+    v: &Sexp,
+) -> Result<ProviderCarriageEntryWire, HirArtifactError> {
+    let (tag, rest) = index_tag(v)?;
+    let expected = match tag {
+        "failed" => 1,
+        "unit" => 8,
+        _ => return Err(invalid("unknown node variant")),
+    };
+    if rest.len() != expected {
+        return Err(invalid("node arity mismatch"));
+    }
+    Ok(match tag {
+        "failed" => ProviderCarriageEntryWire::Failed {
+            message: read_text(&rest[0])?,
+        },
+        "unit" => {
+            let args = children(v, "unit", 8)?;
+            let interner = {
+                let (tag, strings) = index_tag(&args[3])?;
+                if tag != "interner" {
+                    return Err(invalid("expected interner node"));
+                }
+                strings
+                    .iter()
+                    .map(read_text)
+                    .collect::<Result<Vec<String>, _>>()?
+            };
+            let mut live_interner = Interner::from_string_table(interner.clone());
+            let types = decode_type_table(&args[1], &mut live_interner)?;
+            let resolved_generic_calls =
+                decode_resolved_generic_calls(&args[2], &mut live_interner)?;
+            let tensor_edge_policies = decode_tensor_edge_policies(&args[5])?;
+            let shape_obligations = decode_shape_obligations(&args[6])?;
+            let tables = ModuleSideTables {
+                resolved_generic_calls: &resolved_generic_calls,
+                tensor_edge_policies: Some(&tensor_edge_policies),
+                shape_obligations: Some(&shape_obligations),
+                capability_provenance: None,
+                kernel_requirements: None,
+                discard_binding_exprs: &[],
+            };
+            let hir = decode_hir_module(&args[0], &mut live_interner, &types, &tables)?;
+            let resolver = read_resolver_snapshot(&args[4], &mut live_interner, &types)?;
+            let nested = read_providers(&args[7])?;
+            ProviderCarriageEntryWire::Unit(Box::new(ProviderUnitWire {
+                hir,
+                types: types.snapshot(),
+                resolved_generic_calls,
+                interner,
+                resolver,
+                tensor_edge_policies,
+                shape_obligations,
+                nested,
+            }))
+        }
+        _ => return Err(invalid("unknown provider carriage entry")),
+    })
+}
+
+pub(super) fn providers(
+    v: &std::collections::BTreeMap<String, ProviderCarriageEntryWire>,
+) -> Result<Sexp, HirArtifactError> {
+    Ok(node(
+        "providers",
+        v.iter()
+            .map(|(path, entry)| Ok(node("provider", [text(path), provider_carriage(entry)?])))
+            .collect::<Result<Vec<_>, _>>()?,
+    ))
+}
+
+pub(super) fn read_providers(
+    v: &Sexp,
+) -> Result<std::collections::BTreeMap<String, ProviderCarriageEntryWire>, HirArtifactError> {
+    let mut units = std::collections::BTreeMap::new();
+    let (tag, rest) = index_tag(v)?;
+    if tag != "providers" {
+        return Err(invalid("expected providers node"));
+    }
+    for provider in rest {
+        let entry = children(provider, "provider", 2)?;
+        let path = read_text(&entry[0])?;
+        let carriage = read_provider_carriage(&entry[1])?;
+        units.insert(path, carriage);
+    }
+    Ok(units)
+}
+
+// ---------------------------------------------------------------------------
+// Whole artifact
+// ---------------------------------------------------------------------------
