@@ -144,7 +144,8 @@ mod host_execution_project_test;
 // Version 31 adds character-indexed text search to the MIR collection vocabulary.
 // Version 32 adds the serialized MirVectorOp::IntDot variant.
 // Version 33 adds the text-list join collection operation.
-pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 33;
+// Version 34 records authored over-128-bit integer provenance in type snapshots.
+pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 34;
 
 /// The accepted artifact ABI/schema version of the `DeviceArtifact` packet:
 /// the exact-match admission set for an artifact's declared `abi_version`.

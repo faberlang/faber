@@ -35,7 +35,9 @@ const WIDE_INT_ISSUE: &str = "wide_int_width_target_unsupported_not_yet";
 pub fn reject_wide_int_type(types: &TypeTable, target: Target) -> Result<(), CodegenError> {
     let width = match target.int_width_admission() {
         IntWidthAdmission::All | IntWidthAdmission::NativeAndWide => return Ok(()),
-        IntWidthAdmission::UpTo128 => types.first_over_128_int(),
+        IntWidthAdmission::UpTo128 => types
+            .first_authored_over_128_int()
+            .or_else(|| types.first_over_128_int()),
         IntWidthAdmission::NativeAndInferredWide => types.first_authored_wide_int(),
         IntWidthAdmission::NativeOnly => types
             .first_authored_wide_int()

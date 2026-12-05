@@ -151,6 +151,8 @@ pub struct TypeTable {
     first_authored_wide_int: Option<NumericWidth>,
     /// First interned wide integer width above 128 bits (`> 128`), if any.
     first_over_128_int: Option<NumericWidth>,
+    /// First source-authored integer wider than 128 bits.
+    first_authored_over_128_int: Option<NumericWidth>,
     /// First interned wide raw-bits width (`> 64` bits), if any.
     first_wide_bits: Option<BitsWidth>,
     /// First interned wide raw-bits width above 128 bits (`> 128`), if any.
@@ -239,6 +241,14 @@ pub struct TypeTableSnapshot {
     /// list, so the fact travels beside it.
     authored_bits: u64,
     authored_page_width: bool,
+    /// `None` denotes a legacy snapshot with unknown provenance.
+    #[serde(default)]
+    authored_over_128_int: Option<AuthoredOver128Int>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct AuthoredOver128Int {
+    first: Option<NumericWidth>,
 }
 
 impl TypeTableSnapshot {
@@ -252,6 +262,8 @@ impl TypeTableSnapshot {
         authored_bits: u64,
         authored_page_width: bool,
     ) -> Self {
+        // Parts carry no provenance; conservatively treat wide arena entries as authored.
+        let first = types.iter().find_map(TypeTable::over_128_int_width);
         Self {
             types,
             indices,
@@ -259,7 +271,27 @@ impl TypeTableSnapshot {
             next_index_var,
             authored_bits,
             authored_page_width,
+            authored_over_128_int: Some(AuthoredOver128Int { first }),
         }
+    }
+
+    /// Set the wide-integer provenance supplied by a snapshot codec.
+    #[must_use]
+    pub fn with_authored_over_128_int(mut self, first: Option<NumericWidth>) -> Self {
+        self.authored_over_128_int = Some(AuthoredOver128Int { first });
+        self
+    }
+
+    /// Wide-integer provenance, or `None` if the snapshot predates it.
+    #[must_use]
+    pub fn authored_over_128_int(&self) -> Option<Option<NumericWidth>> {
+        self.authored_over_128_int.as_ref().map(|value| value.first)
+    }
+
+    /// First wide integer in the arena, regardless of provenance.
+    #[must_use]
+    pub fn first_over_128_int(&self) -> Option<NumericWidth> {
+        self.types.iter().find_map(TypeTable::over_128_int_width)
     }
 
     /// Raw authored bits width mask.
@@ -398,6 +430,7 @@ impl TypeTable {
             first_wide_int: None,
             first_authored_wide_int: None,
             first_over_128_int: None,
+            first_authored_over_128_int: None,
             first_wide_bits: None,
             first_over_128_bits: None,
             authored_bits: 0,
@@ -441,6 +474,11 @@ impl TypeTable {
             && let Some(width) = Self::wide_int_width(&ty)
         {
             self.first_authored_wide_int = Some(width);
+        }
+        if self.first_authored_over_128_int.is_none()
+            && let Some(width) = Self::over_128_int_width(&ty)
+        {
+            self.first_authored_over_128_int = Some(width);
         }
         if let Type::Bits(width) = &ty {
             self.authored_bits |= Self::bits_mask(*width);
@@ -672,6 +710,12 @@ impl TypeTable {
         self.first_authored_wide_int
     }
 
+    /// First source-authored integer wider than 128 bits, ignoring inferred widths.
+    #[must_use]
+    pub fn first_authored_over_128_int(&self) -> Option<NumericWidth> {
+        self.first_authored_over_128_int
+    }
+
     /// First interned wide integer width above 128 bits (`> 128`), if any.
     #[must_use]
     pub fn first_over_128_int(&self) -> Option<NumericWidth> {
@@ -812,6 +856,9 @@ impl TypeTable {
             next_index_var: self.next_index_var,
             authored_bits: self.authored_bits,
             authored_page_width: self.authored_page_width,
+            authored_over_128_int: Some(AuthoredOver128Int {
+                first: self.first_authored_over_128_int,
+            }),
         }
     }
 
@@ -823,6 +870,15 @@ impl TypeTable {
     /// unspecified-shape index is out of bounds or mis-typed.
     #[allow(clippy::cast_possible_truncation)]
     pub fn from_snapshot(snapshot: TypeTableSnapshot) -> Result<Self, String> {
+        if let Some(Some(width)) = snapshot.authored_over_128_int()
+            && (!width.is_over_128_int()
+                || !snapshot
+                    .types
+                    .iter()
+                    .any(|ty| Self::over_128_int_width(ty) == Some(width)))
+        {
+            return Err("authored wide integer is absent from the type arena".to_owned());
+        }
         let mut primitives = FxHashMap::default();
         for (index, ty) in snapshot.types.iter().enumerate() {
             if let Type::Primitive(prim) = ty {
@@ -940,6 +996,9 @@ impl TypeTable {
             first_wide_int,
             first_authored_wide_int,
             first_over_128_int,
+            first_authored_over_128_int: snapshot
+                .authored_over_128_int
+                .map_or(first_over_128_int, |value| value.first),
             first_wide_bits,
             first_over_128_bits,
             authored_bits,

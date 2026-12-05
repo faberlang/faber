@@ -218,3 +218,21 @@ fn checked_carrier_text_emitters_admit_inferred_wide_and_refuse_authored_wide() 
         );
     }
 }
+
+#[test]
+fn rust_wide_gate_prefers_authored_over_inferred_marker() {
+    let mut types = TypeTable::new();
+    types.inferred_int(NumericWidth::SignedBits(256));
+    types.inferred_int(NumericWidth::UnsignedBits(256));
+    types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(128));
+    types.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(256));
+    let err = reject_wide_int_type(&types, Target::HirRust).unwrap_err();
+    assert!(
+        err.args
+            .iter()
+            .any(|arg| arg.name == "type" && arg.value == "u256")
+    );
+    let mut inferred = TypeTable::new();
+    inferred.inferred_int(NumericWidth::SignedBits(256));
+    assert!(reject_wide_int_type(&inferred, Target::HirRust).is_err());
+}

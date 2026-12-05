@@ -91,6 +91,35 @@ fn parse(bytes: &[u8]) -> Value {
 // ── Round-trip proofs mirroring the postcard proofs in artifact_test.rs ──
 
 #[test]
+fn wide_integer_provenance_survives_fhir_codecs() {
+    use radix_types::{NumericWidth, Primitive, TypeTable};
+    let mut types = TypeTable::new();
+    types.inferred_int(NumericWidth::SignedBits(256));
+    let mut artifact = stub_artifact();
+    for authored in [false, true] {
+        if authored {
+            types.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(256));
+        }
+        artifact.types = types.snapshot();
+        let expected = types.first_authored_over_128_int();
+        let decoded = crate::decode(&crate::encode(&artifact).unwrap()).unwrap();
+        assert_eq!(
+            TypeTable::from_snapshot(decoded.types)
+                .unwrap()
+                .first_authored_over_128_int(),
+            expected
+        );
+        let decoded = decode_msgpack(&encode_msgpack(&artifact).unwrap()).unwrap();
+        assert_eq!(
+            TypeTable::from_snapshot(decoded.types)
+                .unwrap()
+                .first_authored_over_128_int(),
+            expected
+        );
+    }
+}
+
+#[test]
 fn stub_artifact_round_trips_through_msgpack() {
     let original = stub_artifact();
     let bytes = encode_msgpack(&original).expect("msgpack-encode HirArtifact");

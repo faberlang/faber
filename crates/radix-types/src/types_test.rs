@@ -3655,3 +3655,28 @@ fn snapshot_parts_round_trip() {
         snapshot
     );
 }
+
+#[test]
+fn authored_over_128_int_provenance_survives_deduplication_and_snapshots() {
+    let mut types = TypeTable::new();
+    let inferred = NumericWidth::UnsignedBits(256);
+    types.inferred_int(inferred);
+    types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(128));
+    assert_eq!(types.first_authored_over_128_int(), None);
+    let json = serde_json::to_value(types.snapshot()).unwrap();
+    let restored = TypeTable::from_snapshot(serde_json::from_value(json.clone()).unwrap()).unwrap();
+    assert_eq!(restored.first_authored_over_128_int(), None);
+    let mut old = json;
+    old.as_object_mut().unwrap().remove("authored_over_128_int");
+    let restored = TypeTable::from_snapshot(serde_json::from_value(old).unwrap()).unwrap();
+    assert_eq!(restored.first_authored_over_128_int(), Some(inferred));
+    types.sized_numeric(Primitive::Int, inferred);
+    assert_eq!(types.first_authored_over_128_int(), Some(inferred));
+    let json = serde_json::to_string(&types.snapshot()).unwrap();
+    let restored = TypeTable::from_snapshot(serde_json::from_str(&json).unwrap()).unwrap();
+    assert_eq!(restored.first_authored_over_128_int(), Some(inferred));
+    let mut corrupt: serde_json::Value = serde_json::from_str(&json).unwrap();
+    corrupt["authored_over_128_int"]["first"] =
+        serde_json::to_value(NumericWidth::SignedBits(128)).unwrap();
+    assert!(TypeTable::from_snapshot(serde_json::from_value(corrupt).unwrap()).is_err());
+}

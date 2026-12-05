@@ -106,6 +106,33 @@ fn binary_image_round_trips_through_codec() {
 }
 
 #[test]
+fn wide_integer_provenance_round_trips_through_image_codecs() {
+    use radix_types::{NumericWidth, Primitive};
+    let mut table = TypeTable::new();
+    table.inferred_int(NumericWidth::SignedBits(256));
+    for authored in [false, true] {
+        if authored {
+            table.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(256));
+        }
+        let mut text = text_image();
+        text.types.table = table.snapshot();
+        let decoded = decode_text_image(&encode_text_image(&text).unwrap(), "0.79.0").unwrap();
+        let mut binary = binary_image();
+        binary.types.table = table.snapshot();
+        let decoded_binary =
+            decode_binary_image(&encode_binary_image(&binary).unwrap(), "0.79.0").unwrap();
+        for snapshot in [decoded.types.table, decoded_binary.types.table] {
+            assert_eq!(
+                TypeTable::from_snapshot(snapshot)
+                    .unwrap()
+                    .first_authored_over_128_int(),
+                table.first_authored_over_128_int()
+            );
+        }
+    }
+}
+
+#[test]
 fn parameterized_integer_widths_round_trip_through_image_codecs() {
     use radix_types::{IndexExpr, NumericWidth, Primitive, Type};
 

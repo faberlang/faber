@@ -567,28 +567,34 @@ pub fn encode_type_table_snapshot(
         .iter()
         .map(|v| encode_type(v, interner))
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(node(
-        "type-table",
-        [
-            node(
-                "next-index-var",
-                [encode_u64(u64::from(snapshot.next_index_var()))],
-            ),
-            node(
-                "unspecified-shape",
-                [snapshot
-                    .unspecified_shape()
-                    .map_or(Sexp::Nil, |v| encode_u64(u64::from(v.0)))],
-            ),
-            node("authored-bits", [encode_u64(snapshot.authored_bits())]),
-            node(
-                "authored-page-width",
-                [Sexp::ShortBool(snapshot.authored_page_width())],
-            ),
-            node("indices", indices),
-            node("types", types),
-        ],
-    ))
+    let mut fields = vec![
+        node(
+            "next-index-var",
+            [encode_u64(u64::from(snapshot.next_index_var()))],
+        ),
+        node(
+            "unspecified-shape",
+            [snapshot
+                .unspecified_shape()
+                .map_or(Sexp::Nil, |v| encode_u64(u64::from(v.0)))],
+        ),
+        node("authored-bits", [encode_u64(snapshot.authored_bits())]),
+        node(
+            "authored-page-width",
+            [Sexp::ShortBool(snapshot.authored_page_width())],
+        ),
+        node("indices", indices),
+        node("types", types),
+    ];
+    if snapshot.first_over_128_int().is_some()
+        && let Some(first) = snapshot.authored_over_128_int()
+    {
+        fields.push(node(
+            "authored-over-128-int",
+            [first.map_or(Sexp::Nil, encode_numeric_width)],
+        ));
+    }
+    Ok(node("type-table", fields))
 }
 
 /// Decode and validate a complete type table, preserving source arena slots.
@@ -600,7 +606,10 @@ pub fn decode_type_table(
     interner: &mut Interner,
 ) -> Result<radix_types::TypeTable, HirArtifactError> {
     use radix_types::{IndexExpr, TypeTable, TypeTableSnapshot};
-    let args = children(value, "type-table", 6)?;
+    let (tag, args) = index_tag(value)?;
+    if tag != "type-table" || !(6..=7).contains(&args.len()) {
+        return Err(invalid("unexpected node tag or arity"));
+    }
     let next = index_number(&children(&args[0], "next-index-var", 1)?[0])?;
     let shape = &children(&args[1], "unspecified-shape", 1)?[0];
     let shape = if matches!(shape, Sexp::Nil) {
@@ -635,10 +644,17 @@ pub fn decode_type_table(
         .iter()
         .map(|v| decode_type(v, interner))
         .collect::<Result<Vec<_>, _>>()?;
-    TypeTable::from_snapshot(TypeTableSnapshot::from_parts(
-        types, indices, shape, next, bits, page,
-    ))
-    .map_err(|detail| invalid(&detail))
+    let mut snapshot = TypeTableSnapshot::from_parts(types, indices, shape, next, bits, page);
+    if let Some(provenance) = args.get(6) {
+        let value = &children(provenance, "authored-over-128-int", 1)?[0];
+        let first = if matches!(value, Sexp::Nil) {
+            None
+        } else {
+            Some(decode_numeric_width(value)?)
+        };
+        snapshot = snapshot.with_authored_over_128_int(first);
+    }
+    TypeTable::from_snapshot(snapshot).map_err(|detail| invalid(&detail))
 }
 
 mod hir_leaf;
