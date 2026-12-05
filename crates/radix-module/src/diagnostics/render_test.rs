@@ -3,13 +3,38 @@
 //! bidi controls are escaped; reader-pack template substitution works;
 //! missing templates degrade gracefully.
 
-use super::{
-    render_expanded, render_expanded_diagnostics, render_expanded_diagnostics_with_pack, render_expanded_with_pack,
-    render_one_text, render_plain, render_plain_with_pack,
-};
+use super::render_one_text;
 use crate::diagnostics::{Diagnostic, DiagnosticArg, DiagnosticPhase, Severity};
 use crate::lexer::Span;
 use crate::locale::{DiagnosticTemplateRenderError, LocalePack, LocalePackIssue, LocalePackLoadError, TemplateField};
+
+// Fix the destination for snapshot assertions regardless of the test runner's stderr.
+fn render_plain(diag: &Diagnostic) -> String {
+    super::render_plain_text(diag, None, false).expect("render plain")
+}
+
+fn render_plain_with_pack(diag: &Diagnostic, pack: &LocalePack) -> Result<String, DiagnosticTemplateRenderError> {
+    super::render_plain_text(diag, Some(pack), false)
+}
+
+fn render_expanded(diag: &Diagnostic) -> String {
+    super::render_expanded_text(diag, None, false).expect("render expanded")
+}
+
+fn render_expanded_with_pack(diag: &Diagnostic, pack: &LocalePack) -> Result<String, DiagnosticTemplateRenderError> {
+    super::render_expanded_text(diag, Some(pack), false)
+}
+
+fn render_expanded_diagnostics(diagnostics: &[Diagnostic]) -> String {
+    super::render_expanded_diagnostics_text(diagnostics, false)
+}
+
+fn render_expanded_diagnostics_with_pack(
+    diagnostics: &[Diagnostic],
+    pack: &LocalePack,
+) -> Result<String, DiagnosticTemplateRenderError> {
+    super::render_expanded_diagnostics_with_pack_text(diagnostics, pack, false)
+}
 
 #[test]
 fn plain_render_includes_code_location_source_and_help() {
@@ -1290,4 +1315,27 @@ exemplars = ["example"]
         "{plain}"
     );
     assert!(plain.contains("add a type annotation"), "{plain}");
+}
+
+#[test]
+fn snippet_isolation_depends_on_output_destination() {
+    let diagnostic = Diagnostic::error("bad token")
+        .with_file("bidi.fab")
+        .with_source_line("אב \u{1B}[31m \u{1} \u{2068}x\u{2069}");
+    for interactive in [false, true] {
+        let plain = super::render_plain_text(&diagnostic, None, interactive).unwrap();
+        let expanded = super::render_expanded_text(&diagnostic, None, interactive).unwrap();
+        let batch = super::render_expanded_diagnostics_text(std::slice::from_ref(&diagnostic), interactive);
+        assert_eq!(batch, expanded);
+        let snippet = "אב U+001B[31m U+0001 U+2068xU+2069";
+        let expected = if interactive {
+            format!("\u{2068}{snippet}\u{2069}")
+        } else {
+            snippet.to_owned()
+        };
+        assert!(plain.contains(&format!("\n  | {expected}")), "{plain:?}");
+        assert!(expanded.contains(&format!("\nsource: {expected}")), "{expanded:?}");
+        assert_eq!(plain.matches('\u{2068}').count(), usize::from(interactive));
+        assert_eq!(expanded.matches('\u{2069}').count(), usize::from(interactive));
+    }
 }

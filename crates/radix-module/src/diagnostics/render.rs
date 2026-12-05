@@ -14,9 +14,9 @@
 //! back to base prose with a visible note. Package catch-all diagnostics use a pack only for an
 //! existing issue row. Catalog ownership and phase conversion live in the neighbouring modules.
 //!
-//! Plain/expanded snippets escape controls but insert no directional marks; plain text stays
-//! copyable. Ariadne reads raw source and its final report is sanitized, preserving only layout
-//! newlines and bounded SGR sequences.
+//! Plain/expanded snippets escape controls and are isolated when stderr is a terminal;
+//! redirected text stays copyable. Ariadne reads raw source and its final report is sanitized,
+//! preserving only layout newlines and bounded SGR sequences.
 //! Message/help sanitization before layout escapes bidi controls only, not all terminal controls;
 //! plain/expanded headers also insert filenames and code/issue labels without sanitizing them.
 //! Returned strings are therefore not a general-purpose safe terminal encoding of arbitrary
@@ -28,6 +28,7 @@ use super::{Diagnostic, DiagnosticFix, DiagnosticPhase, Severity};
 use crate::locale::{DiagnosticTemplateRenderError, LocalePack, TemplateField};
 use ariadne::{Color, Label, Report, ReportKind, Source};
 use std::fmt::Write;
+use std::io::IsTerminal;
 
 /// Render a batch of normalized diagnostics to stderr with source snippets.
 ///
@@ -146,10 +147,10 @@ fn render_one_text(
     Ok(sanitize_rendered_output(&String::from_utf8_lossy(&rendered)))
 }
 
-/// Render one diagnostic as deterministic plain text without adding terminal colors.
+/// Render one diagnostic as plain text without adding terminal colors.
 ///
 /// This mirrors the same semantic pieces as the ariadne renderer while keeping
-/// output stable for snapshots and environments that cannot render rich spans. Uses the
+/// output suitable for environments that cannot render rich spans. Uses the
 /// diagnostic's display location and optional attached source line; `None` omits the snippet,
 /// while `Some("")` prints an empty snippet. It does not look up files or source maps.
 ///
@@ -158,19 +159,19 @@ fn render_one_text(
 /// displayed as `file:start_byte`, not converted to a physical line. With no filename, only the
 /// available number is shown; with neither number nor filename, the location is empty.
 ///
-/// Source controls are escaped, but selected prose escapes bidi controls only, and filename and
-/// identity fields are inserted verbatim. Do not treat this string as fully terminal-sanitized.
+/// Source controls are escaped and snippets are isolated when stderr is a terminal. Selected prose
+/// escapes bidi controls only, and filename and identity fields are inserted verbatim. Do not treat this string as fully terminal-sanitized.
 /// If internal text rendering fails, returns an `error: diagnostic render failed: ...` string
 /// rather than a `Result`. No final newline is appended beyond content in supplied fields.
 #[must_use]
 pub fn render_plain(diag: &Diagnostic) -> String {
-    match render_plain_text(diag, None) {
+    match render_plain_text(diag, None, std::io::stderr().is_terminal()) {
         Ok(text) => text,
         Err(err) => format!("error: diagnostic render failed: {err}"),
     }
 }
 
-/// Render one diagnostic as deterministic plain text through an explicit locale pack.
+/// Render one diagnostic as plain text through an explicit locale pack.
 ///
 /// Returns an owned string without printing. Location and source-line handling match
 /// `render_plain`; missing template rows retain its compact/prose policy. Its partial terminal
@@ -183,13 +184,17 @@ pub fn render_plain(diag: &Diagnostic) -> String {
 /// malformed placeholders. A missing placeholder value falls back to the base
 /// message with a note naming it; it is not an error.
 pub fn render_plain_with_pack(diag: &Diagnostic, pack: &LocalePack) -> Result<String, DiagnosticTemplateRenderError> {
-    render_plain_text(diag, Some(pack))
+    render_plain_text(diag, Some(pack), std::io::stderr().is_terminal())
 }
 
 /// Assemble an identity/location header plus optional attached snippet and help.
 /// Text selection is shared with the other formats so compactness is not format-specific;
 /// user-supplied newlines in message/help are not normalized away.
-fn render_plain_text(diag: &Diagnostic, pack: Option<&LocalePack>) -> Result<String, DiagnosticTemplateRenderError> {
+fn render_plain_text(
+    diag: &Diagnostic,
+    pack: Option<&LocalePack>,
+    interactive: bool,
+) -> Result<String, DiagnosticTemplateRenderError> {
     let severity = severity_name(diag.severity);
 
     let location = diag.display_location();
@@ -200,7 +205,7 @@ fn render_plain_text(diag: &Diagnostic, pack: Option<&LocalePack>) -> Result<Str
     let mut output = plain_header(severity, label.as_deref(), &location, safe_text.message());
 
     if let Some(line) = &diag.source_line {
-        write!(output, "\n  | {}", sanitize_snippet_text(line)).ok();
+        write!(output, "\n  | {}", display_snippet(line, interactive)).ok();
     }
 
     if let Some(help) = safe_text.help() {
@@ -210,7 +215,7 @@ fn render_plain_text(diag: &Diagnostic, pack: Option<&LocalePack>) -> Result<Str
     Ok(output)
 }
 
-/// Render one diagnostic as an expanded deterministic developer record.
+/// Render one diagnostic as an expanded developer record.
 ///
 /// Diagnostics mode is intentionally more internal than normal terminal output:
 /// it exposes phase and byte-span ownership so compiler developers can decide
@@ -225,7 +230,7 @@ fn render_plain_text(diag: &Diagnostic, pack: Option<&LocalePack>) -> Result<Str
 /// beyond any newline already in supplied content.
 #[must_use]
 pub fn render_expanded(diag: &Diagnostic) -> String {
-    match render_expanded_text(diag, None) {
+    match render_expanded_text(diag, None, std::io::stderr().is_terminal()) {
         Ok(text) => text,
         Err(err) => format!("error: diagnostic render failed: {err}"),
     }
@@ -247,11 +252,15 @@ pub fn render_expanded_with_pack(
     diag: &Diagnostic,
     pack: &LocalePack,
 ) -> Result<String, DiagnosticTemplateRenderError> {
-    render_expanded_text(diag, Some(pack))
+    render_expanded_text(diag, Some(pack), std::io::stderr().is_terminal())
 }
 
 /// Retain phase/file/span ownership even when compact text selection supplies no prose.
-fn render_expanded_text(diag: &Diagnostic, pack: Option<&LocalePack>) -> Result<String, DiagnosticTemplateRenderError> {
+fn render_expanded_text(
+    diag: &Diagnostic,
+    pack: Option<&LocalePack>,
+    interactive: bool,
+) -> Result<String, DiagnosticTemplateRenderError> {
     let severity = severity_name(diag.severity);
     let label = diag.display_label().unwrap_or_else(|| "uncoded".to_owned());
     let file = if diag.file.is_empty() {
@@ -268,7 +277,7 @@ fn render_expanded_text(diag: &Diagnostic, pack: Option<&LocalePack>) -> Result<
     let mut output = expanded_header(severity, &label, diag.phase, file, &span);
 
     if let Some(line) = &diag.source_line {
-        write!(output, "\nsource: {}", sanitize_snippet_text(line)).ok();
+        write!(output, "\nsource: {}", display_snippet(line, interactive)).ok();
     }
 
     if let Some(message) = safe_text.message() {
@@ -295,11 +304,30 @@ fn render_expanded_text(diag: &Diagnostic, pack: Option<&LocalePack>) -> Result<
 /// error channel. The separator is layout only: embedded newlines in fields are not escaped,
 /// so splitting on blank lines is not a lossless record decoder.
 pub fn render_expanded_diagnostics(diagnostics: &[Diagnostic]) -> String {
+    render_expanded_diagnostics_text(diagnostics, std::io::stderr().is_terminal())
+}
+
+fn render_expanded_diagnostics_text(diagnostics: &[Diagnostic], interactive: bool) -> String {
     diagnostics
         .iter()
-        .map(render_expanded)
+        .map(|diagnostic| {
+            render_expanded_text(diagnostic, None, interactive)
+                .unwrap_or_else(|err| format!("error: diagnostic render failed: {err}"))
+        })
         .collect::<Vec<_>>()
         .join("\n\n")
+}
+
+fn render_expanded_diagnostics_with_pack_text(
+    diagnostics: &[Diagnostic],
+    pack: &LocalePack,
+    interactive: bool,
+) -> Result<String, DiagnosticTemplateRenderError> {
+    let records = diagnostics
+        .iter()
+        .map(|diagnostic| render_expanded_text(diagnostic, Some(pack), interactive))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(records.join("\n\n"))
 }
 
 /// Render expanded records through an explicit locale pack, separated by one blank line.
@@ -318,11 +346,7 @@ pub fn render_expanded_diagnostics_with_pack(
     diagnostics: &[Diagnostic],
     pack: &LocalePack,
 ) -> Result<String, DiagnosticTemplateRenderError> {
-    let records = diagnostics
-        .iter()
-        .map(|diagnostic| render_expanded_with_pack(diagnostic, pack))
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(records.join("\n\n"))
+    render_expanded_diagnostics_with_pack_text(diagnostics, pack, std::io::stderr().is_terminal())
 }
 
 /// Selected prose before terminal sanitization. Absence of this whole value means compact
@@ -522,6 +546,16 @@ fn render_fix_summary(fix: &DiagnosticFix) -> Option<String> {
 
 /// Longest SGR parameter run the rendered-output sanitizer passes intact.
 const MAX_SGR_PARAMS: usize = 32;
+
+/// Isolate only renderer-owned boundaries, after escaping source-supplied controls.
+fn display_snippet(text: &str, interactive: bool) -> String {
+    let safe = sanitize_snippet_text(text);
+    if interactive {
+        format!("\u{2068}{safe}\u{2069}")
+    } else {
+        safe
+    }
+}
 
 /// Escape C0/C1/DEL and bidi controls in source-derived snippet text as
 /// `U+XXXX` (the `diagnostic_char` shape) before terminal output.
