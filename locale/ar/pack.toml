@@ -501,7 +501,7 @@ message = "جدول التعريفات مفقود أثناء إصدار الشي
 help = "تأكد من اكتمال التحليل الدلالي قبل تشغيل إصدار الشيفرة"
 
 [diagnostics.E0051]
-message = "رفض التشغيل على مفسّر MIR: {detail}"
+message = "لا يمكن تشغيل هذا البرنامج: {detail}"
 help = "مرّر `--device interpreter` للتشغيل على مفسّر MIR"
 
 [diagnostics.E0052]

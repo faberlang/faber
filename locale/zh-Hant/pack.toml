@@ -501,7 +501,7 @@ message = "程式碼輸出期間缺少定義表"
 help = "請確認在執行程式碼輸出前已完成語意分析"
 
 [diagnostics.E0051]
-message = "拒絕在 MIR 直譯器上執行：{detail}"
+message = "無法執行此程式: {detail}"
 help = "請傳入 `--device interpreter` 以在 MIR 直譯器上執行"
 
 [diagnostics.E0052]

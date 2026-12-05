@@ -806,7 +806,7 @@ message = "definition table is missing during code emission"
 help = "ensure semantic analysis completed before running code emission"
 
 [diagnostics.E0051]
-message = "refusing to run on the MIR interpreter: {detail}"
+message = "cannot run this program: {detail}"
 
 help = "if this build includes the interpreter, pass `--device interpreter` to run on it; otherwise rebuild with feature `interpreter`"
 

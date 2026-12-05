@@ -501,7 +501,7 @@ message = "thiếu bảng định nghĩa trong quá trình phát mã"
 help = "hãy đảm bảo quá trình phân tích ngữ nghĩa đã hoàn tất trước khi chạy phát mã"
 
 [diagnostics.E0051]
-message = "từ chối chạy trên trình thông dịch MIR: {detail}"
+message = "không thể chạy chương trình này: {detail}"
 help = "hãy truyền `--device interpreter` để chạy trên trình thông dịch MIR"
 
 [diagnostics.E0052]

@@ -501,7 +501,7 @@ message = "代码生成期间缺少定义表"
 help = "请确保在运行代码生成前已完成语义分析"
 
 [diagnostics.E0051]
-message = "拒绝在 MIR 解释器上运行：{detail}"
+message = "无法运行此程序: {detail}"
 help = "请传入 `--device interpreter` 以在 MIR 解释器上运行"
 
 [diagnostics.E0052]

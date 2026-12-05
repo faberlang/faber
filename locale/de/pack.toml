@@ -683,7 +683,7 @@ message = "Definitionstabelle fehlt während der Code-Emission"
 help = "stelle sicher, dass die semantische Analyse vor der Code-Emission abgeschlossen wurde"
 
 [diagnostics.E0051]
-message = "Ausführung auf dem MIR-Interpreter verweigert: {detail}"
+message = "dieses Programm kann nicht ausgeführt werden: {detail}"
 help = "übergib `--device interpreter`, um auf dem MIR-Interpreter auszuführen"
 
 [diagnostics.E0052]

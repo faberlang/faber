@@ -501,7 +501,7 @@ message = "कोड उत्सर्जन के दौरान परि�
 help = "सुनिश्चित करें कि कोड उत्सर्जन चलाने से पहले अर्थगत विश्लेषण पूर्ण हो चुका हो"
 
 [diagnostics.E0051]
-message = "MIR interpreter पर चलाने से इनकार: {detail}"
+message = "यह प्रोग्राम नहीं चलाया जा सकता: {detail}"
 help = "MIR interpreter पर चलाने के लिए `--device interpreter` पास करें"
 
 [diagnostics.E0052]

@@ -683,7 +683,7 @@ message = "la table des définitions est manquante pendant l'émission de code"
 help = "assurez-vous que l'analyse sémantique est terminée avant d'exécuter l'émission de code"
 
 [diagnostics.E0051]
-message = "refus d'exécution sur l'interpréteur MIR : {detail}"
+message = "impossible d’exécuter ce programme: {detail}"
 help = "passez `--device interpreter` pour exécuter sur l'interpréteur MIR"
 
 [diagnostics.E0052]

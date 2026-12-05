@@ -522,7 +522,7 @@ message = "tabula definitionum inter emissionem codicis deest"
 help = "cura ut analysis semantica ante emissionem codicis perficiatur"
 
 [diagnostics.E0051]
-message = "exsecutio in interprete MIR recusatur: {detail}"
+message = "hoc programma exsequi non potest: {detail}"
 help = "si haec compilatio interpretem continet, praebe `--device interpreter`; aliter cum facultate `interpreter` recompila"
 
 [diagnostics.E0052]
