@@ -1,0 +1,1026 @@
+//! Load vectorization of proven unit-stride walks, once for every printer.
+//!
+//! A serial loop of a lane body that reads `buffer[base + k]` while its counter
+//! `k` steps by one walks the buffer's last axis in unit stride. When the
+//! compiler has proven each of those reads in range (the checker's
+//! `ProvenIndex`), the walk is read four elements at a time: the loop is
+//! split into a **vector loop**, which runs while a whole group of four
+//! iterations is left, and the original loop, untouched, which runs the tail
+//! (and the whole walk when no group fits). Each group loads
+//! `Load { width: W4 }` once per walk, and its four copies of the body read
+//! the lanes with `Extract`.
+//!
+//! # What is proven, and what is never assumed
+//!
+//! * **In range.** A load joins a walk only when the lowering recorded its
+//!   index as proven in range ([`ReadFacts`]) and never as unproven. A vector
+//!   load then reads four elements that the scalar loads would each read. A
+//!   read the scalar body would not reach (an earlier copy returned or
+//!   faulted) is still in range, and a load has no effect: no fault changes.
+//! * **Unit stride.** The loop's condition is `k < end` over a loop-invariant
+//!   `end`; its only write to `k` is the last statement of the body, `k + 1`
+//!   (the step is a variable that holds the literal `1`); and the load's index
+//!   resolves to `base + k` with `base` invariant in the loop.
+//! * **No stale reads.** A buffer the loop stores into (at any depth) is never
+//!   vectorized: the load would move ahead of the store.
+//! * **Nothing read ahead of a guard.** A load joins a walk only when no
+//!   statement before it in the iteration can return or fault: the proof that
+//!   a read is in range may rest on such a guard, and the group reads ahead of
+//!   it. (A return after the load does not matter: the load is in range
+//!   wherever the iteration is reached, and a load has no effect.)
+//! * **No lost header.** The vector loop does not run the loop header, so the
+//!   header may hold only pure temporaries of the condition, none of which
+//!   reads a variable it writes.
+//! * **No overflow.** The test that a whole group is left never forms
+//!   `counter + 3`, which overflows near the top of the range.
+//! * **No lost exits.** A body with a `Break` of its own loop is left alone,
+//!   because a copy that broke would hand the rest of the walk to the tail
+//!   loop.
+//! * **Alignment.** A group's first element is aligned to the vector (an
+//!   [`AlignFact::Bytes`] of 16, the buffer base being the dispatcher's
+//!   allocation, as for the GEMV bodies) only when `base` is a multiple of
+//!   four by its form and the counter starts at a literal multiple of four.
+//!   Otherwise the fact is `Element`, which a printer prints as it can prove:
+//!   Metal as a packed vector load, the others as one element load per lane.
+//!
+//! Only `f32` and `i32` cells are walked, in groups of four. Every other form
+//! is left exactly as the body lowering wrote it.
+
+use radix_kir::build::expr;
+use radix_kir::ir::{ArithOp, CompareOp, Constant, Place, StorePolicy};
+use radix_kir::param::{AlignFact, Param};
+use radix_kir::types::{AccessWidth, ElemType, Type};
+use radix_kir::{Block, Expr, ScalarType, Stmt, VarId};
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+/// Elements per vector load.
+const GROUP: i128 = 4;
+
+/// Which tensor reads the lowering proved in range, and which it did not.
+///
+/// A read is named by its buffer and the variable that holds its index. A read
+/// whose index is not a variable is never recorded and never joins a walk, and
+/// a name with both a proven and an unproven read counts as unproven.
+#[derive(Debug, Default)]
+pub(super) struct ReadFacts {
+    proven: HashSet<(String, VarId)>,
+    unproven: HashSet<(String, VarId)>,
+}
+
+impl ReadFacts {
+    pub(super) fn record(&mut self, buffer: &str, index: &Expr, proven: bool) {
+        let Expr::Var(var) = index else {
+            return;
+        };
+        let key = (buffer.to_owned(), *var);
+        if proven {
+            self.proven.insert(key);
+        } else {
+            self.unproven.insert(key);
+        }
+    }
+
+    fn is_proven(&self, buffer: &str, var: VarId) -> bool {
+        let key = (buffer.to_owned(), var);
+        self.proven.contains(&key) && !self.unproven.contains(&key)
+    }
+}
+
+/// `body` with every proven unit-stride walk read through vector loads.
+pub(super) fn vectorize(body: Block, facts: &ReadFacts, params: &[Param]) -> Block {
+    let elems = params
+        .iter()
+        .filter_map(|param| match param {
+            Param::Buffer {
+                name,
+                elem: ElemType::Value(Type::Scalar(scalar)),
+                ..
+            } if matches!(scalar, ScalarType::F32 | ScalarType::I32) => {
+                Some((name.clone(), *scalar))
+            }
+            _ => None,
+        })
+        .collect();
+    let mut cx = Cx {
+        facts,
+        elems,
+        var_types: HashMap::new(),
+        next: 0,
+    };
+    cx.scan(&body);
+    cx.next += 1;
+    cx.block(body)
+}
+
+struct Cx<'a> {
+    facts: &'a ReadFacts,
+    /// The `f32` and `i32` buffers.
+    elems: HashMap<String, ScalarType>,
+    /// The declared type of each mutable local.
+    var_types: HashMap<VarId, Type>,
+    /// The next unused variable id.
+    next: u32,
+}
+
+/// The values the straight-line statements of one loop iteration give the
+/// variables they bind, as expressions over what is invariant or carried.
+#[derive(Default, Clone)]
+struct Env {
+    values: HashMap<VarId, Expr>,
+}
+
+impl Env {
+    fn subst(&self, expr: &Expr) -> Option<Expr> {
+        map_expr(expr, &mut |e| match e {
+            Expr::Var(var) => self.values.get(var).cloned(),
+            _ => None,
+        })
+    }
+}
+
+/// What a loop's body does, at any depth.
+#[derive(Default)]
+struct Summary {
+    /// Variables bound by a `Let` or written by an `Assign`, with the number
+    /// of `Assign`s each gets.
+    assigns: HashMap<VarId, u32>,
+    /// The loop's `Let`s, in id order: fresh ids are handed out while copying
+    /// the body, so the walk's printed variables must not follow a hash order.
+    lets: BTreeSet<VarId>,
+    /// Buffers stored into.
+    stored: HashSet<String>,
+}
+
+impl Summary {
+    /// Whether the loop writes or binds `var`.
+    fn writes(&self, var: VarId) -> bool {
+        self.assigns.contains_key(&var) || self.lets.contains(&var)
+    }
+}
+
+/// One walk: loads of `param` at `base + k`.
+struct Walk {
+    param: String,
+    base: Expr,
+    wrapping: bool,
+    /// The variable that holds the group's vector load.
+    var: VarId,
+}
+
+impl Cx<'_> {
+    fn scan(&mut self, block: &Block) {
+        for stmt in block {
+            match stmt {
+                Stmt::Let { var, value } | Stmt::Assign { var, value } => {
+                    self.next = self.next.max(var.0);
+                    self.scan_expr(value);
+                }
+                Stmt::Var { var, ty } => {
+                    self.next = self.next.max(var.0);
+                    self.var_types.insert(*var, ty.clone());
+                }
+                Stmt::Store { target, value, .. } => {
+                    self.scan_expr(target.index());
+                    self.scan_expr(value);
+                }
+                Stmt::If {
+                    cond,
+                    then_block,
+                    else_block,
+                } => {
+                    self.scan_expr(cond);
+                    self.scan(then_block);
+                    self.scan(else_block);
+                }
+                Stmt::Loop { body } => self.scan(body),
+                Stmt::Fault(record) => {
+                    if let Some(detail) = &record.detail {
+                        self.scan_expr(detail);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn scan_expr(&mut self, expr: &Expr) {
+        if let Expr::Var(var) = expr {
+            self.next = self.next.max(var.0);
+        }
+        for child in expr.children() {
+            self.scan_expr(child);
+        }
+    }
+
+    fn fresh(&mut self) -> VarId {
+        let var = VarId(self.next);
+        self.next += 1;
+        var
+    }
+
+    /// Process `block` and everything nested in it, putting the vector loop of
+    /// each vectorizable loop in front of it.
+    fn block(&mut self, block: Block) -> Block {
+        let mut out: Block = Vec::with_capacity(block.len());
+        for stmt in block {
+            match stmt {
+                Stmt::Loop { body } => {
+                    if let Some(vector) = self.vector_loop(&out, &body) {
+                        out.push(vector);
+                    }
+                    let body = self.block(body);
+                    out.push(Stmt::Loop { body });
+                }
+                Stmt::If {
+                    cond,
+                    then_block,
+                    else_block,
+                } => {
+                    let then_block = self.block(then_block);
+                    let else_block = self.block(else_block);
+                    out.push(Stmt::If {
+                        cond,
+                        then_block,
+                        else_block,
+                    });
+                }
+                other => out.push(other),
+            }
+        }
+        out
+    }
+
+    /// Bind what `stmt` gives its variable in `env`: a `Let`, or the one
+    /// `Assign` of a variable this iteration writes once (never the counter).
+    fn bind(
+        &self,
+        env: &mut Env,
+        stmt: &Stmt,
+        summary: &Summary,
+        counter: Option<VarId>,
+    ) -> Option<()> {
+        match stmt {
+            Stmt::Let { var, value } => {
+                let value = env.subst(value)?;
+                env.values.insert(*var, value);
+            }
+            Stmt::Assign { var, value }
+                if Some(*var) != counter && summary.assigns.get(var) == Some(&1) =>
+            {
+                let value = env.subst(value)?;
+                env.values.insert(*var, value);
+            }
+            _ => {}
+        }
+        Some(())
+    }
+
+    /// The vector loop of the loop `body` that follows `before`, when it is a
+    /// proven unit-stride walk.
+    fn vector_loop(&mut self, before: &[Stmt], body: &Block) -> Option<Stmt> {
+        // The shape the lane lowering writes: the condition's temporaries,
+        // then `if cond { body; step } else { break }`.
+        let (
+            Stmt::If {
+                cond,
+                then_block,
+                else_block,
+            },
+            pre,
+        ) = body.split_last()?
+        else {
+            return None;
+        };
+        if else_block.as_slice() != [Stmt::Break] {
+            return None;
+        }
+        let (step, then) = then_block.split_last()?;
+        let mut summary = Summary::default();
+        if !summarize(body, &mut summary) || breaks_own_loop(then_block) {
+            return None;
+        }
+
+        // The condition: `counter < end`, over what the loop does not write.
+        let mut env = Env::default();
+        let mut pre_defs = HashSet::new();
+        for stmt in pre {
+            let (Stmt::Let { var, .. } | Stmt::Assign { var, .. }) = stmt else {
+                return None;
+            };
+            pre_defs.insert(*var);
+            self.bind(&mut env, stmt, &summary, None)?;
+        }
+        let Expr::Compare(CompareOp::Lt, counter, end) = env.subst(cond)? else {
+            return None;
+        };
+        let Expr::Var(counter) = *counter else {
+            return None;
+        };
+        if !matches!(
+            self.var_types.get(&counter),
+            Some(Type::Scalar(ScalarType::I64))
+        ) || !invariant(&end, &summary, counter)
+        {
+            return None;
+        }
+        // The condition's temporaries serve the condition only.
+        if reads_any(then_block, &pre_defs) {
+            return None;
+        }
+        // The vector loop does not run the header, so each header statement
+        // must be a pure temporary of the condition: total arithmetic over
+        // what is invariant, the counter, and the header's own earlier
+        // temporaries. One that reads what it writes (a count of header
+        // evaluations) or a variable the body writes would be lost, and its
+        // value read after the loop would change.
+        let mut defined = HashSet::new();
+        for stmt in pre {
+            let (Stmt::Let { var, value } | Stmt::Assign { var, value }) = stmt else {
+                return None;
+            };
+            if !header_pure(value, &summary, counter, &defined) {
+                return None;
+            }
+            defined.insert(*var);
+        }
+
+        // The step: the body's last statement, `counter = counter + 1`, the
+        // counter's only write.
+        let Stmt::Assign { var, value } = step else {
+            return None;
+        };
+        if *var != counter || summary.assigns.get(&counter) != Some(&1) {
+            return None;
+        }
+        let mut step_env = env.clone();
+        for stmt in then {
+            self.bind(&mut step_env, stmt, &summary, Some(counter))?;
+        }
+        let Expr::Arith(ArithOp::Add, a, b) = step_env.subst(value)? else {
+            return None;
+        };
+        if *a != Expr::Var(counter) || !is_one(&b, before, &summary) {
+            return None;
+        }
+        let start_aligned = matches!(
+            last_assign(before, counter),
+            LastAssign::Top(Expr::Const(Constant::Int { value, .. })) if value % GROUP == 0
+        );
+
+        // The walks: loads the iteration makes unconditionally.
+        let mut walks: Vec<Walk> = Vec::new();
+        // Once a statement may return or fault, what follows it is conditional
+        // on a guard (the proof that a read is in range may rest on that
+        // guard): no later load joins a walk, and the group never reads ahead
+        // of it.
+        let mut exited = false;
+        for stmt in then {
+            for expr in direct_exprs(stmt) {
+                if exited {
+                    break;
+                }
+                let mut loads = Vec::new();
+                visit_loads(expr, &mut |load| loads.push(load.clone()));
+                for load in loads {
+                    let Some((param, base, wrapping)) =
+                        self.classify(&load, &env, &summary, counter)
+                    else {
+                        continue;
+                    };
+                    if !walks
+                        .iter()
+                        .any(|w| w.param == param && w.base == base && w.wrapping == wrapping)
+                    {
+                        walks.push(Walk {
+                            param,
+                            base,
+                            wrapping,
+                            var: VarId(u32::MAX),
+                        });
+                    }
+                }
+            }
+            exited |= may_exit(stmt);
+            self.bind(&mut env, stmt, &summary, Some(counter))?;
+        }
+        if walks.is_empty() {
+            return None;
+        }
+        for walk in &mut walks {
+            walk.var = self.fresh();
+        }
+
+        let defs = alignment_defs(before, body);
+        let types: HashMap<_, _> = before
+            .iter()
+            .filter_map(|stmt| match stmt {
+                Stmt::Var {
+                    var,
+                    ty: Type::Scalar(ty),
+                } => Some((*var, *ty)),
+                _ => None,
+            })
+            .collect();
+
+        // The group: one vector load per walk, then four copies of the body.
+        let mut group: Block = Vec::new();
+        for walk in &walks {
+            let aligned =
+                start_aligned && multiple_of_group(&walk.base, &defs, &types, &mut HashSet::new());
+            let index = if !walk.wrapping
+                && matches!(walk.base, Expr::Const(Constant::Int { value: 0, .. }))
+            {
+                Expr::Var(counter)
+            } else if walk.wrapping {
+                expr::wrap_add(walk.base.clone(), Expr::Var(counter))
+            } else {
+                expr::add(walk.base.clone(), Expr::Var(counter))
+            };
+            group.push(Stmt::Let {
+                var: walk.var,
+                value: Expr::Load {
+                    from: Place::Buffer {
+                        param: walk.param.clone(),
+                        index: Box::new(index),
+                    },
+                    width: AccessWidth::W4,
+                    align: if aligned {
+                        AlignFact::Bytes(16)
+                    } else {
+                        AlignFact::Element
+                    },
+                },
+            });
+        }
+        let mut pre_env = Env::default();
+        for stmt in pre {
+            self.bind(&mut pre_env, stmt, &summary, None)?;
+        }
+        for lane in 0..GROUP as u8 {
+            group.extend(self.copy(then_block, lane, &walks, &pre_env, &summary, counter)?);
+        }
+        // A whole group is left: `counter + 3 < end`, written `counter < end
+        // - 3` so the sum never overflows near the top of the range, behind
+        // `end > MIN + 3` so the difference never overflows at the bottom.
+        let min = i128::from(i64::MIN);
+        let room = expr::gt(
+            (*end).clone(),
+            expr::lit_int(ScalarType::I64, min + GROUP - 1),
+        );
+        let fits = expr::lt(
+            Expr::Var(counter),
+            expr::sub(*end, expr::lit_int(ScalarType::I64, GROUP - 1)),
+        );
+        Some(Stmt::If {
+            cond: room,
+            then_block: vec![Stmt::Loop {
+                body: vec![Stmt::If {
+                    cond: fits,
+                    then_block: group,
+                    else_block: vec![Stmt::Break],
+                }],
+            }],
+            else_block: vec![],
+        })
+    }
+
+    /// The walk a load belongs to: its buffer and the invariant base, when the
+    /// load is proven in range and its index is `base + counter`.
+    fn classify(
+        &self,
+        load: &Expr,
+        env: &Env,
+        summary: &Summary,
+        counter: VarId,
+    ) -> Option<(String, Expr, bool)> {
+        let Expr::Load {
+            from: Place::Buffer { param, index },
+            width: AccessWidth::W1,
+            ..
+        } = load
+        else {
+            return None;
+        };
+        let Expr::Var(index_var) = index.as_ref() else {
+            return None;
+        };
+        if !self.facts.is_proven(param, *index_var)
+            || !self.elems.contains_key(param)
+            || summary.stored.contains(param)
+        {
+            return None;
+        }
+        let (base, wrapping) = match env.subst(index)? {
+            Expr::Var(var) if var == counter => (expr::lit_int(ScalarType::I64, 0), false),
+            Expr::Arith(op @ (ArithOp::Add | ArithOp::WrapAdd), a, b)
+                if *b == Expr::Var(counter) =>
+            {
+                (*a, op == ArithOp::WrapAdd)
+            }
+            Expr::Arith(op @ (ArithOp::Add | ArithOp::WrapAdd), a, b)
+                if *a == Expr::Var(counter) =>
+            {
+                (*b, op == ArithOp::WrapAdd)
+            }
+            _ => return None,
+        };
+        invariant(&base, summary, counter).then(|| (param.clone(), base, wrapping))
+    }
+
+    /// One copy of the iteration's statements for `lane`: the loads of a walk
+    /// read the group's vector, and every `Let` binds a fresh variable.
+    fn copy(
+        &mut self,
+        block: &Block,
+        lane: u8,
+        walks: &[Walk],
+        pre_env: &Env,
+        summary: &Summary,
+        counter: VarId,
+    ) -> Option<Block> {
+        let mut renames = HashMap::new();
+        for var in &summary.lets {
+            renames.insert(*var, self.fresh());
+        }
+        let this = &*self;
+        let mut env = pre_env.clone();
+        let mut out = Vec::with_capacity(block.len());
+        for stmt in block {
+            let mut top = |e: &Expr| -> Option<Expr> {
+                if let Some((param, base, wrapping)) = this.classify(e, &env, summary, counter) {
+                    let walk = walks
+                        .iter()
+                        .find(|w| w.param == param && w.base == base && w.wrapping == wrapping)?;
+                    return Some(Expr::Extract {
+                        vector: Box::new(Expr::Var(walk.var)),
+                        lane,
+                    });
+                }
+                rename(e, &renames)
+            };
+            out.push(map_stmt(stmt, &mut top, &renames)?);
+            this.bind(&mut env, stmt, summary, Some(counter))?;
+        }
+        Some(out)
+    }
+}
+
+/// `e` with a renamed variable, when `e` is one.
+fn rename(e: &Expr, renames: &HashMap<VarId, VarId>) -> Option<Expr> {
+    match e {
+        Expr::Var(var) => renames.get(var).map(|new| Expr::Var(*new)),
+        _ => None,
+    }
+}
+
+/// Whether `before` leaves `var` holding the literal one: the last top-level
+/// write is a constant one and no nested statement writes it after that, and
+/// the loop does not write it.
+fn is_one(step: &Expr, before: &[Stmt], summary: &Summary) -> bool {
+    match step {
+        Expr::Const(Constant::Int { value: 1, .. }) => true,
+        Expr::Var(var) => {
+            !summary.writes(*var)
+                && matches!(
+                    last_assign(before, *var),
+                    LastAssign::Top(Expr::Const(Constant::Int { value: 1, .. }))
+                )
+        }
+        _ => false,
+    }
+}
+
+/// The last write of `var` in `before`.
+enum LastAssign<'a> {
+    /// No statement writes `var`.
+    Never,
+    /// The last write is a top-level assignment, holding this value.
+    Top(&'a Expr),
+    /// A nested statement writes `var`.
+    Nested,
+}
+
+/// The last write of `var` in `before`: [`LastAssign::Never`] when none, [`LastAssign::Top`] with
+/// the assigned value when the last is a top-level assignment, and [`LastAssign::Nested`] when a
+/// nested statement writes it.
+fn last_assign<'a>(before: &'a [Stmt], var: VarId) -> LastAssign<'a> {
+    for stmt in before.iter().rev() {
+        match stmt {
+            Stmt::Assign { var: v, value } if *v == var => return LastAssign::Top(value),
+            Stmt::If { .. } | Stmt::Loop { .. } if writes_var(stmt, var) => {
+                return LastAssign::Nested;
+            }
+            _ => {}
+        }
+    }
+    LastAssign::Never
+}
+
+fn writes_var(stmt: &Stmt, var: VarId) -> bool {
+    match stmt {
+        Stmt::Assign { var: v, .. } => *v == var,
+        Stmt::If {
+            then_block,
+            else_block,
+            ..
+        } => then_block
+            .iter()
+            .chain(else_block)
+            .any(|s| writes_var(s, var)),
+        Stmt::Loop { body } => body.iter().any(|s| writes_var(s, var)),
+        _ => false,
+    }
+}
+
+/// Fill `summary` from `block`; `false` when it holds a statement the lane
+/// lowering does not write.
+fn summarize(block: &Block, summary: &mut Summary) -> bool {
+    block.iter().all(|stmt| match stmt {
+        Stmt::Let { var, .. } => {
+            summary.lets.insert(*var);
+            true
+        }
+        Stmt::Assign { var, .. } => {
+            *summary.assigns.entry(*var).or_insert(0) += 1;
+            true
+        }
+        Stmt::Store { target, .. } => {
+            summary.stored.insert(target.name().to_owned());
+            true
+        }
+        Stmt::If {
+            then_block,
+            else_block,
+            ..
+        } => summarize(then_block, summary) && summarize(else_block, summary),
+        Stmt::Loop { body } => summarize(body, summary),
+        Stmt::Break | Stmt::Return | Stmt::Fault(_) => true,
+        _ => false,
+    })
+}
+
+/// Whether `stmt` holds a `Return` or a `Fault` at any depth.
+fn may_exit(stmt: &Stmt) -> bool {
+    match stmt {
+        Stmt::Return | Stmt::Fault(_) => true,
+        Stmt::If {
+            then_block,
+            else_block,
+            ..
+        } => then_block.iter().chain(else_block).any(may_exit),
+        Stmt::Loop { body } => body.iter().any(may_exit),
+        _ => false,
+    }
+}
+
+/// Whether `block` has a `Break` that leaves the loop it is the body of (one
+/// in a nested loop leaves that loop).
+fn breaks_own_loop(block: &Block) -> bool {
+    block.iter().any(|stmt| match stmt {
+        Stmt::Break => true,
+        Stmt::If {
+            then_block,
+            else_block,
+            ..
+        } => breaks_own_loop(then_block) || breaks_own_loop(else_block),
+        _ => false,
+    })
+}
+
+/// Whether any expression in `block` reads a variable of `vars`.
+fn reads_any(block: &Block, vars: &HashSet<VarId>) -> bool {
+    fn reads(expr: &Expr, vars: &HashSet<VarId>) -> bool {
+        matches!(expr, Expr::Var(var) if vars.contains(var))
+            || expr.children().into_iter().any(|child| reads(child, vars))
+    }
+    block.iter().any(|stmt| match stmt {
+        Stmt::Let { value, .. } | Stmt::Assign { value, .. } => reads(value, vars),
+        Stmt::Store { target, value, .. } => reads(target.index(), vars) || reads(value, vars),
+        Stmt::If {
+            cond,
+            then_block,
+            else_block,
+        } => reads(cond, vars) || reads_any(then_block, vars) || reads_any(else_block, vars),
+        Stmt::Loop { body } => reads_any(body, vars),
+        Stmt::Fault(record) => record.detail.as_ref().is_some_and(|d| reads(d, vars)),
+        _ => false,
+    })
+}
+
+/// The expressions a statement evaluates on every pass over it (not those of
+/// the statements nested in it).
+fn direct_exprs(stmt: &Stmt) -> Vec<&Expr> {
+    match stmt {
+        Stmt::Let { value, .. } | Stmt::Assign { value, .. } => vec![value],
+        Stmt::Store { target, value, .. } => vec![target.index(), value],
+        Stmt::If { cond, .. } => vec![cond],
+        _ => Vec::new(),
+    }
+}
+
+/// Call `f` on every load `expr` makes unconditionally. The arms of a
+/// `Select` and the right operand of a boolean `and` or `or` are not visited.
+fn visit_loads(expr: &Expr, f: &mut dyn FnMut(&Expr)) {
+    match expr {
+        Expr::Load { .. } => f(expr),
+        Expr::Select { cond, .. } => visit_loads(cond, f),
+        Expr::Arith(ArithOp::And | ArithOp::Or, a, _) => visit_loads(a, f),
+        _ => {
+            for child in expr.children() {
+                visit_loads(child, f);
+            }
+        }
+    }
+}
+
+/// Whether `expr` is invariant in the loop: it reads no variable the loop
+/// writes (or the counter), no memory, and is plain integer arithmetic.
+fn invariant(expr: &Expr, summary: &Summary, counter: VarId) -> bool {
+    match expr {
+        Expr::Const(_) | Expr::ScalarOf(_) | Expr::FieldOf { .. } | Expr::ExtentOf { .. } => true,
+        Expr::Var(var) => *var != counter && !summary.writes(*var),
+        Expr::Arith(ArithOp::Add | ArithOp::Sub | ArithOp::Mul, a, b) => {
+            invariant(a, summary, counter) && invariant(b, summary, counter)
+        }
+        Expr::Convert { value, .. } => invariant(value, summary, counter),
+        _ => false,
+    }
+}
+
+/// Whether a header expression is total and reads only the invariant, the
+/// counter, and the `defined` temporaries the header wrote before it.
+fn header_pure(expr: &Expr, summary: &Summary, counter: VarId, defined: &HashSet<VarId>) -> bool {
+    match expr {
+        Expr::Const(_) | Expr::ScalarOf(_) | Expr::FieldOf { .. } | Expr::ExtentOf { .. } => true,
+        Expr::Var(var) => *var == counter || defined.contains(var) || !summary.writes(*var),
+        Expr::Compare(_, a, b)
+        | Expr::Arith(
+            ArithOp::Add | ArithOp::Sub | ArithOp::Mul | ArithOp::And | ArithOp::Or,
+            a,
+            b,
+        ) => header_pure(a, summary, counter, defined) && header_pure(b, summary, counter, defined),
+        Expr::Convert { value, .. } | Expr::Unary(_, value) => {
+            header_pure(value, summary, counter, defined)
+        }
+        _ => false,
+    }
+}
+
+/// Collect only dominating, uniquely bound immutable locals. Any unsupported
+/// statement makes the analysis conservative rather than overlooking a binder.
+fn alignment_defs(before: &[Stmt], body: &Block) -> HashMap<VarId, Expr> {
+    fn visit(block: &[Stmt], counts: &mut HashMap<VarId, usize>) -> bool {
+        for stmt in block {
+            match stmt {
+                Stmt::Let { var, .. } | Stmt::Var { var, .. } | Stmt::Assign { var, .. } => {
+                    *counts.entry(*var).or_default() += 1;
+                }
+                Stmt::If {
+                    then_block,
+                    else_block,
+                    ..
+                } => {
+                    if !visit(then_block, counts) || !visit(else_block, counts) {
+                        return false;
+                    }
+                }
+                Stmt::Loop { body } => {
+                    if !visit(body, counts) {
+                        return false;
+                    }
+                }
+                Stmt::Store { .. } | Stmt::Break | Stmt::Return | Stmt::Fault(_) => {}
+                _ => return false,
+            }
+        }
+        true
+    }
+    let mut counts = HashMap::new();
+    if !visit(before, &mut counts) || !visit(body, &mut counts) {
+        return HashMap::new();
+    }
+    before
+        .iter()
+        .filter_map(|stmt| match stmt {
+            Stmt::Let { var, value } if counts.get(var) == Some(&1) => Some((*var, value.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn integer_type(ty: ScalarType) -> bool {
+    matches!(
+        ty,
+        ScalarType::I8
+            | ScalarType::I16
+            | ScalarType::I32
+            | ScalarType::I64
+            | ScalarType::U8
+            | ScalarType::U16
+            | ScalarType::U32
+            | ScalarType::U64
+    )
+}
+
+/// Whether `base` is a multiple of the group by its form.
+///
+/// This proves an element-index property only. Callers must separately prove
+/// the buffer base and element size before claiming byte alignment.
+pub(super) fn multiple_of_group(
+    base: &Expr,
+    defs: &HashMap<VarId, Expr>,
+    types: &HashMap<VarId, ScalarType>,
+    seen: &mut HashSet<VarId>,
+) -> bool {
+    match base {
+        Expr::Const(Constant::Int { value, .. }) => value % GROUP == 0,
+        Expr::Var(var) => {
+            if !seen.insert(*var) {
+                return false;
+            }
+            let result = defs
+                .get(var)
+                .is_some_and(|value| multiple_of_group(value, defs, types, seen));
+            seen.remove(var);
+            result
+        }
+        Expr::Convert {
+            value,
+            to,
+            policy: StorePolicy::Plain | StorePolicy::Wrapping | StorePolicy::Trapping,
+            ..
+        } if integer_type(*to) && integer_expr(value, defs, types, &mut HashSet::new()) => {
+            multiple_of_group(value, defs, types, seen)
+        }
+        Expr::Arith(ArithOp::Mul, a, b) => {
+            multiple_of_group(a, defs, types, seen) || multiple_of_group(b, defs, types, seen)
+        }
+        Expr::Arith(ArithOp::Add, a, b) => {
+            multiple_of_group(a, defs, types, seen) && multiple_of_group(b, defs, types, seen)
+        }
+        _ => false,
+    }
+}
+
+fn integer_expr(
+    expr: &Expr,
+    defs: &HashMap<VarId, Expr>,
+    types: &HashMap<VarId, ScalarType>,
+    seen: &mut HashSet<VarId>,
+) -> bool {
+    match expr {
+        Expr::Const(Constant::Int { ty, .. }) => integer_type(*ty),
+        Expr::Var(var) => {
+            if !seen.insert(*var) {
+                return false;
+            }
+            let result = types.get(var).is_some_and(|ty| integer_type(*ty))
+                || defs
+                    .get(var)
+                    .is_some_and(|value| integer_expr(value, defs, types, seen));
+            seen.remove(var);
+            result
+        }
+        Expr::Arith(_, a, b) => {
+            integer_expr(a, defs, types, seen) && integer_expr(b, defs, types, seen)
+        }
+        Expr::Convert { value, to, .. } => {
+            integer_type(*to) && integer_expr(value, defs, types, seen)
+        }
+        _ => false,
+    }
+}
+
+/// `expr` with `f` applied pre-order: where `f` gives a replacement it is
+/// used whole, and otherwise the children are mapped. `None` when `expr` holds
+/// a form the lane lowering does not write.
+fn map_expr(expr: &Expr, f: &mut dyn FnMut(&Expr) -> Option<Expr>) -> Option<Expr> {
+    if let Some(replacement) = f(expr) {
+        return Some(replacement);
+    }
+    fn boxed(expr: &Expr, f: &mut dyn FnMut(&Expr) -> Option<Expr>) -> Option<Box<Expr>> {
+        map_expr(expr, f).map(Box::new)
+    }
+    Some(match expr {
+        Expr::Const(_)
+        | Expr::Var(_)
+        | Expr::ScalarOf(_)
+        | Expr::FieldOf { .. }
+        | Expr::ThreadId(_)
+        | Expr::GroupId(_)
+        | Expr::GroupSize(_)
+        | Expr::ExtentOf { .. } => expr.clone(),
+        Expr::Unary(op, a) => Expr::Unary(*op, boxed(a, f)?),
+        Expr::Arith(op, a, b) => Expr::Arith(*op, boxed(a, f)?, boxed(b, f)?),
+        Expr::Fma(a, b, c) => Expr::Fma(boxed(a, f)?, boxed(b, f)?, boxed(c, f)?),
+        Expr::Compare(op, a, b) => Expr::Compare(*op, boxed(a, f)?, boxed(b, f)?),
+        Expr::Select {
+            cond,
+            then,
+            otherwise,
+        } => Expr::Select {
+            cond: boxed(cond, f)?,
+            then: boxed(then, f)?,
+            otherwise: boxed(otherwise, f)?,
+        },
+        Expr::Convert {
+            value,
+            to,
+            policy,
+            rounding,
+        } => Expr::Convert {
+            value: boxed(value, f)?,
+            to: *to,
+            policy: *policy,
+            rounding: *rounding,
+        },
+        Expr::Math { func, args } => Expr::Math {
+            func: *func,
+            args: args
+                .iter()
+                .map(|arg| map_expr(arg, f))
+                .collect::<Option<Vec<_>>>()?,
+        },
+        Expr::Load { from, width, align } => Expr::Load {
+            from: map_place(from, f)?,
+            width: *width,
+            align: *align,
+        },
+        Expr::Extract { vector, lane } => Expr::Extract {
+            vector: boxed(vector, f)?,
+            lane: *lane,
+        },
+        _ => return None,
+    })
+}
+
+fn map_place(place: &Place, f: &mut dyn FnMut(&Expr) -> Option<Expr>) -> Option<Place> {
+    match place {
+        Place::Buffer { param, index } => Some(Place::Buffer {
+            param: param.clone(),
+            index: Box::new(map_expr(index, f)?),
+        }),
+        _ => None,
+    }
+}
+
+/// `stmt` with `top` applied to the expressions it evaluates itself and only
+/// the renames to everything inside the blocks it holds; a `Let` binds its
+/// renamed variable.
+fn map_stmt(
+    stmt: &Stmt,
+    top: &mut dyn FnMut(&Expr) -> Option<Expr>,
+    renames: &HashMap<VarId, VarId>,
+) -> Option<Stmt> {
+    fn block(block: &Block, renames: &HashMap<VarId, VarId>) -> Option<Block> {
+        block
+            .iter()
+            .map(|stmt| map_stmt(stmt, &mut |e: &Expr| rename(e, renames), renames))
+            .collect()
+    }
+    Some(match stmt {
+        Stmt::Let { var, value } => Stmt::Let {
+            var: *renames.get(var)?,
+            value: map_expr(value, top)?,
+        },
+        Stmt::Assign { var, value } => Stmt::Assign {
+            var: *var,
+            value: map_expr(value, top)?,
+        },
+        Stmt::Store {
+            target,
+            value,
+            width,
+            policy,
+        } => Stmt::Store {
+            target: map_place(target, top)?,
+            value: map_expr(value, top)?,
+            width: *width,
+            policy: *policy,
+        },
+        Stmt::If {
+            cond,
+            then_block,
+            else_block,
+        } => Stmt::If {
+            cond: map_expr(cond, top)?,
+            then_block: block(then_block, renames)?,
+            else_block: block(else_block, renames)?,
+        },
+        Stmt::Loop { body } => Stmt::Loop {
+            body: block(body, renames)?,
+        },
+        Stmt::Break => Stmt::Break,
+        Stmt::Return => Stmt::Return,
+        Stmt::Fault(record) => Stmt::Fault(radix_kir::ir::FaultRecord {
+            code: record.code,
+            detail: match &record.detail {
+                Some(detail) => Some(map_expr(detail, top)?),
+                None => None,
+            },
+        }),
+        _ => return None,
+    })
+}
+
+

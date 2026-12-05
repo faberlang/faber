@@ -1,0 +1,26 @@
+[package]
+name = "radix-kir-lower"
+version = "0.84.0"
+edition = "2024"
+description = "Faber MIR to KIR lowering: record layouts, recipe builders, lane-kernel lowering"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+radix-hir = { path = "../radix-hir" }
+radix-kir = { path = "../radix-kir" }
+radix-mir = { path = "../radix-mir" }
+radix-lexer = { path = "../radix-lexer" }
+radix-types = { path = "../radix-types" }
+handroll = { path = "../handroll" }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+radix-mir-clif = { path = "../radix-mir-clif" }
+tempfile = "3"
+serde_json = "1"
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+
+[lints]
+workspace = true

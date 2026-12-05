@@ -1,0 +1,278 @@
+use super::*;
+use crate::build::expr::{convert_with, fma, lit_f64};
+
+#[test]
+fn fma_inference_preserves_precision_and_broadcast_width() {
+    let mut state = State::new(
+        &[],
+        &vec![],
+        &[],
+        &[],
+        &[],
+        crate::range::Facts::standalone(),
+    );
+    let scalar = Type::Scalar(S::F64);
+    let vector = Type::Vector {
+        elem: S::F64,
+        width: VectorWidth::W4,
+    };
+    state.vars.insert(VarId(0), scalar.clone());
+    state.vars.insert(VarId(1), vector.clone());
+    let scalar_fma = fma(
+        Expr::Var(VarId(0)),
+        Expr::Var(VarId(0)),
+        Expr::Var(VarId(0)),
+    );
+    let vector_fma = fma(
+        Expr::Var(VarId(1)),
+        Expr::Var(VarId(1)),
+        Expr::Var(VarId(1)),
+    );
+    let broadcast = fma(
+        Expr::Var(VarId(0)),
+        Expr::Var(VarId(1)),
+        Expr::Var(VarId(1)),
+    );
+    assert_eq!(state.infer(&scalar_fma), Some(scalar));
+    assert_eq!(state.infer(&vector_fma), Some(vector.clone()));
+    assert_eq!(state.infer(&broadcast), Some(vector));
+    let missing = fma(
+        Expr::Var(VarId(2)),
+        Expr::Var(VarId(1)),
+        Expr::Var(VarId(1)),
+    );
+    assert_eq!(state.infer(&missing), None);
+}
+
+#[test]
+fn fma_f64_trapping_conversion_reports_the_actual_source() {
+    let mut state = State::new(
+        &[],
+        &vec![],
+        &[],
+        &[],
+        &[],
+        crate::range::Facts::standalone(),
+    );
+    let value = fma(lit_f64(2.0), lit_f64(3.0), lit_f64(1.0));
+    let conversion = convert_with(value, S::I32, StorePolicy::Trapping, Rounding::TowardZero);
+    assert_eq!(
+        state.expr(conversion).unwrap_err(),
+        LegalizeError::TrappingConversion {
+            from: S::F64,
+            to: S::I32
+        }
+    );
+}
+
+#[test]
+fn arithmetic_elides_only_proven_overflow_checks() {
+    use crate::build::expr::lit_int;
+    let mut state = State::new(
+        &[],
+        &vec![],
+        &[],
+        &[],
+        &[],
+        crate::range::Facts::standalone(),
+    );
+    for op in [ArithOp::Add, ArithOp::Sub, ArithOp::Mul] {
+        let (pre, result) = state
+            .arithmetic(op, lit_int(S::I64, 7), lit_int(S::I64, 2), false)
+            .unwrap();
+        assert!(pre.is_empty());
+        assert!(matches!(result, Expr::Arith(..)));
+    }
+    let (pre, _) = state
+        .arithmetic(
+            ArithOp::Add,
+            lit_int(S::I64, i64::MAX.into()),
+            lit_int(S::I64, 1),
+            false,
+        )
+        .unwrap();
+    assert_eq!(
+        pre.iter()
+            .filter(|s| matches!(
+                s,
+                Stmt::If {
+                    cond: Expr::Overflows {
+                        op: WordOp::Add,
+                        carrier: S::I64,
+                        ..
+                    },
+                    ..
+                }
+            ))
+            .count(),
+        1
+    );
+    state.vars.insert(VarId(0), Type::Scalar(S::I64));
+    let (pre, _) = state
+        .arithmetic(ArithOp::Mul, Expr::Var(VarId(0)), lit_int(S::I64, 2), false)
+        .unwrap();
+    assert!(pre.iter().any(|s| matches!(
+        s,
+        Stmt::If {
+            cond: Expr::Overflows {
+                op: WordOp::Mul,
+                ..
+            },
+            ..
+        }
+    )));
+    let (pre, _) = state
+        .arithmetic(ArithOp::Sub, lit_int(S::U64, 0), lit_int(S::U64, 1), false)
+        .unwrap();
+    assert!(pre.iter().any(|s| matches!(
+        s,
+        Stmt::If {
+            cond: Expr::Overflows {
+                op: WordOp::Sub,
+                carrier: S::U64,
+                ..
+            },
+            ..
+        }
+    )));
+}
+
+#[test]
+fn legalize_elides_guarded_loop_and_flow_checks_but_keeps_unguarded() {
+    use crate::KernelTier;
+    use crate::build::{KernelBuilder, ProgramBuilder, expr};
+    use crate::param::Access;
+    use crate::program::{Launch, Program};
+    use crate::size::Size;
+    use crate::target::Target;
+
+    let has_overflow_check = |program: &Program| -> bool {
+        let mut found = false;
+        for stage in &program.stages {
+            if let Some(kernel) = stage.kernel() {
+                crate::walk::for_each_stmt(&kernel.body, &mut |stmt| {
+                    if matches!(
+                        stmt,
+                        Stmt::If {
+                            cond: Expr::Overflows { .. },
+                            ..
+                        }
+                    ) {
+                        found = true;
+                    }
+                });
+            }
+        }
+        found
+    };
+
+    let target = Target::metal();
+
+    // Guarded loop counter: k in 0..2560, computing k * 960 and k + 1.
+    let mut k = KernelBuilder::new("counted");
+    let out = k.buffer("out", S::I64, Access::Write);
+    let counter = k.var(S::I64, expr::lit_int(S::I64, 0));
+    let counter_var = Expr::Var(counter.id());
+    k.push(Stmt::Loop {
+        body: vec![Stmt::If {
+            cond: Expr::compare(
+                CompareOp::Lt,
+                counter_var.clone(),
+                expr::lit_int(S::I64, 2560),
+            ),
+            then_block: vec![
+                Stmt::Store {
+                    target: out.at(expr::lit_u32(0)),
+                    value: Expr::arith(
+                        ArithOp::Mul,
+                        counter_var.clone(),
+                        expr::lit_int(S::I64, 960),
+                    ),
+                    width: crate::types::AccessWidth::W1,
+                    policy: StorePolicy::Plain,
+                },
+                Stmt::Assign {
+                    var: counter.id(),
+                    value: Expr::arith(ArithOp::Add, counter_var, expr::lit_int(S::I64, 1)),
+                },
+            ],
+            else_block: vec![Stmt::Break],
+        }],
+    });
+    let mut pb = ProgramBuilder::new("counted", &target, KernelTier::Default);
+    pb.stage(k.finish(), Launch::linear(Size::lit(64), Size::lit(1)));
+    let legal = legalize(&pb.build(), &target).expect("legalizes guarded loop");
+    assert!(
+        !has_overflow_check(legal.program()),
+        "guarded loop counter arithmetic should not emit overflow checks"
+    );
+
+    // A faulting range guard dominates the following i64 addition.
+    let mut guarded = KernelBuilder::new("range_guard");
+    let input = guarded.buffer("inp", S::I64, Access::Read);
+    let output = guarded.buffer("out", S::I64, Access::Write);
+    let y = guarded.bind(input.load(expr::lit_u32(0)));
+    for (op, limit) in [(CompareOp::Lt, 0), (CompareOp::Gt, 64)] {
+        guarded.push(Stmt::If {
+            cond: Expr::compare(op, y.clone(), expr::lit_int(S::I64, limit)),
+            then_block: vec![arithmetic_fault()],
+            else_block: vec![],
+        });
+    }
+    guarded.store(
+        output.at(expr::lit_u32(0)),
+        Expr::arith(ArithOp::Add, y.clone(), y),
+    );
+    let mut guarded_program = ProgramBuilder::new("range_guard", &target, KernelTier::Default);
+    guarded_program.stage(
+        guarded.finish(),
+        Launch::linear(Size::lit(64), Size::lit(1)),
+    );
+    let guarded_legal = legalize(&guarded_program.build(), &target).expect("legalizes guarded add");
+    assert!(!has_overflow_check(guarded_legal.program()));
+    let mut has_add = false;
+    crate::walk::for_each_stmt(
+        &guarded_legal.program().stages[0].kernel().unwrap().body,
+        &mut |stmt| {
+            if matches!(
+                stmt,
+                Stmt::Store {
+                    value: Expr::Arith(ArithOp::Add, ..),
+                    ..
+                }
+            ) {
+                has_add = true;
+            }
+        },
+    );
+    assert!(has_add);
+    check_legal(guarded_legal.program()).expect("guarded program remains legal");
+
+    // Non-dominating guard: an overflow check outside the guard must stay.
+    let mut k2 = KernelBuilder::new("unguarded");
+    let inp = k2.buffer("inp", S::I64, Access::Read);
+    let out2 = k2.buffer("out", S::I64, Access::Write);
+    let x = k2.bind(inp.load(expr::lit_u32(0)));
+    // Non-dominating guard in a sibling branch must not elide the later add.
+    k2.push(Stmt::If {
+        cond: Expr::compare(CompareOp::Lt, x.clone(), expr::lit_int(S::I64, 10)),
+        then_block: vec![Stmt::Store {
+            target: out2.at(expr::lit_u32(0)),
+            value: x.clone(),
+            width: crate::types::AccessWidth::W1,
+            policy: StorePolicy::Plain,
+        }],
+        else_block: vec![],
+    });
+    k2.store(
+        out2.at(expr::lit_u32(1)),
+        Expr::arith(ArithOp::Add, x, expr::lit_int(S::I64, 1)),
+    );
+    let mut pb2 = ProgramBuilder::new("unguarded", &target, KernelTier::Default);
+    pb2.stage(k2.finish(), Launch::linear(Size::lit(64), Size::lit(1)));
+    let legal2 = legalize(&pb2.build(), &target).expect("legalizes unguarded op");
+    assert!(
+        has_overflow_check(legal2.program()),
+        "arithmetic after a non-dominating guard must retain its overflow check"
+    );
+}

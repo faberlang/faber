@@ -1,0 +1,24 @@
+subtract_self_expect = false
+companion_convention = false
+exclude_path_suffixes = [
+]
+
+[budgets]
+    # WHY: minted at the KIR review baseline; ratchet down only.
+unwrap = 0
+    # WHY: 8 from the KIR review baseline + 3 transferred from radix-mir with
+    # device_semantics.rs and device_program/constructor.rs (#1068) - 2 removed
+    # by non-empty BlockStack in lane/body/state.rs.
+expect = 9
+    # WHY: 1 transferred from radix-mir with kernel_decomposition's
+    # documented `# Panics` entry point in build_subchain_function (#1068);
+    # net workspace budget unchanged.
+panic = 1
+    # WHY: minted at the KIR review baseline; ratchet down only.
+unreachable = 1
+todo = 0
+unimplemented = 0
+    # WHY: minted at the KIR review baseline; ratchet down only.
+let_underscore = 2
+inline_test_modules = 1
+test_attr_in_production = 1

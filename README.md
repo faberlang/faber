@@ -581,7 +581,7 @@ faber --version
 <details>
 <summary>Build open-source core from this repository (Rust toolchain)</summary>
 
-Requires a recent stable Rust toolchain:
+Requires Rust 1.96 or later (a recent stable Rust toolchain is recommended):
 
 ```sh
 cargo build --release -p faber --features interpreter

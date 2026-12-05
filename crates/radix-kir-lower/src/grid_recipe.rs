@@ -1,0 +1,1351 @@
+//! Grid reduce: a kernel's emitted body to its operands, and the lowering of
+//! its plan to the [`crate::grid_reduce`] program.
+//!
+//! The forms are the ones the language writes most often: one
+//! `reduce via sum | product | max | min | argmax | argmin from <tensor> ...
+//! { return <term> }`
+//! stored to one constant index of the output tensor, whose term is the
+//! source element or a helper that computes on it (branches, arithmetic and
+//! calls to other helpers; no captures, no faults); an argmax or argmin is the
+//! index of its winner, so its source is rank one; and the same reduction
+//! `per [key...]` into a tensor of buckets (sum and product), whose keys are
+//! proven to land in their bucket extent. An `all` or `any` is a whole-tensor
+//! quantifier over a boolean source or boolean term, folded natively as
+//! `FoldOp::All`/`FoldOp::Any` (ungrouped only). The body must be exactly that: the
+//! extent and `coalesce` temps, the reduction call, optionally the i32
+//! conversion of an arg coordinate, the store of its result (or its return),
+//! and the return. A term may capture the kernel's tensors and scalars (an
+//! ungrouped reduction), and may then fault: its stage has the fault record.
+//! A count term is lowered as the indicator `term ? 1 : 0` and summed. A
+//! `d64` reduction folds its `i64` mantissa: an exact maximum or minimum
+//! (every operand has the same scale), and a sum, which the grid-reduce
+//! builder folds as two mantissa words so cancellation stays exact, while a
+//! product, an arg extremum and a grouped reduction are refused by name until
+//! their exact `d64` forms exist. Other
+//! forms (a grouped arg extremum, a grouped term with captures, a reduction
+//! inside a larger body) keep their existing body and are refused by name as
+//! [`LowerError::NotYet`].
+//!
+//! An empty source is not launched: the dispatcher answers it from the
+//! reduction identity or `coalesce` value before any launch.
+
+use crate::CollectionKernelPlan;
+use crate::KernelEmission;
+use crate::LowerError;
+use crate::grid_reduce::{
+    GridCombine, GridReduceSpec, TERM_VAR_BASE, TermCapture, TermStage, build,
+};
+use crate::lane::ReduceValue;
+use crate::lane::{CapturedKind, captured_kind};
+use crate::product_recipe::{Slot, slot_of_operand, slot_of_place};
+use crate::recipes::{buffer_name, recipe_name};
+use crate::scan::{KEY_VAR_BASE, KEY_VAR_SPAN, KeyAxis, ScanGroup};
+use radix_kir::ir::StorePolicy;
+use radix_kir::{
+    Determinism, Expr, FoldOp, KernelTier, Program, ScalarType, Size, Target, TargetKind, VarId,
+};
+use radix_mir::{
+    MirConstant, MirConversionFlavor, MirFilumForm, MirFunction, MirIntrinsic,
+    MirKernelResourceAccess, MirKernelResourceKind, MirLocalId, MirOperand, MirPlace, MirPlaceBase,
+    MirProjection, MirReduceOp, MirRuntimeCall, MirStatement, MirStatementKind, MirTerminatorKind,
+    MirValidationContext, MirValueKind,
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Follow plain temp/local copies to a recipe result, returning each binding traversed.
+///
+/// A missing source, projected place, or cycle is not an alias path.
+pub(crate) fn alias_chain(
+    operand: &MirOperand,
+    destination: &MirPlace,
+    aliases: &BTreeMap<Slot, MirOperand>,
+) -> Option<BTreeSet<Slot>> {
+    let mut current = operand;
+    let mut followed = BTreeSet::new();
+    loop {
+        if matches!(
+            current,
+            MirOperand::Temp(temp)
+                if matches!(destination, MirPlace { base: MirPlaceBase::Temp(d), projections } if d == temp && projections.is_empty())
+        ) || matches!(current, MirOperand::Place(place) if place == destination)
+        {
+            return Some(followed);
+        }
+        let slot = slot_of_operand(current)?;
+        if !followed.insert(slot) {
+            return None;
+        }
+        current = aliases.get(&slot)?;
+    }
+}
+
+pub(crate) fn refuse(recipe: &'static str) -> LowerError {
+    LowerError::NotYet { recipe }
+}
+
+pub(crate) fn shape(reason: &'static str) -> LowerError {
+    LowerError::Shape {
+        reason,
+        class: crate::RefusalClass::Internal,
+    }
+}
+
+/// An arg coordinate may cross the grid-reduction seam through one plain i32 conversion.
+fn is_i32_arg_conversion(
+    op: MirReduceOp,
+    grouped: bool,
+    reduction_result: radix_mir::MirType,
+    conversion_call: &MirRuntimeCall,
+    context: &MirValidationContext<'_>,
+) -> bool {
+    let MirIntrinsic::Convert(conversion) = &conversion_call.intrinsic else {
+        return false;
+    };
+    !grouped
+        && matches!(op, MirReduceOp::ArgMax | MirReduceOp::ArgMin)
+        && matches!(
+            conversion.flavor,
+            MirConversionFlavor::Cast | MirConversionFlavor::Runtime
+        )
+        && conversion.source_ty == reduction_result
+        && conversion.target_ty == conversion_call.return_ty
+        && conversion.store.is_none()
+        && conversion.params.is_empty()
+        && conversion.recovery.is_none()
+        && conversion.recovery_block.is_none()
+        && conversion.struct_defaults.is_empty()
+        && matches!(conversion_call.args.as_slice(), [_])
+        && matches!(
+            captured_kind(context, conversion.source_ty),
+            Ok(CapturedKind::Scalar(
+                ScalarType::I32 | ScalarType::I64 | ScalarType::U32 | ScalarType::U64
+            ))
+        )
+        && matches!(
+            captured_kind(context, conversion.target_ty),
+            Ok(CapturedKind::Scalar(ScalarType::I32))
+        )
+}
+
+/// A term that computes, lowered: what the spec carries, minus the types only
+/// the dispatcher knows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GridTerm {
+    pub stage: TermStage,
+}
+
+/// The output index a reduction stores its result at, by the kernel's operands.
+#[derive(Debug, Clone, PartialEq)]
+pub enum OutOperand {
+    /// A constant index, in range.
+    Const(u64),
+    /// A scalar parameter of the kernel, by MIR binding. Unless `proven`, it is
+    /// checked against `count`, the output's cell count.
+    Param {
+        binding: u32,
+        proven: bool,
+        count: Size,
+    },
+    /// The result is written to the program-owned fold scratch.
+    Scratch,
+}
+
+/// The recognized whole-body form or a reduction followed by lane body work.
+#[derive(Debug, Clone, PartialEq)]
+pub enum GridForm {
+    Whole(GridOperands),
+    Tail {
+        operands: GridOperands,
+        at: (usize, usize),
+        destination: MirPlace,
+    },
+}
+
+/// The `(slot, (tensor local, axis))` bindings a body makes from
+/// `TensorExtent` values, keyed by the slot each binding writes. `output`
+/// names the local whose binding is the kernel's result store rather than an
+/// extent binding; `fail` names the error for a binding that is not a whole
+/// slot. A binding of a non-local tensor is skipped: no call is ever checked
+/// against it.
+pub(crate) fn bound_extents<'a>(
+    statements: impl Iterator<Item = &'a MirStatement>,
+    output: Option<MirLocalId>,
+    mut fail: impl FnMut() -> LowerError,
+) -> Result<BTreeMap<Slot, (MirLocalId, u32)>, LowerError> {
+    let mut extents = BTreeMap::new();
+    for statement in statements {
+        let MirStatementKind::Assign { place, value } = &statement.kind else {
+            continue;
+        };
+        let MirValueKind::TensorExtent { tensor, axis } = &value.kind else {
+            continue;
+        };
+        let slot = binding_slot(place, output).ok_or_else(&mut fail)?;
+        if let Some(tensor) = operand_local(tensor) {
+            extents.insert(slot, (tensor, *axis));
+        }
+    }
+    Ok(extents)
+}
+
+/// The operand bindings of a grid-reduce kernel.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GridOperands {
+    /// Whether this reduction requires a defined combination order.
+    pub ordered: bool,
+    /// The term, when it computes on its element.
+    pub term: Option<GridTerm>,
+    /// The bucket keys, when the reduction is grouped: the output is the
+    /// tensor of buckets and `out_index` is unused.
+    pub group: Option<ScanGroup>,
+    /// The reduced tensor's binding.
+    pub source: u32,
+    /// The output tensor's binding.
+    pub output: u32,
+    pub op: MirReduceOp,
+    /// Where the result is stored in the output.
+    pub out_index: OutOperand,
+    /// How the output tensor's cells take an integer that does not fit them.
+    pub output_policy: StorePolicy,
+    /// The family of the folded value: a plain number or the stored decimal
+    /// `d64`, from the MIR term's type.
+    pub value: ReduceValue,
+    /// The source's rank.
+    pub rank: u8,
+    /// How an arg extremum's winner reaches the output: the flat source index, or the winner's
+    /// row-major coordinates for a rank-r source whose result is the r-coordinate tuple.
+    pub arg_coords: crate::grid_reduce::ArgCoords,
+}
+
+/// Where a statement that only binds a constant or an extent writes: a whole
+/// temp or local that is not the output. A write into a part of a tensor, or
+/// into the output, is real work the reduction does not carry, so it is not
+/// one of these bindings.
+pub(crate) fn binding_slot(place: &MirPlace, output: Option<MirLocalId>) -> Option<Slot> {
+    let slot = slot_of_place(place)?;
+    (!matches!(slot, Slot::Local(local) if Some(local) == output)).then_some(slot)
+}
+
+/// Whether a value is data the fold carries: a source extent, a constant, or a
+/// whole-slot copy of one bound earlier. A typed local of a float literal is
+/// the last form: the literal lands in a typed temp and the local copies it.
+fn carries_fold_data(value: &MirValueKind, data: &BTreeSet<Slot>) -> bool {
+    match value {
+        MirValueKind::TensorExtent { .. } => true,
+        MirValueKind::Operand(MirOperand::Constant(_)) => true,
+        MirValueKind::Operand(operand) => {
+            slot_of_operand(operand).is_some_and(|slot| data.contains(&slot))
+        }
+        _ => false,
+    }
+}
+
+/// Whether a conversion's destination is exactly one indexed cell of the output tensor.
+fn conversion_output_cell(place: &MirPlace, output: Option<MirLocalId>) -> bool {
+    !place.projections.is_empty()
+        && output.is_some_and(|local| place.base == MirPlaceBase::Local(local))
+        && matches!(
+            place.projections.as_slice(),
+            [MirProjection::Index(_) | MirProjection::ProvenIndex(_)]
+        )
+}
+
+/// Where a reduction stores its result: the output cell `place` names, or
+/// `None` when the place is not the output tensor.
+pub(crate) fn output_index_from_place(
+    emission: &KernelEmission,
+    context: &MirValidationContext<'_>,
+    output: &radix_mir::MirKernelResource,
+    place: &MirPlace,
+    constants: &BTreeMap<Slot, i64>,
+    output_local: MirLocalId,
+) -> Result<Option<OutOperand>, LowerError> {
+    let MirPlace {
+        base: MirPlaceBase::Local(local),
+        projections,
+    } = place
+    else {
+        return Ok(None);
+    };
+    if *local != output_local {
+        return Ok(None);
+    }
+    let signature = &emission.signature;
+    // An index that is an integer constant, or a slot bound to one.
+    let constant_index = |operand: &MirOperand| match operand {
+        MirOperand::Constant(MirConstant::Int(index)) => Some(*index),
+        other => slot_of_operand(other).and_then(|slot| constants.get(&slot).copied()),
+    };
+    let index = match projections.as_slice() {
+        [MirProjection::ProvenIndex(index)] if constant_index(index).is_some() => {
+            OutOperand::Const(
+                u64::try_from(constant_index(index).unwrap_or(-1))
+                    .map_err(|_| shape("a negative output index"))?,
+            )
+        }
+        // The store has no bounds check on a GPU. An index the checker did not
+        // prove stays only when the output's literal cell count proves it;
+        // otherwise it is refused by name, not left to the old body, which
+        // stores it just as unchecked.
+        [MirProjection::Index(index)] if constant_index(index).is_some() => {
+            let index = u64::try_from(constant_index(index).unwrap_or(-1))
+                .map_err(|_| shape("a negative output index"))?;
+            let cells = output.element_count;
+            if cells == radix_mir::abi::RUNTIME_SHAPED_ELEMENT_COUNT || index >= cells {
+                return Err(shape(
+                    "a grid reduction stored at a constant index not proven in range",
+                ));
+            }
+            OutOperand::Const(index)
+        }
+        // An index the call passes in a scalar parameter.
+        [MirProjection::Index(index) | MirProjection::ProvenIndex(index)] => {
+            let proven = matches!(projections.as_slice(), [MirProjection::ProvenIndex(_)]);
+            let param = operand_local(index)
+                .and_then(|local| emission.function.params.iter().find(|p| p.local == local))
+                .ok_or(refuse("a grid reduction stored at a computed index"))?;
+            if !matches!(
+                captured_kind(context, param.ty),
+                Ok(CapturedKind::Scalar(
+                    ScalarType::I8
+                        | ScalarType::I16
+                        | ScalarType::I32
+                        | ScalarType::I64
+                        | ScalarType::U8
+                        | ScalarType::U16
+                        | ScalarType::U32
+                        | ScalarType::U64
+                ))
+            ) {
+                return Err(refuse("a grid reduction stored at a computed index"));
+            }
+            let resource = signature
+                .resources_by_binding()
+                .find(|resource| {
+                    resource.kind == MirKernelResourceKind::StorageBuffer
+                        && resource.source_local == operand_local(index)
+                })
+                .ok_or(shape("a store index that is not a kernel resource"))?;
+            let count = tensor_count(emission, context, output)?;
+            OutOperand::Param {
+                binding: resource.binding,
+                proven,
+                count,
+            }
+        }
+        _ => return Err(refuse("a grid reduction stored at a computed index")),
+    };
+    Ok(Some(index))
+}
+
+/// Whether the call's extent operands are the source's own: each the extent of
+/// its axis of the local `source` that the body bound, or, for a source of
+/// literal shape, integer constants whose product is its `count` of cells.
+/// `axis_base` and `extent_count` select the contiguous source axes being folded;
+/// `count` must describe that selection, not the entire source.
+pub(crate) fn extents_are_the_sources(
+    operands: &[MirOperand],
+    extents: &BTreeMap<Slot, (MirLocalId, u32)>,
+    source: MirLocalId,
+    axis_base: u32,
+    extent_count: usize,
+    count: u64,
+) -> bool {
+    if operands.len() != extent_count {
+        return false;
+    }
+    // The selected axis range must be representable before either check looks at
+    // the operands: a literal product that happens to give `count` must not
+    // rescue a range that overflows past the last axis.
+    let axes_are_in_range = operands.iter().enumerate().all(|(index, _)| {
+        u32::try_from(index)
+            .ok()
+            .and_then(|index| axis_base.checked_add(index))
+            .is_some()
+    });
+    if !axes_are_in_range {
+        return false;
+    }
+    let bound = operands.iter().enumerate().all(|(index, operand)| {
+        let Some(axis) = u32::try_from(index)
+            .ok()
+            .and_then(|index| axis_base.checked_add(index))
+        else {
+            return false;
+        };
+        slot_of_operand(operand)
+            .and_then(|slot| extents.get(&slot))
+            .is_some_and(|extent| *extent == (source, axis))
+    });
+    let literal = || {
+        operands
+            .iter()
+            .try_fold(1_u64, |product, operand| match operand {
+                MirOperand::Constant(MirConstant::Int(extent)) => u64::try_from(*extent)
+                    .ok()
+                    .and_then(|extent| product.checked_mul(extent)),
+                _ => None,
+            })
+            == Some(count)
+    };
+    bound || (count != radix_mir::abi::RUNTIME_SHAPED_ELEMENT_COUNT && literal())
+}
+
+pub(crate) fn operand_local(operand: &MirOperand) -> Option<MirLocalId> {
+    match operand {
+        MirOperand::Place(MirPlace {
+            base: MirPlaceBase::Local(local),
+            projections,
+        }) if projections.is_empty() => Some(*local),
+        _ => None,
+    }
+}
+
+/// Whether `function` is a reduction term that returns its source element:
+/// the last parameter (after the coordinates), returned from the one block
+/// with nothing computed.
+pub(crate) fn returns_its_element(function: &MirFunction, rank: u8) -> bool {
+    let [block] = function.blocks.as_slice() else {
+        return false;
+    };
+    let Some(element) = function.params.last() else {
+        return false;
+    };
+    function.params.len() == usize::from(rank) + 1
+        && block.statements.is_empty()
+        && matches!(
+            &block.terminator.kind,
+            MirTerminatorKind::Return(Some(operand)) if operand_local(operand) == Some(element.local)
+        )
+}
+
+/// The cell count of `resource`, as a size: the declared literal, or the
+/// product of its run-time extents. KIR binds the extent of any axis of a bound
+/// tensor from the call's shapes, so every axis counts, whether or not MIR
+/// declared a resource for it.
+///
+/// # Errors
+/// [`LowerError::Unsupported`] for a shape whose axes cannot be counted.
+fn tensor_count(
+    emission: &KernelEmission,
+    context: &MirValidationContext<'_>,
+    resource: &radix_mir::MirKernelResource,
+) -> Result<Size, LowerError> {
+    if resource.element_count != radix_mir::abi::RUNTIME_SHAPED_ELEMENT_COUNT {
+        return Ok(Size::lit(resource.element_count));
+    }
+    let name = buffer_name(resource.binding);
+    let rank = crate::lane::tensor_rank(&emission.function, context, resource.source_local)?;
+    (0..rank)
+        .map(|axis| Size::extent(&name, axis))
+        .reduce(Size::times)
+        .ok_or(shape("a tensor of rank zero"))
+}
+
+/// The kernel parameters a term captures, which lead the helper's parameters:
+/// what the terms stage binds for each, and the argument the helper is
+/// lowered over. A captured tensor is read-only and must be a resource of the
+/// kernel; its cell count is the declared one, or the product of its run-time
+/// extents.
+pub(crate) fn lower_captures(
+    helper: &MirFunction,
+    captured: &[MirOperand],
+    emission: &KernelEmission,
+    context: &MirValidationContext<'_>,
+) -> Result<(Vec<TermCapture>, Vec<crate::lane::TermParam>), LowerError> {
+    let signature = &emission.signature;
+    let mut captures = Vec::with_capacity(captured.len());
+    let mut args = Vec::with_capacity(captured.len());
+    for (operand, param) in captured.iter().zip(&helper.params) {
+        let local = operand_local(operand)
+            .ok_or(shape("a captured operand that is not a kernel parameter"))?;
+        let resource = signature
+            .resources_by_binding()
+            .find(|resource| {
+                matches!(
+                    resource.kind,
+                    MirKernelResourceKind::StorageBuffer
+                        | MirKernelResourceKind::StructParam { .. }
+                ) && resource.source_local == Some(local)
+            })
+            .ok_or(shape("a captured operand that is not a kernel resource"))?;
+        let name = buffer_name(resource.binding);
+        // A record is one packed parameter of the terms stage, read by field.
+        if matches!(resource.kind, MirKernelResourceKind::StructParam { .. }) {
+            let (
+                radix_kir::Param::Scalar {
+                    ty: radix_kir::Type::Record(record),
+                    ..
+                },
+                record_param,
+            ) = crate::lane::record_param(context, resource).map_err(|_| {
+                refuse("a grid reduction term capturing a record KIR does not take")
+            })?
+            else {
+                return Err(shape("a record parameter that is not a record"));
+            };
+            captures.push(TermCapture::Record { name, record });
+            args.push(crate::lane::TermParam::Record(record_param));
+            continue;
+        }
+        match captured_kind(context, param.ty).map_err(|_| {
+            refuse("a grid reduction term capturing a value of a type KIR does not take")
+        })? {
+            CapturedKind::Scalar(ty) => {
+                captures.push(TermCapture::Scalar {
+                    name: name.clone(),
+                    ty,
+                });
+                args.push(crate::lane::TermParam::Scalar {
+                    expr: radix_kir::build::expr::scalar_of(&name),
+                    scalar: Some(ty),
+                });
+            }
+            CapturedKind::Tensor(elem) => {
+                if resource.access != MirKernelResourceAccess::Read {
+                    return Err(refuse(
+                        "a grid reduction term capturing a tensor the kernel writes",
+                    ));
+                }
+                // KIR binds the extent of every axis of a bound tensor from the
+                // call's shapes, whether or not MIR declared a resource and
+                // whether or not its count is known: a helper generic over the
+                // shape reads those extents to linearize an index.
+                let rank = crate::lane::tensor_rank(&emission.function, context, Some(local))?;
+                let axes: Vec<u8> = (0..rank).collect();
+                let count =
+                    if resource.element_count != radix_mir::abi::RUNTIME_SHAPED_ELEMENT_COUNT {
+                        Expr::Const(radix_kir::ir::Constant::Int {
+                            ty: ScalarType::I64,
+                            value: i128::from(resource.element_count),
+                        })
+                    } else {
+                        axes.iter()
+                            .map(|axis| {
+                                radix_kir::build::expr::convert(
+                                    radix_kir::build::expr::extent_of(&name, *axis),
+                                    ScalarType::I64,
+                                )
+                            })
+                            .reduce(radix_kir::build::expr::mul)
+                            .ok_or(shape("a captured tensor of rank zero"))?
+                    };
+                args.push(crate::lane::TermParam::Tensor {
+                    name: name.clone(),
+                    count,
+                    axes: axes.clone(),
+                });
+                captures.push(TermCapture::Tensor { name, elem, axes });
+            }
+        }
+    }
+    Ok((captures, args))
+}
+
+/// A term helper that computes, lowered inline over the element's coordinates
+/// and the element.
+fn lower_term_helper(
+    helper: &MirFunction,
+    rank: u8,
+    captured: &[MirOperand],
+    emission: &KernelEmission,
+    functions: &[MirFunction],
+    context: &MirValidationContext<'_>,
+    op: MirReduceOp,
+) -> Result<GridTerm, LowerError> {
+    let count_indicator = op == MirReduceOp::Count;
+    if helper.params.len() != captured.len() + usize::from(rank) + 1 {
+        return Err(shape(
+            "a reduction term that does not take its captures, coordinates and element",
+        ));
+    }
+    let (captures, mut args) = lower_captures(helper, captured, emission, context)?;
+    let coords: Vec<VarId> = (0..u32::from(rank))
+        .map(|axis| VarId(TERM_VAR_BASE + axis))
+        .collect();
+    let element = VarId(TERM_VAR_BASE + u32::from(rank));
+    args.extend(coords.iter().map(|var| crate::lane::TermParam::Scalar {
+        expr: Expr::Var(*var),
+        scalar: Some(ScalarType::U64),
+    }));
+    // A vector element is one variable per lane, each its own cell of the
+    // source; a scalar element is one.
+    let element_ty = helper
+        .params
+        .last()
+        .ok_or(shape("the term's element parameter is missing"))?
+        .ty;
+    let vector = crate::lane::vector_lanes(context, element_ty)
+        .map_err(|_| refuse("a grid reduction over vectors of a lane type KIR does not take"))?;
+    let element_lanes = vector.map_or(1, |(lanes, _)| lanes);
+    match vector {
+        Some((lanes, scalar)) => args.push(crate::lane::TermParam::Vector(
+            (0..u32::from(lanes))
+                .map(|lane| (Expr::Var(VarId(element.0 + lane)), scalar))
+                .collect(),
+        )),
+        None => args.push(crate::lane::TermParam::Scalar {
+            expr: Expr::Var(element),
+            scalar: None,
+        }),
+    }
+    let term = crate::lane::lower_term(
+        helper,
+        functions,
+        &emission.signature,
+        context,
+        args,
+        true,
+        TERM_VAR_BASE + u32::from(rank) + u32::from(element_lanes),
+    )
+    .map_err(|_| refuse("a grid reduction term the term lowering does not take"))?;
+    if term.vars >= KEY_VAR_SPAN {
+        return Err(refuse("a grid reduction term that is too large"));
+    }
+    let value_scalar = if count_indicator {
+        if term.scalar != ScalarType::Bool {
+            return Err(refuse("a grid count whose term is not boolean"));
+        }
+        ScalarType::I64
+    } else if matches!(op, MirReduceOp::All | MirReduceOp::Any) {
+        // A quantifier folds its boolean term natively; the count's integer
+        // indicator select would sum what must conjugate and disjoin.
+        if term.scalar != ScalarType::Bool {
+            return Err(refuse("a grid all or any whose term is not boolean"));
+        }
+        ScalarType::Bool
+    } else {
+        if !matches!(term.scalar, ScalarType::F32 | ScalarType::F64) {
+            return Err(refuse("a grid reduction term that is not a float"));
+        }
+        term.scalar
+    };
+    let value = if count_indicator {
+        radix_kir::build::expr::select(
+            term.value,
+            radix_kir::build::expr::lit_int(ScalarType::I64, 1),
+            radix_kir::build::expr::lit_int(ScalarType::I64, 0),
+        )
+    } else {
+        term.value
+    };
+    let element_scalar = match vector {
+        Some((_, scalar)) => scalar,
+        None => term
+            .params
+            .get(captured.len() + usize::from(rank))
+            .copied()
+            .flatten()
+            .ok_or(shape("the term's element parameter is missing"))?,
+    };
+    Ok(GridTerm {
+        stage: TermStage {
+            coords,
+            element,
+            element_scalar,
+            element_lanes,
+            block: term.block,
+            value,
+            value_scalar,
+            captures,
+        },
+    })
+}
+
+/// The bucket keys of a grouped reduction. A key is `coordinate % L` with `L`
+/// no larger than its bucket extent, which is the one form proven to land in
+/// its bucket without a run-time check; any other key is refused by name.
+/// `keys` are the call's operands after the term: per key, its helper
+/// (captures are refused).
+fn lower_group(
+    group: &radix_mir::MirFilumGroupOp,
+    mut keys: &[MirOperand],
+    rank: u8,
+    functions: &[MirFunction],
+) -> Result<ScanGroup, LowerError> {
+    if group.keys.len() != group.dimensions.len() || group.keys.is_empty() {
+        return Err(shape(
+            "a grouped reduction whose keys and dimensions disagree",
+        ));
+    }
+    let mut axes = Vec::with_capacity(group.keys.len());
+    for (index, (key, extent)) in group.keys.iter().zip(&group.dimensions).enumerate() {
+        if key.captures != 0 {
+            return Err(refuse("a grouped grid reduction whose key has captures"));
+        }
+        let [
+            MirOperand::Constant(MirConstant::Function(helper)),
+            rest @ ..,
+        ] = keys
+        else {
+            return Err(shape("a grouped reduction call with another operand list"));
+        };
+        keys = rest;
+        let function = functions
+            .iter()
+            .find(|function| function.id == *helper)
+            .ok_or(shape("the reduction's key helper is not in the program"))?;
+        if function.params.len() != usize::from(rank) {
+            return Err(shape(
+                "a key helper that does not take one coordinate per axis",
+            ));
+        }
+        let Some(remainder) = crate::scan::remainder_key(function, rank)
+            .filter(|key| key.offset == 0 && key.modulus <= *extent)
+        else {
+            return Err(refuse(
+                "a grouped grid reduction whose key is not proven to land in its bucket",
+            ));
+        };
+        let axis_index = u32::try_from(index).map_err(|_| shape("too many key axes"))?;
+        let base = KEY_VAR_BASE + axis_index * KEY_VAR_SPAN;
+        let coords: Vec<VarId> = (0..u32::from(rank)).map(|k| VarId(base + k)).collect();
+        axes.push(KeyAxis {
+            min: 0,
+            extent: *extent,
+            value: remainder.value(&coords),
+            coords,
+            block: Vec::new(),
+        });
+    }
+    if !keys.is_empty() {
+        return Err(shape("a grouped reduction call with another operand list"));
+    }
+    Ok(ScanGroup { axes })
+}
+
+/// The operand bindings of a grid-reduce kernel from the body and signature
+/// it was emitted from. `functions` are the program's, to read the term and
+/// the keys.
+///
+/// # Errors
+///
+/// [`LowerError::NotYet`] for a form outside the scope;
+/// [`LowerError::Shape`] when the body or signature does not match the plan.
+pub fn grid_operands(
+    emission: &KernelEmission,
+    plan: &CollectionKernelPlan,
+    functions: &[MirFunction],
+    context: &MirValidationContext<'_>,
+) -> Result<GridOperands, LowerError> {
+    // WHY: callers of this whole-form API keep the old fused refusal; tail analysis errors belong
+    // only to `grid_form` and must not change their refusal classification.
+    analyze_grid_operands(emission, plan, functions, context)
+}
+
+/// Analyze a grid reduction, preserving whole-form precedence over a tail.
+pub fn grid_form(
+    emission: &KernelEmission,
+    plan: &CollectionKernelPlan,
+    functions: &[MirFunction],
+    context: &MirValidationContext<'_>,
+) -> Result<GridForm, LowerError> {
+    if let CollectionKernelPlan::DistributedSum(_) = plan {
+        return crate::distributed_sum::distributed_form(emission, plan, functions, context);
+    }
+    match analyze_grid_operands(emission, plan, functions, context) {
+        Ok(operands) => return Ok(GridForm::Whole(operands)),
+        Err(LowerError::NotYet {
+            recipe: "a grid reduction inside a larger kernel body",
+        }) => {}
+        Err(error) => return Err(error),
+    }
+    let refusal = refuse("a grid reduction inside a larger kernel body");
+    let [block, ..] = emission.function.blocks.as_slice() else {
+        return Err(refusal);
+    };
+    if block.id.0 != 0 {
+        return Err(refusal);
+    }
+    let mut reduction = None;
+    for (index, statement) in block.statements.iter().enumerate() {
+        if let MirStatementKind::RuntimeCall {
+            destination: Some(destination),
+            call,
+        } = &statement.kind
+            && matches!(call.intrinsic, MirIntrinsic::ThreadReduce(ref op) if op.form == MirFilumForm::Grid)
+            && reduction
+                .replace((index, destination.clone(), statement.clone()))
+                .is_some()
+        {
+            return Err(refusal);
+        }
+    }
+    let Some((at, destination, reduce_statement)) = reduction else {
+        return Err(refusal);
+    };
+    // Before the fold, only source extents and constants may be bound: a
+    // `coalesce` identity of a maximum or minimum is a float constant, and a
+    // typed local of one is a whole-slot copy of the constant's temp.
+    let output_local = emission.signature.output.source_local;
+    let mut data: BTreeSet<Slot> = BTreeSet::new();
+    for statement in &block.statements[..at] {
+        let slot = match &statement.kind {
+            MirStatementKind::Assign { place, value } => {
+                binding_slot(place, output_local).filter(|_| carries_fold_data(&value.kind, &data))
+            }
+            _ => None,
+        };
+        let Some(slot) = slot else {
+            return Err(refusal);
+        };
+        data.insert(slot);
+    }
+    // A subsequent block is also a tail even when block zero has no statements after the call.
+    if at + 1 == block.statements.len() && emission.function.blocks.len() == 1 {
+        return Err(refusal);
+    }
+    if !matches!(
+        destination.base,
+        MirPlaceBase::Local(_) | MirPlaceBase::Temp(_)
+    ) || !destination.projections.is_empty()
+    {
+        return Err(refusal);
+    }
+    if let MirStatementKind::RuntimeCall { call, .. } = &reduce_statement.kind
+        && let MirIntrinsic::ThreadReduce(reduce) = &call.intrinsic
+        && (reduce.group.is_some()
+            || matches!(reduce.op, MirReduceOp::ArgMax | MirReduceOp::ArgMin))
+    {
+        return Err(refuse(
+            "a grouped or arg grid reduction followed by more body",
+        ));
+    }
+    let mut synthetic = emission.clone();
+    let function = &mut synthetic.function;
+    let source_block = &function.blocks[0];
+    let mut statements = source_block.statements[..at].to_vec();
+    statements.push(reduce_statement);
+    function.blocks.truncate(1);
+    function.blocks[0].statements = statements;
+    function.blocks[0].terminator.kind =
+        MirTerminatorKind::Return(Some(MirOperand::Place(destination.clone())));
+    let mut operands = analyze_grid_operands(&synthetic, plan, functions, context)?;
+    operands.out_index = OutOperand::Scratch;
+    Ok(GridForm::Tail {
+        operands,
+        at: (0, at),
+        destination,
+    })
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "one body taken apart, in the order it reads"
+)]
+fn analyze_grid_operands(
+    emission: &KernelEmission,
+    plan: &CollectionKernelPlan,
+    functions: &[MirFunction],
+    context: &MirValidationContext<'_>,
+) -> Result<GridOperands, LowerError> {
+    let CollectionKernelPlan::GridReduce {
+        group_shape, rank, ..
+    } = plan
+    else {
+        return Err(refuse(recipe_name(plan)));
+    };
+    let grouped = group_shape.is_some();
+    let fused = || refuse("a grid reduction inside a larger kernel body");
+    let [block] = emission.function.blocks.as_slice() else {
+        return Err(fused());
+    };
+    // An ungrouped reduction stores its result and returns nothing, or returns it as the
+    // kernel's scalar result; a grouped one returns its tensor of buckets.
+    let returned = match &block.terminator.kind {
+        MirTerminatorKind::Return(None) if !grouped => None,
+        MirTerminatorKind::Return(Some(operand)) => Some(operand),
+        _ => return Err(fused()),
+    };
+    // The body, taken apart: extents and the coalesce constant bound to
+    // temps, the one reduction call, and the one store of its result. A
+    // binding writes a whole temp or local; any other write of a constant is
+    // work the reduction does not carry.
+    let output_local = emission.signature.output.source_local;
+    let extents = bound_extents(block.statements.iter(), output_local, fused)?;
+    // The slots that hold fold data: extents and constants, including a typed
+    // local that copies the constant's temp. They are not result aliases.
+    let mut data: BTreeSet<Slot> = extents.keys().copied().collect();
+    // The integer constants the body binds to a slot (a named constant such as
+    // an index): the output index may be one.
+    let mut constants: BTreeMap<Slot, i64> = BTreeMap::new();
+    let mut call = None;
+    let mut conversion = None;
+    // MIR may bind the reduction/conversion result through plain temps or locals; only aliases
+    // that are consumed by the final result path are accepted below.
+    let mut aliases: BTreeMap<Slot, MirOperand> = BTreeMap::new();
+    let mut store = None;
+    for statement in &block.statements {
+        match &statement.kind {
+            MirStatementKind::Assign { place, value } => match &value.kind {
+                // Extent bindings are collected ahead of the loop, by
+                // `bound_extents`, which rejects the same forms.
+                MirValueKind::TensorExtent { .. } => {}
+                MirValueKind::Operand(MirOperand::Constant(constant)) => {
+                    let slot = binding_slot(place, output_local).ok_or_else(fused)?;
+                    data.insert(slot);
+                    if let MirConstant::Int(value) = constant
+                        && constants
+                            .insert(slot, *value)
+                            .is_some_and(|bound| bound != *value)
+                    {
+                        // A slot bound to two values is no constant.
+                        return Err(fused());
+                    }
+                }
+                MirValueKind::Operand(operand) if !grouped => {
+                    if matches!(place.base, MirPlaceBase::Local(local) if Some(local) == output_local)
+                    {
+                        if store.replace((place, operand)).is_some() {
+                            return Err(fused());
+                        }
+                    } else {
+                        let slot = binding_slot(place, output_local).ok_or_else(fused)?;
+                        if carries_fold_data(&value.kind, &data) {
+                            data.insert(slot);
+                        } else if aliases.insert(slot, operand.clone()).is_some() {
+                            return Err(fused());
+                        }
+                    }
+                }
+                _ => return Err(fused()),
+            },
+            MirStatementKind::RuntimeCall {
+                destination: Some(destination),
+                call: runtime,
+            } => match &runtime.intrinsic {
+                MirIntrinsic::ThreadReduce(_) => {
+                    if call.replace((destination, runtime)).is_some() {
+                        return Err(fused());
+                    }
+                }
+                MirIntrinsic::Convert(_) => {
+                    if conversion.replace((destination, runtime)).is_some() {
+                        return Err(fused());
+                    }
+                }
+                _ => return Err(fused()),
+            },
+            _ => return Err(fused()),
+        }
+    }
+    let (destination, call) = call.ok_or(shape("the kernel body holds no reduction"))?;
+    let MirIntrinsic::ThreadReduce(reduce) = &call.intrinsic else {
+        return Err(fused());
+    };
+    if reduce.form != MirFilumForm::Grid || reduce.group.is_some() != grouped {
+        return Err(fused());
+    }
+    let op = match (reduce.op, grouped) {
+        (MirReduceOp::Sum | MirReduceOp::Product, _)
+        | (MirReduceOp::Count, false)
+        | (MirReduceOp::All | MirReduceOp::Any, false)
+        | (
+            MirReduceOp::Max | MirReduceOp::Min | MirReduceOp::ArgMax | MirReduceOp::ArgMin,
+            false,
+        ) => reduce.op,
+        (MirReduceOp::Max | MirReduceOp::Min, true) => {
+            return Err(refuse("a grouped grid reduction of a maximum or minimum"));
+        }
+        (MirReduceOp::ArgMax | MirReduceOp::ArgMin, true) => {
+            return Err(refuse("a grouped grid reduction of an arg extremum"));
+        }
+        (MirReduceOp::Count, true) => return Err(refuse("a grouped grid count")),
+        (MirReduceOp::All | MirReduceOp::Any, true) => {
+            return Err(refuse("a grouped grid all or any"));
+        }
+    };
+    let mut arg_coords = crate::grid_reduce::ArgCoords::Flat;
+    if matches!(op, MirReduceOp::ArgMax | MirReduceOp::ArgMin) && *rank != 1 {
+        // The winner of a higher-rank source is its row-major coordinate tuple, which the result
+        // layout must carry as `rank` cells; the layout rules own the named refusals for a result
+        // the kernel ABI does not admit (for example an optional with no scalar or tuple payload).
+        let layout = radix_mir::MirKernelResultLayout::for_result_type(
+            op,
+            usize::from(*rank),
+            emission.function.return_ty,
+            context,
+        )
+        .map_err(|refusal| refuse(refusal.issue))?;
+        match layout.map(|layout| layout.shape) {
+            Some(radix_mir::MirKernelResultShape::Tuple { arity })
+                if usize::from(arity) == usize::from(*rank) =>
+            {
+                arg_coords = crate::grid_reduce::ArgCoords::RowMajor { rank: *rank };
+            }
+            _ => {
+                // The coordinate of a higher rank is a tuple, not a cell.
+                return Err(refuse("an arg reduction over a source of rank above one"));
+            }
+        }
+    }
+    let conversion_store = conversion
+        .map(|(converted, _)| converted)
+        .filter(|place| conversion_output_cell(place, output_local));
+    if let Some((converted, conversion_call)) = conversion
+        && (!is_i32_arg_conversion(op, grouped, call.return_ty, conversion_call, context)
+            || (!converted.projections.is_empty() && conversion_store.is_none()))
+    {
+        return Err(fused());
+    }
+    let Some(captures) = reduce.term_captures.filter(|_| reduce.term_body.is_empty()) else {
+        return Err(refuse("a grid reduction whose term is a declared body"));
+    };
+    let captures = usize::try_from(captures).map_err(|_| shape("too many captures"))?;
+    if captures > 0 && grouped {
+        return Err(refuse("a grouped grid reduction whose term captures"));
+    }
+    // The call: the source, an extent per axis, the coalesce value of a
+    // maximum or minimum, the term, and each key.
+    let rank_usize = usize::from(*rank);
+    let Some((source, rest)) = call.args.split_first() else {
+        return Err(shape("a reduction call with another operand list"));
+    };
+    let term_at = rest
+        .iter()
+        .position(|operand| matches!(operand, MirOperand::Constant(MirConstant::Function(_))))
+        .ok_or(shape("a reduction call with no term"))?;
+    let MirOperand::Constant(MirConstant::Function(term)) = &rest[term_at] else {
+        return Err(shape("a reduction call with no term"));
+    };
+    // The captured operands stand just before the term, after the extents and
+    // the coalesce value.
+    if !(rank_usize + captures..=rank_usize + captures + 1).contains(&term_at) {
+        return Err(shape("a reduction call with another operand list"));
+    }
+    let captured = &rest[term_at - captures..term_at];
+    // The extents are the source's own, one per axis in order: the printed
+    // program counts the tensor's true shape, so a call that counts anything
+    // else is not this reduction.
+    let source_local = operand_local(source).ok_or_else(fused)?;
+    let source_resource = std::iter::once(&emission.signature.input)
+        .chain(&emission.signature.extra_inputs)
+        .find(|r| {
+            r.kind == MirKernelResourceKind::StorageBuffer && r.source_local == Some(source_local)
+        })
+        .ok_or_else(fused)?;
+    if !extents_are_the_sources(
+        &rest[..rank_usize],
+        &extents,
+        source_local,
+        0,
+        rank_usize,
+        source_resource.element_count,
+    ) {
+        return Err(fused());
+    }
+    let keys = &rest[term_at + 1..];
+    if !grouped && !keys.is_empty() {
+        return Err(shape("a reduction call with another operand list"));
+    }
+    let helper = functions
+        .iter()
+        .find(|function| function.id == *term)
+        .ok_or(shape("the reduction's term helper is not in the program"))?;
+    let term = if returns_its_element(helper, *rank) {
+        None
+    } else {
+        Some(lower_term_helper(
+            helper, *rank, captured, emission, functions, context, reduce.op,
+        )?)
+    };
+    if reduce.op == MirReduceOp::Count && term.is_none() {
+        return Err(refuse("a grid count without a boolean indicator term"));
+    }
+    let signature = &emission.signature;
+    let group = match &reduce.group {
+        Some(group) => Some(lower_group(group, keys, *rank, functions)?),
+        None => None,
+    };
+    let mut used_aliases = BTreeSet::new();
+    let is_reduction_result = |operand: &MirOperand| alias_chain(operand, destination, &aliases);
+    let is_the_result = |operand: &MirOperand| {
+        let Some((converted, conversion_call)) = conversion else {
+            return is_reduction_result(operand);
+        };
+        let [source] = conversion_call.args.as_slice() else {
+            return None;
+        };
+        let mut source_aliases = is_reduction_result(source)?;
+        let output_aliases = alias_chain(operand, converted, &aliases)?;
+        source_aliases.extend(output_aliases);
+        Some(source_aliases)
+    };
+    if let Some((_, conversion_call)) = conversion {
+        let [source] = conversion_call.args.as_slice() else {
+            return Err(fused());
+        };
+        let Some(source_aliases) = is_reduction_result(source) else {
+            return Err(fused());
+        };
+        used_aliases.extend(source_aliases);
+    }
+    let direct_conversion_value = conversion_store.map(|place| MirOperand::Place(place.clone()));
+    let out_value = if let Some(returned) = returned {
+        if store.is_some() || conversion_store.is_some() {
+            return Err(fused());
+        }
+        returned
+    } else if let Some((_, value)) = store {
+        if conversion_store.is_some() {
+            return Err(fused());
+        }
+        value
+    } else {
+        direct_conversion_value.as_ref().ok_or(fused())?
+    };
+    let Some(output_aliases) = is_the_result(out_value) else {
+        return Err(fused());
+    };
+    used_aliases.extend(output_aliases);
+    if aliases.keys().any(|slot| !used_aliases.contains(slot)) {
+        return Err(fused());
+    }
+    let out_index = if let Some(returned) = returned {
+        // A returned result is the whole of the body's output: it stores nothing else.
+        if store.is_some() || conversion_store.is_some() || is_the_result(returned).is_none() {
+            return Err(fused());
+        }
+        OutOperand::Const(0)
+    } else {
+        let (place, value) = match store {
+            Some((place, value)) if conversion_store.is_none() => (place, value),
+            None => (
+                conversion_store.ok_or(fused())?,
+                direct_conversion_value.as_ref().ok_or(fused())?,
+            ),
+            Some(_) => return Err(fused()),
+        };
+        if is_the_result(value).is_none() {
+            return Err(fused());
+        }
+        let output_local = output_local.ok_or(shape("the output tensor has no source local"))?;
+        output_index_from_place(
+            emission,
+            context,
+            &signature.output,
+            place,
+            &constants,
+            output_local,
+        )?
+        .ok_or_else(fused)?
+    };
+    Ok(GridOperands {
+        ordered: false,
+        term,
+        group,
+        source: source_resource.binding,
+        output: signature.output.binding,
+        op,
+        out_index,
+        output_policy: crate::lane::tensor_cell_policy(
+            &emission.function,
+            context,
+            signature.output.source_local,
+        )?,
+        value: ReduceValue::of(context.types.as_table(), reduce.term_ty),
+        rank: *rank,
+        arg_coords,
+    })
+}
+
+/// The grid-reduce spec of a plan over its operands, each typed by `elems`
+/// (MIR binding to element type) and computed under `determinism`.
+///
+/// # Errors
+///
+/// [`LowerError::NotYet`] for an element type outside the first scope;
+/// [`LowerError::Shape`] when the operands do not fit the plan.
+pub fn grid_spec(
+    name: &str,
+    operands: &GridOperands,
+    elems: &BTreeMap<u32, ScalarType>,
+    determinism: Determinism,
+    target: &Target,
+) -> Result<GridReduceSpec, LowerError> {
+    let elem = |binding: u32| {
+        elems
+            .get(&binding)
+            .copied()
+            .ok_or(shape("a reduction operand whose element type is not known"))
+    };
+    let source = elem(operands.source)?;
+    // A `d64` folds as its `i64` mantissa at one scale, so a maximum or a
+    // minimum of mantissas is exact and a sum is exact as two mantissa words
+    // (the grid-reduce builder splits it). A product overflows the mantissa,
+    // an arg extremum and a grouped reduction have no exact `d64` fold yet,
+    // and each is refused by name.
+    if operands.value == ReduceValue::D64 {
+        match operands.op {
+            MirReduceOp::Product => return Err(refuse("a grid product over d64 elements")),
+            MirReduceOp::ArgMax | MirReduceOp::ArgMin => {
+                return Err(refuse("an arg reduction over d64 elements"));
+            }
+            _ if operands.group.is_some() => {
+                return Err(refuse("a grouped grid reduction over d64 elements"));
+            }
+            MirReduceOp::Sum | MirReduceOp::Max | MirReduceOp::Min => {}
+            _ => {}
+        }
+    }
+    // The reduction's elements are the source's cells or, when a term
+    // computes, whatever the term returns. The source may be any float or
+    // integer cell; the fold runs in `f32`, `f64`, `i64` or `u64`. A quantifier
+    // (`all`, `any`) is the one fold over a boolean source.
+    let numeric = |ty: ScalarType| {
+        matches!(
+            ty,
+            ScalarType::F32
+                | ScalarType::F64
+                | ScalarType::I8
+                | ScalarType::I16
+                | ScalarType::I32
+                | ScalarType::I64
+                | ScalarType::U8
+                | ScalarType::U16
+                | ScalarType::U32
+                | ScalarType::U64
+        )
+    };
+    // The value a term computes is its result; without one it is the source
+    // cell. A quantifier folds a boolean value (a boolean source or a boolean
+    // predicate term over any numeric source), so it checks the value, not the
+    // source's own type.
+    let value = operands
+        .term
+        .as_ref()
+        .map_or(source, |t| t.stage.value_scalar);
+    let bool_fold = matches!(operands.op, MirReduceOp::All | MirReduceOp::Any);
+    if bool_fold {
+        if value != ScalarType::Bool {
+            return Err(refuse("a grid all or any over non-boolean elements"));
+        }
+    } else if !numeric(source) {
+        return Err(refuse(
+            "a grid reduction over elements that are not floats or integers",
+        ));
+    }
+    let mut output_elem = elem(operands.output)?;
+    let arg = matches!(operands.op, MirReduceOp::ArgMax | MirReduceOp::ArgMin);
+    if matches!(operands.out_index, OutOperand::Scratch) {
+        output_elem = value;
+    }
+    if arg {
+        if !matches!(
+            output_elem,
+            ScalarType::I32 | ScalarType::U32 | ScalarType::I64 | ScalarType::U64
+        ) {
+            return Err(refuse("an arg reduction stored to a non-integer tensor"));
+        }
+    } else if bool_fold {
+        if output_elem != ScalarType::Bool {
+            return Err(refuse(
+                "a boolean grid reduction stored to a non-boolean cell",
+            ));
+        }
+    } else {
+        // A fold's value stays in its number family: a float sum lands in a
+        // float cell and an integer sum in an integer cell.
+        if !numeric(output_elem) || value.is_float() != output_elem.is_float() {
+            return Err(refuse(
+                "a grid reduction stored to a tensor of another number family",
+            ));
+        }
+    }
+    if operands.group.is_some()
+        && output_elem
+            != operands
+                .term
+                .as_ref()
+                .map_or(source, |t| t.stage.value_scalar)
+    {
+        return Err(refuse("a grouped grid reduction that widens its buckets"));
+    }
+    let input = buffer_name(operands.source);
+    let count = (0..operands.rank)
+        .map(|axis| Size::extent(&input, axis))
+        .reduce(|a, b| Size::Mul(Box::new(a), Box::new(b)))
+        .ok_or(shape("a grid reduction over a rank-zero source"))?;
+    let single_pass_d64_sum = operands.value == ReduceValue::D64 && operands.op == MirReduceOp::Sum;
+    let target_supports_last_workgroup = matches!(
+        target.kind,
+        TargetKind::Metal | TargetKind::Nvptx | TargetKind::Amdgcn(_)
+    );
+    // A boolean fold keeps the two-stage combine. Its partials join with the
+    // quantifier's own law, and the single pass's boolean scratch and atomics
+    // are not implemented by the printers, so it would stop there.
+    let combine = if !operands.ordered
+        && determinism != Determinism::Deterministic
+        && target.kind != TargetKind::Cranelift
+        && operands.group.is_none()
+        && !single_pass_d64_sum
+        && !bool_fold
+        && target_supports_last_workgroup
+    {
+        GridCombine::LastWorkgroup
+    } else {
+        GridCombine::TwoStage
+    };
+    Ok(GridReduceSpec {
+        name: name.to_owned(),
+        op: match operands.op {
+            MirReduceOp::Sum | MirReduceOp::Count => FoldOp::Sum,
+            MirReduceOp::Product => FoldOp::Product,
+            MirReduceOp::Max => FoldOp::Max,
+            MirReduceOp::Min => FoldOp::Min,
+            MirReduceOp::ArgMax => FoldOp::ArgMax,
+            MirReduceOp::ArgMin => FoldOp::ArgMin,
+            MirReduceOp::All => FoldOp::All,
+            MirReduceOp::Any => FoldOp::Any,
+        },
+        elem: source,
+        value: operands.value,
+        term: operands.term.as_ref().map(|term| term.stage.clone()),
+        group: operands.group.clone(),
+        input,
+        output: buffer_name(operands.output),
+        output_elem,
+        output_policy: operands.output_policy,
+        out_index: match &operands.out_index {
+            OutOperand::Const(index) => crate::grid_reduce::OutIndex::Const(*index),
+            OutOperand::Scratch => crate::grid_reduce::OutIndex::Scratch,
+            OutOperand::Param {
+                binding,
+                proven,
+                count,
+            } => crate::grid_reduce::OutIndex::Param {
+                name: buffer_name(*binding),
+                ty: elem(*binding)?,
+                count: count.clone(),
+                proven: *proven,
+            },
+        },
+        arg_coords: operands.arg_coords,
+        count,
+        determinism,
+        combine,
+    })
+}
+
+/// Lower a grid-reduce kernel to its one class program, its operands typed
+/// by `elems`.
+///
+/// # Errors
+///
+/// As [`grid_spec`] and [`build`].
+pub fn lower_grid_kernel(
+    name: &str,
+    operands: &GridOperands,
+    elems: &BTreeMap<u32, ScalarType>,
+    target: &Target,
+    tier: KernelTier,
+    determinism: Determinism,
+) -> Result<Vec<Program>, LowerError> {
+    Ok(vec![build(
+        &grid_spec(name, operands, elems, determinism, target)?,
+        target,
+        tier,
+    )?])
+}
+
+

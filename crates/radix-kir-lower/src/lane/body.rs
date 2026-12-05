@@ -1,0 +1,854 @@
+//! The body of a user lane kernel: MIR's structured region tree to KIR
+//! statements.
+//!
+//! The body is the kernel function as one lane runs it. MIR is a control-flow
+//! graph, so the body is first given its structured form with
+//! [`radix_mir::structurize::structurize`]; a shape with no structured form is
+//! refused by name. Locals and temporaries become KIR variables, declared at
+//! the top of the kernel, because MIR assigns them in one block and reads
+//! them in another. A block-local value is bound once with `Let`.
+//!
+//! # Numbers
+//!
+//! Arithmetic is exact "in the ether". An integer slot is an exact `i64`; a
+//! `f32` operation is a `f32` operation and a wider one is a `f64` operation.
+//! Width rules apply at the store into a tensor cell (the cell's policy),
+//! when a modular word is stored into a slot (reduced), and at an explicit
+//! conversion. Nothing clamps, wraps or traps per operation; the only checks
+//! the lowering writes are the ones the language states: a zero integer
+//! divisor, a domain error of `sqrt`, `ln` and `exp`, and a float that does
+//! not fit the integer it is converted to when no recovery value is given
+//! (refused by name today).
+//!
+//! # Faults
+//!
+//! A buffer index outside its buffer is [`FAULT_FATAL_BOUNDS`]. The Cranelift
+//! printer checks every access against the bound buffer's length and ends the
+//! chunk with its fatal bounds status. A GPU printer has no buffer lengths, so
+//! for a GPU target the body states the check: an index the checker proved in
+//! range (`ProvenIndex`) needs none, and any other is bound once and compared
+//! with the buffer's element count (the declared literal, or the product of its
+//! extents) before the access, with the index as the fault's detail. The other
+//! faults the lowering writes are [`FAULT_FATAL_ARITHMETIC`] statements.
+//!
+//! # Submodules
+//!
+//! - [`state`] — explicit parameter/launch bindings, pure KIR emitter state
+//!   machine, and per-domain slot/fact tables
+//! - [`term`] — inlineable term-helper lowering and call inlining
+//! - [`nested_reduce`] — workgroup/serial nested reductions, with a terms
+//!   stage for function terms that compute or fault before the fold
+//! - [`store`] — assignments, place/buffer/slot stores, and static ranged ints
+//! - [`ops`] — indexing, operands, reads, coercions, and unary/binary ops
+//! - [`math`] — runtime call dispatch, scalar math, and extrema
+//! - [`convert`] — explicit conversions, witness ranged ints, and rounding
+//! - [`bits`], [`decimal`], [`packed`], [`record`], [`record_cell`],
+//!   [`tensor`], [`vector`] — specialized representation lowerings
+
+use super::LaneKernel;
+use super::types::{
+    Carrier, Cell, carrier, impossible, internal, not_yet, plain_int_width, resolve, vector_shape,
+};
+use crate::LowerError;
+use radix_kir::build::expr;
+use radix_kir::ir::FaultRecord;
+use radix_kir::{Block, Expr, FAULT_FATAL_ARITHMETIC, ScalarType, Stmt, VarId};
+use radix_lexer::{Interner, Symbol};
+use radix_mir::structurize::{Region, structurize, structurize_duplicating_tails};
+use radix_mir::{
+    MirAggregate, MirAggregateKind, MirBlockId, MirConstant, MirFilumForm, MirFunction,
+    MirIntrinsic, MirKernelBuiltin, MirLocalId, MirOperand, MirPlace, MirPlaceBase, MirProjection,
+    MirStatementKind, MirTempId, MirType, MirValue, MirValueKind,
+};
+use radix_types::{NumericWidth, TypeTable};
+use std::collections::HashMap;
+
+mod bits;
+mod convert;
+mod decimal;
+mod math;
+mod nested_reduce;
+mod ops;
+mod packed;
+mod record;
+mod record_cell;
+mod state;
+mod store;
+mod tensor;
+mod term;
+mod vector;
+
+use convert::RoundMode;
+use ops::{compare_op, exact, int_const, uint_const};
+pub(super) use ops::{convert, convert_with};
+pub(super) use packed::{PackedExtent, PackedTensor, packed_tensor};
+pub(super) use record_cell::{RecordTensor, record_tensor};
+pub(super) use state::{Bindings, IndexBounds, LaunchMode, LoweredBody};
+use state::{
+    BodyMode, ConstTrack, KirEmitter, LoweringFacts, PrivateArrays, ProvenIndexCapture,
+    RecordSlots, ScalarSlots, VectorSlots,
+};
+use store::landing;
+pub(super) use store::policy_of;
+use tensor::TempAggregate;
+pub(super) use term::{Term, TermArg, TermLowering, lower_term};
+
+/// A tensor parameter of the kernel as the body names it.
+#[derive(Debug, Clone)]
+pub(super) struct Buffer {
+    /// The KIR buffer parameter.
+    pub name: String,
+    /// What one cell is, and how a store into it behaves.
+    pub cell: Cell,
+    /// The lane count when an element of the tensor is a vector: the buffer
+    /// then holds `lanes` consecutive cells per element.
+    pub lanes: Option<u8>,
+    /// The bit-packed decode facts of a read-only `tensor<uK|iK>` parameter:
+    /// the buffer is then the layout's `u32` word buffer and
+    /// every read decodes (see `packed`); `None` for every other element.
+    pub packed: Option<PackedTensor>,
+    /// The byte layout of a read-only packable `tensor<Struct, [...]>`
+    /// parameter: the buffer is then a packed byte stream read with
+    /// `Expr::PackedLoad` (see `record_cell`); `None` for every other element.
+    pub record: Option<RecordTensor>,
+}
+
+/// A scalar parameter of the kernel as the body names it.
+#[derive(Debug, Clone)]
+pub(super) struct ScalarParam {
+    pub name: String,
+    pub carrier: Carrier,
+    /// The scalar type the parameter is declared with.
+    pub scalar: ScalarType,
+}
+
+/// A storage slot of the body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Slot {
+    Local(MirLocalId),
+    Temp(MirTempId),
+}
+
+/// A lowered scalar: its expression and the carrier it is in.
+#[derive(Debug, Clone)]
+struct Val {
+    expr: Expr,
+    carrier: Carrier,
+}
+
+/// Whether a value being stored into a plain integer local slot still needs a
+/// range check, or is already known to fit in the slot's type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RangeCheck {
+    Required,
+    AlreadyInRange,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ReducedRead {
+    pub at: (usize, usize),
+    pub scalar: ScalarType,
+}
+
+/// A record kernel parameter: the KIR parameter carrying its packed bytes and
+/// the scalar fields the body reads from it.
+#[derive(Debug, Clone)]
+pub(crate) struct RecordParam {
+    pub(super) name: String,
+    pub(super) fields: Vec<RecordField>,
+}
+
+/// One scalar or vector leaf of a record parameter: `path` is the field chain
+/// from the parameter (one symbol per nesting level) and `field` is the leaf's
+/// dot-joined name in the KIR record the parameter binds.
+#[derive(Debug, Clone)]
+pub(super) struct RecordField {
+    pub path: Vec<Symbol>,
+    pub ty: MirType,
+    /// The leaf's name in the KIR record.
+    pub field: String,
+    pub kind: RecordFieldKind,
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum RecordFieldKind {
+    Scalar {
+        carrier: Carrier,
+        scalar: ScalarType,
+    },
+    Vector {
+        width: u8,
+        elem_ty: MirType,
+        elem_carrier: Carrier,
+        elem_scalar: ScalarType,
+    },
+}
+
+/// Immutable environment shared across all lowering phases of a [`Body`].
+struct BodyEnv<'a> {
+    kernel: &'a LaneKernel<'a>,
+    types: &'a TypeTable,
+    interner: Option<&'a Interner>,
+    bindings: &'a Bindings,
+    /// The fault-record slot of each checked run-time site, by the position of
+    /// its block and statement.
+    checked: HashMap<(usize, usize), u32>,
+}
+
+pub(super) struct Body<'a> {
+    env: BodyEnv<'a>,
+    /// The block and statement position being lowered.
+    at: (usize, usize),
+    mode: BodyMode<'a>,
+    emit: KirEmitter,
+    scalars: ScalarSlots,
+    records: RecordSlots,
+    vectors: VectorSlots,
+    private: PrivateArrays,
+    scratch: Vec<radix_kir::Scratch>,
+    consts: ConstTrack,
+    facts: LoweringFacts,
+    call_stack: Vec<radix_mir::MirFunctionId>,
+    vector_result: Option<(super::types::VectorShape, Vec<VarId>)>,
+    record_result: Option<(MirType, Vec<record::InlineRecordLeaf>)>,
+}
+
+/// The kernel body for `kernel.function`, with its variable declarations first,
+/// and which of its tensor reads the checker proved in range.
+///
+/// # Errors
+///
+/// [`LowerError::Unsupported`] naming the first form the lowering does not take.
+pub(super) fn lower_body(
+    kernel: &LaneKernel<'_>,
+    types: &TypeTable,
+    interner: Option<&Interner>,
+    bindings: &Bindings,
+    cpu: bool,
+) -> Result<LoweredBody, LowerError> {
+    let function = kernel.function;
+    let checked = radix_mir::checked_sites(function, types)
+        .iter()
+        .zip(kernel.checked_slots)
+        .map(|(site, slot)| ((site.block, site.statement), *slot))
+        .collect();
+    let region = structurize(function)
+        .or_else(|_| structurize_duplicating_tails(function))
+        .map_err(|error| not_yet(format!("control flow with no structured form: {error:?}")))?;
+    let mut body = Body::new_lane(kernel, types, interner, bindings, checked, cpu);
+    body.lane_prologue()?;
+    body.record_prologue()?;
+    body.vector_prologue()?;
+    body.region(&region, false)?;
+    let (block, proven, _) = body.emit.finish()?;
+    Ok(LoweredBody {
+        block,
+        private_arrays: body.private.arrays,
+        scratch: body.scratch,
+        facts: body.facts,
+        proven: proven.into_output(),
+    })
+}
+
+fn reduced_result_is_narrower(
+    types: &TypeTable,
+    destination_ty: MirType,
+    destination: Carrier,
+    fold: ScalarType,
+) -> bool {
+    match fold {
+        ScalarType::F32 => !destination.is_float(),
+        ScalarType::F64 => destination != Carrier::F64,
+        ScalarType::I64 => plain_int_width(types, destination_ty) != Some(NumericWidth::I64),
+        ScalarType::U64 => plain_int_width(types, destination_ty) != Some(NumericWidth::U64),
+        _ => true,
+    }
+}
+
+impl<'a> Body<'a> {
+    fn new_lane(
+        kernel: &'a LaneKernel<'a>,
+        types: &'a TypeTable,
+        interner: Option<&'a Interner>,
+        bindings: &'a Bindings,
+        checked: HashMap<(usize, usize), u32>,
+        cpu: bool,
+    ) -> Self {
+        Self {
+            env: BodyEnv {
+                kernel,
+                types,
+                interner,
+                bindings,
+                checked,
+            },
+            at: (0, 0),
+            mode: BodyMode::Lane {
+                cpu,
+                functions: kernel.functions,
+            },
+            call_stack: vec![kernel.function.id],
+            vector_result: None,
+            record_result: None,
+            emit: KirEmitter::new(0, ProvenIndexCapture::enabled_from(u32::MAX)),
+            scalars: ScalarSlots::default(),
+            records: RecordSlots::default(),
+            vectors: VectorSlots::default(),
+            private: PrivateArrays::new(0),
+            scratch: Vec::new(),
+            consts: ConstTrack::default(),
+            facts: LoweringFacts::default(),
+        }
+    }
+
+    fn new_term(
+        kernel: &'a LaneKernel<'a>,
+        types: &'a TypeTable,
+        interner: Option<&'a Interner>,
+        bindings: &'a Bindings,
+        functions: &'a [MirFunction],
+        presets: HashMap<MirLocalId, Val>,
+        cursor: term::TermCursor,
+    ) -> Self {
+        Self {
+            env: BodyEnv {
+                kernel,
+                types,
+                interner,
+                bindings,
+                checked: HashMap::new(),
+            },
+            at: (0, 0),
+            mode: BodyMode::TermPrologue {
+                functions,
+                depth: cursor.depth,
+                cpu: cursor.cpu,
+            },
+            call_stack: cursor.call_stack,
+            vector_result: None,
+            record_result: None,
+            emit: KirEmitter::new(cursor.first_var, cursor.proven),
+            scalars: ScalarSlots {
+                lane_vars: presets,
+                ..ScalarSlots::default()
+            },
+            records: RecordSlots::default(),
+            vectors: VectorSlots::default(),
+            private: PrivateArrays::new(cursor.first_private),
+            scratch: Vec::new(),
+            consts: ConstTrack::default(),
+            facts: LoweringFacts::default(),
+        }
+    }
+
+    fn enter_term_body(&mut self, rc: Carrier) -> Result<VarId, LowerError> {
+        let result = self.declare_var(rc);
+        self.mode = self.mode.enter_term((result, rc))?;
+        Ok(result)
+    }
+
+    // ---- environment accessors --------------------------------------------------
+
+    fn kernel(&self) -> &'a LaneKernel<'a> {
+        self.env.kernel
+    }
+
+    fn function(&self) -> &'a MirFunction {
+        self.env.kernel.function
+    }
+
+    fn types(&self) -> &'a TypeTable {
+        self.env.types
+    }
+
+    fn interner(&self) -> Option<&'a Interner> {
+        self.env.interner
+    }
+
+    fn bindings(&self) -> &'a Bindings {
+        self.env.bindings
+    }
+
+    // ---- emission ---------------------------------------------------------------
+
+    fn push(&mut self, stmt: Stmt) {
+        self.emit.push(stmt);
+    }
+
+    fn fresh(&mut self) -> VarId {
+        self.emit.fresh()
+    }
+
+    fn declare_var(&mut self, carrier: Carrier) -> VarId {
+        self.emit.declare(carrier)
+    }
+
+    /// Keep a checker proof attached to its single-assignment MIR temporary;
+    /// simplification leaves that variable in the load/store index.
+    fn capture_proven_index_temp(&mut self, projection: &MirProjection, index: &Val) {
+        if !self.bindings().policy.bounds.is_unchecked()
+            && projection.is_proven_index()
+            && index.carrier == Carrier::Int
+            && matches!(projection.index_operand(), Some(MirOperand::Temp(_)))
+            && let Expr::Var(var) = &index.expr
+        {
+            self.emit.record_proven_var(*var);
+        }
+    }
+
+    /// Replace a checker-proven tree index only after recording its original
+    /// expression for vectorization and the post-lowering carrier pass.
+    fn mark_proven(&mut self, index: Val) -> Result<Val, LowerError> {
+        if self.bindings().policy.bounds.is_unchecked()
+            || index.carrier != Carrier::Int
+            || matches!(&index.expr, Expr::Const(_) | Expr::Var(_))
+        {
+            return Ok(index);
+        }
+        let Some(placeholder) = self.emit.reserve_placeholder(index.expr.clone())? else {
+            return Ok(index);
+        };
+        Ok(Val {
+            expr: Expr::Var(placeholder),
+            carrier: index.carrier,
+        })
+    }
+
+    /// Bind `value` once and return the variable's value (a constant or a
+    /// variable is returned as it is).
+    fn bind(&mut self, value: Val) -> Val {
+        if matches!(value.expr, Expr::Const(_) | Expr::Var(_)) {
+            return value;
+        }
+        let var = self.fresh();
+        self.push(Stmt::Let {
+            var,
+            value: value.expr,
+        });
+        Val {
+            expr: Expr::Var(var),
+            carrier: value.carrier,
+        }
+    }
+
+    fn nested(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> Result<(), LowerError>,
+    ) -> Result<Block, LowerError> {
+        let saved_const_scalars = self.consts.scalars.clone();
+        self.emit.enter_block();
+        let result = f(self);
+        let block = self.emit.exit_block()?;
+        self.consts.scalars = saved_const_scalars;
+        result?;
+        Ok(block)
+    }
+
+    /// `if condition { fault }`.
+    fn fault_if(&mut self, condition: Expr) {
+        self.fault_with(condition, FAULT_FATAL_ARITHMETIC, None);
+    }
+
+    /// `if condition { fault(code, detail) }`.
+    fn fault_with(&mut self, condition: Expr, code: u32, detail: Option<Expr>) {
+        let fault = vec![Stmt::Fault(FaultRecord { code, detail })];
+        self.push(Stmt::If {
+            cond: condition,
+            then_block: fault,
+            else_block: Vec::new(),
+        });
+    }
+
+    // ---- the lane ---------------------------------------------------------------
+
+    /// Bind the lane builtins: the global X lane is the grid position, Y and Z
+    /// are zero (the grid is one-dimensional).
+    ///
+    /// A spanned launch gives the grid position through the window: the lane
+    /// is the window's `first` plus the invocation's own position, and an
+    /// invocation whose lane is at or past the window's `end` belongs to the
+    /// next partition and does nothing here (see [`radix_kir::Expr::RangeOf`]).
+    fn lane_prologue(&mut self) -> Result<(), LowerError> {
+        // Widened before the product: a launch of more than 2^32 lanes must
+        // not wrap in 32 bits.
+        let wide = |value| convert(value, ScalarType::U64);
+        let position = if self.bindings().launch.mode.is_cooperative() {
+            Val {
+                expr: wide(expr::group_x()),
+                carrier: Carrier::UInt,
+            }
+        } else {
+            Val {
+                expr: expr::add(
+                    expr::mul(wide(expr::group_x()), wide(expr::group_size_x())),
+                    wide(expr::thread_x()),
+                ),
+                carrier: Carrier::UInt,
+            }
+        };
+        let windowed = self
+            .bindings()
+            .launch
+            .mode
+            .window_name()
+            .map(str::to_owned)
+            .map(|window| self.emit_window_guard(&window, &position));
+        let mut lanes: Vec<_> = self.bindings().params.lanes.iter().collect();
+        lanes.sort_by_key(|(local, _)| local.0);
+        for (local, builtin) in lanes {
+            let val = match builtin {
+                MirKernelBuiltin::GlobalInvocationX => match &windowed {
+                    Some(lane) => lane.clone(),
+                    None => self.bind(position.clone()),
+                },
+                MirKernelBuiltin::GlobalInvocationY | MirKernelBuiltin::GlobalInvocationZ => self
+                    .bind(Val {
+                        expr: convert(int_const(0), ScalarType::U64),
+                        carrier: Carrier::UInt,
+                    }),
+                other => return Err(not_yet(format!("the kernel builtin {other:?}"))),
+            };
+            self.scalars.lane_vars.insert(*local, val);
+        }
+        Ok(())
+    }
+
+    fn emit_window_guard(&mut self, window: &str, position: &Val) -> Val {
+        let word = |lane| convert(expr::extract(expr::range_of(window), lane), ScalarType::U64);
+        let first = self.bind(Val {
+            expr: word(0),
+            carrier: Carrier::UInt,
+        });
+        let end = self.bind(Val {
+            expr: word(1),
+            carrier: Carrier::UInt,
+        });
+        let position = self.bind(position.clone());
+        let lane = self.bind(Val {
+            expr: expr::add(first.expr, position.expr),
+            carrier: Carrier::UInt,
+        });
+        self.push(Stmt::If {
+            cond: expr::ge(lane.expr.clone(), end.expr),
+            then_block: vec![Stmt::Return],
+            else_block: Vec::new(),
+        });
+        lane
+    }
+
+    // ---- regions & statements ---------------------------------------------------
+
+    /// Lower `region`. `tail` is whether control that leaves it reaches the
+    /// top of the innermost loop (a `Continue` there is the loop's own back edge).
+    fn region(&mut self, region: &Region, tail: bool) -> Result<(), LowerError> {
+        match region {
+            Region::Seq(items) => {
+                for (index, item) in items.iter().enumerate() {
+                    self.region(item, tail && index + 1 == items.len())?;
+                }
+                Ok(())
+            }
+            Region::Block(id) => self.block(*id),
+            Region::If {
+                cond,
+                then_region,
+                else_region,
+            } => {
+                let cond = self.operand(cond, Some(Carrier::Bool))?;
+                if cond.carrier != Carrier::Bool {
+                    return Err(internal("a branch on a value that is not a flag"));
+                }
+                let then_block = self.nested(|this| this.region(then_region, tail))?;
+                let else_block = self.nested(|this| this.region(else_region, tail))?;
+                self.push(Stmt::If {
+                    cond: cond.expr,
+                    then_block,
+                    else_block,
+                });
+                Ok(())
+            }
+            Region::Return(None) => {
+                self.push(Stmt::Return);
+                Ok(())
+            }
+            // A kernel entry has no return target unless the one-lane launch
+            // bound its returned value's output buffer; `redde` there stores the
+            // value into the cell and ends the lane.
+            Region::Return(Some(value)) => {
+                let Some(target) = self.bindings().return_target.clone() else {
+                    return Err(impossible("a kernel that returns a value"));
+                };
+                let value = self.operand(value, Some(target.cell.carrier))?;
+                let stored = self.cell_store_value(&target.cell, value)?;
+                self.push_buffer_store(&target, expr::lit_u32(0), stored)?;
+                self.push(Stmt::Return);
+                Ok(())
+            }
+            Region::Fault(ordinal) => {
+                let slot = self.throw_slot(*ordinal)?;
+                self.push(Stmt::Fault(FaultRecord {
+                    code: slot,
+                    detail: None,
+                }));
+                Ok(())
+            }
+            // Control that reaches an unreachable terminator ends the lane as a
+            // fatal arithmetic fault, like the runner's.
+            Region::Unreachable => {
+                self.push(Stmt::Fault(FaultRecord {
+                    code: FAULT_FATAL_ARITHMETIC,
+                    detail: None,
+                }));
+                Ok(())
+            }
+            Region::Loop { body } => {
+                let block = self.nested(|this| this.region(body, true))?;
+                self.push(Stmt::Loop { body: block });
+                Ok(())
+            }
+            Region::Break => {
+                self.push(Stmt::Break);
+                Ok(())
+            }
+            Region::Continue if tail => Ok(()),
+            Region::Continue => Err(not_yet(
+                "a loop continue that is not at the end of its body",
+            )),
+        }
+    }
+
+    fn block(&mut self, id: MirBlockId) -> Result<(), LowerError> {
+        let function = self.function();
+        let block = function
+            .block_by_id(id)
+            .ok_or_else(|| internal("a region naming a block the function lacks"))?;
+        let position = function
+            .blocks
+            .iter()
+            .position(|candidate| candidate.id == id)
+            .ok_or_else(|| internal("a region naming a block the function lacks"))?;
+        for (index, statement) in block.statements.iter().enumerate() {
+            self.at = (position, index);
+            self.statement(&statement.kind)?;
+        }
+        Ok(())
+    }
+
+    /// The fault-record slot a constant-text throw reports: the first
+    /// recoverable site whose text is the thrown text.
+    fn throw_slot(&self, ordinal: u32) -> Result<u32, LowerError> {
+        let sites = radix_mir::throw_sites(self.function(), self.types())
+            .ok_or_else(|| internal("a kernel throw with no constant text"))?;
+        let site = usize::try_from(ordinal)
+            .ok()
+            .and_then(|ordinal| sites.get(ordinal))
+            .ok_or_else(|| internal("a throw the fault record does not list"))?;
+        let interner = self
+            .interner()
+            .ok_or_else(|| internal("a throw with no interner to read its text"))?;
+        let text = interner.resolve(site.text);
+        self.kernel()
+            .recoverable
+            .iter()
+            .find(|(_, site_text)| site_text == text)
+            .map(|(slot, _)| *slot)
+            .ok_or_else(|| internal("a throw with no recoverable fault site"))
+    }
+
+    /// Whether `place ← value` only supplies the constant text of a throw: a
+    /// throw whose message is held in a slot written once, by a literal (the
+    /// form a throw takes when its function is inlined into a kernel). The
+    /// throw reports its site through the fault record, so the text itself
+    /// is never a value of the lane.
+    fn supplies_throw_text(&self, place: &MirPlace, value: &MirValue) -> bool {
+        if !place.projections.is_empty()
+            || !matches!(
+                &value.kind,
+                MirValueKind::Operand(MirOperand::Constant(
+                    MirConstant::String(_) | MirConstant::Ascii(_)
+                ))
+            )
+        {
+            return false;
+        }
+        radix_mir::throw_sites(self.function(), self.types()).is_some_and(|sites| {
+            sites
+                .iter()
+                .any(|site| site.slot.as_ref() == Some(&place.base))
+        })
+    }
+
+    /// The fault-record slot of the checked site at the statement being lowered.
+    fn checked_slot(&self, form: &'static str) -> Result<u32, LowerError> {
+        self.env
+            .checked
+            .get(&self.at)
+            .copied()
+            .ok_or_else(|| internal(format!("{form} with no fault site")))
+    }
+
+    /// The fault-record slot at the current statement, falling back to the
+    /// generic fatal arithmetic fault when the site is unchecked.
+    fn checked_code_or_arithmetic(&self) -> u32 {
+        self.env
+            .checked
+            .get(&self.at)
+            .copied()
+            .unwrap_or(FAULT_FATAL_ARITHMETIC)
+    }
+
+    fn statement(&mut self, kind: &MirStatementKind) -> Result<(), LowerError> {
+        match kind {
+            MirStatementKind::Assign { place, value } => self.assign(place, value),
+            MirStatementKind::RuntimeCall { destination, call } => {
+                self.lower_runtime_call_stmt(destination.as_ref(), call)
+            }
+            MirStatementKind::Call {
+                destination,
+                callee,
+                args,
+            } => self.inline_call(destination.as_ref(), callee, args),
+            MirStatementKind::Construct {
+                destination,
+                aggregate,
+            } => self.lower_construct_stmt(destination, aggregate),
+        }
+    }
+
+    fn lower_runtime_call_stmt(
+        &mut self,
+        destination: Option<&MirPlace>,
+        call: &radix_mir::MirRuntimeCall,
+    ) -> Result<(), LowerError> {
+        if let (Some(reduced), MirIntrinsic::ThreadReduce(_)) =
+            (self.bindings().launch.reduced_read, &call.intrinsic)
+            && self.at == reduced.at
+        {
+            return self.lower_grid_reduced_read(destination, reduced);
+        }
+        if let MirIntrinsic::ThreadReduce(reduction) = &call.intrinsic
+            && reduction.form == MirFilumForm::Nested
+            && self.kernel().nested_workgroup.is_some()
+        {
+            let destination =
+                destination.ok_or_else(|| internal("a nested reduction with no destination"))?;
+            return self.nested_reduce(destination, reduction, &call.args, self.mode.is_cpu_lane());
+        }
+        self.runtime_call(destination, call)
+    }
+
+    fn lower_grid_reduced_read(
+        &mut self,
+        destination: Option<&MirPlace>,
+        reduced: ReducedRead,
+    ) -> Result<(), LowerError> {
+        let destination =
+            destination.ok_or_else(|| not_yet("a grid reduction result with no destination"))?;
+        let (_, ty) = self.slot_of(destination)?;
+        let destination_carrier = carrier(self.types(), ty)?;
+        let fold_carrier = match reduced.scalar {
+            ScalarType::F32 => Carrier::F32,
+            ScalarType::F64 => Carrier::F64,
+            ScalarType::I64 => Carrier::Int,
+            ScalarType::U64 => Carrier::UInt,
+            _ => return Err(internal("a grid fold with a non-fold scalar")),
+        };
+        if reduced_result_is_narrower(self.types(), ty, destination_carrier, reduced.scalar) {
+            return Err(not_yet("a grid reduction result narrower than its fold"));
+        }
+        let value = Val {
+            expr: expr::load(expr::scratch_at("grid_reduced", expr::lit_u32(0))),
+            carrier: fold_carrier,
+        };
+        let value = self.coerce(value, destination_carrier)?;
+        self.store_place(
+            destination,
+            Val {
+                expr: value,
+                carrier: destination_carrier,
+            },
+            RangeCheck::AlreadyInRange,
+        )
+    }
+
+    fn lower_construct_stmt(
+        &mut self,
+        destination: &MirPlace,
+        aggregate: &MirAggregate,
+    ) -> Result<(), LowerError> {
+        if vector_shape(self.types(), aggregate.ty).is_some() {
+            return self.construct_vector(destination, aggregate);
+        }
+        if self.is_tensor(aggregate.ty) {
+            return self.construct_tensor(destination, aggregate);
+        }
+        if matches!(aggregate.kind, MirAggregateKind::Array)
+            && destination.projections.is_empty()
+            && let MirPlaceBase::Temp(temp) = destination.base
+        {
+            let entry = match self.try_extract_const_array(aggregate) {
+                Some((cell, values)) => TempAggregate::ConstArray {
+                    ty: aggregate.ty,
+                    cell,
+                    values,
+                },
+                None => TempAggregate::DeadArray,
+            };
+            self.consts.temp_aggregates.insert(temp, entry);
+            return Ok(());
+        }
+        if self.has_record_view(destination) {
+            return Err(not_yet(
+                "a record local holding both a tensor cell view and a local record",
+            ));
+        }
+        self.construct(destination, aggregate)
+    }
+
+    // ---- slots ------------------------------------------------------------------
+
+    fn slot_of(&self, place: &MirPlace) -> Result<(Slot, MirType), LowerError> {
+        match place.base {
+            MirPlaceBase::Local(local) => {
+                let ty = self
+                    .function()
+                    .locals
+                    .iter()
+                    .find(|candidate| candidate.id == local)
+                    .map(|candidate| candidate.ty)
+                    .ok_or_else(|| internal("a local the function does not declare"))?;
+                Ok((Slot::Local(local), ty))
+            }
+            MirPlaceBase::Temp(temp) => {
+                let ty = self
+                    .function()
+                    .temp_ty(temp)
+                    .ok_or_else(|| internal("a temporary the function does not declare"))?;
+                Ok((Slot::Temp(temp), ty))
+            }
+        }
+    }
+
+    /// The variable of a slot, declared on first use.
+    fn slot(&mut self, slot: Slot, ty: MirType) -> Result<(VarId, Carrier), LowerError> {
+        if let Some(found) = self.scalars.slots.get(&slot) {
+            return Ok(*found);
+        }
+        let mut carrier = carrier(self.types(), ty)?;
+        // A `d64` temporary is an intermediate: it stays wide until a store.
+        if carrier == Carrier::D64 && matches!(slot, Slot::Temp(_)) {
+            carrier = Carrier::Wide;
+        }
+        let var = self.declare_var(carrier);
+        self.scalars.slots.insert(slot, (var, carrier));
+        Ok((var, carrier))
+    }
+}
+
+#[cfg(test)]
+#[path = "body_proof_test.rs"]
+mod proof_tests;
+
+#[cfg(test)]
+#[path = "body_test.rs"]
+mod tests;

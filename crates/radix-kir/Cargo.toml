@@ -1,0 +1,28 @@
+[package]
+name = "radix-kir"
+version = "0.84.0"
+edition = "2024"
+description = "Faber KIR (kernel IR): the typed, structured device-kernel IR between MIR and the device printers"
+license = "MIT OR Apache-2.0"
+publish = false
+# One integration binary; every test file is declared in tests/main.rs.
+autotests = false
+
+# No `radix-mir` edge, direct or transitive: KIR flows forward from MIR into
+# the printers and never re-enters MIR. The dependency set is exactly
+# {radix-types, radix-syntax} (the latter for `KernelTier`, which is not
+# duplicated here), plus serde and serde_json for artifact records and the
+# target descriptor codec, and stacker for codec stack space.
+[dependencies]
+radix-syntax = { path = "../radix-syntax" }
+radix-types = { path = "../radix-types" }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1"
+stacker = "0.1.25"
+
+[lints]
+workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"

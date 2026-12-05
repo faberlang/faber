@@ -305,6 +305,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1d07550c9036bf2ae0c684c4297d503f838287c83c53686d05370d0e139ae570"
 
 [[package]]
+name = "const-oid"
+version = "0.9.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c2459377285ad874054d797f3ccebf984978aa39129f6eafde5cdc8315b612f8"
+
+[[package]]
 name = "core-foundation"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -587,7 +593,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292"
 dependencies = [
  "block-buffer",
+ "const-oid",
  "crypto-common",
+ "subtle",
 ]
 
 [[package]]
@@ -660,6 +668,8 @@ dependencies = [
  "radix-codegen-shared",
  "radix-hir",
  "radix-hir-faber",
+ "radix-kir",
+ "radix-kir-lower",
  "radix-lexer",
  "radix-mir",
  "radix-mir-clif",
@@ -804,6 +814,7 @@ checksum = "85649ca51fd72272d7821adaf274ad91c288277713d9c18820d8499a7ff69e9a"
 dependencies = [
  "typenum",
  "version_check",
+ "zeroize",
 ]
 
 [[package]]
@@ -838,6 +849,7 @@ dependencies = [
  "cfg-if",
  "libc",
  "r-efi 6.0.0",
+ "rand_core 0.10.1",
 ]
 
 [[package]]
@@ -1133,6 +1145,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "num-bigint"
+version = "0.4.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c89e69e7e0f03bea5ef08013795c25018e101932225a656383bd384495ecc367"
+dependencies = [
+ "num-integer",
+ "num-traits",
+]
+
+[[package]]
+name = "num-integer"
+version = "0.1.47"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7ce2d95d4b3734dc35aa2f45e1aa22cd416814592a4f9d9205e11affd5b8e10b"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
 name = "num-traits"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1295,6 +1326,7 @@ name = "radix"
 version = "0.84.0"
 dependencies = [
  "faber",
+ "radix-kir",
  "radix-module",
  "radix-program",
 ]
@@ -1410,6 +1442,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "radix-kir"
+version = "0.84.0"
+dependencies = [
+ "radix-syntax",
+ "radix-types",
+ "serde",
+ "serde_json",
+ "stacker",
+]
+
+[[package]]
+name = "radix-kir-lower"
+version = "0.84.0"
+dependencies = [
+ "handroll",
+ "radix-hir",
+ "radix-kir",
+ "radix-lexer",
+ "radix-mir",
+ "radix-mir-clif",
+ "radix-types",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "radix-kir-math"
+version = "0.84.0"
+dependencies = [
+ "num-bigint",
+ "num-traits",
+]
+
+[[package]]
 name = "radix-lexer"
 version = "0.84.0"
 dependencies = [
@@ -1448,6 +1515,9 @@ dependencies = [
  "handroll",
  "radix-clif-shared",
  "radix-hir",
+ "radix-kir",
+ "radix-kir-lower",
+ "radix-kir-math",
  "radix-lexer",
  "radix-mir",
  "radix-mir-interpreter",
@@ -1464,6 +1534,8 @@ dependencies = [
  "handroll",
  "postcard",
  "radix-hir",
+ "radix-kir",
+ "radix-kir-lower",
  "radix-lexer",
  "radix-mir",
  "radix-types",
@@ -1547,6 +1619,8 @@ dependencies = [
  "radix-hir-faber",
  "radix-hir-fhir",
  "radix-intrinsics",
+ "radix-kir",
+ "radix-kir-lower",
  "radix-lexer",
  "radix-mir",
  "radix-mir-clif",
@@ -1588,6 +1662,8 @@ dependencies = [
  "postcard",
  "proba",
  "radix-codegen-shared",
+ "radix-kir",
+ "radix-kir-lower",
  "radix-mir",
  "radix-mir-clif",
  "radix-mir-fmir",
@@ -1714,6 +1790,12 @@ checksum = "76afc826de14238e6e8c374ddcc1fa19e374fd8dd986b0d2af0d02377261d83c"
 dependencies = [
  "getrandom 0.3.4",
 ]
+
+[[package]]
+name = "rand_core"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
 name = "rand_xorshift"
@@ -1958,6 +2040,8 @@ version = "1.0.154"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
 dependencies = [
+ "foldhash 0.2.0",
+ "indexmap",
  "itoa",
  "memchr",
  "serde",
@@ -2535,6 +2619,9 @@ name = "winnow"
 version = "1.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "23b97319f7b8343df12cc98938e5c3eb436064524c8d2b4e30a1d3a36eecdf81"
+dependencies = [
+ "memchr",
+]
 
 [[package]]
 name = "wit-bindgen"
@@ -2583,6 +2670,20 @@ name = "zeroize"
 version = "1.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e13084392c5e4bc371903e2935a5eaeed24905a7511356b883835e18a78f6879"
+dependencies = [
+ "zeroize_derive",
+]
+
+[[package]]
+name = "zeroize_derive"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3c50655cbb0fe3fc43170059e702f1ce5e19b84cec58dc87b037a09935c2f328"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
 
 [[package]]
 name = "zip"

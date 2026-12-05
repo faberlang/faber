@@ -19,7 +19,9 @@ cranelift-module = "=0.136.2"
 cranelift-native = "=0.136.2"
 cranelift-object = "=0.136.2"
 radix-hir = { path = "../radix-hir" }
+radix-kir = { path = "../radix-kir" }
 radix-clif-shared = { path = "../radix-clif-shared" }
+radix-kir-math = { path = "../radix-kir-math" }
 radix-lexer = { path = "../radix-lexer" }
 radix-mir = { path = "../radix-mir" }
 radix-runtime-contract = { path = "../radix-runtime-contract" }
@@ -29,6 +31,7 @@ radix-types = { path = "../radix-types" }
 radix-mir-interpreter = { path = "../radix-mir-interpreter" }
 radix-mir-values = { path = "../radix-mir-values" }
 tempfile = "3"
+radix-kir-lower = { path = "../radix-kir-lower" }
 
 [lints]
 workspace = true

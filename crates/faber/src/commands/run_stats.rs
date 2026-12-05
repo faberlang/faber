@@ -398,6 +398,7 @@ pub(crate) struct DeviceKirNotYetMetadata {
 impl DeviceKirMetadata {
     /// The block of a receipt, or `None` when it had no KIR launch and no
     /// not-yet-lowered row kernel.
+    #[cfg(feature = "device-runtime")]
     fn from_receipt(receipt: &faber_cli::package::mir::DeviceRunReceipt) -> Option<Self> {
         if receipt.kir_launches.is_empty()
             && receipt.kir_not_yet.is_empty()
