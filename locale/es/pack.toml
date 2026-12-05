@@ -283,6 +283,9 @@ system_prompt_snippet = "Escribe código Faber usando las palabras clave del esp
 exemplars = ["./exemplars/salve-munde.es.fab"]
 
 [intrinsics]
+biseca = "bisecar"
+positio = "posición"
+dot4 = "dot4"
 abs = "abs"
 accipe = "obtener"
 acos = "acos"

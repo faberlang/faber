@@ -8054,6 +8054,9 @@ exemplars = ["./exemplars/salve-munde.ar.fab"]
 # only for the technical names en also keeps (rms_norm, rope, gelu, silu,
 # swizzle).
 [intrinsics]
+biseca = "اقسم_نصفين"
+positio = "موضع"
+dot4 = "dot4"
 finite = "محدود"
 infinite = "لانهائي"
 nan = "nan"
@@ -8180,7 +8183,7 @@ reple = "املأ"
 crea = "أنشئ"
 flatten = "flatten"
 gather = "gather"
-scatter = "scatter"
+scatter = "بعثر"
 rms_norm = "rms_norm"
 attention = "attention"
 rope = "rope"

@@ -8054,6 +8054,10 @@ exemplars = ["./exemplars/salve-munde.th-TH.fab"]
 # only for the technical names en also keeps (rms_norm, rope, gelu, silu,
 # swizzle).
 [intrinsics]
+scatter = "กระจาย"
+biseca = "แบ่งครึ่ง"
+positio = "ตําแหน่ง"
+dot4 = "dot4"
 finite = "จํากัด"
 infinite = "อนันต์"
 nan = "nan"

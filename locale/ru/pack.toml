@@ -283,6 +283,9 @@ system_prompt_snippet = "Пишите код Faber в русской читат�
 exemplars = ["./exemplars/salve-munde.ru.fab"]
 
 [intrinsics]
+biseca = "разделить_пополам"
+positio = "позиция"
+dot4 = "dot4"
 abs = "abs"
 accipe = "получи"
 acos = "acos"

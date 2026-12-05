@@ -8054,6 +8054,10 @@ exemplars = ["./exemplars/salve-munde.zh-Hans.fab"]
 # only for the technical names en also keeps (rms_norm, rope, gelu, silu,
 # swizzle).
 [intrinsics]
+scatter = "散布"
+biseca = "二分"
+positio = "位置"
+dot4 = "dot4"
 finite = "有限"
 infinite = "无穷"
 nan = "nan"

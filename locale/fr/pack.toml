@@ -283,6 +283,9 @@ system_prompt_snippet = "Écrivez du code Faber avec les mots-clés français (f
 exemplars = ["./exemplars/salve-munde.fr.fab"]
 
 [intrinsics]
+biseca = "bissecter"
+positio = "position"
+dot4 = "dot4"
 abs = "abs"
 accipe = "obtenir"
 acos = "acos"
