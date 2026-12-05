@@ -1,16 +1,18 @@
-//! Fused `i64` checked-arithmetic fast path for trapping `i64` stores.
+//! Fused checked-arithmetic fast path for trapping integer stores.
 //!
 //! Faber integer arithmetic is exact in `[-2^63, 2^64 - 1]`, so ordinary lowering
 //! lowers inferred wide intermediates through software limbs and checks and narrows
 //! again at the trapping store. When a contiguous chain of
 //! single-use pure integer arithmetic temporaries in one basic block feeds directly
-//! into a trapping `i64` store (`int`, `signed`, or `i64`), every intermediate lies
-//! in `i64` whenever the native signed `i64` operations do not overflow.
+//! into a trapping integer store, every intermediate lies in `i64` whenever the
+//! native signed `i64` operations do not overflow. Narrow destinations additionally
+//! check their bounds before accepting the fast result.
 //!
 //! This module matches those chains and emits native `I64` overflow-checked
 //! instructions (`sadd_overflow`, `ssub_overflow`, `smul_overflow`, arithmetic
 //! right shift and mask for positive power-of-two `/` and `%`, and signed
-//! division with floor correction for constant or dynamic divisors) on the hot path.
+//! division with floor correction for constant or dynamic divisors, and signed extrema)
+//! on the hot path. Exact signed widening conversions are no-ops on that path.
 //! Zero divisors and signed division overflow replay the original MIR on the cold path.
 //! If any operation overflows `i64`, control branches to a cold block that replays
 //! the exact original MIR statements so both recoverable intermediates (such as
@@ -21,16 +23,16 @@ use radix_mir::visit::{MirVisitor, walk_operand, walk_place, walk_stmt, walk_ter
 
 use super::arith::positive_power_of_two_shift;
 use super::{
-    BlockArg, FunctionLower, InstBuilder, IntCC, Lowered, MirBinOp, MirConstant, MirFunction,
-    MirIntrinsic, MirOperand, MirPlace, MirPlaceBase, MirStatement, MirStatementKind, MirTempId,
-    MirTerminatorKind, MirUnOp, MirValue, MirValueId, MirValueKind, NumericWidth, Rep, Slot, Type,
-    Value, Variable, is_trapping_i64, rep_of, resolve, types,
+    BlockArg, FunctionLower, InstBuilder, IntCC, Lowered, MirBinOp, MirCollectionOp, MirConstant,
+    MirFunction, MirIntrinsic, MirOperand, MirPlace, MirPlaceBase, MirStatement, MirStatementKind,
+    MirTempId, MirTerminatorKind, MirUnOp, MirValue, MirValueId, MirValueKind, NumericWidth, Rep,
+    Slot, Type, Value, Variable, is_trapping_i64, rep_of, resolve, types,
 };
 use handroll::{FxHashMap, FxHashSet};
 use radix_types::Primitive;
 
 /// Upper bound on how many contiguous arithmetic statements may fuse into one
-/// trapping `i64` store, keeping the lookahead per statement strictly O(1).
+/// trapping integer store, keeping the lookahead per statement strictly O(1).
 const MAX_CHAIN_LEN: usize = 16;
 
 /// Whole-function temporary read/write counts used to prove that every
@@ -176,6 +178,16 @@ enum FastStep<'a> {
         rhs: &'a MirOperand,
         remainder: bool,
     },
+    Widen {
+        dest: MirTempId,
+        operand: &'a MirOperand,
+    },
+    Extremum {
+        dest: MirTempId,
+        lhs: &'a MirOperand,
+        rhs: &'a MirOperand,
+        minimum: bool,
+    },
     Neg {
         dest: MirTempId,
         operand: &'a MirOperand,
@@ -193,6 +205,8 @@ impl<'a> FastStep<'a> {
             | Self::DivConst { dest, .. }
             | Self::DivNegConst { dest, .. }
             | Self::DivDynamic { dest, .. }
+            | Self::Extremum { dest, .. }
+            | Self::Widen { dest, .. }
             | Self::Neg { dest, .. } => *dest,
         }
     }
@@ -202,7 +216,8 @@ impl<'a> FastStep<'a> {
             Self::Add { lhs, rhs, .. }
             | Self::Sub { lhs, rhs, .. }
             | Self::Mul { lhs, rhs, .. }
-            | Self::DivDynamic { lhs, rhs, .. } => {
+            | Self::DivDynamic { lhs, rhs, .. }
+            | Self::Extremum { lhs, rhs, .. } => {
                 f(lhs);
                 f(rhs);
             }
@@ -210,16 +225,17 @@ impl<'a> FastStep<'a> {
             | Self::ModPow2 { lhs, .. }
             | Self::DivConst { lhs, .. }
             | Self::DivNegConst { lhs, .. } => f(lhs),
-            Self::Neg { operand, .. } => f(operand),
+            Self::Neg { operand, .. } | Self::Widen { operand, .. } => f(operand),
         }
     }
 }
 
-/// Matched contiguous slice `statements[start..=store_idx]` feeding one trapping `i64` store.
+/// Matched contiguous slice `statements[start..=store_idx]` feeding one trapping store.
 struct FastStoreChain<'a> {
     store_idx: usize,
     dest_var: Variable,
     root_temp: MirTempId,
+    bounds: Option<(i64, i64)>,
     steps: Vec<FastStep<'a>>,
 }
 
@@ -305,7 +321,7 @@ fn classify_fast_value(dest: MirTempId, value: &MirValue) -> Option<FastStep<'_>
 
 impl FunctionLower<'_, '_> {
     /// Attempt to lower a contiguous carrier-origin arithmetic chain ending in a
-    /// trapping `i64` store at `statements[start..=store_idx]` using native `I64`
+    /// trapping integer store at `statements[start..=store_idx]` using native `I64`
     /// overflow-checked ops with an exact cold-block fallback.
     ///
     /// Returns `Ok(Some(store_idx + 1))` when fused, or `Ok(None)` without
@@ -474,6 +490,23 @@ impl FunctionLower<'_, '_> {
                         Some(if *remainder { zero } else { unsafe_division }),
                     )
                 }
+                FastStep::Widen { operand, .. } => {
+                    (self.fast_chain_operand(operand, &values)?, None)
+                }
+                FastStep::Extremum {
+                    lhs, rhs, minimum, ..
+                } => {
+                    let a = self.fast_chain_operand(lhs, &values)?;
+                    let b = self.fast_chain_operand(rhs, &values)?;
+                    (
+                        if *minimum {
+                            self.builder.ins().smin(a, b)
+                        } else {
+                            self.builder.ins().smax(a, b)
+                        },
+                        None,
+                    )
+                }
                 FastStep::Neg { operand, .. } => {
                     let a = self.fast_chain_operand(operand, &values)?;
                     let zero = self.builder.ins().iconst(types::I64, 0);
@@ -493,6 +526,22 @@ impl FunctionLower<'_, '_> {
         let Some(&fast_result) = values.get(&chain.root_temp) else {
             return Err(super::Decline::new("missing fast store root"));
         };
+
+        if let Some((low, high)) = chain.bounds {
+            let too_low = self
+                .builder
+                .ins()
+                .icmp_imm_s(IntCC::SignedLessThan, fast_result, low);
+            let too_high =
+                self.builder
+                    .ins()
+                    .icmp_imm_s(IntCC::SignedGreaterThan, fast_result, high);
+            let out_of_range = self.builder.ins().bor(too_low, too_high);
+            overflow = Some(match overflow {
+                Some(previous) => self.builder.ins().bor(previous, out_of_range),
+                None => out_of_range,
+            });
+        }
 
         let Some(overflow_flag) = overflow else {
             // Division/remainder by a positive constant cannot overflow `i64`.
@@ -540,16 +589,18 @@ impl FunctionLower<'_, '_> {
         let mut local_reads: FxHashMap<MirTempId, u32> = FxHashMap::default();
         let limit = statements.len().min(start + MAX_CHAIN_LEN + 1);
 
-        let mut store_match: Option<(usize, Variable, MirTempId)> = None;
+        let mut store_match: Option<(usize, Variable, MirTempId, Option<(i64, i64)>)> = None;
         for (offset, statement) in statements[start..limit].iter().enumerate() {
             let stmt_idx = start + offset;
-            if let Some((dest_var, root_temp)) = self
-                .match_trapping_i64_store(statement)
-                .or_else(|| self.match_i64_copy_store(statement, temp_uses))
+            if let Some((dest_var, root_temp, bounds)) =
+                self.match_trapping_integer_store(statement).or_else(|| {
+                    self.match_i64_copy_store(statement, temp_uses)
+                        .map(|(var, temp)| (var, temp, None))
+                })
             {
                 if !steps.is_empty() && chain_temps.contains(&root_temp) {
                     *local_reads.entry(root_temp).or_insert(0) += 1;
-                    store_match = Some((stmt_idx, dest_var, root_temp));
+                    store_match = Some((stmt_idx, dest_var, root_temp, bounds));
                 }
                 break;
             }
@@ -579,7 +630,7 @@ impl FunctionLower<'_, '_> {
             steps.push(step);
         }
 
-        let (store_idx, dest_var, root_temp) = store_match?;
+        let (store_idx, dest_var, root_temp, bounds) = store_match?;
         // Every intermediate temp in the slice must be read strictly inside the slice,
         // guaranteeing no dead side statements and no escaping wide temporaries.
         for temp in &chain_temps {
@@ -593,6 +644,7 @@ impl FunctionLower<'_, '_> {
             store_idx,
             dest_var,
             root_temp,
+            bounds,
             steps,
         })
     }
@@ -630,8 +682,12 @@ impl FunctionLower<'_, '_> {
         (rep == Rep::Int).then_some((variable, operand_temp(argument)?))
     }
 
-    /// Match a trapping `i64` store `RuntimeCall(Convert)` of a single temporary.
-    fn match_trapping_i64_store(&self, statement: &MirStatement) -> Option<(Variable, MirTempId)> {
+    /// Match a trapping integer store of a single temporary. The hot path checks the
+    /// destination bounds; an out-of-range value replays the exact store for its diagnostic.
+    fn match_trapping_integer_store(
+        &self,
+        statement: &MirStatement,
+    ) -> Option<(Variable, MirTempId, Option<(i64, i64)>)> {
         let MirStatementKind::RuntimeCall {
             destination: Some(destination),
             call,
@@ -648,14 +704,22 @@ impl FunctionLower<'_, '_> {
         if conversion.store.is_none()
             || conversion.recovery.is_some()
             || conversion.recovery_block.is_some()
+            || !conversion.params.is_empty()
+            || !conversion.struct_defaults.is_empty()
+            || call.return_ty != conversion.target_ty
+            || self.place_type(destination).ok()? != conversion.target_ty
             || !destination.projections.is_empty()
         {
             return None;
         }
         let types = self.state.input.types;
-        if !is_trapping_i64(resolve(types, conversion.target_ty.semantic_id())) {
-            return None;
-        }
+        let width = super::trapping_int_width(resolve(types, conversion.target_ty.semantic_id()))?;
+        let (low, high) = width.integer_range()?;
+        let low = i64::try_from(low).ok()?;
+        // A hot-path result always fits i64; a positive value beyond it must have
+        // overflowed earlier and therefore already selects exact replay.
+        let high = i64::try_from(high).unwrap_or(i64::MAX);
+        let bounds = (low != i64::MIN || high != i64::MAX).then_some((low, high));
         if rep_of(types, conversion.source_ty) != Ok(Rep::Int)
             && !is_signed_wide(resolve(types, conversion.source_ty.semantic_id()))
         {
@@ -670,7 +734,7 @@ impl FunctionLower<'_, '_> {
             return None;
         }
         let root_temp = operand_temp(argument)?;
-        Some((dest_var, root_temp))
+        Some((dest_var, root_temp, bounds))
     }
 
     /// Match one signed integer arithmetic assignment to a single-definition temp.
@@ -679,27 +743,82 @@ impl FunctionLower<'_, '_> {
         statement: &'a MirStatement,
         temp_uses: &TempUses,
     ) -> Option<FastStep<'a>> {
-        let MirStatementKind::Assign { place, value } = &statement.kind else {
-            return None;
+        let (place, ty, step) = match &statement.kind {
+            MirStatementKind::Assign { place, value } => {
+                if temp_uses.value_is_read(value.id) {
+                    return None;
+                }
+                let MirPlaceBase::Temp(dest) = place.base else {
+                    return None;
+                };
+                (place, value.ty, classify_fast_value(dest, value)?)
+            }
+            MirStatementKind::RuntimeCall {
+                destination: Some(place),
+                call,
+            } => {
+                let MirPlaceBase::Temp(dest) = place.base else {
+                    return None;
+                };
+                let step = match &call.intrinsic {
+                    MirIntrinsic::Collection(
+                        op @ (MirCollectionOp::Minimum | MirCollectionOp::Maximum),
+                    ) => {
+                        let [lhs, rhs] = call.args.as_slice() else {
+                            return None;
+                        };
+                        FastStep::Extremum {
+                            dest,
+                            lhs,
+                            rhs,
+                            minimum: *op == MirCollectionOp::Minimum,
+                        }
+                    }
+                    MirIntrinsic::Convert(conversion)
+                        if conversion.store.is_none()
+                            && conversion.recovery.is_none()
+                            && conversion.recovery_block.is_none()
+                            && conversion.params.is_empty()
+                            && conversion.struct_defaults.is_empty()
+                            && conversion.target_ty == call.return_ty
+                            && is_signed_wide(resolve(
+                                self.state.input.types,
+                                conversion.target_ty.semantic_id(),
+                            ))
+                            && is_trapping_i64(resolve(
+                                self.state.input.types,
+                                conversion.source_ty.semantic_id(),
+                            )) =>
+                    {
+                        let [operand] = call.args.as_slice() else {
+                            return None;
+                        };
+                        FastStep::Widen { dest, operand }
+                    }
+                    _ => return None,
+                };
+                (place, call.return_ty, step)
+            }
+            _ => return None,
         };
         let MirPlaceBase::Temp(dest) = place.base else {
             return None;
         };
         if !place.projections.is_empty()
+            || self.place_type(place).ok()? != ty
             || temp_uses.write_count(dest) != 1
             || temp_uses.read_count(dest) == 0
-            || temp_uses.value_is_read(value.id)
             || self.int_carriers.wrapping_width(dest).is_some()
         {
             return None;
         }
         let types = self.state.input.types;
-        if !is_trapping_i64(resolve(types, value.ty.semantic_id()))
-            && !is_signed_wide(resolve(types, value.ty.semantic_id()))
+        if !is_trapping_i64(resolve(types, ty.semantic_id()))
+            && !is_signed_wide(resolve(types, ty.semantic_id()))
         {
             return None;
         }
-        classify_fast_value(dest, value)
+        Some(step)
     }
 
     /// Prove statically that a leaf operand evaluates to an exact signed `I64`

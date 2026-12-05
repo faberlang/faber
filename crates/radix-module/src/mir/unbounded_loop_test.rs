@@ -339,3 +339,117 @@ fn word_unsigned_call_flow_executes_clif_jit() {
     assert!(traps.is_empty(), "unexpected traps: {traps:?}");
     assert_eq!(printed.join("\n"), expected);
 }
+
+#[cfg(feature = "mir-clif")]
+#[test]
+fn fused_extrema_integer_stores_execute_clif_jit() {
+    use std::ffi::c_void;
+    use std::sync::Mutex;
+    static PRINTED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    unsafe extern "C" fn print_int(_: *const c_void, _: i32, value: i64) {
+        PRINTED.lock().unwrap().push(value.to_string());
+    }
+    let fixture = include_str!("../../../../corpus/behavior/clamp/fused-extrema-integer-stores/main.fab");
+    let (source, expected) = strip_stdout_section(fixture);
+    faber_cli::package::register_clif_runtime();
+    let mut symbols = crate::installed_clif_runtime().unwrap().symbols();
+    for (name, address) in &mut symbols {
+        if *name == "__faber_clif_v1_print_i64" {
+            *address = print_int as *const u8;
+        }
+    }
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::MirClif)
+            .with_latin_locale()
+            .with_dev_locale_root()
+            .with_clif_engine(crate::ClifEngine::Jit(crate::ClifRuntimeTable::new(symbols))),
+    );
+    let result = compile(&session, "extrema.fab", &source, ModuleCompileRequest::default());
+    assert!(result.success(), "compile failed: {:?}", result.diagnostics);
+    let Some(Output::ClifJit(output)) = result.output else {
+        panic!("no JIT image")
+    };
+    PRINTED.lock().unwrap().clear();
+    let mut status = None;
+    // SAFETY: the registered runtime provides a live arena for the JIT invocation.
+    unsafe {
+        (crate::installed_clif_host_ops().unwrap().run_with_arena)(Vec::new(), &mut |arena| {
+            status = Some((output.program.incipit())(arena.cast_mut()));
+        });
+    }
+    assert_eq!(status, Some(0));
+    assert_eq!(PRINTED.lock().unwrap().join("\n"), expected);
+}
+
+#[cfg(feature = "mir-clif")]
+#[test]
+fn fused_extrema_integer_store_traps_clif_jit() {
+    const CHILD: &str = "RADIX_FUSED_EXTREMA_TRAP_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let fixture = match std::env::var(CHILD).as_deref() {
+            Ok("narrow-high") => {
+                include_str!("../../../../corpus/behavior/clamp/fused-narrow-extrema-store-traps/main.fab")
+            }
+            Ok("narrow-low") => {
+                include_str!("../../../../corpus/behavior/clamp/fused-narrow-extrema-store-traps-low/main.fab")
+            }
+            Ok("unsigned") => {
+                include_str!("../../../../corpus/behavior/clamp/fused-unsigned-extrema-store-traps/main.fab")
+            }
+            Ok("division") => {
+                include_str!("../../../../corpus/behavior/range-loop/fused-division-store-traps/main.fab")
+            }
+            _ => include_str!("../../../../corpus/behavior/clamp/fused-extrema-integer-store-traps/main.fab"),
+        };
+        let (source, _) = strip_stdout_section(fixture);
+        faber_cli::package::register_clif_runtime();
+        let session = Session::new(
+            Config::default()
+                .with_target(Target::MirClif)
+                .with_latin_locale()
+                .with_dev_locale_root()
+                .with_clif_engine(crate::ClifEngine::Jit(crate::installed_clif_runtime().unwrap().clone())),
+        );
+        let result = compile(&session, "extrema-trap.fab", &source, ModuleCompileRequest::default());
+        assert!(result.success(), "compile failed: {:?}", result.diagnostics);
+        let Some(Output::ClifJit(output)) = result.output else {
+            panic!("no JIT image")
+        };
+        match faber_cli::package::run_image_or_refuse(|| Ok(output.program)) {}
+    }
+    for (case, printed, error) in [
+        (
+            "wide",
+            "20",
+            "9223372036854775808 does not fit in `i64` (declaration of `result`)",
+        ),
+        ("narrow-high", "127", "128 does not fit in `i8` (declaration of `result`)"),
+        ("narrow-low", "-128", "-129 does not fit in `i8` (declaration of `result`)"),
+        ("unsigned", "1", "-1 does not fit in `u64` (declaration of `result`)"),
+        ("division", "-4", "integer division failed"),
+    ] {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args([
+                "--exact",
+                "mir::unbounded_loop_test::fused_extrema_integer_store_traps_clif_jit",
+                "--nocapture",
+            ])
+            .env(CHILD, case);
+        let output = child.output().unwrap();
+        assert_eq!(output.status.code(), Some(70), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(
+            String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .any(|line| line == printed),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(error),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}

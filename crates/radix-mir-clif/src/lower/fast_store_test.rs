@@ -975,3 +975,6 @@ fn copy_store_with_live_value_is_not_fused() {
     assert_eq!(result, 7);
     assert!(!ir[0].contains("sadd_overflow"), "{}", ir[0]);
 }
+
+#[path = "fast_store_extrema_test.rs"]
+mod extrema_test;
