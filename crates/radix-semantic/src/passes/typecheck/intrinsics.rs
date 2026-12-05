@@ -2163,7 +2163,36 @@ fn check_registered_intrinsic(
         // or slice can omit a sink, but an explicitly written local handler must
         // still receive its error type: stronger compiler proofs must not make
         // existing recovery syntax ill-typed.
+        // The insert value is the last checked argument. Preserve its source carrier for
+        // open-data stores: repainting a path or call as `value` loses its numeric/text
+        // representation before MIR can box it. Literals retain contextual typing.
+        let errors_before = checker.errors.len();
         let value_ty = checker.check_known_method_args(args, params, ret, span);
+        if entry.receiver == IntrinsicReceiver::List
+            && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Insere)
+            && args.len() == 2
+            && checker.errors.len() == errors_before
+            && ctx.components.inner().is_some_and(|ty| {
+                matches!(
+                    checker.types.get(checker.resolve_inferred_type(ty)),
+                    Type::Primitive(Primitive::Value)
+                )
+            })
+            && matches!(
+                args[1].expr.kind,
+                HirExpressionKind::Path(_) | HirExpressionKind::Call(..)
+            )
+            && checker.expr_handoff.last_synthesized_expr == Some(args[1].expr.id)
+            && let Some(source) = checker.expr_handoff.last_synthesized_type
+        {
+            let source = checker.resolve_inferred_type(source);
+            if checker
+                .types
+                .is_assignable(source, checker.types.primitive(Primitive::Value))
+            {
+                args[1].expr.ty = Some(source);
+            }
+        }
         let access_proven = checker.list_text_access_proven(entry, receiver, args);
         if !access_proven || checker.has_local_error_sink() {
             if access_proven {

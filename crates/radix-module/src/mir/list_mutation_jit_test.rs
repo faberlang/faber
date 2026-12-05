@@ -809,3 +809,124 @@ main {
 "#;
     run_and_assert(source, &[20, 20, 5, 3, 20, 21, 3, 5, 20, 22, 5, 3, 9, 7]);
 }
+
+#[test]
+fn list_mutation_scalar_value_widening_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn value() → int {
+    print 40
+    return 7
+}
+fn other() → f32 {
+    print 45
+    return 2.5
+}
+main {
+    mut list<value> xs ← []
+    xs.insert(0, value())
+    xs.insert(1, true)
+    let string text ← "hello"
+    xs.insert(2, text)
+    let f32 fraction ← 1.5
+    xs.insert(3, fraction)
+    xs.insert(4, other())
+    xs.insert(5, 2 + 3)
+    do {
+        xs.insert(-1, value())
+    } catch err {
+        print 41
+    }
+    print xs[0] ↦ int
+    if xs[1] ↦ bool { print 42 }
+    if (xs[2] ↦ string) ≡ "hello" { print 43 }
+    if (xs[3] ↦ float) ≡ 1.5 { print 44 }
+    if (xs[4] ↦ float) ≡ 2.5 { print 46 }
+    print xs[5] ↦ int
+    print xs.length()
+}
+"#;
+    run_and_assert(source, &[40, 45, 40, 41, 7, 42, 43, 44, 46, 5, 6]);
+}
+
+#[test]
+fn list_mutation_unsupported_value_widening_remains_refused_clif() {
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::MirClif)
+            .with_dev_locale_root(),
+    );
+    for value in ["source()", "saved"] {
+        let source = format!(
+            "+++\nlocale = \"en\"\n+++\nfn source() → u64 {{ return 1 }}\nmain {{\n    let u64 saved ← source()\n    mut list<value> xs ← []\n    xs.insert(0, {value})\n}}\n"
+        );
+        let result = compile(&session, "value-widening.fab", &source, ModuleCompileRequest::default());
+        assert!(!result.success(), "{value}");
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.issue() == Some("unsupported_mir_lowering_list_insert_element_conversion_not_yet")),
+            "{value}: {:?}",
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn list_mutation_optional_value_widening_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn source() → f32 {
+    return 1.5
+}
+fn present() → f32 ∪ none {
+    print 49
+    let f32 x ← 2.5
+    return x
+}
+fn absent() → f32 ∪ none { return null }
+fn integer() → i32 ∪ none {
+    let i32 x ← -17
+    return x
+}
+main {
+    mut list<value ∪ none> xs ← [null]
+    xs.insert(0, source())
+    xs.insert(1, present())
+    xs.insert(2, absent())
+    let f32 ∪ none saved ← present()
+    xs.insert(3, saved)
+    let value ∪ none existing ← 11 ↦ value
+    xs.insert(4, existing)
+    xs.insert(5, integer())
+    do {
+        xs.insert(-1, present())
+    } catch err {
+        print 50
+    }
+    let value zero ← 0 ↦ value
+    let value zero5 ← 0 ↦ value
+    let value zero4 ← 0 ↦ value
+    let value zero3 ← 0 ↦ value
+    let value zero2 ← 0 ↦ value
+    let value nine ← 9 ↦ value
+    let value result ← xs.get(0) coalesce zero
+    if (result ↦ float) ≡ 1.5 { print 47 }
+    let value result2 ← xs.get(1) coalesce zero2
+    if (result2 ↦ float) ≡ 2.5 { print 48 }
+    let value result3 ← xs.get(2) coalesce nine
+    print result3 ↦ int
+    let value result4 ← xs.get(3) coalesce zero3
+    if (result4 ↦ float) ≡ 2.5 { print 51 }
+    let value result5 ← xs.get(4) coalesce zero4
+    print result5 ↦ int
+    let value result6 ← xs.get(5) coalesce zero5
+    print result6 ↦ int
+    print xs.length()
+}
+"#;
+    run_and_assert(source, &[49, 49, 49, 50, 47, 48, 9, 51, 11, -17, 7]);
+}

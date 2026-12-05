@@ -1445,6 +1445,8 @@ impl AccessCheckState {
 pub(crate) struct ExprHandoffState {
     /// Synthesized type of the last expression before expected-type unification replaced it with `error_type`.
     pub(crate) last_synthesized_type: Option<TypeId>,
+    /// Node that produced the last synthesized type, if the ordinary exit ran.
+    pub(crate) last_synthesized_expr: Option<HirId>,
     /// Receiver already checked by a method-rewrite probe to avoid double-checking.
     pub(crate) twin_probed_receiver: Option<(HirId, TypeId)>,
     /// Conversion arm selected by the innermost checked failable call.

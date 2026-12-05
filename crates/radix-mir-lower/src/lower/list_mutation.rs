@@ -83,10 +83,35 @@ impl FunctionBuilder<'_> {
         ))
     }
 
-    /// Admit lossless numeric, instant and character-to-text widening.
+    /// Admit lossless numeric, instant, character-to-text and scalar-to-value widening.
     fn list_mutation_can_widen(&self, source: TypeId, target: TypeId) -> bool {
         radix_types::is_numeric_assignable(self.types, source, target)
             || radix_types::is_instans_assignable(self.types, source, target)
+            || (matches!(self.normalized_type(target), Type::Primitive(Primitive::Value))
+                && matches!(
+                    self.normalized_type(source),
+                    Type::Primitive(
+                        Primitive::Bool
+                            | Primitive::Int
+                            | Primitive::Signed
+                            | Primitive::Float
+                            | Primitive::String
+                            | Primitive::Ascii
+                    ) | Type::SizedNumeric(
+                        Primitive::Int,
+                        radix_types::NumericWidth::I8
+                            | radix_types::NumericWidth::I16
+                            | radix_types::NumericWidth::I32
+                            | radix_types::NumericWidth::I64
+                            | radix_types::NumericWidth::U8
+                            | radix_types::NumericWidth::U16
+                            | radix_types::NumericWidth::U32
+                    ) | Type::SizedNumeric(
+                        Primitive::Float,
+                        radix_types::NumericWidth::F32 | radix_types::NumericWidth::F64
+                    )
+                )
+                && self.types.is_assignable(source, target))
             || (matches!(self.normalized_type(target), Type::Primitive(Primitive::String))
                 && (matches!(self.normalized_type(source), Type::Primitive(Primitive::Char))
                     || self.types.ascii_payload_widens_to_textus(source)))

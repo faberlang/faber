@@ -1017,6 +1017,7 @@ impl TypeChecker<'_> {
         expr: &mut HirExpression,
         expected: Option<TypeId>,
     ) -> TypeId {
+        self.expr_handoff.last_synthesized_expr = None;
         // Numeric-twin and axis-related probes may have checked this receiver.
         // Checking is not idempotent: an intrinsic call can canonicalize its
         // method symbol, which a second check can reject as a locale mismatch.
@@ -1250,6 +1251,7 @@ impl TypeChecker<'_> {
         // checks overwrite it, and preflight exits above need not update it.
         // The call checker reads it immediately for lifting diagnostics.
         self.expr_handoff.last_synthesized_type = Some(ty);
+        self.expr_handoff.last_synthesized_expr = Some(expr.id);
         let synthesized = ty;
         if matches!(expr.kind, HirExpressionKind::Path(_)) {
             self.none_only_paths.remove(&expr.id);
