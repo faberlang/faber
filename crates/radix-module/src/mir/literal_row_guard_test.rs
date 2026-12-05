@@ -111,3 +111,127 @@ fn a_shape_dependent_guard_does_not_lower_to_a_literal_assert() {
         "a shape-dependent guard is not a literal check"
     );
 }
+
+/// Both row recipes a literal guard can precede keep their plan and their
+/// prelaunch-admitted operands once the guard stops staging the row's epsilon
+/// constant into an earlier group.
+#[test]
+fn a_literal_guard_before_each_row_recipe_keeps_its_plan_and_operands() {
+    let source = r#"
+@ kernel
+@ public
+fn rms<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, mut tensor<f32, [R, C]> o) → void {
+    assert true
+    o ⇇ x.rms_norm(axis 1, 0.00001, g)
+}
+
+@ kernel
+@ public
+fn layer<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, mut tensor<f32, [R, C]> o) → void {
+    assert true
+    o ⇇ x.layer_norm(axis 1, 0.00001, g)
+}
+
+main {
+    mut tensor<f32, [2, 4]> x ← tf32[2, 4] {}
+    mut tensor<f32, [4]> g ← tf32[4] {}
+    mut tensor<f32, [2, 4]> o ← tf32[2, 4] {}
+    rms(x, g, mut o)
+    layer(x, g, mut o)
+    print o[[0, 0]]
+}
+"#;
+    let unit = analyze(source);
+    let lowered =
+        lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default()).expect("device lowering validates");
+    let options =
+        radix_kir_lower::device_program::DeviceProgramBuildOptions { split_recipes: true, ..Default::default() };
+    let (program, semantics, emissions) = radix_kir_lower::device_program::build_device_program_with_emissions(
+        &lowered.validated,
+        &lowered.interner,
+        &lowered.companions,
+        None,
+        radix_kir_lower::device_program::DeviceProgramLifetime::SingleRun,
+        &lowered.device_function_metadata,
+        &options,
+        None,
+    )
+    .expect("the guarded row kernels build");
+    program
+        .validate_with_semantics(&semantics)
+        .expect("the built program validates");
+    assert_eq!(program.kernels.len(), 2, "one kernel per row recipe");
+    for (kernel, emission) in program.kernels.iter().zip(&emissions) {
+        assert!(
+            matches!(
+                kernel.plan,
+                radix_kir_lower::CollectionKernelPlan::RmsNormalization(_)
+                    | radix_kir_lower::CollectionKernelPlan::LayerNormalization(_)
+            ),
+            "{} keeps its row plan: {:?}",
+            kernel.entry,
+            kernel.plan
+        );
+        assert_eq!(
+            literal_assert(&emission.function.blocks[0].statements[0]),
+            Some(true),
+            "{} keeps the device guard the host companion skips",
+            kernel.entry
+        );
+        let prelaunch = lowered
+            .device_function_metadata
+            .get(&kernel.function)
+            .and_then(|metadata| metadata.prelaunch)
+            .and_then(|id| {
+                lowered
+                    .validated
+                    .program()
+                    .functions
+                    .iter()
+                    .find(|function| function.id == id)
+            });
+        assert!(
+            matches!(
+                radix_kir_lower::recipes::row_operands(emission, &kernel.plan),
+                Err(radix_kir_lower::LowerError::NotYet { .. })
+            ),
+            "{} refuses the guard without the companion",
+            kernel.entry
+        );
+        assert!(
+            radix_kir_lower::recipes::row_operands_with_prelaunch(emission, &kernel.plan, prelaunch,).is_ok(),
+            "{} admits the literal guard through its companion",
+            kernel.entry
+        );
+    }
+}
+
+/// The neighbouring shape-dependent guard is still a computation, so it stages
+/// before the row recipe and the unsupported body is refused rather than admitted.
+#[test]
+fn a_shape_dependent_guard_still_stages_before_the_row_recipe() {
+    let unit = analyze(&source("assert C ≽ 1"));
+    let lowered =
+        lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default()).expect("device lowering validates");
+    let kernel = lowered
+        .validated
+        .program()
+        .functions
+        .iter()
+        .find(|function| function.shader_stage == Some(radix_mir::MirKernelShaderStage::Compute))
+        .expect("the guarded kernel is a device function");
+    let error = radix_kir_lower::decompose_kernel_function_split(
+        kernel,
+        lowered.validated.validation(),
+        radix_mir::abi::DEFAULT_STORAGE_BUFFER_LIMIT,
+        false,
+        true,
+    )
+    .expect_err("the shape-dependent guard keeps the row body unsupported");
+    assert!(
+        error
+            .to_string()
+            .contains("TensorRmsNorm has no kernel plan"),
+        "{error}"
+    );
+}
