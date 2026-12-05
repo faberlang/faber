@@ -1181,11 +1181,15 @@ pub(super) fn check_intrinsic_method_call(
     {
         let element = checker.resolve_inferred_type(inner);
         let (_, payload) = checker.types.peel_access_marker(element);
-        // Generic type parameters do not yet name an unordered concrete type.
-        // Optional elements are left to backend ordering or named refusal.
+        // Optional sorting remains a backend decision, but bisect cannot yet
+        // compare optional cells consistently across backends.
+        let optional_bisect = matches!(entry.receiver, IntrinsicReceiver::List)
+            && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Bisect)
+            && matches!(checker.types.get(payload), Type::Option(_));
         if element != checker.error_type
-            && !matches!(checker.types.get(payload), Type::Param(_) | Type::Option(_))
-            && !super::sort_expr::is_sort_orderable(checker, element)
+            && (optional_bisect
+                || (!matches!(checker.types.get(payload), Type::Param(_) | Type::Option(_))
+                    && !super::sort_expr::is_sort_orderable(checker, element)))
         {
             checker.error_id(
                 SemanticErrorKind::TypeMismatch,

@@ -51,6 +51,46 @@ fn bisect_shares_sort_orderability_gate() {
 }
 
 #[test]
+fn bisect_rejects_optional_elements() {
+    for source in [
+        "incipit { sit lista<f64 ∪ nihil> xs ← [1.0, nulla]\n nota xs.biseca(1.0) }",
+        "incipit { sit lista<lista<numerus> ∪ nihil> xs ← [[1], nulla]\n nota xs.biseca([1]) }",
+        "incipit { sit lista<numerus ∪ nihil> xs ← [1, nulla]\n nota xs.biseca(1) }",
+    ] {
+        assert_rejects_with_id_la(source, DiagnosticId::SortSourceUnordered);
+    }
+}
+
+#[test]
+fn bisect_optional_corpus_sources_report_ordering_diagnostic() {
+    for case in [
+        include_str!(
+            "../../../../../corpus/behavior/list-bisect-reject-optional-float-en/main.fab"
+        ),
+        include_str!(
+            "../../../../../corpus/behavior/list-bisect-reject-optional-unordered-en/main.fab"
+        ),
+    ] {
+        let source = case.split_once("+++ faber\n").unwrap().1;
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        let result = crate::test_support::analyze_source_with_config(source, config);
+        let errors: Vec<_> = result
+            .diagnostics
+            .iter()
+            .filter(|d| d.is_error())
+            .map(|d| d.diagnostic_id)
+            .collect();
+        assert_eq!(errors, vec![Some(DiagnosticId::SortSourceUnordered)]);
+    }
+}
+
+#[test]
 fn collection_mutation_error_channel_respects_receiver_bounds() {
     use super::collection_method_is_failable as failable;
     use crate::{IndexId, Primitive, Type, TypeId};
