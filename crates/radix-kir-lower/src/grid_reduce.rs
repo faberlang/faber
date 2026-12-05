@@ -1387,7 +1387,6 @@ pub(crate) fn build_exact_grouped_sum(
     copy_output: bool,
 ) -> Result<Program, LowerError> {
     use crate::scan::{coordinates, group_bucket};
-    use radix_kir::build::expr::{eq, lit_u32};
     let group = spec.group.as_ref().ok_or(LowerError::NotYet {
         recipe: "an exact axis sum without grouping",
     })?;
@@ -1446,19 +1445,14 @@ pub(crate) fn build_exact_grouped_sum(
     };
     kernel.if_then(lt(bucket.clone(), lit_u64(groups)), |kernel| {
         let accumulator = crate::exact_f32_sum::ExactF32Sum::new(kernel);
-        kernel.for_range(
-            lit_u32(0),
-            convert(n.clone(), ScalarType::U32),
-            Size::lit(1),
-            |kernel, step| {
-                let position = convert(step, ScalarType::U64);
-                let coords = coordinates(kernel, &spec.input, rank, &position);
-                let current = group_bucket(kernel, group, &coords);
-                kernel.if_then(eq(current, bucket.clone()), |kernel| {
-                    accumulator.add(kernel, input.load(position));
-                });
-            },
-        );
+        kernel.for_range(lit_u64(0), n.clone(), Size::lit(1), |kernel, step| {
+            let position = step;
+            let coords = coordinates(kernel, &spec.input, rank, &position);
+            let current = group_bucket(kernel, group, &coords);
+            kernel.if_then(eq(current, bucket.clone()), |kernel| {
+                accumulator.add(kernel, input.load(position));
+            });
+        });
         let total = accumulator.total(kernel);
         kernel.store_with(
             destination,

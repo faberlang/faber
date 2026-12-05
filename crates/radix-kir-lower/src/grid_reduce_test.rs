@@ -8,7 +8,10 @@ use super::{
 use radix_kir::build::expr::lit_u32;
 use radix_kir::fold::HalvingTree;
 use radix_kir::ir::StorePolicy;
-use radix_kir::{Determinism, FoldOp, FoldOrder, ScalarType, Size, Target};
+use radix_kir::ir::{Constant, Stmt};
+use radix_kir::{
+    Determinism, Expr, FoldOp, FoldOrder, KernelTier, ScalarType, Size, Target, VarId,
+};
 
 fn spec(op: FoldOp, elem: ScalarType) -> GridReduceSpec {
     GridReduceSpec {
@@ -107,6 +110,81 @@ fn only_a_float_fold_has_a_float_compute_type() {
     // A storage-only or raw-bits element cannot fold.
     assert_eq!(fold_type(ScalarType::F16), None);
     assert_eq!(fold_type(ScalarType::B32), None);
+}
+
+#[test]
+fn an_exact_grouped_sum_iterates_the_wide_source_count() {
+    let mut grouped = spec(FoldOp::Sum, ScalarType::F32);
+    grouped.group = Some(crate::scan::ScanGroup {
+        axes: vec![crate::scan::KeyAxis {
+            min: 0,
+            extent: 2,
+            coords: vec![VarId(crate::scan::KEY_VAR_BASE)],
+            block: Vec::new(),
+            value: Expr::Var(VarId(crate::scan::KEY_VAR_BASE)),
+        }],
+    });
+    // A source count that a 32-bit loop bound cannot hold.
+    let count = (1u64 << 32) + 4;
+    grouped.count = Size::lit(count);
+    let program = super::build_exact_grouped_sum(
+        &grouped,
+        1,
+        &Target::cranelift(),
+        KernelTier::Default,
+        false,
+    )
+    .expect("an oversized exact grouped sum plans");
+    let kernel = program.stages[0].kernel().expect("exact stage");
+    let Stmt::For { from, to, .. } = first_for(&kernel.body).expect("the source loop") else {
+        unreachable!("first_for finds a for loop")
+    };
+    assert!(matches!(
+        from,
+        Expr::Const(Constant::Int {
+            ty: ScalarType::U64,
+            value: 0
+        })
+    ));
+    // The loop bound is the count itself, never its low 32 bits.
+    let Expr::Var(bound_var) = to else {
+        panic!("a bound variable, not {:?}", to)
+    };
+    let bound = kernel.body.iter().find_map(|stmt| match stmt {
+        Stmt::Let { var, value } if var == bound_var => Some(value),
+        _ => None,
+    });
+    assert!(matches!(
+        bound,
+        Some(Expr::Const(Constant::Int {
+            ty: ScalarType::U64,
+            value
+        })) if *value == i128::from(count)
+    ));
+}
+
+fn first_for(block: &[Stmt]) -> Option<&Stmt> {
+    for stmt in block {
+        match stmt {
+            Stmt::For { .. } => return Some(stmt),
+            Stmt::If {
+                then_block,
+                else_block,
+                ..
+            } => {
+                if let Some(found) = first_for(then_block).or_else(|| first_for(else_block)) {
+                    return Some(found);
+                }
+            }
+            Stmt::Loop { body } => {
+                if let Some(found) = first_for(body) {
+                    return Some(found);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 #[test]
