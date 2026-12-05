@@ -894,6 +894,21 @@ fn collect_expr_defs(
                 collect_block_defs(&step.body, registry);
             }
         }
+        // A field map's binder is a definition site recorded on the node.
+        HirExpressionKind::MapFields {
+            source,
+            binder,
+            authored_body,
+            steps,
+            ..
+        } => {
+            registry.insert(*binder);
+            collect_expr_defs(source, registry);
+            collect_block_defs(authored_body, registry);
+            for step in steps {
+                collect_block_defs(&step.body, registry);
+            }
+        }
         // Range-product binders are definition sites, so paths in the body
         // must be able to resolve them even though no local statement declares them.
         HirExpressionKind::ForRange {
@@ -1463,6 +1478,18 @@ pub(crate) fn collect_hir_registry_for_hir<'a>(
                 if let Some(filter) = filter {
                     collect_expr(filter, registry);
                 }
+                collect_block(authored_body, registry);
+                for step in steps {
+                    collect_block(&step.body, registry);
+                }
+            }
+            HirExpressionKind::MapFields {
+                source,
+                authored_body,
+                steps,
+                ..
+            } => {
+                collect_expr(source, registry);
                 collect_block(authored_body, registry);
                 for step in steps {
                     collect_block(&step.body, registry);
@@ -3018,6 +3045,16 @@ pub(crate) fn validate_referential_integrity(
                 return Err(HirArtifactError::MalformedSnapshot {
                     kind: "hir",
                     detail: "concrete field walk (`itera` over a record or class subject) \
+                             is not carried in an analyzed-HIR artifact"
+                        .to_owned(),
+                });
+            }
+            // A concrete field map is unrolled at typecheck into step bodies and
+            // has no MIR lowering yet; keep the walk's refusal stance.
+            HirExpressionKind::MapFields { .. } => {
+                return Err(HirArtifactError::MalformedSnapshot {
+                    kind: "hir",
+                    detail: "concrete field map (`mapa` over a record or class subject) \
                              is not carried in an analyzed-HIR artifact"
                         .to_owned(),
                 });

@@ -667,9 +667,17 @@ impl HirVisitor for PurityChecker<'_> {
             self.readonly_roots.extend(self.declared.keys().copied());
             (roots, aliases)
         });
+        // A pure block may mutate its own locals, but not bindings captured
+        // from outside that block, including through a mutable call argument.
+        if block.discipline.pure {
+            self.closure_depth += 1;
+        }
         self.block_depth += 1;
         walk_block(self, block);
         self.block_depth -= 1;
+        if block.discipline.pure {
+            self.closure_depth -= 1;
+        }
         if let Some((roots, aliases)) = readonly_snapshot {
             self.readonly_roots = roots;
             self.readonly_aliases = aliases;
@@ -678,6 +686,32 @@ impl HirVisitor for PurityChecker<'_> {
     }
 
     fn visit_expr(&mut self, expr: &HirExpression) {
+        // An empty field map has no checked step to carry the implicit pure
+        // discipline. Visit the authored body, with its checked expression
+        // types, as pure without changing syntax the formatter must re-emit.
+        if let HirExpressionKind::MapFields {
+            source,
+            binder,
+            binder_name,
+            authored_body,
+            steps,
+            ..
+        } = &expr.kind
+            && steps.is_empty()
+            && expr.ty.is_some_and(|ty| {
+                matches!(
+                    self.types.get(self.types.peel_access_marker(ty).1),
+                    Type::Struct(_) | Type::Record(_)
+                )
+            })
+        {
+            self.visit_expr(source);
+            self.visit_def(*binder, *binder_name);
+            let mut body = (**authored_body).clone();
+            body.discipline.pure = true;
+            self.visit_block(&body);
+            return;
+        }
         // Compute loop-carried alias provenance before emitting diagnostics.
         if (!self.readonly_roots.is_empty() || (self.in_pure && self.closure_depth > 0))
             && self.loop_analysis_depth == 0

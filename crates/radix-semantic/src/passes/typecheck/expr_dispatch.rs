@@ -365,6 +365,23 @@ impl TypeChecker<'_> {
                 }
                 self.vacuum_type()
             }
+            HirExpressionKind::MapFields {
+                source,
+                binder,
+                binder_name,
+                conversion,
+                authored_body,
+                steps,
+            } => super::map_fields::check_map_fields_expr(
+                self,
+                source,
+                *binder,
+                *binder_name,
+                *conversion,
+                authored_body,
+                steps,
+                expr.span,
+            ),
             HirExpressionKind::Reduction {
                 op,
                 source,

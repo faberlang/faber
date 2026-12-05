@@ -8295,3 +8295,8 @@ help = "les flèches sont `←` et `→`, la négation est `{non}`, une union es
 [diagnostics.E1852]
 message = "cette déclaration n'est pas de la syntaxe Faber"
 help = "écrivez le type avant le nom (`{sit} int x ← 5`) et déclarez les fonctions avec `{functio} add(int a, int b) → int`"
+
+[diagnostics.E1853]
+message = "le corps d'une carte de champs doit renvoyer le propre type du champ ({field})"
+help = "renvoie une valeur du type du champ"
+

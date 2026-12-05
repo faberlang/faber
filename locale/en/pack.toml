@@ -8455,3 +8455,8 @@ help = "arrows are `←` and `→`, negation is `{non}`, and a union is `∪`; `
 [diagnostics.E1852]
 message = "this declaration is not Faber syntax"
 help = "write the type before the name (`{sit} int x ← 5`) and declare functions with `{functio} add(int a, int b) → int`"
+
+[diagnostics.E1853]
+message = "field map body must return the field's own type ({field})"
+help = "return a value of the field's type"
+

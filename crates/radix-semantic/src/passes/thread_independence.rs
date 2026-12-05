@@ -2233,6 +2233,11 @@ impl HirVisitor for BodyProof<'_> {
             HirExpressionKind::ForLockstep { .. } | HirExpressionKind::ForFields { .. } => {
                 self.decline(expr.span, "unproved_loop_form");
             }
+            // A field map has no bounds to prove, but its per-field bodies are
+            // not yet a lowered form; stay declined until they are.
+            HirExpressionKind::MapFields { .. } => {
+                self.decline(expr.span, "unproved_loop_form");
+            }
             HirExpressionKind::CallDefault { body, default, .. } => {
                 self.failable_intrinsic_handler_depth += 1;
                 self.visit_block(body);

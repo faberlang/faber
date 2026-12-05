@@ -222,7 +222,7 @@ pub(super) fn check_field_walk(
 /// Class fields come from the declaration in source order with static fields
 /// skipped; record fields are sorted by spelling. Both orders exist for
 /// determinism only and are not promised to a program.
-fn field_slots(
+pub(super) fn field_slots(
     checker: &mut TypeChecker<'_>,
     dispatch_ty: TypeId,
     span: Span,
@@ -272,7 +272,7 @@ impl TypeChecker<'_> {
 /// those arms are not checked against `field_ty`. If no arm (and no catchall)
 /// survives, `itera_campi_field_unmatched` is emitted and the `discerne` is
 /// replaced with an empty block so `SEM040` does not fire on top of it.
-fn prune_field_walk_matches(
+pub(super) fn prune_field_walk_matches(
     checker: &mut TypeChecker<'_>,
     field_name: Symbol,
     field_ty: TypeId,
@@ -569,6 +569,7 @@ impl HirVisitorMut for DefRewriter<'_> {
                 self.def(name_binding);
                 self.def(value_binding);
             }
+            HirExpressionKind::MapFields { binder, .. } => self.def(binder),
             HirExpressionKind::Reduction {
                 coordinates,
                 walk_coordinates,

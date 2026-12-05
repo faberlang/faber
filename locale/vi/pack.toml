@@ -8330,3 +8330,8 @@ help = "mũi tên là `←` và `→`, phủ định là `{non}`, hợp là `∪
 [diagnostics.E1852]
 message = "khai báo này không phải cú pháp Faber"
 help = "viết kiểu trước tên (`{sit} int x ← 5`) và khai báo hàm bằng `{functio} add(int a, int b) → int`"
+
+[diagnostics.E1853]
+message = "thân của bản đồ trường phải trả về chính kiểu của trường ({field})"
+help = "trả về một giá trị có kiểu của trường"
+

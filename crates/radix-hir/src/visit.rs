@@ -590,6 +590,21 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
                 visitor.visit_block(&step.body);
             }
         }
+        HirExpressionKind::MapFields {
+            source,
+            binder,
+            binder_name,
+            conversion: _,
+            authored_body,
+            steps,
+        } => {
+            visitor.visit_expr(source);
+            visitor.visit_def(*binder, *binder_name);
+            visitor.visit_block(authored_body);
+            for step in steps {
+                visitor.visit_block(&step.body);
+            }
+        }
         HirExpressionKind::ForRange {
             ranges,
             bindings,
@@ -1452,6 +1467,21 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
             if let Some(filter) = filter {
                 visitor.visit_expr_mut(filter);
             }
+            visitor.visit_block_mut(authored_body);
+            for step in steps {
+                visitor.visit_block_mut(&mut step.body);
+            }
+        }
+        HirExpressionKind::MapFields {
+            source,
+            binder,
+            binder_name,
+            conversion: _,
+            authored_body,
+            steps,
+        } => {
+            visitor.visit_expr_mut(source);
+            visitor.visit_def(*binder, *binder_name);
             visitor.visit_block_mut(authored_body);
             for step in steps {
                 visitor.visit_block_mut(&mut step.body);

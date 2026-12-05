@@ -2032,6 +2032,7 @@ define_diagnostic_registry! {
     (AwaitRequiresStatementBoundary, "E1850", Error),
     (AsciiOperatorRetired, "E1851", Error),
     (ForeignDeclarationHabit, "E1852", Error),
+    (MapFieldsReturnTypeMismatch, "E1853", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

@@ -167,6 +167,7 @@ pub trait HirExpressionLoweringVisitor {
             HirExpressionKind::ForFields { source, name_binding, value_binding, steps, .. } => {
                 self.visit_itera_campi_expr(source, *name_binding, *value_binding, steps, expr)
             }
+            kind @ HirExpressionKind::MapFields { .. } => self.visit_unsupported_expr(kind, expr),
             HirExpressionKind::Reduction {
                 op,
                 source,

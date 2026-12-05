@@ -789,6 +789,20 @@ impl Builder {
                 fragment.normal = vec![node];
                 Ok(fragment)
             }
+            // A concrete field map runs one checked step body per field after
+            // the source is evaluated, with the same authored-body exclusion.
+            HirExpressionKind::MapFields { source, steps, .. } => {
+                let operands = [Some(&**source)];
+                let mut fragment = self.build_operand_chain(&operands)?;
+                for step in steps {
+                    self.add_block_component(&step.body)?;
+                }
+                let node = self.leaf_node(expression);
+                self.connect_normals(&fragment, node, CfgEdgeKind::Next);
+                fragment.entry.get_or_insert(node);
+                fragment.normal = vec![node];
+                Ok(fragment)
+            }
             // The fallback treats the expression itself as one value-evaluation site;
             // control flow recognized in its value children is built separately below.
             // Inner uses without their own nodes key to the ambient location. A closure or
@@ -1560,6 +1574,7 @@ fn is_control_expression(expression: &HirExpression) -> bool {
             | HirExpressionKind::For { .. }
             | HirExpressionKind::ForLockstep { .. }
             | HirExpressionKind::ForFields { .. }
+            | HirExpressionKind::MapFields { .. }
             | HirExpressionKind::ForRange { .. }
             | HirExpressionKind::Match { .. }
             | HirExpressionKind::PolicyDispatch { .. }

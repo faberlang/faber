@@ -8330,3 +8330,8 @@ help = "箭頭是 `←` 和 `→`，否定是 `{non}`，聯集是 `∪`；`|…|
 [diagnostics.E1852]
 message = "此宣告不是 Faber 語法"
 help = "先寫型別再寫名稱（`{sit} int x ← 5`），函式寫作 `{functio} add(int a, int b) → int`"
+
+[diagnostics.E1853]
+message = "欄位映射的主體必須回傳該欄位自身的型別 ({field})"
+help = "回傳一個與欄位型別相同的值"
+

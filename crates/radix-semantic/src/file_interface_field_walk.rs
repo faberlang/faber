@@ -183,6 +183,9 @@ fn collect_bound_defs(function: &HirFunction) -> FxHashSet<DefId> {
                     self.defs.insert(*name_binding);
                     self.defs.insert(*value_binding);
                 }
+                HirExpressionKind::MapFields { binder, .. } => {
+                    self.defs.insert(*binder);
+                }
                 HirExpressionKind::Reduction {
                     coordinates,
                     walk_coordinates,
@@ -630,6 +633,14 @@ fn rewrite_template(
                 } => {
                     self.try_text(name_binding_name);
                     self.try_text(value_binding_name);
+                    for step in steps {
+                        self.try_text(&mut step.name);
+                    }
+                }
+                HirExpressionKind::MapFields {
+                    binder_name, steps, ..
+                } => {
+                    self.try_text(binder_name);
                     for step in steps {
                         self.try_text(&mut step.name);
                     }

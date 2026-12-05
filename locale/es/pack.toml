@@ -8295,3 +8295,8 @@ help = "las flechas son `←` y `→`, la negación es `{non}` y la unión es `�
 [diagnostics.E1852]
 message = "esta declaración no es sintaxis de Faber"
 help = "escribe el tipo antes del nombre (`{sit} int x ← 5`) y declara funciones con `{functio} add(int a, int b) → int`"
+
+[diagnostics.E1853]
+message = "el cuerpo de un mapa de campos debe devolver el propio tipo del campo ({field})"
+help = "devuelve un valor del tipo del campo"
+

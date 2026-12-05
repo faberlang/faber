@@ -275,48 +275,67 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
         ExprKind::CarriedReduce(reduction) => lower_carried_reducta(lowerer, reduction, span),
         ExprKind::Scan(scan_expr) => lower_scan(lowerer, scan_expr, id),
         ExprKind::Map(map) => {
-            // Reject unsupported head shapes before the staged lowering refusal.
-            // No map reaches typechecking until field-map lowering is implemented.
-            let diagnostic = if map.sources.len() != 1 {
-                radix_diagnostics::DiagnosticId::MapFieldsMultipleSources
+            // Refuse unsupported head shapes before the staged lowering refusal.
+            // Field-map lowering handles exactly one source, no coordinate
+            // clause, no result-type conversion, and one value binder; every
+            // other head shape keeps its named staged refusal.
+            let head_refusal = if map.sources.len() != 1 {
+                Some(radix_diagnostics::DiagnosticId::MapFieldsMultipleSources)
             } else if map.apud.is_some() {
-                radix_diagnostics::DiagnosticId::MapFieldsCoordinatesUnsupported
+                Some(radix_diagnostics::DiagnosticId::MapFieldsCoordinatesUnsupported)
             } else if map.conversion.is_some() {
-                radix_diagnostics::DiagnosticId::MapFieldsConversionUnsupported
+                Some(radix_diagnostics::DiagnosticId::MapFieldsConversionUnsupported)
             } else if map.binders.len() != 1 {
-                radix_diagnostics::DiagnosticId::MapFieldsRequiresSingleBinder
+                Some(radix_diagnostics::DiagnosticId::MapFieldsRequiresSingleBinder)
             } else {
-                // Even while field-map lowering is staged, validate the term's
-                // control-flow boundary. In particular, `stop` must not escape
-                // into an enclosing carried reduction.
-                lowerer.push_scope();
-                let binder = lowerer.next_def_id();
-                lowerer.bind_local(map.binders[0].name, binder);
-                lowerer.body_frames.push(super::BodyFrame::TermBody);
-                let before = lowerer.errors.len();
-                let _body = lowerer.lower_block(&map.body);
-                lowerer.body_frames.pop();
-                lowerer.pop_scope();
-                if lowerer.errors[before..].iter().any(|error| {
-                    error.diagnostic_id
-                        == Some(radix_diagnostics::DiagnosticId::ReductionStopInClosure)
-                }) {
-                    return HirExpression {
-                        id,
-                        kind: HirExpressionKind::Error,
-                        ty: None,
-                        span,
-                    };
-                }
-                radix_diagnostics::DiagnosticId::MapFieldsLoweringNotYet
+                None
             };
-            lowerer.push_error(
-                diagnostic,
-                SemanticErrorKind::PraefixumInvalid,
-                Vec::new(),
-                expr.span,
-            );
-            HirExpressionKind::Error
+            if let Some(diagnostic) = head_refusal {
+                lowerer.push_error(
+                    diagnostic,
+                    SemanticErrorKind::PraefixumInvalid,
+                    Vec::new(),
+                    expr.span,
+                );
+                return HirExpression {
+                    id,
+                    kind: HirExpressionKind::Error,
+                    ty: None,
+                    span,
+                };
+            }
+            // A supported single-source map lowers to `MapFields` with empty
+            // steps; typecheck unrolls one checked step per field. The source
+            // lowers outside the binder scope, so it may not reference the
+            // binder. The term body keeps its control-flow boundary: `stop`
+            // must not escape into an enclosing carried reduction.
+            let source = Box::new(lower_expr(lowerer, &map.sources[0]));
+            lowerer.push_scope();
+            let binder = lowerer.next_def_id();
+            lowerer.bind_local(map.binders[0].name, binder);
+            lowerer.body_frames.push(super::BodyFrame::TermBody);
+            let before = lowerer.errors.len();
+            let body = lowerer.lower_block(&map.body);
+            lowerer.body_frames.pop();
+            lowerer.pop_scope();
+            if lowerer.errors[before..].iter().any(|error| {
+                error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ReductionStopInClosure)
+            }) {
+                return HirExpression {
+                    id,
+                    kind: HirExpressionKind::Error,
+                    ty: None,
+                    span,
+                };
+            }
+            HirExpressionKind::MapFields {
+                source,
+                binder,
+                binder_name: map.binders[0].name,
+                conversion: None,
+                authored_body: Box::new(body),
+                steps: Vec::new(),
+            }
         }
         ExprKind::Sort(sort) => lower_sort(lowerer, sort),
         // `⇇` copy-into lowers to the typed HIR node; typecheck owns the

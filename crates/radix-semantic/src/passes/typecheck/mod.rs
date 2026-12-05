@@ -275,6 +275,8 @@ mod lockstep_shape_test;
 pub mod lookup;
 /// Local refusals of shape/order-changing methods on actively iterated collection bindings.
 mod loop_shape;
+/// Concrete field map (`mapa ex` over a record or genus) unrolling.
+mod map_fields;
 /// Owner- and package-sensitive member visibility for reads, writes, and calls.
 mod member_privacy;
 /// Scalar numeric method normalization and canonical method names for presentation consumers.
@@ -2001,6 +2003,10 @@ mod for_indexed_test;
 #[cfg(test)]
 #[path = "for_fields_test.rs"]
 mod itera_campi_test;
+
+#[cfg(test)]
+#[path = "map_fields_test.rs"]
+mod map_fields_test;
 
 #[cfg(test)]
 #[path = "hashable_key_test.rs"]

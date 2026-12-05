@@ -8295,3 +8295,8 @@ help = "Pfeile sind `←` und `→`, Negation ist `{non}`, eine Union ist `∪`;
 [diagnostics.E1852]
 message = "diese Deklaration ist keine Faber-Syntax"
 help = "schreibe den Typ vor den Namen (`{sit} int x ← 5`) und deklariere Funktionen mit `{functio} add(int a, int b) → int`"
+
+[diagnostics.E1853]
+message = "der Rumpf einer Feldabbildung muss den eigenen Typ des Felds zurückgeben ({field})"
+help = "gib einen Wert vom Typ des Felds zurück"
+

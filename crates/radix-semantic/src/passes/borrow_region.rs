@@ -1450,6 +1450,7 @@ fn is_branching_expr(kind: &HirExpressionKind) -> bool {
             | HirExpressionKind::Trap(..)
             | HirExpressionKind::CallDefault { .. }
             | HirExpressionKind::ForFields { .. }
+            | HirExpressionKind::MapFields { .. }
     )
 }
 

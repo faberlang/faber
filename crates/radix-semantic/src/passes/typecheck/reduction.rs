@@ -1972,6 +1972,8 @@ struct ReductionBodyState {
     redde_count: usize,
     /// Visited ordinary `redde` statements with a value; must equal one along with the total.
     valued_redde: usize,
+    map_term: bool,
+    loop_depth: usize,
 }
 
 /// Structural exit checks for a source-shaped carried walk. Kept separate from
@@ -2167,6 +2169,25 @@ pub(super) fn check_reducta_body_laws(
     binding: (DefId, Symbol),
     body: &HirBlock,
 ) {
+    check_term_body_laws(checker, coordinates, binding, body, false);
+}
+
+/// Apply the shared term return and control laws to a pure field map.
+pub(super) fn check_map_body_laws(
+    checker: &mut TypeChecker<'_>,
+    binding: (DefId, Symbol),
+    body: &HirBlock,
+) {
+    check_term_body_laws(checker, &[], binding, body, true);
+}
+
+fn check_term_body_laws(
+    checker: &mut TypeChecker<'_>,
+    coordinates: &[(DefId, Symbol)],
+    binding: (DefId, Symbol),
+    body: &HirBlock,
+    map_term: bool,
+) {
     let mut state = ReductionBodyState {
         own_ids: coordinates
             .iter()
@@ -2175,6 +2196,8 @@ pub(super) fn check_reducta_body_laws(
             .collect(),
         redde_count: 0,
         valued_redde: 0,
+        map_term,
+        loop_depth: 0,
     };
     state.walk_block(checker, body);
     if state.redde_count != 1 || state.valued_redde != 1 {
@@ -2187,6 +2210,89 @@ pub(super) fn check_reducta_body_laws(
 }
 
 impl ReductionBodyState {
+    // A carried reduction owns its leaf body and its exits. Its heads remain
+    // in the enclosing term, so inspect every source and guard, including
+    // nested comma-head clauses, without counting the carried body's returns.
+    fn walk_carried_head(
+        &mut self,
+        checker: &mut TypeChecker<'_>,
+        expr: &HirExpression,
+        levels: usize,
+    ) {
+        let body = match &expr.kind {
+            HirExpressionKind::For {
+                iter,
+                guard,
+                filter,
+                body,
+                ..
+            } => {
+                self.walk_expr(checker, iter);
+                if let Some(guard) = guard {
+                    self.walk_expr(checker, &guard.cond);
+                }
+                if let Some(filter) = filter {
+                    self.walk_expr(checker, filter);
+                }
+                body
+            }
+            HirExpressionKind::ForLockstep {
+                sources,
+                guard,
+                filter,
+                body,
+                ..
+            } => {
+                for source in sources {
+                    self.walk_expr(checker, source);
+                }
+                if let Some(guard) = guard {
+                    self.walk_expr(checker, &guard.cond);
+                }
+                if let Some(filter) = filter {
+                    self.walk_expr(checker, filter);
+                }
+                body
+            }
+            HirExpressionKind::ForRange { ranges, body, .. } => {
+                for range in ranges {
+                    self.walk_expr(checker, range);
+                }
+                body
+            }
+            HirExpressionKind::ForFields {
+                source,
+                authored_body,
+                ..
+            } => {
+                self.walk_expr(checker, source);
+                authored_body
+            }
+            _ => {
+                self.walk_expr(checker, expr);
+                return;
+            }
+        };
+        if levels > 1 {
+            for stmt in &body.statements {
+                if let HirStatementKind::Expr(inner) = &stmt.kind {
+                    self.walk_carried_head(checker, inner, levels - 1);
+                } else {
+                    self.walk_stmt(checker, stmt);
+                }
+            }
+            if let Some(inner) = &body.expr {
+                self.walk_carried_head(checker, inner, levels - 1);
+            }
+        }
+    }
+
+    fn walk_loop_block(&mut self, checker: &mut TypeChecker<'_>, block: &HirBlock) {
+        self.loop_depth += 1;
+        self.walk_block(checker, block);
+        self.loop_depth -= 1;
+    }
+
     /// Walk a block's statements and trailing expression.
     fn walk_block(&mut self, checker: &mut TypeChecker<'_>, block: &HirBlock) {
         for stmt in &block.statements {
@@ -2224,6 +2330,7 @@ impl ReductionBodyState {
             HirStatementKind::ReduceNext(value) => self.walk_expr(checker, value),
             HirStatementKind::ReduceStop | HirStatementKind::UnsupportedReduceStop => {}
             HirStatementKind::Expr(expr) => self.walk_expr(checker, expr),
+            HirStatementKind::Break if self.map_term && self.loop_depth > 0 => {}
             HirStatementKind::Break => checker.error_id(
                 SemanticErrorKind::TypeMismatch,
                 radix_diagnostics::DiagnosticId::ReductionBodyForbidsBreak,
@@ -2243,9 +2350,8 @@ impl ReductionBodyState {
     /// Classify effects and callees in the fragment-compatible subset without re-typing HIR.
     ///
     /// Pure leaves do nothing. Rejected constructs generally retain child traversal to collect
-    /// independent diagnostics; nested reduction/scan/sort nodes are the deliberate exception.
-    /// Their ordinary checks own child traversal, so this outer walk only refuses the nested
-    /// operation itself.
+    /// independent diagnostics. Nested reductions own their bodies; maps inspect their
+    /// heads while ordinary reduction terms refuse nesting. Scans and sorts are refused.
     fn walk_expr(&mut self, checker: &mut TypeChecker<'_>, expr: &HirExpression) {
         match &expr.kind {
             HirExpressionKind::Path(_)
@@ -2301,7 +2407,9 @@ impl ReductionBodyState {
                             match element {
                                 HirArrayElement::Expr(inner) => self.walk_expr(checker, inner),
                                 HirArrayElement::Spread(inner) => {
-                                    effect(checker, inner.span, "host_allocation");
+                                    if !self.map_term {
+                                        effect(checker, inner.span, "host_allocation");
+                                    }
                                     self.walk_expr(checker, inner);
                                 }
                                 HirArrayElement::Infer(_) => {}
@@ -2318,9 +2426,8 @@ impl ReductionBodyState {
             HirExpressionKind::Marked { expr: inner, .. } | HirExpressionKind::Comptime(inner) => {
                 self.walk_expr(checker, inner);
             }
-            HirExpressionKind::Block(block) | HirExpressionKind::Loop(block) => {
-                self.walk_block(checker, block);
-            }
+            HirExpressionKind::Block(block) => self.walk_block(checker, block),
+            HirExpressionKind::Loop(block) => self.walk_loop_block(checker, block),
             HirExpressionKind::If {
                 cond,
                 then_block,
@@ -2354,7 +2461,7 @@ impl ReductionBodyState {
             HirExpressionKind::PolicyTest { .. } => {}
             HirExpressionKind::While(cond, block) => {
                 self.walk_expr(checker, cond);
-                self.walk_block(checker, block);
+                self.walk_loop_block(checker, block);
             }
             HirExpressionKind::For {
                 iter: source,
@@ -2370,7 +2477,7 @@ impl ReductionBodyState {
                 if let Some(filter) = filter {
                     self.walk_expr(checker, filter);
                 }
-                self.walk_block(checker, block);
+                self.walk_loop_block(checker, block);
             }
             HirExpressionKind::ForLockstep {
                 sources,
@@ -2388,7 +2495,7 @@ impl ReductionBodyState {
                 if let Some(filter) = filter {
                     self.walk_expr(checker, filter);
                 }
-                self.walk_block(checker, body);
+                self.walk_loop_block(checker, body);
             }
             HirExpressionKind::ForFields {
                 source,
@@ -2397,20 +2504,63 @@ impl ReductionBodyState {
                 ..
             } => {
                 self.walk_expr(checker, source);
-                self.walk_block(checker, authored_body);
+                self.walk_loop_block(checker, authored_body);
                 for step in steps {
-                    self.walk_block(checker, &step.body);
+                    self.walk_loop_block(checker, &step.body);
                 }
+            }
+            // A nested field map owns per-field term bodies: its `redde`
+            // statements are that map's field values, so an enclosing term body
+            // refuses the nested map itself instead of counting its returns.
+            HirExpressionKind::MapFields { source, .. } => {
+                effect(checker, expr.span, "unapproved_effect");
+                self.walk_expr(checker, source);
             }
             HirExpressionKind::ForRange { ranges, body, .. } => {
                 for range in ranges {
                     self.walk_expr(checker, range);
                 }
-                self.walk_block(checker, body);
+                self.walk_loop_block(checker, body);
             }
-            // No reduction, carried fold, scan or sort is admitted in a term body: a
-            // nested reduction stays refused here (ruling 2026-11-29 on nested body
-            // reductions), and the unruled constructs keep the same refusal.
+            // A nested reduction owns its returns and stops; its own checker
+            // enforces its term laws, while map purity visits its whole tree.
+            // Reduction terms still refuse nesting, as do scans and sorts.
+            HirExpressionKind::Reduction {
+                source,
+                lockstep,
+                group,
+                filter,
+                identity,
+                prelude,
+                ..
+            } if self.map_term => {
+                for stmt in prelude {
+                    self.walk_stmt(checker, stmt);
+                }
+                self.walk_expr(checker, source);
+                for extra in lockstep {
+                    self.walk_expr(checker, &extra.source);
+                }
+                if let Some(group) = group {
+                    self.walk_expr(checker, group);
+                }
+                if let Some(filter) = filter {
+                    self.walk_expr(checker, filter);
+                }
+                if let Some(identity) = identity {
+                    self.walk_expr(checker, identity);
+                }
+            }
+            HirExpressionKind::CarriedReduction { init, walk, .. } if self.map_term => {
+                self.walk_expr(checker, init);
+                self.walk_carried_head(checker, walk, 1);
+            }
+            HirExpressionKind::CarriedReduce {
+                init, nest, levels, ..
+            } if self.map_term => {
+                self.walk_expr(checker, init);
+                self.walk_carried_head(checker, nest, *levels);
+            }
             HirExpressionKind::Reduction { .. }
             | HirExpressionKind::CarriedReduction { .. }
             | HirExpressionKind::CarriedReduce { .. }
@@ -2451,7 +2601,9 @@ impl ReductionBodyState {
                 }
             }
             HirExpressionKind::Array(elements) => {
-                effect(checker, expr.span, "host_allocation");
+                if !self.map_term {
+                    effect(checker, expr.span, "host_allocation");
+                }
                 for element in elements {
                     match element {
                         HirArrayElement::Expr(inner) | HirArrayElement::Spread(inner) => {
@@ -2645,9 +2797,12 @@ impl ReductionBodyState {
         span: Span,
     ) {
         match &callee.kind {
-            HirExpressionKind::Path(def_id) => Self::classify_callee(checker, *def_id, span),
+            HirExpressionKind::Path(def_id) if !self.map_term => {
+                Self::classify_callee(checker, *def_id, span)
+            }
+            HirExpressionKind::Path(_) => {}
             other => {
-                if !matches!(other, HirExpressionKind::Error) {
+                if !self.map_term && !matches!(other, HirExpressionKind::Error) {
                     effect(checker, span, "dynamic_function");
                 }
                 self.walk_expr(checker, callee);
@@ -2670,7 +2825,10 @@ impl ReductionBodyState {
         args: &[HirCallArg],
         span: Span,
     ) {
-        if is_kernel_method(checker, receiver, method) {
+        if self.map_term {
+            // Purity analysis classifies host callables for maps; the device
+            // reduction whitelist does not apply to a host field map.
+        } else if is_kernel_method(checker, receiver, method) {
             // A kernel the thread pass inlines into its caller is a term
             // function here; other kernels diagnose as entry callees.
             if !is_inlinable_method(checker, receiver, method) {

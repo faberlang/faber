@@ -8330,3 +8330,8 @@ help = "箭头是 `←` 和 `→`，否定是 `{non}`，联合是 `∪`；`|…|
 [diagnostics.E1852]
 message = "此声明不是 Faber 语法"
 help = "先写类型再写名称（`{sit} int x ← 5`），函数写作 `{functio} add(int a, int b) → int`"
+
+[diagnostics.E1853]
+message = "字段映射的主体必须返回该字段自身的类型 ({field})"
+help = "返回一个与字段类型相同的值"
+

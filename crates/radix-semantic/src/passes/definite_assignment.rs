@@ -849,6 +849,21 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                     self.visit_block(&step.body);
                 }
             }
+            // The map binder is written by the map head for every step; the
+            // authored body stays re-emission data only, exactly as for a walk.
+            HirExpressionKind::MapFields {
+                source,
+                binder,
+                steps,
+                ..
+            } => {
+                self.visit_expr(source);
+                self.track_binding(*binder);
+                self.mark_assigned(*binder);
+                for step in steps {
+                    self.visit_block(&step.body);
+                }
+            }
             HirExpressionKind::ForRange {
                 ranges,
                 bindings,

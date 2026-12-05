@@ -221,6 +221,10 @@ pub(super) fn classify_static_expr(expr: &HirExpression) -> StaticExprAction<'_>
             StaticExprAction::Allocating,
         ),
         HirExpressionKind::Route { .. } => StaticExprAction::AllocatingFamily("route"),
+        // A field map builds a new record, so its result allocates.
+        HirExpressionKind::MapFields { .. } => expr
+            .ty
+            .map_or(StaticExprAction::None, StaticExprAction::Allocating),
         // Closures are handled before `classify_static_expr`; remaining variants are
         // non-allocating reads, non-copy markers, control flow, or checked via nested exprs.
         HirExpressionKind::Marked {

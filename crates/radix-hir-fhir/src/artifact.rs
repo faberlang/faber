@@ -975,8 +975,9 @@ pub struct FunctionProvenanceTableWire {
 /// to expression `HirId`s, the unpromoted-payload flag on `HirAnnotation`,
 /// and `ResolvedGenericCall::call_id` identifying the checked call expression
 /// beside `call_span`, presentation-independent discard initializer identities,
-/// the pure-static eligibility proof, and yield-await and arrow-await presentation marks.
-pub const SCHEMA_VERSION: u32 = 140;
+/// the pure-static eligibility proof, yield-await and arrow-await presentation marks,
+/// and the `MapFields` expression kind.
+pub const SCHEMA_VERSION: u32 = 141;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

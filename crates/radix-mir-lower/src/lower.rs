@@ -4054,6 +4054,9 @@ fn unsupported_expr_kind_name(kind: &HirExpressionKind) -> &'static str {
         HirExpressionKind::ForFields { .. } => {
             "field-walk itera before concrete-field MIR lowering"
         }
+        HirExpressionKind::MapFields { .. } => {
+            "field mapa before concrete-field MIR lowering"
+        }
         HirExpressionKind::Reduction { .. } => "reducta_not_lowered",
         HirExpressionKind::CarriedReduction { .. } => "carried_reduction_source_shape_not_lowered",
         HirExpressionKind::CarriedReduce { .. } => "reducta_carry_not_lowered",

@@ -2506,6 +2506,35 @@ pub enum HirExpressionKind {
         steps: Vec<HirFieldStep>,
     },
 
+    /// Concrete field map `mapa ex <source> sit <binder> { <body> }`.
+    ///
+    /// Typecheck unrolls the map over one source whose type is a structural
+    /// record or a nominal `genus` (class), producing one [`HirFieldStep`]
+    /// per immediate instance field. Static (`fixum`) fields are excluded.
+    /// The binder receives each field's value at that field's own concrete
+    /// type, and with no `→` conversion every field keeps its type, so the
+    /// map's result type is the source's type. `authored_body` is the source
+    /// body before unrolling; `steps` holds the checked per-field clones,
+    /// each marked pure. `conversion` preserves an authored `→ <type>` head
+    /// for re-emission; it is refused until field-map conversion lowering
+    /// lands.
+    MapFields {
+        /// Source expression whose record or genus fields are mapped.
+        source: Box<HirExpression>,
+        /// Element binder receiving each field's value at its own type.
+        binder: DefId,
+        /// Source spelling of the value binder.
+        binder_name: Symbol,
+        /// Authored `→ <type>` result conversion, when written.
+        #[serde(default)]
+        conversion: Option<TypeId>,
+        /// Authored body, before per-field unrolling.
+        authored_body: Box<HirBlock>,
+        /// One checked body clone per immediate instance field.
+        #[serde(default)]
+        steps: Vec<HirFieldStep>,
+    },
+
     /// Cartesian `itera ab` range-product walk over N >= 2 declared domains.
     ///
     /// N == 1 lowers through [`HirExpressionKind::For`] unchanged. The

@@ -297,6 +297,7 @@ pub fn encode_hir_expression(v: &HirExpression, i: &Interner) -> Result<Sexp, Hi
         | K::OptionalChain(..)
         | K::NonNull(..)
         | K::ForFields { .. }
+        | K::MapFields { .. }
         | K::Marked { .. }
         | K::ConversionAssign { .. }
         | K::Ascribe { .. }
