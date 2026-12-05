@@ -1526,3 +1526,27 @@ fn empty_implied_range_mismatch_is_rejected_through_pipeline() {
         );
     }
 }
+
+#[test]
+fn carried_range_lockstep_reference_cases_lower_through_pipeline() {
+    for (case, locale) in [
+        (
+            include_str!(
+                "../../../../corpus/reference/concept/reducta-carry-range-lockstep-en/reducta-carry-range-lockstep-en.fab"
+            ),
+            "en",
+        ),
+        (
+            include_str!(
+                "../../../../corpus/reference/concept/reducta-carry-range-lockstep-la/reducta-carry-range-lockstep-la.fab"
+            ),
+            "la",
+        ),
+    ] {
+        let body = case
+            .split_once("+++ faber\n")
+            .expect("Faber source section")
+            .1;
+        lower_case(body, locale);
+    }
+}

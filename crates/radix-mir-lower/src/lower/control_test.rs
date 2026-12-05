@@ -5639,3 +5639,6 @@ fn joined_range_reduction_refuses_unhandled_clauses_before_source() {
 
 #[path = "joined_range_length_test.rs"]
 mod joined_range_length_test;
+
+#[path = "control/reduction_lockstep_test.rs"]
+mod reduction_lockstep_test;
