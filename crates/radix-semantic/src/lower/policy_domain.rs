@@ -53,6 +53,20 @@ pub(crate) fn canonical_builtin_policy_word(
     }
 }
 
+/// True when `word` is a sort direction or bisect bound key written in another
+/// locale than `locale_pack`: the pack does not recognize the spelling, but the
+/// spelling is a canonical Latin key. Such a key is internally identical to one
+/// produced by canonicalizing a valid localized declaration, so only the site
+/// that still holds the authored spelling and its pack can seal it.
+pub(crate) fn is_foreign_direction_spelling(
+    word: &str,
+    locale_pack: Option<&crate::locale::LocalePack>,
+) -> bool {
+    locale_pack.is_some()
+        && canonical_direction_policy_word(word, locale_pack).is_none()
+        && is_canonical_direction_key(word)
+}
+
 /// True when `word` is a canonical sort direction or bisect bound key.
 pub(crate) fn is_canonical_direction_key(word: &str) -> bool {
     matches!(

@@ -219,17 +219,24 @@ impl Lowerer<'_> {
                 for error in domain_errors {
                     self.push_semantic_error(error);
                 }
+                // A list domain carries authored spellings here, while a named
+                // domain carries enum variant identities; only the former can be
+                // a foreign-locale spelling of a sort direction or bisect bound.
+                let authored = param.domain.as_ref().and_then(|written| match written {
+                    radix_syntax::TypeParamDomain::Named(_) => None,
+                    radix_syntax::TypeParamDomain::Members(spellings) => Some(spellings.as_slice()),
+                });
                 let domain = param.domain.as_ref().and_then(|written| {
                     resolved_domain.as_ref().map(|domain| {
                         let members = domain
                             .members
                             .iter()
-                            .map(|member| {
-                                super::policy_domain::canonicalize_direction_symbol(
-                                    *member,
-                                    self.interner,
-                                    self.locale_pack,
-                                )
+                            .enumerate()
+                            .map(|(index, member)| {
+                                let span = authored
+                                    .and_then(|spellings| spellings.get(index))
+                                    .map_or(param.span, |spelling| spelling.span);
+                                self.lower_policy_domain_member(*member, authored.is_some(), span)
                             })
                             .collect::<Vec<_>>();
                         match written {
@@ -303,6 +310,33 @@ impl Lowerer<'_> {
                 }
             })
             .collect()
+    }
+
+    /// Canonicalize one policy-domain member to its Latin identity, sealing a
+    /// foreign-locale direction spelling that a list domain wrote here.
+    ///
+    /// A foreign spelling survives canonicalization unchanged and is then
+    /// indistinguishable from the canonical key of a valid localized
+    /// declaration, so a forwarded domain could admit it even though a direct
+    /// `via` argument refuses the same word. Reporting it at the authored site
+    /// keeps forwarding and direct use in agreement.
+    fn lower_policy_domain_member(&mut self, member: Symbol, authored: bool, span: Span) -> Symbol {
+        let word = self.interner.resolve(member).to_owned();
+        if authored && super::policy_domain::is_foreign_direction_spelling(&word, self.locale_pack)
+        {
+            self.seal_foreign_direction_spelling(&word, span);
+        }
+        super::policy_domain::canonicalize_direction_symbol(member, self.interner, self.locale_pack)
+    }
+
+    /// Report an authored foreign direction spelling as an invalid policy name.
+    fn seal_foreign_direction_spelling(&mut self, word: &str, span: Span) {
+        self.push_error(
+            radix_diagnostics::DiagnosticId::GenericPolicyArgInvalid,
+            crate::SemanticErrorKind::OperandTypesInvalid,
+            vec![DiagnosticArg::new("policy", word)],
+            span,
+        );
     }
 
     /// Resolve `implet` bounds after the entire matching generic row is in scope.
