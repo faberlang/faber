@@ -6,17 +6,23 @@
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{HirAnnotation, HirExpression, HirExpressionKind, HirModule};
 use radix_hir_fhir::{HirArtifact, HirArtifactError, ProviderCarriageEntryWire};
+use radix_types::{Type, TypeTable, TypeTableSnapshot};
 use std::collections::BTreeMap;
 
-struct ExecutableCheck {
+struct ExecutableCheck<'a> {
     incomplete: bool,
+    types: &'a TypeTable,
 }
 
-impl HirVisitor for ExecutableCheck {
+impl HirVisitor for ExecutableCheck<'_> {
     fn visit_expr(&mut self, expr: &HirExpression) {
         // Assignment places can retain untyped path nodes even after successful analysis.
         // Other expression nodes must carry the type used by emission/lowering.
-        self.incomplete |= expr.ty.is_none() && !matches!(expr.kind, HirExpressionKind::Path(_));
+        self.incomplete |= matches!(expr.kind, HirExpressionKind::Error)
+            || (expr.ty.is_none() && !matches!(expr.kind, HirExpressionKind::Path(_)))
+            || expr.ty.is_some_and(|id| {
+                id.0 as usize >= self.types.types().len() || matches!(self.types.get(id), Type::Error)
+            });
         walk_expr(self, expr);
     }
 
@@ -24,8 +30,10 @@ impl HirVisitor for ExecutableCheck {
     fn visit_annotation(&mut self, _annotation: &HirAnnotation) {}
 }
 
-fn check_module(hir: &HirModule) -> Result<(), HirArtifactError> {
-    let mut check = ExecutableCheck { incomplete: false };
+fn check_module(hir: &HirModule, types: &TypeTableSnapshot) -> Result<(), HirArtifactError> {
+    let table = TypeTable::from_snapshot(types.clone())
+        .map_err(|detail| HirArtifactError::MalformedSnapshot { kind: "types", detail })?;
+    let mut check = ExecutableCheck { incomplete: false, types: &table };
     check.visit_program(hir);
     if check.incomplete {
         return Err(HirArtifactError::MalformedSnapshot {
@@ -39,7 +47,7 @@ fn check_module(hir: &HirModule) -> Result<(), HirArtifactError> {
 fn check_providers(providers: &BTreeMap<String, ProviderCarriageEntryWire>) -> Result<(), HirArtifactError> {
     for provider in providers.values() {
         if let ProviderCarriageEntryWire::Unit(unit) = provider {
-            check_module(&unit.hir)?;
+            check_module(&unit.hir, &unit.types)?;
             check_providers(&unit.nested)?;
         }
     }
@@ -47,6 +55,10 @@ fn check_providers(providers: &BTreeMap<String, ProviderCarriageEntryWire>) -> R
 }
 
 pub(super) fn check(artifact: &HirArtifact) -> Result<(), HirArtifactError> {
-    check_module(&artifact.hir)?;
+    check_module(&artifact.hir, &artifact.types)?;
     check_providers(&artifact.provider_units)
 }
+
+#[cfg(test)]
+#[path = "artifact_portable_validity_test.rs"]
+mod tests;

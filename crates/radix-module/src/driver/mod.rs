@@ -41,6 +41,10 @@ pub mod faber_format;
 mod file_frontmatter;
 mod frontmatter;
 mod insere;
+#[cfg(feature = "hir-fhir")]
+mod portable_hir_input;
+#[cfg(feature = "hir-fhir")]
+pub use portable_hir_input::portable_hir_payload_digest;
 mod praefixum;
 mod qualify;
 mod session;
@@ -2652,7 +2656,11 @@ impl PackageKernelTemplateAdmissions {
 /// Run the frontend pipeline without emitting target code.
 ///
 /// This is the analysis-only contract for compiler internals that need the
-/// typed HIR and diagnostics but not a backend artifact. It performs the same
+/// typed HIR and diagnostics but not a backend artifact. With `hir-fhir`, an
+/// IR-only document without provider imports is decoded and qualified before
+/// any source frontend stage. Source-less provider imports are refused until
+/// their target qualification and MIR linking are available. Dual documents
+/// still use authored source. Source analysis performs the same
 /// lex, parse, target-policy, CLI, and semantic phases as [`compile`], followed
 /// by target qualification, Rust borrow checks when selected, and kernel-template
 /// admission. The session target therefore affects analysis even without emission.
@@ -2670,7 +2678,7 @@ impl PackageKernelTemplateAdmissions {
 ///
 /// # Errors
 ///
-/// Returns diagnostic errors when lexing, parsing, target-policy checks,
+/// Returns diagnostic errors for invalid or unsupported IR, or when lexing, parsing, target-policy checks,
 /// CLI analysis, semantic analysis, qualification, borrow checks, or template
 /// admission fail. Recovered parse errors can co-report with semantic errors;
 /// internal phase-contract violations also become diagnostics.
@@ -2761,6 +2769,10 @@ fn analyze_source_impl(
     force_source: bool,
 ) -> Result<AnalyzedModule, Vec<Diagnostic>> {
     let peeled = peel_raw_source(name, source).map_err(|error| vec![source_load_diagnostic(name, &error)])?;
+    #[cfg(feature = "hir-fhir")]
+    if !force_source && !peeled.has_program && !peeled.ir.is_empty() {
+        return portable_hir_input::load_ir_only(session, name, &peeled, &request, admissions);
+    }
     if !peeled.has_program && (force_source || !peeled.ir.is_empty()) {
         return Err(vec![
             Diagnostic::from_id_bridged_with_message(

@@ -92,12 +92,15 @@ fn portable_hir_loader_rejects_untyped_root_and_provider_expressions() {
     use radix_hir_fhir::{HirArtifactError, ProviderCarriageEntryWire};
     use std::path::Path;
 
-    struct CorruptLiteral(bool);
+    struct CorruptLiteral {
+        changed: bool,
+        replacement: Option<radix_types::TypeId>,
+    }
     impl HirVisitorMut for CorruptLiteral {
         fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
-            if !self.0 && matches!(expr.kind, HirExpressionKind::Literal(_)) {
-                self.0 = true;
-                expr.ty = None;
+            if !self.changed && matches!(expr.kind, HirExpressionKind::Literal(_)) {
+                self.changed = true;
+                expr.ty = self.replacement;
             }
             walk_expr_mut(self, expr);
         }
@@ -125,9 +128,19 @@ fn portable_hir_loader_rejects_untyped_root_and_provider_expressions() {
     let encode = |value: &radix_hir_fhir::HirArtifact| radix_hir_fhir::encode_sexp(value).expect("encode");
     crate::hir::artifact::load_fhir_sexp(&encode(&artifact)).expect("valid analyzed unit loads");
 
-    for location in ["root", "provider", "nested"] {
+    for (location, error_type) in [
+        ("root", false),
+        ("provider", false),
+        ("nested", false),
+        ("root", true),
+        ("provider", true),
+        ("nested", true),
+    ] {
         let mut invalid = artifact.clone();
-        let hir = if location != "root" {
+        if location == "root" {
+            invalid.provider_units.clear();
+        }
+        let (hir, types) = if location != "root" {
             let Some(ProviderCarriageEntryWire::Unit(unit)) = invalid.provider_units.get_mut("./provider") else {
                 panic!("carried provider missing")
             };
@@ -135,22 +148,35 @@ fn portable_hir_loader_rejects_untyped_root_and_provider_expressions() {
                 let Some(ProviderCarriageEntryWire::Unit(nested)) = unit.nested.get_mut("./nested") else {
                     panic!("nested provider missing")
                 };
-                &mut nested.hir
+                (&mut nested.hir, &mut nested.types)
             } else {
-                &mut unit.hir
+                (&mut unit.hir, &mut unit.types)
             }
         } else {
-            &mut invalid.hir
+            (&mut invalid.hir, &mut invalid.types)
         };
-        let mut corrupt = CorruptLiteral(false);
+        let replacement = if error_type {
+            let mut table = radix_types::TypeTable::from_snapshot(types.clone()).unwrap();
+            let id = table.intern(radix_types::Type::Error);
+            *types = table.snapshot();
+            Some(id)
+        } else {
+            None
+        };
+        let mut corrupt = CorruptLiteral { changed: false, replacement };
         corrupt.visit_program_mut(hir);
-        assert!(corrupt.0, "fixture must contain a literal");
+        assert!(corrupt.changed, "fixture must contain a literal");
         let text = encode(&invalid);
-        radix_hir_fhir::decode_sexp(&text).expect("codec permits missing expression types");
+        radix_hir_fhir::decode_sexp(&text).expect("codec permits missing and error expression types");
         let error = crate::hir::artifact::load_fhir_sexp(&text)
             .err()
             .expect("loader must refuse incomplete expressions");
         assert!(matches!(error, HirArtifactError::MalformedSnapshot { kind: "HIR", .. }));
+        let document = format!("+++ sexp hir\n{text}");
+        assert!(
+            super::analyze_source(&session, "invalid.fab", &document, AnalyzeRequest::default()).is_err(),
+            "invalid {location} must not enter source-less analysis"
+        );
     }
 }
 
@@ -245,4 +271,249 @@ fn portable_hir_forced_source_uses_edited_body_with_real_cached_artifact() {
     let direct = super::analyze_source(&session, "unit.fab", edited, AnalyzeRequest::default()).unwrap();
     assert_eq!(forced.hir, direct.hir);
     assert_ne!(forced.hir, cached.hir, "old artifact must not replace the edited program");
+}
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn portable_hir_source_less_selects_and_checks_integrity() {
+    use crate::codegen::Target;
+    assert_eq!(
+        super::portable_hir_payload_digest("abc"),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    let neutral = Session::new(Config::default().with_target(Target::HirFhir));
+    let source = "main { print 1.0 }\n";
+    let original = super::analyze_source_forced(&neutral, "unit.fab", source, AnalyzeRequest::default()).unwrap();
+    let artifact = crate::hir::serialize::from_analyzed(&original, "source", "unit.fab");
+    let payload = radix_hir_fhir::encode_sexp(&artifact).unwrap();
+    let digest = super::portable_hir_payload_digest(&payload);
+    for marker in [String::new(), format!(" sha256:{digest}")] {
+        let document = format!("+++ toml\nlocale = \"en\"\n\n+++ sexp hir{marker}\n{payload}");
+        let loaded = super::analyze_source(&neutral, "unit.fab", &document, AnalyzeRequest::default())
+            .expect("source-less HIR is loaded");
+        assert_eq!(loaded.hir, original.hir);
+        assert!(analyze_source_forced(&neutral, "unit.fab", &document, AnalyzeRequest::default()).is_err());
+    }
+    let tests_only = format!("+++ faber test\nnot valid source !\n\n+++ sexp hir\n{payload}");
+    let loaded = super::analyze_source(&neutral, "unit.fab", &tests_only, AnalyzeRequest::default())
+        .expect("test sections are not the program");
+    assert_eq!(loaded.hir, original.hir);
+    let bad_digest = "0".repeat(64);
+    let document = format!("+++ sexp hir sha256:{bad_digest}\n{payload}");
+    let errors = super::analyze_source(&neutral, "unit.fab", &document, AnalyzeRequest::default())
+        .err()
+        .unwrap();
+    assert!(
+        errors
+            .iter()
+            .any(|d| d.issue() == Some("invalid_portable_hir"))
+    );
+    let document = format!("+++ sexp hir sha256:{digest}\n{payload} ");
+    assert!(super::analyze_source(&neutral, "unit.fab", &document, AnalyzeRequest::default()).is_err());
+    let invalid_edition = format!("+++ toml\nedition = \"future\"\n\n+++ sexp hir\n{payload}");
+    let errors = super::analyze_source(&neutral, "unit.fab", &invalid_edition, AnalyzeRequest::default())
+        .err()
+        .unwrap();
+    assert!(
+        errors
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::PackageEditionUnsupported))
+    );
+    let invalid_locale = format!("+++ toml\nlocale = 17\n\n+++ sexp hir\n{payload}");
+    let errors = super::analyze_source(&neutral, "unit.fab", &invalid_locale, AnalyzeRequest::default())
+        .err()
+        .unwrap();
+    assert!(
+        errors
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::NotAString))
+    );
+    let mut old = artifact;
+    old.schema_version -= 1;
+    let document = format!("+++ sexp hir\n{}", radix_hir_fhir::encode_sexp(&old).unwrap());
+    assert!(super::analyze_source(&neutral, "unit.fab", &document, AnalyzeRequest::default()).is_err());
+}
+
+#[cfg(all(feature = "hir-fhir", feature = "hir-rust"))]
+#[test]
+fn portable_hir_source_less_rust_emission_matches_source() {
+    use crate::codegen::Target;
+    let neutral = Session::new(Config::default().with_target(Target::HirFhir));
+    let rust = Session::new(Config::default().with_target(Target::HirRust));
+    let source = "fn square(float x) → float { return x * x }\nmain { print square(3.0) }\n";
+    let analyzed = super::analyze_source_forced(&neutral, "unit.fab", source, AnalyzeRequest::default()).unwrap();
+    let payload =
+        radix_hir_fhir::encode_sexp(&crate::hir::serialize::from_analyzed(&analyzed, "source", "unit.fab")).unwrap();
+    let document = format!("+++ sexp hir\n{payload}");
+    let direct = super::compile(&rust, "unit.fab", source, Default::default());
+    let restored = super::compile(&rust, "unit.fab", &document, Default::default());
+    let (Some(crate::Output::Rust(direct)), Some(crate::Output::Rust(restored))) = (direct.output, restored.output)
+    else {
+        panic!("both paths must emit Rust")
+    };
+    assert_eq!(direct.code, restored.code);
+    assert!(restored.code.contains("square"));
+}
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn portable_hir_source_less_applies_consumer_import_policy() {
+    use crate::codegen::Target;
+    let neutral = Session::new(
+        Config::default()
+            .with_latin_locale()
+            .with_target(Target::HirFhir),
+    );
+    let source = "importa python \"math\" m\n\nincipit { scribe m.pi }\n";
+    let unit = analyze_source_forced(&neutral, "unit.fab", source, AnalyzeRequest::default()).unwrap();
+    let payload = radix_hir_fhir::encode_sexp(&crate::hir::serialize::from_analyzed(&unit, "", "unit.fab")).unwrap();
+    let doc = format!("+++ sexp hir\n{payload}");
+    super::analyze_source(&neutral, "unit.fab", &doc, AnalyzeRequest::default()).expect("neutral target accepts");
+    let rust = Session::new(
+        Config::default()
+            .with_latin_locale()
+            .with_target(Target::HirRust),
+    );
+    let source_error = analyze_source_forced(&rust, "unit.fab", source, AnalyzeRequest::default())
+        .err()
+        .unwrap();
+    let loaded_error = super::analyze_source(&rust, "unit.fab", &doc, AnalyzeRequest::default())
+        .err()
+        .unwrap();
+    assert!(
+        source_error
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::ImportTargetBound))
+    );
+    assert!(
+        loaded_error
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::ImportTargetBound))
+    );
+}
+
+#[cfg(all(feature = "hir-fhir", feature = "hir-rust"))]
+#[test]
+fn portable_hir_source_less_refuses_unqualified_carried_providers() {
+    use crate::codegen::Target;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("main.fab");
+    std::fs::write(dir.path().join("inner.fab"), "@ public\nfn value() → float { return 7.0 }\n").unwrap();
+    std::fs::write(
+        dir.path().join("outer.fab"),
+        "import from \"./inner\" inner\n@ public\nfn result() → float { return inner.value() }\n",
+    )
+    .unwrap();
+    let source = "import from \"./outer\" outer\nmain { print outer.result() }\n";
+    std::fs::write(&root, source).unwrap();
+    let neutral = Session::new(Config::default().with_target(Target::HirFhir));
+    let original = crate::program::analyze_prepared_program_path(&neutral, &root, source).expect("analyze providers");
+    let provider = original
+        .provider_units
+        .get("./outer")
+        .expect("outer provider")
+        .lock_unit()
+        .unwrap();
+    assert!(provider.nested.get("./inner").is_some());
+    drop(provider);
+    let payload =
+        radix_hir_fhir::encode_sexp(&crate::hir::serialize::from_analyzed(&original, "", "main.fab")).unwrap();
+    let document = format!("+++ sexp hir\n{payload}");
+    std::fs::remove_file(dir.path().join("inner.fab")).unwrap();
+    std::fs::remove_file(dir.path().join("outer.fab")).unwrap();
+    let rust = Session::new(Config::default().with_target(Target::HirRust));
+    for result in [
+        crate::program::analyze_prepared_program_path(&rust, &root, &document),
+        crate::program::analyze_prepared_program_name(&rust, &root.display().to_string(), &document),
+    ] {
+        let errors = result
+            .err()
+            .expect("unqualified carried providers must be refused");
+        assert!(errors.iter().any(|d| {
+            d.diagnostic_id == Some(DiagnosticId::CodegenUnsupportedNotYet)
+                && d.issue() == Some("portable_hir_carried_provider_admission_not_yet")
+        }));
+        assert!(
+            !errors
+                .iter()
+                .any(|d| d.issue() == Some("invalid_portable_hir"))
+        );
+    }
+    let compiled = crate::program::compile_prepared_program_path(&rust, &root, &document);
+    assert!(compiled.output.is_none());
+
+    // Integrity is checked before the not-yet admission guard, even for providers.
+    let bad_digest = "0".repeat(64);
+    let tampered = format!("+++ sexp hir sha256:{bad_digest}\n{payload}");
+    let errors = super::analyze_source(&rust, "main.fab", &tampered, AnalyzeRequest::default())
+        .err()
+        .expect("a bad digest must be rejected");
+    assert!(
+        errors
+            .iter()
+            .any(|d| d.issue() == Some("invalid_portable_hir"))
+    );
+    assert!(
+        !errors
+            .iter()
+            .any(|d| d.issue() == Some("portable_hir_carried_provider_admission_not_yet"))
+    );
+}
+
+#[cfg(all(feature = "hir-fhir", feature = "mir-clif"))]
+#[test]
+fn portable_hir_source_less_lowers_validated_mir() {
+    use crate::codegen::Target;
+    use crate::mir::{MirLoweringOptions, dump_program, lower_analyzed_unit};
+    let neutral = Session::new(Config::default().with_target(Target::HirFhir));
+    let target = Session::new(Config::default().with_target(Target::MirClif));
+    let source = "fn square(float x) → float { return x * x }\nmain { print square(3.0) }\n";
+    let original = analyze_source_forced(&neutral, "unit.fab", source, AnalyzeRequest::default()).unwrap();
+    let payload =
+        radix_hir_fhir::encode_sexp(&crate::hir::serialize::from_analyzed(&original, "", "unit.fab")).unwrap();
+    let document = format!("+++ sexp hir\n{payload}");
+    let loaded = super::analyze_source(&target, "unit.fab", &document, AnalyzeRequest::default()).unwrap();
+    let direct = analyze_source_forced(&target, "unit.fab", source, AnalyzeRequest::default()).unwrap();
+    let a = lower_analyzed_unit(direct.application_view(), MirLoweringOptions::default()).expect("source MIR");
+    let b = lower_analyzed_unit(loaded.application_view(), MirLoweringOptions::default()).expect("loaded MIR");
+    let expected = dump_program(a.validated.program());
+    let actual = dump_program(b.validated.program());
+    assert_eq!(actual, expected);
+    assert!(!b.validated.program().functions.is_empty());
+}
+
+#[cfg(all(feature = "hir-fhir", feature = "hir-rust"))]
+#[test]
+fn portable_hir_source_less_applies_lane_refusal_and_library_omission() {
+    use crate::codegen::Target;
+    let config = Config::default().with_latin_locale();
+    let neutral = Session::new(config.clone().with_target(Target::HirFhir));
+    let rust = Session::new(config.with_target(Target::HirRust));
+    let air = "@ radix lane \"air\"\nfunctio loss() → numerus { redde 1 }\n";
+    for (source, should_pass) in [
+        (air.to_owned(), false),
+        (format!("{air}\nfunctio keep() → numerus {{ redde 2 }}\n"), true),
+    ] {
+        let unit = analyze_source_forced(&neutral, "lane.fab", &source, AnalyzeRequest::default()).unwrap();
+        let text = radix_hir_fhir::encode_sexp(&crate::hir::serialize::from_analyzed(&unit, "", "lane.fab")).unwrap();
+        let document = format!("+++ sexp hir\n{text}");
+        let direct = super::compile(&rust, "lane.fab", &source, Default::default());
+        let loaded = super::compile(&rust, "lane.fab", &document, Default::default());
+        assert_eq!(direct.success(), should_pass, "source admission");
+        assert_eq!(loaded.success(), should_pass, "portable admission: {:?}", loaded.diagnostics);
+        if should_pass {
+            let Some(crate::Output::Rust(output)) = loaded.output else {
+                panic!("Rust output")
+            };
+            assert!(output.code.contains("fn keep"));
+            assert!(!output.code.contains("fn loss"));
+        } else {
+            assert!(
+                loaded
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.diagnostic_id == Some(DiagnosticId::LaneRequiresMirBackedTarget))
+            );
+        }
+    }
 }
