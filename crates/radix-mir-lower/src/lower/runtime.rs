@@ -91,21 +91,8 @@ pub(super) fn softmax_mask_op(mask: &str, base: MirCollectionOp) -> Option<MirCo
     }
 }
 
-// Source attention has a different operand contract from the fused MIR operation.
-// Keep it closed until source lowering can construct the fused operands.
-pub(super) fn unsupported_source_collection_op(op: MirCollectionOp, span: Span) -> Option<MirError> {
-    if op == MirCollectionOp::TensorBatchedAttention {
-        Some(MirError::not_yet(span, "source tensor attention lowering"))
-    } else {
-        None
-    }
-}
-
-pub(super) fn forwarded_attention_policy_error(span: Span, parameter: &str) -> MirError {
-    MirError::not_yet(
-        span,
-        format!("forwarded attention mask policy `{parameter}` is not specialized yet"),
-    )
+pub(super) fn attention_error(span: Span, issue: &str) -> MirError {
+    MirError { message: issue.to_owned(), issue: issue.to_owned(), span, definition_span: None }
 }
 
 /// What hoisting a method-call receiver ahead of its callback produced.
@@ -890,6 +877,10 @@ impl FunctionBuilder<'_> {
             return None;
         };
 
+        if op == MirCollectionOp::TensorBatchedAttention {
+            return self.lower_source_attention(receiver, generic_args, args, expr);
+        }
+
         let mut deferred_tensor_policy = None;
         if op == MirCollectionOp::TensorSoftmax {
             match self.resolve_softmax_mask_policy(generic_args, expr.id, expr.span)? {
@@ -1648,7 +1639,7 @@ impl FunctionBuilder<'_> {
         receiver: &HirExpression,
         method: Symbol,
         args: &[HirCallArg],
-        call_id: radix_hir::HirId,
+        _call_id: radix_hir::HirId,
         span: Span,
     ) -> Option<MirCollectionOp> {
         let Some(receiver_ty) = receiver.ty else {
@@ -1681,19 +1672,77 @@ impl FunctionBuilder<'_> {
             other => self.lookup_method_for_payload(other, method_name, args.len())?,
         };
         let op = radix_intrinsics::mir_collection_op(entry)?;
-        if op == MirCollectionOp::TensorBatchedAttention {
-            if let Err(parameter) = self.resolved_catalog_policy_word(call_id, "mask", "full") {
-                let parameter = self.unresolved_catalog_policy_operand(parameter);
+        Some(op)
+    }
+
+    fn lower_source_attention(
+        &mut self,
+        receiver: &HirExpression,
+        generic_args: &[TypeId],
+        args: &[HirCallArg],
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let deferred = match self.resolve_softmax_mask_policy(generic_args, expr.id, expr.span)? {
+            TensorSoftmaxMask::Full => {
                 self.errors
-                    .push(forwarded_attention_policy_error(span, &parameter));
+                    .push(attention_error(expr.span, "attention_policy_full_unsupported"));
                 return None;
             }
-        }
-        if let Some(error) = unsupported_source_collection_op(op, span) {
-            self.errors.push(error);
+            TensorSoftmaxMask::Causal => None,
+            TensorSoftmaxMask::Forwarded(param) => Some(param),
+        };
+        let [k, v, scale] = args else {
+            self.errors
+                .push(attention_error(expr.span, "attention_shape_unsupported"));
             return None;
+        };
+        let scale = match &scale.expr.kind {
+            HirExpressionKind::Literal(HirLiteral::Float(value) | HirLiteral::FloatText { value, .. }) => *value,
+            _ => {
+                self.errors
+                    .push(attention_error(expr.span, "attention_scale_not_constant"));
+                return None;
+            }
+        };
+        let operand_types = [receiver.ty?, k.expr.ty?, v.expr.ty?].map(|ty| self.method_receiver_payload_id(ty));
+        let axes = match radix_types::attention::attention_axes(self.types, operand_types) {
+            Ok(axes) => axes,
+            Err(issue) => {
+                self.errors.push(attention_error(expr.span, issue));
+                return None;
+            }
+        };
+        let q = self.lower_expr_value(receiver)?;
+        let k = self.lower_expr_value(&k.expr)?;
+        let v = self.lower_expr_value(&v.expr)?;
+        let mut operands = vec![
+            q,
+            k,
+            v,
+            MirOperand::Constant(MirConstant::Float(scale)),
+            MirOperand::Constant(MirConstant::Int(5)),
+        ];
+        operands.extend(
+            axes.into_iter()
+                .map(|n| MirOperand::Constant(MirConstant::Int(n))),
+        );
+        let ty = self.expr_ty(expr)?;
+        let local = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: local, name: None, ty, mutable: true, span: expr.span });
+        self.runtime_call_to_place(
+            Some(MirPlace::local(local)),
+            MirIntrinsic::Collection(MirCollectionOp::TensorBatchedAttention),
+            operands,
+            ty,
+            expr.span,
+        );
+        let result = MirOperand::Place(MirPlace::local(local));
+        if let Some(param) = deferred {
+            self.record_deferred_tensor_policy(&result, super::MirTensorPolicyOp::AttentionMask, param, expr.span)?;
         }
-        Some(op)
+        Some(result)
     }
 
     /// Resolve the layout policy for `.rope<size D[, via Layout]>`, allowing a
@@ -1793,12 +1842,17 @@ impl FunctionBuilder<'_> {
         policy_param: Symbol,
         span: Span,
     ) -> Option<()> {
-        let MirOperand::Temp(destination) = *value else {
-            self.errors.push(MirError::validation(
-                span,
-                "deferred tensor policy call did not lower to a value temporary",
-            ));
-            return None;
+        let destination = match value {
+            MirOperand::Temp(id) => super::MirTensorPolicyDestination::Temp(*id),
+            MirOperand::Place(place) if place.projections.is_empty() => match place.base {
+                MirPlaceBase::Local(id) => super::MirTensorPolicyDestination::Local(id),
+                MirPlaceBase::Temp(id) => super::MirTensorPolicyDestination::Temp(id),
+            },
+            _ => {
+                self.errors
+                    .push(MirError::validation(span, "deferred tensor policy call has no destination"));
+                return None;
+            }
         };
         if let Ok(mut queue) = self.context.tensor_edges.pending_tensor_policies.lock() {
             queue.push(super::PendingTensorPolicy {

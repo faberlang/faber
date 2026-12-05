@@ -453,7 +453,7 @@ fn check_imported_map_policy_helper(forwarded: bool) {
             .flat_map(|block| &block.statements)
             .find_map(|statement| match &statement.kind {
                 MirStatementKind::RuntimeCall { destination: Some(destination), call }
-                    if *destination == radix_mir::MirPlace::temp(sites[0].destination) =>
+                    if matches!(sites[0].destination, MirTensorPolicyDestination::Temp(id) if *destination == radix_mir::MirPlace::temp(id)) =>
                 {
                     match call.intrinsic {
                         MirIntrinsic::Collection(op)

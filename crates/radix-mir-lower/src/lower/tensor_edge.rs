@@ -25,7 +25,7 @@
 use handroll::FxHashMap;
 use radix_hir::DefId;
 use radix_lexer::{Interner, Symbol};
-use radix_mir::{MirBuiltinEdgePolicy, MirFunctionId, MirTempId};
+use radix_mir::{MirBuiltinEdgePolicy, MirFunctionId, MirLocalId, MirTempId};
 use radix_semantic::{IndexExpr, IndexId, NumericWidth, Primitive, Type, TypeId, TypeTable};
 use radix_types::SemanticMutability;
 
@@ -209,6 +209,17 @@ pub enum MirTensorPolicyOp {
     RopeLayout,
     /// `.softmax<via Mask>`: `full` → `TensorSoftmax`, `causal` → `TensorCausalMaskedSoftmax`.
     SoftmaxMask,
+    /// `.attention<via Mask>`: only causal has a fused kernel.
+    AttentionMask,
+}
+
+/// Function-local destination identifying a deferred tensor policy call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MirTensorPolicyDestination {
+    /// Ordinary temporary result.
+    Temp(MirTempId),
+    /// Addressable result required by the attention device ABI.
+    Local(MirLocalId),
 }
 
 /// One deferred `.rope<size D, via Layout>` or `.softmax<via Mask>` call located in a generic MIR template.
@@ -216,8 +227,8 @@ pub enum MirTensorPolicyOp {
 pub struct MirTensorPolicyTemplate {
     /// Template source identity, rewritten to the package namespace at link.
     pub source: DefId,
-    /// Function-local destination temporary locating the placeholder `MirCollectionOp` call.
-    pub destination: MirTempId,
+    /// Function-local destination locating the placeholder `MirCollectionOp` call.
+    pub destination: MirTensorPolicyDestination,
     /// Zero-based index among policy arguments in `MirMonomorphizationKey::policy_args`.
     pub policy_argument: usize,
     /// Which tensor policy operation (`RopeLayout` or `SoftmaxMask`) this site dispatches.
@@ -233,8 +244,8 @@ pub struct MirTensorPolicyTemplate {
 pub struct MirTensorPolicyHelperTemplate {
     /// Helper function identity, shifted with the helper's body when a package appends it.
     pub helper: MirFunctionId,
-    /// Function-local destination temporary locating the placeholder `MirCollectionOp` call.
-    pub destination: MirTempId,
+    /// Function-local destination locating the placeholder `MirCollectionOp` call.
+    pub destination: MirTensorPolicyDestination,
     /// Enclosing policy parameter, resolved from the parent instance's policy bindings.
     pub policy_param: Symbol,
     /// Which tensor policy operation (`RopeLayout` or `SoftmaxMask`) this site dispatches.
@@ -418,6 +429,16 @@ pub(super) fn resolve_deferred_tensor_policy_op(
             super::runtime::softmax_mask_op(word, radix_mir::MirCollectionOp::TensorSoftmax)
                 .ok_or_else(|| super::MirError::not_yet(span, format!("unknown softmax mask policy `{word}`")))
         }
+        MirTensorPolicyOp::AttentionMask => match radix_lexer::KeywordId::from_canonical_key(word) {
+            Some(radix_lexer::KeywordId::Causal) => Ok(radix_mir::MirCollectionOp::TensorBatchedAttention),
+            Some(radix_lexer::KeywordId::Full) => {
+                Err(super::runtime::attention_error(span, "attention_policy_full_unsupported"))
+            }
+            _ => Err(super::MirError::not_yet(
+                span,
+                format!("unknown attention mask policy `{word}`"),
+            )),
+        },
     }
 }
 
@@ -427,7 +448,7 @@ pub(super) fn resolve_deferred_tensor_policy_op(
 /// `TensorSoftmax` for `SoftmaxMask`); missing or mutated placeholders fail closed.
 pub(super) fn apply_deferred_tensor_policy(
     function: &mut radix_mir::MirFunction,
-    destination: MirTempId,
+    destination: MirTensorPolicyDestination,
     op: MirTensorPolicyOp,
     target_op: radix_mir::MirCollectionOp,
     span: radix_lexer::Span,
@@ -435,11 +456,15 @@ pub(super) fn apply_deferred_tensor_policy(
     let expected_placeholder = match op {
         MirTensorPolicyOp::RopeLayout => radix_mir::MirCollectionOp::TensorRope,
         MirTensorPolicyOp::SoftmaxMask => radix_mir::MirCollectionOp::TensorSoftmax,
+        MirTensorPolicyOp::AttentionMask => radix_mir::MirCollectionOp::TensorBatchedAttention,
     };
     for block in &mut function.blocks {
         for statement in &mut block.statements {
             if let radix_mir::MirStatementKind::RuntimeCall { destination: Some(place), call } = &mut statement.kind
-                && place.base == radix_mir::MirPlaceBase::Temp(destination)
+                && match destination {
+                    MirTensorPolicyDestination::Temp(id) => place.base == radix_mir::MirPlaceBase::Temp(id),
+                    MirTensorPolicyDestination::Local(id) => place.base == radix_mir::MirPlaceBase::Local(id),
+                }
                 && place.projections.is_empty()
                 && call.intrinsic == radix_mir::MirIntrinsic::Collection(expected_placeholder)
             {

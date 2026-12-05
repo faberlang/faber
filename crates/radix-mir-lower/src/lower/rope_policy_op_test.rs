@@ -90,7 +90,7 @@ fn apply_deferred_tensor_policy_rewrites_rope_and_softmax_placeholders() {
     let mut rope_fn = stub_function_with_collection_call(dest, MirCollectionOp::TensorRope);
     apply_deferred_tensor_policy(
         &mut rope_fn,
-        dest,
+        super::MirTensorPolicyDestination::Temp(dest),
         MirTensorPolicyOp::RopeLayout,
         MirCollectionOp::TensorRopeHalf,
         span,
@@ -104,7 +104,7 @@ fn apply_deferred_tensor_policy_rewrites_rope_and_softmax_placeholders() {
     let mut softmax_fn = stub_function_with_collection_call(dest, MirCollectionOp::TensorSoftmax);
     apply_deferred_tensor_policy(
         &mut softmax_fn,
-        dest,
+        super::MirTensorPolicyDestination::Temp(dest),
         MirTensorPolicyOp::SoftmaxMask,
         MirCollectionOp::TensorCausalMaskedSoftmax,
         span,
@@ -122,7 +122,7 @@ fn apply_deferred_tensor_policy_rewrites_rope_and_softmax_placeholders() {
     assert!(
         apply_deferred_tensor_policy(
             &mut missing_fn,
-            dest,
+            super::MirTensorPolicyDestination::Temp(dest),
             MirTensorPolicyOp::RopeLayout,
             MirCollectionOp::TensorRopeHalf,
             span,

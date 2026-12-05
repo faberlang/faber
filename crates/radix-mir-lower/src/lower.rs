@@ -146,7 +146,8 @@ use state::{
 pub use tensor_edge::{
     MirAxisPermutationTemplate, MirSortDirectionTemplate, MirTensorEdgeAppliedArg, MirTensorEdgePolicyMetadata,
     MirTensorEdgePolicyProvider, MirTensorEdgePolicySelector, MirTensorEdgeShapeIdentity, MirTensorEdgeTypeIdentity,
-    MirTensorLimesTemplate, MirTensorPolicyHelperTemplate, MirTensorPolicyOp, MirTensorPolicyTemplate,
+    MirTensorLimesTemplate, MirTensorPolicyDestination, MirTensorPolicyHelperTemplate, MirTensorPolicyOp,
+    MirTensorPolicyTemplate,
 };
 use tensor_edge::{portable_tensor_edge_policy_providers, portable_tensor_edge_type_identity};
 
@@ -1946,7 +1947,7 @@ struct PendingSortDirection {
 #[derive(Debug, Clone, Copy)]
 struct PendingTensorPolicy {
     function: MirFunctionId,
-    destination: MirTempId,
+    destination: MirTensorPolicyDestination,
     policy_param: Symbol,
     op: MirTensorPolicyOp,
     span: Span,
