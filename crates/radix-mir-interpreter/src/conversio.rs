@@ -53,6 +53,17 @@ mod scalar_octeti;
 
 pub(crate) use radix_mir_values::MissingFieldPolicy;
 
+// The historical issue slug is machine-readable identity, not user-facing prose.
+fn internal_with_legacy_issue(
+    span: Span,
+    message: impl Into<String>,
+    issue: String,
+) -> RunnerError {
+    let mut error = RunnerError::internal(span, message);
+    error.issue = issue;
+    error
+}
+
 impl<H: super::Host + ?Sized> Runner<'_, H> {
     /// Normalize a value whose MIR type has decimal width using the matching type table.
     ///
@@ -1030,3 +1041,7 @@ fn instans_precision(target: &Type) -> InstansPraecisio {
         _ => InstansPraecisio::Secunda,
     }
 }
+
+#[cfg(test)]
+#[path = "conversio/english_error_test.rs"]
+mod english_error_tests;

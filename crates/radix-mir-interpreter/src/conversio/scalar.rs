@@ -168,9 +168,12 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     let carrier = decimal_float_carrier(value, width, span)?;
                     Ok(Value::Str(format_decimal_carrier(carrier, width).into()))
                 }
-                other => Err(RunnerError::internal(
+                other => Err(super::internal_with_legacy_issue(
                     span,
-                    format!("unsupported decimal value for textus: {other:?}"),
+                    format!("unsupported decimal value for text: {other:?}"),
+                    radix_mir_values::runner_issue(&format!(
+                        "unsupported_decimal_value_for_textus_{other:?}"
+                    )),
                 )),
             };
         }
@@ -231,9 +234,12 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 return self.decode_textus_octeti(bytes, recovery, span);
             }
             other => {
-                return Err(RunnerError::internal(
+                return Err(super::internal_with_legacy_issue(
                     span,
-                    format!("unsupported conversio to textus from {other:?}"),
+                    format!("unsupported conversion to text from {other:?}"),
+                    radix_mir_values::runner_issue(&format!(
+                        "unsupported_conversio_to_textus_from_{other:?}"
+                    )),
                 ));
             }
         }))
@@ -411,9 +417,12 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             Value::Bytes(bytes) => {
                 self.convert_octeti_endian_numerus(bytes, params, width, recovery, span)
             }
-            other => Err(RunnerError::internal(
+            other => Err(super::internal_with_legacy_issue(
                 span,
-                format!("unsupported conversio to numerus from {other:?}"),
+                format!("unsupported conversion to integer from {other:?}"),
+                radix_mir_values::runner_issue(&format!(
+                    "unsupported_conversio_to_numerus_from_{other:?}"
+                )),
             )),
         }
     }
@@ -459,9 +468,12 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 return self.convert_to_decimal(value, source_ty, target_width, recovery, span);
             }
             other => {
-                return Err(RunnerError::internal(
+                return Err(super::internal_with_legacy_issue(
                     span,
-                    format!("unsupported conversio to decimal from {other:?}"),
+                    format!("unsupported conversion to decimal from {other:?}"),
+                    radix_mir_values::runner_issue(&format!(
+                        "unsupported_conversio_to_decimal_from_{other:?}"
+                    )),
                 ));
             }
         };
@@ -606,9 +618,10 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         span: Span,
     ) -> Result<Value, RunnerError> {
         let Some(endian) = self.endian_hint(params) else {
-            return Err(RunnerError::internal(
+            return Err(super::internal_with_legacy_issue(
                 span,
-                "unsupported conversio to numerus from list<b8>",
+                "unsupported conversion to integer from list<b8>",
+                "runner_unsupported_conversio_to_numerus_from_list_b8".to_owned(),
             ));
         };
         let need = match width {
@@ -1031,9 +1044,10 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         span: Span,
     ) -> Result<Value, RunnerError> {
         let Value::Conversation(sermo) = value else {
-            return Err(RunnerError::internal(
+            return Err(super::internal_with_legacy_issue(
                 span,
-                "unsupported conversio to vacuum",
+                "unsupported conversion to void",
+                "runner_unsupported_conversio_to_vacuum".to_owned(),
             ));
         };
         self.sermo_items(&sermo, span)?;
@@ -1190,9 +1204,10 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     return self
                         .convert_octeti_endian_fractus(bytes, params, width, recovery, span);
                 }
-                return Err(RunnerError::internal(
+                return Err(super::internal_with_legacy_issue(
                     span,
-                    "unsupported conversio to fractus from list<b8>",
+                    "unsupported conversion to float from list<b8>",
+                    "runner_unsupported_conversio_to_fractus_from_list_b8".to_owned(),
                 ));
             }
             other => other,
@@ -1269,9 +1284,12 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 Ok(Value::Float(round_float_at_slot(v, width)))
             }
             Value::Float(v) => Ok(Value::Float(v)),
-            other => Err(RunnerError::internal(
+            other => Err(super::internal_with_legacy_issue(
                 span,
-                format!("unsupported conversio to fractus from {other:?}"),
+                format!("unsupported conversion to float from {other:?}"),
+                radix_mir_values::runner_issue(&format!(
+                    "unsupported_conversio_to_fractus_from_{other:?}"
+                )),
             )),
         }
     }
@@ -1288,9 +1306,10 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         span: Span,
     ) -> Result<Value, RunnerError> {
         let Some(endian) = self.endian_hint(params) else {
-            return Err(RunnerError::internal(
+            return Err(super::internal_with_legacy_issue(
                 span,
-                "unsupported conversio to fractus from list<b8>",
+                "unsupported conversion to float from list<b8>",
+                "runner_unsupported_conversio_to_fractus_from_list_b8".to_owned(),
             ));
         };
         let need = match width {
@@ -1375,9 +1394,12 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 ),
                 Err(error) => Err(error),
             },
-            other => Err(RunnerError::internal(
+            other => Err(super::internal_with_legacy_issue(
                 span,
-                format!("unsupported conversio to bivalens from {other:?}"),
+                format!("unsupported conversion to bool from {other:?}"),
+                radix_mir_values::runner_issue(&format!(
+                    "unsupported_conversio_to_bivalens_from_{other:?}"
+                )),
             )),
         }
     }
@@ -1429,9 +1451,12 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 Value::Bytes(bytes)
             }
             other => {
-                return Err(RunnerError::internal(
+                return Err(super::internal_with_legacy_issue(
                     span,
-                    format!("unsupported conversio to list<b8> from {other:?}"),
+                    format!("unsupported conversion to list<b8> from {other:?}"),
+                    radix_mir_values::runner_issue(&format!(
+                        "unsupported_conversio_to_list_b8_from_{other:?}"
+                    )),
                 ));
             }
         })
@@ -1459,9 +1484,10 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         }
         if matches!(self.types.get(source_ty), Type::Primitive(Primitive::Bytes)) {
             let Value::Bytes(bytes) = value else {
-                return Err(RunnerError::internal(
+                return Err(super::internal_with_legacy_issue(
                     span,
-                    "list<b8> conversio carried a non-list<b8> value",
+                    "list<b8> conversion carried a non-list<b8> value",
+                    "runner_list_b8_conversio_carried_a_non_list_b8_value".to_owned(),
                 ));
             };
             return Ok(Value::Array(Rc::new(RefCell::new(
@@ -1894,19 +1920,32 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             ));
         };
         let Ok(width) = usize::try_from(*width) else {
-            return self.recover_or_fail(recovery, span, "ascii_pack_width_overflow");
+            return self.recover_or_fail(
+                recovery,
+                span,
+                "ascii packing exceeds the available width",
+            );
         };
         let magnitude = match value {
             Value::Int(v) if v < 0 => {
-                return self.recover_or_fail(recovery, span, "ascii_pack_negative_source");
+                return self.recover_or_fail(
+                    recovery,
+                    span,
+                    "ascii packing cannot use a negative source",
+                );
             }
-            Value::Int(v) => u128::try_from(v)
-                .map_err(|_| RunnerError::internal(span, "ascii_pack_negative_source"))?,
+            Value::Int(v) => u128::try_from(v).map_err(|_| {
+                RunnerError::internal(span, "ascii packing cannot use a negative source")
+            })?,
             Value::UInt(v) => u128::from(v),
             // Check the exact digit count rather than first narrowing the bignum to u128.
             Value::BigInt(big) => {
                 if big.is_negative() {
-                    return self.recover_or_fail(recovery, span, "ascii_pack_negative_source");
+                    return self.recover_or_fail(
+                        recovery,
+                        span,
+                        "ascii packing cannot use a negative source",
+                    );
                 }
                 let digits = big.to_string_radix(match radix {
                     16 => handroll::Radix::Hex,
@@ -1914,7 +1953,11 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     _ => handroll::Radix::Oct,
                 });
                 return if digits.len() > width {
-                    self.recover_or_fail(recovery, span, "ascii_pack_width_overflow")
+                    self.recover_or_fail(
+                        recovery,
+                        span,
+                        "ascii packing exceeds the available width",
+                    )
                 } else if width == 1 {
                     Ok(Value::Ascii(digits.as_bytes()[0]))
                 } else {
@@ -1922,9 +1965,12 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 };
             }
             other => {
-                return Err(RunnerError::internal(
+                return Err(super::internal_with_legacy_issue(
                     span,
-                    format!("ascii format pack requires a numerus source, got {other:?}"),
+                    format!("ascii format pack requires a integer source, got {other:?}"),
+                    radix_mir_values::runner_issue(&format!(
+                        "ascii_format_pack_requires_a_numerus_source_got_{other:?}"
+                    )),
                 ));
             }
         };
@@ -1934,7 +1980,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 Ok(Value::Ascii(byte))
             }
             Some(digits) => Ok(Value::Str(digits.into())),
-            None => self.recover_or_fail(recovery, span, "ascii_pack_width_overflow"),
+            None => {
+                self.recover_or_fail(recovery, span, "ascii packing exceeds the available width")
+            }
         }
     }
 
@@ -1954,9 +2002,10 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         span: Span,
     ) -> Result<Value, RunnerError> {
         let IndexExpr::Literal(capacity) = self.types.get_index(capacity) else {
-            return Err(RunnerError::internal(
+            return Err(super::internal_with_legacy_issue(
                 span,
-                "bounded textus requires a literal capacity",
+                "bounded text requires a literal capacity",
+                "runner_bounded_textus_requires_a_literal_capacity".to_owned(),
             ));
         };
         let capacity = usize::try_from(*capacity).unwrap_or(usize::MAX);
@@ -1972,9 +2021,12 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     Ok(Value::Str(text))
                 }
             }
-            other => Err(RunnerError::internal(
+            other => Err(super::internal_with_legacy_issue(
                 span,
-                format!("bounded textus conversio requires a textus source, got {other:?}"),
+                format!("bounded text conversion requires a text source, got {other:?}"),
+                radix_mir_values::runner_issue(&format!(
+                    "bounded_textus_conversio_requires_a_textus_source_got_{other:?}"
+                )),
             )),
         }
     }
@@ -2048,9 +2100,14 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             Value::Bytes(bytes) => bytes,
             Value::Array(items) => bytes_of_list(&items.borrow(), span)?,
             other => {
-                return Err(RunnerError::internal(
+                return Err(super::internal_with_legacy_issue(
                     span,
-                    format!("bounded list<b8> conversio requires a list<b8> source, got {other:?}"),
+                    format!(
+                        "bounded list<b8> conversion requires a list<b8> source, got {other:?}"
+                    ),
+                    radix_mir_values::runner_issue(&format!(
+                        "bounded_list_b8_conversio_requires_a_list_b8_source_got_{other:?}"
+                    )),
                 ));
             }
         };
@@ -2127,9 +2184,12 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 Ok(program) => Ok(Value::Regex(Rc::new(program))),
                 Err(payload) => self.recover_or_fail(recovery, span, payload),
             },
-            other => Err(RunnerError::internal(
+            other => Err(super::internal_with_legacy_issue(
                 span,
-                format!("unsupported conversio to regex from {other:?}"),
+                format!("unsupported conversion to regex from {other:?}"),
+                radix_mir_values::runner_issue(&format!(
+                    "unsupported_conversio_to_regex_from_{other:?}"
+                )),
             )),
         }
     }
@@ -2180,9 +2240,12 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     trap_text::conversion_out_of_range("numerus", "instans"),
                 ),
             },
-            other => Err(RunnerError::internal(
+            other => Err(super::internal_with_legacy_issue(
                 span,
-                format!("unsupported conversio to instans from {other:?}"),
+                format!("unsupported conversion to instant from {other:?}"),
+                radix_mir_values::runner_issue(&format!(
+                    "unsupported_conversio_to_instans_from_{other:?}"
+                )),
             )),
         }
     }

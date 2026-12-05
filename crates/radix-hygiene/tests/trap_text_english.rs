@@ -530,37 +530,49 @@ fn violations(source: &str, words: &HashSet<String>) -> Vec<String> {
         .collect()
 }
 
-// Check constant initializers separately from the Latin input keys in type_word.
-fn contract_constant_violations(source: &str, words: &HashSet<String>) -> Vec<String> {
-    let mut in_constant = false;
-    let mut declaration = String::new();
-    let mut hits = Vec::new();
-    for line in source.lines() {
-        if !in_constant
-            && line.trim_start().starts_with("pub const ")
-            && !line.trim_start().starts_with("pub const CALLER_LABELS:")
-        {
-            in_constant = true;
-        }
-        if in_constant {
-            declaration.push_str(line);
-            declaration.push('\n');
-            if line.contains(';') {
-                hits.extend(violations(&declaration, words));
-                declaration.clear();
-                in_constant = false;
+// Mapping inputs and the caller inventory are canonical Latin, not emitted text.
+// Scan everything else in the module, including literals produced by functions.
+fn contract_text_violations(source: &str, words: &HashSet<String>) -> Vec<String> {
+    let mut text = source.to_owned();
+    for declaration in ["pub fn type_word(", "pub const CALLER_LABELS:"] {
+        if let Some(start) = text.find(declaration) {
+            let end = if declaration.starts_with("pub fn") {
+                let open = start + text[start..].find('{').expect("type_word body missing");
+                let chars: Vec<_> = text.char_indices().collect();
+                balanced_end(&chars, open, Language::Rust).expect("unclosed type_word body")
+            } else {
+                start + text[start..].find(';').expect("unclosed caller labels") + 1
+            };
+            if declaration.starts_with("pub fn") {
+                // Exclude only quoted match patterns, not their outputs or other literals.
+                let mut body = text[start..end].to_owned();
+                let patterns: Vec<_> = quoted_literals(&body, Language::Rust)
+                    .into_iter()
+                    .filter_map(|(offset, literal)| {
+                        let raw = format!("\"{literal}\"");
+                        let tail = body.get(offset..)?.strip_prefix(&raw)?;
+                        tail.trim_start()
+                            .starts_with("=>")
+                            .then_some((offset, raw.len()))
+                    })
+                    .collect();
+                for (offset, len) in patterns.into_iter().rev() {
+                    body.replace_range(offset..offset + len, " ");
+                }
+                text.replace_range(start..end, &body);
+            } else {
+                text.replace_range(start..end, " ");
             }
         }
     }
-    hits
+    violations(&text, words)
 }
 
 #[test]
-fn contract_trap_constants_are_english() {
+fn contract_trap_text_is_english() {
     let root = workspace_root();
     let mut words = pack_words(&fs::read_to_string(root.join("locale/en/pack.toml")).unwrap());
-    // These canonical type labels are unambiguous in runtime prose. Other pack
-    // keys include ordinary English words such as "in" and "be".
+    // Pack keys also contain ordinary English words, such as "in" and "be".
     words.retain(|word| {
         matches!(
             word.as_str(),
@@ -576,6 +588,10 @@ fn contract_trap_constants_are_english() {
                 | "genus"
                 | "nihil"
                 | "sermo"
+                | "verba"
+                | "paginae"
+                | "conversio"
+                | "potentia"
                 | "itera"
         )
     });
@@ -588,18 +604,100 @@ fn contract_trap_constants_are_english() {
         .split_once("\n}\n")
         .unwrap()
         .0;
-    let hits = contract_constant_violations(text, &words);
+    let hits = contract_text_violations(text, &words);
+    assert!(hits.is_empty(), "Latin words in contract text: {hits:?}");
+}
+
+// Snake-case identifiers are not prose. This module contains only trap text and
+// canonical type-word inputs; neither needs an underscore in a string literal.
+fn contract_snake_case_literals(source: &str) -> Vec<String> {
+    quoted_literals(source, Language::Rust)
+        .into_iter()
+        .map(|(_, literal)| literal)
+        .filter(|literal| {
+            let mut in_placeholder = false;
+            literal.chars().any(|ch| match ch {
+                '{' => {
+                    in_placeholder = true;
+                    false
+                }
+                '}' => {
+                    in_placeholder = false;
+                    false
+                }
+                '_' => !in_placeholder,
+                _ => false,
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn contract_text_has_no_snake_case_prose() {
+    let source =
+        fs::read_to_string(workspace_root().join("crates/radix-runtime-contract/src/trap.rs"))
+            .unwrap();
+    let text = source
+        .split_once("pub mod text {")
+        .unwrap()
+        .1
+        .split_once("\n}\n")
+        .unwrap()
+        .0;
+    assert_eq!(contract_snake_case_literals(text), Vec::<String>::new());
+    assert_eq!(
+        contract_snake_case_literals(r#"pub fn bad() { format!("ascii_pack_width_overflow") }"#),
+        ["ascii_pack_width_overflow"]
+    );
     assert!(
-        hits.is_empty(),
-        "Latin words in contract constants: {hits:?}"
+        contract_snake_case_literals(
+            r#"pub fn good() { format!("ascii packing exceeds the available width") }"#
+        )
+        .is_empty()
     );
 }
 
 #[test]
-fn contract_constant_scan_detects_multiline_literals() {
+fn contract_text_scan_covers_functions_but_not_mapping_inputs() {
     let words = HashSet::from(["numerus".to_owned(), "itera".to_owned()]);
-    let source = "pub const BAD: &str =\n    \"numerus overflow\";\npub const GOOD: &str = \"integer overflow\";\n// pub const COMMENT: &str = \"itera\";\n";
-    assert_eq!(contract_constant_violations(source, &words), ["numerus"]);
+    let source = r#"
+        pub fn type_word(label: &str) -> &str { match label { "numerus" => "integer", other => other } }
+        pub const CALLER_LABELS: &[&str] = &["numerus"];
+        pub const GOOD: &str = "integer overflow";
+        pub fn bad() -> String { format!("itera failed") }
+        // "numerus overflow" is not emitted.
+    "#;
+    assert_eq!(contract_text_violations(source, &words), ["itera"]);
+    let bad_output = "pub fn type_word(label: &str) -> &str { match label { \"numerus\" => \"numerus\", _ => label } }";
+    assert_eq!(contract_text_violations(bad_output, &words), ["numerus"]);
+}
+
+// These Swift refusals are surfaced by the package diagnostic adapter. Select
+// the symbolic-capacity family without treating source-language identifiers as prose.
+fn swift_symbolic_capacity_violations(source: &str, words: &HashSet<String>) -> Vec<String> {
+    quoted_literals(source, Language::Rust)
+        .into_iter()
+        .filter(|(_, literal)| {
+            literal.contains("with a symbolic capacity is not supported in the Swift backend")
+        })
+        .flat_map(|(_, literal)| literal_violations(&literal, words))
+        .collect()
+}
+
+#[test]
+fn swift_symbolic_capacity_diagnostics_are_english() {
+    let source =
+        fs::read_to_string(workspace_root().join("crates/radix-hir-swift/src/expr/control.rs"))
+            .unwrap();
+    let words = HashSet::from(["lista".to_owned()]);
+    assert!(swift_symbolic_capacity_violations(&source, &words).is_empty());
+    let planted = r#"CodegenError::not_yet("a bounded lista conversion with a symbolic capacity is not supported in the Swift backend", args)"#;
+    assert_eq!(
+        swift_symbolic_capacity_violations(planted, &words),
+        ["lista"]
+    );
+    let english = planted.replace("lista", "list");
+    assert!(swift_symbolic_capacity_violations(&english, &words).is_empty());
 }
 
 #[test]
@@ -1021,6 +1119,7 @@ const PAREN_TRAP_CALLEES: &[&str] = &[
     "trap_form::fail(",
     "trap_form::fail_raw(",
     "trap_form::conversion_fail(",
+    "raise_conversion(",
     "trap_form::abort(",
     "trap_form::abort_raw(",
     "generate_bounded_bridge_conversion(",
@@ -2765,6 +2864,7 @@ fn planted_emitter_trap_literals_are_enforced_and_scoped() {
     // too, in every spelling the emitters use.
     for source in [
         r#"crate::trap_form::fail(codegen, "textus to numerus conversion failed")"#,
+        r#"crate::expr::trap_form::raise_conversion("text", "bivalens")"#,
         r#"crate::trap::c_trap_lit("no ordo member has this value", kind)"#,
         r#"writer.write("throw __faberRaise(\"vector conversio width mismatch\",70,false);")"#,
         r#"write_closed_result_conversion_outcome(emitter, mark, recovery, "bounded lista literal exceeds capacity", abort)"#,

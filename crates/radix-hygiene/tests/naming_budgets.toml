@@ -24,7 +24,7 @@ en_explain_strings = 0
 # counted zone_latin_boundary_literals files.
 # Lowered by 3 when directional-view method dispatch keyed catalog-backed
 # methods on `IntrinsicId` instead of raw Latin spellings.
-zone_latin_string_literals = 1358
+zone_latin_string_literals = 1357
 # Public export remains 719; the changed emitter crates are private.
 zone_latin_string_literals_public = 719
 # Seam 2: Latin words embedded inside otherwise-English string literals in
@@ -43,7 +43,7 @@ zone_latin_string_literals_public = 719
 # tensor index keywords (`accipe`, `ponde`); the trap prose stays English.
 # Lowered by 2 with the dead native lane chunk builder: the genus field
 # refusals it carried left with it.
-zone_latin_literal_fragments = 3218
+zone_latin_literal_fragments = 3216
 # Exact count on the exported tree, measured with the same test.
 zone_latin_literal_fragments_public = 1848
 # Seam 2: production `pub enum` definitions across English Zone crates

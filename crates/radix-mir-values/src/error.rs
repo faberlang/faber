@@ -307,6 +307,14 @@ pub fn runner_issue(message: &str) -> String {
         ERR_ACCIPE_INVALID_INDEX => return "runner_tensor_accipe_invalid_index".to_owned(),
         ERR_PONDE_INVALID_INDEX => return "runner_tensor_ponde_invalid_index".to_owned(),
         text::MAP_MISSING_KEY => return "runner_tabula_missing_key".to_owned(),
+        text::ASCII_PACK_NEGATIVE_SOURCE => return "runner_ascii_pack_negative_source".to_owned(),
+        text::ASCII_PACK_WIDTH_OVERFLOW => return "runner_ascii_pack_width_overflow".to_owned(),
+        text::FORMAT_VALUE_OPERAND => {
+            return "runner_format_value_operand_not_admitted_by".to_owned();
+        }
+        text::SORT_BY_KEYS_LENGTH_MISMATCH => {
+            return "runner_sort_by_keys_length_mismatch".to_owned();
+        }
         text::NUMERUS_OVERFLOW => return "runner_numerus_overflow".to_owned(),
         text::NUMERUS_DIVISION_FAILED => return "runner_numerus_division_failed".to_owned(),
         text::NEGATIVE_EXPONENT => {

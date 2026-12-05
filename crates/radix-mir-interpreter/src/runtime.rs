@@ -1070,7 +1070,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         if items.len() != keys.len() {
                             return Err(RunnerError::internal(
                                 span,
-                                "sort_by_keys length mismatch",
+                                "sort by keys length mismatch",
                             ));
                         }
                         // Stable sorting preserves source order among equal keys.
@@ -1089,7 +1089,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         if items.len() != keys.len() {
                             return Err(RunnerError::internal(
                                 span,
-                                "sort_by_keys length mismatch",
+                                "sort by keys length mismatch",
                             ));
                         }
                         let mut order: Vec<usize> = (0..items.len()).collect();
@@ -2788,7 +2788,7 @@ pub(crate) fn format_value(
         }
         _ => Err(RunnerError::internal(
             span,
-            "format_value operand not admitted by ¶",
+            "value cannot be formatted with ¶",
         )),
     }
 }
