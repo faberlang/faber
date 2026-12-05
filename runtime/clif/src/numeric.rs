@@ -32,10 +32,8 @@ pub extern "C" fn __faber_clif_v1_text_from_wide(
     text_new(arena, join_wide(low, high).to_string().as_bytes())
 }
 
-/// The smallest and largest 64-bit signed/unsigned boundary endpoints (tests).
-#[cfg(test)]
+/// Inclusive exact integer bounds: the union of signed and unsigned 64-bit ranges.
 pub(crate) const EXACT_MIN: i128 = i64::MIN as i128;
-#[cfg(test)]
 pub(crate) const EXACT_MAX: i128 = u64::MAX as i128;
 
 /// High half of the latest wide result (the runtime is single-threaded).
@@ -83,8 +81,8 @@ pub extern "C" fn __faber_clif_v1_wide_mul(
 ) -> i64 {
     let product = join_wide(a_low, a_high).checked_mul(join_wide(b_low, b_high));
     match product {
-        Some(value) => return_wide(value),
-        None => exact_trap(trap_text::NUMERUS_OVERFLOW),
+        Some(value) if (EXACT_MIN..=EXACT_MAX).contains(&value) => return_wide(value),
+        _ => exact_trap(trap_text::NUMERUS_OVERFLOW),
     }
 }
 

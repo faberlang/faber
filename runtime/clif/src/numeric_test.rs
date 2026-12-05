@@ -242,3 +242,56 @@ fn numeric_list_to_inf_truncates_and_rejects_nonfinite() {
     let bad = list_new_from(arena, &[(TAG_BITS, 1)]);
     assert!(unsafe { __faber_clif_v1_list_convert_inf(arena, bad) }.is_null());
 }
+
+#[test]
+fn wide_mul_checks_exact_cap_before_returning() {
+    const CHILD: &str = "FABER_WIDE_MUL_CAP_CASE";
+    if let Ok(case) = std::env::var(CHILD) {
+        let (a, b, expected) = match case.as_str() {
+            "upper" => (EXACT_MAX, 1, Some(EXACT_MAX)),
+            "lower" => (EXACT_MIN, 1, Some(EXACT_MIN)),
+            "zero" => (EXACT_MAX, 0, Some(0)),
+            "above" => (EXACT_MAX, 2, None),
+            "below" => (EXACT_MIN, 2, None),
+            "carrier" => (EXACT_MAX, EXACT_MAX, None),
+            "corpus" => (
+                8027708234668681072_i128 ^ (8027708234668681072_i128 >> 30),
+                13787848793156543929_i128,
+                None,
+            ),
+            _ => panic!("unknown case"),
+        };
+        let low = __faber_clif_v1_wide_mul(
+            std::ptr::null(),
+            a as i64,
+            (a >> 64) as i64,
+            b as i64,
+            (b >> 64) as i64,
+        );
+        let high = WIDE_HIGH.load(std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(Some(join_wide(low, high)), expected, "{case}");
+        return;
+    }
+    for case in [
+        "upper", "lower", "zero", "above", "below", "carrier", "corpus",
+    ] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "numeric::numeric_test::wide_mul_checks_exact_cap_before_returning",
+            ])
+            .env(CHILD, case)
+            .output()
+            .unwrap();
+        if matches!(case, "upper" | "lower" | "zero") {
+            assert!(output.status.success(), "{case}: {:?}", output);
+        } else {
+            assert_eq!(output.status.code(), Some(70), "{case}: {:?}", output);
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains("integer overflow"),
+                "{case}: {:?}",
+                output
+            );
+        }
+    }
+}
