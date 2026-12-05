@@ -246,6 +246,7 @@ fn const_track_temp_aggregates_are_mutually_exclusive_by_kind() {
     let t0 = MirTempId(0);
     let t1 = MirTempId(1);
     let t2 = MirTempId(2);
+    let t3 = MirTempId(3);
     let dummy_ty = MirType::semantic(radix_types::TypeId(0));
 
     track.temp_aggregates.insert(t0, TempAggregate::DeadArray);
@@ -263,12 +264,37 @@ fn const_track_temp_aggregates_are_mutually_exclusive_by_kind() {
             values: vec![Constant::Bool(true)],
         },
     );
+    track.temp_aggregates.insert(
+        t3,
+        TempAggregate::Operands {
+            ty: dummy_ty,
+            cell: crate::lane::types::Cell {
+                scalar: ScalarType::F32,
+                policy: StorePolicy::Plain,
+                carrier: Carrier::F32,
+                range: None,
+            },
+            items: Vec::new(),
+        },
+    );
 
     assert!(track.is_array_temp(t0));
     assert!(!track.is_materializable_tensor_temp(t0));
     assert!(track.take_vacua_tensor(t0).is_none());
     // Failed take must leave DeadArray intact.
     assert!(track.is_array_temp(t0));
+
+    // An operands array temp is an array temp (a scalar read refuses) but
+    // not a const one; its take yields the retained operands and consumes
+    // the state, while a const take must leave it intact.
+    assert!(track.is_array_temp(t3));
+    assert!(!track.is_const_array_temp(t3));
+    assert!(track.is_operand_array_temp(t3));
+    assert!(!track.is_materializable_tensor_temp(t3));
+    assert!(track.take_const_array(t3).is_none());
+    assert!(track.is_operand_array_temp(t3));
+    assert!(track.take_operands_array(t3).is_some());
+    assert!(!track.is_array_temp(t3));
 
     assert!(track.is_materializable_tensor_temp(t1));
     assert!(track.take_const_tensor(t1).is_none());

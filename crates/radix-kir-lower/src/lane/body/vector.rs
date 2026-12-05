@@ -636,7 +636,7 @@ impl Body<'_> {
     }
 
     /// `value` bound to a fresh value, unless it is a constant.
-    fn snapshot(&mut self, value: Val) -> Val {
+    pub(super) fn snapshot(&mut self, value: Val) -> Val {
         if matches!(value.expr, Expr::Const(_)) {
             return value;
         }

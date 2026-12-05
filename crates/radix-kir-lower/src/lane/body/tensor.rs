@@ -46,6 +46,14 @@ pub(super) enum TempAggregate {
     },
     /// Tensor temp produced from a constant flat array via `TensorFromFlat`.
     ConstTensor { ty: MirType, values: Vec<Constant> },
+    /// Literal-capacity bounded-array aggregate temp whose elements are
+    /// runtime values: the captured values spill into the destination's
+    /// private array at the whole-array assign.
+    Operands {
+        ty: MirType,
+        cell: Cell,
+        items: Vec<Val>,
+    },
     /// Non-constant array aggregate temp (such as a dead shape list) refused if read.
     DeadArray,
 }
@@ -711,6 +719,39 @@ impl<'a> Body<'a> {
         Some((elem_cell, values))
     }
 
+    /// Retain the ordered element operands of a bounded-array aggregate whose
+    /// elements are runtime values. Only a literal-capacity bounded list has
+    /// the lane stack storage the assign spills into; everything else (an
+    /// unbounded list, a shape list, a computed capacity, a packed or
+    /// record element) keeps the dead-array refusal.
+    pub(super) fn try_retain_operand_array(
+        &self,
+        aggregate: &MirAggregate,
+    ) -> Option<(Cell, Vec<MirOperand>)> {
+        if !matches!(
+            self.types().get(resolve(self.types(), aggregate.ty)),
+            Type::BoundedArray { .. }
+        ) {
+            return None;
+        }
+        let (cell, dims) = self.private_tensor_dims(aggregate.ty).ok()?;
+        let MirAggregateFields::Ordered(items) = &aggregate.fields else {
+            return None;
+        };
+        let operands = items
+            .iter()
+            .map(|item| match item {
+                MirAggregateItem::Operand(operand) => Some(operand.clone()),
+                MirAggregateItem::Spread(_) => None,
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let len = checked_product(&dims).ok()?;
+        if operands.len() as u64 != len {
+            return None;
+        }
+        Some((cell, operands))
+    }
+
     pub(super) fn place_is_array(&self, place: &MirPlace) -> bool {
         if !place.projections.is_empty() {
             return false;
@@ -745,6 +786,20 @@ impl<'a> Body<'a> {
         }
     }
 
+    /// Whether `value` copies a bounded-array aggregate temp that kept its
+    /// runtime element operands for this assign to spill.
+    pub(super) fn is_operand_array_assign(&self, value: &MirValue) -> bool {
+        match &value.kind {
+            MirValueKind::Operand(MirOperand::Temp(temp)) => {
+                self.consts.is_operand_array_temp(*temp)
+            }
+            MirValueKind::Operand(MirOperand::Place(place)) if place.projections.is_empty() => {
+                matches!(place.base, MirPlaceBase::Temp(temp) if self.consts.is_operand_array_temp(temp))
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn assign_const_array(
         &mut self,
         place: &MirPlace,
@@ -772,6 +827,14 @@ impl<'a> Body<'a> {
                         values.clone(),
                         self.private.tensors.get(&Slot::Temp(temp)).cloned(),
                     )
+                } else if let Some((_, source_cell, items)) = self.consts.take_operands_array(temp)
+                {
+                    if source_cell != cell || items.len() as u64 != checked_product(&dims)? {
+                        return Err(not_yet(
+                            "an array aggregate with a different destination shape",
+                        ));
+                    }
+                    return self.spill_operand_array(slot, dest_ty, &items);
                 } else {
                     return Err(not_yet("an array aggregate construction"));
                 }
@@ -795,6 +858,34 @@ impl<'a> Body<'a> {
         }
         self.materialize_const_private(slot, dest_ty, cell, dims, src_values, existing_ro)
             .map(|_| ())
+    }
+
+    /// Spill a bounded-array aggregate's retained runtime element operands
+    /// into the destination slot's private array, one constant-index store
+    /// per element (the mutable arm of `materialize_const_private`, with
+    /// captured values instead of constants).
+    fn spill_operand_array(
+        &mut self,
+        slot: Slot,
+        dest_ty: MirType,
+        items: &[Val],
+    ) -> Result<(), LowerError> {
+        let tensor = self.ensure_private_tensor(slot, dest_ty)?;
+        for (index, value) in items.iter().enumerate() {
+            let idx = i64::try_from(index)
+                .map_err(|_| impossible("a constant array index exceeding i64::MAX"))?;
+            let stored = self.cell_store_value(&tensor.cell, value.clone())?;
+            self.push(Stmt::Store {
+                target: Place::Private {
+                    array: tensor.name.clone(),
+                    index: Box::new(int_const(idx)),
+                },
+                value: stored,
+                width: AccessWidth::W1,
+                policy: tensor.cell.policy,
+            });
+        }
+        Ok(())
     }
 
     pub(super) fn tensor_from_flat(

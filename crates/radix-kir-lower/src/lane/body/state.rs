@@ -670,7 +670,11 @@ impl ConstTrack {
     pub(super) fn is_array_temp(&self, temp: MirTempId) -> bool {
         matches!(
             self.temp_aggregates.get(&temp),
-            Some(TempAggregate::ConstArray { .. } | TempAggregate::DeadArray)
+            Some(
+                TempAggregate::ConstArray { .. }
+                    | TempAggregate::Operands { .. }
+                    | TempAggregate::DeadArray
+            )
         )
     }
 
@@ -678,6 +682,13 @@ impl ConstTrack {
         matches!(
             self.temp_aggregates.get(&temp),
             Some(TempAggregate::ConstArray { .. })
+        )
+    }
+
+    pub(super) fn is_operand_array_temp(&self, temp: MirTempId) -> bool {
+        matches!(
+            self.temp_aggregates.get(&temp),
+            Some(TempAggregate::Operands { .. })
         )
     }
 
@@ -740,6 +751,24 @@ impl ConstTrack {
         }
         match self.temp_aggregates.remove(&temp) {
             Some(TempAggregate::ConstArray { ty, cell, values }) => Some((ty, cell, values)),
+            _ => None,
+        }
+    }
+
+    /// Consume a bounded-array aggregate temp's retained element operands.
+    /// A failed take must leave the state intact, like every other take.
+    pub(super) fn take_operands_array(
+        &mut self,
+        temp: MirTempId,
+    ) -> Option<(MirType, crate::lane::types::Cell, Vec<Val>)> {
+        if !matches!(
+            self.temp_aggregates.get(&temp),
+            Some(TempAggregate::Operands { .. })
+        ) {
+            return None;
+        }
+        match self.temp_aggregates.remove(&temp) {
+            Some(TempAggregate::Operands { ty, cell, items }) => Some((ty, cell, items)),
             _ => None,
         }
     }
