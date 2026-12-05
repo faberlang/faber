@@ -3,7 +3,9 @@
 
 use std::collections::HashMap;
 
-use radix_runtime_contract::clif_shapes::{FaberClifRecordField, FaberClifRecordHeader};
+use radix_runtime_contract::clif_shapes::{
+    FaberClifMatrixHeader, FaberClifRecordField, FaberClifRecordHeader,
+};
 use radix_runtime_contract::display::{display_bivalens, display_fractus};
 use radix_runtime_contract::trap::text as trap_text;
 
@@ -52,6 +54,7 @@ pub(crate) const fn is_bits_tag(tag: i32) -> bool {
 }
 pub(crate) const TAG_LIST: i32 = 8;
 pub(crate) const TAG_TUPLE: i32 = 23;
+pub(crate) const TAG_MATRIX: i32 = 25;
 pub(crate) const TAG_STRUCT: i32 = 9;
 pub(crate) const TAG_OPT: i32 = 10;
 pub(crate) const TAG_MAP: i32 = 11;
@@ -77,7 +80,29 @@ pub struct Present {
     pub(crate) bits: i64,
 }
 
+/// A register matrix: one homogeneous tag, literal extents, and a row-major
+/// payload block of exactly `rows * columns` cells.
+///
+/// The leading scalar fields and `cells` buffer are [`FaberClifMatrixHeader`],
+/// which generated code reads to access cells inline.
+#[repr(C)]
+pub struct Matrix {
+    pub(crate) element_tag: i32,
+    pub(crate) rows: i32,
+    pub(crate) columns: i32,
+    pub(crate) _pad: i32,
+    pub(crate) cells: ArenaBuf<i64>,
+}
+
 const _: () = {
+    assert!(std::mem::size_of::<FaberClifMatrixHeader>() == 40);
+    assert!(std::mem::offset_of!(FaberClifMatrixHeader, element_tag) == 0);
+    assert!(std::mem::offset_of!(FaberClifMatrixHeader, rows) == 4);
+    assert!(std::mem::offset_of!(FaberClifMatrixHeader, columns) == 8);
+    assert!(std::mem::offset_of!(FaberClifMatrixHeader, cells) == 16);
+    assert!(std::mem::offset_of!(FaberClifMatrixHeader, len) == 24);
+    assert!(std::mem::size_of::<Matrix>() == std::mem::size_of::<FaberClifMatrixHeader>());
+    assert!(std::mem::offset_of!(Matrix, cells) == 16);
     assert!(std::mem::size_of::<Present>() == 16);
     assert!(std::mem::align_of::<Present>() == 8);
 };
@@ -174,6 +199,7 @@ pub(crate) fn element_text_in(tag: i32, bits: i64, dynamic: bool) -> String {
         TAG_LIST | TAG_TENSOR_VALUE => {
             list_text_in(unsafe { list_ref(bits as *const List) }, dynamic)
         }
+        TAG_MATRIX => matrix_flat_text_in(unsafe { &*(bits as *const Matrix) }, dynamic),
         TAG_TUPLE => format!(
             "{} {}",
             tokens().tuple,
@@ -260,6 +286,7 @@ const fn needs_deep_duplicate(tag: i32) -> bool {
             | TAG_OPT
             | TAG_LIST
             | TAG_TUPLE
+            | TAG_MATRIX
             | TAG_STRUCT
             | TAG_WIDE_INT
             | TAG_WIDE_BITS
@@ -403,7 +430,7 @@ fn duplicate_memo(
     let tracked = bits != 0
         && matches!(
             tag,
-            TAG_MAP | TAG_LEDGER | TAG_OPT | TAG_LIST | TAG_TUPLE | TAG_STRUCT
+            TAG_MAP | TAG_LEDGER | TAG_OPT | TAG_LIST | TAG_TUPLE | TAG_STRUCT | TAG_MATRIX
         );
     if tracked && let Some(&copy) = memo.get(&(tag, bits)) {
         return copy;
@@ -430,6 +457,10 @@ fn duplicate_memo(
         TAG_LIST | TAG_TUPLE => {
             let source = unsafe { list_ref(bits as *const List) };
             duplicate_list(arena, source, memo) as i64
+        }
+        TAG_MATRIX => {
+            let source = unsafe { &*(bits as *const Matrix) };
+            duplicate_matrix(arena, source, memo) as i64
         }
         TAG_STRUCT => {
             let source = unsafe { &*(bits as *const Record) };
@@ -862,6 +893,60 @@ pub unsafe extern "C" fn __faber_clif_v1_text_from_record(
     text_new(arena, record_text(unsafe { &*record }).as_bytes())
 }
 
+fn matrix_flat_text_in(matrix: &Matrix, dynamic: bool) -> String {
+    let parts: Vec<String> = matrix
+        .cells
+        .iter()
+        .map(|&bits| element_text_in(matrix.element_tag, bits, dynamic))
+        .collect();
+    format!("[{}]", parts.join(", "))
+}
+
+fn duplicate_matrix(
+    arena: *const Arena,
+    source: &Matrix,
+    memo: &mut HashMap<(i32, i64), i64>,
+) -> *mut Matrix {
+    let cells = source
+        .cells
+        .iter()
+        .map(|&bits| {
+            if needs_deep_duplicate(source.element_tag) {
+                duplicate_memo(arena, source.element_tag, bits, memo)
+            } else {
+                bits
+            }
+        })
+        .collect::<Vec<_>>();
+    arena.put(Matrix {
+        element_tag: source.element_tag,
+        rows: source.rows,
+        columns: source.columns,
+        _pad: 0,
+        cells: ArenaBuf::from_slice(arena, &cells),
+    })
+}
+
+/// New row-major register matrix with zero-filled cells: (rows, columns, element tag).
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_matrix_new(
+    arena: *const Arena,
+    rows: i64,
+    columns: i64,
+    element_tag: i32,
+) -> *mut Matrix {
+    let rows = u32::try_from(rows).unwrap_or(0);
+    let columns = u32::try_from(columns).unwrap_or(0);
+    let count = usize::try_from(u64::from(rows) * u64::from(columns)).unwrap_or(0);
+    arena.put(Matrix {
+        element_tag,
+        rows: i32::try_from(rows).unwrap_or(i32::MAX),
+        columns: i32::try_from(columns).unwrap_or(i32::MAX),
+        _pad: 0,
+        cells: ArenaBuf::filled(arena, count, 0),
+    })
+}
+
 /// The runner's float equality is the exact `==` on the reconstructed bits
 /// (signed zero ties compare equal), not an epsilon compare.
 #[allow(clippy::float_cmp)]
@@ -892,6 +977,18 @@ pub(crate) fn element_equal(tag: i32, left: i64, right: i64) -> bool {
         },
         TAG_STRUCT => unsafe {
             record_equal(&*(left as *const Record), &*(right as *const Record))
+        },
+        TAG_MATRIX => unsafe {
+            let (left, right) = (&*(left as *const Matrix), &*(right as *const Matrix));
+            left.element_tag == right.element_tag
+                && left.rows == right.rows
+                && left.columns == right.columns
+                && left.cells.len() == right.cells.len()
+                && left
+                    .cells
+                    .iter()
+                    .zip(right.cells.iter())
+                    .all(|(&a, &b)| element_equal(left.element_tag, a, b))
         },
         TAG_LIST | TAG_TUPLE => unsafe {
             let (left, right) = (
@@ -936,6 +1033,21 @@ pub(crate) fn element_order(tag: i32, left: i64, right: i64) -> std::cmp::Orderi
         tag if tag == TAG_U64 || is_bits_tag(tag) => {
             u64::from_ne_bytes(left.to_ne_bytes()).cmp(&u64::from_ne_bytes(right.to_ne_bytes()))
         }
+        TAG_MATRIX => unsafe {
+            let (left, right) = (&*(left as *const Matrix), &*(right as *const Matrix));
+            left.rows
+                .cmp(&right.rows)
+                .then(left.columns.cmp(&right.columns))
+                .then(left.element_tag.cmp(&right.element_tag))
+                .then_with(|| {
+                    left.cells
+                        .iter()
+                        .zip(right.cells.iter())
+                        .map(|(&a, &b)| element_order(left.element_tag, a, b))
+                        .find(|order| !order.is_eq())
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+        },
         TAG_LIST | TAG_TUPLE => unsafe {
             list_order(
                 list_ref(left as *const List),

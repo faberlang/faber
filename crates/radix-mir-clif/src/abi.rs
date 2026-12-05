@@ -179,6 +179,8 @@ pub const TAG_TENSOR_VALUE: i64 = 22;
 pub const TAG_STRUCT: i64 = 9;
 /// Tagged-cell discriminator for a tuple handle, kept distinct for recursive typed display.
 pub const TAG_TUPLE: i64 = 23;
+/// A homogeneous row-major register matrix handle.
+pub const TAG_MATRIX: i64 = 25;
 /// Tagged-cell discriminator for a boxed optional handle; zero payload denotes none.
 pub const TAG_OPT: i64 = 10;
 /// Tagged-cell discriminator for a runtime map or set handle.
@@ -566,6 +568,12 @@ pub const FAULT_RECORD_MESSAGE: RuntimeSymbol = RuntimeSymbol {
 pub const LIST_NEW: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_list_new",
     params: &[],
+    ret: Some(Ptr),
+};
+/// New zero-filled register matrix: (rows, columns, element tag) -> handle.
+pub const MATRIX_NEW: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_matrix_new",
+    params: &[I64, I64, I32],
     ret: Some(Ptr),
 };
 /// New empty list with a capacity hint: (element count). The hint is advisory;
@@ -3934,6 +3942,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     PRINT_F64,
     PRINT_BOOL,
     LIST_NEW,
+    MATRIX_NEW,
     LIST_WITH_CAPACITY,
     LIST_PUSH,
     LIST_EXTEND,

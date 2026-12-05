@@ -1032,3 +1032,66 @@ fn wide_optional_lifetime_value_copy_and_repeated_replacement_use_optional_owned
         );
     }
 }
+
+#[test]
+fn matrix_new_duplicate_display_and_equality_follow_row_major_cells() {
+    let arena = crate::test_arena_ptr();
+    let cols = 2_i64;
+    let rows = 2_i64;
+    let matrix = __faber_clif_v1_matrix_new(arena, rows, cols, TAG_INT);
+    unsafe {
+        assert_eq!((*matrix).rows, 2);
+        assert_eq!((*matrix).columns, 2);
+        assert_eq!((*matrix).cells.as_slice(), &[0, 0, 0, 0]);
+        for (slot, value) in (*matrix).cells.as_mut_slice().iter_mut().zip(1..=4) {
+            *slot = value;
+        }
+    }
+    assert_eq!(element_text(TAG_MATRIX, matrix as i64), "[1, 2, 3, 4]");
+    let nested = list_new_from(arena, &[(TAG_MATRIX, matrix as i64)]);
+    assert_eq!(element_text(TAG_LIST, nested as i64), "[[1, 2, 3, 4]]");
+    assert_eq!(
+        element_text_in(TAG_LIST, nested as i64, true),
+        "[[1, 2, 3, 4]]"
+    );
+
+    let copied =
+        unsafe { __faber_clif_v1_duplicate(arena, TAG_MATRIX, matrix as i64) } as *mut Matrix;
+    assert!(element_equal(TAG_MATRIX, matrix as i64, copied as i64));
+    unsafe {
+        (*matrix).cells.as_mut_slice()[0] = 9;
+    }
+    assert!(!element_equal(TAG_MATRIX, matrix as i64, copied as i64));
+    assert_eq!(element_text(TAG_MATRIX, copied as i64), "[1, 2, 3, 4]");
+
+    let other = __faber_clif_v1_matrix_new(arena, 1, 2, TAG_INT);
+    unsafe {
+        (*other).cells.as_mut_slice()[0] = 1;
+        (*other).cells.as_mut_slice()[1] = 2;
+    }
+    assert_eq!(
+        element_order(TAG_MATRIX, other as i64, copied as i64),
+        std::cmp::Ordering::Less
+    );
+}
+
+#[test]
+fn matrix_recursive_display_empty_axes_and_heterogeneous_order() {
+    let arena = crate::test_arena_ptr();
+    for (rows, columns) in [(2, 0), (0, 2)] {
+        let matrix = __faber_clif_v1_matrix_new(arena, rows, columns, TAG_INT);
+        assert_eq!(element_text(TAG_MATRIX, matrix as i64), "[]");
+        assert_eq!(element_text_in(TAG_MATRIX, matrix as i64, true), "[]");
+    }
+    let text = __faber_clif_v1_matrix_new(arena, 1, 1, TAG_TEXT);
+    let integer = __faber_clif_v1_matrix_new(arena, 1, 1, TAG_INT);
+    unsafe {
+        (*integer).cells.as_mut_slice()[0] = 1;
+    }
+    let forward = element_order(TAG_MATRIX, text as i64, integer as i64);
+    assert_ne!(forward, std::cmp::Ordering::Equal);
+    assert_eq!(
+        forward,
+        element_order(TAG_MATRIX, integer as i64, text as i64).reverse()
+    );
+}

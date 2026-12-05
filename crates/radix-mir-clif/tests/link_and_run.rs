@@ -4359,6 +4359,41 @@ fn rectangular_matrix_cells_display_and_value_copies_link_and_run() {
     );
 }
 
+#[test]
+fn rectangular_matrix_empty_axes_display_link_and_run() {
+    let (mut program, mut types) = fixture(vec![], vec![]);
+    let element = MirType::semantic(types.sized_numeric(Primitive::Float, NumericWidth::F32));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
+    for (id, row_count, column_count) in [(1, 2, 0), (2, 0, 2)] {
+        let rows = types.intern_index(radix_types::IndexExpr::Literal(row_count));
+        let columns = types.intern_index(radix_types::IndexExpr::Literal(column_count));
+        let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![rows, columns]));
+        let matrix = MirType::semantic(types.intern(Type::Matrix(element.semantic_id(), shape)));
+        program.functions[1].temps.push(temp(id, matrix));
+        program.functions[1].blocks[0].statements.extend([
+            statement(MirStatementKind::Construct {
+                destination: MirPlace::temp(MirTempId(id)),
+                aggregate: MirAggregate {
+                    kind: MirAggregateKind::Matrix,
+                    ty: matrix,
+                    fields: MirAggregateFields::Ordered(Vec::new()),
+                },
+            }),
+            nota(MirOperand::Temp(MirTempId(id)), vacuum),
+        ]);
+    }
+    let run = build_and_run("empty-matrix-axes", &program, &types, &mut Interner::new());
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "3628800\n1.5\ntrue\n[[], []]\n[]\n"
+    );
+}
+
 /// The exact-intermediate store programs for `i64::MIN / -1` (rulings 14 / 17):
 /// two unsized `numerus` locals divide to the exact `2^63`, and a checked
 /// declaration store lands it in a sized slot of `width`. The store conversion

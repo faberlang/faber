@@ -190,6 +190,28 @@ pub struct FaberClifListHeader {
     pub wide_capacity: usize,
 }
 
+/// Prefix header of a CLIF runtime register matrix (`Matrix` in `runtime/clif`).
+///
+/// Matches the leading scalar fields and `ArenaBuf<i64>` of `Matrix` so generated
+/// Cranelift code can bounds-check and access the row-major cell block inline.
+#[repr(C)]
+pub struct FaberClifMatrixHeader {
+    /// Tag of every cell in `cells`.
+    pub element_tag: i32,
+    /// Number of rows.
+    pub rows: i32,
+    /// Number of columns.
+    pub columns: i32,
+    /// Reserved padding.
+    pub _pad: i32,
+    /// Contiguous row-major cell payloads.
+    pub cells: *mut i64,
+    /// Number of initialized cells (`rows * columns`).
+    pub len: usize,
+    /// Cell capacity.
+    pub capacity: usize,
+}
+
 #[cfg(test)]
 #[path = "clif_shapes_test.rs"]
 mod tests;
