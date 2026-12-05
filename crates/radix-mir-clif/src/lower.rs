@@ -816,13 +816,11 @@ fn rounds_f32(table: &TypeTable, ty: MirType) -> bool {
 /// none member is the box's null, with the optional's nested-optional refusal and payload
 /// rules. Every other none/dynamic/optional/bits/nested-union member mix is refused.
 fn union_rep(table: &TypeTable, members: &[TypeId]) -> Lowered<Rep> {
-    let others: Vec<TypeId> = members
+    let mut others = members
         .iter()
         .copied()
-        .filter(|member| !matches!(resolve(table, *member), Type::Primitive(Primitive::None)))
-        .collect();
-    if others.len() == 1 && members.len() == 2 {
-        let member = others[0];
+        .filter(|member| !matches!(resolve(table, *member), Type::Primitive(Primitive::None)));
+    if let (2, Some(member), None) = (members.len(), others.next(), others.next()) {
         if matches!(resolve(table, member), Type::Option(_)) {
             return Err(crate::lower::decline_not_yet!(
                 "nested_optional_value",
@@ -1990,3 +1988,7 @@ mod char_classification_dispatch_test;
 #[cfg(test)]
 #[path = "lower/set_relation_dispatch_test.rs"]
 mod set_relation_dispatch_test;
+
+#[cfg(test)]
+#[path = "lower/union_rep_test.rs"]
+mod union_rep_test;
