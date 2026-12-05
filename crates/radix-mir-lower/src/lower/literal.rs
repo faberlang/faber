@@ -40,6 +40,14 @@ impl FunctionBuilder<'_> {
                         span,
                     ));
                 }
+                if let Some(wide_ty) = ty.filter(|_| self.literal_ty_is_wide_int(ty)) {
+                    let constant = MirConstant::UInt(*value);
+                    return Some(self.assign_temp(
+                        MirValueKind::Operand(MirOperand::Constant(constant)),
+                        MirType::semantic(wide_ty),
+                        span,
+                    ));
+                }
                 // Keep literal carriers consistent with conversion/arithmetic results for equality,
                 // keys, and switches.
                 if self.literal_ty_is_unsigned(ty) {
@@ -48,8 +56,8 @@ impl FunctionBuilder<'_> {
                 if let Ok(value) = i64::try_from(*value) {
                     return Some(MirOperand::Constant(MirConstant::Int(value)));
                 }
-                // An `inf`, wide integer (`> 64`), or `unsigned U` parameter holds the upper half of u64 exactly as `UInt`.
-                if self.literal_ty_is_unbounded(ty) || self.literal_ty_is_wide_int(ty) || ty.is_some_and(|ty| {
+                // An `inf` or `unsigned U` parameter holds the upper half of u64 exactly as `UInt`.
+                if self.literal_ty_is_unbounded(ty) || ty.is_some_and(|ty| {
                     matches!(
                         self.normalized_type(ty),
                         Type::Param(sym)
@@ -67,9 +75,15 @@ impl FunctionBuilder<'_> {
                 ));
                 None
             }
-            // A literal beyond `u64` types only as `inf`: an exact bignum constant, never
-            // truncated.
-            HirLiteral::BigInt(digits) => Some(MirOperand::Constant(inf_literal_constant(digits))),
+            // A large literal keeps its exact magnitude and any analyzed wide type.
+            HirLiteral::BigInt(digits) => {
+                let operand = MirOperand::Constant(inf_literal_constant(digits));
+                if let Some(wide_ty) = ty.filter(|_| self.literal_ty_is_wide_int(ty)) {
+                    Some(self.assign_temp(MirValueKind::Operand(operand), MirType::semantic(wide_ty), span))
+                } else {
+                    Some(operand)
+                }
+            }
             // A decimal-typed text literal lowers to its exact scaled carrier through the shared
             // text→carrier conversion; the f64 field never intermediates.
             HirLiteral::FloatText { value, text } if let Some(width) = self.decimal_literal_width(ty) => {

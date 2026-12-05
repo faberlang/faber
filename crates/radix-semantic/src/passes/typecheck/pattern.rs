@@ -294,6 +294,17 @@ impl TypeChecker<'_> {
             // A negated pattern types as the literal it negates; the parser
             // admits only number literals under the sign.
             HirPattern::Literal(lit) | HirPattern::NegatedLiteral(lit) => {
+                // Integer case labels are comparisons, not stores: a wide subject may
+                // be compared with an exact magnitude outside its own range.
+                if matches!(lit, HirLiteral::BigInt(_))
+                    && self.expected_number_literal_type(Some(expected)).is_some_and(|slot| {
+                        matches!(self.types.get(self.resolve_inferred_type(slot)),
+                            Type::SizedNumeric(Primitive::Int, width) | Type::ModularWord(width) | Type::SaturatingWord(width)
+                                if width.is_wide_int())
+                    })
+                {
+                    return;
+                }
                 let lit_ty = self.literal_type(lit, span, Some(expected));
                 self.unify_assign_issue(
                     lit_ty,

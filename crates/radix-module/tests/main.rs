@@ -34,5 +34,7 @@ mod pipeline_smoke_test;
 mod reduction_swift_nan_test;
 mod swift_bounded_bits_test;
 mod types_test;
+#[cfg(feature = "mir-clif")]
+mod wide_signed_promotion_test;
 
 mod mask_equality_emit_test;

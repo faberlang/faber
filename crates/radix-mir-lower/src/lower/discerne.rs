@@ -1041,7 +1041,10 @@ impl FunctionBuilder<'_> {
     fn negated_switch_constant(&mut self, constant: MirConstant, span: Span) -> Option<MirConstant> {
         let negated = match constant {
             MirConstant::Int(value) => value.checked_neg().map(MirConstant::Int),
-            MirConstant::UInt(magnitude) => 0i64.checked_sub_unsigned(magnitude).map(MirConstant::Int),
+            MirConstant::UInt(magnitude) => Some(
+                0i64.checked_sub_unsigned(magnitude)
+                    .map_or_else(|| super::inf_literal_constant(&format!("-{magnitude}")), MirConstant::Int),
+            ),
             MirConstant::Float(value) => Some(MirConstant::Float(-value)),
             // `casu -N` on an `inf` subject: negate exactly and re-canonicalize.
             MirConstant::Magnus(digits) => handroll::Magnus::parse_decimal(&digits)
