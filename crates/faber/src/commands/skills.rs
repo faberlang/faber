@@ -23,7 +23,7 @@ enum SkillCommand {
     },
     /// Install one skill or all skills into a skills directory
     ///
-    /// canonical-faber also installs its faber and faberlang dependencies.
+    /// canonical-faber also installs its faber dependency.
     Install {
         /// Skill name, or "all" for every skill
         name: String,
@@ -65,32 +65,14 @@ fn files_for(dir: &str) -> impl Iterator<Item = (&'static str, &'static [u8], bo
         })
 }
 
-fn content(dir: &str, path: &str, bytes: &[u8]) -> Vec<u8> {
-    if dir != "faber/canonical-faber" {
-        return bytes.to_vec();
-    }
-    let text = String::from_utf8_lossy(bytes);
-    if path == "SKILL.md" {
-        text.replace("../../faberlang/", "../faberlang/")
-            .replace("../SKILL.md", "../faber/SKILL.md")
-            .replace("../references/", "../faber/references/")
-            .into_bytes()
-    } else if path == "references/patterns.md" {
-        text.replace("../../references/", "../../faber/references/")
-            .into_bytes()
-    } else {
-        bytes.to_vec()
-    }
-}
-
 fn install(name: &str, dest: &Path) -> Result<(), String> {
     let selected: Vec<_> = if name == "all" {
         skills()
     } else if name == "canonical-faber" {
-        skills()
-            .into_iter()
-            .filter(|(name, _)| ["faber", "faberlang", "canonical-faber"].contains(name))
-            .collect()
+        vec![
+            ("faber", skill_dir("faber")?),
+            ("canonical-faber", skill_dir("canonical-faber")?),
+        ]
     } else {
         vec![(name, skill_dir(name)?)]
     };
@@ -111,8 +93,7 @@ fn install(name: &str, dest: &Path) -> Result<(), String> {
                 std::fs::create_dir_all(parent)
                     .map_err(|e| format!("{}: {e}", parent.display()))?;
             }
-            std::fs::write(&path, content(dir, relative, bytes))
-                .map_err(|e| format!("{}: {e}", path.display()))?;
+            std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
             #[cfg(unix)]
             if _executable {
                 use std::os::unix::fs::PermissionsExt;
@@ -137,9 +118,7 @@ pub fn run(args: SkillArgs) {
             let bytes = files_for(dir)
                 .find_map(|(path, bytes, _)| (path == file).then_some(bytes))
                 .ok_or_else(|| format!("unknown file in skill {name}: {file}"))?;
-            io::stdout()
-                .write_all(&content(dir, &file, bytes))
-                .map_err(|e| e.to_string())
+            io::stdout().write_all(bytes).map_err(|e| e.to_string())
         }),
         SkillCommand::Install { name, dest } => install(&name, &dest),
     };

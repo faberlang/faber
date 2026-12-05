@@ -19,8 +19,8 @@ Usage:
 Each block is reported per `file:line`.  Exit 0 only when every non-fragment
 block met its contract; exit 1 otherwise; exit 2 on a usage error.
 
-This is not a `scripta/test` stage and has no CI wiring; run it by hand over
-the skill files.
+The embedded writing skill integration test runs this on the shipped guide with
+the same binary. This is not a `scripta/test` stage.
 """
 
 from __future__ import annotations
