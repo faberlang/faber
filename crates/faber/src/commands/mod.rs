@@ -46,6 +46,9 @@ mod doctor;
 #[path = "doctor_test.rs"]
 mod doctor_test;
 mod emit;
+#[cfg(test)]
+#[path = "emit_kir_test.rs"]
+mod emit_kir_test;
 #[cfg(all(test, feature = "hir-faber"))]
 #[path = "emit_test.rs"]
 mod emit_test;
@@ -779,6 +782,7 @@ fn dispatch(command: Command) {
                         deterministic: args.kernel.deterministic,
                         providers: args.kernel.providers.map(crate::cli::Providers::choice),
                     },
+                    args.library.library_home.as_deref(),
                 );
                 #[cfg(not(all(feature = "run", feature = "device", feature = "device-runtime")))]
                 {

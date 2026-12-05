@@ -110,17 +110,43 @@ pub fn cmd_emit_faber(
     );
 }
 
+/// Build the package config the KIR document route lowers with.
+///
+/// The shared emit CLI's `library_home` override is made absolute and placed on
+/// the config, where package analysis resolves provider imports from it instead
+/// of consulting the process-wide ambient setting. `None` leaves the slot unset,
+/// so import resolution keeps falling back to that ambient setting.
+#[cfg(feature = "run")]
+pub(super) fn kir_emit_config(
+    command: &EmitCommand,
+    library_home: Option<&Path>,
+) -> radix::module::Config {
+    let config = super::single_file_locale_config(&command.input).with_target(command.target);
+    match library_home {
+        Some(home) => config.with_library_home(faber_cli::package::absolutize_path(home)),
+        None => config,
+    }
+}
+
 /// Emit the canonical KIR S-expression document of a single file or package.
 ///
 /// `profile` names the built-in KIR target row whose complete descriptor the
 /// document embeds; the route does not print target source, so the profile's
 /// printer feature is irrelevant. Lowering always goes through package analysis
 /// (the device-kernel route), so `--package` / `--no-package` do not select a
-/// different lane. The caller has refused sink options the document cannot
-/// honor. Refusal or lowering diagnostics go to stderr and select the exit
-/// status; a successful document goes to `command.output` or stdout.
+/// different lane. `library_home` is the shared emit CLI's override; it is made
+/// absolute and placed on the package config so provider imports resolve from
+/// the requested home instead of the ambient setting alone. The caller has
+/// refused sink options the document cannot honor. Refusal or lowering
+/// diagnostics go to stderr and select the exit status; a successful document
+/// goes to `command.output` or stdout.
 #[cfg(all(feature = "run", feature = "device", feature = "device-runtime"))]
-pub fn cmd_emit_kir(command: EmitCommand, profile: &str, kernel: faber_cli::package::KernelPolicy) {
+pub fn cmd_emit_kir(
+    command: EmitCommand,
+    profile: &str,
+    kernel: faber_cli::package::KernelPolicy,
+    library_home: Option<&Path>,
+) {
     let Some(input_path) = command
         .input
         .first()
@@ -130,10 +156,8 @@ pub fn cmd_emit_kir(command: EmitCommand, profile: &str, kernel: faber_cli::pack
         eprintln!("error: `emit --target kir` requires a file or package path, not stdin");
         faber_cli::exit_status::exit_usage();
     };
-    let config = kernel.apply(
-        super::single_file_locale_config(&command.input).with_target(command.target),
-        Some(input_path),
-    );
+    let config = kir_emit_config(&command, library_home);
+    let config = kernel.apply(config, Some(input_path));
     match faber_cli::package::device_kernels::emit_documents(&config, input_path, profile) {
         Ok(text) => match command.output {
             Some(path) => faber_cli::postprocess::write_text_artifact(&path, &text),
