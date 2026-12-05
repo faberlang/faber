@@ -1252,3 +1252,33 @@ main {
 
     assert_eq!(run_c_sanitized(source), "4\n5\n3\n2\n4\n");
 }
+
+/// The shipped regression corpus case drives the whole C pipeline and prints
+/// exactly the stdout its corpus oracle declares: `wrap` and `greeting` return
+/// unbounded carriers from arena-elided settled-static bodies, so `wrap` keeps
+/// its `faber_arena *`-free prototype and the `!.` calls run. This pins the
+/// repository's own case file (not an embedded copy), the file the edge-c
+/// corpus route compiles, so a return-layout or elision regression that refuses
+/// it with `E1765` fails here first.
+#[test]
+fn non_null_method_call_reference_case_prints_its_declared_stdout_on_c() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/reference/operator-group/bang-dot/non-null-method-call.fab");
+    let source = std::fs::read_to_string(&path).expect("the corpus case is in the repository");
+    let (_, body_and_oracle) = source
+        .split_once("+++ faber\n")
+        .expect("the corpus case has a Faber source section");
+    let (body, oracle) = body_and_oracle
+        .split_once("\n+++ text stdout\n")
+        .expect("the corpus case declares its stdout");
+
+    // The elided static prototype survives on the case as shipped.
+    let code = program("non-null-method-call.fab", &inline(body));
+    assert!(
+        code.contains("static faber_list_i64 *f_wrap(faber_list_i64 *p_v) {"),
+        "{code}"
+    );
+    assert!(!code.contains("f_wrap(faber_a"), "{code}");
+
+    assert_eq!(run_c_sanitized(&body), oracle);
+}
