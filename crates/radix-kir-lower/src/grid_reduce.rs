@@ -244,8 +244,10 @@ pub struct GridReduceSpec {
     pub term: Option<TermStage>,
     /// Bucket keys: the reduction is grouped, `output` is the tensor of
     /// buckets (row-major over the key axes) and `out_index` is unused. Sum
-    /// product and float extrema (with infinity for empty buckets); see [`build_grouped`].
+    /// product and float extrema; see [`build_grouped`].
     pub group: Option<crate::scan::ScanGroup>,
+    /// Constant for empty extremum buckets, or the native infinity identity.
+    pub group_empty: Option<f64>,
     /// The source buffer parameter's name.
     pub input: String,
     /// The destination buffer parameter's name.
@@ -1244,6 +1246,7 @@ pub(crate) fn build_exact_grouped_sum(
     rank: u8,
     target: &Target,
     tier: KernelTier,
+    copy_output: bool,
 ) -> Result<Program, LowerError> {
     use crate::scan::{coordinates, group_bucket};
     use radix_kir::build::expr::{eq, lit_u32};
@@ -1270,9 +1273,20 @@ pub(crate) fn build_exact_grouped_sum(
         })?;
     let mut program = ProgramBuilder::new(&spec.name, target, tier);
     program.determinism(spec.determinism);
+    // A copy-into output may alias the input. Complete every bucket before
+    // publishing any output, just as the source's temporary tensor does.
+    let pending = copy_output.then(|| {
+        program.scratch(
+            "exact_buckets",
+            spec.output_elem,
+            Size::lit(groups),
+            ScratchInit::Undefined,
+        )
+    });
     let mut kernel = KernelBuilder::new(&format!("{}.exact", spec.name));
     let input = kernel.buffer(&spec.input, spec.elem, Access::Read);
-    let output = kernel.buffer(&spec.output, spec.output_elem, Access::Write);
+    let output =
+        (!copy_output).then(|| kernel.buffer(&spec.output, spec.output_elem, Access::Write));
     let n = size_expr(&mut kernel, &spec.count)?;
     let n = kernel.bind(n);
     let bucket = kernel.bind(add(
@@ -1282,6 +1296,15 @@ pub(crate) fn build_exact_grouped_sum(
         ),
         convert(thread_x(), ScalarType::U64),
     ));
+    let destination = match (&pending, &output) {
+        (Some(pending), _) => pending.at(bucket.clone()),
+        (None, Some(output)) => output.at(bucket.clone()),
+        (None, None) => {
+            return Err(LowerError::NotYet {
+                recipe: "an exact axis sum without an output",
+            });
+        }
+    };
     kernel.if_then(lt(bucket.clone(), lit_u64(groups)), |kernel| {
         let accumulator = crate::exact_f32_sum::ExactF32Sum::new(kernel);
         kernel.for_range(
@@ -1299,7 +1322,7 @@ pub(crate) fn build_exact_grouped_sum(
         );
         let total = accumulator.total(kernel);
         kernel.store_with(
-            output.at(bucket),
+            destination,
             convert(total, spec.output_elem),
             radix_kir::types::AccessWidth::W1,
             spec.output_policy,
@@ -1315,6 +1338,30 @@ pub(crate) fn build_exact_grouped_sum(
     program.span(StageSpan::First {
         reason: SpanReason::Staged,
     });
+    if let Some(pending) = pending {
+        let mut kernel = KernelBuilder::new(&format!("{}.publish", spec.name));
+        let output = kernel.buffer(&spec.output, spec.output_elem, Access::Write);
+        let bucket = kernel.bind(add(
+            mul(
+                convert(group_x(), ScalarType::U64),
+                lit_u64(u64::from(GRID_LANES)),
+            ),
+            convert(thread_x(), ScalarType::U64),
+        ));
+        kernel.if_then(lt(bucket.clone(), lit_u64(groups)), |kernel| {
+            kernel.store(output.at(bucket.clone()), pending.load(bucket));
+        });
+        program.stage(
+            kernel.finish(),
+            Launch::linear(
+                Size::lit(u64::from(GRID_LANES)),
+                Size::lit(groups.div_ceil(u64::from(GRID_LANES))),
+            ),
+        );
+        program.span(StageSpan::First {
+            reason: SpanReason::Staged,
+        });
+    }
     Ok(program.build())
 }
 
@@ -2116,7 +2163,7 @@ pub(crate) fn build_into_with_tier(
 /// operation's identity. The order is data, as for a scan; it is not the
 /// ungrouped reduction's 256-partial tree.
 ///
-/// Empty extrema return their infinity identity; separate seen flags retain the first
+/// Empty extrema return their fallback; separate seen flags retain the first
 /// NaN and signed-zero winner instead of folding the identity into nonempty buckets.
 ///
 /// 1. **Init.** Every partial `c * G + g` takes the identity.
@@ -2224,11 +2271,11 @@ fn build_grouped(
         }
     };
     let initial = if extremum {
-        let value = if matches!(op, GroupedOp::Max) {
+        let value = spec.group_empty.unwrap_or(if matches!(op, GroupedOp::Max) {
             f64::NEG_INFINITY
         } else {
             f64::INFINITY
-        };
+        });
         if compute == ScalarType::F32 {
             lit_f32(value as f32)
         } else {
