@@ -2860,6 +2860,15 @@ impl TypeChecker<'_> {
         true
     }
 
+    /// Whether a resolved type is the checker's error type or the `Unknown` primitive.
+    fn is_unresolved(&self, resolved: TypeId) -> bool {
+        resolved == self.error_type
+            || matches!(
+                self.types.get(resolved),
+                Type::Primitive(Primitive::Unknown)
+            )
+    }
+
     /// Type `target ⇇ value`, a tensor copy into existing storage, as a statement.
     ///
     /// Field targets use lvalue checking for field visibility/modifiers; other targets synthesize
@@ -2892,12 +2901,7 @@ impl TypeChecker<'_> {
         };
         let resolved = self.resolve_inferred_type(target_ty);
 
-        if resolved == self.error_type
-            || matches!(
-                self.types.get(resolved),
-                Type::Primitive(Primitive::Unknown)
-            )
-        {
+        if self.is_unresolved(resolved) {
             self.check_expr(value);
             return CopyIntoDecision::Checked(self.error_type);
         }
@@ -2999,12 +3003,7 @@ impl TypeChecker<'_> {
         let sink_ty = self.check_expr(sink);
         let resolved = self.resolve_inferred_type(sink_ty);
 
-        if resolved == self.error_type
-            || matches!(
-                self.types.get(resolved),
-                Type::Primitive(Primitive::Unknown)
-            )
-        {
+        if self.is_unresolved(resolved) {
             self.check_expr(item);
             return self.error_type;
         }

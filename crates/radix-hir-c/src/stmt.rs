@@ -106,6 +106,28 @@ impl Emitter<'_> {
         self.statement(out, statement)
     }
 
+    /// Run one statement emitter into a deferred buffer, flushing its declarations first.
+    ///
+    /// Statement emitters append hoisted C declarations to `stmt_stack_decls` so nested
+    /// blocks can put them ahead of their own output. The caller's pending declarations
+    /// are restored even when `emit` fails; on success, declarations are written before
+    /// the buffered statement text.
+    fn with_statement_output<F>(&mut self, out: &mut String, emit: F) -> Result<(), CodegenError>
+    where
+        F: FnOnce(&mut Self, &mut String) -> Result<(), CodegenError>,
+    {
+        let saved_decls = std::mem::take(&mut self.stmt_stack_decls);
+        let mut stmt_out = String::new();
+        let result = emit(self, &mut stmt_out);
+        let decls = std::mem::replace(&mut self.stmt_stack_decls, saved_decls);
+        result?;
+        for decl in decls {
+            self.line(out, &decl);
+        }
+        out.push_str(&stmt_out);
+        Ok(())
+    }
+
     /// Lower a constant-append initialization loop to a pre-sized list fill.
     ///
     /// The recognized shape is a zero-based exclusive range loop whose body
@@ -231,15 +253,10 @@ impl Emitter<'_> {
         {
             return Ok(false);
         }
-        let saved_decls = std::mem::take(&mut self.stmt_stack_decls);
-        let mut stmt_out = String::new();
-        let result = self.emit_counted_list_fill(&mut stmt_out, &fills, end, implied);
-        let decls = std::mem::replace(&mut self.stmt_stack_decls, saved_decls);
-        result.map_err(|error| located(error, statement.span.start))?;
-        for decl in decls {
-            self.line(out, &decl);
-        }
-        out.push_str(&stmt_out);
+        self.with_statement_output(out, |this, stmt_out| {
+            this.emit_counted_list_fill(stmt_out, &fills, end, implied)
+                .map_err(|error| located(error, statement.span.start))
+        })?;
         Ok(true)
     }
 
@@ -339,16 +356,10 @@ impl Emitter<'_> {
         out: &mut String,
         statement: &HirStatement,
     ) -> Result<(), CodegenError> {
-        let saved_decls = std::mem::take(&mut self.stmt_stack_decls);
-        let mut stmt_out = String::new();
-        let result = self.statement_kind(&mut stmt_out, statement);
-        let decls = std::mem::replace(&mut self.stmt_stack_decls, saved_decls);
-        result.map_err(|error| located(error, statement.span.start))?;
-        for decl in decls {
-            self.line(out, &decl);
-        }
-        out.push_str(&stmt_out);
-        Ok(())
+        self.with_statement_output(out, |this, stmt_out| {
+            this.statement_kind(stmt_out, statement)
+                .map_err(|error| located(error, statement.span.start))
+        })
     }
 
     /// Select the effect emitter for a normalized HIR statement kind.
@@ -762,16 +773,9 @@ impl Emitter<'_> {
         out: &mut String,
         expr: &HirExpression,
     ) -> Result<(), CodegenError> {
-        let saved_decls = std::mem::take(&mut self.stmt_stack_decls);
-        let mut stmt_out = String::new();
-        let result = self.expr_statement_inner(&mut stmt_out, expr);
-        let decls = std::mem::replace(&mut self.stmt_stack_decls, saved_decls);
-        result?;
-        for decl in decls {
-            self.line(out, &decl);
-        }
-        out.push_str(&stmt_out);
-        Ok(())
+        self.with_statement_output(out, |this, stmt_out| {
+            this.expr_statement_inner(stmt_out, expr)
+        })
     }
 
     fn expr_statement_inner(

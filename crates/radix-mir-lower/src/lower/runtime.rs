@@ -790,98 +790,83 @@ impl FunctionBuilder<'_> {
             }
         }
 
-        if let Some(receiver_ty) = receiver.ty {
+        // The receiver family lookup is pure and independent of the lowering below, so it is
+        // resolved once for the specialized dispatch rows rather than once per row.
+        let receiver_entry = receiver.ty.and_then(|receiver_ty| {
             let payload = self.types.get(self.method_receiver_payload_id(receiver_ty));
-            if let Some(entry) = radix_intrinsics::lookup_method_for_type(payload, &method_name, args.len())
-                && matches!(entry.mir_kind, radix_intrinsics::IntrinsicMirKind::ListExtend)
-            {
-                return self.lower_extende(receiver, &args[0].expr, expr);
-            }
+            radix_intrinsics::lookup_method_for_type(payload, &method_name, args.len())
+        });
+
+        if let Some(entry) = receiver_entry
+            && matches!(entry.mir_kind, radix_intrinsics::IntrinsicMirKind::ListExtend)
+        {
+            return self.lower_extende(receiver, &args[0].expr, expr);
         }
 
-        if let Some(receiver_ty) = receiver.ty {
-            let payload = self.types.get(self.method_receiver_payload_id(receiver_ty));
-            if let Some(entry) = radix_intrinsics::lookup_method_for_type(payload, &method_name, args.len())
-                && radix_intrinsics::mir_is_higher_order_lista(entry)
-            {
-                let closure = &args[0].expr;
-                // A callback that is not written inline is built by evaluating an expression, and
-                // source order runs the receiver before that expression.
-                let hoisted = self.hoist_receiver_before_callback(receiver, closure)?;
-                let receiver = match &hoisted {
-                    ReceiverHoist::InPlace => receiver,
-                    ReceiverHoist::Hoisted { receiver, .. } => receiver,
-                };
-                let result = match entry.mir_kind {
-                    radix_intrinsics::IntrinsicMirKind::HigherOrderAll => self.lower_omnia(receiver, closure, expr),
-                    radix_intrinsics::IntrinsicMirKind::HigherOrderAny => self.lower_quilibet(receiver, closure, expr),
-                    radix_intrinsics::IntrinsicMirKind::HigherOrderFind => self.lower_reperta(receiver, closure, expr),
-                    radix_intrinsics::IntrinsicMirKind::HigherOrderPosition => {
-                        self.lower_positio(receiver, closure, expr)
-                    }
-                    radix_intrinsics::IntrinsicMirKind::HigherOrderFilter => {
-                        self.lower_filtrata(receiver, closure, expr)
-                    }
-                    radix_intrinsics::IntrinsicMirKind::HigherOrderMap => self.lower_mappata(receiver, closure, expr),
-                    radix_intrinsics::IntrinsicMirKind::HigherOrderReduce => {
-                        let initial = &args[1].expr;
-                        self.lower_reducta(receiver, closure, initial, expr)
-                    }
-                    radix_intrinsics::IntrinsicMirKind::HigherOrderScan => {
-                        let initial = &args[1].expr;
-                        self.lower_cumulata(receiver, closure, initial, expr)
-                    }
-                    radix_intrinsics::IntrinsicMirKind::HigherOrderSortBy => {
-                        self.lower_sort_by_key(receiver, generic_args, closure, expr)
-                    }
-                    _ => None,
-                };
-                if let ReceiverHoist::Hoisted { def, .. } = hoisted {
-                    self.bindings.remove(&def);
+        if let Some(entry) = receiver_entry
+            && radix_intrinsics::mir_is_higher_order_lista(entry)
+        {
+            let closure = &args[0].expr;
+            // A callback that is not written inline is built by evaluating an expression, and
+            // source order runs the receiver before that expression.
+            let hoisted = self.hoist_receiver_before_callback(receiver, closure)?;
+            let receiver = match &hoisted {
+                ReceiverHoist::InPlace => receiver,
+                ReceiverHoist::Hoisted { receiver, .. } => receiver,
+            };
+            let result = match entry.mir_kind {
+                radix_intrinsics::IntrinsicMirKind::HigherOrderAll => self.lower_omnia(receiver, closure, expr),
+                radix_intrinsics::IntrinsicMirKind::HigherOrderAny => self.lower_quilibet(receiver, closure, expr),
+                radix_intrinsics::IntrinsicMirKind::HigherOrderFind => self.lower_reperta(receiver, closure, expr),
+                radix_intrinsics::IntrinsicMirKind::HigherOrderPosition => self.lower_positio(receiver, closure, expr),
+                radix_intrinsics::IntrinsicMirKind::HigherOrderFilter => self.lower_filtrata(receiver, closure, expr),
+                radix_intrinsics::IntrinsicMirKind::HigherOrderMap => self.lower_mappata(receiver, closure, expr),
+                radix_intrinsics::IntrinsicMirKind::HigherOrderReduce => {
+                    let initial = &args[1].expr;
+                    self.lower_reducta(receiver, closure, initial, expr)
                 }
-                return result;
+                radix_intrinsics::IntrinsicMirKind::HigherOrderScan => {
+                    let initial = &args[1].expr;
+                    self.lower_cumulata(receiver, closure, initial, expr)
+                }
+                radix_intrinsics::IntrinsicMirKind::HigherOrderSortBy => {
+                    self.lower_sort_by_key(receiver, generic_args, closure, expr)
+                }
+                _ => None,
+            };
+            if let ReceiverHoist::Hoisted { def, .. } = hoisted {
+                self.bindings.remove(&def);
             }
+            return result;
         }
 
-        if let Some(receiver_ty) = receiver.ty {
-            let payload = self.types.get(self.method_receiver_payload_id(receiver_ty));
-            if let Some(entry) = radix_intrinsics::lookup_method_for_type(payload, &method_name, args.len())
-                && entry
-                    .params
-                    .contains(&radix_intrinsics::IntrinsicParamKind::StringOrReplacer)
-                && matches!(args[1].expr.kind, HirExpressionKind::Closure(..))
-            {
-                return self.lower_regex_replace_closure(receiver, &args[0].expr, &args[1].expr, expr);
-            }
+        if let Some(entry) = receiver_entry
+            && entry
+                .params
+                .contains(&radix_intrinsics::IntrinsicParamKind::StringOrReplacer)
+            && matches!(args[1].expr.kind, HirExpressionKind::Closure(..))
+        {
+            return self.lower_regex_replace_closure(receiver, &args[0].expr, &args[1].expr, expr);
         }
 
-        if let Some(receiver_ty) = receiver.ty {
-            let payload = self.types.get(self.method_receiver_payload_id(receiver_ty));
-            if let Some(entry) = radix_intrinsics::lookup_method_for_type(payload, &method_name, args.len())
-                && matches!(entry.mir_kind, radix_intrinsics::IntrinsicMirKind::TensorSliceView)
-            {
-                self.refuse_tensor_window(expr.span, false);
-                return None;
-            }
+        if let Some(entry) = receiver_entry
+            && matches!(entry.mir_kind, radix_intrinsics::IntrinsicMirKind::TensorSliceView)
+        {
+            self.refuse_tensor_window(expr.span, false);
+            return None;
         }
 
-        if let Some(receiver_ty) = receiver.ty {
-            let payload = self.types.get(self.method_receiver_payload_id(receiver_ty));
-            if let Some(entry) = radix_intrinsics::lookup_method_for_type(payload, &method_name, args.len())
-                && matches!(entry.mir_kind, radix_intrinsics::IntrinsicMirKind::ByteSliceView)
-            {
-                return self.lower_byte_view_method(receiver, args, expr);
-            }
+        if let Some(entry) = receiver_entry
+            && matches!(entry.mir_kind, radix_intrinsics::IntrinsicMirKind::ByteSliceView)
+        {
+            return self.lower_byte_view_method(receiver, args, expr);
         }
 
-        if let Some(receiver_ty) = receiver.ty {
-            let payload = self.types.get(self.method_receiver_payload_id(receiver_ty));
-            if let Some(entry) = radix_intrinsics::lookup_method_for_type(payload, &method_name, args.len())
-                && radix_intrinsics::IntrinsicId::from_canonical_key(entry.faber_name)
-                    == Some(radix_intrinsics::IntrinsicId::Bisect)
-            {
-                return self.lower_biseca(receiver, generic_args, &args[0].expr, expr);
-            }
+        if let Some(entry) = receiver_entry
+            && radix_intrinsics::IntrinsicId::from_canonical_key(entry.faber_name)
+                == Some(radix_intrinsics::IntrinsicId::Bisect)
+        {
+            return self.lower_biseca(receiver, generic_args, &args[0].expr, expr);
         }
 
         let Some(mut op) = self.collection_method_op(receiver, method, args, expr.id, expr.span) else {
