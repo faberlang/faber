@@ -32,7 +32,7 @@ fn admits_non_native_int_on_faber_fhir_rust_and_mir_execution_and_rejects_other_
                 "issue",
                 "non_native_int_width_target_unsupported_not_yet".to_owned(),
             ),
-            ("type", "u6".to_owned()),
+            ("type", "unsigned[6]".to_owned()),
             ("target", format!("{target:?}")),
         ] {
             assert!(
@@ -58,10 +58,10 @@ fn native_int_widths_pass_every_target() {
 #[test]
 fn clif_gate_rejects_packed_width_boundaries_with_type_and_target() {
     for (width, marker) in [
-        (NumericWidth::UnsignedBits(1), "u1"),
-        (NumericWidth::UnsignedBits(63), "u63"),
-        (NumericWidth::SignedBits(2), "i2"),
-        (NumericWidth::SignedBits(63), "i63"),
+        (NumericWidth::UnsignedBits(1), "unsigned[1]"),
+        (NumericWidth::UnsignedBits(63), "unsigned[63]"),
+        (NumericWidth::SignedBits(2), "signed[2]"),
+        (NumericWidth::SignedBits(63), "signed[63]"),
     ] {
         let mut types = TypeTable::new();
         let _ = types.sized_numeric(Primitive::Int, width);
