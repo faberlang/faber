@@ -46,7 +46,11 @@ main {
     raw_empty.indent()
     raw_empty.write_raw("")
     raw_empty.write("x")
-    assert raw_empty.finish() ≡ "x"
+    assert raw_empty.finish() ≡ "    x"
+    raw_empty.write_raw("\n")
+    raw_empty.write_raw("")
+    raw_empty.write("y")
+    assert raw_empty.finish() ≡ "    x\n    y"
     mut emitter.CodeWriter nested ← emitter.CodeWriter {}
     nested.indent()
     nested.indent()

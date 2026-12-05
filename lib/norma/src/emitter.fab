@@ -47,6 +47,8 @@ class CodeWriter {
 
     # Raw writes bypass indentation, including at the beginning of a line.
     fn write_raw(string value) → void {
+        if value ≡ "" then return
+
         self.chunks.append(value)
         self.at_line_start ← value.ends_with("\n")
     }
