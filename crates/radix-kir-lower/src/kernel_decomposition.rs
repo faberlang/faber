@@ -114,6 +114,14 @@ pub struct KernelSubchain {
     /// of the stored parameter rejects decomposition rather than silently losing the write.
     /// Slicing itself closes each group right after its non-returned output-parameter store,
     /// so one group per stored parameter is the ordinary shape, not the exception.
+    /// Independent whole-tensor parameter stores therefore do not currently fuse: supporting
+    /// them requires multi-destination slicing, synthetic parameters and ABI resources together;
+    /// removing this boundary alone still hits the single-output refusal and is not sufficient.
+    /// `build_subchain_function` retains this parameter; the device-program constructor selects
+    /// `explicit_output_subchain_signature`, which verifies its ABI `source_local`, before
+    /// emitting resources. The elementwise planner also selects one output root. The tests
+    /// `independent_elementwise_output_stores_record_decomposition` and
+    /// `reading_the_output_parameter_fails_closed` pin the group and read barriers.
     pub output_param: Option<MirLocalId>,
 }
 
