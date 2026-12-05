@@ -104,23 +104,31 @@ fn encode_object(map<string, value> fields) → string {
 }
 
 fn quote(string raw) → string {
-    mut list<string> parts ← [«"»]
+    let list<b8> bytes ← raw ↦ list<b8>
+    mut list<u8> parts ← empty
+    parts.append(34 ↦ u8 ⊥ 0)
 
-    for exclusive raw.length() let index {
-        let string c ← raw.slice(index, index + 1)
-        let string ∪ none escaped ← lexer.escape_char(c)
+    for exclusive bytes.length() let index {
+        let int c ← (bytes[index] ↦ u8) ↦ int
+        let int ∪ none letter ← lexer.escape_letter(c)
 
-        if escaped not is none {
-            parts.append(escaped coalesce "")
+        if letter not is none {
+            parts.append(92 ↦ u8 ⊥ 0)
+            parts.append((letter coalesce 0) ↦ u8 ⊥ 0)
         }
         elif lexer.is_control(c) {
-            parts.append(lexer.control_escape(c))
+            parts.append(92 ↦ u8 ⊥ 0)
+            parts.append(117 ↦ u8 ⊥ 0)
+            parts.append(48 ↦ u8 ⊥ 0)
+            parts.append(48 ↦ u8 ⊥ 0)
+            parts.append(lexer.hex_letter(c / 16) ↦ u8 ⊥ 0)
+            parts.append(lexer.hex_letter(c % 16) ↦ u8 ⊥ 0)
         }
         else {
-            parts.append(c)
+            parts.append(c ↦ u8 ⊥ 0)
         }
     }
 
-    parts.append(«"»)
-    return text.join(parts, "")
+    parts.append(34 ↦ u8 ⊥ 0)
+    return (parts ↦ list<b8>) ↦ string ⊥ ""
 }
