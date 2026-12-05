@@ -5,7 +5,9 @@
 //! so a legal kernel is proven legal rather than merely un-flagged.
 
 use super::kernel_legality::check;
-use crate::test_support::{analyze_source_la, analyze_source_with_config_la, assert_accepts_la};
+use crate::test_support::{
+    analyze_source_la, analyze_source_with_config, analyze_source_with_config_la, assert_accepts_la,
+};
 use crate::{PassConfig, SemanticError, SemanticErrorKind};
 use radix_diagnostics::DiagnosticId;
 use radix_hir::HirItemKind;
@@ -294,6 +296,101 @@ functio k(tensor<f32, [3]> src, varia tensor<f32, [3]> dst) → vacuum {
         source,
         HOST_TYPE,
         &[("family", "lista"), ("site", "expression")],
+    );
+}
+
+#[test]
+fn the_shifted_corpus_cases_have_no_kernel_type_error() {
+    for corpus in [
+        include_str!(
+            "../../../../corpus/behavior/kernel-call-default/rank-two-shifted-coordinates/main.fab"
+        ),
+        include_str!(
+            "../../../../corpus/behavior/kernel-call-default/rank-two-shifted-axes/main.fab"
+        ),
+    ] {
+        let source = corpus.split_once("+++ faber\n").expect("faber section").1;
+        let source = source
+            .split_once("+++ text stdout")
+            .expect("stdout section")
+            .0;
+        let mut config = PassConfig::for_target(Target::HirFaber);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .expect("load English locale pack"),
+        );
+        let result = analyze_source_with_config(source, config);
+        assert!(result.success(), "{:?}", result.diagnostics);
+    }
+}
+
+#[test]
+fn handled_read_coordinate_literal_is_not_a_device_list() {
+    let source = r"
+@ nucleum
+@ publica
+functio k(tensor<f32, [2, 3]> src, varia tensor<f32, [2, 3]> out) → vacuum {
+    itera ex src apud [i, j] filum lane sit v {
+        out[[i, j]] ← src.accipe([i + 1, j + 1]) ⊥ 99.0
+    }
+}
+";
+    let result = analyze_source_la(source);
+    assert!(result.is_ok(), "{:?}", result.diagnostics);
+}
+
+#[test]
+fn handled_read_coordinate_literal_does_not_hide_host_calls() {
+    let source = r"
+functio host() → i32 {
+    scribe 1
+    redde 1
+}
+@ nucleum
+@ publica
+functio k(tensor<f32, [2, 3]> src) → f32 {
+    sit f32 d ← src.accipe([host(), 1]) ⊥ 0.0
+    redde d
+}
+";
+    expect_kernel_error(
+        source,
+        DiagnosticId::KernelHostCall,
+        &[("reason", "not_a_kernel")],
+    );
+}
+
+#[test]
+fn set_coordinate_literal_is_not_a_device_list() {
+    let source = r"
+@ nucleum
+@ publica
+functio k(varia tensor<f32, [2, 3]> grid) → vacuum {
+    itera ex grid apud [i, j] filum lane sit v {
+        grid.ponde([i, j], 1.0)
+    }
+}
+";
+    let result = analyze_source_la(source);
+    assert!(result.is_ok(), "{:?}", result.diagnostics);
+}
+
+#[test]
+fn a_lista_coordinate_binding_is_still_refused() {
+    let source = r"
+@ nucleum
+@ publica
+functio k(tensor<f32, [2, 3]> src, lista<i32> coords) → f32 {
+    sit f32 d ← src.accipe(coords) ⊥ 0.0
+    redde d
+}
+";
+    expect_kernel_error(
+        source,
+        HOST_TYPE,
+        &[("family", "lista"), ("site", "parameter")],
     );
 }
 
