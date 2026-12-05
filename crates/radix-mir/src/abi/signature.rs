@@ -400,6 +400,20 @@ fn maybe_append_runtime_extent(
         .push(runtime_extent_resource(binding, extent_ty));
 }
 
+/// Packed by-value vectors in a sequential body use scalar lane buffers. Keep the
+/// ordinary vector ABI's width restrictions for all other kernel forms.
+fn single_lane_vector_param(ty: MirType, validation: &MirValidationContext<'_>) -> bool {
+    let Ok(layout) = validation.layouts.layout_for_type(ty) else {
+        return false;
+    };
+    let crate::MirLayoutKind::DeviceVector(vector) = layout.kind else {
+        return false;
+    };
+    crate::tensor_type::is_kernel_element_layout(vector.element)
+        && (matches!(vector.width, 2 | 4)
+            || (vector.width == 3 && vector.element.size_bits() == 32))
+}
+
 /// Find the first whole-grid reduction with a local-place source in stored statement order.
 ///
 /// Returns its node and alias-resolved source local, or `None` if no such call exists. This does
@@ -3961,7 +3975,12 @@ impl MirKernelSignature {
         let mut input_resources = Vec::new();
         for (binding, input) in inputs.iter().enumerate() {
             let genus = genus_param_layout(input.ty, validation)?;
-            let (input_element_ty, input_element_count) = if genus.is_some() {
+            let (input_element_ty, input_element_count) = if per_lane
+                && !is_lane_form(function)
+                && single_lane_vector_param(input.ty, validation)
+            {
+                (input.ty, 1)
+            } else if genus.is_some() {
                 // A by-value struct is one packed value, not a tensor cell stream. Its
                 // separately resolved layout travels with the artifact, so tensor compatibility
                 // must not compare its aggregate type with the output's element type.
@@ -4119,6 +4138,8 @@ impl MirKernelSignature {
         is_tensor(output)
             && function.params.iter().all(|param| {
                 is_tensor(param)
+                    || single_lane_vector_param(param.ty, validation)
+                        && !body_has_tensor_elementwise(function)
                     || genus_param_layout(param.ty, validation).is_ok_and(|genus| genus.is_some())
                     || Self::is_kernel_scalar_type(param.ty, validation).is_ok_and(|scalar| {
                         scalar && require_u32_index(param.ty, validation).is_err()
