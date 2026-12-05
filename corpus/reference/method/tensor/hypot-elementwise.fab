@@ -77,7 +77,11 @@ main {
     print close("atan2", angles.get([1]), 0.9272952180016122)
     print close("atan2", angles.get([2]), 0.3947911196997615)
     print edges.hypot(unit).flatten()
-    print edges.atan2(unit).flatten()
+    let tensor<f64, [2]> edge_angles ← edges.atan2(unit)
+    print close("atan2 infinity", edge_angles.get([0]), 1.5707963267948966)
+    let f64 nan_angle ← edge_angles.get([1])
+    print nan_angle ≡ nan_angle
+    print edge_angles.get([0]) ≡ edge_angles.get([0])
 }
 
 +++ text stdout
@@ -94,4 +98,6 @@ atan2 ok
 atan2 ok
 atan2 ok
 [inf, NaN]
-[1.5707963267948966, NaN]
+atan2 infinity ok
+false
+true
