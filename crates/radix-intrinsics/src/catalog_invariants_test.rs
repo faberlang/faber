@@ -1478,6 +1478,15 @@ fn canonical_method_ids_cover_catalog_and_round_trip() {
             .unwrap_or_else(|| panic!("missing intrinsic identity for {key}"));
         assert_eq!(id.canonical_key(), key);
     }
+    for row in INTRINSICS {
+        let id = row
+            .id()
+            .unwrap_or_else(|| panic!("missing row identity for {}", row.faber_name));
+        assert_eq!(
+            id,
+            super::IntrinsicId::from_canonical_key(row.faber_name).unwrap()
+        );
+    }
     assert_eq!(super::IntrinsicId::from_canonical_key("not_a_method"), None);
 }
 

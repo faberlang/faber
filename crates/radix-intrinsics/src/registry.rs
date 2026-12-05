@@ -721,6 +721,15 @@ impl MethodIntrinsic {
         self.generic.len()
     }
 
+    /// Canonical identity of this row's method name, for target-side dispatch.
+    ///
+    /// Every catalog row has an identity (`canonical_method_ids_cover_catalog_and_round_trip`),
+    /// so a `None` here means the caller built a row outside the catalog.
+    #[must_use]
+    pub fn id(&self) -> Option<IntrinsicId> {
+        IntrinsicId::from_canonical_key(self.faber_name)
+    }
+
     /// Whether the canonical name is a first/last read or removal.
     ///
     /// Tests only `primus`, `ultimus`, `decapita`, and `detrahe`, not the family or signature.
