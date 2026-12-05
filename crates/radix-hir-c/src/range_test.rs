@@ -520,34 +520,40 @@ fn direct_range_source(numerus: radix_types::TypeId) -> HirExpression {
     }
 }
 
-/// Range sources are held once, left to right, before the walk opens; the
-/// bounds and step all evaluate, and the shortest range bounds the walk.
+/// Bounds and steps are captured before mismatches are diagnosed.
 #[test]
-fn lockstep_range_lengths_walk_to_shortest() {
+fn lockstep_range_mismatch_traps_before_body() {
     let source = "fn bound() → int { print 10\n return 3 }\nfn stride() → int { print 20\n return 1 }\nfn other() → int { print 30\n return 2 }\nmain {\n for exclusive bound() step stride(), exclusive other() let i, j { print i, j }\n}";
     let run = crate::test_support::run_c_output(&lockstep_code_from_nested(source));
-    assert!(run.status.success());
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "10\n20\n30\n0 0\n1 1\n"
+    assert_eq!(run.status.code(), Some(70));
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "10\n20\n30\n");
+    assert!(
+        String::from_utf8_lossy(&run.stderr).contains("iteration sources must have equal length")
     );
 }
 
 #[test]
-fn lockstep_dynamic_direct_ranges_walk_to_shortest_from_source() {
-    let source = "fn walk(int n) {\n for exclusive 3 with exclusive n let a with b { print a, b }\n}\nmain { walk(2) }";
-    assert_eq!(run_c(source), "0 0\n1 1\n");
-}
-
-#[test]
-fn lockstep_dynamic_first_range_exhausts_before_descending_companion() {
-    let source = "fn walk(int n) {\n for exclusive n with 3 … 1 let a with b { print a, b }\n}\nmain { walk(2)\n walk(-1) }";
-    assert_eq!(run_c(source), "0 3\n1 2\n");
+fn lockstep_dynamic_direct_ranges_trap_before_body() {
+    for bound in [2, -1] {
+        let source = format!(
+            "fn walk(int n) {{\n for exclusive n with 3 … 1 let a with b {{ print a, b }}\n}}\nmain {{ walk({bound}) }}"
+        );
+        let run = crate::test_support::run_c_output(&crate::test_support::program(
+            "case.fab",
+            &crate::test_support::inline(&source),
+        ));
+        assert_eq!(run.status.code(), Some(70));
+        assert!(run.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&run.stderr)
+                .contains("iteration sources must have equal length")
+        );
+    }
 }
 
 #[test]
 fn lockstep_dynamic_direct_ranges_evaluate_bounds_once_in_order() {
-    let source = "fn first() → int { print 10\n return 2 }\nfn second() → int { print 20\n return 3 }\nmain {\n for exclusive first() with exclusive second() let a with b { print a, b }\n}";
+    let source = "fn first() → int { print 10\n return 2 }\nfn second() → int { print 20\n return 2 }\nmain {\n for exclusive first() with exclusive second() let a with b { print a, b }\n}";
     assert_eq!(run_c(source), "10\n20\n0 0\n1 1\n");
 }
 
@@ -744,11 +750,9 @@ fn lockstep_empty_implied_range_rejects_nonpositive_step() {
     }
 }
 
-/// A statically empty implied axis makes an all-range lockstep head a clean
-/// no-op even when the companion length differs. Nonempty direct ranges walk
-/// to the shortest length; a mixed list companion keeps the equal-length guard.
+/// Empty implied axes still mismatch nonempty companions before loop entry.
 #[test]
-fn lockstep_empty_implied_head_is_a_no_op() {
+fn lockstep_empty_implied_head_checks_length() {
     for head in [
         "exclusive 0 with exclusive 2",
         "inclusive -1 with inclusive 6",
@@ -756,20 +760,34 @@ fn lockstep_empty_implied_head_is_a_no_op() {
         "exclusive 0 with inclusive 0",
     ] {
         let source = format!("main {{\n for {head} let i with j {{ print i, j }}\n print 9\n}}");
-        assert_eq!(run_c(&source), "9\n", "{head}");
+        let run = crate::test_support::run_c_output(&crate::test_support::program(
+            "case.fab",
+            &crate::test_support::inline(&source),
+        ));
+        assert_eq!(run.status.code(), Some(70), "{head}");
+        assert!(run.stdout.is_empty(), "{head}");
         assert!(
-            !emitted(&source).contains("iteration sources must have equal length"),
+            String::from_utf8_lossy(&run.stderr)
+                .contains("iteration sources must have equal length"),
             "{head}"
         );
     }
     let dynamic_step = "fn stride() → int { print 7\n return 1 }\nmain {\n for exclusive -1 step stride() with exclusive 2 let i with j { print i, j }\n print 9\n}";
-    assert_eq!(run_c(dynamic_step), "7\n9\n");
+    let run = crate::test_support::run_c_output(&crate::test_support::program(
+        "case.fab",
+        &crate::test_support::inline(dynamic_step),
+    ));
+    assert_eq!(run.status.code(), Some(70));
+    assert_eq!(run.stdout, b"7\n");
+    assert!(
+        String::from_utf8_lossy(&run.stderr).contains("iteration sources must have equal length")
+    );
     let aligned = "main {\n for exclusive 2 with inclusive 1 let i with j { print i, j }\n}";
     assert_eq!(run_c(aligned), "0 0\n1 1\n");
     let mismatch = "main {\n for exclusive 2 { for inclusive 3 let j { print j } }\n}";
     let run = crate::test_support::run_c_output(&lockstep_code_from_nested(mismatch));
-    assert!(run.status.success());
-    assert_eq!(String::from_utf8_lossy(&run.stdout), "0\n1\n");
+    assert_eq!(run.status.code(), Some(70));
+    assert!(run.stdout.is_empty());
     let mixed = "main {\n for exclusive 0 { for from [10, 20] { print 7 } }\n print 9\n}";
     let run = crate::test_support::run_c_output(&lockstep_code_from_nested(mixed));
     assert!(!run.status.success());
@@ -779,8 +797,7 @@ fn lockstep_empty_implied_head_is_a_no_op() {
 }
 
 /// The corpus no-op head drives the whole C pipeline and prints exactly its
-/// declared stdout: an empty implied axis walks nothing instead of aborting on
-/// the unequal companion length.
+/// declared stdout for equally empty axes.
 #[test]
 fn lockstep_empty_implied_no_op_reference_case_prints_its_declared_stdout_on_c() {
     let (source, oracle) = reference_case_and_oracle(
@@ -1228,5 +1245,34 @@ fn range_head_sugar_latin_reference_case_prints_its_declared_stdout_on_c() {
         )),
         oracle,
         "the Latin range-head-sugar reference case must print its declared stdout on C"
+    );
+}
+
+#[test]
+fn lockstep_full_width_equal_executes() {
+    let case = r#"+++ toml
+locale = "en"
+
++++ faber
+main {
+    for range -9223372036854775807 … 9223372036854775807 with 9223372036854775807 … -9223372036854775807 let i with j {
+        print i, j
+        break
+    }
+}
+
++++ text stdout
+-9223372036854775807 9223372036854775807
+"#;
+    let code = crate::test_support::program("full-width-equal.fab", case);
+    let run = crate::test_support::run_c_output(&code);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        case.split_once("+++ text stdout\n").unwrap().1
     );
 }

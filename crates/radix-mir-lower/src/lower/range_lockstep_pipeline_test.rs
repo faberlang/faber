@@ -213,7 +213,7 @@ fn range_head_sugar_latin_reference_case_prints_its_declared_stdout() {
 /// The English dynamic-lockstep reference case runs through the shared MIR
 /// interpreter and prints exactly the stdout its corpus oracle declares: each
 /// head calls its bound functions once per axis in source order, even on empty
-/// walks, and unproven dynamic heads zip to the shortest range.
+/// walks, with equal-length dynamic heads.
 #[test]
 fn effectful_loop_bounds_prints_its_declared_stdout() {
     let source = include_str!("../../../../corpus/reference/concept/range-head-sugar-en/effectful-loop-bounds.fab");

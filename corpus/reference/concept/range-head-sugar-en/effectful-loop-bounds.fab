@@ -90,13 +90,13 @@ main {
 
     print "lockstep empty walk"
 
-    for exclusive below() step stride() with inclusive high() step stride() let i with j {
+    for exclusive below() step stride() with exclusive zero_bound() step stride() let i with j {
         print i, j
     }
 
     print "lockstep descending"
 
-    for exclusive low() with 2 … below() step stride() let i with j {
+    for inclusive low() with 2 … below() step stride() let i with j {
         print i, j
     }
 
@@ -140,7 +140,7 @@ zero
 lockstep empty walk
 below
 stride
-high
+zero
 stride
 lockstep descending
 low
@@ -148,6 +148,7 @@ below
 stride
 0 2
 1 0
+2 -2
 explicit descending
 below
 2

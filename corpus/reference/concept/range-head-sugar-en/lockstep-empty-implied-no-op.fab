@@ -6,7 +6,7 @@ kind = "concept"
 category = "loop"
 grammar = ["itera_stmt", "itera_clause", "implied_range", "range_expr"]
 canonical = false
-summary = "An empty implied range makes an unequal-length lockstep walk a clean no-op."
+summary = "Equally empty implied ranges walk no members in lockstep."
 syntax = "for exclusive <end> with <end> let <i> with <j> { ... }"
 related = ["for", "exclusive", "inclusive", "range"]
 
@@ -14,37 +14,37 @@ related = ["for", "exclusive", "inclusive", "range"]
 main {
     print "empty implied with exclusive"
 
-    for exclusive 0 with exclusive 2 let i with j {
+    for exclusive 0 with exclusive 0 let i with j {
         print i, j
     }
 
     print "empty implied with inclusive"
 
-    for inclusive -1 with inclusive 6 let i with j {
+    for inclusive -1 with inclusive -1 let i with j {
         print i, j
     }
 
-    print "empty implied with explicit descending"
+    print "empty implied with explicit empty"
 
-    for exclusive -3 with 0 ‥ -3 let i with j {
+    for exclusive -3 with 0 ‥ 0 let i with j {
         print i, j
     }
 
-    print "empty implied with inclusive zero member"
+    print "empty implied with inclusive negative"
 
-    for exclusive 0 with inclusive 0 let i with j {
+    for exclusive 0 with inclusive -1 let i with j {
         print i, j
     }
 
     print "empty later implied"
 
-    for exclusive 2 with inclusive -1 let i with j {
+    for exclusive 0 with inclusive -1 let i with j {
         print i, j
     }
 
     print "empty third implied"
 
-    for exclusive 3 with exclusive 3 with exclusive 0 let i with j with k {
+    for exclusive 0 with exclusive 0 with exclusive 0 let i with j with k {
         print i, j, k
     }
 
@@ -58,8 +58,8 @@ main {
 +++ text stdout
 empty implied with exclusive
 empty implied with inclusive
-empty implied with explicit descending
-empty implied with inclusive zero member
+empty implied with explicit empty
+empty implied with inclusive negative
 empty later implied
 empty third implied
 nonempty aligned still walks
