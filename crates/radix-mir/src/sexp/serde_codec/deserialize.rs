@@ -304,6 +304,9 @@ impl<'de> de::Deserializer<'de> for Deserializer {
     }
 
     fn deserialize_map<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        if let Some(tracking) = &self.dynamic_integer {
+            tracking.record_map(&self.path);
+        }
         if let Some(root_struct) = &self.root_struct {
             root_struct.set(5);
         }

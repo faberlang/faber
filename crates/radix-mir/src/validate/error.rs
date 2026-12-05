@@ -126,7 +126,7 @@ fn validation_issue(message: &str) -> String {
 /// not a default value or parameter name; argument binding still follows vector position.
 /// Producers must lower defaults or omission placeholders before execution: this metadata
 /// neither evaluates a default nor reorders arguments to skip an optional position.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MirParamSignature {
     /// Expected argument type before any generic substitutions established by the call.
     pub ty: MirType,
@@ -146,7 +146,7 @@ pub struct MirParamSignature {
 /// Callee resolution can strip semantic parameter reference wrappers before argument matching;
 /// the record itself does not encode access modes, captures, calling convention, or linkage.
 /// This is validation metadata, not a complete target ABI or a proof that a body exists.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MirFunctionSignature {
     /// Slots in call-argument order; an empty vector requires no explicit arguments.
     /// Argument count is checked against the number of required slots and total slots;

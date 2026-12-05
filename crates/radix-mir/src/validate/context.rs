@@ -51,7 +51,7 @@ pub struct MirEnumPayloadField {
 /// a unit variant; it does not inspect assignments or insert runtime guards. Producers must
 /// establish the restriction before attaching it to a `TypeId`. The claim covers all uses of
 /// that exact arena ID, not just one value or one enum field; alias IDs do not inherit it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum MirScalarValueDomain {
     /// Inclusive integer range: `min` is the least permitted value and `max` the greatest.
     ///
@@ -374,9 +374,20 @@ impl<'a> MirValidationContext<'a> {
     /// Panics if layout derivation dereferences an out-of-range type or index ID in `types`.
     #[must_use]
     pub fn new(types: &'a TypeTable) -> Self {
+        Self::empty(
+            MirTypeTable::Borrowed(types),
+            MirLayoutTable::from_types(types),
+        )
+    }
+
+    pub(crate) fn new_owned(types: TypeTable, layouts: MirLayoutTable) -> Self {
+        Self::empty(MirTypeTable::Owned(std::rc::Rc::new(types)), layouts)
+    }
+
+    fn empty(types: MirTypeTable<'a>, layouts: MirLayoutTable) -> Self {
         Self {
-            types: MirTypeTable::Borrowed(types),
-            layouts: MirLayoutTable::from_types(types),
+            types,
+            layouts,
             interner: MirInterner::Absent,
             functions: FxHashMap::default(),
             grid_reduce_helper_indexes: FxHashMap::default(),

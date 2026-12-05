@@ -217,3 +217,27 @@ fn sexp_validated_document_rejects_cyclic_applied_arguments() {
     types.intern(Type::Applied(TypeId(3), vec![AppliedArg::Type(TypeId(3))]));
     assert!(super::decode_validated(&text, MirValidationContext::new(&types)).is_ok());
 }
+
+#[test]
+fn sexp_codec_rejects_reordered_nested_map_keys() {
+    use std::collections::BTreeMap;
+    type Key = (u32, BTreeMap<u32, u32>);
+    let duplicate =
+        handroll::sexp::parse("(((7 ((1 2) (3 4))) 10) ((7 ((3 4) (+1 2))) 20))").unwrap();
+    assert_eq!(
+        from_sexp::<BTreeMap<Key, u32>>(duplicate).unwrap_err(),
+        CodecError {
+            message: "duplicate map key".into()
+        }
+    );
+    let distinct =
+        handroll::sexp::parse("(((7 ((1 2) (3 4))) 10) ((7 ((3 2) (1 4))) 20))").unwrap();
+    assert_eq!(from_sexp::<BTreeMap<Key, u32>>(distinct).unwrap().len(), 2);
+    type SeqKey = (u32, Vec<(u32, u32)>);
+    let sequence =
+        handroll::sexp::parse("(((7 ((1 2) (3 4))) 10) ((7 ((3 4) (1 2))) 20))").unwrap();
+    assert_eq!(
+        from_sexp::<BTreeMap<SeqKey, u32>>(sequence).unwrap().len(),
+        2
+    );
+}

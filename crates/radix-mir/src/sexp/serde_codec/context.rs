@@ -149,6 +149,19 @@ pub(super) fn check_arena(
     // The snapshot validator also checks references inside every other type form.
     TypeTable::from_snapshot(snapshot.clone()).map_err(|message| CodecError { message })?;
     check_graph(&type_edges, "type")?;
+    // nullable_inner indexes its non-null arm eagerly, even when there is none.
+    // Refuse such unions before the validator can inspect them.
+    let none = types.primitive(radix_types::Primitive::None);
+    for ty in snapshot.types() {
+        if let Type::Union(members) = ty
+            && !members.is_empty()
+            && members.iter().all(|member| types.equals(*member, none))
+        {
+            return Err(CodecError {
+                message: "nullable union has no non-null arm".into(),
+            });
+        }
+    }
     // Walk the serialized snapshot with the same bounds as the program, including
     // symbols nested in type and index expressions when an interner is supplied.
     let _: radix_types::TypeTableSnapshot = serde::Deserialize::deserialize(super::Deserializer {
@@ -203,8 +216,8 @@ fn check_graph(edges: &[Vec<usize>], kind: &str) -> Result<(), CodecError> {
     Ok(())
 }
 
-// Metadata is supplied separately by the caller today, but it is just as capable
-// of carrying dangling IDs as the decoded program. Check it before validation
+// Companion metadata can carry dangling IDs just like the decoded program.
+// Check it before validation
 // follows schemas or closure captures into the arena.
 pub(super) fn check_metadata(
     context: &crate::MirValidationContext<'_>,

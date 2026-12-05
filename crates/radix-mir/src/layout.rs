@@ -100,7 +100,7 @@ pub enum MirScalarLayout {
 /// One physical representation fact: the carrier a type occupies. The table
 /// stores the fact target-neutrally; target spellings are derived from it, not
 /// stored in it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirLayoutKind {
     /// A fixed-size scalar cell.
     Scalar(MirScalarLayout),
@@ -127,7 +127,7 @@ pub enum MirLayoutKind {
 
 /// The source-level family of an aggregate, so consumers can refuse or
 /// handle families by name rather than by structural guesswork.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirAggregateFamily {
     /// A growable list (`list`).
     Array,
@@ -162,7 +162,7 @@ pub enum MirAggregateFamily {
 }
 
 /// How an aggregate's storage is carried.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirAggregateCarrier {
     /// The value lives behind a runtime-owned handle; MIR only passes the
     /// handle around.
@@ -174,7 +174,7 @@ pub enum MirAggregateCarrier {
 
 /// One aggregate's representation: family, carrier and — for the bounded
 /// families only — the scalar element and compile-time capacity facts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirAggregateLayout {
     /// The source-level family, for refusing or handling by name.
     pub family: MirAggregateFamily,
@@ -245,7 +245,7 @@ impl From<MirScalarLayout> for MirDeviceViewElement {
 /// rank, and how the cells sit in storage. Built by the layout resolver for
 /// `tensor`, `sparsa` and `bytes<N>` types, and by consumers through the
 /// constructors below (device plans bind their own device-side views).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirDeviceViewLayout {
     /// What one element of the view is.
     pub element: MirDeviceViewElement,
@@ -392,7 +392,7 @@ impl MirStridedView {
 }
 
 /// The backing store a view reads.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirTensorStorageLayout {
     /// Storage owned by the host (a runner value staged around a device
     /// launch).
@@ -405,7 +405,7 @@ pub enum MirTensorStorageLayout {
 }
 
 /// Which side of the host/device boundary a view's storage lives on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirTensorLocusLayout {
     /// Host memory.
     Host,
@@ -414,7 +414,7 @@ pub enum MirTensorLocusLayout {
 }
 
 /// Whether a view is a whole tensor or a slice of one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirTensorViewLayout {
     /// A whole, materialized tensor.
     Materialized,
@@ -423,7 +423,7 @@ pub enum MirTensorViewLayout {
 }
 
 /// The stride fact a view carries.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirTensorStrideLayout {
     /// Dense row-major storage; no explicit stride needed.
     RowMajor,
@@ -478,7 +478,7 @@ impl MirDeviceVectorLayout {
 
 /// A by-value register matrix: `rows` × `columns` cells of one scalar
 /// element.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirDeviceMatrixLayout {
     /// The cell type.
     pub element: MirScalarLayout,
@@ -493,14 +493,14 @@ pub struct MirDeviceMatrixLayout {
 }
 
 /// An atomically accessed cell of one scalar element.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirAtomicLayout {
     /// The cell type; atomic accesses act on whole cells.
     pub element: MirScalarLayout,
 }
 
 /// The quantization format of packed sub-byte storage.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirPackedNumericFormat {
     /// Unsigned 4-bit "toy" quantization with per-block scale and zero
     /// point.
@@ -508,7 +508,7 @@ pub enum MirPackedNumericFormat {
 }
 
 /// How sub-byte values sit inside one byte.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirPackedBitOrder {
     /// The first value of a byte occupies its low bits.
     LowNibbleFirst,
@@ -518,7 +518,7 @@ pub enum MirPackedBitOrder {
 /// block-level dequantization parameters. Packed storage is admitted for
 /// transport and refused for execution through
 /// [`Self::unsupported_execution_issue`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirPackedNumericLayout {
     /// The quantization format.
     pub format: MirPackedNumericFormat,
@@ -743,7 +743,41 @@ pub struct MirLayoutTable {
     missing_facts: FxHashMap<TypeId, (String, LayoutFacts)>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct MirLayoutSnapshot {
+    kinds: Vec<MirLayoutKind>,
+    by_type: FxHashMap<TypeId, MirLayoutId>,
+}
+
 impl MirLayoutTable {
+    pub(crate) fn snapshot(&self) -> MirLayoutSnapshot {
+        MirLayoutSnapshot {
+            kinds: self.layouts.iter().map(|row| row.kind).collect(),
+            by_type: self.by_type.clone(),
+        }
+    }
+
+    pub(crate) fn from_snapshot(
+        types: &TypeTable,
+        snapshot: MirLayoutSnapshot,
+    ) -> Result<Self, String> {
+        if snapshot.by_type.iter().any(|(ty, id)| {
+            ty.0 as usize >= types.type_count() || id.0 as usize >= snapshot.kinds.len()
+        }) {
+            return Err("invalid layout binding".into());
+        }
+        let mut table = Self::from_types(types);
+        table.layouts.clear();
+        for kind in snapshot.kinds {
+            table.insert_layout(kind);
+        }
+        table.by_type = snapshot.by_type;
+        if table.invalid_type_reference(types.type_count()).is_some() {
+            return Err("invalid layout type reference".into());
+        }
+        Ok(table)
+    }
+
     pub(crate) fn layout_count(&self) -> usize {
         self.layouts.len()
     }

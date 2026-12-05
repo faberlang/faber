@@ -12,9 +12,10 @@ use serde::de::{self, DeserializeOwned};
 use serde::ser;
 
 mod arena_document;
-pub use arena_document::{decode_arena_validated, encode_arena_document};
+pub use arena_document::{decode_arena_validated, decode_self_contained, encode_arena_document};
 mod context;
 mod deserialize;
+mod metadata;
 mod serialize;
 use deserialize::{Deserializer, ReferenceBounds};
 use serialize::Serializer;
@@ -28,6 +29,7 @@ use serialize::Serializer;
 pub(super) struct KeyTracking {
     dynamic_integers: std::cell::RefCell<std::collections::BTreeSet<Vec<usize>>>,
     structs: std::cell::RefCell<std::collections::BTreeSet<Vec<usize>>>,
+    maps: std::cell::RefCell<std::collections::BTreeSet<Vec<usize>>>,
     atoms: std::cell::RefCell<std::collections::BTreeMap<Vec<usize>, KeyFingerprint>>,
     unit_variants: std::cell::RefCell<std::collections::BTreeSet<Vec<usize>>>,
 }
@@ -39,6 +41,10 @@ impl KeyTracking {
 
     pub(super) fn record_struct(&self, path: &[usize]) {
         self.structs.borrow_mut().insert(path.to_vec());
+    }
+
+    pub(super) fn record_map(&self, path: &[usize]) {
+        self.maps.borrow_mut().insert(path.to_vec());
     }
 
     fn record_atom(&self, path: &[usize], value: KeyFingerprint) {
@@ -191,6 +197,8 @@ impl KeyFingerprint {
                     .collect::<Vec<_>>();
                 if tracking.is_some_and(|tracking| tracking.is_struct(path)) {
                     entries.sort_by(|a, b| a.0.cmp(&b.0));
+                } else if tracking.is_some_and(|tracking| tracking.maps.borrow().contains(path)) {
+                    entries.sort_by(|a, b| a.1.cmp(&b.1));
                 }
                 Self::List(entries.into_iter().map(|(_, entry)| entry).collect())
             }
@@ -409,6 +417,14 @@ pub fn decode_validated<'a>(
     text: &str,
     context: crate::MirValidationContext<'a>,
 ) -> Result<crate::ValidatedMir<'a>, ValidatedDocumentError> {
+    decode_validated_inner(text, context, false)
+}
+
+fn decode_validated_inner<'a>(
+    text: &str,
+    context: crate::MirValidationContext<'a>,
+    require_symbols: bool,
+) -> Result<crate::ValidatedMir<'a>, ValidatedDocumentError> {
     let fields = parse_envelope(text).map_err(DocumentError::Envelope)?;
     let mut program = required_fields(&fields, &["program"]).map_err(DocumentError::Fields)?;
     let values = program.remove(0);
@@ -422,7 +438,8 @@ pub fn decode_validated<'a>(
         symbol_count: context
             .interner
             .as_interner()
-            .map(|interner| interner.strings().len()),
+            .map(|interner| interner.strings().len())
+            .or(require_symbols.then_some(0)),
     };
     let program = serde::Deserialize::deserialize(Deserializer {
         value: value.clone(),
