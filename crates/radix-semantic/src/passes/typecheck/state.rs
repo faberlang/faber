@@ -1777,8 +1777,8 @@ pub(crate) struct LoopLockstepFacts {
     /// Range binders whose computed endpoints can widen integer arithmetic.
     pub(crate) computed_range_binders: FxHashSet<DefId>,
 
-    /// Expected carried state types for active enclosing `CarriedReduce` expressions (innermost last).
-    pub(crate) carried_reduce_stack: Vec<TypeId>,
+    /// State type and head clause IDs for active carried reductions (innermost last).
+    pub(crate) carried_reduce_stack: Vec<(TypeId, Vec<HirId>)>,
 }
 
 /// Cohesive `TypeChecker` sub-table: TensorEdgePolicyState.

@@ -295,6 +295,10 @@ impl TypeChecker<'_> {
                         bindings,
                         *mutable,
                         *guard_prelude_len,
+                        self.loop_facts
+                            .carried_reduce_stack
+                            .last()
+                            .is_some_and(|(_, ids)| ids.contains(&expr.id)),
                         guard.as_mut(),
                         filter.as_deref_mut(),
                         body,
@@ -313,6 +317,10 @@ impl TypeChecker<'_> {
                         bindings,
                         *mutable,
                         *guard_prelude_len,
+                        self.loop_facts
+                            .carried_reduce_stack
+                            .last()
+                            .is_some_and(|(_, ids)| ids.contains(&expr.id)),
                         guard.as_mut(),
                         filter.as_deref_mut(),
                         body,
@@ -441,9 +449,15 @@ impl TypeChecker<'_> {
                 carry,
                 state_ty,
                 nest,
-                ..
+                levels,
             } => super::reduction::check_carried_reduce_expr(
-                self, init, *carry, state_ty, nest, expected, expr.span,
+                self,
+                init,
+                *carry,
+                state_ty,
+                (nest, *levels),
+                expected,
+                expr.span,
             ),
             HirExpressionKind::Scan {
                 op,

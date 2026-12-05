@@ -58,6 +58,7 @@ pub(super) fn check_lockstep_expr(
     bindings: &[(DefId, Symbol)],
     mutable: bool,
     guard_prelude_len: usize,
+    carried_head: bool,
     guard: Option<&mut radix_hir::HirLoopGuard>,
     filter: Option<&mut HirExpression>,
     body: &mut HirBlock,
@@ -217,6 +218,8 @@ pub(super) fn check_lockstep_expr(
     // Preserve explicit-only refusal on other targets, whose range emitters may
     // still stop at the shortest cursor. The pre-existing implied-range admission
     // is unchanged; the guarded MIR and Rust paths also admit explicit ranges.
+    // Carried reductions require a static lockstep length proof; the runtime
+    // guard admission below applies only to ordinary loops.
     let guarded_range_target =
         checker.config.target.is_mir_backed() || checker.config.target == Target::HirRust;
     // A mismatch among exact witnesses is more informative than an unrelated
@@ -239,6 +242,7 @@ pub(super) fn check_lockstep_expr(
             && !(sources
                 .iter()
                 .all(|source| matches!(source.kind, HirExpressionKind::Range { .. }))
+                && !carried_head
                 && (guarded_range_target
                     || sources.iter().any(|source| {
                         matches!(

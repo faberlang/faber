@@ -2337,7 +2337,10 @@ pub(super) fn check_carried_reduction_expr(
     check_carried_body_laws(checker, walk);
     checker.push_scope();
     checker.insert_binding_with_scalar(carry.0, state, false, false);
-    checker.loop_facts.carried_reduce_stack.push(state);
+    checker
+        .loop_facts
+        .carried_reduce_stack
+        .push((state, vec![walk.id]));
     let (_, term) = checker.with_inferred_return(|checker| checker.check_expr(walk));
     checker.loop_facts.carried_reduce_stack.pop();
     checker.pop_scope();
@@ -2364,10 +2367,11 @@ pub(super) fn check_carried_reduce_expr(
     init: &mut HirExpression,
     carry: (DefId, Symbol),
     state_ty: &mut Option<TypeId>,
-    nest: &mut HirExpression,
+    nest: (&mut HirExpression, usize),
     expected: Option<TypeId>,
     _span: Span,
 ) -> TypeId {
+    let (nest, levels) = nest;
     let dest = expected.filter(|ty| !checker.is_infer(checker.resolve_inferred_type(*ty)));
     let state = if let Some(dest_ty) = dest {
         let init_ty =
@@ -2386,7 +2390,10 @@ pub(super) fn check_carried_reduce_expr(
 
     checker.push_scope();
     checker.insert_binding_with_scalar(carry.0, state, false, false);
-    checker.loop_facts.carried_reduce_stack.push(state);
+    checker.loop_facts.carried_reduce_stack.push((
+        state,
+        super::expr::collect_comma_head_clause_ids(nest, levels),
+    ));
     checker.check_expr(nest);
     checker.loop_facts.carried_reduce_stack.pop();
     checker.pop_scope();
@@ -2399,7 +2406,8 @@ pub(super) fn check_reduce_next(
     value: &mut HirExpression,
     span: Span,
 ) {
-    if let Some(&expected) = checker.loop_facts.carried_reduce_stack.last() {
+    if let Some((expected, _)) = checker.loop_facts.carried_reduce_stack.last() {
+        let expected = *expected;
         let value_ty =
             checker.check_store_expr(value, expected, StoreSite::new(HirStoreKind::Return));
         checker.unify_carrier_assign(

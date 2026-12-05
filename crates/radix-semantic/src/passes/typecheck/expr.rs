@@ -210,7 +210,7 @@ fn comma_head_source_rank(types: &TypeTable, dispatch_ty: TypeId) -> SourceCoord
 }
 
 /// Collect the ordered `HirId`s of `depth` nested clauses starting at `expr`.
-fn collect_comma_head_clause_ids(expr: &HirExpression, depth: usize) -> Vec<HirId> {
+pub(super) fn collect_comma_head_clause_ids(expr: &HirExpression, depth: usize) -> Vec<HirId> {
     let mut ids = Vec::with_capacity(depth);
     let mut current = expr;
     for step in 0..depth {

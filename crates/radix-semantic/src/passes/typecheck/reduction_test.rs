@@ -692,6 +692,14 @@ fn carried_lockstep_length_refusals() {
 }"#,
             radix_diagnostics::DiagnosticId::ForLoopLockstepLengthUnproven,
         ),
+        (
+            r#"fn fold(int n, int m) → int {
+    return reduce exclusive 3, range 0 ‥ n with 0 ‥ m carry 0 as acc let i, x with y {
+        return acc + i + x + y
+    }
+}"#,
+            radix_diagnostics::DiagnosticId::ForLoopLockstepLengthUnproven,
+        ),
     ] {
         let diagnostics = analyze_en_kernel(source);
         assert!(
@@ -800,4 +808,17 @@ fn reduction_loop_return_contributes_to_outer_return_count() {
         "functio f() → numerus { redde reducta via summa usque 1 sit k { dum falsum { redde k }\n redde k } }",
         radix_diagnostics::DiagnosticId::ReductionBodyRequiresSingleReturn,
     );
+}
+
+#[test]
+fn carried_body_plain_lockstep_range_keeps_guarded_admission() {
+    let result = crate::test_support::analyze_source_la(
+        r#"functio plica(numerus m, numerus n) → numerus {
+    redde reducta ante 3 fer 0 ut acc sit i {
+        itera ab 0‥m cum 0‥n sit a cum b { }
+        redde acc + i
+    }
+}"#,
+    );
+    assert!(result.is_ok(), "{:?}", result.diagnostics);
 }
