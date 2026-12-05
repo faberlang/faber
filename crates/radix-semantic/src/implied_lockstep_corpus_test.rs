@@ -109,3 +109,33 @@ fn implied_lockstep_heads_keep_two_sources_and_two_binders() {
     }
     assert_eq!(loops.len(), 11, "the case walks eleven joined heads");
 }
+
+#[test]
+fn range_lockstep_reject_cases_keep_e0924_after_dynamic_admission() {
+    for fixture in [
+        include_str!("../../../corpus/reference/reject/itera/range-lockstep-decline.fab"),
+        include_str!(
+            "../../../corpus/reference/reject/itera/range-lockstep-full-width-mismatch.fab"
+        ),
+        include_str!(
+            "../../../corpus/reference/reject/itera/range-lockstep-mixed-head-decline.fab"
+        ),
+        include_str!(
+            "../../../corpus/reference/reject/itera/lockstep-parametric-length-decline.fab"
+        ),
+    ] {
+        let source = fixture.split_once("+++ faber\n").unwrap().1;
+        for target in [radix_target::Target::MirClif, radix_target::Target::HirRust] {
+            let mut config = crate::PassConfig::for_target(target);
+            config.locale_pack =
+                Some(LocalePack::from_toml_path(workspace_locale_pack_path("en")).unwrap());
+            let result = crate::test_support::analyze_source_with_config(source, config);
+            assert!(
+                result.diagnostics.iter().any(|d| d.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::ForLoopLockstepLengthMismatch)),
+                "{target:?}: {:?}",
+                result.diagnostics
+            );
+        }
+    }
+}

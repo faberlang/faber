@@ -5,19 +5,19 @@ kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "itera_stmt", "itera_clause", "itera_binding", "apud_clause", "range_expr", "range_tail", "expression", "literal", "nota_stmt"]
 category = "loop"
 canonical = false
-summary = "Lockstep parametric ranges have an unproven length refusal."
-syntax = "for range <a> with <b>"
+summary = "Known unequal lockstep ranges are refused even with a dynamic third axis."
+syntax = "for range <a> with <b> with <c>"
 related = ["ex", "itera", "apud"]
 locale = "en"
-diagnostics = ["E0925"]
+diagnostics = ["E0924"]
 
 [case.expect]
 check_only = true
 
 +++ faber
-fn ranges(int n, int m) → void {
-    for range 0 ‥ n with 0 ‥ m let i with j {
-        print i, j
+fn ranges(int n) → void {
+    for range 0 ‥ 2 with 0 ‥ 3 with 0 ‥ n let i with j with k {
+        print i, j, k
     }
 }
 

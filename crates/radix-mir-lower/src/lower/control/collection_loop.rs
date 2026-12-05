@@ -1476,8 +1476,8 @@ impl FunctionBuilder<'_> {
         Some(MirOperand::Constant(MirConstant::Unit))
     }
 
-    // Walk cursors in parallel instead of calculating lengths: this also avoids
-    // overflowing a signed length for ranges spanning the integer carrier.
+    // Compare exact extent keys before walking guarded cursors in parallel.
+    // The keys avoid overflowing signed counts spanning the integer carrier.
     fn lower_dynamic_lockstep_ranges(
         &mut self,
         sources: &[HirExpression],

@@ -1416,6 +1416,13 @@ fn narrow_list_window_with_break_lowers_through_pipeline() {
 #[test]
 fn range_lockstep_length_regressions_lower_to_clif() {
     for case in [
+        include_str!("../../../../corpus/reference/concept/range-head-sugar-en/dynamic-empty-lockstep.fab"),
+        include_str!("../../../../corpus/behavior/lockstep/explicit-dynamic-equal/main.fab"),
+        include_str!("../../../../corpus/behavior/lockstep/explicit-dynamic-mismatch/main.fab"),
+        include_str!("../../../../corpus/behavior/lockstep/explicit-dynamic-step/main.fab"),
+        include_str!("../../../../corpus/behavior/lockstep/explicit-dynamic-first-step/main.fab"),
+        include_str!("../../../../corpus/behavior/lockstep/explicit-dynamic-full-width/main.fab"),
+        include_str!("../../../../corpus/behavior/lockstep/explicit-dynamic-full-width-mismatch/main.fab"),
         include_str!("../../../../corpus/behavior/lockstep/range-length-mismatch-before-break/main.fab"),
         include_str!("../../../../corpus/behavior/lockstep/range-negative-endpoint-equal/main.fab"),
         include_str!("../../../../corpus/behavior/lockstep/range-negative-endpoint-mismatch/main.fab"),
