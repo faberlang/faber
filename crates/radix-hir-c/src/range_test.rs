@@ -531,8 +531,8 @@ fn lockstep_range_lengths_walk_to_shortest() {
 }
 
 /// Run the checked-in statement walks verbatim; C does not yet emit the
-/// carried-reduction tail, which is outside the statement policy. The full
-/// main currently encounters a wide-integer C refusal before emission.
+/// carried-reduction tail, which is outside the statement policy, so the full
+/// main refuses with the carried-reduction gap before emission.
 #[test]
 fn lockstep_dynamic_range_shortest_corpus_statements() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -544,10 +544,10 @@ fn lockstep_dynamic_range_shortest_corpus_statements() {
     let full = crate::test_support::compile_c("dynamic-range-shortest.fab", full_main);
     assert!(full.output.is_none());
     assert!(full.diagnostics.iter().any(|d| {
-        d.code == Some("E1765")
-            && d.args.iter().any(|a| {
-                a.name == "issue" && a.value == "wide_int_width_target_unsupported_not_yet"
-            })
+        d.code == Some("E0019")
+            && d.args
+                .iter()
+                .any(|a| a.name == "target" && a.value == "HirC")
     }));
     let (_, oracle) = corpus.split_once("+++ text stdout\n").unwrap();
     let expected = oracle.strip_suffix("103\n").unwrap();
@@ -1373,4 +1373,24 @@ fn mutable_enclosing_binder_does_not_narrow_a_nested_range() {
     let code = emitted(source);
     assert!(code.contains("faber_range_advance(faber_r1"), "{code}");
     assert_eq!(run_c(source), "");
+}
+
+/// The float-nbody bench skeleton: two triangular `i + 1 ‥ bodies` sites (one
+/// nested inside the outer step walk) over a main-level `bodies` constant all
+/// narrow to plain native walks, beside the constant `1 ‥ bodies` head.
+#[test]
+fn float_nbody_bench_skeleton_narrows_both_triangular_sites_to_plain_native_walks() {
+    let source = "main {\n    let int bodies ← 4\n    mut int pairs ← 0\n    for exclusive 3 let step {\n        for exclusive bodies let i {\n            for range i + 1 ‥ bodies let j {\n                pairs ← pairs + j\n            }\n        }\n    }\n    for range 1 ‥ bodies let b {\n        pairs ← pairs + b\n    }\n    for exclusive bodies let i {\n        for range i + 1 ‥ bodies let j {\n            pairs ← pairs + j\n        }\n    }\n    print pairs\n}";
+    let code = emitted(source);
+    assert_eq!(run_c(source), "62\n");
+    assert!(
+        code.contains("for (int64_t faber_r2 = (int64_t)faber_a2; faber_r2 < (int64_t)faber_e2; faber_r2 += 1)"),
+        "{code}"
+    );
+    assert!(
+        code.contains("for (int64_t faber_r5 = (int64_t)faber_a5; faber_r5 < (int64_t)faber_e5; faber_r5 += 1)"),
+        "{code}"
+    );
+    assert!(!code.contains("faber_range_advance("), "{code}");
+    assert!(!code.contains("faber_store_i64(faber_r"), "{code}");
 }
