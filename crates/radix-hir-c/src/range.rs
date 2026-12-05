@@ -559,6 +559,9 @@ impl Emitter<'_> {
         binding: (DefId, Symbol),
         source: &HirExpression,
         lockstep: &[radix_hir::HirReductionLockstep],
+        raw_binding: Option<(DefId, Symbol)>,
+        prelude: &[radix_hir::HirStatement],
+        filter: Option<&HirExpression>,
         coordinates: &[(DefId, Symbol)],
         mutable: bool,
         body: impl FnOnce(&mut Self, &mut String) -> Result<(), CodegenError>,
@@ -566,12 +569,13 @@ impl Emitter<'_> {
         if lockstep.is_empty() {
             return self.range_loop_with_body(out, binding, source, mutable, body);
         }
-        let sources = std::iter::once((source, Some(binding)))
-            .chain(
-                lockstep
-                    .iter()
-                    .map(|extra| (&extra.source, Some(extra.binding))),
-            )
+        let sources = std::iter::once((source, Some(raw_binding.unwrap_or(binding))))
+            .chain(lockstep.iter().map(|extra| {
+                (
+                    &extra.source,
+                    Some(extra.raw_binding.unwrap_or(extra.binding)),
+                )
+            }))
             .collect::<Vec<_>>();
         self.range_lockstep_walk(
             out,
@@ -579,7 +583,19 @@ impl Emitter<'_> {
             coordinates,
             mutable,
             false,
-            |emitter, out, _| body(emitter, out),
+            |emitter, out, _| {
+                for statement in prelude {
+                    emitter.statement(out, statement)?;
+                }
+                if let Some(filter) = filter {
+                    let predicate = emitter.expr(filter)?;
+                    if predicate.value != Value::Truth {
+                        return Err(unsupported("reduction filter that is not boolean"));
+                    }
+                    emitter.line(out, &format!("if (!({})) continue;", predicate.text));
+                }
+                body(emitter, out)
+            },
         )
     }
 

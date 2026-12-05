@@ -913,11 +913,10 @@ fn haskell_range_lockstep_unsupported_clauses_are_refused() {
 }
 
 /// A converted lockstep binder converts its member before the term. The desugared
-/// shaped path carries that in the reduction prelude; a range-led head keeps its
-/// lockstep form for the native walk, so qualification must refuse it by name
-/// rather than drop the conversion.
+/// shaped path carries that in the reduction prelude; a C range-led head keeps
+/// its lockstep form for the native walk.
 #[test]
-fn a_converted_lockstep_binder_refuses_native_range_walks_and_desugars_shaped_ones() {
+fn a_converted_lockstep_binder_qualifies_c_and_desugars_shaped_ones() {
     let plant_converted_extra = |unit: &mut AnalyzedModule| {
         let integer = unit.types.primitive(Primitive::Int);
         let HirStatementKind::Expr(reduction) = &mut unit.hir.entry.as_mut().unwrap().statements[0].kind else {
@@ -966,8 +965,7 @@ fn a_converted_lockstep_binder_refuses_native_range_walks_and_desugars_shaped_on
         .unwrap_or_else(|errors| panic!("{errors:?}"));
     assert_eq!(lockstep_count(&shaped), 0, "the shaped head desugars");
 
-    // A written range keeps the lockstep head for the native C walk, which binds the
-    // raw member and cannot convert it.
+    // A written range keeps the lockstep head for the native C walk.
     let mut refused = analyzed(Target::HirC);
     let HirStatementKind::Expr(reduction) = &mut refused.hir.entry.as_mut().unwrap().statements[0].kind else {
         panic!()
@@ -998,9 +996,9 @@ fn a_converted_lockstep_binder_refuses_native_range_walks_and_desugars_shaped_on
         },
     };
     plant_converted_extra(&mut refused);
-    let errors = qualify_for_target(&mut refused, &config(Target::HirC), "qualify_lockstep.fab", "").unwrap_err();
-    assert_eq!(errors.len(), 1, "{errors:?}");
-    assert_eq!(errors[0].diagnostic_id, Some(DiagnosticId::ReductionLockstepUnsupported));
+    qualify_for_target(&mut refused, &config(Target::HirC), "qualify_lockstep.fab", "")
+        .expect("the C native walk supports converted members");
+    assert_eq!(lockstep_count(&refused), 1);
 }
 
 #[test]
@@ -1109,4 +1107,49 @@ fn clif_lockstep_reject_corpus_diagnostics() {
             "expected {expected:?}: {errors:?}"
         );
     }
+}
+
+#[test]
+fn authored_converted_range_lockstep_qualifies_only_the_implemented_native_walks() {
+    let source = "main { print reduce via sum exclusive 4 with exclusive 4 let i with j ↦ f32 { return j } }";
+    for target in [Target::HirC, Target::HirHaskell, Target::HirCobol] {
+        let cfg = Config::default().with_dev_locale_root().with_target(target);
+        let analysis_cfg = cfg.clone().with_target(Target::HirFaber);
+        let mut unit = analyze_source(&Session::new(analysis_cfg), "converted.fab", source, AnalyzeRequest::default())
+            .expect("authored conversion analyzes");
+        let result = qualify_for_target(&mut unit, &cfg, "converted.fab", source);
+        if target == Target::HirC {
+            result.expect("C has the converted native walk");
+        } else {
+            let errors = result.expect_err("unsupported native walks keep their refusal");
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.diagnostic_id == Some(DiagnosticId::ReductionLockstepUnsupported)),
+                "{target:?}: {errors:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn latin_converted_range_lockstep_keeps_cobol_refusal() {
+    let case = include_str!("../../../../corpus/reference/reject/reducta/reducta-binder-conversio-unimplemented.fab");
+    let source = faber_section(case);
+    let cfg = config(Target::HirCobol);
+    let mut unit = analyze_source(
+        &Session::new(cfg.clone().with_target(Target::HirFaber)),
+        "converted-la.fab",
+        source,
+        AnalyzeRequest::default(),
+    )
+    .expect("Latin converted head analyzes");
+    let errors =
+        qualify_for_target(&mut unit, &cfg, "converted-la.fab", source).expect_err("COBOL refuses converted survivors");
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.diagnostic_id == Some(DiagnosticId::ReductionLockstepUnsupported)),
+        "{errors:?}"
+    );
 }

@@ -124,18 +124,15 @@ impl HirVisitor for LockstepScan<'_> {
                     .iter()
                     .all(|joined| matches!(joined.source.kind, HirExpressionKind::Range { .. }));
             // The C emitter folds range-led heads over its reduction walk:
-            // the eight integer identities with no coordinates, grouping,
+            // the supported identities with no coordinates, grouping,
             // thread, or custom identity. Mixed range/list and range/tensor
             // companions reach the emitter, which owns their carrier refusals.
             let range_led = matches!(source.kind, HirExpressionKind::Range { .. })
                 || lockstep
                     .iter()
                     .any(|joined| matches!(joined.source.kind, HirExpressionKind::Range { .. }));
-            // A converted lockstep binder converts its source member before the term,
-            // which only the desugared shaped path can carry. A head that survives
-            // desugaring keeps its prelude local on the binder definition, and the
-            // native range walks below bind the raw member, so they must refuse it
-            // rather than silently drop the conversion.
+            // C and clif native walks bind raw members and execute the ordered
+            // conversion prelude; the other native walks still refuse it.
             let converted_survivor = lockstep.iter().any(|joined| {
                 prelude.iter().any(
                     |stmt| matches!(&stmt.kind, HirStatementKind::Local(local) if local.def_id == joined.binding.0),
@@ -273,7 +270,7 @@ impl HirVisitor for LockstepScan<'_> {
                         ) && identity.is_some())
                 }
                 _ => false,
-            } && (!converted_survivor || self.target == Target::MirClif);
+            } && (!converted_survivor || matches!(self.target, Target::MirClif | Target::HirC));
             if !supported {
                 self.found = Some(SemanticError::from_id(
                     radix_diagnostics::DiagnosticId::ReductionLockstepUnsupported,
