@@ -833,6 +833,13 @@ main {
     xs.insert(3, fraction)
     xs.insert(4, other())
     xs.insert(5, 2 + 3)
+    xs.insert(6, -7)
+    let i32 n ← 4
+    xs.insert(7, -n)
+    xs.insert(8, -1.5)
+    let f32 f ← 2.5
+    xs.insert(9, -f)
+    xs.insert(10, not false)
     do {
         xs.insert(-1, value())
     } catch err {
@@ -844,10 +851,15 @@ main {
     if (xs[3] ↦ float) ≡ 1.5 { print 44 }
     if (xs[4] ↦ float) ≡ 2.5 { print 46 }
     print xs[5] ↦ int
+    print xs[6] ↦ int
+    print xs[7] ↦ int
+    if (xs[8] ↦ float) ≡ -1.5 { print 52 }
+    if (xs[9] ↦ float) ≡ -2.5 { print 53 }
+    if xs[10] ↦ bool { print 55 }
     print xs.length()
 }
 "#;
-    run_and_assert(source, &[40, 45, 40, 41, 7, 42, 43, 44, 46, 5, 6]);
+    run_and_assert(source, &[40, 45, 40, 41, 7, 42, 43, 44, 46, 5, -7, -4, 52, 53, 55, 11]);
 }
 
 #[test]
@@ -902,6 +914,9 @@ main {
     let value ∪ none existing ← 11 ↦ value
     xs.insert(4, existing)
     xs.insert(5, integer())
+    let i32 n ← 6
+    xs.insert(6, -n)
+    xs.insert(7, -2.5)
     do {
         xs.insert(-1, present())
     } catch err {
@@ -925,8 +940,105 @@ main {
     print result5 ↦ int
     let value result6 ← xs.get(5) coalesce zero5
     print result6 ↦ int
+    let value zero7 ← 0 ↦ value
+    let value zero8 ← 0 ↦ value
+    let value result7 ← xs.get(6) coalesce zero7
+    print result7 ↦ int
+    let value result8 ← xs.get(7) coalesce zero8
+    if (result8 ↦ float) ≡ -2.5 { print 54 }
     print xs.length()
 }
 "#;
-    run_and_assert(source, &[49, 49, 49, 50, 47, 48, 9, 51, 11, -17, 7]);
+    run_and_assert(source, &[49, 49, 49, 50, 47, 48, 9, 51, 11, -17, -6, 54, 9]);
+}
+
+#[test]
+fn list_mutation_open_data_unwrap_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn zero() → value {
+    print 60
+    return 0 ↦ value
+}
+main {
+    let value ∪ none existing ← 11 ↦ value
+    let value coalesced ← existing coalesce zero()
+    print coalesced ↦ int
+    mut list<value> xs ← []
+    xs.insert(0, coalesced)
+    print xs[0] ↦ int
+}
+"#;
+    run_and_assert(source, &[11, 11]);
+}
+
+#[test]
+fn list_mutation_collection_value_widening_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn items() → list<int> {
+    print 70
+    return [8, 9]
+}
+main {
+    mut list<value> xs ← []
+    xs.insert(0, items())
+    mut list<int> saved ← [3, 4]
+    xs.insert(1, saved)
+    saved[0] ← 33
+    print saved[0]
+    let list<string> words ← ["test"]
+    xs.insert(2, words)
+    let list<bool> flags ← [true, false]
+    xs.insert(3, flags)
+    do {
+        xs.insert(-1, items())
+    } catch err {
+        print 71
+    }
+    let list<value> first ← xs[0] ↦ list<value>
+    let list<value> second ← xs[1] ↦ list<value>
+    print first[0] ↦ int
+    print first[1] ↦ int
+    print second[0] ↦ int
+    print second[1] ↦ int
+    let list<value> third ← xs[2] ↦ list<value>
+    if (third[0] ↦ string) ≡ "test" { print 72 }
+    let list<value> fourth ← xs[3] ↦ list<value>
+    if fourth[0] ↦ bool { print 73 }
+    if not (fourth[1] ↦ bool) { print 74 }
+    print xs.length()
+}
+"#;
+    run_and_assert(source, &[70, 33, 70, 71, 8, 9, 3, 4, 72, 73, 74, 4]);
+}
+
+#[test]
+fn list_mutation_sized_collection_value_remains_refused_clif() {
+    let source = r#"+++
+locale = "en"
++++
+main {
+    let list<i32> values ← [1, 2]
+    mut list<value> xs ← []
+    xs.insert(0, values)
+}
+"#;
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::MirClif)
+            .with_dev_locale_root(),
+    );
+    let result = compile(&session, "sized-list-value.fab", source, ModuleCompileRequest::default());
+    assert!(!result.success());
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.issue() == Some("unsupported_mir_lowering_list_insert_element_conversion_not_yet")),
+        "{:?}",
+        result.diagnostics
+    );
 }

@@ -83,7 +83,7 @@ impl FunctionBuilder<'_> {
         ))
     }
 
-    /// Admit lossless numeric, instant, character-to-text and scalar-to-value widening.
+    /// Admit implemented numeric, instant, character and open-data widenings.
     fn list_mutation_can_widen(&self, source: TypeId, target: TypeId) -> bool {
         radix_types::is_numeric_assignable(self.types, source, target)
             || radix_types::is_instans_assignable(self.types, source, target)
@@ -111,6 +111,13 @@ impl FunctionBuilder<'_> {
                         radix_types::NumericWidth::F32 | radix_types::NumericWidth::F64
                     )
                 )
+                && self.types.is_assignable(source, target))
+            || (matches!(self.normalized_type(target), Type::Primitive(Primitive::Value))
+                && matches!(self.normalized_type(source), Type::Array(element)
+                if matches!(self.normalized_type(*element), Type::Primitive(
+                    Primitive::Int | Primitive::Float | Primitive::Bool
+                        | Primitive::String | Primitive::Ascii | Primitive::Value
+                )))
                 && self.types.is_assignable(source, target))
             || (matches!(self.normalized_type(target), Type::Primitive(Primitive::String))
                 && (matches!(self.normalized_type(source), Type::Primitive(Primitive::Char))

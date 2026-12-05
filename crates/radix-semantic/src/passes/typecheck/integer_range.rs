@@ -1611,6 +1611,17 @@ impl TypeChecker<'_> {
             Type::Option(inner) => *inner,
             _ => ty,
         });
+        // An open-data destination describes the result store, not the numeric
+        // operand. Passing it down would type even `-7` as value before negation.
+        if expected.is_some_and(|ty| {
+            matches!(
+                self.types
+                    .get(self.numeric_expected_type(self.resolve_inferred_type(ty))),
+                Type::Primitive(Primitive::Value)
+            )
+        }) {
+            return None;
+        }
         if self.body.posture.is_device_function() || is_const_int(operand) {
             return expected;
         }

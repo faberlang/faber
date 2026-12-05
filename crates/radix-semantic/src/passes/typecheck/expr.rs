@@ -1322,6 +1322,19 @@ impl TypeChecker<'_> {
             _ => resolved,
         };
         let synthesized_resolved = self.resolve_inferred_type(synthesized);
+        // Open-data storage widens a unary result after evaluating the numeric
+        // operation; MIR must see the operator's numeric type, not `value`.
+        let value_target = self.types.nullable_inner(resolved).unwrap_or(resolved);
+        if matches!(expr.kind, HirExpressionKind::Unary(..))
+            && ty != self.error_type
+            && matches!(
+                self.types.get(self.peel_nominal_aliases(value_target)),
+                Type::Primitive(Primitive::Value)
+            )
+            && self.types.is_assignable(synthesized_resolved, value_target)
+        {
+            resolved = synthesized_resolved;
+        }
         // A call produces its instantiated witness-ranged type even when its
         // enclosing store widens that value to an assignable destination.
         if matches!(expr.kind, HirExpressionKind::Call(..))

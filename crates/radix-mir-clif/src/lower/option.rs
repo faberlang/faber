@@ -47,6 +47,29 @@ impl FunctionLower<'_, '_> {
             MirOptionOp::None => Ok((self.builder.ins().iconst(types::I64, 0), Rep::Opt)),
             MirOptionOp::Some(operand) => {
                 let (value, rep) = self.scalar(operand)?;
+                // Open data is already a tagged nullable handle. Wrapping it again
+                // changes its dynamic tag and makes coalesce/unwrapping observe a box.
+                if rep == Rep::Opt
+                    && self
+                        .state
+                        .input
+                        .types
+                        .nullable_inner(ty.semantic_id())
+                        .is_some_and(|inner| {
+                            matches!(
+                                resolve(self.state.input.types, inner),
+                                Type::Primitive(Primitive::Value)
+                            )
+                        })
+                    && self.operand_type(operand).is_ok_and(|source| {
+                        matches!(
+                            resolve(self.state.input.types, source.semantic_id()),
+                            Type::Primitive(Primitive::Value)
+                        )
+                    })
+                {
+                    return Ok((value, Rep::Opt));
+                }
                 Ok((
                     self.wrap_some_operand(operand, value, rep, None, Some(ty))?,
                     Rep::Opt,
@@ -75,6 +98,16 @@ impl FunctionLower<'_, '_> {
                 if rep != Rep::Opt {
                     return Err(Decline::new("unwrap of a non-optional"));
                 }
+                // Open data is already a tagged nullable handle: an optional of open
+                // data carries the payload handle directly (the `Some` construction
+                // keeps it unwrapped), so unwrapping returns that handle unchanged
+                // and absence traps exactly like the boxed route.
+                if result == Rep::Opt && self.unwrap_operand_is_open_data(value) {
+                    let zero = self.builder.ins().iconst(types::I64, 0);
+                    let absent = self.builder.ins().icmp(IntCC::Equal, handle, zero);
+                    self.trap_if(absent, trap_text::UNWRAP_OF_NIHIL)?;
+                    return Ok((handle, result));
+                }
                 let bits = self
                     .call_runtime(&abi::OPT_BITS, &[handle])?
                     .ok_or_else(|| Decline::new("unwrap result"))?;
@@ -87,6 +120,27 @@ impl FunctionLower<'_, '_> {
             }
             MirOptionOp::Chain { base, link } => self.option_chain(base, link),
         }
+    }
+
+    /// Whether an unwrap operand is an optional of open data, whose handle is the
+    /// payload's own tagged nullable carrier rather than an outer option box.
+    fn unwrap_operand_is_open_data(&self, operand: &MirOperand) -> bool {
+        let ty = self.operand_type(operand).ok().or(match operand {
+            MirOperand::Value(id) => self.cfg.value_ty(*id),
+            _ => None,
+        });
+        ty.is_some_and(|source| {
+            self.state
+                .input
+                .types
+                .nullable_inner(source.semantic_id())
+                .is_some_and(|inner| {
+                    matches!(
+                        resolve(self.state.input.types, inner),
+                        Type::Primitive(Primitive::Value)
+                    )
+                })
+        })
     }
 
     /// Read an option operation's operand: an optional parameter hands over its box.
