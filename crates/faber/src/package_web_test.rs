@@ -1413,11 +1413,11 @@ fn g10_web3_wasm_glue_publication_and_rollback() {
     let loader = fs::read_to_string(glue.join("compute.mjs")).unwrap();
     assert!(loader.contains(r#"["a.wasm","b.wasm"]"#));
     assert!(loader.contains("if (!modules.has(name)) throw"));
-    assert!(
-        fs::read_to_string(glue.join("worklet.mjs"))
-            .unwrap()
-            .contains("Wasm audio processing ABI is not implemented")
-    );
+    let worklet = fs::read_to_string(glue.join("worklet.mjs")).unwrap();
+    assert!(worklet.contains("instantiateFaber(options.processorOptions.module"));
+    assert!(worklet.contains("type: 'ready'"));
+    assert!(worklet.contains("type: 'error'"));
+    assert!(loader.contains("processorOptions: { module }"));
     assert!(
         fs::read_to_string(glue.join("browser.mjs"))
             .unwrap()
@@ -1436,6 +1436,10 @@ fn g10_web3_wasm_glue_publication_and_rollback() {
             && diagnostic_has_arg(&error, "issue", "product_injected_failure")
     );
     assert_eq!(fs::read(glue.join("a.wasm")).unwrap(), b"first");
+    assert_eq!(
+        fs::read_to_string(glue.join("worklet.mjs")).unwrap(),
+        worklet
+    );
     assert_eq!(
         fs::read_to_string(build.out_dir.join("product.json")).unwrap(),
         identity
