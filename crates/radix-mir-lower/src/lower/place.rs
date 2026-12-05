@@ -415,7 +415,20 @@ impl FunctionBuilder<'_> {
     /// Window endpoints cross the runtime's signed index boundary individually.
     fn lower_window_range(&mut self, index: &HirExpression, text_window: bool) -> Option<MirOperand> {
         let HirExpressionKind::Range { start, end, step: None, kind, .. } = &index.kind else {
-            return self.lower_expr_value(index);
+            if matches!(index.kind, HirExpressionKind::Range { .. }) {
+                return self.lower_expr_value(index);
+            }
+            let source = self.expr_ty(index)?;
+            let value = self.lower_expr_value(index)?;
+            if matches!(self.normalized_type(source.semantic_id()), Type::Range(..)) {
+                return Some(value);
+            }
+            let integer = self.types.primitive(Primitive::Int);
+            return Some(if self.types.is_assignable(source.semantic_id(), integer) {
+                value
+            } else {
+                self.convert_operand_to(value, source, integer, index.span)
+            });
         };
         let integer = self.types.primitive(Primitive::Int);
         let Type::Range(bound, step) = self.normalized_type(index.ty?) else {
