@@ -680,11 +680,29 @@ impl FunctionLower<'_, '_> {
             && (self.u64_word_operand(operand)
                 || self.u64_sized_operand(operand)
                 || self.u64_saturating_operand(operand)
+                || self.u64_ranged_operand(operand)
                 || self.pattern_param_operand(operand))
         {
             return Ok((self.builder.ins().uextend(types::I128, value), rep));
         }
         Ok((value, rep))
+    }
+
+    /// Whether the operand is statically a ranged `u64`: its `i64` carrier holds the
+    /// 64-bit unsigned pattern, so an exact read zero-extends it.
+    pub(super) fn u64_ranged_operand(&self, operand: &MirOperand) -> bool {
+        self.operand_type(operand).is_ok_and(|ty| {
+            matches!(
+                resolve(self.state.input.types, ty.semantic_id()),
+                Type::RangedInt {
+                    width: NumericWidth::U64,
+                    ..
+                } | Type::WitnessRangedInt {
+                    width: NumericWidth::U64,
+                    ..
+                }
+            )
+        })
     }
 
     /// Whether the operand is statically a `saturating<u64>` value.

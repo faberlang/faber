@@ -1643,14 +1643,9 @@ impl FunctionLower<'_, '_> {
                 }
                 Type::SizedNumeric(Primitive::Int, width)
                 | Type::ModularWord(width)
-                | Type::SaturatingWord(width) => *width,
-                // Ranged u64 cells do not have the unsigned-pattern read used by
-                // scalar_wide; leave their existing wide-limb route unchanged.
-                Type::RangedInt { width, .. } | Type::WitnessRangedInt { width, .. }
-                    if *width != NumericWidth::U64 =>
-                {
-                    *width
-                }
+                | Type::SaturatingWord(width)
+                | Type::RangedInt { width, .. }
+                | Type::WitnessRangedInt { width, .. } => *width,
                 _ => return false,
             };
             width.int_bit_width().is_some_and(|bits| bits <= 64)
