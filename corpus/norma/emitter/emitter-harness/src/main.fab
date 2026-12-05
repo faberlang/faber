@@ -1,0 +1,104 @@
++++ toml
+locale = "en"
+
+[case]
+args = ["emit"]
+
++++ faber
+import from "norma:emitter"
+import from "norma:sexp"
+
+fn sample(sexp.Tree tree) → string ⇥ string {
+    let list<int> children ← sexp.kids_of(tree, tree.root)
+    return "sample:" + sexp.text(tree, children[0]) + "\n"
+}
+
+fn must_not_run(sexp.Tree tree) → string ⇥ string {
+    panic "emitter called before validation"
+}
+
+fn fails(sexp.Tree tree) → string ⇥ string {
+    throw "bad \"target\"\nline"
+}
+
+main {
+    mut emitter.CodeWriter w ← emitter.CodeWriter {}
+    w.dedent()
+    w.write("head")
+    w.indent()
+    w.write(" tail\n\nλ\nend")
+    w.ensure_line_start()
+    w.ensure_line_start()
+    w.dedent()
+    w.writeln("done")
+    assert w.finish() ≡ "head tail\n\n    λ\n    end\ndone\n"
+
+    mut emitter.CodeWriter raw ← emitter.CodeWriter {}
+    raw.indent()
+    raw.write_raw("x\ny\n")
+    raw.write("z")
+    assert raw.as_str() ≡ "x\ny\n    z"
+    raw.write_raw("")
+    raw.write("!")
+    assert raw.finish() ≡ "x\ny\n    z!"
+
+    mut emitter.CodeWriter raw_empty ← emitter.CodeWriter {}
+    raw_empty.indent()
+    raw_empty.write_raw("")
+    raw_empty.write("x")
+    assert raw_empty.finish() ≡ "x"
+    mut emitter.CodeWriter nested ← emitter.CodeWriter {}
+    nested.indent()
+    nested.indent()
+    nested.writeln("inner")
+    nested.dedent()
+    nested.writeln("outer")
+    assert nested.finish() ≡ "        inner\n    outer\n"
+
+    let string good ← "+++ toml\n\n+++ sexp mir\n(mir (schema 2) (program ((functions ()))))\n+++ text stdout\nignored\n"
+    let emitter.Reply cap ← emitter.dispatch(["capabilities"], "", "mir", "2", "(capabilities mir)", sample)
+    assert cap.status ≡ 0 and cap.stdout ≡ "(capabilities mir)\n" and cap.stderr ≡ ""
+    let emitter.Reply emitted ← emitter.dispatch(["emit"], good, "mir", "2", "", sample)
+    assert emitted.status ≡ 0 and emitted.stdout ≡ "sample:mir\n" and emitted.stderr ≡ ""
+    let emitter.Reply missing ← emitter.dispatch(["emit"], "+++ sexp hir\n(hir (schema 2))\n", "mir", "2", "", sample)
+    assert missing.status ≡ 1 and missing.stdout ≡ "" and missing.stderr ≡ "(error (code section) (detail \"missing IR section\"))\n"
+    let emitter.Reply duplicate ← emitter.dispatch(["emit"], good + "+++ sexp mir\n(mir (schema 2))\n", "mir", "2", "", sample)
+    assert duplicate.status ≡ 1 and duplicate.stderr ≡ "(error (code section) (detail \"duplicate IR section\"))\n"
+    let emitter.Reply schema ← emitter.dispatch(["emit"], good, "mir", "3", "", must_not_run)
+    assert schema.status ≡ 1 and schema.stdout ≡ "" and schema.stderr ≡ "(error (code schema) (detail \"unsupported schema 2\"))\n"
+    let emitter.Reply command ← emitter.dispatch(["unknown"], good, "mir", "2", "", sample)
+    assert command.status ≡ 1 and command.stdout ≡ "" and command.stderr ≡ "(error (code command) (detail \"unknown command\"))\n"
+    let emitter.Reply syntax ← emitter.dispatch(["emit"], "+++ sexp mir\n(mir\n", "mir", "2", "", sample)
+    assert syntax.status ≡ 1 and syntax.stderr.contains("(code sexp)")
+    let emitter.Reply failure ← emitter.dispatch(["emit"], good, "mir", "2", "", fails)
+    assert failure.status ≡ 1 and failure.stderr ≡ "(error (code emit) (detail \"bad \\\"target\\\"\\nline\"))\n"
+    let string hash ← "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    let string hashed ← "+++ sexp mir sha256:" + hash + "\r\n(mir (schema 2) (program ((functions ()))))\r\n"
+    let emitter.Reply digest ← emitter.dispatch(["emit"], hashed, "mir", "2", "", sample)
+    assert digest.status ≡ 0 and digest.stdout ≡ "sample:mir\n"
+    let emitter.Reply bad_digest ← emitter.dispatch(["emit"], "+++ sexp mir sha256:BAD\n(mir (schema 2))\n", "mir", "2", "", must_not_run)
+    assert bad_digest.status ≡ 1 and bad_digest.stderr ≡ "(error (code section) (detail \"malformed IR section marker\"))\n"
+    let emitter.Reply hir ← emitter.dispatch(["emit"], "+++ sexp hir\n(hir (schema 4))\n", "hir", "4", "", sample)
+    assert hir.status ≡ 0 and hir.stdout ≡ "sample:hir\n"
+    let emitter.Reply extra_args ← emitter.dispatch(["emit", "extra"], good, "mir", "2", "", must_not_run)
+    assert extra_args.status ≡ 1 and extra_args.stderr ≡ "(error (code command) (detail \"expected one command\"))\n"
+    let string kir ← "+++ sexp kir\n(kir-programs (kir (object (\"schema\" (number 1)))))\n"
+    let emitter.Reply kir_ok ← emitter.dispatch(["emit"], kir, "kir", "1", "", sample)
+    assert kir_ok.status ≡ 0 and kir_ok.stdout ≡ "sample:kir-programs\n"
+    let string one_kir ← "+++ sexp kir\n(kir (object (\"schema\" (number 1))))\n"
+    let emitter.Reply one_kir_result ← emitter.dispatch(["emit"], one_kir, "kir", "1", "", sample)
+    assert one_kir_result.status ≡ 0 and one_kir_result.stdout ≡ "sample:kir\n"
+    let string mixed ← "+++ sexp kir\n(kir-programs (kir (object (\"schema\" (number 1)))) (kir (object (\"schema\" (number 2)))))\n"
+    let emitter.Reply mixed_result ← emitter.dispatch(["emit"], mixed, "kir", "1", "", must_not_run)
+    assert mixed_result.status ≡ 1 and mixed_result.stderr ≡ "(error (code schema) (detail \"mixed KIR schemas\"))\n"
+    let string duplicate_schema ← "+++ sexp mir\n(mir (schema 2) (schema 2))\n"
+    let emitter.Reply duplicate_version ← emitter.dispatch(["emit"], duplicate_schema, "mir", "2", "", must_not_run)
+    assert duplicate_version.status ≡ 1 and duplicate_version.stderr ≡ "(error (code schema) (detail \"duplicate schema\"))\n"
+    emitter.serve("mir", "2", "(capabilities mir)", sample)
+}
+
++++ base64 stdin sha256:b4babde2d34d284aefd765edc6b0f5a16d387ec1c01247c2e8e7fd106d1379c0
+KysrIHNleHAgbWlyCihtaXIgKHNjaGVtYSAyKSAocHJvZ3JhbSAoKGZ1bmN0aW9ucyAoKSkpKSkK
+
++++ text stdout
+sample:mir

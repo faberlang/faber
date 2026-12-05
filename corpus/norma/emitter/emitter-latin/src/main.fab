@@ -1,0 +1,16 @@
++++ toml
+locale = "la"
+
++++ faber
+importa ex "norma:emitter"
+
+incipit {
+    varia emitter.CodeWriter scriptor ← emitter.CodeWriter {}
+    scriptor.indent()
+    scriptor.write("a\nb")
+    nota scriptor.finish()
+}
+
++++ text stdout
+    a
+    b

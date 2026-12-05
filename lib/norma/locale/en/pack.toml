@@ -2386,3 +2386,233 @@ module_path = ["sexp"]
 kind = "type"
 canonical = "SexpError"
 surface = "SexpError"
+
+# norma:emitter — target-independent emitter harness.
+
+[[library_members]]
+provider = "norma"
+module_path = ["emitter"]
+kind = "type"
+canonical = "CodeWriter"
+surface = "CodeWriter"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["emitter"]
+kind = "type"
+canonical = "CodeWriter"
+surface = "CodeWriter"
+
+[[library_members]]
+provider = "norma"
+module_path = ["emitter"]
+kind = "type"
+canonical = "Reply"
+surface = "Reply"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["emitter"]
+kind = "type"
+canonical = "Reply"
+surface = "Reply"
+
+[[library_members]]
+provider = "norma"
+module_path = ["emitter"]
+kind = "function"
+canonical = "select_section"
+surface = "select_section"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["emitter"]
+kind = "function"
+canonical = "select_section"
+surface = "select_section"
+
+[[library_members]]
+provider = "norma"
+module_path = ["emitter"]
+kind = "function"
+canonical = "dispatch"
+surface = "dispatch"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["emitter"]
+kind = "function"
+canonical = "dispatch"
+surface = "dispatch"
+
+[[library_members]]
+provider = "norma"
+module_path = ["emitter"]
+kind = "function"
+canonical = "serve"
+surface = "serve"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["emitter"]
+kind = "function"
+canonical = "serve"
+surface = "serve"
+
+[[library_members]]
+provider = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "indent"
+surface = "indent"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "indent"
+surface = "indent"
+
+[[library_members]]
+provider = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "dedent"
+surface = "dedent"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "dedent"
+surface = "dedent"
+
+[[library_members]]
+provider = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "write"
+surface = "write"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "write"
+surface = "write"
+
+[[library_members]]
+provider = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "writeln"
+surface = "writeln"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "writeln"
+surface = "writeln"
+
+[[library_members]]
+provider = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "newline"
+surface = "newline"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "newline"
+surface = "newline"
+
+[[library_members]]
+provider = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "ensure_line_start"
+surface = "ensure_line_start"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "ensure_line_start"
+surface = "ensure_line_start"
+
+[[library_members]]
+provider = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "finish"
+surface = "finish"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "finish"
+surface = "finish"
+
+[[library_members]]
+provider = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "write_raw"
+surface = "write_raw"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "write_raw"
+surface = "write_raw"
+
+[[library_members]]
+provider = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "as_str"
+surface = "as_str"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "as_str"
+surface = "as_str"

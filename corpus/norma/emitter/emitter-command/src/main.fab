@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+
+[case]
+args = ["nope"]
+
+[case.expect]
+exit = 1
+
++++ faber
+import from "norma:emitter"
+import from "norma:sexp"
+
+fn sample(sexp.Tree tree) → string ⇥ string {
+    return "sample\n"
+}
+
+main {
+    emitter.serve("mir", "2", "(capabilities mir)", sample)
+}
+
++++ text stdout
+
++++ text stderr
+(error (code command) (detail "unknown command"))

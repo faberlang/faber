@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+
+[case]
+args = ["emit"]
+
+[case.expect]
+exit = 1
+
++++ faber
+import from "norma:emitter"
+import from "norma:sexp"
+
+fn sample(sexp.Tree tree) → string ⇥ string {
+    return "sample\n"
+}
+
+main {
+    emitter.serve("mir", "2", "(capabilities mir)", sample)
+}
+
++++ base64 stdin sha256:d0db6630c57bb458fda740dffa4972b8e557e7bc8c54e50c8681960a04225ea8
+KysrIHNleHAgbWlyCihtaXIgKHNjaGVtYSA5KSkK
+
++++ text stdout
+
++++ text stderr
+(error (code schema) (detail "unsupported schema 9"))

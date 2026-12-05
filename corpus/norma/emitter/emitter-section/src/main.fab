@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+
+[case]
+args = ["emit"]
+
+[case.expect]
+exit = 1
+
++++ faber
+import from "norma:emitter"
+import from "norma:sexp"
+
+fn sample(sexp.Tree tree) → string ⇥ string {
+    return "sample\n"
+}
+
+main {
+    emitter.serve("mir", "2", "(capabilities mir)", sample)
+}
+
++++ base64 stdin sha256:3bc8653c7ea3af7576f900bbc59a4479ae9c51226838fc41fac5204a986ca69e
+KysrIHNleHAgaGlyCihoaXIgKHNjaGVtYSAyKSkK
+
++++ text stdout
+
++++ text stderr
+(error (code section) (detail "missing IR section"))
