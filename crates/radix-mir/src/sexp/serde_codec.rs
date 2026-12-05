@@ -22,12 +22,14 @@ use serialize::Serializer;
 // Integer atoms reached through `deserialize_any` keep the wire's signedness
 // distinction, while typed integer atoms accept either spelling of one value.
 // Track the atoms themselves, as child-index paths from the key root, because a
-// composite key can mix both kinds. Struct field lists are tracked too, at any
-// depth, so their wire order never changes a key's fingerprint.
+// composite key can mix both kinds. Structs and typed atom aliases are
+// tracked at any depth so their wire forms do not change a key's fingerprint.
 #[derive(Default)]
 pub(super) struct KeyTracking {
     dynamic_integers: std::cell::RefCell<std::collections::BTreeSet<Vec<usize>>>,
     structs: std::cell::RefCell<std::collections::BTreeSet<Vec<usize>>>,
+    atoms: std::cell::RefCell<std::collections::BTreeMap<Vec<usize>, KeyFingerprint>>,
+    unit_variants: std::cell::RefCell<std::collections::BTreeSet<Vec<usize>>>,
 }
 
 impl KeyTracking {
@@ -37,6 +39,14 @@ impl KeyTracking {
 
     pub(super) fn record_struct(&self, path: &[usize]) {
         self.structs.borrow_mut().insert(path.to_vec());
+    }
+
+    fn record_atom(&self, path: &[usize], value: KeyFingerprint) {
+        self.atoms.borrow_mut().insert(path.to_vec(), value);
+    }
+
+    pub(super) fn record_unit_variant(&self, path: &[usize]) {
+        self.unit_variants.borrow_mut().insert(path.to_vec());
     }
 
     fn is_dynamic_integer(&self, path: &[usize]) -> bool {
@@ -59,7 +69,7 @@ fn child_path(path: &[usize], index: usize) -> Vec<usize> {
 // sort struct field lists at every depth. They cannot model arbitrary custom
 // Deserialize/Eq implementations, so they are not a general decoded-key
 // uniqueness proof.
-#[derive(Hash, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Hash, PartialEq, Eq, PartialOrd, Ord)]
 enum KeyFingerprint {
     List(Vec<Self>),
     Symbol(String),
@@ -156,6 +166,17 @@ impl KeyFingerprint {
 
     // `tracking` is absent outside decoding, where no atom is normalized.
     fn new(value: &Sexp, tracking: Option<&KeyTracking>, path: &[usize], decoding: bool) -> Self {
+        if let Some(atom) = tracking.and_then(|tracking| tracking.atoms.borrow().get(path).cloned())
+        {
+            return atom;
+        }
+        if tracking.is_some_and(|tracking| tracking.unit_variants.borrow().contains(path)) {
+            if let Sexp::List(items) = value {
+                if let Some(name) = items.first() {
+                    return Self::new(name, tracking, &child_path(path, 0), decoding);
+                }
+            }
+        }
         match value {
             Sexp::List(items) => {
                 let mut entries = items
@@ -373,7 +394,7 @@ impl From<DocumentError> for ValidatedDocumentError {
 ///
 /// The document carries the program only; the caller supplies the companion type,
 /// layout, interner, and metadata that the program's IDs refer to. Program type,
-/// index and layout IDs are bounded before validation; type-wrapper and index cycles
+/// index and layout IDs are bounded before validation; type and index cycles
 /// are rejected before validation; symbol IDs are bounded
 /// when the context supplies an interner. Schema, signature, and closure metadata
 /// are also checked for out-of-range references. Bounds do not prove arena identity.
@@ -424,6 +445,10 @@ pub fn decode_validated<'a>(
     }
     crate::ValidatedMir::new(program, context).map_err(ValidatedDocumentError::Validation)
 }
+
+#[cfg(test)]
+#[path = "serde_codec/integrity_test.rs"]
+mod integrity_test;
 
 #[cfg(test)]
 #[path = "serde_codec_test.rs"]

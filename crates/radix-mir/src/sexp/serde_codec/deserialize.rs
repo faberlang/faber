@@ -148,14 +148,25 @@ impl<'de> de::Deserializer<'de> for Deserializer {
         if let Some(root) = &self.root_struct {
             root.set(6);
         }
-        visitor.visit_f32(float_value(&self.value)? as f32)
+        let value = float_value(&self.value)? as f32;
+        if let Some(tracking) = &self.dynamic_integer {
+            tracking.record_atom(
+                &self.path,
+                KeyFingerprint::Float(u64::from(value.to_bits())),
+            );
+        }
+        visitor.visit_f32(value)
     }
 
     fn deserialize_f64<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
         if let Some(root) = &self.root_struct {
             root.set(7);
         }
-        visitor.visit_f64(float_value(&self.value)?)
+        let value = float_value(&self.value)?;
+        if let Some(tracking) = &self.dynamic_integer {
+            tracking.record_atom(&self.path, KeyFingerprint::Float(value.to_bits()));
+        }
+        visitor.visit_f64(value)
     }
 
     fn deserialize_char<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
@@ -229,6 +240,9 @@ impl<'de> de::Deserializer<'de> for Deserializer {
     ) -> Result<V::Value, Self::Error> {
         if let Some(root_struct) = &self.root_struct {
             root_struct.set(3);
+        }
+        if let Some(tracking) = &self.dynamic_integer {
+            tracking.record_atom(&self.path, KeyFingerprint::UnitStruct);
         }
         match self.value {
             Sexp::Nil => visitor.visit_unit(),
@@ -370,6 +384,7 @@ impl<'de> de::Deserializer<'de> for Deserializer {
                 root_struct: self.root_struct,
                 bounds: self.bounds,
                 dynamic_integer: self.dynamic_integer.clone(),
+                enum_path: self.path.clone(),
                 path: self.path,
                 variant: decode_variant(name, variants, variant)?,
                 content: Sexp::Nil,
@@ -388,6 +403,7 @@ impl<'de> de::Deserializer<'de> for Deserializer {
                     content,
                     bounds: self.bounds,
                     dynamic_integer: self.dynamic_integer.clone(),
+                    enum_path: self.path.clone(),
                     path: child_path(&self.path, 1, tracked),
                 })
             }
@@ -561,6 +577,7 @@ fn decode_variant(name: &str, variants: &[&str], variant: String) -> Result<Stri
 }
 
 struct EnumDeserializer {
+    enum_path: Vec<usize>,
     root_struct: Option<std::rc::Rc<std::cell::Cell<u8>>>,
     bounds: Option<ReferenceBounds>,
     dynamic_integer: Option<std::rc::Rc<KeyTracking>>,
@@ -581,6 +598,7 @@ impl<'de> EnumAccess<'de> for EnumDeserializer {
         Ok((
             variant,
             VariantDeserializer {
+                enum_path: self.enum_path,
                 root_struct: self.root_struct,
                 bounds: self.bounds,
                 dynamic_integer: self.dynamic_integer.clone(),
@@ -592,6 +610,7 @@ impl<'de> EnumAccess<'de> for EnumDeserializer {
 }
 
 struct VariantDeserializer {
+    enum_path: Vec<usize>,
     root_struct: Option<std::rc::Rc<std::cell::Cell<u8>>>,
     bounds: Option<ReferenceBounds>,
     dynamic_integer: Option<std::rc::Rc<KeyTracking>>,
@@ -628,6 +647,9 @@ impl<'de> VariantAccess<'de> for VariantDeserializer {
     fn unit_variant(self) -> Result<(), Self::Error> {
         if let Some(root_struct) = &self.root_struct {
             root_struct.set(4);
+        }
+        if let Some(tracking) = &self.dynamic_integer {
+            tracking.record_unit_variant(&self.enum_path);
         }
         match self.content {
             Sexp::Nil => Ok(()),

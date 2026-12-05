@@ -1,8 +1,10 @@
 use super::CodecError;
-use radix_types::{IndexExpr, Type, TypeTable};
+use radix_types::{
+    AppliedArg, IndexExpr, SemanticGenericParamDefault, Type, TypeParamConstraint, TypeTable,
+};
 
-// Consumers of validated MIR recursively evaluate index terms and peel type wrappers.
-// Check these graphs before entering the validator, which assumes both terminate.
+// Consumers recursively evaluate index terms, peel wrappers and compare composite types.
+// Check these graphs before entering the validator, which assumes they terminate.
 pub(super) fn check_arena(
     types: &TypeTable,
     bounds: super::ReferenceBounds,
@@ -17,6 +19,118 @@ pub(super) fn check_arena(
         })
         .collect::<Vec<_>>();
     check_graph(&wrappers, "type wrapper")?;
+    // Structural equality and assignability also recurse through composite types.
+    // Nominal recursion goes through definition IDs, not cyclic arena edges.
+    let type_edges = snapshot
+        .types()
+        .iter()
+        .map(|ty| {
+            let mut ids = Vec::new();
+            let mut add = |id: radix_types::TypeId| ids.push(id.0 as usize);
+            match ty {
+                Type::Array(id)
+                | Type::Queue(id)
+                | Type::Stack(id)
+                | Type::Set(id)
+                | Type::Promise(id)
+                | Type::Cursor(id)
+                | Type::Atomic(id)
+                | Type::Complex(id)
+                | Type::Option(id)
+                | Type::Ref(_, id)
+                | Type::Alias(_, id)
+                | Type::Range(id, _)
+                | Type::Tensor(id, _)
+                | Type::Vector(id, _)
+                | Type::Matrix(id, _)
+                | Type::Sparse(id, _) => add(*id),
+                Type::BoundedArray { element, .. }
+                | Type::RangedArray { element, .. }
+                | Type::BoundedQueue { element, .. }
+                | Type::BoundedStack { element, .. } => add(*element),
+                Type::Map(a, b)
+                | Type::Ledger(a, b)
+                | Type::PromiseFailable(a, b)
+                | Type::AsyncCursor(a, b) => {
+                    add(*a);
+                    add(*b);
+                }
+                Type::Record(fields) => fields.values().copied().for_each(&mut add),
+                Type::Tuple(items) | Type::Union(items) | Type::Intersection(items) => {
+                    items.iter().copied().for_each(&mut add)
+                }
+                Type::Applied(base, args) => {
+                    add(*base);
+                    for arg in args {
+                        if let AppliedArg::Type(id) = arg {
+                            add(*id);
+                        }
+                    }
+                }
+                Type::Func(sig) => {
+                    add(sig.ret);
+                    if let Some(id) = sig.err {
+                        add(id);
+                    }
+                    for param in &sig.params {
+                        add(param.ty);
+                    }
+                    for param in &sig.type_params {
+                        if let Some(SemanticGenericParamDefault::Type(id)) = &param.default {
+                            add(*id);
+                        }
+                        match &param.constraint {
+                            TypeParamConstraint::OneOf(items) => {
+                                items.iter().copied().for_each(&mut add)
+                            }
+                            TypeParamConstraint::Implements(items) => {
+                                for item in items {
+                                    item.args.iter().copied().for_each(&mut add);
+                                }
+                            }
+                            TypeParamConstraint::Any
+                            | TypeParamConstraint::Float
+                            | TypeParamConstraint::Signed
+                            | TypeParamConstraint::Unsigned
+                            | TypeParamConstraint::Bits
+                            | TypeParamConstraint::Word
+                            | TypeParamConstraint::Page
+                            | TypeParamConstraint::Decimal => {}
+                        }
+                    }
+                }
+                Type::Primitive(_)
+                | Type::TensorEdgePolicy(_)
+                | Type::BoundedString { .. }
+                | Type::BoundedAscii { .. }
+                | Type::BoundedBytes { .. }
+                | Type::SizedNumeric(_, _)
+                | Type::Bits(_)
+                | Type::Pages { .. }
+                | Type::ModularWord(_)
+                | Type::SaturatingWord(_)
+                | Type::RangedInt { .. }
+                | Type::WitnessRangedInt { .. }
+                | Type::PolicyFloat(_, _)
+                | Type::RangedFloat { .. }
+                | Type::SizedInstant(_)
+                | Type::Struct(_)
+                | Type::Enum(_)
+                | Type::Interface(_)
+                | Type::Param(_)
+                | Type::Infer(_)
+                | Type::InferUnion(_)
+                | Type::MarkerHole { .. }
+                | Type::Error
+                | Type::SymbolicFloat { .. }
+                | Type::SymbolicSigned { .. }
+                | Type::SymbolicUnsigned { .. }
+                | Type::SymbolicBits { .. }
+                | Type::SymbolicDecimal { .. } => {}
+            }
+            ids
+        })
+        .collect::<Vec<_>>();
     let indices = snapshot
         .indices()
         .iter()
@@ -34,6 +148,7 @@ pub(super) fn check_arena(
     // Wrapper and index checks above preserve their specific cycle diagnostics.
     // The snapshot validator also checks references inside every other type form.
     TypeTable::from_snapshot(snapshot.clone()).map_err(|message| CodecError { message })?;
+    check_graph(&type_edges, "type")?;
     // Walk the serialized snapshot with the same bounds as the program, including
     // symbols nested in type and index expressions when an interner is supplied.
     let _: radix_types::TypeTableSnapshot = serde::Deserialize::deserialize(super::Deserializer {
