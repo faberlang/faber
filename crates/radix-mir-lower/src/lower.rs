@@ -733,6 +733,7 @@ pub fn lower_analyzed_unit(
             sort_direction_templates,
             tensor_policy_templates,
             tensor_policy_helper_templates,
+            helper_seed_clones,
         } = lowerer.monomorphize();
         let monomorphization_errors = std::mem::take(&mut lowerer.errors);
         if !monomorphization_errors.is_empty() {
@@ -765,6 +766,11 @@ pub fn lower_analyzed_unit(
                     seeds.insert(instance.function, values);
                 }
             }
+            // A source-less helper clone reuses its source body's function-local value identities
+            // but has no monomorphization row, so its seeds are copied from the helper it was
+            // cloned from. Without this the clone keeps the source's narrow arithmetic and loses
+            // the checked narrowing the carrier pass would insert.
+            copy_helper_seed_clones(&mut seeds, &helper_seed_clones);
             carriers::carry_flagged_intermediates(&seeds, &mut types, &mut program);
             // Export already-carried templates: downstream specialization clones these bodies
             // after the emission-time value identities have gone out of scope.
@@ -1007,6 +1013,22 @@ fn finalize_lowered_shapes(
         return Ok(());
     }
     Err(errors)
+}
+
+/// Copy each source-less helper's carrier seeds onto the clone specialization made of it.
+///
+/// A clone reproduces its source body's function-local value identities but is not a
+/// monomorphization row, so nothing else in the seed map names it. Function-local IDs must not
+/// leak to another function, so only the recorded `(source, clone)` pairs are copied.
+fn copy_helper_seed_clones(
+    seeds: &mut FxHashMap<MirFunctionId, FxHashSet<MirValueId>>,
+    clones: &[(MirFunctionId, MirFunctionId)],
+) {
+    for (source, clone) in clones {
+        if let Some(values) = seeds.get(source).cloned() {
+            seeds.insert(*clone, values);
+        }
+    }
 }
 
 /// Lower output copies, check fragment instances, then compose helpers while retaining public

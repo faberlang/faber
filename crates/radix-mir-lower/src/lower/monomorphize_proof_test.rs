@@ -583,6 +583,7 @@ fn ensure_instance_failed_specialization_leaves_zero_torn_state() {
         contracts: ContractDispatchTables { contract_methods: Default::default(), genus_methods: Default::default() },
         worklist: SpecializationWorklist::new(MAX_MONOMORPHIZATIONS, Some(MirFunctionId(3))),
         function_index: index,
+        helper_seed_clones: Vec::new(),
     };
 
     let key = MirMonomorphizationKey {
@@ -599,6 +600,7 @@ fn ensure_instance_failed_specialization_leaves_zero_torn_state() {
     // - No partial registry or worklist entries
     assert!(!state.lowerer.errors.is_empty());
     assert_eq!(state.lowerer.functions.len(), initial_function_count);
+    assert!(state.helper_seed_clones.is_empty(), "a failed staging records no seed copy");
     assert_eq!(state.worklist.next_id(), Some(MirFunctionId(3)));
     assert!(state.worklist.published().is_empty());
     assert_eq!(state.worklist.instance_index_len(), 0);

@@ -306,6 +306,7 @@ fn monomorphization_runaway_local() {
             },
             worklist: SpecializationWorklist::new(MAX_MONOMORPHIZATIONS, Some(MirFunctionId(2))),
             function_index: index,
+            helper_seed_clones: Vec::new(),
         };
         state.run();
         if growing {
@@ -557,6 +558,7 @@ fn tensor_permute_axis_correspondence_survives_local_specialization() {
         contracts: ContractDispatchTables { contract_methods: Default::default(), genus_methods: Default::default() },
         worklist: SpecializationWorklist::new(MAX_MONOMORPHIZATIONS, Some(MirFunctionId(2))),
         function_index: index,
+        helper_seed_clones: Vec::new(),
     };
     state.run();
     assert!(state.lowerer.errors.is_empty(), "{:?}", state.lowerer.errors);
@@ -643,5 +645,413 @@ fn tensor_permute_axis_correspondence_survives_local_specialization() {
         types.get_index(*local_shape),
         &IndexExpr::Tuple(vec![four, four]),
         "finalized `[N, M]` local storage resolves to the `[4, 4]` witness"
+    );
+}
+
+#[test]
+fn helper_clone_inherits_its_source_carrier_seeds() {
+    use radix_hir::LibraryRegistry;
+    use radix_runtime_contract::display_tokens::DisplayTokens;
+    use radix_semantic::analyzed_application::AnalysisStamp;
+    use radix_semantic::locale::{LocalePack, workspace_locale_pack_path};
+    use radix_semantic::{
+        FunctionFactTable, PassConfig, QualifiedIdentityTable, ResolvedUseIndex, capability::FunctionProvenanceTable,
+    };
+    use radix_target::Target;
+
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).unwrap();
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack("main {}", &pack));
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(parsed.program.as_ref().unwrap(), &config, &mut parsed.interner);
+    assert!(analysis.success());
+    let libraries = LibraryRegistry::default();
+    let facts = FunctionFactTable::default();
+    let uses = ResolvedUseIndex::default();
+    let identities = QualifiedIdentityTable::default();
+    let provenance = FunctionProvenanceTable::default();
+    let display = DisplayTokens::latin();
+    let unit = AnalyzedModuleApplicationView {
+        stamp: AnalysisStamp::from_persisted(1),
+        hir: analysis.hir.as_ref().unwrap(),
+        types: &analysis.types,
+        shape_obligations: &analysis.shape_obligations,
+        kernel_requirements: &analysis.kernel_requirements,
+        kernel_eligibility: &analysis.kernel_eligibility,
+        tensor_edge_policies: &analysis.tensor_edge_policies,
+        resolver: &analysis.resolver,
+        annotation_contracts: &analysis.annotation_contracts,
+        libraries: &libraries,
+        function_facts: &facts,
+        resolved_uses: &uses,
+        qualified_identities: &identities,
+        package_import_identities: None,
+        provenance: &provenance,
+        radix_lanes: &analysis.radix_lanes,
+        gpu_builtins: &analysis.gpu_builtins,
+        cli_program: None,
+        display_tokens: &display,
+        interner: &parsed.interner,
+    };
+
+    let mut types = analysis.types.clone();
+    let mut interner = parsed.interner.clone();
+    let type_name = interner.intern("T");
+    let param_ty = types.intern(Type::Param(type_name));
+    let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let span = Span::default();
+    let source = DefId(88);
+    let wide_value = MirValueId(7);
+
+    // A source-less, parameter-bearing helper whose single multiplication analysis flagged.
+    let helper = MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: None,
+        params: vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: MirType::semantic(param_ty),
+            mode: MirParamMode::Owned,
+            span,
+        }],
+        locals: vec![MirLocalDecl {
+            id: MirLocalId(0),
+            name: None,
+            ty: MirType::semantic(param_ty),
+            mutable: false,
+            span,
+        }],
+        temps: vec![MirTemp { id: MirTempId(0), ty: MirType::semantic(i32_ty), span }],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            span,
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace::temp(MirTempId(0)),
+                    value: MirValue {
+                        id: wide_value,
+                        kind: MirValueKind::Binary {
+                            op: MirBinOp::Mul,
+                            lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                            rhs: MirOperand::Constant(MirConstant::Int(3)),
+                        },
+                        ty: MirType::semantic(i32_ty),
+                        span,
+                    },
+                },
+                span,
+            }],
+            terminator: MirTerminator { kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))), span },
+        }],
+        return_ty: MirType::semantic(i32_ty),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+
+    // A generic template that calls the helper, so specialization clones it under a fresh ID.
+    let template = MirFunction {
+        id: MirFunctionId(2),
+        source: Some(source),
+        name: None,
+        params: vec![],
+        locals: vec![],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            span,
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Call {
+                    destination: None,
+                    callee: MirCallee::Function(helper.id),
+                    args: vec![MirOperand::Constant(MirConstant::Int(2))],
+                },
+                span,
+            }],
+            terminator: MirTerminator { kind: MirTerminatorKind::Return(None), span },
+        }],
+        return_ty: MirType::semantic(types.primitive(Primitive::Void)),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+
+    let s = Symbol(0);
+    let diagnostics = DiagnosticSymbols {
+        format_templates: [s; 3],
+        separator: s,
+        nihil: s,
+        lockstep_length_mismatch: s,
+        ordo_no_member: s,
+        potentia_negative_exponent: s,
+        numerus_division_failed: s,
+        modulus_division_failed: s,
+        numerus_overflow: s,
+        negative_shift_count: s,
+        range_step_not_positive: s,
+        map_changed_size: s,
+        ponde_invalid_index: s,
+        accipe_invalid_index: s,
+        at_out_of_range: s,
+        slice_out_of_range: s,
+        take_out_of_range: s,
+        take_last_out_of_range: s,
+        drop_out_of_range: s,
+        ranged_push_past_maximum: s,
+        ranged_remove_below_minimum: s,
+        bounded_push_past_capacity: s,
+        rounding_hints: [s; 4],
+    };
+
+    let mut lowerer = MirLowerer {
+        unit,
+        types: &types,
+        interner: &interner,
+        options: MirLoweringOptions::default(),
+        empty_textus: s,
+        diagnostics,
+        errors: vec![],
+        functions: vec![helper.clone(), template.clone()],
+        closure_environments: vec![],
+        device_function_metadata: Default::default(),
+        carried_seeds: FxHashMap::from_iter([(
+            source,
+            FxHashMap::from_iter([(helper.id, FxHashSet::from_iter([wide_value]))]),
+        )]),
+        kernel_eligibility_rejections: vec![],
+        grid_reduction_launch_bodies: vec![],
+        pending_tensor_limes: Arc::new(Mutex::new(vec![])),
+        deferred_tensor_limes: vec![],
+        pending_sort_directions: Arc::new(Mutex::new(vec![])),
+        deferred_sort_directions: vec![],
+        pending_tensor_policies: Arc::new(Mutex::new(vec![])),
+        deferred_tensor_policies: vec![],
+        struct_field_types: None,
+        struct_type_params: Default::default(),
+    };
+    let index = MirFunctionIndex::for_functions(&lowerer.functions);
+    let mut state = MonomorphizationState {
+        lowerer: &mut lowerer,
+        templates: TemplateTables {
+            templates: FxHashMap::from_iter([(source, template.clone())]),
+            prelaunch_templates: Default::default(),
+            generic_param_order: FxHashMap::from_iter([(
+                source,
+                vec![OrderedParam { name: type_name, kind: ParamKind::Typus, runtime_witness: None }],
+            )]),
+        },
+        field_types: FieldTypeIndex {
+            struct_fields: Arc::new(FxHashMap::default()),
+            type_index: ExistingTypeIndex::build(&types),
+        },
+        contracts: ContractDispatchTables { contract_methods: Default::default(), genus_methods: Default::default() },
+        worklist: SpecializationWorklist::new(MAX_MONOMORPHIZATIONS, Some(MirFunctionId(3))),
+        function_index: index,
+        helper_seed_clones: Vec::new(),
+    };
+    let key = MirMonomorphizationKey {
+        source,
+        type_args: vec![MirType::semantic(i32_ty)],
+        shape_args: vec![],
+        policy_args: vec![],
+    };
+    let caller_id = state
+        .ensure_instance(&template, &key, span)
+        .expect("helper specialization");
+    assert!(state.lowerer.errors.is_empty(), "{:?}", state.lowerer.errors);
+
+    let [(helper_id, clone_id)] = state.helper_seed_clones[..] else {
+        panic!("expected one helper clone: {:?}", state.helper_seed_clones);
+    };
+    assert_eq!(helper_id, helper.id);
+    assert_ne!(clone_id, helper.id, "the clone must take a fresh function ID");
+
+    let mut seeds: FxHashMap<_, _> = std::mem::take(&mut state.lowerer.carried_seeds)
+        .into_values()
+        .flatten()
+        .collect();
+    let mut program = MirProgram { functions: std::mem::take(&mut state.lowerer.functions) };
+    let mut carrier_types = types.clone();
+    // Without the transfer the clone is absent from the seed map, so its multiplication stays
+    // narrow and no checked store appears: the defect the copy repairs.
+    let mut untransferred = program.clone();
+    carriers::carry_flagged_intermediates(&seeds, &mut carrier_types, &mut untransferred);
+    let untransferred_clone = untransferred
+        .functions
+        .iter()
+        .find(|f| f.id == clone_id)
+        .expect("clone committed");
+    assert!(
+        untransferred_clone
+            .blocks
+            .iter()
+            .flat_map(|b| &b.statements)
+            .any(|statement| matches!(
+                &statement.kind,
+                MirStatementKind::Assign { value, .. }
+                    if value.id == wide_value
+                        && matches!(value.kind, MirValueKind::Binary { op: MirBinOp::Mul, .. })
+                        && value.ty.semantic_id() == i32_ty
+            )),
+        "without the seed copy the clone keeps narrow arithmetic"
+    );
+    assert!(
+        !untransferred_clone.blocks.iter().flat_map(|b| &b.statements).any(|statement| matches!(
+            &statement.kind,
+            MirStatementKind::RuntimeCall { call, .. }
+                if matches!(&call.intrinsic, radix_mir::MirIntrinsic::Convert(conversion) if conversion.store.is_some())
+        )),
+        "without the seed copy the clone omits the checked narrowing"
+    );
+    // The defect is observable where it matters: composing the clone into the specialized
+    // caller splices the narrow multiplication and no checked narrowing into that body.
+    let mut untransferred_composed = untransferred;
+    compose_with_helper_clone(
+        &mut untransferred_composed,
+        &carrier_types,
+        &interner,
+        source,
+        clone_id,
+        caller_id,
+    );
+    assert_composed_caller_arithmetic(&untransferred_composed, caller_id, &carrier_types, false);
+    crate::lower::copy_helper_seed_clones(&mut seeds, &state.helper_seed_clones);
+    carriers::carry_flagged_intermediates(&seeds, &mut carrier_types, &mut program);
+    let clone = program
+        .functions
+        .iter()
+        .find(|f| f.id == clone_id)
+        .expect("clone committed");
+    assert!(
+        clone
+            .blocks
+            .iter()
+            .flat_map(|b| &b.statements)
+            .any(|statement| match &statement.kind {
+                MirStatementKind::Assign { value, .. } =>
+                    value.id == wide_value
+                        && matches!(value.kind, MirValueKind::Binary { op: MirBinOp::Mul, .. })
+                        && matches!(
+                            carrier_types.get(value.ty.semantic_id()),
+                            Type::SizedNumeric(Primitive::Int, NumericWidth::I64)
+                        ),
+                _ => false,
+            }),
+        "the clone's flagged multiplication must take the carrier"
+    );
+    assert!(
+        clone
+            .blocks
+            .iter()
+            .flat_map(|b| &b.statements)
+            .any(|statement| matches!(
+                &statement.kind,
+                MirStatementKind::RuntimeCall { call, .. }
+                    if matches!(&call.intrinsic, radix_mir::MirIntrinsic::Convert(conversion)
+                        if conversion.store.is_some()
+                            && matches!(
+                                carrier_types.get(conversion.source_ty.semantic_id()),
+                                Type::SizedNumeric(Primitive::Int, NumericWidth::I64)
+                            ))
+            )),
+        "the clone must narrow the carried value with a checked store"
+    );
+    // Composition splices the carried clone body into the caller, so the caller itself must hold
+    // the widened multiplication and the checked narrowing that confines it.
+    compose_with_helper_clone(&mut program, &carrier_types, &interner, source, clone_id, caller_id);
+    assert_composed_caller_arithmetic(&program, caller_id, &carrier_types, true);
+}
+
+/// Compose the caller's device call to `clone` using the production composition entry point, with
+/// the caller as a kernel entry and the source-less clone as a device fragment.
+fn compose_with_helper_clone(
+    program: &mut MirProgram,
+    types: &TypeTable,
+    interner: &Interner,
+    source: DefId,
+    clone: MirFunctionId,
+    caller: MirFunctionId,
+) {
+    let roles = FxHashMap::from_iter([(source, MirDeviceRole::Kernel)]);
+    let metadata: MirDeviceFunctionMetadataMap = FxHashMap::from_iter([(
+        clone,
+        MirDeviceFunctionMetadata {
+            identity: MirSyntheticFunctionIdentity { parent: caller, ordinal: 0 },
+            role: MirDeviceRole::Fragment,
+            shader_stage: MirKernelShaderStage::Compute,
+            visibility: MirFunctionVisibility::Private,
+            origin: MirFunctionOrigin::KernelCallBody,
+            lane_domain_local: None,
+            lane_domain_field: None,
+            lane_region_mode: Default::default(),
+            refused_backends: radix_mir::device::MirRefusedBackends::default(),
+            width_refusal: None,
+            tier: radix_mir::device::KernelTier::Default,
+            prelaunch: None,
+        },
+    )]);
+    let errors = crate::fragment_composition::compose_keeping_template_callees(
+        &mut program.functions,
+        &[],
+        &roles,
+        &metadata,
+        crate::fragment_composition::active_budget(),
+        Some(interner),
+        &FxHashSet::default(),
+        &[],
+        Some(types),
+    );
+    assert!(errors.is_empty(), "composition failed: {errors:?}");
+}
+
+/// Assert the composed caller holds the helper's multiplication at the carried (or narrow) width,
+/// and only a carried computation adds the checked narrowing store.
+fn assert_composed_caller_arithmetic(program: &MirProgram, caller: MirFunctionId, types: &TypeTable, carried: bool) {
+    let caller = program
+        .functions
+        .iter()
+        .find(|function| function.id == caller)
+        .expect("composed caller committed");
+    let width = if carried { NumericWidth::I64 } else { NumericWidth::I32 };
+    assert!(
+        caller
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .any(|statement| matches!(
+                &statement.kind,
+                MirStatementKind::Assign { value, .. }
+                    if matches!(value.kind, MirValueKind::Binary { op: MirBinOp::Mul, .. })
+                        && matches!(
+                            types.get(value.ty.semantic_id()),
+                            Type::SizedNumeric(Primitive::Int, found) if *found == width
+                        )
+            )),
+        "the composed caller must hold the {width:?} multiplication"
+    );
+    let narrowed = caller
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .any(|statement| {
+            matches!(
+                &statement.kind,
+                MirStatementKind::RuntimeCall { call, .. }
+                    if matches!(&call.intrinsic, radix_mir::MirIntrinsic::Convert(conversion)
+                        if conversion.store.is_some()
+                            && matches!(
+                                types.get(conversion.source_ty.semantic_id()),
+                                Type::SizedNumeric(Primitive::Int, found) if *found == width
+                            ))
+            )
+        });
+    assert_eq!(
+        narrowed, carried,
+        "the composed caller's checked narrowing must follow the carried computation"
     );
 }

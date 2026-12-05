@@ -788,6 +788,10 @@ pub(super) struct MonomorphizeOutput {
     pub tensor_policy_templates: Vec<super::MirTensorPolicyTemplate>,
     /// Deferred tensor rope/softmax policy sites described relative to source-less helpers.
     pub tensor_policy_helper_templates: Vec<super::MirTensorPolicyHelperTemplate>,
+    /// Committed source-less helper clones as `(source helper, fresh clone)`. A clone reproduces
+    /// its source body's function-local value identities but has no monomorphization key row, so
+    /// carrier seeds recorded for the source must follow it explicitly.
+    pub helper_seed_clones: Vec<(MirFunctionId, MirFunctionId)>,
 }
 
 impl MirLowerer<'_> {
@@ -813,6 +817,7 @@ impl MirLowerer<'_> {
     pub(super) fn monomorphize(&mut self) -> MonomorphizeOutput {
         let mut state = MonomorphizationState::new(self);
         state.run();
+        let helper_seed_clones = std::mem::take(&mut state.helper_seed_clones);
         let generic_params = state.templates.export_generic_params();
         let tensor_limes_templates = state.tensor_limes_templates();
         let sort_direction_templates = state.sort_direction_templates();
@@ -832,6 +837,7 @@ impl MirLowerer<'_> {
             sort_direction_templates,
             tensor_policy_templates,
             tensor_policy_helper_templates,
+            helper_seed_clones,
         }
     }
 }
@@ -954,9 +960,25 @@ impl ContractDispatchTables {
 struct StagedInstance {
     allocation: StagedAllocation<MirMonomorphizationKey>,
     instance: MirFunction,
-    helpers: Vec<MirFunction>,
+    helpers: StagedHelpers,
     device_metadata: Option<MirDeviceFunctionMetadata>,
     prelaunch: Option<MirFunction>,
+}
+
+/// Source-less helper clones staged for one instance, paired with the helper each was cloned
+/// from. Both vectors are index-aligned; the source is what carrier seeds are recorded under.
+#[derive(Default)]
+struct StagedHelpers {
+    functions: Vec<MirFunction>,
+    sources: Vec<MirFunctionId>,
+}
+
+impl StagedHelpers {
+    /// Stage `clone` as the parameter-concrete specialization of `source`.
+    fn push(&mut self, source: MirFunctionId, clone: MirFunction) {
+        self.sources.push(source);
+        self.functions.push(clone);
+    }
 }
 
 /// Per-run template registry, instance cache, and function lookup state.
@@ -976,6 +998,8 @@ struct MonomorphizationState<'lowerer, 'unit> {
     /// Function-id resolution over `lowerer.functions`; every append records
     /// its position so fresh instances resolve like the seed set.
     function_index: MirFunctionIndex,
+    /// Committed `(source helper, clone)` pairs, in commit order.
+    helper_seed_clones: Vec<(MirFunctionId, MirFunctionId)>,
 }
 
 /// Attach analyzed formal tensor/field runtime witnesses to each size parameter.
@@ -1166,6 +1190,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             contracts,
             worklist: SpecializationWorklist::new(MAX_MONOMORPHIZATIONS, next_id),
             function_index,
+            helper_seed_clones: Vec::new(),
         }
     }
 
@@ -2698,7 +2723,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         let id = allocation.primary_id();
         let mut instance = template.clone();
         instance.id = id;
-        let mut helpers = Vec::new();
+        let mut helpers = StagedHelpers::default();
         if !self.append_runtime_carrier_params(&mut instance, key, span) {
             return None;
         }
@@ -2914,7 +2939,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         bindings: &MirGenericBindings,
         policy_bindings: &MirPolicyBindings,
         allocation: &mut StagedAllocation<MirMonomorphizationKey>,
-        helpers: &mut Vec<MirFunction>,
+        helpers: &mut StagedHelpers,
         span: Span,
     ) -> Option<(Option<MirDeviceFunctionMetadata>, Option<MirFunction>)> {
         let Some(mut metadata) = self
@@ -2958,7 +2983,8 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
     /// Atomically commit a fully staged instance bundle after validating the
     /// worklist reservation. All appends after `commit_admission` are infallible.
     fn commit_staged_instance(&mut self, staged: StagedInstance, span: Span) -> Option<MirFunctionId> {
-        let id = match self.worklist.commit_admission(staged.allocation) {
+        let StagedInstance { allocation, instance, helpers, device_metadata, prelaunch } = staged;
+        let id = match self.worklist.commit_admission(allocation) {
             Ok(id) => id,
             Err(_) => {
                 self.lowerer
@@ -2967,24 +2993,25 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                 return None;
             }
         };
-        for helper in staged.helpers {
+        for (source, helper) in helpers.sources.into_iter().zip(helpers.functions) {
+            self.helper_seed_clones.push((source, helper.id));
             self.function_index
                 .insert(helper.id, self.lowerer.functions.len());
             self.lowerer.functions.push(helper);
         }
         self.function_index
-            .insert(staged.instance.id, self.lowerer.functions.len());
-        self.lowerer.functions.push(staged.instance);
+            .insert(instance.id, self.lowerer.functions.len());
+        self.lowerer.functions.push(instance);
         // Device-role rows are keyed by function id, so a minted instance
         // starts without the template's explicit facts. Copy (not move) the
         // template row with the instance as its parent — package
         // instantiation still reads the original template row.
-        if let Some(prelaunch) = staged.prelaunch {
+        if let Some(prelaunch) = prelaunch {
             self.function_index
                 .insert(prelaunch.id, self.lowerer.functions.len());
             self.lowerer.functions.push(prelaunch);
         }
-        if let Some(metadata) = staged.device_metadata {
+        if let Some(metadata) = device_metadata {
             self.lowerer.device_function_metadata.insert(id, metadata);
         }
         Some(id)
@@ -3176,7 +3203,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         policy_bindings: &MirPolicyBindings,
         span: Span,
         allocation: &mut StagedAllocation<MirMonomorphizationKey>,
-        staged_helpers: &mut Vec<MirFunction>,
+        staged_helpers: &mut StagedHelpers,
     ) -> bool {
         let mut specialized: FxHashMap<MirFunctionId, MirFunctionId> = FxHashMap::default();
         for block in &mut function.blocks {
@@ -3225,7 +3252,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         span: Span,
         specialized: &mut FxHashMap<MirFunctionId, MirFunctionId>,
         allocation: &mut StagedAllocation<MirMonomorphizationKey>,
-        staged_helpers: &mut Vec<MirFunction>,
+        staged_helpers: &mut StagedHelpers,
     ) -> bool {
         let MirCallee::Function(helper) = callee else {
             return true;
@@ -3270,7 +3297,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         {
             return false;
         }
-        staged_helpers.push(clone);
+        staged_helpers.push(helper, clone);
         specialized.insert(helper, id);
         *callee = MirCallee::Function(id);
         true
