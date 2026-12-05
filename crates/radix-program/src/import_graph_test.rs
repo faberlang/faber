@@ -75,6 +75,7 @@ fn spec(source_root: PathBuf, entry: PathBuf) -> PackageSpec {
         entry,
         templates: BTreeMap::new(),
         manifest_backed: false,
+        explicit_file_input: false,
         entry_import_dir: None,
     }
 }

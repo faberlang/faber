@@ -4,7 +4,7 @@ mixed_pair_identifiers = 125
 mixed_pair_identifiers_public_floor = 84
 # The LLVM runtime carries the byte-identical Magnus twin, including its pre-existing `signum`
 # declaration; that adds one rowless-Latin identifier to the repository-wide Rust scan.
-rowless_latin_identifiers = 219
+rowless_latin_identifiers = 218
 rowless_latin_identifiers_public_floor = 142
 # Reviewed short-stem `ad` debt: locale/en/pack.toml lines 2172, 2173,
 # 3883, 3891, 6892, 6940. Line 6892 is the English acronym AD, a counted
@@ -22,7 +22,7 @@ en_explain_strings = 0
 # type, or intrinsic string literals (ordinary and raw strings) across English
 # Zone crates (`crates/*` excluding `radix-lexer`), except the separately
 # counted zone_latin_boundary_literals files.
-zone_latin_string_literals = 1484
+zone_latin_string_literals = 1483
 # Public export remains 719; the changed emitter crates are private.
 zone_latin_string_literals_public = 719
 # Seam 2: Latin words embedded inside otherwise-English string literals in

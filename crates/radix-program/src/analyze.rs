@@ -1768,12 +1768,15 @@ fn load_package_with_session(
                 .with_arg("issue", "proba_source_build_forbidden"),
             ]);
         }
-        // Product graph starts at the entry file. For `faber test`, also walk
-        // `source_root` for `*.proba` and for `.fab` files carrying a
-        // `+++ faber test` section, so colocated tests are not orphaned when
-        // nothing imports them (test sources must not be importable).
+        // Product graph starts at the entry file. A standalone explicit file is
+        // its own run: seed only that file and follow its import closure, so an
+        // unrelated sibling tree cannot fail the load. For directory and
+        // manifest-backed inputs, `faber test` also walks `source_root` for
+        // `*.proba` and for `.fab` files carrying a `+++ faber test` section, so
+        // colocated tests are not orphaned when nothing imports them (test
+        // sources must not be importable).
         let mut files = vec![spec.entry.clone()];
-        if include_proba {
+        if include_proba && !spec.explicit_file_input {
             for path in package_source_files(&source_root_for_filter, true)? {
                 if is_proba_source_path(&path) && proba_allowed(&path) {
                     files.push(path);
