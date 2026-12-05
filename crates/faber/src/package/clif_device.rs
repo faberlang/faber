@@ -135,7 +135,7 @@ fn clif_jit_reference_kernel_device_unavailable() -> Diagnostic {
 
 /// The device-bridge half of `faber run --target clif-jit`.
 ///
-/// `analysis` is the run command's interpreter-shaped config result (with the
+/// `analysis` is the run command's Cranelift-targeted config result (with the
 /// requested device mode already applied) and the diagnostics pack it selected;
 /// a configuration failure is `None` and falls through, because the generic JIT
 /// compile reports it. Preparation runs exactly like the interpreter's device
