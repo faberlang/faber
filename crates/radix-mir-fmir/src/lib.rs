@@ -1,40 +1,51 @@
-//! Portable MIR device wire schemas: the FMIR wire model and admission checks.
+//! Portable MIR package images: the FMIR wire model, codecs, and admission checks.
 //!
-//! This crate owns the device-program, executor-plan, host-execution, and
-//! distributed wire records plus their version gates and integrity checks.
-//! Package linking, arena reconstruction, and execution-context validation live
-//! in `radix-program::mir::image`; host effects, file I/O, toolchain invocation,
-//! and device launch policy belong to the product layer.
+//! This crate sits between package MIR assembly and image loading. It owns the TOML
+//! (`fmir-text`) and postcard (`fmir`) carriers, exact version/target/toolchain gates,
+//! and device-program and artifact integrity checks. Package linking, arena reconstruction,
+//! and execution-context validation live in `radix-program::mir::image`; host effects,
+//! file I/O, toolchain invocation, and device launch policy belong to the product layer.
 //!
-//! Admission returns only after the present device section passes its checks;
-//! it preserves serialized IDs and arena order. Success is not a `ValidatedMir`
-//! proof, a source-hash verification, or a guarantee that a backend or host is
-//! available. Shared admission failures use [`FmirImageError`] rather than
-//! diagnostics or partial wire data; individual schema helpers expose their own
-//! errors. These APIs operate in memory and do not read paths, write files, or
-//! launch processes. See [`schema`] for representation and identity rules and
-//! [`error`] for failure categories.
+//! Encoders borrow image structs and return owned strings or bytes without admitting
+//! those structs first. Decoders return owned wire data only after outer gates and any
+//! present device section pass admission. They preserve serialized IDs and arena order;
+//! callers must keep the program, type snapshot, and interner coherent and rebuild the
+//! validation context before execution. Decode success is not a `ValidatedMir` proof,
+//! a source-hash verification, or a guarantee that a backend or host is available.
+//!
+//! Package-image codec and shared admission failures use [`FmirImageError`] rather than
+//! diagnostics or partial decoded images; individual schema helpers expose their own errors.
+//! These APIs operate in memory and do not read paths, write files, or launch processes.
+//! See [`schema`] for representation and identity rules, [`error`] for failure categories,
+//! and the re-exported codec functions for the text/binary admission order.
 
+mod codec;
 /// Structured serialization and admission failures; see [`FmirImageError`].
 pub mod error;
 /// Wire carriers, version constants, canonical identities, and device admission APIs.
 pub mod schema;
 
-/// The failure type owned by [`error`], shared by schema admission.
+/// In-memory text and binary codecs; decoding admits wire data, not execution-ready MIR.
+pub use codec::{decode_binary_image, decode_text_image, encode_binary_image, encode_text_image};
+/// The failure type owned by [`error`], shared by codecs and image admission.
 pub use error::FmirImageError;
 /// Package/device wire data and integrity APIs owned by [`schema`].
 pub use schema::{
     ARTIFACT_ABI_VERSION, ARTIFACT_REFLECTION_VERSION, ArtifactCompatibilityRow,
     ArtifactCompatibilityTable, DeviceArtifactFormat, DevicePayloadEncoding,
-    DevicePayloadEncodingError, DeviceTargetId, EXECUTOR_PLAN_SECTION_VERSION,
-    FmirArtifactReflection, FmirDeviceArtifact, FmirDeviceArtifactsSection, FmirDeviceBackend,
-    FmirDeviceInput, FmirDeviceProgramSection, FmirDeviceSection, FmirDeviceSelection,
-    FmirDeviceSymbol, FmirExecutorPlanSection, FmirReflectedKernel, FmirReflectedResource,
-    MaterializationStage, PACKAGE_MIR_ARTIFACT_VERSION, WireBackendRequirement, WireBarrierPhase,
-    WireBarrierPoint, WireBatchedMatMulPlan, WireBatchedRowSoftmaxPlan, WireBatchedTransposePlan,
-    WireBindDescriptor, WireBinding, WireBufferIdentity, WireBufferLifetime, WireBufferRole,
-    WireBufferVersion, WireCollectionKernelPlan, WireDependencyEdge, WireDeviceProgram,
-    WireDeviceResource, WireDispatchSize, WireEpsilon, WireExecutorPlan, WireInitializationPolicy,
+    DevicePayloadEncodingError, DeviceTargetId, EXECUTOR_PLAN_SECTION_VERSION, FMIR_TARGET_NAME,
+    FMIR_TEXT_TARGET_NAME, FmirArtifactReflection, FmirBinaryImageFile, FmirDeviceArtifact,
+    FmirDeviceArtifactsSection, FmirDeviceBackend, FmirDeviceFunctionMetadata, FmirDeviceInput,
+    FmirDeviceProgramSection, FmirDeviceSection, FmirDeviceSelection, FmirDeviceSymbol,
+    FmirExecutorPlanSection, FmirReflectedKernel, FmirReflectedResource, FmirTextCliOperand,
+    FmirTextCliRootSection, FmirTextCliSection, FmirTextCliValueType, FmirTextImageFile,
+    FmirTextProgramSection, FmirTextRuntimeSection, FmirTextSourceIdentity, FmirTextSourcesSection,
+    FmirTextToolchainSection, FmirTextTypesSection, MaterializationStage,
+    PACKAGE_MIR_ARTIFACT_VERSION, WireBackendRequirement, WireBarrierPhase, WireBarrierPoint,
+    WireBatchedMatMulPlan, WireBatchedRowSoftmaxPlan, WireBatchedTransposePlan, WireBindDescriptor,
+    WireBinding, WireBufferIdentity, WireBufferLifetime, WireBufferRole, WireBufferVersion,
+    WireCollectionKernelPlan, WireDependencyEdge, WireDeviceProgram, WireDeviceResource,
+    WireDispatchSize, WireEpsilon, WireExecutorPlan, WireInitializationPolicy,
     WireKernelLaunchPlan, WireKernelUnit, WireLaunchUnit, WireLibraryBind, WireLogicalSignature,
     WireMatMulLayout, WireMatMulPlan, WireMatMulSharedMemory, WireObservationCadence,
     WireObservationFact, WireOffsetBinding, WireOobPaddingPolicy, WirePermutePlan,
@@ -67,7 +78,3 @@ mod device_payload_test;
 #[cfg(test)]
 #[path = "inf_test.rs"]
 mod inf_test;
-
-#[cfg(test)]
-#[path = "serialization_test.rs"]
-mod serialization_test;

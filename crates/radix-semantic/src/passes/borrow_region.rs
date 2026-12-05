@@ -134,22 +134,6 @@ impl BorrowRegion {
     }
 }
 
-/// A call's candidate parameter positions and whether they cover only proven origins.
-#[derive(Debug, Clone)]
-pub(super) struct BoundedCallSources {
-    indexes: FxHashSet<usize>,
-    complete: bool,
-}
-
-/// Proven direct-call and statically resolved local-method sources.
-#[derive(Debug, Clone, Default)]
-pub(super) struct BoundedCalls {
-    functions: FxHashMap<DefId, BoundedCallSources>,
-    methods: FxHashMap<HirId, BoundedCallSources>,
-    /// Opaque typed calls exclude by-value scalar arguments from conservative roots.
-    opaque_args: FxHashMap<HirId, FxHashSet<usize>>,
-}
-
 /// Owned CFG and inferred local-borrow liveness for one semantic analysis run.
 ///
 /// Keep this with the HIR and arenas used to construct it. It is transient analysis state rather
@@ -161,12 +145,6 @@ pub struct RegionFacts {
     cfg: HirCfg,
     /// One solved row per collected local/source pair; a borrower may appear more than once.
     regions: Vec<BorrowRegion>,
-    /// Parameter positions proven to supply bounded ref returns of local functions.
-    pub(super) bounded_call_sources: BoundedCalls,
-    /// Views whose provenance includes an unclassified temporary source.
-    unknown_bounded_views: FxHashSet<DefId>,
-    /// Re-point acquisitions proven not to carry a live view past the source scope.
-    scoped_repoints: FxHashSet<(CfgNodeId, DefId, DefId)>,
     /// Accounting counter: dead-source row count plus two fact lookups per initialized local.
     /// The initializer and binding classifications are read but do not currently select candidates.
     fact_reads: usize,
@@ -212,28 +190,6 @@ impl RegionFacts {
         self.regions
             .iter()
             .filter(move |region| region.borrower == borrower)
-    }
-
-    pub(super) fn bounded_places(
-        &self,
-        expr: &HirExpression,
-        partial: bool,
-    ) -> Option<Vec<(DefId, Vec<radix_lexer::Symbol>)>> {
-        bounded_places_with_calls(expr, &self.bounded_call_sources, partial)
-    }
-
-    /// Whether a bounded view may refer to storage whose lifetime is not known.
-    pub(super) fn has_unknown_bounded_origin(&self, borrower: DefId) -> bool {
-        self.unknown_bounded_views.contains(&borrower)
-    }
-
-    pub(super) fn repoint_stays_in_scope(
-        &self,
-        at: CfgNodeId,
-        borrower: DefId,
-        source: DefId,
-    ) -> bool {
-        self.scoped_repoints.contains(&(at, borrower, source))
     }
 
     /// Test whether two indices into `regions()` name the same root and share a live node.
@@ -335,9 +291,9 @@ impl std::error::Error for ProvenanceError {}
 /// Only functions whose declared return type has a `ref` or `mut` marker need returned-borrow
 /// provenance. Their explicit `redde value` statements are inspected recursively, excluding closure
 /// bodies. Each region-backed return is compared against the accumulated source, classified as a
-/// parameter, a borrowed receiver, or another definition. Bounded `ref` returns union parameter
-/// and receiver origins; conflicting local origins still fail closed. For other return types, a
-/// direct parameter return without a matching region overwrites the accumulator.
+/// parameter or another definition. A direct parameter return with no matching region overwrites
+/// that accumulator without comparing its previous value. Thus the current reduction does not
+/// establish agreement across every explicit return; traversal order can affect the summary.
 /// Required relationships contain the immediate source-to-borrower pairs, not a transitive closure
 /// through chains of borrowing locals.
 ///
@@ -366,20 +322,16 @@ pub fn reduce(
     regions: Option<&RegionFacts>,
 ) -> Result<crate::capability::FunctionProvenanceTable, ProvenanceError> {
     let mut rows = Vec::new();
-    for (def_id, function, body, params, receiver) in functions_with_bodies(hir) {
+    for (def_id, function, body, params) in functions_with_bodies(hir) {
         let ret_marker = function
             .ret_ty
             .and_then(|ty| types.peel_access_marker(ty).0);
         let returns_borrow = matches!(ret_marker, Some(AccessMarker::Ref | AccessMarker::Mut));
-        let bounded_ref_return = ret_marker == Some(AccessMarker::Ref)
-            && function
-                .ret_ty
-                .is_some_and(|ty| types.is_bounded_buffer(ty));
 
         let mut returned_borrow = ReturnedBorrowProvenance::None;
         let mut required_regions: Vec<RegionRelationship> = Vec::new();
         if returns_borrow {
-            let returns = collect_returns(body, bounded_ref_return, regions);
+            let returns = collect_returns(body);
             if regions.is_none() && !returns.is_empty() {
                 // The engine did not run (or rejected the CFG): a required
                 // provenance summary is absent, not merely unmatched.
@@ -389,9 +341,6 @@ pub fn reduce(
                 let Some(root) = root else {
                     return Err(ProvenanceError::Incoherent { function: def_id });
                 };
-                if regions.is_some_and(|facts| facts.unknown_bounded_views.contains(&root)) {
-                    return Err(ProvenanceError::Incoherent { function: def_id });
-                }
                 let mut region_found = false;
                 for region in regions
                     .into_iter()
@@ -400,13 +349,14 @@ pub fn reduce(
                     region_found = true;
                     let provenance = if params.iter().any(|param| param.def_id == region.source) {
                         ReturnedBorrowProvenance::Parameter(region.source)
-                    } else if bounded_ref_return && receiver == Some(region.source) {
-                        ReturnedBorrowProvenance::Receiver(region.source)
                     } else {
                         ReturnedBorrowProvenance::Definition(region.source)
                     };
-                    merge_returned_borrow(&mut returned_borrow, provenance, bounded_ref_return)
-                        .ok_or(ProvenanceError::Incoherent { function: def_id })?;
+                    if matches!(returned_borrow, ReturnedBorrowProvenance::None) {
+                        returned_borrow = provenance;
+                    } else if returned_borrow != provenance {
+                        return Err(ProvenanceError::Incoherent { function: def_id });
+                    }
                     required_regions.push(RegionRelationship {
                         from: region.source,
                         to: region.borrower,
@@ -415,25 +365,9 @@ pub fn reduce(
                 if !region_found {
                     if params.iter().any(|param| param.def_id == root) {
                         // Returning a borrow-typed parameter re-exports the caller's borrow;
-                        // no intra-body region is created. Bounded ref origins are merged;
-                        // other boundaries retain the existing replacement behavior.
-                        if bounded_ref_return {
-                            merge_returned_borrow(
-                                &mut returned_borrow,
-                                ReturnedBorrowProvenance::Parameter(root),
-                                true,
-                            )
-                            .ok_or(ProvenanceError::Incoherent { function: def_id })?;
-                        } else {
-                            returned_borrow = ReturnedBorrowProvenance::Parameter(root);
-                        }
-                    } else if bounded_ref_return && receiver == Some(root) {
-                        merge_returned_borrow(
-                            &mut returned_borrow,
-                            ReturnedBorrowProvenance::Receiver(root),
-                            true,
-                        )
-                        .ok_or(ProvenanceError::Incoherent { function: def_id })?;
+                        // no intra-body region is created. This fallback replaces rather than
+                        // merges the accumulator, unlike the region-backed case above.
+                        returned_borrow = ReturnedBorrowProvenance::Parameter(root);
                     } else {
                         return Err(ProvenanceError::Incoherent { function: def_id });
                     }
@@ -477,8 +411,8 @@ pub fn reduce(
 
 /// Enumerate top-level functions and struct methods with bodies, preserving module order.
 ///
-/// The tuple carries the parameter slice and borrowed receiver owner for the reducer; declarations
-/// without bodies, closure expressions, and the module entry acquire no function summary rows here.
+/// The tuple repeats the parameter slice for the reducer; declarations without bodies, closure
+/// expressions, and the module entry deliberately do not acquire function summary rows here.
 fn functions_with_bodies(
     hir: &HirModule,
 ) -> Vec<(
@@ -486,7 +420,6 @@ fn functions_with_bodies(
     &radix_hir::HirFunction,
     &radix_hir::HirBlock,
     &[radix_hir::HirParam],
-    Option<DefId>,
 )> {
     let mut out = Vec::new();
     for item in &hir.items {
@@ -498,7 +431,6 @@ fn functions_with_bodies(
                         function.as_ref(),
                         body,
                         function.params.as_slice(),
-                        None,
                     ));
                 }
             }
@@ -510,9 +442,6 @@ fn functions_with_bodies(
                             &method.func,
                             body,
                             method.func.params.as_slice(),
-                            (!method.func.is_static
-                                && method.receiver != radix_hir::HirReceiver::Owned)
-                                .then_some(item.def_id),
                         ));
                     }
                 }
@@ -523,106 +452,29 @@ fn functions_with_bodies(
     out
 }
 
-/// Merge possible parameter and receiver origins without discarding alternatives. Other conflicting
-/// origins still fail closed, and non-bounded boundaries keep their existing policy.
-fn merge_returned_borrow(
-    current: &mut ReturnedBorrowProvenance,
-    next: ReturnedBorrowProvenance,
-    allow_multiple_origins: bool,
-) -> Option<()> {
-    if *current == ReturnedBorrowProvenance::None {
-        *current = next;
-        return Some(());
-    }
-    if *current == next {
-        return Some(());
-    }
-    if allow_multiple_origins {
-        let mut parameters = match current {
-            ReturnedBorrowProvenance::Parameter(id) => vec![*id],
-            ReturnedBorrowProvenance::Parameters(ids) => ids.clone(),
-            ReturnedBorrowProvenance::Receiver(_) => Vec::new(),
-            ReturnedBorrowProvenance::ReceiverAndParameters { parameters, .. } => {
-                parameters.clone()
-            }
-            _ => return None,
-        };
-        let mut receiver = match current {
-            ReturnedBorrowProvenance::Receiver(id) => Some(*id),
-            ReturnedBorrowProvenance::ReceiverAndParameters { receiver, .. } => Some(*receiver),
-            _ => None,
-        };
-        match next {
-            ReturnedBorrowProvenance::Parameter(id) => parameters.push(id),
-            ReturnedBorrowProvenance::Receiver(id)
-                if receiver.is_none_or(|existing| existing == id) =>
-            {
-                receiver = Some(id)
-            }
-            _ => return None,
-        }
-        parameters.sort_unstable_by_key(|id| id.0);
-        parameters.dedup();
-        *current = match (receiver, parameters.len()) {
-            (Some(receiver), 0) => ReturnedBorrowProvenance::Receiver(receiver),
-            (Some(receiver), _) => ReturnedBorrowProvenance::ReceiverAndParameters {
-                receiver,
-                parameters,
-            },
-            (None, 1) => ReturnedBorrowProvenance::Parameter(parameters[0]),
-            (None, _) => ReturnedBorrowProvenance::Parameters(parameters),
-        };
-        return Some(());
-    }
-    None
-}
-
 /// Root definition of every `redde value` in the function body, including
 /// those nested in `si`, `custodi`, loops, and handlers. `None` marks a
 /// returned value with no definition root.
 ///
 /// A closure's `redde` returns from the closure, not the function, so closure bodies are not
 /// entered. Bare returns, tail expressions, and `redde filum` statements do not add return roots.
-fn collect_returns(
-    block: &HirBlock,
-    bounded_ref_return: bool,
-    regions: Option<&RegionFacts>,
-) -> Vec<Option<DefId>> {
-    let mut collector = ReturnCollector {
-        roots: Vec::new(),
-        bounded_ref_return,
-        regions,
-    };
+fn collect_returns(block: &HirBlock) -> Vec<Option<DefId>> {
+    let mut collector = ReturnCollector { roots: Vec::new() };
     collector.visit_block(block);
     collector.roots
 }
 
 /// Explicit value-return roots in traversal order, keeping unrecognized expressions as `None`.
-struct ReturnCollector<'a> {
+struct ReturnCollector {
     /// One entry per explicit value return; `None` preserves an unrepresentable return as an error.
     roots: Vec<Option<DefId>>,
-    bounded_ref_return: bool,
-    regions: Option<&'a RegionFacts>,
 }
 
-impl HirVisitor for ReturnCollector<'_> {
+impl HirVisitor for ReturnCollector {
     /// Retain returns nested in ordinary control flow instead of inspecting only the outer block.
     fn visit_stmt(&mut self, statement: &HirStatement) {
         if let HirStatementKind::Return(Some(value)) = &statement.kind {
-            if self.bounded_ref_return {
-                if let Some(places) = self
-                    .regions
-                    .and_then(|facts| facts.bounded_places(value, false))
-                    .or_else(|| bounded_ref_places(value))
-                {
-                    self.roots
-                        .extend(places.into_iter().map(|(root, _)| Some(root)));
-                } else {
-                    self.roots.push(None);
-                }
-            } else {
-                self.roots.push(root_def_id(value));
-            }
+            self.roots.push(root_def_id(value));
         }
         walk_stmt(self, statement);
     }
@@ -720,198 +572,7 @@ pub fn analyze_with_interner(
     interner: &Interner,
 ) -> Result<RegionFacts, RegionError> {
     let cfg = build_cfg(hir)?;
-    let functions: Vec<_> = functions_with_bodies(hir)
-        .into_iter()
-        .filter(|(_, function, _, _, _)| {
-            function
-                .ret_ty
-                .is_some_and(|ty| types.is_ref_view(ty) && types.is_bounded_buffer(ty))
-        })
-        .collect();
-    // Resolve only concrete local struct methods; contracts, namespace calls and
-    // missing bodies do not establish a return-source proof.
-    let mut method_defs = FxHashMap::default();
-    let mut interface_args = FxHashMap::default();
-    for item in &hir.items {
-        match &item.kind {
-            HirItemKind::Struct(strukt) => {
-                for method in &strukt.methods {
-                    method_defs.insert((item.def_id, method.func.name), method.def_id);
-                }
-            }
-            HirItemKind::Interface(interface) => {
-                for method in &interface.methods {
-                    let candidates = method
-                        .params
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(index, param)| {
-                            (!(param.mode == radix_hir::HirParamMode::Owned
-                                && types.is_scalar_for_access_marker(param.ty)))
-                            .then_some(index)
-                        })
-                        .collect();
-                    interface_args.insert((item.def_id, method.name), candidates);
-                }
-            }
-            _ => {}
-        }
-    }
-    fn interface_def(types: &TypeTable, ty: radix_types::TypeId) -> Option<DefId> {
-        match types.get(ty) {
-            crate::Type::Interface(def) => Some(*def),
-            crate::Type::Ref(_, inner) | crate::Type::Alias(_, inner) => {
-                interface_def(types, *inner)
-            }
-            crate::Type::Applied(base, _) => interface_def(types, *base),
-            _ => None,
-        }
-    }
-    struct MethodSites<'a> {
-        types: &'a TypeTable,
-        defs: &'a FxHashMap<(DefId, radix_lexer::Symbol), DefId>,
-        interface_args: &'a FxHashMap<(DefId, radix_lexer::Symbol), FxHashSet<usize>>,
-        sites: FxHashMap<HirId, DefId>,
-        opaque_args: FxHashMap<HirId, FxHashSet<usize>>,
-    }
-    impl HirVisitor for MethodSites<'_> {
-        fn visit_expr(&mut self, expr: &HirExpression) {
-            if let HirExpressionKind::Call(callee, _, _, _) = &expr.kind
-                && let Some(ty) = callee.ty
-            {
-                let mut ty = ty;
-                while let crate::Type::Alias(_, inner) = self.types.get(ty) {
-                    ty = *inner;
-                }
-                if let crate::Type::Func(sig) = self.types.get(ty) {
-                    let candidates = sig
-                        .params
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(index, param)| {
-                            (!(param.mode == crate::SemanticParamMode::Owned
-                                && self.types.is_scalar_for_access_marker(param.ty)))
-                            .then_some(index)
-                        })
-                        .collect();
-                    self.opaque_args.insert(expr.id, candidates);
-                }
-            }
-            if let HirExpressionKind::MethodCall(receiver, method, _, _, _) = &expr.kind {
-                if let Some(owner) = receiver.ty.and_then(|ty| interface_def(self.types, ty))
-                    && let Some(args) = self.interface_args.get(&(owner, *method))
-                {
-                    self.opaque_args.insert(expr.id, args.clone());
-                }
-                if let Some(owner) = receiver
-                    .ty
-                    .and_then(|ty| super::method_receiver_mutation::class_def(self.types, ty))
-                    && let Some(def) = self.defs.get(&(owner, *method))
-                {
-                    self.sites.insert(expr.id, *def);
-                }
-            }
-            walk_expr(self, expr);
-        }
-    }
-    let mut sites = MethodSites {
-        types,
-        defs: &method_defs,
-        interface_args: &interface_args,
-        sites: FxHashMap::default(),
-        opaque_args: FxHashMap::default(),
-    };
-    sites.visit_program(hir);
-    let method_sites = sites.sites;
-    let opaque_args = sites.opaque_args;
-    let mut proven_call_sources: FxHashMap<DefId, FxHashSet<usize>> = FxHashMap::default();
-    // Only proven summaries enter the fixed point; recursive or opaque calls stay unknown.
-    loop {
-        let mut changed = false;
-        for (id, function, _, _, receiver) in &functions {
-            if proven_call_sources.contains_key(id) {
-                continue;
-            }
-            let Some(indexes) = super::borrow::returned_parameter_indexes_with_calls(
-                function,
-                *receiver,
-                &proven_call_sources,
-                &method_sites,
-            ) else {
-                continue;
-            };
-            if !indexes.is_empty()
-                && indexes.iter().all(|&i| {
-                    (i == super::borrow::RECEIVER_ORIGIN && receiver.is_some())
-                        || function.params.get(i).is_some_and(|p| {
-                            matches!(
-                                p.mode,
-                                radix_hir::HirParamMode::Ref | radix_hir::HirParamMode::Mut
-                            )
-                        })
-                })
-            {
-                proven_call_sources.insert(*id, indexes);
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
-    let mut bounded_call_sources: FxHashMap<DefId, BoundedCallSources> = proven_call_sources
-        .into_iter()
-        .map(|(id, indexes)| {
-            (
-                id,
-                BoundedCallSources {
-                    indexes,
-                    complete: true,
-                },
-            )
-        })
-        .collect();
-    // Unresolved bodies still freeze borrowed arguments. A bounded field can
-    // come from a borrowed aggregate, not just a bounded argument itself.
-    for (id, function, _, _, _) in &functions {
-        if bounded_call_sources.contains_key(id) {
-            continue;
-        }
-        let indexes = function
-            .params
-            .iter()
-            .enumerate()
-            .filter_map(|(i, param)| {
-                matches!(
-                    param.mode,
-                    radix_hir::HirParamMode::Ref | radix_hir::HirParamMode::Mut
-                )
-                .then_some(i)
-            })
-            .collect();
-        bounded_call_sources.insert(
-            *id,
-            BoundedCallSources {
-                indexes,
-                complete: false,
-            },
-        );
-    }
-    let methods = method_sites
-        .iter()
-        .filter_map(|(&site, def)| {
-            bounded_call_sources
-                .get(def)
-                .cloned()
-                .map(|summary| (site, summary))
-        })
-        .collect();
-    let calls = BoundedCalls {
-        functions: bounded_call_sources,
-        methods,
-        opaque_args,
-    };
-    let mut collector = EventCollector::new(&cfg, types, access_facts, interner, calls);
+    let mut collector = EventCollector::new(&cfg, types, access_facts, interner);
     collector.visit_program(hir);
     if let Some(error) = collector.missing_location {
         // A borrow bound at a site the CFG builder did not cover is a named
@@ -920,18 +581,17 @@ pub fn analyze_with_interner(
     }
 
     let borrows = std::mem::take(&mut collector.borrows);
-    let mut borrower_defs = collector.repoint_sites.clone();
+    let mut borrower_defs: FxHashMap<DefId, FxHashSet<CfgNodeId>> = FxHashMap::default();
     for borrow in &borrows {
-        if let Some(defs) = borrower_defs.get_mut(&borrow.borrower) {
-            defs.insert(borrow.start);
+        if collector.repointed_borrowers.contains(&borrow.borrower) {
+            borrower_defs
+                .entry(borrow.borrower)
+                .or_default()
+                .insert(borrow.start);
         }
     }
-    let mut scoped_repoints = FxHashSet::default();
     let mut regions = Vec::with_capacity(borrows.len());
     for borrow in borrows {
-        if collector.unknown_bounded_origins.contains(&borrow.source) {
-            continue;
-        }
         let start = cfg
             .nodes()
             .get(borrow.start.0)
@@ -951,15 +611,6 @@ pub fn analyze_with_interner(
             .cloned()
             .unwrap_or_default();
         let live_nodes = if let Some(defs) = borrower_defs.get(&borrow.borrower) {
-            if collector.repoint_sites[&borrow.borrower].contains(&borrow.start)
-                && let Some(scope) = cfg.local_scope(borrow.source)
-                && !cfg
-                    .local_scope(borrow.borrower)
-                    .is_some_and(|dest| scope.start <= dest.start && dest.end <= scope.end)
-                && !repoint_crosses_source_scope(&cfg, borrow.start, &uses, defs, scope)
-            {
-                scoped_repoints.insert((borrow.start, borrow.borrower, borrow.source));
-            }
             solve_live_nodes_repointed(&cfg, borrow.start, &uses, &source_kills, defs)
         } else {
             solve_live_nodes(&cfg, borrow.start, &uses, &source_kills)
@@ -992,25 +643,11 @@ pub fn analyze_with_interner(
         });
     }
     let fact_reads = collector.fact_reads;
-    let unknown_bounded_views = collector
-        .bounded_view_roots
-        .iter()
-        .filter(|(_, roots)| {
-            roots
-                .iter()
-                .any(|root| collector.unknown_bounded_origins.contains(root))
-        })
-        .map(|(&view, _)| view)
-        .collect();
-    let bounded_call_sources = std::mem::take(&mut collector.bounded_call_sources);
     drop(collector);
 
     Ok(RegionFacts {
-        bounded_call_sources,
         cfg,
         regions,
-        unknown_bounded_views,
-        scoped_repoints,
         fact_reads,
     })
 }
@@ -1287,15 +924,16 @@ struct EventCollector<'a> {
     types: &'a TypeTable,
     access_facts: &'a AccessFactTable,
     interner: &'a Interner,
-    bounded_call_sources: BoundedCalls,
     /// Previously encountered view-valued locals mapped to every recovered storage root.
     tensor_view_roots: FxHashMap<DefId, FxHashSet<DefId>>,
     /// Bounded reference views and their original storage roots.
     bounded_view_roots: FxHashMap<DefId, FxHashSet<DefId>>,
-    /// Synthetic local origins represent temporary alternatives, not storage borrows.
-    unknown_bounded_origins: FxHashSet<DefId>,
-    /// Whole assignments that overwrite a bounded view, including ones with no known source.
-    repoint_sites: FxHashMap<DefId, FxHashSet<CfgNodeId>>,
+    /// Bounded reference view borrowers that are re-pointed by at least one whole assignment.
+    ///
+    /// Membership selects reaching-definition filtering during liveness solving so a borrower's
+    /// earlier uses do not keep a later re-point alive and a re-point stops earlier regions along
+    /// paths it overwrites.
+    repointed_borrowers: FxHashSet<DefId>,
     /// Nesting depth inside branching or looping control flow (`0` for straight-line statements).
     control_depth: u32,
     /// One pending region per local/source pair, including multiple roots for a conditional view.
@@ -1321,7 +959,6 @@ impl<'a> EventCollector<'a> {
         types: &'a TypeTable,
         access_facts: &'a AccessFactTable,
         interner: &'a Interner,
-        bounded_call_sources: BoundedCalls,
     ) -> Self {
         let mut source_kills: FxHashMap<DefId, Vec<CfgNodeId>> = FxHashMap::default();
         for fact in access_facts.dead_sources() {
@@ -1340,11 +977,9 @@ impl<'a> EventCollector<'a> {
             types,
             access_facts,
             interner,
-            bounded_call_sources,
             tensor_view_roots: FxHashMap::default(),
             bounded_view_roots: FxHashMap::default(),
-            unknown_bounded_origins: FxHashSet::default(),
-            repoint_sites: FxHashMap::default(),
+            repointed_borrowers: FxHashSet::default(),
             control_depth: 0,
             borrows: Vec::new(),
             uses: FxHashMap::default(),
@@ -1417,31 +1052,18 @@ impl<'a> EventCollector<'a> {
             .ty
             .filter(|ty| self.types.is_bounded_buffer(*ty))
             .and_then(|ty| {
-                let is_ref = self.types.is_ref_view(ty);
-                let places = if is_ref {
-                    bounded_places_with_calls(init, &self.bounded_call_sources, true)
-                        .unwrap_or_default()
-                } else {
-                    bounded_places_with_calls(init, &self.bounded_call_sources, false)?
-                };
-                let mut roots = FxHashSet::default();
-                if is_ref
-                    && bounded_places_with_calls(init, &self.bounded_call_sources, false).is_none()
+                let (root, _) = root_place(init)?;
+                let inherited = self.bounded_view_roots.get(&root);
+                if self.types.is_ref_view(ty)
+                    || (!local.mutable
+                        && inherited.is_some()
+                        && self.types.peel_access_marker(ty).0.is_none())
                 {
-                    self.unknown_bounded_origins.insert(local.def_id);
-                    roots.insert(local.def_id);
-                }
-                for (root, _) in places {
-                    if let Some(inherited) = self.bounded_view_roots.get(&root) {
-                        roots.extend(inherited.iter().copied());
-                    } else if is_ref {
-                        roots.insert(root);
-                    } else {
-                        return None;
-                    }
-                }
-                if is_ref || (!local.mutable && self.types.peel_access_marker(ty).0.is_none()) {
-                    Some(roots)
+                    Some(
+                        inherited
+                            .cloned()
+                            .unwrap_or_else(|| FxHashSet::from_iter([root])),
+                    )
                 } else {
                     None
                 }
@@ -1516,9 +1138,6 @@ impl<'a> EventCollector<'a> {
             return;
         };
         for (source, source_path) in sources {
-            if self.unknown_bounded_origins.contains(&source) {
-                continue;
-            }
             self.borrows.push(BorrowCandidate {
                 borrower: local.def_id,
                 source,
@@ -1554,8 +1173,9 @@ impl<'a> EventCollector<'a> {
         value: &HirExpression,
         node: Option<CfgNodeId>,
     ) {
-        let places =
-            bounded_places_with_calls(value, &self.bounded_call_sources, true).unwrap_or_default();
+        let Some(source_place) = root_place(value) else {
+            return;
+        };
         let Some(start) = node else {
             if self.missing_location.is_none() {
                 self.missing_location = Some(RegionError::MissingLocation {
@@ -1565,23 +1185,10 @@ impl<'a> EventCollector<'a> {
             }
             return;
         };
-        let mut roots = FxHashSet::default();
-        if bounded_places_with_calls(value, &self.bounded_call_sources, false).is_none() {
-            self.unknown_bounded_origins.insert(borrower);
-            roots.insert(borrower);
-        }
-        let mut sources = Vec::new();
-        for (root, path) in places {
-            if let Some(inherited) = self.bounded_view_roots.get(&root) {
-                for &source in inherited {
-                    roots.insert(source);
-                    sources.push((source, Vec::new()));
-                }
-            } else {
-                roots.insert(root);
-                sources.push((root, path));
-            }
-        }
+        let inherited = self.bounded_view_roots.get(&source_place.0).cloned();
+        let roots = inherited.unwrap_or_else(|| FxHashSet::from_iter([source_place.0]));
+        let direct_bounded_source =
+            (roots.len() == 1 && roots.contains(&source_place.0)).then_some(source_place);
         if self.control_depth == 0 {
             self.bounded_view_roots.insert(borrower, roots.clone());
         } else {
@@ -1590,16 +1197,16 @@ impl<'a> EventCollector<'a> {
                 .or_default()
                 .extend(roots.iter().copied());
         }
-        sources.sort_unstable_by_key(|(source, _)| source.0);
-        sources.dedup();
-        self.repoint_sites
-            .entry(borrower)
-            .or_default()
-            .insert(start);
+        let sources: Vec<(DefId, Vec<radix_lexer::Symbol>)> =
+            if let Some(source) = direct_bounded_source {
+                vec![source]
+            } else {
+                let mut sorted: Vec<DefId> = roots.into_iter().collect();
+                sorted.sort_unstable_by_key(|def_id| def_id.0);
+                sorted.into_iter().map(|root| (root, Vec::new())).collect()
+            };
+        self.repointed_borrowers.insert(borrower);
         for (source, source_path) in sources {
-            if self.unknown_bounded_origins.contains(&source) {
-                continue;
-            }
             self.borrows.push(BorrowCandidate {
                 borrower,
                 source,
@@ -1631,31 +1238,13 @@ struct BoundedViewTransfer {
     source: DefId,
     source_path: Vec<radix_lexer::Symbol>,
     explicit_ref: bool,
-    unknown: bool,
 }
 
 /// Collect bounded-view root transfers inside a loop body without descending into separate
 /// closure or comptime components.
 struct BoundedViewTransferCollector<'a> {
     types: &'a TypeTable,
-    calls: Option<&'a BoundedCalls>,
     transfers: Vec<BoundedViewTransfer>,
-}
-
-impl BoundedViewTransferCollector<'_> {
-    fn places(
-        &self,
-        expr: &HirExpression,
-        partial: bool,
-    ) -> Option<Vec<(DefId, Vec<radix_lexer::Symbol>)>> {
-        if let Some(calls) = self.calls {
-            bounded_places_with_calls(expr, calls, partial)
-        } else if partial {
-            bounded_ref_known_places(expr)
-        } else {
-            bounded_ref_places(expr)
-        }
-    }
 }
 
 impl HirVisitor for BoundedViewTransferCollector<'_> {
@@ -1663,35 +1252,18 @@ impl HirVisitor for BoundedViewTransferCollector<'_> {
         if let HirStatementKind::Local(local) = &statement.kind
             && let Some(init) = &local.init
             && let Some(ty) = local.ty.filter(|ty| self.types.is_bounded_buffer(*ty))
+            && let Some((source, source_path)) = root_place(init)
         {
-            let places = if self.types.is_ref_view(ty) {
-                self.places(init, true)
-            } else {
-                self.places(init, false)
-            }
-            .unwrap_or_default();
             let explicit_ref = self.types.is_ref_view(ty);
             let unmarked_immutable =
                 !local.mutable && self.types.peel_access_marker(ty).0.is_none();
             if explicit_ref || unmarked_immutable {
-                if explicit_ref && self.places(init, false).is_none() {
-                    self.transfers.push(BoundedViewTransfer {
-                        dest: local.def_id,
-                        source: local.def_id,
-                        source_path: Vec::new(),
-                        explicit_ref: true,
-                        unknown: true,
-                    });
-                }
-                for (source, source_path) in places {
-                    self.transfers.push(BoundedViewTransfer {
-                        dest: local.def_id,
-                        source,
-                        source_path,
-                        explicit_ref,
-                        unknown: false,
-                    });
-                }
+                self.transfers.push(BoundedViewTransfer {
+                    dest: local.def_id,
+                    source,
+                    source_path,
+                    explicit_ref,
+                });
             }
         }
         walk_stmt(self, statement);
@@ -1709,26 +1281,14 @@ impl HirVisitor for BoundedViewTransferCollector<'_> {
             && target
                 .ty
                 .is_some_and(|ty| self.types.is_ref_view(ty) && self.types.is_bounded_buffer(ty))
+            && let Some((source, source_path)) = root_place(value)
         {
-            let places = self.places(value, true).unwrap_or_default();
-            if self.places(value, false).is_none() {
-                self.transfers.push(BoundedViewTransfer {
-                    dest: *dest,
-                    source: *dest,
-                    source_path: Vec::new(),
-                    explicit_ref: true,
-                    unknown: true,
-                });
-            }
-            for (source, source_path) in places {
-                self.transfers.push(BoundedViewTransfer {
-                    dest: *dest,
-                    source,
-                    source_path,
-                    explicit_ref: true,
-                    unknown: false,
-                });
-            }
+            self.transfers.push(BoundedViewTransfer {
+                dest: *dest,
+                source,
+                source_path,
+                explicit_ref: true,
+            });
         }
         walk_expr(self, expression);
     }
@@ -1747,11 +1307,9 @@ pub(super) fn propagate_loop_bounded_view_roots(
     body: &HirBlock,
     types: &TypeTable,
     bounded_view_roots: &mut FxHashMap<DefId, FxHashSet<DefId>>,
-    calls: Option<&BoundedCalls>,
 ) -> Vec<(DefId, DefId, Vec<radix_lexer::Symbol>)> {
     let mut collector = BoundedViewTransferCollector {
         types,
-        calls,
         transfers: Vec::new(),
     };
     collector.visit_block(body);
@@ -1759,33 +1317,24 @@ pub(super) fn propagate_loop_bounded_view_roots(
         return Vec::new();
     }
 
-    let unknown_origins: FxHashSet<_> = collector
-        .transfers
-        .iter()
-        .filter(|transfer| transfer.unknown)
-        .map(|transfer| transfer.dest)
-        .collect();
     let mut added: Vec<(DefId, DefId, Vec<radix_lexer::Symbol>)> = Vec::new();
     loop {
         let mut changed = false;
         for transfer in &collector.transfers {
-            let propagated: Vec<(DefId, Vec<radix_lexer::Symbol>)> = if transfer.unknown {
-                vec![(transfer.dest, Vec::new())]
-            } else if let Some(inherited) = bounded_view_roots.get(&transfer.source) {
-                let mut roots: Vec<DefId> = inherited.iter().copied().collect();
-                roots.sort_unstable_by_key(|def_id| def_id.0);
-                roots.into_iter().map(|root| (root, Vec::new())).collect()
-            } else if transfer.explicit_ref {
-                vec![(transfer.source, transfer.source_path.clone())]
-            } else {
-                continue;
-            };
+            let propagated: Vec<(DefId, Vec<radix_lexer::Symbol>)> =
+                if let Some(inherited) = bounded_view_roots.get(&transfer.source) {
+                    let mut roots: Vec<DefId> = inherited.iter().copied().collect();
+                    roots.sort_unstable_by_key(|def_id| def_id.0);
+                    roots.into_iter().map(|root| (root, Vec::new())).collect()
+                } else if transfer.explicit_ref {
+                    vec![(transfer.source, transfer.source_path.clone())]
+                } else {
+                    continue;
+                };
             let entry = bounded_view_roots.entry(transfer.dest).or_default();
             for (root, path) in propagated {
                 if entry.insert(root) {
-                    if !unknown_origins.contains(&root) {
-                        added.push((transfer.dest, root, path));
-                    }
+                    added.push((transfer.dest, root, path));
                     changed = true;
                 }
             }
@@ -1814,7 +1363,6 @@ fn is_branching_expr(kind: &HirExpressionKind) -> bool {
             | HirExpressionKind::Trap(..)
             | HirExpressionKind::CallDefault { .. }
             | HirExpressionKind::ForFields { .. }
-            | HirExpressionKind::MapFields { .. }
     )
 }
 
@@ -1890,12 +1438,7 @@ impl HirVisitor for EventCollector<'_> {
             _ => None,
         };
         if let Some(body) = loop_body {
-            propagate_loop_bounded_view_roots(
-                body,
-                self.types,
-                &mut self.bounded_view_roots,
-                Some(&self.bounded_call_sources),
-            );
+            propagate_loop_bounded_view_roots(body, self.types, &mut self.bounded_view_roots);
         }
         // A source loop re-enters its header every iteration to fetch the
         // next element from each source, so a borrower named in a source
@@ -1984,35 +1527,6 @@ fn solve_live_nodes(
     nodes
 }
 
-/// Whether this definition can reach a use after crossing the source's scope boundary.
-///
-/// Check the reaching value independently of dead-source kills: ending the backing storage does
-/// not make a later read legal. Once outside the scope, re-entering it (e.g. on a loop back edge)
-/// cannot revive the previous instance of the source. A rebind kills the old value after its RHS.
-fn repoint_crosses_source_scope(
-    cfg: &HirCfg,
-    start: CfgNodeId,
-    uses: &[CfgNodeId],
-    defs: &FxHashSet<CfgNodeId>,
-    scope: &std::ops::Range<usize>,
-) -> bool {
-    let mut seen = FxHashSet::default();
-    let mut pending = vec![(start, !scope.contains(&start.0))];
-    while let Some((node, exited)) = pending.pop() {
-        for edge in cfg.successors(node) {
-            let next = edge.to;
-            let exited = exited || !scope.contains(&next.0);
-            if exited && uses.contains(&next) {
-                return true;
-            }
-            if !defs.contains(&next) && seen.insert((next, exited)) {
-                pending.push((next, exited));
-            }
-        }
-    }
-    false
-}
-
 /// Reaching-definition-scoped backward may-live fixpoint for a re-pointable borrower.
 ///
 /// Intersects forward reachability from `start` (stopping after any other definition in
@@ -2094,214 +1608,6 @@ fn strict_place_key(expression: &HirExpression) -> Option<(DefId, Vec<radix_lexe
             Some((root, path))
         }
         HirExpressionKind::Ref(_, object) => strict_place_key(object),
-        _ => None,
-    }
-}
-
-/// Map an origin summary onto the actual inputs. An omitted optional input
-/// supplies no caller place; it must not hide the other inputs in a partial
-/// summary. Complete escape proof still requires every origin to resolve.
-fn bounded_call_actuals<'a>(
-    summary: &BoundedCallSources,
-    args: &'a [radix_hir::HirCallArg],
-    receiver: Option<&'a HirExpression>,
-    partial: bool,
-) -> Option<Vec<&'a HirExpression>> {
-    if !summary.complete && !partial {
-        return None;
-    }
-    let mut ordered: Vec<_> = summary.indexes.iter().copied().collect();
-    ordered.sort_unstable();
-    let mut places = Vec::new();
-    for index in ordered {
-        let actual = if index == super::borrow::RECEIVER_ORIGIN {
-            receiver
-        } else {
-            args.get(index).map(|arg| &arg.expr)
-        };
-        match actual {
-            Some(actual) => places.push(actual),
-            None if partial => {}
-            None => return None,
-        }
-    }
-    if !summary.complete {
-        places.extend(receiver);
-    }
-    Some(places)
-}
-
-/// Resolve place alternatives, including proven local ref-returning calls. Incomplete
-/// alternatives are retained only for freezing named sources, never for escape proof.
-fn bounded_places_with_calls(
-    expression: &HirExpression,
-    calls: &BoundedCalls,
-    partial: bool,
-) -> Option<Vec<(DefId, Vec<radix_lexer::Symbol>)>> {
-    if let Some(place) = root_place(expression) {
-        return Some(vec![place]);
-    }
-    let children: Vec<&HirExpression> = match &expression.kind {
-        HirExpressionKind::Call(callee, _, args, _) => {
-            if args.iter().any(|arg| arg.spread || arg.name.is_some()) {
-                // Without a reliable positional mapping, every argument might
-                // supply the result. These are freezes, never escape proof.
-                if !partial {
-                    return None;
-                }
-                args.iter().map(|arg| &arg.expr).collect()
-            } else {
-                let summary = match &callee.kind {
-                    HirExpressionKind::Path(id) => calls.functions.get(id),
-                    _ => None,
-                };
-                if let Some(summary) = summary {
-                    bounded_call_actuals(summary, args, None, partial)?
-                } else if partial {
-                    // An indirect or opaque callee may return any borrowed actual.
-                    // Keep their storage frozen, but do not use this as escape proof.
-                    args.iter()
-                        .enumerate()
-                        .filter(|(index, _)| {
-                            calls
-                                .opaque_args
-                                .get(&expression.id)
-                                .is_none_or(|indices| indices.contains(index))
-                        })
-                        .map(|(_, arg)| &arg.expr)
-                        .collect()
-                } else {
-                    return None;
-                }
-            }
-        }
-        HirExpressionKind::MethodCall(receiver, _, _, args, _) => {
-            let summary = calls.methods.get(&expression.id);
-            let named = args.iter().any(|arg| arg.spread || arg.name.is_some());
-            if named || summary.is_none() {
-                if !partial {
-                    return None;
-                }
-                std::iter::once(receiver.as_ref())
-                    .chain(
-                        args.iter()
-                            .enumerate()
-                            .filter(|(index, _)| {
-                                named
-                                    || calls
-                                        .opaque_args
-                                        .get(&expression.id)
-                                        .is_none_or(|indices| indices.contains(index))
-                            })
-                            .map(|(_, arg)| &arg.expr),
-                    )
-                    .collect()
-            } else {
-                bounded_call_actuals(summary?, args, Some(receiver), partial)?
-            }
-        }
-        HirExpressionKind::Block(block)
-            if block
-                .statements
-                .iter()
-                .all(|stmt| matches!(stmt.kind, HirStatementKind::Pass)) =>
-        {
-            vec![block.expr.as_deref()?]
-        }
-        HirExpressionKind::If {
-            then_block,
-            then_catch: None,
-            else_block: Some(other),
-            ..
-        } if then_block
-            .statements
-            .iter()
-            .all(|stmt| matches!(stmt.kind, HirStatementKind::Pass))
-            && other
-                .statements
-                .iter()
-                .all(|stmt| matches!(stmt.kind, HirStatementKind::Pass)) =>
-        {
-            vec![then_block.expr.as_deref()?, other.expr.as_deref()?]
-        }
-        HirExpressionKind::Match { arms, .. } if !arms.is_empty() => {
-            arms.iter().map(|arm| &arm.body).collect()
-        }
-        _ => return None,
-    };
-    let mut places = Vec::new();
-    for child in children {
-        match bounded_places_with_calls(child, calls, partial) {
-            Some(found) => places.extend(found),
-            None if partial => {}
-            None => return None,
-        }
-    }
-    (!places.is_empty()).then_some(places)
-}
-
-/// Collect known place alternatives without assigning a lifetime to temporary alternatives.
-/// This preserves source freezes even when another conditional arm is not a place.
-pub(super) fn bounded_ref_known_places(
-    expression: &HirExpression,
-) -> Option<Vec<(DefId, Vec<radix_lexer::Symbol>)>> {
-    if let Some(places) = bounded_ref_places(expression) {
-        return Some(places);
-    }
-    let mut places = Vec::new();
-    match &expression.kind {
-        HirExpressionKind::If {
-            then_block,
-            then_catch: None,
-            else_block: Some(other),
-            ..
-        } => {
-            for expr in [then_block.expr.as_deref(), other.expr.as_deref()]
-                .into_iter()
-                .flatten()
-            {
-                places.extend(bounded_ref_known_places(expr).unwrap_or_default());
-            }
-        }
-        HirExpressionKind::Block(block) => {
-            places.extend(bounded_ref_known_places(block.expr.as_deref()?).unwrap_or_default());
-        }
-        HirExpressionKind::Match { arms, .. } => {
-            for arm in arms {
-                places.extend(bounded_ref_known_places(&arm.body).unwrap_or_default());
-            }
-        }
-        _ => {}
-    }
-    (!places.is_empty()).then_some(places)
-}
-
-/// Named places selected by a bounded ref expression; conditions are not sources.
-pub(super) fn bounded_ref_places(
-    expression: &HirExpression,
-) -> Option<Vec<(DefId, Vec<radix_lexer::Symbol>)>> {
-    if let Some(place) = root_place(expression) {
-        return Some(vec![place]);
-    }
-    match &expression.kind {
-        HirExpressionKind::Block(block) => bounded_ref_places(block.expr.as_deref()?),
-        HirExpressionKind::If {
-            then_block,
-            then_catch: None,
-            else_block: Some(other),
-            ..
-        } => {
-            let mut places = bounded_ref_places(then_block.expr.as_deref()?)?;
-            places.extend(bounded_ref_places(other.expr.as_deref()?)?);
-            Some(places)
-        }
-        HirExpressionKind::Match { arms, .. } if !arms.is_empty() => {
-            let mut places = Vec::new();
-            for arm in arms {
-                places.extend(bounded_ref_places(&arm.body)?);
-            }
-            Some(places)
-        }
         _ => None,
     }
 }

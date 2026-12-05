@@ -68,7 +68,7 @@ pub enum BindingFact {
     },
     /// Inline by-value genus bytes: each scalar field sits at its byte offset in the packed
     /// record, little-endian, like an inline scalar parameter's bytes.
-    Class {
+    Genus {
         /// The record's scalar fields in declaration order.
         fields: Vec<GenusField>,
     },
@@ -96,7 +96,7 @@ pub enum ParamSeed {
     /// Scalar parameter loaded once per chunk from its binding.
     Scalar { local: MirLocalId, binding: usize },
     /// By-value genus parameter: its fields load once per chunk from the binding's bytes.
-    Class { local: MirLocalId, binding: usize },
+    Genus { local: MirLocalId, binding: usize },
     /// Tensor parameter: its local is a place base resolved to a binding.
     Tensor { local: MirLocalId, binding: usize },
 }
@@ -145,10 +145,6 @@ pub fn compile_lane_kernel(request: &LaneKernelRequest<'_>) -> Result<LaneKernel
 #[cfg(test)]
 #[path = "lower_test.rs"]
 mod lower_tests;
-
-#[cfg(test)]
-#[path = "entry_lower_test.rs"]
-mod entry_lower_tests;
 
 #[cfg(test)]
 #[path = "matmul_test.rs"]

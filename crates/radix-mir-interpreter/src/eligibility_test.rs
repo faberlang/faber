@@ -368,7 +368,6 @@ fn generator_retains_only_its_authored_scope_across_yield() {
     let mut runner = Runner::new(&program, &context, &types, &interner, &mut host);
     runner.kernel_policy = RunnerKernelPolicy::Dispatch;
     runner.kernel_dispatcher = Some(recorder.clone());
-    runner.designated_counts.insert(MirFunctionId(2), 0);
     runner.push_frame(MirFunctionId(0), MirBlockId(0));
     runner
         .execute_eligibility_scope(MirEligibilityScopeOp::Enter, Span::default())
@@ -397,126 +396,8 @@ fn generator_retains_only_its_authored_scope_across_yield() {
         crate::cursor::GeneratorStep::Return
     ));
     assert_eq!(recorder.borrow().calls.len(), 2);
-    assert_eq!(runner.designated_counts[&MirFunctionId(2)], 1);
     assert!(
         !runner.eligibility_active(),
         "generator scope does not leak into resumer"
     );
-}
-
-#[test]
-fn designated_counts_track_local_and_dispatched_entries_with_or_without_trace() {
-    let types = TypeTable::new();
-    let unit = MirType::semantic(types.primitive(Primitive::Void));
-    let mut program = program(
-        &types,
-        vec![
-            call(2, vec![]),
-            call(2, vec![]),
-            call(4, vec![]),
-            marker(MirEligibilityScopeOp::Enter, unit),
-            call(3, seven()),
-            call(3, seven()),
-            marker(MirEligibilityScopeOp::Exit, unit),
-        ],
-    );
-    program.functions.push(function(2, vec![], unit));
-    program.functions.push(function(4, vec![], unit));
-    program.functions.push(function(5, vec![], unit));
-    let interner = Interner::new();
-    let mut context = MirValidationContext::new(&types);
-    context.interner = radix_mir::MirInterner::Borrowed(&interner);
-    let validated = ValidatedMir::new(program, context).expect("valid program");
-    for trace in [false, true] {
-        let hook: kernel_dispatch::ResidencyHook =
-            Rc::new(RefCell::new(GuardedDispatcher::default()));
-        let mut host = BufferHost::default();
-        let outcome = run_function_with_designated_counts(
-            &validated,
-            MirFunctionId(0),
-            &mut host,
-            &hook,
-            trace,
-            &[],
-            &[
-                MirFunctionId(0),
-                MirFunctionId(2),
-                MirFunctionId(3),
-                MirFunctionId(5),
-                MirFunctionId(2),
-            ],
-        )
-        .expect("setup");
-        assert!(outcome.result.is_ok(), "{:?}", outcome.result);
-        assert_eq!(
-            outcome.designated_counts.into_iter().collect::<Vec<_>>(),
-            vec![
-                (MirFunctionId(0), 1),
-                (MirFunctionId(2), 2),
-                (MirFunctionId(3), 2),
-                (MirFunctionId(5), 0)
-            ]
-        );
-        let mut host = BufferHost::default();
-        let outcome = run_function_with_designated_counts(
-            &validated,
-            MirFunctionId(0),
-            &mut host,
-            &hook,
-            trace,
-            &[],
-            &[],
-        )
-        .expect("setup");
-        assert!(outcome.result.is_ok());
-        assert!(outcome.designated_counts.is_empty());
-    }
-}
-
-#[test]
-fn designated_counts_survive_recorded_dispatch_failure() {
-    struct Failing;
-    impl KernelDispatcher for Failing {
-        fn claims_dispatch_for_call(&mut self, id: MirFunctionId, _: &[Value]) -> bool {
-            id == MirFunctionId(3)
-        }
-        fn dispatch(
-            &mut self,
-            _: MirFunctionId,
-            _: &mut [Value],
-            _: Span,
-        ) -> Result<Option<Value>, RunnerError> {
-            Err(RunnerError::internal(Span::default(), "dispatch failed"))
-        }
-    }
-    let types = TypeTable::new();
-    let unit = MirType::semantic(types.primitive(Primitive::Void));
-    let mut program = program(
-        &types,
-        vec![
-            call(2, vec![]),
-            marker(MirEligibilityScopeOp::Enter, unit),
-            call(3, seven()),
-        ],
-    );
-    program.functions.push(function(2, vec![], unit));
-    let interner = Interner::new();
-    let mut context = MirValidationContext::new(&types);
-    context.interner = radix_mir::MirInterner::Borrowed(&interner);
-    let validated = ValidatedMir::new(program, context).expect("valid program");
-    let hook: kernel_dispatch::ResidencyHook = Rc::new(RefCell::new(Failing));
-    let mut host = BufferHost::default();
-    let outcome = run_function_with_designated_counts(
-        &validated,
-        MirFunctionId(0),
-        &mut host,
-        &hook,
-        false,
-        &[],
-        &[MirFunctionId(2), MirFunctionId(3)],
-    )
-    .expect("setup");
-    assert!(outcome.result.is_err());
-    assert_eq!(outcome.designated_counts[&MirFunctionId(2)], 1);
-    assert_eq!(outcome.designated_counts[&MirFunctionId(3)], 1);
 }

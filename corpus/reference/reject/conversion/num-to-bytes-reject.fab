@@ -9,7 +9,7 @@ category = "conversion"
 canonical = false
 summary = "Rejected route: a bare number has no byte layout without a width and an endianness."
 syntax = "<number> ↦ list<b8> — rejected; write a sized n ↦ list<b8, [N]> via be|le"
-related = ["↦", "via", "list", "be", "le"]
+related = ["↦", "via", "list", "Be", "Le"]
 locale = "en"
 
 [case.expect]

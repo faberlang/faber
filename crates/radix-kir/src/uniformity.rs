@@ -697,7 +697,7 @@ mod tests {
             value: scratch_load("partials", lit(0)),
         }];
         let program = two_stage_program(vec![write_scratch()], read);
-        // Phase 1 never writes `partials`: its loads are uniform sources.
+        // Stage 1 never writes `partials`: its loads are uniform sources.
         assert_eq!(analyze_stage(&program, 1).var(x), Uniformity::Uniform);
         // The kernel on its own does not know about scratch, so it stays varying.
         let StageWork::Kernel(second) = &program.stages[1].work else {

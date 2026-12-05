@@ -103,8 +103,6 @@ fn colliding_module_identities_are_refused_with_both_files_named() {
             raw_source: String::new(),
             source: String::new(),
             body_byte_offset: 0,
-            has_program: false,
-            ir_sections: Vec::new(),
             frontmatter: None,
             locale_pack: None,
             locale_declared: false,

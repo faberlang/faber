@@ -1,11 +1,11 @@
 //! Fail-closed admission of decoded FMIR envelopes and device sections.
 //!
-//! The public table-driven entry point accepts an already deserialized
-//! section and caller-owned compatibility rows; it does not check a package
-//! envelope. Wire semantic validators, compatibility policy, and canonical
-//! hash construction live in the neighbouring `validate`, `requirements`,
-//! `distributed`, and `hash` modules. This module sequences them and
-//! cross-checks artifact parent identities.
+//! The codecs call the exact outer version/tag/toolchain gates, then the default-table
+//! device gate. The public table-driven entry point accepts an already deserialized
+//! section and caller-owned compatibility rows; it does not check the outer image.
+//! Wire semantic validators, compatibility policy, and canonical hash construction
+//! live in the neighbouring `validate`, `requirements`, `distributed`, and `hash`
+//! modules. This module sequences them and cross-checks artifact parent identities.
 //!
 //! Inputs are borrowed and unchanged. Success means these wire/integrity rules hold,
 //! not that CPU MIR is validated or a device/host is available. Optional sections are
@@ -31,11 +31,56 @@ use super::requirements::{
 };
 use super::wire::WireDeviceProgram;
 use super::{
-    FmirDeviceBackend, FmirDeviceSelection, MaterializationStage, WIRE_DEVICE_PROGRAM_VERSION,
-    WIRE_DISTRIBUTED_SECTION_VERSION, validate_wire_distributed_section, validate_wire_program,
-    validate_wire_session_section,
+    FmirDeviceBackend, FmirDeviceSelection, MaterializationStage, PACKAGE_MIR_ARTIFACT_VERSION,
+    WIRE_DEVICE_PROGRAM_VERSION, WIRE_DISTRIBUTED_SECTION_VERSION,
+    validate_wire_distributed_section, validate_wire_program, validate_wire_session_section,
 };
 use crate::schema::{ARTIFACT_ABI_VERSION, ARTIFACT_REFLECTION_VERSION};
+
+/// Require the current outer artifact version; return `VersionMismatch` otherwise.
+/// No older-layout compatibility path is selected.
+pub(crate) fn check_version(actual: u32) -> Result<(), crate::error::FmirImageError> {
+    if actual == PACKAGE_MIR_ARTIFACT_VERSION {
+        Ok(())
+    } else {
+        Err(crate::error::FmirImageError::VersionMismatch {
+            actual,
+            expected: PACKAGE_MIR_ARTIFACT_VERSION,
+        })
+    }
+}
+
+/// Require the image tag to equal the format chosen by the decoder.
+/// Comparison is exact; failure owns the found tag and returns `TargetMismatch`.
+pub(crate) fn check_target(
+    found: &str,
+    expected: &'static str,
+) -> Result<(), crate::error::FmirImageError> {
+    if found == expected {
+        Ok(())
+    } else {
+        Err(crate::error::FmirImageError::TargetMismatch {
+            found: found.to_owned(),
+            expected,
+        })
+    }
+}
+
+/// Require the recorded producer version to equal the caller's expected string.
+/// This compares strings, not semantic-version ranges; mismatch returns `ToolchainMismatch`.
+pub(crate) fn check_toolchain(
+    found: &str,
+    expected: &str,
+) -> Result<(), crate::error::FmirImageError> {
+    if found == expected {
+        Ok(())
+    } else {
+        Err(crate::error::FmirImageError::ToolchainMismatch {
+            found: found.to_owned(),
+            expected: expected.to_owned(),
+        })
+    }
+}
 
 /// Recompute every content/packet digest, then verify finalized-artifact parents.
 ///
@@ -548,9 +593,9 @@ fn check_kir_records(
 
 /// Use the default Metal/CUDA/AMD compatibility rows for device admission.
 ///
-/// Loaders call this wrapper after their own envelope gates. It delegates all
-/// checks and errors to `admit_device_section_with_compat`; it does not probe
-/// installed hardware or infer which backends the consumer has enabled.
+/// Both codecs call this wrapper after their outer gates. It delegates all checks
+/// and errors to `admit_device_section_with_compat`; it does not probe installed
+/// hardware or infer which backends the consumer has enabled.
 pub(crate) fn admit_device_section(
     device: &FmirDeviceSection,
 ) -> Result<(), crate::error::FmirImageError> {

@@ -376,7 +376,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 matches!(endian, EndianHint::Be),
                 span,
             )?;
-            return Ok(Value::Bytes(bytes.into()));
+            return Ok(Value::Octeti(bytes));
         }
         let Some(element) = self.octeti_tensor_element(*element_ty) else {
             return Err(RunnerError::internal(
@@ -440,7 +440,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 EndianHint::Be => bytes.extend_from_slice(&bits.to_be_bytes()[8 - width..]),
             }
         }
-        Ok(Value::Bytes(bytes.into()))
+        Ok(Value::Octeti(bytes))
     }
 
     /// Select a primitive decoding strategy; `None` excludes booleans and unsupported layouts.

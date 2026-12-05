@@ -143,7 +143,7 @@ pub fn host_interpreter_diagnostic(reason: &HostFallback) -> Diagnostic {
     let guidance = host_interpreter_guidance();
     refusal(Diagnostic::from_id_bridged_with_message(
         radix::module::diagnostics::DiagnosticId::EngineRefused,
-        format!("cannot run this program: {detail}; {guidance}"),
+        format!("refusing to run on the MIR interpreter: {detail}; {guidance}"),
     ))
     .with_arg("detail", detail)
 }

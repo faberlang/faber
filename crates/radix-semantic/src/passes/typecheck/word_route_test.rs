@@ -50,7 +50,7 @@ fn trapping_integer_division_by_word_records_the_route_fact() {
     ));
     assert!(matches!(
         fixture.result.types.get(*result_ty),
-        Type::SizedNumeric(Primitive::Int, NumericWidth::SignedBits(128))
+        Type::Primitive(Primitive::Int)
     ));
     assert_eq!(
         fixture.result.tensor_edge_policies.word_routes.get(id),

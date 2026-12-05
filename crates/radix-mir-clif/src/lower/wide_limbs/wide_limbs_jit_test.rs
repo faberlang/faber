@@ -1,12 +1,11 @@
 use radix_lexer::{Interner, Span};
 use radix_mir::{
-    MirBinOp, MirBlock, MirBlockId, MirCallee, MirConstant, MirConversion, MirConversionFlavor,
-    MirFunction, MirFunctionId, MirIntrinsic, MirLocal, MirLocalId, MirOperand, MirParam,
-    MirParamMode, MirPlace, MirPlaceBase, MirProgram, MirProjection, MirRuntimeCall, MirStatement,
-    MirStatementKind, MirTemp, MirTempId, MirTerminator, MirTerminatorKind, MirType, MirValue,
-    MirValueId, MirValueKind,
+    MirBinOp, MirBlock, MirBlockId, MirCallee, MirConstant, MirFunction, MirFunctionId, MirLocal,
+    MirLocalId, MirOperand, MirParam, MirParamMode, MirPlace, MirPlaceBase, MirProgram,
+    MirProjection, MirStatement, MirStatementKind, MirTemp, MirTempId, MirTerminator,
+    MirTerminatorKind, MirType, MirValue, MirValueId, MirValueKind,
 };
-use radix_types::{BitsWidth, NumericWidth, Primitive, TypeTable};
+use radix_types::{NumericWidth, Primitive, TypeTable};
 
 use crate::lower::ProgramInput;
 use crate::lower::jit::lower_program_jit_value;
@@ -3396,11 +3395,9 @@ fn wide_valor_struct_conversion_and_repeated_replacement_execute_without_boxing(
     assert_eq!(probe.in_place_record_overwrites, 1000);
 }
 
-// Per-thread `PARSE_STATUS`/`WIDE_HI` state for the site-less narrow-store stubs below.
-thread_local! {
-    static TEST_NARROW_STORE_HI: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
-    static TEST_NARROW_STORE_STATUS: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
-}
+/// Shared `PARSE_STATUS`/`WIDE_HI` state for the site-less narrow-store stubs below.
+static mut TEST_NARROW_STORE_HI: i64 = 0;
+static mut TEST_NARROW_STORE_STATUS: i32 = 0;
 
 unsafe extern "C" fn test_wide_limbs_to_narrow_store(
     arena: *const std::ffi::c_void,
@@ -3431,34 +3428,19 @@ unsafe extern "C" fn test_wide_limbs_to_narrow_store(
         policy,
     );
     let value = stored.unwrap_or(lo);
-    TEST_NARROW_STORE_HI.set((value >> 64) as i64);
-    TEST_NARROW_STORE_STATUS.set(i32::from(stored.is_none()));
+    unsafe {
+        TEST_NARROW_STORE_HI = (value >> 64) as i64;
+        TEST_NARROW_STORE_STATUS = i32::from(stored.is_none());
+    }
     value as i64
 }
 
 unsafe extern "C" fn test_wide_hi(_arena: *const std::ffi::c_void) -> i64 {
-    TEST_NARROW_STORE_HI.get()
+    unsafe { TEST_NARROW_STORE_HI }
 }
 
 unsafe extern "C" fn test_parse_status(_arena: *const std::ffi::c_void) -> i32 {
-    TEST_NARROW_STORE_STATUS.get()
-}
-
-#[test]
-fn narrow_store_stub_state_is_thread_local() {
-    let barrier = std::sync::Barrier::new(2);
-    std::thread::scope(|scope| {
-        for value in [1, 2] {
-            let barrier = &barrier;
-            scope.spawn(move || {
-                TEST_NARROW_STORE_HI.set(value);
-                TEST_NARROW_STORE_STATUS.set(value as i32);
-                barrier.wait();
-                assert_eq!(unsafe { test_wide_hi(std::ptr::null()) }, value);
-                assert_eq!(unsafe { test_parse_status(std::ptr::null()) }, value as i32);
-            });
-        }
-    });
+    unsafe { TEST_NARROW_STORE_STATUS }
 }
 
 unsafe extern "C" fn test_wide_from_i64(
@@ -3879,256 +3861,4 @@ fn node_free_wide_chain_assigns_store_through_the_runtime_narrow_store() {
     let status = unsafe { (jit.value_entry())(std::ptr::null(), cell.as_mut_ptr()) };
     assert_eq!(status, 0);
     assert_eq!(cell, [crate::abi::TAG_INT, 1]);
-}
-
-unsafe extern "C" fn test_wide_from_i128(
-    _arena: *const std::ffi::c_void,
-    out: *mut u8,
-    low: i64,
-    high: i64,
-    bits: i32,
-    signed: i32,
-    is_bits: i32,
-) {
-    let bits = u16::try_from(bits).expect("bits");
-    let value = i128::from(low.cast_unsigned()) | (i128::from(high.cast_unsigned()) << 64);
-    let limbs = handroll::wide_limbs::limbs_from_i128_buf(value, bits);
-    // SAFETY: Caller supplies a stack slot sized for `bits`.
-    unsafe { test_wide_write(out, bits, signed != 0, is_bits != 0, &limbs) };
-}
-
-/// A `b64` read as exact `u64`, promoted into a wide (128-bit) intermediate and narrowed back
-/// through the checked conversion: the executed image must hand back the whole value, including
-/// the upper half above `i64::MAX` that a signed carrier would lose.
-fn limb_promotion_program(types: &mut TypeTable, lhs: u64, rhs: u64, expected: u64) -> MirProgram {
-    let span = Span::default();
-    let bits64 = MirType::semantic(types.bits(BitsWidth::B64));
-    let u64_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U64));
-    let u128_ty =
-        MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(128)));
-    let bool_ty = MirType::semantic(types.primitive(Primitive::Bool));
-    let convert = |source_ty, target_ty| MirRuntimeCall {
-        intrinsic: MirIntrinsic::Convert(MirConversion {
-            store: None,
-            flavor: MirConversionFlavor::Runtime,
-            source_ty,
-            target_ty,
-            params: Vec::new(),
-            recovery: None,
-            recovery_block: None,
-            struct_defaults: Vec::new(),
-        }),
-        args: Vec::new(),
-        return_ty: target_ty,
-    };
-    let mut read = convert(bits64, u64_ty);
-    read.args = vec![MirOperand::Constant(MirConstant::UInt(lhs))];
-    let mut second_read = convert(bits64, u64_ty);
-    second_read.args = vec![MirOperand::Constant(MirConstant::UInt(rhs))];
-    let mut narrow = convert(u128_ty, u64_ty);
-    narrow.args = vec![MirOperand::Temp(MirTempId(2))];
-    let mut value_id = 0_u32;
-    let mut next_value = |kind, ty| {
-        let value = MirValue {
-            id: MirValueId(value_id),
-            ty,
-            span,
-            kind,
-        };
-        value_id += 1;
-        value
-    };
-    let temps = [
-        (MirTempId(0), u64_ty),
-        (MirTempId(1), u64_ty),
-        (MirTempId(2), u128_ty),
-        (MirTempId(3), u64_ty),
-        (MirTempId(4), bool_ty),
-    ]
-    .into_iter()
-    .map(|(id, ty)| MirTemp { id, ty, span })
-    .collect();
-    MirProgram {
-        functions: vec![MirFunction {
-            id: MirFunctionId(0),
-            source: None,
-            name: None,
-            params: Vec::new(),
-            locals: Vec::new(),
-            temps,
-            blocks: vec![MirBlock {
-                id: MirBlockId(0),
-                statements: vec![
-                    MirStatement {
-                        kind: MirStatementKind::RuntimeCall {
-                            destination: Some(MirPlace::temp(MirTempId(0))),
-                            call: read,
-                        },
-                        span,
-                    },
-                    MirStatement {
-                        kind: MirStatementKind::RuntimeCall {
-                            destination: Some(MirPlace::temp(MirTempId(1))),
-                            call: second_read,
-                        },
-                        span,
-                    },
-                    MirStatement {
-                        kind: MirStatementKind::Assign {
-                            place: MirPlace::temp(MirTempId(2)),
-                            value: next_value(
-                                MirValueKind::Binary {
-                                    op: MirBinOp::Add,
-                                    lhs: MirOperand::Temp(MirTempId(0)),
-                                    rhs: MirOperand::Temp(MirTempId(1)),
-                                },
-                                u128_ty,
-                            ),
-                        },
-                        span,
-                    },
-                    MirStatement {
-                        kind: MirStatementKind::RuntimeCall {
-                            destination: Some(MirPlace::temp(MirTempId(3))),
-                            call: narrow,
-                        },
-                        span,
-                    },
-                    MirStatement {
-                        kind: MirStatementKind::Assign {
-                            place: MirPlace::temp(MirTempId(4)),
-                            value: next_value(
-                                MirValueKind::Binary {
-                                    op: MirBinOp::Eq,
-                                    lhs: MirOperand::Temp(MirTempId(3)),
-                                    rhs: MirOperand::Constant(MirConstant::UInt(expected)),
-                                },
-                                bool_ty,
-                            ),
-                        },
-                        span,
-                    },
-                ],
-                terminator: MirTerminator {
-                    kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(4)))),
-                    span,
-                },
-                span,
-            }],
-            return_ty: bool_ty,
-            error_ty: None,
-            is_async: false,
-            is_generator: false,
-            shader_stage: None,
-            span,
-        }],
-    }
-}
-
-/// Execute one promotion image, handing an uncaught checked-narrowing failure to `trap`.
-fn run_limb_promotion_image(
-    program: &MirProgram,
-    types: &TypeTable,
-    interner: &Interner,
-    trap: *const u8,
-) -> [i64; 2] {
-    let structs = crate::StructMeta::default();
-    let runtime_syms = [
-        (
-            crate::abi::SET_DISPLAY_TOKENS.name,
-            bare_int_set_tokens as *const u8,
-        ),
-        (
-            crate::abi::CALL_ENTER.name,
-            call_boundary_value as *const u8,
-        ),
-        (
-            crate::abi::CALL_LEAVE.name,
-            call_boundary_value as *const u8,
-        ),
-        (crate::abi::TRAP.name, trap),
-        (crate::abi::TRAP_CONVERSION.name, trap),
-        (crate::abi::TRAP_CONVERSION_FAULT.name, trap),
-        (
-            crate::abi::WIDE_LIMBS_FROM_I128.name,
-            test_wide_from_i128 as *const u8,
-        ),
-        (
-            crate::abi::WIDE_LIMBS_COPY.name,
-            test_wide_copy as *const u8,
-        ),
-        (
-            crate::abi::WIDE_LIMBS_BINOP.name,
-            test_wide_binop as *const u8,
-        ),
-        (
-            crate::abi::WIDE_LIMBS_TO_NARROW_STORE.name,
-            test_wide_limbs_to_narrow_store as *const u8,
-        ),
-        (crate::abi::WIDE_HI.name, test_wide_hi as *const u8),
-        (
-            crate::abi::PARSE_STATUS.name,
-            test_parse_status as *const u8,
-        ),
-    ];
-    let input = ProgramInput {
-        structs: &structs,
-        program,
-        types,
-        interner,
-        entry: Some(MirFunctionId(0)),
-        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
-        cli_help: None,
-        device: None,
-    };
-    let jit = lower_program_jit_value(&input, &runtime_syms)
-        .expect("promoted wide arithmetic and checked narrowing lower");
-    let mut cell = [0_i64; 2];
-    // SAFETY: the token callback ignores the arena and `cell` holds the two shim words.
-    let status = unsafe { (jit.value_entry())(std::ptr::null(), cell.as_mut_ptr()) };
-    assert_eq!(status, 0);
-    cell
-}
-
-#[test]
-fn limb_promotion_keeps_checked_narrowed_values_above_i64_max() {
-    let interner = Interner::new();
-    for (lhs, rhs, expected) in [
-        (u64::MAX, 0, u64::MAX),
-        (0x8000_0000_0000_0000, 0x7fff_ffff_ffff_ffff, u64::MAX),
-        (0x8000_0000_0000_0001, 0x7fff_ffff_ffff_fffe, u64::MAX),
-        (0, 0x8000_0000_0000_0000, 0x8000_0000_0000_0000),
-    ] {
-        let mut types = TypeTable::new();
-        let program = limb_promotion_program(&mut types, lhs, rhs, expected);
-        let cell = run_limb_promotion_image(&program, &types, &interner, trap_value as *const u8);
-        assert_eq!(cell, [crate::abi::TAG_BOOL, 1], "{lhs} + {rhs}");
-    }
-}
-
-#[test]
-fn limb_promotion_checked_narrowing_refuses_a_result_above_u64() {
-    const CHILD: &str = "RADIX_TEST_LIMB_PROMOTION_OVERFLOW";
-    if std::env::var_os(CHILD).is_some() {
-        let mut types = TypeTable::new();
-        let interner = Interner::new();
-        let program = limb_promotion_program(&mut types, u64::MAX, 1, u64::MAX);
-        run_limb_promotion_image(
-            &program,
-            &types,
-            &interner,
-            narrow_overflow_trap as *const u8,
-        );
-        panic!("out-of-range widened result returned");
-    }
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "lower::wide_limbs::wide_limbs_jit_test::limb_promotion_checked_narrowing_refuses_a_result_above_u64", "--nocapture"])
-        .env(CHILD, "1")
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(86), "{output:?}");
-    assert_eq!(
-        String::from_utf8(output.stderr).unwrap().trim(),
-        "integer overflow"
-    );
 }

@@ -365,9 +365,9 @@ Package & Execution:
   check      Run semantic analysis on a file or package
   build      Compile a file or package and write output to disk
   run        Run Faber source (single file, package, or archive)
-  shell      Run Faber scripts and inline snippets (`fsh`, `fsh -c`, `fsh -e`)
+  shell      Run Faber scripts and inline snippets (`fsh` entry point)
   test       Run test cases on the Cranelift JIT (no Cargo / rustc on the package)
-  repl       Interactive runner REPL (source builds with feature `interpreter` only)
+  repl       Interactive runner REPL (requires `--device interpreter`)
 
 Source & Reference:
   format     Format Faber source (HIR re-emit at the source's own locale)
@@ -418,9 +418,7 @@ pub struct Cli {
     pub eval_source: Option<String>,
 
     /// Device for command-string evaluation. Command strings run only on the MIR interpreter,
-    /// so `interpreter` is required; anything else is refused (`ENGINE001`). Only a source
-    /// build with cargo feature `interpreter` compiles that runner in: official release
-    /// binaries omit it, and `fsh -c` / `fsh -e` run snippets on the Cranelift JIT instead.
+    /// so `interpreter` is required; anything else is refused (`ENGINE001`).
     #[arg(long, value_enum, value_name = "DEVICE", requires = "eval_source")]
     pub device: Option<DeviceChoice>,
 
@@ -498,14 +496,7 @@ pub enum Command {
     /// Execute prepared device entries as a worker using an explicit membership configuration
     Worker(WorkerArgs),
 
-    /// Interactive runner REPL (accumulating cells, re-lowers each line)
-    #[command(
-        long_about = "Interactive runner REPL (accumulating cells, re-lowers each line).\n\n\
-Runs only on the MIR interpreter, which a source build compiles in with cargo\n\
-feature `interpreter`; official release binaries omit that runner and refuse the\n\
-command (exit 69, `ENGINE001`). On a release binary, `fsh -c` / `fsh -e` run\n\
-snippets on the Cranelift JIT."
-    )]
+    /// Interactive runner REPL (accumulating cells, re-lowers each line); requires `--device interpreter`
     Repl(ReplArgs),
 
     /// Run test cases on the Cranelift JIT (no Cargo / rustc on the package)
@@ -668,14 +659,8 @@ pub(crate) fn build_installs_embedded_library_fallback(args: &BuildArgs) -> bool
 #[cfg(test)]
 fn build_runs_a_single_file_lane(args: &BuildArgs) -> bool {
     let path = std::path::Path::new(&args.input);
-    let target = match args.target.as_deref() {
-        Some(target) => {
-            use clap::ValueEnum;
-            let Ok(target) = FaberCliTarget::from_str(target, true) else {
-                return true;
-            };
-            target.to_radix()
-        }
+    let target = match args.target {
+        Some(target) => target.to_radix(),
         None => faber_cli::package::manifest_declared_build_target(path)
             .ok()
             .flatten()
@@ -756,8 +741,7 @@ pub struct DoctorArgs {
 /// Arguments for `faber doc`.
 #[derive(clap::Args, Debug)]
 pub struct DocArgs {
-    /// A `.fab` file, a package directory / `faber.toml`, or a `norma:<module>` specifier
-    /// (default: current directory)
+    /// A `.fab` file, or a package directory / `faber.toml` (default: current directory)
     #[arg(default_value = ".", value_name = "PATH")]
     pub input: PathBuf,
 
@@ -928,8 +912,8 @@ pub struct BuildArgs {
 
     /// Output target; `None` uses the manifest's target when declared, otherwise `clif` (a native executable, no Rust toolchain).
     /// This selection does not establish backend availability.
-    #[arg(short = 't', long = "target")]
-    pub target: Option<String>,
+    #[arg(short = 't', long = "target", value_enum)]
+    pub target: Option<FaberCliTarget>,
 
     /// Output directory for build artifacts; when supplied for a package Rust build, the final
     /// artifact is copied here while generated sources remain with the package. A package `clif`
@@ -1282,7 +1266,7 @@ pub struct InputArgs {
 /// Source or analyzed-artifact input grammar for `faber debug hir`.
 #[derive(clap::Args, Debug)]
 pub struct HirInputArgs {
-    /// Load analyzed HIR from an IR-only `.fab` document with `+++ sexp hir`.
+    /// Load an analyzed `.fhir` unit instead of lowering source input.
     /// `None` selects source inspection.
     #[arg(long, value_name = "FILE")]
     pub load: Option<PathBuf>,
@@ -1468,14 +1452,6 @@ pub struct CheckArgs {
     )]
     pub partitions: Option<u32>,
 
-    /// Independently verify a dual `.fab` file's cached `+++ sexp hir` section
-    /// against fresh source analysis and exact canonical serialization (read-only).
-    #[arg(
-        long = "verify-hir",
-        conflicts_with_all = ["air", "lower", "check_device", "target", "permissive"]
-    )]
-    pub verify_hir: bool,
-
     /// Package vs single-file routing override; neither flag keeps automatic detection.
     #[command(flatten)]
     pub routing: PackageRoutingArgs,
@@ -1571,14 +1547,12 @@ pub struct ExplainArgs {
     pub term: Option<String>,
 }
 
-/// Arguments for `faber repl`; execution requires a source build with cargo feature
-/// `interpreter`. Official release binaries omit that runner and refuse the command.
+/// Arguments for `faber repl`; execution requires the runner feature.
 /// The handler accumulates source cells and re-lowers them for evaluation after each input line.
 #[derive(clap::Args, Debug)]
 pub struct ReplArgs {
     /// Device for the REPL. The REPL runs only on the MIR interpreter, so `interpreter` is
-    /// required; anything else is refused (`ENGINE001`). The runner exists only in a source
-    /// build with cargo feature `interpreter`; use `fsh -c` for snippets on a release binary.
+    /// required; anything else is refused (`ENGINE001`).
     #[arg(long, value_enum, value_name = "DEVICE")]
     pub device: Option<DeviceChoice>,
 

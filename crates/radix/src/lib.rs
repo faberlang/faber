@@ -221,19 +221,9 @@ pub mod services {
         hir_inspection_json, lex_inspection_for_source, lex_inspection_for_source_with_config,
         lookup_migration, migrate_source, migrations_for_edition, normalize_locale002_notes,
         output_code, parse_inspection_for_source, parse_inspection_for_source_with_config,
-        registered_migrations, single_unit_fhir_retired, source_declares_locale, splice_text_edits,
-        target_capabilities, target_capabilities_for_surface, target_extension, target_leaves,
-        target_leaves_label, target_name,
-    };
-    /// Portable S-expression HIR document emission, cache refresh, verification,
-    /// and debug payload services from [`radix_module::services`], available
-    /// with `hir-fhir`.
-    #[cfg(feature = "hir-fhir")]
-    pub use radix_module::services::{
-        PortableHirOutput, PortableHirVerifyFailure, debug_portable_hir_payload,
-        emit_portable_hir_document, emit_portable_hir_document_with_host_float_widen,
-        encode_package_portable_hir_document, refresh_portable_hir_cache,
-        verify_portable_hir_cache,
+        registered_migrations, source_declares_locale, splice_text_edits, target_capabilities,
+        target_capabilities_for_surface, target_extension, target_leaves, target_leaves_label,
+        target_name,
     };
     /// Analyzed-source MIR inspection and output reflection serialization from
     /// [`radix_module::services`], available with `mir-core`. MIR inspection returns text or
@@ -241,8 +231,7 @@ pub mod services {
     /// has no reflection data and an error if serialization fails. Neither executes the program.
     #[cfg(feature = "mir-core")]
     pub use radix_module::services::{
-        mir_output_for_source, mir_output_for_source_with_config,
-        mir_output_for_source_with_options, output_reflection_json,
+        mir_output_for_source, mir_output_for_source_with_config, output_reflection_json,
     };
 }
 
@@ -276,4 +265,3 @@ pub use radix_kir as kir;
 
 #[cfg(all(test, any(feature = "mir-clif", feature = "mir-fmir")))]
 mod package_mir_facade_test;
-

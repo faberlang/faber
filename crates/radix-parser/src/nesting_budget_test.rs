@@ -90,27 +90,6 @@ fn nested_array_pattern(depth: usize) -> String {
     format!("sit {}target{} ← 0", "[".repeat(depth), "]".repeat(depth))
 }
 
-/// Nested map heads: every source is itself a `mapa ex …`, so the source
-/// grammar re-enters the map parser through the primary atom rather than the
-/// budgeted expression entry. Each map closes with its own body block.
-fn nested_map_heads(depth: usize) -> String {
-    format!(
-        "sit _ value ← {}a{}",
-        "mapa ex ".repeat(depth),
-        " sit x { redde x }".repeat(depth)
-    )
-}
-
-/// The same chain with every nested head in the second source slot, after the
-/// lockstep `et` separator, so the rejection covers both source call sites.
-fn nested_map_heads_via_et(depth: usize) -> String {
-    format!(
-        "sit _ value ← {}a{}",
-        "mapa ex a et ".repeat(depth),
-        " sit x { redde x }".repeat(depth)
-    )
-}
-
 fn flat_fold_chain(operators: usize) -> String {
     format!("sit _ value ← 1{}", " + 1".repeat(operators))
 }
@@ -331,39 +310,6 @@ fn array_binding_pattern_nesting_past_the_budget_reports_a_nesting_diagnostic() 
     assert_recursion_fails_closed("nested_array_pattern", nested_array_pattern);
 }
 
-/// A map source re-enters the map parser through the primary atom, so a chain
-/// of `mapa ex mapa ex …` heads must charge the same depth budget and report
-/// the nesting diagnostic instead of exhausting the stack.
-///
-/// Each map level costs far more stack than a paren level, so the rejection
-/// runs on [`PRODUCTION_STACK_BYTES`] like the block rejection pins.
-#[test]
-fn nested_map_heads_past_the_budget_report_a_nesting_diagnostic() {
-    on_production_stack(|| {
-        for (name, build) in [
-            ("first_source", nested_map_heads as fn(usize) -> String),
-            ("second_source", nested_map_heads_via_et),
-        ] {
-            let source = build(OVER_BUDGET_DEPTH);
-            assert_parse_error_matches_la(
-                &source,
-                ParseExpectation::Id(radix_diagnostics::DiagnosticId::ParseNestingTooDeep030),
-            );
-            assert_parse_error_matches_la(
-                &source,
-                ParseExpectation::Kind(ParseErrorKind::ExpressionInvalid),
-            );
-            let result = parse_program_la(&build(OVER_BUDGET_DEPTH * 8));
-            assert_eq!(
-                result.errors.len(),
-                1,
-                "{name}: a spent budget must report exactly once, got {:?}",
-                result.errors
-            );
-        }
-    });
-}
-
 /// The count budget, not the depth counter, must reject an iteratively folded
 /// chain: `1 + 1 + …` costs no parser recursion, so a flat source can build a
 /// tree far deeper than the grammar nests.
@@ -449,8 +395,6 @@ fn nesting_and_folding_within_the_budgets_parse_clean() {
     let _ = parse_ok_la(&unary_prefix_chain(MAX_PARSE_DEPTH as usize / 4));
     let _ = parse_ok_la(&nested_json_arrays(MAX_PARSE_DEPTH as usize / 4));
     let _ = parse_ok_la(&nested_array_pattern(MAX_PARSE_DEPTH as usize / 4));
-    let _ = parse_ok_la(&nested_map_heads(MAX_PARSE_DEPTH as usize / 4));
-    let _ = parse_ok_la(&nested_map_heads_via_et(MAX_PARSE_DEPTH as usize / 4));
     let _ = parse_ok_la(&flat_fold_chain(MAX_PARSE_OPERATORS / 4));
 }
 

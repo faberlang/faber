@@ -3,8 +3,7 @@
 use crate::abi;
 use crate::lower::{
     Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirCollectionOp, MirOperand, MirPlace,
-    MirType, Rep, Type, TypeId, Value, convert, packed_tensor_kind_code, rep_of, resolve,
-    trap_text, types,
+    MirType, Rep, Type, TypeId, Value, convert, rep_of, resolve, trap_text, types,
 };
 
 impl FunctionLower<'_, '_> {
@@ -219,12 +218,6 @@ impl FunctionLower<'_, '_> {
             .call_runtime(&abi::INTERVAL_MATERIALIZE, &[handle])?
             .ok_or_else(|| Decline::new("interval materialize list result"))?;
         let extents = self.tensor_extents(ty, None, "interval materialize tensor")?;
-        if packed_tensor_kind_code(self.state.input.types, element).is_some() {
-            return Err(crate::lower::decline_not_yet!(
-                "element",
-                "interval materialize tensor element"
-            ));
-        }
         let kind = self.flat_kind(element, "interval materialize tensor")?;
         let kind = self.builder.ins().iconst(types::I64, kind);
         let zero_tag = self.builder.ins().iconst(types::I32, 0);

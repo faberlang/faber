@@ -41,7 +41,7 @@ fn run_serve() → void {
     fs.write_file(port_path(), port ↦ string)
     mut bool running ← true
 
-    for ∞ while running {
+    for ∞ until not running {
         let server.Incoming incoming ← listener.accept()
         let string path ← incoming.req.path
 

@@ -103,24 +103,13 @@ Common flows:
     faber explain ≡
     faber explain --json fn
 
-  Run single files, packages, or archives:
+  Run single files, packages, archives, or interpreter REPL:
     faber run corpus/reference/keyword/incipit/salve-munde.fab
     faber run path/to/pkg           # package directory or faber.toml
-    faber run --device interpreter app.zip  # source archive (source builds only, see below)
+    faber run --device interpreter app.zip  # source archive (requires interpreter-enabled build)
     faber run corpus/reference/existing-home/argumenta/argumenta-raw.fab -- alpha beta
-
-  Snippet runner on the Cranelift JIT (official release binaries):
-    fsh -c 'print "hi"'            # statements wrapped in the locale entry block
-    fsh -e 'main { print 42 }'      # complete program, run verbatim
-
-  Interpreter one-liners and REPL (source builds only):
     faber --device interpreter -c 'main { print 1 }'
     faber repl --device interpreter
-
-    `--device interpreter`, `-c` and `faber repl` need a source build with cargo
-    feature `interpreter`. Official release binaries omit that runner: these
-    commands stop with "this faber build has no interpreter" (exit 69,
-    `ENGINE001`). Use `fsh -c` / `fsh -e` above for snippets on a release binary.
 
   Format and convert complete Faber source units:
     faber format path/to/file.fab           # report drift, writes nothing; exit 1
@@ -152,7 +141,7 @@ Output contract:
   - `run` / `test`: program or test output on stdout (`test --json` for JSON); forwards exit status
   - `init`: manifest path on stdout
   - `explain`: human text on stdout; `--json` for one term or `--list`
-  - `debug lex|parse|cli-ir`: JSON on stdout; `debug hir|mir`: canonical S-expression IR
+  - `debug lex|parse|hir|cli-ir`: JSON on stdout; `debug mir`: deterministic MIR text
   - `targets`: capability rows on stdout
   - `doctor`: resolved library home and per-library availability as key=value on stdout
   - `library check`: selected home/root as key=value on stdout; diagnostics on stderr

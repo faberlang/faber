@@ -72,7 +72,6 @@ intrinsic_ids! {
     At => "apud",
     Argmax => "argmaxima",
     Argmin => "argminima",
-    Argsort => "argsort",
     Ascii => "ascii",
     Asin => "asin",
     Asinh => "asinh",
@@ -146,7 +145,6 @@ intrinsic_ids! {
     StartsWith => "initium",
     Intersect => "inter",
     Intersection => "intersectio",
-    Join => "conglutina",
     Find => "inventa",
     TextFind => "reperi",
     Text => "inventum",
@@ -199,7 +197,6 @@ intrinsic_ids! {
     Power => "power",
     Take => "prima",
     First => "primus",
-    TopK => "topk",
     Start => "principium",
     Any => "quilibet",
     Rank => "rank",
@@ -410,11 +407,6 @@ pub enum IntrinsicReturnKind {
     /// For tensor/sparse `magnitudines`, the checker instead produces numeric extents and
     /// bounds the list by rank when rank is statically known.
     ArrayInner,
-    /// A list of bare `numerus` indices, as for a stable argsort permutation.
-    ArrayInt,
-    /// The `iuncta<lista<T>, lista<numerus>>` pair carrying a stable top-k selection's
-    /// values and source indices.
-    TopKPair,
     /// A list of map keys; iteration order is not specified by this result recipe.
     ArrayKey,
     /// A list of map values; iteration order is not specified by this result recipe.
@@ -491,10 +483,6 @@ pub enum IntrinsicMirKind {
     /// Append each source element in order, in place, through a dedicated loop expansion.
     /// There is no callback and no single collection operation for the whole join.
     ListExtend,
-    /// Checked in-place insertion, expanded to MIR control flow.
-    ListInsert,
-    /// Checked in-place exchange, expanded to MIR control flow.
-    ListSwap,
     /// A checked, source-bound byte slice view, requiring specialized lowering.
     ByteSliceView,
     /// A checked, source-bound contiguous tensor window; requires specialized lowering.
@@ -731,15 +719,6 @@ impl MethodIntrinsic {
     #[must_use]
     pub fn generic_arity(&self) -> usize {
         self.generic.len()
-    }
-
-    /// Canonical identity of this row's method name, for target-side dispatch.
-    ///
-    /// Every catalog row has an identity (`canonical_method_ids_cover_catalog_and_round_trip`),
-    /// so a `None` here means the caller built a row outside the catalog.
-    #[must_use]
-    pub fn id(&self) -> Option<IntrinsicId> {
-        IntrinsicId::from_canonical_key(self.faber_name)
     }
 
     /// Whether the canonical name is a first/last read or removal.
@@ -994,13 +973,6 @@ const LIST_BISECT_DIRECTION_GENERIC: &[CatalogGenericParam] = &[CatalogGenericPa
     LIST_BISECT_DIRECTION_WORDS[0],
     LIST_BISECT_DIRECTION_WORDS,
 )];
-/// Top-k defaults to descending; argsort defaults to ascending. Both share the
-/// sort direction vocabulary.
-const LIST_TOPK_DIRECTION_GENERIC: &[CatalogGenericParam] = &[CatalogGenericParam::via_words(
-    "direction",
-    LIST_SORT_DIRECTION_WORDS[1],
-    LIST_SORT_DIRECTION_WORDS,
-)];
 
 /// The cached decode form shares the uncached recipe except for its two runtime
 /// position arguments. Its dedicated checker refuses it until cache execution lands.
@@ -1039,19 +1011,6 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Atomic, "load", 0, &[], Inner, atomic Load),
     intrinsic!(Atomic, "store", 1, &[IntrinsicParamKind::AtomicElement], Void, atomic Store),
     // lista
-    // A stable argsort permutation; the optional direction defaults to ascending.
-    MethodIntrinsic {
-        generic: LIST_SORT_DIRECTION_GENERIC,
-        valid_via_words: LIST_SORT_DIRECTION_WORDS,
-        ..intrinsic!(List, "argsort", 0, &[], ArrayInt, collection Argsort)
-    },
-    // Stable top-k selection; the optional direction defaults to descending, and
-    // the dynamic count is checked at run time.
-    MethodIntrinsic {
-        generic: LIST_TOPK_DIRECTION_GENERIC,
-        valid_via_words: LIST_SORT_DIRECTION_WORDS,
-        ..intrinsic!(List, "topk", 1, &[IntrinsicParamKind::IntIndex], TopKPair, collection TopK)
-    },
     intrinsic!(List, "accipe", 1, &[IntrinsicParamKind::IntIndex], OptionInner, collection Index),
     intrinsic!(List, "addita", 1, &[IntrinsicParamKind::Inner], ArrayInner, collection AppendImmutable),
     intrinsic!(List, "appende", 1, &[IntrinsicParamKind::Inner], Void, collection Append),
@@ -1084,7 +1043,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(List, "continet", 1, &[IntrinsicParamKind::Inner], Bool, collection Contains),
     // Checked in-place element exchange: both indices are strict bounds
     // (`0 ≤ i, j < longitudo`), reported on the error channel with the list
-    // unchanged.
+    // unchanged. Registration and typing precede the backend units.
     MethodIntrinsic {
         failable: true,
         ..intrinsic!(
@@ -1093,7 +1052,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
             2,
             &[IntrinsicParamKind::IntIndex, IntrinsicParamKind::IntIndex],
             Void,
-            ListSwap
+            CodegenOnly
         )
     },
     intrinsic!(
@@ -1136,21 +1095,16 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     // receiver to an unbounded list/byte buffer; source lists can be bounded.
     intrinsic!(
         List,
-        IntrinsicId::Extend.canonical_key(),
+        "extende",
         1,
         &[IntrinsicParamKind::ElementArray],
         Void,
         ListExtend
     ),
-    // Linear join of a text list with a separator: the separator is an ordinary
-    // text argument, and the result is one text built in a single pass over the
-    // receiver, not a left fold of pair concatenations. The receiver element type
-    // is constrained to `textus` by the checker, which a recipe cannot express.
-    intrinsic!(List, IntrinsicId::Join.canonical_key(), 1, &[IntrinsicParamKind::String], String, collection Join),
     intrinsic!(List, "inversa", 0, &[], ArrayInner, collection Reverse),
     // Checked in-place insertion at an index: the bounds are inclusive
     // (`0 ≤ i ≤ longitudo`), and the value evaluates once before the bounds
-    // check.
+    // check. Registration and typing precede the backend units.
     MethodIntrinsic {
         failable: true,
         ..intrinsic!(
@@ -1159,7 +1113,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
             2,
             &[IntrinsicParamKind::IntIndex, IntrinsicParamKind::Inner],
             Void,
-            ListInsert
+            CodegenOnly
         )
     },
     intrinsic!(List, "inverte", 0, &[], Void, collection ReverseInPlace),
@@ -2024,19 +1978,6 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         &[IntrinsicParamKind::TensorPeer],
         NumericInner,
         collection TensorCruxEntropia
-    ),
-    // This arity is typechecked as the integer-ID overload. It remains
-    // refused until the distinct fused operation is connected end to end.
-    intrinsic!(
-        Tensor,
-        "cross_entropy",
-        2,
-        &[
-            IntrinsicParamKind::TensorPeer,
-            IntrinsicParamKind::TensorPeer
-        ],
-        NumericInner,
-        CodegenOnly
     ),
     MethodIntrinsic {
         receiver: IntrinsicReceiver::Tensor,

@@ -38,14 +38,6 @@ use radix_hir::{
 /// taken from the function flags. The result is unordered, may include unproven or bodyless
 /// functions, and always includes the roots themselves.
 pub fn demanded(hir: &HirModule, device_roots: &FxHashSet<DefId>) -> FxHashSet<DefId> {
-    demanded_with_imports(hir, device_roots).0
-}
-
-/// Return device demand and active imported calls (binding and optional namespace member).
-pub fn demanded_with_imports(
-    hir: &HirModule,
-    device_roots: &FxHashSet<DefId>,
-) -> (FxHashSet<DefId>, Vec<(DefId, Option<radix_lexer::Symbol>)>) {
     let functions: FxHashMap<DefId, &HirFunction> = hir
         .items
         .iter()
@@ -56,7 +48,6 @@ pub fn demanded_with_imports(
         .collect();
     let mut demanded = FxHashSet::default();
     let mut pending: Vec<(DefId, bool)> = Vec::new();
-    let mut imports = Vec::new();
     // A device body runs on the device whatever its host caller does, so its callees inherit
     // device execution rather than the enclosing host scope's activity.
     for (id, function) in &functions {
@@ -65,18 +56,15 @@ pub fn demanded_with_imports(
         }
         demanded.insert(*id);
         if let Some(body) = &function.body {
-            scan_calls(body, true, &mut pending, &mut imports);
+            pending.extend(direct_calls(body, true));
         }
     }
     if let Some(entry) = &hir.entry {
-        scan_calls(entry, false, &mut pending, &mut imports);
+        pending.extend(direct_calls(entry, false));
     }
     let mut visited: FxHashSet<(DefId, bool)> = FxHashSet::default();
     while let Some((id, inherited)) = pending.pop() {
         let Some(function) = functions.get(&id) else {
-            if inherited {
-                imports.push((id, None));
-            }
             continue;
         };
         // Reaching a kernel from host code is a launch, not a call this scan follows.
@@ -93,22 +81,17 @@ pub fn demanded_with_imports(
             demanded.insert(id);
         }
         if let Some(body) = &function.body {
-            scan_calls(body, active, &mut pending, &mut imports);
+            pending.extend(direct_calls(body, active));
         }
     }
-    (demanded, imports)
+    demanded
 }
 
-fn scan_calls(
-    body: &HirBlock,
-    active: bool,
-    calls: &mut Vec<(DefId, bool)>,
-    imports: &mut Vec<(DefId, Option<radix_lexer::Symbol>)>,
-) {
+/// Direct path calls in `body` paired with the activity they inherit at that syntax position.
+fn direct_calls(body: &HirBlock, active: bool) -> Vec<(DefId, bool)> {
     let mut scan = CallScan::new(active);
     scan.visit_block(body);
-    calls.extend(scan.calls);
-    imports.extend(scan.imports);
+    scan.calls
 }
 
 /// Per-body syntax walk carrying eligible-scope activity and locally recognized closure bodies.
@@ -117,7 +100,6 @@ struct CallScan {
     active: bool,
     /// Direct path calls paired with their activity; duplicates are harmless to the outer worklist.
     calls: Vec<(DefId, bool)>,
-    imports: Vec<(DefId, Option<radix_lexer::Symbol>)>,
     /// Closure bodies introduced by local initializers, including simple path aliases only.
     closures: FxHashMap<DefId, Box<HirExpression>>,
     /// Closure aliases already expanded in each activity state, bounding repeated/self expansion.
@@ -130,7 +112,6 @@ impl CallScan {
         Self {
             active,
             calls: Vec::new(),
-            imports: Vec::new(),
             closures: FxHashMap::default(),
             visited_closures: FxHashSet::default(),
         }
@@ -218,12 +199,6 @@ impl HirVisitor for CallScan {
                 if let HirExpressionKind::Path(id) = callee.kind {
                     self.calls.push((id, self.active));
                 }
-                if self.active
-                    && let HirExpressionKind::Field(receiver, member) = &callee.kind
-                    && let HirExpressionKind::Path(id) = receiver.kind
-                {
-                    self.imports.push((id, Some(*member)));
-                }
                 // Invoking a closure-valued callee or passing one to a
                 // callback position can execute the body; merely creating
                 // the same closure elsewhere cannot.
@@ -233,12 +208,7 @@ impl HirVisitor for CallScan {
                 }
                 walk_expr(self, expr);
             }
-            HirExpressionKind::MethodCall(receiver, member, _, args, _) => {
-                if self.active
-                    && let HirExpressionKind::Path(id) = receiver.kind
-                {
-                    self.imports.push((id, Some(*member)));
-                }
+            HirExpressionKind::MethodCall(receiver, _, _, args, _) => {
                 // A closure-valued receiver and closure arguments are both
                 // callback positions. Normal receiver/argument expressions
                 // are still visited by the standard HIR walk below.

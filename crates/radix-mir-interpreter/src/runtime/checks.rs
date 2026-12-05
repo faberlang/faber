@@ -123,9 +123,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         }
     }
 
-    /// Cast Int to Float, a nonnegative Int to the unsigned carrier, or Bool to Int; unsupported
-    /// pairs fail. A negative Int is out of range for the unsigned carrier, matching the codegen
-    /// conversion trap.
+    /// Cast Int to Float or Bool to Int; unsupported pairs fail.
     pub(super) fn eval_cast(
         &self,
         value: Value,
@@ -142,17 +140,6 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                 Value::Bool(v),
                 Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _),
             ) => Ok(Value::Int(i64::from(v))),
-            (Value::Int(v), Type::Primitive(Primitive::Unsigned)) => {
-                u64::try_from(v).map(Value::UInt).map_err(|_| {
-                    let numerus = Primitive::Int.canonical_name();
-                    RunnerError::conversion(
-                        span,
-                        radix_runtime_contract::trap::text::conversion_out_of_range(
-                            numerus, numerus,
-                        ),
-                    )
-                })
-            }
             (other, target) => Err(RunnerError::internal(
                 span,
                 format!("unsupported cast from {other:?} to {target:?}"),
@@ -232,7 +219,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                     )
                     | (Value::Char(_), Type::Primitive(Primitive::Char))
                     | (
-                        Value::Bytes(_),
+                        Value::Octeti(_),
                         Type::Primitive(Primitive::Bytes)
                             | Type::Array(_)
                             | Type::BoundedBytes { .. }
@@ -245,7 +232,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                     | (Value::Ledger(_), Type::Ledger(_, _))
                     | (Value::Set(_), Type::Set(_))
                     | (
-                        Value::Instant(_),
+                        Value::Instans(_),
                         Type::Primitive(Primitive::Instant) | Type::SizedInstant(_)
                     )
                     | (Value::Regex(_), Type::Primitive(Primitive::Regex))

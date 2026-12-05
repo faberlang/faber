@@ -289,10 +289,7 @@ fn writable_descriptor<T>(values: &mut [T], element: u32) -> abi::PackedArgRepr 
     }
 }
 
-pub(super) fn lane_decimal_kernel(
-    op: MirBinOp,
-    direct_store: bool,
-) -> (TypeTable, Interner, MirProgram) {
+fn lane_decimal_kernel(op: MirBinOp, direct_store: bool) -> (TypeTable, Interner, MirProgram) {
     let mut types = TypeTable::new();
     let d64_id = types.sized_numeric(Primitive::Int, NumericWidth::D64);
     let d64 = MirType::semantic(d64_id);

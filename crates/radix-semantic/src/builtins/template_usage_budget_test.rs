@@ -45,7 +45,6 @@ fn program_with(expr: Expr) -> Program {
             trailing_comment: None,
         }],
         span: Span::default(),
-        shaped_operator_spans: Vec::new(),
         end_trivia: Vec::new(),
         region: None,
     }
@@ -148,7 +147,6 @@ fn entrypoint_with_exit(exitus: Expr) -> Program {
             trailing_comment: None,
         }],
         span: Span::default(),
-        shaped_operator_spans: Vec::new(),
         end_trivia: Vec::new(),
         region: None,
     }

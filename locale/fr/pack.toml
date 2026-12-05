@@ -283,9 +283,6 @@ system_prompt_snippet = "Écrivez du code Faber avec les mots-clés français (f
 exemplars = ["./exemplars/salve-munde.fr.fab"]
 
 [intrinsics]
-biseca = "bissecter"
-positio = "position"
-dot4 = "dot4"
 abs = "abs"
 accipe = "obtenir"
 acos = "acos"
@@ -376,8 +373,6 @@ inventum = "texte"
 inversa = "inversé"
 # Checked in-place list insertion and exchange (`insere`/`commuta`).
 insere = "insérer"
-# Linear text-list join; the receiver returns one joined `textus`.
-conglutina = "joins"
 inverte = "inverser"
 layer_norm = "layer_norm"
 ldexp = "ldexp"
@@ -683,7 +678,7 @@ message = "la table des définitions est manquante pendant l'émission de code"
 help = "assurez-vous que l'analyse sémantique est terminée avant d'exécuter l'émission de code"
 
 [diagnostics.E0051]
-message = "impossible d’exécuter ce programme: {detail}"
+message = "refus d'exécution sur l'interpréteur MIR : {detail}"
 help = "passez `--device interpreter` pour exécuter sur l'interpréteur MIR"
 
 [diagnostics.E0052]
@@ -1203,7 +1198,7 @@ message = "les liaisons `{itera}` `{de}` sont toujours fixes (`{expected}` atten
 help = "`{de}` lie un indice ou une clé, pas un élément mutable ; utilisez `{sit}`"
 
 [diagnostics.E0181]
-message = "`{ex}`, `{de}` ou `{ab}` attendu"
+message = "{expected} attendu"
 help = "choisissez `{ex}`, `{de}` ou `{ab}` avant l'expression itérable"
 
 [diagnostics.E0182]
@@ -1975,8 +1970,8 @@ message = "valeur de cas invalide"
 help = "utilisez une expression de cas valide"
 
 [diagnostics.E0374]
-message = "`∴` est interdit à cet endroit"
-help = "utilisez `∴` uniquement pour un corps exprimé de façon compacte"
+message = "`∴` est réservé aux expressions `{clausura}` compactes"
+help = "utilisez `{ergo}` pour un corps à instruction unique, ou entourez le corps d'accolades"
 
 [diagnostics.E0375]
 message = "`{ergo}` est réservé aux corps à instruction unique"
@@ -5872,7 +5867,7 @@ message = "une clé de table convertie vers ou depuis value doit être du texte"
 help = "écrivez la table avec des clés `{textus}` ; une conversion n'analyse jamais les clés, et `@ {json}` sur une classe définit le mappage sur le fil"
 
 [diagnostics.E1359]
-message = "`{via} Bits` est retiré : un motif binaire est porté par un marqueur bN, et non sélectionné par un indicateur"
+message = "`via Bits` est retiré : un motif binaire est porté par un marqueur bN, et non sélectionné par un indicateur"
 help = "écrivez `x ↦ b32` pour lire un flottant sous forme de motif binaire (b16, b32 ou b64 selon la largeur) et `b32 ↦ f32` pour en construire un ; un motif contenu dans un nombre passe d'abord par son marqueur, comme dans `u16 ↦ b16 ↦ f16`"
 
 [diagnostics.E1360]
@@ -8287,20 +8282,3 @@ help = "Copiez plutôt dans un tenseur entier"
 [diagnostics.E1850]
 message = "`{exspecta}` ne peut pas apparaître dans une sous-expression"
 help = "Liez-le avec `{sit} T name ← {exspecta} f` (ou `↢`) ou remontez-le dans sa propre instruction"
-
-[diagnostics.E1851]
-message = "`{operator}` en ASCII n'est pas de la syntaxe Faber ; écrivez `{glyph}`"
-help = "les flèches sont `←` et `→`, la négation est `{non}`, une union est `∪` ; `|…|` délimite un littéral d'octets"
-
-[diagnostics.E1852]
-message = "cette déclaration n'est pas de la syntaxe Faber"
-help = "écrivez le type avant le nom (`{sit} int x ← 5`) et déclarez les fonctions avec `{functio} add(int a, int b) → int`"
-
-[diagnostics.E1853]
-message = "le corps d'une carte de champs doit renvoyer le propre type du champ ({field})"
-help = "renvoie une valeur du type du champ"
-
-
-[diagnostics.E1854]
-message = "un élément de tenseur, vecteur, matrice ou structure creuse ne peut pas être `never`"
-help = "utilisez un type numérique habité pour les éléments"

@@ -8,8 +8,8 @@ use radix_types::{
     AppliedArg, BitsWidth, CLOSURE_LIFT_DEF_ID_BASE, COMPANION_DEF_ID_FLAG, ContractRef, DefId,
     FuncSig, GenericParamDescriptor, GenericPolicyArg, HIR_SYNTHETIC_DEF_ID_BASE, IndexId,
     NumericWidth, PACKAGE_MIR_SYNTHETIC_DEF_BASE, PROVIDER_DEF_ID_BASE, ParamType, PolicyDomain,
-    PolicyDomainKind, SemanticGenericParamDefault, Type, TypeId, TypeParamConstraint,
-    USER_DEF_ID_BASE, policy_inference::PolicyVar,
+    SemanticGenericParamDefault, Type, TypeId, TypeParamConstraint, USER_DEF_ID_BASE,
+    policy_inference::PolicyVar,
 };
 
 use crate::HirArtifactError;
@@ -557,14 +557,6 @@ pub fn encode_type_table_snapshot(
     snapshot: &radix_types::TypeTableSnapshot,
     interner: &Interner,
 ) -> Result<Sexp, HirArtifactError> {
-    encode_type_table_with_provenance(snapshot, interner, snapshot.authored_wide_int())
-}
-
-fn encode_type_table_with_provenance(
-    snapshot: &radix_types::TypeTableSnapshot,
-    interner: &Interner,
-    authored_wide_int: Option<Option<radix_types::NumericWidth>>,
-) -> Result<Sexp, HirArtifactError> {
     let indices = snapshot
         .indices()
         .iter()
@@ -575,40 +567,28 @@ fn encode_type_table_with_provenance(
         .iter()
         .map(|v| encode_type(v, interner))
         .collect::<Result<Vec<_>, _>>()?;
-    let mut fields = vec![
-        node(
-            "next-index-var",
-            [encode_u64(u64::from(snapshot.next_index_var()))],
-        ),
-        node(
-            "unspecified-shape",
-            [snapshot
-                .unspecified_shape()
-                .map_or(Sexp::Nil, |v| encode_u64(u64::from(v.0)))],
-        ),
-        node("authored-bits", [encode_u64(snapshot.authored_bits())]),
-        node(
-            "authored-page-width",
-            [Sexp::ShortBool(snapshot.authored_page_width())],
-        ),
-        node("indices", indices),
-        node("types", types),
-    ];
-    if snapshot.first_over_128_int().is_some()
-        && let Some(first) = snapshot.authored_over_128_int()
-    {
-        fields.push(node(
-            "authored-over-128-int",
-            [first.map_or(Sexp::Nil, encode_numeric_width)],
-        ));
-    }
-    if let Some(first) = authored_wide_int {
-        fields.push(node(
-            "authored-wide-int",
-            [first.map_or(Sexp::Nil, encode_numeric_width)],
-        ));
-    }
-    Ok(node("type-table", fields))
+    Ok(node(
+        "type-table",
+        [
+            node(
+                "next-index-var",
+                [encode_u64(u64::from(snapshot.next_index_var()))],
+            ),
+            node(
+                "unspecified-shape",
+                [snapshot
+                    .unspecified_shape()
+                    .map_or(Sexp::Nil, |v| encode_u64(u64::from(v.0)))],
+            ),
+            node("authored-bits", [encode_u64(snapshot.authored_bits())]),
+            node(
+                "authored-page-width",
+                [Sexp::ShortBool(snapshot.authored_page_width())],
+            ),
+            node("indices", indices),
+            node("types", types),
+        ],
+    ))
 }
 
 /// Decode and validate a complete type table, preserving source arena slots.
@@ -620,10 +600,7 @@ pub fn decode_type_table(
     interner: &mut Interner,
 ) -> Result<radix_types::TypeTable, HirArtifactError> {
     use radix_types::{IndexExpr, TypeTable, TypeTableSnapshot};
-    let (tag, args) = index_tag(value)?;
-    if tag != "type-table" || !(6..=8).contains(&args.len()) {
-        return Err(invalid("unexpected node tag or arity"));
-    }
+    let args = children(value, "type-table", 6)?;
     let next = index_number(&children(&args[0], "next-index-var", 1)?[0])?;
     let shape = &children(&args[1], "unspecified-shape", 1)?[0];
     let shape = if matches!(shape, Sexp::Nil) {
@@ -658,44 +635,10 @@ pub fn decode_type_table(
         .iter()
         .map(|v| decode_type(v, interner))
         .collect::<Result<Vec<_>, _>>()?;
-    let mut snapshot = TypeTableSnapshot::from_parts(types, indices, shape, next, bits, page);
-    let mut remaining = &args[6..];
-    if let Some(provenance) = remaining.first()
-        && let Ok([value]) = children(provenance, "authored-over-128-int", 1)
-    {
-        snapshot = snapshot.with_authored_over_128_int(read_optional_width(value)?);
-        remaining = &remaining[1..];
-    }
-    match remaining {
-        [] => {}
-        [provenance] => {
-            let value = &children(provenance, "authored-wide-int", 1)?[0];
-            snapshot = snapshot.with_authored_wide_int(read_optional_width(value)?);
-        }
-        _ => return Err(invalid("unexpected type-table provenance")),
-    }
-    TypeTable::from_snapshot(snapshot).map_err(|detail| invalid(&detail))
-}
-
-fn read_optional_width(value: &Sexp) -> Result<Option<NumericWidth>, HirArtifactError> {
-    match value {
-        Sexp::Nil => Ok(None),
-        _ => decode_numeric_width(value).map(Some),
-    }
-}
-
-fn authored_wide_int_from_text(
-    types: &radix_types::TypeTable,
-    wire: &Sexp,
-) -> Option<crate::AuthoredWideIntWire> {
-    // A missing wire tag must not become a positive assertion about source provenance.
-    index_tag(wire)
-        .ok()
-        .and_then(|(_, args)| args.last())
-        .is_some_and(|last| children(last, "authored-wide-int", 1).is_ok())
-        .then(|| crate::AuthoredWideIntWire {
-            first: types.first_authored_wide_int(),
-        })
+    TypeTable::from_snapshot(TypeTableSnapshot::from_parts(
+        types, indices, shape, next, bits, page,
+    ))
+    .map_err(|detail| invalid(&detail))
 }
 
 mod hir_leaf;
@@ -770,7 +713,6 @@ mod hir_expr_call;
 mod hir_expr_loop;
 mod hir_expr_match;
 mod hir_expr_ops;
-mod hir_expr_places;
 mod hir_expr_reduce;
 mod hir_expr_scope;
 pub use hir_expr::{decode_hir_expression, encode_hir_expression};

@@ -147,7 +147,7 @@ impl TypeChecker<'_> {
                 templates.insert(item.def_id, item.clone());
             }
         }
-        if templates.is_empty() && self.tensor_policy.imported_field_walk_calls.is_empty() {
+        if templates.is_empty() && self.imported_field_walk_calls.is_empty() {
             return;
         }
 
@@ -182,13 +182,12 @@ impl TypeChecker<'_> {
                     (
                         TemplateKey::Local(template_def_id),
                         template_item,
-                        self.callables.functions.get(&template_def_id).cloned(),
-                        self.callables.axis_params.get(&template_def_id).cloned(),
+                        self.functions.get(&template_def_id).cloned(),
+                        self.axis_params.get(&template_def_id).cloned(),
                         RetargetKind::Local(template_def_id),
                     )
                 } else {
                     let Some(imported_call) = self
-                        .tensor_policy
                         .imported_field_walk_calls
                         .iter()
                         .find(|entry| entry.call_span == call.call_span)
@@ -330,10 +329,10 @@ impl TypeChecker<'_> {
                         Some(&mut shape_vars),
                     );
                     sig.type_params.clear();
-                    self.callables.functions.insert(instance_def_id, sig);
+                    self.functions.insert(instance_def_id, sig);
                 }
                 if let Some(axis) = template_axis {
-                    self.callables.axis_params.insert(instance_def_id, axis);
+                    self.axis_params.insert(instance_def_id, axis);
                 }
 
                 let before = self.types.resolved_generic_calls.len();

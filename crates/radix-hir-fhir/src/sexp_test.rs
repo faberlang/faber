@@ -11,25 +11,6 @@ fn text_roundtrip(value: Sexp) -> Sexp {
 }
 
 #[test]
-fn sexp_policy_domain_kinds_roundtrip() {
-    let mut interner = Interner::new();
-    let member = interner.intern("summa");
-    for domain in [
-        radix_types::PolicyDomain::named(vec![member]),
-        radix_types::PolicyDomain::listed(vec![member]),
-    ] {
-        let encoded = text_roundtrip(encode_policy_domain(&domain, &interner));
-        assert_eq!(
-            decode_policy_domain(&encoded, &mut interner).unwrap(),
-            domain
-        );
-    }
-    assert!(
-        decode_policy_domain(&parse("(domain unknown \"summa\")").unwrap(), &mut interner).is_err()
-    );
-}
-
-#[test]
 fn sexp_exact_atoms() {
     for n in [i128::MIN, -1, 0, 1, i128::MAX] {
         assert_eq!(decode_i128(&text_roundtrip(encode_i128(n))).unwrap(), n);
@@ -630,7 +611,6 @@ fn sexp_type_roundtrip_every_variant() {
                     }),
                     domain: param.domain.as_ref().map(|domain| PolicyDomain {
                         members: domain.members.iter().map(|&member| word(member)).collect(),
-                        kind: domain.kind,
                     }),
                 })
                 .collect(),
@@ -707,7 +687,9 @@ fn sexp_type_roundtrip_every_variant() {
                 default: Some(SemanticGenericParamDefault::Policy(
                     GenericPolicyArg::Param(q),
                 )),
-                domain: Some(PolicyDomain::named(vec![sum, alpha])),
+                domain: Some(PolicyDomain {
+                    members: vec![sum, alpha],
+                }),
             },
         ],
         params: vec![
@@ -1210,62 +1192,6 @@ fn sexp_type_table_snapshot_roundtrip() {
         );
         assert_eq!(populated, restored.authored_page_width());
     }
-}
-
-#[test]
-fn sexp_type_table_preserves_wide_integer_provenance() {
-    use radix_types::{NumericWidth, Primitive, TypeTable};
-    let mut table = TypeTable::new();
-    table.inferred_int(NumericWidth::SignedBits(256));
-    let text = encode_type_table_snapshot(&table.snapshot(), &Interner::new())
-        .unwrap()
-        .to_string_compact();
-    let restored = decode_type_table(&parse(&text).unwrap(), &mut Interner::new()).unwrap();
-    assert_eq!(restored.first_authored_over_128_int(), None);
-    let legacy = text.replace(" (authored-over-128-int #nil)", "");
-    let restored = decode_type_table(&parse(&legacy).unwrap(), &mut Interner::new()).unwrap();
-    assert_eq!(
-        restored.first_authored_over_128_int(),
-        Some(NumericWidth::SignedBits(256))
-    );
-    table.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(256));
-    let text = encode_type_table_snapshot(&table.snapshot(), &Interner::new())
-        .unwrap()
-        .to_string_compact();
-    let restored = decode_type_table(&parse(&text).unwrap(), &mut Interner::new()).unwrap();
-    assert_eq!(
-        restored.first_authored_over_128_int(),
-        Some(NumericWidth::UnsignedBits(256))
-    );
-}
-
-#[test]
-fn sexp_type_table_distinguishes_inferred_and_authored_i128() {
-    use super::authored_wide_int_from_text;
-    use radix_types::{NumericWidth, TypeTable};
-    let mut table = TypeTable::new();
-    let width = NumericWidth::SignedBits(128);
-    table.inferred_int(width);
-    for authored in [None, Some(width)] {
-        let snapshot = table.snapshot().with_authored_wide_int(authored);
-        let text = encode_type_table_snapshot(&snapshot, &Interner::new())
-            .unwrap()
-            .to_string_compact();
-        let parsed = parse(&text).unwrap();
-        let decoded = decode_type_table(&parsed, &mut Interner::new()).unwrap();
-        assert_eq!(decoded.first_wide_int(), Some(width));
-        assert_eq!(decoded.first_authored_wide_int(), authored);
-        assert_eq!(decoded.snapshot(), table.snapshot());
-        assert_eq!(
-            authored_wide_int_from_text(&decoded, &parsed).map(|record| record.first),
-            Some(authored)
-        );
-    }
-    let absent = table
-        .snapshot()
-        .with_authored_wide_int(Some(NumericWidth::SignedBits(256)));
-    let encoded = encode_type_table_snapshot(&absent, &Interner::new()).unwrap();
-    assert!(decode_type_table(&encoded, &mut Interner::new()).is_err());
 }
 
 #[test]

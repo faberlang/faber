@@ -109,55 +109,13 @@ static inline faber_text faber_text_slice(faber_arena *arena, faber_text text, f
                            (int64_t)(index - from));
 }
 
-static inline void faber_text_check_index(faber_i128 index) {
-    if (index < 0) {
-        faber_trap("expected non-negative integer index");
-    }
-}
-
-/* Bracket windows validate bounds and count Unicode scalars. */
-static inline faber_text faber_text_window(faber_arena *arena, faber_text text,
-                                           faber_i128 from, faber_i128 to,
-                                           faber_i128 step, int inclusive) {
-    const unsigned char *p = (const unsigned char *)text;
-    int64_t length = faber_text_length(text);
-    size_t bytes = strlen(text), used = 0;
-    int64_t count = 0;
-    faber_text_check_index(from);
-    faber_text_check_index(to);
-    if (step <= 0 || (faber_u128)step > SIZE_MAX) faber_trap("interval step must be positive");
-    /* Widened arithmetic preserves an inclusive i64 maximum without overflow. */
-    if (inclusive && to <= INT64_MAX) {
-        to++;
-    } else if (inclusive) {
-        faber_trap("text range outside bounds");
-    }
-    if (from > to || to > length) {
-        char from_text[41], to_text[41], length_text[41], reason[160];
-        (void)snprintf(reason, sizeof reason, "text range %s‥%s outside 0‥%s",
-                       faber_i128_text(from, from_text), faber_i128_text(to, to_text),
-                       faber_i128_text(length, length_text));
-        faber_trap(reason);
-    }
-    if (from == to) return faber_text_empty.s;
-    char *buffer = faber_alloc(arena, bytes + 1);
-    for (faber_i128 i = 0; i < to; i++) {
-        size_t width = faber_utf8_step(p);
-        if (i >= from && (i - from) % step == 0) {
-            memcpy(buffer + used, p, width);
-            used += width;
-            count++;
-        }
-        p += width;
-    }
-    return faber_text_make(arena, buffer, used, count);
-}
-
 /* `s[i]`: the Unicode scalar at `index`, in the `char` carrier's code-point form. */
 static inline uint32_t faber_text_char(faber_text text, faber_i128 index) {
     const unsigned char *p = (const unsigned char *)text;
     faber_i128 at = 0;
-    faber_text_check_index(index);
+    if (index < 0) {
+        faber_trap("expected non-negative integer index");
+    }
     while (*p != 0 && at < index) {
         p += faber_utf8_step(p);
         at++;

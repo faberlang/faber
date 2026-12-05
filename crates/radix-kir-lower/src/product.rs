@@ -210,46 +210,6 @@ pub enum RightLayout {
     /// The physical `[N, K]` buffer of a resident transposed view, read
     /// out-major.
     OutIn,
-    /// A static permutation of a dense source (possibly after a leading projection).
-    Strided {
-        stride_batch: u64,
-        stride_k: u64,
-        stride_n: u64,
-        offset: u64,
-    },
-}
-
-pub(crate) const STRIDED_ADDRESS_REFUSAL: &str =
-    "a strided right operand whose address leaves the index domain";
-
-impl RightLayout {
-    fn batch_base(self, batch: Expr, k: Expr, n: Expr) -> Expr {
-        let wide = |value| convert(value, ScalarType::U64);
-        let stride = match self {
-            Self::Strided { stride_batch, .. } => wide(lit_u32(stride_batch as u32)),
-            Self::RowMajor | Self::OutIn => mul(wide(k), wide(n)),
-        };
-        mul(wide(batch), stride)
-    }
-
-    fn in_batch(self, kk: Expr, col: Expr, k: Expr, n: Expr) -> Expr {
-        match self {
-            Self::RowMajor => index(add(index_product(kk, n), col)),
-            Self::OutIn => index(add(index_product(col, k), kk)),
-            Self::Strided {
-                stride_k,
-                stride_n,
-                offset,
-                ..
-            } => index(add(
-                lit_u32(offset as u32),
-                add(
-                    index_product(kk, lit_u32(stride_k as u32)),
-                    index_product(col, lit_u32(stride_n as u32)),
-                ),
-            )),
-        }
-    }
 }
 
 /// Everything a product program is built from.
@@ -580,8 +540,7 @@ fn wide_staging_admits(
         ScalarType::Bf16 => prints_wide_bf16(target),
         _ => false,
     };
-    !matches!(spec.layout, RightLayout::Strided { .. })
-        && wide_elem(spec.left.1)
+    wide_elem(spec.left.1)
         && wide_elem(spec.right.1)
         && (geometry.m * geometry.k / 4).is_multiple_of(lanes)
         && (geometry.k * geometry.n / 4).is_multiple_of(lanes)
@@ -619,44 +578,6 @@ fn check(spec: &ProductSpec) -> Result<(), LowerError> {
     // count is at least one and no more than the left's.
     let literal = |size: &Size| size.literal().ok().flatten();
     let (batch, right_batch) = (literal(&spec.batch), literal(&spec.right_batch));
-    if let RightLayout::Strided {
-        stride_batch,
-        stride_k,
-        stride_n,
-        offset,
-    } = spec.layout
-    {
-        let refuses = || LowerError::NotYet {
-            recipe: STRIDED_ADDRESS_REFUSAL,
-        };
-        let limit = u64::from(u32::MAX);
-        if [stride_batch, stride_k, stride_n, offset]
-            .into_iter()
-            .any(|v| v > limit)
-        {
-            return Err(refuses());
-        }
-        let (Some(m), Some(k), Some(n), Some(_), Some(_)) = (
-            literal(&spec.m),
-            literal(&spec.k),
-            literal(&spec.n),
-            batch,
-            right_batch,
-        ) else {
-            return Err(refuses());
-        };
-        // No in-batch walk is reachable when an extent is empty. The batch
-        // base is separate and remains wide, even for a nonempty walk.
-        if m != 0 && k != 0 && n != 0 {
-            let last = (k - 1)
-                .checked_mul(stride_k)
-                .and_then(|row| row.checked_add((n - 1).checked_mul(stride_n)?))
-                .and_then(|within| within.checked_add(offset));
-            if !last.is_some_and(|last| last <= limit) {
-                return Err(refuses());
-            }
-        }
-    }
     if right_batch == Some(0) {
         return Err(shape("a product with no right batch"));
     }
@@ -1077,7 +998,7 @@ pub fn build_cpu_element(
     let u64_of = |value: &Expr| convert(value.clone(), ScalarType::U64);
     let right_b = kernel.bind(div(b.clone(), nonzero(share)));
     let a_base = kernel.bind(mul(u64_of(&b), mul(u64_of(&m), u64_of(&k))));
-    let b_base = kernel.bind(spec.layout.batch_base(right_b, k.clone(), n.clone()));
+    let b_base = kernel.bind(mul(u64_of(&right_b), mul(u64_of(&k), u64_of(&n))));
     let o_base = kernel.bind(mul(u64_of(&b), mul(u64_of(&m), u64_of(&n))));
 
     let total = kernel.var(ScalarType::F32, lit_f32(0.0));
@@ -1090,7 +1011,10 @@ pub fn build_cpu_element(
                 &a_base,
                 index(add(index_product(row, k.clone()), kk.clone())),
             ));
-            let source = layout.in_batch(kk, col, k, n);
+            let source = match layout {
+                RightLayout::RowMajor => index(add(index_product(kk, n), col)),
+                RightLayout::OutIn => index(add(index_product(col, k), kk)),
+            };
             let b = right.load(at(&b_base, source));
             kb.assign(total, fma(a, b, total.get()));
         });
@@ -1135,7 +1059,8 @@ fn build_outer_update(
     }
     let name = format!("{}.outer_update", spec.name);
     let mut kernel = KernelBuilder::new(&name);
-    let (left, right) = read_buffers(&mut kernel, spec);
+    let left = kernel.buffer(&spec.left.0, spec.left.1, Access::Read);
+    let right = kernel.buffer(&spec.right.0, spec.right.1, Access::Read);
     let output = kernel.buffer(&spec.output.0, spec.output.1, Access::Write);
     let bound = |kernel: &mut KernelBuilder, size: &Size| -> Result<Expr, LowerError> {
         let value = size_expr(kernel, size)?;
@@ -1174,13 +1099,10 @@ fn build_outer_update(
         let right_b = kb.bind(div(b.clone(), nonzero(share.clone())));
         let u64_of = |value: &Expr| convert(value.clone(), ScalarType::U64);
         let a_base = kb.bind(mul(u64_of(&b), u64_of(&m)));
-        let b_base = kb.bind(spec.layout.batch_base(right_b, lit_u32(1), n.clone()));
+        let b_base = kb.bind(mul(u64_of(&right_b), u64_of(&n)));
         let o_base = kb.bind(mul(u64_of(&b), mul(u64_of(&m), u64_of(&n))));
         let a = left.load(at(&a_base, index(row.clone())));
-        let source = spec
-            .layout
-            .in_batch(lit_u32(0), col.clone(), lit_u32(1), n.clone());
-        let b = right.load(at(&b_base, source));
+        let b = right.load(at(&b_base, col.clone()));
         let out_index = index(add(mul(row, n.clone()), col));
         kb.store(output.at(at(&o_base, out_index)), fma(a, b, lit_f32(0.0)));
     });
@@ -1289,7 +1211,7 @@ fn build_column(
     let u64_of = |value: &Expr| convert(value.clone(), ScalarType::U64);
     let right_b = kernel.bind(div(b.clone(), nonzero(share)));
     let a_base = kernel.bind(mul(u64_of(&b), mul(u64_of(&m), u64_of(&k))));
-    let b_base = kernel.bind(spec.layout.batch_base(right_b, k.clone(), n.clone()));
+    let b_base = kernel.bind(mul(u64_of(&right_b), mul(u64_of(&k), u64_of(&n))));
     let o_base = kernel.bind(mul(u64_of(&b), mul(u64_of(&m), u64_of(&n))));
     let total = kernel.var(ScalarType::F32, lit_f32(0.0));
     let layout = spec.layout;
@@ -1303,7 +1225,10 @@ fn build_column(
             Size::lit(u64::from(COLUMN_SLICES)),
             |kb, kk| {
                 let x = left.load(at(&a_base, index(kk.clone())));
-                let source = layout.in_batch(kk, read_column, k, n);
+                let source = match layout {
+                    RightLayout::RowMajor => index(add(mul(kk, n), read_column)),
+                    RightLayout::OutIn => index(add(mul(read_column, k), kk)),
+                };
                 kb.assign(total, fma(x, right.load(at(&b_base, source)), total.get()));
             },
         );
@@ -1450,7 +1375,7 @@ impl Tile {
             // Row-major `[K, N]`: lanes run along N. Out-major `[N, K]`:
             // lanes run along K, so the global reads are contiguous.
             let (kk_in_tile, col_in_tile) = match self.layout {
-                RightLayout::RowMajor | RightLayout::Strided { .. } => (
+                RightLayout::RowMajor => (
                     kernel.bind(div(f.clone(), lit_u32(geometry.n))),
                     kernel.bind(rem(f, lit_u32(geometry.n))),
                 ),
@@ -1472,9 +1397,10 @@ impl Tile {
                     col_in_tile,
                 )),
             );
-            let source = self
-                .layout
-                .in_batch(kk, col, self.k.clone(), self.n.clone());
+            let source = match self.layout {
+                RightLayout::RowMajor => index(add(mul(kk, self.n.clone()), col)),
+                RightLayout::OutIn => index(add(mul(col, self.k.clone()), kk)),
+            };
             let value = self.right.load(at(&self.b_base, source));
             let zero_slot = slot.clone();
             kernel.if_else(
@@ -1567,9 +1493,10 @@ impl Tile {
         }
         // The right tile in the operand's physical layout, so each group
         // spans four physically consecutive elements.
-        // build_tile_of admits only the two dense layouts for wide staging.
-        let out_in = self.layout == RightLayout::OutIn;
-        let per_row = if out_in { geometry.k } else { geometry.n } / 4;
+        let per_row = match self.layout {
+            RightLayout::RowMajor => geometry.n / 4,
+            RightLayout::OutIn => geometry.k / 4,
+        };
         for step in 0..geometry.k * geometry.n / 4 / lanes {
             let g = kernel.bind(index(add(self.lane.clone(), lit_u32(step * lanes))));
             let r = kernel.bind(div(g.clone(), lit_u32(per_row)));
@@ -1578,46 +1505,50 @@ impl Tile {
             // Out-major `[N, K]`: `r` walks N and the group runs along K, so
             // the staged slot row is `c` (the tile is `[K, N]`) and the
             // lanes land `b_pitch` apart.
-            let (kk, col, slot) = if out_in {
-                (
-                    index(add(k0.clone(), c.clone())),
-                    index(add(self.col0.clone(), r.clone())),
-                    add(mul(c.clone(), lit_u32(geometry.b_pitch())), r.clone()),
-                )
-            } else {
-                (
+            let (kk, col, slot) = match self.layout {
+                RightLayout::RowMajor => (
                     index(add(k0.clone(), r.clone())),
                     index(add(self.col0.clone(), c.clone())),
                     add(mul(r.clone(), lit_u32(geometry.b_pitch())), c.clone()),
-                )
+                ),
+                RightLayout::OutIn => (
+                    index(add(k0.clone(), c.clone())),
+                    index(add(self.col0.clone(), r.clone())),
+                    add(mul(c.clone(), lit_u32(geometry.b_pitch())), r.clone()),
+                ),
             };
-            let source = if out_in {
-                index(add(mul(col, self.k.clone()), kk))
-            } else {
-                index(add(mul(kk, self.n.clone()), col))
+            let source = match self.layout {
+                RightLayout::RowMajor => index(add(mul(kk, self.n.clone()), col)),
+                RightLayout::OutIn => index(add(mul(col, self.k.clone()), kk)),
             };
             let vector = kernel.bind(load_wide(
                 self.right.at(at(&self.b_base, source)),
                 AccessWidth::W4,
                 self.right_align,
             ));
-            if out_in {
-                // The transpose lands lanes `b_pitch` apart: store lane by lane.
-                for lane in 0..4u8 {
-                    let at = index(add(
-                        slot.clone(),
-                        lit_u32(u32::from(lane) * geometry.b_pitch()),
-                    ));
-                    kernel.store(self.arena_at(b_off, at), extract(vector.clone(), lane));
+            match self.layout {
+                RightLayout::RowMajor => {
+                    // The group's four slots are contiguous: one
+                    // whole-group write.
+                    kernel.store_with(
+                        self.arena_at(b_off, index(slot)),
+                        vector,
+                        AccessWidth::W4,
+                        StorePolicy::Plain,
+                    );
                 }
-            } else {
-                // The group's four slots are contiguous: one whole-group write.
-                kernel.store_with(
-                    self.arena_at(b_off, index(slot)),
-                    vector,
-                    AccessWidth::W4,
-                    StorePolicy::Plain,
-                );
+                // EDGE: an `OutIn` stage lands the group's four lanes
+                // `b_pitch` apart (a transpose), so the group stores lane
+                // by lane.
+                RightLayout::OutIn => {
+                    for lane in 0..4u8 {
+                        let at = index(add(
+                            slot.clone(),
+                            lit_u32(u32::from(lane) * geometry.b_pitch()),
+                        ));
+                        kernel.store(self.arena_at(b_off, at), extract(vector.clone(), lane));
+                    }
+                }
             }
         }
     }
@@ -1689,11 +1620,6 @@ fn build_tile_of(
     staging: Staging,
 ) -> Result<Program, LowerError> {
     check(spec)?;
-    if staging != Staging::Guarded && matches!(spec.layout, RightLayout::Strided { .. }) {
-        return Err(LowerError::NotYet {
-            recipe: "wide staging of a strided right operand",
-        });
-    }
     let (core, geometry, lanes) = tile_geometry(spec, target, tier)?;
     let name = match staging {
         Staging::Guarded => format!("{}.tile", spec.name),
@@ -1738,7 +1664,7 @@ fn build_tile_of(
     let u64_of = |value: &Expr| convert(value.clone(), ScalarType::U64);
     let right_b = kernel.bind(div(b.clone(), nonzero(share)));
     let a_base = kernel.bind(mul(u64_of(&b), mul(u64_of(&m), u64_of(&k))));
-    let b_base = kernel.bind(spec.layout.batch_base(right_b, k.clone(), n.clone()));
+    let b_base = kernel.bind(mul(u64_of(&right_b), mul(u64_of(&k), u64_of(&n))));
     let o_base = kernel.bind(mul(u64_of(&b), mul(u64_of(&m), u64_of(&n))));
     let lane = kernel.bind(thread_x());
 

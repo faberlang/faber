@@ -386,7 +386,7 @@ fn value_to_magnus(value: &Value, span: Span) -> Result<handroll::Magnus, Runner
     match value {
         Value::Int(n) => Ok(handroll::Magnus::from_i64(*n)),
         Value::UInt(n) => Ok(handroll::Magnus::from_u64(*n)),
-        Value::BigInt(n) => Ok(n.as_ref().clone()),
+        Value::Magnus(n) => Ok(n.as_ref().clone()),
         _ => Err(RunnerError::internal(
             span,
             "interval inclusion bound type mismatch",

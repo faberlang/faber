@@ -926,57 +926,6 @@ fn collection_variable_arity_diagnostics_preserve_exact_issue_identities() {
 }
 
 #[test]
-fn complex_tensor_sum_validates_as_a_numeric_sum() {
-    let mut types = TypeTable::new();
-    let f64_id = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F64);
-    let cell_id = types.complex(f64_id);
-    let cell = MirType::semantic(cell_id);
-    let extent = types.intern_index(radix_types::IndexExpr::Literal(2));
-    let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent]));
-    let tensor = MirType::semantic(types.tensor_with_shape(cell_id, shape));
-    let real = MirType::semantic(f64_id);
-
-    let mir = program(
-        &types,
-        vec![local(0, tensor), local(1, cell)],
-        vec![collection(crate::MirCollectionOp::Sum, cell, 1)],
-    );
-    assert!(
-        issues(&mir, &types).is_empty(),
-        "a complex tensor cell is a numeric sum element"
-    );
-
-    let mismatch = program(
-        &types,
-        vec![local(0, tensor), local(1, real)],
-        vec![collection(crate::MirCollectionOp::Sum, real, 1)],
-    );
-    assert_eq!(
-        issues(&mismatch, &types),
-        ["mir_validation_collection_sum_result_type_mismatch"]
-    );
-}
-
-#[test]
-fn complex_list_sum_still_requires_numeric_elements() {
-    let mut types = TypeTable::new();
-    let f64_id = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F64);
-    let cell_id = types.complex(f64_id);
-    let cell = MirType::semantic(cell_id);
-    let lista = MirType::semantic(types.array(cell_id));
-
-    let mir = program(
-        &types,
-        vec![local(0, lista), local(1, cell)],
-        vec![collection(crate::MirCollectionOp::Sum, cell, 1)],
-    );
-    assert_eq!(
-        issues(&mir, &types),
-        ["mir_validation_collection_sum_element_is_not_numeric"]
-    );
-}
-
-#[test]
 fn byte_view_accepts_only_a_byte_list_receiver_with_a_numerus_offset() {
     let mut types = TypeTable::new();
     let byte = types.bits(radix_types::BitsWidth::B8);
@@ -1266,39 +1215,4 @@ fn static_nonresident_permute_is_admitted_and_element_mismatch_is_refused() {
     let found = issues(&mismatch, &types);
     assert!(found.contains(&crate::TENSOR_PERMUTE_MISMATCH.to_owned()));
     assert!(found.contains(&UNCONSUMED_PERMUTE_STAGING.to_owned()));
-}
-
-#[test]
-fn permute_checks_the_projected_tensor_shape_without_retyping_index_reads() {
-    let mut types = TypeTable::new();
-    let element = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
-    let dims = [2, 3, 4].map(|dim| types.intern_index(radix_types::IndexExpr::Literal(dim)));
-    let shape = types.intern_index(radix_types::IndexExpr::Tuple(dims.to_vec()));
-    let source = MirType::semantic(types.tensor_with_shape(element, shape));
-    let result = literal_rank2_ty(&mut types, element, [4, 3]);
-    let permute =
-        MirIntrinsic::TensorPermute(crate::MirTensorPermute::from_usizes(&[1, 0]).unwrap());
-    let make = |index, result| {
-        let mut source_place = MirPlace::local(MirLocalId(0));
-        source_place
-            .projections
-            .push(crate::MirProjection::Index(MirOperand::Constant(
-                crate::MirConstant::Int(index),
-            )));
-        program(
-            &types,
-            vec![local(0, source), local(1, result)],
-            vec![runtime(
-                permute.clone(),
-                vec![MirOperand::Place(source_place)],
-                result,
-                Some(1),
-            )],
-        )
-    };
-    assert!(issues(&make(0, result), &types).is_empty());
-    assert!(issues(&make(1, result), &types).is_empty());
-    let invalid = issues(&make(2, result), &types);
-    assert!(invalid.contains(&crate::TENSOR_PERMUTE_MISMATCH.to_owned()));
-    assert!(invalid.contains(&UNCONSUMED_PERMUTE_STAGING.to_owned()));
 }

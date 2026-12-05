@@ -54,21 +54,12 @@ struct ListArithmeticShape {
 impl TypeChecker<'_> {
     /// Choose the element-level context for a numeric constant beside an aggregate.
     ///
-    /// Complex values contribute their component, ranged integers their carrier width,
-    /// and numeric lists their resolved element; otherwise `scalar_peer_type` tries a
-    /// tensor/register element and finally returns the original `ty`. A peer's range
-    /// constrains that peer, not an unrelated literal in the arithmetic expression.
-    /// The binary
+    /// Complex values contribute their component and numeric lists their resolved element; otherwise `scalar_peer_type`
+    /// tries a tensor/register element and finally returns the original `ty`. The binary
     /// operand checker uses this before checking a literal, not to convert a checked value.
     pub(in crate::passes::typecheck) fn arith_peer_type(&mut self, ty: TypeId) -> TypeId {
         if let Some(component) = self.complex_component_of(ty) {
             return self.resolve_inferred_type(component);
-        }
-        let resolved = self.numeric_expected_type(self.resolve_inferred_type(ty));
-        if let Type::RangedInt { width, .. } | Type::WitnessRangedInt { width, .. } =
-            *self.types.get(resolved)
-        {
-            return self.types.sized_numeric(crate::Primitive::Int, width);
         }
         match self.list_arithmetic_shape(ty) {
             Some(shape) if self.is_numeric_list_element(shape.element) => {

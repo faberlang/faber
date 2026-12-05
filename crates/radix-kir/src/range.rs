@@ -1107,23 +1107,14 @@ impl Facts {
             ArithOp::Mul => multiply(a, b),
             ArithOp::Div => divide(a, b),
             ArithOp::Rem => remainder(b),
-            // Right shift is floor division by a power of two for signed values;
-            // unsigned and raw-bit values are nonnegative and obey the same bound.
-            // Negative counts fault, so do not use them to establish a range.
-            ArithOp::Shr => match b {
-                (Some(count), Some(end)) if count == end && count >= 0 => {
-                    let Ok(count) = u32::try_from(count.min(127)) else {
-                        return UNBOUNDED;
-                    };
-                    (a.0.map(|v| v >> count), a.1.map(|v| v >> count))
-                }
-                _ => UNBOUNDED,
-            },
             ArithOp::BitAnd => non_negative_bitand(a, b),
             ArithOp::WrapAdd | ArithOp::WrapSub | ArithOp::WrapMul | ArithOp::WrapShl => WORD,
-            ArithOp::BitOr | ArithOp::BitXor | ArithOp::Shl | ArithOp::And | ArithOp::Or => {
-                UNBOUNDED
-            }
+            ArithOp::BitOr
+            | ArithOp::BitXor
+            | ArithOp::Shl
+            | ArithOp::Shr
+            | ArithOp::And
+            | ArithOp::Or => UNBOUNDED,
         }
     }
 

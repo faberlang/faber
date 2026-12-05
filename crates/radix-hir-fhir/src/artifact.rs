@@ -1,7 +1,7 @@
 //! Wire records for one analyzed-HIR module and its persisted semantic side tables.
 //!
-//! The module driver assembles these records in `radix-module/src/hir/serialize.rs`.
-//! `crate::loaded` reconstructs neutral arenas; the module driver restores compiler-only state;
+//! The module driver assembles and reconstructs these records in
+//! `radix-module/src/hir/serialize.rs` and `radix-module/src/hir/artifact.rs`;
 //! resolver snapshot mapping lives in `radix-semantic/src/scope.rs`. Live compiler
 //! passes, lookup caches, and diagnostics deliberately stay outside this data model.
 //!
@@ -110,10 +110,6 @@ pub struct FileInterfaceSnapshot {
     pub const_members: Vec<Symbol>,
     /// Sorted `(canonical name, consumer-visible export key)` rows for locale-projected interfaces.
     pub canonical_exports: Vec<(Symbol, Symbol)>,
-    /// Generic tensor edge-policy obligations keyed by imported function symbol.
-    /// The row's function identity is the resolver-local builtin key assigned
-    /// during import; type identities belong to this consumer's arena.
-    pub tensor_edge_policy_requirements: Vec<(Symbol, TensorEdgePolicyFunctionRequirementsWire)>,
     /// Sorted consumer-visible symbols of exported functions flagged `field_walk_template`.
     pub field_walk_templates: Vec<Symbol>,
     /// Sorted consumer-visible symbols of exported functions assigned to `RadixLane::Air`.
@@ -869,23 +865,14 @@ pub enum GpuBuiltinWire {
 }
 
 /// Origin of a returned borrow, reduced from flow-sensitive analysis.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ReturnedBorrowWire {
     /// Return value is not a borrow; this is a settled result, not a missing analysis marker.
     None,
     /// Borrow originates in the identified parameter definition.
     Parameter(DefId),
-    /// Borrow may originate in any of these parameter definitions.
-    Parameters(Vec<DefId>),
     /// Borrow originates in another existing definition.
     Definition(DefId),
-    /// Borrow originates in the implicit receiver's owner.
-    Receiver(DefId),
-    /// Borrow may originate in the receiver or the listed parameters.
-    ReceiverAndParameters {
-        receiver: DefId,
-        parameters: Vec<DefId>,
-    },
 }
 
 /// Required outlives relation between existing boundary definitions.
@@ -988,14 +975,8 @@ pub struct FunctionProvenanceTableWire {
 /// to expression `HirId`s, the unpromoted-payload flag on `HirAnnotation`,
 /// and `ResolvedGenericCall::call_id` identifying the checked call expression
 /// beside `call_span`, presentation-independent discard initializer identities,
-/// the pure-static eligibility proof, yield-await and arrow-await presentation marks,
-/// the `MapFields` expression kind, multiple returned-borrow parameter origins,
-/// authored over-128-bit integer provenance in type snapshots, range step facts, and
-/// settled callable discipline and authored wide-integer provenance, and carried provider lane
-/// and kernel eligibility facts, and generic conversion policy verdicts.
-/// Version 150 adds returned-borrow receiver origins.
-/// Version 151 adds distinct shaped conversion and assignment expressions with glyph spans.
-pub const SCHEMA_VERSION: u32 = 151;
+/// the pure-static eligibility proof, and yield-await and arrow-await presentation marks.
+pub const SCHEMA_VERSION: u32 = 139;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1498,14 +1479,6 @@ pub struct WordRouteWire {
     pub route: radix_hir::WordRouteFact,
 }
 
-/// First authored wide integer, or `None` inside the record when all wide widths are inferred.
-/// Absence of the entire record leaves provenance unknown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AuthoredWideIntWire {
-    /// First authored wide width, if any, in this unit's type arena.
-    pub first: Option<NumericWidth>,
-}
-
 /// Analyzed provider module carried with an importing artifact for source emission.
 ///
 /// Each provider owns a separate HIR, interner, type snapshot, and resolver namespace. Never
@@ -1522,14 +1495,8 @@ pub struct ProviderUnitWire {
     /// Provider's matching type/index arena snapshot.
     pub types: TypeTableSnapshot,
 
-    /// Wide-integer provenance owned by this type arena.
-    pub authored_wide_int: Option<AuthoredWideIntWire>,
-
     /// Provider's checked generic binding vectors, restored to its reconstructed type table.
     pub resolved_generic_calls: Vec<ResolvedGenericCall>,
-
-    /// Allowed policy bits keyed by surviving conversion expressions, in HirId order.
-    pub conversion_policy_verdicts: Vec<(radix_hir::HirId, u16)>,
 
     /// Ordered provider string table; position is the provider-local symbol value.
     pub interner: Vec<String>,
@@ -1539,12 +1506,6 @@ pub struct ProviderUnitWire {
 
     /// Provider's policy and shifted-view facts from the same analysis snapshot.
     pub tensor_edge_policies: TensorEdgePolicyTableWire,
-
-    /// Provider lane requests and backward facts.
-    pub radix_lanes: Vec<RadixLaneEntryWire>,
-
-    /// Provider helper proofs from semantic analysis.
-    pub kernel_eligibility: KernelEligibilityWire,
 
     /// Provider's runtime shape guards and proven-index facts from the same snapshot.
     pub shape_obligations: ShapeObligationTableWire,
@@ -1615,10 +1576,6 @@ pub struct HirArtifact {
     /// by the unit codec.
     pub source_identity: SourceIdentity,
 
-    /// Driver producer policy and reader fingerprint; empty means unknown.
-    /// This is a producer assertion, not artifact authentication or source equivalence.
-    pub portable_policy: String,
-
     /// Analyzed module tree, serialized directly with its semantic identities.
     pub hir: radix_hir::HirModule,
 
@@ -1632,15 +1589,9 @@ pub struct HirArtifact {
     /// Matching type/index arena snapshot; type IDs elsewhere refer into this snapshot.
     pub types: TypeTableSnapshot,
 
-    /// Wide-integer provenance owned by this type arena.
-    pub authored_wide_int: Option<AuthoredWideIntWire>,
-
     /// Complete checked generic binding vectors in call-checking order, restored without rerunning
     /// inference.
     pub resolved_generic_calls: Vec<ResolvedGenericCall>,
-
-    /// Allowed policy bits keyed by surviving conversion expressions, in HirId order.
-    pub conversion_policy_verdicts: Vec<(radix_hir::HirId, u16)>,
 
     /// Function compiler routes and optional backward companions; empty means no explicit lane
     /// metadata.
@@ -1658,9 +1609,6 @@ pub struct HirArtifact {
 
     /// Function/method effects, call edges, captures, and optional entry facts.
     pub function_facts: FunctionFactTableWire,
-
-    /// Authored and settled callable discipline, independent of source presentation.
-    pub callable_discipline: Vec<crate::CallableDisciplineWire>,
 
     /// Resolved-use rows from which the loader rebuilds local and portable lookup indexes.
     pub resolved_uses: Vec<ResolvedUseWire>,

@@ -42,7 +42,6 @@ fn carried_reduce_lowers_inline_fold_without_closure_and_releases_on_stop() {
             start: Box::new(int_lit(11, 0, numerus)),
             end: Box::new(int_lit(12, 5, numerus)),
             step: None,
-            step_fact: radix_hir::HirRangeStepFact::Absent,
             kind: HirRangeKind::Exclusive,
             implied_start: false,
         },
@@ -223,11 +222,9 @@ fn carried_reduce_lowers_inline_fold_without_closure_and_releases_on_stop() {
     );
 }
 
-/// A carried fold checks unequal joined ranges before entering its body.
-/// The bounds are dynamic parameters, so the walk preflights exact cardinalities
-/// and traps on mismatch before any fold step runs.
+/// A carried fold retains its state while a joined range head walks the shortest axis.
 #[test]
-fn carried_reduce_joined_range_lockstep_head_checks_mismatch() {
+fn carried_reduce_joined_range_lockstep_head_uses_shortest_axis() {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Int);
     let interval = types.intervallum(numerus);
@@ -236,27 +233,17 @@ fn carried_reduce_joined_range_lockstep_head_checks_mismatch() {
     let carry_def = DefId(801);
     let first_def = DefId(802);
     let second_def = DefId(803);
-    let first_end = DefId(804);
-    let second_end = DefId(805);
 
     let mut builder = FunctionBuilder::new(&types);
-    builder.add_param(first_end, Symbol(804), numerus, HirParamMode::Owned, Span::default());
-    builder.add_param(second_end, Symbol(805), numerus, HirParamMode::Owned, Span::default());
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
 
-    let source = |end: DefId, id: u32| HirExpression {
+    let source = |end: u64, id: u32, literal: u32| HirExpression {
         id: HirId(id),
         kind: HirExpressionKind::Range {
-            start: Box::new(int_lit(id + 10, 0, numerus)),
-            end: Box::new(HirExpression {
-                id: HirId(id + 11),
-                kind: HirExpressionKind::Path(end),
-                ty: Some(numerus),
-                span: Span::default(),
-            }),
+            start: Box::new(int_lit(literal, 0, numerus)),
+            end: Box::new(int_lit(literal + 1, end, numerus)),
             step: None,
-            step_fact: radix_hir::HirRangeStepFact::Absent,
             kind: HirRangeKind::Exclusive,
             implied_start: true,
         },
@@ -266,7 +253,7 @@ fn carried_reduce_joined_range_lockstep_head_checks_mismatch() {
     let nest = HirExpression {
         id: HirId(830),
         kind: HirExpressionKind::ForLockstep {
-            sources: vec![source(first_end, 831), source(second_end, 832)],
+            sources: vec![source(4, 831, 900), source(3, 832, 910)],
             coordinates: Vec::new(),
             bindings: vec![(first_def, Symbol(31)), (second_def, Symbol(32))],
             guard_prelude_len: 0,
@@ -299,11 +286,22 @@ fn carried_reduce_joined_range_lockstep_head_checks_mismatch() {
         builder
             .blocks
             .iter()
-            .any(|block| block.statements.iter().any(|statement| matches!(
+            .flat_map(|block| &block.statements)
+            .any(|statement| matches!(
                 &statement.kind,
-                MirStatementKind::RuntimeCall { call: MirRuntimeCall { intrinsic: MirIntrinsic::Panic, .. }, .. }
-            ))),
-        "unequal ranges trap rather than walking a common prefix"
+                MirStatementKind::Assign {
+                    value: MirValue {
+                        kind: MirValueKind::Binary {
+                            op: MirBinOp::Lt,
+                            rhs: MirOperand::Constant(MirConstant::Int(3)),
+                            ..
+                        },
+                        ..
+                    },
+                    ..
+                }
+            )),
+        "the fold must stop at the shortest axis"
     );
 }
 
@@ -322,7 +320,6 @@ fn carried_reduce_lowers_inline_fold_in_device_lowering() {
             start: Box::new(int_lit(713, 0, numerus)),
             end: Box::new(int_lit(714, 3, numerus)),
             step: None,
-            step_fact: radix_hir::HirRangeStepFact::Absent,
             kind: HirRangeKind::Exclusive,
             implied_start: false,
         },
@@ -407,7 +404,6 @@ fn carried_reduce_device_fold_builder_handles_range_and_stop() {
                 start: Box::new(int_lit(802, 0, numerus)),
                 end: Box::new(int_lit(803, 3, numerus)),
                 step: None,
-                step_fact: radix_hir::HirRangeStepFact::Absent,
                 kind: HirRangeKind::Exclusive,
                 implied_start: false,
             },
@@ -939,7 +935,6 @@ fn carried_reduce_device_fold_builder_rejects_nonfinal_nested_loop() {
             start: Box::new(int_lit(961, 0, numerus)),
             end: Box::new(int_lit(962, 2, numerus)),
             step: None,
-            step_fact: radix_hir::HirRangeStepFact::Absent,
             kind: HirRangeKind::Exclusive,
             implied_start: false,
         },

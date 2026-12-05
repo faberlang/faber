@@ -406,7 +406,6 @@ fn decode_accepts_imported_nominal_def_living_in_type_table() {
                 const_values: Vec::new(),
                 const_members: Vec::new(),
                 canonical_exports: Vec::new(),
-                tensor_edge_policy_requirements: Vec::new(),
                 field_walk_templates: Vec::new(),
                 air_callables: Vec::new(),
                 identity: Some(InterfaceLibraryIdentityWire {
@@ -496,7 +495,6 @@ fn decode_rejects_imported_method_with_dangling_signature_type() {
                 const_values: Vec::new(),
                 const_members: Vec::new(),
                 canonical_exports: Vec::new(),
-                tensor_edge_policy_requirements: Vec::new(),
                 field_walk_templates: Vec::new(),
                 air_callables: Vec::new(),
                 identity: None,

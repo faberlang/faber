@@ -638,10 +638,11 @@ pub enum MirCollectionOp {
     /// measured Gradus replacement runs within the campaign bound. No new
     /// packed layout, recipe or type id is admitted until then.
     TensorGroupedMatMul,
-    /// Head-batched attention. Checked uncached causal `.attention` (same
-    /// spelling in both locales) reaches this fused path. Internal device-plan
-    /// forms also use this vocabulary. The receiver is the query tensor; the
-    /// uncached form takes key and value peers plus an explicit f32 `scale`, the
+    /// Head-batched attention. This is the collection identity the source
+    /// method `.attention` (same spelling in both locales) is to lower to;
+    /// no checked source spelling reaches it yet, so it stays internal
+    /// target-lane vocabulary. The receiver is the query tensor; the uncached
+    /// form takes key and value peers plus an explicit f32 `scale`, the
     /// cached form adds `valid_len` and `query_pos` cursors. Its
     /// `<via full | causal>` policy selects the mask mode
     /// (`BuiltinAttentionPolicy`); `full` and an omitted policy fail closed.
@@ -865,24 +866,6 @@ pub enum MirCollectionOp {
     /// Character-indexed text search: [text, needle, offset], returning an optional index.
     /// A negative or past-end offset returns absence.
     Find,
-    /// Linear join of a `lista<textus>` with a separator (`conglutina`): operands
-    /// `[receiver, separator]`. The pieces are concatenated in list order with the
-    /// separator between neighbours and none at either end; an empty list yields the
-    /// empty text and an empty separator concatenates the pieces directly. The result
-    /// is built in one pass, so its cost is `O(total_len)` rather than the quadratic
-    /// cost of folding pair concatenations. Appended to preserve the postcard
-    /// discriminants of preceding `MirCollectionOp` variants in FMIR artifacts.
-    Join,
-    /// Stable permutation of list indices ordered by their elements (`argsort`):
-    /// operands `[receiver, descending]`; result `lista<numerus>`. Equal elements keep
-    /// source order in both directions. Appended to preserve earlier postcard
-    /// discriminants.
-    Argsort,
-    /// Stable top-`k` selection (`topk`): operands `[receiver, k, descending]`;
-    /// result `iuncta<lista<T>, lista<numerus>>`. Equal elements keep source order
-    /// in both directions, and `k` is clamped to the receiver's length. Appended to
-    /// preserve earlier postcard discriminants.
-    TopK,
 }
 
 /// Identity of a binary math function lifted over equal-shape tensors.
@@ -1327,16 +1310,13 @@ pub enum KernelModule {
     /// The retained `solum` coordinate, spelled `faber:solum` in kernel paths.
     Solum,
     /// The retained `processus` coordinate, spelled `faber:processus` in kernel paths.
-    #[serde(rename = "Processus")]
-    Process,
+    Processus,
     /// The retained `aleator` coordinate, spelled `faber:aleator` in kernel paths.
-    #[serde(rename = "Aleator")]
-    Random,
+    Aleator,
     /// The retained `json` coordinate, spelled `faber:json` in kernel paths.
     Json,
     /// The retained `consolum` coordinate, spelled `faber:consolum` in kernel paths.
-    #[serde(rename = "Consolum")]
-    Console,
+    Consolum,
     /// The retained `toml` coordinate, spelled `faber:toml` in kernel paths.
     Toml,
 }
@@ -1350,10 +1330,10 @@ impl KernelModule {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Solum => "solum",
-            Self::Process => "processus",
-            Self::Random => "aleator",
+            Self::Processus => "processus",
+            Self::Aleator => "aleator",
             Self::Json => "json",
-            Self::Console => "consolum",
+            Self::Consolum => "consolum",
             Self::Toml => "toml",
         }
     }

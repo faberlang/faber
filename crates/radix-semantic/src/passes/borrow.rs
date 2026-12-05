@@ -95,7 +95,7 @@ use handroll::{FxHashMap, FxHashSet};
 use radix_diagnostics::DiagnosticId;
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{
-    DefId, HirBlock, HirExpression, HirExpressionKind, HirFunction, HirId, HirItem, HirItemKind,
+    DefId, HirBlock, HirExpression, HirExpressionKind, HirFunction, HirItem, HirItemKind,
     HirModule, HirParam, HirParamMode, HirStatement, HirStatementKind,
 };
 use radix_lexer::{Interner, Span, Symbol};
@@ -299,24 +299,9 @@ struct BorrowChecker<'a> {
 /// fresh collection literals contribute no input source, while control-flow
 /// rebindings and other returns leave the summary unavailable so call-site
 /// analysis keeps its conservative type-based fallback.
-/// Parameter positions that may supply every value returned by a function, if all are known.
-/// Returns `None` for unsupported control flow or unknown return expressions.
-#[must_use]
-pub fn returned_parameter_indexes(func: &HirFunction) -> Option<FxHashSet<usize>> {
-    returned_parameter_indexes_with_calls(func, None, &FxHashMap::default(), &FxHashMap::default())
-}
-
-/// Internal sentinel for the implicit receiver, never a parameter index.
-pub(super) const RECEIVER_ORIGIN: usize = usize::MAX;
-
-pub(super) fn returned_parameter_indexes_with_calls(
-    func: &HirFunction,
-    receiver: Option<DefId>,
-    calls: &FxHashMap<DefId, FxHashSet<usize>>,
-    methods: &FxHashMap<HirId, DefId>,
-) -> Option<FxHashSet<usize>> {
+fn returned_parameter_indexes(func: &HirFunction) -> Option<FxHashSet<usize>> {
     let body = func.body.as_ref()?;
-    let mut bindings: FxHashMap<_, _> = func
+    let bindings = func
         .params
         .iter()
         .enumerate()
@@ -326,25 +311,17 @@ pub(super) fn returned_parameter_indexes_with_calls(
             (param.def_id, source)
         })
         .collect();
-    if let Some(receiver) = receiver {
-        bindings.insert(receiver, [RECEIVER_ORIGIN].into_iter().collect());
-    }
     let mut collector = ReturnedParameterCollector {
         bindings,
-        calls,
-        methods,
         complete: true,
-        sources: FxHashSet::default(),
-        saw_value_return: false,
-        block_depth: 0,
+        ..ReturnedParameterCollector::default()
     };
     collector.visit_block(body);
     (collector.saw_value_return && collector.complete).then_some(collector.sources)
 }
 
-struct ReturnedParameterCollector<'a> {
-    calls: &'a FxHashMap<DefId, FxHashSet<usize>>,
-    methods: &'a FxHashMap<HirId, DefId>,
+#[derive(Default)]
+struct ReturnedParameterCollector {
     /// Current parameter-source possibilities for named bindings.
     bindings: FxHashMap<DefId, FxHashSet<usize>>,
     sources: FxHashSet<usize>,
@@ -356,63 +333,10 @@ struct ReturnedParameterCollector<'a> {
     block_depth: usize,
 }
 
-impl ReturnedParameterCollector<'_> {
+impl ReturnedParameterCollector {
     fn expression_sources(&self, expression: &HirExpression) -> Option<FxHashSet<usize>> {
         if let Some(root) = BorrowChecker::root_def_id(expression) {
             return self.bindings.get(&root).cloned();
-        }
-        match &expression.kind {
-            HirExpressionKind::Call(callee, _, args, _) => {
-                let HirExpressionKind::Path(id) = callee.kind else {
-                    return None;
-                };
-                let indexes = self.calls.get(&id)?;
-                if args.iter().any(|arg| arg.spread || arg.name.is_some()) {
-                    return None;
-                }
-                let mut result = FxHashSet::default();
-                for &index in indexes {
-                    result.extend(self.expression_sources(&args.get(index)?.expr)?);
-                }
-                return Some(result);
-            }
-            HirExpressionKind::MethodCall(receiver, _, _, args, _) => {
-                let indexes = self.calls.get(self.methods.get(&expression.id)?)?;
-                if args.iter().any(|arg| arg.spread || arg.name.is_some()) {
-                    return None;
-                }
-                let mut result = FxHashSet::default();
-                for &index in indexes {
-                    let source = if index == RECEIVER_ORIGIN {
-                        receiver.as_ref()
-                    } else {
-                        &args.get(index)?.expr
-                    };
-                    result.extend(self.expression_sources(source)?);
-                }
-                return Some(result);
-            }
-            HirExpressionKind::If {
-                then_block,
-                then_catch: None,
-                else_block: Some(other),
-                ..
-            } if then_block.statements.is_empty() && other.statements.is_empty() => {
-                let mut sources = self.expression_sources(then_block.expr.as_deref()?)?;
-                sources.extend(self.expression_sources(other.expr.as_deref()?)?);
-                return Some(sources);
-            }
-            HirExpressionKind::Match { arms, .. } if !arms.is_empty() => {
-                let mut sources = FxHashSet::default();
-                for arm in arms {
-                    sources.extend(self.expression_sources(&arm.body)?);
-                }
-                return Some(sources);
-            }
-            HirExpressionKind::Block(block) if block.statements.is_empty() => {
-                return self.expression_sources(block.expr.as_deref()?);
-            }
-            _ => {}
         }
         // A collection literal allocates a new container. Its elements can be
         // borrowed values, but the container itself does not alias a list
@@ -429,7 +353,7 @@ impl ReturnedParameterCollector<'_> {
     }
 }
 
-impl HirVisitor for ReturnedParameterCollector<'_> {
+impl HirVisitor for ReturnedParameterCollector {
     fn visit_block(&mut self, block: &HirBlock) {
         self.block_depth += 1;
         radix_hir::visit::walk_block(self, block);
@@ -612,13 +536,10 @@ impl<'a> BorrowChecker<'a> {
     /// Check functions, struct methods, and constant initializers independently.
     fn check_item(&mut self, item: &HirItem) {
         match &item.kind {
-            HirItemKind::Function(func) => self.check_function(func, None),
+            HirItemKind::Function(func) => self.check_function(func),
             HirItemKind::Struct(strukt) => {
                 for method in &strukt.methods {
-                    let receiver = (!method.func.is_static
-                        && method.receiver != radix_hir::HirReceiver::Owned)
-                        .then_some(item.def_id);
-                    self.check_function(&method.func, receiver);
+                    self.check_function(&method.func);
                 }
             }
             HirItemKind::Constant(const_item) => {
@@ -631,14 +552,11 @@ impl<'a> BorrowChecker<'a> {
 
     /// Seed parameter access roots before checking the body so writes and
     /// forwarding see declared restrictions.
-    fn check_function(&mut self, func: &HirFunction, receiver: Option<DefId>) {
+    fn check_function(&mut self, func: &HirFunction) {
         if func.field_walk_template {
             return;
         }
         self.reset();
-        if let Some(receiver) = receiver {
-            self.body.control.return_params.insert(receiver);
-        }
         self.body.control.ret_ty = func.ret_ty;
         for tp in &func.type_params {
             if tp.constraint == radix_hir::HirTypeParamConstraint::Page {
@@ -651,9 +569,7 @@ impl<'a> BorrowChecker<'a> {
             BodyKind::Host
         };
         for param in &func.params {
-            if self.param_return_is_borrowed(param) {
-                self.body.control.return_params.insert(param.def_id);
-            }
+            self.body.control.return_params.insert(param.def_id);
             self.register_function_param(param);
         }
         if let Some(body) = &func.body {
@@ -773,7 +689,7 @@ impl<'a> BorrowChecker<'a> {
             }
             HirStatementKind::Expr(expr) => {
                 self.check_statement_fill(expr);
-                self.visit_at_cfg_node(expr);
+                self.check_expr(expr);
             }
             HirStatementKind::Return(value) => {
                 if let Some(expr) = value {
@@ -849,7 +765,7 @@ impl<'a> BorrowChecker<'a> {
 
     fn check_return_expr(&mut self, expr: &HirExpression) {
         self.body.control.arm_return();
-        self.visit_at_cfg_node(expr);
+        self.visit_expr(expr);
     }
 
     /// Check the value returned by a `redde` statement: reject escaping tensor
@@ -885,102 +801,20 @@ impl<'a> BorrowChecker<'a> {
                 .is_some_and(|ty| self.types.is_ref_view(ty))
                 && roots
                     .iter()
-                    .all(|root| self.body.control.return_params.contains(root))
-                && !self
-                    .regions
-                    .is_some_and(|facts| facts.has_unknown_bounded_origin(view));
+                    .all(|root| self.body.control.return_params.contains(root));
             if !allowed {
-                self.report_bounded_view_return(Some(view), value.span);
-            }
-            return;
-        }
-        // A direct bounded local (including an owned parameter) is storage of
-        // this callable, not a borrow that can be returned to its caller.
-        if let HirExpressionKind::Path(source) = value.kind
-            && self.body.lexical.bounded_buffer_roots.contains(&source)
-            && !self.body.control.return_params.contains(&source)
-            && self
-                .body
-                .control
-                .ret_ty
-                .is_some_and(|ty| self.types.is_ref_view(ty) && self.types.is_bounded_buffer(ty))
-        {
-            self.report_bounded_view_return(Some(source), value.span);
-            return;
-        }
-        // A borrowed call result must not silently become an owned return.
-        if self.is_bounded_view_result(value)
-            && matches!(
-                value.kind,
-                HirExpressionKind::Call(..) | HirExpressionKind::MethodCall(..)
-            )
-            && !self
-                .body
-                .control
-                .ret_ty
-                .is_some_and(|ty| self.types.is_ref_view(ty))
-        {
-            self.report_bounded_view_return(Self::bounded_view_diagnostic_root(value), value.span);
-            return;
-        }
-        // Owning the aggregate does not make an embedded view own its buffer.
-        if matches!(
-            value.kind,
-            HirExpressionKind::Array(..)
-                | HirExpressionKind::Tuple(..)
-                | HirExpressionKind::Struct(..)
-                | HirExpressionKind::Ascribe { .. }
-        ) && let Some(view) = self.stored_bounded_view(value)
-        {
-            self.report_bounded_view_return(Self::bounded_view_diagnostic_root(view), value.span);
-            return;
-        }
-        // An opaque call's candidate arguments are sufficient to freeze storage,
-        // but cannot establish that its result is derived only from those arguments.
-        if matches!(
-            value.kind,
-            HirExpressionKind::Call(..) | HirExpressionKind::MethodCall(..)
-        ) && self
-            .body
-            .control
-            .ret_ty
-            .is_some_and(|ty| self.types.is_ref_view(ty) && self.types.is_bounded_buffer(ty))
-            && self
-                .regions
-                .is_some_and(|facts| facts.bounded_places(value, false).is_none())
-        {
-            self.report_bounded_view_return(Self::bounded_view_diagnostic_root(value), value.span);
-            return;
-        }
-        // A conditional or a proven ref-returning call can select a local even when
-        // the expression itself is not a place. Check every possible named origin.
-        if self
-            .body
-            .control
-            .ret_ty
-            .is_some_and(|ty| self.types.is_ref_view(ty) && self.types.is_bounded_buffer(ty))
-            && !matches!(value.kind, HirExpressionKind::Path(_))
-            && let Some(places) = self
-                .regions
-                .and_then(|facts| facts.bounded_places(value, true))
-        {
-            for (source, _) in places {
-                let roots = self.body.aliases.bounded_view_roots.get(&source);
-                let invalid = roots.map_or_else(
-                    || !self.body.control.return_params.contains(&source),
-                    |roots| {
-                        roots
-                            .iter()
-                            .any(|root| !self.body.control.return_params.contains(root))
-                            || self
-                                .regions
-                                .is_some_and(|facts| facts.has_unknown_bounded_origin(source))
-                    },
+                let name = self
+                    .def_spelling(view)
+                    .unwrap_or_else(|| "<view>".to_owned());
+                self.errors.push(
+                    SemanticError::from_id(
+                        DiagnosticId::RefViewEscapeReturn,
+                        SemanticErrorKind::LifetimeMismatch,
+                        value.span,
+                    )
+                    .with_arg("name", name)
+                    .with_arg("issue", "ref_view_escape_return"),
                 );
-                if invalid {
-                    self.report_bounded_view_return(Some(source), value.span);
-                    return;
-                }
             }
             return;
         }
@@ -990,21 +824,6 @@ impl<'a> BorrowChecker<'a> {
         {
             self.report_bounded_named_place(value, root);
         }
-    }
-
-    fn report_bounded_view_return(&mut self, view: Option<DefId>, span: Span) {
-        let name = view
-            .and_then(|id| self.def_spelling(id))
-            .unwrap_or_else(|| "<view>".to_owned());
-        self.errors.push(
-            SemanticError::from_id(
-                DiagnosticId::RefViewEscapeReturn,
-                SemanticErrorKind::LifetimeMismatch,
-                span,
-            )
-            .with_arg("name", name)
-            .with_arg("issue", "ref_view_escape_return"),
-        );
     }
 
     /// Whether returning such a parameter itself stays a read-only-root refusal.
@@ -1047,16 +866,7 @@ impl<'a> BorrowChecker<'a> {
     fn check_local_init(&mut self, local: &radix_hir::HirLocal, init: &HirExpression) {
         self.check_local_mut_init_origins(local, init);
         let direct_view = matches!(init.kind, HirExpressionKind::Path(_));
-        if (!direct_view
-            && !(local
-                .ty
-                .is_some_and(|ty| self.types.is_ref_view(ty) && self.types.is_bounded_buffer(ty))
-                && (self.is_bounded_view_result(init)
-                    || self
-                        .regions
-                        .and_then(|facts| facts.bounded_places(init, false))
-                        .or_else(|| super::borrow_region::bounded_ref_places(init))
-                        .is_some())))
+        if !direct_view
             || (!local.ty.is_some_and(|ty| self.types.is_ref_view(ty))
                 && (local.mutable || local.ty.is_some_and(|ty| self.types.is_mut_or_own_view(ty))))
         {
@@ -1082,81 +892,13 @@ impl<'a> BorrowChecker<'a> {
             if let Some(roots) = inherited {
                 self.check_expr(init);
                 for root in roots {
-                    if !self
-                        .regions
-                        .is_some_and(|facts| facts.has_unknown_bounded_origin(root))
-                    {
-                        self.borrow_shared_with(root, Some(local.def_id), init.span);
-                    }
+                    self.borrow_shared_with(root, Some(local.def_id), init.span);
                 }
                 self.note_de_alias(local.def_id, local.ty, init);
                 self.note_bind_alias(local.def_id, local.ty, init, Rebind::Fresh);
                 self.note_local_mutability_alias(local);
                 return;
             }
-        }
-        if local
-            .ty
-            .is_some_and(|ty| self.types.is_ref_view(ty) && self.types.is_bounded_buffer(ty))
-            && Self::root_def_id(init).is_none()
-            && let Some(places) = self
-                .regions
-                .and_then(|facts| facts.bounded_places(init, true))
-                .or_else(|| super::borrow_region::bounded_ref_known_places(init))
-        {
-            let mut roots = handroll::FxHashSet::default();
-            for (source, _) in places {
-                if let Some(inherited) = self.body.aliases.bounded_view_roots.get(&source) {
-                    roots.extend(inherited.iter().copied());
-                } else {
-                    roots.insert(source);
-                }
-            }
-            // A partial set of places is not complete provenance: retain an
-            // unreturnable local origin for any temporary alternative.
-            let mut provenance = roots.clone();
-            if self
-                .regions
-                .and_then(|facts| facts.bounded_places(init, false))
-                .or_else(|| super::borrow_region::bounded_ref_places(init))
-                .is_none()
-            {
-                provenance.insert(local.def_id);
-            }
-            self.body
-                .aliases
-                .bounded_view_roots
-                .insert(local.def_id, provenance);
-            self.check_expr(init);
-            let mut sorted: Vec<_> = roots.into_iter().collect();
-            sorted.sort_unstable_by_key(|root| root.0);
-            for root in sorted {
-                if !self
-                    .regions
-                    .is_some_and(|facts| facts.has_unknown_bounded_origin(root))
-                {
-                    self.borrow_shared_with(root, Some(local.def_id), init.span);
-                }
-            }
-            self.note_bind_alias(local.def_id, local.ty, init, Rebind::Fresh);
-            self.note_local_mutability_alias(local);
-            return;
-        }
-        if local
-            .ty
-            .is_some_and(|ty| self.types.is_ref_view(ty) && self.types.is_bounded_buffer(ty))
-            && Self::root_def_id(init).is_none()
-            && self
-                .regions
-                .and_then(|facts| facts.bounded_places(init, true))
-                .or_else(|| super::borrow_region::bounded_ref_known_places(init))
-                .is_none()
-        {
-            // The source is not a named place; its lifetime is not a parameter's.
-            self.body
-                .aliases
-                .bounded_view_roots
-                .insert(local.def_id, std::iter::once(local.def_id).collect());
         }
         if self.try_region_explicit_ref_init(local, init) {
             return;

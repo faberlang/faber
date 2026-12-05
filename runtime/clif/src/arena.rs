@@ -62,7 +62,6 @@ pub(crate) fn chunk_layout(capacity: usize) -> Option<Layout> {
 /// One program-lifetime bump arena. `UnsafeCell` keeps the bump cursor behind
 /// a shared reference; Faber programs on this target are single-threaded
 /// (device steps are declined), so no locking is needed.
-#[repr(C)]
 pub struct Arena {
     pub(crate) call_depth: Cell<usize>,
     current: UnsafeCell<*mut Chunk>,
@@ -676,9 +675,3 @@ mod tests {
         drop(arena);
     }
 }
-
-// Generated AOT code accesses this prefix directly; fail compilation if it moves.
-const _: () = assert!(
-    std::mem::offset_of!(Arena, call_depth)
-        == radix_runtime_contract::clif_shapes::ARENA_CALL_DEPTH_OFFSET as usize
-);

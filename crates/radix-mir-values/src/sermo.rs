@@ -99,9 +99,9 @@ pub enum SermoView {
     /// The `sermo` itself: whole-stream materialization, with finish using the inbound path.
     Whole,
     /// `s.meus<T>()`: the outbound direction.
-    Outbound,
+    Meus,
     /// `s.tuus<T>()`: the inbound direction.
-    Inbound,
+    Tuus,
 }
 
 /// Answering tier selected once when routing starts; static handlers shadow built-ins and hosts.
@@ -129,7 +129,7 @@ pub enum SermoTerminal {
     Cancel,
 }
 
-/// One view handle onto a shared conversation (`Value::Conversation`). Cloning or `with_view` retains the
+/// One view handle onto a shared conversation (`Value::Sermo`). Cloning or `with_view` retains the
 /// same state rather than duplicating replies or resource cleanup. A view does not enforce access
 /// permissions: receive and close operate on shared state regardless of the selected direction.
 /// Treat public lifecycle state as observational, not editable.

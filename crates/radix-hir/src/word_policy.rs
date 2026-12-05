@@ -8,10 +8,9 @@ use handroll::{FxHashMap, FxHashSet};
 use radix_lexer::{Interner, Symbol};
 use radix_syntax::GenericParamKind;
 use radix_types::{DefId, GenericPolicyArg, GenericWitness, Type, TypeTable};
-use serde::{Deserialize, Serialize};
 
 /// Intrinsic policy slot fed by a forwarded word parameter.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WordPolicySlot {
     /// The layout of a rotary position embedding.
     RopeLayout,

@@ -297,10 +297,7 @@ fn device_selection_refusal_admits_only_cpu_and_auto() {
     assert!(device_selection_refusal(DeviceSelection::Metal).is_some());
     assert!(device_selection_refusal(DeviceSelection::Cuda).is_some());
     assert!(device_selection_refusal(DeviceSelection::Amd).is_some());
-    assert_eq!(
-        device_selection_refusal(DeviceSelection::Cpu).is_none(),
-        cfg!(feature = "test-device")
-    );
+    assert!(device_selection_refusal(DeviceSelection::Cpu).is_none());
     assert!(device_selection_refusal(DeviceSelection::Auto).is_none());
     let interpreter = device_selection_refusal(DeviceSelection::Interpreter)
         .expect("the interpreter is refused by name");

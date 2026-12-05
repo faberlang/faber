@@ -111,8 +111,6 @@ impl radix_lexer::KeywordPack for Locale {
             "with" => Some("cum"),
             "let" => Some("sit"),
             "if" => Some("si"),
-            "else" => Some("secus"),
-            "then" => Some("ergo"),
             _ => None,
         }
     }
@@ -161,10 +159,6 @@ impl crate::surface::KeywordSurface for Locale {
             (false, Sit) => "sit",
             (true, Si) => "if",
             (false, Si) => "si",
-            (true, Secus) => "else",
-            (false, Secus) => "secus",
-            (true, Ergo) => "then",
-            (false, Ergo) => "ergo",
             (_, k) => panic!("unexpected {k:?}"),
         }
     }
@@ -176,9 +170,6 @@ impl crate::surface::KeywordSurface for Locale {
                 "cum" => "with",
                 "functio" => "fn",
                 "redde" => "return",
-                "si" => "if",
-                "secus" => "else",
-                "ergo" => "then",
                 _ => key,
             }
         } else {
@@ -426,80 +417,5 @@ fn parameterized_policy_words_are_reemitted_verbatim() {
             assert!(output.contains("via MyPolicy"), "{form}: {output}");
             assert!(!output.contains('∑'), "{form}: {output}");
         }
-    }
-}
-
-#[test]
-fn three_shape_named_body_round_trips_in_both_locales() {
-    for (english, source) in [
-        (false, "functio f(numerus x) → numerus ∴ x * 2"),
-        (true, "fn f(int x) → int ∴ x * 2"),
-    ] {
-        let locale = Locale(english);
-        let emit = |source: &str| {
-            let parsed = parse(radix_lexer::lex_with_locale_pack(source, &locale));
-            assert!(parsed.success(), "{:?}\n{source}", parsed.errors);
-            let mut interner = parsed.interner;
-            let analysis = radix_semantic::analyze(
-                parsed.program.as_ref().unwrap(),
-                &PassConfig::base(),
-                &mut interner,
-            );
-            assert!(analysis.success(), "{:?}\n{source}", analysis.diagnostics);
-            FaberCodegen::new(&analysis.types, &interner)
-                .generate(
-                    analysis.hir.as_ref().unwrap(),
-                    &analysis.presentation,
-                    &locale,
-                )
-                .unwrap()
-                .code
-        };
-        let first = emit(source);
-        assert!(first.contains("x * 2"), "{first}");
-        assert_eq!(first, emit(&first));
-    }
-}
-
-#[test]
-fn three_shape_branch_comment_round_trips_in_both_locales() {
-    for (english, source) in [
-        (
-            false,
-            "functio f(numerus x) → numerus {\n # before branch\n si x ≺ 0 ∴ 0 # negative\n secus ∴ x\n}",
-        ),
-        (
-            true,
-            "fn f(int x) → int {\n # before branch\n if x ≺ 0 ∴ 0 # negative\n else ∴ x\n}",
-        ),
-    ] {
-        let locale = Locale(english);
-        let emit = |source: &str| {
-            let parsed = parse(radix_lexer::lex_with_locale_pack(source, &locale));
-            assert!(parsed.success(), "{:?}\n{source}", parsed.errors);
-            let mut interner = parsed.interner;
-            let analysis = radix_semantic::analyze(
-                parsed.program.as_ref().unwrap(),
-                &PassConfig::base(),
-                &mut interner,
-            );
-            assert!(analysis.success(), "{:?}\n{source}", analysis.diagnostics);
-            FaberCodegen::new(&analysis.types, &interner)
-                .generate(
-                    analysis.hir.as_ref().unwrap(),
-                    &analysis.presentation,
-                    &locale,
-                )
-                .unwrap()
-                .code
-        };
-        let first = emit(source);
-        assert!(first.contains("# before branch"), "{first}");
-        assert!(first.contains("# negative"), "{first}");
-        assert!(
-            first.contains(if english { "else" } else { "secus" }),
-            "{first}"
-        );
-        assert_eq!(first, emit(&first));
     }
 }

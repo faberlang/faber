@@ -137,13 +137,8 @@ impl Parser {
             self.errors.push(error);
         }
 
-        if let Some(error) = self.foreign_function_declaration_error() {
-            return Err(error);
-        }
-
         let kind = match self.peek().kind {
             TokenKind::LBrace => StmtKind::Block(self.parse_block()?),
-            TokenKind::Therefore => return Err(self.therefore_wrong_context_error()),
 
             // Keyword identity is locale-independent and claimed only in
             // statement-initial position.
@@ -271,31 +266,6 @@ impl Parser {
         })
     }
 
-    /// Recognize a Python-style `def name(params)` statement head.
-    ///
-    /// `def`, `func`, and `function` are not Faber keywords, so the shape needs
-    /// a following name and argument list before it is diagnosed; an ordinary
-    /// identifier use stays an expression. The example lives in the pack row.
-    fn foreign_function_declaration_error(&self) -> Option<ParseError> {
-        let TokenKind::Ident(_) = self.peek().kind else {
-            return None;
-        };
-        let word = self.current_word();
-        if !matches!(word.as_str(), "def" | "func" | "function") {
-            return None;
-        }
-        if !matches!(self.peek_at(1).kind, TokenKind::Ident(_))
-            || self.peek_at(2).kind != TokenKind::LParen
-        {
-            return None;
-        }
-        Some(ParseError::from_id(
-            DiagnosticId::ForeignDeclarationHabit,
-            ParseErrorKind::DeclarationInvalid,
-            self.current_span(),
-        ))
-    }
-
     /// Return a PARSE010 diagnostic for an English glued async word at statement head.
     ///
     /// These words were contextual statement introducers, not globally reserved names.
@@ -375,7 +345,6 @@ impl Parser {
                     self.peek_at(3).kind,
                     TokenKind::Assign
                         | TokenKind::ConversioAssign
-                        | TokenKind::ConversioShapedAssign
                         | TokenKind::AwaitAssign
                         | TokenKind::Eq
                 )
@@ -634,10 +603,7 @@ impl Parser {
         } else if allow_compile_time && self.check(&TokenKind::Eq) {
             compile_time = true;
             self.parse_compile_time_initializer(mutability, &binding)?
-        } else if self.check(&TokenKind::ConversioAssign)
-            || ((!allow_compile_time || mutability == AstMutability::Mutable)
-                && self.check(&TokenKind::ConversioShapedAssign))
-        {
+        } else if self.check(&TokenKind::ConversioAssign) {
             (
                 Some(Box::new(self.parse_conversion_assign_initializer(
                     ty.as_ref(),
@@ -852,18 +818,6 @@ impl Parser {
         } else {
             let first = self.current_span();
             let ty = self.parse_type_before_name()?;
-            // `let x: T` writes the name first. Point at the colon and name the
-            // type-before-name form instead of the identifier the pattern wanted.
-            if let TypeExprKind::Named(_, args) = &ty.kind
-                && args.is_empty()
-                && self.check(&TokenKind::Colon)
-            {
-                return Err(ParseError::from_id(
-                    DiagnosticId::ForeignDeclarationHabit,
-                    ParseErrorKind::DeclarationInvalid,
-                    self.current_span(),
-                ));
-            }
             // A lone word read as a type and followed by an initializer
             // operator was the name: the type slot is missing.
             if let TypeExprKind::Named(ident, args) = &ty.kind
@@ -873,7 +827,6 @@ impl Parser {
                     TokenKind::Assign
                         | TokenKind::Eq
                         | TokenKind::ConversioAssign
-                        | TokenKind::ConversioShapedAssign
                         | TokenKind::AwaitAssign
                 )
             {
@@ -993,8 +946,18 @@ impl Parser {
         }))
     }
 
-    /// Synthesize a concrete, identifier-only destination for `↤` or `↞`.
-    /// The shared assignment tail preserves the operator and its clauses.
+    /// Parse a `↤` conversion-directed initializer whose binding is already
+    /// parsed. The current token is `↤`.
+    ///
+    /// The binding pattern becomes the assignment target; the operator is
+    /// preserved as `AssignOp::ConversioAssign` through the syntax tree (no
+    /// erasure into `←`). The `⊥` default is parsed through the shared assignment
+    /// tail so it attaches exactly as it does in expression position.
+    ///
+    /// Rejects every binding form without a concrete conversion destination:
+    /// inferred-type bindings (`fixum _`, `sit _`), untyped destructuring, and
+    /// wildcard bindings — all with the stable
+    /// `conversio_assign_requires_concrete_type` issue identity.
     fn parse_conversion_assign_initializer(
         &mut self,
         ty: Option<&TypeExpr>,
@@ -1020,14 +983,10 @@ impl Parser {
             }),
             span: ident_span,
         };
-        // A declaration enters the assignment tail without `parse_expression`'s root reset.
-        if self.expression_contexts == 0 && self.check(&TokenKind::ConversioShapedAssign) {
-            self.folded_operators = 0;
-        }
         self.parse_assignment_tail(target, ident_span)
     }
 
-    /// The conversion-assignment destination error shared by declarations whose written type
+    /// The `↤` destination error shared by declarations whose written type
     /// cannot name a conversion target (inferred types, untyped destructuring, or wildcards).
     fn conversion_assign_requires_concrete_type_error(&self) -> ParseError {
         ParseError::from_id(
@@ -1163,7 +1122,6 @@ impl Parser {
         match self.peek_at(1).kind {
             TokenKind::Assign
             | TokenKind::ConversioAssign
-            | TokenKind::ConversioShapedAssign
             | TokenKind::AwaitAssign
             | TokenKind::Eq
             | TokenKind::RBrace
@@ -1535,19 +1493,8 @@ impl Parser {
             None
         };
 
-        let body = if self.check(&TokenKind::LBrace) || self.check(&TokenKind::Therefore) {
-            Some(self.parse_reduce_body()?)
-        } else if self.check_keyword_ident(TokenKind::Ergo) {
-            let start = self.current_span();
-            self.advance();
-            let stmt = self.parse_stmt()?;
-            let span = start.merge(stmt.span);
-            Some(BlockStmt {
-                statements: vec![stmt],
-                end_trivia: Vec::new(),
-                opener_comment: None,
-                span,
-            })
+        let body = if self.check(&TokenKind::LBrace) {
+            Some(self.parse_block()?)
         } else if self.options.allow_bodyless_functions || nondum_declared {
             None
         } else {
@@ -3262,10 +3209,7 @@ impl Parser {
             }
             return !matches!(
                 &self.peek_at(offset).kind,
-                TokenKind::Assign
-                    | TokenKind::ConversioAssign
-                    | TokenKind::ConversioShapedAssign
-                    | TokenKind::AwaitAssign
+                TokenKind::Assign | TokenKind::ConversioAssign | TokenKind::AwaitAssign
             );
         }
 

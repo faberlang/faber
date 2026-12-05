@@ -387,7 +387,6 @@ fn direct_lockstep_error(
         scope: Namer::program_scope(),
         items_scope: Namer::program_scope(),
         locals: FxHashMap::default(),
-        range_bounds: FxHashMap::default(),
         functions: FxHashMap::default(),
         scalar_helpers: FxHashMap::default(),
         generator_functions: hir
@@ -454,7 +453,6 @@ fn direct_lockstep_error(
         thunk_names: FxHashMap::default(),
         mutable_defs: FxHashSet::default(),
         captured_cells,
-        captured_values: Default::default(),
         text_literals: Vec::new(),
         text_literal_index: FxHashMap::default(),
         modular_mode: crate::expr::ModularMode::PreserveWide,
@@ -514,7 +512,6 @@ fn direct_range_source(numerus: radix_types::TypeId) -> HirExpression {
             start: Box::new(literal(0, HirId(53))),
             end: Box::new(literal(2, HirId(54))),
             step: None,
-            step_fact: radix_hir::HirRangeStepFact::Absent,
             implied_start: true,
             kind: radix_hir::HirRangeKind::Exclusive,
         },
@@ -523,64 +520,35 @@ fn direct_range_source(numerus: radix_types::TypeId) -> HirExpression {
     }
 }
 
-/// All-range statement heads hold every source once, left to right, then walk
-/// to the shortest axis; the entry trace shows each bound read once.
+/// Bounds and steps are captured before mismatches are diagnosed.
 #[test]
-fn lockstep_range_lengths_walk_to_shortest() {
-    let source = "fn bound() → int { print 10\n return 3 }\nfn stride() → int { print 20\n return 1 }\nfn other() → int { print 30\n return 2 }\nmain {\n for exclusive bound() step stride() with exclusive other() let i with j { print i, j }\n}";
-    assert_eq!(run_c(source), "10\n20\n30\n0 0\n1 1\n");
-}
-
-/// Run the checked-in statement walks verbatim; C does not yet emit the
-/// carried-reduction tail, which is outside the statement policy, so the full
-/// main refuses with the carried-reduction gap before emission.
-#[test]
-fn lockstep_dynamic_range_shortest_corpus_statements() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/behavior/lockstep/dynamic-range-shortest/main.fab");
-    let corpus = std::fs::read_to_string(path).unwrap();
-    let (statements, tail) = corpus.split_once("    let int folded ← reduce").unwrap();
-    assert!(tail.contains("print folded\n}"));
-    let (full_main, _) = corpus.split_once("\n+++ faber test\n").unwrap();
-    let full = crate::test_support::compile_c("dynamic-range-shortest.fab", full_main);
-    assert!(full.output.is_none());
-    assert!(full.diagnostics.iter().any(|d| {
-        d.code == Some("E0019")
-            && d.args
-                .iter()
-                .any(|a| a.name == "target" && a.value == "HirC")
-    }));
-    let (_, oracle) = corpus.split_once("+++ text stdout\n").unwrap();
-    let expected = oracle.strip_suffix("103\n").unwrap();
-    let source = format!("{statements}}}\n");
-    assert_eq!(
-        crate::test_support::run_c_code(&crate::test_support::program(
-            "dynamic-range-shortest.fab",
-            &source
-        )),
-        expected
-    );
-}
-
-/// A shorter descending companion and a dynamically negative implied axis both
-/// shorten or empty the walk without trapping.
-#[test]
-fn lockstep_dynamic_direct_ranges_walk_to_shortest_from_source() {
-    let source = "fn walk(int n) {\n for exclusive n with 3 … 1 let a with b { print a, b }\n}\nmain { walk(2)\n walk(-1) }";
-    assert_eq!(run_c(source), "0 3\n1 2\n");
-}
-
-/// A dynamic mixed range/list head holds both entries, then traps before the
-/// first body visit because their lengths differ.
-#[test]
-fn lockstep_dynamic_mixed_range_list_length_traps_before_body() {
-    let source = "fn three() → list<int> { return [10, 20, 30] }\nfn bound(int n) → int { print 10\n return n }\nmain {\n for from three() let i { for exclusive bound(2) let j { print i, j } }\n}";
+fn lockstep_range_mismatch_traps_before_body() {
+    let source = "fn bound() → int { print 10\n return 3 }\nfn stride() → int { print 20\n return 1 }\nfn other() → int { print 30\n return 2 }\nmain {\n for exclusive bound() step stride(), exclusive other() let i, j { print i, j }\n}";
     let run = crate::test_support::run_c_output(&lockstep_code_from_nested(source));
     assert_eq!(run.status.code(), Some(70));
-    assert_eq!(String::from_utf8_lossy(&run.stdout), "10\n");
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "10\n20\n30\n");
     assert!(
         String::from_utf8_lossy(&run.stderr).contains("iteration sources must have equal length")
     );
+}
+
+#[test]
+fn lockstep_dynamic_direct_ranges_trap_before_body() {
+    for bound in [2, -1] {
+        let source = format!(
+            "fn walk(int n) {{\n for exclusive n with 3 … 1 let a with b {{ print a, b }}\n}}\nmain {{ walk({bound}) }}"
+        );
+        let run = crate::test_support::run_c_output(&crate::test_support::program(
+            "case.fab",
+            &crate::test_support::inline(&source),
+        ));
+        assert_eq!(run.status.code(), Some(70));
+        assert!(run.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&run.stderr)
+                .contains("iteration sources must have equal length")
+        );
+    }
 }
 
 #[test]
@@ -782,9 +750,9 @@ fn lockstep_empty_implied_range_rejects_nonpositive_step() {
     }
 }
 
-/// Unequal literal extents, including empty implied ranges, are rejected.
+/// Empty implied axes still mismatch nonempty companions before loop entry.
 #[test]
-fn lockstep_empty_implied_head_rejects_unequal_lengths() {
+fn lockstep_empty_implied_head_checks_length() {
     for head in [
         "exclusive 0 with exclusive 2",
         "inclusive -1 with inclusive 6",
@@ -792,23 +760,34 @@ fn lockstep_empty_implied_head_rejects_unequal_lengths() {
         "exclusive 0 with inclusive 0",
     ] {
         let source = format!("main {{\n for {head} let i with j {{ print i, j }}\n print 9\n}}");
-        let result = crate::test_support::compile_c("empty-lockstep-mismatch.fab", &source);
-        assert!(result.output.is_none(), "{head}");
+        let run = crate::test_support::run_c_output(&crate::test_support::program(
+            "case.fab",
+            &crate::test_support::inline(&source),
+        ));
+        assert_eq!(run.status.code(), Some(70), "{head}");
+        assert!(run.stdout.is_empty(), "{head}");
         assert!(
-            result.diagnostics.iter().any(|d| d.code == Some("E0924")),
-            "{head}: {:?}",
-            result.diagnostics
+            String::from_utf8_lossy(&run.stderr)
+                .contains("iteration sources must have equal length"),
+            "{head}"
         );
     }
-    let dynamic_step = "fn stride() → int { print 7\n return 1 }\nmain {\n for exclusive -1 step stride() with exclusive 0 let i with j { print i, j }\n print 9\n}";
-    assert_eq!(run_c(dynamic_step), "7\n9\n");
+    let dynamic_step = "fn stride() → int { print 7\n return 1 }\nmain {\n for exclusive -1 step stride() with exclusive 2 let i with j { print i, j }\n print 9\n}";
+    let run = crate::test_support::run_c_output(&crate::test_support::program(
+        "case.fab",
+        &crate::test_support::inline(dynamic_step),
+    ));
+    assert_eq!(run.status.code(), Some(70));
+    assert_eq!(run.stdout, b"7\n");
+    assert!(
+        String::from_utf8_lossy(&run.stderr).contains("iteration sources must have equal length")
+    );
     let aligned = "main {\n for exclusive 2 with inclusive 1 let i with j { print i, j }\n}";
     assert_eq!(run_c(aligned), "0 0\n1 1\n");
     let mismatch = "main {\n for exclusive 2 { for inclusive 3 let j { print j } }\n}";
-    assert_eq!(
-        crate::test_support::run_c_code(&lockstep_code_from_nested(mismatch)),
-        "0\n1\n"
-    );
+    let run = crate::test_support::run_c_output(&lockstep_code_from_nested(mismatch));
+    assert_eq!(run.status.code(), Some(70));
+    assert!(run.stdout.is_empty());
     let mixed = "main {\n for exclusive 0 { for from [10, 20] { print 7 } }\n print 9\n}";
     let run = crate::test_support::run_c_output(&lockstep_code_from_nested(mixed));
     assert!(!run.status.success());
@@ -818,8 +797,7 @@ fn lockstep_empty_implied_head_rejects_unequal_lengths() {
 }
 
 /// The corpus no-op head drives the whole C pipeline and prints exactly its
-/// declared stdout: an empty implied axis walks nothing instead of aborting on
-/// the unequal companion length.
+/// declared stdout for equally empty axes.
 #[test]
 fn lockstep_empty_implied_no_op_reference_case_prints_its_declared_stdout_on_c() {
     let (source, oracle) = reference_case_and_oracle(
@@ -1133,7 +1111,7 @@ main {
             break
         }
     }
-    for range 10 ‥ 0 step 3 let d {
+    for range 10 ‥ -∞ step 3 let d {
         print d
         if d ≼ 4 {
             break
@@ -1297,101 +1275,4 @@ main {
         String::from_utf8_lossy(&run.stdout),
         case.split_once("+++ text stdout\n").unwrap().1
     );
-}
-
-/// An inner range whose start is a constant offset of an enclosing bounded
-/// binder narrows to a plain native walk, including its empty final iteration.
-#[test]
-fn triangular_range_with_bounded_dynamic_start_narrows_to_a_plain_native_loop() {
-    let source = "main {\n    let int bodies ← 4\n    for exclusive bodies let i {\n        for range i + 1 ‥ bodies let j {\n            print j\n        }\n    }\n}";
-    let code = emitted(source);
-    assert!(
-        code.contains("for (int64_t faber_r1 = (int64_t)faber_a1; faber_r1 < (int64_t)faber_e1; faber_r1 += 1)"),
-        "{code}"
-    );
-    assert!(!code.contains("faber_range_advance(faber_r1"), "{code}");
-    assert!(!code.contains("faber_range_advance_i64(faber_r1"), "{code}");
-    assert_eq!(run_c(source), "1\n2\n3\n2\n3\n3\n");
-}
-
-/// A descending constant offset of an enclosing binder proves the other direction
-/// and still lowers to a plain native walk.
-#[test]
-fn descending_offset_range_with_bounded_dynamic_start_narrows_and_runs() {
-    let source = "main {\n    for exclusive 4 let i {\n        for range 4 - i ‥ 0 let j {\n            print j\n        }\n    }\n}";
-    let code = emitted(source);
-    assert!(
-        code.contains("for (int64_t faber_r1 = (int64_t)faber_a1; faber_r1 > (int64_t)faber_e1; faber_r1 -= 1)"),
-        "{code}"
-    );
-    assert_eq!(run_c(source), "4\n3\n2\n1\n3\n2\n1\n2\n1\n1\n");
-}
-
-/// An unprovable endpoint interval keeps the checked native advance, and an
-/// inclusive endpoint at the cap keeps the exact fallback rather than overflow.
-#[test]
-fn bounded_dynamic_start_keeps_checked_walks_when_narrowing_is_unproven() {
-    let dynamic_end = "fn walk(int n) {\n    for exclusive 4 let i {\n        for range i + 1 ‥ n let j {\n            print j\n        }\n    }\n}\nmain { walk(4) }";
-    let code = emitted(dynamic_end);
-    assert!(code.contains("faber_range_advance(faber_r1"), "{code}");
-
-    let cap = "main {\n    for exclusive 4 let i {\n        for range i + 1 … 9223372036854775807 let j {\n            print j\n        }\n    }\n}";
-    let code = emitted(cap);
-    assert!(code.contains("faber_range_advance(faber_r1"), "{code}");
-    assert!(
-        !code.contains("for (int64_t faber_r1 = (int64_t)faber_a1; faber_r1 <= (int64_t)faber_e1"),
-        "{code}"
-    );
-
-    let straddling = "main {\n    for exclusive 4 let i {\n        for range i + 2 ‥ 4 let j {\n            print j\n        }\n    }\n}";
-    let code = emitted(straddling);
-    assert!(!code.contains("faber_r1 < (int64_t)faber_e1"), "{code}");
-    assert!(!code.contains("faber_r1 > (int64_t)faber_e1"), "{code}");
-    assert!(
-        code.contains("const bool faber_u1 = faber_a1 <= faber_e1;"),
-        "{code}"
-    );
-    assert_eq!(run_c(straddling), "2\n3\n3\n5\n");
-}
-
-/// A binder-minus-constant start and a local constant far bound both narrow.
-#[test]
-fn bounded_offset_range_with_local_bound_narrows_a_subtracted_start() {
-    let source = "main {\n    let int bodies ← 4\n    for range 1 ‥ bodies let i {\n        for range i - 1 ‥ bodies let j {\n            print j\n        }\n    }\n}";
-    let code = emitted(source);
-    assert!(
-        code.contains("for (int64_t faber_r1 = (int64_t)faber_a1; faber_r1 < (int64_t)faber_e1; faber_r1 += 1)"),
-        "{code}"
-    );
-    assert_eq!(run_c(source), "0\n1\n2\n3\n1\n2\n3\n2\n3\n");
-}
-
-/// A mutable enclosing binder no longer carries its entry interval, so the
-/// nested walk keeps the checked runtime-direction form.
-#[test]
-fn mutable_enclosing_binder_does_not_narrow_a_nested_range() {
-    let source = "main {\n    for exclusive 4 let mut i {\n        i ← 3\n        for range i + 1 ‥ 4 let j {\n            print j\n        }\n    }\n}";
-    let code = emitted(source);
-    assert!(code.contains("faber_range_advance(faber_r1"), "{code}");
-    assert_eq!(run_c(source), "");
-}
-
-/// The float-nbody bench skeleton: two triangular `i + 1 ‥ bodies` sites (one
-/// nested inside the outer step walk) over a main-level `bodies` constant all
-/// narrow to plain native walks, beside the constant `1 ‥ bodies` head.
-#[test]
-fn float_nbody_bench_skeleton_narrows_both_triangular_sites_to_plain_native_walks() {
-    let source = "main {\n    let int bodies ← 4\n    mut int pairs ← 0\n    for exclusive 3 let step {\n        for exclusive bodies let i {\n            for range i + 1 ‥ bodies let j {\n                pairs ← pairs + j\n            }\n        }\n    }\n    for range 1 ‥ bodies let b {\n        pairs ← pairs + b\n    }\n    for exclusive bodies let i {\n        for range i + 1 ‥ bodies let j {\n            pairs ← pairs + j\n        }\n    }\n    print pairs\n}";
-    let code = emitted(source);
-    assert_eq!(run_c(source), "62\n");
-    assert!(
-        code.contains("for (int64_t faber_r2 = (int64_t)faber_a2; faber_r2 < (int64_t)faber_e2; faber_r2 += 1)"),
-        "{code}"
-    );
-    assert!(
-        code.contains("for (int64_t faber_r5 = (int64_t)faber_a5; faber_r5 < (int64_t)faber_e5; faber_r5 += 1)"),
-        "{code}"
-    );
-    assert!(!code.contains("faber_range_advance("), "{code}");
-    assert!(!code.contains("faber_store_i64(faber_r"), "{code}");
 }

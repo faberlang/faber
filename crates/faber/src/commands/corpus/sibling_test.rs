@@ -175,7 +175,6 @@ fn source_policy_sibling_emit_forwards_home_for_formatted_and_plain_routes() {
     assert!(lines[1].contains("--format"));
 }
 
-#[cfg(feature = "hir-python")]
 #[test]
 fn python_sibling_staging_writes_local_norma_and_nested_module_files() {
     use std::os::unix::fs::PermissionsExt;
@@ -231,7 +230,6 @@ fn python_sibling_staging_writes_local_norma_and_nested_module_files() {
     );
 }
 
-#[cfg(feature = "hir-python")]
 #[test]
 fn python_sibling_staging_skips_imports_the_emitted_python_never_names() {
     let dir = tempfile::tempdir().expect("directory");
@@ -308,7 +306,6 @@ fn detects_only_exact_python_import_statements() {
     ));
 }
 
-#[cfg(feature = "hir-python")]
 #[test]
 fn python_sibling_staging_rejects_one_module_name_from_two_files() {
     let dir = tempfile::tempdir().expect("directory");
@@ -347,15 +344,12 @@ fn python_sibling_staging_rejects_one_module_name_from_two_files() {
 }
 
 #[cfg(feature = "hir-python")]
-fn run_python_corpus_case_with_staged_modules(corpus: &Path, name: &str) {
+#[test]
+fn python_corpus_importa_cases_run_with_staged_modules() {
     use radix::module::codegen::{OutputMode, Target};
 
-    let entry = corpus.join(name);
-    let source = std::fs::read_to_string(&entry).expect("read corpus case");
-    let oracle = crate::commands::corpus::fixture::read_input_sections(&entry)
-        .expect("read case sections")
-        .stdout
-        .expect("every case pins stdout");
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let corpus = workspace.join("corpus/reference/keyword/importa");
     let locale_base = crate::commands::emit::emit_locale_base();
     let emit = |path: &Path| -> Result<Vec<u8>, String> {
         let result = radix::services::compile_cli_input_with_locale_pack(
@@ -381,60 +375,36 @@ fn run_python_corpus_case_with_staged_modules(corpus: &Path, name: &str) {
             })
     };
 
-    let work = tempfile::tempdir().expect("case working directory");
-    let entry_python =
-        String::from_utf8(emit(&entry).expect("emit entry")).expect("UTF-8 entry emission");
-    let entry_python =
+    for name in ["public.fab", "braced-wildcard-la.fab"] {
+        let entry = corpus.join(name);
+        let source = std::fs::read_to_string(&entry).expect("read importa case");
+        let oracle = crate::commands::corpus::fixture::read_input_sections(&entry)
+            .expect("read case sections")
+            .stdout
+            .expect("every importa case pins stdout");
+        let work = tempfile::tempdir().expect("case working directory");
+        let entry_python =
+            String::from_utf8(emit(&entry).expect("emit entry")).expect("UTF-8 entry emission");
         super::stage_python_modules_with(None, &entry, &source, &entry_python, work.path(), &emit)
             .unwrap_or_else(|error| panic!("{name}: {error}"));
-    std::fs::write(work.path().join("main.py"), entry_python).expect("write entry");
-    let output = std::process::Command::new("python3")
-        .arg(work.path().join("main.py"))
-        .current_dir(work.path())
-        .output()
-        .expect("run emitted Python");
-    assert!(
-        output.status.success(),
-        "{name}: Python exited with {}: {}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let mismatch = oracle.read().stdout_mismatch(&output.stdout);
-    assert!(
-        mismatch.is_none(),
-        "{name}: {} (stdout: {:?})",
-        mismatch.unwrap_or_default(),
-        String::from_utf8_lossy(&output.stdout)
-    );
-}
-
-#[cfg(feature = "hir-python")]
-#[test]
-fn python_corpus_importa_cases_run_with_staged_modules() {
-    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let corpus = workspace.join("corpus/reference/keyword/importa");
-    for name in [
-        "public.fab",
-        "braced-wildcard-la.fab",
-        "imported-failable-record-call.fab",
-    ] {
-        run_python_corpus_case_with_staged_modules(&corpus, name);
+        std::fs::write(work.path().join("main.py"), entry_python).expect("write entry");
+        let output = std::process::Command::new("python3")
+            .arg(work.path().join("main.py"))
+            .current_dir(work.path())
+            .output()
+            .expect("run emitted Python");
+        assert!(
+            output.status.success(),
+            "{name}: Python exited with {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let mismatch = oracle.read().stdout_mismatch(&output.stdout);
+        assert!(
+            mismatch.is_none(),
+            "{name}: {} (stdout: {:?})",
+            mismatch.unwrap_or_default(),
+            String::from_utf8_lossy(&output.stdout)
+        );
     }
-}
-
-#[cfg(feature = "hir-python")]
-#[test]
-fn python_corpus_sibling_named_after_a_standard_library_module_runs() {
-    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let corpus = workspace.join("corpus/reference/concept/imported-function-value");
-    run_python_corpus_case_with_staged_modules(&corpus, "imported-function-value.fab");
-}
-
-#[cfg(not(feature = "hir-python"))]
-#[test]
-fn python_sibling_staging_reports_unavailable_without_emitter() {
-    let path = Path::new("unused");
-    let error = super::stage_python_modules_with(None, path, "", "", path, |_| unreachable!())
-        .expect_err("Python staging requires the emitter");
-    assert_eq!(error, "Python target is unavailable in this build");
 }

@@ -36,8 +36,6 @@ mod presentation;
 mod presentation_proof_test;
 #[cfg(test)]
 mod presentation_test;
-/// Runtime shape obligations and proven index accesses.
-pub mod shape_obligations;
 pub mod tails;
 pub mod tensor_edge_policy;
 mod unavailable;

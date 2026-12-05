@@ -126,7 +126,7 @@ fn bf16_host_tensor_stores_and_flat_lists_round_at_the_store() {
     x[5] ← (x[0] * 3.0) ↦ bf16
     let f64 positive ← ∞
     let f64 negative ← -∞
-    let f64 quiet ← NaN
+    let f64 quiet ← nan
     x[8] ← positive ↦ bf16
     x[9] ← negative ↦ bf16
     x[10] ← quiet ↦ bf16

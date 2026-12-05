@@ -83,9 +83,6 @@ fn sort_body_return_type(body: &HirBlock) -> Option<TypeId> {
     found.0
 }
 
-pub(crate) const DISPLAY_OPTIONAL_LIST: &str = "display of a list of optionals";
-pub(crate) const DISPLAY_CLASS_LIST: &str = "display of a list of genus";
-
 impl Emitter<'_> {
     /// Classify the expression's resolved type as a supported list and return its element class.
     /// Missing types, unsupported types, and non-list classes return a named rejection.
@@ -496,7 +493,7 @@ impl Emitter<'_> {
         let operand = self.expr(value)?;
         let operand = match elem {
             Elem::Int => self.store_value(operand, Ty::Int)?,
-            Elem::BigInt => self.store_value(operand, Ty::BigInt)?,
+            Elem::Inf => self.store_value(operand, Ty::Inf)?,
             // A sized element keeps the sized store rule: the typechecker's
             // element store (an `Element` site) already checked the range, and
             // an exact value that arrives with no store node narrows through
@@ -512,13 +509,13 @@ impl Emitter<'_> {
             Elem::OptionalInt => self.store_value(operand, Ty::Opt(Inner::Int))?,
             // Optional genus cells use the same nullable pointer representation as
             // ordinary genus cells; retain NULL for none and the pointer for presence.
-            Elem::Class(def_id) => match operand.value {
+            Elem::Genus(def_id) => match operand.value {
                 Value::None => {
-                    let none = self.none_of(Ty::Opt(Inner::Class(def_id)))?;
-                    Operand::new(none.text, Value::Class(def_id)).with_effect(operand.effect)
+                    let none = self.none_of(Ty::Opt(Inner::Genus(def_id)))?;
+                    Operand::new(none.text, Value::Genus(def_id)).with_effect(operand.effect)
                 }
-                Value::Class(actual) | Value::Opt(Inner::Class(actual)) if actual == def_id => {
-                    Operand::new(operand.text, Value::Class(def_id)).with_effect(operand.effect)
+                Value::Genus(actual) | Value::Opt(Inner::Genus(actual)) if actual == def_id => {
+                    Operand::new(operand.text, Value::Genus(def_id)).with_effect(operand.effect)
                 }
                 _ => operand,
             },
@@ -570,9 +567,6 @@ impl Emitter<'_> {
     ) -> Result<Operand, CodegenError> {
         let list = self.expr(base)?;
         if list.value == Value::Text {
-            if matches!(index.kind, HirExpressionKind::Range { .. }) {
-                return self.text_window(list, index);
-            }
             return self.text_index(list, index);
         }
         let Value::List(elem) = list.value else {
@@ -710,22 +704,14 @@ impl Emitter<'_> {
             } else {
                 end_cell.to_owned()
             };
-            let overflow_guard = if inclusive {
-                format!(
-                    "if ({end_cell} == INT64_MAX) {{ faber_trap(\"list range outside bounds\"); }} "
-                )
-            } else {
-                String::new()
-            };
-            let guard = format!(
+            format!(
                 "if ({from_cell} < 0 || {end_cell} < 0) {{ \
                 faber_trap(\"expected non-negative integer index\"); }} \
                 if (!({from_cell} <= {guard_end} && {guard_end} <= {len_cell})) {{ \
                 char faber_reason[128]; (void)snprintf(faber_reason, sizeof faber_reason, \
                 \"list range %\" PRId64 \"‥%\" PRId64 \" outside 0‥%\" PRId64, \
                 {from_cell}, {guard_end}, {len_cell}); faber_trap(faber_reason); }} "
-            );
-            format!("{overflow_guard}{guard}")
+            )
         };
         let text = match stride {
             None => {
@@ -738,16 +724,12 @@ impl Emitter<'_> {
                 let len_cell = format!("faber_w{}", self.temps);
                 self.temps += 1;
                 let guard = bound_guard(&start_cell, &end_cell, &len_cell);
-                let comparison = if inclusive { "<=" } else { "<" };
                 format!(
                     "(__extension__ ({{ {prelude}\
                     int64_t {start_cell} = (int64_t)({from}); \
                     int64_t {end_cell} = (int64_t)({to}); int64_t {len_cell} = ({list})->len; \
                     {guard}\
-                    {c_type} {slot} = faber_list_{suffix}_new(faber_a, 0); \
-                    for (int64_t faber_i = {start_cell}; faber_i {comparison} {end_cell}; faber_i++) {{ \
-                        faber_list_{suffix}_push(faber_a, {slot}, faber_list_{suffix}_at({list}, faber_i)); \
-                    }} {slot}; }}))"
+                    ({c_type})faber_list_{suffix}_slice(faber_a, {list}, {start_cell}, {end_cell}); }}))"
                 )
             }
             Some(stride) => {
@@ -1009,7 +991,7 @@ impl Emitter<'_> {
         };
         let list = self.expr(receiver)?;
         let Value::List(elem) = list.value else {
-            return Err(not_yet("method call on a value that is not a list"));
+            return Err(unsupported("method call on a value that is not a list"));
         };
         if elem == Elem::Match
             && !matches!(
@@ -1029,7 +1011,7 @@ impl Emitter<'_> {
         {
             return Err(not_yet("list method outside tensor-element storage"));
         }
-        if matches!(elem, Elem::Class(_))
+        if matches!(elem, Elem::Genus(_))
             && !matches!(
                 entry.mir_kind,
                 IntrinsicMirKind::Collection(
@@ -1673,7 +1655,7 @@ impl Emitter<'_> {
             }
             _ => return Err(unsupported("sort of a value that is not a list")),
         };
-        if matches!(elem, Elem::Class(_)) {
+        if matches!(elem, Elem::Genus(_)) {
             return Err(not_yet("sorting a list of genus"));
         }
         if matches!(elem, Elem::Nested(_)) {
@@ -1716,7 +1698,7 @@ impl Emitter<'_> {
         entry: &radix_intrinsics::MethodIntrinsic,
         args: &[HirCallArg],
     ) -> Result<Operand, CodegenError> {
-        if matches!(elem, Elem::Class(_))
+        if matches!(elem, Elem::Genus(_))
             && !(op == MirCollectionOp::Index
                 && entry.return_kind == IntrinsicReturnKind::OptionInner)
         {
@@ -2095,20 +2077,20 @@ impl Emitter<'_> {
         if elem == Elem::Match {
             return Err(not_yet("display of a list of regex matches"));
         }
-        if matches!(elem, Elem::Class(_)) {
-            return Err(not_yet(DISPLAY_CLASS_LIST));
+        if matches!(elem, Elem::Genus(_)) {
+            return Err(not_yet("display of a list of genus"));
         }
         if matches!(elem, Elem::Nested(_)) {
             return Err(not_yet("display of a nested list"));
         }
         if elem == Elem::OptionalInt {
-            return Err(not_yet(DISPLAY_OPTIONAL_LIST));
+            return Err(not_yet("display of a list of optionals"));
         }
         if matches!(elem, Elem::Tensor(_)) {
             return Err(not_yet("display of a list of tensors"));
         }
-        if elem == Elem::BigInt {
-            self.support.need(Helper::BigInt);
+        if elem == Elem::Inf {
+            self.support.need(Helper::Magnus);
             self.support.need(Helper::List(elem, ListOp::Show));
             let name = format!("faber_magnus_list_{}", self.temps);
             self.temps += 1;

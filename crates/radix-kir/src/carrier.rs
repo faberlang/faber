@@ -1142,9 +1142,8 @@ fn inspect_checked_path(expr: &Expr, context: &mut CheckedPathContext<'_>) {
 }
 
 /// Child paths to arithmetic sites whose overflow is made observable by a
-/// proven in-bounds index. The order of the returned paths is not significant.
-/// The index's checker proof is the `has_lt` guard; every path step describes
-/// how a child contributes to its parent.
+/// proven in-bounds index. The index's checker proof is the `has_lt` guard;
+/// every path step describes how a child contributes to its parent.
 ///
 /// Every admitted site is returned, ancestors included: an ancestor of a
 /// proven index is a non-negative prefix of it (a row-major offset grows with
@@ -1160,346 +1159,97 @@ fn inspect_checked_path(expr: &Expr, context: &mut CheckedPathContext<'_>) {
 /// a sum are non-negative, so the term is at most its in-range parent and the
 /// [`CheckedPathStep::Prefix`] step carries the parent's bounds to it.
 pub fn proven_index_wrap_sites(index: &Expr, facts: &mut Facts) -> Vec<Vec<usize>> {
-    let mut walk = ProvenIndexWalk::new(index, facts);
-    walk.visit(index);
-    walk.finish()
+    let mut sites = Vec::new();
+    proven_index_path(index, facts, &mut Vec::new(), &mut Vec::new(), &mut sites);
+    let mut seen = HashSet::new();
+    sites.retain(|path| seen.insert(path.clone()));
+    sites
 }
 
-/// [`proven_index_wrap_sites`] with the number of visited nodes, so a test can
-/// pin traversal work instead of elapsed time.
-#[cfg(test)]
-fn proven_index_wrap_sites_visits(index: &Expr, facts: &mut Facts) -> (Vec<Vec<usize>>, usize) {
-    let mut walk = ProvenIndexWalk::new(index, facts);
-    walk.visit(index);
-    let visits = walk.visits();
-    (walk.finish(), visits)
-}
-
-/// A bounded interval `[hi, lo]` of signed-word values carried along a path.
-/// An `Add` step widens it by the sibling's range and a `Sub` step mirrors
-/// that; `Mul` and `Prefix` carry it unchanged.
-type CheckedPathState = (i128, i128);
-
-/// One walk of a proven index. At each node, a path's admission domain
-/// describes the descendant bounds that can pass its guards and thresholds.
-/// A previously explored superset covers all sites the current path can reach.
-/// Prefix paths are explored first so their less restrictive lower threshold
-/// can cover redundant bounded-Add paths without discarding either rule.
-struct ProvenIndexWalk<'a> {
-    facts: &'a mut Facts,
-    path: Vec<CheckedPathStep>,
-    children: Vec<usize>,
-    admission_domains: HashMap<usize, Vec<AdmissionDomain>>,
-    descendant_deltas: HashMap<usize, DescendantDeltas>,
-    sites: Vec<Vec<usize>>,
-    #[cfg(test)]
-    visits: usize,
-}
-
-impl<'a> ProvenIndexWalk<'a> {
-    fn new(index: &Expr, facts: &'a mut Facts) -> Self {
-        let mut descendant_deltas = HashMap::new();
-        collect_descendant_deltas(index, facts, &mut descendant_deltas);
-        Self {
-            facts,
-            path: Vec::new(),
-            children: Vec::new(),
-            admission_domains: HashMap::new(),
-            descendant_deltas,
-            sites: Vec::new(),
-            #[cfg(test)]
-            visits: 0,
-        }
-    }
-
-    fn visit(&mut self, expr: &Expr) {
-        #[cfg(test)]
-        {
-            self.visits += 1;
-        }
-        let state = checked_path_state(&self.path);
-        // Descendants run before these steps and can repair a refused guard.
-        let summary = PathSummary::new(&self.path);
-        let id = std::ptr::from_ref(expr) as usize;
-        let domain = summary.and_then(|path| path.admission_domain(self.descendant_deltas[&id]));
-        if (summary.is_some() && domain.is_none())
-            || domain.is_some_and(|domain| {
-                self.admission_domains
-                    .get(&id)
-                    .is_some_and(|earlier| earlier.iter().any(|previous| previous.covers(domain)))
-            })
-        {
-            return;
-        }
-        if matches!(
-            expr,
-            Expr::Arith(ArithOp::Add | ArithOp::Sub | ArithOp::Mul, ..)
-        ) && state
-            .is_some_and(|state| checked_index_state_is_admitted(expr, self.facts, state, true))
-            && !self
-                .facts
-                .proven_in(expr, i64::MIN as i128, i64::MAX as i128)
-        {
-            self.sites.push(self.children.clone());
-        }
-
-        match expr {
-            Expr::Arith(ArithOp::Add, left, right) => {
-                if non_negative_term(self.facts, left, right) {
-                    self.child(left, 0, CheckedPathStep::Prefix);
-                }
-                if non_negative_term(self.facts, right, left) {
-                    self.child(right, 1, CheckedPathStep::Prefix);
-                }
-                if let Some((low, high)) = bounded_range(self.facts, right) {
-                    self.child(left, 0, CheckedPathStep::Add { low, high });
-                }
-                if let Some((low, high)) = bounded_range(self.facts, left) {
-                    self.child(right, 1, CheckedPathStep::Add { low, high });
-                }
-            }
-            Expr::Arith(ArithOp::Sub, left, right) => {
-                if let Some((low, high)) = bounded_range(self.facts, right) {
-                    self.child(left, 0, CheckedPathStep::Sub { low, high });
-                }
-            }
-            Expr::Arith(ArithOp::Mul, left, right) => {
-                if bounded_range(self.facts, right).is_some_and(|(low, _)| low >= 1) {
-                    self.child(left, 0, CheckedPathStep::Mul);
-                }
-                if bounded_range(self.facts, left).is_some_and(|(low, _)| low >= 1) {
-                    self.child(right, 1, CheckedPathStep::Mul);
-                }
-            }
-            // The checked-index rule operates on the signed expression after
-            // the conversion. A conversion changes its carrier and is not
-            // crossed.
-            _ => {}
-        }
-        if let Some(domain) = domain {
-            self.admission_domains.entry(id).or_default().push(domain);
-        }
-    }
-
-    fn child(&mut self, expr: &Expr, index: usize, step: CheckedPathStep) {
-        self.path.push(step);
-        self.children.push(index);
-        self.visit(expr);
-        self.children.pop();
-        self.path.pop();
-    }
-
-    fn finish(self) -> Vec<Vec<usize>> {
-        let mut sites = self.sites;
-        let mut seen = HashSet::new();
-        sites.retain(|path| seen.insert(path.clone()));
-        sites
-    }
-
-    /// The visited-node count of the last walk, for the traversal-work test.
-    #[cfg(test)]
-    fn visits(&self) -> usize {
-        self.visits
-    }
-}
-
-/// A path as a partial translation of the bounds produced by a descendant.
-/// Each guard and checked operation restricts the independent input intervals.
-/// The domain remains meaningful even when the current path refuses: a
-/// descendant can supply a different input to it. If the translation cannot be
-/// represented, the walk conservatively continues without domain pruning.
-#[derive(Clone, Copy)]
-struct PathSummary {
-    hi_min: i128,
-    hi_max: i128,
-    lo_min: i128,
-    lo_max: i128,
-    hi_delta: i128,
-    lo_delta: i128,
-}
-
-impl PathSummary {
-    fn new(path: &[CheckedPathStep]) -> Option<Self> {
-        let mut result = Self {
-            hi_min: i128::MIN,
-            hi_max: i128::MAX,
-            lo_min: i128::MIN,
-            lo_max: i128::MAX,
-            hi_delta: 0,
-            lo_delta: 0,
-        };
-        for step in path.iter().rev() {
-            match *step {
-                CheckedPathStep::Add { low, high } => {
-                    result.hi_delta = result.hi_delta.checked_add(low)?;
-                    result.lo_delta = result.lo_delta.checked_add(high)?;
-                }
-                CheckedPathStep::Sub { low, high } => {
-                    result.hi_delta = result.hi_delta.checked_sub(high)?;
-                    result.lo_delta = result.lo_delta.checked_sub(low)?;
-                }
-                CheckedPathStep::Mul | CheckedPathStep::Prefix => {
-                    lower_bound(&mut result.hi_min, 0, result.hi_delta)?;
-                    upper_bound(&mut result.lo_max, 0, result.lo_delta)?;
-                }
-            }
-            // Every intermediate checked arithmetic operation must fit.
-            lower_bound(&mut result.hi_min, i128::MIN, result.hi_delta)?;
-            upper_bound(&mut result.hi_max, i128::MAX, result.hi_delta)?;
-            lower_bound(&mut result.lo_min, i128::MIN, result.lo_delta)?;
-            upper_bound(&mut result.lo_max, i128::MAX, result.lo_delta)?;
-        }
-        Some(result)
-    }
-
-    /// No descendant can land if even the over-approximated input intervals
-    /// cannot satisfy this path's guards and final admission thresholds.
-    fn admission_domain(mut self, deltas: DescendantDeltas) -> Option<AdmissionDomain> {
-        if lower_bound(&mut self.hi_min, i128::from(INDEX_LIMIT), self.hi_delta).is_none()
-            || upper_bound(&mut self.lo_max, -1, self.lo_delta).is_none()
-        {
-            return None;
-        }
-        let (hi_min, hi_max) = deltas.hi.map_or((i128::MIN, i128::MAX), |(min, max)| {
-            (
-                (i64::MAX as i128).saturating_add(min),
-                (i64::MAX as i128).saturating_add(max),
-            )
-        });
-        let (lo_min, lo_max) = deltas.lo.map_or((i128::MIN, i128::MAX), |(min, max)| {
-            (
-                (i64::MIN as i128).saturating_add(min),
-                (i64::MIN as i128).saturating_add(max),
-            )
-        });
-        let domain = AdmissionDomain {
-            hi_min: self.hi_min.max(hi_min),
-            hi_max: self.hi_max.min(hi_max),
-            lo_min: self.lo_min.max(lo_min),
-            lo_max: self.lo_max.min(lo_max),
-        };
-        (domain.hi_min <= domain.hi_max && domain.lo_min <= domain.lo_max).then_some(domain)
-    }
-}
-
-/// Inputs within the subtree that can pass the path and its admission test.
-#[derive(Clone, Copy)]
-struct AdmissionDomain {
-    hi_min: i128,
-    hi_max: i128,
-    lo_min: i128,
-    lo_max: i128,
-}
-
-impl AdmissionDomain {
-    fn covers(self, other: Self) -> bool {
-        self.hi_min <= other.hi_min
-            && self.hi_max >= other.hi_max
-            && self.lo_min <= other.lo_min
-            && self.lo_max >= other.lo_max
-    }
-}
-
-// Restrict x to x + delta >= bound, or <= bound respectively. Overflow in
-// bound - delta means either the constraint is vacuous or it is impossible.
-fn lower_bound(minimum: &mut i128, bound: i128, delta: i128) -> Option<()> {
-    match bound.checked_sub(delta) {
-        Some(value) => *minimum = (*minimum).max(value),
-        None if delta > 0 => {}
-        None => return None,
-    }
-    Some(())
-}
-
-fn upper_bound(maximum: &mut i128, bound: i128, delta: i128) -> Option<()> {
-    match bound.checked_sub(delta) {
-        Some(value) => *maximum = (*maximum).min(value),
-        None if delta < 0 => {}
-        None => return None,
-    }
-    Some(())
-}
-
-/// An over-approximation of the displacement from any path within a subtree.
-/// `None` means unbounded, including when calculating an endpoint overflowed.
-#[derive(Clone, Copy)]
-struct DescendantDeltas {
-    hi: Option<(i128, i128)>,
-    lo: Option<(i128, i128)>,
-}
-
-impl DescendantDeltas {
-    fn zero() -> Self {
-        Self {
-            hi: Some((0, 0)),
-            lo: Some((0, 0)),
-        }
-    }
-
-    fn shifted(self, hi: i128, lo: i128) -> Self {
-        fn shift(range: Option<(i128, i128)>, delta: i128) -> Option<(i128, i128)> {
-            let (min, max) = range?;
-            Some((min.checked_add(delta)?, max.checked_add(delta)?))
-        }
-        Self {
-            hi: shift(self.hi, hi),
-            lo: shift(self.lo, lo),
-        }
-    }
-
-    fn include(&mut self, other: Self) {
-        fn union(a: Option<(i128, i128)>, b: Option<(i128, i128)>) -> Option<(i128, i128)> {
-            let ((a_min, a_max), (b_min, b_max)) = (a?, b?);
-            Some((a_min.min(b_min), a_max.max(b_max)))
-        }
-        self.hi = union(self.hi, other.hi);
-        self.lo = union(self.lo, other.lo);
-    }
-}
-
-fn collect_descendant_deltas(
+fn proven_index_path(
     expr: &Expr,
     facts: &mut Facts,
-    cache: &mut HashMap<usize, DescendantDeltas>,
-) -> DescendantDeltas {
-    let mut result = DescendantDeltas::zero();
+    path: &mut Vec<CheckedPathStep>,
+    children: &mut Vec<usize>,
+    sites: &mut Vec<Vec<usize>>,
+) {
+    if matches!(
+        expr,
+        Expr::Arith(ArithOp::Add | ArithOp::Sub | ArithOp::Mul, ..)
+    ) && checked_index_site_is_admitted(expr, facts, path, true)
+        && !facts.proven_in(expr, i64::MIN as i128, i64::MAX as i128)
+    {
+        sites.push(children.clone());
+    }
+
     match expr {
         Expr::Arith(ArithOp::Add, left, right) => {
-            let left_deltas = collect_descendant_deltas(left, facts, cache);
-            let right_deltas = collect_descendant_deltas(right, facts, cache);
-            // Include Prefix unconditionally: extra possibilities only weaken
-            // this impossibility check.
-            result.include(left_deltas);
-            result.include(right_deltas);
             if let Some((low, high)) = bounded_range(facts, right) {
-                result.include(left_deltas.shifted(low, high));
+                path.push(CheckedPathStep::Add { low, high });
+                children.push(0);
+                proven_index_path(left, facts, path, children, sites);
+                children.pop();
+                path.pop();
             }
             if let Some((low, high)) = bounded_range(facts, left) {
-                result.include(right_deltas.shifted(low, high));
+                path.push(CheckedPathStep::Add { low, high });
+                children.push(1);
+                proven_index_path(right, facts, path, children, sites);
+                children.pop();
+                path.pop();
+            }
+            if non_negative_term(facts, left, right) {
+                path.push(CheckedPathStep::Prefix);
+                children.push(0);
+                proven_index_path(left, facts, path, children, sites);
+                children.pop();
+                path.pop();
+            }
+            if non_negative_term(facts, right, left) {
+                path.push(CheckedPathStep::Prefix);
+                children.push(1);
+                proven_index_path(right, facts, path, children, sites);
+                children.pop();
+                path.pop();
             }
         }
         Expr::Arith(ArithOp::Sub, left, right) => {
-            let left_deltas = collect_descendant_deltas(left, facts, cache);
             if let Some((low, high)) = bounded_range(facts, right) {
-                match (high.checked_neg(), low.checked_neg()) {
-                    (Some(hi), Some(lo)) => result.include(left_deltas.shifted(hi, lo)),
-                    _ => result = DescendantDeltas { hi: None, lo: None },
-                }
+                path.push(CheckedPathStep::Sub { low, high });
+                children.push(0);
+                proven_index_path(left, facts, path, children, sites);
+                children.pop();
+                path.pop();
             }
         }
         Expr::Arith(ArithOp::Mul, left, right) => {
-            result.include(collect_descendant_deltas(left, facts, cache));
-            result.include(collect_descendant_deltas(right, facts, cache));
+            if bounded_range(facts, right).is_some_and(|(low, _)| low >= 1) {
+                path.push(CheckedPathStep::Mul);
+                children.push(0);
+                proven_index_path(left, facts, path, children, sites);
+                children.pop();
+                path.pop();
+            }
+            if bounded_range(facts, left).is_some_and(|(low, _)| low >= 1) {
+                path.push(CheckedPathStep::Mul);
+                children.push(1);
+                proven_index_path(right, facts, path, children, sites);
+                children.pop();
+                path.pop();
+            }
         }
+        // The checked-index rule operates on the signed expression after the
+        // conversion. A conversion changes its carrier and is not crossed.
         _ => {}
     }
-    cache.insert(std::ptr::from_ref(expr) as usize, result);
-    result
 }
 
-/// The bounds a path carries to its last child, or `None` when a step on it
-/// refuses the current path. A descendant can still repair a refused guard.
-fn checked_path_state(path: &[CheckedPathStep]) -> Option<CheckedPathState> {
+fn checked_index_site_is_admitted(
+    expr: &Expr,
+    facts: &mut Facts,
+    path: &[CheckedPathStep],
+    has_lt: bool,
+) -> bool {
     let mut hi = i64::MAX as i128;
     let mut lo = i64::MIN as i128;
     for step in path.iter().rev() {
@@ -1509,33 +1259,14 @@ fn checked_path_state(path: &[CheckedPathStep]) -> Option<CheckedPathState> {
             CheckedPathStep::Mul | CheckedPathStep::Prefix if hi >= 0 && lo <= 0 => {
                 (Some(hi), Some(lo))
             }
-            CheckedPathStep::Mul | CheckedPathStep::Prefix => return None,
+            CheckedPathStep::Mul | CheckedPathStep::Prefix => return false,
         };
         let (Some(next_hi), Some(next_lo)) = thresholds else {
-            return None;
+            return false;
         };
         hi = next_hi;
         lo = next_lo;
     }
-    Some((hi, lo))
-}
-
-fn checked_index_site_is_admitted(
-    expr: &Expr,
-    facts: &mut Facts,
-    path: &[CheckedPathStep],
-    has_lt: bool,
-) -> bool {
-    checked_path_state(path)
-        .is_some_and(|state| checked_index_state_is_admitted(expr, facts, state, has_lt))
-}
-
-fn checked_index_state_is_admitted(
-    expr: &Expr,
-    facts: &mut Facts,
-    (hi, lo): CheckedPathState,
-    has_lt: bool,
-) -> bool {
     hi >= i128::from(INDEX_LIMIT)
         && if has_lt {
             lo <= -1

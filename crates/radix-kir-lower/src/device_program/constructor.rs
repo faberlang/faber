@@ -34,7 +34,8 @@ use crate::device_plan_compiler::LibraryOperation;
 use crate::device_program_plans::{
     elementwise_only_subchain_signature, explicit_output_subchain_signature,
     explicit_transpose_subchain_signature, is_transformer_recipe_op, kernel_plan_for_function,
-    scan_plan, transformer_subchain_signature_for_emission_with_source,
+    scan_plan, subchain_signature_for_emission_with_source,
+    transformer_subchain_signature_for_emission_with_source,
 };
 use crate::device_semantics::{
     DependencyEdge, DeviceSemantics, InitializationFact, InitializationPolicy,
@@ -493,9 +494,9 @@ pub struct DeviceTrainingFacts {
     /// name after emission rather than falling through to unification.
     pub gradients: Vec<DeviceGradientLink>,
     /// Per-step source inputs: step-function parameters the entry loop re-supplies each step
-    /// (each carried fold element). A flattened class source marks each read-only tensor-field
-    /// input. Unresolved parameter positions are skipped by the translator, not reported. These
-    /// rows do not select functions, do not join the persistent buffers, and take no update alias.
+    /// (each carried fold element). Unresolved parameter positions are skipped by the
+    /// translator, not reported. These rows do not select functions, do not join the persistent
+    /// buffers, and take no update alias.
     pub sources: Vec<DeviceStepSource>,
 }
 
@@ -510,8 +511,7 @@ pub struct DeviceStepSource {
     /// Zero-based parameter position in the original step signature.
     pub source_position: u32,
     /// The step function's local for that parameter, resolved by the translator from the
-    /// function's signature. For a flattened class parameter, its live read-only tensor-field
-    /// inputs are per-step sources; no aggregate record buffer is allocated.
+    /// function's signature; the constructor keys buffer marking on this (function, local) pair.
     pub source_local: MirLocalId,
 }
 
@@ -1436,6 +1436,9 @@ struct KernelBuilder<'a> {
     /// Nonempty parameter-input leaf endpoints expected to resolve, keyed by the folded
     /// program's parameter local and leaf.
     expected_param_leaves: BTreeSet<(MirFunctionId, MirLocalId, TrainingLeafPath)>,
+    /// Nonempty update-output leaf endpoints expected to resolve, keyed like the parameter
+    /// inputs they alias.
+    expected_update_leaves: BTreeSet<(MirFunctionId, MirLocalId, TrainingLeafPath)>,
     /// Nonempty persistent-buffer leaf endpoints expected to resolve during emission.
     expected_persistent_leaves: BTreeSet<(MirFunctionId, MirLocalId, TrainingLeafPath)>,
     /// Gradient-leaf endpoints an emitted consumer input actually matched, with its
@@ -1513,6 +1516,7 @@ impl<'a> KernelBuilder<'a> {
         // field resource, or the build refuses it by name after emission.
         let mut expected_gradient_leaves = BTreeSet::new();
         let mut expected_param_leaves = BTreeSet::new();
+        let mut expected_update_leaves = BTreeSet::new();
         let mut expected_persistent_leaves = BTreeSet::new();
         if let Some(training) = training {
             for link in &training.gradients {
@@ -1540,6 +1544,11 @@ impl<'a> KernelBuilder<'a> {
                     })
                 {
                     expected_param_leaves.insert((
+                        param.step_function,
+                        local,
+                        param.leaf_path.clone(),
+                    ));
+                    expected_update_leaves.insert((
                         param.step_function,
                         local,
                         param.leaf_path.clone(),
@@ -1576,6 +1585,7 @@ impl<'a> KernelBuilder<'a> {
             gradient_buffers: BTreeMap::new(),
             expected_gradient_leaves,
             expected_param_leaves,
+            expected_update_leaves,
             expected_persistent_leaves,
             resolved_gradient_leaves: BTreeSet::new(),
             resolved_param_leaves: BTreeSet::new(),
@@ -1756,14 +1766,6 @@ impl<'a> KernelBuilder<'a> {
             && let Ok(plan) = if group_region { Ok(None) } else { kernel_plan_for_function(function, signature, self.validation) }
             && (options.shared_input_gemv || !matches!(plan, Some(CollectionKernelPlan::SharedInputGemv(_))))
             && !matches!(plan, Some(CollectionKernelPlan::Permute(_)))
-            // A scalar reduction recipe only emits its result, not stores to caller buffers.
-            // Let decomposition give those stores their own kernels rather than dropping them.
-            && !(matches!(plan, Some(CollectionKernelPlan::TreeReduction(_) | CollectionKernelPlan::DistributedSum(_)))
-                && function.blocks.iter().flat_map(|block| &block.statements).any(|statement| {
-                    radix_mir::read_analysis::statement_destination(statement).is_some_and(|destination| {
-                        function.params.iter().any(|param| param.mode == MirParamMode::MutRef && param.local == destination)
-                    })
-                }))
             // Dead permute calls are removed by decomposition, never handed to an
             // elementwise or product emitter as if they were computation.
             && !function.blocks.iter().flat_map(|block| &block.statements).any(|statement| {
@@ -1844,7 +1846,6 @@ impl<'a> KernelBuilder<'a> {
                 &return_tuple_locals,
                 &mut SubchainOutputBuffers::default(),
                 true,
-                None,
             );
         }
 
@@ -1897,7 +1898,6 @@ impl<'a> KernelBuilder<'a> {
                     &return_tuple_locals,
                     &mut SubchainOutputBuffers::default(),
                     true,
-                    None,
                 ),
                 Err(error) => Err(error),
             };
@@ -2050,16 +2050,12 @@ impl<'a> KernelBuilder<'a> {
             })?;
         let signature = match (explicit_signature, &contract) {
             (Some(signature), _) => signature,
-            (None, Some(contract)) => crate::device_program_plans::recipe_subchain_signature(
+            (None, Some(contract)) => subchain_signature_for_emission_with_source(
                 synthetic,
                 contract,
                 subchain_validation,
                 &subchain.outputs,
                 Some(function),
-                match &subchain.plan {
-                    CollectionKernelPlan::TiledMatMul(plan) => plan.right_view.as_ref(),
-                    _ => None,
-                },
             )
             .map_err(|error| DeviceProgramBuildError::KernelAbi {
                 function: function.id,
@@ -2168,7 +2164,6 @@ impl<'a> KernelBuilder<'a> {
                 return_tuple_locals,
                 subchain_output_buffer_ids,
                 decomposition.subchains.len() == 1,
-                decomposition.resident_view_source(),
             )?;
         }
         Ok(())
@@ -2306,7 +2301,6 @@ impl<'a> KernelBuilder<'a> {
         return_tuple_locals: &[MirLocalId],
         subchain_output_buffer_ids: &mut SubchainOutputBuffers,
         whole_result: bool,
-        resident_view_source: Option<MirLocalId>,
     ) -> Result<(), DeviceProgramBuildError> {
         let mut resources: Vec<ResourceBuild> = Vec::new();
         // The selected indices refer to this source snapshot, including after expansion.
@@ -2335,22 +2329,10 @@ impl<'a> KernelBuilder<'a> {
         {
             // Resource slots come from the emitted synthetic body and can name types interned
             // only in its cloned table; resolve their local shapes with that same MIR/table pair.
-            // Buffer versions describe the physical caller argument, not the synthetic
-            // logical axes used to index a proven resident view in this kernel.
-            let physical = (resource.role == MirKernelResourceRole::Input
-                && resource.source_local == resident_view_source
-                && resident_view_source.is_some())
-            .then(|| {
-                self.program
-                    .functions
-                    .iter()
-                    .find(|f| f.id == kernel_source.id)
-            })
-            .flatten();
             let shape = radix_mir::abi::kernel_resource_shape(
                 resource.source_local,
                 resource.source_field(),
-                physical.unwrap_or(synthetic),
+                synthetic,
                 shape_validation,
             );
             let role =
@@ -2362,15 +2344,14 @@ impl<'a> KernelBuilder<'a> {
                         access: format!("{:?}", resource.access),
                     }
                 })?;
-            // A persistent parameter may be a read-only input or a read-write class field,
-            // which the ABI presents as an output. In either case its initial value is
-            // host-provided resident InOut state. The selected leaf path keys the
+            // A trainable parameter's read slot: the buffer is persistent
+            // InOut state with HostProvided init — the program role is InOut
+            // regardless of the slot's ABI role. The selected leaf path keys the
             // claim: an empty path marks the ordinary whole-tensor parameter, a
             // flattened field resource matches its own leaf, and equal-shaped
             // sibling leaves stay distinct claims.
             let resource_leaf = resource_leaf_path(resource);
-            let is_param_input = (resource.role == MirKernelResourceRole::Input
-                || resource.access == MirKernelResourceAccess::ReadWrite)
+            let is_param_input = resource.role == MirKernelResourceRole::Input
                 && resource.source_local.is_some_and(|local| {
                     self.param_updates.contains_key(&(
                         kernel_source.id,
@@ -2391,10 +2372,11 @@ impl<'a> KernelBuilder<'a> {
                 self.resolved_param_leaves
                     .insert((kernel_source.id, local, resource_leaf.clone()));
             }
-            // A per-step source carries the current element in step-scoped storage. Recognition
-            // keeps it disjoint from persistent parameters and update aliases. Flattened
-            // tensor-field inputs are each re-supplied with the source record.
+            // A per-step source input: the buffer carries each step's current element, so it
+            // takes per-step lifetime. Disjoint from the persistent locals by recognition, and
+            // never a param or an update alias.
             let is_source_input = resource.role == MirKernelResourceRole::Input
+                && resource.source_field().is_none()
                 && resource
                     .source_local
                     .is_some_and(|local| self.source_locals.contains(&(kernel_source.id, local)));
@@ -3685,10 +3667,6 @@ fn semantic_facts(
 
     // Persistent trainable-parameter state: the step's write feeds the NEXT
     // step's read — excluded from this step's dependency graph.
-    // A launch can bind the same buffer in multiple resource slots. The registry
-    // preserves those occurrences, but the semantic graph has one edge per
-    // producer/consumer/buffer/version, regardless of the number of slots.
-    let mut seen = std::collections::HashSet::new();
     let dependencies: Vec<DependencyEdge> = program
         .buffer_registry()
         .data_flow_pairs()
@@ -3696,7 +3674,6 @@ fn semantic_facts(
         .filter(|pair| !param_buffer_ids.contains(&pair.buffer))
         .filter(|pair| !is_loop_carried_edge(program, wiring, pair))
         .filter(|pair| !write_follows_initial_read(program, wiring, pair))
-        .filter(|pair| seen.insert(*pair))
         .map(|pair| DependencyEdge {
             producer: pair.producer,
             consumer: pair.consumer,

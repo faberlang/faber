@@ -167,9 +167,6 @@ pub trait HirExpressionLoweringVisitor {
             HirExpressionKind::ForFields { source, name_binding, value_binding, steps, .. } => {
                 self.visit_itera_campi_expr(source, *name_binding, *value_binding, steps, expr)
             }
-            HirExpressionKind::MapFields { source, binder, steps, .. } => {
-                self.visit_map_fields_expr(source, *binder, steps, expr)
-            }
             HirExpressionKind::Reduction {
                 op,
                 source,
@@ -575,15 +572,6 @@ pub trait HirExpressionLoweringVisitor {
         source: &HirExpression,
         name_binding: DefId,
         value_binding: DefId,
-        steps: &[radix_hir::HirFieldStep],
-        expr: &HirExpression,
-    ) -> Option<MirOperand>;
-
-    /// Lower the checked field terms of a map.
-    fn visit_map_fields_expr(
-        &mut self,
-        source: &HirExpression,
-        binder: DefId,
         steps: &[radix_hir::HirFieldStep],
         expr: &HirExpression,
     ) -> Option<MirOperand>;
@@ -1169,16 +1157,6 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
         self.lower_itera_campi_expr(source, name_binding, value_binding, steps, expr)
     }
 
-    fn visit_map_fields_expr(
-        &mut self,
-        source: &HirExpression,
-        binder: DefId,
-        steps: &[radix_hir::HirFieldStep],
-        expr: &HirExpression,
-    ) -> Option<MirOperand> {
-        self.lower_map_fields_expr(source, binder, steps, expr)
-    }
-
     fn visit_handled_expr(&mut self, body: &HirBlock, catch: &HirCatch, expr: &HirExpression) -> Option<MirOperand> {
         self.lower_handled_expr(body, catch, expr)
     }
@@ -1293,7 +1271,7 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
             }
             _ => None,
         };
-        self.lower_reduction_expr(crate::lower::control::reduction::ReductionExpr {
+        self.lower_reduction_expr(
             op,
             source,
             lockstep,
@@ -1306,7 +1284,7 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
             identity,
             conversion,
             expr,
-        })
+        )
     }
     fn visit_scan_expr(&mut self, expr: &HirExpression) -> Option<MirOperand> {
         self.lower_scan_expr(expr)

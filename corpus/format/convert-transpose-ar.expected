@@ -1,5 +1,4 @@
 +++ toml
-embed = true
 term = "⊺"
 explains = ["⊺"]
 kind = "operator-group"

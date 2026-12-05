@@ -25,7 +25,7 @@
 //!
 //! # The stages
 //!
-//! * **Phase 1** (`<name>.partials`): `W` workgroups of 256 lanes. Workgroup
+//! * **Stage 1** (`<name>.partials`): `W` workgroups of 256 lanes. Workgroup
 //!   `s` is slot `s`; its workgroup fold carries the grid-stage data and runs
 //!   over its own elements (`j` is element `(j / 256) * 256 * W + s * 256 +
 //!   j mod 256`; the domain is padded to a whole number of blocks, so every
@@ -33,7 +33,7 @@
 //!   maximum or minimum sees a duplicate of an existing element, never an
 //!   invented value) or, for `Sum` and `Product`, contributes the identity.
 //!   Lane 0 writes the slot's value to `partials[s]`.
-//! * **Phase 2** (`<name>.combine`): one workgroup of 256 lanes folds the `W`
+//! * **Stage 2** (`<name>.combine`): one workgroup of 256 lanes folds the `W`
 //!   partials with the plain 256-partial order and lane 0 stores the result.
 //!
 //! Both stages keep the whole grid's values for `W`, so a split or retried
@@ -69,7 +69,7 @@
 //! ([`crate::lane::term_value_expr`]): no `terms` scratch and no stage ahead
 //! of the fold. Any other term whose statements cannot
 //! fault (no `Fault` at any nesting depth) and that captures
-//! no tensor fuses into phase 1 itself when every expression is proven safe,
+//! no tensor fuses into stage 1 itself when every expression is proven safe,
 //! including integer intermediates of float terms. Plain integer conversions
 //! of record fields fuse only when the source range fits the destination.
 //! Wrapping left shifts are
@@ -85,7 +85,7 @@
 //! which another workgroup owns; a barrier and a device-acquire fence then
 //! hand the written cells to the fold, whose element reads `terms` (a padded
 //! position selects the shared element-0 value, or the identity of a sum or
-//! product). Scalar and record captures bind to phase 1 as they bound to the
+//! product). Scalar and record captures bind to stage 1 as they bound to the
 //! terms stage. One launch fewer, and the fold's order and bits are
 //! unchanged. Every other computed term runs in a stage ahead of the fold:
 //! lane `i` evaluates the term helper over its coordinates and element,
@@ -102,14 +102,14 @@
 //! a lane kernel does (an unproven index into a captured tensor outside its
 //! cells, a zero divisor): the terms stage binds the fault record and the
 //! lowest faulting element wins. A fold's element is one expression with no
-//! statement position, and phase 1's lanes are slots, not elements — a fault
+//! statement position, and stage 1's lanes are slots, not elements — a fault
 //! there would name a lane, not the lowest faulting element — which is why a
 //! term that can fault, or reads a captured tensor it may index outside its
 //! cells, never fuses.
 //!
 //! # Grouped reductions
 //!
-//! A grouped sum, product or extremum folds each bucket in a blocked order of its own:
+//! A grouped sum or product folds each bucket in a blocked order of its own:
 //! see [`build_grouped`] (private; the form is [`GridReduceSpec::group`]).
 //!
 //! # Argmax and argmin
@@ -172,7 +172,7 @@
 //! # Not admitted (refused by name)
 //!
 //! A zero-element source (the dispatcher answers it before launch), grouped
-//! arg reductions, a grouped reduction
+//! maxima and minima and arg reductions, a grouped reduction
 //! whose term captures, and every `d64` form
 //! other than an ungrouped exact sum, maximum or minimum (a product, an arg
 //! extremum, a grouped reduction, and a single-pass sum or extremum).
@@ -180,15 +180,15 @@
 use crate::LowerError;
 use radix_kir::build::expr::{
     add, and, bit_and, bit_or, buffer_at, convert, div, eq, ge, group_x, index, le, lit_f32,
-    lit_f64, lit_int, lit_u32, lit_u64, load, lt, mul, ne, not, or, rem, select, shr, sub,
-    thread_x, workgroup_broadcast,
+    lit_f64, lit_int, lit_u32, lit_u64, load, lt, mul, rem, select, shr, sub, thread_x,
+    workgroup_broadcast,
 };
 use radix_kir::build::{KernelBuilder, ProgramBuilder};
 use radix_kir::fold::{GridStage, HalvingTree, SlotOrder};
 use radix_kir::ir::{ArithOp, AtomicOp, MemoryOrder, Scope, StorePolicy};
 use radix_kir::{
     Access, Block, Determinism, Expr, FoldOp, FoldOrder, FoldScope, KernelTier, Launch, Program,
-    ScalarType, ScratchInit, Size, SpanReason, StageSpan, Stmt, Target, TargetKind, Type, VarId,
+    ScalarType, ScratchInit, Size, SpanReason, StageSpan, Stmt, Target, TargetKind, VarId,
 };
 use std::collections::HashMap;
 
@@ -244,16 +244,8 @@ pub struct GridReduceSpec {
     pub term: Option<TermStage>,
     /// Bucket keys: the reduction is grouped, `output` is the tensor of
     /// buckets (row-major over the key axes) and `out_index` is unused. Sum
-    /// product and float or integer extrema; see [`build_grouped`].
+    /// and product only; see [`build_grouped`].
     pub group: Option<crate::scan::ScanGroup>,
-    /// What the group keys capture from the kernel (read-only), bound to every
-    /// stage that computes a bucket. Shared by all axes: the group expression
-    /// captures once and repeats per key.
-    pub group_captures: Vec<TermCapture>,
-    /// Constant for empty extremum buckets, or the native infinity identity.
-    /// An integer extremum's constant is exact in this `f64` carrier (the
-    /// operand analysis refuses one that rounds).
-    pub group_empty: Option<f64>,
     /// The source buffer parameter's name.
     pub input: String,
     /// The destination buffer parameter's name.
@@ -561,13 +553,7 @@ fn fold_type(elem: ScalarType) -> Option<ScalarType> {
         ScalarType::U8 | ScalarType::U16 | ScalarType::U32 | ScalarType::U64 => {
             Some(ScalarType::U64)
         }
-        // Storage-only and raw-bits types do not fold.
-        ScalarType::F16
-        | ScalarType::Bf16
-        | ScalarType::B8
-        | ScalarType::B16
-        | ScalarType::B32
-        | ScalarType::B64 => None,
+        _ => None,
     }
 }
 
@@ -595,46 +581,18 @@ fn identity(op: FoldOp, ty: ScalarType) -> Option<Expr> {
         return match op {
             FoldOp::All => Some(radix_kir::build::expr::lit_bool(true)),
             FoldOp::Any => Some(radix_kir::build::expr::lit_bool(false)),
-            FoldOp::Sum
-            | FoldOp::Product
-            | FoldOp::Max
-            | FoldOp::Min
-            | FoldOp::ArgMax
-            | FoldOp::ArgMin
-            | FoldOp::Count
-            | FoldOp::Mean => None,
+            _ => None,
         };
     }
     let value = match op {
         FoldOp::Sum => 0,
         FoldOp::Product => 1,
-        FoldOp::Max
-        | FoldOp::Min
-        | FoldOp::ArgMax
-        | FoldOp::ArgMin
-        | FoldOp::All
-        | FoldOp::Any
-        | FoldOp::Count
-        | FoldOp::Mean => return None,
+        _ => return None,
     };
     Some(match ty {
         ScalarType::F64 => lit_f64(f64::from(u8::try_from(value).ok()?)),
         ScalarType::F32 => lit_f32(f32::from(u8::try_from(value).ok()?)),
-        ScalarType::I8
-        | ScalarType::I16
-        | ScalarType::I32
-        | ScalarType::I64
-        | ScalarType::U8
-        | ScalarType::U16
-        | ScalarType::U32
-        | ScalarType::U64
-        | ScalarType::F16
-        | ScalarType::Bf16
-        | ScalarType::Bool
-        | ScalarType::B8
-        | ScalarType::B16
-        | ScalarType::B32
-        | ScalarType::B64 => lit_int(ty, value),
+        _ => lit_int(ty, value),
     })
 }
 
@@ -754,9 +712,7 @@ fn check(spec: &GridReduceSpec) -> Result<(), LowerError> {
             FoldOp::ArgMax | FoldOp::ArgMin => {
                 return Err(shape("an arg reduction over d64 elements"));
             }
-            FoldOp::All | FoldOp::Any | FoldOp::Count | FoldOp::Mean => {
-                return Err(shape("a grid reduction over d64 elements"));
-            }
+            _ => return Err(shape("a grid reduction over d64 elements")),
         }
     }
     if spec.combine == GridCombine::LastWorkgroup && spec.determinism == Determinism::Deterministic
@@ -779,21 +735,7 @@ fn contains_fault(block: &[Stmt]) -> bool {
             ..
         } => contains_fault(then_block) || contains_fault(else_block),
         Stmt::For { body, .. } | Stmt::Loop { body } => contains_fault(body),
-        Stmt::Let { .. }
-        | Stmt::Var { .. }
-        | Stmt::Assign { .. }
-        | Stmt::Store { .. }
-        | Stmt::Break
-        | Stmt::Return
-        | Stmt::Barrier
-        | Stmt::Atomic { .. }
-        | Stmt::Fence { .. }
-        | Stmt::Fold(_)
-        | Stmt::Scan(_)
-        | Stmt::FragFill { .. }
-        | Stmt::FragLoad { .. }
-        | Stmt::FragStore { .. }
-        | Stmt::TileMma { .. } => false,
+        _ => false,
     })
 }
 
@@ -801,13 +743,9 @@ fn contains_fault(block: &[Stmt]) -> bool {
 #[path = "grid_reduce_fault_test.rs"]
 mod fault_walk_tests;
 
-#[cfg(test)]
-#[path = "grid_reduce_test.rs"]
-mod plan_tests;
-
 /// The explicit fault and capture prerequisite for statement fusion. This
 /// alone does not prove that arbitrary expression evaluation is non-faulting.
-pub(crate) fn no_fault_or_tensor_capture(term: &TermStage) -> bool {
+fn no_fault_or_tensor_capture(term: &TermStage) -> bool {
     !contains_fault(&term.block)
         && !term
             .captures
@@ -818,7 +756,184 @@ pub(crate) fn no_fault_or_tensor_capture(term: &TermStage) -> bool {
 // Prove every expression safe independently of the term's result type: a
 // float result can still evaluate a faulting integer intermediate. Unknown
 // expressions and statement forms stay in the element-indexed stage.
-pub(crate) fn safe_statement_term(term: &TermStage) -> bool {
+fn safe_statement_term(term: &TermStage) -> bool {
+    use radix_kir::Type;
+    use radix_kir::ir::{ArithOp, Constant, UnaryOp};
+
+    // The boolean tracks whether an expression is floating point, not its
+    // value. The KIR validator checks the full types separately.
+    fn expr(e: &Expr, vars: &HashMap<VarId, bool>, term: &TermStage) -> Option<bool> {
+        match e {
+            Expr::Const(Constant::Float { .. }) => Some(true),
+            Expr::Const(_) => Some(false),
+            Expr::Var(v) => vars.get(v).copied(),
+            Expr::ScalarOf(name) => term.captures.iter().find_map(|c| match c {
+                TermCapture::Scalar { name: n, ty } if n == name => Some(ty.is_float()),
+                _ => None,
+            }),
+            Expr::FieldOf { param, field } => term.captures.iter().find_map(|c| match c {
+                TermCapture::Record { name, record } if name == param => {
+                    record.fields.iter().find_map(|f| {
+                        if &f.name == field {
+                            if let Type::Scalar(ty) = &f.ty {
+                                Some(ty.is_float())
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    })
+                }
+                _ => None,
+            }),
+            Expr::Unary(op, value) => {
+                let float = expr(value, vars, term)?;
+                match op {
+                    UnaryOp::Neg if float => Some(true),
+                    UnaryOp::Not | UnaryOp::BitNot if !float => Some(false),
+                    _ => None,
+                }
+            }
+            Expr::Arith(op, a, b) => {
+                let safe_wrap_shift = *op == ArithOp::WrapShl
+                    && matches!(b.as_ref(), Expr::Const(Constant::Int { value: 0..=63, .. }));
+                let a = expr(a, vars, term)?;
+                let b = expr(b, vars, term)?;
+                match op {
+                    ArithOp::WrapShl if !a && !b && safe_wrap_shift => Some(false),
+                    ArithOp::Add | ArithOp::Sub | ArithOp::Mul | ArithOp::Div | ArithOp::Rem
+                        if a && b =>
+                    {
+                        Some(true)
+                    }
+                    ArithOp::And
+                    | ArithOp::Or
+                    | ArithOp::BitAnd
+                    | ArithOp::BitOr
+                    | ArithOp::BitXor
+                    | ArithOp::WrapAdd
+                    | ArithOp::WrapSub
+                    | ArithOp::WrapMul
+                        if !a && !b =>
+                    {
+                        Some(false)
+                    }
+                    _ => None,
+                }
+            }
+            Expr::Compare(_, a, b) => {
+                expr(a, vars, term)?;
+                expr(b, vars, term)?;
+                Some(false)
+            }
+            Expr::Select {
+                cond,
+                then,
+                otherwise,
+            } => {
+                expr(cond, vars, term)?;
+                let a = expr(then, vars, term)?;
+                (a == expr(otherwise, vars, term)?).then_some(a)
+            }
+            Expr::Convert {
+                value,
+                to,
+                policy: StorePolicy::Plain,
+                ..
+            } if to.is_float() => {
+                expr(value, vars, term)?;
+                Some(true)
+            }
+            Expr::Convert {
+                value,
+                to,
+                policy: StorePolicy::Plain,
+                ..
+            } => {
+                let Expr::FieldOf { param, field } = value.as_ref() else {
+                    return None;
+                };
+                let source = term.captures.iter().find_map(|capture| match capture {
+                    TermCapture::Record { name, record } if name == param => {
+                        record.fields.iter().find_map(|f| {
+                            if &f.name == field {
+                                if let Type::Scalar(ty) = f.ty {
+                                    Some(ty)
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            }
+                        })
+                    }
+                    _ => None,
+                })?;
+                let (lo, hi) = radix_kir::semantics::integer_range(source)?;
+                let (target_lo, target_hi) = radix_kir::semantics::integer_range(*to)?;
+                (lo >= target_lo && hi <= target_hi).then_some(false)
+            }
+            Expr::Bitcast { value, to } => {
+                expr(value, vars, term)?;
+                Some(to.is_float())
+            }
+            Expr::FloatFromBits { bits, .. } => {
+                expr(bits, vars, term)?;
+                Some(true)
+            }
+            Expr::FloatToBits { value, .. } => {
+                expr(value, vars, term)?;
+                Some(false)
+            }
+            Expr::Math { args, .. } if args.iter().all(|a| expr(a, vars, term) == Some(true)) => {
+                Some(true)
+            }
+            Expr::Fma(a, b, c) if [a, b, c].iter().all(|e| expr(e, vars, term) == Some(true)) => {
+                Some(true)
+            }
+            _ => None,
+        }
+    }
+    fn block(stmts: &[Stmt], vars: &mut HashMap<VarId, bool>, term: &TermStage) -> bool {
+        stmts.iter().all(|stmt| match stmt {
+            Stmt::Var {
+                var,
+                ty: Type::Scalar(ty),
+            } => vars.insert(*var, ty.is_float()).is_none(),
+            Stmt::Let { var, value } => {
+                expr(value, vars, term).is_some_and(|float| vars.insert(*var, float).is_none())
+            }
+            Stmt::Assign { var, value } => {
+                expr(value, vars, term).is_some_and(|float| vars.get(var) == Some(&float))
+            }
+            Stmt::If {
+                cond,
+                then_block,
+                else_block,
+            } => {
+                expr(cond, vars, term).is_some()
+                    && block(then_block, &mut vars.clone(), term)
+                    && block(else_block, &mut vars.clone(), term)
+            }
+            Stmt::For {
+                var,
+                from,
+                to,
+                body,
+                ..
+            } => {
+                let mut inner = vars.clone();
+                expr(from, vars, term) == Some(false)
+                    && expr(to, vars, term) == Some(false)
+                    && inner.insert(*var, false).is_none()
+                    && block(body, &mut inner, term)
+            }
+            Stmt::Loop { body } => block(body, &mut vars.clone(), term),
+            Stmt::Break => true,
+            _ => false,
+        })
+    }
     let mut vars: HashMap<_, _> = term.coords.iter().map(|v| (*v, false)).collect();
     for lane in 0..term.element_lanes {
         vars.insert(
@@ -826,262 +941,7 @@ pub(crate) fn safe_statement_term(term: &TermStage) -> bool {
             term.element_scalar.is_float(),
         );
     }
-    safe_block(&term.block, &mut vars, term) && safe_expr(&term.value, &vars, term).is_some()
-}
-
-/// The scalar type of a captured record field, when the term captures that
-/// record. A non-scalar field has no scalar proof.
-fn record_field_type(term: &TermStage, param: &str, field: &str) -> Option<ScalarType> {
-    term.captures.iter().find_map(|capture| match capture {
-        TermCapture::Record { name, record } if name == param => {
-            record.fields.iter().find_map(|f| {
-                if f.name != field {
-                    return None;
-                }
-                match &f.ty {
-                    Type::Scalar(ty) => Some(*ty),
-                    Type::Vector { .. } | Type::Record(_) | Type::Decimal128 => None,
-                }
-            })
-        }
-        TermCapture::Tensor { .. } | TermCapture::Scalar { .. } | TermCapture::Record { .. } => {
-            None
-        }
-    })
-}
-
-/// Whether a captured scalar binds as a float.
-fn scalar_capture_is_float(term: &TermStage, name: &str) -> Option<bool> {
-    term.captures.iter().find_map(|capture| match capture {
-        TermCapture::Scalar { name: n, ty } if n == name => Some(ty.is_float()),
-        TermCapture::Tensor { .. } | TermCapture::Record { .. } | TermCapture::Scalar { .. } => {
-            None
-        }
-    })
-}
-
-/// The proof of an integer conversion of a captured record field: exact only
-/// when the field's range fits the destination's.
-fn converted_field(term: &TermStage, value: &Expr, to: ScalarType) -> Option<bool> {
-    let Expr::FieldOf { param, field } = value else {
-        return None;
-    };
-    let source = record_field_type(term, param, field)?;
-    let (lo, hi) = radix_kir::semantics::integer_range(source)?;
-    let (target_lo, target_hi) = radix_kir::semantics::integer_range(to)?;
-    (lo >= target_lo && hi <= target_hi).then_some(false)
-}
-
-/// The arithmetic proof of an operator over already-proven operands.
-fn safe_arithmetic(op: ArithOp, a: bool, b: bool, wrap_shift_safe: bool) -> Option<bool> {
-    match op {
-        // A wrapping shift whose count is a proven literal in `0..=63`.
-        ArithOp::WrapShl if !a && !b && wrap_shift_safe => Some(false),
-        // A checked word operation over two floats.
-        ArithOp::Add | ArithOp::Sub | ArithOp::Mul | ArithOp::Div | ArithOp::Rem if a && b => {
-            Some(true)
-        }
-        // Boolean, bitwise or wrapping word operations over non-floats.
-        ArithOp::And
-        | ArithOp::Or
-        | ArithOp::BitAnd
-        | ArithOp::BitOr
-        | ArithOp::BitXor
-        | ArithOp::WrapAdd
-        | ArithOp::WrapSub
-        | ArithOp::WrapMul
-            if !a && !b =>
-        {
-            Some(false)
-        }
-        // An unproven operand shape or shift count stays staged.
-        ArithOp::Add
-        | ArithOp::Sub
-        | ArithOp::Mul
-        | ArithOp::Div
-        | ArithOp::Rem
-        | ArithOp::And
-        | ArithOp::Or
-        | ArithOp::BitAnd
-        | ArithOp::BitOr
-        | ArithOp::BitXor
-        | ArithOp::Shl
-        | ArithOp::Shr
-        | ArithOp::WrapAdd
-        | ArithOp::WrapSub
-        | ArithOp::WrapMul
-        | ArithOp::WrapShl => None,
-    }
-}
-
-/// Prove one expression safe. `Some(float)` reports the expression's type
-/// family, not its value; the KIR validator checks full types separately.
-fn safe_expr(e: &Expr, vars: &HashMap<VarId, bool>, term: &TermStage) -> Option<bool> {
-    use radix_kir::ir::{Constant, UnaryOp};
-
-    match e {
-        Expr::Const(Constant::Float { .. }) => Some(true),
-        Expr::Const(_) => Some(false),
-        Expr::Var(v) => vars.get(v).copied(),
-        Expr::ScalarOf(name) => scalar_capture_is_float(term, name),
-        Expr::FieldOf { param, field } => {
-            record_field_type(term, param, field).map(|ty| ty.is_float())
-        }
-        Expr::Unary(op, value) => {
-            let float = safe_expr(value, vars, term)?;
-            match op {
-                UnaryOp::Neg if float => Some(true),
-                UnaryOp::Not | UnaryOp::BitNot if !float => Some(false),
-                _ => None,
-            }
-        }
-        Expr::Arith(op, a, b) => {
-            let wrap_shift_safe = *op == ArithOp::WrapShl
-                && matches!(b.as_ref(), Expr::Const(Constant::Int { value: 0..=63, .. }));
-            let a = safe_expr(a, vars, term)?;
-            let b = safe_expr(b, vars, term)?;
-            safe_arithmetic(*op, a, b, wrap_shift_safe)
-        }
-        Expr::Compare(_, a, b) => {
-            safe_expr(a, vars, term)?;
-            safe_expr(b, vars, term)?;
-            Some(false)
-        }
-        Expr::Select {
-            cond,
-            then,
-            otherwise,
-        } => {
-            safe_expr(cond, vars, term)?;
-            let a = safe_expr(then, vars, term)?;
-            (a == safe_expr(otherwise, vars, term)?).then_some(a)
-        }
-        Expr::Convert {
-            value,
-            to,
-            policy: StorePolicy::Plain,
-            ..
-        } => {
-            safe_expr(value, vars, term)?;
-            if to.is_float() {
-                Some(true)
-            } else {
-                converted_field(term, value, *to)
-            }
-        }
-        Expr::Bitcast { value, to } => {
-            safe_expr(value, vars, term)?;
-            Some(to.is_float())
-        }
-        Expr::FloatFromBits { bits, .. } => {
-            safe_expr(bits, vars, term)?;
-            Some(true)
-        }
-        Expr::FloatToBits { value, .. } => {
-            safe_expr(value, vars, term)?;
-            Some(false)
-        }
-        Expr::Math { args, .. } if args.iter().all(|a| safe_expr(a, vars, term) == Some(true)) => {
-            Some(true)
-        }
-        Expr::Fma(a, b, c)
-            if [a, b, c]
-                .iter()
-                .all(|e| safe_expr(e, vars, term) == Some(true)) =>
-        {
-            Some(true)
-        }
-        // Every remaining form (loads, places, subgroup and group operations,
-        // vector extracts, decimals, extents) has no proof here, so the term
-        // stays in the element-indexed stage.
-        Expr::Convert { .. }
-        | Expr::Math { .. }
-        | Expr::Fma(..)
-        | Expr::Load { .. }
-        | Expr::PackedLoad { .. }
-        | Expr::IntDot { .. }
-        | Expr::Extract { .. }
-        | Expr::Dot { .. }
-        | Expr::MulHi(..)
-        | Expr::Word { .. }
-        | Expr::Overflows { .. }
-        | Expr::Decimal { .. }
-        | Expr::SubgroupBroadcast { .. }
-        | Expr::WorkgroupBroadcast { .. }
-        | Expr::SubgroupShuffle { .. }
-        | Expr::ThreadId(_)
-        | Expr::GroupId(_)
-        | Expr::GroupSize(_)
-        | Expr::SubgroupLane
-        | Expr::SubgroupWidth
-        | Expr::ExtentOf { .. }
-        | Expr::RangeOf(_)
-        | Expr::SlabOriginOf(_) => None,
-    }
-}
-
-/// Prove every statement of a block safe; each branch gets its own copy of
-/// the bindings it may extend.
-fn safe_block(stmts: &[Stmt], vars: &mut HashMap<VarId, bool>, term: &TermStage) -> bool {
-    stmts.iter().all(|stmt| safe_statement(stmt, vars, term))
-}
-
-fn safe_statement(stmt: &Stmt, vars: &mut HashMap<VarId, bool>, term: &TermStage) -> bool {
-    match stmt {
-        Stmt::Var {
-            var,
-            ty: Type::Scalar(ty),
-        } => vars.insert(*var, ty.is_float()).is_none(),
-        Stmt::Let { var, value } => {
-            safe_expr(value, vars, term).is_some_and(|float| vars.insert(*var, float).is_none())
-        }
-        Stmt::Assign { var, value } => {
-            safe_expr(value, vars, term).is_some_and(|float| vars.get(var) == Some(&float))
-        }
-        Stmt::If {
-            cond,
-            then_block,
-            else_block,
-        } => {
-            if safe_expr(cond, vars, term).is_none() {
-                return false;
-            }
-            safe_block(then_block, &mut vars.clone(), term)
-                && safe_block(else_block, &mut vars.clone(), term)
-        }
-        Stmt::For {
-            var,
-            from,
-            to,
-            body,
-            ..
-        } => {
-            if safe_expr(from, vars, term) != Some(false)
-                || safe_expr(to, vars, term) != Some(false)
-            {
-                return false;
-            }
-            let mut inner = vars.clone();
-            inner.insert(*var, false).is_none() && safe_block(body, &mut inner, term)
-        }
-        Stmt::Loop { body } => safe_block(body, &mut vars.clone(), term),
-        Stmt::Break => true,
-        // Every other statement form (a store, a return, a barrier, an atomic,
-        // a nested fold or scan, a fragment or record operation) is unproven.
-        Stmt::Var { .. }
-        | Stmt::Store { .. }
-        | Stmt::Return
-        | Stmt::Barrier
-        | Stmt::Atomic { .. }
-        | Stmt::Fence { .. }
-        | Stmt::Fold(_)
-        | Stmt::Scan(_)
-        | Stmt::FragFill { .. }
-        | Stmt::FragLoad { .. }
-        | Stmt::FragStore { .. }
-        | Stmt::TileMma { .. }
-        | Stmt::Fault(_) => false,
-    }
+    block(&term.block, &mut vars, term) && expr(&term.value, &vars, term).is_some()
 }
 
 /// Whether a term's per-element value is one pure expression over a fold
@@ -1233,12 +1093,12 @@ impl FusedTerm {
     }
 }
 
-/// The statement-fused term inside phase 1: every lane evaluates the term over
+/// The statement-fused term inside stage 1: every lane evaluates the term over
 /// the positions its fold partial owns — the fold's own index formula, so the
 /// lane that folds a position is the lane that computed its term — and writes
 /// each valid position's value to `terms`; lane 0 evaluates the term at
 /// element 0 into a one-cell shared array for the padded positions of a
-/// maximum or minimum (element 0 belongs to another workgroup, which phase 1
+/// maximum or minimum (element 0 belongs to another workgroup, which stage 1
 /// cannot wait for); a barrier and a device-acquire fence then hand the
 /// written cells to the fold. Returns the shared element-0 cell when the
 /// operation needs one (`Max` and `Min`), else `None`.
@@ -1255,7 +1115,7 @@ fn lower_fused_term(
     domain: &Size,
     compute: ScalarType,
 ) -> Result<Option<radix_kir::build::ArrayRef>, LowerError> {
-    // The term's scalar and record captures bind to phase 1 as they bound to
+    // The term's scalar and record captures bind to stage 1 as they bound to
     // the terms stage; a tensor capture keeps the separate stage (the fusion
     // gate refuses it), so it never reaches here.
     for capture in &term.captures {
@@ -1377,127 +1237,6 @@ fn lower_fused_term(
     Ok(shared)
 }
 
-/// An exact CPU bucket sum for a declared, identity-term f32 axis reduction.
-/// Each lane owns one bucket and visits its source in row-major order.
-pub(crate) fn build_exact_grouped_sum(
-    spec: &GridReduceSpec,
-    rank: u8,
-    target: &Target,
-    tier: KernelTier,
-    copy_output: bool,
-) -> Result<Program, LowerError> {
-    use crate::scan::{coordinates, group_bucket};
-    let group = spec.group.as_ref().ok_or(LowerError::NotYet {
-        recipe: "an exact axis sum without grouping",
-    })?;
-    if rank == 0
-        || group
-            .axes
-            .iter()
-            .any(|axis| axis.coords.len() != usize::from(rank))
-    {
-        return Err(LowerError::NotYet {
-            recipe: "an exact axis sum with mismatched key rank",
-        });
-    }
-    let groups = group
-        .axes
-        .iter()
-        .try_fold(1u64, |n, axis| n.checked_mul(axis.extent))
-        .filter(|n| *n > 0)
-        .ok_or(LowerError::NotYet {
-            recipe: "an exact axis sum with an empty or oversized key domain",
-        })?;
-    let mut program = ProgramBuilder::new(&spec.name, target, tier);
-    program.determinism(spec.determinism);
-    // A copy-into output may alias the input. Complete every bucket before
-    // publishing any output, just as the source's temporary tensor does.
-    let pending = copy_output.then(|| {
-        program.scratch(
-            "exact_buckets",
-            spec.output_elem,
-            Size::lit(groups),
-            ScratchInit::Undefined,
-        )
-    });
-    let mut kernel = KernelBuilder::new(&format!("{}.exact", spec.name));
-    let input = kernel.buffer(&spec.input, spec.elem, Access::Read);
-    bind_group_captures(&mut kernel, spec);
-    let output =
-        (!copy_output).then(|| kernel.buffer(&spec.output, spec.output_elem, Access::Write));
-    let n = size_expr(&mut kernel, &spec.count)?;
-    let n = kernel.bind(n);
-    let bucket = kernel.bind(add(
-        mul(
-            convert(group_x(), ScalarType::U64),
-            lit_u64(u64::from(GRID_LANES)),
-        ),
-        convert(thread_x(), ScalarType::U64),
-    ));
-    let destination = match (&pending, &output) {
-        (Some(pending), _) => pending.at(bucket.clone()),
-        (None, Some(output)) => output.at(bucket.clone()),
-        (None, None) => {
-            return Err(LowerError::NotYet {
-                recipe: "an exact axis sum without an output",
-            });
-        }
-    };
-    kernel.if_then(lt(bucket.clone(), lit_u64(groups)), |kernel| {
-        let accumulator = crate::exact_f32_sum::ExactF32Sum::new(kernel);
-        kernel.for_range(lit_u64(0), n.clone(), Size::lit(1), |kernel, step| {
-            let position = step;
-            let coords = coordinates(kernel, &spec.input, rank, &position);
-            let current = group_bucket(kernel, group, &coords);
-            kernel.if_then(eq(current, bucket.clone()), |kernel| {
-                accumulator.add(kernel, input.load(position));
-            });
-        });
-        let total = accumulator.total(kernel);
-        kernel.store_with(
-            destination,
-            convert(total, spec.output_elem),
-            radix_kir::types::AccessWidth::W1,
-            spec.output_policy,
-        );
-    });
-    program.stage(
-        kernel.finish(),
-        Launch::linear(
-            Size::lit(u64::from(GRID_LANES)),
-            Size::lit(groups.div_ceil(u64::from(GRID_LANES))),
-        ),
-    );
-    program.span(StageSpan::First {
-        reason: SpanReason::Staged,
-    });
-    if let Some(pending) = pending {
-        let mut kernel = KernelBuilder::new(&format!("{}.publish", spec.name));
-        let output = kernel.buffer(&spec.output, spec.output_elem, Access::Write);
-        let bucket = kernel.bind(add(
-            mul(
-                convert(group_x(), ScalarType::U64),
-                lit_u64(u64::from(GRID_LANES)),
-            ),
-            convert(thread_x(), ScalarType::U64),
-        ));
-        kernel.if_then(lt(bucket.clone(), lit_u64(groups)), |kernel| {
-            kernel.store(output.at(bucket.clone()), pending.load(bucket));
-        });
-        program.stage(
-            kernel.finish(),
-            Launch::linear(
-                Size::lit(u64::from(GRID_LANES)),
-                Size::lit(groups.div_ceil(u64::from(GRID_LANES))),
-            ),
-        );
-        program.span(StageSpan::First {
-            reason: SpanReason::Staged,
-        });
-    }
-    Ok(program.build())
-}
-
 /// Build the grid reduction of `spec` for `target` at `tier`.
 ///
 /// # Errors
@@ -1543,6 +1282,10 @@ pub fn build_into(
 ///
 /// [`LowerError::Shape`] for grouped reductions and extents the body cannot
 /// express; [`LowerError::NotYet`] for an arg reduction with a scratch destination.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one reduction written once: both stages and the single-pass form"
+)]
 pub(crate) fn build_into_with_tier(
     spec: &GridReduceSpec,
     program: &mut ProgramBuilder,
@@ -1569,44 +1312,6 @@ pub(crate) fn build_into_with_tier(
             class: crate::RefusalClass::Impossible,
         });
     }
-    let layout = grid_layout(spec, target)?;
-    let scratches = declare_scratches(spec, program, &layout);
-    let plan = plan_terms(spec, program, target, layout.compute);
-    if !plan.stmt_fused
-        && let (Some(term), Some(terms)) = (spec.term.as_ref(), &plan.terms)
-    {
-        emit_terms_stage(spec, term, terms, program, group_lanes, layout.compute)?;
-    }
-    let build = GridBuild {
-        spec,
-        layout: &layout,
-        scratches: &scratches,
-        plan: &plan,
-    };
-    emit_reduction_stage(build, program, target, tier, group_lanes, scope)?;
-    if scratches.tickets.is_none() {
-        emit_combine_stage(build, program, target, tier, group_lanes, scope)?;
-    }
-    Ok(())
-}
-
-/// The fold types and extents of one ungrouped grid reduction, computed before
-/// any stage is written. Pure over the spec and target.
-struct GridLayout {
-    /// The type the fold runs in.
-    compute: ScalarType,
-    /// A `d64` sum folds the `i64` mantissa split in two words.
-    decimal_sum: bool,
-    /// The CPU's float sum and product use the reference runner's canonical order.
-    canonical_float: bool,
-    slot_count: Size,
-    block: u64,
-    block_u32: u32,
-    /// The stage-1 domain: whole blocks, the same count for every slot.
-    domain: Size,
-}
-
-fn grid_layout(spec: &GridReduceSpec, target: &Target) -> Result<GridLayout, LowerError> {
     // The type of the source element or term, and the type the fold runs in.
     let value_ty = spec
         .term
@@ -1661,21 +1366,8 @@ fn grid_layout(spec: &GridReduceSpec, target: &Target) -> Result<GridLayout, Low
         )),
         Box::new(Size::lit(block)),
     );
-    Ok(GridLayout {
-        compute,
-        decimal_sum,
-        canonical_float,
-        slot_count,
-        block,
-        block_u32,
-        domain,
-    })
-}
-
-/// The fold order of a grid reduction's stages: a canonical float block order
-/// folds left to right, every other order halves a 256-partial tree.
-fn grid_order(canonical_float: bool, grid: Option<GridStage>) -> FoldOrder {
-    FoldOrder::Defined {
+    let order = |grid| FoldOrder::Defined {
+        // A canonical float block is folded left to right; its slot partials are too.
         partials: if canonical_float {
             1
         } else {
@@ -1683,243 +1375,157 @@ fn grid_order(canonical_float: bool, grid: Option<GridStage>) -> FoldOrder {
         },
         tree: HalvingTree,
         grid,
-    }
-}
-
-/// The scratches both stages share, declared in the program's order.
-struct GridScratches {
-    partials: radix_kir::build::ScratchRef,
-    /// The low words of a `d64` sum's mantissas, summed in `u64` beside the
-    /// high words' `i64` sum in `partials`.
-    partials_lo: Option<radix_kir::build::ScratchRef>,
-    /// An arg reduction's winning source index per slot.
-    winners: Option<radix_kir::build::ScratchRef>,
-    /// The single-pass ticket counter.
-    tickets: Option<radix_kir::build::ScratchRef>,
-}
-
-fn declare_scratches(
-    spec: &GridReduceSpec,
-    program: &mut ProgramBuilder,
-    layout: &GridLayout,
-) -> GridScratches {
+    };
     if matches!(spec.out_index, OutIndex::Scratch) {
         program.scratch(
             "grid_reduced",
-            layout.compute,
+            compute,
             Size::lit(1),
             ScratchInit::Undefined,
         );
     }
     let partials = program.scratch(
         "partials",
-        layout.compute,
-        layout.slot_count.clone(),
+        compute,
+        slot_count.clone(),
         ScratchInit::Undefined,
     );
     let arg = is_arg(spec.op);
-    let partials_lo = layout.decimal_sum.then(|| {
+    // The low words of a `d64` sum's mantissas, summed in `u64` beside the high
+    // words' `i64` sum in `partials`.
+    let partials_lo = decimal_sum.then(|| {
         program.scratch(
             "partials_lo",
             ScalarType::U64,
-            layout.slot_count.clone(),
+            slot_count.clone(),
             ScratchInit::Undefined,
         )
     });
+    // An arg reduction keeps each slot's winning source index beside its value.
     let winners = arg.then(|| {
         program.scratch(
             "winners",
             ScalarType::U32,
-            layout.slot_count.clone(),
+            slot_count.clone(),
             ScratchInit::Undefined,
         )
     });
     let tickets = (spec.combine == GridCombine::LastWorkgroup)
         .then(|| program.scratch("tickets", ScalarType::U32, Size::lit(1), ScratchInit::Zero));
-    GridScratches {
-        partials,
-        partials_lo,
-        winners,
-        tickets,
-    }
-}
-
-/// How a computed term reaches the fold: fused into the fold's element, fused
-/// into phase 1's lanes, or written once per element to a `terms` scratch.
-struct TermPlan {
-    fused: Option<Expr>,
-    stmt_fused: bool,
-    terms: Option<radix_kir::build::ScratchRef>,
-}
-
-fn plan_terms(
-    spec: &GridReduceSpec,
-    program: &mut ProgramBuilder,
-    target: &Target,
-    compute: ScalarType,
-) -> TermPlan {
-    let arg = is_arg(spec.op);
     // A term that computes either fuses into the fold's element (no captures,
     // one pure non-faulting expression per element: no `terms` scratch and
     // no stage) or, when its statements cannot fault
-    // and it captures no tensor, runs inside phase 1 over its fold partial's
+    // and it captures no tensor, runs inside stage 1 over its fold partial's
     // own positions, or is written out once per element, ahead of the fold.
-    let fused = if target.kind != TargetKind::Cranelift && !arg {
+    let fused_expr = if target.kind != TargetKind::Cranelift && !arg {
         spec.term.as_ref().and_then(|term| fusable(term, spec.elem))
     } else {
         None
     };
+    let fuses = fused_expr.is_some();
     // The statement-fused form: the same gate as the expression form minus
     // what only an expression can prove, plus the fault and tensor-capture
     // exclusions that need element-indexed lanes (the fault record would name
     // a lane, not the lowest faulting element).
-    let stmt_fused = fused.is_none()
+    let fused_stmts = !fuses
         && target.kind != TargetKind::Cranelift
         && !arg
         && spec
             .term
             .as_ref()
             .is_some_and(|term| no_fault_or_tensor_capture(term) && safe_statement_term(term));
-    let terms = if fused.is_some() {
+    let terms = if fuses {
         None
     } else {
         spec.term
             .as_ref()
             .map(|_| program.scratch("terms", compute, spec.count.clone(), ScratchInit::Undefined))
     };
-    TermPlan {
-        fused,
-        stmt_fused,
-        terms,
-    }
-}
-
-/// A stage that evaluates a computed term once per element into `terms`.
-fn emit_terms_stage(
-    spec: &GridReduceSpec,
-    term: &TermStage,
-    terms: &radix_kir::build::ScratchRef,
-    program: &mut ProgramBuilder,
-    group_lanes: u32,
-    compute: ScalarType,
-) -> Result<(), LowerError> {
-    let lanes = u64::from(group_lanes);
-    let mut kernel = KernelBuilder::new(&format!("{}.terms", spec.name));
-    let input = kernel.buffer(&spec.input, spec.elem, Access::Read);
-    for capture in &term.captures {
-        match capture {
-            TermCapture::Tensor { name, elem, axes } => {
-                if name != &spec.input {
-                    kernel.buffer(name, *elem, Access::Read);
+    let staged_terms = spec.term.as_ref().filter(|_| !fused_stmts);
+    if let (Some(term), Some(terms)) = (staged_terms, &terms) {
+        let lanes = u64::from(group_lanes);
+        let mut kernel = KernelBuilder::new(&format!("{}.terms", spec.name));
+        let input = kernel.buffer(&spec.input, spec.elem, Access::Read);
+        for capture in &term.captures {
+            match capture {
+                TermCapture::Tensor { name, elem, axes } => {
+                    if name != &spec.input {
+                        kernel.buffer(name, *elem, Access::Read);
+                    }
+                    for axis in axes {
+                        kernel.extent(name, *axis);
+                    }
                 }
-                for axis in axes {
-                    kernel.extent(name, *axis);
+                TermCapture::Scalar { name, ty } => {
+                    kernel.scalar(name, *ty);
+                }
+                TermCapture::Record { name, record } => {
+                    kernel.scalar(name, radix_kir::Type::Record(record.clone()));
                 }
             }
-            TermCapture::Scalar { name, ty } => {
-                kernel.scalar(name, *ty);
-            }
-            TermCapture::Record { name, record } => {
-                kernel.scalar(name, radix_kir::Type::Record(record.clone()));
-            }
         }
-    }
-    let n = size_expr(&mut kernel, &spec.count)?;
-    let n = kernel.bind(n);
-    let lane = kernel.bind(add(
-        mul(convert(group_x(), ScalarType::U64), lit_u64(lanes)),
-        convert(thread_x(), ScalarType::U64),
-    ));
-    let rank = u8::try_from(term.coords.len()).map_err(|_| LowerError::Shape {
-        reason: "a reduction source of too many axes",
-        class: crate::RefusalClass::Impossible,
-    })?;
-    kernel.if_then(lt(lane.clone(), n), |kernel| {
-        let coords = crate::scan::coordinates(kernel, &spec.input, rank, &lane);
-        for (var, coord) in term.coords.iter().zip(coords) {
-            kernel.push(Stmt::Let {
-                var: *var,
-                value: coord,
-            });
-        }
-        for k in 0..term.element_lanes {
-            let cell = if term.element_lanes == 1 {
-                lane.clone()
-            } else {
-                add(
-                    mul(lane.clone(), lit_u64(u64::from(term.element_lanes))),
-                    lit_u64(u64::from(k)),
-                )
-            };
-            let loaded = input.load(cell);
-            kernel.push(Stmt::Let {
-                var: VarId(term.element.0 + u32::from(k)),
-                value: if spec.elem == term.element_scalar {
-                    loaded
+        let n = size_expr(&mut kernel, &spec.count)?;
+        let n = kernel.bind(n);
+        let lane = kernel.bind(add(
+            mul(convert(group_x(), ScalarType::U64), lit_u64(lanes)),
+            convert(thread_x(), ScalarType::U64),
+        ));
+        let rank = u8::try_from(term.coords.len()).map_err(|_| LowerError::Shape {
+            reason: "a reduction source of too many axes",
+            class: crate::RefusalClass::Impossible,
+        })?;
+        kernel.if_then(lt(lane.clone(), n), |kernel| {
+            let coords = crate::scan::coordinates(kernel, &spec.input, rank, &lane);
+            for (var, coord) in term.coords.iter().zip(coords) {
+                kernel.push(Stmt::Let {
+                    var: *var,
+                    value: coord,
+                });
+            }
+            for k in 0..term.element_lanes {
+                let cell = if term.element_lanes == 1 {
+                    lane.clone()
                 } else {
-                    convert(loaded, term.element_scalar)
-                },
-            });
-        }
-        for stmt in &term.block {
-            kernel.push(stmt.clone());
-        }
-        kernel.store(
-            terms.at(lane.clone()),
-            widened(term.value.clone(), term.value_scalar, compute),
+                    add(
+                        mul(lane.clone(), lit_u64(u64::from(term.element_lanes))),
+                        lit_u64(u64::from(k)),
+                    )
+                };
+                let loaded = input.load(cell);
+                kernel.push(Stmt::Let {
+                    var: VarId(term.element.0 + u32::from(k)),
+                    value: if spec.elem == term.element_scalar {
+                        loaded
+                    } else {
+                        convert(loaded, term.element_scalar)
+                    },
+                });
+            }
+            for stmt in &term.block {
+                kernel.push(stmt.clone());
+            }
+            kernel.store(
+                terms.at(lane.clone()),
+                widened(term.value.clone(), term.value_scalar, compute),
+            );
+        });
+        program.stage(
+            kernel.finish(),
+            Launch::linear(
+                Size::lit(lanes),
+                Size::DivCeil(Box::new(spec.count.clone()), Box::new(Size::lit(lanes))),
+            ),
         );
-    });
-    program.stage(
-        kernel.finish(),
-        Launch::linear(
-            Size::lit(lanes),
-            Size::DivCeil(Box::new(spec.count.clone()), Box::new(Size::lit(lanes))),
-        ),
-    );
-    program.span(StageSpan::First {
-        reason: SpanReason::Staged,
-    });
-    Ok(())
-}
+        program.span(StageSpan::First {
+            reason: SpanReason::Staged,
+        });
+    }
 
-/// Everything the two reduction stages read after the prelude.
-#[derive(Clone, Copy)]
-struct GridBuild<'a> {
-    spec: &'a GridReduceSpec,
-    layout: &'a GridLayout,
-    scratches: &'a GridScratches,
-    plan: &'a TermPlan,
-}
-
-/// The value phase 1 writes to `partials`, plus an arg reduction's winner and
-/// a `d64` sum's low word.
-struct SlotValue {
-    value: Expr,
-    winner: Option<Expr>,
-    low: Option<Expr>,
-}
-
-/// Phase 1: every slot folds its own positions and lane 0 writes the slot's
-/// value to `partials`. The single-pass form also carries the ticket and its
-/// stage-2 fold here.
-fn emit_reduction_stage(
-    build: GridBuild<'_>,
-    program: &mut ProgramBuilder,
-    target: &Target,
-    tier: KernelTier,
-    group_lanes: u32,
-    scope: FoldScope,
-) -> Result<(), LowerError> {
-    let GridBuild {
-        spec,
-        layout,
-        scratches,
-        plan,
-    } = build;
+    // Stage 1: the slot's own fold.
     let mut kernel = KernelBuilder::new(&format!(
         "{}.{}",
         spec.name,
-        if scratches.tickets.is_some() {
+        if tickets.is_some() {
             "reduce"
         } else {
             "partials"
@@ -1934,13 +1540,22 @@ fn emit_reduction_stage(
     let n = kernel.bind(n);
     // A capped slot count fits 32 bits; a canonical block slot count does too,
     // because the source lies inside the 32-bit index domain.
-    let slot_count_tree = size_expr(&mut kernel, &layout.slot_count)?;
+    let slot_count_tree = size_expr(&mut kernel, &slot_count)?;
     let w = kernel.bind(convert(slot_count_tree, ScalarType::U32));
     let slot = radix_kir::build::expr::group_x();
+    let wide = |value: Expr| convert(value, ScalarType::U64);
+    // A fold element's index arithmetic cannot fault (no statement position
+    // inside the element), so it runs in the ring word (`WrapAdd`, `WrapMul`).
+    // Every operand below is a 32-bit index or extent word or a literal block,
+    // and the products name indices inside the 32-bit index domain, so each
+    // product and sum stays below 2^63 and the ring word is exact.
+    let wrap_add = |a: Expr, b: Expr| Expr::arith(ArithOp::WrapAdd, a, b);
+    let wrap_mul = |a: Expr, b: Expr| Expr::arith(ArithOp::WrapMul, a, b);
+    let fold_op = spec.op;
     // The fused term over a fold element's index: the term inlines into the
     // one-expression element, and the `terms` scratch and stage disappear.
     // Its coordinate expressions name the source's axes, declared here.
-    let fused = match (spec.term.as_ref(), plan.fused.as_ref()) {
+    let fused = match (spec.term.as_ref(), fused_expr) {
         (Some(term), Some(value)) => {
             let mut extents = Vec::with_capacity(usize::from(rank_of(term)));
             for axis in 0..rank_of(term) {
@@ -1952,82 +1567,27 @@ fn emit_reduction_stage(
                 elem: spec.elem,
                 element_scalar: term.element_scalar,
                 element_lanes: term.element_lanes,
-                value: value.clone(),
+                value,
                 value_scalar: term.value_scalar,
                 input: spec.input.clone(),
                 extents,
-                compute: layout.compute,
+                compute,
             })
         }
         _ => None,
     };
-    let folded = bind_slot_value(build, &mut kernel, &input, &n, &slot, &w, fused, scope)?;
-    kernel.if_then(eq(thread_x(), lit_u32(0)), |k| {
-        k.store(scratches.partials.at(slot.clone()), folded.value.clone());
-        if let (Some(partials_lo), Some(low)) = (&scratches.partials_lo, &folded.low) {
-            k.store(partials_lo.at(slot.clone()), low.clone());
-        }
-        if let (Some(winners), Some(winner)) = (&scratches.winners, &folded.winner) {
-            k.store(winners.at(slot.clone()), winner.clone());
-        }
-    });
-    if let Some(tickets) = &scratches.tickets {
-        emit_single_pass(build, &mut kernel, target, tier, scope, tickets, &w)?;
-    }
-    program.stage(
-        kernel.finish(),
-        Launch::linear(Size::lit(u64::from(group_lanes)), layout.slot_count.clone()),
-    );
-    program.span(StageSpan::First {
-        reason: SpanReason::Staged,
-    });
-    Ok(())
-}
-
-/// The slot fold itself: an arg reduction's contiguous ranges, a `d64` sum's
-/// two words, or the plain fold (which carries the statement-fused term).
-fn bind_slot_value(
-    build: GridBuild<'_>,
-    kernel: &mut KernelBuilder,
-    input: &radix_kir::build::BufferRef,
-    n: &Expr,
-    slot: &Expr,
-    w: &Expr,
-    fused: Option<FusedTerm>,
-    scope: FoldScope,
-) -> Result<SlotValue, LowerError> {
-    let GridBuild {
-        spec, layout, plan, ..
-    } = build;
-    let compute = layout.compute;
-    let block = layout.block;
-    let block_u32 = layout.block_u32;
-    let canonical_float = layout.canonical_float;
-    let domain = &layout.domain;
-    let slot_count = &layout.slot_count;
-    let terms = &plan.terms;
-    let fused_stmts = plan.stmt_fused;
-    let fold_op = spec.op;
-    let wide = |value: Expr| convert(value, ScalarType::U64);
-    // A fold element's index arithmetic cannot fault (no statement position
-    // inside the element), so it runs in the ring word (`WrapAdd`, `WrapMul`).
-    // Every operand below is a 32-bit index or extent word or a literal block,
-    // and the products name indices inside the 32-bit index domain, so each
-    // product and sum stays below 2^63 and the ring word is exact.
-    let wrap_add = |a: Expr, b: Expr| Expr::arith(ArithOp::WrapAdd, a, b);
-    let wrap_mul = |a: Expr, b: Expr| Expr::arith(ArithOp::WrapMul, a, b);
-    let (value, winner, low) = if is_arg(fold_op) {
+    let (value, winner, low) = if arg {
         // Slot `s` owns the contiguous elements `s * B .. (s + 1) * B`: the
         // fold's coordinates are then ascending source indices, so a tie
         // resolves to the lowest.
         let per_slot = Size::DivCeil(Box::new(spec.count.clone()), Box::new(slot_count.clone()));
-        let b = size_expr(kernel, &per_slot)?;
+        let b = size_expr(&mut kernel, &per_slot)?;
         let b = kernel.bind(b);
         let first = kernel.bind(mul(wide(slot.clone()), b));
         // The fold, the partials and its second stage are in the compute
         // type, so an integer source's element widens before it folds (a
         // term's value already is in that type).
-        let load = |at: Expr| match (&fused, terms) {
+        let load = |at: Expr| match (&fused, &terms) {
             (Some(fused), _) => fused.at(&at),
             (None, Some(terms)) => terms.load(at),
             (None, None) => widened(input.load(at), spec.elem, compute),
@@ -2036,7 +1596,7 @@ fn bind_slot_value(
             fold_op,
             ScalarType::U32,
             scope,
-            grid_order(canonical_float, None),
+            order(None),
             per_slot,
             |j| {
                 let at = wrap_add(first.clone(), wide(j));
@@ -2048,7 +1608,7 @@ fn bind_slot_value(
         let index = kernel.bind(select(lt(at.clone(), n.clone()), at, lit_u64(0)));
         let value = kernel.bind(load(index.clone()));
         (value, Some(convert(index, ScalarType::U32)), None)
-    } else if layout.decimal_sum {
+    } else if decimal_sum {
         // The source element's `i64` mantissa, and whether the position is real
         // (a padded one contributes the sum's identity to each word).
         // The strides the element rederives per index are loop-invariant: one
@@ -2061,7 +1621,16 @@ fn bind_slot_value(
             let (term, terms) = (spec.term.as_ref(), terms.as_ref());
             if let (Some(term), Some(terms)) = (term, terms) {
                 lower_fused_term(
-                    kernel, spec, term, terms, input, n, &stride, &offset, block_u32, domain,
+                    &mut kernel,
+                    spec,
+                    term,
+                    terms,
+                    &input,
+                    &n,
+                    &stride,
+                    &offset,
+                    block_u32,
+                    &domain,
                     compute,
                 )?;
             }
@@ -2085,7 +1654,7 @@ fn bind_slot_value(
             );
             let valid = lt(at.clone(), n.clone());
             let index = select(valid.clone(), at, clamp.clone());
-            let loaded = match (&fused, terms) {
+            let loaded = match (&fused, &terms) {
                 (Some(fused), _) => fused.at(&index),
                 (None, Some(terms)) => terms.load(index),
                 (None, None) => widened(input.load(index), spec.elem, ScalarType::I64),
@@ -2093,13 +1662,10 @@ fn bind_slot_value(
             (valid, loaded)
         };
         let stage = || {
-            grid_order(
-                canonical_float,
-                Some(GridStage {
-                    partials: slot_count.clone(),
-                    combine: SlotOrder::Halving,
-                }),
-            )
+            order(Some(GridStage {
+                partials: slot_count.clone(),
+                combine: SlotOrder::Halving,
+            }))
         };
         let hi = kernel.fold(
             FoldOp::Sum,
@@ -2147,7 +1713,17 @@ fn bind_slot_value(
         // owns in this form.
         let shared0 = match (spec.term.as_ref(), terms.as_ref()) {
             (Some(term), Some(terms)) if fused_stmts => lower_fused_term(
-                kernel, spec, term, terms, input, n, &stride, &offset, block_u32, domain, compute,
+                &mut kernel,
+                spec,
+                term,
+                terms,
+                &input,
+                &n,
+                &stride,
+                &offset,
+                block_u32,
+                &domain,
+                compute,
             )?,
             _ => None,
         };
@@ -2158,17 +1734,14 @@ fn bind_slot_value(
             // A canonical CPU block fold is the slot's own defined fold; the next
             // stage left-folds the slot values, so no grid stage data is needed.
             if canonical_float {
-                grid_order(canonical_float, None)
+                order(None)
             } else {
-                grid_order(
-                    canonical_float,
-                    Some(GridStage {
-                        partials: slot_count.clone(),
-                        combine: SlotOrder::Halving,
-                    }),
-                )
+                order(Some(GridStage {
+                    partials: slot_count.clone(),
+                    combine: SlotOrder::Halving,
+                }))
             },
-            domain.clone(),
+            domain,
             |j| {
                 let at = wrap_add(
                     wrap_add(
@@ -2182,7 +1755,7 @@ fn bind_slot_value(
                 let index = select(valid.clone(), at.clone(), lit_u64(0));
                 let loaded = match &fused {
                     Some(fused) => fused.at(&index),
-                    None => match (terms, &shared0) {
+                    None => match (&terms, &shared0) {
                         // Statement fusion: a padded position selects lane 0's
                         // element-0 term, and its (discarded) load clamps to
                         // this slot's own first position, an in-bounds cell
@@ -2207,299 +1780,251 @@ fn bind_slot_value(
         );
         (value, None, None)
     };
-    Ok(SlotValue { value, winner, low })
-}
-
-/// The single pass: after every lane's partial is out, lane 0 takes the next
-/// ticket; the workgroup that takes the last one stores the result.
-fn emit_single_pass(
-    build: GridBuild<'_>,
-    kernel: &mut KernelBuilder,
-    target: &Target,
-    tier: KernelTier,
-    scope: FoldScope,
-    tickets: &radix_kir::build::ScratchRef,
-    w: &Expr,
-) -> Result<(), LowerError> {
-    let GridBuild {
-        spec,
-        layout,
-        scratches,
-        plan: _,
-    } = build;
+    // The value the destination cell takes and the policy it takes it by: a
+    // float result is cast and an arg reduction's index converts plainly; an
+    // integer result is stored as it is, exact, and the cell's policy decides
+    // what a value outside its width becomes.
+    let landing = |total: Expr, total_ty: ScalarType| -> (Expr, StorePolicy) {
+        if matches!(&spec.out_index, OutIndex::Scratch) {
+            (total, StorePolicy::Plain)
+        } else if total_ty.is_float() || arg {
+            (
+                stored(total, total_ty, spec.output_elem),
+                StorePolicy::Plain,
+            )
+        } else {
+            (total, spec.output_policy)
+        }
+    };
+    // The final lane-0 store: the fold's result, or an arg reduction's winning
+    // index, or that winner's row-major coordinates from the destination index.
+    let store_final = |kernel: &mut KernelBuilder,
+                       destination: &Destination,
+                       store: Option<&ArgStore>,
+                       total: Expr,
+                       total_ty: ScalarType| {
+        kernel.if_then(eq(thread_x(), lit_u32(0)), |k| {
+            match store {
+                None => {
+                    let (value, policy) = landing(total.clone(), total_ty);
+                    store_result(k, destination, value, policy);
+                }
+                Some(store) => {
+                    // The winner is the flat source index; the axes are peeled
+                    // off from the last to the first, each the remainder of the
+                    // remaining row-major index over that axis's extent.
+                    let mut w = convert(total.clone(), ScalarType::U64);
+                    for (axis, extent) in &store.axes {
+                        let coord = rem(w.clone(), extent.clone());
+                        w = div(w, extent.clone());
+                        let place = store
+                            .out
+                            .at(add(lit_u32(store.base), lit_u32(u32::from(*axis))));
+                        store_result(
+                            k,
+                            &Destination { place, guard: None },
+                            stored(coord, ScalarType::U64, spec.output_elem),
+                            StorePolicy::Plain,
+                        );
+                    }
+                }
+            }
+        });
+    };
+    kernel.if_then(eq(thread_x(), lit_u32(0)), |k| {
+        k.store(partials.at(slot.clone()), value.clone());
+        if let (Some(partials_lo), Some(low)) = (&partials_lo, &low) {
+            k.store(partials_lo.at(slot.clone()), low.clone());
+        }
+        if let (Some(winners), Some(winner)) = (&winners, &winner) {
+            k.store(winners.at(slot.clone()), winner.clone());
+        }
+    });
+    // The result of folding the `W` slot values: the value, or for an arg
+    // reduction the winning slot's source index, and its type.
+    let combine_slots = |kernel: &mut KernelBuilder| -> (Expr, ScalarType) {
+        if let Some(winners) = &winners {
+            let slot = kernel.fold(
+                fold_op,
+                ScalarType::U32,
+                scope,
+                order(None),
+                slot_count.clone(),
+                |j| partials.load(j),
+            );
+            (winners.load(slot), ScalarType::U32)
+        } else {
+            let total = kernel.fold(
+                fold_op,
+                compute,
+                scope,
+                order(None),
+                slot_count.clone(),
+                |j| partials.load(j),
+            );
+            (total, compute)
+        }
+    };
+    // The single pass: after every lane's partial is out, lane 0 takes the
+    // next ticket; the workgroup that takes the last one stores the result.
     // The release fence orders this workgroup's partial before its ticket.
     // Lane 0 acquires right after its ticket read, before the barrier that
     // hands the partials to the other lanes. Only the last workgroup reads
     // `partials` (the others would race stores still in flight), and a
     // uniform branch needs a uniform flag: a workgroup broadcast publishes
     // lane 0's flag through shared memory.
-    kernel.fence(Scope::Device, MemoryOrder::Release);
-    let flag = kernel.shared("last", ScalarType::U32, Size::lit(1));
-    kernel.if_then(eq(thread_x(), lit_u32(0)), |k| {
-        let ticket = k.atomic_fetch(
-            AtomicOp::Add,
-            tickets.at(lit_u32(0)),
-            lit_u32(1),
-            Scope::Device,
-            // Relaxed: the fences before and after carry the ordering
-            // (MSL has no other atomic order).
-            MemoryOrder::Relaxed,
-        );
-        k.fence(Scope::Device, MemoryOrder::Acquire);
-        let last = eq(index(add(ticket, lit_u32(1))), w.clone());
-        k.store(flag.at(lit_u32(0)), select(last, lit_u32(1), lit_u32(0)));
-    });
-    kernel.barrier();
-    // Every lane fences too: MSL's barrier orders threadgroup memory only,
-    // so each lane's own fence is what covers the device memory it reads.
-    kernel.fence(Scope::Device, MemoryOrder::Acquire);
-    let last = workgroup_broadcast(flag.load(lit_u32(0)));
-    let out = if matches!(spec.out_index, OutIndex::Scratch) {
-        None
-    } else {
-        Some(kernel.buffer(&spec.output, spec.output_elem, Access::Write))
-    };
-    let destination = destination(
-        kernel,
-        out.as_ref(),
-        &spec.out_index,
-        tier.allows_unchecked_indexing() && target.kind != TargetKind::Cranelift,
-    )?;
-    let arg_store = arg_store(spec, kernel, out.as_ref())?;
-    kernel.if_then(eq(last, lit_u32(1)), |k| {
-        let (total, total_ty) = combine_slots(spec, layout, scratches, k, scope);
-        store_final(spec, k, &destination, arg_store.as_ref(), total, total_ty);
-    });
-    Ok(())
-}
-
-/// Phase 2: one workgroup folds the `W` partials.
-fn emit_combine_stage(
-    build: GridBuild<'_>,
-    program: &mut ProgramBuilder,
-    target: &Target,
-    tier: KernelTier,
-    group_lanes: u32,
-    scope: FoldScope,
-) -> Result<(), LowerError> {
-    let GridBuild {
-        spec,
-        layout,
-        scratches,
-        plan: _,
-    } = build;
-    let mut kernel = KernelBuilder::new(&format!("{}.combine", spec.name));
-    // The source is bound for its extents, which name it.
-    kernel.buffer(&spec.input, spec.elem, Access::Read);
-    let out = if matches!(spec.out_index, OutIndex::Scratch) {
-        None
-    } else {
-        Some(kernel.buffer(&spec.output, spec.output_elem, Access::Write))
-    };
-    // Declares the extents the fold's count reads.
-    let count = size_expr(&mut kernel, &spec.count)?;
-    let destination = destination(
-        &mut kernel,
-        out.as_ref(),
-        &spec.out_index,
-        tier.allows_unchecked_indexing() && target.kind != TargetKind::Cranelift,
-    )?;
-    let arg_store = arg_store(spec, &mut kernel, out.as_ref())?;
-    if let Some(partials_lo) = &scratches.partials_lo {
-        // The two word sums, then lane 0 carries the low word's overflow
-        // into the high sum and stores the exact mantissa total. The high
-        // sum is the total of the high words, so the total fits the `d64`
-        // cell exactly when it fits `i32`; a source of more than `2^32`
-        // elements could overflow the low word's `u64` sum first. Both
-        // conditions fault rather than store, and the reconstruction runs
-        // only where the product and sum cannot leave the `i64` range.
-        let hi = kernel.fold(
-            FoldOp::Sum,
-            ScalarType::I64,
-            scope,
-            grid_order(layout.canonical_float, None),
-            layout.slot_count.clone(),
-            |j| scratches.partials.load(j),
-        );
-        let lo = kernel.fold(
-            FoldOp::Sum,
-            ScalarType::U64,
-            scope,
-            grid_order(layout.canonical_float, None),
-            layout.slot_count.clone(),
-            |j| partials_lo.load(j),
-        );
-        let n = kernel.bind(count);
+    if let Some(tickets) = &tickets {
+        kernel.fence(Scope::Device, MemoryOrder::Release);
+        let flag = kernel.shared("last", ScalarType::U32, Size::lit(1));
         kernel.if_then(eq(thread_x(), lit_u32(0)), |k| {
-            k.if_else(
-                le(n.clone(), lit_u64(0x1_0000_0000)),
-                |k| {
-                    // The carry is below `2^32`, so it converts exactly;
-                    // a wrapping add keeps the two's-complement high word
-                    // even when the mathematical sum leaves `i64`.
-                    let carry = shr(lo.clone(), lit_u64(32));
-                    let high = k.bind(Expr::arith(
-                        ArithOp::WrapAdd,
-                        hi,
-                        convert(carry, ScalarType::I64),
-                    ));
-                    let low = convert(bit_and(lo, lit_u64(0xFFFF_FFFF)), ScalarType::I64);
-                    let fits = and(
-                        ge(high.clone(), lit_int(ScalarType::I64, -0x8000_0000)),
-                        le(high.clone(), lit_int(ScalarType::I64, 0x7FFF_FFFF)),
-                    );
-                    k.if_else(
-                        fits,
-                        |k| {
-                            // The high word's bits shifted into place, with
-                            // the low word in the bottom 32: the exact
-                            // mantissa total, only where `high` fits `i32`.
-                            let total = bit_or(
-                                Expr::arith(ArithOp::WrapShl, high, lit_int(ScalarType::I64, 32)),
-                                low,
-                            );
-                            store_result(k, &destination, total, StorePolicy::Plain);
-                        },
-                        |k| k.fault(radix_kir::FAULT_FATAL_ARITHMETIC, None),
-                    );
-                },
-                |k| k.fault(radix_kir::FAULT_FATAL_ARITHMETIC, None),
+            let ticket = k.atomic_fetch(
+                AtomicOp::Add,
+                tickets.at(lit_u32(0)),
+                lit_u32(1),
+                Scope::Device,
+                // Relaxed: the fences before and after carry the ordering
+                // (MSL has no other atomic order).
+                MemoryOrder::Relaxed,
             );
+            k.fence(Scope::Device, MemoryOrder::Acquire);
+            let last = eq(index(add(ticket, lit_u32(1))), w.clone());
+            k.store(flag.at(lit_u32(0)), select(last, lit_u32(1), lit_u32(0)));
         });
-    } else {
-        let (total, total_ty) = combine_slots(spec, layout, scratches, &mut kernel, scope);
-        store_final(
-            spec,
+        kernel.barrier();
+        // Every lane fences too: MSL's barrier orders threadgroup memory only,
+        // so each lane's own fence is what covers the device memory it reads.
+        kernel.fence(Scope::Device, MemoryOrder::Acquire);
+        let last = workgroup_broadcast(flag.load(lit_u32(0)));
+        let out = if matches!(spec.out_index, OutIndex::Scratch) {
+            None
+        } else {
+            Some(kernel.buffer(&spec.output, spec.output_elem, Access::Write))
+        };
+        let destination = destination(
             &mut kernel,
-            &destination,
-            arg_store.as_ref(),
-            total,
-            total_ty,
-        );
+            out.as_ref(),
+            &spec.out_index,
+            tier.allows_unchecked_indexing() && target.kind != TargetKind::Cranelift,
+        )?;
+        let arg_store = arg_store(spec, &mut kernel, out.as_ref())?;
+        kernel.if_then(eq(last, lit_u32(1)), |k| {
+            let (total, total_ty) = combine_slots(k);
+            store_final(k, &destination, arg_store.as_ref(), total, total_ty);
+        });
     }
     program.stage(
         kernel.finish(),
-        Launch::linear(Size::lit(u64::from(group_lanes)), Size::lit(1)),
+        Launch::linear(Size::lit(u64::from(group_lanes)), slot_count.clone()),
     );
     program.span(StageSpan::First {
         reason: SpanReason::Staged,
     });
+    if tickets.is_none() {
+        // Stage 2: one workgroup folds the partials.
+        let mut kernel = KernelBuilder::new(&format!("{}.combine", spec.name));
+        // The source is bound for its extents, which name it.
+        kernel.buffer(&spec.input, spec.elem, Access::Read);
+        let out = if matches!(spec.out_index, OutIndex::Scratch) {
+            None
+        } else {
+            Some(kernel.buffer(&spec.output, spec.output_elem, Access::Write))
+        };
+        // Declares the extents the fold's count reads.
+        let count = size_expr(&mut kernel, &spec.count)?;
+        let destination = destination(
+            &mut kernel,
+            out.as_ref(),
+            &spec.out_index,
+            tier.allows_unchecked_indexing() && target.kind != TargetKind::Cranelift,
+        )?;
+        let arg_store = arg_store(spec, &mut kernel, out.as_ref())?;
+        if let Some(partials_lo) = &partials_lo {
+            // The two word sums, then lane 0 carries the low word's overflow
+            // into the high sum and stores the exact mantissa total. The high
+            // sum is the total of the high words, so the total fits the `d64`
+            // cell exactly when it fits `i32`; a source of more than `2^32`
+            // elements could overflow the low word's `u64` sum first. Both
+            // conditions fault rather than store, and the reconstruction runs
+            // only where the product and sum cannot leave the `i64` range.
+            let hi = kernel.fold(
+                FoldOp::Sum,
+                ScalarType::I64,
+                scope,
+                order(None),
+                slot_count.clone(),
+                |j| partials.load(j),
+            );
+            let lo = kernel.fold(
+                FoldOp::Sum,
+                ScalarType::U64,
+                scope,
+                order(None),
+                slot_count.clone(),
+                |j| partials_lo.load(j),
+            );
+            let n = kernel.bind(count);
+            kernel.if_then(eq(thread_x(), lit_u32(0)), |k| {
+                k.if_else(
+                    le(n.clone(), lit_u64(0x1_0000_0000)),
+                    |k| {
+                        // The carry is below `2^32`, so it converts exactly;
+                        // a wrapping add keeps the two's-complement high word
+                        // even when the mathematical sum leaves `i64`.
+                        let carry = shr(lo.clone(), lit_u64(32));
+                        let high = k.bind(Expr::arith(
+                            ArithOp::WrapAdd,
+                            hi,
+                            convert(carry, ScalarType::I64),
+                        ));
+                        let low = convert(bit_and(lo, lit_u64(0xFFFF_FFFF)), ScalarType::I64);
+                        let fits = and(
+                            ge(high.clone(), lit_int(ScalarType::I64, -0x8000_0000)),
+                            le(high.clone(), lit_int(ScalarType::I64, 0x7FFF_FFFF)),
+                        );
+                        k.if_else(
+                            fits,
+                            |k| {
+                                // The high word's bits shifted into place, with
+                                // the low word in the bottom 32: the exact
+                                // mantissa total, only where `high` fits `i32`.
+                                let total = bit_or(
+                                    Expr::arith(
+                                        ArithOp::WrapShl,
+                                        high,
+                                        lit_int(ScalarType::I64, 32),
+                                    ),
+                                    low,
+                                );
+                                store_result(k, &destination, total, StorePolicy::Plain);
+                            },
+                            |k| k.fault(radix_kir::FAULT_FATAL_ARITHMETIC, None),
+                        );
+                    },
+                    |k| k.fault(radix_kir::FAULT_FATAL_ARITHMETIC, None),
+                );
+            });
+        } else {
+            let (total, total_ty) = combine_slots(&mut kernel);
+            store_final(
+                &mut kernel,
+                &destination,
+                arg_store.as_ref(),
+                total,
+                total_ty,
+            );
+        }
+        program.stage(
+            kernel.finish(),
+            Launch::linear(Size::lit(u64::from(group_lanes)), Size::lit(1)),
+        );
+        program.span(StageSpan::First {
+            reason: SpanReason::Staged,
+        });
+    }
     Ok(())
 }
 
-/// The result of folding the `W` slot values: the value, or for an arg
-/// reduction the winning slot's source index, and its type.
-fn combine_slots(
-    spec: &GridReduceSpec,
-    layout: &GridLayout,
-    scratches: &GridScratches,
-    kernel: &mut KernelBuilder,
-    scope: FoldScope,
-) -> (Expr, ScalarType) {
-    if let Some(winners) = &scratches.winners {
-        let slot = kernel.fold(
-            spec.op,
-            ScalarType::U32,
-            scope,
-            grid_order(layout.canonical_float, None),
-            layout.slot_count.clone(),
-            |j| scratches.partials.load(j),
-        );
-        (winners.load(slot), ScalarType::U32)
-    } else {
-        let total = kernel.fold(
-            spec.op,
-            layout.compute,
-            scope,
-            grid_order(layout.canonical_float, None),
-            layout.slot_count.clone(),
-            |j| scratches.partials.load(j),
-        );
-        (total, layout.compute)
-    }
-}
-
-/// The value the destination cell takes and the policy it takes it by: a
-/// float result is cast and an arg reduction's index converts plainly; an
-/// integer result is stored as it is, exact, and the cell's policy decides
-/// what a value outside its width becomes.
-fn landing(spec: &GridReduceSpec, total: Expr, total_ty: ScalarType) -> (Expr, StorePolicy) {
-    if matches!(&spec.out_index, OutIndex::Scratch) {
-        (total, StorePolicy::Plain)
-    } else if total_ty.is_float() || is_arg(spec.op) {
-        (
-            stored(total, total_ty, spec.output_elem),
-            StorePolicy::Plain,
-        )
-    } else {
-        (total, spec.output_policy)
-    }
-}
-
-/// The final lane-0 store: the fold's result, or an arg reduction's winning
-/// index, or that winner's row-major coordinates from the destination index.
-fn store_final(
-    spec: &GridReduceSpec,
-    kernel: &mut KernelBuilder,
-    destination: &Destination,
-    store: Option<&ArgStore<'_>>,
-    total: Expr,
-    total_ty: ScalarType,
-) {
-    kernel.if_then(eq(thread_x(), lit_u32(0)), |k| {
-        match store {
-            None => {
-                let (value, policy) = landing(spec, total.clone(), total_ty);
-                store_result(k, destination, value, policy);
-            }
-            Some(store) => {
-                // The winner is the flat source index; the axes are peeled
-                // off from the last to the first, each the remainder of the
-                // remaining row-major index over that axis's extent.
-                let mut w = convert(total.clone(), ScalarType::U64);
-                for (axis, extent) in &store.axes {
-                    let coord = rem(w.clone(), extent.clone());
-                    w = div(w, extent.clone());
-                    let place = store
-                        .out
-                        .at(add(lit_u32(store.base), lit_u32(u32::from(*axis))));
-                    store_result(
-                        k,
-                        &Destination { place, guard: None },
-                        stored(coord, ScalarType::U64, spec.output_elem),
-                        StorePolicy::Plain,
-                    );
-                }
-            }
-        }
-    });
-}
-
-/// Bind the group keys' captures to `kernel` (read-only), as the terms stage
-/// binds a term's: a tensor is a buffer with its extents, a scalar or record
-/// one parameter.
-fn bind_group_captures(kernel: &mut KernelBuilder, spec: &GridReduceSpec) {
-    for capture in &spec.group_captures {
-        match capture {
-            TermCapture::Tensor { name, elem, axes } => {
-                if name != &spec.input {
-                    kernel.buffer(name, *elem, Access::Read);
-                }
-                for axis in axes {
-                    kernel.extent(name, *axis);
-                }
-            }
-            TermCapture::Scalar { name, ty } => {
-                kernel.scalar(name, *ty);
-            }
-            TermCapture::Record { name, record } => {
-                kernel.scalar(name, radix_kir::Type::Record(record.clone()));
-            }
-        }
-    }
-}
-
-/// A grouped grid reduction (sum, product or float extremum): every bucket folds its own
+/// A grouped grid reduction (sum or product): every bucket folds its own
 /// elements.
 ///
 /// The element order is cut into `C` chunks of `B` elements, `B` the larger of
@@ -2510,9 +2035,6 @@ fn bind_group_captures(kernel: &mut KernelBuilder, spec: &GridReduceSpec) {
 /// operation's identity. The order is data, as for a scan; it is not the
 /// ungrouped reduction's 256-partial tree.
 ///
-/// Empty extrema return their fallback; separate seen flags retain the first
-/// NaN and signed-zero winner instead of folding the identity into nonempty buckets.
-///
 /// 1. **Init.** Every partial `c * G + g` takes the identity.
 /// 2. **Chunks.** Lane `c` walks its chunk once; each element's key picks the
 ///    partial it joins, and its term (the element, or a computed term) is
@@ -2521,8 +2043,8 @@ fn bind_group_captures(kernel: &mut KernelBuilder, spec: &GridReduceSpec) {
 ///    bucket.
 ///
 /// No stage is split across partitions. An element whose key lies outside its
-/// bucket extent faults: the proven key forms cannot leave it, and a captured
-/// key's value is checked against its extent at run time.
+/// bucket extent is not detected: the grouped keys of this recipe are the ones
+/// the recipe proves cannot.
 #[allow(
     clippy::too_many_lines,
     reason = "three stages of one reduction, written once"
@@ -2540,29 +2062,9 @@ fn build_grouped(
     let Some(group) = &spec.group else {
         return Err(shape("a grouped reduction with no group"));
     };
-    #[derive(Clone, Copy)]
-    enum GroupedOp {
-        Sum,
-        Product,
-        Max,
-        Min,
+    if !matches!(spec.op, FoldOp::Sum | FoldOp::Product) {
+        return Err(shape("a grouped grid reduction other than sum or product"));
     }
-    let op = match spec.op {
-        FoldOp::Sum => GroupedOp::Sum,
-        FoldOp::Product => GroupedOp::Product,
-        FoldOp::Max => GroupedOp::Max,
-        FoldOp::Min => GroupedOp::Min,
-        FoldOp::ArgMax
-        | FoldOp::ArgMin
-        | FoldOp::All
-        | FoldOp::Any
-        | FoldOp::Count
-        | FoldOp::Mean => {
-            return Err(shape(
-                "a grouped grid reduction other than sum, product or extrema",
-            ));
-        }
-    };
     if spec.combine != GridCombine::TwoStage {
         return Err(shape("a single-pass grouped grid reduction"));
     }
@@ -2573,13 +2075,6 @@ fn build_grouped(
     let compute = fold_type(value_ty).ok_or(shape(
         "a grid reduction over elements that are not floats or integers",
     ))?;
-    let extremum = matches!(spec.op, FoldOp::Max | FoldOp::Min);
-    if extremum && spec.term.is_some() {
-        return Err(shape("a grouped grid extremum with a computed term"));
-    }
-    // An extremum folds any number family: a float follows the NaN law and an
-    // integer compares directly. A GPU target never reaches here with an
-    // integer extremum; `grid_spec` refuses its non-identity fallback first.
     let Some(rank) = group.axes.first().map(|axis| axis.coords.len()) else {
         return Err(shape("a grouped reduction with no key"));
     };
@@ -2603,44 +2098,14 @@ fn build_grouped(
         .filter(|count| *count > 0)
         .ok_or(shape("a group domain with no buckets or too many"))?;
     let lanes = u64::from(GRID_LANES);
-    let combine = |a: Expr, b: Expr| match op {
-        GroupedOp::Sum => add(a, b),
-        GroupedOp::Product => mul(a, b),
-        GroupedOp::Max | GroupedOp::Min => {
-            let better = if matches!(op, GroupedOp::Max) {
-                lt(a.clone(), b.clone())
-            } else {
-                lt(b.clone(), a.clone())
-            };
-            if compute.is_float() {
-                let b_nan = ne(b.clone(), b.clone());
-                let a_nan = ne(a.clone(), a.clone());
-                select(and(not(b_nan), or(a_nan, better)), b, a)
-            } else {
-                select(better, b, a)
-            }
+    let combine = |a: Expr, b: Expr| {
+        if spec.op == FoldOp::Sum {
+            add(a, b)
+        } else {
+            mul(a, b)
         }
     };
-    let initial = if extremum {
-        // A grouped extremum always carries its `coalesce` constant (the
-        // operand analysis requires one), so an integer compute seeds from
-        // that constant, exactly, in its own fold type.
-        let value = spec.group_empty.unwrap_or(if matches!(op, GroupedOp::Max) {
-            f64::NEG_INFINITY
-        } else {
-            f64::INFINITY
-        });
-        if compute == ScalarType::F32 {
-            lit_f32(value as f32)
-        } else if compute == ScalarType::F64 {
-            lit_f64(value)
-        } else {
-            lit_int(compute, value as i128)
-        }
-    } else {
-        identity(spec.op, compute).ok_or(shape("a grouped grid reduction without an identity"))?
-    };
-    let identity = || initial.clone();
+    let identity = || identity(spec.op, compute).expect("sum and product have an identity");
     let count = spec.count.clone();
     let block = Size::Max(
         Box::new(Size::lit(BLOCK)),
@@ -2666,17 +2131,8 @@ fn build_grouped(
     let mut program = ProgramBuilder::new(&spec.name, target, tier);
     program.determinism(spec.determinism);
     let partials = program.scratch("partials", compute, slots.clone(), ScratchInit::Undefined);
-    // An empty partial must not replace a NaN or a signed-zero winner.
-    let seen = extremum.then(|| {
-        program.scratch(
-            "seen",
-            ScalarType::U32,
-            slots.clone(),
-            ScratchInit::Undefined,
-        )
-    });
 
-    // Phase 1: every partial takes the identity.
+    // Stage 1: every partial takes the identity.
     let mut kernel = KernelBuilder::new(&format!("{}.init", spec.name));
     kernel.buffer(&spec.input, spec.elem, Access::Read);
     let slot_count = size_expr(&mut kernel, &slots)?;
@@ -2684,9 +2140,6 @@ fn build_grouped(
     let lane = lane_id(&mut kernel);
     kernel.if_then(lt(lane.clone(), slot_count), |kernel| {
         kernel.store(partials.at(lane.clone()), identity());
-        if let Some(seen) = &seen {
-            kernel.store(seen.at(lane.clone()), lit_u32(0));
-        }
     });
     program.stage(
         kernel.finish(),
@@ -2697,10 +2150,9 @@ fn build_grouped(
     );
     program.span(staged.clone());
 
-    // Phase 2: lane `c` walks chunk `c`.
+    // Stage 2: lane `c` walks chunk `c`.
     let mut kernel = KernelBuilder::new(&format!("{}.chunks", spec.name));
     let input = kernel.buffer(&spec.input, spec.elem, Access::Read);
-    bind_group_captures(&mut kernel, spec);
     let n = size_expr(&mut kernel, &count)?;
     let n = kernel.bind(n);
     let b = size_expr(&mut kernel, &block)?;
@@ -2748,18 +2200,7 @@ fn build_grouped(
                 }
             };
             let slot = kernel.bind(add(lane_base.clone(), bucket));
-            let total = if let Some(seen) = &seen {
-                let was_seen = ne(seen.load(slot.clone()), lit_u32(0));
-                let total = kernel.bind(select(
-                    was_seen,
-                    combine(partials.load(slot.clone()), value.clone()),
-                    value,
-                ));
-                kernel.store(seen.at(slot.clone()), lit_u32(1));
-                total
-            } else {
-                combine(partials.load(slot.clone()), value)
-            };
+            let total = combine(partials.load(slot.clone()), value);
             kernel.store(partials.at(slot), total);
         });
     });
@@ -2772,7 +2213,7 @@ fn build_grouped(
     );
     program.span(staged.clone());
 
-    // Phase 3: lane `g` folds the chunk totals of bucket `g`.
+    // Stage 3: lane `g` folds the chunk totals of bucket `g`.
     let mut kernel = KernelBuilder::new(&format!("{}.combine", spec.name));
     kernel.buffer(&spec.input, spec.elem, Access::Read);
     let out = kernel.buffer(&spec.output, spec.output_elem, Access::Write);
@@ -2781,30 +2222,12 @@ fn build_grouped(
     let lane = lane_id(&mut kernel);
     kernel.if_then(lt(lane.clone(), lit_u64(groups)), |kernel| {
         let acc = kernel.var(compute, identity());
-        let has_value = seen
-            .as_ref()
-            .map(|_| kernel.var(ScalarType::U32, lit_u32(0)));
         kernel.for_range(lit_u32(0), chunk_count, Size::lit(1), |kernel, c| {
             let slot = kernel.bind(add(
                 mul(convert(c, ScalarType::U64), lit_u64(groups)),
                 lane.clone(),
             ));
-            if let (Some(seen), Some(has_value)) = (&seen, has_value) {
-                kernel.if_then(ne(seen.load(slot.clone()), lit_u32(0)), |kernel| {
-                    let value = partials.load(slot);
-                    kernel.assign(
-                        acc,
-                        select(
-                            ne(has_value.get(), lit_u32(0)),
-                            combine(acc.get(), value.clone()),
-                            value,
-                        ),
-                    );
-                    kernel.assign(has_value, lit_u32(1));
-                });
-            } else {
-                kernel.assign(acc, combine(acc.get(), partials.load(slot)));
-            }
+            kernel.assign(acc, combine(acc.get(), partials.load(slot)));
         });
         if compute.is_float() {
             kernel.store(

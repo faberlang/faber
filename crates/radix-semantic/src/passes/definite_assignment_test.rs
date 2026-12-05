@@ -1137,21 +1137,18 @@ fn mir_clif_english() -> crate::PassConfig {
 fn copy_initialized_mutable_binding_accepts_element_store() {
     let corpus =
         include_str!("../../../../corpus/behavior/bounded-value/copy-independence/main.fab");
-    let (source, declared_stdout) = corpus
+    let source = corpus
         .split_once("+++ faber\n")
         .expect("corpus faber section")
         .1
-        .split_once("\n+++ text stdout\n")
-        .expect("corpus stdout section");
+        .split_once("\n+++ text stdout")
+        .expect("corpus stdout section")
+        .0;
     let result = crate::test_support::analyze_source_with_config(source, mir_clif_english());
     assert!(
         result.is_ok(),
         "copy-initialized mut binding refused: {:?}",
         result.diagnostics
-    );
-    assert_eq!(
-        declared_stdout, "1\n9\n",
-        "the corpus stdout oracle pins the copied binding's independence"
     );
 }
 
@@ -1173,56 +1170,6 @@ main {
     assert!(
         !result.is_ok(),
         "expected immutable copied binding store to be rejected"
-    );
-    expect_structured_error(
-        &result.diagnostics,
-        SemanticErrorKind::ImmutableAssignment,
-        DiagnosticId::ImmutableSecondAssignment,
-    );
-}
-
-/// The copy-initialized `mut` binding stays mutable through a nested block, so the element store
-/// is accepted there as well.
-#[test]
-fn copy_initialized_mutable_binding_accepts_nested_element_store() {
-    let result = crate::test_support::analyze_source_with_config(
-        r"
-main {
-    mut list<int, size 4> a ← [1, 2, 3, 4]
-    mut list<int, size 4> b ← copy a
-    if true {
-        b[0] ← 9
-    }
-    print b[0]
-}
-",
-        mir_clif_english(),
-    );
-    assert!(
-        result.is_ok(),
-        "nested element store refused: {:?}",
-        result.diagnostics
-    );
-}
-
-/// The neighbouring refusal: a whole rebind of a genuinely immutable copied binding is also a
-/// second write, so it raises the same `ImmutableSecondAssignment` as an element store.
-#[test]
-fn copy_initialized_immutable_binding_rejects_whole_rebind() {
-    let result = crate::test_support::analyze_source_with_config(
-        r"
-main {
-    let list<int, size 4> a ← [1, 2, 3, 4]
-    let list<int, size 4> b ← copy a
-    b ← [5, 6, 7, 8]
-    print b[0]
-}
-",
-        mir_clif_english(),
-    );
-    assert!(
-        !result.is_ok(),
-        "expected immutable copied binding rebind to be rejected"
     );
     expect_structured_error(
         &result.diagnostics,

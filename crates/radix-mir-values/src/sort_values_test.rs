@@ -56,21 +56,3 @@ fn sort_unsupported_and_unequal_tuple_pairs_keep_debug_fallback() {
         );
     }
 }
-
-#[test]
-fn big_integer_key_round_trips_and_bytes_remain_unhashable() {
-    use super::MapKey;
-    use radix_lexer::Span;
-    use std::rc::Rc;
-
-    let integer = handroll::Magnus::from_i128(i128::from(u64::MAX) + 1);
-    let value = Value::BigInt(Rc::new(integer.clone()));
-    let key = value.to_key(Span::default()).unwrap();
-    assert_eq!(key, MapKey::BigInt(integer));
-    assert_eq!(key.to_value(), value);
-    assert!(
-        Value::Bytes(vec![1].into())
-            .to_key(Span::default())
-            .is_err()
-    );
-}

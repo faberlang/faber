@@ -150,10 +150,9 @@ impl TypeChecker<'_> {
         seen: &mut FxHashSet<TypeId>,
     ) -> (bool, Option<Symbol>) {
         let mut fields = Vec::new();
-        if let (Some(info), Some(order)) = (
-            self.nominals.structs.get(&def),
-            self.nominals.struct_field_order.get(&def),
-        ) {
+        if let (Some(info), Some(order)) =
+            (self.structs.get(&def), self.struct_field_order.get(&def))
+        {
             for name in order {
                 if let Some(field) = info.fields.get(name)
                     && field.modifier != Some(radix_syntax::FieldModifier::Const)
@@ -163,7 +162,6 @@ impl TypeChecker<'_> {
             }
         } else {
             let mut variants: Vec<_> = self
-                .variants
                 .variant_parent
                 .iter()
                 .filter_map(|(variant, parent)| (*parent == def).then_some(*variant))
@@ -171,8 +169,8 @@ impl TypeChecker<'_> {
             variants.sort_by_key(|variant| variant.0);
             for variant in variants {
                 if let (Some(types), Some(names)) = (
-                    self.variants.variant_fields.get(&variant),
-                    self.variants.variant_field_names.get(&variant),
+                    self.variant_fields.get(&variant),
+                    self.variant_field_names.get(&variant),
                 ) {
                     fields.extend(types.iter().copied().zip(names.iter().copied()));
                 }
@@ -181,7 +179,7 @@ impl TypeChecker<'_> {
         let mut variables = FxHashMap::default();
         let mut shapes = FxHashMap::default();
         if let Some(args) = args {
-            if let Some(params) = self.nominals.type_params_by_def.get(&def) {
+            if let Some(params) = self.type_params_by_def.get(&def) {
                 for (param, arg) in params.iter().zip(args) {
                     match arg {
                         radix_types::AppliedArg::Type(ty) => {

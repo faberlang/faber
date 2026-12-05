@@ -31,7 +31,7 @@ pub(crate) fn list_element(element: TensorElem) -> Elem {
         // Vectors never carry the optional family (vector_elem refuses it); the
         // arm keeps the match total over the shared element enum.
         TensorElem::Opt => Elem::OptionalInt,
-        TensorElem::Class(id) => Elem::Class(radix_hir::DefId(id)),
+        TensorElem::Genus(id) => Elem::Genus(radix_hir::DefId(id)),
     }
 }
 
@@ -51,7 +51,7 @@ fn vector_lane_read(text: String, element: TensorElem) -> String {
         | TensorElem::Float
         | TensorElem::Float32
         | TensorElem::Opt
-        | TensorElem::Class(_) => text,
+        | TensorElem::Genus(_) => text,
         TensorElem::Sized(crate::ty::IntWidth::U64)
         | TensorElem::Modular(crate::ty::IntWidth::U64)
         | TensorElem::Bits(radix_types::BitsWidth::B64) => format!("((faber_i128){text})"),
@@ -351,8 +351,8 @@ impl Emitter<'_> {
                 prelude.push_str(&self.bind(&mut lane)?);
                 lane.text
             }
-            Value::BigInt => {
-                self.support.need(Helper::BigInt);
+            Value::Inf => {
+                self.support.need(Helper::Magnus);
                 let mut exact = Operand::new("((faber_i128)0)".to_owned(), Value::Exact);
                 prelude.push_str(&self.bind(&mut exact)?);
                 let upper = i16::from(width) - 1;

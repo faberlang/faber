@@ -4,7 +4,7 @@
 //! `conversio/inf.rs` and `conversio/scalar.rs` handles text, bytes and explicit conversions.
 //! This module receives owned or borrowed `Magnus` integers, not MIR arenas. Results normalized
 //! by `from_magnus` use [`Value::Int`] when they fit `i64`, then [`Value::UInt`] when they fit
-//! `u64`, and otherwise [`Value::BigInt`]. That preference is not a rule for all runner integers:
+//! `u64`, and otherwise [`Value::Magnus`]. That preference is not a rule for all runner integers:
 //! width-specific wrapping/saturating helpers below retain their word carriers instead.
 //! `from_magnus` normalizes representation but does not enforce a size limit.
 //!
@@ -128,7 +128,7 @@ pub fn to_magnus(value: &Value) -> Option<Magnus> {
     match value {
         Value::Int(v) => Some(Magnus::from_i64(*v)),
         Value::UInt(v) => Some(Magnus::from_u64(*v)),
-        Value::BigInt(v) => Some((**v).clone()),
+        Value::Magnus(v) => Some((**v).clone()),
         _ => None,
     }
 }
@@ -145,7 +145,7 @@ pub fn from_magnus(value: Magnus) -> Value {
     if let Some(v) = value.to_u64() {
         return Value::UInt(v);
     }
-    Value::BigInt(Rc::new(value))
+    Value::Magnus(Rc::new(value))
 }
 
 /// Translate arithmetic domain errors and resource failures without losing their source span.

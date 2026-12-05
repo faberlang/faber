@@ -501,27 +501,6 @@ fn multiple_fields_through_a_direct_alias_share_the_owned_row() {
 }
 
 #[test]
-fn same_flattened_pitch_row_writes_are_admitted() {
-    // Every lane owns one fixed-stride stripe of the flat scratch: the same
-    // positive pitch with a counted-loop residual inside [0, pitch) proves a
-    // shared flattened row, and a read inside the stripe stays certified.
-    accepted(
-        r"incipit {
-    varia tensor<i32, [3]> lanes ← vacua
-    varia tensor<i32, [15]> scratch ← vacua
-    itera ex lanes apud [i] filum lane sit value {
-        itera ab 0‥4 sit j {
-            scratch[[i * 4 + j]] ← value
-            scratch[[i * 4 + j]] ← scratch[[i * 4 + j]] + value
-        }
-        sit numerus caput ← scratch[[i * 4]]
-        scratch[[i * 4 + 3]] ← caput
-    }
-}",
-    );
-}
-
-#[test]
 fn differing_flattened_pitches_cannot_share_a_written_root() {
     rejected(
         r"incipit {

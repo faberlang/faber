@@ -49,47 +49,6 @@ pub const FHIR_PACKAGE_EXTENSION: &str = "fhirpkg";
 // Wire types
 // ---------------------------------------------------------------------------
 
-/// Version of the bundle index, independent of the unit HIR schema.
-pub const BUNDLE_SCHEMA_VERSION: u32 = 1;
-
-/// Index of a pre-cached source package.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BundleManifest {
-    /// Bundle index schema version.
-    pub bundle_schema_version: u32,
-    /// Package coordinates.
-    pub identity: PackageIdentityWire,
-    /// Package-relative entry path (the source root for entryless libraries).
-    pub entry_path: String,
-    /// Entry frontmatter as TOML text, if present.
-    pub entry_frontmatter: Option<String>,
-    /// Declared dependencies, sorted by name.
-    pub dependencies: Vec<PackageDependencyWire>,
-    /// Bundled modules, sorted by path.
-    pub modules: Vec<BundleModule>,
-}
-
-/// Portable module metadata; the analyzed unit itself is stored in `path`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BundleModule {
-    /// Authored path relative to the package root.
-    pub path: String,
-    /// Logical module namespace segments.
-    pub module_segments: Vec<String>,
-    /// Whether this is the selected entry module.
-    pub is_entry: bool,
-    /// Sorted, deduplicated public exports.
-    pub export_names: Vec<String>,
-    /// Bindings to modules in the bundle, sorted by binding.
-    pub local_links: Vec<LocalLinkWire>,
-    /// Provider-qualified library references, sorted by binding/package/module.
-    pub library_imports: Vec<LibraryImportWire>,
-    /// SHA-256 hex of the original authored file, including frontmatter.
-    pub source_hash: String,
-    /// Version of the embedded unit's portable HIR schema.
-    pub unit_schema_version: u32,
-}
-
 /// Portable manifest coordinates, without build-host metadata.
 ///
 /// `name` and `version` are preserved verbatim without syntax checks. `edition` must name a
@@ -217,55 +176,6 @@ pub struct FhirPackage {
     pub modules: Vec<FhirPackageModule>,
     /// Dependency records, strictly sorted by `name` and unique; an empty list is permitted.
     pub dependencies: Vec<PackageDependencyWire>,
-}
-
-impl From<&FhirPackage> for BundleManifest {
-    fn from(pkg: &FhirPackage) -> Self {
-        Self {
-            bundle_schema_version: BUNDLE_SCHEMA_VERSION,
-            identity: pkg.identity.clone(),
-            entry_path: pkg.entry_path.clone(),
-            entry_frontmatter: pkg.entry_frontmatter.clone(),
-            dependencies: pkg.dependencies.clone(),
-            modules: pkg
-                .modules
-                .iter()
-                .map(|module| BundleModule {
-                    path: module.path.clone(),
-                    module_segments: module.module_segments.clone(),
-                    is_entry: module.is_entry,
-                    export_names: module.export_names.clone(),
-                    local_links: module.local_links.clone(),
-                    library_imports: module.library_imports.clone(),
-                    source_hash: module.source_hash.clone(),
-                    unit_schema_version: module.unit_schema_version,
-                })
-                .collect(),
-        }
-    }
-}
-
-/// Validate the package-level identity, ordering, entry, dependency and link invariants.
-///
-/// This does not check unit schemas, paths, source hashes or unit contents.
-///
-/// # Errors
-/// Returns the first unsupported schema, invalid identity, module table, dependency or local link.
-pub fn validate_bundle_manifest(pkg: &BundleManifest) -> Result<(), FhirPackageError> {
-    if pkg.bundle_schema_version != BUNDLE_SCHEMA_VERSION {
-        return Err(FhirPackageError::UnsupportedPackageSchemaVersion {
-            found: pkg.bundle_schema_version,
-            expected: BUNDLE_SCHEMA_VERSION,
-        });
-    }
-    validate_manifest_tables(pkg)
-}
-
-fn validate_manifest_tables(pkg: &BundleManifest) -> Result<(), FhirPackageError> {
-    validate_identity(pkg)?;
-    validate_module_table(pkg)?;
-    validate_dependencies(pkg)?;
-    validate_local_links(pkg)
 }
 
 /// Legacy-decoder module record with an owned, decoded unit in place of postcard bytes.
@@ -586,7 +496,8 @@ pub fn decode_package(bytes: &[u8]) -> Result<DecodedFhirPackage, FhirPackageErr
     })?;
 
     let mut modules = Vec::with_capacity(pkg.modules.len());
-    // Keep decoded units beside the envelope until all shared checks pass.
+    // Keep decoded units beside the envelope until all shared checks pass. Their row order must
+    // match `pkg.modules`, because the entry check reads flags from these decoded records.
     for module in &pkg.modules {
         if module.unit_schema_version != SCHEMA_VERSION {
             return Err(FhirPackageError::UnsupportedUnitSchemaVersion {
@@ -617,7 +528,10 @@ pub fn decode_package(bytes: &[u8]) -> Result<DecodedFhirPackage, FhirPackageErr
         });
     }
 
-    validate_manifest_tables(&BundleManifest::from(&pkg))?;
+    validate_identity(&pkg)?;
+    validate_module_table(&pkg, &modules)?;
+    validate_dependencies(&pkg)?;
+    validate_local_links(&pkg)?;
 
     Ok(DecodedFhirPackage {
         identity: pkg.identity,
@@ -636,7 +550,7 @@ pub fn decode_package(bytes: &[u8]) -> Result<DecodedFhirPackage, FhirPackageErr
 ///
 /// Requires `identity.edition` to match a canonical lowercase [`radix_lexer::Edition`] spelling
 /// (`balbus`, `hyginus`, ...) with no extra whitespace.
-fn validate_identity(pkg: &BundleManifest) -> Result<(), FhirPackageError> {
+pub(crate) fn validate_identity(pkg: &FhirPackage) -> Result<(), FhirPackageError> {
     if radix_lexer::Edition::parse(&pkg.identity.edition).is_none() {
         return Err(FhirPackageError::UnsupportedEdition {
             found: pkg.identity.edition.clone(),
@@ -648,9 +562,14 @@ fn validate_identity(pkg: &BundleManifest) -> Result<(), FhirPackageError> {
 
 /// Check strict module-path order and exactly one flagged module matching the declared entry.
 ///
-/// Paths are string keys, not normalized here. Returns the first adjacent duplicate or
-/// decreasing pair, or `MissingEntry` for inconsistent flags.
-fn validate_module_table(pkg: &BundleManifest) -> Result<(), FhirPackageError> {
+/// Both codecs pass `decoded` in one-to-one correspondence with `pkg.modules`; this helper assumes
+/// that correspondence rather than checking it. Paths are string keys, not normalized here. Returns
+/// the first adjacent duplicate/decreasing pair, or `MissingEntry` for inconsistent flags. It
+/// neither inspects an executable HIR entry block nor checks which modules are reachable from it.
+pub(crate) fn validate_module_table(
+    pkg: &FhirPackage,
+    decoded: &[DecodedFhirPackageModule],
+) -> Result<(), FhirPackageError> {
     for pair in pkg.modules.windows(2) {
         if pair[0].path >= pair[1].path {
             if pair[0].path == pair[1].path {
@@ -666,8 +585,7 @@ fn validate_module_table(pkg: &BundleManifest) -> Result<(), FhirPackageError> {
 
     // A path match alone is insufficient: multiple flags would make entry selection ambiguous.
     // The short-circuit length check also keeps indexing safe for an empty table.
-    let flagged: Vec<_> = pkg
-        .modules
+    let flagged: Vec<_> = decoded
         .iter()
         .filter(|module| module.is_entry)
         .map(|module| module.path.as_str())
@@ -684,7 +602,7 @@ fn validate_module_table(pkg: &BundleManifest) -> Result<(), FhirPackageError> {
 ///
 /// Equality uses `MissingDependencyArtifact` with the first row's coordinates, even though no store
 /// lookup occurs. Decreasing names return `Unsorted`; versions and checksums are not interpreted.
-fn validate_dependencies(pkg: &BundleManifest) -> Result<(), FhirPackageError> {
+pub(crate) fn validate_dependencies(pkg: &FhirPackage) -> Result<(), FhirPackageError> {
     for pair in pkg.dependencies.windows(2) {
         if pair[0].name >= pair[1].name {
             if pair[0].name == pair[1].name {
@@ -708,7 +626,7 @@ fn validate_dependencies(pkg: &BundleManifest) -> Result<(), FhirPackageError> {
 /// check HIR bindings, exports, library imports, or path normalization. The set records only module
 /// paths: duplicate path detection is `validate_module_table`'s responsibility, and link cycles or
 /// self-links are accepted. The two decoders run the module check first.
-fn validate_local_links(pkg: &BundleManifest) -> Result<(), FhirPackageError> {
+pub(crate) fn validate_local_links(pkg: &FhirPackage) -> Result<(), FhirPackageError> {
     // Link validation needs only membership: preserve producer path spelling and do not resolve
     // filesystem paths or merge any unit-local identity spaces.
     let paths = pkg

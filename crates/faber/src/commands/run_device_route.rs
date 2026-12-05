@@ -476,20 +476,6 @@ pub(super) fn finish_device_run(
         } else {
             writeln!(out, "{peak_note}").ok();
         }
-        if !phases.step_counts.is_empty() {
-            let rows = phases
-                .step_counts
-                .iter()
-                .map(|(id, name, count)| format!("{name}#{id}={count}"))
-                .collect::<Vec<_>>()
-                .join(" ");
-            let note = format!("device: steps {rows}");
-            if stats {
-                eprintln!("{note}");
-            } else {
-                writeln!(out, "{note}").ok();
-            }
-        }
         let launch_note = format!(
             "device: launches cpu={} gpu={} total={}",
             device.runtime.cpu_launch_count,
@@ -539,15 +525,6 @@ pub(super) fn finish_device_run(
                     execution_ns: phases.execution_ns,
                 });
         artifact.device = Some(run_stats::DeviceMetadata::from_receipt(&device));
-        artifact.device_step_counts = phases
-            .step_counts
-            .iter()
-            .map(|(id, name, count)| run_stats::DeviceStepCount {
-                function_id: *id,
-                name: name.clone(),
-                count: *count,
-            })
-            .collect();
         if let Err(error) = run_stats::emit(&artifact, stats, stats_file) {
             run_stats::exit_for_emit_error("run statistics", &error);
         }

@@ -10,7 +10,7 @@ use super::test_support;
 use crate::types::Type;
 use radix_hir::visit::{HirVisitor, walk_expr, walk_program};
 use radix_hir::{HirExpression, HirExpressionKind};
-use radix_types::NumericWidth::{self, I8, Inf, U8, U64};
+use radix_types::NumericWidth::{self, I8, I64, Inf, U8, U64};
 use radix_types::TypeTable;
 use radix_types::numeric_width::numerus_integer_width;
 
@@ -155,13 +155,10 @@ fn a_field_read_and_an_index_read_are_widened() {
 
 #[test]
 fn arithmetic_over_bounded_operands_widens_its_own_result() {
-    // Bounded multiplication widens to i128 before the store into inf;
-    // the operands keep their declared i64 types.
+    // Ruling 35: the cap stands, so `a * a` is an `i64` and the store into
+    // the `inf` slot widens that result; the operands keep their types.
     let source = "functio f(i64 a) → inf {\nsit inf d ← a * a\nredde d\n}\n";
-    assert_eq!(
-        widens_of(source),
-        vec![widened(NumericWidth::SignedBits(128), "binary")]
-    );
+    assert_eq!(widens_of(source), vec![widened(I64, "binary")]);
 }
 
 // ---------------------------------------------------------------------------

@@ -111,11 +111,6 @@ impl FunctionBuilder<'_> {
             let operand_ty = self.expr_ty(operand_expr)?;
             let (operand_marker, operand_payload) = self.types.peel_access_marker(operand_ty.semantic_id());
             ty = MirType::semantic(self.types.peel_access_marker(ty.semantic_id()).1);
-            // A contextual optional type describes the destination, not the negation.
-            // Compute at the payload width; the enclosing store boxes the result.
-            if let Some(inner) = self.types.nullable_inner(ty.semantic_id()) {
-                ty = MirType::semantic(inner);
-            }
             if operand_marker.is_some() {
                 // Parameter slots already hold payloads; type the operand/result as payloads so MIR
                 // does not negate a nonnumeric access wrapper.
@@ -313,11 +308,6 @@ impl FunctionBuilder<'_> {
         };
         // The decimal d64-scale join is the shared comparison join: ordering and the ≅/≈
         // value-equality tiers both widen decimal operands at the d64 carrier before the bool op.
-        // A comparison stores nothing, so a narrow float literal operand keeps its exact f64
-        // carrier instead of the contextual-width temp `lower_literal` would emit: every MIR
-        // consumer rounds a value at its declared cell width before it becomes observable, and
-        // binary32 `1/3` sits strictly above the decimal `0.33333334`, so the rounded temp would
-        // invert the verdict. The Rust backend joins the same comparison at f64.
         let (mut lhs_value, mut rhs_value) = if matches!(
             op,
             HirBinOp::Lt
@@ -331,25 +321,7 @@ impl FunctionBuilder<'_> {
                 | HirBinOp::ApproxEq
                 | HirBinOp::ApproxNotEq
         ) {
-            let lhs_literal = self.exact_comparison_literal_operand(lhs);
-            let rhs_literal = self.exact_comparison_literal_operand(rhs);
-            if lhs_literal.is_some() || rhs_literal.is_some() {
-                let lower_other = |this: &mut Self, expr: &HirExpression| -> Option<MirOperand> {
-                    let operand = this.lower_expr_value(expr)?;
-                    this.typed_decimal_operand(expr, operand)
-                };
-                let lhs_value = match lhs_literal {
-                    Some(value) => value,
-                    None => lower_other(self, lhs)?,
-                };
-                let rhs_value = match rhs_literal {
-                    Some(value) => value,
-                    None => lower_other(self, rhs)?,
-                };
-                (lhs_value, rhs_value)
-            } else {
-                self.lower_decimal_join_operands(lhs, rhs)?
-            }
+            self.lower_decimal_join_operands(lhs, rhs)?
         } else {
             (self.lower_expr_value(lhs)?, self.lower_expr_value(rhs)?)
         };
@@ -418,44 +390,6 @@ impl FunctionBuilder<'_> {
         Some(self.convert_operand_to(operand, source_ty, result_payload, expr.span))
     }
 
-    /// An exact-comparison float literal operand as a plain constant, or `None` when the operand
-    /// keeps its ordinary lowering.
-    ///
-    /// A comparison reads its operands without storing them, so a literal keeps its exact f64
-    /// value; a contextual narrow float temp would round it like a cell store. A negated literal
-    /// folds to the negated constant, because negation is exact and the negation temp would
-    /// round at the declared width. Decimal contextual types keep the typed scaled carrier the
-    /// scale-aware comparison join reads, and f64 cells round nothing, so both stay on the
-    /// ordinary path.
-    fn exact_comparison_literal_operand(&self, expr: &HirExpression) -> Option<MirOperand> {
-        let (literal, negated) = match &expr.kind {
-            HirExpressionKind::Literal(literal) => (literal, false),
-            HirExpressionKind::Unary(HirUnOp::Neg, operand) => match &operand.kind {
-                HirExpressionKind::Literal(literal) => (literal, true),
-                _ => return None,
-            },
-            _ => return None,
-        };
-        let value = match literal {
-            HirLiteral::Float(value) => *value,
-            HirLiteral::FloatText { value, .. } => *value,
-            _ => return None,
-        };
-        let ty = self.sized_fractus_literal_ty(expr.ty)?;
-        let rounds = matches!(
-            self.types.get(ty.semantic_id()),
-            Type::SizedNumeric(Primitive::Float, width)
-                | Type::PolicyFloat(_, width)
-                | Type::RangedFloat { width, .. }
-                if *width != NumericWidth::F64
-        );
-        if !rounds {
-            return None;
-        }
-        let value = if negated { -value } else { value };
-        Some(MirOperand::Constant(MirConstant::Float(value)))
-    }
-
     /// Whether the expression's checked type is a text or ASCII carrier, bounded or not.
     fn is_cord_text_expr(&self, expr: &HirExpression) -> bool {
         expr.ty.is_some_and(|ty| {
@@ -513,7 +447,6 @@ impl FunctionBuilder<'_> {
             MirCollectionOp::StartsWith
             | MirCollectionOp::EndsWith
             | MirCollectionOp::Split
-            | MirCollectionOp::Join
             | MirCollectionOp::Find => index == 0,
             MirCollectionOp::Replace => index < 2,
             _ => false,

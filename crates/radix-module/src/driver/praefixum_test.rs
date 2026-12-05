@@ -137,7 +137,7 @@ fn panic_is_a_build_error_carrying_its_message() {
 #[test]
 fn endless_loop_hits_the_step_limit() {
     let diagnostic = rejection(
-        "fixum numerus N = praefixum {\n    varia numerus i ← 0\n    itera ∞ dum verum {\n        i ← i + 1\n    }\n    redde i\n}\n",
+        "fixum numerus N = praefixum {\n    varia numerus i ← 0\n    itera ∞ donec falsum {\n        i ← i + 1\n    }\n    redde i\n}\n",
         DiagnosticId::ComptimeStepLimit,
     );
     assert_eq!(arg(&diagnostic, "name"), Some("N"));

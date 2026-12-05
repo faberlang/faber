@@ -157,7 +157,7 @@ fn the_dump_prints_the_legal_only_nodes_in_the_stable_format() {
     let dump = radix_kir::dump::dump(&program);
     let expected = "\
 program t target=metal tier=default determinism=bounded
-stage\x200
+stage 0
   launch workgroup=[64, 1, 1] grid=[1, 1, 1]
   kernel k
     param buffer out: u32 write align=element

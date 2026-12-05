@@ -5,7 +5,7 @@ fn artifact_version_is_13_for_lane_math() {
     // Version 29 added the internal TensorPermute carrier; these pins were
     // already stale before that bump (they still asserted 25) and track the
     // constant from here on.
-    assert_eq!(PACKAGE_MIR_ARTIFACT_VERSION, 33);
+    assert_eq!(PACKAGE_MIR_ARTIFACT_VERSION, 32);
     for operation in [
         radix_mir::MirEligibilityScopeOp::Enter,
         radix_mir::MirEligibilityScopeOp::Exit,
@@ -16,16 +16,6 @@ fn artifact_version_is_13_for_lane_math() {
             postcard::from_bytes(&bytes).expect("decode permission marker");
         assert_eq!(restored, intrinsic);
     }
-}
-
-#[test]
-fn list_join_operation_round_trips_in_version_33() {
-    let op = radix_types::MirCollectionOp::Join;
-    let bytes = postcard::to_allocvec(&op).expect("encode list join");
-    let decoded: radix_types::MirCollectionOp =
-        postcard::from_bytes(&bytes).expect("decode list join");
-    assert_eq!(decoded, op);
-    assert_eq!(PACKAGE_MIR_ARTIFACT_VERSION, 33);
 }
 
 #[test]
@@ -137,12 +127,18 @@ fn device_program_wire_version_is_18_after_count_free_lifetime_break() {
 fn distributed_section_versions_leave_the_accepted_wire_untouched() {
     // MD2-W1 (A7): the distributed section rides the accepted wire as an
     // optional sibling field with its OWN version ratchet. The nested
-    // device-program wire version, the package artifact version, and the
+    // device-program wire version, the outer image version, and the
     // section's own version are admitted by separate gates; none of the
     // frozen version constants changes with the distributed section.
     assert_eq!(WIRE_DISTRIBUTED_SECTION_VERSION, 1);
     assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 23);
-    assert_eq!(PACKAGE_MIR_ARTIFACT_VERSION, 33);
+    assert_eq!(PACKAGE_MIR_ARTIFACT_VERSION, 32);
+}
+
+#[test]
+fn target_tags_are_configured() {
+    assert_eq!(FMIR_TEXT_TARGET_NAME, "fmir-text");
+    assert_eq!(FMIR_TARGET_NAME, "fmir");
 }
 
 #[test]

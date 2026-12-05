@@ -163,148 +163,6 @@ fn shell_script_symlink_resolves_imports_from_target_directory() {
 
 #[cfg(unix)]
 #[test]
-fn shell_script_symlink_uses_target_side_library_home() {
-    use std::os::unix::fs::symlink;
-
-    let temp = tempfile::tempdir().expect("temp dir");
-    for (project, marker) in [
-        ("target", "target"),
-        ("link", "link"),
-        ("override", "override"),
-    ] {
-        let root = temp.path().join(project);
-        let provider = root.join("libs/gradus");
-        fs::create_dir_all(provider.join("src")).expect("provider dir");
-        fs::write(
-            provider.join("faber.toml"),
-            "[package]\nname = \"gradus\"\nversion = \"0.1.0\"\n\n[library]\nprovider = \"gradus\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n",
-        )
-        .expect("provider manifest");
-        fs::write(
-            provider.join("src/gradient.fab"),
-            format!("+++\nlocale = \"en\"\n+++\n\n@ public\nfn marker() → string {{\n    return \"{marker}\"\n}}\n"),
-        )
-        .expect("provider module");
-        fs::write(
-            root.join("faber.toml"),
-            "[package]\nname = \"consumer\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\nlibrary_home = \"libs\"\n",
-        )
-        .expect("consumer manifest");
-    }
-    let target = temp.path().join("target/src/main.fab");
-    fs::create_dir_all(target.parent().unwrap()).expect("source dir");
-    fs::write(
-        &target,
-        "+++\nlocale = \"en\"\n+++\n\nimport from \"gradus:gradient\" let gradient\nmain {\n    print gradient.marker()\n}\n",
-    )
-    .expect("script");
-    let link = temp.path().join("link/app.fab");
-    symlink(&target, &link).expect("script link");
-
-    for (path, flag, expected) in [
-        (&target, false, b"target\n".as_slice()),
-        (&link, false, b"target\n".as_slice()),
-        (&link, true, b"override\n".as_slice()),
-    ] {
-        let mut command = Command::new(faber_bin());
-        command.arg("shell");
-        if flag {
-            command
-                .arg("--library-home")
-                .arg(temp.path().join("override/libs"));
-        }
-        let output = command.arg(path).output().expect("run script");
-        assert!(output.status.success(), "{output:?}");
-        assert_eq!(output.stdout, expected);
-        assert!(output.stderr.is_empty(), "{output:?}");
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn shell_script_parent_follows_symlink_before_resolution() {
-    use std::os::unix::fs::symlink;
-
-    let temp = tempfile::tempdir().expect("temp dir");
-    let cwd = temp.path().join("cwd");
-    let target = temp.path().join("target");
-    let bin = temp.path().join("bin");
-    fs::create_dir(&cwd).expect("cwd");
-    fs::create_dir(&bin).expect("bin dir");
-    fs::create_dir_all(target.join("sub")).expect("target subdir");
-    fs::write(target.join("app.fab"), "main {\n    print \"target\"\n}\n").expect("target script");
-    symlink("../target/sub", cwd.join("link")).expect("directory symlink");
-    let fsh = create_fsh_symlink(&bin);
-
-    // A decoy at the lexically normalized location makes a wrong resolution observable.
-    let decoy = cwd.join("app.fab");
-    fs::write(&decoy, "main {\n    print \"decoy\"\n}\n").expect("decoy script");
-    let relative = PathBuf::from("link/../app.fab");
-    let absolute = cwd.join(&relative);
-    let faber = faber_bin();
-
-    // Every route that supplies a script path resolves it against the filesystem: the positional
-    // argument, the `--` selector, the `fsh` multi-call, and an absolute spelling.
-    let routes: [(&str, &std::path::Path, bool, bool, &std::path::Path); 4] = [
-        ("positional", &faber, true, false, &relative),
-        ("double dash", &faber, true, true, &relative),
-        ("fsh", &fsh, false, false, &relative),
-        ("absolute", &faber, true, false, &absolute),
-    ];
-    for (route, program, shell_arg, selector, path) in routes {
-        let mut command = Command::new(program);
-        command.current_dir(&cwd);
-        if shell_arg {
-            command.arg("shell");
-        }
-        if selector {
-            command.arg("--");
-        }
-        let output = command.arg(path).output().expect("run script");
-        assert!(output.status.success(), "{route}: {output:?}");
-        assert_eq!(output.stdout, b"target\n", "{route}");
-        assert!(output.stderr.is_empty(), "{route}: {output:?}");
-    }
-
-    // The same path with no lexical alternative still resolves through the symlink.
-    fs::remove_file(&decoy).expect("remove decoy");
-    let output = Command::new(&faber)
-        .current_dir(&cwd)
-        .args(["shell", "link/../app.fab"])
-        .output()
-        .expect("run script");
-    assert!(output.status.success(), "{output:?}");
-    assert_eq!(output.stdout, b"target\n");
-    assert!(output.stderr.is_empty(), "{output:?}");
-}
-
-#[cfg(unix)]
-#[test]
-fn shell_script_parent_does_not_hide_missing_component() {
-    let temp = tempfile::tempdir().expect("temp dir");
-    fs::write(
-        temp.path().join("app.fab"),
-        "main {\n    print \"decoy\"\n}\n",
-    )
-    .expect("decoy script");
-    let path = temp.path().join("missing/../app.fab");
-    for selector in [false, true] {
-        let mut command = Command::new(faber_bin());
-        command.arg("shell");
-        if selector {
-            command.arg("--");
-        }
-        let output = command.arg(&path).output().expect("run script");
-        assert!(!output.status.success(), "{output:?}");
-        assert!(output.stdout.is_empty(), "{output:?}");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("cannot resolve script path"), "{stderr}");
-        assert!(stderr.contains(&*path.display().to_string()), "{stderr}");
-    }
-}
-
-#[cfg(unix)]
-#[test]
 fn shell_rejects_unresolvable_script_symlinks() {
     use std::os::unix::fs::symlink;
 
@@ -996,31 +854,12 @@ fn canary_complexity_report_fab_passes_tests_and_runs_via_fsh_shebang() {
 #[test]
 fn ir_only_input_is_refused_by_run_and_shell_routes() {
     let dir = tempfile::tempdir().unwrap();
-    let hir_path = dir.path().join("hir.fab");
-    fs::write(&hir_path, "+++ sexp hir\n(hir)\n").unwrap();
-    let shell_hir = Command::new(faber_bin())
-        .args(["shell"])
-        .arg(&hir_path)
-        .output()
-        .unwrap();
-    assert!(!shell_hir.status.success(), "{shell_hir:?}");
-    assert!(String::from_utf8_lossy(&shell_hir.stderr).contains("cannot run an IR-only file"));
-
-    // Invalid IR-only HIR enters the portable HIR loader and fails closed without source fallback.
-    let run_bad_hir = Command::new(faber_bin())
-        .args(["run"])
-        .arg(&hir_path)
-        .output()
-        .unwrap();
-    assert!(!run_bad_hir.status.success(), "{run_bad_hir:?}");
-
-    // Non-HIR IR-only sections remain refused at the CLI boundary.
-    let mir_path = dir.path().join("mir.fab");
-    fs::write(&mir_path, "+++ sexp mir\n(mir)\n").unwrap();
+    let path = dir.path().join("ir.fab");
+    fs::write(&path, "+++ sexp hir\n(hir)\n").unwrap();
     for command in ["run", "shell"] {
         let output = Command::new(faber_bin())
             .arg(command)
-            .arg(&mir_path)
+            .arg(&path)
             .output()
             .unwrap();
         assert!(!output.status.success(), "{command}: {output:?}");

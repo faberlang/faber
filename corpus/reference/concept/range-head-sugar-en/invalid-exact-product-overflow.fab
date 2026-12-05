@@ -6,9 +6,13 @@ kind = "concept"
 category = "reduction"
 grammar = ["reducta_expr", "implied_range"]
 canonical = false
-summary = "The term and fold infer i256, so 6 * (2^63 - 1)^3 fits rather than overflowing the bounded exact carrier."
+summary = "A product reduction checks every exact per-term multiplication against the integer representation cap."
 syntax = "reduce via product inclusive <end> let <item> { return <term> }"
-related = ["reduce", "product", "integer"]
+related = ["reduce", "product", "integer overflow"]
+
+[case.expect]
+exit = 70
+stderr_contains = "integer overflow"
 
 +++ faber
 main {
@@ -18,4 +22,3 @@ main {
 }
 
 +++ text stdout
-4707826301540010571345571416261526726657601546568454897658

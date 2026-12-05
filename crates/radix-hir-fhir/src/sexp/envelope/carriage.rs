@@ -191,20 +191,13 @@ pub(super) fn provider_carriage(v: &ProviderCarriageEntryWire) -> Result<Sexp, H
                 "unit",
                 [
                     encode_hir_module(&unit.hir, &unit_interner)?,
-                    encode_type_table_with_provenance(
-                        &unit.types,
-                        &unit_interner,
-                        unit.authored_wide_int.map(|record| record.first),
-                    )?,
+                    encode_type_table_snapshot(&unit.types, &unit_interner)?,
                     encode_resolved_generic_calls(&unit.resolved_generic_calls, &unit_interner)?,
                     node("interner", unit.interner.iter().map(|s| text(s))),
                     resolver_snapshot(&unit.resolver, &unit_interner)?,
                     encode_tensor_edge_policies(&unit.tensor_edge_policies)?,
                     encode_shape_obligations(&unit.shape_obligations)?,
                     providers(&unit.nested)?,
-                    radix_lanes(&unit.radix_lanes, &unit_interner)?,
-                    kernel_eligibility(&unit.kernel_eligibility)?,
-                    encode_conversion_policy_verdicts(&unit.conversion_policy_verdicts),
                 ],
             ))
         }
@@ -217,7 +210,7 @@ pub(super) fn read_provider_carriage(
     let (tag, rest) = index_tag(v)?;
     let expected = match tag {
         "failed" => 1,
-        "unit" => 11,
+        "unit" => 8,
         _ => return Err(invalid("unknown node variant")),
     };
     if rest.len() != expected {
@@ -228,7 +221,7 @@ pub(super) fn read_provider_carriage(
             message: read_text(&rest[0])?,
         },
         "unit" => {
-            let args = children(v, "unit", 11)?;
+            let args = children(v, "unit", 8)?;
             let interner = {
                 let (tag, strings) = index_tag(&args[3])?;
                 if tag != "interner" {
@@ -259,15 +252,11 @@ pub(super) fn read_provider_carriage(
             ProviderCarriageEntryWire::Unit(Box::new(ProviderUnitWire {
                 hir,
                 types: types.snapshot(),
-                authored_wide_int: authored_wide_int_from_text(&types, &args[1]),
                 resolved_generic_calls,
-                conversion_policy_verdicts: decode_conversion_policy_verdicts(&args[10])?,
                 interner,
                 resolver,
                 tensor_edge_policies,
                 shape_obligations,
-                radix_lanes: read_radix_lanes(&args[8], &mut live_interner)?,
-                kernel_eligibility: read_kernel_eligibility(&args[9])?,
                 nested,
             }))
         }

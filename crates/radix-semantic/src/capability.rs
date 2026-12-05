@@ -1402,7 +1402,7 @@ impl<'a> DerivedCapabilityQueries<'a> {
             };
             return match kind {
                 FunctionCapabilityKind::ReturnedBorrowProvenance => {
-                    CapabilityAnswer::Proven(Proof::ReturnedBorrow(row.returned_borrow.clone()))
+                    CapabilityAnswer::Proven(Proof::ReturnedBorrow(row.returned_borrow))
                 }
                 _ => {
                     CapabilityAnswer::Proven(Proof::RequiredRegions(RequiredRegionRelationships {

@@ -268,7 +268,7 @@ impl TypeChecker<'_> {
         fn root(checker: &TypeChecker<'_>, expr: &HirExpression) -> Option<DefId> {
             // A none-only path cannot supply the bounded value, including when
             // it appears as a branch tail rather than a coalesce operand.
-            if checker.presentation.none_only_paths.contains(&expr.id)
+            if checker.none_only_paths.contains(&expr.id)
                 || expr.ty.is_some_and(|ty| {
                     checker.types.equals(
                         checker.resolve_inferred_type(ty),
@@ -630,9 +630,6 @@ impl TypeChecker<'_> {
             if let Some(widened) = self.widen_into_inf(expr, ty, slot_ty) {
                 return widened;
             }
-            if let Some(target) = self.optional_reduction_store_target(expr, ty, slot_ty) {
-                return self.wrap_implicit_store(expr, ty, target, site);
-            }
             if let Some(landed) = self.optional_int_policy_store(ty, slot_ty) {
                 return landed;
             }
@@ -662,9 +659,7 @@ impl TypeChecker<'_> {
         slot_ty: TypeId,
         site: StoreSite,
     ) -> TypeId {
-        if let Some(target) = self.optional_reduction_store_target(expr, ty, slot_ty) {
-            self.wrap_implicit_store(expr, ty, target, site)
-        } else if let Some(landed) = self.optional_int_policy_store(ty, slot_ty) {
+        if let Some(landed) = self.optional_int_policy_store(ty, slot_ty) {
             landed
         } else if let Some(target) = self.implicit_store_target(expr, ty, slot_ty, site.kind) {
             self.wrap_implicit_store(expr, ty, target, site)
@@ -675,40 +670,6 @@ impl TypeChecker<'_> {
         } else {
             self.unify_expected(ty, slot_ty, expr.span)
         }
-    }
-
-    /// Preserve an optional extremum's exact accumulator until the selected value
-    /// reaches its concrete integer store. Empty reductions perform no conversion.
-    fn optional_reduction_store_target(
-        &self,
-        expr: &HirExpression,
-        ty: TypeId,
-        slot_ty: TypeId,
-    ) -> Option<TypeId> {
-        if !self.config.target.supports_optional_range_extremum_store()
-            || self.is_infer(slot_ty)
-            || !matches!(expr.kind, HirExpressionKind::Reduction {
-                op: radix_hir::HirReductionOp::Min | radix_hir::HirReductionOp::Max,
-                ref source, ..
-            } if matches!(source.kind, HirExpressionKind::Range { .. }))
-        {
-            return None;
-        }
-        let source = self.resolve_inferred_type(ty);
-        let target = self.resolve_inferred_type(slot_ty);
-        let (Type::Option(src), Type::Option(dst)) =
-            (self.types.get(source), self.types.get(target))
-        else {
-            return None;
-        };
-        matches!(
-            (self.types.get(*src), self.types.get(*dst)),
-            (
-                Type::SizedNumeric(Primitive::Int, NumericWidth::SignedBits(128)),
-                Type::Primitive(Primitive::Int)
-            )
-        )
-        .then_some(target)
     }
 
     /// Admit an unlabeled closure or same-module `fn` whose settled `{is_pure, is_static}`
@@ -727,9 +688,7 @@ impl TypeChecker<'_> {
             HirExpressionKind::Closure(..) => {
                 crate::passes::callable_discipline::CallableKey::Closure(expr.id)
             }
-            HirExpressionKind::Path(def_id)
-                if self.callables.local_body_functions.contains(def_id) =>
-            {
+            HirExpressionKind::Path(def_id) if self.local_body_functions.contains(def_id) => {
                 crate::passes::callable_discipline::CallableKey::Function(*def_id)
             }
             _ => return None,
@@ -777,7 +736,7 @@ impl TypeChecker<'_> {
         if self.errors.len() == errors_before
             && self.resolve_inferred_type(unified) != self.error_type
         {
-            self.callables.callable_coercions.push(
+            self.callable_coercions.push(
                 crate::passes::callable_discipline::CallableCoercionObligation {
                     key,
                     require_pure,
@@ -846,7 +805,7 @@ impl TypeChecker<'_> {
         slot_ty: TypeId,
         site: StoreSite,
     ) -> Option<TypeId> {
-        if self.imports.trusted_imports.is_empty() || !self.is_declared_slot(slot_ty) {
+        if self.trusted_imports.is_empty() || !self.is_declared_slot(slot_ty) {
             return None;
         }
         let peel = |checker: &Self, ty: TypeId| {
@@ -1360,16 +1319,8 @@ impl TypeChecker<'_> {
         if self.body.posture.is_device_function()
             || super::integer_range::is_const_int(lhs)
             || super::integer_range::is_const_int(rhs)
-            || super::integer_range::const_int_value_resolved(
-                lhs,
-                &self.const_values.const_int_values,
-            )
-            .is_some()
-            || super::integer_range::const_int_value_resolved(
-                rhs,
-                &self.const_values.const_int_values,
-            )
-            .is_some()
+            || super::integer_range::const_int_value_resolved(lhs, &self.const_int_values).is_some()
+            || super::integer_range::const_int_value_resolved(rhs, &self.const_int_values).is_some()
         {
             return None;
         }

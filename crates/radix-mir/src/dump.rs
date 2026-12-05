@@ -914,7 +914,6 @@ pub(crate) fn collection_op(op: MirCollectionOp) -> &'static str {
         MirCollectionOp::Lowercase => "lowercase",
         MirCollectionOp::Trim => "trim",
         MirCollectionOp::Split => "split",
-        MirCollectionOp::Join => "join",
         MirCollectionOp::Replace => "replace",
         MirCollectionOp::Absolute => "absolute",
         MirCollectionOp::Signum => "signum",
@@ -1007,8 +1006,6 @@ pub(crate) fn collection_op(op: MirCollectionOp) -> &'static str {
         MirCollectionOp::TensorLdexp => "tensor_ldexp",
         MirCollectionOp::Fma => "fma",
         MirCollectionOp::TensorFma => "tensor_fma",
-        MirCollectionOp::Argsort => "argsort",
-        MirCollectionOp::TopK => "topk",
     }
 }
 

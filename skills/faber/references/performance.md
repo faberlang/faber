@@ -332,12 +332,6 @@ or a norm to get speed. In a loop that runs a row operation every token,
 copy it into a buffer allocated once (`out ⇇ x.softmax()` in the kernel, a
 `mut` output at the call): a fresh result costs a fixed ~0.5 us per call.
 
-For uncached causal GQA, use `q.attention<via causal>(k, v, 0.5)` in a
-return-form kernel. Q has shape `[kv_heads, q_per_kv, seq, head_dim]`, K and
-V `[kv_heads, seq, head_dim]`; the fused result is `[seq, hidden]`. The
-scale is explicit and currently must be a literal. Omitted policy and
-`<via full>` fail closed until the non-causal kernel is available.
-
 ### GEMV and GEMM are the `⇇ ⋅` glyph
 
 A matrix × vector product is `y ⇇ w ⋅ x` (a kernel `mut` tensor parameter is

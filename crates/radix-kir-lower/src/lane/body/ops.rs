@@ -354,9 +354,7 @@ impl Body<'_> {
                     carrier: scalar.carrier,
                 });
             }
-            if self.bindings().buffers.map.contains_key(&(local, None))
-                || self.views.contains_key(&Slot::Local(local))
-            {
+            if self.bindings().buffers.map.contains_key(&(local, None)) {
                 return Err(not_yet("a tensor used as a value"));
             }
         }
@@ -401,15 +399,11 @@ impl Body<'_> {
         if let Some(private) = self.private_tensor_of(place)? {
             return self.read_private_place(private, &place.projections);
         }
-        let Some((buffer, projections)) = self.buffer_for_place(place) else {
+        let Some((buffer, projections)) = self.bindings().buffer_for_place(place) else {
             return Err(not_yet("a read through a place projection"));
         };
-        let slot = match place.base {
-            MirPlaceBase::Local(local) => Slot::Local(local),
-            MirPlaceBase::Temp(temp) => Slot::Temp(temp),
-        };
-        let view = self.strided_views.get(&slot).cloned();
-        self.read_buffer_place(buffer, projections, view.as_ref())
+        let buffer = buffer.clone();
+        self.read_buffer_place(buffer, projections)
     }
 
     fn read_private_place(
@@ -439,7 +433,6 @@ impl Body<'_> {
         &mut self,
         buffer: Buffer,
         projections: &[MirProjection],
-        view: Option<&radix_mir::MirStridedView>,
     ) -> Result<Val, LowerError> {
         if projections.is_empty() {
             return Err(not_yet("a tensor used as a value"));
@@ -448,55 +441,6 @@ impl Body<'_> {
             return Err(not_yet("a tensor read through more than one projection"));
         };
         let index = self.index_of(&buffer, projection)?;
-        if let Some(view) = view {
-            let count = view.dims().iter().product::<u64>();
-            let index =
-                if !projection.is_proven_index() && !self.bindings().policy.bounds.is_unchecked() {
-                    self.check_index_bounds(index, int_const(count as i64))
-                } else {
-                    index
-                };
-            // The logical index can itself load a tensor cell; evaluate it once
-            // before using its digits in more than one physical-axis term.
-            let index = self.bind(index);
-            self.facts.reads.record(&buffer.name, &index.expr, false);
-            let constant = |n: u64| {
-                if index.carrier == Carrier::UInt {
-                    uint_const(n)
-                } else {
-                    int_const(n as i64)
-                }
-            };
-            let mut remaining = index.expr;
-            let mut physical = constant(view.offset());
-            for (&dim, &stride) in view.dims().iter().zip(view.strides()).rev() {
-                let coordinate = expr::rem(remaining.clone(), constant(dim));
-                remaining = expr::div(remaining, constant(dim));
-                physical = expr::add(physical, expr::mul(coordinate, constant(stride)));
-            }
-            let index = self.slab_index(
-                &buffer.name,
-                Val {
-                    expr: physical,
-                    carrier: index.carrier,
-                },
-            );
-            return Ok(Val {
-                expr: exact(
-                    Expr::Load {
-                        from: Place::Buffer {
-                            param: buffer.name,
-                            index: Box::new(index),
-                        },
-                        width: AccessWidth::W1,
-                        align: AlignFact::Element,
-                    },
-                    buffer.cell.carrier,
-                    buffer.cell.scalar,
-                ),
-                carrier: buffer.cell.carrier,
-            });
-        }
         self.capture_proven_index_temp(projection, &index);
         self.facts
             .reads

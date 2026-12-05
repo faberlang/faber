@@ -275,25 +275,23 @@ fn wide_pow_handles_exponents_at_or_above_two_to_64_without_clamping() {
 
     // (-1)^(2^64) == 1 (even exponent >= 2^64 must not clamp to odd u64::MAX).
     let even_neg_one =
-        limbs_int_pow(&neg_one, 128, true, &exp_2_64, 128, false, 128, true).expect("(-1)^(2^64)");
+        limbs_int_pow(&neg_one, 128, true, &exp_2_64, 128, false, 128).expect("(-1)^(2^64)");
     assert_eq!(limbs_format_decimal(&even_neg_one, 128, true), "1");
 
     // (-1)^(2^64 + 1) == -1.
     let odd_neg_one =
-        limbs_int_pow(&neg_one, 128, true, &exp_2_64_plus_1, 128, false, 128, true).expect("odd");
+        limbs_int_pow(&neg_one, 128, true, &exp_2_64_plus_1, 128, false, 128).expect("odd");
     assert_eq!(limbs_format_decimal(&odd_neg_one, 128, true), "-1");
 
     // 1^(2^64) == 1 and 0^(2^64) == 0.
-    let one_pow =
-        limbs_int_pow(&one, 128, true, &exp_2_64, 128, false, 128, true).expect("1^(2^64)");
+    let one_pow = limbs_int_pow(&one, 128, true, &exp_2_64, 128, false, 128).expect("1^(2^64)");
     assert_eq!(limbs_format_decimal(&one_pow, 128, true), "1");
-    let zero_pow =
-        limbs_int_pow(&zero, 128, true, &exp_2_64, 128, false, 128, true).expect("0^(2^64)");
+    let zero_pow = limbs_int_pow(&zero, 128, true, &exp_2_64, 128, false, 128).expect("0^(2^64)");
     assert_eq!(limbs_format_decimal(&zero_pow, 128, true), "0");
 
     // 2^(2^64) overflows any fixed static width cleanly.
     assert_eq!(
-        limbs_int_pow(&two, 128, true, &exp_2_64, 128, false, 256, true),
+        limbs_int_pow(&two, 128, true, &exp_2_64, 128, false, 256),
         Err(PowError::Overflow)
     );
 }
@@ -409,60 +407,4 @@ fn limbs_div_rem_unsigned_rejects_oversized_slices_and_succeeds_at_1024_limb_bou
         limbs_rem_u128_unsigned(&over_1030, u128::MAX),
         Some((1_u128 << 64) + 7)
     );
-}
-
-#[test]
-fn wide_pow_checks_exact_destination_range() {
-    let pow = |base: &[u64], signed, exp, dst_signed| {
-        limbs_int_pow(base, 128, signed, &[exp, 0], 128, false, 128, dst_signed)
-    };
-    assert_eq!(pow(&[2, 0], false, 128, false), Err(PowError::Overflow));
-    assert_eq!(pow(&[10, 0], false, 40, false), Err(PowError::Overflow));
-    assert_eq!(pow(&[2, 0], true, 127, true), Err(PowError::Overflow));
-    assert_eq!(&*pow(&[2, 0], true, 126, true).unwrap(), &[0, 1 << 62]);
-    assert_eq!(
-        &*pow(&[u64::MAX - 1, u64::MAX], true, 127, true).unwrap(),
-        &[0, 1 << 63]
-    );
-    assert_eq!(
-        &*pow(&[u64::MAX - 1, u64::MAX], true, 3, true).unwrap(),
-        &[u64::MAX - 7, u64::MAX]
-    );
-    assert_eq!(
-        &*pow(&[u64::MAX - 1, u64::MAX], true, 2, true).unwrap(),
-        &[4, 0]
-    );
-    assert_eq!(&*pow(&[0, 0], false, 0, false).unwrap(), &[1, 0]);
-    assert_eq!(
-        &*pow(&[u64::MAX, u64::MAX], false, 1, false).unwrap(),
-        &[u64::MAX, u64::MAX]
-    );
-    assert_eq!(&*pow(&[0, 1 << 63], true, 1, true).unwrap(), &[0, 1 << 63]);
-    assert_eq!(
-        limbs_int_pow(
-            &[2, 0],
-            128,
-            false,
-            &[u64::MAX, u64::MAX],
-            128,
-            true,
-            128,
-            false
-        ),
-        Err(PowError::NegativeExponent)
-    );
-    assert_eq!(
-        pow(&[u64::MAX, u64::MAX], true, 1, false),
-        Err(PowError::Overflow)
-    );
-}
-
-#[test]
-fn wide_pow_non_word_boundary_and_signed_minimum() {
-    let pow =
-        |base: &[u64], exp, signed| limbs_int_pow(base, 65, true, &[exp], 64, false, 65, signed);
-    assert_eq!(pow(&[2, 0], 64, true), Err(PowError::Overflow));
-    assert_eq!(&*pow(&[u64::MAX - 1, 1], 64, false).unwrap(), &[0, 1]);
-    assert_eq!(&*pow(&[u64::MAX - 1, 1], 63, true).unwrap(), &[1 << 63, 1]);
-    assert_eq!(pow(&[u64::MAX - 1, 1], 63, false), Err(PowError::Overflow));
 }

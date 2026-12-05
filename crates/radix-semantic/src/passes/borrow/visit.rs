@@ -6,7 +6,7 @@
 //! branch-join, loop, assignment, closure, and mutating-receiver rules readable
 //! and preserves exact traversal order.
 
-use super::state::{BindingFlags, BorrowKind, BorrowLedger, Rebind};
+use super::state::{BindingFlags, BorrowKind, Rebind};
 use super::views::{captured_view, closure_captures_tensor_view};
 use super::{
     BorrowChecker, ISSUE_ASSIGN_TO_DE_PARAMETER, ISSUE_BOUNDED_BUFFER_CAPTURE,
@@ -21,29 +21,12 @@ use radix_hir::{
 };
 use radix_lexer::{Span, Symbol};
 
-/// Record where pattern-bound storage lives, without treating the pattern as a use.
-struct PatternBindings<'a>(&'a mut BorrowLedger);
-
-impl HirVisitor for PatternBindings<'_> {
-    fn visit_def(&mut self, def_id: DefId, _name: Symbol) {
-        self.0.ensure_state(def_id);
-    }
-}
-
 // Special traversal is required where generic child walks would treat a write
 // as a read, lose an acquisition, or visit sibling branches with stale dead names.
 impl HirVisitor for BorrowChecker<'_> {
     /// Route nested blocks through their borrow-release boundary.
     fn visit_block(&mut self, block: &HirBlock) {
         self.check_block(block);
-    }
-
-    /// Visit a handler while its caught value owns a handler-local slot.
-    fn visit_cape(&mut self, cape: &HirCatch) {
-        self.push_scope();
-        self.body.ledger.ensure_state(cape.binding_def_id);
-        self.check_block(&cape.body);
-        self.pop_scope();
     }
 
     /// Apply access events in the pass's HIR traversal order. Explicit cases
@@ -90,7 +73,7 @@ impl HirVisitor for BorrowChecker<'_> {
                 returns,
             ),
             HirExpressionKind::While(cond, block) => {
-                self.visit_at_cfg_node(cond);
+                self.visit_expr(cond);
                 self.visit_loop_body(block);
             }
             HirExpressionKind::Loop(block) => self.visit_loop_body(block),
@@ -138,17 +121,7 @@ impl HirVisitor for BorrowChecker<'_> {
                 block,
                 *mutable,
             ),
-            HirExpressionKind::Assign(target, value) => {
-                let previous = self.body.control.stmt_node;
-                if let Some(node) = self
-                    .regions
-                    .and_then(|facts| facts.cfg().node_for_hir_id(expr.id))
-                {
-                    self.body.control.stmt_node = Some(node);
-                }
-                self.visit_assign(target, value);
-                self.body.control.stmt_node = previous;
-            }
+            HirExpressionKind::Assign(target, value) => self.visit_assign(target, value),
             HirExpressionKind::CopyInto { target, value } => self.check_copy_into(target, value),
             HirExpressionKind::ConversionAssign {
                 target,
@@ -170,20 +143,6 @@ impl HirVisitor for BorrowChecker<'_> {
 }
 
 impl BorrowChecker<'_> {
-    /// Accesses run at the expression's CFG node, not the enclosing
-    /// statement's endpoint after its operands or branches have run.
-    pub(super) fn visit_at_cfg_node(&mut self, expr: &HirExpression) {
-        let previous = self.body.control.stmt_node;
-        if let Some(node) = self
-            .regions
-            .and_then(|facts| facts.cfg().node_for_hir_id(expr.id))
-        {
-            self.body.control.stmt_node = Some(node);
-        }
-        self.visit_expr(expr);
-        self.body.control.stmt_node = previous;
-    }
-
     /// Check a direct function/closure call expression.
     fn visit_call(&mut self, callee: &HirExpression, args: &[HirCallArg], span: Span) {
         self.note_mut_forwarding(args);
@@ -211,10 +170,6 @@ impl BorrowChecker<'_> {
         for arm in arms {
             self.restore_marks(&base);
             self.push_scope();
-            let mut bindings = PatternBindings(&mut self.body.ledger);
-            for pattern in &arm.patterns {
-                bindings.visit_pattern(pattern);
-            }
             if returns {
                 self.check_return_expr(&arm.body);
             } else {
@@ -265,7 +220,7 @@ impl BorrowChecker<'_> {
         else_block: Option<&HirBlock>,
         returns: bool,
     ) {
-        self.visit_at_cfg_node(cond);
+        self.visit_expr(cond);
         // A missing else is a fallthrough path with the incoming facts.
         // Syntactically diverging blocks do not constrain later uses.
         let base = self.flow_marks();
@@ -339,7 +294,6 @@ impl BorrowChecker<'_> {
             self.visit_expr(source);
         }
         let frame = self.body.lexical.enter_block();
-        self.push_scope();
         for (index, (binding, _)) in bindings.iter().enumerate() {
             self.body.ledger.ensure_state(*binding);
             let is_bounded = sources
@@ -351,7 +305,6 @@ impl BorrowChecker<'_> {
             self.own.note_loop_binder(*binding);
         }
         self.visit_loop_body_guarded(guard_prelude_len, guard_cond, filter, body);
-        self.pop_scope();
         self.body.lexical.exit_block(frame);
     }
 
@@ -371,16 +324,12 @@ impl BorrowChecker<'_> {
     ) {
         self.visit_expr(iter);
         let frame = self.body.lexical.enter_block();
-        // Recreated on each iteration; the region of any view into it must
-        // end before that iteration exits.
-        self.push_scope();
         let is_bounded = binding_ty.is_some_and(|ty| self.types.is_explicit_value(ty));
         self.body.lexical.bind_local(binding, is_bounded);
         self.body.ledger.ensure_state(binding);
         self.note_itera_binder_alias(binding, mode, iter, mutable);
         self.own.note_loop_binder(binding);
         self.visit_loop_body_guarded(guard_prelude_len, guard_cond, filter, block);
-        self.pop_scope();
         self.body.lexical.exit_block(frame);
     }
 
@@ -396,7 +345,6 @@ impl BorrowChecker<'_> {
             block,
             self.types,
             &mut self.body.aliases.bounded_view_roots,
-            self.regions.map(|facts| &facts.bounded_call_sources),
         );
         for (borrower, source, source_path) in added {
             if self.body.lexical.named_roots.contains(&borrower)
@@ -415,24 +363,22 @@ impl BorrowChecker<'_> {
             self.check_block(block);
         } else {
             let frame = self.body.lexical.enter_block();
-            self.push_scope();
             let prelude_end = guard_prelude_len.min(block.statements.len());
             for stmt in &block.statements[..prelude_end] {
-                self.check_stmt(stmt);
+                self.visit_stmt(stmt);
             }
             if let Some(guard_cond) = guard_cond {
-                self.visit_at_cfg_node(guard_cond);
+                self.visit_expr(guard_cond);
             }
             if let Some(filter) = filter {
-                self.visit_at_cfg_node(filter);
+                self.visit_expr(filter);
             }
             for stmt in &block.statements[prelude_end..] {
-                self.check_stmt(stmt);
+                self.visit_stmt(stmt);
             }
             if let Some(expr) = &block.expr {
                 self.visit_expr(expr);
             }
-            self.pop_scope();
             self.body.lexical.exit_block(frame);
         }
         self.finish_loop(&entry, block);
@@ -517,71 +463,8 @@ impl BorrowChecker<'_> {
     /// borrows on `value`'s storage roots (inheriting through chained views) and update
     /// `bounded_view_roots` so later return and closure escape checks observe the new roots.
     fn repoint_bounded_ref_view(&mut self, local: DefId, value: &HirExpression, rebind: Rebind) {
-        let assignment_node = self.body.control.stmt_node;
         let Some(source) = Self::root_def_id(value) else {
-            if let Some(places) = self
-                .regions
-                .and_then(|facts| facts.bounded_places(value, true))
-                .or_else(|| super::super::borrow_region::bounded_ref_known_places(value))
-            {
-                let mut roots = FxHashSet::default();
-                for (source, _) in places {
-                    if let Some(inherited) = self.body.aliases.bounded_view_roots.get(&source) {
-                        roots.extend(inherited.iter().copied());
-                    } else {
-                        roots.insert(source);
-                    }
-                }
-                let mut provenance = roots.clone();
-                if self
-                    .regions
-                    .and_then(|facts| facts.bounded_places(value, false))
-                    .or_else(|| super::super::borrow_region::bounded_ref_places(value))
-                    .is_none()
-                {
-                    provenance.insert(local);
-                }
-                if self.is_must_rebind(local, rebind) {
-                    self.body
-                        .aliases
-                        .bounded_view_roots
-                        .insert(local, provenance.clone());
-                } else {
-                    self.body
-                        .aliases
-                        .bounded_view_roots
-                        .entry(local)
-                        .or_default()
-                        .extend(provenance.iter().copied());
-                }
-                self.visit_expr(value);
-                self.body.control.stmt_node = assignment_node;
-                let mut sorted: Vec<_> = roots.into_iter().collect();
-                sorted.sort_unstable_by_key(|root| root.0);
-                for root in sorted {
-                    if !self
-                        .regions
-                        .is_some_and(|facts| facts.has_unknown_bounded_origin(root))
-                    {
-                        self.borrow_shared_with(root, Some(local), value.span);
-                    }
-                }
-            } else {
-                if self.is_must_rebind(local, rebind) {
-                    self.body
-                        .aliases
-                        .bounded_view_roots
-                        .insert(local, std::iter::once(local).collect());
-                } else {
-                    self.body
-                        .aliases
-                        .bounded_view_roots
-                        .entry(local)
-                        .or_default()
-                        .insert(local);
-                }
-                self.visit_expr(value);
-            }
+            self.visit_expr(value);
             return;
         };
         let inherited = self.body.aliases.bounded_view_roots.get(&source).cloned();
@@ -600,16 +483,10 @@ impl BorrowChecker<'_> {
         }
         if let Some(roots) = inherited {
             self.visit_expr(value);
-            self.body.control.stmt_node = assignment_node;
             let mut sorted: Vec<DefId> = roots.into_iter().collect();
             sorted.sort_unstable_by_key(|def_id| def_id.0);
             for root in sorted {
-                if !self
-                    .regions
-                    .is_some_and(|facts| facts.has_unknown_bounded_origin(root))
-                {
-                    self.borrow_shared_with(root, Some(local), value.span);
-                }
+                self.borrow_shared_with(root, Some(local), value.span);
             }
         } else {
             self.bind_ref_from(value, Some(local));
@@ -675,13 +552,10 @@ impl BorrowChecker<'_> {
         let frame = self.body.lexical.enter_closure();
         self.push_scope();
         let previous_ret = std::mem::replace(&mut self.body.control.ret_ty, ret_ty);
-        let return_params = params
-            .iter()
-            .filter(|param| self.param_return_is_borrowed(param))
-            .map(|param| param.def_id)
-            .collect();
-        let previous_params =
-            std::mem::replace(&mut self.body.control.return_params, return_params);
+        let previous_params = std::mem::replace(
+            &mut self.body.control.return_params,
+            params.iter().map(|param| param.def_id).collect(),
+        );
         for param in params {
             self.register_closure_param(param);
         }

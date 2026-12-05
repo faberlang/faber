@@ -2028,8 +2028,6 @@ impl BodyDecline<'_> {
             | HirExpressionKind::Closure(..)
             | HirExpressionKind::Conversion { .. }
             | HirExpressionKind::ConversionAssign { .. }
-            | HirExpressionKind::ShapedConversion(_)
-            | HirExpressionKind::ShapedConversionAssign(_)
             | HirExpressionKind::Ref(_, _)
             | HirExpressionKind::Deref(_)
             | HirExpressionKind::Route { .. }

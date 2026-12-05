@@ -313,7 +313,6 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             if let Some(outcome) = self.run_kernel_prelaunch(func_id, &arg_values, span)? {
                 return Ok(outcome);
             }
-            self.count_designated_entry(func_id);
             let mut arg_values = arg_values;
             let owner = self.launch_owner();
             let value = self.dispatch_kernel_call(func_id, &mut arg_values, span)?;

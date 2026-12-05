@@ -1313,8 +1313,6 @@ pub struct DeviceRunPhases {
     /// Captured kernel calls for a traced run; `None` means tracing was disabled, whereas an
     /// empty trace means tracing recorded no calls. Capture can itself download tensor data.
     pub kernel_trace: Option<radix_mir_values::kernel_trace::KernelTrace>,
-    /// Program-local function ID, source name and observed entries, in ID order; includes zero.
-    pub step_counts: Vec<(u32, String, u64)>,
 }
 
 #[cfg(all(feature = "run", feature = "device-runtime"))]
@@ -1462,7 +1460,6 @@ pub(crate) fn add_stage_sources<'a, S>(
 #[cfg(all(feature = "run", feature = "device-runtime"))]
 pub(crate) struct SessionDispatcher {
     pub(crate) dispatcher: std::rc::Rc<std::cell::RefCell<super::device::SessionKernelDispatcher>>,
-    pub(crate) step_ids: Vec<radix_mir::MirFunctionId>,
     pub(crate) image_build_ns: u64,
     pub(crate) image_timing: super::device::DeviceImageTiming,
     pub(crate) image_entry_sources: std::collections::BTreeMap<String, String>,
@@ -1533,20 +1530,6 @@ pub(crate) fn session_dispatcher(
         partition_count,
         ..
     } = admitted;
-    let stream_enabled = stream_chunk_bytes.is_some();
-    // A streamed launch cuts one lane range into chunks, so its class must state
-    // the lane window even when the session has a single partition. The plain
-    // image lowers lane grids without that window, which leaves the call on the
-    // ordinary path with `lane_range_absent`.
-    let backend = match backend {
-        super::device::DeviceImageBackend::Metal if stream_enabled => {
-            super::device::DeviceImageBackend::MetalSpanned
-        }
-        super::device::DeviceImageBackend::Cuda if stream_enabled => {
-            super::device::DeviceImageBackend::CudaSpanned
-        }
-        backend => backend,
-    };
     let image_start = Instant::now();
     let cuda = matches!(
         backend,
@@ -1571,7 +1554,7 @@ pub(crate) fn session_dispatcher(
     } else {
         radix_kir::Determinism::Bounded
     };
-    let (mut image, omitted, image_timing, step_ids) =
+    let (mut image, omitted, image_timing) =
         device_image_for_lowered_in(lowered, backend, gpu_library.as_deref(), determinism)
             .map_err(|mut diagnostics| {
                 super::device::attach_dependency_cycle_locations(&mut diagnostics, input);
@@ -1732,8 +1715,6 @@ on the CPU device",
                         radix_kir::Determinism::Bounded
                     },
                     device: device.clone(),
-                    // CPU KIR execution does not yet support private streaming windows.
-                    // Keep lane grids unspanned so streaming requests fall back safely.
                     spanned: false,
                     gpu_library: None,
                 },
@@ -2026,7 +2007,6 @@ on the CPU device",
         .set_resource_sources(resource_sources);
     Ok(SessionDispatcher {
         dispatcher,
-        step_ids,
         image_build_ns,
         image_timing,
         image_entry_sources,
@@ -2235,21 +2215,25 @@ pub(crate) fn run_dispatched_device_session<H: radix_mir_values::Host + ?Sized>(
     // exit cannot be recovered from the plan alone. Both statistics-retaining and discarding
     // calls need the returned value; only a non-integer entry result uses the constant fallback.
     let execution_start = Instant::now();
-    let inferred_candidates = lowered
-        .device_function_metadata
-        .values()
-        .filter(|row| row.origin == radix_mir::MirFunctionOrigin::InferredKernelEntry)
-        .map(|row| row.identity.parent)
-        .collect::<Vec<_>>();
-    let outcome = radix_mir_interpreter::run_function_with_designated_counts(
-        validated,
-        entry,
-        host,
-        &hook,
-        trace_kernels,
-        &inferred_candidates,
-        &built.step_ids,
-    )
+    let outcome = if trace_kernels {
+        radix_mir_interpreter::run_function_with_kernel_trace(
+            validated,
+            entry,
+            host,
+            radix_mir_values::RunnerKernelPolicy::Dispatch,
+            Some(&hook),
+            &lowered
+                .device_function_metadata
+                .values()
+                .filter(|row| row.origin == radix_mir::MirFunctionOrigin::InferredKernelEntry)
+                .map(|row| row.identity.parent)
+                .collect::<Vec<_>>(),
+        )
+    } else {
+        radix_mir_interpreter::run_function_with_kernel_dispatcher_and_stats(
+            validated, entry, host, &hook,
+        )
+    }
     .map_err(runner_diagnostics)?;
     let execution_ns = elapsed_nanoseconds(execution_start.elapsed())
         .ok_or_else(|| vec![mir_diag(input, "elapsed duration exceeds u64 nanoseconds")])?;
@@ -2279,20 +2263,6 @@ pub(crate) fn run_dispatched_device_session<H: radix_mir_values::Host + ?Sized>(
         execution_ns,
         dispatcher: dispatcher_receipt,
         kernel_trace: outcome.kernel_trace.clone(),
-        step_counts: outcome
-            .designated_counts
-            .iter()
-            .map(|(id, count)| {
-                let name = validated
-                    .function_by_id(*id)
-                    .and_then(|f| f.name)
-                    .map_or_else(
-                        || id.0.to_string(),
-                        |name| interner.resolve(name).to_owned(),
-                    );
-                (id.0, name, *count)
-            })
-            .collect(),
     };
     if let Err(errors) = outcome.result {
         return Err(DeviceRunFailure {

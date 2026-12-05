@@ -5,7 +5,7 @@ use radix_runtime_contract::trap::{Trap, TrapKind};
 
 use crate::arena::{Arena, ArenaPointer, out_of_memory};
 use crate::interval::{interval_parts, interval_stride};
-use crate::list::{List, clamp_range, list_cells, list_new_from};
+use crate::list::{List, clamp_range, list_new_from};
 use crate::values::{Present, TAG_BITS, TAG_CHAR, TAG_INT, TAG_TEXT};
 use crate::{
     emit, exit_contract_trap, exit_trap, index_trap, regex_program, tokens, window_trap_if_negative,
@@ -129,63 +129,6 @@ pub unsafe extern "C" fn __faber_clif_v1_text_join(
         let mut cursor = slot.add(size_of::<i64>());
         for handle in handles {
             let bytes = text_bytes(*handle);
-            std::ptr::copy_nonoverlapping(bytes.as_ptr(), cursor, bytes.len());
-            cursor = cursor.add(bytes.len());
-        }
-    }
-    slot
-}
-
-/// Join a list of text handles with a separator, writing every piece once into
-/// the result slot.
-///
-/// WHY: a left fold over the pieces concatenates pairs and re-copies the
-/// accumulated prefix per element; this pass counts the total first, then copies
-/// each piece and the separators between neighbours exactly once.
-///
-/// # Safety
-///
-/// `parts` addresses a well-formed list whose cells hold text handles, and
-/// `separator` addresses a well-formed text.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn __faber_clif_v1_text_join_list(
-    arena: *const Arena,
-    parts: *const List,
-    separator: *const u8,
-) -> *const u8 {
-    let cells = unsafe { list_cells(parts) };
-    let separator = unsafe { text_bytes(separator) };
-    let mut total = 0_usize;
-    for (index, (_, value)) in cells.iter().enumerate() {
-        if index > 0 {
-            total = total
-                .checked_add(separator.len())
-                .unwrap_or_else(|| out_of_memory());
-        }
-        let bytes = unsafe { text_bytes(*value as *const u8) };
-        total = total
-            .checked_add(bytes.len())
-            .unwrap_or_else(|| out_of_memory());
-    }
-    let arena = unsafe { &*arena };
-    let size = size_of::<i64>()
-        .checked_add(total)
-        .unwrap_or_else(|| out_of_memory());
-    let slot = arena.alloc_raw(size, align_of::<i64>());
-    let header = i64::try_from(total)
-        .unwrap_or_else(|_| out_of_memory())
-        .to_ne_bytes();
-    // SAFETY: `slot` spans the checked header-plus-pieces extent; every handle is a
-    // distinct live text and the separator is copied between neighbours only.
-    unsafe {
-        std::ptr::copy_nonoverlapping(header.as_ptr(), slot, size_of::<i64>());
-        let mut cursor = slot.add(size_of::<i64>());
-        for (index, (_, value)) in cells.iter().enumerate() {
-            if index > 0 {
-                std::ptr::copy_nonoverlapping(separator.as_ptr(), cursor, separator.len());
-                cursor = cursor.add(separator.len());
-            }
-            let bytes = text_bytes(*value as *const u8);
             std::ptr::copy_nonoverlapping(bytes.as_ptr(), cursor, bytes.len());
             cursor = cursor.add(bytes.len());
         }

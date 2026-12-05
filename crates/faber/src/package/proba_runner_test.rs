@@ -4,12 +4,11 @@
 
 #![cfg(feature = "run")]
 
-use super::test_support::{diagnostic_has_arg, diagnostic_has_id, test_temp_dir};
+use super::test_support::test_temp_dir;
 use super::{
     MANIFEST_LESS_TEST_MESSAGE, TestInputRoute, discover_package, library_resolver_from_config,
     test_input_route,
 };
-use radix::module::diagnostics::DiagnosticId;
 use radix::module::driver::{Config, Session};
 use radix::module::locale::LocalePack;
 use radix::program::analyze::{
@@ -841,309 +840,12 @@ fn test_route_no_package_keeps_bare_single_file_route() {
 }
 
 #[test]
-fn test_route_standalone_file_uses_package_analysis_and_keeps_no_package_bare() {
-    let dir = test_temp_dir("route-standalone-file");
-    let proba = dir.join("alone.proba");
-    fs::write(&proba, r#"test "ok" { assert 1 ≡ 1 }"#).expect("write");
-    let fab = dir.join("alone.fab");
-    fs::write(
-        &fab,
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn n() → int { return 1 }\n\n+++ faber test\ntest \"ok\" { assert n() ≡ 1 }\n",
-    )
-    .expect("write");
-    assert_eq!(
-        test_input_route(&proba, false),
-        TestInputRoute::Package,
-        "a standalone .proba must resolve imports through package analysis"
-    );
-    assert_eq!(test_input_route(&fab, false), TestInputRoute::Package);
-    assert_eq!(test_input_route(&proba, true), TestInputRoute::SingleFile);
-    assert_eq!(test_input_route(&fab, true), TestInputRoute::SingleFile);
-}
-
-/// Write a two-hop local import chain beside a standalone entry: `helper.fab`
-/// re-exports `inner.fab`'s value so a test proves transitive imports load.
-fn write_standalone_import_chain(dir: &Path) {
-    fs::write(
-        dir.join("inner.fab"),
-        "@ public\nfn seven() → int {\n    return 7\n}\n",
-    )
-    .expect("inner.fab");
-    fs::write(
-        dir.join("helper.fab"),
-        "import from \"./inner\" inner\n\n@ public\nfn seven() → int {\n    return inner.seven()\n}\n",
-    )
-    .expect("helper.fab");
-}
-
-#[cfg(unix)]
-fn write_unrelated_broken_symlink(dir: &Path) {
-    fs::create_dir_all(dir.join("unrelated")).expect("unrelated dir");
-    std::os::unix::fs::symlink(
-        dir.join("unrelated/missing-target"),
-        dir.join("unrelated/broken"),
-    )
-    .expect("broken symlink");
-}
-
-fn standalone_report(input: &Path) -> proba::ProbaReport {
-    let package = crate::package::analyze_package_for_tests(&Config::default(), input, None)
-        .unwrap_or_else(|diagnostics| {
-            panic!(
-                "standalone analysis failed for {}: {diagnostics:?}",
-                input.display()
-            )
-        });
-    assert!(
-        package.diagnostics.iter().all(|d| !d.is_error()),
-        "{:?}",
-        package.diagnostics
-    );
-    linked_package_report(package)
-}
-
-#[cfg(unix)]
-#[test]
-fn standalone_test_source_ignores_unrelated_broken_symlink_and_runs_imported_tests() {
-    let dir = test_temp_dir("standalone-proba-symlink");
-    write_standalone_import_chain(dir.path());
-    write_unrelated_broken_symlink(dir.path());
-    let input = dir.path().join("hello.proba");
-    fs::write(
-        &input,
-        r#"import from "./helper" helper
-
-test "standalone proba imports transitively" {
-    assert helper.seven() ≡ 7
-}
-"#,
-    )
-    .expect("hello.proba");
-
-    let report = standalone_report(&input);
-    assert_eq!(report.passed(), 1, "{report:?}");
-    assert_eq!(report.failed(), 0, "{report:?}");
-}
-
-/// Restore a path's permissions when dropped so temporary-directory cleanup can proceed.
-#[cfg(unix)]
-struct RestorePermissions {
-    path: PathBuf,
-    permissions: fs::Permissions,
-}
-
-#[cfg(unix)]
-impl Drop for RestorePermissions {
-    fn drop(&mut self) {
-        let _ = fs::set_permissions(&self.path, self.permissions.clone());
-    }
-}
-
-/// Deny read on `path` only when the process actually loses access; otherwise return `None`.
-#[cfg(unix)]
-fn deny_read(path: &Path, is_directory: bool) -> Option<RestorePermissions> {
-    use std::os::unix::fs::PermissionsExt;
-    let original = fs::metadata(path).ok()?.permissions();
-    let mut denied = original.clone();
-    denied.set_mode(0o000);
-    fs::set_permissions(path, denied).ok()?;
-    let observed = if is_directory {
-        fs::read_dir(path).is_err()
-    } else {
-        fs::read_to_string(path).is_err()
-    };
-    if !observed {
-        let _ = fs::set_permissions(path, original);
-        return None;
-    }
-    Some(RestorePermissions {
-        path: path.to_path_buf(),
-        permissions: original,
-    })
-}
-
-#[cfg(unix)]
-#[test]
-fn standalone_test_reports_unreadable_imported_module() {
-    let dir = test_temp_dir("standalone-unreadable-import");
-    let secret = dir.path().join("secret.fab");
-    fs::write(&secret, "@ public\nfn seven() → int { return 7 }\n").expect("secret.fab");
-    let Some(guard) = deny_read(&secret, false) else {
-        eprintln!("skipping: this process can still read a 0o000 file");
-        return;
-    };
-    let input = dir.path().join("hello.fab");
-    fs::write(
-        &input,
-        r#"+++ toml
-locale = "en"
-
-+++ faber
-import from "./secret" secret
-
-+++ faber test
-test "unreadable import must error" {
-    assert secret.seven() ≡ 7
-}
-"#,
-    )
-    .expect("hello.fab");
-
-    let diagnostics =
-        match crate::package::analyze_package_for_tests(&Config::default(), &input, None) {
-            Ok(package) => package.diagnostics,
-            Err(diagnostics) => diagnostics,
-        };
-    assert!(
-        diagnostics.iter().any(|d| d.is_error()),
-        "an unreadable imported module must be reported: {diagnostics:?}"
-    );
-    drop(guard);
-}
-
-#[test]
-fn standalone_test_reports_missing_imported_module() {
-    let dir = test_temp_dir("standalone-missing-import");
-    let input = dir.path().join("hello.fab");
-    fs::write(
-        &input,
-        r#"+++ toml
-locale = "en"
-
-+++ faber
-import from "./missing" missing
-
-+++ faber test
-test "missing import must error" {
-    assert missing.seven() ≡ 7
-}
-"#,
-    )
-    .expect("hello.fab");
-
-    let diagnostics =
-        match crate::package::analyze_package_for_tests(&Config::default(), &input, None) {
-            Ok(package) => package.diagnostics,
-            Err(diagnostics) => diagnostics,
-        };
-    assert!(
-        diagnostics.iter().any(|d| d.is_error()),
-        "a missing imported module must be reported: {diagnostics:?}"
-    );
-}
-
-/// Write a standalone `.fab` whose `+++ faber` section contains a lexer-level
-/// malformed token so entry-side source errors surface before any test runs.
-fn write_erroneous_faber_section(path: &Path) {
-    fs::write(
-        path,
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn broken() → int {\n    return $\n}\n\n+++ faber test\ntest \"never runs\" {\n    assert 1 ≡ 1\n}\n",
-    )
-    .expect("erroneous .fab");
-}
-
-fn standalone_diagnostics(input: &Path) -> Vec<radix::module::diagnostics::Diagnostic> {
-    match crate::package::analyze_package_for_tests(&Config::default(), input, None) {
-        Ok(package) => package.diagnostics,
-        Err(diagnostics) => diagnostics,
-    }
-}
-
-#[test]
-fn standalone_test_reports_erroneous_entry_source() {
-    let dir = test_temp_dir("standalone-erroneous-entry");
-    let input = dir.path().join("broken.fab");
-    write_erroneous_faber_section(&input);
-
-    let diagnostics = standalone_diagnostics(&input);
-    assert!(
-        diagnostics.iter().any(|d| d.is_error()),
-        "an erroneous standalone entry must be reported: {diagnostics:?}"
-    );
-    assert!(
-        diagnostics
-            .iter()
-            .any(|d| diagnostic_has_id(d, DiagnosticId::UnexpectedCharacter)
-                && diagnostic_has_arg(d, "char", "'$'")),
-        "the malformed token must be the reported error: {diagnostics:?}"
-    );
-}
-
-#[test]
-fn standalone_test_reports_erroneous_imported_module() {
-    let dir = test_temp_dir("standalone-erroneous-import");
-    write_erroneous_faber_section(&dir.path().join("broken.fab"));
-    let input = dir.path().join("hello.proba");
-    fs::write(
-        &input,
-        r#"import from "./broken" broken
-
-test "never runs" {
-    assert broken.one() ≡ 1
-}
-"#,
-    )
-    .expect("hello.proba");
-
-    let diagnostics = standalone_diagnostics(&input);
-    assert!(
-        diagnostics.iter().any(|d| d.is_error()),
-        "an erroneous imported module must be reported: {diagnostics:?}"
-    );
-    assert!(
-        diagnostics
-            .iter()
-            .any(|d| diagnostic_has_id(d, DiagnosticId::UnexpectedCharacter)
-                && diagnostic_has_arg(d, "char", "'$'")),
-        "the imported module's malformed token must be the reported error: {diagnostics:?}"
-    );
-}
-
-#[test]
-fn explicit_manifest_backed_fab_keeps_package_wide_test_discovery() {
-    let dir = test_temp_dir("standalone-manifest-fab");
-    write_minimal_lib_package(dir.path());
-    fs::write(
-        dir.join("src/math.proba"),
-        "test \"sibling suite\" {\n    assert 2 ≡ 2\n}\n",
-    )
-    .expect("math.proba");
-    let input = dir.join("src/main.fab");
-    fs::write(
-        &input,
-        r#"+++ toml
-locale = "en"
-
-+++ faber
-@ public
-fn value() → int {
-    return 1
-}
-
-+++ faber test
-test "explicit manifest-backed entry" {
-    assert value() ≡ 1
-}
-"#,
-    )
-    .expect("main.fab");
-
-    let package = crate::package::analyze_package_for_tests(&Config::default(), &input, None)
-        .expect("analyze explicit manifest-backed file");
-    let mut names: Vec<_> = package
-        .nodes
-        .values()
-        .filter_map(|unit| unit.path.file_name()?.to_str().map(str::to_owned))
-        .collect();
-    names.sort();
-    assert!(
-        names.iter().any(|name| name == "math.proba"),
-        "manifest-backed explicit file must keep package-wide discovery: {names:?}"
-    );
-    assert!(
-        names.iter().any(|name| name == "main.fab"),
-        "explicit file must remain seeded: {names:?}"
-    );
+fn test_route_bare_file_outside_package_stays_single_file() {
+    let dir = test_temp_dir("route-bare-file");
+    let path = dir.join("alone.proba");
+    fs::write(&path, r#"test "ok" { assert 1 ≡ 1 }"#).expect("write");
+    assert_eq!(test_input_route(&path, false), TestInputRoute::SingleFile);
+    assert_eq!(test_input_route(&path, true), TestInputRoute::SingleFile);
 }
 
 #[test]
@@ -1261,11 +963,10 @@ test "cpu" {
         test_units.push((unit.path.clone(), cases));
     }
     let scope = radix::program::mir::TestPackageScope::for_program(&package, functions);
-    radix::program::mir::with_linked_test_package_lowered_mir(
+    crate::package::mir::cpu_proba::with_linked_test_package_lowered_mir(
         package,
         &scope,
         &config,
-        &crate::package::mir::faber_mir_seams(),
         |lowered, function_ids| {
             let validated = &lowered.validated;
             let interner = validated
@@ -1273,7 +974,6 @@ test "cpu" {
                 .interner
                 .as_interner()
                 .expect("validated MIR carries its interner");
-            #[cfg(feature = "test-device")]
             let session = if cpu_session {
                 CaseDeviceSession::Cpu {
                     input: dir.path(),
@@ -1284,11 +984,6 @@ test "cpu" {
                     partitions: std::num::NonZeroU32::MIN,
                 }
             } else {
-                CaseDeviceSession::Absent
-            };
-            #[cfg(not(feature = "test-device"))]
-            let session = {
-                assert!(!cpu_session, "CPU device sessions require device-runtime");
                 CaseDeviceSession::Absent
             };
             let mut report = proba::ProbaReport::default();
@@ -1320,7 +1015,6 @@ test "cpu" {
 }
 
 #[test]
-#[cfg(feature = "test-device")]
 fn test_case_calling_a_kernel_runs_on_the_cpu_device_session() {
     let report = run_kernel_test_package(true);
     assert_eq!(report.passed(), 1, "{report:?}");

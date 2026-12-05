@@ -33,32 +33,22 @@ const ACQUISITION_IDS: [DiagnosticId; 3] = [
     DiagnosticId::BoundedBufferCapture,
 ];
 
-/// Text that can introduce a bounded buffer: sized cord spellings, or a
-/// sized collection in either locale. The conservative line scan also admits
-/// some unsized collections; analysis determines whether they acquire a buffer.
+/// Text that can introduce a bounded buffer: the sized cord spellings, or a
+/// sized `list`/`queue`/`stack`. Unsized `list<T>`/`queue<T>` are reference
+/// containers and never raise these issues, so files without these spellings
+/// cannot carry a finding and are skipped.
 fn mentions_bounded_type(text: &str) -> bool {
     for spelling in ["ascii<", "string<", "octeti<", "chorda<"] {
         if text.contains(spelling) {
             return true;
         }
     }
-    let collections = ["list<", "lista<", "queue<", "ordo<", "stack<", "acervus<"];
-    // Current bounded collection syntax uses a bracketed extent, including
-    // Latin spellings. Search the rest of the line conservatively: extra
-    // candidates are harmless, while missed rejects defeat the inventory.
-    if collections.iter().any(|name| {
-        text.match_indices(name).any(|(start, _)| {
-            text[start..].lines().next().is_some_and(|line| {
-                line.split(',')
-                    .skip(1)
-                    .any(|part| part.trim_start().starts_with('['))
-            })
-        })
-    }) {
-        return true;
+    if !(text.contains("size") || text.contains("magnitudo")) {
+        return false;
     }
-    (text.contains("size") || text.contains("magnitudo"))
-        && collections.iter().any(|name| text.contains(name))
+    ["list<", "queue<", "stack<"]
+        .iter()
+        .any(|name| text.contains(name))
 }
 
 /// Split a fixture into its `+++ <kind>` sections in file order.
@@ -182,19 +172,6 @@ fn sweep_sources(root: &Path) -> Vec<(String, String)> {
             }
         })
         .collect()
-}
-
-#[test]
-fn bounded_type_inventory_recognizes_bracketed_extents_in_both_locales() {
-    for source in [
-        "let list<int, [4]> xs ← [1]",
-        "sit lista<numerus, [4]> xs ← [1]",
-        "let queue<int,  [4]> xs ← []",
-        "sit acervus<numerus, [4]> xs ← []",
-    ] {
-        assert!(mentions_bounded_type(source), "{source}");
-    }
-    assert!(!mentions_bounded_type("let list<int> xs ← []"));
 }
 
 #[test]

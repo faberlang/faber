@@ -43,16 +43,6 @@ pub(super) fn define_entry_shims(
     entry: Option<FuncId>,
     mode: EntryMode,
 ) -> Lowered<FuncId> {
-    if state
-        .input
-        .entry
-        .and_then(|id| state.input.program.functions.iter().find(|f| f.id == id))
-        .is_some_and(|f| {
-            rep_of(state.input.types, f.return_ty).is_ok_and(|rep| rep == Rep::ByteRef)
-        })
-    {
-        return Err(Decline::new("byte-list carrier at host entry"));
-    }
     let tokens = state.input.tokens.clone();
     // Only a process entry honors a help request; an in-process host owns its own arguments.
     let help = state

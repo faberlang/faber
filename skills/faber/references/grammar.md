@@ -29,7 +29,7 @@ Ruled syntax, not yet implemented:
 
 | en spelling | Canonical (la) | Status |
 | --- | --- | --- |
-| `map from r let x { return x }` | `mapa ex r sit x { redde x }` | Single-source record and rebuildable accessible class maps are lowered with pure field steps; clif execution awaits corpus verification. Multiple sources are `E1842`, missing or multiple binders `E1843`, `at`/`apud` `E1844`, and `→` `E1845`; comma heads are `E1837`. Other backends refuse field maps. |
+| `map from r let x { return x }` | `mapa ex r sit x { redde x }` | Parsed but not lowered (`E1838`). Multiple sources are `E1842`, missing or multiple binders `E1843`, `at`/`apud` `E1844`, and `→` `E1845`; comma heads are `E1837`. |
 
 The en forms writers most often need (all probed against the built binary):
 
@@ -45,7 +45,7 @@ The en forms writers most often need (all probed against the built binary):
 | `while` | `dum` | pre-test loop (`do … while` = post-test; la `fac … dum`) |
 | `if` / `elif` / `else` | `si` / `sin` / `secus` | conditionals |
 | `then` | `ergo` | one-statement body joint |
-| `let` / `mut` / `ref` / `const` | `sit` / `varia` / `de` / `fixum` | run-time bindings (write-once / writable / read-only `ref`) and the compile-time constant (`const` / la `fixum` takes `=` only); a type-usable run-time size witness is `let size N ← n` (la `sit magnitudo N ← n`). `ref` (la `de`) is a re-pointable read-only name over aliasing containers (including `pages`/`pages[N]`) and classes, a borrowed read-only view over bounded buffers that freezes the source while live (`E1535` on a write, `E1537` on an `own` move, released after the view's last use); bounded views cannot escape by storage or return except a `ref` return rooted entirely in borrowed parameters or the borrowed receiver (`E1539` otherwise), closure capture is currently always refused (`E1538`), and escaping storage is refused with `E1832`; `let _ c ← b` (la `sit _ c ← b`) inherits a bounded view’s roots and freezes them until its last use, and re-pointing an existing `ref` view slot (`cur ← other`) is allowed if the new source lives at least as long as the slot; `ref` is refused with `E0739` on scalars and register-class `vector`/`matrix` |
+| `let` / `mut` / `ref` / `const` | `sit` / `varia` / `de` / `fixum` | run-time bindings (write-once / writable / read-only `ref`) and the compile-time constant (`const` / la `fixum` takes `=` only); a type-usable run-time size witness is `let size N ← n` (la `sit magnitudo N ← n`). `ref` (la `de`) is a re-pointable read-only name over aliasing containers (including `pages`/`pages[N]`) and classes, a borrowed read-only view over bounded buffers that freezes the source while live (`E1535` on a write, `E1537` on an `own` move, released after the view's last use); bounded views cannot escape by storage or return except a `ref` return rooted entirely in parameters (`E1539` otherwise), closure capture is currently always refused (`E1538`), and escaping storage is refused with `E1832`; `let _ c ← b` (la `sit _ c ← b`) inherits a bounded view’s roots and freezes them until its last use, and re-pointing an existing `ref` view slot (`cur ← other`) is allowed; `ref` is refused with `E0739` on scalars and register-class `vector`/`matrix` |
 | `fn` / `main` / `print` | `functio` / `incipit` / `nota` | declaration, entry, output |
 | `class` / `interface` / `implements` | `genus` / `implendum` / `implet` | classes |
 | `union` / `enum` / `variant` | `discretio` / `ordo` / `finge` | tagged unions, enums |
@@ -258,7 +258,7 @@ scalar target element and preserves the container and shape; `place ↞ value`
 and a typed declaration with `↞` use the destination type and require the same
 family and shape. Their precedence, `via` and `⊥` tails follow `↦` and `↤`,
 respectively; `↞` requires a concrete place and associates right. These forms
-parse, but semantic analysis refuses execution with `E1419` at each glyph.
+are not yet parsed or executable; do not use them in programs.
 
 ## Conversion-Directed Assignment (`↤`)
 
@@ -417,7 +417,7 @@ import from "norma:console" let { print }
 
 main {
     print("hello")
-    print("another line")
+    print "keyword form"
 }
 ```
 
@@ -537,7 +537,7 @@ Banned:
 ## Control Flow
 
 - `if` / `elif` / `else` (la `si` / `sin` / `secus`) — conditionals; `elif` takes its condition directly (`elif if b` and `else if b` are parse errors)
-- `then` (la `ergo`) introduces one statement; `∴ expr` means `then return expr` on control-flow arms and named callables. Reduce, sort and scan accept a block or `∴ expr`; a void return uses `then return`.
+- `then` (la `ergo`) — one-statement bodies of `if`/`while`/`for`/`case`/`default` arms, including `then return`; `∴` is **not** accepted there (`E0374`): `∴` is the compact-closure joint (`(int a) ∴ a * 2`) and the compact reduction-body joint (`∑ from xs let x ∴ 2 * x`), nothing else
 - `while` — loops
 - `for from` / `for ref` / `for range` — iteration (values / keys / range, `exclusive 10 step 2`); commas open nested loop clauses from outer to inner, with one comma-separated binder group per clause. Within a `from` clause, `with` (`cum`) joins lockstep sources and matching name binders; a `range` clause has one range, and `ref` stays unary. Every written binder opens with `let`/`mut` (`ref` is refused, `E0304`). The whole binder series may be omitted to discard values; if present, it covers the complete head. A single-source clause may use a name or an array/object pattern; lockstep binders are names only. `?` is the non-binding name hole; `_` is refused as a loop binder. `at [..]` on `from` clauses binds coordinates clause-by-clause outer-first and shares one coordinate set across a lockstep clause; `let mut` applies mutability to every binder in the head.
 - `switch` / `case` / `default` — switch-like dispatch; alternatives use commas: `case a, b { ... }` (la `casu a, b { ... }`)
@@ -800,7 +800,7 @@ with the existing kernel flag, tier and ordinary function parameters; the head
 adds no HIR family, launch form or capability.
 
 - **Tiers:** `kernel name(...) { … }` is the default tier (IEEE-correct float math, every unproven index check kept), `kernel name(...) relaxed { … }` adds approximate `/` and `sqrt`, fast transcendentals, flush-to-zero and float reassociation, and `kernel name(...) unsafe { … }` includes `relaxed` and permits dropping unproven index checks (out-of-range is undefined behaviour). la `nucleum name(...)`, `nucleum name(...) laxus`, `nucleum name(...) intutus`. One ordered choice, never both tier words (`E0345`); an unknown word is `E0354`, a tier on anything but a kernel function is `E0352`. `faber run --safe`, `faber build --safe` and `safe = true` under `[device]` in `faber.toml` run every kernel at the default tier (they only lower a tier; no environment variable). Exemplars `corpus/reference/annotation/nucleum/tier.fab`, `tier-la.fab` still use accepted legacy annotations; tier checks: `crates/radix-semantic/src/passes/kernel_tier_test.rs`.
-- **Retired fragment mode:** `fragment` on a kernel declaration or legacy kernel annotation is refused with `E0350` (`PARSE018:nucleum_fragment_mode_retired`).
+- **Retired fragment mode:** `fragment` on a kernel declaration or legacy kernel annotation is refused with `E0350`.
 - **Kernel composition:** `kernel` heads dispatchable entries and `fn` shared helpers. Graphics shader stages are not compiler built-ins: libraries declare annotation contracts (`@ annotation { target = fn } class Vertex { }`, `Fragment`, and `@ annotation { target = field } class Position { }`) and bind them in their target manifest `[annotations]` table; a standalone `@ vertex` or `@ fragment` without a contract is refused as `E1451`.
 - **Constrained generic kernels:** the same constrained parameter words as `fn` are admitted in a `kernel` head and lower through kernel monomorphization — `kernel keep<float F>(F value) → F`, `kernel total<signed I>(…)` (witnesses concrete signed widths), `kernel mix<unsigned U>(…)` (witnesses concrete unsigned widths), and `kernel keep<bits B>(B value) → B`.
 - **Kernel contracts in 1.17:** the tiers state permissions, not that every backend implements each one: Metal selects precise or fast math from the tier; CUDA does not yet select math by tier, so `--safe` is no precise-math guarantee there, and `unsafe` does not yet remove unproven index checks. Explicit source checks stay and integer and decimal results stay exact. **Kernel numeric widths:** `i64`, `u64`, `wrapping<u64>`, `saturating<u64>` and `d64` are legal kernel values; Metal carries wide integer lanes and decimals (stores round half-even to eight fractional digits; overflow and division by zero are device faults); `d64` square root in kernels is supported on CPU, Metal, PTX/CUDA, and LLVM NVPTX/AMDGCN; unsupported operations or devices refuse by name. `f64` is legal, including inferred integer `÷` results at 32- and 64-bit widths: the CPU device and CUDA carry native binary64, while Metal and WGSL refuse it and AMD refuses it pending a verified native path. No target silently narrows or emulates it; explicitly `f32` destinations retain their rounding rules. Select CPU explicitly (or in the manifest) without a compatible GPU, since `auto` remains GPU-only (`corpus/reference/kernel/f64-cpu/f64-cpu.fab`). A host-free kernel may declare `⇥ string`; another error type is `E0693`.

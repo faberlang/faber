@@ -12,6 +12,7 @@ diagnostics = ["E1036"]
 
 [case.expect]
 check_only = true
+stderr_contains = "return_thread_in_nested_body"
 
 +++ faber
 

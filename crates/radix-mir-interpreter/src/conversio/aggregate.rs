@@ -270,10 +270,10 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         struct_defaults: &[MirStructFieldDefaults],
         span: Span,
     ) -> Result<Value, RunnerError> {
-        if let Value::Bytes(bytes) = value {
-            return self.convert_octeti_to_lista_u8(&bytes, element, recovery, span);
+        if let Value::Octeti(bytes) = value {
+            return self.convert_octeti_to_lista_u8(bytes, element, recovery, span);
         }
-        if let Value::Conversation(sermo) = value {
+        if let Value::Sermo(sermo) = value {
             // Observe the terminal before extracting items: a producer failure must not expose
             // a partially converted list. Consuming the conversation itself is not reversible.
             let items = self.sermo_items(&sermo, span)?;
@@ -285,7 +285,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                         element,
                         struct_defaults,
                         span,
-                        MissingFieldPolicy::Zero,
+                        MissingFieldPolicy::Valor,
                     )
                 })
                 .collect::<Result<Vec<_>, _>>();
@@ -411,10 +411,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         span: Span,
     ) -> Result<Value, RunnerError> {
         let radix_types::IndexExpr::Literal(capacity) = self.types.get_index(capacity) else {
-            return Err(super::internal_with_legacy_issue(
+            return Err(RunnerError::internal(
                 span,
-                "bounded list requires a literal capacity",
-                "runner_bounded_lista_requires_a_literal_capacity".to_owned(),
+                "bounded lista requires a literal capacity",
             ));
         };
         let capacity = usize::try_from(*capacity).unwrap_or(usize::MAX);
@@ -492,7 +491,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     /// Other element types take whole-list recovery; an empty byte buffer still checks the type.
     fn convert_octeti_to_lista_u8(
         &mut self,
-        bytes: &[u8],
+        bytes: Vec<u8>,
         element: radix_types::TypeId,
         recovery: Option<&MirOperand>,
         span: Span,
@@ -505,8 +504,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         }
         Ok(Value::Array(Rc::new(RefCell::new(
             bytes
-                .iter()
-                .copied()
+                .into_iter()
                 .map(|byte| Value::Int(i64::from(byte)))
                 .collect(),
         ))))
@@ -602,12 +600,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 items
             }
             other => {
-                return Err(super::internal_with_legacy_issue(
+                return Err(RunnerError::internal(
                     span,
-                    format!("unsupported conversion to list from {other:?}"),
-                    radix_mir_values::runner_issue(&format!(
-                        "unsupported_conversio_to_lista_from_{other:?}"
-                    )),
+                    format!("unsupported conversio to lista from {other:?}"),
                 ));
             }
         };
@@ -666,12 +661,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 )?;
                 Ok(Value::Map(Rc::new(RefCell::new(converted))))
             }
-            other => Err(super::internal_with_legacy_issue(
+            other => Err(RunnerError::internal(
                 span,
-                format!("unsupported conversion to map from {other:?}"),
-                radix_mir_values::runner_issue(&format!(
-                    "unsupported_conversio_to_tabula_from_{other:?}"
-                )),
+                format!("unsupported conversio to tabula from {other:?}"),
             )),
         }
     }
@@ -681,10 +673,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         if matches!(self.types.get(key), Type::Primitive(Primitive::String)) {
             return Ok(());
         }
-        Err(super::internal_with_legacy_issue(
+        Err(RunnerError::internal(
             span,
-            "value to map extraction requires text keys",
-            "runner_valor_to_tabula_extraction_requires_textus_keys".to_owned(),
+            "valor to tabula extraction requires textus keys",
         ))
     }
 
@@ -731,7 +722,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                         target_element,
                         struct_defaults,
                         span,
-                        MissingFieldPolicy::Zero,
+                        MissingFieldPolicy::Valor,
                     )
                 } else {
                     self.convert_to_target(
@@ -779,7 +770,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     target_value,
                     struct_defaults,
                     span,
-                    MissingFieldPolicy::Zero,
+                    MissingFieldPolicy::Valor,
                 )?
             } else {
                 self.convert_to_target(
@@ -820,12 +811,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 }
             }
             other => {
-                return Err(super::internal_with_legacy_issue(
+                return Err(RunnerError::internal(
                     span,
-                    format!("unsupported conversion to set from {other:?}"),
-                    radix_mir_values::runner_issue(&format!(
-                        "unsupported_conversio_to_copia_from_{other:?}"
-                    )),
+                    format!("unsupported conversio to copia from {other:?}"),
                 ));
             }
         }
@@ -867,19 +855,10 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     self.convert_array_elements(&raw, source_ty, element, struct_defaults, span)?;
                 Ok(Value::Array(Rc::new(RefCell::new(items))))
             }
-            other => Err({
-                let mut error = RunnerError::not_yet(
-                    span,
-                    &format!("runtime conversion to queue/stack from {other:?}"),
-                );
-                let slug = radix_mir_values::runner_slug(&format!(
-                    "runtime_conversio_to_queue_stack_from_{other:?}"
-                ));
-                error.issue = radix_codegen_shared::not_yet_issue(format!(
-                    "runner_faberscript_unsupported_{slug}"
-                ));
-                error
-            }),
+            other => Err(RunnerError::not_yet(
+                span,
+                &format!("runtime conversio to queue/stack from {other:?}"),
+            )),
         }
     }
 
@@ -959,16 +938,12 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                         span,
                     )
                 }
-                other => Err(super::internal_with_legacy_issue(
+                other => Err(RunnerError::internal(
                     span,
                     format!(
-                        "unsupported conversion to {:?} from {other:?}",
+                        "unsupported conversio to {:?} from {other:?}",
                         self.types.get(target_ty)
                     ),
-                    radix_mir_values::runner_issue(&format!(
-                        "unsupported_conversio_to_{:?}_from_{other:?}",
-                        self.types.get(target_ty)
-                    )),
                 )),
             },
             Type::Cursor(element) => {
@@ -984,16 +959,12 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                         let values = self.tensor_logical_values(&cell, span)?;
                         self.list_value_for_element(element, values, span)
                     }
-                    other => Err(super::internal_with_legacy_issue(
+                    other => Err(RunnerError::internal(
                         span,
                         format!(
-                            "unsupported conversion to {:?} from {other:?}",
+                            "unsupported conversio to {:?} from {other:?}",
                             self.types.get(target_ty)
                         ),
-                        radix_mir_values::runner_issue(&format!(
-                            "unsupported_conversio_to_{:?}_from_{other:?}",
-                            self.types.get(target_ty)
-                        )),
                     )),
                 }
             }
@@ -1220,16 +1191,12 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 return Ok(map.values().cloned().collect());
             }
         }
-        Err(super::internal_with_legacy_issue(
+        Err(RunnerError::internal(
             span,
             format!(
-                "unsupported map to list element target {:?}",
+                "unsupported tabula to lista element target {:?}",
                 self.types.get(element)
             ),
-            radix_mir_values::runner_issue(&format!(
-                "unsupported_tabula_to_lista_element_target_{:?}",
-                self.types.get(element)
-            )),
         ))
     }
 
@@ -1262,7 +1229,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         ) {
             MissingFieldPolicy::Json
         } else {
-            MissingFieldPolicy::Zero
+            MissingFieldPolicy::Valor
         };
         match value {
             Value::Struct(source_def, cell) if source_def == def_id => {
@@ -1300,10 +1267,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         missing_policy: MissingFieldPolicy,
     ) -> Result<Value, RunnerError> {
         let Some(fields) = self.context.struct_fields.get(&def_id) else {
-            return Err(super::internal_with_legacy_issue(
+            return Err(RunnerError::internal(
                 span,
-                "record conversion is missing field metadata",
-                "runner_genus_conversion_is_missing_field_metadata".to_owned(),
+                "genus conversion is missing field metadata",
             ));
         };
         let fields = fields
@@ -1376,10 +1342,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         missing_policy: MissingFieldPolicy,
     ) -> Result<Value, RunnerError> {
         let Some(fields) = self.context.struct_fields.get(&def_id) else {
-            return Err(super::internal_with_legacy_issue(
+            return Err(RunnerError::internal(
                 span,
-                "record conversion is missing field metadata",
-                "runner_genus_conversion_is_missing_field_metadata".to_owned(),
+                "genus conversion is missing field metadata",
             ));
         };
         let fields = fields
@@ -1482,7 +1447,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 span,
                 missing_policy,
             ),
-            MissingFieldPolicy::Zero => {
+            MissingFieldPolicy::Valor => {
                 self.convert_to_struct_field(value, target, struct_defaults, span)
             }
         }
@@ -1551,7 +1516,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             },
             // An unbounded target must accept every integer carrier without truncating it.
             Type::SizedNumeric(Primitive::Int, NumericWidth::Inf) => match value {
-                Value::Int(_) | Value::UInt(_) | Value::BigInt(_) => Ok(value),
+                Value::Int(_) | Value::UInt(_) | Value::Magnus(_) => Ok(value),
                 _ => Err(RunnerError::conversion(
                     span,
                     trap_text::conversion_failed("valor", "numerus"),
@@ -1602,7 +1567,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             },
             Type::Primitive(Primitive::String) => match value {
                 Value::Str(value) => Ok(Value::Str(value)),
-                Value::Instant(value) => Ok(Value::Str(value.to_rfc3339().into())),
+                Value::Instans(value) => Ok(Value::Str(value.to_rfc3339().into())),
                 _ => Err(RunnerError::conversion(
                     span,
                     trap_text::conversion_failed("valor", "textus"),
@@ -1611,7 +1576,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             // Authored bytes box as a numeric list; native hosts may supply
             // opaque bytes. Both carriers must extract without text coercion.
             Type::Primitive(Primitive::Bytes) => match value {
-                Value::Bytes(_) | Value::Array(_) => self.convert_to_octeti(value, span),
+                Value::Octeti(_) | Value::Array(_) => self.convert_to_octeti(value, span),
                 _ => Err(RunnerError::conversion(
                     span,
                     trap_text::conversion_failed("valor", "list<b8>"),
@@ -1633,20 +1598,17 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             Type::Primitive(Primitive::Instant) | Type::SizedInstant(_) => {
                 let precision = instans_precision(self.types.get(target));
                 let instans = match &value {
-                    Value::Instant(v) => Some(v.ad_praecisionem(precision)),
+                    Value::Instans(v) => Some(v.ad_praecisionem(precision)),
                     Value::Str(text) => Instans::from_rfc3339(text, precision),
                     Value::Int(epoch) => Some(Instans::from_epoch_integer(*epoch, precision)),
                     other => {
-                        return Err(super::internal_with_legacy_issue(
+                        return Err(RunnerError::internal(
                             span,
-                            format!("unsupported value to instant source {other:?}"),
-                            radix_mir_values::runner_issue(&format!(
-                                "unsupported_valor_to_instans_source_{other:?}"
-                            )),
+                            format!("unsupported valor to instans source {other:?}"),
                         ));
                     }
                 };
-                instans.map(Value::Instant).ok_or_else(|| {
+                instans.map(Value::Instans).ok_or_else(|| {
                     RunnerError::conversion(span, trap_text::VALOR_TO_INSTANS_CONVERSION_FAILED)
                 })
             }
@@ -1673,7 +1635,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             }
             Type::Array(element) => {
                 // Normalize opaque host bytes to the language-visible unsigned byte list.
-                if matches!(value, Value::Bytes(_))
+                if matches!(value, Value::Octeti(_))
                     && matches!(
                         self.types.get(self.resolve_conversion_target(*element)),
                         Type::Bits(radix_types::BitsWidth::B8)
@@ -1716,10 +1678,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 let mut out = FxHashMap::default();
                 for (key, item) in items.borrow().iter() {
                     let MapKey::Str(key) = key else {
-                        return Err(super::internal_with_legacy_issue(
+                        return Err(RunnerError::internal(
                             span,
-                            "value to map extraction requires text keys",
-                            "runner_valor_to_tabula_extraction_requires_textus_keys".to_owned(),
+                            "valor to tabula extraction requires textus keys",
                         ));
                     };
                     out.insert(
@@ -1777,12 +1738,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 let shape = lista_to_tensor_shape(target, self.types, data.len());
                 crate::runtime::tensor_value_typed(self.types, data, Some(*element), shape, span)
             }
-            other => Err(super::internal_with_legacy_issue(
+            other => Err(RunnerError::internal(
                 span,
-                format!("unsupported value extraction target {other:?}"),
-                radix_mir_values::runner_issue(&format!(
-                    "unsupported_valor_extraction_target_{other:?}"
-                )),
+                format!("unsupported valor extraction target {other:?}"),
             )),
         }
     }
@@ -1839,7 +1797,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                         Type::Primitive(Primitive::None)
                     )
             }
-            MissingFieldPolicy::Zero => matches!(
+            MissingFieldPolicy::Valor => matches!(
                 self.types.get(target),
                 Type::Primitive(Primitive::None) | Type::Option(_)
             ),
@@ -1862,7 +1820,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 Some(Value::Str(String::new().into()))
             }
             Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. } => {
-                Some(Value::Bytes(Vec::new().into()))
+                Some(Value::Octeti(Vec::new()))
             }
             Type::Array(element) => {
                 if let Some(format) = self.packed_complex_element_format(*element)

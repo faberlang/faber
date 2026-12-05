@@ -151,9 +151,6 @@ main {
     print internum
     print probatus
 
-    let record<abs: d64> named ← { abs ← 4.2 }
-    print named
-
     # --- Single field extraction ---
 
     let _ vestis ← Vestis { modus ← "nigrum", lingua ← "la" }
@@ -179,5 +176,4 @@ admin
 { nomen = "Gaius", epistula = "g@roma.com", signum = 1 }
 Claudia
 true
-{ abs = 4.2 }
 nigrum

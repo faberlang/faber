@@ -122,10 +122,10 @@ impl Parser {
     /// branch-tail := expr if-body [cape-clause] [else-tail]
     /// else-tail := `secus` secus-clause | `sin` branch-tail
     /// secus-clause := if-body [cape-clause]
-    /// if-body := block | `ergo` stmt | `∴` expr
+    /// if-body := block | `ergo` stmt   (`∴` is closure-only; not accepted)
     /// ```
     ///
-    /// Branch bodies accept a block, `ergo` statement, or `∴` expression. `cape`
+    /// Branch bodies accept either a block or `ergo` single statement. `cape`
     /// attaches to the branch body being parsed, which preserves error-handling
     /// scope for nested `sin` chains. An absent `secus` or `sin` leaves `else_` as `None`.
     ///
@@ -174,22 +174,16 @@ impl Parser {
         })
     }
 
-    /// Parse a braced, `ergo` statement, or `∴` expression body.
+    /// Parse a statement body that can be braced or introduced by `ergo`.
     ///
-    /// `∴` produces the same valued-return statement as `ergo redde`.
+    /// `∴` belongs to closure syntax, so accepting it here would erase a context error.
     /// An `ergo` body is one full `Stmt`, including that statement's own optional clauses;
     /// this makes a catch on a nested statement bind before a catch on the outer branch.
     fn parse_then_body(&mut self) -> Result<IfBody, ParseError> {
         if self.check(&TokenKind::LBrace) {
             Ok(IfBody::Block(self.parse_block()?))
         } else if self.check(&TokenKind::Therefore) {
-            let mut body = self.parse_reduce_body()?;
-            let mut stmt = body.statements.remove(0);
-            // Retain an inline arm comment as trivia on the synthetic return.
-            if let Some(comment) = self.parse_inline_comment() {
-                stmt.leading_trivia.push(Trivia::CommentLine(comment));
-            }
-            Ok(IfBody::Then(Box::new(stmt)))
+            Err(self.therefore_wrong_context_error())
         } else if self.eat_keyword_ident(TokenKind::Ergo) {
             Ok(IfBody::Then(Box::new(self.parse_stmt()?)))
         } else {
@@ -215,18 +209,7 @@ impl Parser {
                 leading_trivia,
             })
         } else if self.check(&TokenKind::Therefore) {
-            let mut body = self.parse_reduce_body()?;
-            let mut stmt = body.statements.remove(0);
-            if let Some(comment) = self.parse_inline_comment() {
-                stmt.leading_trivia.push(Trivia::CommentLine(comment));
-            }
-            let stmt = Box::new(stmt);
-            let catch = self.try_parse_catch_stmt()?;
-            Ok(ElseClause::Stmt {
-                stmt,
-                catch,
-                leading_trivia,
-            })
+            Err(self.therefore_wrong_context_error())
         } else if self.eat_keyword_ident(TokenKind::Ergo) {
             let stmt = Box::new(self.parse_stmt()?);
             let catch = self.try_parse_catch_stmt()?;
@@ -240,7 +223,7 @@ impl Parser {
         }
     }
 
-    /// Report a missing body without consuming the unexpected token.
+    /// Report the two legal statement-body introducers without consuming the unexpected token.
     /// `ergo` is carried as the active reader-pack spelling for localized rendering.
     fn missing_block_error(&self) -> ParseError {
         ParseError::from_id(
@@ -252,8 +235,8 @@ impl Parser {
         .with_arg("ergo", self.keyword_surface(radix_lexer::KeywordId::Ergo))
     }
 
-    /// Report `∴` in an illegal slot, rather than an invalid payload in a legal body.
-    pub(super) fn therefore_wrong_context_error(&self) -> ParseError {
+    /// Distinguish a closure joint in statement position from a missing brace.
+    fn therefore_wrong_context_error(&self) -> ParseError {
         ParseError::from_id(
             DiagnosticId::ThereforeWrongContext,
             ParseErrorKind::ThereforeWrongContext,
@@ -501,7 +484,9 @@ impl Parser {
                         self.current_span(),
                     ));
                 } else if clauses.is_empty() {
-                    return Err(self.expected_statement_error(DiagnosticId::ForLoopMode));
+                    return Err(self
+                        .expected_statement_error(DiagnosticId::ForLoopMode)
+                        .with_arg("expected", "'ex', 'de', or 'ab'"));
                 } else {
                     return Err(ParseError::from_id(
                         DiagnosticId::ForLoopBareCommaSource,

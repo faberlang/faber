@@ -375,8 +375,6 @@ appende = "append"
 # LSR-W0 argmax/argmin method twins — index or nihil on empty, never −1.
 argmaxima = "argmax"
 argminima = "argmin"
-argsort = "argsort"
-topk = "topk"
 biseca = "bisect"
 # Checked in-place element exchange (`commuta`): strict index bounds.
 commuta = "swap"
@@ -393,8 +391,6 @@ immerge = "sink"
 inversa = "invert"
 # Checked in-place insertion at an index (`insere`): inclusive bounds.
 insere = "insert"
-# Linear text-list join; the receiver returns one joined `textus`.
-conglutina = "join"
 inverte = "reverse"
 longitudo = "length"
 mappata = "map"
@@ -547,7 +543,6 @@ ldexp = "ldexp"
 fma = "fma"
 lerp = "lerp"
 relu = "relu"
-# Shared stem for dense and reserved integer-target calls.
 cross_entropy = "cross_entropy"
 softmax = "softmax"
 eq = "eq"
@@ -808,7 +803,7 @@ message = "definition table is missing during code emission"
 help = "ensure semantic analysis completed before running code emission"
 
 [diagnostics.E0051]
-message = "cannot run this program: {detail}"
+message = "refusing to run on the MIR interpreter: {detail}"
 
 help = "if this build includes the interpreter, pass `--device interpreter` to run on it; otherwise rebuild with feature `interpreter`"
 
@@ -1335,7 +1330,7 @@ message = "`{itera}` `{de}` bindings are always fixed (expected `{expected}`)"
 help = "`{de}` binds an index or key, not a mutable element; use `{sit}`"
 
 [diagnostics.E0181]
-message = "expected `{ex}`, `{de}`, or `{ab}`"
+message = "expected {expected}"
 help = "choose `{ex}`, `{de}`, or `{ab}` before the iterable expression"
 
 [diagnostics.E0182]
@@ -2107,8 +2102,8 @@ message = "invalid case value"
 help = "use a valid case expression"
 
 [diagnostics.E0374]
-message = "`∴` is not allowed in this position"
-help = "use `∴` only at a compact expression body joint"
+message = "`∴` is only for compact `{clausura}` expressions"
+help = "use `{ergo}` for a single-statement body, or wrap the body in braces"
 
 [diagnostics.E0375]
 message = "`{ergo}` is only for single-statement bodies"
@@ -6028,7 +6023,7 @@ message = "a map key converted to or from value must be text"
 help = "write the map with `string` keys; a conversion never parses keys, and `@ json` on a class defines the wire mapping"
 
 [diagnostics.E1359]
-message = "`{via} Bits` is retired: a bit pattern is held in a bN marker, not selected by a hint"
+message = "`via Bits` is retired: a bit pattern is held in a bN marker, not selected by a hint"
 help = "write `x ↦ b32` to read a float as its bit pattern (b16, b32 or b64 by width) and `b32 ↦ f32` to build one; a pattern held in a number goes through its marker first, as in `u16 ↦ b16 ↦ f16`"
 
 [diagnostics.E1360]
@@ -6749,7 +6744,7 @@ help = "pass the source to the closure instead of capturing the view"
 
 [diagnostics.E1539]
 message = "bounded ref view{?name| `|`} cannot be returned beyond its source"
-help = "return a ref view only when its roots are borrowed inputs"
+help = "return a ref view only when its roots are parameters"
 
 [diagnostics.E1540]
 message = "shadowed variable"
@@ -8449,19 +8444,3 @@ help = "copy into a whole tensor instead"
 [diagnostics.E1850]
 message = "`{exspecta}` cannot appear inside a sub-expression"
 help = "bind it with `{sit} T name ← {exspecta} f` (or `↢`), or lift it to its own statement"
-
-[diagnostics.E1851]
-message = "the ASCII `{operator}` is not Faber syntax; the Faber spelling is `{glyph}`"
-help = "arrows are `←` and `→`, negation is `{non}`, and a union is `∪`; `|…|` delimits a byte literal"
-
-[diagnostics.E1852]
-message = "this declaration is not Faber syntax"
-help = "write the type before the name (`{sit} int x ← 5`) and declare functions with `{functio} add(int a, int b) → int`"
-
-[diagnostics.E1853]
-message = "field map body must return the field's own type ({field})"
-help = "return a value of the field's type"
-
-[diagnostics.E1854]
-message = "a tensor, vector, matrix, or sparse element cannot be `never`"
-help = "use an inhabited numeric element type"

@@ -46,9 +46,8 @@ mod error_boundary;
 mod grouped_reduction;
 mod host_lane;
 pub(in crate::lower) use grouped_reduction::finalize_filum_group_dimensions;
-mod range_lockstep_length;
 mod range_loop;
-pub(in crate::lower) mod reduction;
+mod reduction;
 mod regions;
 mod shaped_loop;
 
@@ -626,11 +625,6 @@ impl FunctionBuilder<'_> {
     /// `then_catch == None` means no local handler; `else_block == None` is allowed
     /// only for the statement-like `vacuum` path.
     ///
-    /// The shared result temp is storage, so a `ref`-view result keeps the payload
-    /// like a `ref` local's slot does: the marker is ABI intent, and a value-shaped
-    /// `si` feeding a declared `ref` return must match the payload return slot MIR
-    /// signatures describe. A checked byte-view `ref` keeps its one-word view type.
-    ///
     /// # Errors
     /// Returns `None` for missing types, non-`vacuum` handlers, absent value-producing
     /// else arms, or failed nested lowering. Statement-path errors accumulate.
@@ -656,22 +650,9 @@ impl FunctionBuilder<'_> {
             return None;
         }
 
-        let storage_ty = self.ref_view_storage_ty(ty);
-        let temp = self.push_temp(storage_ty, expr.span);
-        self.lower_si_to_destination(cond, then_block, else_block, MirPlace::temp(temp), storage_ty, expr.span)?;
+        let temp = self.push_temp(ty, expr.span);
+        self.lower_si_to_destination(cond, then_block, else_block, MirPlace::temp(temp), ty, expr.span)?;
         Some(MirOperand::Temp(temp))
-    }
-
-    /// Storage type for a `si` result temp: a plain `ref` view stores its payload
-    /// (the marker is ABI intent), while a checked byte-view `ref` keeps the
-    /// one-word view type its reads compose through. Unmarked types are unchanged.
-    fn ref_view_storage_ty(&self, ty: MirType) -> MirType {
-        let id = ty.semantic_id();
-        if self.types.is_ref_view(id) && !self.is_checked_byte_view_ref(id) {
-            MirType::semantic(self.types.peel_access_marker(id).1)
-        } else {
-            ty
-        }
     }
 
     /// Lower a `vacuum` while expression to unit and loop control flow.

@@ -35,7 +35,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             }
             MirConstant::Nil => Value::Nil,
             MirConstant::Unit => Value::Unit,
-            MirConstant::Bytes(bytes) => Value::Bytes(bytes.clone().into()),
+            MirConstant::Bytes(bytes) => Value::Octeti(bytes.clone()),
             MirConstant::Function(id) => Value::Function(*id),
             // An exact `inf` literal (canonical decimal digits); read back
             // through the canonical carrier. The digits carry no bound of

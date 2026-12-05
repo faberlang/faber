@@ -27,14 +27,11 @@
 //!
 //! This crate works on in-memory data, returning structured errors rather than emitting
 //! diagnostics, reading source files, launching tools, or executing programs. Snapshot
-//! assembly belongs to `radix-module/src/hir/serialize.rs`; [`loaded`] reconstructs
-//! neutral arenas and facts, and the module driver restores compiler-only state. Package graph assembly belongs to
+//! assembly and live-arena reconstruction belong to `radix-module/src/hir/serialize.rs`
+//! and `radix-module/src/hir/artifact.rs`; package graph assembly belongs to
 //! `radix-program/src/fhir.rs`. Reconstruction can reject further structural errors;
 //! downstream HIR consumers and MIR lowering still apply their own admission checks.
 
-/// Lean reconstruction of decoded units and provider arenas.
-pub mod loaded;
-mod step_fact;
 mod validate;
 
 #[cfg(test)]
@@ -50,10 +47,6 @@ mod pages_test;
 /// Construct records from one coherent analyzed module and its arenas; public fields and serde
 /// deserialization do not themselves establish the integrity checks performed by [`decode()`].
 pub mod artifact;
-mod callable_discipline;
-mod conversion_policy;
-pub use callable_discipline::{CallableDisciplineKeyWire, CallableDisciplineWire};
-pub use conversion_policy::conversion_policy_verdicts;
 mod decode;
 mod error;
 mod msgpack;
@@ -90,8 +83,6 @@ mod ranged_list_test;
 #[cfg(test)]
 mod shaped_compare_test;
 #[cfg(test)]
-mod shaped_conversion_test;
-#[cfg(test)]
 mod test_support;
 #[cfg(test)]
 mod widen_node_test;
@@ -113,9 +104,7 @@ pub use shape::wire_shape_hash;
 pub use msgpack::{MsgpackError, decode_package_msgpack, encode_package_msgpack};
 /// Package metadata and legacy postcard codec, defined in [`package`].
 pub use package::{
-    BUNDLE_SCHEMA_VERSION, BundleManifest, BundleModule, DecodedFhirPackage,
-    DecodedFhirPackageModule, FhirPackage, FhirPackageError, FhirPackageModule,
+    DecodedFhirPackage, DecodedFhirPackageModule, FhirPackage, FhirPackageError, FhirPackageModule,
     LEGACY_PACKAGE_SCHEMA_VERSION, LibraryImportWire, LocalLinkWire, PACKAGE_SCHEMA_VERSION,
     PackageDependencyWire, PackageIdentityWire, decode_package, encode_package,
-    validate_bundle_manifest,
 };

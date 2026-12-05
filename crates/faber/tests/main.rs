@@ -18,7 +18,6 @@ mod cmd_hir_load_fhir_test;
 mod compile_time_local_run_test;
 mod complex_endian_io_corpus_test;
 mod complexity_budget_test;
-mod corpus_behavior_stdout_regression;
 mod corpus_product_applied_size_test;
 mod corpus_sexp_traps_test;
 mod cpu_admission_forms_test;
@@ -33,7 +32,6 @@ mod device_buffer_reuse;
 mod device_kernels_debug_test;
 mod distributed_sum_kir_test;
 mod dynamic_gather_device_test;
-mod embedded_skill_examples_test;
 mod emit_fhir_integration_test;
 mod emit_fhir_without_feature_test;
 mod emit_integration_test;
@@ -42,7 +40,6 @@ mod emit_kir_integration_test;
 mod emit_wgsl_bindings_test;
 #[cfg(feature = "mir-wgsl")]
 mod emit_wgsl_stage_contracts_test;
-mod emitter_plugin_integration_test;
 mod exit_status_test;
 mod fhir_integration_test;
 #[cfg(feature = "hir-faber")]
@@ -66,12 +63,10 @@ mod metal_tensor_kernel_kir_test;
 mod norma_examples_check_test;
 mod norma_integration_check_test;
 mod norma_module_check_test;
-mod portable_hir_cli_test;
 mod public_cut_target_gate_test;
 mod record_gradient_ad_test;
 mod reduction_jit_test;
 mod ref_param_struct_literal_test;
-mod route_signed_width_test;
 #[cfg(feature = "interpreter")]
 mod run_default_engine_test;
 mod run_host_tensor_jit_test;
@@ -95,4 +90,3 @@ mod verify_library_cli_test;
 
 #[cfg(feature = "mir-clif")]
 mod wide_index_pipeline;
-mod wide_shift_corpus_test;

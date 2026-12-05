@@ -91,7 +91,7 @@ pub fn exact_f64_sum(values: &[f64]) -> Result<f64, RunnerError> {
 #[derive(Clone, Copy)]
 pub enum MissingFieldPolicy {
     /// Supply zero/empty values for the defaultable types listed by `missing_struct_field_default`.
-    Zero,
+    Valor,
     /// Require a declared default, except that absent nil/nullable fields may become nil.
     Json,
 }

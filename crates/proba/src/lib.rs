@@ -79,29 +79,29 @@ pub enum ProbaModifierView {
     /// Require each attempted body to fail: a clean completion fails the case.
     /// A body that aborts or traps satisfies this marker; a refused attempt (missing function,
     /// declined shape) and a timeout do not.
-    MustFail,
+    Erratur,
 
     /// Skip without executing, carrying the authored reason (which may be empty).
-    Skip(String),
+    Omitte(String),
     /// Defer without executing, carrying the authored reason (which may be empty).
-    Defer(String),
+    Futurum(String),
     /// Focus marker: if any case in the supplied batch has it, nonfocused cases are filtered out.
-    Only,
+    Solum,
     /// Exact tag value used by selection; empty tags are preserved and multiple tags are allowed.
     Tag(String),
     /// Wall-clock timeout in seconds for each attempt, overriding the caller's default.
     /// Nonpositive values fail execution planning; the last valid value wins if repeated.
-    Timeout(i64),
+    Temporis(i64),
     /// Benchmark request, currently rejected as a failed case before the body runs.
-    Benchmark,
+    Metior,
     /// Total number of attempts, not extra retries; execution stops on the first non-pass.
     /// Nonpositive values fail execution planning; the last valid count wins if repeated.
-    Repeat(i64),
+    Repete(i64),
     /// Flaky-retry request with its original count, currently rejected regardless of count.
-    Flaky(i64),
+    Fragilis(i64),
     /// Exact environment or OS name required to run; a mismatch skips the case.
     /// The last value wins if repeated; no process environment variable is consulted.
-    OnlyIn(String),
+    SolumIn(String),
 }
 
 /// Verdict for a reported case after filtering, planning, and optional execution.
@@ -337,21 +337,21 @@ fn proba_case_from_metadata(
 /// Detach modifier strings from their interner without validating or interpreting their payloads.
 fn resolve_modifier(modifier: &HirTestModifier, interner: &Interner) -> ProbaModifierView {
     match modifier {
-        HirTestModifier::ExpectedFailure => ProbaModifierView::MustFail,
+        HirTestModifier::ExpectedFailure => ProbaModifierView::Erratur,
         HirTestModifier::Skip(reason) => {
-            ProbaModifierView::Skip(interner.resolve(*reason).to_owned())
+            ProbaModifierView::Omitte(interner.resolve(*reason).to_owned())
         }
         HirTestModifier::Future(reason) => {
-            ProbaModifierView::Defer(interner.resolve(*reason).to_owned())
+            ProbaModifierView::Futurum(interner.resolve(*reason).to_owned())
         }
-        HirTestModifier::Only => ProbaModifierView::Only,
+        HirTestModifier::Only => ProbaModifierView::Solum,
         HirTestModifier::Tag(tag) => ProbaModifierView::Tag(interner.resolve(*tag).to_owned()),
-        HirTestModifier::Timeout(n) => ProbaModifierView::Timeout(*n),
-        HirTestModifier::Measure => ProbaModifierView::Benchmark,
-        HirTestModifier::Repeat(n) => ProbaModifierView::Repeat(*n),
-        HirTestModifier::Flaky(n) => ProbaModifierView::Flaky(*n),
+        HirTestModifier::Timeout(n) => ProbaModifierView::Temporis(*n),
+        HirTestModifier::Measure => ProbaModifierView::Metior,
+        HirTestModifier::Repeat(n) => ProbaModifierView::Repete(*n),
+        HirTestModifier::Flaky(n) => ProbaModifierView::Fragilis(*n),
         HirTestModifier::OnlyIn(env) => {
-            ProbaModifierView::OnlyIn(interner.resolve(*env).to_owned())
+            ProbaModifierView::SolumIn(interner.resolve(*env).to_owned())
         }
     }
 }
@@ -365,7 +365,7 @@ pub fn has_solum_cases(cases: &[TestCase]) -> bool {
     cases.iter().any(|case| {
         case.modifiers
             .iter()
-            .any(|m| matches!(m, ProbaModifierView::Only))
+            .any(|m| matches!(m, ProbaModifierView::Solum))
     })
 }
 
@@ -385,7 +385,7 @@ pub fn selection_skip_reason(
         && !case
             .modifiers
             .iter()
-            .any(|m| matches!(m, ProbaModifierView::Only))
+            .any(|m| matches!(m, ProbaModifierView::Solum))
     {
         return Some("faber: not selected by solum".to_owned());
     }
@@ -423,10 +423,10 @@ pub fn selection_skip_reason(
 pub fn source_skip_reason(case: &TestCase) -> Option<String> {
     for modifier in &case.modifiers {
         match modifier {
-            ProbaModifierView::Skip(reason) => {
+            ProbaModifierView::Omitte(reason) => {
                 return Some(format!("faber: omitte - {reason}"));
             }
-            ProbaModifierView::Defer(reason) => {
+            ProbaModifierView::Futurum(reason) => {
                 return Some(format!("faber: futurum - {reason}"));
             }
             _ => {}
@@ -473,18 +473,18 @@ fn execution_plan(
     let mut solum_in = None;
     for modifier in modifiers {
         match modifier {
-            ProbaModifierView::MustFail => erratur = true,
-            ProbaModifierView::Only if forbid_solum() => {
+            ProbaModifierView::Erratur => erratur = true,
+            ProbaModifierView::Solum if forbid_solum() => {
                 return ExecutionPlan::Reject {
                     reason: "faber: solum is forbidden here — a focused case would hide every other case"
                         .to_owned(),
                 };
             }
-            ProbaModifierView::Skip(_)
-            | ProbaModifierView::Defer(_)
-            | ProbaModifierView::Only
+            ProbaModifierView::Omitte(_)
+            | ProbaModifierView::Futurum(_)
+            | ProbaModifierView::Solum
             | ProbaModifierView::Tag(_) => {}
-            ProbaModifierView::Timeout(n) => match u64::try_from(*n) {
+            ProbaModifierView::Temporis(n) => match u64::try_from(*n) {
                 Ok(secs) if secs > 0 => timeout_secs = Some(secs),
                 _ => {
                     return ExecutionPlan::Reject {
@@ -494,7 +494,7 @@ fn execution_plan(
                     };
                 }
             },
-            ProbaModifierView::Repeat(n) => match u64::try_from(*n) {
+            ProbaModifierView::Repete(n) => match u64::try_from(*n) {
                 Ok(count) if count > 0 => repeats = count,
                 _ => {
                     return ExecutionPlan::Reject {
@@ -502,19 +502,19 @@ fn execution_plan(
                     };
                 }
             },
-            ProbaModifierView::Flaky(_) => {
+            ProbaModifierView::Fragilis(_) => {
                 return ExecutionPlan::Reject {
                     reason: "faber: fragilis is rejected — flaky retries are not executed"
                         .to_owned(),
                 };
             }
-            ProbaModifierView::Benchmark => {
+            ProbaModifierView::Metior => {
                 return ExecutionPlan::Reject {
                     reason: "faber: metior is rejected — benchmarks are not executed by faber test"
                         .to_owned(),
                 };
             }
-            ProbaModifierView::OnlyIn(env) => solum_in = Some(env.clone()),
+            ProbaModifierView::SolumIn(env) => solum_in = Some(env.clone()),
         }
     }
     if let Some(env) = solum_in

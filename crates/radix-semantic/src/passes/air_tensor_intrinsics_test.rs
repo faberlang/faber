@@ -33,7 +33,6 @@ const ADMITTED_INTRINSICS: &[&str] = &[
     "cross_entropy",
     "rms_norm",
     "rope",
-    "attention",
     "gather",
     "reducta",
     "cumulata",

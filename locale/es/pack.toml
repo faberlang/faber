@@ -283,9 +283,6 @@ system_prompt_snippet = "Escribe código Faber usando las palabras clave del esp
 exemplars = ["./exemplars/salve-munde.es.fab"]
 
 [intrinsics]
-biseca = "bisecar"
-positio = "posición"
-dot4 = "dot4"
 abs = "abs"
 accipe = "obtener"
 acos = "acos"
@@ -376,8 +373,6 @@ inventum = "texto"
 inversa = "inverso"
 # Checked in-place list insertion and exchange (`insere`/`commuta`).
 insere = "insertar"
-# Linear text-list join; the receiver returns one joined `textus`.
-conglutina = "une"
 inverte = "invertir"
 layer_norm = "layer_norm"
 ldexp = "ldexp"
@@ -683,7 +678,7 @@ message = "falta la tabla de definiciones durante la emisión de código"
 help = "asegúrate de que el análisis semántico finalizó antes de ejecutar la emisión de código"
 
 [diagnostics.E0051]
-message = "no se puede ejecutar este programa: {detail}"
+message = "se rechaza la ejecución en el intérprete de MIR: {detail}"
 help = "pasa `--device interpreter` para ejecutar en el intérprete de MIR"
 
 [diagnostics.E0052]
@@ -1203,7 +1198,7 @@ message = "los enlaces `{itera}` `{de}` son siempre fijos (se esperaba `{expecte
 help = "`{de}` enlaza un índice o clave, no un elemento mutable; usa `{sit}`"
 
 [diagnostics.E0181]
-message = "se esperaba `{ex}`, `{de}` o `{ab}`"
+message = "se esperaba {expected}"
 help = "elige `{ex}`, `{de}` o `{ab}` antes de la expresión iterable"
 
 [diagnostics.E0182]
@@ -1975,8 +1970,8 @@ message = "valor de caso no válido"
 help = "usa una expresión de caso válida"
 
 [diagnostics.E0374]
-message = "`∴` no está permitido en esta posición"
-help = "use `∴` solo para un cuerpo de expresión compacto"
+message = "`∴` es solo para expresiones `{clausura}` compactas"
+help = "usa `{ergo}` para un cuerpo de una sola sentencia, o encierra el cuerpo entre llaves"
 
 [diagnostics.E0375]
 message = "`{ergo}` es solo para cuerpos de una sola sentencia"
@@ -2036,11 +2031,11 @@ help = "envuelve la conversión entre paréntesis y aplica el operador a su resu
 
 [diagnostics.E0389]
 message = "una sugerencia de conversión no sigue al destino dentro de paréntesis angulares"
-help = "escribe la sugerencia como una cláusula {via} después del destino: `{lista}<b8, {magnitudo} 16> {via} {le}`"
+help = "escribe la sugerencia como una cláusula via después del destino: `{lista}<b8, {magnitudo} 16> {via} {le}`"
 
 [diagnostics.E0390]
 message = "una sugerencia de conversión no es un argumento de tipo"
-help = "escribe la sugerencia como una cláusula {via} después del destino: `u32 {via} {le}`, `{ascii}<{magnitudo} 8> {via} {hex}`, `{littera} {via} {code}`"
+help = "escribe la sugerencia como una cláusula via después del destino: `u32 {via} {le}`, `{ascii}<{magnitudo} 8> {via} {hex}`, `{littera} {via} {code}`"
 
 [diagnostics.E0391]
 message = "usa ⊥ para un valor por defecto de conversión"
@@ -5828,8 +5823,8 @@ message = "un bN se convierte solo a un tipo numérico o de bits del mismo ancho
 help = "convierte un bN solo a un tipo entero, flotante o de bits del mismo ancho, como b8 a u8 o b32 a f32"
 
 [diagnostics.E1348]
-message = "una conversión de bits del mismo ancho no lleva cláusula {via}"
-help = "elimina la cláusula {via}; una conversión bN del mismo ancho conserva el patrón de bits y no acepta ninguna indicación"
+message = "una conversión de bits del mismo ancho no lleva cláusula via"
+help = "elimina la cláusula via; una conversión bN del mismo ancho conserva el patrón de bits y no acepta ninguna indicación"
 
 [diagnostics.E1349]
 message = "una conversión de lista de bits que cambia el ancho de bits necesita una cláusula `{via} {le}` o `{via} {be}`"
@@ -5840,8 +5835,8 @@ message = "una conversión a {bivalens} no puede fallar, por lo que no acepta un
 help = "elimina la rama de recuperación; usa el resultado booleano directamente"
 
 [diagnostics.E1351]
-message = "la indicación {code} convierte solo `{littera} ↦ u32 {via} {code}` (lee un punto de código) e `{numerus} ↦ {littera} {via} {code}` (construye uno)"
-help = "usa `{littera} ↦ u32 {via} {code}` o `{numerus} ↦ {littera} {via} {code}`; sin {code}, un número se convierte a sus dígitos"
+message = "la indicación code convierte solo `{littera} ↦ u32 {via} {code}` (lee un punto de código) e `{numerus} ↦ {littera} {via} {code}` (construye uno)"
+help = "usa `{littera} ↦ u32 {via} {code}` o `{numerus} ↦ {littera} {via} {code}`; sin code, un número se convierte a sus dígitos"
 
 [diagnostics.E1352]
 message = "la conversión entre valores complejos y `{lista}<b8>` requiere un orden de bytes explícito"
@@ -5872,7 +5867,7 @@ message = "una clave de mapa convertida hacia o desde value debe ser texto"
 help = "escribe el mapa con claves `{textus}`; una conversión nunca analiza claves, y `@ {json}` en una clase define el mapeo de intercambio"
 
 [diagnostics.E1359]
-message = "`{via} Bits` está retirado: un patrón de bits se almacena en un marcador bN, no se selecciona mediante una indicación"
+message = "`via Bits` está retirado: un patrón de bits se almacena en un marcador bN, no se selecciona mediante una indicación"
 help = "escribe `x ↦ b32` para leer un flotante como su patrón de bits (b16, b32 o b64 según el ancho) y `b32 ↦ f32` para construir uno; un patrón almacenado en un número pasa primero por su marcador, como en `u16 ↦ b16 ↦ f16`"
 
 [diagnostics.E1360]
@@ -8287,20 +8282,3 @@ help = "Copia en un tensor completo"
 [diagnostics.E1850]
 message = "`{exspecta}` no puede aparecer dentro de una subexpresión"
 help = "Enlázalo con `{sit} T name ← {exspecta} f` (o `↢`) o muévelo a su propia sentencia"
-
-[diagnostics.E1851]
-message = "`{operator}` en ASCII no es sintaxis de Faber; escribe `{glyph}`"
-help = "las flechas son `←` y `→`, la negación es `{non}` y la unión es `∪`; `|…|` delimita un literal de bytes"
-
-[diagnostics.E1852]
-message = "esta declaración no es sintaxis de Faber"
-help = "escribe el tipo antes del nombre (`{sit} int x ← 5`) y declara funciones con `{functio} add(int a, int b) → int`"
-
-[diagnostics.E1853]
-message = "el cuerpo de un mapa de campos debe devolver el propio tipo del campo ({field})"
-help = "devuelve un valor del tipo del campo"
-
-
-[diagnostics.E1854]
-message = "un elemento de tensor, vector, matriz o disperso no puede ser `never`"
-help = "usa un tipo numérico habitado para el elemento"

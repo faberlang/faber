@@ -12,9 +12,10 @@
 //!
 //! Boundary: the producer that projects MIR into these types lives in the
 //! `faber` crate's device-package assembly; the types are embedded in
-//! [`crate::schema::FmirDeviceProgramSection`] and hashed through
+//! [`crate::schema::FmirDeviceProgramSection`], encoded by the `fmir-text`
+//! (TOML) and `fmir` (postcard) codecs, and hashed through
 //! [`crate::schema::canonical_program_bytes`] as the same-package identity
-//! substrate.
+//! substrate, so both codecs must serialize one program to identical bytes.
 //! Wire-level semantic admission (`validate_wire_program`) lives in the
 //! sibling `schema::validate` module and runs at the decode boundary, next
 //! to the nested-version ratchet [`crate::schema::WIRE_DEVICE_PROGRAM_VERSION`].
@@ -1144,7 +1145,7 @@ pub struct WireTransposePlan {
 
 /// Batched transpose recipe: `[batch, M, N] → [batch, N, M]` under the
 /// same elementwise-style 1D contract (the batch folds into the dispatch
-/// extent). The wire admits a lossless round-trip and the
+/// extent). The wire admits both codecs' lossless round-trip and the
 /// decode-side admission validates the batch law fail-closed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1204,7 +1205,7 @@ pub struct WireMatMulPlan {
 
 /// Batched tiled-matmul recipe: leading batch (head) axes over the rank-2
 /// recipe. Field-for-field with [`WireMatMulPlan`] plus the batch facts;
-/// the wire admits a lossless round-trip and the decode-side
+/// the wire admits both codecs' lossless round-trip and the decode-side
 /// admission validates the batch law fail-closed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -168,51 +168,6 @@ fn semantic_error_normalization_carries_identity_and_named_args_only() {
     assert_eq!(diagnostic.source_line.as_deref(), Some("nota greting"));
 }
 
-#[test]
-fn tensor_slice_semantic_envelope_refines_through_conversion() {
-    for (issue, id, code) in [
-        (
-            "tensor_slice_view_requires_static_shape",
-            DiagnosticId::TensorSliceViewRequiresStaticShape,
-            "E1846",
-        ),
-        (
-            "tensor_slice_view_target_unsupported",
-            DiagnosticId::TensorSliceViewTargetUnsupported,
-            "E1847",
-        ),
-    ] {
-        let err = SemanticError::structured(SemanticErrorKind::OperandTypesInvalid, Span { start: 0, end: 1 })
-            .with_arg("issue", issue)
-            .with_arg("detail", "shape");
-        let diagnostic = from_semantic_error("test.fab", "x", &err);
-        assert_eq!(diagnostic.diagnostic_id(), Some(id));
-        assert_eq!(diagnostic.code, Some(code));
-        assert_eq!(diagnostic.issue(), None);
-        assert_eq!(diagnostic.args, vec![DiagnosticArg::new("detail", "shape")]);
-        assert_eq!(diagnostic.semantic_kind(), Some(SemanticErrorKind::OperandTypesInvalid));
-    }
-    for (kind, issue) in [
-        (SemanticErrorKind::OperandTypesInvalid, "unknown_issue"),
-        (SemanticErrorKind::TypeMismatch, "tensor_slice_view_requires_static_shape"),
-    ] {
-        let err = SemanticError::structured(kind, Span { start: 0, end: 1 }).with_arg("issue", issue);
-        let diagnostic = from_semantic_error("test.fab", "x", &err);
-        assert_eq!(diagnostic.diagnostic_id(), None);
-        assert_eq!(diagnostic.issue(), Some(issue));
-    }
-    let err = SemanticError::from_id(
-        DiagnosticId::TypeMismatch,
-        SemanticErrorKind::OperandTypesInvalid,
-        Span { start: 0, end: 1 },
-    )
-    .with_arg("issue", "tensor_slice_view_target_unsupported");
-    assert_eq!(
-        from_semantic_error("test.fab", "x", &err).diagnostic_id(),
-        Some(DiagnosticId::TypeMismatch)
-    );
-}
-
 /// F-016: typed `SemanticErrorKind` survives convert; not lost at conversion.
 #[test]
 fn semantic_error_conversion_preserves_typed_kind_round_trip() {

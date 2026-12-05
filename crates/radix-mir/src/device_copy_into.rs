@@ -8,9 +8,8 @@
 //! `radix-mir-lower` calls this during device-form lowering, before helper composition and final
 //! validation. The caller must select device bodies and establish tensor type/size compatibility;
 //! this module has no role context or type arena and performs no runtime shape checks. It accepts
-//! only an unprojected local destination with a known parameter or local type. A terminal projected
-//! class-field copy must remain a storage write: the device ABI binds that field and KIR emits
-//! a per-element store. Other forms remain unchanged for later validation or rejection.
+//! only an unprojected local destination with a known parameter or local type. Other forms remain
+//! unchanged for later validation or the shared device gate to reject.
 //!
 //! Replacements preserve statement positions and source spans, and clone the already lowered
 //! source operand without re-evaluating its producer. Fresh value IDs start above the function's
@@ -21,11 +20,9 @@
 
 use crate::local_ty::local_ty;
 use crate::{
-    MirCollectionOp, MirFunction, MirIntrinsic, MirLocalId, MirOperand, MirParamMode, MirPlace,
-    MirPlaceBase, MirProjection, MirRuntimeCall, MirStatement, MirStatementKind, MirTerminatorKind,
-    MirValue, MirValueId, MirValueKind,
+    MirCollectionOp, MirFunction, MirIntrinsic, MirOperand, MirPlaceBase, MirRuntimeCall,
+    MirStatement, MirStatementKind, MirValue, MirValueId, MirValueKind,
 };
-use radix_lexer::Symbol;
 
 /// Replace eligible `TensorCopyInto(dest, src)` runtime calls with forwarding `dest = src`.
 ///
@@ -69,85 +66,6 @@ pub fn lower_device_copy_into(function: &mut MirFunction) -> usize {
         function.blocks[block_index].statements[statement_index] = assign;
     }
     count
-}
-
-/// Identify a copy-into whose receiver is a direct class field, not the entire class.
-pub fn projected_copy_operands(
-    call: &MirRuntimeCall,
-) -> Option<((MirLocalId, Symbol), &MirOperand)> {
-    if call.intrinsic != MirIntrinsic::Collection(MirCollectionOp::TensorCopyInto) {
-        return None;
-    }
-    let [MirOperand::Place(place), source] = call.args.as_slice() else {
-        return None;
-    };
-    let (MirPlaceBase::Local(local), [MirProjection::Field(field)]) =
-        (&place.base, place.projections.as_slice())
-    else {
-        return None;
-    };
-    Some(((*local, *field), source))
-}
-
-/// The terminal storage write of a straight-line pointwise device body. Earlier statements
-/// may only compute into private slots: other writes, views, and collective recipes cannot be
-/// fused into this copy. MIR validation establishes the copy's source/destination type agreement;
-/// device classification separately checks the field's declared mutability and resource layout.
-pub fn pointwise_class_copy(function: &MirFunction) -> Option<(MirLocalId, Symbol)> {
-    let [block] = function.blocks.as_slice() else {
-        return None;
-    };
-    if !matches!(block.terminator.kind, MirTerminatorKind::Return(None)) {
-        return None;
-    }
-    let (copy, prefix) = block.statements.split_last()?;
-    let MirStatementKind::RuntimeCall {
-        destination: None,
-        call,
-    } = &copy.kind
-    else {
-        return None;
-    };
-    let (key, _) = projected_copy_operands(call)?;
-    if !function
-        .params
-        .iter()
-        .any(|param| param.local == key.0 && param.mode == MirParamMode::MutRef)
-        || function.params.iter().any(|param| {
-            matches!(param.mode, MirParamMode::Lane | MirParamMode::LaneInherited)
-                || (param.mode == MirParamMode::MutRef && param.local != key.0)
-        })
-    {
-        return None;
-    }
-    let private_slot = |place: &MirPlace| {
-        place.projections.is_empty()
-            && !matches!(place.base, MirPlaceBase::Local(local) if function.params.iter().any(|param| param.local == local))
-    };
-    prefix
-        .iter()
-        .all(|statement| match &statement.kind {
-            MirStatementKind::Assign { place, .. } => private_slot(place),
-            MirStatementKind::RuntimeCall {
-                destination: Some(place),
-                call,
-            } => {
-                private_slot(place)
-                    && match call.intrinsic {
-                        MirIntrinsic::Collection(op) => {
-                            crate::collection_recipe_ops::is_elementwise_collection_op(op)
-                                && !matches!(
-                                    op,
-                                    MirCollectionOp::TensorExpand | MirCollectionOp::TensorShift
-                                )
-                        }
-                        MirIntrinsic::TensorLift(_) => true,
-                        _ => false,
-                    }
-            }
-            _ => false,
-        })
-        .then_some(key)
 }
 
 /// Build a replacement without mutating the function; `None` leaves the original call intact.

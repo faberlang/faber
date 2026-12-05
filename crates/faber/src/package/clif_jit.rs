@@ -175,7 +175,7 @@ fn exit_with_cli_help_if_requested(
 /// `input` paths are accepted; package routing normalizes them before compilation.
 /// `device_mode` is forwarded to compiler configuration, not proof that the JIT
 /// supports every requested device operation; unsupported shapes still decline.
-/// `analysis` is the caller's Cranelift-targeted configuration for the kernel-package
+/// `analysis` is the caller's interpreter-shaped configuration for the kernel-package
 /// device route, or `None` when that configuration failed (the generic compile then
 /// reports the failure); builds without the device runtime ignore it.
 ///

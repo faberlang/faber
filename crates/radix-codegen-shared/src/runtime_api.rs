@@ -167,8 +167,6 @@ const fn exact_row_for(
 
 /// `exact.add`: Exact integer intermediate addition entry, not a destination-width store.
 pub const EXACT_ADD: RuntimeItem = exact_row_for("add", RuntimeKind::Fn, EXACT_RUST_GO_TS);
-/// Checked `i128` addition for proven wide intermediates.
-pub const EXACT_ADD_WIDE: RuntimeItem = exact_row("add_wide", RuntimeKind::Fn);
 /// `exact.approx_int`: Integer approximation entry for exact intermediates.
 pub const EXACT_APPROX_INT: RuntimeItem = exact_row("approx_int", RuntimeKind::Fn);
 /// `exact.approx_f32`: Single-precision approximation entry for exact intermediates.
@@ -184,10 +182,6 @@ pub const EXACT_CMP_FLOAT_INT: RuntimeItem =
 pub const EXACT_CMP_SCALED_FLOAT: RuntimeItem = exact_row("cmp_scaled_float", RuntimeKind::Fn);
 /// `exact.div`: Exact integer intermediate division entry, not a destination-width store.
 pub const EXACT_DIV: RuntimeItem = exact_row_for("div", RuntimeKind::Fn, EXACT_RUST_GO_TS);
-/// Floor remainder for proven i128 intermediates without an overflowing product.
-pub const EXACT_REM_WIDE: RuntimeItem = exact_row("rem_wide", RuntimeKind::Fn);
-/// Left shift for proven i128 intermediates.
-pub const EXACT_SHL_WIDE: RuntimeItem = exact_row("shl_wide", RuntimeKind::Fn);
 /// `exact.floor_div_native`: native-width floor division over a proven `/`
 /// carrier; `None` only for signed `MIN / -1`, whose exact quotient falls
 /// back to [`EXACT_DIV`]. Rust-only: the other targets keep the exact carrier.
@@ -211,10 +205,6 @@ pub const EXACT_FIT: RuntimeItem = exact_row("fit", RuntimeKind::Fn);
 pub const EXACT_INT: RuntimeItem = exact_row("int", RuntimeKind::Fn);
 /// `exact.mul`: Exact integer intermediate multiplication entry, not a destination-width store.
 pub const EXACT_MUL: RuntimeItem = exact_row_for("mul", RuntimeKind::Fn, EXACT_RUST_GO_TS);
-/// Go floor remainder of a proven signed i64 product.
-pub const EXACT_MUL_REM: RuntimeItem = exact_row_for("mul_rem", RuntimeKind::Fn, EXACT_GO);
-/// Checked `i128` multiplication for proven wide intermediates.
-pub const EXACT_MUL_WIDE: RuntimeItem = exact_row("mul_wide", RuntimeKind::Fn);
 /// `exact.pow`: Exact integer intermediate exponentiation entry, not a destination-width store.
 pub const EXACT_POW: RuntimeItem = exact_row_for("pow", RuntimeKind::Fn, EXACT_RUST_GO_TS);
 /// `exact.rem`: Exact integer intermediate remainder entry, not a destination-width store.
@@ -231,8 +221,6 @@ pub const EXACT_STORE: RuntimeItem = exact_row_for("store", RuntimeKind::StoreFn
 pub const EXACT_STORE_INFERRED: RuntimeItem = exact_row("store_inferred", RuntimeKind::StoreFn);
 /// `exact.sub`: Exact integer intermediate subtraction entry, not a destination-width store.
 pub const EXACT_SUB: RuntimeItem = exact_row_for("sub", RuntimeKind::Fn, EXACT_RUST_GO_TS);
-/// Checked `i128` subtraction for proven wide intermediates.
-pub const EXACT_SUB_WIDE: RuntimeItem = exact_row("sub_wide", RuntimeKind::Fn);
 
 /// `exact.X`: Go exact-intermediate carrier type, spelled `rt.ExactX`.
 pub const EXACT_X: RuntimeItem = exact_row_for("X", RuntimeKind::Type, EXACT_GO);
@@ -523,8 +511,6 @@ pub const INF_TO_BYTES: RuntimeItem = inf_row("to_bytes", RuntimeKind::Fn, INF_G
 /// `inf.pack`: Packing entry in the unbounded-integer family; argument layout is outside this
 /// schema.
 pub const INF_PACK: RuntimeItem = inf_row("pack", RuntimeKind::Fn, INF_RUST_GO_TS);
-/// `inf.check_width`: Check a big integer against a fixed-width exact carrier.
-pub const INF_CHECK_WIDTH: RuntimeItem = inf_row("check_width", RuntimeKind::Fn, INF_GO);
 /// `inf.fits_i`: Signed-width fit query from an unbounded integer.
 pub const INF_FITS_I: RuntimeItem = inf_row("fits_i", RuntimeKind::Fn, INF_GO);
 /// `inf.fits_u`: Unsigned-width fit query from an unbounded integer.
@@ -1550,7 +1536,6 @@ pub const TABLE: &[RuntimeItem] = &[
     DISPLAY_VALUE,
     DISPLAY_VERUM,
     EXACT_ADD,
-    EXACT_ADD_WIDE,
     EXACT_APPROX_INT,
     EXACT_APPROX_F32,
     EXACT_APPROX_F64,
@@ -1558,8 +1543,6 @@ pub const TABLE: &[RuntimeItem] = &[
     EXACT_CMP_FLOAT_INT,
     EXACT_CMP_SCALED_FLOAT,
     EXACT_DIV,
-    EXACT_REM_WIDE,
-    EXACT_SHL_WIDE,
     EXACT_DIV_M,
     EXACT_DIV_WORD,
     EXACT_FLOOR_DIV_NATIVE,
@@ -1568,8 +1551,6 @@ pub const TABLE: &[RuntimeItem] = &[
     EXACT_FIT,
     EXACT_INT,
     EXACT_MUL,
-    EXACT_MUL_REM,
-    EXACT_MUL_WIDE,
     EXACT_POW,
     EXACT_REM,
     EXACT_REM_WORD,
@@ -1608,7 +1589,6 @@ pub const TABLE: &[RuntimeItem] = &[
     EXACT_CLAMP_U,
     EXACT_STORE_INFERRED,
     EXACT_SUB,
-    EXACT_SUB_WIDE,
     EXACT_CHK,
     FLOAT_POWER,
     FLOAT_ATAN2,
@@ -1661,7 +1641,6 @@ pub const TABLE: &[RuntimeItem] = &[
     INF_FROM_BYTES,
     INF_TO_BYTES,
     INF_PACK,
-    INF_CHECK_WIDTH,
     INF_FITS_I,
     INF_FITS_U,
     INF_STORE_I,

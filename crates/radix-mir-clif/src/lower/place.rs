@@ -37,9 +37,6 @@ impl FunctionLower<'_, '_> {
         } else {
             self.read_projected(&container)?
         };
-        if handle_rep == Rep::ByteRef {
-            return Err(Decline::new("write through immutable byte-list carrier"));
-        }
         let value = if rep == Rep::Float {
             self.round_float_cell(value, cell_ty)?
         } else {
@@ -110,7 +107,7 @@ impl FunctionLower<'_, '_> {
                 let (index_val, index_rep) = self.scalar(last_index)?;
                 let index = self.integer_index_for_operand(last_index, index_val, index_rep)?;
                 let coordinates = self.tensor_coordinates(handle, container_ty, index)?;
-                let bits = self.element_bits(value, rep)?;
+                let bits = self.element_bits(value, rep);
                 self.call_runtime(&abi::device::TENSOR_SET, &[handle, coordinates, tag, bits])?;
             }
             MirProjection::Index(last_index) | MirProjection::ProvenIndex(last_index) => {
@@ -120,7 +117,7 @@ impl FunctionLower<'_, '_> {
                 let (index_val, index_rep) = self.scalar(last_index)?;
                 let index = self.integer_index_for_operand(last_index, index_val, index_rep)?;
                 if let Some(cell_abi) = self.direct_list_cell(last, handle_rep, container_ty) {
-                    let bits = self.element_bits(value, rep)?;
+                    let bits = self.element_bits(value, rep);
                     let cell = self
                         .call_runtime(cell_abi, &[handle, index])?
                         .ok_or_else(|| Decline::new("typed list cell result"))?;

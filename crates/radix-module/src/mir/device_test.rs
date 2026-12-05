@@ -694,7 +694,7 @@ fn gpu_control_device_safe_rejects_kernel_i64_scalars_nested_branch_cfg() {
 functio fill(tf32[4] input, varia tf32[4] output, u32 id) → vacuum {
     varia u32 count ← 0
     varia u32 side ← 0
-    itera ante 2 dum count ≺ 2 {
+    itera ante 2 donec count ≽ 2 {
         si count ≻ 0 {
             side ↑
             count ↑
@@ -733,7 +733,7 @@ fn gpu_control_device_safe_rejects_kernel_i64_scalars_nested_control_cfg() {
 functio fill(tf32[4] input, varia tf32[4] output, u32 id) → vacuum {
     varia u32 count ← 0
     varia u32 side ← 0
-    itera ante 3 dum count ≺ 3 {
+    itera ante 3 donec count ≽ 3 {
         si count ≻ 0 {
             si count ≻ 1 {
                 rumpe

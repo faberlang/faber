@@ -1,6 +1,4 @@
-use super::{
-    MirConstant, MirOperand, positive_divisor, positive_power_of_two_shift, unsigned_division_magic,
-};
+use super::{MirConstant, MirOperand, positive_power_of_two_shift};
 
 /// Runtime map codes preserve the checked semantics of the supported tensor unary operations.
 #[test]
@@ -255,85 +253,4 @@ fn default_tolerance_approximate_equality_joins_inf_operands_exactly() {
         vec![(inf_handle, int_handle), (int_handle, inf_handle)],
         "both operand orders take the exact APPROX_INF route with their handles in order"
     );
-}
-
-/// Mirror the emitted positive-constant reduction in plain Rust so the magic
-/// multiplier and the floor correction are checked at every boundary dividend.
-fn reduced_floor(dividend: i64, divisor: i64, remainder: bool) -> i64 {
-    if divisor.count_ones() == 1 {
-        let shift = divisor.trailing_zeros();
-        return if remainder {
-            dividend & (divisor - 1)
-        } else {
-            dividend >> shift
-        };
-    }
-    let negative = dividend < 0;
-    let magnitude = if negative {
-        dividend.wrapping_neg() as u64
-    } else {
-        dividend as u64
-    };
-    let (magic, shift, add) = unsigned_division_magic(divisor);
-    let high = ((u128::from(magic) * u128::from(magnitude)) >> 64) as u64;
-    let quotient = if add {
-        magnitude.wrapping_add(high) >> shift
-    } else {
-        high >> shift
-    };
-    let rest = magnitude - quotient * divisor as u64;
-    if remainder {
-        if negative && rest != 0 {
-            (divisor as u64 - rest) as i64
-        } else {
-            rest as i64
-        }
-    } else if negative {
-        (quotient + u64::from(rest != 0)).wrapping_neg() as i64
-    } else {
-        quotient as i64
-    }
-}
-
-#[test]
-fn positive_divisor_accepts_only_positive_integer_constants() {
-    for divisor in [1, 2, 7, 100003, i64::MAX] {
-        let operand = MirOperand::Constant(MirConstant::Int(divisor));
-        assert_eq!(positive_divisor(&operand), Some(divisor));
-    }
-    for divisor in [i64::MIN, -7, 0] {
-        let operand = MirOperand::Constant(MirConstant::Int(divisor));
-        assert_eq!(positive_divisor(&operand), None);
-    }
-    let variable = MirOperand::Temp(radix_mir::MirTempId(0));
-    assert_eq!(positive_divisor(&variable), None);
-}
-
-#[test]
-fn positive_constant_floor_division_matches_euclidean_reference_at_boundaries() {
-    for divisor in [1, 2, 3, 4, 6, 7, 8, 9, 100003, i64::MAX] {
-        let dividends = [
-            i64::MIN,
-            -divisor - 1,
-            -divisor,
-            -1,
-            0,
-            1,
-            divisor - 1,
-            divisor,
-            i64::MAX,
-        ];
-        for dividend in dividends {
-            assert_eq!(
-                reduced_floor(dividend, divisor, false),
-                dividend.div_euclid(divisor),
-                "quotient {dividend} / {divisor}"
-            );
-            assert_eq!(
-                reduced_floor(dividend, divisor, true),
-                dividend.rem_euclid(divisor),
-                "remainder {dividend} % {divisor}"
-            );
-        }
-    }
 }

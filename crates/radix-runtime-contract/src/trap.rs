@@ -380,13 +380,13 @@ pub mod text {
     pub const SERMO_MATERIALIZATION_FAILED: &str = "channel materialization failed";
 
     /// An ascii pack width is too large for the packed cell.
-    pub const ASCII_PACK_WIDTH_OVERFLOW: &str = "ascii packing exceeds the available width";
+    pub const ASCII_PACK_WIDTH_OVERFLOW: &str = "ascii_pack_width_overflow";
 
     /// An ascii pack source is negative; the digits of a negative value are not packed.
-    pub const ASCII_PACK_NEGATIVE_SOURCE: &str = "ascii packing cannot use a negative source";
+    pub const ASCII_PACK_NEGATIVE_SOURCE: &str = "ascii_pack_negative_source";
 
     /// A value kind `format_value` cannot render was passed to a format specification.
-    pub const FORMAT_VALUE_OPERAND: &str = "value cannot be formatted with ¶";
+    pub const FORMAT_VALUE_OPERAND: &str = "format_value operand not admitted by ¶";
 
     /// A decimal value cannot be stored in the 64-bit `d64` carrier.
     pub const D64_DOES_NOT_FIT: &str = " does not fit in `d64`";
@@ -428,7 +428,7 @@ pub mod text {
     pub const REPLACE_EACH_COUNT_MISMATCH: &str = "replace-each count mismatch";
 
     /// A keyed sort received parallel lists of different lengths.
-    pub const SORT_BY_KEYS_LENGTH_MISMATCH: &str = "sort by keys length mismatch";
+    pub const SORT_BY_KEYS_LENGTH_MISMATCH: &str = "sort_by_keys length mismatch";
 
     /// An `argmax`/`argmin` receiver holds an element kind the operation cannot order.
     pub const ARGMAX_TYPE_MISMATCH: &str = "argmax/argmin receiver type mismatch";

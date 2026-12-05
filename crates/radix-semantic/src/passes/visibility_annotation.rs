@@ -263,18 +263,6 @@ pub fn hir_member_visibility(
         .map_or(MemberVisibility::Public, member_visibility_for_tier)
 }
 
-/// Return the first explicit public or package-internal marker on an HIR item.
-#[must_use]
-pub fn hir_item_export_tier(
-    annotations: &[radix_hir::HirAnnotation],
-    interner: &Interner,
-) -> Option<VisibilityTier> {
-    annotations.iter().find_map(|annotation| {
-        let tier = tier_for_name(interner.resolve(annotation.family))?;
-        (tier != VisibilityTier::Private).then_some(tier)
-    })
-}
-
 /// Canonical annotation spelling of a member visibility, for diagnostic arguments.
 ///
 /// Returns a canonical label including `@ `; this does not render a localized message.

@@ -453,22 +453,6 @@ impl AirPurityChecker<'_> {
                     self.check_block(&step.body);
                 }
             }
-            HirExpressionKind::MapFields {
-                source,
-                authored_body,
-                steps,
-                ..
-            } => {
-                // A field map is a per-field pure term construction, but it has
-                // no MIR lowering yet: keep the same fail-closed stance until
-                // the lowering lands, while nested effects still walk.
-                self.reject(expr.span, DiagnosticId::UnapprovedEffect);
-                self.check_expr(source);
-                self.check_block(authored_body);
-                for step in steps {
-                    self.check_block(&step.body);
-                }
-            }
             HirExpressionKind::ForRange { ranges, body, .. } => {
                 // Same AIR fail-closed stance as the other itera loops: the
                 // product is rejected as a loop effect while its ranges and
@@ -544,27 +528,6 @@ impl AirPurityChecker<'_> {
                 self.check_expr(source);
                 if let Some(body) = body {
                     self.check_block(body);
-                }
-            }
-            HirExpressionKind::ShapedConversion(conversion) => {
-                self.reject(
-                    conversion.operator_span,
-                    DiagnosticId::ShapedConversionExecutionUnsupported,
-                );
-                self.check_expr(&conversion.source);
-                if let Some(recovery) = &conversion.recovery {
-                    self.check_expr(recovery);
-                }
-            }
-            HirExpressionKind::ShapedConversionAssign(assignment) => {
-                self.reject(
-                    assignment.operator_span,
-                    DiagnosticId::ShapedConversionExecutionUnsupported,
-                );
-                self.check_expr(&assignment.target);
-                self.check_expr(&assignment.source);
-                if let Some(recovery) = &assignment.recovery {
-                    self.check_expr(recovery);
                 }
             }
             HirExpressionKind::ShapedCompare(compare) => {

@@ -1451,29 +1451,8 @@ pub fn subchain_signature_for_emission_with_source(
     outputs: &[MirLocalId],
     source: Option<&MirFunction>,
 ) -> Result<MirKernelSignature, PlanMappingError> {
-    recipe_subchain_signature(function, contract, validation, outputs, source, None)
-}
-
-pub(crate) fn recipe_subchain_signature(
-    function: &MirFunction,
-    contract: &CollectionOpContract,
-    validation: &MirValidationContext<'_>,
-    outputs: &[MirLocalId],
-    source: Option<&MirFunction>,
-    right_view: Option<&crate::kernel_plan::MatMulRightView>,
-) -> Result<MirKernelSignature, PlanMappingError> {
     let mut signature = contract_shape_signature(function, contract, validation)?;
-    let operands = recipe_operand_locals_with_right_source(function, right_view.map(|v| v.source))?;
-    if let Some(view) = right_view {
-        let right = signature.extra_inputs.first_mut().ok_or_else(|| {
-            PlanMappingError::mapping("a strided right operand without a storage binding")
-        })?;
-        right.element_count = view.backing_count().ok_or_else(|| {
-            PlanMappingError::mapping(
-                "a strided right operand with an unrepresentable backing size",
-            )
-        })?;
-    }
+    let operands = recipe_operand_locals(function)?;
     for (binding, local) in operands.iter().copied().enumerate() {
         if binding == 0 {
             signature.input.source_local = Some(local);
@@ -2431,13 +2410,6 @@ pub(crate) fn recipe_result_is_param(function: &MirFunction, param: MirLocalId) 
 /// return `PlanMappingError`, as does an absent recipe. Place projections are not rejected.
 /// An empty retained prefix returns an empty vector; callers needing an operand must check it.
 fn recipe_operand_locals(function: &MirFunction) -> Result<Vec<MirLocalId>, PlanMappingError> {
-    recipe_operand_locals_with_right_source(function, None)
-}
-
-fn recipe_operand_locals_with_right_source(
-    function: &MirFunction,
-    right_source: Option<MirLocalId>,
-) -> Result<Vec<MirLocalId>, PlanMappingError> {
     // Bind the contract recipe's operands, not the first collection statement.
     // Decomposition folds a leading elementwise op into the adjacent recipe
     // subchain; those prefix operands are data-flow inputs, not the recipe.
@@ -2482,13 +2454,7 @@ fn recipe_operand_locals_with_right_source(
         .get(..operand_end)
         .unwrap_or_default()
         .iter()
-        .enumerate()
-        .map(|(index, arg)| {
-            if index == 1
-                && let Some(source) = right_source
-            {
-                return Ok(source);
-            }
+        .map(|arg| {
             if let Some(resident) = residents
                 .iter()
                 .find(|resident| resident.is_view_operand(arg))

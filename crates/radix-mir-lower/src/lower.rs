@@ -77,7 +77,6 @@ mod callable;
 mod carriers;
 mod checked_runtime;
 mod collection_higher_order;
-mod list_mutation;
 
 mod aggregate_eq;
 mod context;
@@ -146,8 +145,7 @@ use state::{
 pub use tensor_edge::{
     MirAxisPermutationTemplate, MirSortDirectionTemplate, MirTensorEdgeAppliedArg, MirTensorEdgePolicyMetadata,
     MirTensorEdgePolicyProvider, MirTensorEdgePolicySelector, MirTensorEdgeShapeIdentity, MirTensorEdgeTypeIdentity,
-    MirTensorLimesTemplate, MirTensorPolicyDestination, MirTensorPolicyHelperTemplate, MirTensorPolicyOp,
-    MirTensorPolicyTemplate,
+    MirTensorLimesTemplate, MirTensorPolicyHelperTemplate, MirTensorPolicyOp, MirTensorPolicyTemplate,
 };
 use tensor_edge::{portable_tensor_edge_policy_providers, portable_tensor_edge_type_identity};
 
@@ -682,8 +680,6 @@ pub fn lower_analyzed_unit(
         ponde_invalid_index: interner.intern(radix_runtime_contract::tensor::ERR_PONDE_INVALID_INDEX),
         accipe_invalid_index: interner.intern(radix_runtime_contract::tensor::ERR_ACCIPE_INVALID_INDEX),
         at_out_of_range: interner.intern("at: index out of range or key missing"),
-        insert_out_of_range: interner.intern("insert: index out of range"),
-        swap_out_of_range: interner.intern("swap: index out of range"),
         slice_out_of_range: interner.intern("slice_out_of_range § § §"),
         take_out_of_range: interner.intern("take_out_of_range § §"),
         take_last_out_of_range: interner.intern("take_last_out_of_range § §"),
@@ -1596,11 +1592,6 @@ fn ensure_itera_coordinate_array_types(hir: &radix_hir::HirModule, types: &mut T
                 HirExpressionKind::For { iter, .. } => {
                     self.collect_shaped_element(iter);
                 }
-                HirExpressionKind::ForLockstep { sources, .. } => {
-                    for source in sources {
-                        self.collect_shaped_element(source);
-                    }
-                }
                 HirExpressionKind::Reduction { source, .. } | HirExpressionKind::Scan { source, .. } => {
                     self.collect_shaped_element(source);
                     self.collect_shaped_element(expr);
@@ -1831,8 +1822,6 @@ struct DiagnosticSymbols {
     accipe_invalid_index: Symbol,
     /// The `at` read's (la `apud`) out-of-range index / missing key text.
     at_out_of_range: Symbol,
-    insert_out_of_range: Symbol,
-    swap_out_of_range: Symbol,
     /// The list `slice` window's (la `sectio`) fault payload template: the fault kind plus start,
     /// end and list length as data.
     slice_out_of_range: Symbol,
@@ -1872,8 +1861,6 @@ impl DiagnosticSymbols {
             ponde_invalid_index: Symbol(0),
             accipe_invalid_index: Symbol(0),
             at_out_of_range: Symbol(0),
-            insert_out_of_range: Symbol(0),
-            swap_out_of_range: Symbol(0),
             slice_out_of_range: Symbol(0),
             take_out_of_range: Symbol(0),
             take_last_out_of_range: Symbol(0),
@@ -1952,7 +1939,7 @@ struct PendingSortDirection {
 #[derive(Debug, Clone, Copy)]
 struct PendingTensorPolicy {
     function: MirFunctionId,
-    destination: MirTensorPolicyDestination,
+    destination: MirTempId,
     policy_param: Symbol,
     op: MirTensorPolicyOp,
     span: Span,
@@ -2095,7 +2082,6 @@ impl<'a> MirLowerer<'a> {
         let body_tables = Arc::new(BodyDeclarationTables {
             structs: struct_fields,
             struct_field_types,
-            nullable_struct_fields: context_maps.validation.nullable_struct_fields.clone(),
             function_params,
             imported_function_params: Arc::clone(&self.options.imported_function_params),
         });
@@ -3204,7 +3190,6 @@ pub struct LocalBinding {
 ///
 /// A missing terminator means unfinished construction; extraction supplies `Unreachable`. Only
 /// validation of the completed program establishes well-formedness.
-#[derive(Clone)]
 pub struct OpenBlock {
     id: MirBlockId,
     /// Ordered effects and assignments; append only while the block is open. Direct mutation
@@ -3417,8 +3402,6 @@ pub(in crate::lower) struct BodyDeclarationTables<'a> {
     /// only here. Aggregate materialization falls back to this map for zero-init of imported
     /// struct-typed values.
     pub(in crate::lower) struct_field_types: FxHashMap<DefId, FxHashMap<radix_lexer::Symbol, MirType>>,
-    /// Sponte fields use nullable storage despite their plain declared field type.
-    pub(in crate::lower) nullable_struct_fields: FxHashMap<DefId, FxHashSet<Symbol>>,
     pub(in crate::lower) function_params: FxHashMap<DefId, Vec<context::CallableParamMeta<'a>>>,
     pub(in crate::lower) imported_function_params: Arc<FxHashMap<DefId, Vec<ImportedCallableParam>>>,
 }
@@ -3604,7 +3587,6 @@ impl HirVisitor for TopLevelConstCollector<'_> {
 /// One record tensor element an assignment target reaches through: the receiver and coordinate list
 /// it was read with, and the decoded copy the target's field store mutates (see
 /// `ControlScopeState::writebacks`).
-#[derive(Clone)]
 pub(crate) struct ElementWriteback {
     receiver: MirOperand,
     index: MirOperand,
@@ -3663,22 +3645,6 @@ pub(super) struct CallWitnessSubstitution {
 /// not overflow. Type/index IDs and symbols must be in bounds; arena access can panic on malformed
 /// input.
 ///
-/// Authoritative record of the last authored outward exit (`redde`/`iace` transfer, abort,
-/// escape edge) sealed on this builder: the high-water fingerprint of every append-only
-/// construction surface at the moment the terminator was sealed. A staged reduction frame
-/// publishes a silent failure only when its current state still equals this mark, so the
-/// exit — not a later silent failure — explains the missing value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::lower) struct DivergenceMark {
-    temps: usize,
-    blocks: usize,
-    statements: usize,
-    locals: usize,
-    pending_limes: usize,
-    pending_sort_directions: usize,
-    pending_tensor_policies: usize,
-}
-
 /// Expression lowering uses `None` both for failure and intentional divergence. A returned operand
 /// likewise does not prove the frontier is open. The whole-module coordinator, rather than this
 /// construction API, owns final diagnostic rejection and the validation token.
@@ -3707,10 +3673,6 @@ pub struct FunctionBuilder<'a> {
     closures: ClosureLoweringState,
     synthetics: SyntheticBodyOutput,
     aux: LoweringAuxState,
-    /// Divergence evidence recorded by `terminate_current` at the last authored outward exit.
-    /// A reduction staging transaction clears its staged copy at entry so only exits emitted
-    /// while staging count, and publishes only when the frame is still frozen at the mark.
-    divergence_mark: Option<DivergenceMark>,
 }
 
 impl<'a> FunctionBuilder<'a> {
@@ -3749,7 +3711,6 @@ impl<'a> FunctionBuilder<'a> {
             closures: ClosureLoweringState::default(),
             synthetics: SyntheticBodyOutput::default(),
             aux: LoweringAuxState::default(),
-            divergence_mark: None,
         }
     }
 
@@ -4085,15 +4046,11 @@ fn unsupported_expr_kind_name(kind: &HirExpressionKind) -> &'static str {
         HirExpressionKind::ForFields { .. } => {
             "field-walk itera before concrete-field MIR lowering"
         }
-        HirExpressionKind::MapFields { .. } => {
-            "field mapa before concrete-field MIR lowering"
-        }
         HirExpressionKind::Reduction { .. } => "reducta_not_lowered",
         HirExpressionKind::CarriedReduction { .. } => "carried_reduction_source_shape_not_lowered",
         HirExpressionKind::CarriedReduce { .. } => "reducta_carry_not_lowered",
         HirExpressionKind::Scan { .. } => "scan_not_lowered",
         HirExpressionKind::Sort { .. } => "sort_expression_not_lowered",
-        HirExpressionKind::ShapedConversion(_) | HirExpressionKind::ShapedConversionAssign(_) => "shaped_conversion_execution_unsupported",
         HirExpressionKind::ShapedCompare(_) => "shaped_compare_not_lowered",
         HirExpressionKind::Range { ..} => "range expressions before range MIR lowering",
         HirExpressionKind::Array(_) => "array literals before aggregate MIR lowering",
@@ -4176,40 +4133,15 @@ mod return_shape_test;
 #[path = "lower/host_lane_test.rs"]
 mod host_lane_test;
 #[cfg(test)]
-#[path = "lower/tensor_lockstep_pipeline_test.rs"]
-mod tensor_lockstep_pipeline_test;
-
-#[cfg(test)]
-#[path = "lower/range_lockstep_jit_test.rs"]
-mod range_lockstep_jit_test;
-
-#[cfg(test)]
-#[path = "lower/nested_optional_pipeline_test.rs"]
-mod nested_optional_pipeline_test;
-
-#[cfg(test)]
 #[path = "lower/range_lockstep_pipeline_test.rs"]
 mod range_lockstep_pipeline_test;
 #[cfg(test)]
-#[path = "lower/range_lockstep_preflight_test.rs"]
-mod range_lockstep_preflight_test;
-#[cfg(test)]
 #[path = "lower/wide_list_store_pipeline_test.rs"]
 mod wide_list_store_pipeline_test;
-#[cfg(test)]
-#[path = "lower/wide_shift_pipeline_test.rs"]
-mod wide_shift_pipeline_test;
-#[cfg(test)]
-#[path = "lower/wrapping_product_pipeline_test.rs"]
-mod wrapping_product_pipeline_test;
 
 #[cfg(test)]
 #[path = "lower/range_head_nest_cases_test.rs"]
 mod range_head_nest_cases_test;
-
-#[cfg(test)]
-#[path = "lower/exact_comparison_literal_test.rs"]
-mod exact_comparison_literal_test;
 
 #[cfg(test)]
 #[path = "lower/failable_copy_test.rs"]
@@ -4218,10 +4150,6 @@ mod failable_copy_test;
 #[cfg(test)]
 #[path = "lower/list_tensor_distinct_shapes_test.rs"]
 mod list_tensor_distinct_shapes_test;
-
-#[cfg(test)]
-#[path = "lower/list_selection_pipeline_test.rs"]
-mod list_selection_pipeline_test;
 
 #[cfg(test)]
 #[path = "lower/optional_test.rs"]
@@ -4241,11 +4169,3 @@ mod record_policy_pipeline_test;
 #[cfg(test)]
 #[path = "lower/assoc_size_test.rs"]
 mod assoc_size_test;
-
-#[cfg(test)]
-#[path = "lower/ref_view_return_pipeline_test.rs"]
-mod ref_view_return_pipeline_test;
-
-#[cfg(test)]
-#[path = "lower/optional_tensor_shape_pipeline_test.rs"]
-mod optional_tensor_shape_pipeline_test;

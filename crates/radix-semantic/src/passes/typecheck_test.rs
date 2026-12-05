@@ -1085,10 +1085,7 @@ fn variant_call_reports_missing_field_metadata() {
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
     let variant_def = DefId(1);
-    checker
-        .variants
-        .variant_parent
-        .insert(variant_def, DefId(0));
+    checker.variant_parent.insert(variant_def, DefId(0));
 
     let mut callee = HirExpression {
         id: radix_hir::HirId(0),

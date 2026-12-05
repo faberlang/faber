@@ -118,7 +118,7 @@ pub enum RuntimeExtentId {
 /// (`tensor<T, []>`). [`IndexExpr::Unspecified`] is an internal bridge for
 /// omitted `tensor<T>` shapes, not a known rank-zero shape. Arithmetic may be symbolic;
 /// direct construction does not enforce positive divisors or valid natural results.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum IndexExpr {
     /// Compile-time natural literal, including `0`.
     Literal(u64),

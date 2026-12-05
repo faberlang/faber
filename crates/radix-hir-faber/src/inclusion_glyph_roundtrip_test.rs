@@ -301,20 +301,3 @@ incipit {
     assert!(emitted.contains("alia ← n"), "{emitted}");
     assert_eq!(roundtrip(&emitted, false), emitted);
 }
-
-#[test]
-fn construction_field_equals_without_implicit_store_stays_equals() {
-    let source = r"genus Arca {
-    sit numerus a
-    sit numerus b
-}
-incipit {
-    sit numerus n ← 2
-    sit Arca v ← Arca { a = n, b ← n }
-}
-";
-    let emitted = roundtrip(source, false);
-    assert!(emitted.contains("a = n"), "{emitted}");
-    assert!(emitted.contains("b ← n"), "{emitted}");
-    assert_eq!(roundtrip(&emitted, false), emitted);
-}

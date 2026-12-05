@@ -377,8 +377,7 @@ impl TypeChecker<'_> {
         let Some(contract) = self.types.closing_contract else {
             return false;
         };
-        self.contracts
-            .implemented_contracts
+        self.implemented_contracts
             .get(&def)
             .is_some_and(|declared| declared.iter().any(|c| c.contract == contract))
     }
@@ -437,7 +436,7 @@ impl TypeChecker<'_> {
         seen: &mut FxHashSet<DefId>,
         depth: usize,
     ) -> bool {
-        self.nominals.structs.get(&def).is_some_and(|info| {
+        self.structs.get(&def).is_some_and(|info| {
             info.fields
                 .values()
                 .filter(|field| field.modifier != Some(radix_syntax::FieldModifier::Const))

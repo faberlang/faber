@@ -16,10 +16,7 @@ fn abs(f64 value) → f64 {
 main {
     let f64 value ← -2.0
     print value.abs()
-    let int integer ← -3
-    print integer.abs()
 }
 
 +++ text stdout
 2.0
-3

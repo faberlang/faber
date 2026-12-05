@@ -136,7 +136,6 @@ fn direct_gemv_and_neighbouring_products_select_their_builders() {
         batch: 1,
         right_batch: 1,
         right_transposed: false,
-        right_view: None,
     };
     assert_eq!(
         recipe_of_plan(&CollectionKernelPlan::TiledMatMul(mm.clone())),
@@ -198,7 +197,6 @@ fn gemv_names_the_forms_it_refuses_and_routes_them_to_product() {
         batch: 1,
         right_batch: 1,
         right_transposed: false,
-        right_view: None,
     };
     for (dims, form) in [
         (

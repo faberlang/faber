@@ -341,7 +341,6 @@ fn shaped_conversion_carriers_preserve_operands_and_tails() {
         })
     };
     let conversion = HirShapedConversion {
-        operator_span: Span::default(),
         source: expr(1),
         target_element: TypeId(2),
         params: vec![Symbol(3)],
@@ -355,7 +354,6 @@ fn shaped_conversion_carriers_preserve_operands_and_tails() {
     assert_eq!(conversion.span, Span::new(1, 5));
 
     let assignment = HirShapedConversionAssign {
-        operator_span: Span::default(),
         target: expr(5),
         source: expr(6),
         params: vec![],

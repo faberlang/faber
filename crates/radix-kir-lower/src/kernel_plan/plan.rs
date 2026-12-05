@@ -125,27 +125,18 @@ pub enum CollectionKernelPlan {
     /// The generic 1D launch covers the product of the source's bound extents; the body carries a
     /// `Lane` builtin parameter. Construction requires a positive rank and a written tensor;
     /// static plan validation checks a group rank but not the written tensor. A nested reduction assigns one
-    /// workgroup to each outer coordinate.
+    /// workgroup to each outer coordinate and strides its inner extent across the workgroup.
     ///
     /// - `source_resource`: source ordinal among storage buffers in signature binding order,
     ///   not the first read buffer by convention and not the numeric binding itself.
     /// - `rank`: number of axes in that source's shape, checked against the call-site shape
     ///   during launch binding.
     /// - `nested_workgroup`: lane width of a `thread` reduce nested in the lane region's body.
-    ///   `Some` replaces the one-thread-per-element launch with one cooperative workgroup per
-    ///   outer coordinate. `group_x()` selects the outer lane position, a uniform guard excludes
-    ///   surplus workgroups, and buffer stores are guarded to thread zero. Each site emits one
-    ///   whole-source `FoldOrder::defined(width)` fold: workgroup scope on GPU, serial on CPU
-    ///   with the same defined order. Element-only terms use the source cell; pure function
-    ///   helpers can inline. Other helpers run before the fold into per-outer-coordinate scratch,
-    ///   with thread-zero scratch writes and a GPU barrier. Helpers can take captures, guarded
-    ///   row-major coordinates over runtime extents, and `source[j]`; rank-zero sources use bound
-    ///   source extents. Helper faults are reported, not refused merely because they can fault.
-    ///   Empty/coalesce behavior, ordered combine (a number beats NaN and the earlier value wins
-    ///   a tie), exact integer/count results, and current operation support are preserved. Grouped
-    ///   sites, nonempty inline MIR term bodies, no-site plans, spanned launches, read/write
-    ///   aliasing, and non-uniform cooperative control are refused; higher-rank tuple-coordinate
-    ///   arg reductions are also refused.
+    ///   `Some` replaces the one-thread-per-element launch with the nested contract: one
+    ///   workgroup per outer-coordinate element of that same source shape, whose lanes stride
+    ///   the reduction's inner extent in chunks of the width. Element-only, ungrouped sites
+    ///   lower in one cooperative stage with per-site partial arrays, a GPU barrier, and a
+    ///   defined-width fold. Grouped or termed forms and plans without a nested site are refused.
     /// - `group_outer_axes`: authored `thread group` region marker; `Some(rank)` records that
     ///   the launch is cooperative — one workgroup per outer coordinate of the full source
     ///   shape at `GRID_REDUCE_WORKGROUP`, a workgroup-uniform body and thread-0 store guards —
@@ -724,16 +715,6 @@ pub struct MatMulPlan {
     /// the call-site shape of that resource is the logical `[K, N]` reversed. Only a rank-2,
     /// unbatched product carries it; an emitter without an out-major right read must refuse it.
     pub right_transposed: bool,
-    /// Static right operand view admitted from the MIR permutation chain.
-    pub right_view: Option<MatMulRightView>,
-}
-
-/// The original dense backing and logical element layout of a strided product operand.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MatMulRightView {
-    pub source: radix_mir::MirLocalId,
-    pub backing_dims: Vec<u64>,
-    pub view: radix_mir::MirStridedView,
 }
 
 /// Extent source and body class of a [`MatMulPlan`].

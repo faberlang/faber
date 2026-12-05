@@ -156,11 +156,6 @@ pub struct PackageFile {
     pub source: String,
     /// Byte offset of `source` within [`PackageFile::raw_source`]; zero when no prefix was peeled.
     pub body_byte_offset: u32,
-    /// Whether this unit is an authored program body; synthesized test units are not.
-    pub has_program: bool,
-    /// Portable IR payload ranges and marker digests, indexed into `raw_source`.
-    /// Synthesized test-section units do not inherit the program's IR.
-    pub ir_sections: Vec<radix_module::driver::SourceIrSectionRange>,
     /// Parsed `+++` metadata, or `None` when absent; an empty metadata table can still be `Some`.
     pub frontmatter: Option<radix_module::driver::FileFrontmatter>,
     /// Reader pack selected before lexing, also reused for semantic analysis. Normal package

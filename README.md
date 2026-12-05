@@ -440,8 +440,7 @@ comparison. Every negation glyph mirrors the glyph it negates (`≡`/`≢`, `≅
 
 One front end and two intermediate representations (**Typed HIR** and **Checked
 MIR**) feed about two dozen code generators. Every target is held to the same
-oracle — the MIR runner (`faber run --device interpreter`, a source build with
-the `interpreter` feature; official release binaries omit it) — and a construct a
+oracle — the MIR runner (`faber run --device interpreter`) — and a construct a
 target cannot express yet is rejected by name (`unsupported on target <t>: <construct>`),
 never approximated.
 
@@ -454,10 +453,6 @@ never approximated.
 > [!NOTE]
 > Plain `faber run` compiles in memory with Cranelift (`clif-jit`) and refuses
 > interpreter fallback (`ENGINE001`) unless `--device interpreter` is passed.
-> That runner is a source-build feature: `--device interpreter`, `-c` and
-> `faber repl` need `--features interpreter`, which official release binaries
-> leave out. On a release binary, run snippets with `fsh -c '<statements>'` /
-> `fsh -e '<program>'` on the Cranelift JIT.
 
 <!-- target-maturity:begin -->
 How mature each target is, measured on the corpus (906 programs the suite runs, each with expected output; 306 more are meant to be refused). "Suite" counts are cases that pass in the corpus suites (`faber corpus`) out of the cases the suite applies to; the rest are pinned expected failures. A library file with no entry function has nothing to run, so it counts on a compiled target when it emits and builds, and on the runner when it checks and lowers to valid MIR. C and Haskell are measured outside the suite: each single-file program the runner executes and passes was emitted, built with the real toolchain, and its output and exit status compared with the runner's.
@@ -465,7 +460,7 @@ How mature each target is, measured on the corpus (906 programs the suite runs, 
 | Target | `-t` | Output | Evidence | Source |
 | --- | --- | --- | --- | --- |
 | **Reference** | | | | |
-| MIR runner | (`faber run --device interpreter`) | executes the program; the oracle | suite 901 / 906 (the rest are pinned expected failures); 53 of the passes are library files with no entry function, which count when they check and lower to valid MIR | source build only (`interpreter` feature); not in the official binary |
+| MIR runner | (`faber run --device interpreter`) | executes the program; the oracle | suite 901 / 906 (the rest are pinned expected failures); 53 of the passes are library files with no entry function, which count when they check and lower to valid MIR | public |
 | Faber | `faber` | canonical Faber in the source's locale (`format`, `convert`) | round-trip 872 / 876 | public |
 | FMIR / FHIR | `fmir`, `fhir` | serialized MIR and analyzed HIR artifacts | no corpus lane (exercised by the package build and run tests) | public |
 | **Application languages** | | | | |
@@ -499,9 +494,8 @@ How mature each target is, measured on the corpus (906 programs the suite runs, 
 - **C and Cranelift previews:** both are in the default `faber` build and reject
   unsupported constructs by name. `--target clif-jit` selects the in-memory
   Cranelift route with no fallback (also the default for plain `faber run`);
-  tensors, matrices and other device values require a device run
-  (`--device cpu|metal|cuda|amd`, or `--device interpreter` in a source build
-  with that feature).
+  tensors, matrices and other device values require `--device interpreter` or a
+  device flag (`--device cpu|metal|cuda|amd`).
 - **Historical targets:** Fortran, COBOL, Pascal, Odin, and BASIC cover a
   deliberate subset (scalars, text, simple collections) and reject the rest by
   name — partly as a test of the rule that targets implement Faber and never the
@@ -526,7 +520,7 @@ How mature each target is, measured on the corpus (906 programs the suite runs, 
 Prebuilt `faber` binaries for **macOS (Apple silicon)** and **Linux (x86-64)**
 are published on the
 [releases page](https://github.com/faberlang/releases/releases); this release is
-[Faber 1.31.0](https://github.com/faberlang/releases/releases/tag/faber-v1.31.0).
+[Faber 1.32.0](https://github.com/faberlang/releases/releases/tag/faber-v1.32.0).
 The installer verifies the SHA-256, installs `<prefix>/bin/faber-<version>`, and
 points a `faber` symlink at it (default prefix `~/.faber`; add `~/.faber/bin` to
 `PATH`):
@@ -546,7 +540,7 @@ brew install faberlang/tap/faber
 **Pin an exact release or custom prefix**
 ```sh
 curl -fsSL https://raw.githubusercontent.com/faberlang/faber/main/install.sh \
-  | sh -s -- --version 1.31.0 --prefix "$HOME/.local"
+  | sh -s -- --version 1.32.0 --prefix "$HOME/.local"
 ```
 
 **Check, update, or switch installed versions**
@@ -570,8 +564,8 @@ The tarball holds a single file, `bin/faber`. Download the archive and its
 Linux the platform name is `x86_64-unknown-linux-gnu`):
 
 ```sh
-shasum -a 256 -c faber-v1.31.0-aarch64-apple-darwin.tar.gz.sha256   # Linux: sha256sum -c
-tar -xzf faber-v1.31.0-aarch64-apple-darwin.tar.gz
+shasum -a 256 -c faber-v1.32.0-aarch64-apple-darwin.tar.gz.sha256   # Linux: sha256sum -c
+tar -xzf faber-v1.32.0-aarch64-apple-darwin.tar.gz
 sudo mv bin/faber /usr/local/bin/faber
 faber --version
 ```
@@ -581,10 +575,10 @@ faber --version
 <details>
 <summary>Build open-source core from this repository (Rust toolchain)</summary>
 
-Requires Rust 1.96 or later (a recent stable Rust toolchain is recommended):
+Requires a recent stable Rust toolchain:
 
 ```sh
-cargo build --release -p faber --features interpreter
+cargo build --release -p faber
 target/release/faber run program.fab
 target/release/faber check program.fab
 target/release/faber format program.fab
@@ -605,7 +599,7 @@ binary adds the remaining code generators listed under [Targets](#targets)):
 | `crates/radix-hir-c`, `runtime/c` | C11 codegen *(preview)* | Readable C11 + header-only runtime checked under UBSan/ASan |
 | `crates/radix-mir-clif`, `runtime/clif` | Cranelift codegen *(preview)* | Native objects (`--target clif`) and in-memory `clif-jit` for `faber run` |
 | `crates/radix-hir-fhir`, `crates/radix-mir-fmir` | Artifact formats | Serialized analyzed HIR and MIR images |
-| `crates/faber` | `faber` CLI | `init`, `check` (`--lower`), `run`, `shell` / `fsh`, `test`, `build`, `format`, `doc`, `convert`, `explain`, `corpus`, `doctor`, `targets`; `repl` only in a source build with `interpreter` |
+| `crates/faber` | `faber` CLI | `init`, `check` (`--lower`), `run`, `repl`, `test`, `build`, `format`, `doc`, `convert`, `explain`, `corpus`, `doctor`, `targets` |
 | `lib/norma` | Norma standard library | Files, processes, time, text, JSON, TOML, HTTP, and more |
 | `grammar/`, `locale/` | Grammar & locales | Canonical grammar and multi-language locale packs |
 | `corpus/` | Conformance corpus | ~1,200 small programs with expected output or refusal diagnostics |

@@ -107,7 +107,6 @@ fn matmul() -> KernelUnit {
         batch: 1,
         right_batch: 1,
         right_transposed: false,
-        right_view: None,
     });
     unit(
         plan,
@@ -1090,7 +1089,7 @@ fn grid_reduce_stage_grids_at_the_boundary_sizes() {
                 grid: [p, 1, 1],
                 block: [256, 1, 1]
             },
-            "phase 1 at n = {n}"
+            "stage 1 at n = {n}"
         );
         assert_eq!(
             second,
@@ -1098,7 +1097,7 @@ fn grid_reduce_stage_grids_at_the_boundary_sizes() {
                 grid: [1, 1, 1],
                 block: [256, 1, 1]
             },
-            "phase 2 at n = {n}"
+            "stage 2 at n = {n}"
         );
     }
 }

@@ -169,14 +169,8 @@ fn interface_assoc_size_collection_preserves_order_and_deduplicates() {
     let mut checker =
         super::TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
     checker.collect_items(&module);
-    assert_eq!(
-        checker.contracts.interface_sizes.get(&ids[0]),
-        Some(&vec![n, m])
-    );
-    assert_eq!(
-        checker.contracts.interface_sizes.get(&ids[1]),
-        Some(&vec![])
-    );
+    assert_eq!(checker.interface_sizes.get(&ids[0]), Some(&vec![n, m]));
+    assert_eq!(checker.interface_sizes.get(&ids[1]), Some(&vec![]));
 }
 
 #[test]

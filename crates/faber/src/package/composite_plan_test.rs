@@ -39,7 +39,6 @@ fn empty_package(label: &str) -> AnalyzedProgram {
         entry: PathBuf::from(label).join("src/main.fab"),
         templates: BTreeMap::new(),
         manifest_backed: false,
-        explicit_file_input: false,
         entry_import_dir: None,
     })
 }

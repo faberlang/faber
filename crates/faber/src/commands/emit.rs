@@ -116,7 +116,7 @@ pub fn cmd_emit_faber(
 /// the config, where package analysis resolves provider imports from it instead
 /// of consulting the process-wide ambient setting. `None` leaves the slot unset,
 /// so import resolution keeps falling back to that ambient setting.
-#[cfg(all(feature = "run", feature = "kir"))]
+#[cfg(feature = "run")]
 pub(super) fn kir_emit_config(
     command: &EmitCommand,
     library_home: Option<&Path>,
@@ -140,7 +140,7 @@ pub(super) fn kir_emit_config(
 /// refused sink options the document cannot honor. Refusal or lowering
 /// diagnostics go to stderr and select the exit status; a successful document
 /// goes to `command.output` or stdout.
-#[cfg(all(feature = "run", feature = "kir"))]
+#[cfg(all(feature = "run", feature = "device", feature = "device-runtime"))]
 pub fn cmd_emit_kir(
     command: EmitCommand,
     profile: &str,
@@ -158,7 +158,7 @@ pub fn cmd_emit_kir(
     };
     let config = kir_emit_config(&command, library_home);
     let config = kernel.apply(config, Some(input_path));
-    match faber_cli::package::kir_document::emit_documents(&config, input_path, profile) {
+    match faber_cli::package::device_kernels::emit_documents(&config, input_path, profile) {
         Ok(text) => match command.output {
             Some(path) => faber_cli::postprocess::write_text_artifact(&path, &text),
             None => print!("{text}"),
@@ -168,6 +168,160 @@ pub fn cmd_emit_kir(
             faber_cli::exit_status::exit_for_diagnostics(&diagnostics);
         }
     }
+}
+
+/// Emit a single-unit postcard FHIR artifact without entering package emission.
+///
+/// The FHIR envelope belongs to `faber build`; this route only accepts one `.fab` file. It
+/// preserves the compiler's single-unit source identity and uses the product locale loader so
+/// source frontmatter remains available in installed builds.
+#[cfg(feature = "hir-fhir")]
+pub fn cmd_emit_fhir(
+    command: EmitCommand,
+    diagnostic_policy: &radix::module::driver::DiagnosticPolicy,
+    kernel: faber_cli::package::KernelPolicy,
+    no_package: bool,
+) {
+    use std::path::PathBuf;
+
+    let input_path = if command.input.is_empty() || command.input[0] == "-" {
+        eprintln!("error: FHIR emission requires a file path input (stdin not supported)");
+        faber_cli::exit_status::exit_usage();
+    } else {
+        PathBuf::from(&command.input[0])
+    };
+    if input_path
+        .extension()
+        .is_none_or(|extension| extension != "fab")
+    {
+        eprintln!(
+            "error: FHIR emission requires a .fab input file; got '{}'",
+            input_path.display()
+        );
+        faber_cli::exit_status::exit_usage();
+    }
+    let source = std::fs::read_to_string(&input_path).unwrap_or_else(|error| {
+        eprintln!("error: failed to read '{}': {error}", input_path.display());
+        faber_cli::exit_status::exit_no_input();
+    });
+
+    let locale_input: &[String] = if no_package { &[] } else { &command.input };
+    let code_pack = match faber_cli::package::locale_pack_for_emit_with_diagnostic(
+        locale_input,
+        command.locale.as_deref(),
+    ) {
+        Ok(pack) => pack,
+        Err(diagnostic) => report_locale_diagnostic(&diagnostic),
+    };
+    let diagnostic_pack = match command.diagnostics_locale.as_deref() {
+        Some(locale) => {
+            match faber_cli::package::locale_pack_for_emit_with_diagnostic(
+                locale_input,
+                Some(locale),
+            ) {
+                Ok(pack) => pack,
+                Err(diagnostic) => report_locale_diagnostic(&diagnostic),
+            }
+        }
+        None => code_pack.clone(),
+    };
+    let content_hash = {
+        let mut hasher = handroll::Sha256::new();
+        hasher.update(source.as_bytes());
+        hasher.finalize_hex()
+    };
+    let relative_path = input_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("unknown.fab")
+        .to_owned();
+    let output_path = command
+        .output
+        .unwrap_or_else(|| input_path.with_extension("fhir"));
+    let effective_policy = if no_package {
+        diagnostic_policy.clone()
+    } else {
+        match faber_cli::package::resolve_diagnostic_policy(diagnostic_policy, &input_path) {
+            Ok(policy) => policy,
+            Err(diagnostic) => {
+                let diagnostic = *diagnostic;
+                faber_cli::postprocess::print_diagnostics(
+                    std::slice::from_ref(&diagnostic),
+                    command.diagnostic_mode,
+                    diagnostic_pack.as_ref(),
+                );
+                faber_cli::exit_status::exit_for_diagnostic(&diagnostic);
+            }
+        }
+    };
+    let locale_base = kernel.apply(
+        emit_locale_base()
+            .with_target(radix::Target::HirFhir)
+            .with_diagnostic_policy(effective_policy),
+        (!no_package).then_some(input_path.as_path()),
+    );
+    let config = match code_pack {
+        Some(pack) if command.locale.is_some() => locale_base.with_resolved_locale_pack(pack),
+        Some(pack) => locale_base.with_locale_pack(pack),
+        None => locale_base,
+    };
+    let session = radix::Session::new(config);
+    let analyzed =
+        match radix::program::analyze_prepared_program_path(&session, &input_path, &source) {
+            Ok(unit) => {
+                if !unit.diagnostics.is_empty() {
+                    faber_cli::postprocess::print_diagnostics(
+                        &unit.diagnostics,
+                        command.diagnostic_mode,
+                        diagnostic_pack.as_ref(),
+                    );
+                }
+                unit
+            }
+            Err(diagnostics) => {
+                faber_cli::postprocess::print_diagnostics(
+                    &diagnostics,
+                    command.diagnostic_mode,
+                    diagnostic_pack.as_ref(),
+                );
+                eprintln!("error: analysis failed for '{}'", input_path.display());
+                faber_cli::exit_status::exit_data_error();
+            }
+        };
+    let artifact =
+        radix::module::hir::serialize::from_analyzed(&analyzed, &content_hash, &relative_path);
+    let bytes = postcard::to_allocvec(&artifact).unwrap_or_else(|error| {
+        eprintln!("error: postcard serialization failed: {error}");
+        faber_cli::exit_status::exit_software();
+    });
+    write_fhir_bytes(&output_path, &bytes);
+    eprintln!("wrote {} bytes to {}", bytes.len(), output_path.display());
+}
+
+#[cfg(not(feature = "hir-fhir"))]
+pub fn cmd_emit_fhir(
+    _command: EmitCommand,
+    _diagnostic_policy: &radix::module::driver::DiagnosticPolicy,
+    _kernel: faber_cli::package::KernelPolicy,
+    _no_package: bool,
+) {
+    faber_cli::package::target_gate::exit_target_not_in_this_build(Target::HirFhir);
+}
+
+/// Write an opaque FHIR payload, creating its parent directory when necessary.
+#[cfg(feature = "hir-fhir")]
+fn write_fhir_bytes(path: &Path, bytes: &[u8]) {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+        && let Err(error) = std::fs::create_dir_all(parent)
+    {
+        eprintln!("error: failed to create '{}': {error}", parent.display());
+        faber_cli::exit_status::exit_cant_create();
+    }
+    std::fs::write(path, bytes).unwrap_or_else(|error| {
+        eprintln!("error: failed to write '{}': {error}", path.display());
+        faber_cli::exit_status::exit_cant_create();
+    });
 }
 
 /// Preserve structured missing-path rendering; other locale failures use their message alone.
@@ -517,6 +671,16 @@ pub fn cmd_emit_with_locale(
         None => code_pack.clone(),
     };
 
+    if command.target == radix::module::codegen::Target::HirFhir {
+        emit_fhir_single_file(
+            &command,
+            code_pack.as_ref(),
+            diagnostic_pack.as_ref(),
+            &locale_base,
+        );
+        return;
+    }
+
     let result = if let Some(diagnostic) = typescript_test_only_source_diagnostic(&command) {
         radix::CompileResult {
             output: None,
@@ -620,6 +784,123 @@ pub(super) fn typescript_test_only_source_diagnostic(
     )
 }
 
+/// Serialize a single source file to the direct FHIR artifact format.
+///
+/// FHIR is a compiler artifact rather than a normal `Output` variant: the direct `radix emit`
+/// route analyzes the source, snapshots its HIR, and writes postcard bytes. Keep this single-file
+/// path separate from package FHIR emission and from the compiler's artifact-dispatch refusal.
+#[cfg(feature = "hir-fhir")]
+fn emit_fhir_single_file(
+    command: &EmitCommand,
+    code_pack: Option<&radix::module::locale::LocalePack>,
+    diagnostic_pack: Option<&radix::module::locale::LocalePack>,
+    locale_base: &radix::module::driver::Config,
+) {
+    use std::path::PathBuf;
+
+    if command.input.is_empty() || command.input[0] == "-" {
+        eprintln!("error: FHIR emission requires a file path input (stdin not supported)");
+        faber_cli::exit_status::exit_usage();
+    }
+    let input_path = PathBuf::from(&command.input[0]);
+    if input_path
+        .extension()
+        .is_none_or(|extension| extension != "fab")
+    {
+        eprintln!(
+            "error: FHIR emission requires a .fab input file; got '{}'",
+            input_path.display()
+        );
+        faber_cli::exit_status::exit_usage();
+    }
+    let source = std::fs::read_to_string(&input_path).unwrap_or_else(|error| {
+        eprintln!("error: failed to read '{}': {error}", input_path.display());
+        faber_cli::exit_status::exit_no_input();
+    });
+    let content_hash = handroll::sha256_hex(source.as_bytes());
+    let relative_path = input_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("unknown.fab")
+        .to_owned();
+    let output_path = command
+        .output
+        .clone()
+        .unwrap_or_else(|| input_path.with_extension("fhir"));
+
+    let mut config = locale_base
+        .clone()
+        .with_target(radix::module::codegen::Target::HirFhir);
+    if let Some(pack) = code_pack {
+        config = if command.locale.is_some() {
+            config.with_resolved_locale_pack(pack.clone())
+        } else {
+            config.with_locale_pack(pack.clone())
+        };
+    }
+    let session = radix::Session::new(config);
+    let analyzed =
+        match radix::program::analyze_prepared_program_path(&session, &input_path, &source) {
+            Ok(analyzed) => {
+                if !analyzed.diagnostics.is_empty() {
+                    faber_cli::postprocess::print_diagnostics(
+                        &analyzed.diagnostics,
+                        command.diagnostic_mode,
+                        diagnostic_pack,
+                    );
+                }
+                analyzed
+            }
+            Err(diagnostics) => {
+                faber_cli::postprocess::print_diagnostics(
+                    &diagnostics,
+                    command.diagnostic_mode,
+                    diagnostic_pack,
+                );
+                eprintln!("error: analysis failed for '{}'", input_path.display());
+                faber_cli::exit_status::exit_data_error();
+            }
+        };
+    let artifact =
+        radix::module::hir::serialize::from_analyzed(&analyzed, &content_hash, &relative_path);
+    let bytes = postcard::to_allocvec(&artifact).unwrap_or_else(|error| {
+        eprintln!("error: postcard serialization failed: {error}");
+        faber_cli::exit_status::exit_software();
+    });
+    if let Some(parent) = output_path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        std::fs::create_dir_all(parent).unwrap_or_else(|error| {
+            eprintln!(
+                "error: failed to create output directory '{}': {error}",
+                parent.display()
+            );
+            faber_cli::exit_status::exit_cant_create();
+        });
+    }
+    std::fs::write(&output_path, &bytes).unwrap_or_else(|error| {
+        eprintln!(
+            "error: failed to write FHIR artifact '{}': {error}",
+            output_path.display()
+        );
+        faber_cli::exit_status::exit_cant_create();
+    });
+    eprintln!("wrote {} bytes to {}", bytes.len(), output_path.display());
+}
+
+#[cfg(not(feature = "hir-fhir"))]
+fn emit_fhir_single_file(
+    _command: &EmitCommand,
+    _code_pack: Option<&radix::module::locale::LocalePack>,
+    _diagnostic_pack: Option<&radix::module::locale::LocalePack>,
+    _locale_base: &radix::module::driver::Config,
+) {
+    super::package::target_gate::exit_target_not_in_this_build(
+        radix::module::codegen::Target::HirFhir,
+    );
+}
+
 /// When the single-file route refused an import-reaching
 /// `comptime` initializer (`praefixum_import_unavailable`), run the package
 /// analysis once over the same input and emit the entry module from that
@@ -635,15 +916,6 @@ pub(super) fn retry_single_file_via_package_analysis(
     code_pack: Option<&radix::module::locale::LocalePack>,
     single_file: radix::CompileResult,
 ) -> radix::CompileResult {
-    retry_single_file_via_package_analysis_with_base(retry, code_pack, single_file, None)
-}
-
-pub(super) fn retry_single_file_via_package_analysis_with_base(
-    retry: PackageAnalysisRetry<'_>,
-    code_pack: Option<&radix::module::locale::LocalePack>,
-    single_file: radix::CompileResult,
-    base: Option<&radix::module::driver::Config>,
-) -> radix::CompileResult {
     let Some(path) = retry_input_path(retry.input) else {
         return single_file;
     };
@@ -656,7 +928,7 @@ pub(super) fn retry_single_file_via_package_analysis_with_base(
     }) {
         return single_file;
     }
-    emit_through_package_analysis_with_base(retry, code_pack, path, base)
+    emit_through_package_analysis(retry, code_pack, path)
 }
 
 /// The `.fab` path a retry may act on: stdin, an empty input and directories
@@ -689,20 +961,10 @@ fn retry_input_path(input: &[String]) -> Option<&Path> {
 /// entry identity/node also returns no output with the package diagnostics. On emission success or
 /// failure, package diagnostics are appended to those from `compile_analyzed`. The initial
 /// single-file result is not retained by this operation.
-#[cfg(test)]
 pub(super) fn emit_through_package_analysis(
     retry: PackageAnalysisRetry<'_>,
     code_pack: Option<&radix::module::locale::LocalePack>,
     input: &Path,
-) -> radix::CompileResult {
-    emit_through_package_analysis_with_base(retry, code_pack, input, None)
-}
-
-fn emit_through_package_analysis_with_base(
-    retry: PackageAnalysisRetry<'_>,
-    code_pack: Option<&radix::module::locale::LocalePack>,
-    input: &Path,
-    base: Option<&radix::module::driver::Config>,
 ) -> radix::CompileResult {
     #[cfg(test)]
     PACKAGE_ANALYSIS_ENTRIES.with(|entries| entries.set(entries.get() + 1));
@@ -711,7 +973,7 @@ fn emit_through_package_analysis_with_base(
     // resolves its package root to the empty path and refuses every local
     // import as `package_import_escape`.
     let input = faber_cli::package::absolutize_path(input);
-    let config = package_analysis_config_with_base(retry, code_pack, base);
+    let config = package_analysis_config(retry, code_pack);
     let mut package = match radix::program::analyze::analyze_package(
         &config,
         &input,
@@ -776,22 +1038,11 @@ fn emit_through_package_analysis_with_base(
 /// view are carried over. In particular, the caller's warning policy and explicit-reader flag are
 /// not preserved. `None` pack leaves reader selection to source/default policy; `Some` is a
 /// fallback, so each file's own frontmatter can still win. No files are read here.
-#[cfg(test)]
 pub(super) fn package_analysis_config(
     retry: PackageAnalysisRetry<'_>,
     code_pack: Option<&radix::module::locale::LocalePack>,
 ) -> radix::module::driver::Config {
-    package_analysis_config_with_base(retry, code_pack, None)
-}
-
-fn package_analysis_config_with_base(
-    retry: PackageAnalysisRetry<'_>,
-    code_pack: Option<&radix::module::locale::LocalePack>,
-    base: Option<&radix::module::driver::Config>,
-) -> radix::module::driver::Config {
-    let config = base
-        .cloned()
-        .unwrap_or_else(faber_cli::package::product_locale_base)
+    let config = faber_cli::package::product_locale_base()
         .with_target(retry.target)
         .with_output_mode(retry.output_mode);
     let config = match retry.module_name {

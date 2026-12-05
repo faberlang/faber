@@ -9,7 +9,7 @@ syntax = "ref list<int, [4]> b ← a; let () capture → int read ← () capture
 related = ["ref", "capture", "closure", "list<T, size N>", "de", "captura"]
 locale = "en"
 no_expected = "rejects"
-diagnostics = ["E1538", "E1664"]
+diagnostic = "E1538"
 
 [case.expect]
 check_only = true

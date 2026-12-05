@@ -112,7 +112,6 @@ fn dummy_matmul() -> MatMulPlan {
         batch: 1,
         right_batch: 1,
         right_transposed: false,
-        right_view: None,
     }
 }
 

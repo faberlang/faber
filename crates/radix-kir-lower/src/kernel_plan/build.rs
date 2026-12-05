@@ -218,7 +218,6 @@ impl CollectionKernelPlan {
                     batch,
                     right_batch,
                     right_transposed: false,
-                    right_view: None,
                 }))
             }
             // Runtime dimensions are unavailable during recipe construction. Start with
@@ -253,7 +252,6 @@ impl CollectionKernelPlan {
                     batch: 1,
                     right_batch: 1,
                     right_transposed: false,
-                    right_view: None,
                 }))
             }
             CollectionOpContract::TransposeRuntime { rank, axes } => {

@@ -182,7 +182,9 @@ fn cmd_targets_mir_backed_targets_use_supported_wording() {
 
 #[test]
 fn faber_surface_fhir_row_is_package_capable_and_not_run() {
-    // The product still builds package envelopes, but it does not run them.
+    // Stage 4: `faber targets` distinguishes FHIR package build from the radix
+    // unit-artifact surface (which stays run=no package=no). `faber run` does
+    // not load an envelope, so the Faber surface carries no `run` either.
     let faber = target_capabilities_for_surface(TargetCommandSurface::Faber, crate::codegen::Target::HirFhir);
     assert!(faber.check);
     assert!(faber.build);
@@ -339,7 +341,7 @@ fn cmd_targets_reports_known_capabilities() {
 
     let caps = target_capabilities(crate::codegen::Target::HirFhir);
     assert!(caps.check, "fhir check must be true");
-    assert!(!caps.build, "standalone FHIR emission is retired");
+    assert!(caps.build, "fhir build must be true");
     assert!(!caps.run, "fhir run must be false");
     assert!(!caps.package, "fhir package must be false");
 }
@@ -417,8 +419,12 @@ fn cmd_targets_reports_fhir() {
     assert!(!caps.package);
     assert!(!caps.run);
     assert!(caps.check, "fhir check must be true");
-    assert!(!caps.build, "standalone FHIR emission is retired");
-    assert!(caps.note.contains("radix emit -t hir"), "unexpected fhir note: {}", caps.note);
+    assert!(caps.build, "fhir build must be true");
+    assert!(
+        caps.note.contains("portable analyzed HIR artifact"),
+        "unexpected fhir note: {}",
+        caps.note
+    );
 }
 
 #[test]
@@ -1671,27 +1677,6 @@ fn mir_output_for_source_returns_deterministic_text() {
 }
 
 #[test]
-fn mir_document_guards_default_integer_range_edges() {
-    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain { for range 0 ‥ 4 let i { print i } }\n";
-    let output = mir_output_for_source("main.fab", source).expect("MIR output");
-    let split = crate::driver::split_frontmatter(&output).unwrap();
-    let program = radix_mir::sexp::serde_codec::decode_document(split.mir_section().unwrap().content).unwrap();
-    let dump = crate::mir::dump_program(&program);
-    assert!(dump.contains("9223372036854775807"), "missing range edge guard: {dump}");
-    let unguarded = mir_output_for_source_with_options(
-        "main.fab",
-        source,
-        crate::driver::Config::default().with_dev_locale_root(),
-        true,
-    )
-    .expect("MIR without edge guard");
-    let split = crate::driver::split_frontmatter(&unguarded).unwrap();
-    let program = radix_mir::sexp::serde_codec::decode_document(split.mir_section().unwrap().content).unwrap();
-    let dump = crate::mir::dump_program(&program);
-    assert!(!dump.contains("9223372036854775807"), "unexpected range edge guard: {dump}");
-}
-
-#[test]
 fn mir_document_target_catalog_keeps_racket_separate() {
     use faber_cli::target_catalog::{FaberCliTarget, faber_target_row_specs};
     assert_ne!(FaberCliTarget::MirDocument.to_radix(), FaberCliTarget::MirSexp.to_radix());
@@ -1931,7 +1916,7 @@ fn fhir_range_facts(unit: &crate::driver::AnalyzedModule) -> Vec<FhirRangeFacts>
             if matches!(&expr.kind, radix_hir::HirExpressionKind::ForLockstep { .. }) {
                 self.locksteps += 1;
             }
-            if let radix_hir::HirExpressionKind::Range { start, end, step, kind, implied_start, .. } = &expr.kind {
+            if let radix_hir::HirExpressionKind::Range { start, end, step, kind, implied_start } = &expr.kind {
                 self.facts.push(FhirRangeFacts {
                     kind: *kind,
                     implied_start: *implied_start,
@@ -2491,18 +2476,4 @@ fn source_declares_locale_is_independent_of_pack_loadability() {
         "a.fab",
         "+++\nother = \"la\"\n+++\nmain { }\n"
     ));
-}
-
-#[test]
-fn stablehlo_capabilities_do_not_claim_build() {
-    let target = crate::Target::AirStableHlo;
-    assert!(discoverable_targets().contains(&target));
-    assert_eq!(target_extension(target), "mlir");
-    for surface in [TargetCommandSurface::Radix, TargetCommandSurface::Faber] {
-        let row = target_capabilities_for_surface(surface, target);
-        assert!(row.check);
-        assert!(!row.build);
-        assert!(!row.run);
-        assert!(!row.package);
-    }
 }

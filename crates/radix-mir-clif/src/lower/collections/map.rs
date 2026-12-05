@@ -48,7 +48,7 @@ impl FunctionLower<'_, '_> {
         let (key_ty, value_ty) = self.map_types(self.operand_type(receiver)?)?;
         let (key, key_rep) = self.element_operand(key, key_ty)?;
         let key_tag = self.cell_tag_value(key_rep, key_ty)?;
-        let key = self.element_bits_unpinned(key, key_rep)?;
+        let key = self.element_bits_unpinned(key, key_rep);
         let result_rep = rep_of(self.state.input.types, self.place_type(destination)?)?;
         let open_values = matches!(
             resolve(self.state.input.types, value_ty.semantic_id()),
@@ -95,7 +95,7 @@ impl FunctionLower<'_, '_> {
         };
         let (key, key_rep) = self.element_operand(key, key_ty)?;
         let key_tag = self.cell_tag_value(key_rep, key_ty)?;
-        let key = self.element_bits_unpinned(key, key_rep)?;
+        let key = self.element_bits_unpinned(key, key_rep);
         let symbol = if op == MirCollectionOp::Delete {
             &abi::MAP_REMOVE
         } else {

@@ -333,106 +333,6 @@ fn execute_roundtrip(
     ));
 }
 
-/// Judge one roundtrip case against its own reject tokens: compile the source, re-emit the
-/// result, and compare the two emissions for stability.
-///
-/// The case's resolved `reject_tokens` are the only oracle consulted, so a target-specific pin
-/// (for example `E1137` for this lane) is what decides the row; the shared header identities of
-/// another target never substitute for it.
-#[cfg(feature = "hir-faber")]
-pub(super) fn roundtrip_case_verdict(
-    case: &Case,
-    first_session: &radix::module::driver::Session,
-    emit_pack: &radix::module::locale::LocalePack,
-    second_session: &radix::module::driver::Session,
-) -> super::Verdict {
-    use radix::module::driver::{AnalyzeRequest, analyze_source, reemit_faber};
-
-    let source = fs::read_to_string(&case.input);
-    let first = source.as_ref().map(|source| {
-        reemit_faber(
-            first_session,
-            emit_pack,
-            &case.input.display().to_string(),
-            source,
-        )
-    });
-    let failure = match first {
-        Err(error) => Some(format!("cannot read source: {error}")),
-        Ok(first)
-            if first
-                .diagnostics
-                .iter()
-                .any(|diagnostic| diagnostic.is_error()) =>
-        {
-            Some(format!(
-                "first Faber compile failed: {}",
-                emit_diagnostic_summaries(&first.diagnostics)
-            ))
-        }
-        Ok(first) => match first.output.as_ref() {
-            None => Some(format!(
-                "first Faber compile failed: {}",
-                emit_diagnostic_summaries(&first.diagnostics)
-            )),
-            Some(first_output) => {
-                let first_code = &first_output.code;
-                let second = reemit_faber(
-                    second_session,
-                    emit_pack,
-                    &case.input.display().to_string(),
-                    first_code,
-                );
-                match second.output.as_ref() {
-                    None => Some(format!(
-                        "second Faber compile failed: {}",
-                        emit_diagnostic_summaries(&second.diagnostics)
-                    )),
-                    Some(second_output) if first_code != &second_output.code => {
-                        Some("faber emit did not stabilize after one round-trip".to_owned())
-                    }
-                    Some(_) if source.as_ref().is_ok_and(|source| source.trim().is_empty()) => {
-                        Some("source file was unexpectedly empty".to_owned())
-                    }
-                    Some(_) => None,
-                }
-            }
-        },
-    };
-    let canonical_rejection = if failure.is_none() && !case.target.reject_tokens.is_empty() {
-        match source.as_ref() {
-            Ok(source) => match analyze_source(
-                first_session,
-                &case.input.display().to_string(),
-                source,
-                AnalyzeRequest::default(),
-            ) {
-                Err(diagnostics) => super::judge_reject_diagnostic_tokens(
-                    &case.target.reject_tokens,
-                    false,
-                    &emit_diagnostic_summaries(&diagnostics),
-                ),
-                Ok(_) => None,
-            },
-            Err(_) => None,
-        }
-    } else {
-        None
-    };
-    canonical_rejection
-        .or_else(|| {
-            super::judge_reject_diagnostic_tokens(
-                &case.target.reject_tokens,
-                failure.is_none(),
-                failure.as_deref().unwrap_or_default(),
-            )
-        })
-        .unwrap_or_else(|| match failure {
-            Some(reason) => super::judge_compile_failure(case, &reason),
-            None => ("pass", None, None),
-        })
-}
-
 /// Compile twice and compare emitted Faber for stability, without executing the program.
 /// Diagnostic oracles and named capability refusals use the shared judge; no target outcome
 /// or phase is inherited. Every completed run prints a summary and returns normally.
@@ -444,7 +344,7 @@ fn execute_roundtrip(
     discover_ms: f64,
     started: Instant,
 ) {
-    use radix::module::driver::Session;
+    use radix::module::driver::{AnalyzeRequest, Session, analyze_source, reemit_faber};
     use radix::module::locale::latin_locale_pack;
 
     let first_session = Session::new(corpus_locale_base_with_home(library_home));
@@ -459,8 +359,92 @@ fn execute_roundtrip(
     for case in cases {
         let case_started = Instant::now();
         let (status, phase, reason, refusal) = if case.target.outcome.judged().is_some() {
-            let (status, reason, refusal) =
-                roundtrip_case_verdict(case, &first_session, &emit_pack, &second_session);
+            let source = fs::read_to_string(&case.input);
+            let first = source.as_ref().map(|source| {
+                reemit_faber(
+                    &first_session,
+                    &emit_pack,
+                    &case.input.display().to_string(),
+                    source,
+                )
+            });
+            let failure = match first {
+                Err(error) => Some(format!("cannot read source: {error}")),
+                Ok(first)
+                    if first
+                        .diagnostics
+                        .iter()
+                        .any(|diagnostic| diagnostic.is_error()) =>
+                {
+                    Some(format!(
+                        "first Faber compile failed: {}",
+                        emit_diagnostic_summaries(&first.diagnostics)
+                    ))
+                }
+                Ok(first) => match first.output.as_ref() {
+                    None => Some(format!(
+                        "first Faber compile failed: {}",
+                        emit_diagnostic_summaries(&first.diagnostics)
+                    )),
+                    Some(first_output) => {
+                        let first_code = &first_output.code;
+                        let second = reemit_faber(
+                            &second_session,
+                            &emit_pack,
+                            &case.input.display().to_string(),
+                            first_code,
+                        );
+                        match second.output.as_ref() {
+                            None => Some(format!(
+                                "second Faber compile failed: {}",
+                                emit_diagnostic_summaries(&second.diagnostics)
+                            )),
+                            Some(second_output) if first_code != &second_output.code => {
+                                Some("faber emit did not stabilize after one round-trip".to_owned())
+                            }
+                            Some(_)
+                                if source.as_ref().is_ok_and(|source| source.trim().is_empty()) =>
+                            {
+                                Some("source file was unexpectedly empty".to_owned())
+                            }
+                            Some(_) => None,
+                        }
+                    }
+                },
+            };
+            let canonical_rejection = if failure.is_none() && !case.target.reject_tokens.is_empty()
+            {
+                match source.as_ref() {
+                    Ok(source) => match analyze_source(
+                        &first_session,
+                        &case.input.display().to_string(),
+                        source,
+                        AnalyzeRequest::default(),
+                    ) {
+                        Err(diagnostics) => super::judge_reject_diagnostic_tokens(
+                            &case.target.reject_tokens,
+                            false,
+                            &emit_diagnostic_summaries(&diagnostics),
+                        ),
+                        Ok(_) => None,
+                    },
+                    Err(_) => None,
+                }
+            } else {
+                None
+            };
+            let (status, reason, refusal) = canonical_rejection
+                .or_else(|| {
+                    super::judge_reject_diagnostic_tokens(
+                        &case.target.reject_tokens,
+                        failure.is_none(),
+                        failure.as_deref().unwrap_or_default(),
+                    )
+                })
+                .unwrap_or_else(|| match failure {
+                    Some(reason) => super::judge_compile_failure(case, &reason),
+                    None => ("pass", None, None),
+                });
             match status {
                 "pass" => passed += 1,
                 "refused" => {}
@@ -840,9 +824,7 @@ fn select_emit_route(case: &Case, target: &str, mode: &str, recipe: &SuiteTarget
         || api_target.is_some_and(|api_target| {
             matches!(
                 api_target,
-                radix::module::Target::HirC
-                    | radix::module::Target::HirGo
-                    | radix::module::Target::HirTypeScript
+                radix::module::Target::HirC | radix::module::Target::HirTypeScript
             ) && faber_cli::package::use_package_compiler_for_build(api_target, &case.input, false)
         }))
         && matches!(mode, "external" | "build");
@@ -1104,7 +1086,7 @@ fn stage_and_build(
         ctx.source,
         &emitted.artifact,
     );
-    let mut emitted_code = if target == "go" && !emitted.code.contains("func main()") {
+    let emitted_code = if target == "go" && !emitted.code.contains("func main()") {
         // Go links no runnable artifact from a package without `main`, and
         // corpus sources are frequently library-shaped; give Go an empty one
         // so the recipe build still produces something to run.
@@ -1132,7 +1114,7 @@ fn stage_and_build(
                 return true;
             }
         };
-        match super::sibling::stage_python_modules(
+        if let Err(error) = super::sibling::stage_python_modules(
             library_home,
             faber,
             &case.input,
@@ -1142,11 +1124,8 @@ fn stage_and_build(
             case.setup_timeout(),
             false,
         ) {
-            Ok(code) => emitted_code = code,
-            Err(error) => {
-                *row = result(case, target, "fail", "setup", Some(error), None, started);
-                return true;
-            }
+            *row = result(case, target, "fail", "setup", Some(error), None, started);
+            return true;
         }
     }
     let emitted_bytes = match &emitted.object_bytes {
@@ -1488,17 +1467,15 @@ fn compile_api_emit(
     {
         return faber_cli::package::compile_clif_package_input(&case.input);
     }
-    let input = [case.input.display().to_string()];
-    let result = radix::services::compile_cli_input_with_locale_pack(
-        &input,
+    radix::services::compile_cli_input_with_locale_pack(
+        &[case.input.display().to_string()],
         false,
         api_target,
         None,
         radix::module::codegen::OutputMode::Application,
         None,
         Some(locale_base),
-    );
-    retry_corpus_package_analysis(&input, api_target, locale_base, None, result)
+    )
 }
 
 /// Compile one case in process with a fixed host worker count baked in.
@@ -1508,9 +1485,8 @@ fn compile_api_emit_with_host_workers(
     locale_base: &radix::module::driver::Config,
     workers: radix::module::driver::HostWorkerCount,
 ) -> radix::CompileResult {
-    let input = [case.input.display().to_string()];
-    let result = radix::services::compile_cli_input_with_host_workers(
-        &input,
+    radix::services::compile_cli_input_with_host_workers(
+        &[case.input.display().to_string()],
         false,
         api_target,
         None,
@@ -1518,28 +1494,6 @@ fn compile_api_emit_with_host_workers(
         None,
         Some(locale_base),
         workers,
-    );
-    retry_corpus_package_analysis(&input, api_target, locale_base, Some(workers), result)
-}
-
-fn retry_corpus_package_analysis(
-    input: &[String],
-    target: radix::module::Target,
-    locale_base: &radix::module::driver::Config,
-    host_worker_count: Option<radix::module::driver::HostWorkerCount>,
-    result: radix::CompileResult,
-) -> radix::CompileResult {
-    crate::commands::emit::retry_single_file_via_package_analysis_with_base(
-        crate::commands::emit::PackageAnalysisRetry {
-            input,
-            target,
-            output_mode: radix::module::codegen::OutputMode::Application,
-            module_name: None,
-            host_worker_count,
-        },
-        None,
-        result,
-        Some(locale_base),
     )
 }
 

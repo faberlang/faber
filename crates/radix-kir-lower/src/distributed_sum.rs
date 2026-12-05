@@ -306,13 +306,8 @@ fn declared_operands_from(
     let term = lower_declared_term(reduce, emission, functions, context)?;
     Ok(GridOperands {
         ordered: false,
-        declared_body: false,
         term,
         group: None,
-        group_empty: None,
-        group_captures: Vec::new(),
-        cpu_only_group_key: false,
-        cpu_only_group_copy: false,
         source: source_resource.binding,
         output: emission.signature.output.binding,
         op: reduce.op,
@@ -558,9 +553,7 @@ fn lower_declared_term(
         &emission.signature,
         context,
         args,
-        // Declared terms use the same staged grid lowering as helper terms.
-        // Faulting reads stay in the per-element terms stage and retain its fault record.
-        true,
+        false,
         TERM_VAR_BASE + coord_count + 1,
     )
     .map_err(|_| refuse("a declared distributed sum term the term lowering does not take"))?;

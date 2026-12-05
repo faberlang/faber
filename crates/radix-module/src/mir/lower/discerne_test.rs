@@ -446,7 +446,6 @@ fn range_itera_stops_when_bounds_fail_to_lower() {
             start: Box::new(unsupported_start),
             end: Box::new(end),
             step: None,
-            step_fact: radix_hir::HirRangeStepFact::Absent,
             kind: HirRangeKind::Exclusive,
             implied_start: false,
         },

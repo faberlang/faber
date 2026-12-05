@@ -501,7 +501,7 @@ message = "कोड उत्सर्जन के दौरान परि�
 help = "सुनिश्चित करें कि कोड उत्सर्जन चलाने से पहले अर्थगत विश्लेषण पूर्ण हो चुका हो"
 
 [diagnostics.E0051]
-message = "यह प्रोग्राम नहीं चलाया जा सकता: {detail}"
+message = "MIR interpreter पर चलाने से इनकार: {detail}"
 help = "MIR interpreter पर चलाने के लिए `--device interpreter` पास करें"
 
 [diagnostics.E0052]
@@ -1021,7 +1021,7 @@ message = "`{itera}` `{de}` बाइंडिंग हमेशा स्थ�
 help = "`{de}` सूचकांक या कुंजी बाँधता है, परिवर्तनीय तत्व नहीं; `{sit}` का उपयोग करें"
 
 [diagnostics.E0181]
-message = "`{ex}`, `{de}`, या `{ab}` अपेक्षित"
+message = "{expected} अपेक्षित"
 help = "इटरेबल एक्सप्रेशन से पहले `{ex}`, `{de}`, या `{ab}` चुनें"
 
 [diagnostics.E0182]
@@ -1793,8 +1793,8 @@ message = "अमान्य केस मान"
 help = "मान्य केस अभिव्यक्ति उपयोग करें"
 
 [diagnostics.E0374]
-message = "इस स्थान पर `∴` की अनुमति नहीं है"
-help = "`∴` का उपयोग केवल संक्षिप्त व्यंजक निकाय के लिए करें"
+message = "`∴` केवल संक्षिप्त `{clausura}` अभिव्यक्तियों के लिए है"
+help = "एकल-कथन बॉडी के लिए `{ergo}` उपयोग करें, या बॉडी को ब्रेसेज़ में लपेटें"
 
 [diagnostics.E0375]
 message = "`{ergo}` केवल एकल-कथन बॉडी के लिए है"
@@ -5690,7 +5690,7 @@ message = "value में या उससे बदली गई map कुं
 help = "map को `{textus}` कुंजियों के साथ लिखें; रूपांतरण कुंजियों को कभी parse नहीं करता, और वर्ग पर `@ {json}` wire mapping परिभाषित करता है"
 
 [diagnostics.E1359]
-message = "`{via} Bits` हटा दिया गया है: bit pattern `bN` मार्कर में रखा जाता है, किसी संकेत से नहीं चुना जाता"
+message = "`via Bits` हटा दिया गया है: bit pattern `bN` मार्कर में रखा जाता है, किसी संकेत से नहीं चुना जाता"
 help = "किसी float को उसके bit pattern के रूप में पढ़ने के लिए `x ↦ b32` लिखें (width के अनुसार `b16`, `b32` या `b64`) और बनाने के लिए `b32 ↦ f32`; संख्या में रखा pattern पहले अपने मार्कर से जाता है, जैसे `u16 ↦ b16 ↦ f16`"
 
 [diagnostics.E1360]
@@ -8054,10 +8054,6 @@ exemplars = ["./exemplars/salve-munde.hi.fab"]
 # only for the technical names en also keeps (rms_norm, rope, gelu, silu,
 # swizzle).
 [intrinsics]
-scatter = "बिखेरें"
-biseca = "द्विभाजित"
-positio = "स्थान"
-dot4 = "dot4"
 finite = "परिमित"
 infinite = "अनंत"
 nan = "nan"
@@ -8091,8 +8087,6 @@ immerge = "डुबो"
 inversa = "व्युत्क्रम"
 # Checked in-place list insertion and exchange (`insere`/`commuta`).
 insere = "जोड़ें"
-# Linear text-list join; the receiver returns one joined `textus`.
-conglutina = "एकसाथ_जोड़ो"
 inverte = "उलटो"
 longitudo = "लंबाई"
 mappata = "रूपांतरित"
@@ -8322,20 +8316,3 @@ help = "पूरे टेंसर में प्रतिलिपि ब�
 [diagnostics.E1850]
 message = "`{exspecta}` उप-व्यंजक के भीतर नहीं आ सकता"
 help = "इसे `{sit} T name ← {exspecta} f` (या `↢`) से बाँधें, या इसे अपने कथन में उठाएँ"
-
-[diagnostics.E1851]
-message = "ASCII `{operator}` Faber वाक्यविन्यास नहीं है; `{glyph}` लिखें"
-help = "तीर `←` और `→` हैं, निषेध `{non}` है, और संघ `∪` है; `|…|` बाइट लिटरल को घेरता है"
-
-[diagnostics.E1852]
-message = "यह घोषणा Faber वाक्यविन्यास नहीं है"
-help = "नाम से पहले प्रकार लिखें (`{sit} int x ← 5`) और फ़ंक्शन `{functio} add(int a, int b) → int` से घोषित करें"
-
-[diagnostics.E1853]
-message = "फ़ील्ड मैप का शरीर फ़ील्ड का अपना प्रकार लौटाना चाहिए ({field})"
-help = "फ़ील्ड के प्रकार का मान लौटाएँ"
-
-
-[diagnostics.E1854]
-message = "टेंसर, वेक्टर, मैट्रिक्स या स्पार्स तत्व `never` नहीं हो सकता"
-help = "एक आबाद संख्यात्मक तत्व प्रकार का उपयोग करें"

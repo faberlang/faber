@@ -82,7 +82,6 @@ pub(crate) fn stub_artifact() -> HirArtifact {
     let types = TypeTable::new();
     HirArtifact {
         schema_version: SCHEMA_VERSION,
-        portable_policy: String::new(),
         shape_hash: crate::wire_shape_hash(),
         source_identity: SourceIdentity {
             content_hash: "abc123".to_string(),
@@ -92,9 +91,7 @@ pub(crate) fn stub_artifact() -> HirArtifact {
         presentation,
         cli_program: None,
         types: types.snapshot(),
-        authored_wide_int: None,
         resolved_generic_calls: Vec::new(),
-        conversion_policy_verdicts: Vec::new(),
         radix_lanes: Vec::new(),
         interner: vec!["main".to_string(), "test".to_string()],
         resolver: ResolverSnapshot {
@@ -141,7 +138,6 @@ pub(crate) fn stub_artifact() -> HirArtifact {
         },
         conversation_constructor: None,
         discard_binding_exprs: Vec::new(),
-        callable_discipline: Vec::new(),
         deprecations: Default::default(),
     }
 }

@@ -64,10 +64,6 @@ pub struct PackageSpec {
     /// inputs are `false`; consumers use this bit to distinguish an optional
     /// manifest from one whose disappearance must be diagnosed.
     pub manifest_backed: bool,
-    /// Whether the caller named this exact source file rather than a directory or
-    /// manifest entry. Standalone file inputs load only their own import closure;
-    /// directory and manifest-backed inputs keep package-wide source discovery.
-    pub explicit_file_input: bool,
     /// Optional anchor directory for relative imports (`./...`) authored in [`Self::entry`],
     /// used when a staged inline/stdin shell snippet lives outside the caller's working directory.
     pub entry_import_dir: Option<PathBuf>,
@@ -311,7 +307,6 @@ pub fn discover_package_with_base(input: &Path, base: &Path) -> PackageDiscovery
             source_root: root,
             templates: std::collections::BTreeMap::new(),
             manifest_backed: false,
-            explicit_file_input: false,
             entry_import_dir: None,
         });
     }
@@ -330,7 +325,6 @@ pub fn discover_package_with_base(input: &Path, base: &Path) -> PackageDiscovery
         entry,
         templates: std::collections::BTreeMap::new(),
         manifest_backed: false,
-        explicit_file_input: true,
         entry_import_dir: None,
     })
 }
@@ -353,7 +347,6 @@ fn parse_manifest(path: &Path) -> PackageDiscoveryResult {
         entry,
         templates,
         manifest_backed: true,
-        explicit_file_input: false,
         entry_import_dir: None,
     })
 }
@@ -369,7 +362,6 @@ fn parse_manifest_with_entry(path: &Path, entry: PathBuf) -> PackageDiscoveryRes
         entry,
         templates,
         manifest_backed: true,
-        explicit_file_input: false,
         entry_import_dir: None,
     })
 }

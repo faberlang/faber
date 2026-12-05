@@ -25,7 +25,7 @@ mod tests;
 use crate::error::LeafError;
 use crate::value::{Arg, Reply};
 use rustls::pki_types::{CertificateDer, ServerName};
-use rustls::{ClientConfig, ClientConnection, ServerConfig, ServerConnection};
+use rustls::{ClientConfig, ClientConnection, RootCertStore, ServerConfig, ServerConnection};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
@@ -603,8 +603,7 @@ fn split_url(url: &str) -> Result<UrlParts, LeafError> {
 /// Open a fresh TCP/TLS stream and flush an HTTP/1.1 request with `Connection: close`.
 /// Add Content-Length only for a nonempty body, then append caller headers verbatim; callers
 /// must avoid conflicting framing/Host headers. Timeouts are installed only after TCP connect.
-/// TLS uses bundled and platform/environment roots plus optional agent PEM roots; no client
-/// authentication is performed.
+/// TLS uses bundled roots plus optional agent PEM roots and performs no client authentication.
 fn send_request(opener: &ClientOpener) -> Result<IoStream, LeafError> {
     let (timeout, ca_path) = opener.agent.map_or((DEFAULT_TIMEOUT, None), lookup_agent);
     let url = split_url(&opener.url)?;
@@ -712,8 +711,7 @@ pub const MAX_REDIRECTS: usize = 5;
 ///
 /// `url` must use lowercase `http://` or `https://`. Headers are appended verbatim to each request;
 /// callers must supply trusted, nonconflicting header text. Each hop opens a fresh connection,
-/// uses the default 60-second read/write timeout and bundled and platform/environment TLS roots,
-/// and drains its response.
+/// uses the default 60-second read/write timeout and bundled TLS roots, and drains its response.
 /// No agent, custom CA path, connection pool, or registered reader is used.
 ///
 /// Statuses 301, 302, 303, 307, and 308 follow the first case-insensitive `Location` header, up to
@@ -1645,8 +1643,7 @@ fn install_ring() {
     drop(rustls::crypto::ring::default_provider().install_default());
 }
 
-/// Build a server-verifying TLS client stream with bundled and platform/environment roots,
-/// plus optional PEM certificates.
+/// Build a server-verifying TLS client stream with bundled roots plus optional PEM certificates.
 /// Custom roots extend rather than replace bundled trust. File I/O, PEM/root validation, and
 /// server-name validation can return errors. Strip URL IPv6 brackets for rustls server names;
 /// the actual handshake occurs during I/O.
@@ -1656,7 +1653,8 @@ fn wrap_tls_client(
     ca_path: Option<&str>,
 ) -> Result<IoStream, LeafError> {
     install_ring();
-    let mut roots = crate::tls_roots::client_roots();
+    let mut roots = RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     if let Some(path) = ca_path {
         let bytes =
             std::fs::read(path).map_err(|err| LeafError::from_io("http:request", path, &err))?;

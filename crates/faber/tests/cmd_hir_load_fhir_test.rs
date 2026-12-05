@@ -1,8 +1,11 @@
-//! Integration tests for `faber debug hir --load <file.fab>`.
+//! Integration tests for `faber hir --load <file.fhir>`.
 //!
-//! Only IR-only portable HIR documents are admitted: malformed payloads,
-//! old schemas, and binary data must fail as input data, not as source code.
+//! Validates that the `--load` flag is accepted by clap, routes through the
+//! shared `load_fhir` loader (F6), and produces structured `HirArtifactError`
+//! messages on failure paths (F7).
 
+// Lane-gated: the `--load` FHIR loader exists only in hir-fhir builds; a
+// core-only build fails closed with a target-unavailable message instead.
 #![cfg(feature = "hir-fhir")]
 
 use std::io::Write;
@@ -69,30 +72,36 @@ fn run_hir_load(path: &str) -> (String, String, Option<i32>) {
     (stdout, stderr, code)
 }
 
-fn error_identity(stderr: &str) -> Option<&str> {
-    stderr.lines().find_map(|line| {
-        line.strip_prefix("Error: error[")?
-            .split_once(']')
-            .map(|(identity, _)| identity)
-    })
-}
-
 #[test]
-fn cmd_hir_load_malformed_payload() {
-    let path = managed_temp_root().join("hir-load-malformed.fab");
-    std::fs::write(&path, "+++ sexp hir\n(not-an-artifact)\n").expect("write malformed payload");
+fn cmd_hir_load_fhir_malformed_input() {
+    // Write garbage bytes to a temp file (under the cargo-managed temp root)
+    // and load as fhir.
+    let path = managed_temp_root().join("hir-load-malformed");
+    {
+        let mut f = std::fs::File::create(&path).expect("create temp file");
+        f.write_all(b"not a valid fhir artifact").expect("write");
+    }
 
-    let (stdout, stderr, code) = run_hir_load(path.to_str().expect("valid utf-8 path"));
-    assert!(stdout.is_empty());
-    assert_eq!(error_identity(&stderr), Some("E0458"), "{stderr}");
-    assert_eq!(code, Some(65));
+    let (_stdout, stderr, code) = run_hir_load(path.to_str().expect("valid utf-8 path"));
+
+    // postcard may produce Malformed or Truncated depending on whether it
+    // starts recognizing the payload — both are valid structured errors.
+    assert!(
+        stderr.starts_with("Error:"),
+        "expected stderr to start with 'Error:', got: {stderr}"
+    );
+    assert!(
+        stderr.contains("HIR artifact"),
+        "expected 'HIR artifact' in stderr error message, got: {stderr}"
+    );
+    assert_eq!(code, Some(65), "expected exit code 65 (EX_DATAERR)");
 
     let _ = std::fs::remove_file(&path);
 }
 
 #[test]
 fn cmd_hir_load_fhir_nonexistent_file() {
-    let path = managed_temp_root().join("does-not-exist-42.fab");
+    let path = managed_temp_root().join("does-not-exist-42.fhir");
     let (_stdout, stderr, code) = run_hir_load(path.to_str().expect("valid utf-8 path"));
 
     assert!(
@@ -102,33 +111,29 @@ fn cmd_hir_load_fhir_nonexistent_file() {
     assert_eq!(code, Some(66), "expected exit code 66 (EX_NOINPUT)");
 }
 
-/// A genuine artifact with an old text schema exercises the version check.
+/// Schema-v1 artifact prefix → CLI reports the unsupported-version error
+/// (schema-v2 clean break; no v1 compatibility decoder).
+///
+/// The loader reads the version prefix (first wire field) before interpreting
+/// the payload, so a v1 version prefix alone is enough to exercise the CLI
+/// error path.
 #[test]
-fn cmd_hir_load_obsolete_schema_rejected() {
-    let name = "schema-input.fab";
-    let config = radix::Config::default().with_dev_locale_root();
-    use handroll::sexp::{self, Sexp};
-    let document = radix::services::emit_portable_hir_document(&config, name, "main { print 1 }\n")
-        .expect("emit fixture")
-        .text;
-    let split = radix::module::driver::split_frontmatter(&document).expect("split document");
-    let payload = split.hir_section().expect("HIR section").content;
-    let mut artifact = sexp::parse(payload).expect("parse payload");
-    let Sexp::List(fields) = &mut artifact else {
-        panic!("artifact envelope")
-    };
-    let Sexp::List(header) = &mut fields[1] else {
-        panic!("artifact header")
-    };
-    header[1] = Sexp::Uint(1);
-    let payload = artifact.to_string_pretty();
-    let path = managed_temp_root().join("schema-v1.hir.fab");
-    std::fs::write(&path, format!("+++ sexp hir\n{payload}\n")).expect("write artifact");
+fn cmd_hir_load_fhir_schema_v1_rejected() {
+    let path = managed_temp_root().join("schema-v1.fhir");
+    {
+        let mut f = std::fs::File::create(&path).expect("create temp file");
+        // 0x01 = postcard varint u32 1 (schema_version 1), then payload junk.
+        f.write_all(&[0x01, 0xAA, 0xBB, 0xCC])
+            .expect("write v1 prefix");
+    }
 
-    let (stdout, stderr, code) = run_hir_load(path.to_str().expect("valid utf-8 path"));
-    assert!(stdout.is_empty());
-    assert_eq!(error_identity(&stderr), Some("E0458"), "{stderr}");
-    assert_eq!(code, Some(65));
+    let (_stdout, stderr, code) = run_hir_load(path.to_str().expect("valid utf-8 path"));
+
+    assert!(
+        stderr.contains("unsupported HIR artifact schema version 1"),
+        "expected unsupported-version error for schema-v1 artifact, got: {stderr}"
+    );
+    assert_eq!(code, Some(65), "expected exit code 65 (EX_DATAERR)");
 
     let _ = std::fs::remove_file(&path);
 }
@@ -137,7 +142,7 @@ fn cmd_hir_load_obsolete_schema_rejected() {
 fn cmd_hir_load_fhir_binary_input() {
     // Write arbitrary binary data (not valid postcard) to a temp file under
     // the cargo-managed temp root.
-    let path = managed_temp_root().join("hir-load-binary.fab");
+    let path = managed_temp_root().join("hir-load-binary");
     {
         let mut f = std::fs::File::create(&path).expect("create temp file");
         f.write_all(&[0x00, 0x01, 0x02, 0x03, 0xFF, 0xFE, 0xFD, 0xFC])
@@ -146,7 +151,16 @@ fn cmd_hir_load_fhir_binary_input() {
 
     let (_stdout, stderr, code) = run_hir_load(path.to_str().expect("valid utf-8 path"));
 
-    assert!(stderr.starts_with("Error:"), "{stderr}");
+    // postcard may produce Malformed or Truncated depending on whether it
+    // starts recognizing the payload — both are valid structured errors.
+    assert!(
+        stderr.starts_with("Error:"),
+        "expected stderr to start with 'Error:', got: {stderr}"
+    );
+    assert!(
+        stderr.contains("HIR artifact"),
+        "expected 'HIR artifact' in stderr error message, got: {stderr}"
+    );
     assert_eq!(code, Some(65), "expected exit code 65 (EX_DATAERR)");
 
     let _ = std::fs::remove_file(&path);

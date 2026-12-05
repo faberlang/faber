@@ -524,12 +524,9 @@ impl TypeChecker<'_> {
                 let right = self.equality_operand_carrier(rhs, rhs_ty);
                 if self.types.equals(left, right) && self.is_nominal_equality_carrier(left) {
                     let (bad, field) = self.equality_non_comparable_field(left);
-                    if bad {
-                        // An exhausted comparability walk is undecided and
-                        // fails closed before a field name is reached; the
-                        // unnamed fallback keeps that refusal visible.
-                        let field = field
-                            .and_then(|field| self.interned_literal_payload(field))
+                    if bad && let Some(field) = field {
+                        let field = self
+                            .interned_literal_payload(field)
                             .unwrap_or("?")
                             .to_owned();
                         let owner = self.format_type_for_diagnostic(left);
@@ -680,7 +677,7 @@ impl TypeChecker<'_> {
         if self.ordo_def(rhs_ty) != Some(ordo) {
             return None;
         }
-        let facts = self.variants.ordo_members.get(&ordo)?;
+        let facts = self.ordo_members.get(&ordo)?;
         let mut next = 0i64;
         let mut rows = Vec::with_capacity(facts.len());
         for fact in facts {
@@ -692,8 +689,7 @@ impl TypeChecker<'_> {
             next = value.wrapping_add(1);
             rows.push((fact.variant, value));
         }
-        self.tensor_policy
-            .tensor_edge_policies
+        self.tensor_edge_policies
             .ordo_order
             .comparisons
             .insert(lhs.id, rows);

@@ -114,15 +114,7 @@ pub(crate) fn recipe_statement(statement: &radix_mir::MirStatement) -> Option<Re
         .map(|op| RecipeStatement::Collection(op, statement))
 }
 
-/// Scalar sqrt can be carried by a tensor consumer, but is not itself a tensor transform.
-pub(crate) fn is_device_scalar_sqrt(op: radix_mir::MirCollectionOp) -> bool {
-    matches!(
-        op,
-        radix_mir::MirCollectionOp::ScalarMath(radix_types::MirMathFunction::Sqrt)
-    )
-}
-
-pub(crate) fn unplanned_collection_op(op: radix_mir::MirCollectionOp) -> PlanMappingError {
+fn unplanned_collection_op(op: radix_mir::MirCollectionOp) -> PlanMappingError {
     use radix_mir::MirCollectionOp;
     let name = match op {
         MirCollectionOp::ScalarMath(function) | MirCollectionOp::TensorMath(function) => {

@@ -58,61 +58,6 @@ fn selective_import_artifact_round_trips_the_envelope() {
 }
 
 #[test]
-fn callable_discipline_survives_all_unit_codecs() {
-    let mut artifact = banded(stub_artifact());
-    artifact
-        .callable_discipline
-        .push(crate::CallableDisciplineWire {
-            key: crate::CallableDisciplineKeyWire::Function(artifact.hir.items[0].def_id),
-            authored_pure: false,
-            authored_static: false,
-            settled_pure: true,
-            settled_static: true,
-        });
-    assert_eq!(round_trip(&artifact), artifact);
-    assert_eq!(
-        crate::decode(&crate::encode(&artifact).unwrap()).unwrap(),
-        artifact
-    );
-    assert_eq!(
-        crate::msgpack::decode_msgpack(&crate::msgpack::encode_msgpack(&artifact).unwrap())
-            .unwrap(),
-        artifact
-    );
-}
-
-#[test]
-fn callable_discipline_rejects_unknown_and_duplicate_keys() {
-    use crate::{CallableDisciplineKeyWire as Key, CallableDisciplineWire, HirArtifactError};
-
-    let mut artifact = banded(stub_artifact());
-    let fact = CallableDisciplineWire {
-        key: Key::Function(artifact.hir.items[0].def_id),
-        authored_pure: false,
-        authored_static: false,
-        settled_pure: true,
-        settled_static: true,
-    };
-    for invalid_key in [Key::Closure(radix_types::HirId(0)), fact.key] {
-        artifact.callable_discipline = vec![
-            fact,
-            CallableDisciplineWire {
-                key: invalid_key,
-                ..fact
-            },
-        ];
-        let text = encode_sexp(&artifact).unwrap();
-        assert!(matches!(
-            decode_sexp(&text),
-            Err(HirArtifactError::MalformedSnapshot {
-                kind: "callable discipline",
-                ..
-            })
-        ));
-    }
-}
-
-#[test]
 fn envelope_rejects_a_foreign_schema_version() {
     let mut artifact = banded(stub_artifact());
     artifact.schema_version -= 1;
@@ -271,26 +216,4 @@ fn sexp_envelope_rejects_malformed_authored_type_variants() {
             matches!(error, crate::HirArtifactError::MalformedSnapshot { detail, .. } if detail == "node arity mismatch")
         );
     }
-}
-
-#[test]
-fn portable_policy_round_trips_sexp_and_binary_codecs() {
-    let mut artifact = banded(stub_artifact());
-    artifact.portable_policy = "neutral-v1:reader-digest".to_owned();
-    assert_eq!(
-        round_trip(&artifact).portable_policy,
-        artifact.portable_policy
-    );
-    let binary = crate::encode(&artifact).unwrap();
-    assert_eq!(
-        crate::decode(&binary).unwrap().portable_policy,
-        artifact.portable_policy
-    );
-    let msgpack = crate::msgpack::encode_msgpack(&artifact).unwrap();
-    assert_eq!(
-        crate::msgpack::decode_msgpack(&msgpack)
-            .unwrap()
-            .portable_policy,
-        artifact.portable_policy
-    );
 }

@@ -144,12 +144,7 @@ fn exact_u64_consumer(
             conversion.target_ty.semantic_id(),
         )
         .is_none()
-            && !u64_to_unbounded_int(table, conversion)
-            && !super::u64_value_conversion(
-                table,
-                conversion.source_ty.semantic_id(),
-                conversion.target_ty.semantic_id(),
-            ))
+            && !u64_to_unbounded_int(table, conversion))
     {
         return false;
     }
@@ -211,11 +206,15 @@ pub(super) fn is_u64_sized(table: &TypeTable, ty: MirType) -> bool {
     super::is_trapping_u64(resolve(table, ty.semantic_id()))
 }
 
-/// The call flows that need explicit tracking to preserve an exact `u64` pattern.
+/// Which functions hand an exact `u64` across a call as its 64-bit pattern.
 ///
-/// The native ABI carries `u64` as its 64-bit pattern, including values above `i64::MAX`.
-/// These facts additionally track bit-pattern producers and their consumers through checked
-/// conversions and exact arithmetic, where not every intermediate has a `u64` type.
+/// A `u64` above `i64::MAX` has no `I64` value, so it crosses a call as its bit pattern and each
+/// side restores the exact value in an `I128` of its own. Only the two shapes the lowering can
+/// prove exact are admitted: a function whose returned value is an exact flow (`returns`), and a
+/// parameter read only by range-checked conversions or a proven exact return flow (`params`). The
+/// callers of the first keep the result in an exact temporary and the callers of the second
+/// pass the exact value as its pattern, so a pattern never reaches a consumer that would read it
+/// as a signed number. Every other `u64` keeps the narrow carrier and its overflow trap.
 #[derive(Debug, Default)]
 pub(crate) struct PatternFacts {
     /// Functions returning an exact `u64` as its pattern.
@@ -657,10 +656,10 @@ impl radix_mir::visit::MirVisitor for TrackedReads<'_> {
 ///
 /// A raw 64-bit pattern read as `u64` can exceed `i64::MAX`, which no `I64` slot carries. The
 /// conversion is therefore admitted only when everything derived from it stays exact: it flows
-/// through copies and integer arithmetic, bit and shift results (themselves tracked), arithmetic
-/// into a wide (`> 64`-bit) integer handle, range-checked integer conversions, wide diagnostics,
-/// pattern calls or an exact `u64` return. Any other consumer would narrow the value at run time,
-/// so the conversion declines before execution instead of trapping on some bit patterns.
+/// through copies and integer arithmetic, bit and shift results (themselves tracked), range-checked
+/// integer conversions, wide diagnostics, pattern calls or an exact `u64` return. Any other
+/// consumer would narrow the value at run time, so the conversion declines before execution
+/// instead of trapping on some bit patterns.
 ///
 /// On success returns the tracked slots; the caller declares the locals among them `I128` (the
 /// tracked temporaries are already in `wide_temps`). A tracked local is defined by plain
@@ -756,16 +755,6 @@ pub(super) fn bit_pattern_flow(
                 if derived {
                     if !place.projections.is_empty() {
                         return None;
-                    }
-                    // Arithmetic into a wide (`> 64`-bit) integer destination consumes the exact
-                    // value whole: the operands are promoted into limbs and the handle keeps the
-                    // full value, so no `I128` slot is needed and later consumers narrow it only
-                    // through the limbs' checked conversions.
-                    if matches!(&value.kind, MirValueKind::Binary { op, .. } if arithmetic(*op))
-                        && wide_int_destination(table, function, place)
-                        && matches!(resolve(table, value.ty.semantic_id()), Type::SizedNumeric(Primitive::Int, width) if width.is_wide_int())
-                    {
-                        continue;
                     }
                     slots.insert(FunctionLower::base_slot(place));
                     values.insert(value.id);
@@ -883,38 +872,6 @@ fn is_comparison(op: MirBinOp) -> bool {
     )
 }
 
-/// A wide (`> 64`-bit) fixed-integer destination: the slot holds a limbs handle, and the value
-/// read from a tracked exact operand is promoted whole into it (`WIDE_LIMBS_FROM_I128`), so the
-/// exact value survives without an `I128` slot and later consumers narrow it only through the
-/// limbs' own checked conversions.
-fn wide_int_destination(table: &TypeTable, function: &MirFunction, place: &MirPlace) -> bool {
-    let ty = match place.base {
-        MirPlaceBase::Temp(id) => function
-            .temps
-            .iter()
-            .find(|temp| temp.id == id)
-            .map(|temp| temp.ty),
-        MirPlaceBase::Local(id) => function
-            .locals
-            .iter()
-            .find(|local| local.id == id)
-            .map(|local| local.ty)
-            .or_else(|| {
-                function
-                    .params
-                    .iter()
-                    .find(|param| param.local == id)
-                    .map(|param| param.ty)
-            }),
-    };
-    ty.is_some_and(|ty| {
-        matches!(
-            resolve(table, ty.semantic_id()),
-            Type::SizedNumeric(Primitive::Int, width) if width.is_wide_int()
-        )
-    })
-}
-
 /// Recognize a list-of-`int` sum whose exact result can flow to a checked store.
 fn exact_integer_list_sum(
     table: &TypeTable,
@@ -958,15 +915,7 @@ fn exact_integer_list_sum(
     };
     match resolve(table, element) {
         Type::Primitive(primitive) => super::bare_integer(*primitive).is_some(),
-        Type::ModularWord(NumericWidth::U64)
-        | Type::RangedInt {
-            width: NumericWidth::U64,
-            ..
-        }
-        | Type::WitnessRangedInt {
-            width: NumericWidth::U64,
-            ..
-        } => true,
+        Type::ModularWord(NumericWidth::U64) => true,
         _ => false,
     }
 }
@@ -1165,7 +1114,7 @@ impl FunctionLower<'_, '_> {
     /// Out-of-range execution uses the shared integer-overflow trap text. The value and its carrier
     /// remain unchanged on the continuation path. Returns `Decline` only if emitting the trap path
     /// fails; an out-of-range runtime value is not itself a compiler error.
-    pub(super) fn range_guard(&mut self, value: Value) -> Lowered<()> {
+    fn range_guard(&mut self, value: Value) -> Lowered<()> {
         let low = self.wide_const(EXACT_MIN);
         let high = self.wide_const(EXACT_MAX);
         let below = self.builder.ins().icmp(IntCC::SignedLessThan, value, low);
@@ -1303,7 +1252,7 @@ impl FunctionLower<'_, '_> {
     /// emission failures. Overflow, zero division, and negative shifts are generated runtime traps,
     /// not compiler errors. Comparisons belong to `wide_compare`.
     pub(super) fn wide_arithmetic(&mut self, op: MirBinOp, a: Value, b: Value) -> Lowered<Value> {
-        self.wide_arithmetic_with_message(op, a, b, trap_text::NUMERUS_DIVISION_FAILED, None)
+        self.wide_arithmetic_with_message(op, a, b, trap_text::NUMERUS_DIVISION_FAILED)
     }
 
     /// Emit integer arithmetic with a caller-selected zero-divisor diagnostic.
@@ -1313,7 +1262,6 @@ impl FunctionLower<'_, '_> {
         a: Value,
         b: Value,
         zero_message: &'static str,
-        constant_divisor: Option<i64>,
     ) -> Lowered<Value> {
         let (a, b) = (self.widen(a), self.widen(b));
         // `wide_values` records the wide values `widen` produced, so after the two
@@ -1375,13 +1323,7 @@ impl FunctionLower<'_, '_> {
                 if both_narrow {
                     let a64 = self.builder.ins().ireduce(types::I64, a);
                     let b64 = self.builder.ins().ireduce(types::I64, b);
-                    return self.floor_div_exact(
-                        a64,
-                        b64,
-                        remainder,
-                        zero_message,
-                        constant_divisor,
-                    );
+                    return self.floor_div_exact(a64, b64, remainder, zero_message);
                 }
                 // PERF: an operand without the static sign-extension proof is an `i64`
                 // at run time in nearly every division, so a dynamic carrier check
@@ -1400,8 +1342,7 @@ impl FunctionLower<'_, '_> {
                 self.builder.switch_to_block(fast);
                 let a64 = self.builder.ins().ireduce(types::I64, a);
                 let b64 = self.builder.ins().ireduce(types::I64, b);
-                let inline =
-                    self.floor_div_exact(a64, b64, remainder, zero_message, constant_divisor)?;
+                let inline = self.floor_div_exact(a64, b64, remainder, zero_message)?;
                 self.builder.ins().jump(join, &[inline.into()]);
                 self.builder.switch_to_block(slow);
                 let flag = self.builder.ins().iconst(types::I32, i64::from(remainder));
@@ -1449,12 +1390,7 @@ impl FunctionLower<'_, '_> {
         b: Value,
         remainder: bool,
         zero_message: &'static str,
-        constant_divisor: Option<i64>,
     ) -> Lowered<Value> {
-        if let Some(divisor) = constant_divisor {
-            let computed = self.floor_div_positive_constant(a, divisor, remainder)?;
-            return Ok(self.builder.ins().sextend(types::I128, computed));
-        }
         let zero = self.builder.ins().iconst(types::I64, 0);
         let is_zero = self.builder.ins().icmp(IntCC::Equal, b, zero);
         self.trap_if(is_zero, zero_message)?;

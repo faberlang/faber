@@ -131,8 +131,8 @@ impl Emitter<'_> {
     /// Lower a constant-append initialization loop to a pre-sized list fill.
     ///
     /// The recognized shape is a zero-based exclusive range loop whose body
-    /// appends one scalar literal or earlier immutable local to each empty
-    /// mutable list declared immediately before it:
+    /// appends one scalar literal to each empty mutable list declared
+    /// immediately before it:
     ///
     /// ```faber
     /// mut list<bool> composite ← []
@@ -163,7 +163,7 @@ impl Emitter<'_> {
         // below holds it as a plain C temporary.
         if end
             .ty
-            .is_some_and(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::BigInt)))
+            .is_some_and(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::Inf)))
         {
             return Ok(false);
         }
@@ -224,20 +224,11 @@ impl Emitter<'_> {
                 return Ok(false);
             };
             let value = &args[0].expr;
-            // Read only an already initialized immutable local, never its initializer.
-            let invariant = match value.kind {
-                HirExpressionKind::Literal(_) => true,
-                HirExpressionKind::Path(id) => preceding.iter().any(|stmt| {
-                    matches!(&stmt.kind, HirStatementKind::Local(local)
-                        if local.def_id == id && !local.mutable && !local.runtime_provided
-                            && local.init.is_some() && !local.is_await
-                            && local.ty.is_some_and(|ty| self.types.equals(ty, element_ty))
-                            && !self.captured_values.contains(&id) && self.locals.contains_key(&id))
-                }),
-                _ => false,
-            };
-            if !invariant
-                || !value.ty.is_some_and(|ty| self.types.equals(ty, element_ty))
+            // Repeated bulk storage is limited to scalar literals: they are
+            // Copy, loop-invariant, and cannot trap when the count is zero.
+            let value_ty = value.ty;
+            if !matches!(value.kind, HirExpressionKind::Literal(_))
+                || !value_ty.is_some_and(|ty| self.types.equals(ty, element_ty))
                 || !matches!(
                     elem,
                     Elem::Int
@@ -450,29 +441,8 @@ impl Emitter<'_> {
                 let result_expr = if let Some(sret) = self.current_sret.clone() {
                     if self.in_static_closure {
                         self.sret_closure_return_expr(&sret, &operand.text)?
-                    } else if matches!(class, Ty::Class(_) | Ty::Opt(crate::ty::Inner::Class(_))) {
-                        let name = format!("faber_t{}", self.temps);
-                        self.temps += 1;
-                        let c_type = self.c_type(class)?;
-                        let stored = self.sret_store_borrowed_expr(
-                            &sret,
-                            "faber_sret",
-                            &name,
-                            "faber_borrows",
-                            "faber_borrow_used",
-                        )?;
-                        format!(
-                            "(__extension__ ({{ {c_type} {name} = ({}); faber_sret_is_borrowed({name}, faber_borrows, faber_borrow_used) ? {name} : {stored}; }}))",
-                            operand.text
-                        )
                     } else {
-                        self.sret_store_borrowed_expr(
-                            &sret,
-                            "faber_sret",
-                            &operand.text,
-                            "faber_borrows",
-                            "faber_borrow_used",
-                        )?
+                        self.sret_store_expr(&sret, "faber_sret", &operand.text)?
                     }
                 } else {
                     operand.text
@@ -607,10 +577,6 @@ impl Emitter<'_> {
             return Err(unsupported("local without a resolved type"));
         };
         let class = classify(self.type_view(), ty)?;
-        // Keep the inferred interval in a cell large enough for subsequent reads.
-        // Explicit declarations still take their normal checked store path.
-        let inferred_slot = self.inferred_wide_slot(local, class);
-        let class = inferred_slot.map_or(class, |(class, _, _)| class);
         if local.size == radix_hir::HirLocalSize::Runtime && class != Ty::Int {
             return Err(not_yet("runtime size lift without a plain integer C cell"));
         }
@@ -672,13 +638,6 @@ impl Emitter<'_> {
         let value =
             if let (Ty::List(elem), HirExpressionKind::Array(elements)) = (class, &init.kind) {
                 self.list_literal_with_elem(init, elements, elem, !self.is_fixed_list_type(ty))?
-            } else if let Some((class, source, site)) = inferred_slot {
-                let value = self.store_source(source, class)?;
-                if class == Ty::WideInt {
-                    value
-                } else {
-                    self.store(value, class, site)?
-                }
             } else if local.is_await {
                 let previous =
                     std::mem::replace(&mut self.awaiting_async_function, awaited_async_function);
@@ -750,12 +709,6 @@ impl Emitter<'_> {
                 self.ref_params.insert(local.def_id);
             }
         }
-        if !local.mutable
-            && let Some((Ty::WideInt, source, _)) = inferred_slot
-            && let Some(bounds) = self.exact_i128_interval(source)
-        {
-            self.range_bounds.insert(local.def_id, bounds);
-        }
         let constant = if local.mutable { None } else { value.constant };
         self.locals.insert(
             local.def_id,
@@ -766,49 +719,6 @@ impl Emitter<'_> {
             },
         );
         Ok(())
-    }
-
-    /// Select an inferred declaration's exact carrier from its checked source interval.
-    /// Explicit declarations do not carry this inferred declaration store node.
-    fn inferred_wide_slot<'local>(
-        &self,
-        local: &'local HirLocal,
-        class: Ty,
-    ) -> Option<(Ty, &'local HirExpression, &'local radix_hir::HirStoreSite)> {
-        if class != Ty::Int {
-            return None;
-        }
-        let init = local.init.as_ref()?;
-        let HirExpressionKind::Conversion {
-            source,
-            implicit: Some(site),
-            route: None,
-            recovery: None,
-            ..
-        } = &init.kind
-        else {
-            return None;
-        };
-        // Only an inferred declaration's initializer carries this checked store node;
-        // a declared `let int x ← …` reaches the cell through the pending-store path.
-        if site.kind != radix_hir::HirStoreKind::Declaration || site.slot != Some(local.name) {
-            return None;
-        }
-        let Some((lo, hi)) = self.exact_i128_interval(source) else {
-            return self
-                .has_wide_inferred_origin(source)
-                .then(|| (Ty::WideInt, source.as_ref(), site));
-        };
-        if lo >= 0 && hi > i64::MAX as i128 && hi <= u64::MAX as i128 {
-            Some((Ty::Sized(crate::ty::IntWidth::U64), source.as_ref(), site))
-        } else if lo < i64::MIN as i128
-            || hi > u64::MAX as i128
-            || (lo < 0 && hi > i64::MAX as i128)
-        {
-            Some((Ty::WideInt, source.as_ref(), site))
-        } else {
-            None
-        }
     }
 
     /// Bind entry arguments after the program name as an arena-backed text list.
@@ -2785,25 +2695,7 @@ impl Emitter<'_> {
         let Some((name, class)) = self.local_place(*def_id) else {
             return Err(not_yet("assignment to a name that is not a local"));
         };
-        // An inferred wide binding's assignment conversion was typed as `int`
-        // before this backend selected its wider carrier. Do not narrow it there.
-        let value = if class == Ty::WideInt {
-            if let HirExpressionKind::Conversion {
-                source,
-                implicit: Some(site),
-                route: None,
-                recovery: None,
-                ..
-            } = &value.kind
-                && site.kind == radix_hir::HirStoreKind::Assignment
-            {
-                self.store_source(source, class)?
-            } else {
-                self.store_source(value, class)?
-            }
-        } else {
-            self.expr(value)?
-        };
+        let value = self.expr(value)?;
         let value = self.store_value(value, class)?;
         // `local_place` already dereferences a `ref`/`mut` scalar parameter or a
         // captured binding's arena cell, so the store goes to the caller's cell.
@@ -2897,7 +2789,7 @@ impl Emitter<'_> {
             | radix_types::Type::BoundedAscii { .. }
             | radix_types::Type::BoundedString { .. } => false,
             _ => classify(self.type_view(), ty).is_ok_and(|class| {
-                !matches!(class, Ty::Class(_) | Ty::Opt(crate::ty::Inner::Class(_)))
+                !matches!(class, Ty::Genus(_) | Ty::Opt(crate::ty::Inner::Genus(_)))
             }),
         }
     }
@@ -2934,11 +2826,7 @@ impl Emitter<'_> {
             && operands.iter().any(|operand| {
                 matches!(
                     operand.value,
-                    Value::List(_)
-                        | Value::Set(_)
-                        | Value::Class(_)
-                        | Value::Opt(_)
-                        | Value::Tensor(_)
+                    Value::List(_) | Value::Set(_) | Value::Genus(_) | Value::Opt(_)
                 )
             });
         let tokens = self.names.display_tokens().clone();
@@ -2993,7 +2881,7 @@ impl Emitter<'_> {
                             let call = self.fprint_list(stream, &value.text, elem, as_float)?;
                             stmts.push(format!("{call};"));
                         }
-                        Value::Class(def_id) => {
+                        Value::Genus(def_id) => {
                             let call = self.fprint_genus(stream, &value.text, def_id)?;
                             stmts.push(format!("{call};"));
                         }
@@ -3063,38 +2951,15 @@ impl Emitter<'_> {
                             let shown = self.matrix_show(&value, element, rows, columns);
                             stmts.push(format!("fputs({shown}, {stream});"));
                         }
-                        Value::Tensor(element) => {
-                            match element {
-                                crate::ty::TensorElem::Opt => {
-                                    return Err(not_yet(crate::list::DISPLAY_OPTIONAL_LIST));
-                                }
-                                crate::ty::TensorElem::Class(_) => {
-                                    return Err(not_yet(crate::list::DISPLAY_CLASS_LIST));
-                                }
-                                _ => {}
-                            }
-                            let ty = arg.ty.ok_or_else(|| {
-                                not_yet("showing a tensor without a resolved shape")
-                            })?;
-                            let marker = element.marker();
-                            let name = format!("faber_print_tensor{}", self.temps);
-                            self.temps += 1;
-                            let read = format!("faber_tensor_{marker}_flat_at({name}, faber_i)");
-                            let print = self.fprint_field(stream, &read, element.ty())?;
-                            let rank_zero =
-                                crate::tensor::tensor_shape_rank(self.types, ty) == Some(0);
-                            let length = if rank_zero {
-                                "0".to_owned()
-                            } else {
-                                format!("faber_tensor_{marker}_length({name})")
-                            };
-                            let release =
-                                if crate::tensor::is_fresh_tensor(arg, self.names, self.types) {
-                                    format!("faber_tensor_{marker}_release(&{name});")
-                                } else {
-                                    String::new()
-                                };
-                            stmts.push(format!("{{ faber_tensor_{marker} {name} = {}; fputc('[', {stream}); for (int64_t faber_i = 0; faber_i < {length}; ++faber_i) {{ if (faber_i) fputs(\", \", {stream}); {print} }} fputc(']', {stream}); {release} }}", value.text));
+                        Value::Tensor(_) => {
+                            let shown = self.tensor_show(
+                                &value,
+                                arg.ty,
+                                u8::from(crate::tensor::is_fresh_tensor(
+                                    arg, self.names, self.types,
+                                )),
+                            )?;
+                            stmts.push(format!("fputs({shown}, {stream});"));
                         }
                         Value::None => {
                             let none = self.text_literal(&tokens.none)?;
@@ -3104,8 +2969,8 @@ impl Emitter<'_> {
                             let shown = self.show(&value)?;
                             stmts.push(format!("fputs({shown}, {stream});"));
                         }
-                        Value::BigInt => return Err(not_yet("arena-free printing of inf")),
-                        Value::Dynamic => return Err(not_yet("arena-free printing of valor")),
+                        Value::Inf => return Err(not_yet("arena-free printing of inf")),
+                        Value::Valor => return Err(not_yet("arena-free printing of valor")),
                         Value::Map(..) => return Err(not_yet("printing a map")),
                         Value::Match => return Err(not_yet("printing a regex match value")),
                         Value::Record(_) => return Err(not_yet("printing a structural record")),
@@ -3172,16 +3037,16 @@ impl Emitter<'_> {
                             format!("faber_i128_text({}, (char[41]){{0}})", value.text),
                         )
                     }
-                    Value::BigInt => {
-                        self.support.need(Helper::BigInt);
+                    Value::Inf => {
+                        self.support.need(Helper::Magnus);
                         (
                             "%s",
                             format!("faber_magnus_decimal(faber_a, {})", value.text),
                         )
                     }
                     Value::Text => ("%s", value.text),
-                    Value::Dynamic => {
-                        self.support.need(Helper::Dynamic);
+                    Value::Valor => {
+                        self.support.need(Helper::Valor);
                         (
                             "%s",
                             format!(
@@ -3223,7 +3088,7 @@ impl Emitter<'_> {
                     Value::Matrix(element, rows, columns) => {
                         ("%s", self.matrix_show(&value, element, rows, columns))
                     }
-                    Value::Class(def_id) => ("%s", self.show_genus(&value.text, def_id)?),
+                    Value::Genus(def_id) => ("%s", self.show_genus(&value.text, def_id)?),
                     Value::Record(_) => return Err(not_yet("printing a structural record")),
                     Value::Range => return Err(not_yet("printing a range value")),
                     Value::Opt(inner) => ("%s", self.show_option(&value.text, inner)?),
@@ -3326,7 +3191,6 @@ fn counted_list_fill_shape(statement: &HirStatement) -> Option<(&HirExpression, 
         step: None,
         kind: HirRangeKind::Exclusive,
         implied_start,
-        ..
     } = &iter.kind
     else {
         return None;

@@ -249,7 +249,6 @@ fn spec_for_root_rule(
                 entry: source_root,
                 templates: BTreeMap::new(),
                 manifest_backed: false,
-                explicit_file_input: false,
                 entry_import_dir: None,
             })
         }

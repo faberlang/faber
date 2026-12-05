@@ -40,12 +40,8 @@ main {
 
     let u32 expected32 ← 127
     let u64 expected64 ← 127
-    let b64 high ← (9223372036854775808 ↦ u64) ↦ b64
-    let b64 one ← (1 ↦ u64) ↦ b64
-    let u64 high_sum ← (high ↦ u64) + (one ↦ u64)
-    let u64 expected_high ← 9223372036854775809
 
-    if sum32 ≡ expected32 and sum64 ≡ expected64 and high_sum ≡ expected_high {
+    if sum32 ≡ expected32 and sum64 ≡ expected64 {
         print "ok"
     } else {
         print "fail"

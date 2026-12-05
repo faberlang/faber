@@ -489,9 +489,7 @@ impl TypeChecker<'_> {
     /// Tuples retain their rank (including rank zero for an empty tuple);
     /// scalar dimension forms become rank one. Root holes/unspecified shapes
     /// return `None`, because interpreting them as scalars would invent a rank.
-    /// Shape helpers outside this solver reuse it so rank-one scalar forms are
-    /// classified in one place.
-    pub(super) fn shape_dimensions(shape: IndexId, types: &TypeTable) -> Option<Vec<IndexId>> {
+    fn shape_dimensions(shape: IndexId, types: &TypeTable) -> Option<Vec<IndexId>> {
         match types.get_index(shape) {
             IndexExpr::Tuple(dims) => Some(dims.clone()),
             IndexExpr::Literal(_)
@@ -1022,7 +1020,6 @@ impl TypeChecker<'_> {
                 let base = self.resolve_inferred_type(base);
                 if let Type::Struct(def_id) = self.types.get(base).clone() {
                     let mut field_types = self
-                        .nominals
                         .structs
                         .get(&def_id)
                         .map(|info| {

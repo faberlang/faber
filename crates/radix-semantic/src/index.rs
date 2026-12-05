@@ -147,11 +147,7 @@ pub(crate) fn substitute_alias_params(
         }
         Type::Option(inner) => {
             let inner = substitute_alias_params(types, inner, vars);
-            if types.equals(inner, types.primitive(crate::Primitive::Never)) {
-                types.primitive(crate::Primitive::None)
-            } else {
-                types.option(inner)
-            }
+            types.option(inner)
         }
         Type::Ref(mode, inner) => {
             let inner = substitute_alias_params(types, inner, vars);
@@ -202,7 +198,7 @@ pub(crate) fn substitute_alias_params(
                 .into_iter()
                 .map(|member| substitute_alias_params(types, member, vars))
                 .collect();
-            types.union_absorb_never(members)
+            types.intern(Type::Union(members))
         }
         Type::Intersection(members) => {
             let members = members

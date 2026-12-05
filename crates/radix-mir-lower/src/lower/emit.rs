@@ -2,10 +2,10 @@
 //! (fresh blocks, statements, terminators, sealing).
 
 use super::{
-    DefId, DivergenceMark, FunctionBuilder, HirExpression, MirAggregate, MirAggregateFields, MirAggregateItem,
-    MirAggregateKind, MirBlock, MirBlockId, MirError, MirIntrinsic, MirLocalId, MirNamedOperand, MirOperand, MirPlace,
-    MirPlaceBase, MirStatement, MirStatementKind, MirTemp, MirTempId, MirTerminator, MirTerminatorKind, MirType,
-    MirValue, MirValueId, MirValueKind, OpenBlock, Primitive, Span,
+    DefId, FunctionBuilder, HirExpression, MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind,
+    MirBlock, MirBlockId, MirError, MirLocalId, MirNamedOperand, MirOperand, MirPlace, MirPlaceBase, MirStatement,
+    MirStatementKind, MirTemp, MirTempId, MirTerminator, MirTerminatorKind, MirType, MirValue, MirValueId,
+    MirValueKind, OpenBlock, Primitive, Span,
 };
 
 impl FunctionBuilder<'_> {
@@ -195,10 +195,6 @@ impl FunctionBuilder<'_> {
     }
 
     /// Seal exactly once and clear the frontier; false means a diagnostic was recorded instead.
-    ///
-    /// A sealed authored outward exit — a function or error return, an abort, or an escape edge
-    /// to an enclosing handler/trap/breakable target — records [`DivergenceMark`] evidence so a
-    /// staged reduction frame can prove an unvalued stop was authored, not a silent failure.
     pub(super) fn terminate_current(&mut self, kind: MirTerminatorKind, span: Span) -> bool {
         let Some(current) = self.storage.frontier.current() else {
             self.errors.push(MirError::unsupported(
@@ -217,88 +213,9 @@ impl FunctionBuilder<'_> {
         }
 
         let kind = self.with_eligibility_error_cleanup(kind, span);
-        let authored_exit = self.terminator_is_authored_outward(&kind, current);
         self.block_mut(current).terminator = Some(MirTerminator { kind, span });
         self.storage.frontier.on_terminated(current);
-        if authored_exit {
-            self.divergence_mark = Some(self.divergence_freeze_fingerprint());
-        }
         true
-    }
-
-    /// Whether a terminator, sealed on `block`, is an authored outward exit: a function return,
-    /// an error return, an explicit abort, or an escape edge to an enclosing handler, trap, or
-    /// breakable target. Internal edges and inert join sealing never record evidence.
-    fn terminator_is_authored_outward(&self, kind: &MirTerminatorKind, block: MirBlockId) -> bool {
-        match kind {
-            MirTerminatorKind::Return(_) | MirTerminatorKind::ReturnError(_) => true,
-            MirTerminatorKind::Unreachable => self.block(block).statements.iter().any(|statement| {
-                matches!(
-                    &statement.kind,
-                    MirStatementKind::RuntimeCall { call, .. } if call.intrinsic == MirIntrinsic::Abort
-                )
-            }),
-            MirTerminatorKind::Goto(target) => {
-                self.scopes
-                    .breakables
-                    .iter()
-                    .any(|scope| scope.perge_target == Some(*target))
-                    || self
-                        .scopes
-                        .breakables
-                        .iter()
-                        .any(|scope| scope.rumpe_target == *target)
-                    || self
-                        .scopes
-                        .handlers
-                        .iter()
-                        .any(|scope| scope.error_block == *target)
-                    || self
-                        .scopes
-                        .traps
-                        .iter()
-                        .any(|scope| scope.join_block == *target)
-            }
-            MirTerminatorKind::ReturnThread
-            | MirTerminatorKind::TryCall { .. }
-            | MirTerminatorKind::Branch { .. }
-            | MirTerminatorKind::Switch { .. } => false,
-        }
-    }
-
-    /// Fingerprint of every append-only construction surface at this instant. A staged frame
-    /// whose final fingerprint still equals its [`DivergenceMark`] emitted and allocated nothing
-    /// after the authored exit, so the exit — not a later silent failure — explains the missing
-    /// value. Bindings, scopes, and the return target are excluded because scoped restore
-    /// helpers legitimately unwind them between the exit and the transaction boundary.
-    pub(in crate::lower) fn divergence_freeze_fingerprint(&self) -> DivergenceMark {
-        DivergenceMark {
-            temps: self.temps.len(),
-            blocks: self.blocks.len(),
-            statements: self.blocks.iter().map(|block| block.statements.len()).sum(),
-            locals: self.storage.locals.len(),
-            pending_limes: self
-                .context
-                .tensor_edges
-                .pending_limes
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .len(),
-            pending_sort_directions: self
-                .context
-                .tensor_edges
-                .pending_sort_directions
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .len(),
-            pending_tensor_policies: self
-                .context
-                .tensor_edges
-                .pending_tensor_policies
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .len(),
-        }
     }
 
     /// Optional fall-through edge: a sealed frontier is expected and produces no

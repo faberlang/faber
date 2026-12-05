@@ -93,7 +93,6 @@ pub(crate) fn meaning_fingerprint(analysis: &AnalyzedModule) -> Vec<MeaningSegme
     let mut hir = analysis.hir.clone();
     HandledBodyFlattener.visit_program_mut(&mut hir);
     FieldWalkAuthoredBodyCanonicalizer.visit_program_mut(&mut hir);
-    MapAuthoredBodyOnly.visit_program_mut(&mut hir);
     BinaryFloatLiteralSpelling { types: &analysis.types }.visit_program_mut(&mut hir);
     normalize_empty_annotation_braces(&mut hir);
     normalize_nonselective_import_bindings(&mut hir);
@@ -193,18 +192,6 @@ impl HirVisitorMut for HandledBodyFlattener {
                 kind => body.expr = Some(Box::new(HirExpression { kind, ..*tail })),
             }
         }
-    }
-}
-
-/// Compare maps by their authored syntax, not their specialized execution clones.
-struct MapAuthoredBodyOnly;
-
-impl HirVisitorMut for MapAuthoredBodyOnly {
-    fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
-        if let HirExpressionKind::MapFields { steps, .. } = &mut expr.kind {
-            steps.clear();
-        }
-        walk_expr_mut(self, expr);
     }
 }
 

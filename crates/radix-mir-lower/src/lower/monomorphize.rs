@@ -2854,7 +2854,6 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                 let kind = match site.op {
                     super::MirTensorPolicyOp::RopeLayout => "rope layout",
                     super::MirTensorPolicyOp::SoftmaxMask => "softmax mask",
-                    super::MirTensorPolicyOp::AttentionMask => "attention mask",
                 };
                 self.lowerer.errors.push(MirError::not_yet(
                     site.span,
@@ -2902,7 +2901,6 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                 let kind = match site.op {
                     super::MirTensorPolicyOp::RopeLayout => "rope layout",
                     super::MirTensorPolicyOp::SoftmaxMask => "softmax mask",
-                    super::MirTensorPolicyOp::AttentionMask => "attention mask",
                 };
                 self.lowerer.errors.push(MirError::not_yet(
                     site.span,

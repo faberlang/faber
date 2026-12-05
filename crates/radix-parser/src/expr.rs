@@ -183,9 +183,9 @@ impl Parser {
     ///
     /// The initial conditional and any copy/sink suffix form the target, followed
     /// by at most one assignment tail. Recursing on the value makes `a ← b ← c`
-    /// and `a ↤ b ↞ c` right-associated. Conversion-directed assignments share
-    /// the plain-assignment tier and may claim a unary-tight `⊥` default.
-    /// An assignment default attaches to the nearest conversion assignment;
+    /// and `a ↤ b ↤ c` right-associated. Conversion-directed assignment (`↤`)
+    /// shares the plain-assignment tier and may claim a unary-tight `⊥` default.
+    /// An assignment default attaches to the nearest `↤` in such a chain;
     /// call and postfix-conversion defaults are claimed at their own tiers.
     ///
     /// A `⊥` left over after a complete assignment follows neither a call
@@ -199,7 +199,7 @@ impl Parser {
         Ok(expr)
     }
 
-    /// Parse an assignment without the trailing-`⊥` rejection, so a conversion assignment tail
+    /// Parse an assignment without the trailing-`⊥` rejection, so a `↤` tail
     /// can claim the `⊥` default that follows its value.
     fn parse_assignment_open(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
@@ -260,14 +260,23 @@ impl Parser {
         })
     }
 
-    /// Continue from an expression place or typed declaration binding.
-    /// Without an operator, return `target` unchanged. `←` accepts `copy`;
-    /// `↤` and `↞` accept `via` and `⊥`. All three associate right.
-    /// Expressions defer place validity to semantic analysis.
+    /// Continue an assignment whose left operand is already parsed.
+    ///
+    /// Shared by the expression grammar (ternary LHS) and typed declaration
+    /// initializers (binding LHS) so the `↤` contract — same precedence as
+    /// `←`, right-associative, `⊥` default on `↤` only — lives in one place.
+    /// The cursor follows `target`; `start` is the target's first span. Without
+    /// an assignment operator this returns `target` unchanged and consumes nothing.
+    /// Only plain assignment claims a value-side `copy` marker here. `via` and
+    /// `recovery` are `None` unless conversion assignment supplies their clauses.
+    /// The declaration caller has already checked its concrete destination type;
+    /// expression callers leave target validity to semantic analysis.
     ///
     /// # Errors
     ///
-    /// Operand, hint, budget and recovery errors do not roll back the tail.
+    /// Returns operand, type-hint, or budget errors. A following `⇥` is rejected as
+    /// retired inline recovery syntax; `⊥` with propagation is also rejected.
+    /// On error the consumed tail is not rolled back.
     pub(super) fn parse_assignment_tail(
         &mut self,
         target: Expr,
@@ -276,16 +285,11 @@ impl Parser {
         let op = match self.peek().kind {
             TokenKind::Assign => AssignOp::Assign,
             TokenKind::ConversioAssign => AssignOp::ConversionAssign,
-            TokenKind::ConversioShapedAssign => {
-                let operator_span = self.peek().span;
-                self.shaped_operator_spans.push(operator_span);
-                AssignOp::ShapedConversionAssign(operator_span)
-            }
             _ => return Ok(target),
         };
 
         self.advance();
-        let is_conversion = !matches!(op, AssignOp::Assign);
+        let is_conversion = matches!(op, AssignOp::ConversionAssign);
         let value_marker = if matches!(op, AssignOp::Assign) {
             self.parse_value_marker(Some(TypeMode::Copy))
         } else {
@@ -479,41 +483,6 @@ impl Parser {
         let mut left = self.parse_comparison()?;
 
         loop {
-            // `==` / `!=` are ASCII look-alikes, not comparison tokens. Report
-            // them at the operator and recover as the glyph they meant so one
-            // mistake does not also displace the following block or operand.
-            if self.eq_ascii_pair() {
-                self.errors.push(
-                    ParseError::from_id(
-                        DiagnosticId::ComparisonAsciiRetired,
-                        ParseErrorKind::ExpressionInvalid,
-                        self.current_span().merge(self.peek_at(1).span),
-                    )
-                    .with_arg("operator", "==")
-                    .with_arg("glyph", "≡"),
-                );
-                self.advance();
-                self.advance();
-                let right = self.parse_comparison()?;
-                left = self.binary_expr(start, left, BinOp::Eq, right)?;
-                continue;
-            }
-            if self.bang_eq_ascii_pair() {
-                self.errors.push(
-                    ParseError::from_id(
-                        DiagnosticId::ComparisonAsciiRetired,
-                        ParseErrorKind::ExpressionInvalid,
-                        self.current_span().merge(self.peek_at(1).span),
-                    )
-                    .with_arg("operator", "!=")
-                    .with_arg("glyph", "≢"),
-                );
-                self.advance();
-                self.advance();
-                let right = self.parse_comparison()?;
-                left = self.binary_expr(start, left, BinOp::NotEq, right)?;
-                continue;
-            }
             let op = if self.eat_keyword_ident(TokenKind::Non) {
                 if self.eat_keyword_ident(TokenKind::Est) {
                     BinOp::IsNot
@@ -578,51 +547,6 @@ impl Parser {
         }
 
         Ok(left)
-    }
-
-    /// Whether the cursor holds two adjacent ASCII `=` tokens (`==`).
-    fn eq_ascii_pair(&self) -> bool {
-        self.check(&TokenKind::Eq)
-            && self.peek_at(1).kind == TokenKind::Eq
-            && self.peek_at(1).span.start == self.peek().span.end
-    }
-
-    /// Whether the cursor holds adjacent ASCII `!` and `=` tokens (`!=`).
-    fn bang_eq_ascii_pair(&self) -> bool {
-        self.check(&TokenKind::Bang)
-            && self.peek_at(1).kind == TokenKind::Eq
-            && self.peek_at(1).span.start == self.peek().span.end
-    }
-
-    /// Whether the cursor holds an adjacent ASCII arrow `<-` or `->`.
-    fn ascii_arrow_pair(&self, left: &TokenKind, right: &TokenKind) -> bool {
-        self.peek().kind == *left
-            && self.peek_at(1).kind == *right
-            && self.peek_at(1).span.start == self.peek().span.end
-    }
-
-    /// Report an ASCII arrow at its own span and recover as the value it introduced.
-    fn ascii_arrow_expression(
-        &mut self,
-        operator: &'static str,
-        glyph: &'static str,
-    ) -> Result<Expr, ParseError> {
-        self.errors.push(
-            ParseError::from_id(
-                DiagnosticId::AsciiOperatorRetired,
-                ParseErrorKind::ExpressionInvalid,
-                self.current_span().merge(self.peek_at(1).span),
-            )
-            .with_arg("operator", operator)
-            .with_arg("glyph", glyph)
-            .with_arg(
-                radix_lexer::KeywordId::Non.canonical_key(),
-                self.keyword_surface(radix_lexer::KeywordId::Non),
-            ),
-        );
-        self.advance();
-        self.advance();
-        self.parse_expression()
     }
 
     /// Fold comparisons and membership with format-tier expressions as operands.
@@ -918,24 +842,6 @@ impl Parser {
         }
     }
 
-    /// One integer-zero literal carrying `span`, as the implied range starts it.
-    fn zero_literal_at(&mut self, span: Span) -> Expr {
-        Expr {
-            id: self.next_id(),
-            kind: ExprKind::Literal(Literal::Int(0)),
-            span,
-        }
-    }
-
-    /// Parse one range bound at the tight (unary) or full additive tier.
-    fn parse_range_bound_or_unary(&mut self, tight: bool) -> Result<Expr, ParseError> {
-        if tight {
-            self.parse_unary_inner()
-        } else {
-            self.parse_range_bound()
-        }
-    }
-
     /// Parse a bound or one explicit two-bound interval with an optional `per` step.
     ///
     /// Both bounds and the step use the additive tier with postfix conversions
@@ -960,7 +866,11 @@ impl Parser {
             return Err(self.expected_expression_error(DiagnosticId::RangeStartRequired));
         };
         let zero_span = Span::new(word_span.start, word_span.start);
-        let zero = self.zero_literal_at(zero_span);
+        let zero = Expr {
+            id: self.next_id(),
+            kind: ExprKind::Literal(Literal::Int(0)),
+            span: zero_span,
+        };
         let expr = self.parse_range_tail(zero, Some(kind), tight, true)?;
         if let ExprKind::Range(range) = &expr.kind
             && Self::is_infinity_bound(&range.end)
@@ -985,14 +895,23 @@ impl Parser {
             return Err(self.expected_expression_error(DiagnosticId::RangeStartRequired));
         }
         let zero_span = Span::new(inf_span.start, inf_span.start);
-        let zero = self.zero_literal_at(zero_span);
+        let zero = Expr {
+            id: self.next_id(),
+            kind: ExprKind::Literal(Literal::Int(0)),
+            span: zero_span,
+        };
         let end = Expr {
             id: self.next_id(),
             kind: ExprKind::Literal(Literal::Infinity),
             span: inf_span,
         };
         let step = if self.eat_keyword_ident(TokenKind::Per) {
-            Some(Box::new(self.parse_range_bound_or_unary(tight)?))
+            let bound = if tight {
+                self.parse_unary_inner()?
+            } else {
+                self.parse_range_bound()?
+            };
+            Some(Box::new(bound))
         } else {
             None
         };
@@ -1034,9 +953,16 @@ impl Parser {
         let Some(kind) = kind else {
             return Ok(left);
         };
-        let end = Box::new(self.parse_range_bound_or_unary(tight)?);
+        let parse_bound = |parser: &mut Self| {
+            if tight {
+                parser.parse_unary_inner()
+            } else {
+                parser.parse_range_bound()
+            }
+        };
+        let end = Box::new(parse_bound(self)?);
         let step = if self.eat_keyword_ident(TokenKind::Per) {
-            Some(Box::new(self.parse_range_bound_or_unary(tight)?))
+            Some(Box::new(parse_bound(self)?))
         } else {
             None
         };
@@ -1068,11 +994,7 @@ impl Parser {
         let mut expr = self.parse_range()?;
         let start = expr.span;
         let mut folded = false;
-        while self.at_conversion_postfix() {
-            // This path bypasses the inner postfix loop's budget charge.
-            if self.check(&TokenKind::ConversioShaped) {
-                self.charge_fold(start)?;
-            }
+        while self.check_keyword(&TokenKind::Conversio) {
             expr = self.parse_conversion_postfix(expr, start)?;
             folded = true;
         }
@@ -1087,20 +1009,13 @@ impl Parser {
         Ok(expr)
     }
 
-    fn at_conversion_postfix(&self) -> bool {
-        matches!(
-            self.peek().kind,
-            TokenKind::Conversio | TokenKind::ConversioShaped
-        )
-    }
-
     /// The operator token of a tier already closed inside the range bound
     /// (multiplicative and additive), which therefore cannot bind after the
     /// fold. Comparison, bitwise, and shift tiers sit above this fold and
     /// legitimately consume their operators here (`(x ↦ i32) ≻ 0` parses);
     /// another conversion is the fold's own continuation.
     fn peek_binary_operator(&self) -> Option<()> {
-        if self.conversion_postfix_enabled && self.at_conversion_postfix() {
+        if self.conversion_postfix_enabled && self.check_keyword(&TokenKind::Conversio) {
             return None;
         }
         match self.peek().kind {
@@ -1324,38 +1239,6 @@ impl Parser {
         let start = self.current_span();
 
         self.reject_retired_literal_prefix_predicate()?;
-
-        if self.ascii_arrow_pair(&TokenKind::Minus, &TokenKind::GtAscii) {
-            return self.ascii_arrow_expression("->", "→");
-        }
-
-        if self.check(&TokenKind::Bang) {
-            self.errors.push(
-                ParseError::from_id(
-                    DiagnosticId::AsciiOperatorRetired,
-                    ParseErrorKind::ExpressionInvalid,
-                    start,
-                )
-                .with_arg("operator", "!")
-                .with_arg("glyph", self.keyword_surface(radix_lexer::KeywordId::Non))
-                .with_arg(
-                    radix_lexer::KeywordId::Non.canonical_key(),
-                    self.keyword_surface(radix_lexer::KeywordId::Non),
-                ),
-            );
-            self.advance();
-            let operand = Box::new(self.parse_unary_inner()?);
-            let span = start.merge(self.previous_span());
-            let id = self.next_id();
-            return Ok(Expr {
-                id,
-                kind: ExprKind::Unary(UnaryExpr {
-                    op: UnOp::Not,
-                    operand,
-                }),
-                span,
-            });
-        }
 
         let op = match self.peek().kind {
             _ if let Some(key) = self.math_prefix_word() => Some(UnOp::MathWord(key)),
@@ -1663,7 +1546,6 @@ impl Parser {
                 | ExprKind::Assign(_)
                 | ExprKind::Ascribe(_)
                 | ExprKind::Conversion(_)
-                | ExprKind::ShapedConversion(_)
                 | ExprKind::CopyInto(_)
                 | ExprKind::Range(_)
                 | ExprKind::TypeCheck(_)
@@ -1869,7 +1751,7 @@ impl Parser {
                 return Err(self.spent_budget_error(ParseErrorKind::ExpressionInvalid, start));
             }
             let has_conversion_postfix =
-                self.conversion_postfix_enabled && self.at_conversion_postfix();
+                self.conversion_postfix_enabled && self.check_keyword(&TokenKind::Conversio);
             let has_postfix = self.check(&TokenKind::LtAscii)
                 || self.check(&TokenKind::LParen)
                 || self.check(&TokenKind::Dot)
@@ -2301,29 +2183,18 @@ impl Parser {
         ))
     }
 
-    /// Attach `↦` or `↠` with a type target, optional hint and unary-tight default.
+    /// Parse `↦ target [via hint] [⊥ default]` bound to an already-parsed operand.
+    ///
+    /// The target finishes before the optional hint and unary-tight default.
+    /// Absent clauses leave `via`/`recovery` as `None`. An explicit type target
+    /// is checked for retired hint-as-type-argument syntax. `⇥` and `vel` are
+    /// refused here as conversion recovery spellings; operand/target type
+    /// compatibility and the meaning of a valid hint remain semantic checks.
     fn parse_conversion_postfix(
         &mut self,
         operand: Expr,
         span_start: Span,
     ) -> Result<Expr, ParseError> {
-        if self.check(&TokenKind::ConversioShaped) {
-            let operator_span = self.peek().span;
-            self.shaped_operator_spans.push(operator_span);
-            self.advance();
-            let (target, via, recovery, span) = self.parse_conversion_type_tail(span_start)?;
-            return Ok(Expr {
-                id: self.next_id(),
-                kind: ExprKind::ShapedConversion(ShapedConversionExpr {
-                    operator_span,
-                    expr: Box::new(operand),
-                    target,
-                    via,
-                    recovery,
-                }),
-                span,
-            });
-        }
         self.advance();
         let tail = self.parse_conversion_tail(span_start)?;
         let span = tail.span;
@@ -2359,7 +2230,8 @@ impl Parser {
         })
     }
 
-    /// Parse the shared scalar and shaped conversion type tail.
+    /// Parse a type-only conversion tail for reuse by the shaped form.
+    /// The shaped operator is not admitted until its execution gate is in place.
     fn parse_conversion_type_tail(
         &mut self,
         span_start: Span,
@@ -3012,29 +2884,15 @@ impl Parser {
         })
     }
 
-    /// Parse one map source at the equality tier under the nesting budget.
-    ///
-    /// A source such as `mapa ex …` re-enters [`Self::parse_map_expr`] through
-    /// the primary atom without passing through the budgeted
-    /// [`Self::parse_expression`] entry, so the source charges a grammar level
-    /// here; a deep chain of map heads then fails closed instead of exhausting
-    /// the stack. The enclosing block body keeps `{` reserved.
-    fn parse_map_source(&mut self) -> Result<Expr, ParseError> {
-        let start = self.current_span();
-        self.nested(ParseErrorKind::ExpressionInvalid, start, |parser| {
-            parser.with_block_brace_barred(Self::parse_equality)
-        })
-    }
-
     /// Parse the staged field map clauses in source order.
     fn parse_map_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         self.advance();
         self.expect_keyword_ident(TokenKind::Ex)?;
         // Unlike itera and reducta, map retains `et` as its lockstep separator.
-        let mut sources = vec![self.parse_map_source()?];
+        let mut sources = vec![self.with_block_brace_barred(|p| p.parse_equality())?];
         while self.eat_keyword_ident(TokenKind::Et) {
-            sources.push(self.parse_map_source()?);
+            sources.push(self.with_block_brace_barred(|p| p.parse_equality())?);
         }
         if self.check(&TokenKind::Comma) {
             return Err(self.map_comma_error());
@@ -3195,7 +3053,7 @@ impl Parser {
             .with_arg("type", self.interner.resolve(binding.name).to_owned())
             .with_arg("binder", self.interner.resolve(name).to_owned()));
         }
-        let body = self.parse_reduce_body()?;
+        let body = self.parse_block()?;
 
         Ok(Expr {
             id: self.next_id(),
@@ -3330,16 +3188,12 @@ impl Parser {
         // moves the counter, and the bar applies to this expression's depth.
         let body_barred = self.sort_body_barred_at == Some(self.expression_contexts);
         let source = self.parse_expression()?;
-        let has_body = !body_barred
-            && (self.inline_body_head()
-                || (self.binder_head_word_at(0)
-                    && matches!(self.peek_at(1).kind, TokenKind::Ident(_))
-                    && self.peek_at(2).kind == TokenKind::Therefore));
+        let has_body = !body_barred && self.inline_body_head();
         let (mutability, binding, body) = if has_body {
             (
                 self.parse_binder_mutability()?,
                 Some(self.parse_ident()?),
-                Some(self.parse_reduce_body()?),
+                Some(self.parse_block()?),
             )
         } else {
             (AstMutability::Immutable, None, None)
@@ -3409,62 +3263,10 @@ impl Parser {
     }
 
     /// Parse a reduction body: either a braced block or compact `∴ expr` (`{ return expr }`).
-    pub(super) fn parse_reduce_body(&mut self) -> Result<BlockStmt, ParseError> {
+    fn parse_reduce_body(&mut self) -> Result<BlockStmt, ParseError> {
         if self.eat(&TokenKind::Therefore) {
             let start = self.previous_span();
-            // A branch tail with its own body marker belongs to the enclosing
-            // branch, not to the required expression following this joint.
-            if self.check_keyword_ident(TokenKind::Secus)
-                && (self.peek_at(1).kind == TokenKind::Therefore
-                    || self.keyword_ident_at(1) == Some(TokenKind::Ergo))
-            {
-                return Err(self.invalid_expression_error(DiagnosticId::ExpectedExpression));
-            }
             let expr = self.parse_expression()?;
-            // An adjacent atom is not part of an expression. Do not silently
-            // turn a statement payload such as `∴ print x` into two statements.
-            // Clause words belong to the enclosing construct, in its reader locale.
-            if !self.raw_newline_before_next_word()
-                && matches!(
-                    self.peek().kind,
-                    TokenKind::Ident(_)
-                        | TokenKind::String(_)
-                        | TokenKind::AsciiString(_)
-                        | TokenKind::Integer(_)
-                        | TokenKind::BigInteger(_)
-                        | TokenKind::FloatText { .. }
-                )
-                && !self.inline_lockstep_body_head()
-                && !(self.binder_head_word_at(0)
-                    && matches!(self.peek_at(1).kind, TokenKind::Ident(_))
-                    && self.keyword_ident_at(2) == Some(TokenKind::Ergo))
-                && ![
-                    radix_lexer::KeywordId::Pro,
-                    radix_lexer::KeywordId::Filum,
-                    radix_lexer::KeywordId::Fer,
-                    radix_lexer::KeywordId::Ut,
-                    radix_lexer::KeywordId::Cum,
-                    radix_lexer::KeywordId::ScanOrder,
-                ]
-                .iter()
-                .any(|&key| self.is_keyword_key(key))
-                && ![
-                    TokenKind::Apud,
-                    TokenKind::Secus,
-                    TokenKind::Sin,
-                    TokenKind::Cape,
-                    TokenKind::Casu,
-                    TokenKind::Ceterum,
-                ]
-                .iter()
-                .any(|kind| self.check_keyword_ident(kind.clone()))
-            {
-                return Err(ParseError::from_id(
-                    DiagnosticId::ExpectedExpression,
-                    ParseErrorKind::ExpressionInvalid,
-                    self.current_span(),
-                ));
-            }
             let span = start.merge(expr.span);
             let return_stmt = Stmt {
                 id: self.next_id(),
@@ -4202,9 +4004,6 @@ impl Parser {
                 ExprKind::Paren(Box::new(inner))
             }
 
-            TokenKind::LtAscii if self.ascii_arrow_pair(&TokenKind::LtAscii, &TokenKind::Minus) => {
-                return self.ascii_arrow_expression("<-", "←");
-            }
             _ => {
                 return Err(self.invalid_expression_error(DiagnosticId::ExpectedExpression));
             }
@@ -5504,9 +5303,6 @@ impl Parser {
                 });
             } else {
                 let ident = self.parse_ident()?;
-                if self.check(&TokenKind::ConversioShapedAssign) {
-                    return Err(self.expected_expression_error(DiagnosticId::FieldValueSeparator));
-                }
                 let (op, value, via, recovery) = if let Some(op) = self.eat_field_value_separator()
                 {
                     let (value, via, recovery) = self.parse_field_init_value(op)?;
@@ -5820,9 +5616,7 @@ impl Parser {
     ///
     /// The caller must establish the brace. This only inspects the following
     /// tokens: empty braces, a retired spread, or an identifier/string plus
-    /// `←`, `↤`, or legacy `=`. A field followed by `↞` also claims the block
-    /// here so it is rejected as a field initializer, not split into a separate block.
-    /// Lookahead is narrower than
+    /// `←`, `↤`, or legacy `=`. It is intentionally narrower than
     /// `parse_object_fields`, which can parse shorthand and computed keys after
     /// constructor dispatch has committed.
     fn looks_like_typed_constructor_fields_at(&self, brace: usize) -> bool {
@@ -5833,8 +5627,7 @@ impl Parser {
             || matches!(
                 self.peek_at(brace + 1).kind,
                 TokenKind::Ident(_) | TokenKind::String(_)
-            ) && (Self::is_field_value_separator(&self.peek_at(brace + 2).kind)
-                || self.peek_at(brace + 2).kind == TokenKind::ConversioShapedAssign)
+            ) && Self::is_field_value_separator(&self.peek_at(brace + 2).kind)
     }
 
     /// Require and consume `←`, `↤`, or legacy `=` for a construction field;
@@ -6022,25 +5815,10 @@ impl Parser {
         let TokenKind::Ident(symbol) = self.peek().kind else {
             return Err(self.expected_expression_error(DiagnosticId::ExpectedReadLineExpression));
         };
-        let mut line_leading_trivia = Vec::new();
         let line = if self.eat_keyword_ident(TokenKind::Lineam) {
             true
         } else if self.eat_keyword_ident(TokenKind::Lege) {
-            // `lege` takes `lineam` as an optional suffix: `lege lineam` is
-            // one line read, bare `lege` reads all remaining input. Dropping
-            // the suffix made `lege lineam` parse as a bare `lege` whose
-            // first read claimed all of stdin.
-            if self.options.edition < radix_diagnostics::Edition::Hyginus
-                && self.check_keyword_ident(TokenKind::Lineam)
-            {
-                if let Some(comment) = self.parse_inline_comment() {
-                    line_leading_trivia.push(radix_syntax::Trivia::CommentLine(comment));
-                }
-                line_leading_trivia.extend(self.parse_leading_trivia());
-                self.eat_keyword_ident(TokenKind::Lineam)
-            } else {
-                false
-            }
+            false
         } else {
             return Err(ParseError::from_id(
                 DiagnosticId::LegeLineam,
@@ -6061,7 +5839,6 @@ impl Parser {
             kind: ExprKind::Read(ReadExpr {
                 symbol,
                 is_line: line,
-                line_leading_trivia,
                 span,
             }),
             span,

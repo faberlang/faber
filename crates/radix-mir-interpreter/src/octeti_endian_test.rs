@@ -34,7 +34,7 @@ fn eval_float_bytes(bytes: Vec<u8>, hint: &str, width: NumericWidth) -> Result<V
     let fn0 = program.functions.first().unwrap();
     runner.push_frame(fn0.id, MirBlockId(0));
     runner.convert_to_fractus(
-        Value::Bytes(bytes.into()),
+        Value::Octeti(bytes),
         &[hint_sym],
         width,
         None,
@@ -103,10 +103,10 @@ fn encode_scalar(value: Value, width: NumericWidth, hint: &str) -> Vec<u8> {
     let encoded = runner
         .convert_scalar_to_bounded_octeti(value, source_ty, capacity, &[hint_sym], Span::default())
         .expect("scalar write to bounded octeti");
-    let Value::Bytes(bytes) = encoded else {
+    let Value::Octeti(bytes) = encoded else {
         panic!("expected octeti encode, got {encoded:?}");
     };
-    bytes.to_vec()
+    bytes
 }
 
 /// `octeti<N> via hint ↦ W`: decode bytes with the bytes scalar reader.
@@ -122,14 +122,14 @@ fn decode_scalar(bytes: Vec<u8>, width: NumericWidth, hint: &str) -> Value {
     runner.push_frame(fn0.id, MirBlockId(0));
     let decoded = match width {
         NumericWidth::F32 | NumericWidth::F64 => runner.convert_to_fractus(
-            Value::Bytes(bytes.into()),
+            Value::Octeti(bytes),
             &[hint_sym],
             width,
             None,
             Span::default(),
         ),
         _ => runner.convert_to_numerus_from(
-            Value::Bytes(bytes.into()),
+            Value::Octeti(bytes),
             TypeId(0),
             &[hint_sym],
             width,

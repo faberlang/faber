@@ -256,43 +256,6 @@ fn optional_reassignment_var_is_refused_with_e0324_on_clif_jit() {
     assert!(reason.starts_with("E0324"), "{stdout}");
 }
 
-/// The print-call regression (#11234): `print (expr)` now parses as a call on the
-/// unbound output word and is refused with E0508, so the behavior cases that
-/// printed parenthesized expressions print them through `console.print("§"(...))`
-/// from `norma:console` instead. Each must compile and match its stdout golden on
-/// the Cranelift JIT.
-#[cfg(feature = "mir-clif")]
-#[test]
-fn paren_print_cases_pass_on_clif_jit() {
-    let suite = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/behavior");
-    for case in [
-        "complex/narrow-zero-fill",
-        "complex/tensor-optional-formatted-reads",
-        "decimal-operands/abs-branch-store",
-        "scalar-math/norma-reduced-angle",
-    ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_faber"))
-            .args(["corpus", "--target", "clif-jit", "--device", "cpu"])
-            .arg(suite.join(case).join("main.fab"))
-            .output()
-            .expect("run migrated print-paren case");
-        assert!(
-            output.status.success(),
-            "{case}: {}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let rows = records(&output.stdout);
-        assert_eq!(
-            rows[0]["status"],
-            "pass",
-            "{case}: {}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-}
-
 /// The edge-swift regression (#7769): this declaration-only check-only case once reached the
 /// swift driver entry-less and died on the no-entry trap (exit 70). It now carries an entry, so
 /// the swift route must pass as the program's own run — never through the library-shaped lower

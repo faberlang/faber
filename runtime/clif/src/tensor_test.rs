@@ -270,25 +270,6 @@ fn tensor_lift_broadcasts_a_scalar_in_each_domain() {
     assert_eq!(element(arena, scaled, &[1]), 7.5);
 }
 
-/// The unsigned scalar tag preserves its high bit in either operand position.
-#[test]
-fn tensor_lift_unsigned_scalar_preserves_high_bit() {
-    let arena = arena();
-    let negative = int_tensor(arena, 3, &[-1, -2], &[2]);
-    let positive = int_tensor(arena, 3, &[1, 2], &[2]);
-    let high = (1_u64 << 63).cast_signed();
-    // SAFETY: the arena and both tensor handles remain live for the calls.
-    let sum =
-        unsafe { __faber_clif_v1_tensor_lift(arena, 0, 19, negative, super::TAG_U64, high, 3) };
-    // SAFETY: as above.
-    let difference =
-        unsafe { __faber_clif_v1_tensor_lift(arena, 1, super::TAG_U64, high, 19, positive, 3) };
-    for result in [sum, difference] {
-        assert_eq!(int_element(arena, result, 0), i128::from(i64::MAX));
-        assert_eq!(int_element(arena, result, 1), i128::from(i64::MAX) - 1);
-    }
-}
-
 /// A binary32 result rounds once at its store, from the value the wider domain
 /// produced.
 #[test]
@@ -2885,25 +2866,6 @@ fn byte_view_conversion_tensor_reads_window_and_rejects_short_input() {
         oversized, 0,
         "a window longer than the tensor image must not ignore its trailing bytes"
     );
-}
-
-#[test]
-fn byte_view_tensor_reads_nested_text_window() {
-    let arena = arena();
-    let text = crate::text::text_new(arena, &[99, 88, 1, 2, 3, 4, 77]);
-    // SAFETY: each descriptor is within its parent and the backing remains live.
-    let parent = unsafe { crate::list::__faber_clif_v1_byte_list_view(arena, 1, text, 1, 5) };
-    let child =
-        unsafe { crate::list::__faber_clif_v1_byte_list_view(arena, 2, parent.cast(), 1, 4) };
-    let tensor = unsafe {
-        super::__faber_clif_v1_byte_view_tensor(arena, child, 4, shape_list(arena, &[1]), 5, 0)
-    };
-    assert_ne!(tensor, 0);
-    assert_eq!(unsafe { host(arena) }.get(tensor).cells.raw(0), 0x0403_0201);
-    let wrong_size = unsafe {
-        super::__faber_clif_v1_byte_view_tensor(arena, child, 8, shape_list(arena, &[2]), 5, 0)
-    };
-    assert_eq!(wrong_size, 0);
 }
 
 #[test]

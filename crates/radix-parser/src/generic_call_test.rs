@@ -329,61 +329,15 @@ fn generic_call_conversion_assignment_keeps_via_on_assignment() {
 }
 
 #[test]
-fn shaped_conversion_preserves_generic_and_receiver_calls() {
-    for (source, args, receiver) in [
-        (
-            "sit _ x ← f<numerus, magnitudo 2>(value) ↠ u32 via hex",
-            2,
-            false,
-        ),
-        (
-            "sit u32 x ↞ f<numerus, magnitudo 2>(value) via hex",
-            2,
-            false,
-        ),
-        ("x ↞ receiver.f<numerus>(value) via hex ⊥ 0", 1, true),
+fn generic_call_shaped_conversion_arrows_remain_rejected() {
+    // The shaped arrows are not admitted yet, including after generic calls.
+    for source in [
+        "sit _ x ← f<numerus, magnitudo 2>(value) ↠ u32 via hex",
+        "sit u32 x ↞ f<numerus, magnitudo 2>(value) via hex",
+        "x ↞ receiver.f<numerus>(value) via hex",
     ] {
-        let result = parse_ok_la(source);
-        let program = result.program.unwrap();
-        let expr = match &program.statements[0].kind {
-            StmtKind::Var(decl) => decl.init.as_deref().unwrap(),
-            StmtKind::Expr(stmt) => &stmt.expr,
-            other => panic!("unexpected statement: {other:?}"),
-        };
-        let (operand, via, recovery, glyph) = match &expr.kind {
-            ExprKind::ShapedConversion(conversion) => (
-                &conversion.expr,
-                &conversion.via,
-                &conversion.recovery,
-                conversion.operator_span,
-            ),
-            ExprKind::Assign(assignment) => {
-                let radix_syntax::AssignOp::ShapedConversionAssign(span) = assignment.op else {
-                    panic!("expected shaped assignment");
-                };
-                (
-                    &assignment.value,
-                    &assignment.via,
-                    &assignment.recovery,
-                    span,
-                )
-            }
-            other => panic!("unexpected expression: {other:?}"),
-        };
-        let ExprKind::Call(call) = &operand.kind else {
-            panic!("expected call operand");
-        };
-        assert_eq!(call.type_args.len(), args);
-        assert_eq!(matches!(call.callee.kind, ExprKind::Member(_)), receiver);
-        assert_eq!(
-            result.interner.resolve(via.as_ref().unwrap().word.name),
-            "hex"
-        );
-        assert_eq!(recovery.is_some(), receiver);
-        let expected =
-            crate::test_support::span_for(source, if source.contains('↠') { "↠" } else { "↞" });
-        assert_eq!(glyph, expected);
-        assert_eq!(program.shaped_operator_spans, [expected]);
+        let result = crate::test_support::parse_program_la(source);
+        assert!(!result.success(), "unexpectedly admitted: {source}");
     }
 }
 

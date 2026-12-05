@@ -1,8 +1,14 @@
-//! inf track U4: a serialized MIR program carries the `inf` type and a
-//! `Magnus` constant through the postcard and JSON carriers, and the appended
-//! serde indices of the new MIR variants are pinned (inf-delivery rulings 34,
-//! 46; the append-only rule of the spec's §2 runner row).
+//! inf track U4: an FMIR image carries the `inf` type and a `Magnus` constant
+//! through both codecs, and the appended serde indices of the new MIR variants
+//! are pinned (inf-delivery rulings 34, 46; the append-only rule of the spec's
+//! §2 runner row).
 
+use crate::schema::{
+    FMIR_TARGET_NAME, FmirBinaryImageFile, FmirTextCliRootSection, FmirTextCliSection,
+    FmirTextRuntimeSection, FmirTextSourceIdentity, FmirTextSourcesSection,
+    FmirTextToolchainSection, FmirTextTypesSection, PACKAGE_MIR_ARTIFACT_VERSION,
+};
+use crate::{decode_binary_image, encode_binary_image};
 use radix_hir::DefId;
 use radix_lexer::Span;
 use radix_mir::{
@@ -13,7 +19,7 @@ use radix_types::{NumericWidth, Primitive, Type, TypeTable};
 
 const TWO_64: &str = "18446744073709551616";
 
-fn program_returning(constants: &[MirConstant]) -> (MirProgram, radix_types::TypeId, TypeTable) {
+fn image_returning(constants: &[MirConstant]) -> (FmirBinaryImageFile, radix_types::TypeId) {
     let mut types = TypeTable::new();
     let inf = types.sized_numeric(Primitive::Int, NumericWidth::Inf);
     let mut program = MirProgram::new();
@@ -42,11 +48,45 @@ fn program_returning(constants: &[MirConstant]) -> (MirProgram, radix_types::Typ
             span: Span::default(),
         });
     }
-    (program, inf, types)
+    let image = FmirBinaryImageFile {
+        version: PACKAGE_MIR_ARTIFACT_VERSION,
+        target: FMIR_TARGET_NAME.to_owned(),
+        package_root: ".".to_owned(),
+        entry: "main.fab".to_owned(),
+        entry_function: "run_entry".to_owned(),
+        toolchain: FmirTextToolchainSection {
+            device_mode: radix_types::DeviceMode::Explicit,
+            faber_cli_version: "0.84.0".to_owned(),
+        },
+        runtime: FmirTextRuntimeSection {
+            requirement: vec!["host:argv".to_owned()],
+        },
+        sources: FmirTextSourcesSection {
+            source: vec![FmirTextSourceIdentity {
+                file: "main.fab".to_owned(),
+                hash: "fnv64:0000000000000000".to_owned(),
+            }],
+        },
+        cli: Some(FmirTextCliSection {
+            root: FmirTextCliRootSection {
+                record: "run_entry".to_owned(),
+                operand: Vec::new(),
+            },
+        }),
+        exit_code: Some(0),
+        types: FmirTextTypesSection {
+            table: types.snapshot(),
+        },
+        interner: vec!["main".to_owned()],
+        device_function_metadata: Vec::new(),
+        program,
+        device: None,
+    };
+    (image, inf)
 }
 
 #[test]
-fn an_inf_constant_round_trips_through_the_postcard_program() {
+fn an_inf_constant_round_trips_through_the_binary_image() {
     let constants = [
         MirConstant::Magnus(TWO_64.to_owned()),
         MirConstant::Magnus(format!("-{TWO_64}")),
@@ -54,11 +94,15 @@ fn an_inf_constant_round_trips_through_the_postcard_program() {
         MirConstant::UInt(u64::MAX),
         MirConstant::Int(i64::MIN),
     ];
-    let (program, inf, types) = program_returning(&constants);
-    let bytes = postcard::to_allocvec(&program).expect("encode");
-    let decoded: MirProgram = postcard::from_bytes(&bytes).expect("decode");
-    assert_eq!(decoded, program, "every constant comes back byte for byte");
+    let (image, inf) = image_returning(&constants);
+    let bytes = encode_binary_image(&image).expect("encode");
+    let decoded = decode_binary_image(&bytes, "0.84.0").expect("decode");
+    assert_eq!(
+        decoded.program, image.program,
+        "every constant comes back byte for byte"
+    );
     let restored: Vec<&MirConstant> = decoded
+        .program
         .functions
         .iter()
         .map(|function| match &function.blocks[0].terminator.kind {
@@ -69,9 +113,7 @@ fn an_inf_constant_round_trips_through_the_postcard_program() {
     assert_eq!(restored[0], &MirConstant::Magnus(TWO_64.to_owned()));
     assert_eq!(restored[2], &MirConstant::Magnus("1".repeat(400)));
     // The type table snapshot carries the `inf` width too.
-    let snapshot_bytes = postcard::to_allocvec(&types.snapshot()).expect("encode snapshot");
-    let snapshot = postcard::from_bytes(&snapshot_bytes).expect("decode snapshot");
-    let table = TypeTable::from_snapshot(snapshot).expect("snapshot");
+    let table = TypeTable::from_snapshot(decoded.types.table).expect("snapshot");
     assert_eq!(
         *table.get(inf),
         Type::SizedNumeric(Primitive::Int, NumericWidth::Inf)
@@ -80,15 +122,16 @@ fn an_inf_constant_round_trips_through_the_postcard_program() {
 
 #[test]
 fn an_inf_constant_round_trips_through_the_text_program_json() {
-    let (program, _, _) = program_returning(&[MirConstant::Magnus(format!("-{TWO_64}"))]);
-    let json = serde_json::to_string(&program).expect("json");
+    // The text image carries the program as JSON.
+    let (image, _) = image_returning(&[MirConstant::Magnus(format!("-{TWO_64}"))]);
+    let json = serde_json::to_string(&image.program).expect("json");
     let back: MirProgram = serde_json::from_str(&json).expect("decode");
-    assert_eq!(back, program);
+    assert_eq!(back, image.program);
 }
 
 #[test]
 fn the_new_variants_are_appended_so_every_earlier_index_is_unchanged() {
-    // Postcard encodes a variant as its position.
+    // FMIR binary images are postcard, where a variant is its position.
     let index = |bytes: Vec<u8>| bytes[0];
     assert_eq!(
         index(postcard::to_allocvec(&MirConstant::Int(1)).expect("postcard")),

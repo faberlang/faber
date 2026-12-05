@@ -58,7 +58,7 @@ fn main() {
     let locale_ids = registry.all_ids();
     emit_embedded_locale_table(&locale_ids, &out_dir);
 
-    embed_skills(&manifest_dir.join("../../skills/release"), &out_dir);
+    embed_skills(&manifest_dir.join("../../skills"), &out_dir);
     embed_reference(&manifest_dir.join("../../corpus/reference"), &out_dir);
     corpus_embed::embed_corpus(&manifest_dir.join("../.."), &out_dir, &locale_ids);
     embed_runtime(&manifest_dir.join("../.."), &out_dir);

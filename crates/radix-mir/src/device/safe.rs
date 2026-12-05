@@ -434,10 +434,8 @@ impl<'a> DeviceSafeClassifier<'a> {
     ) -> DeviceFunctionScope<ClassParamUse, MirStructLayout, LiteralIndexedAccessPlan> {
         let structurized_cfg = crate::structurize::structurize_duplicating_tails(function).is_ok();
         let single_lane = is_structurizable_single_lane(function, self.validation);
-        let pointwise_class_copy = crate::device_copy_into::pointwise_class_copy(function);
         let lane_form = is_structurizable_lane_form(function)
-            || (self.reduction_terms.contains(&function.id) && structurized_cfg)
-            || pointwise_class_copy.is_some();
+            || (self.reduction_terms.contains(&function.id) && structurized_cfg);
         let execution_form =
             ExecutionForm::from_predicates(lane_form, single_lane, structurized_cfg, || {
                 self.build_lane_param_table(function)
@@ -448,7 +446,6 @@ impl<'a> DeviceSafeClassifier<'a> {
             execution_form,
             narrow_slots,
             exemptions,
-            pointwise_class_copy,
         }
     }
 
@@ -975,8 +972,13 @@ impl<'a> DeviceSafeClassifier<'a> {
                     ));
                 }
             }
-            // Packed views use word-cell storage; target lowering is checked separately.
-            MirDeviceViewElement::PackedInt { .. } => {}
+            MirDeviceViewElement::PackedInt { bits, signed } => {
+                // A bit-packed `tensor<uK|iK>` element has no kernel carrier yet
+                // (#2561: the interpreter/CLIF/Metal/Rust waves own admission).
+                let marker = format!("{}{bits}", if signed { 'i' } else { 'u' });
+                self.machine
+                    .record_layout(format!("kernel device view element {marker} is bit-packed"));
+            }
             MirDeviceViewElement::Record(record_ty) => {
                 if let Err(refusal) =
                     resolve_struct_layout(MirType::semantic(record_ty), self.validation)
@@ -1685,28 +1687,6 @@ fn classify_runtime_call_statement(
         classifier
             .machine
             .record_policy(SHAPE_KERNEL_TENSOR_VIEW_OP);
-        return;
-    }
-    if let Some(((local, field), _)) = crate::device_copy_into::projected_copy_operands(call)
-        && destination.is_none()
-        && classifier
-            .machine
-            .active_scope()
-            .and_then(|scope| scope.pointwise_class_copy)
-            == Some((local, field))
-    {
-        if classifier
-            .class_param_use_for_local(local)
-            .is_some_and(|usage| {
-                usage
-                    .tensor_field(field)
-                    .is_some_and(|tensor| tensor.writable)
-            })
-        {
-            crate::visit::walk_stmt(classifier, stmt);
-        } else {
-            classifier.machine.record_policy(SHAPE_GENUS_PARAM_WRITE);
-        }
         return;
     }
     // These tensor operations and reduction/scan forms have shared recipe-planning paths.

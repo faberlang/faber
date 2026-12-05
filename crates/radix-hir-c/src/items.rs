@@ -1095,10 +1095,10 @@ impl Emitter<'_> {
     /// Emit a module constant as `(storage_declaration, optional_entry_assignment)`.
     ///
     /// Requires a static, immutable, non-awaited declaration and a resolved declared or expression
-    /// type. A present value is settled to its declared storage class before checking it;
-    /// integer constants additionally require a recorded fold. File-scope initializers use immutable
-    /// storage; other values use mutable statics assigned before entry execution. Registers storage
-    /// under the item's `DefId` so later reads, including integer folding, can find it. `items` supplies dependency order;
+    /// type. The value must match that storage class; integer constants additionally require a
+    /// recorded fold. File-scope initializers use immutable storage; other values use mutable
+    /// statics assigned before entry execution. Registers storage under the item's `DefId` so
+    /// later reads, including integer folding, can find it. `items` supplies dependency order;
     /// this method neither discovers dependencies nor supports reads of unregistered module cells.
     ///
     /// # Errors
@@ -1120,9 +1120,8 @@ impl Emitter<'_> {
         };
         let class = classify(self.type_view(), ty)?;
         let value = self.expr(&constant.value)?;
-        let value = self.settle(value, class)?;
         if value.value != Value::from(class) || (class == Ty::Int && value.constant.is_none()) {
-            return Err(not_yet("module constant without a folded value"));
+            return Err(unsupported("module constant without a folded value"));
         }
         self.need_class(class);
         let raw = self.names.resolve_symbol(constant.name);
@@ -1348,7 +1347,7 @@ impl Emitter<'_> {
         };
         let is_static_body = inferred_static;
         let sret = if is_static_body && !function.is_generator {
-            self.static_sret_for_return(function.ret_ty, ret)?
+            self.static_sret_for_type(function.ret_ty, ret)?
         } else {
             None
         };
@@ -1444,7 +1443,7 @@ impl Emitter<'_> {
         // the same idea for a cell. `ref string` is the identity pointer a
         // plain string already is; `mut string` would need a pointer to the
         // caller's pointer, which this subset does not emit.
-        let shared = matches!(class, Ty::List(_) | Ty::Tensor(_) | Ty::Class(_));
+        let shared = matches!(class, Ty::List(_) | Ty::Tensor(_) | Ty::Genus(_));
         match param.mode {
             HirParamMode::Owned | HirParamMode::From => {}
             HirParamMode::Ref if shared || pointee.is_some() || class == Ty::Text => {}
@@ -1511,7 +1510,7 @@ impl Emitter<'_> {
         };
         let mut base_slots = Vec::with_capacity(function.params.len() + 2);
         if let Some(genus) = function.receiver {
-            base_slots.push(self.c_type(Ty::Class(function.instance.unwrap_or(genus)))?);
+            base_slots.push(self.c_type(Ty::Genus(function.instance.unwrap_or(genus)))?);
         }
         for (ty, pointer) in function.params.iter().zip(&function.pointee) {
             let c = self.c_type(*ty)?;
@@ -1668,44 +1667,6 @@ impl Emitter<'_> {
             params.push("faber_chan *faber_e".to_owned());
         }
         let mut body = String::new();
-        // Snapshot the complete caller-owned graph before parameters can be rebound.
-        if body_sret.is_some() {
-            let mut inputs = Vec::new();
-            if let Some(id) = receiver.map(|id| instance.unwrap_or(id)) {
-                inputs.push((Ty::Class(id), "faber_self".to_owned()));
-            }
-            for ((param, ty), pointee) in function.params.iter().zip(&param_types).zip(&pointees) {
-                let name = &self.locals[&param.def_id].name;
-                let value = if *pointee {
-                    format!("(*{name})")
-                } else {
-                    name.clone()
-                };
-                inputs.push((*ty, value));
-            }
-            writeln!(
-                body,
-                "    const void **faber_borrows __attribute__((cleanup(faber_borrow_free))) = NULL;"
-            )
-            .ok();
-            writeln!(
-                body,
-                "    size_t faber_borrow_used = 0, faber_borrow_capacity = 0;"
-            )
-            .ok();
-            for (ty, name) in &inputs {
-                if let Some(call) = self.borrow_visit_call(
-                    *ty,
-                    name,
-                    "&faber_borrows",
-                    "&faber_borrow_used",
-                    "&faber_borrow_capacity",
-                )? {
-                    writeln!(body, "    {call};").ok();
-                }
-            }
-            writeln!(body, "    (void)faber_borrows; (void)faber_borrow_used;").ok();
-        }
         let Some(block) = &function.body else {
             return Err(not_yet("function without a body"));
         };
@@ -1980,7 +1941,7 @@ impl Emitter<'_> {
         // class is the concrete instance layout the method copy belongs to.
         if let Some(genus) = receiver {
             let layout = instance.unwrap_or(genus);
-            params.push(self.declare(Ty::Class(layout), "faber_self", true)?);
+            params.push(self.declare(Ty::Genus(layout), "faber_self", true)?);
             // A method body that never names `self` still declares the
             // receiver, so mark it used below like any other parameter.
             param_names.push("faber_self".to_owned());
@@ -1988,7 +1949,7 @@ impl Emitter<'_> {
                 genus,
                 Local {
                     name: "faber_self".to_owned(),
-                    ty: Ty::Class(layout),
+                    ty: Ty::Genus(layout),
                     constant: None,
                 },
             );

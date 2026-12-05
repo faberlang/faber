@@ -59,9 +59,8 @@
 //! # Scope
 //!
 //! Sum, product, max, min, count, all and any scans, forward or reverse,
-//! ungrouped or grouped, whose term is the source element, a total i32-to-f32
-//! conversion, or a proven non-faulting f32 computation with scalar captures
-//! (except sum); an extremum scan
+//! ungrouped or grouped, whose term is the source element or a total i32-to-f32
+//! conversion; an extremum scan
 //! is inclusive only. A reverse scan
 //! visits positions from last to first: traversal index `t` reads and writes
 //! position `count - 1 - t`, and the order above holds over `t`. A grouped
@@ -73,13 +72,9 @@
 //! flag for all (min) and any (max). An extremum follows the reduction law the
 //! CPU device and the reference share: a number beats a NaN, an equal value
 //! keeps the earlier element, and a float extremum starts from NaN, the
-//! identity of that law. `build` keeps the explicitly ordered KIR scan contract,
-//! including its refusals. The MIR entry point `lower_scan_kernel` instead uses an exact
-//! binary64 expansion for CPU binary32 sums (including scalar-captured and
-//! grouped terms); it rounds each prefix once to binary64 before storing.
-//! Integer sum and product scans,
-//! terms that may fault or capture tensors, and exclusive extrema remain
-//! refused by name. A `d64`
+//! identity of that law. An integer sum or product scan, a term that computes
+//! and a scan with captures keep their existing bodies and are refused by
+//! name, and so is an exclusive extremum, as the compiler refuses it. A `d64`
 //! extremum scans its `i64` mantissa (exact: every operand has the same
 //! scale), while a `d64` sum or product scan has no exact decimal fold yet
 //! and is refused by name.
@@ -90,10 +85,7 @@
 use crate::CollectionKernelPlan;
 use crate::KernelEmission;
 use crate::LowerError;
-use crate::exact_f32_sum::ExactF32Sum;
-use crate::grid_reduce::{
-    TermCapture, TermStage, no_fault_or_tensor_capture, safe_statement_term, size_expr,
-};
+use crate::grid_reduce::size_expr;
 use crate::lane::ReduceValue;
 use crate::recipes::{buffer_name, recipe_name};
 use radix_kir::build::expr::{
@@ -162,8 +154,6 @@ pub struct ScanSpec {
     pub carrier: ScalarType,
     /// An optional, non-failing conversion from the source to the carrier.
     pub term_conversion: Option<(ScalarType, ScalarType)>,
-    /// A proven non-faulting floating-point term, evaluated once per element.
-    pub term: Option<TermStage>,
     /// The family of the scanned value: a plain number or the stored decimal
     /// `d64`, from the MIR term's type.
     pub value: ReduceValue,
@@ -343,38 +333,13 @@ fn carrier_max(ty: ScalarType) -> i128 {
 }
 
 /// A source element as the carrier: convert first, or map a boolean to `0` or `1`.
-fn term_in(spec: &ScanSpec, kernel: &mut KernelBuilder, position: Expr, loaded: Expr) -> Expr {
-    if let Some(term) = &spec.term {
-        let coords = coordinates(kernel, &spec.source.0, spec.source.2, &position);
-        for (var, value) in term.coords.iter().zip(coords) {
-            kernel.push(Stmt::Let { var: *var, value });
-        }
-        kernel.push(Stmt::Let {
-            var: term.element,
-            value: loaded,
-        });
-        for statement in &term.block {
-            kernel.push(statement.clone());
-        }
-        term.value.clone()
-    } else if spec.term_conversion.is_some() {
+fn term_in(spec: &ScanSpec, loaded: Expr) -> Expr {
+    if spec.term_conversion.is_some() {
         convert(loaded, spec.carrier)
     } else if spec.source.1 == spec.carrier {
         loaded
     } else {
         select(loaded, lit_int(spec.carrier, 1), lit_int(spec.carrier, 0))
-    }
-}
-
-// Only the non-faulting scalar-capture path is admitted; scans have no
-// element-indexed fault record for tensor reads or failing arithmetic.
-fn bind_term(kernel: &mut KernelBuilder, spec: &ScanSpec) {
-    if let Some(term) = &spec.term {
-        for capture in &term.captures {
-            if let TermCapture::Scalar { name, ty } = capture {
-                kernel.scalar(name, *ty);
-            }
-        }
     }
 }
 
@@ -410,26 +375,6 @@ fn value_in(spec: &ScanSpec, value: Expr) -> Expr {
 /// Whether the spec is a form the builders take, refusing the others by name.
 fn check(spec: &ScanSpec) -> Result<(), LowerError> {
     let (source, carrier, output) = (spec.source.1, spec.carrier, spec.output.1);
-    if let Some(term) = &spec.term {
-        if spec.term_conversion.is_some()
-            || source != ScalarType::F32
-            || carrier != ScalarType::F32
-            || term.element_scalar != source
-            || term.value_scalar != carrier
-            || term.element_lanes != 1
-            || term.coords.len() != usize::from(spec.source.2)
-            || term
-                .captures
-                .iter()
-                .any(|c| !matches!(c, TermCapture::Scalar { .. }))
-            || !no_fault_or_tensor_capture(term)
-            || !safe_statement_term(term)
-        {
-            return Err(refuse(
-                "a scan term that may fault or has unsupported captures",
-            ));
-        }
-    }
     // Only a total conversion can run here: scan stages have no fault record.
     if let Some((from, to)) = spec.term_conversion
         && (from != source || to != carrier || (from, to) != (ScalarType::I32, ScalarType::F32))
@@ -492,109 +437,6 @@ fn check(spec: &ScanSpec) -> Result<(), LowerError> {
     Ok(())
 }
 
-/// CPU binary32 sums: one lane per bucket walks source positions in order.
-fn build_exact_sum(
-    spec: &ScanSpec,
-    target: &Target,
-    tier: KernelTier,
-    output_policy: radix_kir::ir::StorePolicy,
-) -> Result<Program, LowerError> {
-    let (source, source_elem, rank) = (&spec.source.0, spec.source.1, spec.source.2);
-    let (output, output_elem) = (&spec.output.0, spec.output.1);
-    let groups = if let Some(group) = &spec.group {
-        if group
-            .axes
-            .iter()
-            .any(|axis| axis.coords.len() != usize::from(rank))
-        {
-            return Err(impossible_shape(
-                "a group key that does not read every coordinate",
-            ));
-        }
-        group
-            .axes
-            .iter()
-            .try_fold(1u64, |n, axis| n.checked_mul(axis.extent))
-            .filter(|n| *n > 0)
-            .ok_or(impossible_shape(
-                "a group domain with no groups or too many",
-            ))?
-    } else {
-        1
-    };
-    let mut program = ProgramBuilder::new(&spec.name, target, tier);
-    program.determinism(spec.determinism);
-    let mut kernel = KernelBuilder::new(&format!("{}.exact", spec.name));
-    let input = kernel.buffer(source, source_elem, Access::Read);
-    bind_term(&mut kernel, spec);
-    let result = kernel.buffer(output, output_elem, Access::Write);
-    let count = count_expr(&mut kernel, source, rank);
-    let count = kernel.bind(count);
-    let bucket = kernel.bind(add(
-        mul(
-            convert(group_x(), ScalarType::U64),
-            lit_u64(u64::from(GROUP_LANES)),
-        ),
-        convert(thread_x(), ScalarType::U64),
-    ));
-    kernel.if_then(lt(bucket.clone(), lit_u64(groups)), |kernel| {
-        let accumulator = ExactF32Sum::new(kernel);
-        kernel.for_range(
-            lit_u32(0),
-            convert(count.clone(), ScalarType::U32),
-            Size::lit(1),
-            |kernel, step| {
-                let position = kernel.bind(traversal_position(
-                    spec.reverse,
-                    convert(step, ScalarType::U64),
-                    &count,
-                ));
-                let matches = if let Some(group) = &spec.group {
-                    let coords = coordinates(kernel, source, rank, &position);
-                    let current = group_bucket(kernel, group, &coords);
-                    eq(current, bucket.clone())
-                } else {
-                    radix_kir::build::expr::lit_bool(true)
-                };
-                kernel.if_then(matches, |kernel| {
-                    if spec.total == ScanTotal::Exclusive {
-                        let total = accumulator.total(kernel);
-                        kernel.store_with(
-                            result.at(position.clone()),
-                            convert(total, output_elem),
-                            radix_kir::types::AccessWidth::W1,
-                            output_policy,
-                        );
-                    }
-                    let loaded = input.load(position.clone());
-                    let term = term_in(spec, kernel, position.clone(), loaded);
-                    accumulator.add(kernel, term);
-                    if spec.total == ScanTotal::Inclusive {
-                        let total = accumulator.total(kernel);
-                        kernel.store_with(
-                            result.at(position),
-                            convert(total, output_elem),
-                            radix_kir::types::AccessWidth::W1,
-                            output_policy,
-                        );
-                    }
-                });
-            },
-        );
-    });
-    program.stage(
-        kernel.finish(),
-        Launch::linear(
-            Size::lit(u64::from(GROUP_LANES)),
-            Size::lit(groups.div_ceil(u64::from(GROUP_LANES))),
-        ),
-    );
-    program.span(StageSpan::First {
-        reason: SpanReason::Staged,
-    });
-    Ok(program.build())
-}
-
 /// The source position of traversal index `at` of a scan over `elements`
 /// positions: `at` itself, or `elements - 1 - at` for a reverse scan. The
 /// mirror is an involution, so the same function maps a position back to its
@@ -637,26 +479,10 @@ pub fn build(spec: &ScanSpec, target: &Target, tier: KernelTier) -> Result<Progr
     if spec.source.0 == spec.output.0 {
         return Err(impossible_shape("a scan whose output is its source"));
     }
-    if spec.term.is_some() && spec.op == ScanOp::Sum {
-        return Err(refuse(
-            "a computed floating-point scan sum without an exact accumulator",
-        ));
-    }
     if spec.group.is_some() {
         return build_grouped(spec, target, tier);
     }
     check(spec)?;
-    // The serial carry makes this route newly available on targets without a
-    // barrier. A blocked f32 sum is not the language's exact prefix sum.
-    if spec.op == ScanOp::Sum
-        && spec.carrier == ScalarType::F32
-        && matches!(spec.order, ScanOrder::TwoLevel { .. })
-        && !target.supports(Feature::WorkgroupBarrier)
-    {
-        return Err(refuse(
-            "a CPU floating-point scan sum without an exact accumulator",
-        ));
-    }
     let (block, group_blocks, carry_order) = match &spec.order {
         ScanOrder::Blocked { block, carry_order } => (block, None, *carry_order),
         ScanOrder::TwoLevel {
@@ -709,10 +535,9 @@ pub fn build(spec: &ScanSpec, target: &Target, tier: KernelTier) -> Result<Progr
         )
     });
 
-    // Phase 1: lane `l` scans block `l`.
+    // Stage 1: lane `l` scans block `l`.
     let mut kernel = KernelBuilder::new(&format!("{name}.blocks"));
     let input = kernel.buffer(source, source_elem, Access::Read);
-    bind_term(&mut kernel, spec);
     let result = kernel.buffer(output, output_elem, Access::Write);
     let total = count_expr(&mut kernel, source, rank);
     let elements = kernel.bind(total);
@@ -764,9 +589,10 @@ pub fn build(spec: &ScanSpec, target: &Target, tier: KernelTier) -> Result<Progr
                                 ),
                                 |kernel| {
                                     let position = traversal_position(spec.reverse, at, &elements);
-                                    let loaded = input.load(position.clone());
-                                    let term = term_in(spec, kernel, position, loaded);
-                                    kernel.store(tile.at(convert(offset, ScalarType::U32)), term);
+                                    kernel.store(
+                                        tile.at(convert(offset, ScalarType::U32)),
+                                        term_in(spec, input.load(position)),
+                                    );
                                 },
                             );
                         },
@@ -837,9 +663,7 @@ pub fn build(spec: &ScanSpec, target: &Target, tier: KernelTier) -> Result<Progr
                     if spec.total == ScanTotal::Exclusive {
                         kernel.store(result.at(position.clone()), value_out(spec, acc.get()));
                     }
-                    let loaded = input.load(position.clone());
-                    let value = term_in(spec, kernel, position.clone(), loaded);
-                    let term = kernel.bind(value);
+                    let term = kernel.bind(term_in(spec, input.load(position.clone())));
                     kernel.assign(acc, combine(spec, acc.get(), term));
                     if spec.total == ScanTotal::Inclusive {
                         kernel.store(result.at(position), value_out(spec, acc.get()));
@@ -881,7 +705,7 @@ pub fn build(spec: &ScanSpec, target: &Target, tier: KernelTier) -> Result<Progr
         && target.supports(Feature::WorkgroupBarrier)
         && target.shared_bytes >= group * elem_bytes;
 
-    // Phase 2: replace each block total with its exclusive carry. Every
+    // Stage 2: replace each block total with its exclusive carry. Every
     // partition computes the same bytes.
     let mut kernel = KernelBuilder::new(&format!("{name}.carries"));
     kernel.buffer(source, source_elem, Access::Read);
@@ -892,13 +716,7 @@ pub fn build(spec: &ScanSpec, target: &Target, tier: KernelTier) -> Result<Progr
             return Err(shape("a two-level scan without group scratch"));
         };
         let group_count = kernel.bind(div_ceil(block_count.clone(), group_blocks));
-        // Without a workgroup barrier, one lane writes every group total
-        // before reading any of them, preserving the two-level order.
-        let lanes = if target.supports(Feature::WorkgroupBarrier) {
-            u64::from(GROUP_LANES)
-        } else {
-            1
-        };
+        let lanes = u64::from(GROUP_LANES);
         let lane = convert(thread_x(), ScalarType::U64);
         let rounds = convert(
             kernel.bind(div_ceil(group_count.clone(), lanes)),
@@ -928,9 +746,7 @@ pub fn build(spec: &ScanSpec, target: &Target, tier: KernelTier) -> Result<Progr
                 kernel.store(groups.at(group_index), total.get());
             });
         });
-        if lanes > 1 {
-            kernel.barrier();
-        }
+        kernel.barrier();
         // Second level: each lane folds the group totals before its group,
         // then the block totals before each block in its group. The in-group
         // carry excludes the block itself; the first block of a group carries
@@ -1035,9 +851,7 @@ pub fn build(spec: &ScanSpec, target: &Target, tier: KernelTier) -> Result<Progr
             kernel.assign(carry, combine(spec, carry.get(), total));
         });
     }
-    let carry_lanes = if (group_blocks.is_some() && target.supports(Feature::WorkgroupBarrier))
-        || parallel_carries
-    {
+    let carry_lanes = if group_blocks.is_some() || parallel_carries {
         u64::from(GROUP_LANES)
     } else {
         1
@@ -1048,7 +862,7 @@ pub fn build(spec: &ScanSpec, target: &Target, tier: KernelTier) -> Result<Progr
     );
     program.span(StageSpan::Replicate);
 
-    // Phase 3: lane `i` applies its block's carry in place.
+    // Stage 3: lane `i` applies its block's carry in place.
     let mut kernel = KernelBuilder::new(&format!("{name}.apply"));
     let result = kernel.buffer(output, output_elem, Access::ReadWrite);
     kernel.buffer(source, source_elem, Access::Read);
@@ -1176,7 +990,7 @@ pub(crate) fn group_bucket(kernel: &mut KernelBuilder, group: &ScanGroup, coords
 }
 
 /// A grouped scan: four stages, every group keeping its own running total.
-/// Prefixes are written to the output in phase 2, and the last stage applies
+/// Prefixes are written to the output in stage 2, and the last stage applies
 /// the carry in place; only the summary table is scratch.
 ///
 /// The traversal is cut into `C` chunks of `B` elements, `B` the larger of
@@ -1276,7 +1090,7 @@ fn build_grouped(
         ))
     };
 
-    // Phase 1: every slot takes the identity.
+    // Stage 1: every slot takes the identity.
     let mut kernel = KernelBuilder::new(&format!("{name}.init"));
     kernel.buffer(source, source_elem, Access::Read);
     let slot_count = size_expr(&mut kernel, &slots)?;
@@ -1291,10 +1105,9 @@ fn build_grouped(
     );
     program.span(staged.clone());
 
-    // Phase 2: lane `c` walks chunk `c`.
+    // Stage 2: lane `c` walks chunk `c`.
     let mut kernel = KernelBuilder::new(&format!("{name}.chunks"));
     let input = kernel.buffer(source, source_elem, Access::Read);
-    bind_term(&mut kernel, spec);
     let result = kernel.buffer(output, output_elem, Access::Write);
     let n = size_expr(&mut kernel, &count)?;
     let n = kernel.bind(n);
@@ -1320,9 +1133,7 @@ fn build_grouped(
             if spec.total == ScanTotal::Exclusive {
                 kernel.store(result.at(position.clone()), value_out(spec, acc.clone()));
             }
-            let loaded = input.load(position.clone());
-            let value = term_in(spec, kernel, position.clone(), loaded);
-            let term = kernel.bind(value);
+            let term = kernel.bind(term_in(spec, input.load(position.clone())));
             let total = kernel.bind(combine(spec, acc, term));
             kernel.store(summary.at(slot), total.clone());
             if spec.total == ScanTotal::Inclusive {
@@ -1336,7 +1147,7 @@ fn build_grouped(
     );
     program.span(staged.clone());
 
-    // Phase 3: lane `g` turns the chunk totals of group `g` into carries.
+    // Stage 3: lane `g` turns the chunk totals of group `g` into carries.
     let mut kernel = KernelBuilder::new(&format!("{name}.carries"));
     kernel.buffer(source, source_elem, Access::Read);
     let chunk_count = size_expr(&mut kernel, &chunks)?;
@@ -1362,7 +1173,7 @@ fn build_grouped(
     );
     program.span(staged.clone());
 
-    // Phase 4: lane `p` applies its group's carry.
+    // Stage 4: lane `p` applies its group's carry.
     let mut kernel = KernelBuilder::new(&format!("{name}.apply"));
     let result = kernel.buffer(output, output_elem, Access::ReadWrite);
     kernel.buffer(source, source_elem, Access::Read);
@@ -1402,8 +1213,6 @@ fn build_grouped(
 pub struct ScanOperands {
     pub source: u32,
     pub output: u32,
-    /// The destination cell's numeric store policy.
-    pub output_policy: radix_kir::ir::StorePolicy,
     pub op: MirReduceOp,
     pub total: MirScanTotal,
     pub rank: u8,
@@ -1415,8 +1224,6 @@ pub struct ScanOperands {
     pub value: ReduceValue,
     /// A total per-element conversion before folding.
     pub term_conversion: Option<(ScalarType, ScalarType)>,
-    /// A proven non-faulting floating-point term, evaluated once per element.
-    pub term: Option<TermStage>,
 }
 
 /// The unprojected local an operand reads, if it reads one.
@@ -1526,9 +1333,10 @@ fn term_conversion(
 /// The operand bindings of a scan kernel from the body and signature it was
 /// emitted from. `functions` are the program's, to read the term helper.
 ///
-/// The body must be exactly the scan and its return. Terms may be identity,
-/// a supported conversion, or a non-faulting f32 computation with scalar
-/// captures. Computed sums remain refused until exact accumulation exists.
+/// The body must be exactly the scan and its return: one block holding the
+/// scan call into a temp, returning that temp. The scan takes no captures,
+/// and its term returns the source element or its supported conversion;
+/// anything else is a form this lowering does not take yet, refused by name.
 ///
 /// # Errors
 ///
@@ -1575,46 +1383,25 @@ pub fn scan_operands(
     if !returned {
         return Err(fused());
     }
-    // The source is followed by the term captures and helper, then the keys.
-    let [source, rest @ ..] = call.args.as_slice() else {
-        return Err(shape("a scan call with another operand list"));
-    };
-    let count = usize::try_from(scan.term_captures).map_err(|_| shape("too many scan captures"))?;
-    let Some((captured, suffix)) = rest.split_at_checked(count) else {
-        return Err(shape("a scan call with another operand list"));
-    };
-    let [MirOperand::Constant(MirConstant::Function(term)), keys @ ..] = suffix else {
+    if scan.term_captures != 0 {
+        return Err(refuse("a scan term with captures"));
+    }
+    // The call: the source, then the term helper, then each key axis's
+    // captures and helper.
+    let [
+        source,
+        MirOperand::Constant(MirConstant::Function(term)),
+        keys @ ..,
+    ] = call.args.as_slice()
+    else {
         return Err(shape("a scan call with another operand list"));
     };
     let helper = functions
         .iter()
         .find(|function| function.id == *term)
         .ok_or(shape("the scan's term helper is not in the program"))?;
-    let (term_conversion, term) = if captured.is_empty()
-        && let Some(conversion) = term_conversion(helper, scan.rank, context)
-    {
-        (conversion, None)
-    } else {
-        let term = crate::grid_recipe::lower_term_helper(
-            helper, scan.rank, captured, emission, functions, context, scan.op,
-        )?
-        .stage;
-        if term.element_lanes != 1
-            || term.element_scalar != ScalarType::F32
-            || term.value_scalar != ScalarType::F32
-            || term
-                .captures
-                .iter()
-                .any(|c| !matches!(c, TermCapture::Scalar { .. }))
-            || !no_fault_or_tensor_capture(&term)
-            || !safe_statement_term(&term)
-        {
-            return Err(refuse(
-                "a scan term that may fault or has unsupported captures",
-            ));
-        }
-        (None, Some(term))
-    };
+    let term_conversion = term_conversion(helper, scan.rank, context)
+        .ok_or_else(|| refuse("a scan term that computes on its element"))?;
     let signature = &emission.signature;
     let resources: Vec<&MirKernelResource> = std::iter::once(&signature.input)
         .chain(&signature.extra_inputs)
@@ -1636,18 +1423,12 @@ pub fn scan_operands(
         source,
         group,
         output: signature.output.binding,
-        output_policy: crate::lane::tensor_cell_policy(
-            &emission.function,
-            context,
-            signature.output.source_local,
-        )?,
         op: scan.op,
         total: scan.total,
         rank: scan.rank,
         reverse: scan.reverse,
         value: ReduceValue::of(context.types.as_table(), scan.term_ty),
         term_conversion,
-        term,
     })
 }
 
@@ -1921,7 +1702,6 @@ pub fn scan_spec(
         op,
         carrier,
         term_conversion: operands.term_conversion,
-        term: operands.term.clone(),
         value: operands.value,
         total,
         order,
@@ -1948,23 +1728,11 @@ pub fn lower_scan_kernel(
     tier: KernelTier,
     determinism: Determinism,
 ) -> Result<Vec<Program>, LowerError> {
-    let spec = scan_spec(name, plan, operands, elems, determinism)?;
-    if target.kind == radix_kir::TargetKind::Cranelift
-        && spec.op == ScanOp::Sum
-        && spec.carrier == ScalarType::F32
-    {
-        if spec.source.0 == spec.output.0 {
-            return Err(impossible_shape("a scan whose output is its source"));
-        }
-        check(&spec)?;
-        return Ok(vec![build_exact_sum(
-            &spec,
-            target,
-            tier,
-            operands.output_policy,
-        )?]);
-    }
-    Ok(vec![build(&spec, target, tier)?])
+    Ok(vec![build(
+        &scan_spec(name, plan, operands, elems, determinism)?,
+        target,
+        tier,
+    )?])
 }
 
 #[cfg(test)]

@@ -3,9 +3,9 @@
 //! operators retain their named decline until their canonical blocked order is implemented.
 
 use super::{
-    Carrier, GroupedRefs, GroupedScope, InstBuilder, IntCC, KernelLowerer, MemFlagsData,
-    MirConstant, MirOperand, MirPlace, MirPlaceBase, TensorBinding, TermCall, Value, carrier_of,
-    cell_carrier, owned_binding, types, usize_from_u32_saturating,
+    Carrier, GroupedRefs, InstBuilder, IntCC, KernelLowerer, MemFlagsData, MirConstant, MirOperand,
+    MirPlace, MirPlaceBase, TensorBinding, TermCall, Value, carrier_of, cell_carrier,
+    owned_binding, types, usize_from_u32_saturating,
 };
 
 impl KernelLowerer<'_, '_> {
@@ -23,9 +23,7 @@ impl KernelLowerer<'_, '_> {
         let target = destination
             .filter(|place| place.projections.is_empty())
             .and_then(|place| match place.base {
-                MirPlaceBase::Temp(temp) => {
-                    self.tensor_bindings.bulk_target(temp).map(owned_binding)
-                }
+                MirPlaceBase::Temp(temp) => self.bulk_targets.get(&temp).map(owned_binding),
                 MirPlaceBase::Local(_) => None,
             })
             .ok_or("kernel scan result must be returned or copied into a binding")?;
@@ -72,7 +70,6 @@ impl KernelLowerer<'_, '_> {
         let buckets = self.builder.ins().iconst(types::I64, bucket_count);
         let call = self.builder.ins().call(grouped.new, &[sum, float, buckets]);
         let state = self.builder.inst_results(call)[0];
-        self.grouped_scope = self.grouped_scope.enter()?;
         self.builder.def_var(self.grouped_state, state);
         let failed = self.builder.ins().icmp_imm_u(IntCC::Equal, state, 0);
         self.branch_if(failed, self.fatal_arithmetic);
@@ -125,17 +122,11 @@ impl KernelLowerer<'_, '_> {
             .ok_or("kernel scan term element")?;
         term_args.push(self.coerce(value, carrier, want)?);
         let value = self.call_helper(&term.callee, term_args)?;
-        if self.grouped_scope != GroupedScope::Live {
-            return Err("kernel scan lost its grouped state on the continuing path".to_owned());
-        }
         let mut bucket = self.builder.ins().iconst(types::I64, 0);
         for (key, min, extent) in &keys {
             let mut key_args = self.capture_args(&key.captures, &key.callee.params)?;
             key_args.extend(coordinates.iter().copied());
             let key = self.call_helper(&key.callee, key_args)?;
-            if self.grouped_scope != GroupedScope::Live {
-                return Err("kernel scan lost its grouped state on the continuing path".to_owned());
-            }
             let min = self.builder.ins().iconst(types::I64, *min);
             let key = self.builder.ins().isub(key, min);
             let extent = self.builder.ins().iconst(types::I64, *extent);

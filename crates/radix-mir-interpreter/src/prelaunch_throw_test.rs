@@ -146,7 +146,7 @@ fn sermo_kernel_handler_prelaunch_throw_is_the_error_terminal() {
     let opened = runner
         .sermo_open("prelaunch:serve".to_owned(), Span::default())
         .expect("a prelaunch throw is an alternate exit, not a runner failure");
-    let Value::Conversation(sermo) = opened else {
+    let Value::Sermo(sermo) = opened else {
         panic!("sermo_open did not return a conversation");
     };
     assert_eq!(
@@ -183,7 +183,7 @@ fn sermo_kernel_prelaunch_preserves_nontext_error() {
     runner.kernel_policy = RunnerKernelPolicy::Dispatch;
     runner.kernel_dispatcher = Some(dispatcher as kernel_dispatch::ResidencyHook);
     runner.push_frame(MirFunctionId(3), MirBlockId(0));
-    let Value::Conversation(sermo) = runner
+    let Value::Sermo(sermo) = runner
         .sermo_open("prelaunch:serve".to_owned(), Span::default())
         .unwrap()
     else {
@@ -214,7 +214,7 @@ fn sermo_kernel_prelaunch_throw_fails_materialization_with_payload() {
     runner.kernel_dispatcher = Some(dispatcher as kernel_dispatch::ResidencyHook);
     runner.push_frame(MirFunctionId(3), MirBlockId(0));
 
-    let Value::Conversation(sermo) = runner
+    let Value::Sermo(sermo) = runner
         .sermo_open("prelaunch:serve".to_owned(), Span::default())
         .unwrap()
     else {

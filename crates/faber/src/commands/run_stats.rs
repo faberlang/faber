@@ -3,8 +3,8 @@
 //! `run` supplies runner observations, package identity, elapsed wall milliseconds, and the
 //! intended exit status; device routes can attach a session receipt and cold-start phases.
 //! The runner owns measurement, and the package layer owns discovery and device execution.
-//! This module copies their owned values into serializable rows; device step IDs are local
-//! to the reported MIR program. Function rows sort by module/name and intrinsic
+//! This module copies their owned values into serializable rows; no compiler arenas or
+//! arena-local IDs cross the artifact boundary. Function rows sort by module/name and intrinsic
 //! rows by name. Device rows retain producer order, including bounded logs of completed work;
 //! runtime buffer, partition, call, and completion identities are scoped to the reporting session.
 //! Cluster receipt production lives in `package/cluster/runtime/stats.rs`, not in this serializer.
@@ -133,24 +133,9 @@ pub(crate) struct RunStatsArtifact {
     /// Optional device-session receipt; absent on runs without one and in older artifacts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) device: Option<DeviceMetadata>,
-    /// Recognized step function IDs, names and observed entry counts.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) device_step_counts: Vec<DeviceStepCount>,
     /// Optional device preparation/execution phases; absent when the caller supplies none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) cold_start: Option<ColdStartMetadata>,
-}
-
-/// One recognized step function in this run's MIR and its observed entries.
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct DeviceStepCount {
-    /// Program-local MIR function ID.
-    pub(crate) function_id: u32,
-    /// Source function name, or its ID if unnamed.
-    pub(crate) name: String,
-    /// Fresh invocations, including dispatched calls.
-    pub(crate) count: u64,
 }
 
 /// Device image preparation and execution phase times, in host wall nanoseconds.
@@ -1342,7 +1327,6 @@ impl RunStatsArtifact {
             functions,
             intrinsics,
             device: None,
-            device_step_counts: Vec::new(),
             cold_start: None,
         }
     }

@@ -32,8 +32,6 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct HirId(pub u32);
 
-/// Shared static shape contract for fused attention.
-pub mod attention;
 /// Exact large-integer literal parsing and the shared bignum re-export.
 pub mod big_literal;
 mod capability;
@@ -169,14 +167,13 @@ pub use types::{
     BuiltinTypeHead, CollectionKind, CollectionTypeSpec, ComplexComponentIssue, ContractRef,
     FloatPolicy, FuncSig, GenericBindingSource, GenericParamDescriptor, GenericParamSort,
     GenericPolicyArg, GenericWitness, INTERVALLUM_BOUND_MSG, InferVar, IntPolicy, MarkerFamily,
-    ParamType, PolicyDomain, PolicyDomainKind, Primitive, PrimitiveTypeSpec,
-    ResolvedGenericBinding, ResolvedGenericCall, SemanticGenericParamDefault, SemanticMutability,
-    SemanticParamMode, TensorFamilyKind, TensorFamilyTypeSpec, Type, TypeId, TypeParamConstraint,
-    TypeTable, TypeTableSnapshot, collection_type_specs, find_resolved_generic_call,
-    is_atomic_element_type, is_intervallum_bound_type, lookup_collection_type_spec,
-    lookup_primitive_type_spec, lookup_tensor_family_type_spec, primitive_type_specs,
-    ranged_float_display, ranged_float_range_display, tensor_family_type_specs,
-    validate_complex_component,
+    ParamType, PolicyDomain, Primitive, PrimitiveTypeSpec, ResolvedGenericBinding,
+    ResolvedGenericCall, SemanticGenericParamDefault, SemanticMutability, SemanticParamMode,
+    TensorFamilyKind, TensorFamilyTypeSpec, Type, TypeId, TypeParamConstraint, TypeTable,
+    TypeTableSnapshot, collection_type_specs, find_resolved_generic_call, is_atomic_element_type,
+    is_intervallum_bound_type, lookup_collection_type_spec, lookup_primitive_type_spec,
+    lookup_tensor_family_type_spec, primitive_type_specs, ranged_float_display,
+    ranged_float_range_display, tensor_family_type_specs, validate_complex_component,
 };
 
 #[cfg(test)]

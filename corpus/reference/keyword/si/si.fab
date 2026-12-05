@@ -57,7 +57,7 @@ test "si block body runs every statement" {
 #     condition independently
 #
 # Common mistakes:
-#   • Using a non-`bivalens` expression as the `si` condition (SEM011), or using a statement rather than an expression after `∴` (use `ergo` for a full statement).
+#   • Using a non-`bivalens` expression as the `si` condition (SEM011), or using `∴` instead of `ergo` for a single-statement body.
 #
 # See also: sin, secus, ergo
 # =============================================================================

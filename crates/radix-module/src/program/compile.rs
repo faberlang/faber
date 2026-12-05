@@ -217,9 +217,8 @@ pub fn compile_cli_input(input: &[String], package: bool, target: crate::codegen
 ///
 /// Returns generated output and diagnostics without writing files or launching tools. Source read
 /// failures return `IO001`; preparation, analysis, and emission errors return diagnostics with no
-/// output. A successful path-based `HirFaber` result preserves an authored program body rather than
-/// the driver's generated text; source-less input keeps generated text. In-memory/stdin compilation
-/// uses the driver's output unchanged.
+/// output. A successful path-based `HirFaber` result preserves the peeled source body rather than
+/// the driver's generated text. In-memory/stdin compilation uses the driver's output unchanged.
 #[must_use]
 pub fn compile_cli_input_with_locale_pack(
     input: &[String],
@@ -368,7 +367,7 @@ pub fn compile_cli_input_with_library_bindings(
         locale_base,
         None,
     ));
-    match prepare_program_module_with_bindings(&path, &source, &session, Some(library_bindings), true) {
+    match prepare_program_module_with_bindings(&path, &source, &session, Some(library_bindings)) {
         Ok(prepared) => crate::driver::compile(
             &prepared.session,
             &path.display().to_string(),
@@ -452,9 +451,8 @@ pub fn compile_cli_path(path: &Path, package: bool, target: crate::codegen::Targ
 /// default. Locale lookup uses development-default configuration, with no product loader supplied.
 ///
 /// Read failures return `IO001`; discovery or driver failures return diagnostics and no output. On
-/// successful `HirFaber` compilation with authored source the returned code is the original
-/// frontmatter-stripped body, not a reformatted body. Source-less IR retains the driver's
-/// generated output. Other targets retain driver output. No output file is written and no
+/// successful `HirFaber` compilation the returned code is the original frontmatter-stripped body,
+/// not a reformatted body. Other targets retain driver output. No output file is written and no
 /// external tool is launched.
 #[must_use]
 pub fn compile_cli_path_with_locale_pack(
@@ -552,11 +550,10 @@ fn compile_cli_path_with_locale_pack_inner(
 
     // Preserve authored text only after the normal driver has accepted it. This shortcut must
     // not turn a failed analysis or an unavailable target into a successful source echo.
-    if target == crate::codegen::Target::HirFaber
-        && result.success()
-        && let Some(body) = peeled_source_body(&name, &source)
-    {
-        result.output = Some(crate::Output::Faber(crate::FaberOutput { code: body }));
+    if target == crate::codegen::Target::HirFaber && result.success() {
+        result.output = Some(crate::Output::Faber(crate::FaberOutput {
+            code: peeled_source_body(&name, &source).unwrap_or(source),
+        }));
     }
 
     result
@@ -876,10 +873,8 @@ pub struct PreparedProgramModule {
 ///
 /// `path` anchors relative imports, package lookup, and diagnostics; this function neither reads
 /// the root source nor requires it to match a file on disk. `source` must include frontmatter if
-/// its reader declaration is to participate. Authored source normally constructs an AST with its
-/// interner, then discards both after producing portable interfaces and binding-keyed facts.
-/// Source-less IR and provably import-free dual caches bypass source import discovery; the driver
-/// still validates and admits them using the returned session.
+/// its reader declaration is to participate. The AST and its interner are constructed together,
+/// then discarded after producing portable interfaces and binding-keyed facts.
 ///
 /// Resolves the reader policy, discovers imports, merges library reader fragments, rewrites default
 /// names for identity collection, and returns a rewrapped session sharing the caller's memos.
@@ -902,7 +897,7 @@ pub fn prepare_program_module(
     source: &str,
     session: &crate::driver::Session,
 ) -> Result<PreparedProgramModule, Box<crate::Diagnostic>> {
-    prepare_program_module_with_bindings(path, source, session, None, true)
+    prepare_program_module_with_bindings(path, source, session, None)
 }
 
 /// Prepare context and optionally replace target bindings with the product callback's map.
@@ -915,54 +910,7 @@ fn prepare_program_module_with_bindings(
     source: &str,
     session: &crate::driver::Session,
     library_bindings: Option<LibraryBindingsResolver<'_>>,
-    #[cfg_attr(not(feature = "hir-fhir"), allow(unused_variables))] allow_cache: bool,
 ) -> Result<PreparedProgramModule, Box<crate::Diagnostic>> {
-    #[cfg(feature = "hir-fhir")]
-    if let Ok(peeled) = crate::driver::peel_raw_source(&path.display().to_string(), source)
-        && !peeled.has_program
-        && !peeled.ir.is_empty()
-    {
-        // A source-less document has no source imports to discover. The driver
-        // validates its payload, reader policy and target admission; parsing the
-        // empty body here would neither discover carried providers nor validate IR.
-        // An IR-only unit still has the same declared-reader and product binding
-        // policy as a source unit; only import discovery is unnecessary.
-        let pack = if session.config.locale_pack_explicit {
-            session.config.locale_pack.clone()
-        } else {
-            frontmatter_locale_pack_from_frontmatter(&session.config, peeled.frontmatter.as_ref())?
-                .or_else(|| session.config.locale_pack.clone())
-        };
-        let mut config = session.config.clone();
-        if let Some(pack) = pack {
-            config = config.with_resolved_locale_pack(pack);
-        }
-        let roots = BTreeSet::new();
-        if let Some(resolve) = library_bindings {
-            config = config.with_target_bindings(resolve(&roots));
-        } else {
-            for (route, symbols) in load_library_annotation_bindings_for_config(&config, &roots, None) {
-                config
-                    .lint_annotation_bindings
-                    .entry(route)
-                    .or_default()
-                    .extend(symbols);
-            }
-        }
-        return Ok(PreparedProgramModule {
-            session: session.re_wrap(config),
-            contract: crate::driver::ModuleImportContract::default(),
-            package_identities: None,
-            provider_units: crate::driver::ProviderUnitView::default(),
-        });
-    }
-    #[cfg(feature = "hir-fhir")]
-    if allow_cache
-        && library_bindings.is_none()
-        && let Some(prepared) = try_prepare_portable_dual(path, source, session)
-    {
-        return Ok(prepared);
-    }
     let templates = session.config.import_path_templates.as_ref();
     let mut pack = if session.config.locale_pack_explicit {
         session.config.locale_pack.clone()
@@ -1046,87 +994,6 @@ fn prepare_program_module_with_bindings(
     })
 }
 
-/// Resolve direct imports declared in a dual document's cached HIR without
-/// parsing the consumer body, returning a prepared module only when the
-/// freshness stamp matches the current resolved interfaces.
-#[cfg(feature = "hir-fhir")]
-fn try_prepare_portable_dual(
-    path: &Path,
-    source: &str,
-    session: &crate::driver::Session,
-) -> Option<PreparedProgramModule> {
-    let name = path.display().to_string();
-    let peeled = crate::driver::peel_raw_source(&name, source).ok()?;
-    let (stamp, unit) = crate::driver::decode_dual_header_for_preparation(session, &peeled)?;
-    let templates = session.config.import_path_templates.as_ref();
-    let resolved_pack = session.config.locale_pack.as_ref();
-    let pack_key = resolved_pack.map(|pack| pack.metadata.id.clone());
-    let mut contract = ImportContract::default();
-    for item in &unit.hir.items {
-        let HirItemKind::Import(import) = &item.kind else {
-            continue;
-        };
-        if import.target.is_some() {
-            return None;
-        }
-        let import_path = unit.interner.resolve(import.path);
-        if !import_contract_path_allowed(import_path, templates) {
-            return None;
-        }
-        let target = cached_import_target(session, path, import_path, pack_key.as_ref(), resolved_pack, templates);
-        let ImportTargetLookup::Parsed(target) = target else {
-            return None;
-        };
-        if import_path.contains(':') {
-            return None;
-        }
-        let bindings: Vec<String> = if import.selective {
-            vec![import_path.to_owned()]
-        } else {
-            if import.items.is_empty() {
-                return None;
-            }
-            import
-                .items
-                .iter()
-                .map(|item| {
-                    unit.interner
-                        .resolve(item.alias.unwrap_or(item.name))
-                        .to_owned()
-                })
-                .collect()
-        };
-        let seam = crate::import_resolve::same_package(session, path, &target.target_path);
-        for binding in bindings {
-            contract
-                .namespace_exports
-                .insert(binding.clone(), target.exports.clone());
-            contract
-                .namespace_declarations
-                .insert(binding.clone(), target.declarations.clone());
-            contract
-                .file_interfaces
-                .insert(binding.clone(), target.interface.clone());
-            contract.namespace_seams.insert(binding, seam);
-        }
-        if let Some(provider_unit) = target.provider_unit.clone() {
-            contract.provider_units.insert(import_path, provider_unit);
-        }
-    }
-    let provider_units = contract.provider_units.clone();
-    let module_contract = contract.into_module_contract();
-    if !crate::driver::portable_hir_freshness_matches(&stamp, peeled.body, &unit.hir, &unit.interner, &module_contract)
-    {
-        return None;
-    }
-    Some(PreparedProgramModule {
-        session: session.re_wrap(session.config.clone()),
-        contract: module_contract,
-        package_identities: None,
-        provider_units,
-    })
-}
-
 /// Prepare filesystem context only when `name` identifies an existing file.
 ///
 /// An existing file delegates to [`prepare_program_module`] with the supplied raw `source`; its
@@ -1194,35 +1061,7 @@ pub fn analyze_prepared_program_path(
     )?;
     // Carry the analyzed provider units on the analyzed output: backend
     // emission maps over the view instead of re-entering the front half from
-    // disk. Preserve carried providers already loaded from an IR-only artifact.
-    if !provider_units.is_empty() || unit.provider_units.is_empty() {
-        unit.provider_units = provider_units;
-    }
-    Ok(unit)
-}
-
-/// Analyze authored source after discovering its actual imports, ignoring any cached HIR.
-///
-/// Reader selection, edition, import discovery and provider carriage match the ordinary
-/// path; neither discovery nor the driver may select a dual cache. An IR-only input is
-/// rejected because it has no authored program.
-///
-/// # Errors
-/// Returns preparation or forced-source diagnostics; no output is emitted.
-pub fn analyze_prepared_program_path_forced_source(
-    session: &crate::driver::Session,
-    path: &Path,
-    source: &str,
-) -> Result<crate::driver::AnalyzedModule, Vec<crate::Diagnostic>> {
-    let prepared = prepare_program_module_with_bindings(path, source, session, None, false)
-        .map_err(|diagnostic| vec![*diagnostic])?;
-    let PreparedProgramModule { session: analysis_session, contract, package_identities: _, provider_units } = prepared;
-    let mut unit = crate::driver::analyze_source_forced(
-        &analysis_session,
-        &path.display().to_string(),
-        source,
-        crate::driver::AnalyzeRequest { cli_program: None, contract },
-    )?;
+    // disk.
     unit.provider_units = provider_units;
     Ok(unit)
 }
@@ -1256,74 +1095,9 @@ pub fn analyze_prepared_program_name(
         crate::driver::AnalyzeRequest { cli_program: None, contract },
     )?;
     // Carry the analyzed provider units on the analyzed output, mirroring
-    // `analyze_prepared_program_path`. Preserve carried providers already loaded
-    // from an IR-only artifact.
-    if !provider_units.is_empty() || unit.provider_units.is_empty() {
-        unit.provider_units = provider_units;
-    }
+    // `analyze_prepared_program_path`.
+    unit.provider_units = provider_units;
     Ok(unit)
-}
-
-/// Force authored-source analysis with the same name-based discovery policy as
-/// [`analyze_prepared_program_name`]. Existing files discover imports; in-memory
-/// names retain the caller's session and an empty import contract.
-///
-/// # Errors
-/// Returns preparation or forced-source diagnostics, including for IR-only input.
-pub fn analyze_prepared_program_name_forced_source(
-    session: &crate::driver::Session,
-    name: &str,
-    source: &str,
-) -> Result<crate::driver::AnalyzedModule, Vec<crate::Diagnostic>> {
-    let path = Path::new(name);
-    if path.is_file() {
-        analyze_prepared_program_path_forced_source(session, path, source)
-    } else {
-        crate::driver::analyze_source_forced(session, name, source, crate::driver::AnalyzeRequest::default())
-    }
-}
-
-/// Analyze `source` using the shared preparation path and return both the
-/// analyzed unit and the resolved direct-import contract used for portable
-/// HIR freshness stamps.
-pub(crate) fn analyze_prepared_program_with_contract(
-    session: &crate::driver::Session,
-    name: &str,
-    source: &str,
-    force_source: bool,
-) -> Result<(crate::driver::AnalyzedModule, crate::driver::ModuleImportContract), Vec<crate::Diagnostic>> {
-    let path = Path::new(name);
-    if path.is_file() {
-        let prepared = if force_source {
-            prepare_program_module_with_bindings(path, source, session, None, false)
-        } else {
-            prepare_program_module(path, source, session)
-        }
-        .map_err(|diagnostic| vec![*diagnostic])?;
-        let PreparedProgramModule { session: analysis_session, contract, package_identities: _, provider_units } =
-            prepared;
-        let contract_for_digest = contract.clone();
-        let request = crate::driver::AnalyzeRequest { cli_program: None, contract };
-        let display_name = path.display().to_string();
-        let mut unit = if force_source {
-            crate::driver::analyze_source_forced(&analysis_session, &display_name, source, request)?
-        } else {
-            crate::driver::analyze_source(&analysis_session, &display_name, source, request)?
-        };
-        if !provider_units.is_empty() || unit.provider_units.is_empty() {
-            unit.provider_units = provider_units;
-        }
-        Ok((unit, contract_for_digest))
-    } else {
-        let contract = crate::driver::ModuleImportContract::default();
-        let request = crate::driver::AnalyzeRequest { cli_program: None, contract: contract.clone() };
-        let unit = if force_source {
-            crate::driver::analyze_source_forced(session, name, source, request)?
-        } else {
-            crate::driver::analyze_source(session, name, source, request)?
-        };
-        Ok((unit, contract))
-    }
 }
 
 /// Resolve, parse, snapshot, and analyze an import target through a shared session memo.
@@ -1430,7 +1204,6 @@ fn cached_import_target(
         target_interner,
         module_identity.as_ref(),
         session.config.preserve_imported_param_access_markers,
-        target_pack.as_ref(),
     );
     let region_name = super::default_import::program_region_name(target_program, target_interner);
     let cached = CachedImportTarget {
@@ -1935,8 +1708,6 @@ fn provider_unit_for_target_inner(
         interner,
         resolver,
         tensor_edge_policies,
-        radix_lanes,
-        kernel_eligibility,
         shape_obligations,
         mut diagnostics,
         provider_units: nested,
@@ -1952,8 +1723,6 @@ fn provider_unit_for_target_inner(
         interner,
         resolver,
         tensor_edge_policies,
-        radix_lanes,
-        kernel_eligibility,
         shape_obligations,
         diagnostics,
         nested,
@@ -2820,10 +2589,6 @@ struct SnapshotContext {
     preserve_param_access_markers: bool,
     /// Enum member spellings by declared enum name, in source order.
     enum_members: BTreeMap<String, Vec<String>>,
-    /// Listed (true), named (false), or unbounded (None), in declaration order.
-    policy_domain_slots: BTreeMap<String, Vec<Option<bool>>>,
-    /// Provider reader pack for canonicalizing scoped policy words at export.
-    locale_pack: Option<crate::locale::LocalePack>,
 }
 
 impl SnapshotContext {
@@ -2834,37 +2599,14 @@ impl SnapshotContext {
         interner: &crate::lexer::Interner,
         module_identity: Option<&InterfaceLibraryIdentity>,
         preserve_param_access_markers: bool,
-        locale_pack: Option<&crate::locale::LocalePack>,
     ) -> Self {
         let mut ctx = SnapshotContext {
             module_identity: module_identity.cloned(),
             bindings: BTreeMap::new(),
             preserve_param_access_markers,
             enum_members: BTreeMap::new(),
-            policy_domain_slots: BTreeMap::new(),
-            locale_pack: locale_pack.cloned(),
         };
         for stmt in &program.statements {
-            let nominal = match &stmt.kind {
-                StmtKind::Class(d) => Some((&d.name, &d.type_params)),
-                StmtKind::Union(d) => Some((&d.name, &d.type_params)),
-                StmtKind::Interface(d) => Some((&d.name, &d.type_params)),
-                StmtKind::TypeAlias(d) => Some((&d.name, &d.type_params)),
-                _ => None,
-            };
-            if let Some((name, params)) = nominal {
-                ctx.policy_domain_slots.insert(
-                    interner.resolve(name.name).to_owned(),
-                    params
-                        .iter()
-                        .map(|p| match p.domain {
-                            Some(crate::syntax::TypeParamDomain::Members(_)) => Some(true),
-                            Some(crate::syntax::TypeParamDomain::Named(_)) => Some(false),
-                            None => None,
-                        })
-                        .collect(),
-                );
-            }
             if let StmtKind::Enum(decl) = &stmt.kind {
                 ctx.enum_members.insert(
                     interner.resolve(decl.name.name).to_owned(),
@@ -2961,7 +2703,7 @@ pub(crate) fn file_interface_for_program(
     interner: &crate::lexer::Interner,
     module_identity: Option<&InterfaceLibraryIdentity>,
 ) -> FileInterface {
-    file_interface_for_program_with_access_markers(program, interner, module_identity, true, None)
+    file_interface_for_program_with_access_markers(program, interner, module_identity, true)
 }
 
 /// Build portable declaration metadata from a program and its matching interner, without analysis.
@@ -2980,15 +2722,13 @@ fn file_interface_for_program_with_access_markers(
     interner: &crate::lexer::Interner,
     module_identity: Option<&InterfaceLibraryIdentity>,
     preserve_param_access_markers: bool,
-    locale_pack: Option<&crate::locale::LocalePack>,
 ) -> FileInterface {
     let mut interface = FileInterface::new();
     if let Some(identity) = module_identity {
         interface = interface.with_identity(identity.clone());
     }
     let nominal_kinds = nominal_kinds_for_program(program, interner);
-    let ctx =
-        SnapshotContext::for_program(program, interner, module_identity, preserve_param_access_markers, locale_pack);
+    let ctx = SnapshotContext::for_program(program, interner, module_identity, preserve_param_access_markers);
     for stmt in &program.statements {
         // The interface is wider than the importable-name surface: a public callable may refer
         // to an unmarked local nominal. Retain that nominal for remapping without making its name
@@ -3132,13 +2872,12 @@ fn unavailable_gates_from_annotations(
         .collect()
 }
 
-/// Copy authored source for the path CLI's source-preserving output. A source-less
-/// artifact retains the driver's generated output instead of echoing an empty body.
+/// Copy the body for the path CLI's source-preserving output; `None` leaves original text to the
+/// caller if peeling fails. Normal compilation has already supplied authoritative diagnostics.
 fn peeled_source_body(name: &str, source: &str) -> Option<String> {
-    match crate::driver::peel_raw_source(name, source) {
-        Ok(peeled) => peeled.has_program.then(|| peeled.body.to_owned()),
-        Err(_) => Some(source.to_owned()),
-    }
+    crate::driver::peel_raw_source(name, source)
+        .ok()
+        .map(|peeled| peeled.body.to_owned())
 }
 
 /// Index local nominal declaration categories before walking signatures, allowing forward names.
@@ -3408,7 +3147,7 @@ fn class_export_from_stmt(
             is_json: annotations_include_callable_family(&stmt.annotations, interner, "json"),
             implements,
             name,
-            params: interface_generic_params(&decl.type_params, interner, ctx),
+            params: interface_generic_params(&decl.type_params, interner),
             fields,
             methods,
             annotation_contract,
@@ -3561,7 +3300,7 @@ fn union_export_from_stmt(
         name: name.clone(),
         kind: FileExportKind::Enum(InterfaceNominalExport {
             name,
-            params: interface_generic_params(&decl.type_params, interner, ctx),
+            params: interface_generic_params(&decl.type_params, interner),
             methods: Vec::new(),
             variants,
             shared_fields,
@@ -3604,7 +3343,7 @@ fn interface_export_from_stmt(
         name: name.clone(),
         kind: FileExportKind::Interface(InterfaceNominalExport {
             name,
-            params: interface_generic_params(&decl.type_params, interner, ctx),
+            params: interface_generic_params(&decl.type_params, interner),
             methods,
             variants: Vec::new(),
             shared_fields: Vec::new(),
@@ -3622,7 +3361,7 @@ fn type_alias_export_from_stmt(
     ctx: &SnapshotContext,
 ) -> Option<FileExport> {
     let name = interner.resolve(decl.name.name).to_owned();
-    let params = interface_generic_params(&decl.type_params, interner, ctx);
+    let params = interface_generic_params(&decl.type_params, interner);
     let type_param_names: BTreeSet<&str> = decl
         .type_params
         .iter()
@@ -3678,26 +3417,14 @@ fn semantic_param_mode(mode: AstParamMode) -> SemanticParamMode {
     }
 }
 
-fn canonicalize_policy_member(word: &str, locale_pack: Option<&crate::locale::LocalePack>) -> String {
-    let key = match locale_pack {
-        Some(pack) => pack.keyword_latin_key(word).unwrap_or(""),
-        None => match word {
-            "asc" => crate::lexer::KeywordId::Ascendens.canonical_key(),
-            "desc" => crate::lexer::KeywordId::Descendens.canonical_key(),
-            _ => word,
-        },
-    };
-    match crate::lexer::KeywordId::from_canonical_key(key) {
-        Some(
-            id @ (crate::lexer::KeywordId::Summa
-            | crate::lexer::KeywordId::Factum
-            | crate::lexer::KeywordId::Maxima
-            | crate::lexer::KeywordId::Minima
-            | crate::lexer::KeywordId::Ascendens
-            | crate::lexer::KeywordId::Descendens
-            | crate::lexer::KeywordId::Inferior
-            | crate::lexer::KeywordId::Superior),
-        ) => id.canonical_key().to_owned(),
+fn canonicalize_policy_member(word: &str) -> String {
+    match word {
+        "asc" => crate::lexer::KeywordId::Ascendens
+            .canonical_key()
+            .to_owned(),
+        "desc" => crate::lexer::KeywordId::Descendens
+            .canonical_key()
+            .to_owned(),
         _ => word.to_owned(),
     }
 }
@@ -3706,7 +3433,6 @@ fn canonicalize_policy_member(word: &str, locale_pack: Option<&crate::locale::Lo
 fn interface_generic_params(
     params: &[crate::syntax::TypeParam],
     interner: &crate::lexer::Interner,
-    ctx: &SnapshotContext,
 ) -> Vec<InterfaceGenericParam> {
     params
         .iter()
@@ -3718,18 +3444,7 @@ fn interface_generic_params(
                     Some(InterfaceGenericParamDefault::Magnitudo(*value))
                 }
                 Some(crate::syntax::GenericParamDefault::Policy(member, _)) => Some(InterfaceGenericParamDefault::Via(
-                    if matches!(param.domain, Some(crate::syntax::TypeParamDomain::Named(_))) {
-                        interner.resolve(member.name).to_owned()
-                    } else {
-                        canonicalize_policy_member(
-                            interner.resolve(member.name),
-                            if matches!(param.domain, Some(crate::syntax::TypeParamDomain::Members(_))) {
-                                ctx.locale_pack.as_ref()
-                            } else {
-                                None
-                            },
-                        )
-                    },
+                    canonicalize_policy_member(interner.resolve(member.name)),
                 )),
                 Some(crate::syntax::GenericParamDefault::Type(_)) | None => None,
             },
@@ -3737,17 +3452,11 @@ fn interface_generic_params(
                 Some(crate::syntax::TypeParamDomain::Members(members)) => Some(
                     members
                         .iter()
-                        .map(|member| {
-                            canonicalize_policy_member(interner.resolve(member.name), ctx.locale_pack.as_ref())
-                        })
+                        .map(|member| canonicalize_policy_member(interner.resolve(member.name)))
                         .collect(),
                 ),
-                Some(crate::syntax::TypeParamDomain::Named(ident)) => {
-                    ctx.enum_members.get(interner.resolve(ident.name)).cloned()
-                }
-                None => None,
+                Some(crate::syntax::TypeParamDomain::Named(_)) | None => None,
             },
-            domain_named: matches!(param.domain, Some(crate::syntax::TypeParamDomain::Named(_))),
         })
         .collect()
 }
@@ -3778,9 +3487,7 @@ fn interface_callable_params(
                 Some(crate::syntax::TypeParamDomain::Members(members)) => Some(
                     members
                         .iter()
-                        .map(|member| {
-                            canonicalize_policy_member(interner.resolve(member.name), ctx.locale_pack.as_ref())
-                        })
+                        .map(|member| canonicalize_policy_member(interner.resolve(member.name)))
                         .collect(),
                 ),
                 None => None,
@@ -3802,26 +3509,12 @@ fn interface_callable_params(
                     Some(crate::syntax::GenericParamDefault::Size { value, .. }) => {
                         Some(InterfaceGenericParamDefault::Magnitudo(*value))
                     }
-                    Some(crate::syntax::GenericParamDefault::Policy(member, _)) => {
-                        Some(InterfaceGenericParamDefault::Via(
-                            if matches!(param.domain, Some(crate::syntax::TypeParamDomain::Named(_))) {
-                                interner.resolve(member.name).to_owned()
-                            } else {
-                                canonicalize_policy_member(
-                                    interner.resolve(member.name),
-                                    if matches!(param.domain, Some(crate::syntax::TypeParamDomain::Members(_))) {
-                                        ctx.locale_pack.as_ref()
-                                    } else {
-                                        None
-                                    },
-                                )
-                            },
-                        ))
-                    }
+                    Some(crate::syntax::GenericParamDefault::Policy(member, _)) => Some(
+                        InterfaceGenericParamDefault::Via(canonicalize_policy_member(interner.resolve(member.name))),
+                    ),
                     None => None,
                 },
                 domain,
-                domain_named: matches!(param.domain, Some(crate::syntax::TypeParamDomain::Named(_))),
             })
         })
         .collect()
@@ -4026,7 +3719,7 @@ fn interface_type_from_type_expr(
             }
             if nominal_kinds.contains_key(base) {
                 let mut applied_args = Vec::with_capacity(params.len());
-                for (index, param) in params.iter().enumerate() {
+                for param in params {
                     let arg = match param {
                         radix_syntax::GenericArgExpr::Type(_) | radix_syntax::GenericArgExpr::Name(_) => {
                             crate::file_interface::InterfaceAppliedArg::Type(interface_type_from_generic_arg(
@@ -4045,25 +3738,7 @@ fn interface_type_from_type_expr(
                             let policy = if type_params.contains(spelling) {
                                 crate::file_interface::InterfacePolicyArg::Param(spelling.to_owned())
                             } else {
-                                let slot = ctx
-                                    .policy_domain_slots
-                                    .get(base)
-                                    .and_then(|slots| slots.get(index))
-                                    .copied()
-                                    .flatten();
-                                let value = if slot == Some(false) {
-                                    spelling.to_owned()
-                                } else {
-                                    canonicalize_policy_member(
-                                        spelling,
-                                        if slot == Some(true) {
-                                            ctx.locale_pack.as_ref()
-                                        } else {
-                                            None
-                                        },
-                                    )
-                                };
-                                crate::file_interface::InterfacePolicyArg::Policy(value)
+                                crate::file_interface::InterfacePolicyArg::Policy(canonicalize_policy_member(spelling))
                             };
                             crate::file_interface::InterfaceAppliedArg::Via(policy)
                         }
@@ -4430,19 +4105,12 @@ fn parse_program_for_namespace_exports(
     parse_program_for_namespace_exports_with_config(name, source, code_pack, &crate::driver::Config::default())
 }
 
-#[cfg(test)]
-thread_local! {
-    pub(crate) static DISCOVERY_PARSE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 fn parse_program_for_namespace_exports_with_config(
     name: &str,
     source: &str,
     code_pack: ReaderPackRef<'_>,
     config: &crate::driver::Config,
 ) -> Option<(Program, crate::lexer::Interner)> {
-    #[cfg(test)]
-    DISCOVERY_PARSE_COUNT.with(|count| count.set(count.get() + 1));
     let peeled = crate::driver::peel_raw_source(name, source).ok()?;
     let lex_result = if let Some(pack) = code_pack {
         crate::lexer::lex_with_locale_pack(peeled.body, pack)

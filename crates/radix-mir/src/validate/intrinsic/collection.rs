@@ -69,7 +69,6 @@ const fn collection_arity(op: MirCollectionOp) -> CollectionArity {
         | MirCollectionOp::MatchStart
         | MirCollectionOp::MatchEnd
         | MirCollectionOp::TensorCausalMaskedSoftmax => CollectionArity::Exact(1),
-        MirCollectionOp::Argsort => CollectionArity::Exact(2),
         MirCollectionOp::ArrayAdd
         | MirCollectionOp::ArraySub
         | MirCollectionOp::ArrayMul
@@ -106,7 +105,6 @@ const fn collection_arity(op: MirCollectionOp) -> CollectionArity {
         | MirCollectionOp::StartsWith
         | MirCollectionOp::EndsWith
         | MirCollectionOp::Split
-        | MirCollectionOp::Join
         | MirCollectionOp::Minimum
         | MirCollectionOp::Maximum
         | MirCollectionOp::Atan2
@@ -153,7 +151,6 @@ const fn collection_arity(op: MirCollectionOp) -> CollectionArity {
         | MirCollectionOp::SparseSet
         | MirCollectionOp::Fma
         | MirCollectionOp::TensorFma
-        | MirCollectionOp::TopK
         | MirCollectionOp::TensorIndexedGather
         | MirCollectionOp::Find => CollectionArity::Exact(3),
         MirCollectionOp::TensorIndexedScatter => CollectionArity::Exact(5),
@@ -273,7 +270,6 @@ impl Validator<'_, '_> {
             MirCollectionOp::Reverse | MirCollectionOp::Sort => {
                 self.validate_collection_preserve_elements(first_arg_ty, call, span);
             }
-            MirCollectionOp::Argsort | MirCollectionOp::TopK => {}
             MirCollectionOp::SortByKeys => {
                 self.validate_collection_sort_by_keys(scope, first_arg_ty, call, span);
             }
@@ -337,7 +333,6 @@ impl Validator<'_, '_> {
                 self.validate_text_transform(first_arg_ty, call, span);
             }
             MirCollectionOp::Split => self.validate_text_split(scope, first_arg_ty, call, span),
-            MirCollectionOp::Join => self.validate_list_join(scope, first_arg_ty, call, span),
             MirCollectionOp::Replace => self.validate_text_replace(scope, first_arg_ty, call, span),
             MirCollectionOp::CordCursor => self.validate_cord_cursor(first_arg_ty, call, span),
             MirCollectionOp::ScalarMath(function) => {
@@ -818,23 +813,15 @@ impl Validator<'_, '_> {
         let Some(collection_ty) = first_arg_ty else {
             return;
         };
-        let (inner, tensor_receiver) = match self.type_kind(collection_ty) {
-            Type::Array(inner) => (*inner, false),
-            Type::Tensor(inner, _) => (*inner, true),
+        let inner = match self.type_kind(collection_ty) {
+            Type::Array(inner) | Type::Tensor(inner, _) => *inner,
             _ => {
                 self.error(span, "collection sum receiver is not a lista or tensor");
                 return;
             }
         };
         let element_ty = MirType::semantic(inner);
-        // A complex tensor cell is a numeric sum element, matching the checker's
-        // admission: the bridge sums its component pair and re-rounds the result
-        // to the declared component format, so the result type is the cell type.
-        // A flat lista keeps numeric-only elements, matching the checker and
-        // the list-sum lowering.
-        let complex_tensor_cell =
-            tensor_receiver && self.context.types.complex_component(inner).is_some();
-        if !self.is_numeric_type(element_ty) && !complex_tensor_cell {
+        if !self.is_numeric_type(element_ty) {
             self.error(span, "collection sum element is not numeric");
             return;
         }

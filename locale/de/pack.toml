@@ -283,9 +283,6 @@ system_prompt_snippet = "Schreibe Faber-Quelltext ausschließlich in der deutsch
 exemplars = ["./exemplars/salve-munde.de.fab"]
 
 [intrinsics]
-biseca = "halbiere"
-positio = "position"
-dot4 = "dot4"
 abs = "abs"
 accipe = "hole"
 acos = "acos"
@@ -376,8 +373,6 @@ inventum = "treffer"
 inversa = "invertiert"
 # Checked in-place list insertion and exchange (`insere`/`commuta`).
 insere = "einschieben"
-# Linear text-list join; the receiver returns one joined `textus`.
-conglutina = "verbinde"
 inverte = "umkehren"
 layer_norm = "layer_norm"
 ldexp = "ldexp"
@@ -683,7 +678,7 @@ message = "Definitionstabelle fehlt während der Code-Emission"
 help = "stelle sicher, dass die semantische Analyse vor der Code-Emission abgeschlossen wurde"
 
 [diagnostics.E0051]
-message = "dieses Programm kann nicht ausgeführt werden: {detail}"
+message = "Ausführung auf dem MIR-Interpreter verweigert: {detail}"
 help = "übergib `--device interpreter`, um auf dem MIR-Interpreter auszuführen"
 
 [diagnostics.E0052]
@@ -1203,7 +1198,7 @@ message = "`{itera}`-`{de}`-Bindungen sind immer fest (erwartet: `{expected}`)"
 help = "`{de}` bindet einen Index oder Schlüssel, kein veränderliches Element; verwende `{sit}`"
 
 [diagnostics.E0181]
-message = "`{ex}`, `{de}` oder `{ab}` erwartet"
+message = "{expected} erwartet"
 help = "wähle `{ex}`, `{de}` oder `{ab}` vor dem iterierbaren Ausdruck"
 
 [diagnostics.E0182]
@@ -1975,8 +1970,8 @@ message = "Ungültiger Fallwert"
 help = "Einen gültigen Fallausdruck verwenden"
 
 [diagnostics.E0374]
-message = "`∴` ist an dieser Stelle nicht erlaubt"
-help = "verwenden Sie `∴` nur für einen kompakten Ausdruckskörper"
+message = "`∴` ist nur für kompakte `{clausura}`-Ausdrücke zulässig"
+help = "`{ergo}` für einen Rumpf aus einer einzelnen Anweisung verwenden oder den Rumpf in geschweifte Klammern setzen"
 
 [diagnostics.E0375]
 message = "`{ergo}` ist nur für Rümpfe mit einer einzelnen Anweisung zulässig"
@@ -2036,11 +2031,11 @@ help = "Die Konvertierung einklammern und den Operator auf ihr Ergebnis anwenden
 
 [diagnostics.E0389]
 message = "Ein Konvertierungshinweis folgt nicht in spitzen Klammern auf das Ziel"
-help = "Den Hinweis als {via}-Klausel nach dem Ziel schreiben: `{lista}<b8, {magnitudo} 16> {via} {le}`"
+help = "Den Hinweis als via-Klausel nach dem Ziel schreiben: `{lista}<b8, {magnitudo} 16> {via} {le}`"
 
 [diagnostics.E0390]
 message = "Ein Konvertierungshinweis ist kein Typargument"
-help = "Den Hinweis als {via}-Klausel nach dem Ziel schreiben: `u32 {via} {le}`, `{ascii}<{magnitudo} 8> {via} {hex}`, `{littera} {via} {code}`"
+help = "Den Hinweis als via-Klausel nach dem Ziel schreiben: `u32 {via} {le}`, `{ascii}<{magnitudo} 8> {via} {hex}`, `{littera} {via} {code}`"
 
 [diagnostics.E0391]
 message = "⊥ für einen Konvertierungs-Standardwert verwenden"
@@ -5828,8 +5823,8 @@ message = "ein bN konvertiert nur in einen Zahlen- oder Bit-Typ derselben Breite
 help = "ein bN nur in einen Ganzzahl-, Gleitkomma- oder Bit-Typ derselben Breite konvertieren, wie b8 nach u8 oder b32 nach f32"
 
 [diagnostics.E1348]
-message = "Eine Bits-Umwandlung gleicher Breite akzeptiert keine {via}-Klausel"
-help = "Entferne die {via}-Klausel; eine bN-Umwandlung gleicher Breite behält das Bitmuster bei und nimmt keinen Hinweis"
+message = "Eine Bits-Umwandlung gleicher Breite akzeptiert keine via-Klausel"
+help = "Entferne die via-Klausel; eine bN-Umwandlung gleicher Breite behält das Bitmuster bei und nimmt keinen Hinweis"
 
 [diagnostics.E1349]
 message = "Eine Bitlisten-Umwandlung, die die Bitbreite ändert, benötigt eine Klausel `{via} {le}` oder `{via} {be}`"
@@ -5840,8 +5835,8 @@ message = "Eine Umwandlung nach {bivalens} kann nicht fehlschlagen und nimmt dah
 help = "Entferne den Wiederherstellungszweig; verwende das Wahrheitswert-Ergebnis direkt"
 
 [diagnostics.E1351]
-message = "Der Hinweis {code} wandelt nur `{littera} ↦ u32 {via} {code}` (Codepunkt lesen) und `{numerus} ↦ {littera} {via} {code}` (Codepunkt erzeugen) um"
-help = "Verwende `{littera} ↦ u32 {via} {code}` oder `{numerus} ↦ {littera} {via} {code}`; ohne {code} wird eine Zahl in ihre Ziffern umgewandelt"
+message = "Der Hinweis code wandelt nur `{littera} ↦ u32 {via} {code}` (Codepunkt lesen) und `{numerus} ↦ {littera} {via} {code}` (Codepunkt erzeugen) um"
+help = "Verwende `{littera} ↦ u32 {via} {code}` oder `{numerus} ↦ {littera} {via} {code}`; ohne code wird eine Zahl in ihre Ziffern umgewandelt"
 
 [diagnostics.E1352]
 message = "Die Umwandlung zwischen komplexen Werten und `{lista}<b8>` erfordert eine explizite Byte-Reihenfolge"
@@ -5872,7 +5867,7 @@ message = "Ein nach oder von value umgewandelter Zuordnungsschlüssel muss Text 
 help = "Schreibe die Zuordnung mit `{textus}`-Schlüsseln; eine Umwandlung parst niemals Schlüssel, und `@ {json}` an einer Klasse definiert die Übertragungszuordnung"
 
 [diagnostics.E1359]
-message = "`{via} Bits` ist veraltet: ein Bitmuster wird in einer bN-Markierung gehalten und nicht über einen Hinweis ausgewählt"
+message = "`via Bits` ist veraltet: ein Bitmuster wird in einer bN-Markierung gehalten und nicht über einen Hinweis ausgewählt"
 help = "Schreibe `x ↦ b32`, um eine Gleitkommazahl als ihr Bitmuster zu lesen (b16, b32 oder b64 je nach Breite), und `b32 ↦ f32`, um eine zu erzeugen; ein in einer Zahl gehaltenes Muster durchläuft zuerst seine Markierung, wie in `u16 ↦ b16 ↦ f16`"
 
 [diagnostics.E1360]
@@ -8287,20 +8282,3 @@ help = "Kopiere stattdessen in einen ganzen Tensor"
 [diagnostics.E1850]
 message = "`{exspecta}` darf nicht innerhalb eines Teilausdrucks stehen"
 help = "Binde ihn mit `{sit} T name ← {exspecta} f` (oder `↢`) oder hebe ihn auf eine eigene Anweisung"
-
-[diagnostics.E1851]
-message = "`{operator}` in ASCII ist keine Faber-Syntax; schreibe `{glyph}`"
-help = "Pfeile sind `←` und `→`, Negation ist `{non}`, eine Union ist `∪`; `|…|` begrenzt ein Byte-Literal"
-
-[diagnostics.E1852]
-message = "diese Deklaration ist keine Faber-Syntax"
-help = "schreibe den Typ vor den Namen (`{sit} int x ← 5`) und deklariere Funktionen mit `{functio} add(int a, int b) → int`"
-
-[diagnostics.E1853]
-message = "der Rumpf einer Feldabbildung muss den eigenen Typ des Felds zurückgeben ({field})"
-help = "gib einen Wert vom Typ des Felds zurück"
-
-
-[diagnostics.E1854]
-message = "Ein Tensor-, Vektor-, Matrix- oder Sparse-Element kann nicht `never` sein"
-help = "Einen bewohnten numerischen Elementtyp verwenden"

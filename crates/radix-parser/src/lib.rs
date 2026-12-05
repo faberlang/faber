@@ -183,8 +183,6 @@ pub struct Parser {
     deprecated_radix_annotations: Vec<Span>,
     /// Non-fatal edition-gated syntax deprecation advisories recorded during committed parsing.
     syntax_deprecations: Vec<ParseError>,
-    /// Committed authored `↠` and `↞` token spans.
-    shaped_operator_spans: Vec<Span>,
     /// Whether the reader pack explicitly admits canonical Latin type spellings.
     has_latin_fallback: bool,
     /// Reader spelling to canonical key of each math prefix word (`sin x`).
@@ -523,7 +521,6 @@ impl Parser {
             deprecated_spellings: Vec::new(),
             deprecated_radix_annotations: Vec::new(),
             syntax_deprecations: Vec::new(),
-            shaped_operator_spans: Vec::new(),
             has_latin_fallback,
             reader_math_prefix_keys: radix_lexer::MATH_PREFIX_KEYS
                 .iter()
@@ -825,7 +822,6 @@ impl Parser {
         let span = start.merge(end);
 
         let program = Program {
-            shaped_operator_spans: std::mem::take(&mut self.shaped_operator_spans),
             statements: stmts,
             span,
             end_trivia,
@@ -960,7 +956,7 @@ impl Parser {
     ///
     /// This is not a full state snapshot: interning, resource charges, and context flags are
     /// not saved. A speculative caller must manage any context changes it introduces.
-    fn checkpoint(&self) -> (usize, NodeId, usize, usize, usize, usize, usize) {
+    fn checkpoint(&self) -> (usize, NodeId, usize, usize, usize, usize) {
         (
             self.pos,
             self.next_node_id,
@@ -968,24 +964,22 @@ impl Parser {
             self.deprecated_spellings.len(),
             self.deprecated_radix_annotations.len(),
             self.syntax_deprecations.len(),
-            self.shaped_operator_spans.len(),
         )
     }
 
     /// Restore the saved cursor, syntax-ID frontier, and diagnostic buffer length.
     ///
-    /// Diagnostics and shaped glyph spans from an abandoned alternative must not leak.
+    /// Diagnostics from an abandoned alternative must not leak into the committed parse.
     /// Conditional records at or beyond the saved ID are dropped, and the trivia cursor is
     /// resynchronized. Interned strings, budget charges/exhaustion, and other context flags
     /// deliberately remain outside this rollback.
-    fn restore(&mut self, checkpoint: (usize, NodeId, usize, usize, usize, usize, usize)) {
+    fn restore(&mut self, checkpoint: (usize, NodeId, usize, usize, usize, usize)) {
         self.pos = checkpoint.0;
         self.next_node_id = checkpoint.1;
         self.errors.truncate(checkpoint.2);
         self.deprecated_spellings.truncate(checkpoint.3);
         self.deprecated_radix_annotations.truncate(checkpoint.4);
         self.syntax_deprecations.truncate(checkpoint.5);
-        self.shaped_operator_spans.truncate(checkpoint.6);
         self.conditionals.retain(|&(id, _)| id < checkpoint.1);
         // pos may have moved backward; re-sync the non-trivia cursor.
         self.sync_non_trivia_cursor();
@@ -2615,8 +2609,6 @@ mod value_marker_test;
 #[cfg(test)]
 #[path = "generic_call_test.rs"]
 mod generic_call_test;
-#[cfg(test)]
-mod shaped_conversion_test;
 
 #[cfg(test)]
 #[path = "est_type_classification_test.rs"]
@@ -2956,10 +2948,3 @@ mod underscore_name_test;
 #[cfg(test)]
 #[path = "map_test.rs"]
 mod map_test;
-
-#[cfg(test)]
-#[path = "ascii_habit_test.rs"]
-mod ascii_habit_test;
-
-#[cfg(test)]
-mod three_shape_test;

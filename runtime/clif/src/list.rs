@@ -76,67 +76,35 @@ const _: () = {
 /// Arena-owned descriptor for a checked, non-owning window into a byte list.
 /// Its length is also retained for use as an immutable byte-list carrier.
 pub struct ByteView {
-    kind: i64,
-    source: *const u8,
+    source: *const List,
     start: usize,
     len: usize,
 }
 
 impl ByteView {
+    /// Read an index only within this view, even if the source has trailing bytes.
     fn get(&self, index: i64) -> Option<i64> {
         let index = usize::try_from(index).ok()?;
         if index >= self.len {
             return None;
         }
-        self.view().get(index as i64)
+        // SAFETY: the source remains live and immutable for the view's lifetime.
+        let source = unsafe { &*self.source };
+        source
+            .items
+            .get(self.start.checked_add(index)?)
+            .map(|(_, bits)| bits)
     }
 
-    /// Borrow exactly the visible bytes from the original live backing.
-    pub(crate) fn view(&self) -> ByteListView<'_> {
-        let end = self.start + self.len;
-        match self.kind {
-            ByteListCarrier::LIST => {
-                // SAFETY: constructors retain the live immutable backing and its kind.
-                let source = unsafe { &*self.source.cast::<List>() };
-                ByteListView::Window(&source.items[self.start..end])
-            }
-            ByteListCarrier::TEXT => {
-                // SAFETY: the text backing remains live and immutable for the view.
-                let bytes = unsafe { text_bytes(self.source) };
-                ByteListView::Text(&bytes[self.start..end])
-            }
-            _ => exact_trap("invalid byte view backing"),
-        }
+    /// The window's `len` bytes, read directly off the source list without
+    /// copying through an owned list. The generator passes the view type's
+    /// static `N`; construction guarantees `start + N` is inside the source.
+    pub(crate) fn window_items(&self, len: usize) -> &[(i32, i64)] {
+        // SAFETY: the view's source is a live list for the view's lifetime.
+        let source = unsafe { &*self.source };
+        let end = self.start + len;
+        &source.items[self.start..end]
     }
-}
-
-/// Construct a window whose bounds were validated against the receiver by MIR.
-/// Nested windows retain the original backing rather than the parent descriptor.
-///
-/// # Safety
-/// The carrier must have a valid list, text, or window tag and a live immutable
-/// handle. `start` and `size` must be nonnegative and describe a window within
-/// its visible bounds. The arena must be live.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn __faber_clif_v1_byte_list_view(
-    arena: *const Arena,
-    kind: i64,
-    handle: *const u8,
-    start: i64,
-    size: i64,
-) -> *const ByteView {
-    let (kind, source, base) = if kind == ByteListCarrier::WINDOW {
-        let parent = unsafe { &*handle.cast::<ByteView>() };
-        (parent.kind, parent.source, parent.start)
-    } else {
-        (kind, handle, 0)
-    };
-    arena.put(ByteView {
-        kind,
-        source,
-        start: base + start as usize,
-        len: size as usize,
-    })
 }
 
 /// Create a byte view, or return null when the requested window is out of bounds.
@@ -162,8 +130,7 @@ pub unsafe extern "C" fn __faber_clif_v1_byte_view(
         return std::ptr::null();
     }
     arena.put(ByteView {
-        kind: ByteListCarrier::LIST,
-        source: source.cast(),
+        source,
         start,
         len: size,
     })
@@ -203,10 +170,9 @@ pub unsafe extern "C" fn __faber_clif_v1_byte_view_read_scalar(
 ) -> i64 {
     let width = width as usize;
     assert!((1..=8).contains(&width), "invalid byte view width");
-    let window = unsafe { &*view }.view();
-    assert_eq!(width, window.len());
+    let window = unsafe { &*view }.window_items(width);
     let mut bytes = [0_u8; 8];
-    for (byte, bits) in bytes.iter_mut().zip(window.bytes()) {
+    for (byte, &(_, bits)) in bytes.iter_mut().zip(window) {
         *byte = bits as u8;
     }
     crate::numeric::decode_scalar_pattern(&bytes[..width], flags)
@@ -224,9 +190,8 @@ pub unsafe extern "C" fn __faber_clif_v1_byte_view_bytes(
     size: i64,
 ) -> *mut List {
     let size = size as usize;
-    let window = unsafe { &*view }.view();
-    assert_eq!(size, window.len());
-    window.slice(arena, 0, size as i64)
+    let window = unsafe { &*view }.window_items(size);
+    list_new_from(arena, window)
 }
 
 /// Two-word, non-owning representation reserved for immutable byte-list references.
@@ -261,7 +226,7 @@ impl ByteListCarrier {
             Self::TEXT => Some(ByteListView::Text(unsafe { text_bytes(self.handle) })),
             Self::WINDOW => {
                 let view = unsafe { &*self.handle.cast::<ByteView>() };
-                Some(view.view())
+                Some(ByteListView::Window(view.window_items(view.len)))
             }
             _ => None,
         }
@@ -1055,24 +1020,55 @@ fn list_from_tag_and_values<T: Copy>(
 /// destination arena buffer without staging a second `(i32, i64)` vector.
 fn try_sort_homogeneous_scalars(arena: *const Arena, src: &[(i32, i64)]) -> Option<*mut List> {
     let first_tag = src.first()?.0;
-    // Each class maps its payloads to an order-preserving `i64` key and back, so
-    // one sort covers signed, unsigned and float cells alike.
-    let (to_key, from_key): (fn(i64) -> i64, fn(i64) -> i64) =
-        if first_tag == TAG_INT || first_tag == TAG_BOOL {
-            (|bits| bits, |bits| bits)
-        } else if first_tag == TAG_U64 || is_bits_tag(first_tag) {
-            (|bits| bits ^ i64::MIN, |key| key ^ i64::MIN)
-        } else if is_float_tag(first_tag) {
-            (float_total_order_key, float_total_order_key)
-        } else {
-            return None;
-        };
-    if src.iter().any(|&(tag, _)| tag != first_tag) {
-        return None;
+    if first_tag == TAG_INT || first_tag == TAG_BOOL {
+        let mut values = Vec::with_capacity(src.len());
+        for &(tag, bits) in src {
+            if tag != first_tag {
+                return None;
+            }
+            values.push(bits);
+        }
+        values.sort_unstable();
+        return Some(list_from_tag_and_values(
+            arena,
+            first_tag,
+            &values,
+            |bits| bits,
+        ));
     }
-    let mut keys: Vec<i64> = src.iter().map(|&(_, bits)| to_key(bits)).collect();
-    keys.sort_unstable();
-    Some(list_from_tag_and_values(arena, first_tag, &keys, from_key))
+    if first_tag == TAG_U64 || is_bits_tag(first_tag) {
+        let mut values = Vec::with_capacity(src.len());
+        for &(tag, bits) in src {
+            if tag != first_tag {
+                return None;
+            }
+            values.push(bits.cast_unsigned());
+        }
+        values.sort_unstable();
+        return Some(list_from_tag_and_values(
+            arena,
+            first_tag,
+            &values,
+            u64::cast_signed,
+        ));
+    }
+    if is_float_tag(first_tag) {
+        let mut keys = Vec::with_capacity(src.len());
+        for &(tag, bits) in src {
+            if tag != first_tag {
+                return None;
+            }
+            keys.push(float_total_order_key(bits));
+        }
+        keys.sort_unstable();
+        return Some(list_from_tag_and_values(
+            arena,
+            first_tag,
+            &keys,
+            float_total_order_key,
+        ));
+    }
+    None
 }
 
 /// An ascending sorted copy.
@@ -1361,8 +1357,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_sum_u64(
 
 /// Exact sum of an integer list, returned through the low/high wide-result channel.
 /// `mode == 1` interprets each payload as an unsigned 64-bit value; other modes are signed.
-/// Signed intermediates remain in the runner's exact `i64`/`u64` carrier interval;
-/// unsigned intermediates use the full positive `i128` carrier.
+/// Every intermediate must remain in the runner's exact `i64`/`u64` carrier interval.
 ///
 /// # Safety
 ///
@@ -1383,7 +1378,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_sum_wide(
         total = total
             .checked_add(value)
             .unwrap_or_else(|| exact_trap(trap_text::NUMERUS_OVERFLOW));
-        if mode != 1 && (total < i128::from(i64::MIN) || total > i128::from(u64::MAX)) {
+        if total < i128::from(i64::MIN) || total > i128::from(u64::MAX) {
             exact_trap(trap_text::NUMERUS_OVERFLOW);
         }
     }

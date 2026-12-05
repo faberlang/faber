@@ -18,12 +18,9 @@
 //!
 //! Ordinary integer operations use runtime helpers rather than overflowing signed C
 //! arithmetic: the usual path computes in `faber_i128` within `[-2^63, 2^64 - 1]`, and
-//! constant folds enforce the same cap. A value with a wrapping-word origin is the
-//! exception the runner makes: its plain result and its `+ - ×` store tree stay exact
-//! past the cap, and only a destination store applies a width. Provably safe floor
-//! operations can stay `int64_t`. Stores apply the destination width. Modular arithmetic
-//! uses separate wide helpers before reduction at a store. The helpers live in
-//! `runtime/c/faber.h`.
+//! constant folds enforce the same cap. Provably safe floor operations can stay `int64_t`.
+//! Stores apply the destination width. Modular arithmetic uses separate wide helpers
+//! before reduction at a store. The helpers live in `runtime/c/faber.h`.
 //! A pure expression may also carry a speculative `int64_t` form; only a consumer with an
 //! overflow flag and an exact fallback may use it. Sequencing temporaries compensate for
 //! C's unspecified operand order when the operand effect metadata requires it.
@@ -35,8 +32,6 @@
 //! program. Emission updates support requirements, temporary names, literal pools, and requested
 //! declarations without mutating the source HIR. Errors do not roll those changes back, so callers
 //! discard the failed emission. No files are read or written and no tools are launched.
-
-mod reduction;
 
 use crate::Emitter;
 use crate::error::{impossible, not_yet, unsupported};
@@ -65,17 +60,10 @@ type Fold = fn(i128, i128) -> Option<i128>;
 /// Whether a wrapping expression may carry a wider intermediate toward its store.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ModularMode {
-    /// A later wrapping store reduces this `+ - ×` tree itself, so every node keeps the
-    /// ring and no intermediate is cap-checked.
+    /// A later wrapping store may reduce the exact wide result.
     PreserveWide,
-    /// A proven i128 exact subtree consumed by a remainder or wide fold.
-    ExactWide,
-    /// An ordinary result value. A wrapping-word origin keeps its exact wide value past
-    /// the 64-bit cap; only the consumer's store applies a width.
-    Plain,
-    /// A wrapping store the store cannot reduce itself (`⊻`, a shift, `/`, `%`, a call
-    /// boundary): every node is read for its exact value and obeys the cap.
-    CapCheck,
+    /// An unstored value must obey the bounded exact-integer carrier.
+    CheckBounds,
 }
 
 /// Runtime representation of an emitted value, distinct from its destination cell type.
@@ -91,11 +79,11 @@ pub(crate) enum Value {
     /// a full-width unsigned read. Modular operations also use it before store reduction.
     Exact,
     /// An arena-backed `faber_magnus` value for unbounded integers.
-    BigInt,
+    Inf,
     /// Counted runtime text, represented by `const char *` pointing after its text header.
     Text,
     /// A dynamically tagged value tree allocated from the current arena.
-    Dynamic,
+    Valor,
     /// An arena-owned regex carrier pointer.
     Regex,
     /// A match borrowed from a regex replacement callback.
@@ -121,7 +109,7 @@ pub(crate) enum Value {
     Map(Elem, Elem),
     /// A pointer to a genus or enumeration object, keyed by its module-local `DefId`.
     /// Instances usually use the arena; unit variants can reference static objects.
-    Class(DefId),
+    Genus(DefId),
     /// A binary64 value (`double`).
     Float,
     /// A binary32 value (`float`), rounded per operation and displayed at the
@@ -151,12 +139,11 @@ impl From<Ty> for Value {
         match ty {
             // `u64` does not fit an `int64_t`, and `b64` fills a `uint64_t`, so
             // both read as an exact value.
-            Ty::WideInt
-            | Ty::Sized(IntWidth::U64)
+            Ty::Sized(IntWidth::U64)
             | Ty::Modular(IntWidth::U64)
             | Ty::Saturating(IntWidth::U64)
             | Ty::Bits(BitsWidth::B64) => Value::Exact,
-            Ty::BigInt => Value::BigInt,
+            Ty::Inf => Value::Inf,
             // A narrower raw-bits cell widens to an `int64_t` like `u8`…`u32`.
             Ty::Int
             | Ty::Char
@@ -165,7 +152,7 @@ impl From<Ty> for Value {
             | Ty::Saturating(_)
             | Ty::Bits(_) => Value::Int,
             Ty::Text => Value::Text,
-            Ty::Value => Value::Dynamic,
+            Ty::Valor => Value::Valor,
             Ty::Regex => Value::Regex,
             Ty::Match => Value::Match,
             Ty::Bool => Value::Truth,
@@ -175,7 +162,7 @@ impl From<Ty> for Value {
             Ty::Matrix(elem, rows, columns) => Value::Matrix(elem, rows, columns),
             Ty::Set(elem) => Value::Set(elem),
             Ty::Map(k, v) => Value::Map(k, v),
-            Ty::Class(def_id) => Value::Class(def_id),
+            Ty::Genus(def_id) => Value::Genus(def_id),
             Ty::Record(id) => Value::Record(id),
             Ty::Float => Value::Float,
             Ty::Float32 => Value::Float32,
@@ -286,7 +273,7 @@ impl Operand {
     /// Whether this is an integer arithmetic carrier, not a float, decimal, or optional.
     /// The answer does not distinguish signed, unsigned, raw-bits, or word origins.
     pub(crate) fn is_integer(&self) -> bool {
-        matches!(self.value, Value::Int | Value::Exact | Value::BigInt)
+        matches!(self.value, Value::Int | Value::Exact | Value::Inf)
     }
 }
 
@@ -311,25 +298,22 @@ pub(crate) const AT_OUT_OF_RANGE: &str = "at: index out of range or key missing"
 impl Emitter<'_> {
     /// Emit one expression using this emitter's analyzed IDs, types, and binding tables.
     ///
-    /// Emit one expression under the ordinary exact-integer bounds. A wrapping-word origin
-    /// keeps its exact wide value here (a comparison, display or divisor reads it, and only
-    /// a store applies a width). Restore the enclosing mode even if recursive emission
-    /// rejects the expression.
+    /// Emit a child expression under the ordinary exact-integer bounds. Wrapping stores
+    /// deliberately leave their source in modular-wide mode, but a comparison or display
+    /// consumes an un-stored value and must preserve the runtime's carrier-overflow traps.
+    /// Restore the enclosing mode even if recursive emission rejects the expression.
     pub(crate) fn checked_expr(&mut self, expr: &HirExpression) -> Result<Operand, CodegenError> {
         let previous = self.modular_mode;
-        if previous != ModularMode::CapCheck && previous != ModularMode::ExactWide {
-            self.modular_mode = ModularMode::Plain;
-        }
+        self.modular_mode = ModularMode::CheckBounds;
         let result = self.expr(expr);
         self.modular_mode = previous;
         result
     }
 
     /// Emit a store source in the arithmetic mode appropriate for its destination.
-    /// A wrapping destination keeps the ring through a tree the store reduces itself
-    /// (`+ - ×`); a tree it cannot reduce is read exactly and obeys the cap. A wide
-    /// inferred cell evaluates its source in the signed exact carrier. Other destinations
-    /// inherit the ordinary mode. Restore the enclosing mode even on failure.
+    /// Wrapping destinations preserve modular-wide intermediates through the source and
+    /// reduce only when the caller emits the store. Other destinations inherit the current
+    /// mode. The enclosing mode is restored on both success and recursive failure.
     pub(crate) fn store_source(
         &mut self,
         expr: &HirExpression,
@@ -339,44 +323,14 @@ impl Emitter<'_> {
             destination,
             Ty::Modular(_) | Ty::Tensor(crate::ty::TensorElem::Modular(_))
         );
-        if destination == Ty::WideInt {
-            let previous = self.modular_mode;
-            self.modular_mode = ModularMode::ExactWide;
-            let result = self.expr(expr);
-            self.modular_mode = previous;
-            return result;
-        }
         if !modular_destination {
             return self.checked_expr(expr);
         }
         let previous = self.modular_mode;
-        self.modular_mode = if Self::reducing_tree(expr) {
-            ModularMode::PreserveWide
-        } else {
-            ModularMode::CapCheck
-        };
+        self.modular_mode = ModularMode::PreserveWide;
         let result = self.expr(expr);
         self.modular_mode = previous;
         result
-    }
-
-    /// Whether a wrapping store can apply its own width reduction to the whole value.
-    /// Reduction is a ring homomorphism for `+ - ×` (and negation), so a tree built only
-    /// from them keeps the ring and lets the store reduce once. Any other operator
-    /// (`⊻`, a shift, `/`, `%`) is not a ring homomorphism at the store width, so the
-    /// store must read that tree's exact value, which ruling 17a caps at
-    /// `[-2^63, 2^64 - 1]`. Leaves are read for their value, whichever form they take.
-    pub(crate) fn reducing_tree(expr: &HirExpression) -> bool {
-        match &expr.kind {
-            HirExpressionKind::Binary(op, left, right) => {
-                matches!(op, HirBinOp::Add | HirBinOp::Sub | HirBinOp::Mul)
-                    && Self::reducing_tree(left)
-                    && Self::reducing_tree(right)
-            }
-            HirExpressionKind::Unary(HirUnOp::Neg, operand) => Self::reducing_tree(operand),
-            HirExpressionKind::Unary(..) => false,
-            _ => true,
-        }
     }
 
     /// Returns source and metadata for the enclosing consumer, not a C statement or
@@ -544,7 +498,7 @@ impl Emitter<'_> {
         literal: &HirLiteral,
     ) -> Result<Operand, CodegenError> {
         if let HirLiteral::JsonValue(value) = literal
-            && let Some(Ty::Value) = expr
+            && let Some(Ty::Valor) = expr
                 .ty
                 .map(|ty| classify(self.type_view(), ty))
                 .transpose()?
@@ -553,7 +507,7 @@ impl Emitter<'_> {
         }
         if expr
             .ty
-            .is_some_and(|ty| classify(self.type_view(), ty).is_ok_and(|class| class == Ty::Value))
+            .is_some_and(|ty| classify(self.type_view(), ty).is_ok_and(|class| class == Ty::Valor))
         {
             return self.valor_typed_literal(literal);
         }
@@ -570,7 +524,7 @@ impl Emitter<'_> {
         // An integer literal typed as a float is that float (`1` in a
         // `float` slot is `1.0`); typecheck admits no other crossing.
         let float_class = expr.ty.and_then(|ty| classify(self.type_view(), ty).ok());
-        let as_inf = matches!(float_class, Some(Ty::BigInt));
+        let as_inf = matches!(float_class, Some(Ty::Inf));
         let as_float = matches!(float_class, Some(Ty::Float | Ty::Float32));
         let as_float32 = matches!(float_class, Some(Ty::Float32));
         let as_decimal = expr.ty.is_some_and(|ty| {
@@ -683,40 +637,6 @@ impl Emitter<'_> {
                 }
             }
             HirExpressionKind::Reduction {
-                source,
-                lockstep,
-                prelude,
-                raw_binding,
-                filter,
-                op,
-                group,
-                filum,
-                ..
-            } if (!prelude.is_empty()
-                || raw_binding.is_some()
-                || lockstep.iter().any(|extra| extra.raw_binding.is_some())
-                || filter.is_some())
-                && matches!(
-                    op,
-                    radix_hir::HirReductionOp::Sum
-                        | radix_hir::HirReductionOp::Product
-                        | radix_hir::HirReductionOp::Max
-                        | radix_hir::HirReductionOp::Min
-                        | radix_hir::HirReductionOp::Count
-                        | radix_hir::HirReductionOp::All
-                        | radix_hir::HirReductionOp::Any
-                        | radix_hir::HirReductionOp::First
-                )
-                && group.is_none()
-                && !filum
-                && (matches!(source.kind, HirExpressionKind::Range { .. })
-                    || lockstep.iter().any(|extra| {
-                        matches!(extra.source.kind, HirExpressionKind::Range { .. })
-                    })) =>
-            {
-                self.range_sum_reduction(expr)
-            }
-            HirExpressionKind::Reduction {
                 lockstep,
                 prelude,
                 raw_binding,
@@ -726,18 +646,6 @@ impl Emitter<'_> {
                 || lockstep.iter().any(|extra| extra.raw_binding.is_some()) =>
             {
                 Err(crate::error::reduction_binder_conversion_refusal())
-            }
-            HirExpressionKind::Reduction {
-                op:
-                    radix_hir::HirReductionOp::Product
-                    | radix_hir::HirReductionOp::Max
-                    | radix_hir::HirReductionOp::Min
-                    | radix_hir::HirReductionOp::First,
-                source,
-                filter: Some(_),
-                ..
-            } if matches!(source.kind, HirExpressionKind::Range { .. }) => {
-                self.range_sum_reduction(expr)
             }
             HirExpressionKind::Reduction {
                 filter: Some(_), ..
@@ -792,14 +700,14 @@ impl Emitter<'_> {
                     Some(Ty::Matrix(element, rows, columns)) => {
                         self.matrix_literal(elements, element, rows, columns)
                     }
-                    Some(Ty::Value) => self.valor_array_literal(elements),
+                    Some(Ty::Valor) => self.valor_array_literal(elements),
                     _ => self.list_literal(expr, elements),
                 }
             }
             HirExpressionKind::ReadLine(line) => self.read_line(expr, *line),
             HirExpressionKind::Index(base, index) => {
                 if base.ty.is_some_and(|ty| {
-                    classify(self.type_view(), ty).is_ok_and(|class| class == Ty::Value)
+                    classify(self.type_view(), ty).is_ok_and(|class| class == Ty::Valor)
                 }) {
                     return Err(not_yet("indexing a valor value"));
                 }
@@ -864,32 +772,7 @@ impl Emitter<'_> {
             }
             HirExpressionKind::MethodCall(receiver, method, type_args, args, arm) => {
                 if !type_args.is_empty() || arm.is_some() {
-                    // The type-directed tensor reshape carries its target shape as
-                    // a complete type argument and has no value arguments; its
-                    // extents come from the resolved result type.
-                    let formata = type_args.len() == 1
-                        && arm.is_none()
-                        && args.is_empty()
-                        && receiver.ty.is_some_and(|receiver_ty| {
-                            matches!(classify(self.type_view(), receiver_ty), Ok(Ty::Tensor(_)))
-                                && radix_intrinsics::lookup_method_for_type_id(
-                                    receiver_ty,
-                                    self.types,
-                                    self.names.resolve_symbol(*method),
-                                    0,
-                                )
-                                .is_some_and(|entry| {
-                                    matches!(
-                                        entry.mir_kind,
-                                        radix_intrinsics::IntrinsicMirKind::Collection(
-                                            radix_types::MirCollectionOp::TensorReshape
-                                        )
-                                    )
-                                })
-                        });
-                    if !formata {
-                        return Err(not_yet("generic or propagating method call"));
-                    }
+                    return Err(not_yet("generic or propagating method call"));
                 }
                 self.method_expression(expr, receiver, *method, args)
             }
@@ -921,7 +804,7 @@ impl Emitter<'_> {
                     let ty = expr.ty.ok_or_else(|| {
                         unsupported("generic genus construction without an analyzed type")
                     })?;
-                    let Ty::Class(instance) = classify(self.type_view(), ty)? else {
+                    let Ty::Genus(instance) = classify(self.type_view(), ty)? else {
                         return Err(unsupported(
                             "generic genus construction without an analyzed instance",
                         ));
@@ -938,7 +821,7 @@ impl Emitter<'_> {
                 entries: Some(entries),
                 ..
             } => match classify(self.type_view(), *target)? {
-                Ty::Class(def_id) => self.construct_entries(def_id, entries),
+                Ty::Genus(def_id) => self.construct_entries(def_id, entries),
                 Ty::Record(id) => self.construct_record(id, entries),
                 Ty::Map(k, v) => self.map_entries(k, v, entries),
                 _ => Err(not_yet("object literal that is not a genus")),
@@ -1083,13 +966,13 @@ impl Emitter<'_> {
             .ty
             .map(|ty| classify(self.type_view(), ty))
             .transpose()?;
-        if matches!(class, Some(Ty::Value)) {
+        if matches!(class, Some(Ty::Valor)) {
             return Err(not_yet("valor method outside the conversion subset"));
         }
         if matches!(class, Some(Ty::Decimal)) {
             return Err(not_yet("decimal numeric method"));
         }
-        if let Some(Ty::Class(_)) = class {
+        if let Some(Ty::Genus(_)) = class {
             let receiver = self.expr(receiver)?;
             return self.genus_method(receiver, method, args);
         }
@@ -1235,7 +1118,7 @@ impl Emitter<'_> {
             | TensorElem::Bits(_) => (format!("((int64_t){text})"), Value::Int),
             TensorElem::Float => (text, Value::Float),
             TensorElem::Float32 => (text, Value::Float32),
-            TensorElem::Opt | TensorElem::Class(_) => return Err(not_yet("genus vector lane")),
+            TensorElem::Opt | TensorElem::Genus(_) => return Err(not_yet("genus vector lane")),
         };
         Ok(Operand::new(text, carrier).with_effect(value.effect))
     }
@@ -1617,13 +1500,8 @@ impl Emitter<'_> {
             let effect = receiver_value.effect;
             let prelude = self.bind(&mut receiver_value)?;
             if name == "longitudo" {
-                // The lane count is an `int64_t` value like every other
-                // `Value::Int` operand, so `%" PRId64` consumers never see a
-                // narrower argument.
-                return Ok(
-                    Operand::new(wrap(&prelude, &format!("(int64_t){width}")), Value::Int)
-                        .with_effect(effect),
-                );
+                return Ok(Operand::new(wrap(&prelude, &width.to_string()), Value::Int)
+                    .with_effect(effect));
             }
             self.support.need(Helper::Float);
             // Raw lane reads widen each element exactly; every numeric lane is a
@@ -1812,7 +1690,7 @@ impl Emitter<'_> {
             if self.generics.contains(&def_id) {
                 return Err(not_yet("generic function"));
             }
-            return Err(not_yet("call to a function outside the program"));
+            return Err(unsupported("call to a function outside the program"));
         };
         if !Self::is_identity_generic(&function, self.types) {
             return self.generic_function_instance(&function, def_id, type_args, args);
@@ -2016,7 +1894,7 @@ impl Emitter<'_> {
                 return Err(not_yet("named or spread argument"));
             }
             let class = classify(self.type_view(), param.ty)?;
-            let shared = matches!(class, Ty::List(_) | Ty::Tensor(_) | Ty::Class(_));
+            let shared = matches!(class, Ty::List(_) | Ty::Tensor(_) | Ty::Genus(_));
             match arg.marker {
                 Some(radix_hir::HirArgMarker::Ref | radix_hir::HirArgMarker::Mut) if !shared => {
                     return Err(not_yet(
@@ -2213,7 +2091,7 @@ impl Emitter<'_> {
             if self.generics.contains(&def_id) {
                 return Err(not_yet("generic function"));
             }
-            return Err(not_yet("call to a function outside the program"));
+            return Err(unsupported("call to a function outside the program"));
         };
         let (name, takes_arena) = {
             let (name, takes_arena) = function.direct_call_target();
@@ -2306,8 +2184,8 @@ impl Emitter<'_> {
                             | Ty::Text
                             | Ty::Regex
                             | Ty::Match
-                            | Ty::Class(_)
-                            | Ty::Opt(Inner::Class(_))
+                            | Ty::Genus(_)
+                            | Ty::Opt(Inner::Genus(_))
                     )
                 {
                     return Err(not_yet("borrowed parameter without a scalar class"));
@@ -2334,7 +2212,7 @@ impl Emitter<'_> {
         let omissions = vec![Omission::Required; params.len()];
         let takes_arena = self.arena && !import.is_static;
         let sret = if import.is_static {
-            self.static_sret_for_return(import.ret, ret)?
+            self.static_sret_for_type(import.ret, ret)?
         } else {
             None
         };
@@ -2651,7 +2529,7 @@ impl Emitter<'_> {
         expr: Option<&HirExpression>,
         marker: Option<radix_hir::HirArgMarker>,
     ) -> Result<Operand, CodegenError> {
-        let shared = matches!(param, Ty::List(_) | Ty::Tensor(_) | Ty::Class(_));
+        let shared = matches!(param, Ty::List(_) | Ty::Tensor(_) | Ty::Genus(_));
         match marker {
             // Lists and genera already alias through their pointer representation; scalars
             // require a pointer parameter to expose the caller's cell. `copy_value` only
@@ -2895,12 +2773,12 @@ impl Emitter<'_> {
             Value::None => "int ".to_owned(),
             Value::Int => "int64_t ".to_owned(),
             Value::Exact => "faber_i128 ".to_owned(),
-            Value::BigInt => {
-                self.support.need(Helper::BigInt);
+            Value::Inf => {
+                self.support.need(Helper::Magnus);
                 "faber_magnus ".to_owned()
             }
             Value::Text => "const char *".to_owned(),
-            Value::Dynamic => "faber_valor *".to_owned(),
+            Value::Valor => "faber_valor *".to_owned(),
             Value::Regex => "faber_regex *".to_owned(),
             Value::Match => "faber_match *".to_owned(),
             Value::Truth => {
@@ -2932,7 +2810,7 @@ impl Emitter<'_> {
                 Ok(c_type) => format!("{c_type} "),
                 Err(error) => return Err(error),
             },
-            Value::Class(def_id) => self.c_type(Ty::Class(def_id))?,
+            Value::Genus(def_id) => self.c_type(Ty::Genus(def_id))?,
             Value::Record(id) => format!("{} ", self.c_type(Ty::Record(id))?),
             Value::Range => "faber_range ".to_owned(),
             // `Void` also represents call-argument addresses, not a C value to declare.
@@ -2990,10 +2868,10 @@ impl Emitter<'_> {
     /// The literal's analyzed type must be `inf`; the runtime constructor copies it into the
     /// current program arena, which is guaranteed by the Magnus helper request.
     fn inf_u64(&mut self, value: u64) -> Operand {
-        self.support.need(Helper::BigInt);
+        self.support.need(Helper::Magnus);
         Operand::new(
             format!("faber_magnus_from_u64(faber_a, UINT64_C({value}))"),
-            Value::BigInt,
+            Value::Inf,
         )
     }
 
@@ -3001,23 +2879,25 @@ impl Emitter<'_> {
     /// The source parser has already validated the decimal digits, but the generated runtime
     /// status check keeps the C helper's success contract explicit.
     fn inf_decimal_literal(&mut self, digits: &str) -> Operand {
-        self.support.need(Helper::BigInt);
+        self.support.need(Helper::Magnus);
         self.support.need(Helper::Trap);
         let n = self.temps;
         self.temps += 1;
         Operand::new(
             format!(
-                "(__extension__ ({{ bool faber_ok{n} = false; faber_magnus faber_v{n} = faber_magnus_parse(faber_a, \"{digits}\", 10, &faber_ok{n}); if (!faber_ok{n}) {{ faber_trap(\"invalid inf literal\"); }} faber_v{n}; }}))"
+                "(__extension__ ({{ bool faber_ok{n} = false; faber_magnus faber_v{n} = \\
+                 faber_magnus_parse(faber_a, \"{digits}\", 10, &faber_ok{n}); \\
+                 if (!faber_ok{n}) faber_trap(\"invalid inf literal\"); faber_v{n}; }}))"
             ),
-            Value::BigInt,
+            Value::Inf,
         )
     }
 
     /// Convert a bounded integer expression to the arena-backed carrier, or retain an existing
     /// inf value unchanged. `value` must be integer-like; callers establish that before use.
     pub(crate) fn magnus_value(&mut self, value: &Operand) -> String {
-        self.support.need(Helper::BigInt);
-        if value.value == Value::BigInt {
+        self.support.need(Helper::Magnus);
+        if value.value == Value::Inf {
             value.text.clone()
         } else {
             format!(
@@ -3031,7 +2911,7 @@ impl Emitter<'_> {
     /// Values outside that intermediate fail explicitly rather than wrapping before the
     /// destination's own width check runs.
     pub(crate) fn magnus_exact(&mut self, value: &Operand) -> Operand {
-        self.support.need(Helper::BigInt);
+        self.support.need(Helper::Magnus);
         Operand::new(
             format!("faber_magnus_i128_or_trap({})", value.text),
             Value::Exact,
@@ -3183,7 +3063,7 @@ impl Emitter<'_> {
                 "membership of a value of another element class",
             ));
         }
-        if let Elem::Class(def_id) = list_elem {
+        if let Elem::Genus(def_id) = list_elem {
             let is_enum = self
                 .genera
                 .get(&def_id)
@@ -3435,7 +3315,7 @@ impl Emitter<'_> {
             // A stored decimal is a `faber_dec` pair at scale 8; a read is the
             // pair itself.
             Ty::Decimal => Operand::new(cell.to_owned(), Value::Decimal),
-            Ty::BigInt => Operand::new(cell.to_owned(), Value::BigInt),
+            Ty::Inf => Operand::new(cell.to_owned(), Value::Inf),
             // A modular or saturating word reads widened like a sized integer,
             // but with no `int64_t` fast path: its arithmetic must stay exact
             // until the store reduces or clamps.
@@ -3545,9 +3425,10 @@ impl Emitter<'_> {
         // Negation remains refused: raw bits have no arithmetic, and the
         // existing construct name is retained for every unsupported unary op.
         crate::ty::refuse_bits_operand(self.types, operand.ty, "bitwise operator on raw bits")?;
-        let wide = self.modular_mode == ModularMode::ExactWide
-            || (self.modular_mode != ModularMode::CapCheck && self.has_modular_origin(operand))
-            || self.has_wide_inferred_origin(operand);
+        let wide = operand.ty.is_some_and(|ty| {
+            self.modular_mode == ModularMode::PreserveWide
+                && matches!(classify(self.type_view(), ty), Ok(Ty::Modular(_)))
+        });
         let inner = self.expr(operand)?;
         if matches!(inner.value, Value::Tensor(_)) {
             return self.tensor_unary(op, operand, inner, result_ty);
@@ -3560,36 +3441,22 @@ impl Emitter<'_> {
                 Ok(Self::float_negate(&inner))
             }
             HirUnOp::Neg if inner.value == Value::Decimal => Ok(self.decimal_negate(&inner)),
-            HirUnOp::Neg if inner.value == Value::BigInt => {
-                self.support.need(Helper::BigInt);
+            HirUnOp::Neg if inner.value == Value::Inf => {
+                self.support.need(Helper::Magnus);
                 Ok(
-                    Operand::new(format!("faber_magnus_neg({})", inner.text), Value::BigInt)
+                    Operand::new(format!("faber_magnus_neg({})", inner.text), Value::Inf)
                         .with_effect(inner.effect),
                 )
             }
             HirUnOp::Neg if !inner.is_integer() => Err(unsupported("negation of a non-integer")),
             HirUnOp::Neg => {
-                if let Some(value) = inner.constant
-                    && (self.modular_mode != ModularMode::ExactWide
-                        || (CAP_MIN..=CAP_MAX).contains(&-value))
-                {
+                if let Some(value) = inner.constant {
                     return self.int(-value);
                 }
                 if wide {
                     self.support.need(Helper::Wide);
                     return Ok(Operand::new(
-                        format!(
-                            "{}(0, {})",
-                            if matches!(
-                                self.modular_mode,
-                                ModularMode::Plain | ModularMode::ExactWide | ModularMode::CapCheck
-                            ) {
-                                "faber_sub_exact_wide"
-                            } else {
-                                "faber_sub_wide"
-                            },
-                            inner.text
-                        ),
+                        format!("faber_sub_wide(0, {})", inner.text),
                         Value::Exact,
                     )
                     .with_effect(inner.effect));
@@ -3726,16 +3593,7 @@ impl Emitter<'_> {
                 | HirBinOp::StrictEq
                 | HirBinOp::StrictNotEq
         );
-        let l = if op == HirBinOp::Mod
-            && self.modular_mode == ModularMode::Plain
-            && self.exact_i128_interval(left).is_some()
-        {
-            let previous = self.modular_mode;
-            self.modular_mode = ModularMode::ExactWide;
-            let result = self.expr(left);
-            self.modular_mode = previous;
-            result?
-        } else if checked_operands {
+        let l = if checked_operands {
             self.checked_expr(left)?
         } else {
             self.expr(left)?
@@ -3795,19 +3653,14 @@ impl Emitter<'_> {
         let float_operand = matches!(l.value, Value::Float | Value::Float32)
             || matches!(r.value, Value::Float | Value::Float32);
         if float_operand || op == HirBinOp::TrueDiv {
+            // Narrow integer true division requires a binary32 result. This route
+            // still uses the binary64 integer helper, so reject those inputs even
+            // though ordinary binary32 float operations are supported elsewhere.
             if op == HirBinOp::TrueDiv
-                && matches!(
-                    ty.and_then(|id| classify(self.type_view(), id).ok()),
-                    Some(Ty::Float32)
-                )
-                && l.is_integer()
-                && r.is_integer()
+                && (Self::narrow_width(self.types, left.ty)
+                    || Self::narrow_width(self.types, right.ty))
             {
-                let result = self.float_binary(op, l, r)?;
-                return Ok(
-                    Operand::new(format!("((float)({}))", result.text), Value::Float32)
-                        .with_effect(result.effect),
-                );
+                return Err(not_yet("true division of 8- or 16-bit operands (f32)"));
             }
             return self.float_binary(op, l, r);
         }
@@ -3836,31 +3689,7 @@ impl Emitter<'_> {
                         || self.has_modular_origin(right)
                 }
             };
-        // A wrapping-word origin keeps its exact wide value in an ordinary result and in a
-        // reduce-admitted store tree; only a wrapping store the store cannot reduce asks
-        // the exact helpers and their cap.
-        let inferred_wide =
-            self.has_wide_inferred_origin(left) || self.has_wide_inferred_origin(right);
-        let wide = self.modular_mode == ModularMode::ExactWide
-            || (self.modular_mode != ModularMode::CapCheck && modular_origin)
-            || inferred_wide;
-        if inferred_wide && !modular_origin && matches!(op, HirBinOp::Div | HirBinOp::Mod) {
-            self.support.need(Helper::Wide);
-            let effect = l.effect || r.effect;
-            let mut operands = [l, r];
-            let prelude = self.sequence(&mut operands)?;
-            let [l, r] = operands;
-            let name = if op == HirBinOp::Div {
-                "faber_div_exact_wide"
-            } else {
-                "faber_rem"
-            };
-            return Ok(Operand::new(
-                wrap(&prelude, &format!("{name}({}, {})", l.text, r.text)),
-                Value::Exact,
-            )
-            .with_effect(effect));
-        }
+        let wide = self.modular_mode == ModularMode::PreserveWide && modular_origin;
         match op {
             HirBinOp::Add if l.value == Value::Text && r.value == Value::Text => self.concat(l, r),
             HirBinOp::Add | HirBinOp::Sub | HirBinOp::Mul => self.arithmetic(op, l, r, wide),
@@ -3883,22 +3712,6 @@ impl Emitter<'_> {
             | HirBinOp::StrictNotEq => self.comparison(op, l, r),
             HirBinOp::And | HirBinOp::Or => Self::logical(op, &l, &r),
             other => Err(not_yet(binary_name(other))),
-        }
-    }
-
-    /// Preserve a wide inferred cell through ordinary arithmetic, without treating
-    /// unrelated exact operands as wrapping-word arithmetic.
-    pub(crate) fn has_wide_inferred_origin(&self, expr: &HirExpression) -> bool {
-        match &expr.kind {
-            HirExpressionKind::Path(id) => self
-                .locals
-                .get(id)
-                .is_some_and(|local| local.ty == Ty::WideInt),
-            HirExpressionKind::Binary(_, left, right) => {
-                self.has_wide_inferred_origin(left) || self.has_wide_inferred_origin(right)
-            }
-            HirExpressionKind::Unary(_, inner) => self.has_wide_inferred_origin(inner),
-            _ => false,
         }
     }
 
@@ -4083,69 +3896,16 @@ impl Emitter<'_> {
         Ok(Operand::new(wrap(&prelude, &body), value).with_effect(effect))
     }
 
-    /// Prove every node of a simple integer tree fits the signed i128 carrier.
-    /// Calls and stores deliberately do not inherit this wider evaluation mode.
-    pub(crate) fn exact_i128_interval(&self, expr: &HirExpression) -> Option<(i128, i128)> {
-        self.exact_i128_interval_bounded(expr, &mut 128)
-    }
-
-    fn exact_i128_interval_bounded(
-        &self,
-        expr: &HirExpression,
-        budget: &mut usize,
-    ) -> Option<(i128, i128)> {
-        *budget = budget.checked_sub(1)?;
-        match &expr.kind {
-            HirExpressionKind::Literal(HirLiteral::Int(n)) => {
-                Some((i128::from(*n), i128::from(*n)))
-            }
-            HirExpressionKind::Literal(HirLiteral::BigInt(n)) => n.parse().ok().map(|n| (n, n)),
-            HirExpressionKind::Path(id) => {
-                if let Some(bounds) = self.range_bounds.get(id) {
-                    return Some(*bounds);
-                }
-                let local = self.locals.get(id)?;
-                if let Some(n) = local.constant {
-                    return Some((n, n));
-                }
-                match local.ty {
-                    Ty::Int => Some((i64::MIN as i128, i64::MAX as i128)),
-                    // A `wrapping<u64>` read is its unsigned ring value.
-                    Ty::Modular(IntWidth::U64) => Some((0, u64::MAX as i128)),
-                    Ty::Sized(width) => Some(width.range()),
-                    _ => None,
-                }
-            }
-            HirExpressionKind::Binary(op, l, r) => {
-                let (a, b) = self.exact_i128_interval_bounded(l, budget)?;
-                let (c, d) = self.exact_i128_interval_bounded(r, budget)?;
-                match op {
-                    HirBinOp::Add => Some((a.checked_add(c)?, b.checked_add(d)?)),
-                    HirBinOp::Sub => Some((a.checked_sub(d)?, b.checked_sub(c)?)),
-                    HirBinOp::Mul => {
-                        let products = [
-                            a.checked_mul(c)?,
-                            a.checked_mul(d)?,
-                            b.checked_mul(c)?,
-                            b.checked_mul(d)?,
-                        ];
-                        Some((*products.iter().min()?, *products.iter().max()?))
-                    }
-                    // A nonzero constant divisor: floor division is monotone in the
-                    // dividend, so the endpoints bound the quotient.
-                    HirBinOp::Div if c == d && c != 0 => {
-                        let quotients = [floor_div(a, c)?, floor_div(b, c)?];
-                        Some((*quotients.iter().min()?, *quotients.iter().max()?))
-                    }
-                    _ => None,
-                }
-            }
-            HirExpressionKind::Unary(HirUnOp::Neg, inner) => {
-                let (lo, hi) = self.exact_i128_interval_bounded(inner, budget)?;
-                Some((hi.checked_neg()?, lo.checked_neg()?))
-            }
-            _ => None,
-        }
+    /// Probe the 8- and 16-bit sized integer classes refused by true-division dispatch.
+    /// Missing types and classification errors give `false`, not a diagnostic; this
+    /// probe is not a general validation of either operand's numeric class.
+    fn narrow_width(types: &radix_types::TypeTable, ty: Option<radix_types::TypeId>) -> bool {
+        matches!(
+            ty.and_then(|ty| classify(types, ty).ok()),
+            Some(Ty::Sized(
+                IntWidth::I8 | IntWidth::I16 | IntWidth::U8 | IntWidth::U16
+            ))
+        )
     }
 
     /// Fold integer arithmetic when both values are known, otherwise select runtime helpers.
@@ -4166,13 +3926,11 @@ impl Emitter<'_> {
             // language: text and truth have no arithmetic
             return Err(impossible("arithmetic on text or a boolean"));
         }
-        if l.value == Value::BigInt || r.value == Value::BigInt {
+        if l.value == Value::Inf || r.value == Value::Inf {
             let name = match op {
                 HirBinOp::Add => "faber_magnus_add",
                 HirBinOp::Sub => "faber_magnus_sub",
                 HirBinOp::Mul => "faber_magnus_mul",
-                HirBinOp::Div => "faber_magnus_div",
-                HirBinOp::Mod => "faber_magnus_rem",
                 other => return Err(not_yet(binary_name(other))),
             };
             let effect = l.effect || r.effect;
@@ -4181,10 +3939,10 @@ impl Emitter<'_> {
             let [left, right] = operands;
             let left = self.magnus_value(&left);
             let right = self.magnus_value(&right);
-            self.support.need(Helper::BigInt);
+            self.support.need(Helper::Magnus);
             return Ok(Operand::new(
                 wrap(&prelude, &format!("{name}(faber_a, {left}, {right})")),
-                Value::BigInt,
+                Value::Inf,
             )
             .with_effect(effect));
         }
@@ -4198,30 +3956,6 @@ impl Emitter<'_> {
         };
         let (helper, name) = if wide {
             let name = match op {
-                HirBinOp::Add
-                    if matches!(
-                        self.modular_mode,
-                        ModularMode::Plain | ModularMode::ExactWide | ModularMode::CapCheck
-                    ) =>
-                {
-                    "faber_add_exact_wide"
-                }
-                HirBinOp::Sub
-                    if matches!(
-                        self.modular_mode,
-                        ModularMode::Plain | ModularMode::ExactWide | ModularMode::CapCheck
-                    ) =>
-                {
-                    "faber_sub_exact_wide"
-                }
-                HirBinOp::Mul
-                    if matches!(
-                        self.modular_mode,
-                        ModularMode::Plain | ModularMode::ExactWide | ModularMode::CapCheck
-                    ) =>
-                {
-                    "faber_mul_exact_wide"
-                }
                 HirBinOp::Add => "faber_add_wide",
                 HirBinOp::Sub => "faber_sub_wide",
                 HirBinOp::Mul => "faber_mul_wide",
@@ -4310,7 +4044,7 @@ impl Emitter<'_> {
         mut l: Operand,
         mut r: Operand,
     ) -> Result<Operand, CodegenError> {
-        if l.value == Value::BigInt || r.value == Value::BigInt {
+        if l.value == Value::Inf || r.value == Value::Inf {
             if !l.is_integer() || !r.is_integer() {
                 return Err(not_yet("approximate equality between inf and float"));
             }
@@ -4320,7 +4054,7 @@ impl Emitter<'_> {
             let [l, r] = operands;
             let left = self.magnus_value(&l);
             let right = self.magnus_value(&r);
-            self.support.need(Helper::BigInt);
+            self.support.need(Helper::Magnus);
             self.support.need(Helper::Approx);
             let call = format!("faber_magnus_approx(faber_a, {left}, {right})");
             let text = if op == HirBinOp::FuzzyNotEq {
@@ -4357,7 +4091,9 @@ impl Emitter<'_> {
                 "faber_approx_f64"
             }
         } else {
-            return Err(not_yet("approximate equality between different classes"));
+            return Err(unsupported(
+                "approximate equality between different classes",
+            ));
         };
         self.support.need(Helper::Approx);
         let effect = l.effect || r.effect;
@@ -4397,15 +4133,6 @@ impl Emitter<'_> {
             HirBinOp::BitAnd => "faber_bit_and",
             HirBinOp::BitOr => "faber_bit_or",
             HirBinOp::BitXor => "faber_bit_xor",
-            HirBinOp::Shl
-                if wide
-                    && matches!(
-                        self.modular_mode,
-                        ModularMode::Plain | ModularMode::ExactWide | ModularMode::CapCheck
-                    ) =>
-            {
-                "faber_shl_exact_wide"
-            }
             HirBinOp::Shl if wide => "faber_shl_wide",
             HirBinOp::Shr if wide => "faber_shr_wide",
             HirBinOp::Shl => "faber_shl",
@@ -4528,7 +4255,7 @@ impl Emitter<'_> {
     /// Rejects any exact constant rather than emitting a fit check for it; this path
     /// expects dynamic exact intermediates. Dynamic overflow is a generated runtime trap.
     pub(crate) fn fit(&mut self, value: Operand) -> Result<Operand, CodegenError> {
-        if value.value == Value::BigInt {
+        if value.value == Value::Inf {
             let exact = self.magnus_exact(&value);
             return self.fit(exact);
         }
@@ -4574,16 +4301,7 @@ impl Emitter<'_> {
         l: Operand,
         r: Operand,
     ) -> Result<Operand, CodegenError> {
-        if let (Value::Opt(a), Value::Opt(b)) = (l.value, r.value)
-            && a == b
-            && matches!(
-                op,
-                HirBinOp::Eq | HirBinOp::StrictEq | HirBinOp::NotEq | HirBinOp::StrictNotEq
-            )
-        {
-            return self.optional_comparison(op, a, l, r);
-        }
-        if let (Value::Class(left), Value::Class(right)) = (l.value, r.value)
+        if let (Value::Genus(left), Value::Genus(right)) = (l.value, r.value)
             && left == right
             && matches!(
                 op,
@@ -4595,7 +4313,7 @@ impl Emitter<'_> {
         let text_pair = l.value == Value::Text && r.value == Value::Text;
         let truth_pair = l.value == Value::Truth && r.value == Value::Truth;
         if !text_pair && !truth_pair && (!l.is_integer() || !r.is_integer()) {
-            return Err(not_yet("comparison of values of different classes"));
+            return Err(unsupported("comparison of values of different classes"));
         }
         let glyph = match op {
             HirBinOp::Lt => "<",
@@ -4617,8 +4335,8 @@ impl Emitter<'_> {
         // read as unsigned: exactly what `strcmp` compares.
         let body = if text_pair {
             format!("(strcmp({}, {}) {glyph} 0)", l.text, r.text)
-        } else if l.value == Value::BigInt || r.value == Value::BigInt {
-            self.support.need(Helper::BigInt);
+        } else if l.value == Value::Inf || r.value == Value::Inf {
+            self.support.need(Helper::Magnus);
             let left = self.magnus_value(&l);
             let right = self.magnus_value(&r);
             format!("(faber_magnus_cmp({left}, {right}) {glyph} 0)")
@@ -4714,11 +4432,11 @@ impl Emitter<'_> {
             | (Ty::Bool, Value::Truth)
             | (Ty::Float, Value::Float)
             | (Ty::Float32, Value::Float32)
-            | (Ty::BigInt, Value::BigInt) => Ok(value),
-            (Ty::BigInt, Value::Int | Value::Exact) => {
+            | (Ty::Inf, Value::Inf) => Ok(value),
+            (Ty::Inf, Value::Int | Value::Exact) => {
                 let effect = value.effect;
                 let text = self.magnus_value(&value);
-                Ok(Operand::new(text, Value::BigInt).with_effect(effect))
+                Ok(Operand::new(text, Value::Inf).with_effect(effect))
             }
             // A store across the two float widths is the C cast: `f32`
             // narrows, `float` widens.
@@ -4744,14 +4462,14 @@ impl Emitter<'_> {
                 Ok(value)
             }
             (Ty::List(slot), Value::List(elem)) if slot == elem => Ok(value),
-            (Ty::Class(slot), Value::Class(genus)) if slot == genus => Ok(value),
+            (Ty::Genus(slot), Value::Genus(genus)) if slot == genus => Ok(value),
             (Ty::Int, Value::Exact) => {
                 let at = self.text_literal(&self.store_position(site))?;
                 let text = self.store_exact(&value, &at);
                 Ok(Operand::new(text, Value::Int).with_effect(value.effect))
             }
-            (Ty::Int, Value::BigInt) => {
-                self.support.need(Helper::BigInt);
+            (Ty::Int, Value::Inf) => {
+                self.support.need(Helper::Magnus);
                 let at = self.text_literal(&self.store_position(site))?;
                 let low = i128::from(i64::MIN);
                 let high = i128::from(i64::MAX);
@@ -4770,8 +4488,8 @@ impl Emitter<'_> {
                 let at = self.text_literal(&self.store_position(site))?;
                 Ok(self.store_sized(&value, width, &at))
             }
-            (Ty::Sized(width), Value::BigInt) => {
-                self.support.need(Helper::BigInt);
+            (Ty::Sized(width), Value::Inf) => {
+                self.support.need(Helper::Magnus);
                 let at = self.text_literal(&self.store_position(site))?;
                 let (low, high) = width.range();
                 let c_type = width.c_type();
@@ -4793,8 +4511,8 @@ impl Emitter<'_> {
             (Ty::Modular(width), Value::Int | Value::Exact) => {
                 Ok(self.store_word(&value, Ty::Modular(width), "wrapping", width))
             }
-            (Ty::Modular(width), Value::BigInt) => {
-                self.support.need(Helper::BigInt);
+            (Ty::Modular(width), Value::Inf) => {
+                self.support.need(Helper::Magnus);
                 let reduced = Operand::new(
                     format!("faber_magnus_mod({}, {})", value.text, width.bits()),
                     Value::Exact,
@@ -4805,8 +4523,8 @@ impl Emitter<'_> {
             (Ty::Saturating(width), Value::Int | Value::Exact) => {
                 Ok(self.store_word(&value, Ty::Saturating(width), "saturating", width))
             }
-            (Ty::Saturating(width), Value::BigInt) => {
-                self.support.need(Helper::BigInt);
+            (Ty::Saturating(width), Value::Inf) => {
+                self.support.need(Helper::Magnus);
                 let (low, high) = width.range();
                 let clamped = Operand::new(
                     format!(
@@ -5058,6 +4776,384 @@ impl Emitter<'_> {
         Ok(Operand::new(text, class).with_effect(tensor.effect))
     }
 
+    /// Emit integer range folds, optional first matches, and boolean count/all/any.
+    /// Other reduction shapes keep a named refusal.
+    pub(crate) fn range_sum_reduction(
+        &mut self,
+        expression: &HirExpression,
+    ) -> Result<Operand, CodegenError> {
+        if let Some(error) =
+            crate::error::reduction_binder_conversion_refusal_if_carried(expression)
+        {
+            return Err(error);
+        }
+        let HirExpressionKind::Reduction {
+            op,
+            source,
+            lockstep,
+            coordinates,
+            walk_coordinates,
+            group,
+            filum,
+            binding,
+            body,
+            identity,
+            mutable,
+            ..
+        } = &expression.kind
+        else {
+            return Err(not_yet("reduction outside the C range-sum subset"));
+        };
+        let range_led = matches!(source.kind, HirExpressionKind::Range { .. })
+            || lockstep
+                .iter()
+                .any(|extra| matches!(extra.source.kind, HirExpressionKind::Range { .. }));
+        if !matches!(
+            op,
+            radix_hir::HirReductionOp::Sum
+                | radix_hir::HirReductionOp::Product
+                | radix_hir::HirReductionOp::Max
+                | radix_hir::HirReductionOp::Min
+                | radix_hir::HirReductionOp::Count
+                | radix_hir::HirReductionOp::All
+                | radix_hir::HirReductionOp::Any
+                | radix_hir::HirReductionOp::First
+        ) || !coordinates.is_empty()
+            || (!lockstep.is_empty() && !range_led)
+            || walk_coordinates.len() > 1
+            || (lockstep.is_empty() && !walk_coordinates.is_empty())
+            || group.is_some()
+            || *filum
+            || identity.is_some()
+        {
+            return Err(not_yet("reduction outside the C range-sum subset"));
+        }
+        let term = match body.as_ref() {
+            None => None,
+            Some(body) => Some(match (body.statements.as_slice(), body.expr.as_deref()) {
+                ([], Some(term)) => term,
+                ([statement], None) => match &statement.kind {
+                    radix_hir::HirStatementKind::Return(Some(term)) => term,
+                    _ => return Err(not_yet("range-sum term outside a single return")),
+                },
+                _ => return Err(not_yet("range-sum term outside a single return")),
+            }),
+        };
+
+        use radix_hir::HirReductionOp;
+        if *op == HirReductionOp::First {
+            let Some(binding) = *binding else {
+                if term.is_some() {
+                    return Err(not_yet("range reduction without an element binding"));
+                }
+                if !matches!(
+                    expression
+                        .ty
+                        .map(|ty| classify(self.type_view(), ty))
+                        .transpose()?,
+                    Some(Ty::Opt(Inner::Int))
+                ) {
+                    return Err(not_yet("range first outside optional integer result"));
+                }
+                let n = self.temps;
+                self.temps += 1;
+                let seen = format!("faber_seen{n}");
+                let first = format!("faber_first{n}");
+                let candidate = format!("faber_candidate{n}");
+                let mut text =
+                    format!("(__extension__ ({{ bool {seen} = false; int64_t {first} = 0; ");
+                self.range_reduction_with_value(
+                    &mut text,
+                    source,
+                    lockstep,
+                    walk_coordinates,
+                    *mutable,
+                    |emitter, out, value| {
+                        emitter.line(out, &format!("int64_t {candidate} = (int64_t)({value});"));
+                        emitter.line(
+                            out,
+                            &format!("if (!{seen}) {{ {first} = {candidate}; {seen} = true; }}"),
+                        );
+                        Ok(())
+                    },
+                )?;
+                self.need_class(Ty::Opt(Inner::Int));
+                text.push_str(&format!("((faber_opt_i64){{{seen}, {first}}}); }}))"));
+                return Ok(Operand::new(text, Value::Opt(Inner::Int)).with_effect(true));
+            };
+            let Some(term) = term else {
+                return Err(not_yet("first range reduction without a body"));
+            };
+            if !matches!(
+                expression
+                    .ty
+                    .map(|ty| classify(self.type_view(), ty))
+                    .transpose()?,
+                Some(Ty::Opt(Inner::Int))
+            ) {
+                return Err(not_yet("range first outside optional integer result"));
+            }
+            let n = self.temps;
+            self.temps += 1;
+            let seen = format!("faber_seen{n}");
+            let first = format!("faber_first{n}");
+            let candidate = format!("faber_candidate{n}");
+            let predicate = format!("faber_predicate{n}");
+            let mut text = format!("(__extension__ ({{ bool {seen} = false; int64_t {first} = 0; ");
+            self.range_reduction_with_body(
+                &mut text,
+                binding,
+                source,
+                lockstep,
+                walk_coordinates,
+                *mutable,
+                |emitter, out| {
+                    let local = emitter
+                        .locals
+                        .get(&binding.0)
+                        .ok_or_else(|| not_yet("range reduction without an element binding"))?;
+                    if local.ty != Ty::Int {
+                        return Err(not_yet("range first outside integer elements"));
+                    }
+                    emitter.line(out, &format!("int64_t {candidate} = {};", local.name));
+                    let value = emitter.expr(term)?;
+                    if value.value != Value::Truth {
+                        return Err(unsupported(
+                            "first range reduction term that is not boolean",
+                        ));
+                    }
+                    emitter.line(out, &format!("bool {predicate} = {};", value.text));
+                    emitter.line(
+                        out,
+                        &format!(
+                            "if (!{seen} && {predicate}) {{ {first} = {candidate}; {seen} = true; }}"
+                        ),
+                    );
+                    Ok(())
+                },
+            )?;
+            self.need_class(Ty::Opt(Inner::Int));
+            text.push_str(&format!("((faber_opt_i64){{{seen}, {first}}}); }}))"));
+            return Ok(Operand::new(text, Value::Opt(Inner::Int)).with_effect(true));
+        }
+        if matches!(op, HirReductionOp::Max | HirReductionOp::Min) {
+            let result = expression
+                .ty
+                .map(|ty| classify(self.type_view(), ty))
+                .transpose()?;
+            let optional = match result {
+                Some(Ty::Int) => false,
+                Some(Ty::Opt(Inner::Int)) => true,
+                _ => return Err(not_yet("range extremum outside plain integer result")),
+            };
+            let n = self.temps;
+            self.temps += 1;
+            let best = format!("faber_best{n}");
+            let seen = format!("faber_seen{n}");
+            let candidate = format!("faber_candidate{n}");
+            let cmp = if *op == HirReductionOp::Max { ">" } else { "<" };
+            let mut text =
+                format!("(__extension__ ({{ bool {seen} = false; faber_i128 {best} = 0; ");
+            let update = |emitter: &mut Self, out: &mut String, value: &str| {
+                emitter.line(
+                    out,
+                    &format!("faber_i128 {candidate} = (faber_i128)({value});"),
+                );
+                emitter.line(out, &format!("if (!{seen} || {candidate} {cmp} {best}) {{ {best} = {candidate}; {seen} = true; }}"));
+            };
+            if let Some(term) = term {
+                let Some(binding) = *binding else {
+                    return Err(not_yet("range reduction without an element binding"));
+                };
+                self.range_reduction_with_body(
+                    &mut text,
+                    binding,
+                    source,
+                    lockstep,
+                    walk_coordinates,
+                    *mutable,
+                    |emitter, out| {
+                        let value = emitter.expr(term)?;
+                        if !matches!(value.value, Value::Int | Value::Exact) {
+                            return Err(unsupported(
+                                "range extremum term that is not a finite integer",
+                            ));
+                        }
+                        update(emitter, out, &value.text);
+                        Ok(())
+                    },
+                )?;
+            } else {
+                if binding.is_some() {
+                    return Err(not_yet("range reduction with incomplete body metadata"));
+                }
+                self.range_reduction_with_value(
+                    &mut text,
+                    source,
+                    lockstep,
+                    walk_coordinates,
+                    *mutable,
+                    |emitter, out, value| {
+                        update(emitter, out, value);
+                        Ok(())
+                    },
+                )?;
+            }
+            self.support.need(Helper::StoreI64);
+            if optional {
+                self.need_class(Ty::Opt(Inner::Int));
+                text.push_str(&format!(
+                    "((faber_opt_i64){{{seen}, faber_store_i64({best}, \"range extremum\")}}); }}))"
+                ));
+                return Ok(Operand::new(text, Value::Opt(Inner::Int)).with_effect(true));
+            }
+            text.push_str(&format!(
+                "faber_store_i64({best}, \"range extremum\"); }}))"
+            ));
+            return Ok(Operand::new(text, Value::Int).with_effect(true));
+        }
+        if matches!(
+            op,
+            HirReductionOp::Count | HirReductionOp::All | HirReductionOp::Any
+        ) {
+            if *op == HirReductionOp::Count && term.is_none() {
+                if binding.is_some() {
+                    return Err(not_yet("range reduction with incomplete body metadata"));
+                }
+                let accumulator = format!("faber_t{}", self.temps);
+                self.temps += 1;
+                let mut text = format!("(__extension__ ({{ faber_i128 {accumulator} = 0; ");
+                self.range_reduction_with_value(
+                    &mut text,
+                    source,
+                    lockstep,
+                    walk_coordinates,
+                    *mutable,
+                    |emitter, out, _value| {
+                        emitter.line(
+                            out,
+                            &format!("{accumulator} = faber_add({accumulator}, (faber_i128)1);"),
+                        );
+                        Ok(())
+                    },
+                )?;
+                text.push_str(&accumulator);
+                text.push_str("; }))");
+                return Ok(Operand::new(text, Value::Exact).with_effect(true));
+            }
+            let Some(term) = term else {
+                return Err(not_yet("boolean range reduction without a body"));
+            };
+            let Some(binding) = *binding else {
+                return Err(not_yet("range reduction without an element binding"));
+            };
+            let accumulator = format!("faber_t{}", self.temps);
+            self.temps += 1;
+            let count = *op == HirReductionOp::Count;
+            let (ty, initial, value_type) = if count {
+                ("faber_i128", "0", Value::Exact)
+            } else {
+                (
+                    "bool",
+                    if *op == HirReductionOp::All {
+                        "true"
+                    } else {
+                        "false"
+                    },
+                    Value::Truth,
+                )
+            };
+            let mut text = format!("(__extension__ ({{ {ty} {accumulator} = {initial}; ");
+            self.range_reduction_with_body(
+                &mut text,
+                binding,
+                source,
+                lockstep,
+                walk_coordinates,
+                *mutable,
+                |emitter, out| {
+                    let value = emitter.expr(term)?;
+                    if value.value != Value::Truth {
+                        return Err(unsupported(
+                            "boolean range reduction term that is not boolean",
+                        ));
+                    }
+                    let update = match op {
+                        HirReductionOp::Count => format!(
+                            "{accumulator} = faber_add({accumulator}, (faber_i128)({}));",
+                            value.text
+                        ),
+                        HirReductionOp::All => {
+                            format!("{accumulator} = {accumulator} & ({});", value.text)
+                        }
+                        _ => format!("{accumulator} = {accumulator} | ({});", value.text),
+                    };
+                    emitter.line(out, &update);
+                    Ok(())
+                },
+            )?;
+            text.push_str(&accumulator);
+            text.push_str("; }))");
+            return Ok(Operand::new(text, value_type).with_effect(true));
+        }
+
+        let (identity, helper) = if *op == radix_hir::HirReductionOp::Product {
+            self.support.need(Helper::Mul);
+            (1, "faber_mul")
+        } else {
+            (0, "faber_add")
+        };
+        let accumulator = format!("faber_t{}", self.temps);
+        self.temps += 1;
+        let mut text =
+            format!("(__extension__ ({{ faber_i128 {accumulator} = INT64_C({identity}); ");
+        if let Some(term) = term {
+            let Some(binding) = *binding else {
+                return Err(not_yet("range sum without an element binding"));
+            };
+            self.range_reduction_with_body(
+                &mut text,
+                binding,
+                source,
+                lockstep,
+                walk_coordinates,
+                *mutable,
+                |emitter, out| {
+                    let value = emitter.expr(term)?;
+                    if !matches!(value.value, Value::Int | Value::Exact) {
+                        return Err(unsupported("range-sum term that is not a finite integer"));
+                    }
+                    emitter.line(
+                        out,
+                        &format!(
+                            "{accumulator} = {helper}({accumulator}, (faber_i128)({}));",
+                            value.text
+                        ),
+                    );
+                    Ok(())
+                },
+            )?;
+        } else {
+            self.range_reduction_with_value(
+                &mut text,
+                source,
+                lockstep,
+                walk_coordinates,
+                *mutable,
+                |emitter, out, value| {
+                    emitter.line(
+                        out,
+                        &format!("{accumulator} = {helper}({accumulator}, (faber_i128)({value}));"),
+                    );
+                    Ok(())
+                },
+            )?;
+        }
+        text.push_str(&accumulator);
+        text.push_str("; }))");
+        Ok(Operand::new(text, Value::Exact).with_effect(true))
+    }
+
     /// Check an integer store at `width` and return that cell's widened read carrier.
     /// `value` must be an integer; `at` is a C string expression for the store label.
     /// An in-range constant needs no helper, while all other values (even known bad
@@ -5165,10 +5261,10 @@ impl Emitter<'_> {
     /// recursive optional settling can propagate the same errors. Dynamic fit failures
     /// become runtime traps rather than emission errors.
     pub(crate) fn settle(&mut self, value: Operand, class: Ty) -> Result<Operand, CodegenError> {
-        if value.value == Value::BigInt {
+        if value.value == Value::Inf {
             match class {
                 Ty::Modular(width) => {
-                    self.support.need(Helper::BigInt);
+                    self.support.need(Helper::Magnus);
                     let reduced = Operand::new(
                         format!("faber_magnus_mod({}, {})", value.text, width.bits()),
                         Value::Exact,
@@ -5177,7 +5273,7 @@ impl Emitter<'_> {
                     return self.settle(reduced, class);
                 }
                 Ty::Saturating(width) => {
-                    self.support.need(Helper::BigInt);
+                    self.support.need(Helper::Magnus);
                     let (low, high) = width.range();
                     let clamped = Operand::new(
                         format!(
@@ -5199,13 +5295,6 @@ impl Emitter<'_> {
             }
         }
         match class {
-            Ty::WideInt if value.value == Value::Int => {
-                let mut exact = Operand::new(format!("((faber_i128){})", value.text), Value::Exact)
-                    .with_effect(value.effect);
-                exact.constant = value.constant;
-                Ok(exact)
-            }
-            Ty::WideInt if value.value == Value::Exact => Ok(value),
             Ty::Int => self.fit(value),
             // An `ascii<1>` operand (including a bare `'x'` literal typed that way)
             // is one scalar text; the `char` cell holds its code point.
@@ -5216,10 +5305,10 @@ impl Emitter<'_> {
                         .with_effect(value.effect),
                 )
             }
-            Ty::BigInt if value.value == Value::BigInt => Ok(value),
-            Ty::BigInt if matches!(value.value, Value::Int | Value::Exact) => {
+            Ty::Inf if value.value == Value::Inf => Ok(value),
+            Ty::Inf if matches!(value.value, Value::Int | Value::Exact) => {
                 let text = self.magnus_value(&value);
-                Ok(Operand::new(text, Value::BigInt).with_effect(value.effect))
+                Ok(Operand::new(text, Value::Inf).with_effect(value.effect))
             }
             Ty::Sized(width) => {
                 let integer = matches!(value.value, Value::Int | Value::Exact);
@@ -5559,16 +5648,12 @@ pub(crate) fn construct_name(kind: &HirExpressionKind) -> &'static str {
         HirExpressionKind::For { .. } => "iteration loop",
         HirExpressionKind::ForLockstep { .. } => "lockstep iteration loop",
         HirExpressionKind::ForFields { .. } => "concrete field walk iteration loop",
-        HirExpressionKind::MapFields { .. } => "concrete field map expression",
         HirExpressionKind::ForRange { .. } => "range-product iteration loop",
         HirExpressionKind::Reduction { .. } => "reduction",
         HirExpressionKind::CarriedReduction { .. } => "carried_reduce",
         HirExpressionKind::CarriedReduce { .. } => "carried_reduce",
         HirExpressionKind::Scan { .. } => "scan",
         HirExpressionKind::Sort { .. } => "sort expression",
-        HirExpressionKind::ShapedConversion(_) | HirExpressionKind::ShapedConversionAssign(_) => {
-            "shaped_conversion_target_unsupported"
-        }
         HirExpressionKind::ShapedCompare(_) => "shaped_compare_target_unsupported",
         HirExpressionKind::Range { .. } => "range value",
         HirExpressionKind::Assign(..) => "assignment",

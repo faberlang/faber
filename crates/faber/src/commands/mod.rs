@@ -46,16 +46,12 @@ mod doctor;
 #[path = "doctor_test.rs"]
 mod doctor_test;
 mod emit;
-mod emit_hir;
 #[cfg(test)]
 #[path = "emit_kir_test.rs"]
 mod emit_kir_test;
 #[cfg(all(test, feature = "hir-faber"))]
 #[path = "emit_test.rs"]
 mod emit_test;
-#[cfg(any(feature = "hir-fhir", feature = "run"))]
-mod emitter_package;
-pub(crate) mod emitter_plugin;
 mod explain;
 pub(crate) mod format;
 #[cfg(all(test, feature = "hir-faber"))]
@@ -222,28 +218,28 @@ mod air_json {
     /// Version placed in every advisory AIR JSON row; currently the census-tier verdict schema.
     pub(super) const AIR_SCHEMA_VERSION: u32 = 2;
 
-    /// Borrowed serialization view of one advisory function row, not a semantic-analysis result.
+    /// Owned serialization view of one advisory function row, not a semantic-analysis result.
     #[derive(Serialize)]
-    pub(super) struct AirRowJson<'a> {
+    pub(super) struct AirRowJson {
         /// Machine schema discriminator repeated on each independently readable line.
         schema_version: u32,
         /// Function display name supplied by the advisory report.
-        name: &'a str,
+        name: String,
         /// Census-tier label derived from both verdict and annotation state.
-        verdict: &'a str,
+        verdict: String,
         /// Whether the function already carries its AIR annotation.
         annotated: bool,
         /// Rejection evidence in report order; empty when there are no reported blockers.
-        reasons: Vec<AirReasonJson<'a>>,
+        reasons: Vec<AirReasonJson>,
         /// Explanatory report note; `None` is serialized as JSON null, not omitted.
-        note: Option<&'a str>,
+        note: Option<String>,
     }
 
     /// One blocker with its report-provided rule identifier and source attribution.
     #[derive(Serialize)]
-    pub(super) struct AirReasonJson<'a> {
+    pub(super) struct AirReasonJson {
         /// Stable report rule identifier rather than localized prose.
-        rule: &'a str,
+        rule: String,
         /// Source byte range copied without conversion to line/column coordinates.
         span: AirSpanJson,
         /// True when the reason is attributed through a callee rather than the row's own body.
@@ -274,14 +270,14 @@ mod air_json {
         for row in rows {
             let view = AirRowJson {
                 schema_version: AIR_SCHEMA_VERSION,
-                name: &row.name,
-                verdict: row.verdict.census_label(row.annotated),
+                name: row.name.clone(),
+                verdict: row.verdict.census_label(row.annotated).to_owned(),
                 annotated: row.annotated,
                 reasons: row
                     .reasons
                     .iter()
                     .map(|reason| AirReasonJson {
-                        rule: &reason.rule,
+                        rule: reason.rule.clone(),
                         span: AirSpanJson {
                             start: reason.start,
                             end: reason.end,
@@ -289,7 +285,7 @@ mod air_json {
                         via_callee: reason.via_callee,
                     })
                     .collect(),
-                note: row.note.as_deref(),
+                note: row.note.clone(),
             };
             let json = serde_json::to_string(&view).map_err(std::io::Error::other)?;
             writeln!(out, "{json}")?;
@@ -516,12 +512,6 @@ fn cmd_device_kernels(args: &crate::cli::DeviceKernelsArgs) {
 ///
 /// MIR and KIR documents are not build or check products.
 fn reject_emit_only_target(target: Option<crate::cli::FaberCliTarget>) {
-    if target == Some(crate::cli::FaberCliTarget::HirDocument) {
-        eprintln!(
-            "error: `hir` emits a portable HIR document through `faber emit`; it has no build or check artifact"
-        );
-        exit_status::exit_usage();
-    }
     if target == Some(crate::cli::FaberCliTarget::MirDocument) {
         eprintln!(
             "error: `mir` emits a MIR document through `faber emit`; it has no build or check artifact"
@@ -570,22 +560,14 @@ fn dispatch(command: Command) {
     faber_cli::library::configure_library_home(flag.as_deref(), probe.as_deref());
     match command {
         Command::Build(args) => {
-            use clap::ValueEnum;
-            let target = match args.target.as_deref() {
-                Some(name) => match crate::cli::FaberCliTarget::from_str(name, true) {
-                    Ok(target) => Some(target),
-                    Err(_) => emitter_plugin::dispatch_build(&args),
-                },
-                None => None,
-            };
-            reject_in_memory_engine(target);
-            reject_emit_only_target(target);
+            reject_in_memory_engine(args.target);
+            reject_emit_only_target(args.target);
             reject_reader_locale_without_package(
                 args.source.locale.as_deref(),
                 std::slice::from_ref(&args.input),
                 args.routing.package,
             );
-            let target_explicit = target.is_some();
+            let target_explicit = args.target.is_some();
             validate_diagnostic_args(&args.diagnostics);
             let diagnostic_policy = args.diagnostics.diagnostic_policy();
             let out_dir_explicit = args.out_dir.is_some();
@@ -601,7 +583,8 @@ fn dispatch(command: Command) {
                     package: args.routing.package,
                     release: args.release,
                     threads: args.threads,
-                    target: target
+                    target: args
+                        .target
                         .unwrap_or(crate::cli::FaberCliTarget::MirClif)
                         .to_radix(),
                     target_explicit,
@@ -671,45 +654,14 @@ fn dispatch(command: Command) {
         Command::Test(_) => exit_runner_feature_unavailable("test"),
         Command::Debug(args) => dispatch_debug_command(args.command),
         Command::Emit(args) => {
+            reject_in_memory_engine(Some(args.target));
             reject_mixed_stdin(&args.input, "emit");
             validate_diagnostic_args(&args.diagnostics);
-            let target = match clap::ValueEnum::from_str(&args.target, true) {
-                Ok(target) => target,
-                // An unknown spelling dispatches to an external emitter after ordinary clap
-                // parsing, so emit options are validated once for both routes.
-                Err(_) => emitter_plugin::dispatch_emit(&args),
-            };
-            reject_in_memory_engine(Some(target));
+            let fhir_package_input = args.target == crate::cli::FaberCliTarget::HirFhir
+                && !args.routing.no_package
+                && is_fhir_package_input(&args.input, args.routing.package);
             let diagnostic_policy = args.diagnostics.diagnostic_policy();
-            if args.internal_mir_omit_i64_edge_guard
-                && target != crate::cli::FaberCliTarget::MirDocument
-            {
-                eprintln!("error: internal MIR lowering option requires `--target mir`");
-                exit_status::exit_usage();
-            }
-            if args.internal_hir_host_float_widen
-                && (target != crate::cli::FaberCliTarget::HirDocument || args.cache)
-            {
-                eprintln!(
-                    "error: internal HIR lowering option requires `--target hir` without `--cache`"
-                );
-                exit_status::exit_usage();
-            }
-            if args.cache && target != crate::cli::FaberCliTarget::HirDocument {
-                eprintln!("error: `--cache` is only supported with `emit --target hir`");
-                exit_status::exit_usage();
-            }
-            if target == crate::cli::FaberCliTarget::HirDocument {
-                let kernel = package::KernelPolicy {
-                    device_mode: args.kernel.device_mode.to_compiler(),
-                    safe: args.kernel.safe,
-                    deterministic: args.kernel.deterministic,
-                    providers: args.kernel.providers.map(crate::cli::Providers::choice),
-                };
-                emit_hir::cmd_emit_portable_hir(&args, &diagnostic_policy, kernel);
-                return;
-            }
-            if target == crate::cli::FaberCliTarget::MirDocument {
+            if args.target == crate::cli::FaberCliTarget::MirDocument {
                 if args.kir_target.is_some()
                     || args.format
                     || args.linter
@@ -771,12 +723,11 @@ fn dispatch(command: Command) {
                         }
                     }
                     let config = kernel.apply(config, path);
-                    match faber_cli::postprocess::emit_mir_document_with_options(
+                    match faber_cli::postprocess::emit_mir_document(
                         &name,
                         &source,
                         config,
                         args.output.as_deref(),
-                        args.internal_mir_omit_i64_edge_guard,
                         &mut std::io::stdout().lock(),
                     ) {
                         Ok(()) => {}
@@ -798,7 +749,7 @@ fn dispatch(command: Command) {
                 exit_runner_feature_unavailable("emit --target mir");
                 return;
             }
-            if target.is_kir() {
+            if args.target.is_kir() {
                 let Some(profile) = args.kir_target else {
                     eprintln!("error: `emit --target kir` requires `--kir-target <PROFILE>`");
                     exit_status::exit_usage();
@@ -809,12 +760,12 @@ fn dispatch(command: Command) {
                     );
                     exit_status::exit_usage();
                 }
-                #[cfg(all(feature = "run", feature = "kir"))]
+                #[cfg(all(feature = "run", feature = "device", feature = "device-runtime"))]
                 emit::cmd_emit_kir(
                     EmitCommand {
                         input: args.input,
                         package: args.routing.package,
-                        target: target.to_radix(),
+                        target: args.target.to_radix(),
                         reflection: false,
                         output: args.output,
                         diagnostic_mode: args.diagnostics.diagnostic_mode(),
@@ -833,10 +784,10 @@ fn dispatch(command: Command) {
                     },
                     args.library.library_home.as_deref(),
                 );
-                #[cfg(not(all(feature = "run", feature = "kir")))]
+                #[cfg(not(all(feature = "run", feature = "device", feature = "device-runtime")))]
                 {
                     eprintln!(
-                        "error: `emit --target kir --kir-target {}` requires runner and kir features",
+                        "error: `emit --target kir --kir-target {}` requires runner, device and device-runtime features",
                         profile.id()
                     );
                     exit_status::exit_unavailable();
@@ -850,7 +801,7 @@ fn dispatch(command: Command) {
             let emit_command = EmitCommand {
                 input: args.input,
                 package: args.routing.package,
-                target: target.to_radix(),
+                target: args.target.to_radix(),
                 reflection: args.reflection,
                 output: args.output,
                 diagnostic_mode: args.diagnostics.diagnostic_mode(),
@@ -898,9 +849,19 @@ fn dispatch(command: Command) {
                 }
             }
             if emit_command.target == radix::module::codegen::Target::HirFhir {
-                reject_single_unit_fhir(emit_command.diagnostic_mode);
-            }
-            if emit::is_faber_emit(target) {
+                if fhir_package_input {
+                    eprintln!(
+                        "error: package FHIR emission is not supported; use `faber build -t fhir`"
+                    );
+                    exit_status::exit_usage();
+                }
+                emit::cmd_emit_fhir(
+                    emit_command,
+                    &diagnostic_policy,
+                    kernel,
+                    args.routing.no_package,
+                );
+            } else if emit::is_faber_emit(args.target) {
                 if emit_command.package {
                     eprintln!("error: package Faber emit is not supported; use single-file input");
                     exit_status::exit_usage();
@@ -1088,16 +1049,6 @@ fn cmd_check(args: crate::cli::CheckArgs) {
         }
     };
     reject_emit_only_target(args.target);
-    if args.verify_hir {
-        let kernel = package::KernelPolicy {
-            device_mode: args.kernel.device_mode.to_compiler(),
-            safe: args.kernel.safe,
-            deterministic: args.kernel.deterministic,
-            providers: args.kernel.providers.map(crate::cli::Providers::choice),
-        };
-        emit_hir::cmd_verify_portable_hir(&args, &diagnostic_policy, cli_edition, kernel);
-        return;
-    }
     let check_target = args.target.map(crate::cli::FaberCliTarget::to_radix);
     if check_target.is_some() {
         // The target-refusal step compiles what a build would compile, so it
@@ -1626,36 +1577,60 @@ fn cmd_inspect_parse(input: &[String]) {
     ));
 }
 
-fn reject_single_unit_fhir(mode: radix::services::DiagnosticMode) -> ! {
-    let diagnostic = radix::services::single_unit_fhir_retired();
-    faber_cli::postprocess::print_diagnostics(std::slice::from_ref(&diagnostic), mode, None);
-    exit_status::exit_for_diagnostic(&diagnostic);
+/// Recognize package-shaped FHIR emit inputs without treating every standalone `.fab` file as a
+/// package. A source nested below a real manifest is package input too; that route must use the
+/// package envelope writer on `faber build`.
+fn is_fhir_package_input(input: &[String], force_package: bool) -> bool {
+    if force_package {
+        return true;
+    }
+    let Some(first) = input
+        .first()
+        .filter(|value| !value.is_empty() && value.as_str() != "-")
+    else {
+        return false;
+    };
+    let path = std::path::Path::new(first);
+    if path.is_dir() || path.file_name().and_then(std::ffi::OsStr::to_str) == Some("faber.toml") {
+        return true;
+    }
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().map_or_else(|_| path.to_path_buf(), |cwd| cwd.join(path))
+    };
+    absolute
+        .ancestors()
+        .any(|ancestor| ancestor.join("faber.toml").is_file())
 }
 
-/// Debug authored HIR, or inspect an analyzed unit loaded from an IR-only `.fab` document.
+/// Print lowered HIR inspection JSON, or inspect an analyzed unit loaded from FHIR.
+///
+/// `Some(load)` reads and validates a single-unit artifact; source inspection remains the
+/// default and does not perform full semantic typechecking.
 fn cmd_inspect_hir(input: &[String], load: Option<std::path::PathBuf>) {
     if let Some(path) = load {
-        cmd_inspect_hir_load_document(&path);
+        cmd_inspect_hir_load_fhir(&path);
         return;
     }
-    emit_hir::cmd_debug_portable_hir(input);
+    let (name, source) = read_source(input);
+    print_inspection(&radix::services::hir_inspection_for_source_with_config(
+        &name,
+        &source,
+        &single_file_locale_config(input),
+    ));
 }
 
 #[cfg(feature = "hir-fhir")]
-fn cmd_inspect_hir_load_document(path: &std::path::Path) {
-    let document = match std::fs::read_to_string(path) {
-        Ok(document) => document,
+fn cmd_inspect_hir_load_fhir(path: &std::path::Path) {
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
         Err(error) => {
             eprintln!("Error: cannot read '{}': {error}", path.display());
-            if error.kind() == std::io::ErrorKind::InvalidData {
-                exit_status::exit_data_error();
-            }
             exit_status::exit_no_input();
         }
     };
-    let name = path.display().to_string();
-    let config = single_file_locale_config(&[]);
-    match radix::module::driver::load_portable_hir_document(&config, &name, &document) {
+    match radix::module::hir::artifact::load_fhir(&bytes) {
         Ok(unit) => {
             let source_file = radix::module::driver::SourceFile::inline(
                 path.display().to_string(),
@@ -1676,23 +1651,17 @@ fn cmd_inspect_hir_load_document(path: &std::path::Path) {
                 )
             );
         }
-        Err(diagnostics) => {
-            for diagnostic in &diagnostics {
-                eprintln!(
-                    "Error: {}: {}",
-                    radix::diagnostics::render_plain(diagnostic),
-                    diagnostic.message
-                );
-            }
+        Err(error) => {
+            eprintln!("Error: {error}");
             exit_status::exit_data_error();
         }
     }
 }
 
 #[cfg(not(feature = "hir-fhir"))]
-fn cmd_inspect_hir_load_document(path: &std::path::Path) {
+fn cmd_inspect_hir_load_fhir(path: &std::path::Path) {
     eprintln!(
-        "Error: cannot load '{}' because this faber build excludes portable HIR documents; rebuild with feature `hir-fhir`",
+        "Error: cannot load '{}' because this faber build excludes FHIR artifacts; rebuild with feature `hir-fhir`",
         path.display()
     );
     exit_status::exit_unavailable();
@@ -1881,12 +1850,6 @@ pub(super) fn emit_corpus_target(
     locale: Option<String>,
 ) {
     reject_in_memory_engine(Some(target));
-    if target == crate::cli::FaberCliTarget::HirDocument {
-        eprintln!(
-            "error: `faber corpus emit` does not emit portable HIR documents; use `faber emit --target hir` with a source file"
-        );
-        exit_status::exit_usage();
-    }
     if target == crate::cli::FaberCliTarget::MirDocument {
         eprintln!(
             "error: `faber corpus emit` does not emit MIR documents; use `faber emit --target mir` with a source file"
@@ -1918,9 +1881,8 @@ pub(super) fn emit_corpus_target(
         module_name: None,
     };
     if radix_target == radix::module::codegen::Target::HirFhir {
-        reject_single_unit_fhir(emit_command.diagnostic_mode);
-    }
-    if emit::is_faber_emit(target) {
+        emit::cmd_emit_fhir(emit_command, &diagnostic_policy, kernel, false);
+    } else if emit::is_faber_emit(target) {
         configure_embedded_library_fallback_if_needed(true);
         emit::cmd_emit_faber(
             emit_command,

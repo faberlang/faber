@@ -1,9 +1,8 @@
 use crate::resident_view::{ResidentView, resident_views};
 use crate::{
-    MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBlock, MirBlockId,
-    MirCollectionOp, MirConstant, MirFunction, MirFunctionId, MirIntrinsic, MirLocal, MirLocalId,
-    MirOperand, MirParam, MirParamMode, MirPlace, MirRuntimeCall, MirStatement, MirStatementKind,
-    MirTemp, MirTempId, MirTerminator, MirTerminatorKind, MirType, MirValue, MirValueId,
+    MirBlock, MirBlockId, MirCollectionOp, MirFunction, MirFunctionId, MirIntrinsic, MirLocal,
+    MirLocalId, MirOperand, MirParam, MirParamMode, MirPlace, MirRuntimeCall, MirStatement,
+    MirStatementKind, MirTempId, MirTerminator, MirTerminatorKind, MirType, MirValue, MirValueId,
     MirValueKind,
 };
 use radix_lexer::Span;
@@ -225,117 +224,6 @@ fn static_resident_view_requires_provably_equal_counts() {
     call.args
         .push(MirOperand::Place(MirPlace::local(MirLocalId(0))));
     assert!(static_resident_views(&symbolic, &validation).is_empty());
-}
-
-#[test]
-fn static_resident_view_accepts_literal_shape_operand_and_refuses_runtime_shape() {
-    use crate::resident_view::static_resident_views;
-    use radix_types::{IndexExpr, NumericWidth, Type};
-    let mut types = TypeTable::new();
-    let element = types.sized_numeric(Primitive::Float, NumericWidth::F32);
-    let mut tensor = |dims: &[u64]| {
-        let dims = dims
-            .iter()
-            .map(|&n| types.intern_index(IndexExpr::Literal(n)))
-            .collect();
-        let shape = types.intern_index(IndexExpr::Tuple(dims));
-        MirType::semantic(types.intern(Type::Tensor(element, shape)))
-    };
-    let source = tensor(&[4]);
-    let view = tensor(&[1, 4]);
-    let list = MirType::semantic(types.array(types.primitive(Primitive::Int)));
-    let mut function = fixture();
-    function.params[0].ty = source;
-    let MirStatementKind::RuntimeCall { call, .. } = &mut function.blocks[0].statements[0].kind
-    else {
-        unreachable!()
-    };
-    call.return_ty = view;
-    // `formata`/`view` synthesizes a literal shape list; the reshape has two operands.
-    function.temps.push(MirTemp {
-        id: MirTempId(7),
-        ty: list,
-        span: Span::default(),
-    });
-    function.blocks[0].statements.insert(
-        0,
-        MirStatement {
-            kind: MirStatementKind::Construct {
-                destination: MirPlace::temp(MirTempId(7)),
-                aggregate: MirAggregate {
-                    kind: MirAggregateKind::Array,
-                    ty: list,
-                    fields: MirAggregateFields::Ordered(vec![
-                        MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(1))),
-                        MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(4))),
-                    ]),
-                },
-            },
-            span: Span::default(),
-        },
-    );
-    let MirStatementKind::RuntimeCall { call, .. } = &mut function.blocks[0].statements[1].kind
-    else {
-        unreachable!()
-    };
-    call.args.push(MirOperand::Temp(MirTempId(7)));
-    let validation = crate::MirValidationContext::new(&types);
-    assert_eq!(static_resident_views(&function, &validation).len(), 1);
-    let mut projected = function.clone();
-    let MirStatementKind::RuntimeCall { call, .. } = &mut projected.blocks[0].statements[3].kind
-    else {
-        unreachable!()
-    };
-    call.args.push(MirOperand::Place(MirPlace {
-        base: crate::MirPlaceBase::Local(MirLocalId(1)),
-        projections: vec![crate::MirProjection::Index(MirOperand::Constant(
-            MirConstant::Int(0),
-        ))],
-    }));
-    assert!(static_resident_views(&projected, &validation).is_empty());
-    let mut before_definition = function.clone();
-    before_definition.blocks[0].statements.swap(0, 1);
-    assert!(static_resident_views(&before_definition, &validation).is_empty());
-
-    // The array can be mutated through another reader without a slot write.
-    let mut shared = function.clone();
-    let MirStatementKind::RuntimeCall { call, .. } = &mut shared.blocks[0].statements[3].kind
-    else {
-        unreachable!()
-    };
-    call.args.push(MirOperand::Temp(MirTempId(7)));
-    assert!(static_resident_views(&shared, &validation).is_empty());
-
-    // A literal list with a different shape is not a proof of the result shape.
-    let MirStatementKind::Construct { aggregate, .. } = &mut function.blocks[0].statements[0].kind
-    else {
-        unreachable!()
-    };
-    let MirAggregateFields::Ordered(items) = &mut aggregate.fields else {
-        unreachable!()
-    };
-    items[1] = MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(2)));
-    assert!(static_resident_views(&function, &validation).is_empty());
-
-    // A runtime shape operand is still refused, even when its list could be constant.
-    let MirStatementKind::RuntimeCall { call, .. } = &mut function.blocks[0].statements[1].kind
-    else {
-        unreachable!()
-    };
-    call.args[1] = MirOperand::Place(MirPlace::local(MirLocalId(0)));
-    assert!(static_resident_views(&function, &validation).is_empty());
-
-    // A literal list a runtime `forma`/`reshape` lowers keeps its own span; only the
-    // call-span array synthesized for `formata`/`view` is static provenance.
-    let mut runtime_literal = function.clone();
-    let MirStatementKind::RuntimeCall { call, .. } =
-        &mut runtime_literal.blocks[0].statements[1].kind
-    else {
-        unreachable!()
-    };
-    call.args[1] = MirOperand::Temp(MirTempId(7));
-    runtime_literal.blocks[0].statements[0].span = Span::new(4, 5);
-    assert!(static_resident_views(&runtime_literal, &validation).is_empty());
 }
 
 #[test]

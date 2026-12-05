@@ -28,7 +28,7 @@ locale = "en"
 # Common mistakes:
 #   • using a block body without `→ <type>` — the block cannot infer a
 #     return type from bare `return`
-#   • confusing `∴` (also a valued-return body joint) with `ergo` (single-statement
+#   • confusing `∴` (closure body joint) with `ergo` (single-statement
 #     body joint for si/dum/casu) — they are not interchangeable
 #
 # See also: clausura, fac, ∴

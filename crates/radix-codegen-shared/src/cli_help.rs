@@ -334,10 +334,10 @@ fn operand_label(operand: &CliOperand) -> String {
 
 fn value_name(ty: &CliType) -> &'static str {
     match ty {
-        CliType::Int | CliType::IntList => "<NUMERUS>",
-        CliType::Float => "<FRACTUS>",
-        CliType::Bool => "<BIVALENS>",
-        CliType::Bytes => "<OCTETI>",
+        CliType::Numerus | CliType::ListaNumerus => "<NUMERUS>",
+        CliType::Fractus => "<FRACTUS>",
+        CliType::Bivalens => "<BIVALENS>",
+        CliType::Octeti => "<OCTETI>",
         _ => "<TEXTUS>",
     }
 }

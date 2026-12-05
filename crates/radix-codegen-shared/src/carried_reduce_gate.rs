@@ -3,8 +3,9 @@
 //!
 //! `Target::HirFhir` (analyzed HIR artifact) and `Target::HirFaber` (Faber
 //! re-emitter, Part 3 `#2124`) admit carried reductions, and MIR targets
-//! (`Target::Mir*`) proceed to `radix-mir-lower`. Rust, Python, TypeScript, Go and Swift qualify
-//! supported carried forms in their emitters; other source-language targets refuse by name.
+//! (`Target::Mir*`) proceed to `radix-mir-lower`, which owns
+//! `reducta_carry_not_lowered`. Source-language targets refuse carried
+//! reductions by name (`reducta_carry_target_unsupported`).
 
 use crate::CodegenError;
 use radix_diagnostics::DiagnosticArg;
@@ -18,15 +19,10 @@ const ISSUE: &str = "reducta_carry_target_unsupported";
 ///
 /// `Target::HirFhir` serializes analyzed HIR directly, `Target::HirFaber`
 /// re-emits the authored carried form, and MIR targets proceed to
-/// `radix-mir-lower`, and Rust, Python, TypeScript, Go and Swift check individual forms in their emitters.
-/// Other source-language targets refuse here.
+/// `radix-mir-lower`, which owns `reducta_carry_not_lowered`. Source-language
+/// targets refuse here.
 fn target_bypasses_source_refusal(target: Target) -> bool {
     !target.is_source_language()
-        || matches!(
-            target,
-            Target::HirRust | Target::HirPython | Target::HirTypeScript | Target::HirGo
-        )
-        || target.supports_swift_range_reduction_lockstep()
 }
 
 /// Build the named refusal for a carried-state reduction on an unsupported source target.
@@ -60,18 +56,6 @@ pub fn shaped_compare_target_unsupported_named(target: &str) -> CodegenError {
         ),
         vec![
             DiagnosticArg::new("issue", "shaped_compare_target_unsupported"),
-            DiagnosticArg::new("target", target.to_owned()),
-        ],
-    )
-}
-
-/// Refuse an authored shaped conversion on an executable source target.
-#[must_use]
-pub fn shaped_conversion_target_unsupported_named(target: &str) -> CodegenError {
-    CodegenError::not_yet(
-        format!("shaped conversion execution is not supported on the {target} target"),
-        vec![
-            DiagnosticArg::new("issue", "shaped_conversion_target_unsupported"),
             DiagnosticArg::new("target", target.to_owned()),
         ],
     )

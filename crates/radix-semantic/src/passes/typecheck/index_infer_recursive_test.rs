@@ -29,8 +29,8 @@ fn finite_recursive_reapplication_collects_nested_tensor() {
         visibility: radix_syntax::MemberVisibility::Public,
     };
     let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
-    checker.nominals.type_params_by_def.insert(def, vec![param]);
-    checker.nominals.structs.insert(
+    checker.type_params_by_def.insert(def, vec![param]);
+    checker.structs.insert(
         def,
         StructInfo {
             fields: [(next, field(recursive)), (value, field(ty_param))]
@@ -100,8 +100,8 @@ fn growing_recursive_reapplication_bounds_shape_walk() {
         visibility: radix_syntax::MemberVisibility::Public,
     };
     let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
-    checker.nominals.type_params_by_def.insert(def, vec![param]);
-    checker.nominals.structs.insert(
+    checker.type_params_by_def.insert(def, vec![param]);
+    checker.structs.insert(
         def,
         StructInfo {
             fields: [

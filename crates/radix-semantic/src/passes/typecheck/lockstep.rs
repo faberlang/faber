@@ -16,9 +16,8 @@
 //! windows partition a common immutable list as `[0 ‥ n - 1]` and `[1 ‥ n]`.
 //! Exact evidence comes from expression-only array literals and immutable paths
 //! with a recorded initializer length; bounded capacity is only an upper bound.
-//! Direct range heads admit unknown lengths on guarded paths and on targets
-//! that walk to the shortest range; other targets retain the explicit-only refusal.
-//! Direct interval HIR prepares bound types and constant count evidence;
+//! Direct implied-zero ranges also admit unknown lengths, checked at runtime by
+//! supporting targets. Direct interval HIR prepares bound types and constant count evidence;
 //! lowering retains authored range-lockstep heads in this node so their sources
 //! and binders reach these scope and length laws.
 //!
@@ -58,7 +57,6 @@ pub(super) fn check_lockstep_expr(
     bindings: &[(DefId, Symbol)],
     mutable: bool,
     guard_prelude_len: usize,
-    carried_head: bool,
     guard: Option<&mut radix_hir::HirLoopGuard>,
     filter: Option<&mut HirExpression>,
     body: &mut HirBlock,
@@ -119,7 +117,7 @@ pub(super) fn check_lockstep_expr(
         {
             all_tensor_sources = false;
             element_tys.push(bound);
-            lengths.push(range_length_wide(source));
+            lengths.push(range_length(source));
             continue;
         }
         let dispatch_ty = checker
@@ -183,7 +181,7 @@ pub(super) fn check_lockstep_expr(
             }
         };
         element_tys.push(element);
-        lengths.push(length.map(u128::from));
+        lengths.push(length);
     }
 
     // Only tensor terms participate in shape comparison, even when the head
@@ -214,67 +212,35 @@ pub(super) fn check_lockstep_expr(
         }
     }
 
-    // Known mismatches are rejected unless this target zips written ranges;
-    // unknown range lengths otherwise require a runtime guard.
-    // Preserve explicit-only refusal on other targets, whose range emitters may
-    // still stop at the shortest cursor. The pre-existing implied-range admission
-    // is unchanged; the guarded MIR and Rust paths also admit explicit ranges.
-    // CLIF, Rust, Swift, TypeScript, Go and Python guard desugared carried range heads.
-    // Other carried heads retain their static proof requirement.
-    let carried_range_target = checker.config.target.guards_carried_range_lockstep()
-        || checker.config.target == Target::MirClif
-        || checker.config.target.supports_python_range_lockstep();
-    let guarded_range_target = checker.config.target.is_mir_backed()
-        || checker.config.target == Target::HirRust
-        || (carried_head && carried_range_target);
+    // A provably empty implied range makes the whole aligned walk a no-op, so
+    // unequal lengths never reach a member count worth refusing. Only an
+    // all-range head lowers that no-op; mixed carriers keep their length law.
+    let empty_implied = sources.iter().all(|source| match &source.kind {
+        HirExpressionKind::Range {
+            start, end, step, ..
+        } => {
+            super::integer_range::const_int_value(start).is_some()
+                && super::integer_range::const_int_value(end).is_some()
+                && step
+                    .as_deref()
+                    .is_none_or(|step| super::integer_range::const_int_value(step).is_some())
+        }
+        _ => false,
+    }) && sources.iter().any(|source| {
+        matches!(
+            source.kind,
+            HirExpressionKind::Range {
+                implied_start: true,
+                ..
+            }
+        ) && range_length(source) == Some(0)
+    });
+    // Known mismatches are rejected; unknown implied-zero lengths require a runtime guard.
     // A mismatch among exact witnesses is more informative than an unrelated
     // unknown source length, so report it once and do not add `unproven` too.
-    if all_length_sources && sources.len() > 1 && !tensor_shapes_proven {
+    if all_length_sources && sources.len() > 1 && !tensor_shapes_proven && !empty_implied {
         let expected_length = lengths.iter().flatten().copied().next();
-        let shortest_range_walk = checker.config.target.zips_range_lockstep()
-            && sources
-                .iter()
-                .all(|source| matches!(source.kind, HirExpressionKind::Range { .. }));
-        // Pascal's literal walk admits an empty implied axis as a no-op, but
-        // retains its extent checks for every axis and all nonempty walks.
-        let pascal_empty_implied = checker
-            .config
-            .target
-            .admits_empty_implied_literal_lockstep()
-            && !carried_head
-            && lengths.iter().all(Option::is_some)
-            && sources.iter().all(|source| {
-                let HirExpressionKind::Range {
-                    start,
-                    end,
-                    step: None,
-                    ..
-                } = &source.kind
-                else {
-                    return false;
-                };
-                let literal = |expr: &HirExpression| match &expr.kind {
-                    HirExpressionKind::Literal(_) => true,
-                    HirExpressionKind::Unary(_, inner) => {
-                        matches!(inner.kind, HirExpressionKind::Literal(_))
-                    }
-                    _ => false,
-                };
-                literal(start) && literal(end)
-            })
-            && sources.iter().zip(&lengths).any(|(source, length)| {
-                *length == Some(0)
-                    && matches!(
-                        source.kind,
-                        HirExpressionKind::Range {
-                            implied_start: true,
-                            ..
-                        }
-                    )
-            });
-        if !pascal_empty_implied
-            && !shortest_range_walk
-            && let Some(expected) = expected_length
+        if let Some(expected) = expected_length
             && let Some(actual) = lengths.iter().flatten().find(|actual| **actual != expected)
         {
             checker.errors.push(
@@ -286,23 +252,19 @@ pub(super) fn check_lockstep_expr(
                 .with_arg("expected", expected.to_string())
                 .with_arg("actual", actual.to_string()),
             );
-        } else if !shortest_range_walk
-            && lengths.iter().any(Option::is_none)
+        } else if lengths.iter().any(Option::is_none)
             && !(sources
                 .iter()
                 .all(|source| matches!(source.kind, HirExpressionKind::Range { .. }))
-                && (!carried_head || carried_range_target)
-                && (guarded_range_target
-                    || (carried_head && checker.config.target.supports_python_range_lockstep())
-                    || sources.iter().any(|source| {
-                        matches!(
-                            source.kind,
-                            HirExpressionKind::Range {
-                                implied_start: true,
-                                ..
-                            }
-                        )
-                    })))
+                && sources.iter().any(|source| {
+                    matches!(
+                        source.kind,
+                        HirExpressionKind::Range {
+                            implied_start: true,
+                            ..
+                        }
+                    )
+                }))
             && !all_same_immutable_path(checker, sources)
             && !all_pair_lengths_proven(checker, sources)
         {
@@ -321,7 +283,8 @@ pub(super) fn check_lockstep_expr(
     for ((def_id, _), element) in bindings.iter().zip(element_tys.iter()) {
         checker.insert_binding_with_scalar(*def_id, *element, false, mutable);
     }
-    // The range producer decides which carriers and sources provide a bound.
+    // Equality was established above by static evidence or immutable identity;
+    // the range producer still decides which carriers and sources provide a bound.
     if let Some(first) = sources.first()
         && let Some(first_ty) = first.ty
     {
@@ -375,12 +338,7 @@ pub(super) fn check_range_lockstep_lengths(
             .with_arg("expected", expected.to_string())
             .with_arg("actual", actual.to_string()),
         );
-    } else if lengths.iter().any(Option::is_none)
-        && !(checker.config.target.supports_python_range_lockstep()
-            && sources
-                .iter()
-                .all(|source| matches!(source.kind, HirExpressionKind::Range { .. })))
-    {
+    } else if lengths.iter().any(Option::is_none) {
         checker.error_id(
             SemanticErrorKind::TypeMismatch,
             radix_diagnostics::DiagnosticId::ForLoopLockstepLengthUnproven,
@@ -391,15 +349,10 @@ pub(super) fn check_range_lockstep_lengths(
 
 /// Exact count for a literal interval, without assuming dynamic steps are valid.
 pub(super) fn range_length(source: &HirExpression) -> Option<u64> {
-    u64::try_from(range_length_wide(source)?).ok()
-}
-
-fn range_length_wide(source: &HirExpression) -> Option<u128> {
     let HirExpressionKind::Range {
         start,
         end,
         step,
-        step_fact: _,
         implied_start,
         kind,
     } = &source.kind
@@ -412,7 +365,7 @@ fn range_length_wide(source: &HirExpression) -> Option<u128> {
         Some(step) => super::integer_range::const_int_value(step)?,
         None => 1,
     };
-    literal_range_length_wide(
+    literal_range_length(
         start,
         end,
         step,
@@ -421,13 +374,13 @@ fn range_length_wide(source: &HirExpression) -> Option<u128> {
     )
 }
 
-fn literal_range_length_wide(
+fn literal_range_length(
     start: i128,
     end: i128,
     step: i128,
     inclusive: bool,
     implied_start: bool,
-) -> Option<u128> {
+) -> Option<u64> {
     if step <= 0 {
         return None;
     }
@@ -444,7 +397,7 @@ fn literal_range_length_wide(
         let quotient = distance / step;
         quotient.checked_add(u128::from(distance % step != 0))?
     };
-    Some(count)
+    u64::try_from(count).ok()
 }
 
 /// Exact length evidence for a list source, including immutable local snapshots.
@@ -461,11 +414,9 @@ fn source_length(checker: &TypeChecker<'_>, source: &HirExpression) -> Option<u6
         {
             u64::try_from(elements.len()).ok()
         }
-        HirExpressionKind::Path(def_id) if !checker.path_binding_is_mutable(source) => checker
-            .const_values
-            .static_collection_lengths
-            .get(def_id)
-            .copied(),
+        HirExpressionKind::Path(def_id) if !checker.path_binding_is_mutable(source) => {
+            checker.static_collection_lengths.get(def_id).copied()
+        }
         _ => None,
     }
 }
@@ -505,7 +456,7 @@ fn all_pair_lengths_proven(checker: &TypeChecker<'_>, sources: &[HirExpression])
                     if !checker.path_binding_is_mutable(&sources[left])
                         && !checker.path_binding_is_mutable(&sources[right]) =>
                 {
-                    checker.flow.range_flow.proves_equal_length(*a, *b)
+                    checker.range_flow.proves_equal_length(*a, *b)
                 }
                 _ => false,
             };

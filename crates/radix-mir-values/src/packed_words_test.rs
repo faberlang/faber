@@ -368,26 +368,6 @@ fn element_list_constructor_validates_count_and_ranges() {
 }
 
 #[test]
-fn packed_cell_borrowed_word_image_is_little_endian() {
-    let cell = DenseCell::new(
-        DenseStorage::packed_from_words(6, false, &[2, 5], vec![0x1234_5678, 0x0abc_def0]).unwrap(),
-    );
-    let image = cell.with_packed_word_bytes_le(<[u8]>::to_vec);
-    if cfg!(target_endian = "little") {
-        assert_eq!(
-            image,
-            Some(vec![0x78, 0x56, 0x34, 0x12, 0xf0, 0xde, 0xbc, 0x0a])
-        );
-    } else {
-        assert_eq!(image, None);
-    }
-    assert_eq!(
-        DenseCell::new(DenseStorage::U32(vec![1])).with_packed_word_bytes_le(<[u8]>::to_vec),
-        None
-    );
-}
-
-#[test]
 fn packed_cell_word_write_bytes_le_validates_and_normalizes() {
     let cell = DenseCell::new(DenseStorage::packed_zeros(6, false, &[2_u64, 5]).unwrap());
     assert!(cell.packed_write_word_bytes_le(0, &[0x78, 0x56, 0x34, 0x12, 0xff, 0xff, 0xff, 0xff]));

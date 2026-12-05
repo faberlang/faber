@@ -46,7 +46,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// succeeded. Empty maps describe a file with no corresponding exports, gates, or served routes.
 /// Public fields permit assembly by callers; they must keep map keys and contained names
 /// consistent.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct FileInterface {
     /// Stable provider/package/module identity for locale projection.
     ///
@@ -124,35 +124,12 @@ impl FileInterface {
         self.identity = Some(identity);
         self
     }
-
-    /// Return a copy with source byte spans and producer-local HIR IDs scrubbed
-    /// so exported-interface digests ignore provider-body line shifts.
-    #[must_use]
-    pub fn normalized_for_digest(&self) -> Self {
-        let mut copy = self.clone();
-        for route in copy.routes.values_mut() {
-            route.span = radix_lexer::Span::default();
-        }
-        for export in copy.exports.values_mut() {
-            if let FileExportKind::Struct(structure) = &mut export.kind {
-                for field in &mut structure.fields {
-                    if let Some(default) = &mut field.default {
-                        default.scrub_for_digest();
-                    }
-                }
-            }
-        }
-        for template in copy.field_walk_templates.values_mut().flatten() {
-            template.scrub_for_digest();
-        }
-        copy
-    }
 }
 
 /// The `@ nondum [target] ["reason"]` gate of one exported function.
 ///
 /// `target: None` means the function is unavailable on every target.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InterfaceUnavailable {
     /// Target selector text interpreted by the consumer; `None` applies to every target.
     pub target: Option<String>,
@@ -199,7 +176,7 @@ impl InterfaceUnavailable {
 
 /// The `@ faber deprecated` (`la`: `@ faber obsoletum`) metadata of one exported module, item,
 /// or member, carried across package boundaries.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct InterfaceDeprecation {
     /// Optional version introduced (`since` / `ex`).
     pub since: Option<String>,
@@ -249,7 +226,7 @@ impl InterfaceDeprecation {
 }
 
 /// Delivery shape recorded for an `@ ad` route handler; this enum does not execute it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd)]
 pub enum RouteHandlerKind {
     /// Synchronous handler: at most one normal reply item, then completion.
     Sync,
@@ -267,7 +244,7 @@ pub enum RouteHandlerKind {
 /// from its declared return annotation, not an inferred body result.
 /// `passes::routes::route_exports` collects these after handler legality checks. The record
 /// itself does not check route syntax, duplicate routes, or handler arity.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct RouteExport {
     /// Exact route spelling, also used as the key in `FileInterface::routes`.
     pub route: String,
@@ -306,11 +283,12 @@ impl InterfaceLibraryIdentity {
     /// this is a readable key, not a collision-resistant serialization of arbitrary strings.
     #[must_use]
     pub fn display_key(&self) -> String {
-        std::iter::once(self.provider.as_str())
-            .chain(self.package.as_deref())
-            .chain(self.module_path.iter().map(String::as_str))
-            .collect::<Vec<_>>()
-            .join("::")
+        let mut parts = vec![self.provider.clone()];
+        if let Some(package) = &self.package {
+            parts.push(package.clone());
+        }
+        parts.extend(self.module_path.iter().cloned());
+        parts.join("::")
     }
 }
 
@@ -333,7 +311,7 @@ pub enum InterfaceMemberKind {
 }
 
 /// One top-level public export from a file interface.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct FileExport {
     /// Export spelling used as the key by `FileInterface::insert`.
     pub name: String,
@@ -342,7 +320,7 @@ pub struct FileExport {
 }
 
 /// Public declaration kinds that can appear in a file interface.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum FileExportKind {
     /// A callable signature, with declaration-only metadata when supplied by the builder.
     Function(InterfaceCallable),
@@ -362,7 +340,7 @@ pub enum FileExportKind {
 /// Folded compile-time value of an exported constant: the scalar or text the
 /// exporter's initializer evaluates to (the `statica` fold domain), or an
 /// ordered list literal whose elements all fold to scalars or text.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum InterfaceConstValue {
     /// Folded integer value, without a target-specific representation.
     Int(i128),
@@ -382,7 +360,7 @@ pub enum InterfaceConstValue {
 ///
 /// Parameter kinds and declaration order direct application checking without guessing from names.
 /// The body is structural: snapshotting a semantic alias follows its resolved target.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct InterfaceAliasExport {
     /// Declaration name in its home module.
     pub name: String,
@@ -397,7 +375,7 @@ pub struct InterfaceAliasExport {
 /// Carries optional default and scoped policy domain alongside name and kind so
 /// importers can fill omitted trailing arguments and enforce policy domains on
 /// applied nominal types.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct InterfaceGenericParam {
     /// Parameter spelling used by references in the exported body.
     pub name: String,
@@ -408,10 +386,6 @@ pub struct InterfaceGenericParam {
     /// Resolved scoped policy domain as bare member spellings, or `None` when
     /// the parameter's policy words are unrestricted.
     pub domain: Option<Vec<String>>,
-    /// Whether `domain` holds authored enum member identities (`via P ∈ MyEnum`)
-    /// rather than listed reduction identities (`via P ∈ [a, b]`); `false` when
-    /// `domain` is `None`.
-    pub domain_named: bool,
 }
 
 impl InterfaceGenericParam {
@@ -423,7 +397,6 @@ impl InterfaceGenericParam {
             kind,
             default: None,
             domain: None,
-            domain_named: false,
         }
     }
 
@@ -437,7 +410,7 @@ impl InterfaceGenericParam {
 /// Struct declaration contract needed by importers to validate struct literals
 /// and receiver method calls without copying source declarations into the
 /// importing unit.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct InterfaceStructExport {
     /// Whether the declaration opts into typed JSON conversion.
     pub is_json: bool,
@@ -465,7 +438,7 @@ pub struct InterfaceStructExport {
 ///
 /// Importers install this into the annotation-contract registry so applications
 /// can resolve without re-reading the exporter's source AST.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InterfaceAnnotationContract {
     /// Attachment target token (`functio` in v1).
     pub target: String,
@@ -480,7 +453,7 @@ pub struct InterfaceAnnotationContract {
 }
 
 /// Portable provider/package/module/export identity for cross-unit handoff.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct InterfaceQualifiedIdentity {
     /// Stable provider identifier, independent of a consumer's import alias.
     pub provider: String,
@@ -493,7 +466,7 @@ pub struct InterfaceQualifiedIdentity {
 }
 
 /// One portable field in an exported annotation-contract schema.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InterfaceAnnotationContractField {
     /// Annotation payload field name.
     pub name: String,
@@ -504,7 +477,7 @@ pub struct InterfaceAnnotationContractField {
 }
 
 /// Construction and access contract for one struct, shared, or variant-payload field.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct InterfaceStructField {
     /// Field spelling in the declaration's namespace.
     pub name: String,
@@ -526,7 +499,7 @@ pub struct InterfaceStructField {
 }
 
 /// Enum/union or contract declaration surface, including members needed by imported uses.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct InterfaceNominalExport {
     /// Nominal declaration name in its home module.
     pub name: String,
@@ -550,7 +523,7 @@ pub struct InterfaceNominalExport {
 }
 
 /// One enum variant carried by an [`InterfaceNominalExport`].
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct InterfaceEnumVariant {
     /// Variant spelling within its owning enum or union.
     pub name: String,
@@ -559,7 +532,7 @@ pub struct InterfaceEnumVariant {
 }
 
 /// Receiver-call contract and availability for one named member.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct InterfaceMethodExport {
     /// Method spelling within its owning type.
     pub name: String,
@@ -580,7 +553,7 @@ pub struct InterfaceMethodExport {
 /// and ASCII types have no supported snapshot. Import uses type-table constructors, which can
 /// canonicalize a bounded `b8` list into a byte-buffer type, reduce a full-width integer range,
 /// or sort union/intersection members by consumer-local type ID.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum InterfaceTypeSnapshot {
     /// A primitive semantic kind, with no arena references.
     Primitive(Primitive),
@@ -689,7 +662,7 @@ pub enum InterfaceTypeSnapshot {
 }
 
 /// Portable compile-time policy argument in an interface snapshot.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InterfacePolicyArg {
     /// A concrete policy name.
     Policy(String),
@@ -702,7 +675,7 @@ pub enum InterfacePolicyArg {
 /// Mirrors `radix_types::AppliedArg`: size arguments use index snapshots and policy arguments use
 /// [`InterfacePolicyArg`], not artificial types. The enclosing application retains argument order
 /// and is responsible for matching declaration kinds.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum InterfaceAppliedArg {
     /// A type argument, recursively remapped on import.
     Type(InterfaceTypeSnapshot),
@@ -717,7 +690,7 @@ pub enum InterfaceAppliedArg {
 /// Only formal-parameter runtime origins cross this boundary; local bindings, expressions, and
 /// call-argument origins cannot be interpreted by another module. Parameter and axis positions are
 /// zero-based and must agree with the accompanying callable. Import does not check those bounds.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InterfaceIndexSnapshot {
     /// Compile-time natural value, including zero.
     Literal(u64),
@@ -795,7 +768,7 @@ pub enum InterfaceIndexSnapshot {
 /// declaration or analysis metadata: converting a `FuncSig` alone cannot establish them.
 /// `import_interface_callable_with_resolver` validates an attached eligibility contract, then
 /// returns only the semantic signature; `scope.rs` installs the other facts in separate tables.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct InterfaceCallable {
     /// Ordered generic-declaration parameters (`typus`/`magnitudo`) with
     /// constraint and default.
@@ -879,44 +852,7 @@ impl InterfaceCallable {
                                 InterfaceNominalKind::Struct | InterfaceNominalKind::Enum
                             )
                     }
-                    InterfaceTypeSnapshot::Primitive(..)
-                    | InterfaceTypeSnapshot::TensorEdgePolicy(..)
-                    | InterfaceTypeSnapshot::Array(..)
-                    | InterfaceTypeSnapshot::BoundedArray(..)
-                    | InterfaceTypeSnapshot::RangedArray { .. }
-                    | InterfaceTypeSnapshot::Queue(..)
-                    | InterfaceTypeSnapshot::BoundedQueue(..)
-                    | InterfaceTypeSnapshot::Stack(..)
-                    | InterfaceTypeSnapshot::BoundedStack(..)
-                    | InterfaceTypeSnapshot::Map(..)
-                    | InterfaceTypeSnapshot::Ledger(..)
-                    | InterfaceTypeSnapshot::Record(..)
-                    | InterfaceTypeSnapshot::Set(..)
-                    | InterfaceTypeSnapshot::Promissum(..)
-                    | InterfaceTypeSnapshot::PromissumFailable(..)
-                    | InterfaceTypeSnapshot::Cursor(..)
-                    | InterfaceTypeSnapshot::AsyncCursor(..)
-                    | InterfaceTypeSnapshot::Tensor(..)
-                    | InterfaceTypeSnapshot::Matrix(..)
-                    | InterfaceTypeSnapshot::Sparsa(..)
-                    | InterfaceTypeSnapshot::Atomic(..)
-                    | InterfaceTypeSnapshot::Complex(..)
-                    | InterfaceTypeSnapshot::Intervallum(..)
-                    | InterfaceTypeSnapshot::Pages(..)
-                    | InterfaceTypeSnapshot::ModularWord(..)
-                    | InterfaceTypeSnapshot::SaturatingWord(..)
-                    | InterfaceTypeSnapshot::RangedInt { .. }
-                    | InterfaceTypeSnapshot::PolicyFloat(..)
-                    | InterfaceTypeSnapshot::SizedInstans(..)
-                    | InterfaceTypeSnapshot::Option(..)
-                    | InterfaceTypeSnapshot::Ref(..)
-                    | InterfaceTypeSnapshot::Func(..)
-                    | InterfaceTypeSnapshot::Param(..)
-                    | InterfaceTypeSnapshot::Applied(..)
-                    | InterfaceTypeSnapshot::Union(..)
-                    | InterfaceTypeSnapshot::Intersection(..)
-                    | InterfaceTypeSnapshot::Tuple(..)
-                    | InterfaceTypeSnapshot::BuiltinNominal(..) => false,
+                    _ => false,
                 };
                 contract.body == InterfaceBodyChannel::Source
                     && self.is_pure
@@ -979,7 +915,7 @@ impl InterfaceCallable {
 /// before attaching this record. Public fields do not enforce that provenance. Consumers must also
 /// check the enclosing [`InterfaceCallable::eligibility_contract_valid`]; neither the assertion nor
 /// that shape check grants a device role, launchability, or permission at a particular call site.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InterfaceEligibilityContract {
     /// Versioned proof domain established for the producer's analyzed body and dependencies.
     pub proof: InterfaceEligibilityProof,
@@ -993,7 +929,7 @@ pub struct InterfaceEligibilityContract {
 /// Closed body-proof domains understood by callable eligibility transport.
 ///
 /// A variant identifies a producer-established subset, not a request to analyze the body here.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InterfaceEligibilityProof {
     /// Concrete synchronous scalar-f32 helper subset with closed local dependencies.
     ///
@@ -1006,7 +942,7 @@ pub enum InterfaceEligibilityProof {
 }
 
 /// Portable `limes<P>()` obligation on one exported generic type parameter.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct InterfaceTensorEdgePolicyRequirement {
     /// Name of the ordered generic type parameter used as the policy selector.
     pub policy_param: String,
@@ -1021,7 +957,7 @@ pub struct InterfaceTensorEdgePolicyRequirement {
 /// Importers need all three facts: role propagation alone cannot make a signature-only declaration
 /// composable. This carrier records availability; it does not load or validate a body or certify
 /// that a particular backend can execute it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InterfaceDeviceContract {
     /// `@ nucleum` compute role. Manifest-bound graphics stages use a separate target contract.
     pub role: InterfaceDeviceRole,
@@ -1048,14 +984,14 @@ impl InterfaceDeviceContract {
 }
 
 /// Device role carried by an exported `@ nucleum` callable.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum InterfaceDeviceRole {
     /// `@ nucleum` compute function; an entry candidate when public and backed by a usable body.
     Kernel,
 }
 
 /// Launch visibility carried by an exported device callable.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum InterfaceDeviceVisibility {
     /// Public device surface; a dispatch/reflection entry only when the role is `Kernel`.
     Public,
@@ -1069,7 +1005,7 @@ pub enum InterfaceDeviceVisibility {
 /// consumer validates compatibility. `Missing` records that neither route is usable so a consumer
 /// can refuse composition rather than silently treating a signature as a body. Device contracts
 /// admit both usable channels; the current ordinary-callable eligibility proof requires `Source`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InterfaceBodyChannel {
     /// The exporter's source body is available to this consumer (the
     /// interface was snapshotted from the exporter's source).
@@ -1086,7 +1022,7 @@ pub enum InterfaceBodyChannel {
 /// `radix-module` artifact assembly and composition own the payload format and compatibility
 /// checks. Public fields allow construction or mutation without keeping the digest consistent; use
 /// `new` to compute it. This transport does not verify payload validity or hash integrity.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InterfaceCanonicalBody {
     /// Compilation profile that produced this compiled body.
     pub device_mode: radix_types::DeviceMode,
@@ -1123,7 +1059,7 @@ impl InterfaceCanonicalBody {
 /// Name, kind, constraint, and default stay together so importers rebuild
 /// [`GenericParamDescriptor`] rows even when the parameter does not occur in a value parameter
 /// type.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct InterfaceCallableParam {
     /// Parameter spelling used by type or size references in the signature.
     pub name: String,
@@ -1136,17 +1072,13 @@ pub struct InterfaceCallableParam {
     /// Resolved scoped policy domain as bare member spellings, or `None` when the
     /// parameter's policy words are unrestricted.
     pub domain: Option<Vec<String>>,
-    /// Whether `domain` holds authored enum member identities (`via P ∈ MyEnum`)
-    /// rather than listed reduction identities (`via P ∈ [a, b]`); `false` when
-    /// `domain` is `None`.
-    pub domain_named: bool,
 }
 
 /// Snapshot form of a generic parameter's declaration-time default.
 ///
 /// Producers must match the variant to the parameter's `GenericParamKind`; import copies it without
 /// checking that correspondence.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum InterfaceGenericParamDefault {
     /// Type-valued default, recursively remapped on import.
     Typus(Box<InterfaceTypeSnapshot>),
@@ -1157,7 +1089,7 @@ pub enum InterfaceGenericParamDefault {
 }
 
 /// Supported generic restrictions; semantic `Implet` bounds have no portable variant here.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum InterfaceTypeParamConstraint {
     /// No type restriction.
     Any,
@@ -1181,7 +1113,7 @@ pub enum InterfaceTypeParamConstraint {
 }
 
 /// Parameter type and passing mode for a callable snapshot.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct InterfaceParam {
     /// Parameter type, recursively imported into the consumer type table.
     pub ty: InterfaceTypeSnapshot,
@@ -1202,7 +1134,7 @@ pub struct InterfaceParam {
 /// Identity-bearing imports use the consumer's canonical nominal table and fail on a miss rather
 /// than binding to another module's same-named type. Identity-less snapshots retain the legacy
 /// name-keyed path with ambiguity checks, followed by exact-kind local type lookup.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InterfaceNominalType {
     /// Declared nominal category, or the syntax builder's guess when `kind_guessed` is true.
     pub kind: InterfaceNominalKind,
@@ -1222,7 +1154,7 @@ pub struct InterfaceNominalType {
 /// Compiler-owned nominal identities that may occur inside an exported
 /// interface.  These are resolved through the consumer's builtin registry,
 /// never by their source spelling or by a provider module identity.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum InterfaceBuiltinNominal {
     /// Compiler-owned `Sermo` frame struct.
     Sermo,
@@ -1248,7 +1180,7 @@ impl InterfaceBuiltinNominal {
 }
 
 /// Declaration category used to keep nominal remapping kind-exact unless explicitly guessed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum InterfaceNominalKind {
     /// Struct or class nominal identity.
     Struct,
@@ -1994,13 +1926,7 @@ fn import_interface_type_inner(
         InterfaceTypeSnapshot::PromissumFailable(success, alternate) => {
             let success = import_interface_type_inner(success, types, interner, resolver)?;
             let alternate = import_interface_type_inner(alternate, types, interner, resolver)?;
-            Ok(
-                if types.inhabited_error_channel(Some(alternate)).is_none() {
-                    types.promissum(success)
-                } else {
-                    types.promissum_failable(success, alternate)
-                },
-            )
+            Ok(types.promissum_failable(success, alternate))
         }
         InterfaceTypeSnapshot::Cursor(inner) => {
             let inner = import_interface_type_inner(inner, types, interner, resolver)?;
@@ -2244,13 +2170,474 @@ fn import_nominal_type(
     }
 }
 
-#[path = "file_interface_callable.rs"]
-mod callable;
-use callable::{import_interface_callable_inner, snapshot_interface_callable_inner};
-pub use callable::{
-    import_interface_callable_with_resolver, snapshot_interface_callable_with_identity,
-    snapshot_interface_callable_with_resolver, snapshot_interface_generic_params_with_identity,
-};
+// CALLABLE CONTRACT
+
+/// Rebuild the semantic portion of a callable in the consumer's arenas.
+///
+/// Preserves generic/value parameter order, defaults, modes, and flags. Reconstructs absent return
+/// wrappers from async/generator flags, moving a separate error type into a newly created async
+/// wrapper. Axis markers, tensor-policy requirements, eligibility proofs, and device contracts are
+/// not fields of `FuncSig` and must be installed separately by declaration-aware consumers. An
+/// attached eligibility contract must pass `eligibility_contract_valid` before signature import;
+/// its body is not reanalyzed. The resolver and arenas must be coherent, with nominal shells
+/// registered. Allocations are not rolled back on error.
+///
+/// # Errors
+///
+/// Returns `EligibilityContractInvalid` before importing signature types if the attached proof's
+/// signature or channel is invalid. Also returns `FileInterfaceError` when any parameter, return,
+/// alternate-exit, constraint alternative, or type-valued default fails type import, including
+/// nominal, index-arithmetic, and nested eligibility-contract failures.
+///
+/// # Panics
+///
+/// Can panic if resolver-held type IDs do not belong to the supplied type table.
+pub fn import_interface_callable_with_resolver(
+    callable: &InterfaceCallable,
+    types: &mut TypeTable,
+    interner: &mut Interner,
+    resolver: &Resolver,
+) -> FileInterfaceResult<FuncSig> {
+    import_interface_callable_inner(callable, types, interner, Some(resolver))
+}
+
+/// Supply return wrappers absent from syntax-built snapshots without double-wrapping semantic ones.
+///
+/// A new async cursor consumes `err`, defaulting its alternate type to `numquam`; a new promise
+/// consumes `err` only when present. A synchronous generator becomes an array and keeps a separate
+/// error channel. Existing matching wrappers leave both `ret` and `err` unchanged: wrapper/error
+/// consistency is assumed from the producer, not repaired here.
+fn import_callable_return_shape(
+    callable: &InterfaceCallable,
+    mut ret: TypeId,
+    mut err: Option<TypeId>,
+    types: &mut TypeTable,
+) -> (TypeId, Option<TypeId>) {
+    if callable.is_async
+        && callable.is_generator
+        && !matches!(types.get(ret), Type::AsyncCursor(_, _))
+    {
+        let alternate = err
+            .take()
+            .unwrap_or_else(|| types.primitive(Primitive::Never));
+        ret = types.async_cursor(ret, alternate);
+    } else if callable.is_async
+        && !callable.is_generator
+        && !matches!(
+            types.get(ret),
+            Type::Promise(_) | Type::PromiseFailable(_, _)
+        )
+    {
+        ret = if let Some(err_ty) = err.take() {
+            types.promissum_failable(ret, err_ty)
+        } else {
+            types.promissum(ret)
+        };
+    }
+    if callable.is_generator && !callable.is_async && !matches!(types.get(ret), Type::Array(_)) {
+        ret = types.array(ret);
+    }
+    (ret, err)
+}
+
+/// Import semantic signature fields, normalizing the return shape before rebuilding parameter rows.
+///
+/// Declaration-only metadata deliberately stays outside `FuncSig`. Defaults are copied by their own
+/// variant without verifying that they match the declared parameter sort; producers own that
+/// invariant. Eligibility is checked before arena mutation so an inconsistent attached proof cannot
+/// be silently discarded when the signature is reduced to `FuncSig`.
+fn import_interface_callable_inner(
+    callable: &InterfaceCallable,
+    types: &mut TypeTable,
+    interner: &mut Interner,
+    resolver: Option<&Resolver>,
+) -> FileInterfaceResult<FuncSig> {
+    if !callable.eligibility_contract_valid() {
+        return Err(FileInterfaceError::EligibilityContractInvalid);
+    }
+    let ret = import_interface_type_inner(&callable.ret, types, interner, resolver)?;
+    let err = callable
+        .err
+        .as_ref()
+        .map(|err| import_interface_type_inner(err, types, interner, resolver))
+        .transpose()?;
+    let (ret, err) = import_callable_return_shape(callable, ret, err, types);
+    Ok(FuncSig {
+        type_params: callable
+            .type_params
+            .iter()
+            .map(|param| {
+                Ok(GenericParamDescriptor {
+                    name: interner.intern(&param.name),
+                    sort: match param.kind {
+                        GenericParamKind::Type => GenericParamSort::Type,
+                        GenericParamKind::Size => GenericParamSort::Size,
+                        GenericParamKind::Policy => GenericParamSort::Policy,
+                    },
+                    constraint: import_type_param_constraint(
+                        &param.constraint,
+                        types,
+                        interner,
+                        resolver,
+                    )?,
+                    default: param
+                        .default
+                        .as_ref()
+                        .map(|default| match default {
+                            InterfaceGenericParamDefault::Typus(snapshot) => {
+                                import_interface_type_inner(snapshot, types, interner, resolver)
+                                    .map(SemanticGenericParamDefault::Type)
+                            }
+                            InterfaceGenericParamDefault::Magnitudo(value) => {
+                                Ok(SemanticGenericParamDefault::Size(*value))
+                            }
+                            InterfaceGenericParamDefault::Via(member) => Ok(
+                                SemanticGenericParamDefault::PolicyName(interner.intern(member)),
+                            ),
+                        })
+                        .transpose()?,
+                    domain: param.domain.as_ref().map(|members| PolicyDomain {
+                        members: members
+                            .iter()
+                            .map(|member| interner.intern(member))
+                            .collect(),
+                    }),
+                })
+            })
+            .collect::<FileInterfaceResult<Vec<_>>>()?,
+        params: callable
+            .params
+            .iter()
+            .map(|param| {
+                Ok(ParamType {
+                    ty: import_interface_type_inner(&param.ty, types, interner, resolver)?,
+                    mode: param.mode,
+                    optional: param.optional,
+                    sponte: param.sponte,
+                })
+            })
+            .collect::<FileInterfaceResult<Vec<_>>>()?,
+        ret,
+        err,
+        is_async: callable.is_async,
+        is_generator: callable.is_generator,
+        is_capturing: callable.is_capturing,
+        is_pure: callable.is_pure,
+        is_readonly: callable.is_readonly,
+        is_static: callable.is_static,
+    })
+}
+
+/// Snapshot a semantic callable with nominal names and resolver-known imported identities.
+///
+/// Generic and value parameter order, constraints, defaults, return/error types, and
+/// async/generator flags are copied from `sig`. Tensor-policy requirements start empty, parameter
+/// `axis` flags start false, and `eligibility` and `device` are `None`; a declaration-aware builder
+/// must attach these separately. The signature, resolver, arenas, and symbols must come from one
+/// analysis; inputs are not mutated. No exporting-module identity fallback is supplied for local
+/// nominals.
+///
+/// # Errors
+///
+/// Returns `FileInterfaceError` if any signature type, constraint alternative, or type-valued
+/// default cannot be snapshotted. `Implet` generic bounds are unsupported rather than exported as
+/// unbounded.
+///
+/// # Panics
+///
+/// Panics if a visited type/index ID or symbol is outside the supplied arenas. IDs and names from a
+/// different analysis are not checked for ownership; callers must supply coherent companion state.
+pub fn snapshot_interface_callable_with_resolver(
+    sig: &FuncSig,
+    types: &TypeTable,
+    interner: &Interner,
+    resolver: &Resolver,
+) -> FileInterfaceResult<InterfaceCallable> {
+    snapshot_interface_callable_inner(sig, types, interner, Some(resolver), None)
+}
+
+/// Snapshot a semantic callable with a fallback home-module identity for nested nominals.
+///
+/// Generic and value parameter order, constraints, defaults, return/error types, and
+/// async/generator flags are copied from `sig`. Tensor-policy requirements start empty, parameter
+/// `axis` flags start false, and `eligibility` and `device` are `None`; a declaration-aware builder
+/// must attach these separately. The signature, resolver, arenas, and symbols must come from one
+/// analysis; inputs are not mutated. `module_identity` has the same fallback semantics as
+/// `snapshot_interface_type_with_identity`; `None` leaves local nominals identity-less when the
+/// resolver supplies no identity.
+///
+/// # Errors
+///
+/// Returns `FileInterfaceError` if any signature type, constraint alternative, or type-valued
+/// default cannot be snapshotted. `Implet` generic bounds are unsupported rather than exported as
+/// unbounded.
+///
+/// # Panics
+///
+/// Panics if a visited type/index ID or symbol is outside the supplied arenas. IDs and names from a
+/// different analysis are not checked for ownership; callers must supply coherent companion state.
+pub fn snapshot_interface_callable_with_identity(
+    sig: &FuncSig,
+    types: &TypeTable,
+    interner: &Interner,
+    resolver: &Resolver,
+    module_identity: Option<&InterfaceLibraryIdentity>,
+) -> FileInterfaceResult<InterfaceCallable> {
+    snapshot_interface_callable_inner(sig, types, interner, Some(resolver), module_identity)
+}
+
+/// Snapshot a type declaration's generic parameter descriptors (names, kinds,
+/// optional defaults, and optional scoped policy domains) into portable
+/// [`InterfaceGenericParam`] entries.
+///
+/// # Errors
+///
+/// Returns `FileInterfaceError` if a type-valued default cannot be snapshotted.
+pub fn snapshot_interface_generic_params_with_identity(
+    descriptors: &[GenericParamDescriptor],
+    types: &TypeTable,
+    interner: &Interner,
+    resolver: &Resolver,
+    module_identity: Option<&InterfaceLibraryIdentity>,
+) -> FileInterfaceResult<Vec<InterfaceGenericParam>> {
+    descriptors
+        .iter()
+        .map(|param| {
+            Ok(InterfaceGenericParam {
+                name: interner.resolve(param.name).to_owned(),
+                kind: match param.sort {
+                    GenericParamSort::Type => GenericParamKind::Type,
+                    GenericParamSort::Size => GenericParamKind::Size,
+                    GenericParamSort::Policy => GenericParamKind::Policy,
+                },
+                default: param
+                    .default
+                    .as_ref()
+                    .map(|default| {
+                        snapshot_generic_param_default(
+                            default,
+                            types,
+                            interner,
+                            Some(resolver),
+                            module_identity,
+                        )
+                    })
+                    .transpose()?,
+                domain: param.domain.as_ref().map(|domain| {
+                    domain
+                        .members
+                        .iter()
+                        .map(|member| interner.resolve(*member).to_owned())
+                        .collect()
+                }),
+            })
+        })
+        .collect()
+}
+
+fn canonicalize_snapshot_policy_member(word: &str) -> String {
+    match word {
+        "asc" => radix_lexer::KeywordId::Ascendens.canonical_key().to_owned(),
+        "desc" => radix_lexer::KeywordId::Descendens
+            .canonical_key()
+            .to_owned(),
+        _ => word.to_owned(),
+    }
+}
+
+fn snapshot_generic_param_default(
+    default: &SemanticGenericParamDefault,
+    types: &TypeTable,
+    interner: &Interner,
+    resolver: Option<&Resolver>,
+    module_identity: Option<&InterfaceLibraryIdentity>,
+) -> FileInterfaceResult<InterfaceGenericParamDefault> {
+    match default {
+        SemanticGenericParamDefault::Type(ty) => {
+            snapshot_interface_type_inner(*ty, types, interner, resolver, module_identity)
+                .map(|snapshot| InterfaceGenericParamDefault::Typus(Box::new(snapshot)))
+        }
+        SemanticGenericParamDefault::Size(value) => {
+            Ok(InterfaceGenericParamDefault::Magnitudo(*value))
+        }
+        SemanticGenericParamDefault::PolicyName(member) => Ok(InterfaceGenericParamDefault::Via(
+            canonicalize_snapshot_policy_member(interner.resolve(*member)),
+        )),
+        SemanticGenericParamDefault::Policy(
+            radix_types::GenericPolicyArg::Policy(member)
+            | radix_types::GenericPolicyArg::Param(member),
+        ) => Ok(InterfaceGenericParamDefault::Via(
+            canonicalize_snapshot_policy_member(interner.resolve(*member)),
+        )),
+        // A policy default is a spelled member; a hole has no witness.
+        SemanticGenericParamDefault::Policy(radix_types::GenericPolicyArg::Infer(_)) => {
+            Err(FileInterfaceError::InferenceTypeUnsupported)
+        }
+    }
+}
+
+/// Copy only facts present in `FuncSig`, carrying nominal context through all signature types.
+///
+/// Do not infer declaration metadata from semantic passing modes or return types: producers with
+/// HIR and side tables augment the resulting callable after this conversion.
+fn snapshot_interface_callable_inner(
+    sig: &FuncSig,
+    types: &TypeTable,
+    interner: &Interner,
+    resolver: Option<&Resolver>,
+    module_identity: Option<&InterfaceLibraryIdentity>,
+) -> FileInterfaceResult<InterfaceCallable> {
+    Ok(InterfaceCallable {
+        mutates_receiver: None,
+        type_params: sig
+            .type_params
+            .iter()
+            .map(|param| {
+                Ok(InterfaceCallableParam {
+                    name: interner.resolve(param.name).to_owned(),
+                    kind: match param.sort {
+                        GenericParamSort::Type => GenericParamKind::Type,
+                        GenericParamSort::Size => GenericParamKind::Size,
+                        GenericParamSort::Policy => GenericParamKind::Policy,
+                    },
+                    constraint: snapshot_type_param_constraint(
+                        &param.constraint,
+                        types,
+                        interner,
+                        resolver,
+                        module_identity,
+                    )?,
+                    default: param
+                        .default
+                        .as_ref()
+                        .map(|default| {
+                            snapshot_generic_param_default(
+                                default,
+                                types,
+                                interner,
+                                resolver,
+                                module_identity,
+                            )
+                        })
+                        .transpose()?,
+                    domain: param.domain.as_ref().map(|domain| {
+                        domain
+                            .members
+                            .iter()
+                            .map(|member| {
+                                canonicalize_snapshot_policy_member(interner.resolve(*member))
+                            })
+                            .collect()
+                    }),
+                })
+            })
+            .collect::<FileInterfaceResult<Vec<_>>>()?,
+        tensor_edge_policy_requirements: Vec::new(),
+        params: sig
+            .params
+            .iter()
+            .map(|param| {
+                Ok(InterfaceParam {
+                    ty: snapshot_interface_type_inner(
+                        param.ty,
+                        types,
+                        interner,
+                        resolver,
+                        module_identity,
+                    )?,
+                    mode: param.mode,
+                    optional: param.optional,
+                    sponte: param.sponte,
+                    // Producers with source access overwrite this from the
+                    // declaration's `axis` marker (`set_axis_params`); a
+                    // `FuncSig` alone cannot carry the marker.
+                    axis: false,
+                })
+            })
+            .collect::<FileInterfaceResult<Vec<_>>>()?,
+        ret: Box::new(snapshot_interface_type_inner(
+            sig.ret,
+            types,
+            interner,
+            resolver,
+            module_identity,
+        )?),
+        err: sig
+            .err
+            .map(|err| {
+                snapshot_interface_type_inner(err, types, interner, resolver, module_identity)
+                    .map(Box::new)
+            })
+            .transpose()?,
+        is_async: sig.is_async,
+        is_generator: sig.is_generator,
+        is_capturing: sig.is_capturing,
+        is_pure: sig.is_pure,
+        is_readonly: sig.is_readonly,
+        is_static: sig.is_static,
+        // A semantic `FuncSig` carries neither a body proof nor an authored device role.
+        // Export builders with analyzed bodies attach proofs separately from role/body channels;
+        // inferring either here would turn a matching signature into an unjustified body claim.
+        eligibility: None,
+        device: None,
+    })
+}
+
+/// Remap each allowed alternative without changing its order or interpreting an empty list as
+/// `Any`.
+fn import_type_param_constraint(
+    constraint: &InterfaceTypeParamConstraint,
+    types: &mut TypeTable,
+    interner: &mut Interner,
+    resolver: Option<&Resolver>,
+) -> FileInterfaceResult<TypeParamConstraint> {
+    match constraint {
+        InterfaceTypeParamConstraint::Any => Ok(TypeParamConstraint::Any),
+        InterfaceTypeParamConstraint::OneOf(options) => options
+            .iter()
+            .map(|option| import_interface_type_inner(option, types, interner, resolver))
+            .collect::<FileInterfaceResult<Vec<_>>>()
+            .map(TypeParamConstraint::OneOf),
+        InterfaceTypeParamConstraint::Float => Ok(TypeParamConstraint::Float),
+        InterfaceTypeParamConstraint::Signed => Ok(TypeParamConstraint::Signed),
+        InterfaceTypeParamConstraint::Unsigned => Ok(TypeParamConstraint::Unsigned),
+        InterfaceTypeParamConstraint::Bits => Ok(TypeParamConstraint::Bits),
+        InterfaceTypeParamConstraint::Word => Ok(TypeParamConstraint::Word),
+        InterfaceTypeParamConstraint::Page => Ok(TypeParamConstraint::Page),
+        InterfaceTypeParamConstraint::Decimal => Ok(TypeParamConstraint::Decimal),
+    }
+}
+
+/// Snapshot representable constraints without weakening unsupported contract bounds to `Any`.
+fn snapshot_type_param_constraint(
+    constraint: &TypeParamConstraint,
+    types: &TypeTable,
+    interner: &Interner,
+    resolver: Option<&Resolver>,
+    module_identity: Option<&InterfaceLibraryIdentity>,
+) -> FileInterfaceResult<InterfaceTypeParamConstraint> {
+    match constraint {
+        TypeParamConstraint::Any => Ok(InterfaceTypeParamConstraint::Any),
+        TypeParamConstraint::OneOf(options) => options
+            .iter()
+            .map(|option| {
+                snapshot_interface_type_inner(*option, types, interner, resolver, module_identity)
+            })
+            .collect::<FileInterfaceResult<Vec<_>>>()
+            .map(InterfaceTypeParamConstraint::OneOf),
+        TypeParamConstraint::Float => Ok(InterfaceTypeParamConstraint::Float),
+        TypeParamConstraint::Signed => Ok(InterfaceTypeParamConstraint::Signed),
+        TypeParamConstraint::Unsigned => Ok(InterfaceTypeParamConstraint::Unsigned),
+        TypeParamConstraint::Bits => Ok(InterfaceTypeParamConstraint::Bits),
+        TypeParamConstraint::Word => Ok(InterfaceTypeParamConstraint::Word),
+        TypeParamConstraint::Page => Ok(InterfaceTypeParamConstraint::Page),
+        TypeParamConstraint::Decimal => Ok(InterfaceTypeParamConstraint::Decimal),
+        // Without a portable contract-bound shape, rejection is safer than an unbounded export.
+        TypeParamConstraint::Implements(_) => Err(FileInterfaceError::NominalTypeUnsupported {
+            kind: InterfaceNominalKind::Interface,
+        }),
+    }
+}
 
 /// Copy an index tree, admitting only runtime origins expressed in formal-parameter coordinates.
 ///

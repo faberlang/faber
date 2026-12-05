@@ -102,7 +102,7 @@ kernel gemv_part<size N, size P, size K>(tensor<f32, [K]> gpx, tensor<f32, [N, K
         mut f32 acc ← 0.0
         mut i32 k ← p
         let i32 kn ← K
-        for exclusive kn while k ≺ kn {
+        for exclusive kn until k ≽ kn {
             acc ← acc + gpw[[i, k]] * gpx[[k]]
             k ← k + P
         }

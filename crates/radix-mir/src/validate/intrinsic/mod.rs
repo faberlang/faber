@@ -484,55 +484,12 @@ impl Validator<'_, '_> {
         call: &MirRuntimeCall,
         span: Span,
     ) {
-        // Shader integer dots have a KIR lowering; all other deferred vector methods
-        // must not reach executable MIR. Check arity and operand references in either case.
+        // A deferred vector method must not reach executable MIR. Check the arity and
+        // result category before reporting the survivor, so malformed calls retain useful
+        // diagnostics too. Validation rejects the survivor rather than expanding it.
         self.require_arg_count(call.args.len(), op.arity(), span, "vector op runtime call");
-        let operand_types: Vec<_> = call
-            .args
-            .iter()
-            .map(|arg| self.validate_operand(scope, arg, span))
-            .collect();
-        if let MirVectorOp::IntDot { a_signed, b_signed } = op
-            && scope.function.shader_stage.is_some()
-        {
-            for (ty, signed) in operand_types.iter().zip([a_signed, b_signed]) {
-                if let Some(ty) = ty {
-                    let types = &self.context.types;
-                    let mut kind = types.get(ty.semantic_id());
-                    while let Type::Alias(_, inner) = kind {
-                        kind = types.get(*inner);
-                    }
-                    let valid = if let Type::Vector(element, width) = kind {
-                        let mut element = types.get(*element);
-                        while let Type::Alias(_, inner) = element {
-                            element = types.get(*inner);
-                        }
-                        let expected = if *signed {
-                            NumericWidth::I8
-                        } else {
-                            NumericWidth::U8
-                        };
-                        crate::vector_width::literal_vector_width(*width, types) == Some(4)
-                            && matches!(element, Type::SizedNumeric(Primitive::Int, actual) if *actual == expected)
-                    } else {
-                        false
-                    };
-                    if !valid {
-                        self.error(span, "dot4 operand is not a four-lane byte vector of the expected signedness");
-                    }
-                }
-            }
-            let mut result = self.type_kind(call.return_ty);
-            while let Type::Alias(_, inner) = result {
-                result = self.context.types.get(*inner);
-            }
-            if !matches!(
-                result,
-                Type::SizedNumeric(Primitive::Int, NumericWidth::I32)
-            ) {
-                self.error(span, "dot4 result is not i32");
-            }
-            return;
+        for arg in &call.args {
+            self.validate_operand(scope, arg, span);
         }
         if op.returns_vector() && !matches!(self.type_kind(call.return_ty), Type::Vector(..)) {
             self.error(span, "vector op runtime call does not return a vector");
@@ -554,16 +511,16 @@ impl Validator<'_, '_> {
         // Static, well-typed views have a KIR materialization path. Dynamic views still
         // retain the staging refusal, and malformed calls must not bypass their diagnostics.
         self.require_arg_count(call.args.len(), 1, span, "tensor permute runtime call");
-        let mut source = None;
+        let mut source_ty = None;
         for (index, arg) in call.args.iter().enumerate() {
             let ty = self.validate_operand(scope, arg, span);
             if index == 0 {
-                source = ty.map(|ty| self.permute_source(scope, arg, ty));
+                source_ty = ty;
             }
         }
-        let conforms = source.is_some_and(|(source_ty, leading_index)| {
-            self.validate_tensor_permute_contract(payload, source_ty, leading_index, call, span)
-        });
+        let conforms = source_ty
+            .map(|source_ty| self.validate_tensor_permute_contract(payload, source_ty, call, span))
+            .unwrap_or(false);
         if conforms && call.args.len() == 1 {
             return;
         }
@@ -574,37 +531,6 @@ impl Validator<'_, '_> {
         ));
     }
 
-    /// In a permutation receiver only, a single literal index into a tensor
-    /// projects its leading axis. Other indexed reads keep their scalar typing.
-    fn permute_source(
-        &self,
-        scope: &FunctionScope<'_, '_>,
-        operand: &crate::MirOperand,
-        ty: MirType,
-    ) -> (MirType, Option<u64>) {
-        use crate::{MirConstant, MirOperand, MirPlaceBase};
-        if let MirOperand::Place(place) = operand
-            && let [projection] = place.projections.as_slice()
-            && let Some(index) = projection.index_operand()
-        {
-            let base_ty = match place.base {
-                MirPlaceBase::Local(local) => scope.locals.get(&local),
-                MirPlaceBase::Temp(temp) => scope.temps.get(&temp),
-            };
-            let index = match index {
-                MirOperand::Constant(MirConstant::Int(index)) => u64::try_from(*index).ok(),
-                MirOperand::Constant(MirConstant::UInt(index)) => Some(*index),
-                _ => None,
-            };
-            if let (Some(&base_ty), Some(index)) = (base_ty, index)
-                && matches!(self.type_kind(base_ty), Type::Tensor(..))
-            {
-                return (base_ty, Some(index));
-            }
-        }
-        (ty, None)
-    }
-
     /// Check the permute receiver/result contract: both tensors, equal element types, and,
     /// when both shapes are literal, result dims equal to the mapped receiver dims. Returns
     /// whether the contract holds with static dims; a dynamic or non-tensor shape reports
@@ -613,7 +539,6 @@ impl Validator<'_, '_> {
         &mut self,
         payload: &MirTensorPermute,
         source_ty: MirType,
-        leading_index: Option<u64>,
         call: &MirRuntimeCall,
         span: Span,
     ) -> bool {
@@ -645,23 +570,6 @@ impl Validator<'_, '_> {
             // A dynamic shape carries no comparable extents; the survivor refusal owns it.
             return false;
         }
-        let source_dims = if let Some(index) = leading_index {
-            match source_dims.as_slice() {
-                [crate::tensor_type::Dim::Literal(extent), trailing @ ..] if index < *extent => {
-                    trailing
-                }
-                _ => {
-                    self.errors.push(MirValidationError::with_issue(
-                        span,
-                        TENSOR_PERMUTE_MISMATCH,
-                        "a permute with an invalid leading index",
-                    ));
-                    return false;
-                }
-            }
-        } else {
-            &source_dims
-        };
         let axes = payload.as_slice();
         let dims_match = source_dims.len() == axes.len()
             && result_dims.len() == axes.len()

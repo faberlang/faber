@@ -68,8 +68,8 @@ pub(super) fn with_lowered_case_mode_and_interner<R>(
     } else {
         radix_mir_clif::capability::classify_with_interner(
             lowered.validated.program(),
-            &lowered.validated.validation().types,
-            &lowered.interner,
+            &analysis.types,
+            &parsed.interner,
         )
     };
     assert!(
@@ -234,27 +234,6 @@ fn effectful_loop_bounds_prints_its_declared_stdout() {
     assert_eq!(format!("{}\n", printed.join("\n")), oracle);
 }
 
-/// Unequal dynamic aligned lengths trap at entry: every head's bound and step
-/// expressions print once in source order, then the walk aborts with the
-/// equal-length message before any body member runs. The case's corpus oracle
-/// pins the stdout; exit 70 is the after-merge clif-jit receipt.
-#[test]
-fn dynamic_aligned_length_mismatch_traps_after_entry_effects() {
-    let source =
-        include_str!("../../../../corpus/reference/concept/range-head-sugar-en/invalid-dynamic-aligned-length.fab");
-    let (body, oracle) = source
-        .split_once("+++ faber\n")
-        .and_then(|(_, rest)| rest.split_once("\n+++ text stdout\n"))
-        .expect("case declares its Faber source and stdout");
-    let mut host = radix_mir_interpreter::BufferHost::default();
-    let outcome = with_lowered_case(body, "en", |validated| {
-        catch_unwind(AssertUnwindSafe(|| radix_mir_interpreter::run_entry(validated, &mut host)))
-    });
-    assert!(outcome.is_err(), "unequal dynamic aligned lengths must abort the walk");
-    assert_eq!(format!("{}\n", host.stdout_lines.join("\n")), oracle);
-    assert_eq!(host.last_abort.as_deref(), Some("iteration sources must have equal length"));
-}
-
 /// The invalid-step reduction concept case evaluates its entry expressions in
 /// source order (`bound`, then `step`) and aborts with the range-step trap
 /// before any reduction body member runs: the body's division would trap on
@@ -378,14 +357,57 @@ fn range_head_sugar_lockstep_control_flow_reaches_clif_capability() {
 }
 
 #[test]
-fn range_lockstep_uses_guarded_cursors_for_overflowing_indexed_offsets() {
+fn range_lockstep_refuses_overflowing_indexed_offsets() {
     for head in [
         "range -9223372036854775807 … 9223372036854775807 step 9223372036854775807 with -9223372036854775807 … 9223372036854775807 step 9223372036854775807",
         "range 9223372036854775807 … -9223372036854775807 step 9223372036854775807 with 9223372036854775807 … -9223372036854775807 step 9223372036854775807",
         "range -10 … 10 step 10 with -9223372036854775807 … 9223372036854775807 step 9223372036854775807",
     ] {
         let source = format!("main {{ for {head} let a with b {{ print a, b }} }}");
-        lower_case(&source, "en");
+        let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).unwrap();
+        let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(&source, &pack));
+        assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+        let mut config = PassConfig::for_target(Target::MirClif);
+        config.locale_pack = Some(pack);
+        let analysis = radix_semantic::analyze(parsed.program.as_ref().unwrap(), &config, &mut parsed.interner);
+        assert!(analysis.success(), "{:?}", analysis.diagnostics);
+        let libraries = LibraryRegistry::default();
+        let function_facts = FunctionFactTable::default();
+        let resolved_uses = ResolvedUseIndex::default();
+        let qualified_identities = QualifiedIdentityTable::default();
+        let provenance = FunctionProvenanceTable::default();
+        let display_tokens = DisplayTokens::latin();
+        let view = AnalyzedModuleApplicationView {
+            stamp: radix_semantic::analyzed_application::AnalysisStamp::from_persisted(1),
+            hir: analysis.hir.as_ref().unwrap(),
+            types: &analysis.types,
+            shape_obligations: &analysis.shape_obligations,
+            kernel_requirements: &analysis.kernel_requirements,
+            kernel_eligibility: &analysis.kernel_eligibility,
+            tensor_edge_policies: &analysis.tensor_edge_policies,
+            resolver: &analysis.resolver,
+            annotation_contracts: &analysis.annotation_contracts,
+            libraries: &libraries,
+            function_facts: &function_facts,
+            resolved_uses: &resolved_uses,
+            qualified_identities: &qualified_identities,
+            package_import_identities: None,
+            provenance: &provenance,
+            radix_lanes: &analysis.radix_lanes,
+            gpu_builtins: &analysis.gpu_builtins,
+            cli_program: None,
+            display_tokens: &display_tokens,
+            interner: &parsed.interner,
+        };
+        let errors = match lower_analyzed_unit(view, MirLoweringOptions::default()) {
+            Ok(_) => panic!("overflowing offset must be refused"),
+            Err(errors) => errors,
+        };
+        assert!(
+            errors.iter().any(|error| error.issue
+                == "unsupported_mir_lowering_iteration_lockstep_range_member_before_mir_lowering_not_yet"),
+            "{errors:?}"
+        );
     }
     lower_case(
         "main { for range -10 … 10 step 10 with 10 … -10 step 10 let a with b { print a, b } }",
@@ -538,18 +560,44 @@ incipit {
 /// dec1 (ruling 22): a `d64` compares on its true value against a written constant of
 /// either numeric family and against a float/integer variable. The written constant joins
 /// the decimal at its scale-8 carrier; integer and decimal literals share that carrier.
-///
-/// The run-this-program oracle lives in the behavior case's `+++ text stdout` section; this
-/// test shares its source and pins the MIR carriers and conversions that make it exact.
 #[test]
 fn decimal_comparison_keeps_exact_value_for_float_and_integer_peers() {
-    let case = include_str!("../../../../corpus/behavior/decimal-comparison/exact-numeric-peers/main.fab");
-    let source = case
-        .split_once("+++ faber\n")
-        .and_then(|(_, body)| body.split_once("\n+++ "))
-        .map(|(body, _)| body)
-        .expect("behavior case has a Faber source section");
-    let dump = with_lowered_case(source, "la", |validated| dump_program(validated.program()));
+    let source = r"
+incipit {
+    varia d64 a ← 4.2
+    varia fractus f ← 4.2
+    varia numerus n ← 4
+    nota a ≅ 4.2
+    nota a ≅ f
+    nota a ≺ f
+    nota a ≅ 4
+    varia d64 b ← 1.0
+    nota b ≅ 1
+    nota 1 ≅ b
+    varia numerus m ← 1
+    nota b ≅ m
+    nota m ≅ b
+    nota b ≅ n
+    nota n ≻ b
+    si a ≅ 4.2 { nota 1 }
+}
+";
+    let (printed, dump) = with_lowered_case(source, "la", |validated| {
+        let dump = dump_program(validated.program());
+        let mut host = radix_mir_interpreter::BufferHost::default();
+        radix_mir_interpreter::run_entry(validated, &mut host)
+            .unwrap_or_else(|errors| panic!("the decimal comparison case failed: {errors:?}"));
+        (host.stdout_lines, dump)
+    });
+    // 4.2 ≅ 4.2 at the carrier, 4.2 < the nearest f64, 1.0 ≅ 1 in both operand orders,
+    // 1.0 ≅ an equal-valued integer variable in both operand orders, 1.0 ≠ 4 as a value,
+    // and the `si` sees the same exact equality.
+    assert_eq!(
+        printed,
+        [
+            "verum", "falsum", "verum", "falsum", "verum", "verum", "verum", "verum", "falsum", "verum", "1"
+        ]
+    );
     // The written 4.2 beside `d64` is already the scale-8 carrier 420000000: the variable's
     // store and both comparisons (the `≅ 4.2` and the `si`) read that one exact value.
     assert_eq!(dump.matches("const int 420000000").count(), 3, "{dump}");
@@ -559,27 +607,6 @@ fn decimal_comparison_keeps_exact_value_for_float_and_integer_peers() {
     assert!(dump.contains("== _1"), "float variable compared directly: {dump}");
     assert!(dump.contains("< _1"), "float variable ordered directly: {dump}");
     assert!(dump.contains("== _2"), "integer variable compared directly: {dump}");
-}
-
-/// The behavior case's declared stdout oracle is a runtime receipt as well: the shared
-/// source runs on the MIR interpreter and must match the eleven `+++ text stdout` lines
-/// byte for byte, so an oracle edit cannot silently retarget the row. Corpus CI runs the
-/// behavior suite on clif-jit only; this Rust receipt is what exercises the interpreter
-/// route for the case.
-#[test]
-fn decimal_comparison_behavior_case_prints_its_declared_stdout() {
-    let case = include_str!("../../../../corpus/behavior/decimal-comparison/exact-numeric-peers/main.fab");
-    let (body, oracle) = case
-        .split_once("+++ faber\n")
-        .and_then(|(_, rest)| rest.split_once("\n+++ text stdout\n"))
-        .expect("decimal comparison case declares its Faber source and stdout");
-    let printed = with_lowered_case(body, "la", |validated| {
-        let mut host = radix_mir_interpreter::BufferHost::default();
-        radix_mir_interpreter::run_entry(validated, &mut host)
-            .unwrap_or_else(|errors| panic!("decimal comparison case failed: {errors:?}"));
-        host.stdout_lines
-    });
-    assert_eq!(format!("{}\n", printed.join("\n")), oracle);
 }
 
 #[test]
@@ -1399,214 +1426,5 @@ fn early_exit_range_cases_print_their_declared_stdout() {
             host.stdout_lines
         });
         assert_eq!(format!("{}\n", printed.join("\n")), oracle);
-    }
-}
-
-#[test]
-fn proven_length_reference_lowers_through_pipeline() {
-    let source = include_str!("../../../../corpus/reference/keyword/itera/lockstep-proven-length.fab");
-    let body = source
-        .split_once("+++ faber\n")
-        .unwrap()
-        .1
-        .split_once("\n+++ ")
-        .unwrap()
-        .0;
-    with_lowered_case_mode_and_interner(body, "en", false, true, |validated, interner| {
-        let object = radix_mir_clif::emit_object(validated, interner).expect("CLIF object emission");
-        assert!(!object.bytes.is_empty());
-    });
-}
-
-#[test]
-fn narrow_list_window_with_break_lowers_through_pipeline() {
-    let source = include_str!("../../../../corpus/behavior/lockstep/narrow-list-windows/main.fab");
-    let body = source
-        .split_once("+++ faber\n")
-        .unwrap()
-        .1
-        .split_once("\n+++ ")
-        .unwrap()
-        .0;
-    with_lowered_case_mode_and_interner(body, "en", false, true, |validated, interner| {
-        let object = radix_mir_clif::emit_object(validated, interner).expect("CLIF object emission");
-        assert!(!object.bytes.is_empty());
-    });
-}
-
-#[test]
-fn constant_lockstep_entries_preserve_arithmetic_evaluation() {
-    for case in [
-        include_str!("../../../../corpus/behavior/lockstep/range-static-intermediate-overflow/main.fab"),
-        include_str!("../../../../corpus/behavior/lockstep/range-static-intermediate-start-overflow/main.fab"),
-        include_str!("../../../../corpus/behavior/lockstep/range-static-intermediate-step-overflow/main.fab"),
-    ] {
-        let source = case
-            .split_once("+++ faber\n")
-            .unwrap()
-            .1
-            .split("\n+++ ")
-            .next()
-            .unwrap();
-        with_lowered_case_allow_empty(source, "en", |validated| {
-            let dump = dump_program(validated.program());
-            assert!(dump.contains("const int 9223372036854775807 + const int 1"), "{dump}");
-            assert!(dump.contains(" - const int 9223372036854775807"), "{dump}");
-            assert!(
-                dump.contains(" = %0: ty#1"),
-                "intermediate must be stored before subtraction: {dump}"
-            );
-        });
-    }
-}
-
-#[test]
-fn range_lockstep_length_regressions_lower_to_clif() {
-    for case in [
-        include_str!("../../../../corpus/reference/concept/range-head-sugar-en/dynamic-empty-lockstep.fab"),
-        include_str!("../../../../corpus/behavior/lockstep/explicit-dynamic-equal/main.fab"),
-        include_str!("../../../../corpus/behavior/lockstep/explicit-dynamic-mismatch/main.fab"),
-        include_str!("../../../../corpus/behavior/lockstep/explicit-dynamic-step/main.fab"),
-        include_str!("../../../../corpus/behavior/lockstep/explicit-dynamic-first-step/main.fab"),
-        include_str!("../../../../corpus/behavior/lockstep/explicit-dynamic-full-width/main.fab"),
-        include_str!("../../../../corpus/behavior/lockstep/explicit-dynamic-full-width-mismatch/main.fab"),
-        include_str!("../../../../corpus/behavior/lockstep/range-length-mismatch-before-break/main.fab"),
-        include_str!("../../../../corpus/behavior/lockstep/range-negative-endpoint-equal/main.fab"),
-        include_str!("../../../../corpus/behavior/lockstep/range-negative-endpoint-mismatch/main.fab"),
-        include_str!("../../../../corpus/behavior/lockstep/range-length-full-width-mismatch/main.fab"),
-        include_str!("../../../../corpus/behavior/lockstep/range-step-before-length-mismatch/main.fab"),
-        include_str!("../../../../corpus/behavior/lockstep/range-step-third-axis-before-mismatch/main.fab"),
-        include_str!("../../../../corpus/behavior/lockstep/range-static-intermediate-overflow/main.fab"),
-        include_str!("../../../../corpus/behavior/lockstep/range-static-intermediate-start-overflow/main.fab"),
-        include_str!("../../../../corpus/behavior/lockstep/range-static-intermediate-step-overflow/main.fab"),
-        include_str!("../../../../corpus/behavior/lockstep/range-static-expression-fits/main.fab"),
-        include_str!("../../../../corpus/behavior/lockstep/dynamic-range-wide-bound-narrows/main.fab"),
-        include_str!("../../../../corpus/behavior/lockstep/dynamic-range-wide-bound-mismatch/main.fab"),
-        include_str!("../../../../corpus/behavior/lockstep/entry-scope-empty-mismatch/main.fab"),
-        include_str!("../../../../corpus/behavior/lockstep/range-static-step-before-wide-endpoint/main.fab"),
-        include_str!("../../../../corpus/behavior/lockstep/range-static-step-before-wide-start/main.fab"),
-        include_str!("../../../../corpus/behavior/lockstep/range-static-wide-start-before-step/main.fab"),
-        include_str!("../../../../corpus/behavior/lockstep/range-static-wide-stride-before-step/main.fab"),
-        include_str!("../../../../corpus/behavior/lockstep/range-static-wide-endpoint-before-step/main.fab"),
-        include_str!("../../../../corpus/behavior/lockstep/range-static-wide-explicit-endpoint/main.fab"),
-        include_str!("../../../../corpus/behavior/lockstep/range-length-equal-full-width/main.fab"),
-        include_str!("../../../../corpus/behavior/lockstep/range-length-static-full-width-equal/main.fab"),
-        include_str!("../../../../corpus/behavior/lockstep/range-length-inclusive-zero-mismatch/main.fab"),
-        include_str!("../../../../corpus/behavior/lockstep/range-first-step-before-later-bound/main.fab"),
-    ] {
-        let source = case
-            .split_once("+++ faber\n")
-            .unwrap()
-            .1
-            .split("\n+++ ")
-            .next()
-            .unwrap();
-        with_lowered_case_mode_and_interner(source, "en", false, true, |validated, interner| {
-            let object = radix_mir_clif::emit_object(validated, interner).expect("CLIF object emission");
-            assert!(!object.bytes.is_empty());
-        });
-    }
-}
-
-#[test]
-fn lockstep_entry_scope_examples_lower_to_clif() {
-    for (locale, case) in [
-        (
-            "en",
-            include_str!("../../../../corpus/reference/concept/range-head-sugar-en/lockstep-entry-scope.fab"),
-        ),
-        (
-            "la",
-            include_str!("../../../../corpus/reference/concept/range-head-sugar-la/lockstep-entry-scope.fab"),
-        ),
-    ] {
-        let source = case
-            .split_once("+++ faber\n")
-            .unwrap()
-            .1
-            .split("\n+++ ")
-            .next()
-            .unwrap();
-        with_lowered_case_mode_and_interner(source, locale, false, true, |validated, interner| {
-            let object = radix_mir_clif::emit_object(validated, interner).expect("CLIF object emission");
-            assert!(!object.bytes.is_empty());
-        });
-    }
-}
-
-#[test]
-fn empty_implied_range_mismatch_is_rejected_through_pipeline() {
-    for case in [
-        include_str!("../../../../corpus/reference/concept/range-head-sugar-en/invalid-lockstep-empty-mismatch.fab"),
-        include_str!(
-            "../../../../corpus/reference/concept/range-head-sugar-en/invalid-lockstep-full-width-mismatch.fab"
-        ),
-    ] {
-        let source = case.split_once("+++ faber\n").unwrap().1;
-        let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).unwrap();
-        let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
-        assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
-        let mut config = PassConfig::for_target(Target::MirClif);
-        config.locale_pack = Some(pack);
-        let analysis = radix_semantic::analyze(parsed.program.as_ref().unwrap(), &config, &mut parsed.interner);
-        assert!(
-            analysis
-                .diagnostics
-                .iter()
-                .any(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ForLoopLockstepLengthMismatch)),
-            "{:?}",
-            analysis.diagnostics
-        );
-    }
-}
-
-#[test]
-fn carried_range_lockstep_reference_cases_lower_through_pipeline() {
-    for (case, locale) in [
-        (
-            include_str!(
-                "../../../../corpus/reference/concept/reducta-carry-range-lockstep-en/reducta-carry-range-lockstep-en.fab"
-            ),
-            "en",
-        ),
-        (
-            include_str!(
-                "../../../../corpus/reference/concept/reducta-carry-range-lockstep-la/reducta-carry-range-lockstep-la.fab"
-            ),
-            "la",
-        ),
-    ] {
-        let body = case
-            .split_once("+++ faber\n")
-            .expect("Faber source section")
-            .1;
-        lower_case(body, locale);
-    }
-}
-
-#[test]
-fn nullable_carry_reference_cases_lower_to_clif() {
-    for (case, locale) in [
-        (
-            include_str!(
-                "../../../../corpus/reference/concept/reducta-carry-nullable-en/reducta-carry-nullable-en.fab"
-            ),
-            "en",
-        ),
-        (
-            include_str!(
-                "../../../../corpus/reference/concept/reducta-carry-nullable-la/reducta-carry-nullable-la.fab"
-            ),
-            "la",
-        ),
-    ] {
-        let source = case
-            .split_once("+++ faber\n")
-            .unwrap()
-            .1
-            .split("\n+++ ")
-            .next()
-            .unwrap();
-        with_lowered_case_allow_empty(source, locale, |_| ());
     }
 }

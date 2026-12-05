@@ -22,27 +22,15 @@ use crate::{exact_trap, inf};
 fn box_open_element(arena: *const Arena, tag: i32, bits: i64) -> (i32, i64) {
     let payload = match tag {
         TAG_OPT => return (tag, bits),
-        TAG_WIDE_INT => {
-            // Open-data integers use the same canonical representation whether boxed
-            // individually or as list elements. Copy before the source list can change.
-            let value = unsafe { crate::wide_limbs::to_magnus(bits as *const u8) };
-            let inf = inf::make(arena, value);
-            return box_open_element(arena, TAG_INF, inf as i64);
-        }
-        TAG_WIDE_BITS => {
+        TAG_WIDE_INT | TAG_WIDE_BITS => {
             return (
                 TAG_OPT,
                 unsafe { alloc_present_wide(arena, tag, bits as *const u8, 0) } as i64,
             );
         }
         // An instant carrier boxes as its own tag, the same present `ins_box` builds.
-        // Open data erases the storage width of floating point values, just as
-        // scalar conversion does. The payload is already an f64 carrier.
-        TAG_FLOAT32 => (TAG_FLOAT, bits),
-        // Open-data integers that fit the signed carrier use the ordinary tag.
-        TAG_U64 if bits >= 0 => (TAG_INT, bits),
-        TAG_INT | TAG_U64 | TAG_FLOAT | TAG_BOOL | TAG_TEXT | TAG_CHAR | TAG_INS | TAG_STRUCT
-        | TAG_TENSOR_VALUE | TAG_COMPLEX => (tag, bits),
+        TAG_INT | TAG_U64 | TAG_FLOAT | TAG_FLOAT32 | TAG_BOOL | TAG_TEXT | TAG_CHAR | TAG_INS
+        | TAG_STRUCT | TAG_TENSOR_VALUE | TAG_COMPLEX => (tag, bits),
         TAG_INF => match unsafe { inf::as_i64(bits as *const u8) } {
             Some(integer) => (TAG_INT, integer),
             None => (TAG_INF, bits),
@@ -63,30 +51,13 @@ fn box_open_element(arena: *const Arena, tag: i32, bits: i64) -> (i32, i64) {
         }
         TAG_MAP | TAG_LEDGER => {
             let map = unsafe { &*(bits as *const Map) };
-            // Map projection expects raw value tags. Recursively snapshot collection
-            // payloads while keeping those tags, including boxed elements inside lists.
-            // A narrow float value cell retags to the open-data float tag: open data
-            // erases the storage width, exactly as boxed list elements do, and the
-            // payload is already an f64 carrier. Keys keep their own tags.
-            let entries: Vec<_> = map
-                .entries
-                .iter()
-                .map(|&(kt, kb, vt, vb)| {
-                    let (vt, vb) = if matches!(vt, TAG_LIST | TAG_MAP) {
-                        let (_, boxed) = box_open_element(arena, vt, vb);
-                        let present = unsafe { &*(boxed as *const Present) };
-                        (present.tag, present.bits)
-                    } else if vt == TAG_FLOAT32 {
-                        (TAG_FLOAT, vb)
-                    } else {
-                        (vt, vb)
-                    };
-                    (kt, kb, vt, vb)
-                })
-                .collect();
+            // Match the runner's `Value::Map`: entries carry their values
+            // directly, not as an optional/open-data box. Map projection
+            // reads these raw tags for both dynamically boxed and host-reply
+            // maps; boxing only this producer made nested values unreadable.
             (
                 tag,
-                map_new_from_entries(arena, map.set, map.ledger, &entries) as i64,
+                map_new_from_entries(arena, map.set, map.ledger, map.entries.as_slice()) as i64,
             )
         }
         _ => exact_trap(trap_text::OPEN_DATA_UNAVAILABLE),

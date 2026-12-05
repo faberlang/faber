@@ -4,14 +4,14 @@ term = "reducta"
 kind = "reject"
 grammar = ["reducta_expr", "reducta_body"]
 category = "reduction"
-summary = "The COBOL native lockstep walk refuses a binder conversion rather than dropping it."
+summary = "A range-led lockstep reduction keeps its native walk, which binds the raw member and cannot convert a lockstep binder."
 syntax = "reducta via summa ante 16 cum ante 16 sit j cum k ↦ f32 ∴ k"
 related = ["reducta", "cum", "conversio"]
 locale = "la"
 diagnostics = ["E0734"]
 
 [build]
-target = "cobol"
+target = "c"
 
 [case.expect]
 check_only = true

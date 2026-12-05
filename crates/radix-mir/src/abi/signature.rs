@@ -2105,15 +2105,6 @@ impl MirKernelSignature {
                 interner,
                 allow_host_owned_tensor_entry,
             )?
-        } else if crate::device_copy_into::pointwise_class_copy(function).is_some() {
-            Self::class_flattened_kernel(
-                function,
-                &function.params,
-                &[],
-                validation,
-                interner,
-                allow_host_owned_tensor_entry,
-            )?
         } else if !function.params.is_empty() && result_tuple_count(function, validation).is_some()
         {
             Self::multi_output_return_kernel(
@@ -2685,7 +2676,7 @@ impl MirKernelSignature {
             .iter()
             .any(|param| crate::class_param::struct_def_of_type(param.ty, validation).is_some());
         if is_lane_form(function) && has_class_param {
-            return Self::class_flattened_kernel(
+            return Self::class_flattened_lane_kernel(
                 function,
                 declared,
                 &params[builtin_start..],
@@ -2805,13 +2796,13 @@ impl MirKernelSignature {
         }
     }
 
-    /// Build a lane-form or pointwise kernel ABI with flattened nominal class parameters.
+    /// Build a lane-form kernel ABI with one or more nominal `class` (`Type::Struct`) parameters.
     ///
     /// Live `tensor` fields become individual `StorageBuffer` resources (`Read` for `let` fields
     /// or non-`MutRef` params; `ReadWrite` for `mut` fields under a `MutRef` param), live
     /// scalar/vector fields pack into one `GenusParam` uniform resource per class parameter, and
     /// unreferenced fields are omitted completely.
-    fn class_flattened_kernel(
+    fn class_flattened_lane_kernel(
         function: &MirFunction,
         declared: &[MirParam],
         builtin_params: &[MirParam],

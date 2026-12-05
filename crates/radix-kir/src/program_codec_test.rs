@@ -5,7 +5,7 @@ use crate::{Expr, KernelTier, Launch, Param, ScalarType, Size};
 // Construct syntactically valid wire documents without the encoder's validation.
 fn document(program: Program, target: &Target) -> String {
     let wire = Wire {
-        schema: SCHEMA_VERSION,
+        schema: SCHEMA,
         target: encode_target(target).unwrap(),
         program,
     };
@@ -33,7 +33,7 @@ fn program_codec_decode_rejects_invalid_stages_and_assumptions() {
     let valid = builder.build();
     assert!(decode_program(&document(valid.clone(), &target)).is_ok());
     let wire = Wire {
-        schema: SCHEMA_VERSION,
+        schema: SCHEMA,
         target: encode_target(&target).unwrap(),
         program: valid.clone(),
     };

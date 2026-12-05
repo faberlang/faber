@@ -47,7 +47,6 @@
 //! declarations; `expr` and `stmt` own executable text. All emitter state is in memory and fresh
 //! for each emission pass.
 
-mod borrow;
 mod cli;
 mod closure;
 mod conversio;
@@ -108,11 +107,7 @@ mod bits_test;
 #[cfg(test)]
 mod borrow_alias_call_test;
 #[cfg(test)]
-mod bounded_ref_return_test;
-#[cfg(test)]
 mod bytes_test;
-#[cfg(test)]
-mod capability_gap_test;
 #[cfg(test)]
 mod class_const_test;
 #[cfg(test)]
@@ -158,8 +153,6 @@ mod numeric_test;
 #[cfg(test)]
 mod optional_list_test;
 #[cfg(test)]
-mod optional_regression_test;
-#[cfg(test)]
 mod package_test;
 #[cfg(test)]
 mod range_test;
@@ -173,8 +166,6 @@ mod set_membership_test;
 mod sized_test;
 #[cfg(test)]
 mod static_arena_elision_test;
-#[cfg(test)]
-mod strict_c_reference_test;
 #[cfg(test)]
 mod tensor_axis_test;
 #[cfg(test)]
@@ -912,7 +903,6 @@ impl CCodegen<'_> {
             scope: Namer::program_scope(),
             items_scope: Namer::program_scope(),
             locals: FxHashMap::default(),
-            range_bounds: FxHashMap::default(),
             functions: FxHashMap::default(),
             scalar_helpers: FxHashMap::default(),
             generator_functions: hir
@@ -979,10 +969,9 @@ impl CCodegen<'_> {
             thunk_names: FxHashMap::default(),
             mutable_defs: FxHashSet::default(),
             captured_cells,
-            captured_values: radix_hir::capture::CaptureFacts::for_module(hir).captured,
             text_literals: Vec::new(),
             text_literal_index: FxHashMap::default(),
-            modular_mode: crate::expr::ModularMode::Plain,
+            modular_mode: crate::expr::ModularMode::CheckBounds,
             closure_seq: 0,
             channels: Vec::new(),
             channel_types: FxHashMap::default(),
@@ -1044,8 +1033,6 @@ pub(crate) struct Emitter<'a> {
     /// Locals, parameters and module constants, by definition. Definition
     /// ids are unique across the module, so one table serves every function.
     locals: FxHashMap<DefId, Local>,
-    /// Conservative `[lo, hi]` intervals for immutable range and wide inferred binders.
-    range_bounds: FxHashMap<DefId, (i128, i128)>,
     /// All accepted same-module signatures, collected before constants and bodies are emitted.
     functions: FxHashMap<DefId, Function>,
     /// Verified scalar helper kernels, with whether each has a failure channel.
@@ -1090,7 +1077,7 @@ pub(crate) struct Emitter<'a> {
     /// `true` while emitting the body of a settled-static closure so `faber_a` is never used.
     in_static_closure: bool,
     /// The genera the program declares.
-    genera: FxHashMap<DefId, crate::genus::Class>,
+    genera: FxHashMap<DefId, crate::genus::Genus>,
     /// The genera whose list families are required by a concrete list type.
     genus_list_elements: FxHashSet<DefId>,
     /// Synthesized callbacks for independently evaluated grid-reduction terms.
@@ -1180,8 +1167,6 @@ pub(crate) struct Emitter<'a> {
     /// `mut` locals some closure captures, collected before any body is emitted. Their C
     /// declaration is an arena-allocated pointer cell and they join `ref_params`.
     captured_cells: FxHashSet<DefId>,
-    /// All closure-captured definitions, including immutable values.
-    captured_values: FxHashSet<DefId>,
     /// Text literals interned as they are met: the escaped C source, the
     /// byte count, and the code-point count of each.
     text_literals: Vec<(String, i64, i64)>,
@@ -1570,8 +1555,7 @@ impl Emitter<'_> {
     /// bookkeeping is not a type-admission check. Text and genus pointers add no requirement.
     pub(crate) fn need_class(&mut self, class: Ty) {
         match class {
-            Ty::WideInt
-            | Ty::Int
+            Ty::Int
             | Ty::Char
             | Ty::Sized(_)
             | Ty::Modular(_)
@@ -1584,8 +1568,8 @@ impl Emitter<'_> {
             Ty::Bool => self.support.need_bool(),
             Ty::Float | Ty::Float32 => self.support.need(crate::helpers::Helper::Float),
             Ty::Decimal => self.support.need(crate::helpers::Helper::Decimal),
-            Ty::BigInt => self.support.need(crate::helpers::Helper::BigInt),
-            Ty::Text | Ty::Class(_) | Ty::None => {}
+            Ty::Inf => self.support.need(crate::helpers::Helper::Magnus),
+            Ty::Text | Ty::Genus(_) | Ty::None => {}
             Ty::Record(id) => {
                 let fields = match self.types.get(radix_types::TypeId(id)) {
                     radix_types::Type::Record(fields) => {
@@ -1599,7 +1583,7 @@ impl Emitter<'_> {
                     }
                 }
             }
-            Ty::Value => self.support.need(crate::helpers::Helper::Dynamic),
+            Ty::Valor => self.support.need(crate::helpers::Helper::Valor),
             Ty::Regex | Ty::Match => self.support.need(crate::helpers::Helper::Regex),
             Ty::List(elem) | Ty::Set(elem) => {
                 self.support.need(crate::helpers::Helper::List(
@@ -1609,14 +1593,14 @@ impl Emitter<'_> {
                 if elem == crate::ty::Elem::Match {
                     self.support.need(crate::helpers::Helper::Regex);
                 }
-                if let Elem::Class(def_id) = elem {
+                if let Elem::Genus(def_id) = elem {
                     self.genus_list_elements.insert(def_id);
                 }
                 if elem == crate::ty::Elem::Bool {
                     self.support.need_bool();
                 }
-                if elem == crate::ty::Elem::BigInt {
-                    self.support.need(crate::helpers::Helper::BigInt);
+                if elem == crate::ty::Elem::Inf {
+                    self.support.need(crate::helpers::Helper::Magnus);
                 }
                 // A tensor list's cell is that family's handle struct, so the
                 // family declaration must precede the list family.
@@ -1753,6 +1737,3 @@ pub(crate) fn mentions_name(text: &str, name: &str) -> bool {
     }
     false
 }
-
-#[cfg(test)]
-mod stdout_regression_test;

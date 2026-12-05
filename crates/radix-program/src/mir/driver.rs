@@ -480,7 +480,7 @@ fn link_package_lowered_functions<R>(
         PackageMirConsumer::Interpreted,
         &library_resolver,
         library_cache,
-        package.carried_links.as_ref(),
+        None,
     )?;
     kernel_import_calls::check_kernel_import_calls(
         &package,
@@ -700,13 +700,12 @@ fn prepare_package_mir<R>(
     let cli_plan = plan_cli_package(&mut package, argumenta, cli_mode)?;
     let library_resolver = package.library_resolver.clone();
     let mut library_cache = library_cache_for_preparation(config, seams, analysis_library_cache);
-    let effective_links = loaded_links.or(package.carried_links.as_ref());
     let mut links = local_namespace_call_targets(
         &package,
         consumer,
         &library_resolver,
         &mut library_cache,
-        effective_links,
+        loaded_links,
     )?;
     kernel_import_calls::check_kernel_import_calls(
         &package,

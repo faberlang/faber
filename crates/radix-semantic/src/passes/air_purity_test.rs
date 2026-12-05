@@ -1375,21 +1375,3 @@ functio loss(fractus a) → fractus {
         .count();
     assert_eq!(non_air_count, 2, "expected both calls rejected: {errors:?}");
 }
-
-#[test]
-fn air_attention_does_not_admit_list_receiver() {
-    let errors = analyze(
-        r#"
-@ radix lane "air"
-functio invalid(lista<fractus> x) → lista<fractus> {
-    redde x.attention<via causal>(x, x, 0.5)
-}
-"#,
-    );
-    assert!(
-        errors
-            .iter()
-            .any(|e| e.diagnostic_id == Some(DiagnosticId::UnknownMethod)),
-        "{errors:?}"
-    );
-}

@@ -6,20 +6,19 @@ kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "si_stmt", "arm", "redde_stmt", "itera_stmt", "array_literal", "comparison", "call_expr", "call_suffix", "argument_list", "argument", "incipit_stmt", "expression", "literal", "nota_stmt"]
 category = "branch"
 canonical = true
-summary = "Compact statement bodies via ergo and valued-return bodies via ∴."
-syntax = "<head> ergo <statement> | <head> ∴ <expression>"
+summary = "Compact consequent after si/dum heads via ergo, with ∴ reserved for closure bodies."
+syntax = "<head> ergo <statement>"
 aliases = ["ergo", "therefore"]
 related = ["si", "redde", "clausura", "ergo"]
 locale = "en"
 
 +++ faber
 # =============================================================================
-# ergo — Compact statement bodies via ergo and valued-return bodies via ∴.
+# ergo — Compact consequent after si/dum heads via ergo, with ∴ reserved for closure bodies.
 # =============================================================================
 #
 # What this teaches:
 #   • Compact consequents — `ergo` follows `si`, `sin`, `secus`, or `dum` heads with a single consequent statement.
-#   • `∴ <expr>` means `ergo redde <expr>` in body slots; bare void returns use `ergo redde`.
 #   • Guard-return pattern — `si <cond> ergo redde <value>` is a concise guard clause.
 #
 # Common mistakes:
@@ -31,7 +30,7 @@ locale = "en"
 # operatores/control — ergo therefore consequent
 #
 # GRAMMAR:
-#   consequentBody :← block | 'ergo' stmt | '∴' expr
+#   consequentStmt :← ('si' | 'sin' | 'secus' | 'dum') expr 'ergo' stmt
 #
 # EXPECTED OUTPUT:
 #   0, 100, 42

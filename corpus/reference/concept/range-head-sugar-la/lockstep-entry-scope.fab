@@ -35,7 +35,7 @@ incipit {
         nota "nested", k, m
     }
 
-    itera ante finis(-1) per gradus(2) cum usque finis(-1) per gradus(1) sit a cum b {
+    itera ante finis(-1) per gradus(2) cum usque finis(0) per gradus(1) sit a cum b {
         nota a, b
     }
 }
@@ -58,5 +58,5 @@ step 2
 nested 2 0
 bound -1
 step 2
-bound -1
+bound 0
 step 1

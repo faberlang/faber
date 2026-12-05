@@ -109,7 +109,7 @@ impl TypeChecker<'_> {
     /// Even a zero-parameter function gets an empty row; existing rows are replaced.
     /// This does not validate the declared types or defaults of axis parameters.
     fn record_axis_params(&mut self, def_id: radix_hir::DefId, func: &HirFunction) {
-        self.callables.axis_params.insert(
+        self.axis_params.insert(
             def_id,
             func.params
                 .iter()
@@ -137,13 +137,7 @@ impl TypeChecker<'_> {
             self.callable_boundary_return(ret, func.err_ty, func.is_async, func.is_generator);
         let mut type_params = HirTypeParam::descriptors(&func.type_params);
         if let Some(interner) = self.interner {
-            for (descriptor, param) in type_params.iter_mut().zip(&func.type_params) {
-                if matches!(
-                    param.domain,
-                    Some(radix_hir::HirTypeParamDomain::Named { .. })
-                ) {
-                    continue;
-                }
+            for descriptor in &mut type_params {
                 if let Some(domain) = &mut descriptor.domain {
                     for member in &mut domain.members {
                         let word = interner.resolve(*member);
@@ -223,7 +217,7 @@ impl TypeChecker<'_> {
         let mut methods = FxHashMap::default();
 
         if self.annotations_contain_json(annotations) {
-            self.nominals.json_structs.insert(def_id);
+            self.json_structs.insert(def_id);
         }
 
         for field in &struct_item.fields {
@@ -252,31 +246,26 @@ impl TypeChecker<'_> {
             let sig = self.function_signature(&method.func);
             self.record_axis_params(method.def_id, &method.func);
             methods.insert(method.func.name, sig);
-            self.callables
-                .method_defs
+            self.method_defs
                 .insert((def_id, method.func.name), method.def_id);
             self.record_method_availability(def_id, method.func.name, &method.annotations);
             if method.receiver != radix_hir::HirReceiver::None {
-                self.callables
-                    .instance_method_defs
-                    .insert((def_id, method.func.name));
+                self.instance_method_defs.insert((def_id, method.func.name));
             }
             let visibility = self.hir_member_visibility(&method.annotations);
             if visibility != radix_syntax::MemberVisibility::Public {
                 method_visibility.insert(method.func.name, visibility);
             }
             if method.func.is_kernel {
-                self.callables.kernel_defs.insert(method.def_id);
-                self.callables
-                    .kernel_methods
-                    .insert((def_id, method.func.name));
+                self.kernel_defs.insert(method.def_id);
+                self.kernel_methods.insert((def_id, method.func.name));
                 if is_inlinable_kernel(&method.func) {
-                    self.callables.inlinable_kernels.insert(method.def_id);
+                    self.inlinable_kernels.insert(method.def_id);
                 }
             }
         }
 
-        self.nominals.type_params_by_def.insert(
+        self.type_params_by_def.insert(
             def_id,
             struct_item
                 .type_params
@@ -284,7 +273,7 @@ impl TypeChecker<'_> {
                 .map(|param| param.name)
                 .collect(),
         );
-        self.nominals.instance_field_counts.insert(
+        self.instance_field_counts.insert(
             def_id,
             struct_item
                 .fields
@@ -294,7 +283,7 @@ impl TypeChecker<'_> {
         );
         // A concrete field walk unrolls in declaration source order, skipping
         // the static type-level constants. Order is for determinism only.
-        self.nominals.struct_field_order.insert(
+        self.struct_field_order.insert(
             def_id,
             struct_item
                 .fields
@@ -304,11 +293,10 @@ impl TypeChecker<'_> {
                 .collect(),
         );
 
-        self.contracts
-            .struct_implements
+        self.struct_implements
             .push((def_id, span, struct_item.implements.clone()));
 
-        self.nominals.structs.insert(
+        self.structs.insert(
             def_id,
             StructInfo {
                 fields,
@@ -358,7 +346,6 @@ impl TypeChecker<'_> {
 
         for (applied, def_id) in applications {
             let optional_fields = self
-                .nominals
                 .structs
                 .get(&def_id)
                 .map(|info| {
@@ -423,9 +410,9 @@ impl TypeChecker<'_> {
             );
         }
 
-        self.contracts.interfaces.insert(def_id, methods);
+        self.interfaces.insert(def_id, methods);
         let mut seen = FxHashSet::default();
-        self.contracts.interface_sizes.insert(
+        self.interface_sizes.insert(
             def_id,
             interface_item
                 .sizes
@@ -436,7 +423,7 @@ impl TypeChecker<'_> {
         );
         // Keep declaration order: contract arity uses this row's length, and
         // argument substitution zips these names with a contract reference's args.
-        self.nominals.type_params_by_def.insert(
+        self.type_params_by_def.insert(
             def_id,
             interface_item
                 .type_params
@@ -512,7 +499,7 @@ impl TypeChecker<'_> {
                 },
             );
         }
-        self.nominals.structs.insert(
+        self.structs.insert(
             def_id,
             StructInfo {
                 fields,
@@ -530,11 +517,9 @@ impl TypeChecker<'_> {
             return;
         };
         for (variant_def, _name) in self.resolver.builtin_status_variants(def_id) {
-            self.variants.variant_fields.insert(variant_def, Vec::new());
-            self.variants
-                .variant_field_names
-                .insert(variant_def, Vec::new());
-            self.variants.variant_parent.insert(variant_def, def_id);
+            self.variant_fields.insert(variant_def, Vec::new());
+            self.variant_field_names.insert(variant_def, Vec::new());
+            self.variant_parent.insert(variant_def, def_id);
             self.types.variant_parent.insert(variant_def, def_id);
         }
     }
@@ -547,7 +532,7 @@ impl TypeChecker<'_> {
         let Some(def_id) = self.resolver.builtin_sermo_def_id() else {
             return;
         };
-        self.nominals.structs.insert(def_id, empty_struct_info());
+        self.structs.insert(def_id, empty_struct_info());
     }
 
     /// Register an empty nominal row for the directional view selected by `lookup`.
@@ -558,7 +543,7 @@ impl TypeChecker<'_> {
         let Some(def_id) = lookup(self.resolver) else {
             return;
         };
-        self.nominals.structs.insert(def_id, empty_struct_info());
+        self.structs.insert(def_id, empty_struct_info());
     }
 
     /// Register the builtin format value's required template and parameter fields.
@@ -607,7 +592,7 @@ impl TypeChecker<'_> {
         }
 
         if !fields.is_empty() {
-            self.nominals.structs.insert(
+            self.structs.insert(
                 def_id,
                 StructInfo {
                     fields,
@@ -631,16 +616,12 @@ impl TypeChecker<'_> {
             fields.extend(variant.fields.iter().map(|f| f.ty));
             let mut field_names: Vec<Symbol> = commune.iter().map(|field| field.name).collect();
             field_names.extend(variant.fields.iter().map(|f| f.name));
-            self.variants.variant_fields.insert(variant.def_id, fields);
-            self.variants
-                .variant_field_names
-                .insert(variant.def_id, field_names);
-            self.variants
-                .variant_parent
-                .insert(variant.def_id, enum_def);
+            self.variant_fields.insert(variant.def_id, fields);
+            self.variant_field_names.insert(variant.def_id, field_names);
+            self.variant_parent.insert(variant.def_id, enum_def);
             self.types.variant_parent.insert(variant.def_id, enum_def);
         }
-        self.nominals.type_params_by_def.insert(
+        self.type_params_by_def.insert(
             enum_def,
             enum_item
                 .type_params
@@ -690,15 +671,15 @@ impl TypeChecker<'_> {
                 HirItemKind::Function(func) => {
                     let sig = self.function_signature(func);
                     self.record_axis_params(item.def_id, func);
-                    self.callables.functions.insert(item.def_id, sig);
+                    self.functions.insert(item.def_id, sig);
                     if func.body.is_some() {
-                        self.callables.local_body_functions.insert(item.def_id);
+                        self.local_body_functions.insert(item.def_id);
                     }
                     self.record_function_availability(item.def_id, &item.annotations);
                     if func.is_kernel {
-                        self.callables.kernel_defs.insert(item.def_id);
+                        self.kernel_defs.insert(item.def_id);
                         if is_inlinable_kernel(func) {
-                            self.callables.inlinable_kernels.insert(item.def_id);
+                            self.inlinable_kernels.insert(item.def_id);
                         }
                     }
                 }
@@ -714,7 +695,7 @@ impl TypeChecker<'_> {
                         self.record_ordering_contract_bindings(import);
                     } else {
                         for import_item in &import.items {
-                            self.imports.import_receivers.insert(import_item.def_id);
+                            self.import_receivers.insert(import_item.def_id);
                         }
                     }
                 }
@@ -733,11 +714,11 @@ impl TypeChecker<'_> {
                 HirItemKind::Enum(enum_item) => self.collect_enum(enum_item, item.def_id),
                 HirItemKind::Constant(const_item) => {
                     if let Some(ty) = const_item.ty {
-                        self.const_values.consts.insert(item.def_id, ty);
+                        self.consts.insert(item.def_id, ty);
                     }
                 }
                 HirItemKind::TypeAlias(alias) => {
-                    self.nominals.alias_type_params.insert(
+                    self.alias_type_params.insert(
                         item.def_id,
                         alias.type_params.iter().map(|param| param.name).collect(),
                     );
@@ -767,24 +748,18 @@ impl TypeChecker<'_> {
                 if const_item.statica.is_none() || const_item.mutable {
                     continue;
                 }
-                if self
-                    .const_values
-                    .const_int_values
-                    .contains_key(&item.def_id)
-                {
+                if self.const_int_values.contains_key(&item.def_id) {
                     continue;
                 }
                 let value = super::integer_range::const_int_value_resolved(
                     &const_item.value,
-                    &self.const_values.const_int_values,
+                    &self.const_int_values,
                 );
                 if let Some(value) = value
                     && let Some(stored) = self.stored_const_int(const_item.ty, value)
                 {
-                    self.const_values
-                        .const_int_values
-                        .insert(item.def_id, stored);
-                    self.const_values.module_const_ints.insert(item.def_id);
+                    self.const_int_values.insert(item.def_id, stored);
+                    self.module_const_ints.insert(item.def_id);
                     progressed = true;
                 }
             }
@@ -806,7 +781,7 @@ impl TypeChecker<'_> {
         annotations: &[radix_hir::HirAnnotation],
     ) {
         if let Some(gates) = self.nondum_gates(annotations) {
-            self.callables.unavailable_functions.insert(def_id, gates);
+            self.unavailable_functions.insert(def_id, gates);
         }
     }
 
@@ -819,9 +794,7 @@ impl TypeChecker<'_> {
         annotations: &[radix_hir::HirAnnotation],
     ) {
         if let Some(gates) = self.nondum_gates(annotations) {
-            self.callables
-                .unavailable_methods
-                .insert((owner, name), gates);
+            self.unavailable_methods.insert((owner, name), gates);
         }
     }
 
@@ -853,23 +826,21 @@ impl TypeChecker<'_> {
     /// Membership is declared, not inherited or inferred from matching methods.
     /// The pending clause list is restored, so this helper is not a draining API.
     fn resolve_struct_implements(&mut self) {
-        let declared = std::mem::take(&mut self.contracts.struct_implements);
+        let declared = std::mem::take(&mut self.struct_implements);
         for (def_id, span, implements) in &declared {
             let contracts: Vec<radix_types::ContractRef> = implements
                 .iter()
                 .filter(|contract| self.validate_contract_ref(contract, *span))
                 .cloned()
                 .collect();
-            self.contracts.implemented_interfaces.insert(
+            self.implemented_interfaces.insert(
                 *def_id,
                 contracts.iter().map(|contract| contract.contract).collect(),
             );
             self.check_impled_conformance(*def_id, *span, &contracts);
-            self.contracts
-                .implemented_contracts
-                .insert(*def_id, contracts);
+            self.implemented_contracts.insert(*def_id, contracts);
         }
-        self.contracts.struct_implements = declared;
+        self.struct_implements = declared;
     }
 }
 
@@ -887,8 +858,8 @@ impl TypeChecker<'_> {
     /// or executed here; `import_target.rs` owns target-spelling comparison.
     fn collect_target_import(&mut self, import: &radix_hir::HirImport, span: radix_lexer::Span) {
         for import_item in &import.items {
-            self.imports.import_receivers.insert(import_item.def_id);
-            self.imports.trusted_imports.insert(import_item.def_id);
+            self.import_receivers.insert(import_item.def_id);
+            self.trusted_imports.insert(import_item.def_id);
         }
         // Neither common checking nor artifact production selects a build target, and
         // authored-form emission keeps the import's target word instead of binding it.

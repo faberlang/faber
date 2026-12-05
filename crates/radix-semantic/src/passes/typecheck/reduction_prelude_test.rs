@@ -93,7 +93,6 @@ fn range_source(id: u32, start: u64, end: u64) -> HirExpression {
                 HirExpressionKind::Literal(HirLiteral::Int(end)),
             )),
             step: None,
-            step_fact: radix_hir::HirRangeStepFact::Absent,
             kind: HirRangeKind::Exclusive,
             implied_start: false,
         },
@@ -363,7 +362,7 @@ fn shaped_prelude_rejects_forward_and_self_references() {
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
     let cached = checker.types.primitive(Primitive::Int);
-    checker.const_values.consts.insert(BINDER, cached);
+    checker.consts.insert(BINDER, cached);
     let mut prelude = vec![
         prelude_local(20, MID, path(21, BINDER)),
         prelude_local(22, BINDER, path(23, MID)),
@@ -382,7 +381,7 @@ fn shaped_prelude_rejects_forward_and_self_references() {
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
     let cached = checker.types.primitive(Primitive::Int);
-    checker.const_values.consts.insert(BINDER, cached);
+    checker.consts.insert(BINDER, cached);
     let mut prelude = vec![prelude_local(20, BINDER, path(21, BINDER))];
     run_shaped(
         &mut checker,
@@ -526,12 +525,12 @@ fn range_prelude_seeds_source_facts_on_the_raw_binder_only() {
         span(),
     );
     assert!(
-        checker.flow.range_flow.get(RAW).is_some(),
+        checker.range_flow.get(RAW).is_some(),
         "raw binder carries the range facts"
     );
     assert_ne!(
-        checker.flow.range_flow.get(RAW),
-        checker.flow.range_flow.get(BINDER),
+        checker.range_flow.get(RAW),
+        checker.range_flow.get(BINDER),
         "the authored binder's facts come from its own initializer, not the source walk"
     );
     checker.release_range_binders([RAW, BINDER]);
@@ -547,11 +546,11 @@ fn range_prelude_seeds_source_facts_on_the_raw_binder_only() {
     checker.insert_binding_with_scalar(BINDER, integer, false, false);
     checker.check_expr_allowing_direct_intervallum_step(&mut source);
     checker.seed_range_loop_binder(BINDER, NAME, &source);
-    assert!(checker.flow.range_flow.get(BINDER).is_some());
+    assert!(checker.range_flow.get(BINDER).is_some());
     checker.release_range_binders([BINDER]);
     checker.pop_scope();
     assert!(
-        checker.flow.range_flow.get(BINDER).is_none(),
+        checker.range_flow.get(BINDER).is_none(),
         "release clears the binder"
     );
 }
@@ -687,7 +686,7 @@ fn reduction_prelude_range_rejects_cached_forward_and_self_references() {
         let resolver = Resolver::new();
         let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
         let cached = checker.types.primitive(Primitive::Int);
-        checker.const_values.consts.insert(BINDER, cached);
+        checker.consts.insert(BINDER, cached);
         let mut prelude = if is_self {
             vec![prelude_local(20, BINDER, path(21, BINDER))]
         } else {
@@ -992,129 +991,6 @@ fn carried_dispatch_checks_next_and_siste() {
         has_id(
             &checker,
             radix_diagnostics::DiagnosticId::ReductionCarryNextType,
-        ),
-        "{:?}",
-        checker.errors
-    );
-}
-
-#[test]
-fn carried_dispatch_runs_the_shared_lockstep_length_proof() {
-    let int = |id, value| expr(id, HirExpressionKind::Literal(HirLiteral::Int(value)));
-    let array = |id: u32, values: &[u64]| {
-        expr(
-            id,
-            HirExpressionKind::Array(
-                values
-                    .iter()
-                    .enumerate()
-                    .map(|(offset, value)| {
-                        HirArrayElement::Expr(int(id + 1 + offset as u32, *value))
-                    })
-                    .collect(),
-            ),
-        )
-    };
-    let lockstep = |id, sources| {
-        expr(
-            id,
-            HirExpressionKind::ForLockstep {
-                sources,
-                coordinates: Vec::new(),
-                bindings: vec![(DefId(910), NAME), (DefId(911), NAME)],
-                guard_prelude_len: 0,
-                guard: None,
-                filter: None,
-                body: HirBlock::simple(Vec::new(), None, span()),
-                mutable: false,
-            },
-        )
-    };
-    let reduction = |id, walk| {
-        expr(
-            id,
-            HirExpressionKind::CarriedReduction {
-                init: Box::new(int(id + 1, 0)),
-                carry: (DefId(912), NAME),
-                walk: Box::new(walk),
-            },
-        )
-    };
-
-    let resolver = Resolver::new();
-    let mut types = TypeTable::new();
-    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
-    let mut mismatched = reduction(
-        100,
-        lockstep(110, vec![array(120, &[1, 2]), array(130, &[3, 4, 5])]),
-    );
-    checker.check_expr(&mut mismatched);
-    assert!(
-        has_id(
-            &checker,
-            radix_diagnostics::DiagnosticId::ForLoopLockstepLengthMismatch,
-        ),
-        "{:?}",
-        checker.errors
-    );
-
-    let mut types = TypeTable::new();
-    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
-    let number = checker.number_type();
-    checker.push_scope();
-    checker.insert_binding_with_scalar(BINDER, number, false, false);
-    checker.insert_binding_with_scalar(OTHER, number, false, false);
-    let unknown_range = |id, end| {
-        expr(
-            id,
-            HirExpressionKind::Range {
-                start: Box::new(int(id + 1, 0)),
-                end: Box::new(path(id + 2, end)),
-                step: None,
-                step_fact: radix_hir::HirRangeStepFact::Absent,
-                kind: HirRangeKind::Exclusive,
-                implied_start: false,
-            },
-        )
-    };
-    let mut unproven = reduction(
-        200,
-        lockstep(
-            210,
-            vec![unknown_range(220, BINDER), unknown_range(230, OTHER)],
-        ),
-    );
-    checker.check_expr(&mut unproven);
-    assert!(
-        has_id(
-            &checker,
-            radix_diagnostics::DiagnosticId::ForLoopLockstepLengthUnproven,
-        ),
-        "{:?}",
-        checker.errors
-    );
-
-    let mut types = TypeTable::new();
-    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
-    let mut mismatched_term = expr(
-        300,
-        HirExpressionKind::CarriedReduction {
-            init: Box::new(int(301, 0)),
-            carry: (DefId(913), NAME),
-            walk: Box::new(expr(
-                310,
-                HirExpressionKind::Block(term_body(expr(
-                    311,
-                    HirExpressionKind::Literal(HirLiteral::Bool(true)),
-                ))),
-            )),
-        },
-    );
-    checker.check_expr(&mut mismatched_term);
-    assert!(
-        has_id(
-            &checker,
-            radix_diagnostics::DiagnosticId::ReductionCarryTermTypeMismatch,
         ),
         "{:?}",
         checker.errors

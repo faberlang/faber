@@ -381,20 +381,6 @@ fn execute_shell(program: &str, request: ShellRequest) {
         other => other,
     };
 
-    let source = match source {
-        ShellSource::File(raw_path) => {
-            let input_path = std::fs::canonicalize(&raw_path).unwrap_or_else(|error| {
-                eprintln!(
-                    "error: cannot resolve script path `{}`: {error}",
-                    raw_path.display()
-                );
-                exit_status::exit_usage();
-            });
-            ShellSource::File(input_path)
-        }
-        other => other,
-    };
-
     let probe = match &source {
         ShellSource::File(path) => Some(path.as_path()),
         _ => None,
@@ -445,7 +431,15 @@ fn execute_shell_clif(
     };
 
     match source {
-        ShellSource::File(input_path) => {
+        ShellSource::File(raw_path) => {
+            let input_path = package::absolutize_path(&raw_path);
+            let input_path = std::fs::canonicalize(&input_path).unwrap_or_else(|error| {
+                eprintln!(
+                    "error: cannot resolve script path `{}`: {error}",
+                    input_path.display()
+                );
+                exit_status::exit_usage();
+            });
             if input_path.is_dir() {
                 eprintln!(
                     "error: `{program}` expects a script file, not a directory (use `faber run` to run a package)"

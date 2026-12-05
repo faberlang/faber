@@ -149,7 +149,7 @@ pub(super) fn collect_runtime_call_requirement(
                 // but the runner serves them through Host::argumenta. Declaring a kernel name
                 // would make this host-served operation fail the empty kernel catalog gate.
                 let host_served =
-                    module == radix_module::kernel::KernelModule::Process && verb == "argv";
+                    module == radix_module::kernel::KernelModule::Processus && verb == "argv";
                 if !host_served {
                     requirements.insert(format!("kernel:{}.{}", module.name(), verb));
                 }
@@ -208,7 +208,7 @@ pub(super) fn collect_kernel_host_requirements(
         radix_module::kernel::KernelModule::Solum => {
             requirements.insert("host:fs".to_owned());
         }
-        radix_module::kernel::KernelModule::Process => match verb {
+        radix_module::kernel::KernelModule::Processus => match verb {
             "argumenta" | "argv" => {
                 requirements.insert("host:argv".to_owned());
             }
@@ -229,10 +229,10 @@ pub(super) fn collect_kernel_host_requirements(
             }
             _ => {}
         },
-        radix_module::kernel::KernelModule::Random => {
+        radix_module::kernel::KernelModule::Aleator => {
             requirements.insert("host:random".to_owned());
         }
-        radix_module::kernel::KernelModule::Console => match verb {
+        radix_module::kernel::KernelModule::Consolum => match verb {
             "dic" => {
                 requirements.insert("host:stdout".to_owned());
             }

@@ -12,10 +12,6 @@ no_expected = "declaration-only"
 [case.expect]
 check_only = true
 
-# The Rust emitter does not lower lockstep reductions (E0734).
-[case.targets.rust]
-diagnostics = ["E0734"]
-
 +++ faber
 fn total(tensor<int, [4]> a, tensor<int, [4]> b) → int {
     return reduce via sum from a with b let x with y { return x * y }

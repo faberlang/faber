@@ -217,8 +217,7 @@ pub(crate) struct TestRouteDescent {
 /// Snapshot test-source names in discovery order without loading or analyzing test bodies.
 ///
 /// Discovery diagnostics are suppressed to keep this explanatory step from replacing the
-/// actual analysis error. A standalone explicit file snapshots only itself rather than enumerating
-/// its parent tree. All names are retained here; truncation happens only at rendering.
+/// actual analysis error. All names are retained here; truncation happens only at rendering.
 /// `None` admits every discovered test path. This snapshot omits the exclude patterns themselves
 /// and cannot establish which files the later analysis will load through production imports.
 pub(crate) fn test_route_descent(
@@ -227,14 +226,8 @@ pub(crate) fn test_route_descent(
 ) -> TestRouteDescent {
     let input = super::absolutize_path(input);
     let source_root = source_root_for_input(&input);
-    // A standalone explicit file is its own run: do not enumerate the parent
-    // tree, including unrelated entries that discovery would report as errors.
-    let standalone = super::discover_package(&input).is_ok_and(|spec| spec.explicit_file_input);
-    let discovered_paths = if standalone {
-        vec![input.clone()]
-    } else {
-        radix::program::source_files::package_source_files(&source_root, true).unwrap_or_default()
-    };
+    let discovered_paths =
+        radix::program::source_files::package_source_files(&source_root, true).unwrap_or_default();
     let mut discovered = Vec::new();
     let mut selected = Vec::new();
     for path in discovered_paths {

@@ -501,7 +501,7 @@ message = "جدول التعريفات مفقود أثناء إصدار الشي
 help = "تأكد من اكتمال التحليل الدلالي قبل تشغيل إصدار الشيفرة"
 
 [diagnostics.E0051]
-message = "لا يمكن تشغيل هذا البرنامج: {detail}"
+message = "رفض التشغيل على مفسّر MIR: {detail}"
 help = "مرّر `--device interpreter` للتشغيل على مفسّر MIR"
 
 [diagnostics.E0052]
@@ -1021,7 +1021,7 @@ message = "روابط `{itera}` `{de}` ثابتة دائمًا (المتوقع `
 help = "يربط `{de}` فهرسًا أو مفتاحًا، وليس عنصرًا قابلًا للتغيير؛ استخدم `{sit}`"
 
 [diagnostics.E0181]
-message = "مطلوب `{ex}` أو `{de}` أو `{ab}`"
+message = "مطلوب {expected}"
 help = "اختر `{ex}` أو `{de}` أو `{ab}` قبل التعبير القابل للتكرار"
 
 [diagnostics.E0182]
@@ -1793,8 +1793,8 @@ message = "قيمة حالة غير صالحة"
 help = "استخدم تعبير حالة صالحًا"
 
 [diagnostics.E0374]
-message = "لا يُسمح بـ `∴` في هذا الموضع"
-help = "استخدم `∴` فقط لجسم تعبير مختصر"
+message = "`∴` مخصصة لتعبيرات `{clausura}` المدمجة فقط"
+help = "استخدم `{ergo}` لجسم عبارة واحدة، أو غلّف الجسم بأقواس حاصرة"
 
 [diagnostics.E0375]
 message = "`{ergo}` مخصصة للأجسام ذات العبارة الواحدة فقط"
@@ -5690,7 +5690,7 @@ message = "مفتاح الخريطة المحوّل من `value` أو إليه �
 help = "اكتب الخريطة بمفاتيح `{textus}`؛ فالتحويل لا يحلل المفاتيح أبدًا، و`@ {json}` على الصنف يحدد تخطيط النقل"
 
 [diagnostics.E1359]
-message = "`{via} Bits` متقاعد: نمط البتات يُحمل في علامة `bN` ولا يُختار بتلميح"
+message = "`via Bits` متقاعد: نمط البتات يُحمل في علامة `bN` ولا يُختار بتلميح"
 help = "اكتب `x ↦ b32` لقراءة عدد عائم كنمط بتاته (`b16` أو `b32` أو `b64` حسب العرض) و`b32 ↦ f32` لبناء واحد؛ والنمط المحمول في رقم يمر بعلامته أولًا، مثل `u16 ↦ b16 ↦ f16`"
 
 [diagnostics.E1360]
@@ -8054,9 +8054,6 @@ exemplars = ["./exemplars/salve-munde.ar.fab"]
 # only for the technical names en also keeps (rms_norm, rope, gelu, silu,
 # swizzle).
 [intrinsics]
-biseca = "اقسم_نصفين"
-positio = "موضع"
-dot4 = "dot4"
 finite = "محدود"
 infinite = "لانهائي"
 nan = "nan"
@@ -8090,8 +8087,6 @@ immerge = "اغمر"
 inversa = "معكوس"
 # Checked in-place list insertion and exchange (`insere`/`commuta`).
 insere = "أدرج"
-# Linear text-list join; the receiver returns one joined `textus`.
-conglutina = "اضمم"
 inverte = "اعكس"
 longitudo = "طول"
 mappata = "حول"
@@ -8183,7 +8178,7 @@ reple = "املأ"
 crea = "أنشئ"
 flatten = "flatten"
 gather = "gather"
-scatter = "بعثر"
+scatter = "scatter"
 rms_norm = "rms_norm"
 attention = "attention"
 rope = "rope"
@@ -8322,20 +8317,3 @@ help = "انسخ إلى الموتر كله"
 [diagnostics.E1850]
 message = "لا يمكن أن يظهر `{exspecta}` داخل تعبير فرعي"
 help = "اربطه بـ `{sit} T name ← {exspecta} f` (أو `↢`)، أو انقله إلى تعليمه مستقلة"
-
-[diagnostics.E1851]
-message = "`{operator}` بصيغة ASCII ليس صيغة Faber؛ اكتب `{glyph}`"
-help = "الأسهم هي `←` و`→`، والنفي `{non}`، والاتحاد `∪`؛ و`|…|` يحدّ حرفًا بايتيًا"
-
-[diagnostics.E1852]
-message = "هذا التصريح ليس صيغة Faber"
-help = "اكتب النوع قبل الاسم (`{sit} int x ← 5`) وعرّف الدوال بـ `{functio} add(int a, int b) → int`"
-
-[diagnostics.E1853]
-message = "يجب أن يعيد جسم خريطة الحقل نوع الحقل نفسه ({field})"
-help = "أعد قيمة من نوع الحقل"
-
-
-[diagnostics.E1854]
-message = "لا يمكن أن يكون عنصر الموتر أو المتجه أو المصفوفة أو المصفوفة المتناثرة `never`"
-help = "استخدم نوع عنصر عدديًا مأهولًا"

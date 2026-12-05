@@ -248,7 +248,6 @@ fn perge_sites(statements: &[HirStatement], tail: Option<&HirExpression>) -> Vec
                     | HirExpressionKind::For { .. }
                     | HirExpressionKind::ForLockstep { .. }
                     | HirExpressionKind::ForFields { .. }
-                    | HirExpressionKind::MapFields { .. }
                     | HirExpressionKind::ForRange { .. }
                     | HirExpressionKind::Reduction { .. }
                     | HirExpressionKind::CarriedReduce { .. }

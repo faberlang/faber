@@ -36,7 +36,9 @@ use radix::module::driver::Config;
 use radix::program::discovery::BuildLayout;
 
 use super::build_recipe::{exit_code_of, sanitize_file_stem};
-use super::ts_project::{TS_TARGET, TsProjectFiles, plan_ts_project};
+use super::ts_project::{
+    TS_TARGET, TsProjectFiles, generate_ts_library_files, generate_ts_project_files,
+};
 use super::ts_recipe::{TsRecipe, require_tool};
 use super::ts_runtime::{compiled_runtime, install_runtime};
 
@@ -114,7 +116,27 @@ pub(crate) fn build_ts_program(
     input: &Path,
     layout: &BuildLayout,
 ) -> Result<TsProgram, Vec<Diagnostic>> {
-    let files = plan_ts_project(config, input)?;
+    // The seam returns a fallible file plan inside a fallible package analysis. Keep both
+    // error layers: neither an analysis failure nor a source-emission failure permits a build.
+    // Despite the helper's name, the planner is generic: it lends analyzed package state and
+    // performs no Rust emission. The callback keeps per-node arenas with their HIR for TS dispatch.
+    let files = radix::program::emit::package_rust_runtime_plan(
+        config,
+        input,
+        &super::faber_analysis_seams(),
+        |package, _| {
+            Ok(
+                generate_ts_project_files(package, config.host_worker_count).and_then(
+                    |mut files| {
+                        files
+                            .files
+                            .extend(generate_ts_library_files(package, config)?);
+                        Ok(files)
+                    },
+                ),
+            )
+        },
+    )??;
 
     let runtime_root = super::embedded_runtime::embedded_runtime_root().ok_or_else(|| {
         vec![build_error(

@@ -520,7 +520,7 @@ pub enum Value {
     /// a `Magnus` holds only a value outside `[i64::MIN, u64::MAX]`; producers use
     /// `crate::inf::from_magnus` to retain `Int`/`UInt` whenever either can hold the value.
     /// Key conversion and other consumers rely on this without rechecking it.
-    BigInt(Rc<Magnus>),
+    Magnus(Rc<Magnus>),
     /// Exact decimal intermediate: the first payload is the carrier, the second its scale,
     /// giving `carrier × 10^-scale`. Stored `d64` values use `Int` at scale 8; results
     /// not exactly representable in that form retain this wider intermediate until stored.
@@ -547,18 +547,17 @@ pub enum Value {
     Nil,
     /// No-result marker; top-level display is empty and key conversion merges it with `Nil`.
     Unit,
-    /// Shared byte backing, not necessarily UTF-8. A `ref` bind or call forwards
-    /// the handle; explicit copies duplicate the bytes and mutations use copy-on-write.
-    /// Unhinted display replaces invalid UTF-8 lossily; a raw-bits hint selects list-shaped display.
-    Bytes(Rc<Vec<u8>>),
+    /// Owned bytes, not necessarily UTF-8. Ordinary clones copy the bytes; unhinted display
+    /// replaces invalid UTF-8 lossily, while a raw-bits hint selects list-shaped display.
+    Octeti(Vec<u8>),
     /// Absolute timestamp retaining declared precision for comparison and RFC 3339 display.
-    Instant(Instans),
+    Instans(Instans),
     /// Shared compiled pattern; validation and compilation belong to `regex_program.rs`.
     Regex(Rc<RegexProgram>),
     /// One successful regex match (internal only, no source spelling).
     Match(Rc<MatchValue>),
     /// Shared conversation view; routing and resource cleanup belong to `sermo.rs`.
-    Conversation(Rc<RefCell<SermoValue>>),
+    Sermo(Rc<RefCell<SermoValue>>),
     /// Function identity in the executing MIR program, with no embedded body or environment.
     Function(MirFunctionId),
     /// Callable function, environment-layout identity, and captured environment carrier.
@@ -2030,8 +2029,8 @@ pub enum MapKey {
     /// same-value keys collide, upper-half magnitudes never sign-encode.
     UInt(u64),
     /// An `inf` key beyond the 64-bit carriers (canonical: never a value
-    /// `Int`/`UInt` can hold, see [`Value::BigInt`]).
-    BigInt(Magnus),
+    /// `Int`/`UInt` can hold, see [`Value::Magnus`]).
+    Magnus(Magnus),
     /// Boolean key, distinct from integer magnitudes.
     Bool(bool),
     /// Owned text key; ASCII and character carriers also canonicalize to this form.
@@ -2039,7 +2038,7 @@ pub enum MapKey {
     /// One absolute instant: nanoseconds since the Unix epoch and declared precision.
     /// Producers preserve the instant's precision-truncated nanoseconds. Both fields take
     /// part in key equality/hash, unlike the coarser-precision equality of [`values_equal`].
-    Instant(i64, InstansPraecisio),
+    Instans(i64, InstansPraecisio),
     /// Shared absent/no-result key: both `Nil` and `Unit` map here, and iteration reads
     /// it back as [`Value::Nil`]. Key conversion therefore loses which sentinel was supplied.
     Unit,
@@ -2065,11 +2064,11 @@ impl MapKey {
         match self {
             MapKey::Int(v) => Value::Int(*v),
             MapKey::UInt(v) => Value::UInt(*v),
-            MapKey::BigInt(v) => Value::BigInt(Rc::new(v.clone())),
+            MapKey::Magnus(v) => Value::Magnus(Rc::new(v.clone())),
             MapKey::Bool(v) => Value::Bool(*v),
             MapKey::Str(v) => Value::Str(v.clone().into()),
-            MapKey::Instant(nanos, precision) => {
-                Value::Instant(Instans::from_nanos(*nanos, *precision))
+            MapKey::Instans(nanos, precision) => {
+                Value::Instans(Instans::from_nanos(*nanos, *precision))
             }
             MapKey::Unit => Value::Nil,
             MapKey::Tuple(parts) => Value::Tuple(parts.iter().map(MapKey::to_value).collect()),
@@ -2103,12 +2102,12 @@ impl MapKey {
     pub fn document_key(&self) -> String {
         match self {
             MapKey::Str(value) => value.clone(),
-            MapKey::Instant(nanos, precision) => {
+            MapKey::Instans(nanos, precision) => {
                 Instans::from_nanos(*nanos, *precision).to_rfc3339()
             }
             MapKey::Int(value) => value.to_string(),
             MapKey::UInt(value) => value.to_string(),
-            MapKey::BigInt(value) => value.to_string(),
+            MapKey::Magnus(value) => value.to_string(),
             MapKey::Bool(value) => value.to_string(),
             MapKey::Unit => String::new(),
             MapKey::Tuple(parts) => parts
@@ -2285,7 +2284,7 @@ impl PartialEq for LedgerValue {
 fn release_nested_values(values: impl IntoIterator<Item = Value>) {
     let mut nested = Vec::new();
     for value in values {
-        if matches!(value, Value::Conversation(_)) {
+        if matches!(value, Value::Sermo(_)) {
             drop(value);
         } else {
             nested.push(value);
@@ -2430,7 +2429,7 @@ impl Value {
         // ordinary supported aggregates compare their shared outer cell.
         fn same_cell(left: &Value, right: &Value) -> bool {
             match (left, right) {
-                (Value::Conversation(left), Value::Conversation(right)) => {
+                (Value::Sermo(left), Value::Sermo(right)) => {
                     Rc::ptr_eq(&left.borrow().conversation, &right.borrow().conversation)
                 }
                 (Value::Array(left), Value::Array(right)) => Rc::ptr_eq(left, right),
@@ -2521,7 +2520,7 @@ impl Value {
         // Two passes close direct leases before recursively releasing their parent resources,
         // regardless of the source aggregate's field or iteration order.
         match self {
-            Value::Conversation(_) => {}
+            Value::Sermo(_) => {}
             Value::Struct(_def, fields) | Value::EnumVariant(_def, fields) => {
                 if Rc::strong_count(&fields) == 1 {
                     let fields = std::mem::take(&mut *fields.borrow_mut());
@@ -2530,7 +2529,7 @@ impl Value {
                     let direct = fields
                         .borrow()
                         .values()
-                        .filter(|value| matches!(value, Value::Conversation(_)))
+                        .filter(|value| matches!(value, Value::Sermo(_)))
                         .cloned()
                         .collect::<Vec<_>>();
                     release_nested_values(direct);
@@ -2544,7 +2543,7 @@ impl Value {
                     let direct = fields
                         .borrow()
                         .values()
-                        .filter(|value| matches!(value, Value::Conversation(_)))
+                        .filter(|value| matches!(value, Value::Sermo(_)))
                         .cloned()
                         .collect::<Vec<_>>();
                     release_nested_values(direct);
@@ -2558,7 +2557,7 @@ impl Value {
                     let direct = values
                         .borrow()
                         .iter()
-                        .filter(|value| matches!(value, Value::Conversation(_)))
+                        .filter(|value| matches!(value, Value::Sermo(_)))
                         .cloned()
                         .collect::<Vec<_>>();
                     release_nested_values(direct);
@@ -2572,7 +2571,7 @@ impl Value {
                     let direct = values
                         .borrow()
                         .values()
-                        .filter(|value| matches!(value, Value::Conversation(_)))
+                        .filter(|value| matches!(value, Value::Sermo(_)))
                         .cloned()
                         .collect::<Vec<_>>();
                     release_nested_values(direct);
@@ -2586,7 +2585,7 @@ impl Value {
                     let direct = values
                         .borrow()
                         .values()
-                        .filter(|value| matches!(value, Value::Conversation(_)))
+                        .filter(|value| matches!(value, Value::Sermo(_)))
                         .cloned()
                         .collect::<Vec<_>>();
                     release_nested_values(direct);
@@ -2598,7 +2597,7 @@ impl Value {
                 if Rc::strong_count(&value) == 1 {
                     let value = std::mem::replace(&mut *value.borrow_mut(), Value::Unit);
                     value.release_storage();
-                } else if matches!(&*value.borrow(), Value::Conversation(_)) {
+                } else if matches!(&*value.borrow(), Value::Sermo(_)) {
                     value.borrow().clone().release_storage();
                 }
             }
@@ -2701,7 +2700,6 @@ impl Value {
                 )
             }
             Value::Tuple(items) => Value::Tuple(copy_memo_elements(items, memo)),
-            Value::Bytes(bytes) => Value::Bytes(bytes.to_vec().into()),
             other => other.clone(),
         }
     }
@@ -2787,7 +2785,7 @@ impl Value {
             Value::UInt(v) => order
                 .bits
                 .map_or_else(|| v.to_string(), |width| display_bits(*v, width)),
-            Value::BigInt(v) => order
+            Value::Magnus(v) => order
                 .bits
                 .map_or_else(|| v.to_string(), |width| display_bits_magnus(v, width)),
             Value::Dec(carrier, scale) => crate::decimal::format(*carrier, *scale),
@@ -2813,11 +2811,11 @@ impl Value {
             // so: the bits hint renders the initialized prefix as the same bit-token list
             // an unbounded `list<b8>` value prints. Without the hint this is the `octeti`
             // byte carrier and keeps the lossy text rendering.
-            Value::Bytes(bytes) => display_byte_buffer(bytes, interner, order, span, float_width)?,
-            Value::Instant(value) => value.to_rfc3339(),
+            Value::Octeti(bytes) => display_byte_buffer(bytes, interner, order, span, float_width)?,
+            Value::Instans(value) => value.to_rfc3339(),
             Value::Regex(program) => program.pattern().to_owned(),
             Value::Match(found) => found.text.clone(),
-            Value::Conversation(sermo) => {
+            Value::Sermo(sermo) => {
                 format!("sermo({})", sermo.borrow().conversation.borrow().route)
             }
             Value::Function(id) => format!("function f{}", id.0),
@@ -2905,10 +2903,10 @@ impl Value {
             Value::Int(v) => Ok(MapKey::Int(*v)),
             Value::UInt(v) => Ok(MapKey::UInt(*v)),
             // Canonical `Magnus` is always beyond the 64-bit keys above.
-            Value::BigInt(v) => Ok(MapKey::BigInt((**v).clone())),
+            Value::Magnus(v) => Ok(MapKey::Magnus((**v).clone())),
             Value::Bool(v) => Ok(MapKey::Bool(*v)),
             Value::Str(v) => Ok(MapKey::Str(v.to_string())),
-            Value::Instant(value) => Ok(MapKey::Instant(value.nanos(), value.praecisio())),
+            Value::Instans(value) => Ok(MapKey::Instans(value.nanos(), value.praecisio())),
             Value::Ascii(b) => Ok(MapKey::Str(char::from(*b).to_string())),
             Value::Char(ch) => Ok(MapKey::Str(ch.to_string())),
             Value::Nil | Value::Unit => Ok(MapKey::Unit),
@@ -2960,7 +2958,7 @@ impl Value {
             Value::Set(cell) => cell.borrow().is_empty(),
             Value::Str(value) => value.is_empty(),
             Value::Ascii(_) => false,
-            Value::Bytes(bytes) => bytes.is_empty(),
+            Value::Octeti(bytes) => bytes.is_empty(),
             _ => false,
         }
     }
@@ -3248,11 +3246,11 @@ fn render_map_rows(
             MapKey::Str(s) => format!("\"{s}\""),
             MapKey::Int(v) => v.to_string(),
             MapKey::UInt(v) => v.to_string(),
-            MapKey::BigInt(v) => v.to_string(),
+            MapKey::Magnus(v) => v.to_string(),
             MapKey::Bool(v) => display_bivalens(*v, order.tokens).to_owned(),
             MapKey::Unit => order.tokens.none.clone(),
             MapKey::Tuple(parts) => display_tuple_key(parts, order.tokens),
-            MapKey::Struct(..) | MapKey::Enum(..) | MapKey::Instant(..) => key.document_key(),
+            MapKey::Struct(..) | MapKey::Enum(..) | MapKey::Instans(..) => key.document_key(),
         };
         let val_str = display_element(value, interner, order, span, float_width)?;
         parts.push(format!("{key_str}: {val_str}"));
@@ -3605,8 +3603,8 @@ fn wide_bits_limbs(
     let magnus = match value {
         Value::UInt(v) => Magnus::from_u64(*v),
         Value::Int(v) if *v >= 0 => Magnus::from_u64(v.cast_unsigned()),
-        Value::BigInt(m) if !m.is_negative() => (**m).clone(),
-        Value::Int(_) | Value::BigInt(_) => {
+        Value::Magnus(m) if !m.is_negative() => (**m).clone(),
+        Value::Int(_) | Value::Magnus(_) => {
             return Err(RunnerError::internal(
                 span,
                 "bits operand is not zero-extended",
@@ -3630,7 +3628,7 @@ fn value_from_wide_bits_limbs(limbs: &[u64], bits: u16) -> Value {
     if limbs.iter().skip(1).all(|&w| w == 0) {
         Value::UInt(limbs.first().copied().unwrap_or(0))
     } else {
-        Value::BigInt(Rc::new(handroll::wide_limbs::limbs_to_magnus_unsigned(
+        Value::Magnus(Rc::new(handroll::wide_limbs::limbs_to_magnus_unsigned(
             limbs, bits,
         )))
     }
@@ -3682,10 +3680,10 @@ pub fn bits_binop(
                     }
                     Value::Int(c) => c.cast_unsigned(),
                     Value::UInt(c) => *c,
-                    Value::BigInt(m) if m.is_negative() => {
+                    Value::Magnus(m) if m.is_negative() => {
                         return Err(RunnerError::internal(span, NEGATIVE_BITS_SHIFT));
                     }
-                    Value::BigInt(_) => u64::MAX,
+                    Value::Magnus(_) => u64::MAX,
                     _ => return Err(RunnerError::internal(span, "shift count requires numerus")),
                 };
                 if op == MirBinOp::Shl {
@@ -3712,10 +3710,10 @@ pub fn bits_binop(
             let count = match right {
                 Value::Int(count) => i128::from(*count),
                 Value::UInt(count) => i128::from(*count),
-                Value::BigInt(m) if m.is_negative() => {
+                Value::Magnus(m) if m.is_negative() => {
                     return Err(RunnerError::internal(span, NEGATIVE_BITS_SHIFT));
                 }
-                Value::BigInt(_) => i128::MAX,
+                Value::Magnus(_) => i128::MAX,
                 _ => return Err(RunnerError::internal(span, "shift count requires numerus")),
             };
             if count < 0 {
@@ -4705,8 +4703,8 @@ pub fn add_values(
 pub fn compare_sort_values(left: &Value, right: &Value) -> std::cmp::Ordering {
     match (left, right) {
         // `inf` has exact order against any integer carrier.
-        (Value::BigInt(_), Value::Int(_) | Value::UInt(_) | Value::BigInt(_))
-        | (Value::Int(_) | Value::UInt(_), Value::BigInt(_)) => {
+        (Value::Magnus(_), Value::Int(_) | Value::UInt(_) | Value::Magnus(_))
+        | (Value::Int(_) | Value::UInt(_), Value::Magnus(_)) => {
             crate::exact_int::cmp_numeric(left, right).unwrap_or(std::cmp::Ordering::Equal)
         }
         (Value::Int(a), Value::Int(b)) => a.cmp(b),
@@ -4753,12 +4751,12 @@ pub fn compare_sort_values(left: &Value, right: &Value) -> std::cmp::Ordering {
 pub fn contract_compare_values(left: &Value, right: &Value) -> Option<std::cmp::Ordering> {
     match (left, right) {
         (
-            Value::Int(_) | Value::UInt(_) | Value::BigInt(_),
-            Value::Int(_) | Value::UInt(_) | Value::BigInt(_),
+            Value::Int(_) | Value::UInt(_) | Value::Magnus(_),
+            Value::Int(_) | Value::UInt(_) | Value::Magnus(_),
         )
         | (Value::Float(_), Value::Float(_))
         | (Value::Str(_), Value::Str(_)) => Some(compare_sort_values(left, right)),
-        (Value::Instant(a), Value::Instant(b)) => a.partial_cmp_at_coarser(*b),
+        (Value::Instans(a), Value::Instans(b)) => a.partial_cmp_at_coarser(*b),
         (Value::Tuple(a), Value::Tuple(b)) if a.len() == b.len() => {
             for (x, y) in a.iter().zip(b) {
                 let ordering = contract_compare_values(x, y)?;
@@ -4823,8 +4821,8 @@ pub fn compare_values(
         // Integer and float operands compare their exact mathematical values:
         // an integer above 2^53 is never rounded to a float.
         (
-            Value::Int(_) | Value::UInt(_) | Value::BigInt(_) | Value::Float(_),
-            Value::Int(_) | Value::UInt(_) | Value::BigInt(_) | Value::Float(_),
+            Value::Int(_) | Value::UInt(_) | Value::Magnus(_) | Value::Float(_),
+            Value::Int(_) | Value::UInt(_) | Value::Magnus(_) | Value::Float(_),
         ) => crate::exact_int::cmp_numeric(&left, &right),
         (Value::Str(a), Value::Str(b)) => Some(a.cmp(b)),
         (Value::Ascii(a), Value::Ascii(b)) => Some(a.cmp(b)),
@@ -4832,7 +4830,7 @@ pub fn compare_values(
         (Value::Char(a), Value::Ascii(b)) => Some(a.cmp(&char::from(*b))),
         (Value::Ascii(a), Value::Char(b)) => Some(char::from(*a).cmp(b)),
         (Value::Bool(a), Value::Bool(b)) => Some(a.cmp(b)),
-        (Value::Instant(a), Value::Instant(b)) => Some(
+        (Value::Instans(a), Value::Instans(b)) => Some(
             a.partial_cmp_at_coarser(*b)
                 .ok_or_else(|| RunnerError::internal(span, "instans compare"))?,
         ),
@@ -4864,7 +4862,7 @@ pub fn compare_values(
 pub fn values_equal(left: &Value, right: &Value) -> bool {
     match (left, right) {
         (Value::Complex(ar, ai), Value::Complex(br, bi)) => *ar == *br && *ai == *bi,
-        (Value::Instant(a), Value::Instant(b)) => a
+        (Value::Instans(a), Value::Instans(b)) => a
             .partial_cmp_at_coarser(*b)
             .is_some_and(|ord| ord == std::cmp::Ordering::Equal),
         // Mixed carriers compare by numeric value: a non-negative `Int` and a
@@ -4873,10 +4871,10 @@ pub fn values_equal(left: &Value, right: &Value) -> bool {
         // NaN equals nothing. Fuzzy `≈` is a collection Approximate call and
         // does not use this exact-value helper.
         (
-            Value::Int(_) | Value::UInt(_) | Value::BigInt(_),
-            Value::Int(_) | Value::UInt(_) | Value::BigInt(_) | Value::Float(_),
+            Value::Int(_) | Value::UInt(_) | Value::Magnus(_),
+            Value::Int(_) | Value::UInt(_) | Value::Magnus(_) | Value::Float(_),
         )
-        | (Value::Float(_), Value::Int(_) | Value::UInt(_) | Value::BigInt(_)) => {
+        | (Value::Float(_), Value::Int(_) | Value::UInt(_) | Value::Magnus(_)) => {
             crate::exact_int::cmp_numeric(left, right).is_some_and(std::cmp::Ordering::is_eq)
         }
         // Scalar `s[i]`/`accipe` yields the one-byte `ascii<1>` carrier while
@@ -5402,10 +5400,6 @@ impl TensorValue {
 fn dims_shape(dims: &[u64]) -> Option<Vec<i64>> {
     dims.iter().map(|dim| i64::try_from(*dim).ok()).collect()
 }
-
-#[cfg(test)]
-#[path = "bytes_value_test.rs"]
-mod bytes_value_test;
 
 #[cfg(test)]
 #[path = "sort_values_test.rs"]

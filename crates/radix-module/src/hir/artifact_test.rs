@@ -126,16 +126,13 @@ fn minimal_test_artifact() -> HirArtifact {
 
     HirArtifact {
         schema_version: SCHEMA_VERSION,
-        portable_policy: String::new(),
         shape_hash: radix_hir_fhir::wire_shape_hash(),
         source_identity: SourceIdentity { content_hash: "abc123".to_string(), relative_path: "test.faber".to_string() },
         hir,
         presentation: empty_presentation(),
         cli_program: None,
         types: types.snapshot(),
-        authored_wide_int: None,
         resolved_generic_calls: Vec::new(),
-        conversion_policy_verdicts: Vec::new(),
         radix_lanes: Vec::new(),
         interner: vec!["main".to_string(), "test".to_string()],
         resolver: ResolverSnapshot {
@@ -177,7 +174,6 @@ fn minimal_test_artifact() -> HirArtifact {
         },
         conversation_constructor: None,
         discard_binding_exprs: Vec::new(),
-        callable_discipline: Vec::new(),
         deprecations: Default::default(),
     }
 }
@@ -1883,7 +1879,6 @@ fn build_artifact_from_unit(unit: &AnalyzedModule) -> HirArtifact {
     use radix_hir_fhir::{SCHEMA_VERSION, SourceIdentity};
     HirArtifact {
         schema_version: SCHEMA_VERSION,
-        portable_policy: String::new(),
         shape_hash: radix_hir_fhir::wire_shape_hash(),
         source_identity: SourceIdentity {
             content_hash: "test_hash".to_string(),
@@ -1893,9 +1888,7 @@ fn build_artifact_from_unit(unit: &AnalyzedModule) -> HirArtifact {
         presentation: unit.presentation.clone(),
         cli_program: None,
         types: unit.types.snapshot(),
-        authored_wide_int: None,
         resolved_generic_calls: unit.types.resolved_generic_calls.clone(),
-        conversion_policy_verdicts: radix_hir_fhir::conversion_policy_verdicts(&unit.hir, &unit.types),
         radix_lanes: unit
             .radix_lanes
             .snapshot()
@@ -1940,7 +1933,6 @@ fn build_artifact_from_unit(unit: &AnalyzedModule) -> HirArtifact {
         display_tokens: crate::hir::serialize::from_analyzed(unit, "x", "x").display_tokens,
         conversation_constructor: crate::hir::serialize::from_analyzed(unit, "x", "x").conversation_constructor,
         discard_binding_exprs: unit.discard_binding_exprs.clone(),
-        callable_discipline: Vec::new(),
         deprecations: Default::default(),
     }
 }
@@ -2221,17 +2213,7 @@ fn cli_binding_symbols_survive_fhir_round_trip() {
 
     let artifact = crate::hir::serialize::from_analyzed(&direct, "cli-symbols", "cli.fab");
     let bytes = postcard::to_allocvec(&artifact).expect("serialize CLI program");
-    let lean = radix_hir_fhir::loaded::load(&bytes).expect("lean CLI load");
-    assert_eq!(lean.failable_facts.failable, direct.function_facts.failable_defs());
-    assert_eq!(lean.failable_facts.async_defs, direct.function_facts.async_defs());
     let loaded = load_fhir(&bytes).expect("CLI binding symbols survive validated FHIR load");
-    assert_eq!(
-        format!("{:?}", lean.cli_program.as_ref().expect("lean CLI")),
-        format!(
-            "{:?}",
-            crate::codegen::cli_ir::to_cli_ir(loaded.cli_program.as_ref().expect("loaded CLI"))
-        ),
-    );
     assert_eq!(bound(loaded.cli_program.as_ref().expect("loaded CLI program")), expected);
     for (binding, symbol) in expected {
         assert_eq!(loaded.interner.resolve(symbol), binding);
@@ -2442,8 +2424,6 @@ fn tensor_edge_policy_facts_survive_fhir_round_trip() {
                 resolver: unit.resolver.clone(),
                 tensor_edge_policies: unit.tensor_edge_policies.clone(),
                 shape_obligations: unit.shape_obligations.clone(),
-                radix_lanes: unit.radix_lanes.clone(),
-                kernel_eligibility: unit.kernel_eligibility.clone(),
                 diagnostics: Vec::new(),
                 nested: crate::driver::ProviderUnitView::default(),
             },

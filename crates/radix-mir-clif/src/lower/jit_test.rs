@@ -2,11 +2,6 @@
 //! signature with more return values than the host has return registers
 //! compiles and round-trips its values.
 
-#[path = "jit_call_depth_test.rs"]
-mod jit_call_depth_test;
-#[path = "jit_unsigned_return_test.rs"]
-mod jit_unsigned_return_test;
-
 use super::*;
 use crate::lower::check_runtime_boundary;
 use cranelift_codegen::ir::{AbiParam, InstBuilder, types};

@@ -188,7 +188,7 @@ impl TypeChecker<'_> {
     /// Missing metadata and an empty field map both succeed; collection setup
     /// must have populated `structs` for a meaningful nominal-field check.
     fn nominal_fields_hashable(&self, def_id: DefId, seen: &mut FxHashSet<TypeId>) -> bool {
-        let Some(info) = self.nominals.structs.get(&def_id) else {
+        let Some(info) = self.structs.get(&def_id) else {
             return true;
         };
         info.fields
@@ -201,11 +201,10 @@ impl TypeChecker<'_> {
     /// payload fields succeeds; the caller relies on earlier metadata collection.
     /// Every variant participates, not just a currently constructed variant.
     fn variant_fields_hashable(&self, enum_def: DefId, seen: &mut FxHashSet<TypeId>) -> bool {
-        self.variants
-            .variant_parent
+        self.variant_parent
             .iter()
             .filter(|(_, parent)| **parent == enum_def)
-            .filter_map(|(variant, _)| self.variants.variant_fields.get(variant))
+            .filter_map(|(variant, _)| self.variant_fields.get(variant))
             .flatten()
             .copied()
             .all(|field| self.is_hashable(field, seen))

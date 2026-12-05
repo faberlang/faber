@@ -375,7 +375,6 @@ impl super::FaberCodegen<'_> {
                 self.write_itera_lockstep_expr(expr, env, writer);
             }
             HirExpressionKind::ForFields { .. } => self.write_itera_campi_expr(expr, env, writer),
-            HirExpressionKind::MapFields { .. } => self.write_mapa_expr(expr, env, writer),
             HirExpressionKind::ForRange { .. } => self.write_itera_range_expr(expr, env, writer),
             HirExpressionKind::Range { .. } => self.write_intervallum_expr(expr, env, writer),
             HirExpressionKind::Marked {
@@ -589,22 +588,6 @@ impl super::FaberCodegen<'_> {
                 self.record_type_emission_error(
                     radix_codegen_shared::carried_reduce_target_unsupported_named("HirFaber"),
                 );
-            }
-            HirExpressionKind::ShapedConversion(conversion) => {
-                self.write_expr_prec_env(&conversion.source, 10, env, writer);
-                writer.write(" ↠ ");
-                self.write_conversion_target_tail(
-                    expr.id,
-                    &radix_hir::HirConversionTarget::Type(conversion.target_element),
-                    &conversion.params,
-                    conversion.recovery.as_deref(),
-                    env,
-                    writer,
-                );
-            }
-            HirExpressionKind::ShapedConversionAssign(assignment) => {
-                self.write_expr_prec_env(&assignment.target, 1, env, writer);
-                self.write_shaped_assignment_tail(assignment, env.names, env.surface, writer);
             }
             HirExpressionKind::ShapedCompare(compare) => {
                 let emit_glyph = self

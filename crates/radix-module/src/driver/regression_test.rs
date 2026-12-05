@@ -108,86 +108,6 @@ fn retired_comparison_corpus_cases_emit_on_clif_jit() {
     }
 }
 
-/// The bits-generic kernel reference case reads `b64` tensor elements as `u64`, sums them
-/// through widened (`> 64`-bit) intermediates, and compares the result. The exact `u64`
-/// bit-pattern flow plan must admit the widened arithmetic (the limb handle keeps the whole
-/// value), so the case lowers and emits on the clif JIT with its kernels dispatched to a
-/// device, exactly as the CPU corpus run dispatches them.
-#[cfg(feature = "mir-clif")]
-#[test]
-fn bits_generic_kernel_reference_case_emits_on_clif_jit_with_device_dispatch() {
-    let case = "corpus/reference/kernel/bits-generic-kernel/bits-generic-kernel.fab";
-    let path = std::env::current_dir()
-        .expect("current package directory")
-        .join("../../")
-        .join(case);
-    let source = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {case}: {err}"));
-    let session = Session::new(
-        Config::default()
-            .with_target(Target::MirClif)
-            .with_latin_locale()
-            .with_dev_locale_root(),
-    );
-    let analysis = analyze_source(&session, case, &source, AnalyzeRequest::default())
-        .unwrap_or_else(|errors| panic!("{case} analysis: {errors:?}"));
-    let lowered =
-        crate::mir::lower_analyzed_unit(analysis.application_view(), crate::mir::MirLoweringOptions::default())
-            .unwrap_or_else(|errors| panic!("{case} MIR lowering: {errors:?}"));
-    // Dispatch every public compute-kernel row to the device, as the CPU device bridge does.
-    let mut route = radix_mir_clif::capability::DeviceRoute::default();
-    for (id, metadata) in &lowered.device_function_metadata {
-        if metadata.role == radix_mir::device::MirDeviceRole::Kernel
-            && metadata.visibility == radix_mir::MirFunctionVisibility::Public
-        {
-            route.dispatch_targets.insert(*id);
-        }
-    }
-    assert!(!route.dispatch_targets.is_empty(), "{case} declares no dispatchable kernel");
-    // The device bridge (not the harness table) owns the device-call imports; a stub address
-    // satisfies import resolution because the image is never executed here.
-    let mut runtime_symbols: Vec<(&'static str, *const u8)> = radix_mir_clif::abi::RUNTIME_SYMBOLS
-        .iter()
-        .map(|symbol| (symbol.name, unused_runtime_symbol as *const u8))
-        .collect();
-    runtime_symbols.push((
-        radix_mir_clif::abi::device::DEVICE_CALL.name,
-        unused_runtime_symbol as *const u8,
-    ));
-    radix_mir_clif::emit_jit_with_device(
-        &lowered.validated,
-        &lowered.interner,
-        &crate::ClifRuntimeTable::new(runtime_symbols).symbols(),
-        &route,
-    )
-    .unwrap_or_else(|error| panic!("{case} clif-jit emission: {error:?}"));
-}
-
-/// The reference handler's generator route emits on CLIF; execution is checked separately.
-#[cfg(feature = "mir-clif")]
-#[test]
-fn sermo_close_reference_case_emits_on_clif_jit() {
-    let case = "corpus/reference/method/sermo/sermo-close.fab";
-    let path = std::env::current_dir()
-        .expect("current package directory")
-        .join("../../")
-        .join(case);
-    let source = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {case}: {err}"));
-    let runtime_symbols = radix_mir_clif::abi::RUNTIME_SYMBOLS
-        .iter()
-        .map(|symbol| (symbol.name, unused_runtime_symbol as *const u8))
-        .collect();
-    let session = Session::new(
-        Config::default()
-            .with_target(Target::MirClif)
-            .with_latin_locale()
-            .with_dev_locale_root()
-            .with_clif_engine(crate::ClifEngine::Jit(crate::ClifRuntimeTable::new(runtime_symbols))),
-    );
-    let result = compile(&session, case, &source, ModuleCompileRequest::default());
-    eprintln!("{case} diagnostics: {:#?}", result.diagnostics);
-    assert!(result.success(), "{case} failed: {:?}", result.diagnostics);
-}
-
 // ── faber roundtrip / annotation ──
 
 #[test]
@@ -2160,23 +2080,6 @@ fn imported_console_sink_annotation_case_emits_raw_go_write() {
     assert!(output.code.contains("fmt.Print("), "{}", output.code);
     assert!(!output.code.contains("console."), "{}", output.code);
     assert!(!output.code.contains(".Sink("), "{}", output.code);
-}
-
-/// An await binding whose awaited payload is an optional policy integer lands
-/// in the destination optional slot through the Go pointer carrier the call
-/// already returns, never through a second `*T` wrapper.
-#[cfg(feature = "hir-go")]
-#[test]
-fn awaited_optional_policy_store_emits_one_go_pointer() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/reference/concept/store-policy/optional-policy-store.fab");
-    let result = crate::program::compile_cli_path(&path, false, Target::HirGo);
-
-    assert!(result.success(), "Go emission failed: {:?}", result.diagnostics);
-    let Some(crate::Output::Go(output)) = result.output else {
-        panic!("expected Go output");
-    };
-    assert!(!output.code.contains("**uint8"), "{}", output.code);
 }
 
 /// The stderr sibling of the annotation exemplar: `console.err ⇇ item` lowers

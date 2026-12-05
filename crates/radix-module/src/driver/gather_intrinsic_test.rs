@@ -22,8 +22,7 @@ use crate::codegen::Target;
 use crate::driver::{AnalyzeRequest, Config, Session, analyze_source};
 use crate::mir::MirLoweringOptions;
 use crate::mir::{
-    BufferHost, MirCollectionOp, MirConstant, MirIntrinsic, MirOperand, MirRuntimeCall, MirStatementKind,
-    RunSourceError, run_source,
+    BufferHost, MirCollectionOp, MirIntrinsic, MirRuntimeCall, MirStatementKind, RunSourceError, run_source,
 };
 use crate::semantic::{self, PassConfig};
 use radix_kir_lower::device_program_plans::transformer_shape_signature;
@@ -311,47 +310,20 @@ fn gather_fixture_resolves_gather_recipe() {
     plan.validate().expect("the resolved plan validates");
 }
 
-/// Without the AIR lane the indexed scatter still fails closed in MIR: it has
-/// no ordinary HIR-to-MIR implementation. The indexed gather reaches the
-/// indexed intrinsic in the layout `validate_tensor_indexed` reads,
-/// `[table, ids, axis]`, and never the old row-gather implementation.
 #[test]
 fn indexed_methods_without_air_fail_closed_in_mir() {
-    let scatter = "functio f(tf32[2, 3] table, tensor<u32, [4]> ids, tf32[2, 4] updates) → tf32[2, 3] { redde table.scatter(axis 1, ids, updates) }\nincipit { nota 1 }";
-    let analysis =
-        analyze_source(&runner_session(), "indexed.fab", scatter, AnalyzeRequest::default()).expect("frontend");
-    assert!(
-        crate::mir::lower_analyzed_unit(analysis.application_view(), MirLoweringOptions::default()).is_err(),
-        "table.scatter(axis 1, ids, updates) must not reach old MIR implementations"
-    );
-
-    let gather = "functio f(tf32[2, 3] table, tensor<u32, [4]> ids, tf32[2, 4] updates) → tf32[2, 4] { redde table.gather(axis 1, ids) }\nincipit { nota 1 }";
-    let analysis =
-        analyze_source(&runner_session(), "indexed.fab", gather, AnalyzeRequest::default()).expect("frontend");
-    let lowered = crate::mir::lower_analyzed_unit(analysis.application_view(), MirLoweringOptions::default())
-        .expect("the indexed gather lowers through ordinary MIR");
-    let program = lowered.validated.program();
-    let call = collection_runtime_call(program, MirCollectionOp::TensorIndexedGather);
-    assert_eq!(call.args.len(), 3, "MIR layout [table, ids, axis]");
-    assert_eq!(
-        call.args[2],
-        MirOperand::Constant(MirConstant::Int(1)),
-        "the axis rides as the trailing constant"
-    );
-    assert!(
-        !program.functions.iter().any(|function| {
-            function
-                .blocks
-                .iter()
-                .flat_map(|block| &block.statements)
-                .any(|statement| {
-                    matches!(
-                        &statement.kind,
-                        MirStatementKind::RuntimeCall { call, .. }
-                            if call.intrinsic == MirIntrinsic::Collection(MirCollectionOp::TensorGather)
-                    )
-                })
-        }),
-        "the indexed gather must not reach the old row gather"
-    );
+    for (body, result) in [
+        ("table.gather(axis 1, ids)", "tf32[2, 4]"),
+        ("table.scatter(axis 1, ids, updates)", "tf32[2, 3]"),
+    ] {
+        let source = format!(
+            "functio f(tf32[2, 3] table, tensor<u32, [4]> ids, tf32[2, 4] updates) → {result} {{ redde {body} }}\nincipit {{ nota 1 }}"
+        );
+        let analysis =
+            analyze_source(&runner_session(), "indexed.fab", &source, AnalyzeRequest::default()).expect("frontend");
+        assert!(
+            crate::mir::lower_analyzed_unit(analysis.application_view(), MirLoweringOptions::default()).is_err(),
+            "{body} must not reach old MIR implementations"
+        );
+    }
 }

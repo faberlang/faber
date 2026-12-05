@@ -259,7 +259,6 @@ abi_string_family! {
         SYMBOL_TEXT_TRIM = "__faber_rt_v1_text_trim",
         SYMBOL_TEXT_SLICE = "__faber_rt_v1_text_slice",
         SYMBOL_TEXT_SPLIT = "__faber_rt_v1_text_split",
-        SYMBOL_TEXT_JOIN_LIST = "__faber_rt_v1_text_join_list",
         SYMBOL_TEXT_REPLACE = "__faber_rt_v1_text_replace",
         // Parsing and its `_or` recovery rows are separate link names so fallback handling does not
         // change the signature or error policy of an ordinary conversion.

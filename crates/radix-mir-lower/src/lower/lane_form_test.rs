@@ -845,7 +845,6 @@ fn contraction_recognition_declines_carried_fields_and_keeps_supported_loops() {
                             start: Box::new(int(HirId(62), 0)),
                             end: Box::new(int(HirId(63), 8)),
                             step: None,
-                            step_fact: radix_hir::HirRangeStepFact::Absent,
                             implied_start: false,
                             kind: HirRangeKind::Exclusive,
                         },

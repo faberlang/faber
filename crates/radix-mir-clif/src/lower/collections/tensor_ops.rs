@@ -8,7 +8,7 @@ use crate::lower::{
     Value, packed_tensor_kind_code, rep_of, resolve, tensor_kind_code, tensor_store_kind_code,
     types,
 };
-use radix_mir::{MirConstant, MirShapedCompare};
+use radix_mir::MirShapedCompare;
 use radix_types::shaped_compare::{ShapedCompareBroadcast, ShapedCompareOp, ShapedFamily};
 
 use super::scalar::is_unsigned_int_type;
@@ -78,20 +78,16 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("tensor row receiver"));
         };
         let receiver_ty = self.operand_type(receiver)?;
-        // Gather and overwrite scatter copy cells without interpreting them; arithmetic
-        // scatter policies and the other row operations still require numeric support.
-        let copies_cells = matches!(
+        // Gather copies cells without interpreting them, on any axis; the arithmetic row
+        // operations (including scatter's policies) do not.
+        if !matches!(
             op,
             MirCollectionOp::TensorGather | MirCollectionOp::TensorIndexedGather
-        ) || (op == MirCollectionOp::TensorIndexedScatter
-            && matches!(args.get(4), Some(MirOperand::Constant(MirConstant::Int(0)))));
-        if !copies_cells
-            && matches!(
-                resolve(self.state.input.types, receiver_ty.semantic_id()),
-                Type::Tensor(element, _)
-                    if matches!(resolve(self.state.input.types, *element), Type::Complex(_))
-            )
-        {
+        ) && matches!(
+            resolve(self.state.input.types, receiver_ty.semantic_id()),
+            Type::Tensor(element, _)
+                if matches!(resolve(self.state.input.types, *element), Type::Complex(_))
+        ) {
             return Err(crate::lower::decline_not_yet!(
                 "complex_tensor_row_operation",
                 "complex tensor row operation"
@@ -567,7 +563,7 @@ impl FunctionLower<'_, '_> {
             }
         };
         let tag = self.builder.ins().iconst(types::I32, tag_code);
-        let bits = self.element_bits_unpinned(value, rep)?;
+        let bits = self.element_bits_unpinned(value, rep);
         Ok((tag, bits))
     }
 
@@ -931,15 +927,7 @@ impl FunctionLower<'_, '_> {
         let Some(destination) = destination else {
             return Err(Decline::new("tensor lift without destination"));
         };
-        let Type::Tensor(element, _) = self.state.input.types.get(call.return_ty.semantic_id())
-        else {
-            return Err(Decline::new("tensor result type"));
-        };
-        let kind = if super::super::is_wide_tensor_element(self.state.input.types, *element) {
-            abi::device::TENSOR_KIND_WIDE_I128
-        } else {
-            self.tensor_result_kind(call)?
-        };
+        let kind = self.tensor_result_kind(call)?;
         // WHY: mask logic is the one lift family whose scalar peers are boolean, so
         // its cells admit the boolean carrier beside the numeric ones.
         let logic = matches!(op, MirLiftOp::Not | MirLiftOp::And | MirLiftOp::Or);
@@ -1022,7 +1010,7 @@ impl FunctionLower<'_, '_> {
             .builder
             .ins()
             .iconst(types::I32, Self::element_tag(mask_rep)?);
-        let mask_bits = self.element_bits_unpinned(mask_value, mask_rep)?;
+        let mask_bits = self.element_bits_unpinned(mask_value, mask_rep);
         let (then_tag, then_bits) = self.tensor_lift_cell(then_value, true)?;
         let (else_tag, else_bits) = self.tensor_lift_cell(else_value, true)?;
         let kind = self.builder.ins().iconst(types::I64, kind);
@@ -1052,13 +1040,11 @@ impl FunctionLower<'_, '_> {
                 ));
             }
         }
-        let tag_code = if rep == Rep::Int && self.is_u64_index_operand(operand) {
-            abi::TAG_U64
-        } else {
-            Self::element_tag(rep)?
-        };
-        let tag = self.builder.ins().iconst(types::I32, tag_code);
-        let bits = self.element_bits_unpinned(value, rep)?;
+        let tag = self
+            .builder
+            .ins()
+            .iconst(types::I32, Self::element_tag(rep)?);
+        let bits = self.element_bits_unpinned(value, rep);
         Ok((tag, bits))
     }
 

@@ -226,7 +226,7 @@ impl ExactRange {
         })
     }
 
-    /// Interval floor division estimate using nonzero divisor endpoint quotients.
+    /// Interval floor division estimate: `[0, a.hi]` for nonnegative inputs, else `[-M, M]`.
     #[must_use]
     pub fn floor_div(&self, other: &Self) -> Self {
         if !self.lo.is_negative() && !other.lo.is_negative() {
@@ -234,27 +234,6 @@ impl ExactRange {
                 lo: Magnus::zero(),
                 hi: self.hi.clone(),
             };
-        }
-        // Zero divisors trap; positive divisors in an interval starting at zero
-        // have the same lower bound as the interval starting at one.
-        let divisor_lo = if other.lo.is_zero() && other.hi >= Magnus::one() {
-            Magnus::one()
-        } else {
-            other.lo.clone()
-        };
-        if divisor_lo >= Magnus::one() || other.hi <= -Magnus::one() {
-            let corners = [
-                self.lo.div_floor(&divisor_lo),
-                self.lo.div_floor(&other.hi),
-                self.hi.div_floor(&divisor_lo),
-                self.hi.div_floor(&other.hi),
-            ];
-            if let [Ok(a), Ok(b), Ok(c), Ok(d)] = corners {
-                return Self {
-                    lo: a.clone().min(b.clone()).min(c.clone()).min(d.clone()),
-                    hi: a.max(b).max(c).max(d),
-                };
-            }
         }
         let a0 = self.lo.abs();
         let a1 = self.hi.abs();
@@ -507,39 +486,14 @@ pub fn mul(a: IntRange, b: IntRange) -> IntRange {
     )
 }
 
-/// Estimate floor division without validating the divisor.
+/// Estimate floor division without dividing endpoints or validating the divisor.
 ///
-/// Returns `[0, a1]` for nonnegative inputs, corner floors for nonzero divisors
-/// of one sign, or `[-M, M]` otherwise, where `M` is the largest saturating
-/// absolute dividend endpoint. This estimate does not validate zero divisors.
+/// Returns `[0, a1]` for nonnegative inputs, otherwise `[-M, M]` where `M` is the largest
+/// saturating absolute dividend endpoint.
 #[must_use]
 pub fn floor_div(a: IntRange, b: IntRange) -> IntRange {
-    const fn floor_quotient(x: i128, y: i128) -> i128 {
-        if x == i128::MIN && y == -1 {
-            return i128::MAX;
-        }
-        let q = x / y;
-        if (x % y != 0) && ((x < 0) != (y < 0)) {
-            q - 1
-        } else {
-            q
-        }
-    }
     if a.0 >= 0 && b.0 >= 0 {
         return (0, a.1);
-    }
-    let divisor_lo = if b.0 == 0 && b.1 >= 1 { 1 } else { b.0 };
-    if divisor_lo >= 1 || b.1 <= -1 {
-        let corners = [
-            floor_quotient(a.0, divisor_lo),
-            floor_quotient(a.0, b.1),
-            floor_quotient(a.1, divisor_lo),
-            floor_quotient(a.1, b.1),
-        ];
-        return (
-            corners[0].min(corners[1]).min(corners[2]).min(corners[3]),
-            corners[0].max(corners[1]).max(corners[2]).max(corners[3]),
-        );
     }
     let m = a.0.saturating_abs().max(a.1.saturating_abs());
     (-m, m)

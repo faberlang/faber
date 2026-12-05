@@ -8,9 +8,6 @@ grammar = ["discerne_stmt", "pattern", "type_pattern"]
 summary = "A record family arm selects the single record member of a closed set."
 syntax = "case record as <binding> { ... }"
 
-[case.targets.rust]
-diagnostics = ["E1765"]
-
 +++ faber
 fn read_x(record<x: int> ∪ int value) → int {
     match value {

@@ -3,17 +3,14 @@
 
 use handroll::FxHashMap;
 
-use super::super::aggregate::NamedAggregateKind;
-use radix_mir::MirNamedOperand;
-
 use super::{
-    ArrayIteraLowering, BreakableContext, CollectionIteraKind, DefId, FilumCapture, FunctionBuilder, HirBlock,
-    HirExpression, HirExpressionKind, HirExpressionLoweringVisitor, HirForMode, HirRangeKind, HirVisitor, IndexId,
-    LocalBinding, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinOp, MirCallee, MirCollectionOp,
-    MirConstant, MirConversion, MirConversionFlavor, MirError, MirIntrinsic, MirLiftOp, MirLocalDecl, MirOperand,
-    MirOptionOp, MirOptionUnwrapMode, MirPlace, MirProjection, MirRuntimeCall, MirStatement, MirStatementKind,
-    MirSwitchCase, MirTerminatorKind, MirType, MirValueKind, Primitive, Span, Symbol, Type, TypeId,
-    body_bracket_stores_into, bounded_kernel_reduction_identity, i64s_from_literal_index,
+    ArrayIteraLowering, BreakableContext, CollectionIteraKind, DefId, FunctionBuilder, HirBlock, HirExpression,
+    HirExpressionKind, HirExpressionLoweringVisitor, HirForMode, HirRangeKind, HirVisitor, IndexId, LocalBinding,
+    MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinOp, MirCallee, MirCollectionOp, MirConstant,
+    MirConversion, MirConversionFlavor, MirError, MirIntrinsic, MirLiftOp, MirLocalDecl, MirOperand, MirOptionOp,
+    MirOptionUnwrapMode, MirPlace, MirProjection, MirRuntimeCall, MirStatement, MirStatementKind, MirSwitchCase,
+    MirTerminatorKind, MirType, MirValueKind, Primitive, Span, Symbol, Type, TypeId, body_bracket_stores_into,
+    bounded_kernel_reduction_identity, i64s_from_literal_index,
 };
 
 impl FunctionBuilder<'_> {
@@ -495,10 +492,12 @@ impl FunctionBuilder<'_> {
             None => None,
         };
         let interval_element = iter.materialized.as_ref().map(|(_, element)| *element);
-        let collection_kind = match (&enum_member_array, interval_element) {
-            (Some(_), _) => CollectionIteraKind::Array(iter_ty),
-            (None, Some(element)) => CollectionIteraKind::Array(element),
-            (None, None) => self.classify_collection_itera(iter_ty, iter.mode, iter.coordinates.len()),
+        let collection_kind = match &enum_member_array {
+            Some(_) => CollectionIteraKind::Array(iter_ty),
+            None => match interval_element {
+                Some(element) => CollectionIteraKind::Array(element),
+                None => self.classify_collection_itera(iter_ty, iter.mode, iter.coordinates.len()),
+            },
         };
         if matches!(&collection_kind, CollectionIteraKind::Unsupported) {
             let is_map = matches!(self.normalized_type(iter_ty), Type::Map(_, _) | Type::Ledger(_, _));
@@ -782,7 +781,7 @@ impl FunctionBuilder<'_> {
             // Stacks reverse the source index, not the zero-based visit counter.
             let from_end = self.binary_temp(
                 MirBinOp::Sub,
-                length,
+                length.clone(),
                 MirOperand::Place(MirPlace::local(index)),
                 numerus,
                 iter.span,
@@ -797,28 +796,29 @@ impl FunctionBuilder<'_> {
         } else {
             MirOperand::Place(MirPlace::local(index))
         };
-        let value =
-            if let (CollectionIteraKind::MapEntries { key, .. }, Some(map_place)) = (&collection_kind, entries_map) {
-                let mut key_place = iteration_place;
-                key_place
-                    .projections
-                    .push(MirProjection::Index(source_index));
-                self.lower_map_entry_key_binding(iter, *key, key_place, map_place)
-            } else if matches!(&collection_kind, CollectionIteraKind::Queue(_) | CollectionIteraKind::Stack(_)) {
-                // Opaque queue/stack handles need runtime indexing, not physical projections.
-                self.runtime_call_value(
-                    MirIntrinsic::Collection(MirCollectionOp::Index),
-                    vec![MirOperand::Place(iteration_place.clone()), source_index],
-                    binding_ty,
-                    iter.span,
-                )
-            } else if array_de {
-                source_index
-            } else {
-                let mut indexed = iteration_place;
-                indexed.projections.push(MirProjection::Index(source_index));
-                MirOperand::Place(indexed)
-            };
+        let value = if let (CollectionIteraKind::MapEntries { key, .. }, Some(map_place)) =
+            (&collection_kind, entries_map.clone())
+        {
+            let mut key_place = iteration_place;
+            key_place
+                .projections
+                .push(MirProjection::Index(source_index));
+            self.lower_map_entry_key_binding(iter, *key, key_place, map_place)
+        } else if matches!(&collection_kind, CollectionIteraKind::Queue(_) | CollectionIteraKind::Stack(_)) {
+            // Opaque queue/stack handles need runtime indexing, not physical projections.
+            self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Index),
+                vec![MirOperand::Place(iteration_place.clone()), source_index],
+                binding_ty,
+                iter.span,
+            )
+        } else if array_de {
+            source_index
+        } else {
+            let mut indexed = iteration_place;
+            indexed.projections.push(MirProjection::Index(source_index));
+            MirOperand::Place(indexed)
+        };
         self.assign(MirPlace::local(binding), value, binding_ty, iter.span);
         self.scopes.breakables.push(BreakableContext {
             perge_target: Some(increment_id),
@@ -1227,9 +1227,9 @@ impl FunctionBuilder<'_> {
     /// `start ± k * stride`, with implied starts always ascending. The loop body
     /// runs once per shared member; `perge` advances and `rumpe` leaves.
     ///
-    /// Nonliteral entries, large counts, and out-of-carrier endpoints use
-    /// guarded cursors so entry evaluation and overflow checks are retained.
-    /// The indexed path refuses unrepresentable literal starts or strides.
+    /// # Errors
+    /// A literal length that overflows the walk count returns `None`.
+    /// Dynamic ranges use guarded cursors.
     fn lower_itera_lockstep_ranges(
         &mut self,
         sources: &[HirExpression],
@@ -1249,19 +1249,13 @@ impl FunctionBuilder<'_> {
                 .push(MirError::not_yet(span, "iteration source and binder arity before MIR lowering"));
             return None;
         }
-        // Constant folding is mathematical and may hide a trapping intermediate
-        // operation (or a narrowing conversion). Only signed literals can be
-        // elided safely; evaluate every other expression on the checked path.
-        let literal = |value: &HirExpression| match &value.kind {
-            HirExpressionKind::Literal(radix_hir::HirLiteral::Int(_)) => true,
-            HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner) => {
-                matches!(inner.kind, HirExpressionKind::Literal(radix_hir::HirLiteral::Int(n)) if i64::try_from(n).is_ok())
-            }
-            _ => false,
-        };
         if sources.iter().any(|source| match &source.kind {
             HirExpressionKind::Range { start, end, step, .. } => {
-                !literal(start) || !literal(end) || step.as_deref().is_some_and(|step| !literal(step))
+                radix_semantic::passes::const_int_value(start).is_none()
+                    || radix_semantic::passes::const_int_value(end).is_none()
+                    || step
+                        .as_deref()
+                        .is_some_and(|step| radix_semantic::passes::const_int_value(step).is_none())
             }
             _ => false,
         }) {
@@ -1270,7 +1264,7 @@ impl FunctionBuilder<'_> {
         let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
         let mut axes = Vec::with_capacity(sources.len());
         for source in sources {
-            let HirExpressionKind::Range { start, end, step, kind, implied_start, .. } = &source.kind else {
+            let HirExpressionKind::Range { start, end, step, kind, implied_start } = &source.kind else {
                 self.errors
                     .push(MirError::not_yet(source.span, "iteration source before lista MIR lowering"));
                 return None;
@@ -1313,15 +1307,11 @@ impl FunctionBuilder<'_> {
                     return None;
                 }
             };
-            // The indexed path elides constant endpoint evaluation. An endpoint
-            // outside the walk carrier must instead take the checked entry path.
-            if i64::try_from(end_value).is_err() {
-                return self.lower_dynamic_lockstep_ranges(sources, coordinates, bindings, body, expr);
-            }
             axes.push(LockstepRangeAxis {
                 start,
                 stride,
                 authored,
+                implied: *implied_start,
                 ascending: *implied_start || start_value <= end_value,
                 length,
             });
@@ -1346,26 +1336,31 @@ impl FunctionBuilder<'_> {
             return Some(MirOperand::Constant(MirConstant::Unit));
         }
 
-        // The checker rejects unequal literal extents. Defend this invariant
-        // here as well rather than silently lowering a shortest-source walk.
-        let Some(lengths) = axes
+        // A provably empty implied range walks no member at all, so unequal
+        // lengths never pair mismatched elements: the head is a clean no-op
+        // after the entry stride trap above.
+        if axes
+            .iter()
+            .any(|axis| axis.implied && axis.length == Some(0))
+        {
+            return Some(MirOperand::Constant(MirConstant::Unit));
+        }
+
+        // Advance all axes together until the shortest one is exhausted.
+        let shared_length = match axes
             .iter()
             .map(|axis| axis.length)
             .collect::<Option<Vec<_>>>()
-        else {
-            return self.lower_dynamic_lockstep_ranges(sources, coordinates, bindings, body, expr);
+            .and_then(|lengths| lengths.into_iter().min())
+            .and_then(|length| i64::try_from(length).ok())
+        {
+            Some(length) => length,
+            None => {
+                self.errors
+                    .push(MirError::not_yet(span, "iteration lockstep range length before MIR lowering"));
+                return None;
+            }
         };
-        if !lengths.iter().all(|length| *length == lengths[0]) {
-            self.errors
-                .push(MirError::not_yet(span, "iteration lockstep range length before MIR lowering"));
-            return None;
-        }
-        let Ok(shared_length) = i64::try_from(lengths[0]) else {
-            return self.lower_dynamic_lockstep_ranges(sources, coordinates, bindings, body, expr);
-        };
-        if shared_length == 0 {
-            return Some(MirOperand::Constant(MirConstant::Unit));
-        }
 
         // The indexed offset is multiplied in signed i64 before the start is
         // applied. A representable final member alone does not prove that
@@ -1378,7 +1373,9 @@ impl FunctionBuilder<'_> {
                 i128::from(axis.start) - offset
             };
             if i64::try_from(offset).is_err() || (shared_length > 0 && i64::try_from(last).is_err()) {
-                return self.lower_dynamic_lockstep_ranges(sources, coordinates, bindings, body, expr);
+                self.errors
+                    .push(MirError::not_yet(span, "iteration lockstep range member before MIR lowering"));
+                return None;
             }
         }
 
@@ -1468,27 +1465,23 @@ impl FunctionBuilder<'_> {
         self.scopes.breakables.pop();
         self.terminate_open_current(MirTerminatorKind::Goto(increment_id), span);
 
-        if self.range_increment_has_predecessor(increment_id) {
-            self.switch_to(increment_id);
-            let next = self.binary_temp(
-                MirBinOp::Add,
-                MirOperand::Place(MirPlace::local(index)),
-                MirOperand::Constant(MirConstant::Int(1)),
-                numerus,
-                span,
-            );
-            self.assign(MirPlace::local(index), next, numerus, span);
-            self.terminate_current(MirTerminatorKind::Goto(cond_id), span);
-        } else {
-            self.seal_unreachable(increment_id, span);
-        }
+        self.switch_to(increment_id);
+        let next = self.binary_temp(
+            MirBinOp::Add,
+            MirOperand::Place(MirPlace::local(index)),
+            MirOperand::Constant(MirConstant::Int(1)),
+            numerus,
+            span,
+        );
+        self.assign(MirPlace::local(index), next, numerus, span);
+        self.terminate_current(MirTerminatorKind::Goto(cond_id), span);
 
         self.switch_to(after_id);
         Some(MirOperand::Constant(MirConstant::Unit))
     }
 
-    // Compare exact extent keys before walking guarded cursors in parallel.
-    // The keys avoid overflowing signed counts spanning the integer carrier.
+    // Walk cursors in parallel instead of calculating lengths: this also avoids
+    // overflowing a signed length for ranges spanning the integer carrier.
     fn lower_dynamic_lockstep_ranges(
         &mut self,
         sources: &[HirExpression],
@@ -1503,7 +1496,7 @@ impl FunctionBuilder<'_> {
         let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
         let mut axes = Vec::with_capacity(sources.len());
         for source in sources {
-            let HirExpressionKind::Range { start, end, step, kind, implied_start, .. } = &source.kind else {
+            let HirExpressionKind::Range { start, end, step, kind, implied_start } = &source.kind else {
                 return None;
             };
             let local = |builder: &mut Self| {
@@ -1551,47 +1544,7 @@ impl FunctionBuilder<'_> {
                 self.terminate_current(MirTerminatorKind::Goto(guard_next), span);
             }
             self.switch_to(guard_next);
-            axes.push((index, bound, stride, *kind, facts.ascending_walk(), guard, *implied_start));
-        }
-        // Every axis has been evaluated and its step validated before any
-        // length comparison, including when an earlier axis is empty.
-        let keys: Vec<_> = axes
-            .iter()
-            .map(|(index, bound, stride, kind, _, _, implied)| {
-                self.lockstep_extent_key(*index, *bound, *stride, *kind, *implied, span)
-            })
-            .collect();
-        for key in &keys[1..] {
-            let first_q = MirOperand::Place(MirPlace::local(keys[0].0));
-            let first_bit = MirOperand::Place(MirPlace::local(keys[0].1));
-            let equal_q =
-                self.binary_temp(MirBinOp::Eq, first_q, MirOperand::Place(MirPlace::local(key.0)), boolean, span);
-            let equal_bit = self.binary_temp(
-                MirBinOp::Eq,
-                first_bit,
-                MirOperand::Place(MirPlace::local(key.1)),
-                boolean,
-                span,
-            );
-            let equal = self.binary_temp(MirBinOp::And, equal_q, equal_bit, boolean, span);
-            let ok = self.fresh_block(span);
-            let mismatch = self.fresh_block(span);
-            self.terminate_current(
-                MirTerminatorKind::Branch { condition: equal, then_block: ok, else_block: mismatch },
-                span,
-            );
-            self.switch_to(mismatch);
-            let message = MirOperand::Constant(MirConstant::String(self.context.diagnostics.lockstep_length_mismatch));
-            let numquam = MirType::semantic(self.types.primitive(Primitive::Never));
-            self.append_stmt(MirStatement {
-                kind: MirStatementKind::RuntimeCall {
-                    destination: None,
-                    call: MirRuntimeCall { intrinsic: MirIntrinsic::Panic, args: vec![message], return_ty: numquam },
-                },
-                span,
-            });
-            self.terminate_current(MirTerminatorKind::Unreachable, span);
-            self.switch_to(ok);
+            axes.push((index, bound, stride, *kind, facts.ascending_walk(), guard));
         }
         let coordinate = self.next_local_id();
         self.storage.locals.push(MirLocalDecl {
@@ -1627,7 +1580,9 @@ impl FunctionBuilder<'_> {
         let after = self.fresh_block(span);
         self.terminate_current(MirTerminatorKind::Goto(cond), span);
         let mut check = cond;
-        for (i, (index, bound, stride, kind, ascending, _, _)) in axes.iter().enumerate() {
+        // Dynamic range lockstep zips to the shortest axis; unlike collection
+        // lockstep, unequal runtime lengths are not a mismatch trap.
+        for (i, (index, bound, stride, kind, ascending, _)) in axes.iter().enumerate() {
             let next = if i + 1 == axes.len() {
                 body_id
             } else {
@@ -1669,31 +1624,27 @@ impl FunctionBuilder<'_> {
         self.lower_guarded_loop_body(body, guard_prelude_len, guard, filter)?;
         self.scopes.breakables.pop();
         self.terminate_open_current(MirTerminatorKind::Goto(increment), span);
-        if self.range_increment_has_predecessor(increment) {
-            self.switch_to(increment);
-            if !coordinates.is_empty() {
-                let next_coordinate = self.binary_temp(
-                    MirBinOp::Add,
-                    MirOperand::Place(MirPlace::local(coordinate)),
-                    MirOperand::Constant(MirConstant::Int(1)),
-                    number,
-                    span,
-                );
-                self.assign(MirPlace::local(coordinate), next_coordinate, number, span);
+        self.switch_to(increment);
+        if !coordinates.is_empty() {
+            let next_coordinate = self.binary_temp(
+                MirBinOp::Add,
+                MirOperand::Place(MirPlace::local(coordinate)),
+                MirOperand::Constant(MirConstant::Int(1)),
+                number,
+                span,
+            );
+            self.assign(MirPlace::local(coordinate), next_coordinate, number, span);
+        }
+        for (i, (index, _, stride, _, _, guard)) in axes.iter().enumerate() {
+            let next = if i + 1 == axes.len() {
+                cond
+            } else {
+                self.fresh_block(span)
+            };
+            self.lower_guarded_range_increment(*index, *stride, guard.as_ref(), next, after, boolean, number, span);
+            if next != cond {
+                self.switch_to(next);
             }
-            for (i, (index, _, stride, _, _, guard, _)) in axes.iter().enumerate() {
-                let next = if i + 1 == axes.len() {
-                    cond
-                } else {
-                    self.fresh_block(span)
-                };
-                self.lower_guarded_range_increment(*index, *stride, guard.as_ref(), next, after, boolean, number, span);
-                if next != cond {
-                    self.switch_to(next);
-                }
-            }
-        } else {
-            self.seal_unreachable(increment, span);
         }
         self.switch_to(after);
         Some(MirOperand::Constant(MirConstant::Unit))
@@ -1819,104 +1770,6 @@ impl FunctionBuilder<'_> {
         }
         self.switch_to(after);
         Some(MirOperand::Constant(MirConstant::Unit))
-    }
-
-    /// Evaluate each checked map term once and rebuild the complete source aggregate.
-    pub(in crate::lower) fn lower_map_fields_expr(
-        &mut self,
-        source: &HirExpression,
-        binder: DefId,
-        steps: &[radix_hir::HirFieldStep],
-        expr: &HirExpression,
-    ) -> Option<MirOperand> {
-        let Some(source_ty) = source.ty else {
-            self.errors
-                .push(MirError::missing_type(source.span, "field map source"));
-            return None;
-        };
-        self.expr_ty(expr)?;
-        let (kind, fields): (NamedAggregateKind, FxHashMap<Symbol, TypeId>) = match self.normalized_type(source_ty) {
-            Type::Record(fields) => (NamedAggregateKind::Record, fields.iter().map(|(n, t)| (*n, *t)).collect()),
-            Type::Struct(def) => {
-                let def = *def;
-                let Some(declared) = self.context.body_tables.structs.get(&def) else {
-                    self.errors
-                        .push(MirError::not_yet(expr.span, "field map source cannot be rebuilt"));
-                    return None;
-                };
-                (
-                    NamedAggregateKind::Struct(def),
-                    declared
-                        .iter()
-                        .filter(|f| !f.is_static())
-                        .map(|f| (f.name, f.ty))
-                        .collect(),
-                )
-            }
-            _ => {
-                self.errors
-                    .push(MirError::not_yet(expr.span, "field map source cannot be rebuilt"));
-                return None;
-            }
-        };
-        let mut seen = handroll::FxHashSet::default();
-        if steps.len() != fields.len()
-            || steps
-                .iter()
-                .any(|step| !fields.contains_key(&step.name) || !seen.insert(step.name))
-        {
-            self.errors
-                .push(MirError::not_yet(expr.span, "field map source cannot be rebuilt"));
-            return None;
-        }
-        let source_value = self.lower_expr_value(source)?;
-        let subject = self.materialize_operand_place(source_value, MirType::semantic(source_ty), source.span);
-        let previous_binding = self.bindings.remove(&binder);
-        let mut values = Vec::with_capacity(steps.len());
-        for step in steps {
-            let field_ty = MirType::semantic(fields[&step.name]);
-            let input = self.next_local_id();
-            self.storage.locals.push(MirLocalDecl {
-                id: input,
-                name: Some(step.name),
-                ty: field_ty,
-                mutable: false,
-                span: expr.span,
-            });
-            self.bindings
-                .insert(binder, LocalBinding { local: input, ty: field_ty });
-            let mut field = subject.clone();
-            field.projections.push(MirProjection::Field(step.name));
-            self.assign(MirPlace::local(input), MirOperand::Place(field), field_ty, expr.span);
-            let result = self.next_local_id();
-            self.storage.locals.push(MirLocalDecl {
-                id: result,
-                name: None,
-                ty: field_ty,
-                mutable: true,
-                span: expr.span,
-            });
-            let exit = self.fresh_block(expr.span);
-            self.with_breakable(Some(exit), exit, None, |builder| {
-                builder.with_return_target(
-                    super::super::ReturnTarget::ThreadCapture(FilumCapture { term_result: result, ty: field_ty }),
-                    |builder| builder.visit_block(&step.body),
-                );
-            });
-            self.terminate_open_current(MirTerminatorKind::Goto(exit), expr.span);
-            self.switch_to(exit);
-            values.push((step.name, result, field_ty));
-        }
-        self.bindings.remove(&binder);
-        if let Some(binding) = previous_binding {
-            self.bindings.insert(binder, binding);
-        }
-        let fields = values
-            .into_iter()
-            .map(|(name, local, _)| MirNamedOperand { name, value: MirOperand::Place(MirPlace::local(local)) })
-            .collect();
-        let ty = self.expr_ty(expr)?;
-        Some(self.construct_named_aggregate(kind, fields, ty, expr.span))
     }
 
     /// Lower a supported bounded-list reduction in a device body as N straight-line steps.
@@ -2256,6 +2109,7 @@ struct LockstepRangeAxis {
     start: i64,
     stride: i64,
     authored: bool,
+    implied: bool,
     ascending: bool,
     length: Option<u64>,
 }

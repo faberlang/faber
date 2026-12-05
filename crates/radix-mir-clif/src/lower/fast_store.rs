@@ -40,7 +40,7 @@ const MAX_CHAIN_LEN: usize = 16;
 /// Whole-function temporary read/write counts used to prove that every
 /// intermediate temporary in a fused store chain is dead outside that chain.
 #[derive(Debug, Default)]
-pub(crate) struct TempUses {
+pub(super) struct TempUses {
     reads: FxHashMap<MirTempId, u32>,
     writes: FxHashMap<MirTempId, u32>,
     value_reads: FxHashSet<MirValueId>,
@@ -49,7 +49,7 @@ pub(crate) struct TempUses {
 impl TempUses {
     /// Scan `function` once using the exhaustive MIR visitor to count all
     /// temporary reads, temporary writes, and direct `MirOperand::Value` uses.
-    pub(crate) fn collect(function: &MirFunction) -> Self {
+    pub(super) fn collect(function: &MirFunction) -> Self {
         let mut uses = Self::default();
         for block in &function.blocks {
             for statement in &block.statements {
@@ -92,11 +92,11 @@ impl TempUses {
         }
     }
 
-    pub(crate) fn read_count(&self, temp: MirTempId) -> u32 {
+    fn read_count(&self, temp: MirTempId) -> u32 {
         self.reads.get(&temp).copied().unwrap_or(0)
     }
 
-    pub(crate) fn write_count(&self, temp: MirTempId) -> u32 {
+    fn write_count(&self, temp: MirTempId) -> u32 {
         self.writes.get(&temp).copied().unwrap_or(0)
     }
 
@@ -487,10 +487,21 @@ impl FunctionLower<'_, '_> {
                     ..
                 } => {
                     let a = self.fast_chain_operand(lhs, &values)?;
-                    (
-                        self.floor_div_positive_constant(a, *divisor, *remainder)?,
-                        None,
-                    )
+                    let b = self.builder.ins().iconst(types::I64, *divisor);
+                    let rest = self.builder.ins().srem(a, b);
+                    let negative = self
+                        .builder
+                        .ins()
+                        .icmp_imm_s(IntCC::SignedLessThan, rest, 0);
+                    let result = if *remainder {
+                        let corrected = self.builder.ins().iadd(rest, b);
+                        self.builder.ins().select(negative, corrected, rest)
+                    } else {
+                        let quotient = self.builder.ins().sdiv(a, b);
+                        let adjust = self.builder.ins().uextend(types::I64, negative);
+                        self.builder.ins().isub(quotient, adjust)
+                    };
+                    (result, None)
                 }
                 FastStep::DivNegConst {
                     lhs,

@@ -190,28 +190,6 @@ fn kernel_plan_for_function_with_options(
         )
         .with_arg("reason", crate::elementwise_plan::COMPLEX_ELEMENT_NOT_YET));
     }
-    // A scalar load from an output can observe another lane's write. Do not
-    // apply this restriction to sequential or explicit lane-form bodies.
-    if MirKernelSignature::is_elementwise_output_form(function, validation)
-        && function.blocks.iter().flat_map(|b| &b.statements).any(|s| {
-            radix_mir::collection_ops::statement_collection_op(s)
-                .is_some_and(super::is_device_scalar_sqrt)
-        })
-        && function.blocks.iter().flat_map(|b| &b.statements).any(|s| {
-            radix_mir::read_analysis::statement_read_locals(s)
-                .iter()
-                .any(|local| {
-                    function
-                        .params
-                        .iter()
-                        .any(|p| p.local == *local && p.mode == radix_mir::MirParamMode::MutRef)
-                })
-        })
-    {
-        return Err(PlanMappingError::mapping(
-            "scalar sqrt tensor expression reads a mutable output parameter",
-        ));
-    }
     // Static expansion is a typed barrier: every `TensorExpand` statement
     // must resolve an exact compatible static tensor witness before any
     // recipe is considered. A body whose expansion has no witness has no
@@ -242,22 +220,6 @@ fn kernel_plan_for_function_with_options(
         return Err(PlanMappingError::mapping(
             storage_buffer_limit_error(buffer_count, limit).message,
         ));
-    }
-    if let Some((local, field)) = radix_mir::device_copy_into::pointwise_class_copy(function) {
-        let output = &signature.output;
-        if output.source_local != Some(local)
-            || output.source_field() != Some(field)
-            || output.access != radix_mir::MirKernelResourceAccess::ReadWrite
-            || !signature.extra_outputs.is_empty()
-            || signature.resources().any(|resource| {
-                resource.element_count == radix_mir::abi::RUNTIME_SHAPED_ELEMENT_COUNT
-            })
-        {
-            return Err(PlanMappingError::mapping(
-                "pointwise class-field copy requires a single writable field and concrete tensor extents",
-            ));
-        }
-        return Ok(Some(CollectionKernelPlan::Elementwise));
     }
     // The shared-GEMV cross-check runs under the target-entry policy: a
     // host-owned host-locus parameter can only appear in a signature that was
@@ -601,7 +563,7 @@ fn resolve_recipe_for_ops(
                     ))
                 })?;
             adopt_recipe(&mut recipe, op, plan)?;
-        } else if is_elementwise_collection_op(op) || super::is_device_scalar_sqrt(op) {
+        } else if is_elementwise_collection_op(op) {
             // Elementwise transforms contribute no recipe; the function-level
             // scan decides them elementwise.
         } else {

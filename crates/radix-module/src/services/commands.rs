@@ -185,13 +185,3 @@ pub struct BuildCommand {
     /// Reporting style for source diagnostics.
     pub diagnostic_mode: DiagnosticMode,
 }
-
-/// Refuse standalone `emit --target fhir` without changing the FHIR package format.
-#[must_use]
-pub fn single_unit_fhir_retired() -> crate::Diagnostic {
-    crate::Diagnostic::codegen_error(
-        "single-unit FHIR emission is retired; use `emit --target hir` for a portable `.fab` document; use `faber build -t fhir` for a package",
-    )
-    .with_arg("issue", "fhir_serialization_dispatch_only")
-    .with_arg("target", "fhir")
-}

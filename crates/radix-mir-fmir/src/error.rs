@@ -1,9 +1,9 @@
-//! Structured failures shared by FMIR wire admission.
+//! Structured failures shared by FMIR serialization, decoding, and admission.
 //!
-//! Schema checks construct these values without emitting diagnostics or performing
-//! I/O. `radix-program::mir::image` maps variants and fields to attributed diagnostics;
-//! `Display` supplies human-readable context, not a machine-readable protocol. This
-//! module does not decide admission policy or recover partial wire data.
+//! Codecs and schema checks construct these values without emitting diagnostics or
+//! performing I/O. `radix-program::mir::image` maps variants and fields to attributed
+//! diagnostics; `Display` supplies human-readable context, not a machine-readable
+//! protocol. This module does not decide admission policy or recover partial images.
 
 use std::fmt;
 
@@ -15,6 +15,38 @@ use std::fmt;
 /// Constructing or displaying a value has no diagnostic, file, or process effects.
 #[derive(Debug)]
 pub enum FmirImageError {
+    /// Compiled function provenance is absent, dangling, or inconsistent.
+    FunctionMetadataInvalid { detail: String },
+    /// The payload is not valid TOML (text image) or postcard (binary image)
+    /// for the image schema.
+    Parse(String),
+
+    /// The outer image version differs from the one accepted by this loader.
+    /// No compatibility decoder is selected.
+    VersionMismatch {
+        /// Version encoded in the image.
+        actual: u32,
+        /// Version this loader accepts.
+        expected: u32,
+    },
+
+    /// The image `target` tag does not match the format it was decoded as.
+    TargetMismatch {
+        /// Target tag encoded in the image.
+        found: String,
+        /// Target tag the format requires (`fmir-text` or `fmir`).
+        expected: &'static str,
+    },
+
+    /// The recorded toolchain string differs from the caller's expected string.
+    /// This exact-match gate applies to images both with and without device data.
+    ToolchainMismatch {
+        /// Toolchain version recorded in the image.
+        found: String,
+        /// Toolchain version the loader expects.
+        expected: String,
+    },
+
     /// Stored content or packet identity differs from recomputation.
     /// Content covers decoded payload bytes; packet identity binds canonical metadata,
     /// the stored content digest, and any parent provenance. This is integrity checking,
@@ -230,6 +262,17 @@ pub enum FmirImageError {
 impl fmt::Display for FmirImageError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::FunctionMetadataInvalid { detail } => {
+                write!(f, "invalid device-function metadata: {detail}")
+            }
+            Self::Parse(detail) => write!(f, "{detail}"),
+            Self::VersionMismatch { actual, expected } => {
+                fmt_version_mismatch(f, *actual, *expected)
+            }
+            Self::TargetMismatch { found, expected } => fmt_target_mismatch(f, found, expected),
+            Self::ToolchainMismatch { found, expected } => {
+                fmt_toolchain_mismatch(f, found, expected)
+            }
             Self::ArtifactDigestMismatch {
                 backend,
                 field,
@@ -313,6 +356,27 @@ impl fmt::Display for FmirImageError {
             }
         }
     }
+}
+
+fn fmt_version_mismatch(f: &mut fmt::Formatter<'_>, actual: u32, expected: u32) -> fmt::Result {
+    write!(
+        f,
+        "unsupported FMIR image version {actual}; expected {expected}"
+    )
+}
+
+fn fmt_target_mismatch(f: &mut fmt::Formatter<'_>, found: &str, expected: &str) -> fmt::Result {
+    write!(
+        f,
+        "FMIR image target must be `{expected}` (found `{found}`)"
+    )
+}
+
+fn fmt_toolchain_mismatch(f: &mut fmt::Formatter<'_>, found: &str, expected: &str) -> fmt::Result {
+    write!(
+        f,
+        "unsupported FMIR image toolchain {found}; expected {expected}"
+    )
 }
 
 fn fmt_artifact_digest_mismatch(

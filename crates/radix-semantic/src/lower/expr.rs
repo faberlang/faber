@@ -211,7 +211,7 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
         ExprKind::Gradient(gradient) => lowerer.lower_gradient(gradient),
         ExprKind::OptionalChain(optional) => lowerer.lower_optional_chain(optional),
         ExprKind::NonNull(non_null) => lowerer.lower_non_null(non_null),
-        ExprKind::Assign(assign) => lowerer.lower_assign(assign, expr.span),
+        ExprKind::Assign(assign) => lowerer.lower_assign(assign),
         ExprKind::Ascribe(verte) => lowerer.lower_verte(verte, id),
         ExprKind::Yield(cede_expr) => lowerer.lower_cede(cede_expr),
         ExprKind::Array(array) => lowerer.lower_serie(array),
@@ -226,31 +226,6 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
         ExprKind::Closure(closure) => lowerer.lower_clausura(closure, id),
         ExprKind::Range(range) => lowerer.lower_intervallum(range),
         ExprKind::Conversion(conversion) => lowerer.lower_conversion(conversion),
-        ExprKind::ShapedConversion(conversion) => {
-            let source = Box::new(lower_expr(lowerer, &conversion.expr));
-            let target_element = lowerer.lower_authored_type(
-                radix_hir::HirTypeSite {
-                    owner: radix_hir::HirOwnerRef::Hir(id),
-                    slot: radix_hir::HirTypeSlot::ConversionTarget,
-                },
-                &conversion.target,
-                false,
-                false,
-            );
-            let params = conversion.via.iter().map(|via| via.word.name).collect();
-            let recovery = conversion
-                .recovery
-                .as_ref()
-                .map(|fallback| Box::new(lower_expr(lowerer, fallback)));
-            HirExpressionKind::ShapedConversion(radix_hir::HirShapedConversion {
-                operator_span: conversion.operator_span,
-                source,
-                target_element,
-                params,
-                recovery,
-                span: expr.span,
-            })
-        }
         ExprKind::Route(ad_expr) => lowerer.lower_ad_expr(ad_expr),
         ExprKind::FormatCall(scriptum) => lowerer.lower_scriptum_or_binding(expr.id, scriptum),
         ExprKind::Read(lege) => {
@@ -300,67 +275,48 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
         ExprKind::CarriedReduce(reduction) => lower_carried_reducta(lowerer, reduction, span),
         ExprKind::Scan(scan_expr) => lower_scan(lowerer, scan_expr, id),
         ExprKind::Map(map) => {
-            // Refuse unsupported head shapes before the staged lowering refusal.
-            // Field-map lowering handles exactly one source, no coordinate
-            // clause, no result-type conversion, and one value binder; every
-            // other head shape keeps its named staged refusal.
-            let head_refusal = if map.sources.len() != 1 {
-                Some(radix_diagnostics::DiagnosticId::MapFieldsMultipleSources)
+            // Reject unsupported head shapes before the staged lowering refusal.
+            // No map reaches typechecking until field-map lowering is implemented.
+            let diagnostic = if map.sources.len() != 1 {
+                radix_diagnostics::DiagnosticId::MapFieldsMultipleSources
             } else if map.apud.is_some() {
-                Some(radix_diagnostics::DiagnosticId::MapFieldsCoordinatesUnsupported)
+                radix_diagnostics::DiagnosticId::MapFieldsCoordinatesUnsupported
             } else if map.conversion.is_some() {
-                Some(radix_diagnostics::DiagnosticId::MapFieldsConversionUnsupported)
+                radix_diagnostics::DiagnosticId::MapFieldsConversionUnsupported
             } else if map.binders.len() != 1 {
-                Some(radix_diagnostics::DiagnosticId::MapFieldsRequiresSingleBinder)
+                radix_diagnostics::DiagnosticId::MapFieldsRequiresSingleBinder
             } else {
-                None
+                // Even while field-map lowering is staged, validate the term's
+                // control-flow boundary. In particular, `stop` must not escape
+                // into an enclosing carried reduction.
+                lowerer.push_scope();
+                let binder = lowerer.next_def_id();
+                lowerer.bind_local(map.binders[0].name, binder);
+                lowerer.body_frames.push(super::BodyFrame::TermBody);
+                let before = lowerer.errors.len();
+                let _body = lowerer.lower_block(&map.body);
+                lowerer.body_frames.pop();
+                lowerer.pop_scope();
+                if lowerer.errors[before..].iter().any(|error| {
+                    error.diagnostic_id
+                        == Some(radix_diagnostics::DiagnosticId::ReductionStopInClosure)
+                }) {
+                    return HirExpression {
+                        id,
+                        kind: HirExpressionKind::Error,
+                        ty: None,
+                        span,
+                    };
+                }
+                radix_diagnostics::DiagnosticId::MapFieldsLoweringNotYet
             };
-            if let Some(diagnostic) = head_refusal {
-                lowerer.push_error(
-                    diagnostic,
-                    SemanticErrorKind::PraefixumInvalid,
-                    Vec::new(),
-                    expr.span,
-                );
-                return HirExpression {
-                    id,
-                    kind: HirExpressionKind::Error,
-                    ty: None,
-                    span,
-                };
-            }
-            // A supported single-source map lowers to `MapFields` with empty
-            // steps; typecheck unrolls one checked step per field. The source
-            // lowers outside the binder scope, so it may not reference the
-            // binder. The term body keeps its control-flow boundary: `stop`
-            // must not escape into an enclosing carried reduction.
-            let source = Box::new(lower_expr(lowerer, &map.sources[0]));
-            lowerer.push_scope();
-            let binder = lowerer.next_def_id();
-            lowerer.bind_local(map.binders[0].name, binder);
-            lowerer.body_frames.push(super::BodyFrame::TermBody);
-            let before = lowerer.errors.len();
-            let body = lowerer.lower_block(&map.body);
-            lowerer.body_frames.pop();
-            lowerer.pop_scope();
-            if lowerer.errors[before..].iter().any(|error| {
-                error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ReductionStopInClosure)
-            }) {
-                return HirExpression {
-                    id,
-                    kind: HirExpressionKind::Error,
-                    ty: None,
-                    span,
-                };
-            }
-            HirExpressionKind::MapFields {
-                source,
-                binder,
-                binder_name: map.binders[0].name,
-                conversion: None,
-                authored_body: Box::new(body),
-                steps: Vec::new(),
-            }
+            lowerer.push_error(
+                diagnostic,
+                SemanticErrorKind::PraefixumInvalid,
+                Vec::new(),
+                expr.span,
+            );
+            HirExpressionKind::Error
         }
         ExprKind::Sort(sort) => lower_sort(lowerer, sort),
         // `⇇` copy-into lowers to the typed HIR node; typecheck owns the
@@ -2238,11 +2194,7 @@ impl Lowerer<'_> {
     /// never erased into plain `Assign`) to be checked against the same
     /// conversion registry an explicit `↦` uses, and the inline `⊥` recovery
     /// and `via` hint travel with it.
-    fn lower_assign(
-        &mut self,
-        assign: &radix_syntax::AssignExpr,
-        span: radix_lexer::Span,
-    ) -> HirExpressionKind {
+    fn lower_assign(&mut self, assign: &radix_syntax::AssignExpr) -> HirExpressionKind {
         let target = lower_expr(self, &assign.target);
         let mut source = lower_expr(self, &assign.value);
 
@@ -2263,20 +2215,6 @@ impl Lowerer<'_> {
                     };
                 }
                 HirExpressionKind::Assign(Box::new(target), Box::new(source))
-            }
-            radix_syntax::AssignOp::ShapedConversionAssign(operator_span) => {
-                let recovery = assign
-                    .recovery
-                    .as_ref()
-                    .map(|fallback| Box::new(lower_expr(self, fallback)));
-                HirExpressionKind::ShapedConversionAssign(radix_hir::HirShapedConversionAssign {
-                    operator_span,
-                    target: Box::new(target),
-                    source: Box::new(source),
-                    params: assign.via.iter().map(|via| via.word.name).collect(),
-                    recovery,
-                    span,
-                })
             }
             // `↤` (U+21A4) is conversion-directed assignment: the operator is
             // preserved through HIR (never erased into `Assign`) until the
@@ -2893,7 +2831,6 @@ impl Lowerer<'_> {
                 true,
             )
         });
-        let err = self.types.inhabited_error_channel(err);
         self.resolver.record_clausura_qualifiers(
             owner,
             crate::scope::CallableQualifiers {
@@ -2918,13 +2855,6 @@ impl Lowerer<'_> {
                 .step
                 .as_ref()
                 .map(|step| Box::new(lower_expr(self, step))),
-            // An authored step starts `Unknown`; the typecheck dispatcher
-            // reclassifies it with the shared const-int evaluator.
-            step_fact: if range.step.is_some() {
-                radix_hir::HirRangeStepFact::Unknown
-            } else {
-                radix_hir::HirRangeStepFact::Absent
-            },
             implied_start: range.implied_start,
             kind: match range.kind {
                 radix_syntax::RangeKind::Exclusive => radix_hir::HirRangeKind::Exclusive,

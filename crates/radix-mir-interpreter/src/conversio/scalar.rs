@@ -168,12 +168,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     let carrier = decimal_float_carrier(value, width, span)?;
                     Ok(Value::Str(format_decimal_carrier(carrier, width).into()))
                 }
-                other => Err(super::internal_with_legacy_issue(
+                other => Err(RunnerError::internal(
                     span,
-                    format!("unsupported decimal value for text: {other:?}"),
-                    radix_mir_values::runner_issue(&format!(
-                        "unsupported_decimal_value_for_textus_{other:?}"
-                    )),
+                    format!("unsupported decimal value for textus: {other:?}"),
                 )),
             };
         }
@@ -196,7 +193,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             Value::Int(v) => v.to_string().into(),
             Value::UInt(v) => v.to_string().into(),
             // Preserve exact decimal digits and the sign without an intermediate float conversion.
-            Value::BigInt(v) => v.to_string().into(),
+            Value::Magnus(v) => v.to_string().into(),
             Value::Float(v) => match Self::element_display_width(source_ty, self.types, 0) {
                 // Declared narrower float: same repr as `print`/interpolation.
                 Some(width) if width != NumericWidth::F64 => {
@@ -205,12 +202,12 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 _ => v.to_string().into(),
             },
             Value::Bool(v) => v.to_string().into(),
-            Value::Instant(v) => v.to_rfc3339().into(),
-            Value::Conversation(sermo) => {
+            Value::Instans(v) => v.to_rfc3339().into(),
+            Value::Sermo(sermo) => {
                 return self.materialize_sermo_textus(sermo, recovery, span);
             }
-            Value::Bytes(bytes) => {
-                return self.decode_textus_octeti(Rc::unwrap_or_clone(bytes), recovery, span);
+            Value::Octeti(bytes) => {
+                return self.decode_textus_octeti(bytes, recovery, span);
             }
             Value::Array(items) => {
                 // `octeti` is semantically bidirectionally assignable with
@@ -234,12 +231,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 return self.decode_textus_octeti(bytes, recovery, span);
             }
             other => {
-                return Err(super::internal_with_legacy_issue(
+                return Err(RunnerError::internal(
                     span,
-                    format!("unsupported conversion to text from {other:?}"),
-                    radix_mir_values::runner_issue(&format!(
-                        "unsupported_conversio_to_textus_from_{other:?}"
-                    )),
+                    format!("unsupported conversio to textus from {other:?}"),
                 ));
             }
         }))
@@ -306,7 +300,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         match value {
             // Canonical `Magnus` values are outside both 64-bit carriers: wide widths (`> 64`)
             // admit those inside their range, while <=64-bit widths fail closed.
-            Value::BigInt(big) => {
+            Value::Magnus(big) => {
                 if width.contains_magnus(&big) {
                     Ok(crate::inf::from_magnus((*big).clone()))
                 } else {
@@ -403,7 +397,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     trap_text::conversion_out_of_range("numerus", "numerus"),
                 ),
             },
-            Value::Conversation(sermo) => match self.sermo_first_item(&sermo, span) {
+            Value::Sermo(sermo) => match self.sermo_first_item(&sermo, span) {
                 Ok(value) => {
                     self.convert_to_numerus_from(value, source_ty, params, width, recovery, span)
                 }
@@ -414,15 +408,12 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 ),
                 Err(error) => Err(error),
             },
-            Value::Bytes(bytes) => {
-                self.convert_octeti_endian_numerus(&bytes, params, width, recovery, span)
+            Value::Octeti(bytes) => {
+                self.convert_octeti_endian_numerus(bytes, params, width, recovery, span)
             }
-            other => Err(super::internal_with_legacy_issue(
+            other => Err(RunnerError::internal(
                 span,
-                format!("unsupported conversion to integer from {other:?}"),
-                radix_mir_values::runner_issue(&format!(
-                    "unsupported_conversio_to_numerus_from_{other:?}"
-                )),
+                format!("unsupported conversio to numerus from {other:?}"),
             )),
         }
     }
@@ -455,7 +446,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             Value::UInt(value) => decimal_integer_to_carrier(i128::from(value), target_width),
             // A canonical bignum exceeds even the unscaled 64-bit carriers, hence also the
             // smaller numeric range of any stored decimal.
-            Value::BigInt(_) => Err(DecimalTextError::OutOfRange),
+            Value::Magnus(_) => Err(DecimalTextError::OutOfRange),
             // An exact intermediate or parameterized decimal lands at `target_width`: half-even, range-checked.
             Value::Dec(..) | Value::DecWide(..) => {
                 crate::decimal::store_value_for_width(&value, target_width)
@@ -463,17 +454,14 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             }
             Value::Float(value) => decimal_text_to_carrier(&value.to_string(), target_width),
             Value::Str(text) => decimal_text_to_carrier(&text, target_width),
-            Value::Conversation(sermo) => {
+            Value::Sermo(sermo) => {
                 let value = self.sermo_first_item(&sermo, span)?;
                 return self.convert_to_decimal(value, source_ty, target_width, recovery, span);
             }
             other => {
-                return Err(super::internal_with_legacy_issue(
+                return Err(RunnerError::internal(
                     span,
-                    format!("unsupported conversion to decimal from {other:?}"),
-                    radix_mir_values::runner_issue(&format!(
-                        "unsupported_conversio_to_decimal_from_{other:?}"
-                    )),
+                    format!("unsupported conversio to decimal from {other:?}"),
                 ));
             }
         };
@@ -553,7 +541,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     scale,
                 )
             }
-            Value::Conversation(sermo) => {
+            Value::Sermo(sermo) => {
                 let value = self.sermo_first_item(&sermo, span)?;
                 return self.decimal_integer_value(value, source_width, mode, span);
             }
@@ -611,17 +599,16 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     /// Missing hints are internal errors; unsupported widths and length mismatches use recovery.
     fn convert_octeti_endian_numerus(
         &mut self,
-        bytes: &[u8],
+        bytes: Vec<u8>,
         params: &[Symbol],
         width: NumericWidth,
         recovery: Option<&MirOperand>,
         span: Span,
     ) -> Result<Value, RunnerError> {
         let Some(endian) = self.endian_hint(params) else {
-            return Err(super::internal_with_legacy_issue(
+            return Err(RunnerError::internal(
                 span,
-                "unsupported conversion to integer from list<b8>",
-                "runner_unsupported_conversio_to_numerus_from_list_b8".to_owned(),
+                "unsupported conversio to numerus from list<b8>",
             ));
         };
         let need = match width {
@@ -641,40 +628,40 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         }
         match (width, endian) {
             (NumericWidth::I16, EndianHint::Be) => Ok(Value::Int(i64::from(i16::from_be_bytes(
-                octeti_array(bytes),
+                octeti_array(&bytes),
             )))),
             (NumericWidth::I16, EndianHint::Le) => Ok(Value::Int(i64::from(i16::from_le_bytes(
-                octeti_array(bytes),
+                octeti_array(&bytes),
             )))),
             (NumericWidth::I32, EndianHint::Be) => Ok(Value::Int(i64::from(i32::from_be_bytes(
-                octeti_array(bytes),
+                octeti_array(&bytes),
             )))),
             (NumericWidth::I32, EndianHint::Le) => Ok(Value::Int(i64::from(i32::from_le_bytes(
-                octeti_array(bytes),
+                octeti_array(&bytes),
             )))),
             (NumericWidth::I64, EndianHint::Be) => {
-                Ok(Value::Int(i64::from_be_bytes(octeti_array(bytes))))
+                Ok(Value::Int(i64::from_be_bytes(octeti_array(&bytes))))
             }
             (NumericWidth::I64, EndianHint::Le) => {
-                Ok(Value::Int(i64::from_le_bytes(octeti_array(bytes))))
+                Ok(Value::Int(i64::from_le_bytes(octeti_array(&bytes))))
             }
             (NumericWidth::U16, EndianHint::Be) => Ok(Value::UInt(u64::from(u16::from_be_bytes(
-                octeti_array(bytes),
+                octeti_array(&bytes),
             )))),
             (NumericWidth::U16, EndianHint::Le) => Ok(Value::UInt(u64::from(u16::from_le_bytes(
-                octeti_array(bytes),
+                octeti_array(&bytes),
             )))),
             (NumericWidth::U32, EndianHint::Be) => Ok(Value::UInt(u64::from(u32::from_be_bytes(
-                octeti_array(bytes),
+                octeti_array(&bytes),
             )))),
             (NumericWidth::U32, EndianHint::Le) => Ok(Value::UInt(u64::from(u32::from_le_bytes(
-                octeti_array(bytes),
+                octeti_array(&bytes),
             )))),
             (NumericWidth::U64, EndianHint::Be) => {
-                Ok(Value::UInt(u64::from_be_bytes(octeti_array(bytes))))
+                Ok(Value::UInt(u64::from_be_bytes(octeti_array(&bytes))))
             }
             (NumericWidth::U64, EndianHint::Le) => {
-                Ok(Value::UInt(u64::from_le_bytes(octeti_array(bytes))))
+                Ok(Value::UInt(u64::from_le_bytes(octeti_array(&bytes))))
             }
             _ => self.recover_or_fail(recovery, span, trap_text::BYTES_ENDIAN_WIDTH_UNSUPPORTED),
         }
@@ -753,7 +740,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         span: Span,
     ) -> Result<Value, RunnerError> {
         // Reduce the bignum before any bounded-carrier extraction could saturate its magnitude.
-        if let Value::BigInt(big) = &value {
+        if let Value::Magnus(big) = &value {
             return Ok(crate::inf::wrap_to_width(big, width));
         }
         if self.float_fails_rounding(&value, params) {
@@ -793,7 +780,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         span: Span,
     ) -> Result<Value, RunnerError> {
         // Compare the whole bignum before choosing a bound, not a truncated machine word.
-        if let Value::BigInt(big) = &value {
+        if let Value::Magnus(big) = &value {
             return Ok(crate::inf::clamp_to_width(big, width));
         }
         if self.float_fails_rounding(&value, params) {
@@ -856,7 +843,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 ),
             };
         }
-        if let Value::BigInt(big) = &value {
+        if let Value::Magnus(big) = &value {
             return Ok(match policy {
                 IntPolicy::Wrapping => crate::store::ranged_big_wrap(big, width, lo, hi),
                 _ => crate::store::ranged_big_clamp(big, width, lo, hi),
@@ -912,7 +899,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 Value::Float(float) => self.saturating_policy_float(float, width, recovery, span),
                 // A byte image is decoded at the destination width (four or eight bytes)
                 // and is already a bare float value.
-                Value::Bytes(_) => {
+                Value::Octeti(_) => {
                     let converted = self
                         .convert_to_fractus_from(value, source_ty, params, width, recovery, span)?;
                     match converted {
@@ -1043,11 +1030,10 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         value: Value,
         span: Span,
     ) -> Result<Value, RunnerError> {
-        let Value::Conversation(sermo) = value else {
-            return Err(super::internal_with_legacy_issue(
+        let Value::Sermo(sermo) = value else {
+            return Err(RunnerError::internal(
                 span,
-                "unsupported conversion to void",
-                "runner_unsupported_conversio_to_vacuum".to_owned(),
+                "unsupported conversio to vacuum",
             ));
         };
         self.sermo_items(&sermo, span)?;
@@ -1127,7 +1113,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         recovery: Option<&MirOperand>,
         span: Span,
     ) -> Result<Value, RunnerError> {
-        if let Value::Conversation(sermo) = value {
+        if let Value::Sermo(sermo) = value {
             let value = self.sermo_first_item(&sermo, span)?;
             return self.convert_to_fractus_from(value, source_ty, params, width, recovery, span);
         }
@@ -1191,7 +1177,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         }
         // The semantic unbounded type matters even when the value fits a machine carrier:
         // it must use the same width-specific exact rounding as the bignum representation.
-        let inf_source = matches!(value, Value::BigInt(_))
+        let inf_source = matches!(value, Value::Magnus(_))
             || (matches!(value, Value::Int(_) | Value::UInt(_))
                 && self.prepared.width_facts.effective(self.types, source_ty)
                     == Some(NumericWidth::Inf));
@@ -1199,15 +1185,14 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             return Ok(Value::Float(crate::inf::to_float(&big, width)));
         }
         let value = match value {
-            Value::Bytes(bytes) => {
+            Value::Octeti(bytes) => {
                 if self.endian_hint(params).is_some() {
                     return self
-                        .convert_octeti_endian_fractus(&bytes, params, width, recovery, span);
+                        .convert_octeti_endian_fractus(bytes, params, width, recovery, span);
                 }
-                return Err(super::internal_with_legacy_issue(
+                return Err(RunnerError::internal(
                     span,
-                    "unsupported conversion to float from list<b8>",
-                    "runner_unsupported_conversio_to_fractus_from_list_b8".to_owned(),
+                    "unsupported conversio to fractus from list<b8>",
                 ));
             }
             other => other,
@@ -1284,12 +1269,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 Ok(Value::Float(round_float_at_slot(v, width)))
             }
             Value::Float(v) => Ok(Value::Float(v)),
-            other => Err(super::internal_with_legacy_issue(
+            other => Err(RunnerError::internal(
                 span,
-                format!("unsupported conversion to float from {other:?}"),
-                radix_mir_values::runner_issue(&format!(
-                    "unsupported_conversio_to_fractus_from_{other:?}"
-                )),
+                format!("unsupported conversio to fractus from {other:?}"),
             )),
         }
     }
@@ -1299,17 +1281,16 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     /// NaN and infinity bit patterns are accepted as bare float results.
     fn convert_octeti_endian_fractus(
         &mut self,
-        bytes: &[u8],
+        bytes: Vec<u8>,
         params: &[Symbol],
         width: NumericWidth,
         recovery: Option<&MirOperand>,
         span: Span,
     ) -> Result<Value, RunnerError> {
         let Some(endian) = self.endian_hint(params) else {
-            return Err(super::internal_with_legacy_issue(
+            return Err(RunnerError::internal(
                 span,
-                "unsupported conversion to float from list<b8>",
-                "runner_unsupported_conversio_to_fractus_from_list_b8".to_owned(),
+                "unsupported conversio to fractus from list<b8>",
             ));
         };
         let need = match width {
@@ -1328,16 +1309,16 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         }
         match (width, endian) {
             (NumericWidth::F32, EndianHint::Be) => Ok(Value::Float(f64::from(f32::from_be_bytes(
-                octeti_array(bytes),
+                octeti_array(&bytes),
             )))),
             (NumericWidth::F32, EndianHint::Le) => Ok(Value::Float(f64::from(f32::from_le_bytes(
-                octeti_array(bytes),
+                octeti_array(&bytes),
             )))),
             (NumericWidth::F64, EndianHint::Be) => {
-                Ok(Value::Float(f64::from_be_bytes(octeti_array(bytes))))
+                Ok(Value::Float(f64::from_be_bytes(octeti_array(&bytes))))
             }
             (NumericWidth::F64, EndianHint::Le) => {
-                Ok(Value::Float(f64::from_le_bytes(octeti_array(bytes))))
+                Ok(Value::Float(f64::from_le_bytes(octeti_array(&bytes))))
             }
             _ => self.recover_or_fail(recovery, span, trap_text::BYTES_ENDIAN_WIDTH_UNSUPPORTED),
         }
@@ -1382,10 +1363,10 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             Value::Int(v) => self.bivalens_from_scalar_truthiness(v != 0, recovery, span),
             Value::UInt(v) => self.bivalens_from_scalar_truthiness(v != 0, recovery, span),
             // Canonical `Magnus` is never zero.
-            Value::BigInt(_) => self.bivalens_from_scalar_truthiness(true, recovery, span),
+            Value::Magnus(_) => self.bivalens_from_scalar_truthiness(true, recovery, span),
             Value::Float(v) => self.bivalens_from_scalar_truthiness(v != 0.0, recovery, span),
             Value::Bool(v) => Ok(Value::Bool(v)),
-            Value::Conversation(sermo) => match self.sermo_first_item(&sermo, span) {
+            Value::Sermo(sermo) => match self.sermo_first_item(&sermo, span) {
                 Ok(value) => self.convert_to_bivalens(value, recovery, span),
                 Err(_) if recovery.is_some() => self.recover_or_fail(
                     recovery,
@@ -1394,12 +1375,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 ),
                 Err(error) => Err(error),
             },
-            other => Err(super::internal_with_legacy_issue(
+            other => Err(RunnerError::internal(
                 span,
-                format!("unsupported conversion to bool from {other:?}"),
-                radix_mir_values::runner_issue(&format!(
-                    "unsupported_conversio_to_bivalens_from_{other:?}"
-                )),
+                format!("unsupported conversio to bivalens from {other:?}"),
             )),
         }
     }
@@ -1420,7 +1398,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         Ok(Value::Bool(false))
     }
 
-    /// Encode text as UTF-8, preserve byte backing, or gather byte-valued array elements.
+    /// Encode text as UTF-8, preserve an owned byte vector, or gather byte-valued array elements.
     ///
     /// Array entries must be signed/unsigned integers in `0..=255`; their patterns are not masked.
     /// An empty input produces empty bytes. The source array is borrowed but not mutated.
@@ -1430,8 +1408,8 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     /// Unbounded integer and tensor byte encodings are routed by `convert_to_octeti_from` instead.
     pub(crate) fn convert_to_octeti(&self, value: Value, span: Span) -> Result<Value, RunnerError> {
         Ok(match value {
-            Value::Str(text) => Value::Bytes(text.as_bytes().to_vec().into()),
-            Value::Bytes(bytes) => Value::Bytes(bytes),
+            Value::Str(text) => Value::Octeti(text.as_bytes().to_vec()),
+            Value::Octeti(bytes) => Value::Octeti(bytes),
             Value::Array(items) => {
                 let bytes = items
                     .borrow()
@@ -1448,15 +1426,12 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                             "list to list<b8> conversion requires byte-valued integer elements",
                         )
                     })?;
-                Value::Bytes(bytes.into())
+                Value::Octeti(bytes)
             }
             other => {
-                return Err(super::internal_with_legacy_issue(
+                return Err(RunnerError::internal(
                     span,
-                    format!("unsupported conversion to list<b8> from {other:?}"),
-                    radix_mir_values::runner_issue(&format!(
-                        "unsupported_conversio_to_list_b8_from_{other:?}"
-                    )),
+                    format!("unsupported conversio to list<b8> from {other:?}"),
                 ));
             }
         })
@@ -1479,21 +1454,19 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         source_ty: TypeId,
         span: Span,
     ) -> Result<Value, RunnerError> {
-        if let Value::Conversation(sermo) = value {
+        if let Value::Sermo(sermo) = value {
             return self.sermo_first_item(&sermo, span);
         }
         if matches!(self.types.get(source_ty), Type::Primitive(Primitive::Bytes)) {
-            let Value::Bytes(bytes) = value else {
-                return Err(super::internal_with_legacy_issue(
+            let Value::Octeti(bytes) = value else {
+                return Err(RunnerError::internal(
                     span,
-                    "list<b8> conversion carried a non-list<b8> value",
-                    "runner_list_b8_conversio_carried_a_non_list_b8_value".to_owned(),
+                    "list<b8> conversio carried a non-list<b8> value",
                 ));
             };
             return Ok(Value::Array(Rc::new(RefCell::new(
                 bytes
-                    .iter()
-                    .copied()
+                    .into_iter()
                     .map(|byte| Value::Int(i64::from(byte)))
                     .collect(),
             ))));
@@ -1615,7 +1588,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             }
             // Normalize instants to wire strings before Faber-side serializers inspect the
             // carrier; an instant object is not itself a JSON string node.
-            Value::Instant(value) => Value::Str(value.to_rfc3339().into()),
+            Value::Instans(value) => Value::Str(value.to_rfc3339().into()),
             other => other,
         })
     }
@@ -1633,14 +1606,14 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             | Value::Bool(_)
             | Value::Int(_)
             | Value::UInt(_)
-            | Value::BigInt(_)
+            | Value::Magnus(_)
             | Value::Dec(..)
             | Value::DecWide(..)
             | Value::Str(_)
             | Value::Ascii(_)
             | Value::Char(_)
-            | Value::Instant(_)
-            | Value::Bytes(_) => Ok(true),
+            | Value::Instans(_)
+            | Value::Octeti(_) => Ok(true),
             Value::Float(n) => Ok(n.is_finite()),
             Value::Array(items) => items.borrow().iter().try_fold(true, |acc, item| {
                 Ok(acc && self.json_node_is_safe(item, span)?)
@@ -1682,7 +1655,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             | Value::SharedCell(_)
             | Value::Regex(_)
             | Value::Match(_)
-            | Value::Conversation(_)
+            | Value::Sermo(_)
             | Value::Set(_)
             | Value::Ledger(_)
             | Value::EnumVariant(_, _)
@@ -1713,7 +1686,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             Value::Int(v) => v.to_string(),
             Value::UInt(v) => v.to_string(),
             // Preserve the exact integer token instead of losing large magnitudes through f64.
-            Value::BigInt(v) => v.to_string(),
+            Value::Magnus(v) => v.to_string(),
             Value::Dec(carrier, scale) => crate::decimal::format(*carrier, *scale),
             Value::DecWide(carrier, scale) => crate::decimal::format_wide(carrier, *scale),
             Value::Float(v) => render_json_fractus(*v),
@@ -1727,8 +1700,8 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 let mut buf = [0u8; 4];
                 render_json_string(ch.encode_utf8(&mut buf))
             }
-            Value::Instant(v) => render_json_string(&v.to_rfc3339()),
-            Value::Bytes(bytes) => {
+            Value::Instans(v) => render_json_string(&v.to_rfc3339()),
+            Value::Octeti(bytes) => {
                 let body = bytes
                     .iter()
                     .map(ToString::to_string)
@@ -1824,7 +1797,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             | Value::SharedCell(_)
             | Value::Regex(_)
             | Value::Match(_)
-            | Value::Conversation(_)
+            | Value::Sermo(_)
             | Value::Set(_)
             | Value::Ledger(_)
             | Value::EnumVariant(_, _)
@@ -1921,32 +1894,19 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             ));
         };
         let Ok(width) = usize::try_from(*width) else {
-            return self.recover_or_fail(
-                recovery,
-                span,
-                "ascii packing exceeds the available width",
-            );
+            return self.recover_or_fail(recovery, span, "ascii_pack_width_overflow");
         };
         let magnitude = match value {
             Value::Int(v) if v < 0 => {
-                return self.recover_or_fail(
-                    recovery,
-                    span,
-                    "ascii packing cannot use a negative source",
-                );
+                return self.recover_or_fail(recovery, span, "ascii_pack_negative_source");
             }
-            Value::Int(v) => u128::try_from(v).map_err(|_| {
-                RunnerError::internal(span, "ascii packing cannot use a negative source")
-            })?,
+            Value::Int(v) => u128::try_from(v)
+                .map_err(|_| RunnerError::internal(span, "ascii_pack_negative_source"))?,
             Value::UInt(v) => u128::from(v),
             // Check the exact digit count rather than first narrowing the bignum to u128.
-            Value::BigInt(big) => {
+            Value::Magnus(big) => {
                 if big.is_negative() {
-                    return self.recover_or_fail(
-                        recovery,
-                        span,
-                        "ascii packing cannot use a negative source",
-                    );
+                    return self.recover_or_fail(recovery, span, "ascii_pack_negative_source");
                 }
                 let digits = big.to_string_radix(match radix {
                     16 => handroll::Radix::Hex,
@@ -1954,11 +1914,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     _ => handroll::Radix::Oct,
                 });
                 return if digits.len() > width {
-                    self.recover_or_fail(
-                        recovery,
-                        span,
-                        "ascii packing exceeds the available width",
-                    )
+                    self.recover_or_fail(recovery, span, "ascii_pack_width_overflow")
                 } else if width == 1 {
                     Ok(Value::Ascii(digits.as_bytes()[0]))
                 } else {
@@ -1966,12 +1922,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 };
             }
             other => {
-                return Err(super::internal_with_legacy_issue(
+                return Err(RunnerError::internal(
                     span,
-                    format!("ascii format pack requires a integer source, got {other:?}"),
-                    radix_mir_values::runner_issue(&format!(
-                        "ascii_format_pack_requires_a_numerus_source_got_{other:?}"
-                    )),
+                    format!("ascii format pack requires a numerus source, got {other:?}"),
                 ));
             }
         };
@@ -1981,9 +1934,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 Ok(Value::Ascii(byte))
             }
             Some(digits) => Ok(Value::Str(digits.into())),
-            None => {
-                self.recover_or_fail(recovery, span, "ascii packing exceeds the available width")
-            }
+            None => self.recover_or_fail(recovery, span, "ascii_pack_width_overflow"),
         }
     }
 
@@ -2003,10 +1954,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         span: Span,
     ) -> Result<Value, RunnerError> {
         let IndexExpr::Literal(capacity) = self.types.get_index(capacity) else {
-            return Err(super::internal_with_legacy_issue(
+            return Err(RunnerError::internal(
                 span,
-                "bounded text requires a literal capacity",
-                "runner_bounded_textus_requires_a_literal_capacity".to_owned(),
+                "bounded textus requires a literal capacity",
             ));
         };
         let capacity = usize::try_from(*capacity).unwrap_or(usize::MAX);
@@ -2022,12 +1972,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     Ok(Value::Str(text))
                 }
             }
-            other => Err(super::internal_with_legacy_issue(
+            other => Err(RunnerError::internal(
                 span,
-                format!("bounded text conversion requires a text source, got {other:?}"),
-                radix_mir_values::runner_issue(&format!(
-                    "bounded_textus_conversio_requires_a_textus_source_got_{other:?}"
-                )),
+                format!("bounded textus conversio requires a textus source, got {other:?}"),
             )),
         }
     }
@@ -2098,24 +2045,19 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         };
         let capacity = usize::try_from(*capacity).unwrap_or(usize::MAX);
         let bytes = match value {
-            Value::Bytes(bytes) => bytes,
-            Value::Array(items) => bytes_of_list(&items.borrow(), span)?.into(),
+            Value::Octeti(bytes) => bytes,
+            Value::Array(items) => bytes_of_list(&items.borrow(), span)?,
             other => {
-                return Err(super::internal_with_legacy_issue(
+                return Err(RunnerError::internal(
                     span,
-                    format!(
-                        "bounded list<b8> conversion requires a list<b8> source, got {other:?}"
-                    ),
-                    radix_mir_values::runner_issue(&format!(
-                        "bounded_list_b8_conversio_requires_a_list_b8_source_got_{other:?}"
-                    )),
+                    format!("bounded list<b8> conversio requires a list<b8> source, got {other:?}"),
                 ));
             }
         };
         if bytes.len() > capacity {
             self.recover_or_fail(recovery, span, trap_text::BYTES_TO_BOUNDED_FAILED)
         } else {
-            Ok(Value::Bytes(bytes))
+            Ok(Value::Octeti(bytes))
         }
     }
 
@@ -2139,7 +2081,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             // Numeric conversion spells decimal digits, not a character with that numeric code.
             Value::Int(n) => Ok(Value::Str(n.to_string().into())),
             Value::UInt(n) => Ok(Value::Str(n.to_string().into())),
-            Value::BigInt(n) => Ok(Value::Str(n.to_string().into())),
+            Value::Magnus(n) => Ok(Value::Str(n.to_string().into())),
             Value::Str(text) => {
                 if text.is_ascii() {
                     Ok(Value::Str(text))
@@ -2151,9 +2093,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     )
                 }
             }
-            Value::Bytes(bytes) => {
+            Value::Octeti(bytes) => {
                 if bytes.is_ascii() {
-                    String::from_utf8(Rc::unwrap_or_clone(bytes))
+                    String::from_utf8(bytes)
                         .map(|text| Value::Str(text.into()))
                         .map_err(|_| RunnerError::internal(span, "ascii bytes failed UTF-8 decode"))
                 } else {
@@ -2185,12 +2127,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 Ok(program) => Ok(Value::Regex(Rc::new(program))),
                 Err(payload) => self.recover_or_fail(recovery, span, payload),
             },
-            other => Err(super::internal_with_legacy_issue(
+            other => Err(RunnerError::internal(
                 span,
-                format!("unsupported conversion to regex from {other:?}"),
-                radix_mir_values::runner_issue(&format!(
-                    "unsupported_conversio_to_regex_from_{other:?}"
-                )),
+                format!("unsupported conversio to regex from {other:?}"),
             )),
         }
     }
@@ -2213,14 +2152,14 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     ) -> Result<Value, RunnerError> {
         let precision = instans_precision(target);
         match value {
-            Value::Conversation(sermo) => {
+            Value::Sermo(sermo) => {
                 let value = self.sermo_first_item(&sermo, span)?;
                 self.convert_to_instans(value, target, recovery, span)
             }
-            Value::Instant(value) => Ok(Value::Instant(value.ad_praecisionem(precision))),
+            Value::Instans(value) => Ok(Value::Instans(value.ad_praecisionem(precision))),
             // String sources parse as RFC3339 wire text; recovery honors `⊥`.
             Value::Str(text) => match Instans::from_rfc3339(&text, precision) {
-                Some(value) => Ok(Value::Instant(value)),
+                Some(value) => Ok(Value::Instans(value)),
                 None => self.recover_or_fail(
                     recovery,
                     span,
@@ -2228,11 +2167,11 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 ),
             },
             // Integer sources are interpreted as epoch units at the target precision.
-            Value::Int(epoch) => Ok(Value::Instant(Instans::from_epoch_integer(
+            Value::Int(epoch) => Ok(Value::Instans(Instans::from_epoch_integer(
                 epoch, precision,
             ))),
             Value::UInt(epoch) => match i64::try_from(epoch) {
-                Ok(epoch) => Ok(Value::Instant(Instans::from_epoch_integer(
+                Ok(epoch) => Ok(Value::Instans(Instans::from_epoch_integer(
                     epoch, precision,
                 ))),
                 Err(_) => self.recover_or_fail(
@@ -2241,12 +2180,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     trap_text::conversion_out_of_range("numerus", "instans"),
                 ),
             },
-            other => Err(super::internal_with_legacy_issue(
+            other => Err(RunnerError::internal(
                 span,
-                format!("unsupported conversion to instant from {other:?}"),
-                radix_mir_values::runner_issue(&format!(
-                    "unsupported_conversio_to_instans_from_{other:?}"
-                )),
+                format!("unsupported conversio to instans from {other:?}"),
             )),
         }
     }

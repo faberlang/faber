@@ -21,7 +21,6 @@ fn fresh_union_hole(checker: &mut TypeChecker<'_>, var: u32) -> TypeId {
 
 fn members_of(checker: &TypeChecker<'_>, var: InferVar) -> Vec<TypeId> {
     checker
-        .infer
         .union_members
         .borrow()
         .get(&var)
@@ -116,7 +115,7 @@ fn common_type_monomorphic_infer_does_not_accumulate() {
     let mono = checker.fresh_infer();
     checker.common_type(mono, number, span);
     assert!(
-        checker.infer.union_members.borrow().is_empty(),
+        checker.union_members.borrow().is_empty(),
         "monomorphic join must not touch union accumulation"
     );
 }
@@ -137,7 +136,7 @@ fn common_type_heterogeneous_monomorphic_still_mismatches() {
         !checker.errors.is_empty(),
         "heterogeneous monomorphic join must diagnose"
     );
-    assert!(checker.infer.union_members.borrow().is_empty());
+    assert!(checker.union_members.borrow().is_empty());
 }
 
 #[test]

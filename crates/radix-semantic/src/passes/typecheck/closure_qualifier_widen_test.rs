@@ -139,9 +139,7 @@ incipit {
         );
     }
 
-    // An unlabeled non-capturing closure may satisfy static after its body is
-    // checked by callable-discipline inference.
-    let inferred = analyze_source_la(
+    let refused = analyze_source_la(
         r#"
 typus Statica = (numerus) generis → numerus
 incipit {
@@ -150,8 +148,8 @@ incipit {
 "#,
     );
     assert!(
-        inferred.is_ok(),
-        "expected inferred static closure, got {:?}",
-        inferred.diagnostics
+        refused.diagnostics.iter().any(|d| d.is_error()),
+        "expected static mismatch, got {:?}",
+        refused.diagnostics
     );
 }

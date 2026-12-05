@@ -97,8 +97,8 @@ impl TypeChecker<'_> {
     pub(super) fn member_reachable(&self, owner: DefId, visibility: MemberVisibility) -> bool {
         match visibility {
             MemberVisibility::Public => true,
-            MemberVisibility::Private => !self.imports.other_module_structs.contains(&owner),
-            MemberVisibility::Internal => !self.imports.cross_package_structs.contains(&owner),
+            MemberVisibility::Private => !self.other_module_structs.contains(&owner),
+            MemberVisibility::Internal => !self.cross_package_structs.contains(&owner),
         }
     }
 
@@ -114,27 +114,25 @@ impl TypeChecker<'_> {
         owner: DefId,
         span: radix_lexer::Span,
     ) -> bool {
-        let field_order: Vec<Symbol> =
-            if let Some(order) = self.nominals.struct_field_order.get(&owner) {
-                order.clone()
-            } else if let Some(info) = self.nominals.structs.get(&owner) {
-                let mut names: Vec<Symbol> = info
-                    .fields
-                    .iter()
-                    .filter(|(_, field)| field.modifier != Some(radix_syntax::FieldModifier::Const))
-                    .map(|(&name, _)| name)
-                    .collect();
-                names.sort_by(|left, right| {
-                    self.member_display_name(*left)
-                        .cmp(&self.member_display_name(*right))
-                });
-                names
-            } else {
-                return true;
-            };
+        let field_order: Vec<Symbol> = if let Some(order) = self.struct_field_order.get(&owner) {
+            order.clone()
+        } else if let Some(info) = self.structs.get(&owner) {
+            let mut names: Vec<Symbol> = info
+                .fields
+                .iter()
+                .filter(|(_, field)| field.modifier != Some(radix_syntax::FieldModifier::Const))
+                .map(|(&name, _)| name)
+                .collect();
+            names.sort_by(|left, right| {
+                self.member_display_name(*left)
+                    .cmp(&self.member_display_name(*right))
+            });
+            names
+        } else {
+            return true;
+        };
         for name in field_order {
             let Some(visibility) = self
-                .nominals
                 .structs
                 .get(&owner)
                 .and_then(|info| info.fields.get(&name))
@@ -178,14 +176,12 @@ impl TypeChecker<'_> {
             }
             (Type::Struct(owner), Type::Record(_)) => {
                 let order = self
-                    .nominals
                     .struct_field_order
                     .get(&owner)
                     .cloned()
                     .unwrap_or_default();
                 for name in order {
                     if let Some(visibility) = self
-                        .nominals
                         .structs
                         .get(&owner)
                         .and_then(|info| info.fields.get(&name))
@@ -258,7 +254,7 @@ impl TypeChecker<'_> {
         name: Symbol,
     ) -> Option<(DefId, MemberVisibility)> {
         let struct_def = self.struct_def_from_type(ty)?;
-        let field = self.nominals.structs.get(&struct_def)?.fields.get(&name)?;
+        let field = self.structs.get(&struct_def)?.fields.get(&name)?;
         Some((struct_def, field.visibility))
     }
 
@@ -303,7 +299,7 @@ impl TypeChecker<'_> {
             let Some(owner) = self.struct_def_from_type(receiver) else {
                 continue;
             };
-            let Some(info) = self.nominals.structs.get(&owner) else {
+            let Some(info) = self.structs.get(&owner) else {
                 continue;
             };
             if !info.methods.contains_key(&name) {

@@ -2277,12 +2277,6 @@ impl DenseCell {
         self.read(|storage| storage.to_words_b32().map(f))
     }
 
-    /// Borrow the packed little-endian word image when the host byte order permits it.
-    /// The callback holds a shared backing borrow and must not re-enter a writing access.
-    pub fn with_packed_word_bytes_le<R>(&self, f: impl FnOnce(&[u8]) -> R) -> Option<R> {
-        self.read(|storage| storage.packed_word_bytes_le().map(f))
-    }
-
     /// See [`DenseStorage::to_bytes_le_be`]; allocates the byte image under a
     /// shared borrow.
     pub fn to_bytes_le_be(&self, big_endian: bool) -> Option<Vec<u8>> {

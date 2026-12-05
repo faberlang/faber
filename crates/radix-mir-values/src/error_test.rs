@@ -61,22 +61,6 @@ fn trap_failure_keeps_prose_and_carries_declared_identity() {
 fn shared_runtime_trap_issue_identities_do_not_follow_the_english_text() {
     for (message, issue) in [
         (text::MAP_MISSING_KEY, "runner_tabula_missing_key"),
-        (
-            text::ASCII_PACK_NEGATIVE_SOURCE,
-            "runner_ascii_pack_negative_source",
-        ),
-        (
-            text::ASCII_PACK_WIDTH_OVERFLOW,
-            "runner_ascii_pack_width_overflow",
-        ),
-        (
-            text::FORMAT_VALUE_OPERAND,
-            "runner_format_value_operand_not_admitted_by",
-        ),
-        (
-            text::SORT_BY_KEYS_LENGTH_MISMATCH,
-            "runner_sort_by_keys_length_mismatch",
-        ),
         (text::NUMERUS_OVERFLOW, "runner_numerus_overflow"),
         (
             text::NUMERUS_DIVISION_FAILED,

@@ -30,7 +30,7 @@ use super::{
     Lowered, MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirCaptureMode,
     MirClosureEnvironment, MirClosureEnvironmentId, MirFunction, MirFunctionId, MirPlace,
     MirPlaceBase, MirStatement, MirStatementKind, MirType, Module, ModuleState, Rep, Slot, Type,
-    Value, abi, cranelift_error, rep_of, resolve, types,
+    Value, abi, cranelift_error, param_value_type, rep_of, resolve, types,
 };
 
 /// Find a body's capture metadata by program-local function ID, returning an owned copy.
@@ -281,7 +281,7 @@ impl FunctionLower<'_, '_> {
         object: Value,
         ty: MirType,
         args: &[MirOperand],
-    ) -> Lowered<Option<(Value, Option<Value>, Rep)>> {
+    ) -> Lowered<Option<(Value, Rep)>> {
         let (pointer, environment) = self.function_parts(object)?;
         let table = self.state.input.types;
         let Type::Func(signature) = resolve(table, ty.semantic_id()) else {
@@ -293,7 +293,7 @@ impl FunctionLower<'_, '_> {
         abi_signature.params.push(AbiParam::new(types::I64));
         let mut wanted = Vec::with_capacity(signature.params.len());
         for (position, param) in signature.params.iter().enumerate() {
-            let rep = super::function_param_rep(table, param)?;
+            let rep = rep_of(table, MirType::semantic(param_value_type(table, param.ty)))?;
             // A unit parameter is erased from the ABI and its argument is omitted; the
             // full-length `wanted` list keeps positions aligned with `args`.
             if let Some(cl) = rep.cl_type() {
@@ -303,9 +303,6 @@ impl FunctionLower<'_, '_> {
                     cl
                 };
                 abi_signature.params.push(AbiParam::new(cl));
-                if rep == Rep::ByteRef {
-                    abi_signature.params.push(AbiParam::new(types::I64));
-                }
             }
             wanted.push(rep);
         }
@@ -315,9 +312,6 @@ impl FunctionLower<'_, '_> {
             abi_signature.params.push(AbiParam::new(self.state.pointer));
         } else if let Some(cl) = result_rep.cl_type() {
             abi_signature.returns.push(AbiParam::new(cl));
-            if result_rep == Rep::ByteRef {
-                abi_signature.returns.push(AbiParam::new(types::I64));
-            }
         }
         let mut values = Vec::with_capacity(args.len() + 3);
         values.push(self.abi.arena());
@@ -338,17 +332,7 @@ impl FunctionLower<'_, '_> {
         let results = self.builder.inst_results(call).to_vec();
         Ok(wide_sret
             .or_else(|| results.first().copied())
-            .map(|result| {
-                (
-                    result,
-                    if result_rep == Rep::ByteRef {
-                        results.get(1).copied()
-                    } else {
-                        None
-                    },
-                    result_rep,
-                )
-            }))
+            .map(|result| (result, result_rep)))
     }
 
     /// Adapt a call destination with projections by receiving into a fresh temporary first.

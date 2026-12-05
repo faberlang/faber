@@ -23,7 +23,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         };
         let value = self.eval_operand(receiver, span)?;
         // Keep arbitrary-precision abs/signum exact.
-        if let (Value::BigInt(big), Some(unbounded)) = (&value, unbounded) {
+        if let (Value::Magnus(big), Some(unbounded)) = (&value, unbounded) {
             return Ok(crate::inf::from_magnus(unbounded(big)));
         }
         // The exact result may require a different carrier, e.g. abs(i64::MIN).
@@ -274,7 +274,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         // Bignum accumulation still enforces the runner resource ceiling.
         if (width == NumericWidth::Inf
             || width.is_wide_int()
-            || values.iter().any(|v| matches!(v, Value::BigInt(_))))
+            || values.iter().any(|v| matches!(v, Value::Magnus(_))))
             && !values.iter().any(|v| matches!(v, Value::Float(_)))
         {
             let mut total = handroll::Magnus::zero();
@@ -433,7 +433,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
     ) -> Result<f64, RunnerError> {
         let value = self.eval_operand(operand, span)?;
         if let Some(big) = crate::inf::to_magnus(&value)
-            && (matches!(value, Value::BigInt(_)) || self.operand_is_inf(operand))
+            && (matches!(value, Value::Magnus(_)) || self.operand_is_inf(operand))
         {
             return Ok(crate::inf::to_float(&big, NumericWidth::F64));
         }

@@ -430,7 +430,6 @@ pub(super) fn tiled_matmul_from_shapes(shapes: MatMulShapes) -> CollectionKernel
         batch: 1,
         right_batch: 1,
         right_transposed: false,
-        right_view: None,
     })
 }
 

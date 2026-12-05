@@ -349,8 +349,7 @@ pub fn convert_from_semantic_error(file: &str, source: &str, err: &SemanticError
     for fix in &err.fixes {
         diag = diag.with_fix(fix.clone());
     }
-    let id = err.diagnostic_id.or(diag.diagnostic_id());
-    attach_diagnostic_id(diag, id, spec.code)
+    attach_diagnostic_id(diag, err.diagnostic_id, spec.code)
 }
 
 /// Associated conversion API implemented for `Diagnostic`.

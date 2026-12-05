@@ -66,7 +66,7 @@ impl FunctionBuilder<'_> {
         let mut lowered = Vec::with_capacity(args.len());
         for (ordinal, arg) in args.iter().enumerate() {
             self.set_witness_call_argument(u32::try_from(ordinal).unwrap_or(u32::MAX));
-            lowered.push(self.lower_marked_call_arg(arg)?);
+            lowered.push(self.lower_call_arg_value(&arg.expr)?);
         }
         Some(lowered)
     }
@@ -83,11 +83,9 @@ impl FunctionBuilder<'_> {
         for (index, param) in params.iter().enumerate() {
             if let Some(arg) = args.get(index) {
                 self.set_witness_call_argument(u32::try_from(index).unwrap_or(u32::MAX));
-                let value = self.lower_marked_call_arg(arg)?;
-                lowered.push(self.widen_device_call_argument(value, param.ty, arg.expr.span));
+                lowered.push(self.lower_call_arg_value(&arg.expr)?);
             } else if let Some(default) = param.default {
-                let value = self.lower_call_arg_value(default)?;
-                lowered.push(self.widen_device_call_argument(value, param.ty, default.span));
+                lowered.push(self.lower_call_arg_value(default)?);
             } else if param.optional {
                 let instantiated = self.instantiate_omitted_optional_param_ty(param.ty, params, args, span);
                 lowered.push(self.omitted_optional_operand(instantiated, span));
@@ -100,30 +98,6 @@ impl FunctionBuilder<'_> {
             }
         }
         Some(lowered)
-    }
-
-    /// A device fragment's ABI needs an explicit, lossless signed widening: semantic
-    /// call checking permits i32 arguments at an i64 parameter, but fragment
-    /// composition requires the operand and parameter carriers to match exactly.
-    fn widen_device_call_argument(&mut self, value: MirOperand, expected: Option<TypeId>, span: Span) -> MirOperand {
-        let Some(target) = expected else { return value };
-        let Some(source) = self.operand_storage_ty(&value) else {
-            return value;
-        };
-        if self.device.role.is_some()
-            && matches!(
-                self.normalized_type(target),
-                Type::SizedNumeric(Primitive::Int, NumericWidth::I64)
-            )
-            && matches!(
-                self.normalized_type(source.semantic_id()),
-                Type::SizedNumeric(Primitive::Int, NumericWidth::I32)
-            )
-        {
-            self.convert_operand_to(value, source, target, span)
-        } else {
-            value
-        }
     }
 
     /// Instantiate a generic or size-parameterized omitted optional parameter type against the
@@ -260,18 +234,6 @@ impl FunctionBuilder<'_> {
         })
     }
 
-    /// Snapshot an explicit copy at argument evaluation, before later arguments run.
-    pub(in crate::lower) fn lower_marked_call_arg(&mut self, arg: &HirCallArg) -> Option<MirOperand> {
-        let value = self.lower_call_arg_value(&arg.expr)?;
-        if arg.marker == Some(radix_hir::HirArgMarker::Copy) {
-            let ty = self.expr_ty(&arg.expr)?;
-            let payload = self.types.peel_access_marker(ty.semantic_id()).1;
-            Some(self.runtime_call_value(MirIntrinsic::Duplicate, vec![value], MirType::semantic(payload), arg.span))
-        } else {
-            Some(value)
-        }
-    }
-
     /// Lower positional expressions in order with contextual constant typing.
     ///
     /// No defaults, spread expansion, or name handling. Empty input yields an empty vector; failed
@@ -281,7 +243,7 @@ impl FunctionBuilder<'_> {
         let mut lowered = Vec::with_capacity(args.len());
         for (ordinal, arg) in args.iter().enumerate() {
             self.set_witness_call_argument(u32::try_from(ordinal).unwrap_or(u32::MAX));
-            let Some(value) = self.lower_marked_call_arg(arg) else {
+            let Some(value) = self.lower_call_arg_value(&arg.expr) else {
                 self.end_witness_call_frame();
                 return None;
             };

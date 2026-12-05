@@ -279,39 +279,6 @@ fn failable_value_twins_type_by_range_like_their_operators() {
 }
 
 #[test]
-fn annotated_range_checks_widened_arithmetic_endpoints() {
-    use radix_hir::visit::{HirVisitor, walk_expr, walk_program};
-    use radix_hir::{HirExpression, HirExpressionKind, HirStoreKind};
-
-    #[derive(Default)]
-    struct EndpointStores(usize);
-    impl HirVisitor for EndpointStores {
-        fn visit_expr(&mut self, expr: &HirExpression) {
-            if matches!(&expr.kind, HirExpressionKind::Conversion { implicit: Some(site), .. }
-                if site.kind == HirStoreKind::Element)
-            {
-                self.0 += 1;
-            }
-            walk_expr(self, expr);
-        }
-    }
-    let fixture = test_support::analyze_ok_la(
-        "functio f(numerus lo, numerus hi) → intervallum<numerus> {\n    redde lo … hi - 1\n}\n",
-    );
-    let mut stores = EndpointStores::default();
-    walk_program(&mut stores, fixture.hir.as_ref().unwrap());
-    assert_eq!(stores.0, 1, "the widened end needs a checked store");
-    test_support::assert_analysis_rejects_with_id_la(
-        "incipit { sit intervallum<u8> r ← 0 … 256 }",
-        radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
-    );
-    test_support::assert_analysis_rejects_with_id_la(
-        "incipit { sit intervallum<numerus> r ← 0 … 1.0 }",
-        radix_diagnostics::DiagnosticId::ExpressionTypeMismatch,
-    );
-}
-
-#[test]
 fn range_endpoints_join_like_a_binary_pair() {
     // An untyped constant joins the typed endpoint by value (ruling 12).
     for source in [
@@ -440,24 +407,5 @@ fn wide_mul_and_constant_power_past_the_bit_cap_widen_to_inf() {
     assert_eq!(
         width_of("sit u64 a ← 1\nsit u64 b ← 1", "a * b"),
         Some(NumericWidth::UnsignedBits(128))
-    );
-}
-
-#[test]
-fn range_product_term_keeps_its_widened_width() {
-    // The term is i256, so this product is not subject to the i64/u64 exact cap.
-    assert_eq!(
-        width_of(
-            "",
-            "reducta via factum usque 2 sit k { redde 9223372036854775807 * (k + 1) }"
-        ),
-        Some(NumericWidth::SignedBits(256))
-    );
-    assert_eq!(
-        width_of(
-            "sit numerus max ← 9223372036854775807",
-            "reducta via factum usque 1 sit k { redde max }"
-        ),
-        Some(I64)
     );
 }

@@ -501,7 +501,7 @@ message = "ไม่พบตารางนิยามระหว่างก
 help = "ตรวจสอบให้แน่ใจว่าการวิเคราะห์เชิงความหมายเสร็จสมบูรณ์ก่อนเริ่มการสร้างโค้ด"
 
 [diagnostics.E0051]
-message = "ไม่สามารถเรียกใช้โปรแกรมนี้ได้: {detail}"
+message = "ปฏิเสธการทำงานบนตัวแปล MIR: {detail}"
 help = "ส่งแฟล็ก `--device interpreter` เพื่อรันบนตัวแปล MIR"
 
 [diagnostics.E0052]
@@ -1021,7 +1021,7 @@ message = "การผูก `{itera}` `{de}` เป็นแบบคงที
 help = "`{de}` ผูกดัชนีหรือคีย์ ไม่ใช่องค์ประกอบที่แก้ไขได้; ให้ใช้ `{sit}`"
 
 [diagnostics.E0181]
-message = "ต้องการ `{ex}`, `{de}` หรือ `{ab}`"
+message = "ต้องการ {expected}"
 help = "เลือก `{ex}`, `{de}` หรือ `{ab}` ก่อนนิพจน์ที่วนซ้ำได้"
 
 [diagnostics.E0182]
@@ -1793,8 +1793,8 @@ message = "ค่ากรณีไม่ถูกต้อง"
 help = "ใช้นิพจน์กรณีที่ถูกต้อง"
 
 [diagnostics.E0374]
-message = "ไม่อนุญาตให้ใช้ `∴` ในตำแหน่งนี้"
-help = "ใช้ `∴` เฉพาะกับเนื้อความนิพจน์แบบย่อ"
+message = "`∴` ใช้ได้เฉพาะนิพจน์ `{clausura}` แบบย่อ"
+help = "ใช้ `{ergo}` สำหรับบอดีคำสั่งเดียว หรือครอบบอดีด้วยวงเล็บปีกกา"
 
 [diagnostics.E0375]
 message = "`{ergo}` ใช้ได้เฉพาะบอดีคำสั่งเดียว"
@@ -5690,7 +5690,7 @@ message = "คีย์ของ map ที่แปลงเป็นหรื�
 help = "เขียน map ด้วยคีย์ `{textus}`; การแปลงจะไม่พาร์สคีย์ และ `@ {json}` บนคลาสจะกำหนดการแมปข้อมูลส่งผ่าน"
 
 [diagnostics.E1359]
-message = "`{via} Bits` ถูกยกเลิกแล้ว: รูปแบบบิตเก็บอยู่ในตัวกำกับ `bN` ไม่ได้เลือกด้วยคำใบ้"
+message = "`via Bits` ถูกยกเลิกแล้ว: รูปแบบบิตเก็บอยู่ในตัวกำกับ `bN` ไม่ได้เลือกด้วยคำใบ้"
 help = "เขียน `x ↦ b32` เพื่ออ่านทศนิยมเป็นรูปแบบบิต (`b16`, `b32` หรือ `b64` ตามความกว้าง) และ `b32 ↦ f32` เพื่อสร้าง; รูปแบบที่เก็บในตัวเลขต้องผ่านตัวกำกับก่อน เช่น `u16 ↦ b16 ↦ f16`"
 
 [diagnostics.E1360]
@@ -8054,10 +8054,6 @@ exemplars = ["./exemplars/salve-munde.th-TH.fab"]
 # only for the technical names en also keeps (rms_norm, rope, gelu, silu,
 # swizzle).
 [intrinsics]
-scatter = "กระจาย"
-biseca = "แบ่งครึ่ง"
-positio = "ตําแหน่ง"
-dot4 = "dot4"
 finite = "จํากัด"
 infinite = "อนันต์"
 nan = "nan"
@@ -8091,8 +8087,6 @@ immerge = "จม"
 inversa = "ผกผัน"
 # Checked in-place list insertion and exchange (`insere`/`commuta`).
 insere = "แทรก"
-# Linear text-list join; the receiver returns one joined `textus`.
-conglutina = "เชื่อม"
 inverte = "กลับลําดับ"
 longitudo = "ความยาว"
 mappata = "แปลง"
@@ -8322,20 +8316,3 @@ help = "คัดลอกลงเทนเซอร์ทั้งตัว"
 [diagnostics.E1850]
 message = "`{exspecta}` ไม่สามารถปรากฏในนิพจน์ย่อยได้"
 help = "ผูกค่าด้วย `{sit} T name ← {exspecta} f` (หรือ `↢`) หรือยกขึ้นเป็นคำสั่งของตัวเอง"
-
-[diagnostics.E1851]
-message = "`{operator}` แบบ ASCII ไม่ใช่ไวยากรณ์ Faber; เขียน `{glyph}`"
-help = "ลูกศรคือ `←` และ `→` การปฏิเสธคือ `{non}` และยูเนียนคือ `∪`; `|…|` กำหนดขอบเขตไบต์ลิเทอรัล"
-
-[diagnostics.E1852]
-message = "การประกาศนี้ไม่ใช่ไวยากรณ์ Faber"
-help = "เขียนชนิดก่อนชื่อ (`{sit} int x ← 5`) และประกาศฟังก์ชันด้วย `{functio} add(int a, int b) → int`"
-
-[diagnostics.E1853]
-message = "เนื้อความของการแม็ปฟิลด์ต้องคืนค่าชนิดของฟิลด์นั้นเอง ({field})"
-help = "คืนค่าที่มีชนิดตรงกับฟิลด์"
-
-
-[diagnostics.E1854]
-message = "สมาชิกของเทนเซอร์ เวกเตอร์ เมทริกซ์ หรือโครงสร้างเบาบางเป็น `never` ไม่ได้"
-help = "ใช้ชนิดสมาชิกเชิงตัวเลขที่มีค่าได้"

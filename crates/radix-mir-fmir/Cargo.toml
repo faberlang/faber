@@ -2,11 +2,11 @@
 name = "radix-mir-fmir"
 version = "0.84.0"
 edition = "2024"
-description = "Portable MIR device wire schema and admission for Radix"
+description = "Portable MIR package image (FMIR) schema, codec, and validation for Radix"
 license = "MIT OR Apache-2.0"
 publish = false
 
-# The public export strips KIR and this feature; the host wire remains available.
+# The public export strips KIR and this feature; host codecs remain available.
 [features]
 default = ["kir"]
 kir = ["dep:radix-kir", "dep:radix-kir-lower"]
@@ -20,9 +20,9 @@ postcard = { version = "1.1.3", features = ["alloc"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1"
 handroll = { path = "../handroll" }
+toml = "1.1.2"
 
 [dev-dependencies]
-toml = "1.1.2"
 # DDCP4-U4 shared conformance fixture: drives ONE canonical DeviceProgram
 # through BOTH leaf emitters. The dev-dependency cycle (the leaves depend on
 # radix-mir-fmir) is the cargo-supported test-only exception.

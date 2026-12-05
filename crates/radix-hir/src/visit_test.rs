@@ -1113,7 +1113,6 @@ fn shaped_conversion_carrier_walkers_visit_all_expression_children() {
         }
     }
     let mut conversion = HirShapedConversion {
-        operator_span: Span::default(),
         source: literal(1),
         target_element: TypeId(0),
         params: vec![],
@@ -1121,7 +1120,6 @@ fn shaped_conversion_carrier_walkers_visit_all_expression_children() {
         span: Span::default(),
     };
     let mut assignment = HirShapedConversionAssign {
-        operator_span: Span::default(),
         target: literal(3),
         source: literal(4),
         params: vec![],
@@ -1138,30 +1136,6 @@ fn shaped_conversion_carrier_walkers_visit_all_expression_children() {
     walk_shaped_conversion(&mut collector, &conversion);
     walk_shaped_conversion_assign(&mut collector, &assignment);
     assert_eq!(collector.seen, [11, 12, 13, 14, 15]);
-    let expr = |id, kind| HirExpression {
-        id: HirId(id),
-        kind,
-        ty: None,
-        span: Span::default(),
-    };
-    let mut root = expr(
-        6,
-        HirExpressionKind::ShapedConversionAssign(HirShapedConversionAssign {
-            source: Box::new(expr(
-                7,
-                HirExpressionKind::ShapedConversion(conversion.clone()),
-            )),
-            ..assignment.clone()
-        }),
-    );
-    let mut collector = ExprCollector { seen: vec![] };
-    collector.visit_expr(&root);
-    assert_eq!(collector.seen, [13, 11, 12, 15]);
-    Increment.visit_expr_mut(&mut root);
-    let mut collector = ExprCollector { seen: vec![] };
-    collector.visit_expr(&root);
-    assert_eq!(collector.seen, [23, 21, 22, 25]);
-
     conversion.recovery = None;
     assignment.recovery = None;
     let mut collector = ExprCollector { seen: vec![] };

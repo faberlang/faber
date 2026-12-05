@@ -150,16 +150,7 @@ impl FunctionLower<'_, '_> {
         let unsigned_u64 = super::is_trapping_u64(resolved_element)
             || matches!(
                 resolved_element,
-                Type::ModularWord(NumericWidth::U64)
-                    | Type::SaturatingWord(NumericWidth::U64)
-                    | Type::RangedInt {
-                        width: NumericWidth::U64,
-                        ..
-                    }
-                    | Type::WitnessRangedInt {
-                        width: NumericWidth::U64,
-                        ..
-                    }
+                Type::ModularWord(NumericWidth::U64) | Type::SaturatingWord(NumericWidth::U64)
             );
         let wrapping_u64 = matches!(
             resolve(self.state.input.types, element.semantic_id()),
@@ -202,28 +193,6 @@ impl FunctionLower<'_, '_> {
         let mut current = self.builder.use_var(variable);
         let mut current_rep = rep;
         for projection in &place.projections {
-            if current_rep == Rep::ByteRef {
-                let (MirProjection::Index(index) | MirProjection::ProvenIndex(index)) = projection
-                else {
-                    return Err(Decline::new("byte-list carrier projection"));
-                };
-                let (_, handle_var, _) = self
-                    .slots
-                    .pair(slot)
-                    .ok_or_else(|| Decline::new("byte-list carrier projection slot"))?;
-                let handle = self.builder.use_var(handle_var);
-                let (index_value, index_rep) = self.scalar(index)?;
-                if index_rep == Rep::Tuple {
-                    return Err(Decline::new("byte-list carrier range index"));
-                }
-                let index = self.integer_index_for_operand(index, index_value, index_rep)?;
-                current = self
-                    .call_runtime(&abi::BYTE_LIST_GET, &[current, handle, index])?
-                    .ok_or_else(|| Decline::new("byte-list carrier index result"))?;
-                ty = self.projected_type(ty, projection)?;
-                current_rep = Rep::Bits(radix_types::BitsWidth::B8);
-                continue;
-            }
             if let (MirProjection::Index(index) | MirProjection::ProvenIndex(index), Rep::Text) =
                 (projection, current_rep)
             {
@@ -653,8 +622,8 @@ impl FunctionLower<'_, '_> {
         })
     }
 
-    /// Marshal a full-width unsigned result as its 64-bit pattern, matching the call ABI.
-    /// The tracked-flow case also handles exact intermediates without a `u64` operand type.
+    /// The value a `return` hands over. A function that returns an exact `u64` as its pattern
+    /// hands over the pattern of a tracked exact value; every other integer narrows to `i64`.
     pub(super) fn returned_value(&mut self, operand: &MirOperand) -> Lowered<(Option<Value>, Rep)> {
         if self.int_carriers.returns_u64_pattern() {
             let tracked = match operand {
@@ -667,13 +636,6 @@ impl FunctionLower<'_, '_> {
             if tracked && let (Some(value), Rep::Int) = self.operand(operand)? {
                 return Ok((Some(self.u64_pattern(value)?), Rep::Int));
             }
-        }
-        if (super::wide::is_u64_sized(self.state.input.types, self.return_ty)
-            && self.u64_sized_operand(operand))
-            || self.u64_ranged_operand(operand)
-        {
-            let (value, rep) = self.scalar_wide(operand)?;
-            return Ok((Some(self.u64_pattern(value)?), rep));
         }
         self.operand_narrow(operand)
     }
@@ -697,9 +659,7 @@ impl FunctionLower<'_, '_> {
             if self.u64_word_operand(operand) && self.is_wide(value) {
                 return Ok((self.builder.ins().ireduce(types::I64, value), rep));
             }
-            if (self.u64_sized_operand(operand) || self.u64_ranged_operand(operand))
-                && self.is_wide(value)
-            {
+            if self.u64_sized_operand(operand) && self.is_wide(value) {
                 return Ok((self.u64_pattern(value)?, rep));
             }
             return Ok((self.narrow(value)?, rep));
@@ -720,29 +680,11 @@ impl FunctionLower<'_, '_> {
             && (self.u64_word_operand(operand)
                 || self.u64_sized_operand(operand)
                 || self.u64_saturating_operand(operand)
-                || self.u64_ranged_operand(operand)
                 || self.pattern_param_operand(operand))
         {
             return Ok((self.builder.ins().uextend(types::I128, value), rep));
         }
         Ok((value, rep))
-    }
-
-    /// Whether the operand is statically a ranged `u64`: its `i64` carrier holds the
-    /// 64-bit unsigned pattern, so an exact read zero-extends it.
-    pub(super) fn u64_ranged_operand(&self, operand: &MirOperand) -> bool {
-        self.operand_type(operand).is_ok_and(|ty| {
-            matches!(
-                resolve(self.state.input.types, ty.semantic_id()),
-                Type::RangedInt {
-                    width: NumericWidth::U64,
-                    ..
-                } | Type::WitnessRangedInt {
-                    width: NumericWidth::U64,
-                    ..
-                }
-            )
-        })
     }
 
     /// Whether the operand is statically a `saturating<u64>` value.
@@ -817,50 +759,6 @@ impl FunctionLower<'_, '_> {
         self.operand_word_width(operand) == Some(NumericWidth::U64)
     }
 
-    /// Physical representation of an operand, including parameter slot overrides.
-    pub(super) fn operand_rep(&self, operand: &MirOperand) -> Lowered<Rep> {
-        match operand {
-            MirOperand::Place(place) if place.projections.is_empty() => {
-                Ok(self.place_slot(place)?.1)
-            }
-            MirOperand::Temp(id) => Ok(self.slot(Slot::Temp(*id))?.1),
-            MirOperand::Value(id) => self
-                .cfg
-                .value_pair(*id)
-                .map(|(_, _, rep)| rep)
-                .ok_or_else(|| Decline::new("value used before definition")),
-            _ => rep_of(self.state.input.types, self.operand_type(operand)?),
-        }
-    }
-
-    /// Read or construct the two words of a non-owning byte-list carrier.
-    /// Scalar lists and text are borrowed; they are never copied or retained here.
-    pub(super) fn byte_ref_operand(&mut self, operand: &MirOperand) -> Lowered<(Value, Value)> {
-        let pair = match operand {
-            MirOperand::Place(place) if place.projections.is_empty() => {
-                self.slots.pair(Self::base_slot(place))
-            }
-            MirOperand::Temp(id) => self.slots.pair(Slot::Temp(*id)),
-            _ => None,
-        };
-        if let Some((kind, handle, Rep::ByteRef)) = pair {
-            return Ok((self.builder.use_var(kind), self.builder.use_var(handle)));
-        }
-        if let MirOperand::Value(id) = operand
-            && let Some((Some(kind), Some(handle), Rep::ByteRef)) = self.cfg.value_pair(*id)
-        {
-            return Ok((kind, handle));
-        }
-        let (handle, rep) = self.scalar(operand)?;
-        let kind = match rep {
-            Rep::List => 0,
-            Rep::Text => 1,
-            _ => return Err(Decline::new("byte-list carrier source")),
-        };
-        let kind = self.builder.ins().iconst(types::I64, kind);
-        Ok((kind, handle))
-    }
-
     /// Read storage/constants/prior values; unit gives `None`.
     pub(super) fn operand(&mut self, operand: &MirOperand) -> Lowered<(Option<Value>, Rep)> {
         match operand {
@@ -871,9 +769,6 @@ impl FunctionLower<'_, '_> {
             }
             MirOperand::Place(place) => {
                 let (variable, rep) = self.place_slot(place)?;
-                if rep == Rep::ByteRef {
-                    return Err(Decline::new("byte-list carrier in scalar operand"));
-                }
                 if rep == Rep::Unit {
                     return Ok((None, Rep::Unit));
                 }
@@ -892,26 +787,15 @@ impl FunctionLower<'_, '_> {
             }
             MirOperand::Temp(id) => {
                 let (variable, rep) = self.slot(Slot::Temp(*id))?;
-                if rep == Rep::ByteRef {
-                    return Err(Decline::new("byte-list carrier in scalar operand"));
-                }
                 if rep == Rep::Unit {
                     return Ok((None, Rep::Unit));
                 }
                 Ok((Some(self.builder.use_var(variable)), rep))
             }
-            MirOperand::Value(id) => {
-                if self
-                    .cfg
-                    .value_pair(*id)
-                    .is_some_and(|(_, _, rep)| rep == Rep::ByteRef)
-                {
-                    return Err(Decline::new("byte-list carrier in scalar operand"));
-                }
-                self.cfg
-                    .value(*id)
-                    .ok_or_else(|| Decline::new("value used before definition"))
-            }
+            MirOperand::Value(id) => self
+                .cfg
+                .value(*id)
+                .ok_or_else(|| Decline::new("value used before definition")),
         }
     }
 }

@@ -35,6 +35,7 @@ impl CfgFrontier {
     }
 
     /// Most recently terminated block since construction or last `reset`.
+    #[cfg(test)]
     pub(super) const fn last_terminated(&self) -> Option<MirBlockId> {
         self.last_terminated
     }
@@ -247,7 +248,7 @@ impl PatternBindingMode {
 /// Outside an assignment target, collection is `Inactive`. Entering an assignment target pushes a
 /// `Collecting` list; lowering receiver/index inputs temporarily suspends collection to `Inactive`
 /// so unrelated reads are not written back.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub(super) enum ElementWritebackState<W> {
     #[default]
     Inactive,
@@ -309,7 +310,7 @@ pub(super) enum ReturnTarget<Fold, Capture> {
     ReductionFold(Box<Fold>),
     /// Captured `filum` or `scan` term body: valued `redde` stores into `term_result` and exits
     /// the term; valueless `redde` is rejected.
-    ThreadCapture(Capture),
+    FilumCapture(Capture),
 }
 
 impl<Fold, Capture> ReturnTarget<Fold, Capture> {
@@ -320,20 +321,20 @@ impl<Fold, Capture> ReturnTarget<Fold, Capture> {
     pub(super) fn reduction_fold(&self) -> Option<&Fold> {
         match self {
             Self::ReductionFold(fold) => Some(fold),
-            Self::Function | Self::ThreadCapture(_) => None,
+            Self::Function | Self::FilumCapture(_) => None,
         }
     }
 
     pub(super) fn reduction_fold_mut(&mut self) -> Option<&mut Fold> {
         match self {
             Self::ReductionFold(fold) => Some(fold),
-            Self::Function | Self::ThreadCapture(_) => None,
+            Self::Function | Self::FilumCapture(_) => None,
         }
     }
 
     pub(super) const fn filum_capture(&self) -> Option<&Capture> {
         match self {
-            Self::ThreadCapture(capture) => Some(capture),
+            Self::FilumCapture(capture) => Some(capture),
             Self::Function | Self::ReductionFold(_) => None,
         }
     }
@@ -353,7 +354,7 @@ impl<Fold, Capture> ReturnTarget<Fold, Capture> {
 ///   and capture-boundary exits never drift from the stacks they cross.
 /// - `device_blocks` snapshot `breakables.len()` so break/continue/return exits match enclosing
 ///   handled regions.
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub(super) struct ControlScopeState {
     pub(super) breakables: Vec<BreakableContext>,
     pub(super) carried_reduces: Vec<CarriedReduceContext>,
@@ -617,7 +618,7 @@ impl ControlScopeState {
 }
 
 /// Function-local parameter, local, value-id, copy-entry, and CFG-frontier storage.
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub(in crate::lower) struct FunctionStorage {
     pub(in crate::lower) params: Vec<MirParam>,
     pub(in crate::lower) locals: Vec<MirLocalDecl>,
@@ -630,7 +631,6 @@ pub(in crate::lower) struct FunctionStorage {
 
 /// Per-callable signature, generic parameter, and shape-relation facts populated before body
 /// visitation.
-#[derive(Clone)]
 pub(in crate::lower) struct CallableSignatureFacts {
     pub(in crate::lower) error_ty: Option<MirType>,
     /// Declared return type in MIR storage form (access wrappers peeled), used to reconcile
@@ -672,7 +672,6 @@ impl CallableSignatureFacts {
 }
 
 /// Device-role, shader-stage, lane-region, and kernel-slice state for one lowered body.
-#[derive(Clone)]
 pub(in crate::lower) struct DeviceBodyState {
     pub(in crate::lower) role: Option<MirDeviceRole>,
     /// Execution stage, or `None` for an unstaged body; distinct from device role.
@@ -708,7 +707,7 @@ impl DeviceBodyState {
 }
 
 /// Closure environment, capture, and shared-cell tracking for one function body.
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub(in crate::lower) struct ClosureLoweringState {
     pub(in crate::lower) environments: Vec<MirClosureEnvironment>,
     pub(in crate::lower) temp_callees: FxHashMap<MirTempId, MirClosureCallee>,
@@ -726,7 +725,7 @@ pub(in crate::lower) struct ClosureLoweringState {
 
 /// Synthesized companion functions, deduplicated check helpers, and device metadata produced
 /// while lowering one body.
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub(in crate::lower) struct SyntheticBodyOutput {
     pub(in crate::lower) functions: Vec<MirFunction>,
     /// Synthesized check helpers keyed by signature: byte-identical helpers are emitted once per
@@ -736,7 +735,7 @@ pub(in crate::lower) struct SyntheticBodyOutput {
 }
 
 /// Per-body auxiliary memos, cycle guards, asserted receivers, and flow-narrowed bound facts.
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub(in crate::lower) struct LoweringAuxState {
     /// Per-body memo for owned-resource classification; reused across locals and temporaries.
     pub(in crate::lower) resource_type_cache: FxHashMap<TypeId, bool>,

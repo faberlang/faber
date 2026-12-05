@@ -102,13 +102,8 @@ fn lower(target: &Target, returns_value: bool, nested_workgroup: Option<u32>) ->
     };
     let operands = GridOperands {
         ordered: false,
-        declared_body: false,
         term: None,
         group: None,
-        group_empty: None,
-        group_captures: Vec::new(),
-        cpu_only_group_key: false,
-        cpu_only_group_copy: false,
         source: 0,
         output: 1,
         op: radix_mir::MirReduceOp::Sum,

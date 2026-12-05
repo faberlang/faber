@@ -24,7 +24,7 @@ use crate::expr::{Operand, Value, wrap};
 use crate::helpers::Helper;
 use crate::ty::{Elem, Inner, Ty};
 use radix_codegen_shared::CodegenError;
-use radix_hir::{HirCallArg, HirExpression, HirExpressionKind, HirRangeKind};
+use radix_hir::{HirCallArg, HirExpression};
 use radix_intrinsics::{IntrinsicMirKind, IntrinsicReturnKind};
 use radix_lexer::Symbol;
 use radix_types::{MirCollectionOp, TypeId};
@@ -331,48 +331,6 @@ impl Emitter<'_> {
             Value::Int,
         )
         .with_effect(effect))
-    }
-
-    /// Emit a Unicode code-point window, sequencing the receiver and bounds.
-    pub(crate) fn text_window(
-        &mut self,
-        base: Operand,
-        index: &HirExpression,
-    ) -> Result<Operand, CodegenError> {
-        let HirExpressionKind::Range {
-            start,
-            end,
-            step,
-            kind,
-            ..
-        } = &index.kind
-        else {
-            return Err(not_yet("text window with a non-interval index"));
-        };
-        let from = self.expr(start)?;
-        let to = self.expr(end)?;
-        if !matches!(from.value, Value::Int | Value::Exact)
-            || !matches!(to.value, Value::Int | Value::Exact)
-        {
-            return Err(unsupported("text window bound that is not an integer"));
-        }
-        let mut operands = vec![base, from, to];
-        if let Some(step) = step {
-            let stride = self.expr(step)?;
-            if !matches!(stride.value, Value::Int | Value::Exact) {
-                return Err(unsupported("text window step that is not an integer"));
-            }
-            operands.push(stride);
-        }
-        let prelude = self.sequence(&mut operands)?;
-        self.support.need(Helper::TextAlloc);
-        let stride = operands.get(3).map_or("1", |op| op.text.as_str());
-        let inclusive = i32::from(matches!(kind, HirRangeKind::Inclusive));
-        let call = format!(
-            "faber_text_window(faber_a, {}, {}, {}, {}, {})",
-            operands[0].text, operands[1].text, operands[2].text, stride, inclusive
-        );
-        Ok(Operand::new(wrap(&prelude, &call), Value::Text).with_effect(true))
     }
 
     /// Emit a trapping text index read as one Unicode scalar in the `char`

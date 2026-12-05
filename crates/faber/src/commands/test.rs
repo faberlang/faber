@@ -397,9 +397,7 @@ pub(crate) fn partition_selection_refusal(
 /// `cpu` (a CPU device session per case) and `auto` (no session). This checks route policy, not whether the host has a compatible device.
 fn device_selection_refusal(selection: DeviceSelection) -> Option<String> {
     match selection {
-        DeviceSelection::Auto => None,
-        DeviceSelection::Cpu if cfg!(feature = "test-device") => None,
-        DeviceSelection::Cpu => Some("CPU device sessions require device-runtime".to_owned()),
+        DeviceSelection::Cpu | DeviceSelection::Auto => None,
         DeviceSelection::Interpreter => Some(
             "error: faber test runs cases on the Cranelift JIT and never on the MIR interpreter; `--device` accepts `cpu` or `auto`"
                 .to_owned(),
@@ -551,7 +549,6 @@ fn run_source_with_options(
         ]));
     };
     let validated = &lowered.validated;
-    #[cfg(feature = "test-device")]
     let session = if options.cpu_session {
         CaseDeviceSession::Cpu {
             input: Path::new(name),
@@ -564,8 +561,6 @@ fn run_source_with_options(
     } else {
         CaseDeviceSession::Absent
     };
-    #[cfg(not(feature = "test-device"))]
-    let session = CaseDeviceSession::Absent;
     // Single-module MIR keeps each function's original source definition.
     let mut executor = JitCaseExecutor::new(
         |case| {
@@ -639,7 +634,7 @@ fn record_case_results(
 fn is_solum_case(case: &TestCase) -> bool {
     case.modifiers
         .iter()
-        .any(|modifier| matches!(modifier, proba::ProbaModifierView::Only))
+        .any(|modifier| matches!(modifier, proba::ProbaModifierView::Solum))
 }
 
 /// Retain only source-focused cases in inventory order; a requested focus with no marks is empty.
@@ -908,7 +903,6 @@ fn run_package_test_unit_with_options(
         report
     };
 
-    #[cfg(feature = "test-device")]
     if options.cpu_session {
         return faber_cli::package::mir::cpu_proba::with_linked_test_package_lowered_mir(
             package,

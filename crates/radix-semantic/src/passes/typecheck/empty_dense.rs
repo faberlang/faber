@@ -98,7 +98,7 @@ impl TypeChecker<'_> {
                 // The rewrite keeps the literal's node id; Faber re-emission
                 // prints `empty` for exactly this id instead of the typed
                 // zero it became.
-                self.presentation.empty_dense_ids.push(expr.id);
+                self.empty_dense_ids.push(expr.id);
                 EmptyDense::Rewritten
             }
             Ok(None) => EmptyDense::NotDense,

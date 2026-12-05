@@ -56,8 +56,6 @@ fn parse_file_with_locale_pack(
         raw_source: source.to_owned(),
         source: source.to_owned(),
         body_byte_offset: 0,
-        has_program: true,
-        ir_sections: Vec::new(),
         frontmatter: None,
         locale_pack: None,
         locale_declared: false,
@@ -77,7 +75,6 @@ fn spec(source_root: PathBuf, entry: PathBuf) -> PackageSpec {
         entry,
         templates: BTreeMap::new(),
         manifest_backed: false,
-        explicit_file_input: false,
         entry_import_dir: None,
     }
 }

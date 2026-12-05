@@ -419,7 +419,7 @@ impl Emitter<'_> {
             return Err(unsupported("tensor-to-list source carrier mismatch"));
         };
         if element.ty() != list_element.ty() {
-            return Err(not_yet("tensor-to-list element class mismatch"));
+            return Err(unsupported("tensor-to-list element class mismatch"));
         }
         let list_elem = list_element;
         self.support
@@ -820,7 +820,7 @@ impl Emitter<'_> {
         params: &[Symbol],
         recovery: Option<&HirExpression>,
     ) -> Result<Operand, CodegenError> {
-        if matches!(elem, TensorElem::Class(_)) {
+        if matches!(elem, TensorElem::Genus(_)) {
             return self.tensor_from_genus_bytes(source, target, elem, params, recovery);
         }
         let Some(source_ty) = source.ty else {
@@ -962,7 +962,7 @@ impl Emitter<'_> {
         expr: &HirExpression,
         elem: TensorElem,
     ) -> Result<Operand, CodegenError> {
-        if matches!(elem, TensorElem::Class(_)) {
+        if matches!(elem, TensorElem::Genus(_)) {
             return Err(not_yet("empty tensor of fixed-layout genus elements"));
         }
         let Some(type_id) = expr.ty else {
@@ -1009,7 +1009,7 @@ impl Emitter<'_> {
         args: &[HirCallArg],
         elem: TensorElem,
     ) -> Result<Operand, CodegenError> {
-        if matches!(elem, TensorElem::Class(_)) {
+        if matches!(elem, TensorElem::Genus(_)) {
             return Err(not_yet("filled tensor of fixed-layout genus elements"));
         }
         let Some(type_id) = receiver.ty else {
@@ -1213,67 +1213,40 @@ impl Emitter<'_> {
                     Ok(Operand::new(text, Value::Tensor(elem)).with_effect(effect))
                 }
             }
-            // The zero-argument type-directed reshape takes its extents from the
-            // resolved result type, as the runner does, and shares storage.
-            IntrinsicMirKind::Collection(MirCollectionOp::TensorReshape) if args.is_empty() => {
-                let Some(result_ty) = result_ty else {
-                    return Err(unsupported(
-                        "type-directed tensor reshape without a resolved result type",
-                    ));
-                };
-                let Some(shape_id) = tensor_shape_id(self.types, result_ty) else {
-                    return Err(not_yet(
-                        "type-directed tensor reshape without a tensor result shape",
-                    ));
-                };
-                let IndexExpr::Tuple(axes) = self.types.get_index(shape_id) else {
-                    return Err(not_yet(
-                        "type-directed tensor reshape with a non-tuple result shape",
-                    ));
-                };
-                let mut dimensions = Vec::with_capacity(axes.len());
-                for axis in axes {
-                    dimensions.push(self.extent_text(*axis)?);
-                }
-                let rank = dimensions.len().to_string();
-                let shape = if dimensions.is_empty() {
-                    "NULL".to_owned()
-                } else {
-                    format!("(int64_t[]){{{}}}", dimensions.join(", "))
-                };
-                let effect = tensor.effect;
-                self.tensor_reshape_view(
-                    receiver,
-                    tensor,
-                    elem,
-                    result_dropped,
-                    "",
-                    &rank,
-                    &shape,
-                    effect,
-                )
-            }
             IntrinsicMirKind::Collection(MirCollectionOp::TensorReshape) if args.len() == 1 => {
                 let shape = self.expr(&args[0].expr)?;
                 if shape.value != Value::List(Elem::Int) {
                     return Err(unsupported("tensor extents that are not an integer list"));
                 }
+                let marker = elem.marker();
+                let source = format!("faber_t{}", self.temps);
+                self.temps += 1;
                 let dims = format!("faber_t{}", self.temps);
                 self.temps += 1;
-                let prelude = format!("faber_list_i64 *{dims} = ({}); ", shape.text);
-                let rank = format!("{dims}->len");
-                let items = format!("{dims}->items");
-                let effect = tensor.effect || shape.effect;
-                self.tensor_reshape_view(
-                    receiver,
-                    tensor,
-                    elem,
-                    result_dropped,
-                    &prelude,
-                    &rank,
-                    &items,
-                    effect,
+                let out = format!("faber_t{}", self.temps);
+                self.temps += 1;
+                let release = u8::from(is_fresh_tensor(receiver, self.names, self.types));
+                let finish = if result_dropped {
+                    format!("faber_tensor_{marker}_release(&{out}); (void)0;")
+                } else {
+                    format!("{out};")
+                };
+                Ok(Operand::new(
+                    format!(
+                        "(__extension__ ({{ faber_tensor_{marker} {source} = ({}); \
+                         faber_list_i64 *{dims} = ({}); \
+                         faber_tensor_{marker} {out} = faber_tensor_{marker}_reshape_view(\
+                             {source}, {dims}->len, {dims}->items); \
+                         if ({release}u) faber_tensor_{marker}_release(&{source}); {finish} }}))",
+                        tensor.text, shape.text
+                    ),
+                    if result_dropped {
+                        Value::Void
+                    } else {
+                        Value::Tensor(elem)
+                    },
                 )
+                .with_effect(tensor.effect || shape.effect))
             }
             IntrinsicMirKind::Collection(MirCollectionOp::TensorReshape) => Err(not_yet(
                 "tensor reshape signature outside the C carrier subset",
@@ -1504,7 +1477,7 @@ impl Emitter<'_> {
                 ) {
                     return Err(not_yet("tensor media outside the numeric element families"));
                 }
-                self.support.need(Helper::TensorMean(elem.family()));
+                self.support.need(Helper::TensorMedia(elem.family()));
                 let release = u8::from(is_fresh_tensor(receiver, self.names, self.types));
                 Ok(Operand::new(
                     format!(
@@ -1602,57 +1575,13 @@ impl Emitter<'_> {
                     TensorElem::Modular(width) => Elem::Modular(width),
                     TensorElem::Bits(width) => Elem::Bits(width),
                     TensorElem::Opt => Elem::OptionalInt,
-                    TensorElem::Class(id) => Elem::Class(radix_hir::DefId(id)),
+                    TensorElem::Genus(id) => Elem::Genus(radix_hir::DefId(id)),
                 };
                 let release = u8::from(is_fresh_tensor(receiver, self.names, self.types));
                 self.tensor_flat_list(&tensor, elem, list_elem, release)
             }
             _ => Err(not_yet("tensor method outside the C carrier subset")),
         }
-    }
-
-    /// Build a storage-sharing reshape view over `tensor`.
-    ///
-    /// `prelude` binds any shape expression evaluated once before the call;
-    /// `rank` and `shape` address that bound value (or a compound literal).
-    #[allow(clippy::too_many_arguments)]
-    fn tensor_reshape_view(
-        &mut self,
-        receiver: &HirExpression,
-        tensor: Operand,
-        elem: TensorElem,
-        result_dropped: bool,
-        prelude: &str,
-        rank: &str,
-        shape: &str,
-        effect: bool,
-    ) -> Result<Operand, CodegenError> {
-        let marker = elem.marker();
-        let source = format!("faber_t{}", self.temps);
-        self.temps += 1;
-        let out = format!("faber_t{}", self.temps);
-        self.temps += 1;
-        let release = u8::from(is_fresh_tensor(receiver, self.names, self.types));
-        let finish = if result_dropped {
-            format!("faber_tensor_{marker}_release(&{out}); (void)0;")
-        } else {
-            format!("{out};")
-        };
-        Ok(Operand::new(
-            format!(
-                "(__extension__ ({{ faber_tensor_{marker} {source} = ({}); \
-                 {prelude}faber_tensor_{marker} {out} = faber_tensor_{marker}_reshape_view(\
-                     {source}, {rank}, {shape}); \
-                 if ({release}u) faber_tensor_{marker}_release(&{source}); {finish} }}))",
-                tensor.text
-            ),
-            if result_dropped {
-                Value::Void
-            } else {
-                Value::Tensor(elem)
-            },
-        )
-        .with_effect(effect))
     }
 
     /// Copy a tensor's flat row-major cells into a new list of the same element
@@ -2898,11 +2827,11 @@ impl Emitter<'_> {
             TensorElem::Float => (text, Value::Float),
             TensorElem::Float32 => (text, Value::Float32),
             TensorElem::Opt => (text, Value::Opt(crate::ty::Inner::Int)),
-            TensorElem::Class(id) => {
-                let c_type = self.c_type(Ty::Class(radix_hir::DefId(id)))?;
+            TensorElem::Genus(id) => {
+                let c_type = self.c_type(Ty::Genus(radix_hir::DefId(id)))?;
                 (
                     format!("(({c_type})({text}))"),
-                    Value::Class(radix_hir::DefId(id)),
+                    Value::Genus(radix_hir::DefId(id)),
                 )
             }
         };
@@ -3079,7 +3008,9 @@ impl Emitter<'_> {
                 let coordinate = self.fit(coordinate)?;
                 Ok(TensorCoordinates::Tuple(vec![coordinate]))
             }
-            _ => Err(not_yet("tensor coordinate that is not an integer tuple")),
+            _ => Err(unsupported(
+                "tensor coordinate that is not an integer tuple",
+            )),
         }
     }
 
@@ -3174,8 +3105,8 @@ impl Emitter<'_> {
             TensorElem::Opt => {
                 return Err(not_yet("tensor element store outside the optional carrier"));
             }
-            TensorElem::Class(id) if value.value == Value::Class(radix_hir::DefId(id)) => value,
-            TensorElem::Class(_) => return Err(unsupported("tensor element genus mismatch")),
+            TensorElem::Genus(id) if value.value == Value::Genus(radix_hir::DefId(id)) => value,
+            TensorElem::Genus(_) => return Err(unsupported("tensor element genus mismatch")),
         };
         if value.value != Value::from(class) {
             return Err(unsupported("value stored without a tensor element check"));
@@ -3209,7 +3140,7 @@ fn tensor_conversion_can_fail(source: TensorElem, target: TensorElem) -> bool {
         | TensorElem::Float
         | TensorElem::Float32
         | TensorElem::Opt
-        | TensorElem::Class(_) => {
+        | TensorElem::Genus(_) => {
             return false;
         }
     };
@@ -3222,7 +3153,7 @@ fn tensor_conversion_can_fail(source: TensorElem, target: TensorElem) -> bool {
         | TensorElem::Opt
         | TensorElem::Modular(_)
         | TensorElem::Bits(_)
-        | TensorElem::Class(_) => return false,
+        | TensorElem::Genus(_) => return false,
     };
     source_range.0 < target_range.0 || source_range.1 > target_range.1
 }
@@ -3256,7 +3187,7 @@ fn tensor_element_store(source: TensorElem, target: TensorElem, cell: &str) -> O
             Some(format!("(({cell_type})({cell}))"))
         }
         (TensorElem::Opt, _) | (_, TensorElem::Opt) => None,
-        (TensorElem::Class(_), _) | (_, TensorElem::Class(_)) => None,
+        (TensorElem::Genus(_), _) | (_, TensorElem::Genus(_)) => None,
     }
 }
 
@@ -3338,7 +3269,7 @@ fn tensor_list_elem(elem: TensorElem) -> Result<Elem, CodegenError> {
         TensorElem::Modular(width) => Elem::Modular(width),
         TensorElem::Bits(width) => Elem::Bits(width),
         TensorElem::Opt => Elem::OptionalInt,
-        TensorElem::Class(id) => Elem::Class(radix_hir::DefId(id)),
+        TensorElem::Genus(id) => Elem::Genus(radix_hir::DefId(id)),
     })
 }
 

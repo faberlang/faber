@@ -691,25 +691,10 @@ impl FunctionBuilder<'_> {
                 span,
             );
         }
-        let combined = conversion.map(|(prelude, _)| radix_hir::HirBlock {
-            discipline: Default::default(),
-            statements: prelude
-                .iter()
-                .cloned()
-                .chain(body.statements.iter().cloned())
-                .collect(),
-            expr: body.expr.clone(),
-            span: body.span,
-            breakable: body.breakable.clone(),
-            end: body.end.clone(),
-        });
-        let term_body = combined.as_ref().unwrap_or(body);
         let numerus = self.types.primitive(Primitive::Int);
         let coordinate_start = nested.storage.params.len();
         for (def_id, name) in coordinates {
-            // Use the checked coordinate width, including reads in conversion preludes.
-            let ty = reduction_coordinate_type(Some(term_body), None, *def_id).unwrap_or(numerus);
-            nested.add_param(*def_id, *name, ty, HirParamMode::Owned, span);
+            nested.add_param(*def_id, *name, numerus, HirParamMode::Owned, span);
         }
         let coordinate_facts: Vec<MirFilumCoordinate> = coordinates
             .iter()
@@ -745,7 +730,24 @@ impl FunctionBuilder<'_> {
                 .push(MirLocalDecl { id: local, name: None, ty, mutable: false, span });
         }
         let binder_local = nested.storage.params.last()?.local;
-        let blocks = nested.lower_body(term_body);
+        let blocks = match conversion {
+            Some((prelude, _)) => {
+                let combined = radix_hir::HirBlock {
+                    discipline: Default::default(),
+                    statements: prelude
+                        .iter()
+                        .cloned()
+                        .chain(body.statements.iter().cloned())
+                        .collect(),
+                    expr: body.expr.clone(),
+                    span: body.span,
+                    breakable: body.breakable.clone(),
+                    end: body.end.clone(),
+                };
+                nested.lower_body(&combined)
+            }
+            None => nested.lower_body(body),
+        };
         let nested_synthetics = nested.take_synthetic_functions();
         let nested_environments = nested.take_closure_environments();
         let nested_metadata = nested.take_device_function_metadata();
@@ -841,7 +843,7 @@ impl FunctionBuilder<'_> {
         self.storage.frontier.restore_current(Some(capture_entry));
         self.with_breakable(Some(capture_exit), capture_exit, None, |builder| {
             builder.with_return_target(
-                super::super::ReturnTarget::ThreadCapture(FilumCapture { term_result, ty: term_mir_ty }),
+                super::super::ReturnTarget::FilumCapture(FilumCapture { term_result, ty: term_mir_ty }),
                 |builder| {
                     if let Some(prelude) = prelude {
                         for statement in prelude {

@@ -233,7 +233,7 @@ pub fn build(
     Ok(vec![program.build()])
 }
 
-/// Phase 1: validate every `ids[t]` (`t ∈ 0..T`) against `0 <= id < V`,
+/// Stage 1: validate every `ids[t]` (`t ∈ 0..T`) against `0 <= id < V`,
 /// independent of output width `D`.
 fn build_validate_ids_stage(
     spec: &ScatterAddSpec,
@@ -326,7 +326,7 @@ fn build_validate_ids_stage(
     Ok(kernel.finish())
 }
 
-/// Phase 2: one owner per output element `(row, col)` accumulating matching
+/// Stage 2: one owner per output element `(row, col)` accumulating matching
 /// update rows in exact ascending source order `t = 0..T`.
 fn build_accumulate_stage(
     spec: &ScatterAddSpec,
@@ -382,8 +382,8 @@ fn build_accumulate_stage(
             let t_u = kb.bind(convert(t, ScalarType::U64));
             let id = kb.bind(ids.load(t_u.clone()));
             let matches_row = if signed_ids {
-                // Guard signed conversion so a negative id cannot obscure phase 1's
-                // named bounds fault if an executor continues into phase 2.
+                // Guard signed conversion so a negative id cannot obscure stage 1's
+                // named bounds fault if an executor continues into stage 2.
                 let non_negative = kb.bind(ge(id.clone(), lit_i32(0)));
                 let safe_id = kb.bind(select(non_negative.clone(), id, lit_i32(0)));
                 let id_u = kb.bind(convert(safe_id, ScalarType::U64));

@@ -121,8 +121,7 @@ impl TypeChecker<'_> {
             .as_deref()
             .map_or(radix_lexer::Span::default(), |expr| expr.span);
         let unresolved_edge_value = value.as_deref().is_some_and(|expr| {
-            self.tensor_policy
-                .tensor_edge_policies
+            self.tensor_edge_policies
                 .shifted_expressions
                 .contains(&expr.id)
         });
@@ -149,15 +148,15 @@ impl TypeChecker<'_> {
                 return None;
             }
 
-            // A named value refusal returns the error sentinel after adding its
+            // A refused axis reduction returns the error sentinel after adding its
             // specific diagnostic. Do not assign that failed value to the return
             // slot, which would turn the original refusal into a second mismatch.
             // Other expression failures retain the existing return-check behavior;
             // concrete, mismatched values always reach the check below.
             if tc.resolve_inferred_type(value_ty) == tc.error_type
-                && tc.errors[errors_before_value..]
-                    .iter()
-                    .any(|error| error.is_error() && is_store_value_refusal(error.diagnostic_id))
+                && tc.errors[errors_before_value..].iter().any(|error| {
+                    error.is_error() && is_axis_reduction_diagnostic(error.diagnostic_id)
+                })
             {
                 return None;
             }
@@ -231,11 +230,9 @@ impl TypeChecker<'_> {
             && let Some(source) = lockstep_alias_source(init)
         {
             if local.mutable {
-                self.loop_facts.lockstep_alias_unknown.insert(local.def_id);
+                self.lockstep_alias_unknown.insert(local.def_id);
             } else {
-                self.loop_facts
-                    .lockstep_path_aliases
-                    .insert(local.def_id, source);
+                self.lockstep_path_aliases.insert(local.def_id, source);
             }
         }
 
@@ -254,9 +251,7 @@ impl TypeChecker<'_> {
                 ..
             }) = local.init.as_ref()
         {
-            self.const_values
-                .static_size_values
-                .insert(local.def_id, *value);
+            self.static_size_values.insert(local.def_id, *value);
         }
         // An immutable compile-time integer binding is a valid `axis`
         // argument. Record its exact value; a `var` binding is not
@@ -270,16 +265,11 @@ impl TypeChecker<'_> {
                 .init
                 .as_ref()
                 .and_then(|init| {
-                    super::integer_range::const_int_value_resolved(
-                        init,
-                        &self.const_values.const_int_values,
-                    )
+                    super::integer_range::const_int_value_resolved(init, &self.const_int_values)
                 })
                 .and_then(|value| self.stored_const_int(local.ty, value));
             if let Some(value) = stored {
-                self.const_values
-                    .const_int_values
-                    .insert(local.def_id, value);
+                self.const_int_values.insert(local.def_id, value);
             }
         }
         if let Some(ty) = local.ty {
@@ -304,26 +294,18 @@ impl TypeChecker<'_> {
                 // the binding itself as its assignment target; the written type
                 // is the conversion destination. Make the binding visible to
                 // lvalue resolution while the initializer is checked.
-                if matches!(
-                    init.kind,
-                    HirExpressionKind::ConversionAssign { .. }
-                        | HirExpressionKind::ShapedConversionAssign(_)
-                ) {
+                if matches!(init.kind, HirExpressionKind::ConversionAssign { .. }) {
                     self.insert_binding_with_scalar(local.def_id, *ty, false, local.mutable);
                 }
                 let inferred_slot = self.is_infer(self.resolve_inferred_type(*ty));
                 let site = StoreSite::new(HirStoreKind::Declaration).named(local.name);
                 let site = if inferred_slot {
-                    site.hole_decl(local.mutable).inferred_from(Some(init.span))
+                    site.hole_decl(local.mutable)
                 } else {
                     site
                 };
                 // `fixum T x = e` states a compile-time fact (an `=` position).
-                let site = if self
-                    .const_values
-                    .compile_time_locals
-                    .contains(&local.def_id)
-                {
+                let site = if self.compile_time_locals.contains(&local.def_id) {
                     site.compile_time()
                 } else {
                     site
@@ -336,7 +318,8 @@ impl TypeChecker<'_> {
                 self.with_store_expr(init_id, |tc| {
                     let errors_before_init = tc.errors.len();
                     let init_ty = tc.check_store_expr(init, *ty, site);
-                    if tc.tensor_policy.tensor_edge_policies
+                    if tc
+                        .tensor_edge_policies
                         .shifted_expressions
                         .contains(&init_id)
                     {
@@ -368,11 +351,11 @@ impl TypeChecker<'_> {
                             tc.warn_nucleum_untyped_int_literal(init_span);
                         }
                     }
-                    let refused_value = tc.resolve_inferred_type(init_ty) == tc.error_type
+                    let refused_axis_reduction = tc.resolve_inferred_type(init_ty) == tc.error_type
                         && tc.errors[errors_before_init..].iter().any(|error| {
-                            error.is_error() && is_store_value_refusal(error.diagnostic_id)
+                            error.is_error() && is_axis_reduction_diagnostic(error.diagnostic_id)
                         });
-                    if !refused_value {
+                    if !refused_axis_reduction {
                         tc.unify_carrier_assign(
                             init_ty,
                             *ty,
@@ -422,10 +405,7 @@ impl TypeChecker<'_> {
             // type so lowering and borrow analysis see a view, not a value.
             if hole_slot
                 && !local.mutable
-                && !self
-                    .const_values
-                    .compile_time_locals
-                    .contains(&local.def_id)
+                && !self.compile_time_locals.contains(&local.def_id)
                 && matches!(init.kind, HirExpressionKind::Path(_))
                 && self.types.is_ref_view(source_ty)
                 && self.types.is_bounded_buffer(source_ty)
@@ -453,25 +433,21 @@ impl TypeChecker<'_> {
         // the view is resolved.
         if let Some(init) = local.init.as_ref() {
             if self
-                .tensor_policy
                 .tensor_edge_policies
                 .shifted_expressions
                 .contains(&init.id)
             {
-                self.tensor_policy
-                    .tensor_edge_policies
+                self.tensor_edge_policies
                     .shifted_bindings
                     .insert(local.def_id);
             }
             if let Some(context) = self
-                .tensor_policy
                 .tensor_edge_policies
                 .shifted_view_expressions
                 .get(&init.id)
                 .copied()
             {
-                self.tensor_policy
-                    .tensor_edge_policies
+                self.tensor_edge_policies
                     .shifted_view_bindings
                     .insert(local.def_id, context);
             }
@@ -487,7 +463,7 @@ impl TypeChecker<'_> {
         self.record_binding_name(local.def_id, local.name);
         self.insert_binding_with_scalar(local.def_id, inferred, scalar_text, local.mutable);
         if namespace_alias {
-            self.imports.namespace_aliases.insert(local.def_id);
+            self.namespace_aliases.insert(local.def_id);
         }
         self.seed_let_range(local);
         if !local.mutable {
@@ -582,7 +558,7 @@ impl TypeChecker<'_> {
     fn is_read_only_root(&self, root: radix_hir::DefId) -> bool {
         self.const_locals.contains(&root)
             || self.read_only_param_roots.contains(&root)
-            || (self.lookup_binding(root).is_none() && self.const_values.consts.contains_key(&root))
+            || (self.lookup_binding(root).is_none() && self.consts.contains_key(&root))
     }
 
     /// Every place a `de`-returning call can hand back.
@@ -591,7 +567,7 @@ impl TypeChecker<'_> {
     /// a plain (owned) call result is a fresh value, not an alias, and
     /// contributes no root. For a free function the candidates are the
     /// arguments at the callee's `de` parameters of the returned payload type.
-    /// A method is not in `self.callables.functions` (methods live in the struct and
+    /// A method is not in `self.functions` (methods live in the struct and
     /// interface tables), so its signature is resolved from the receiver type;
     /// its `de` parameters are candidates too, and so is the receiver, whose
     /// state a method result can hand back.
@@ -610,7 +586,7 @@ impl TypeChecker<'_> {
                 let HirExpressionKind::Path(callee_def) = &callee.kind else {
                     return Vec::new();
                 };
-                let Some(sig) = self.callables.functions.get(callee_def) else {
+                let Some(sig) = self.functions.get(callee_def) else {
                     return Vec::new();
                 };
                 self.de_param_alias_roots(&sig.params, args, payload)
@@ -991,12 +967,7 @@ impl TypeChecker<'_> {
             expr.span,
             radix_diagnostics::DiagnosticId::AwaitBindRequiresPromise,
         );
-        if let Some(slot_ty) = self
-            .presentation
-            .discard_binding_types
-            .get(&expr.id)
-            .copied()
-        {
+        if let Some(slot_ty) = self.discard_binding_types.get(&expr.id).copied() {
             self.unify_assign_issue(
                 awaited,
                 slot_ty,
@@ -1108,14 +1079,9 @@ impl TypeChecker<'_> {
             }
             HirStatementKind::Expr(expr) => {
                 self.mark_read_only_itera_binder(expr);
-                let expr_ty = if self.presentation.discard_binding_awaits.contains(&expr.id) {
+                let expr_ty = if self.discard_binding_awaits.contains(&expr.id) {
                     self.check_await_discard(expr)
-                } else if let Some(slot_ty) = self
-                    .presentation
-                    .discard_binding_types
-                    .get(&expr.id)
-                    .copied()
-                {
+                } else if let Some(slot_ty) = self.discard_binding_types.get(&expr.id).copied() {
                     let expr_id = expr.id;
                     self.with_store_expr(expr_id, |tc| {
                         let init_ty = tc.check_store_expr(
@@ -1209,7 +1175,7 @@ impl TypeChecker<'_> {
     ///
     /// Panics if a type ID inspected while checking belongs outside this checker's type table.
     pub fn check_block(&mut self, block: &mut HirBlock, expected: Option<TypeId>) -> TypeId {
-        let persistent_at_entry = self.flow.persistent_field_facts.clone();
+        let persistent_at_entry = self.persistent_field_facts.clone();
         self.push_scope();
         self.push_assert_refinement_frame();
         for stmt in &mut block.statements {
@@ -1222,15 +1188,14 @@ impl TypeChecker<'_> {
         };
         self.pop_assert_refinement_frame();
         self.pop_scope();
-        self.flow
-            .persistent_field_facts
+        self.persistent_field_facts
             .retain(|key, _| persistent_at_entry.contains_key(key));
         ty
     }
 }
 
-/// Whether `id` already explains why an expression cannot supply a value to a store.
-const fn is_store_value_refusal(id: Option<radix_diagnostics::DiagnosticId>) -> bool {
+/// Whether `id` is one of the six axis-reduction refusal diagnostics.
+const fn is_axis_reduction_diagnostic(id: Option<radix_diagnostics::DiagnosticId>) -> bool {
     use radix_diagnostics::DiagnosticId;
     matches!(
         id,
@@ -1241,7 +1206,6 @@ const fn is_store_value_refusal(id: Option<radix_diagnostics::DiagnosticId>) -> 
                 | DiagnosticId::AxisReductionOutOfRange
                 | DiagnosticId::AxisReductionRankUnsupported
                 | DiagnosticId::AxisReductionRepeated
-                | DiagnosticId::ShapedConversionExecutionUnsupported
         )
     )
 }

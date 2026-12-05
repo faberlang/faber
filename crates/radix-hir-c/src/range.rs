@@ -12,11 +12,10 @@
 //! axis is outermost, so ordinary C break/continue target the innermost axis, not the entire nest.
 //!
 //! Counters use exact `faber_i128` arithmetic unless their bounds and step prove a native walk.
-//! Constant bounds and constant offsets of an enclosing immutable range binder retain a direct
-//! step only when the post-body update stays in range; other fully narrow inputs use a checked
-//! update that suppresses terminal overflow. An implied zero start (`exclusive n` / `inclusive n`)
-//! always ascends, so a negative end holds no members; explicit two-bound walks keep the bounds'
-//! direction. Each visible
+//! Constant bounds retain a direct step only when the post-body update stays in range; other
+//! fully narrow inputs use a checked update that suppresses terminal overflow. An implied zero
+//! start (`exclusive n` / `inclusive n`) always ascends, so a negative end holds no members;
+//! explicit two-bound walks keep the bounds' direction. Each visible
 //! binder is an `int64_t` value refreshed at the top of its iteration, separately from the counter;
 //! changing a mutable binder does not change the walk. Entry locals and IDs must already agree
 //! with the name catalog. On success indentation and loop depth are restored; binder entries
@@ -35,9 +34,7 @@ use crate::helpers::Helper;
 use crate::ty::{Ty, classify};
 use radix_codegen_shared::CodegenError;
 use radix_codegen_shared::names::prefixed_binding_name;
-use radix_hir::{
-    DefId, HirBinOp, HirBlock, HirExpression, HirExpressionKind, HirLiteral, HirRangeKind, HirUnOp,
-};
+use radix_hir::{DefId, HirBlock, HirExpression, HirExpressionKind, HirRangeKind};
 use radix_lexer::Symbol;
 
 /// Facts about one emitted bound, whose value is held in a `const faber_i128` temporary.
@@ -48,9 +45,6 @@ struct RangeBound {
     fits: bool,
     /// Folded integer value, or `None` when emission has no constant fact for the expression.
     constant: Option<i128>,
-    /// Conservative value interval when the expression is constant, an immutable
-    /// range binder, or a constant offset of one; `None` with no such proof.
-    interval: Option<(i128, i128)>,
 }
 
 /// Whether a range visits its far bound.
@@ -103,19 +97,12 @@ pub(crate) struct Axis {
     /// `Some(true)` means ascending, `Some(false)` descending, and `None` requires runtime
     /// direction selection; it does not mean the axis is invalid.
     narrow: Option<bool>,
-    /// Conservative value interval for the visible binder, when provable. Only an
-    /// immutable binder records this for enclosing nested ranges.
-    binder_bounds: Option<(i128, i128)>,
     /// The bounds and binder use the arbitrary-precision Magnus carrier.
     carrier: Carrier,
     /// Runtime far-bound flag read from a stored range value. When set, the loop
     /// condition uses inclusive-style bounds and the advance helper receives this
     /// expression, so the stored struct's tag decides the endpoint at run time.
     inclusive_expr: Option<String>,
-    /// A literal implied range whose held bounds prove it holds no member. An
-    /// aligned walk over such a head visits nothing, so an unequal companion
-    /// length is not a mismatch there.
-    empty_implied: bool,
 }
 
 impl Axis {
@@ -218,131 +205,53 @@ impl Axis {
 }
 
 /// Prove a conservative `int64_t` counter walk and return its direction (true means ascending).
-/// Both endpoints are closed `[lo, hi]` intervals; a positive stride is required. `None` means
-/// no proof, including unknown inputs, an unresolved direction, or an overshoot that might leave
-/// the range; it does not mean the range itself is invalid. Intermediate calculations use the
-/// wider `i128` domain.
+/// All inputs must be known constants fitting `int64_t`, with a positive stride. `None` means
+/// no proof, including unknown inputs or an overshoot that might leave the range; it does not
+/// mean the range itself is invalid. Intermediate calculations use the wider `i128` domain.
 ///
 /// The C update runs before the next condition, so even the step after the last body execution
 /// must fit. Bounding that step by the far boundary plus/minus the stride avoids needing an
 /// exact iteration count; this may conservatively reject safe, non-divisible strides.
 fn bounded_walk(
-    start: Option<(i128, i128)>,
-    end: Option<(i128, i128)>,
-    stride: Option<i128>,
-    inclusive: bool,
-    force_ascending: bool,
-) -> Option<bool> {
-    let (start_lo, start_hi) = start?;
-    let (end_lo, end_hi) = end?;
-    let stride = stride?;
-    if start_lo > start_hi
-        || end_lo > end_hi
-        || stride <= 0
-        || !fits_i64(start_lo)
-        || !fits_i64(start_hi)
-        || !fits_i64(end_lo)
-        || !fits_i64(end_hi)
-        || !fits_i64(stride)
-    {
-        return None;
-    }
-    // An implied zero start only ever ascends: a negative end simply holds no
-    // members, so the proved walk stays rising whatever the end's sign. Otherwise
-    // the whole endpoint intervals must order one way; equality is safe in either.
-    let rising = force_ascending || start_hi <= end_lo;
-    let descending = !force_ascending && start_lo >= end_hi;
-    if !rising && !descending {
-        return None;
-    }
-    // Bound the last visited value by the far endpoint (or its interior neighbour for an
-    // exclusive range). A stride need not land exactly there, so this is a conservative bound.
-    let boundary = if inclusive {
-        if rising { end_hi } else { end_lo }
-    } else if rising {
-        end_hi.checked_sub(1)?
-    } else {
-        end_lo.checked_add(1)?
-    };
-    let overshoot = if rising {
-        boundary.checked_add(stride)?
-    } else {
-        boundary.checked_sub(stride)?
-    };
-    fits_i64(overshoot).then_some(rising)
-}
-
-fn fits_i64(value: i128) -> bool {
-    i64::try_from(value).is_ok()
-}
-
-/// Conservative value interval for an immutable range binder. Endpoints are closed. An
-/// exclusive far bound lies one interior neighbour inside the held end. When direction is
-/// fixed, the interval is that walk's members; when the endpoint intervals straddle both
-/// orders, the union of both endpoints remains a safe superset.
-fn binder_interval(
-    start: Option<(i128, i128)>,
-    end: Option<(i128, i128)>,
-    inclusive: bool,
-    force_ascending: bool,
-) -> Option<(i128, i128)> {
-    let (start_lo, start_hi) = start?;
-    let (end_lo, end_hi) = end?;
-    if start_lo > start_hi || end_lo > end_hi {
-        return None;
-    }
-    let rising = force_ascending || start_hi <= end_lo;
-    let descending = !force_ascending && start_lo >= end_hi;
-    if rising {
-        let hi = if inclusive {
-            end_hi
-        } else {
-            end_hi.checked_sub(1)?
-        };
-        (hi >= start_lo).then_some((start_lo, hi))
-    } else if descending {
-        let lo = if inclusive {
-            end_lo
-        } else {
-            end_lo.checked_add(1)?
-        };
-        (lo <= start_hi).then_some((lo, start_hi))
-    } else {
-        Some((start_lo.min(end_lo), start_hi.max(end_hi)))
-    }
-}
-
-fn interval_add(a: (i128, i128), b: (i128, i128)) -> Option<(i128, i128)> {
-    Some((a.0.checked_add(b.0)?, a.1.checked_add(b.1)?))
-}
-
-fn interval_sub(a: (i128, i128), b: (i128, i128)) -> Option<(i128, i128)> {
-    Some((a.0.checked_sub(b.1)?, a.1.checked_sub(b.0)?))
-}
-
-/// Whether a literal implied range provably holds no member. An implied zero start
-/// only ascends, so a far bound at or below the start holds nothing: equal bounds
-/// are empty when exclusive, and a lower far bound is empty either way. A known
-/// nonpositive stride is left to the entry abort instead of being folded in.
-fn implied_empty(
     start: Option<i128>,
     end: Option<i128>,
     stride: Option<i128>,
     inclusive: bool,
-) -> bool {
-    let (Some(start), Some(end)) = (start, end) else {
-        return false;
-    };
-    if stride.is_some_and(|stride| stride <= 0) {
-        return false;
+    force_ascending: bool,
+) -> Option<bool> {
+    let (start, end) = (start?, end?);
+    let stride = stride?;
+    if stride <= 0
+        || i64::try_from(start).is_err()
+        || i64::try_from(end).is_err()
+        || i64::try_from(stride).is_err()
+    {
+        return None;
     }
-    end < start || (!inclusive && end == start)
+    // An implied zero start only ever ascends: a negative end simply holds no
+    // members, so the proved walk stays rising whatever the end's sign.
+    let rising = force_ascending || start <= end;
+    // Bound the last visited value by the far endpoint (or its interior neighbour for an
+    // exclusive range). A stride need not land exactly there, so this is a conservative bound.
+    let boundary = if inclusive {
+        end
+    } else if rising {
+        end - 1
+    } else {
+        end + 1
+    };
+    let overshoot = if rising {
+        boundary + stride
+    } else {
+        boundary - stride
+    };
+    i64::try_from(overshoot).is_ok().then_some(rising)
 }
 
 impl Emitter<'_> {
     /// Emit aligned finite integer-range sources for one reduction fold or statement walk.
-    /// All source expressions are held before exact lengths are known; an all-range
-    /// statement walks to the shortest axis, while other mismatches trap before the body.
+    /// All source expressions are held before exact lengths are compared;
+    /// unequal lengths trap before the body.
     /// Each range step is checked while its axis is prepared, before emptiness can skip the walk. A missing binding is used for bodyless folds; the primary
     /// value is always supplied to the callback. Companions may be ranges, lists, or integer
     /// tensors; they share one index rather than forming a Cartesian product. A statement walk
@@ -436,21 +345,6 @@ impl Emitter<'_> {
                 }
             }
         }
-        // A statically empty implied range on an all-range head walks no member:
-        // the checker admits it and the MIR runner drops the walk, so an unequal
-        // companion length must not reach the runtime equal-length guard. Every
-        // source's bounds and written stride were still evaluated and validated
-        // above, including the entry stride abort on an empty axis.
-        if statement
-            && held.iter().all(|walk| matches!(walk, Walk::Range(_)))
-            && held
-                .iter()
-                .any(|walk| matches!(walk, Walk::Range(axis) if axis.empty_implied))
-        {
-            self.depth = base;
-            self.line(out, "}");
-            return Ok(());
-        }
         let lengths = held
             .iter()
             .map(|walk| {
@@ -467,36 +361,28 @@ impl Emitter<'_> {
                 Ok(name)
             })
             .collect::<Result<Vec<_>, CodegenError>>()?;
-        let all_ranges = held.iter().all(|walk| matches!(walk, Walk::Range(_)));
-        let trip_count = if statement && all_ranges {
-            let count = format!("faber_t{}", self.temps);
-            self.temps += 1;
-            self.line(out, &format!("faber_i128 {count} = {};", lengths[0]));
-            for length in &lengths[1..] {
-                self.line(out, &format!("if ({length} < {count}) {count} = {length};"));
-            }
-            count
-        } else {
-            for length in &lengths[1..] {
-                self.line(
-                    out,
-                    &format!(
-                        "if ({length} != {}) {{ {}; }}",
-                        lengths[0],
-                        crate::trap::c_abort_lit(
-                            "iteration sources must have equal length",
-                            radix_runtime_contract::trap::TrapKind::ProgramLogic
-                        ),
+        for length in &lengths[1..] {
+            self.line(
+                out,
+                &format!(
+                    "if ({length} != {}) {{ {}; }}",
+                    lengths[0],
+                    crate::trap::c_abort_lit(
+                        "iteration sources must have equal length",
+                        radix_runtime_contract::trap::TrapKind::ProgramLogic
                     ),
-                );
-            }
-            lengths[0].clone()
-        };
+                ),
+            );
+        }
+        let trip_count = &lengths[0];
         let index = format!("faber_i{}", self.temps);
         self.temps += 1;
         self.line(
             out,
-            &format!("for (faber_i128 {index} = 0; {index} < {trip_count}; {index}++) {{"),
+            &format!(
+                "for (faber_i128 {index} = 0; {index} < {}; {index}++) {{",
+                trip_count
+            ),
         );
         self.depth = base + 2;
         for (walk, (_, binding)) in held.iter().zip(sources) {
@@ -627,41 +513,19 @@ impl Emitter<'_> {
         binding: (DefId, Symbol),
         source: &HirExpression,
         lockstep: &[radix_hir::HirReductionLockstep],
-        raw_binding: Option<(DefId, Symbol)>,
-        prelude: &[radix_hir::HirStatement],
-        filter: Option<&HirExpression>,
         coordinates: &[(DefId, Symbol)],
         mutable: bool,
         body: impl FnOnce(&mut Self, &mut String) -> Result<(), CodegenError>,
     ) -> Result<(), CodegenError> {
         if lockstep.is_empty() {
-            return self.range_loop_with_body(
-                out,
-                raw_binding.unwrap_or(binding),
-                source,
-                mutable,
-                |emitter, out| {
-                    for statement in prelude {
-                        emitter.statement(out, statement)?;
-                    }
-                    if let Some(filter) = filter {
-                        let predicate = emitter.expr(filter)?;
-                        if predicate.value != Value::Truth {
-                            return Err(unsupported("reduction filter that is not boolean"));
-                        }
-                        emitter.line(out, &format!("if (!({})) continue;", predicate.text));
-                    }
-                    body(emitter, out)
-                },
-            );
+            return self.range_loop_with_body(out, binding, source, mutable, body);
         }
-        let sources = std::iter::once((source, Some(raw_binding.unwrap_or(binding))))
-            .chain(lockstep.iter().map(|extra| {
-                (
-                    &extra.source,
-                    Some(extra.raw_binding.unwrap_or(extra.binding)),
-                )
-            }))
+        let sources = std::iter::once((source, Some(binding)))
+            .chain(
+                lockstep
+                    .iter()
+                    .map(|extra| (&extra.source, Some(extra.binding))),
+            )
             .collect::<Vec<_>>();
         self.range_lockstep_walk(
             out,
@@ -669,19 +533,7 @@ impl Emitter<'_> {
             coordinates,
             mutable,
             false,
-            |emitter, out, _| {
-                for statement in prelude {
-                    emitter.statement(out, statement)?;
-                }
-                if let Some(filter) = filter {
-                    let predicate = emitter.expr(filter)?;
-                    if predicate.value != Value::Truth {
-                        return Err(unsupported("reduction filter that is not boolean"));
-                    }
-                    emitter.line(out, &format!("if (!({})) continue;", predicate.text));
-                }
-                body(emitter, out)
-            },
+            |emitter, out, _| body(emitter, out),
         )
     }
 
@@ -808,12 +660,12 @@ impl Emitter<'_> {
             .into_iter()
             .flatten()
             .filter_map(|expression| expression.ty)
-            .any(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::BigInt)))
+            .any(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::Inf)))
             || iter.ty.is_some_and(|ty| {
                 matches!(
                     self.type_view().get(ty),
                     radix_types::Type::Range(bound, _)
-                        if matches!(classify(self.type_view(), *bound), Ok(Ty::BigInt))
+                        if matches!(classify(self.type_view(), *bound), Ok(Ty::Inf))
                 )
             });
         self.support.need(Helper::Types);
@@ -843,7 +695,7 @@ impl Emitter<'_> {
                 };
                 self.support.need(Helper::Trap);
                 if magnus {
-                    self.support.need(Helper::BigInt);
+                    self.support.need(Helper::Magnus);
                     self.line(
                         out,
                         &format!(
@@ -869,9 +721,9 @@ impl Emitter<'_> {
                 name
             }
             None if magnus && track_counter => {
-                self.support.need(Helper::BigInt);
+                self.support.need(Helper::Magnus);
                 let step_raw = format!("faber_s{n}");
-                let held = self.hold(Ty::BigInt, &step_raw, true)?;
+                let held = self.hold(Ty::Inf, &step_raw, true)?;
                 self.line(out, &format!("{held} = faber_magnus_from_i64(faber_a, 1);"));
                 if self.frame.is_some() { held } else { step_raw }
             }
@@ -892,7 +744,7 @@ impl Emitter<'_> {
         }
         let counter_raw = format!("faber_i{n}");
         let (counter, counter_init) = if magnus {
-            let held = self.hold(Ty::BigInt, &counter_raw, true)?;
+            let held = self.hold(Ty::Inf, &counter_raw, true)?;
             if self.frame.is_some() {
                 (held.clone(), held)
             } else {
@@ -931,12 +783,12 @@ impl Emitter<'_> {
         let raw = self.names.resolve_symbol(bind_sym);
         let c_name = self.scope.claim(&prefixed_binding_name(kind, raw));
         let local = if magnus {
-            self.support.need(Helper::BigInt);
-            let held = self.hold(Ty::BigInt, &c_name, mutable)?;
+            self.support.need(Helper::Magnus);
+            let held = self.hold(Ty::Inf, &c_name, mutable)?;
             self.line(out, &format!("{held} = {counter};"));
             Local {
                 name: if self.frame.is_some() { held } else { c_name },
-                ty: Ty::BigInt,
+                ty: Ty::Inf,
                 constant: None,
             }
         } else {
@@ -1139,7 +991,7 @@ impl Emitter<'_> {
             .into_iter()
             .flatten()
             .filter_map(|expression| expression.ty)
-            .any(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::BigInt)));
+            .any(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::Inf)));
         let start = self.range_bound(out, start, &start_raw, magnus)?;
         let end = self.range_bound(out, end, &end_raw, magnus)?;
         let start_name = if self.frame.is_some() {
@@ -1162,7 +1014,7 @@ impl Emitter<'_> {
                     step_raw
                 };
                 if magnus {
-                    self.support.need(Helper::BigInt);
+                    self.support.need(Helper::Magnus);
                     self.support.need(Helper::Trap);
                     self.line(out, &format!("if (!(faber_magnus_cmp({step_name}, (faber_magnus){{0}}) > 0)) {{ {abort}; }}", abort = crate::trap::c_abort_lit("range step must be positive", radix_runtime_contract::trap::TrapKind::ProgramLogic)));
                 } else {
@@ -1181,9 +1033,9 @@ impl Emitter<'_> {
                 (step_name, bound.constant, bound.fits)
             }
             None if magnus => {
-                self.support.need(Helper::BigInt);
+                self.support.need(Helper::Magnus);
                 let step_raw = format!("faber_s{n}");
-                let held = self.hold(Ty::BigInt, &step_raw, true)?;
+                let held = self.hold(Ty::Inf, &step_raw, true)?;
                 if self.frame.is_some() {
                     self.line(
                         out,
@@ -1200,16 +1052,16 @@ impl Emitter<'_> {
             }
             None => ("1".to_owned(), Some(1), true),
         };
-        let inclusive = matches!(kind, HirRangeKind::Inclusive);
         let narrow = if magnus {
             None
         } else {
-            bounded_walk(start.interval, end.interval, stride, inclusive, implied)
-        };
-        let binder_bounds = if magnus {
-            None
-        } else {
-            binder_interval(start.interval, end.interval, inclusive, implied)
+            bounded_walk(
+                start.constant,
+                end.constant,
+                stride,
+                matches!(kind, HirRangeKind::Inclusive),
+                implied,
+            )
         };
         let native = !magnus && narrow.is_none() && start.fits && end.fits && step_fits;
         if native {
@@ -1228,7 +1080,7 @@ impl Emitter<'_> {
             let condition = if implied {
                 "true".to_owned()
             } else if magnus {
-                self.support.need(Helper::BigInt);
+                self.support.need(Helper::Magnus);
                 format!("faber_magnus_cmp({start_name}, {end_name}) <= 0")
             } else {
                 format!("{start_name} <= {end_name}")
@@ -1255,7 +1107,7 @@ impl Emitter<'_> {
         };
         let counter_raw = format!("faber_r{n}");
         let counter_ty = if magnus || (narrow.is_some() || native) {
-            Some(if magnus { Ty::BigInt } else { Ty::Int })
+            Some(if magnus { Ty::Inf } else { Ty::Int })
         } else {
             None
         };
@@ -1285,20 +1137,12 @@ impl Emitter<'_> {
             fits: start.fits && end.fits,
             native,
             narrow,
-            binder_bounds,
             carrier: if magnus {
                 Carrier::Magnus
             } else {
                 Carrier::Exact
             },
             inclusive_expr: None,
-            empty_implied: implied
-                && implied_empty(
-                    start.constant,
-                    end.constant,
-                    stride,
-                    matches!(kind, HirRangeKind::Inclusive),
-                ),
         })
     }
 
@@ -1321,7 +1165,7 @@ impl Emitter<'_> {
             .map(|ty| classify(self.type_view(), ty))
             .transpose()?;
         if class != Some(Ty::Range) {
-            return Err(not_yet("range loop over a value that is not a range"));
+            return Err(unsupported("range loop over a value that is not a range"));
         }
         self.support.need(Helper::Types);
         self.support.need_bool();
@@ -1392,50 +1236,14 @@ impl Emitter<'_> {
             fits: true,
             native: true,
             narrow: None,
-            binder_bounds: None,
             carrier: Carrier::Exact,
             inclusive_expr: Some(format!("{name}.inclusive")),
-            empty_implied: false,
         })
     }
 
-    /// Conservative value interval for a bound expression. A constant fact, an immutable
-    /// range binder, or a constant `+`/`-` offset of either yields a closed interval; any
-    /// wider or effectful expression yields `None`.
-    fn range_interval(&self, expr: &HirExpression) -> Option<(i128, i128)> {
-        match &expr.kind {
-            HirExpressionKind::Literal(HirLiteral::Int(value)) => {
-                let value = i128::from(*value);
-                Some((value, value))
-            }
-            HirExpressionKind::Literal(HirLiteral::BigInt(text)) => {
-                let value = text.parse::<i128>().ok()?;
-                Some((value, value))
-            }
-            HirExpressionKind::Path(def) => self.range_bounds.get(def).copied().or_else(|| {
-                self.locals
-                    .get(def)
-                    .and_then(|local| local.constant)
-                    .map(|c| (c, c))
-            }),
-            HirExpressionKind::Binary(HirBinOp::Add, left, right) => {
-                interval_add(self.range_interval(left)?, self.range_interval(right)?)
-            }
-            HirExpressionKind::Binary(HirBinOp::Sub, left, right) => {
-                interval_sub(self.range_interval(left)?, self.range_interval(right)?)
-            }
-            HirExpressionKind::Unary(HirUnOp::Neg, inner) => {
-                let (lo, hi) = self.range_interval(inner)?;
-                Some((hi.checked_neg()?, lo.checked_neg()?))
-            }
-            _ => None,
-        }
-    }
-
     /// Lower an integer bound once into a `const faber_i128` declaration named by the caller.
-    /// `name` must be a fresh C identifier. Returns read-form, constant and interval facts for
-    /// later proofs; a missing constant or interval fact is normal. Noninteger values and
-    /// expression failures reject.
+    /// `name` must be a fresh C identifier. Returns read-form and constant facts for later proofs;
+    /// a missing constant fact is normal. Noninteger values and expression failures reject.
     fn range_bound(
         &mut self,
         out: &mut String,
@@ -1445,12 +1253,12 @@ impl Emitter<'_> {
     ) -> Result<RangeBound, CodegenError> {
         let value = self.expr(expr)?;
         let held = if magnus {
-            self.hold(Ty::BigInt, name, true)?
+            self.hold(Ty::Inf, name, true)?
         } else {
             self.hold_c_type("faber_i128", name)
         };
         if magnus {
-            if !matches!(value.value, Value::Int | Value::Exact | Value::BigInt) {
+            if !matches!(value.value, Value::Int | Value::Exact | Value::Inf) {
                 return Err(unsupported("range bound that is not an integer"));
             }
             let text = self.magnus_value(&value);
@@ -1469,18 +1277,9 @@ impl Emitter<'_> {
                 self.line(out, &format!("const faber_i128 {name} = {};", value.text));
             }
         }
-        let interval = if magnus {
-            None
-        } else {
-            value
-                .constant
-                .map(|constant| (constant, constant))
-                .or_else(|| self.range_interval(expr))
-        };
         Ok(RangeBound {
             fits: !magnus && value.value == Value::Int,
             constant: value.constant,
-            interval,
         })
     }
 
@@ -1505,22 +1304,13 @@ impl Emitter<'_> {
         };
         let raw = self.names.resolve_symbol(name);
         let c_name = self.scope.claim(&prefixed_binding_name(kind, raw));
-        if mutable {
-            self.range_bounds.remove(&binding);
-        } else if axis.carrier == Carrier::Magnus {
-            self.range_bounds.remove(&binding);
-        } else if let Some(bounds) = axis.binder_bounds {
-            self.range_bounds.insert(binding, bounds);
-        } else {
-            self.range_bounds.remove(&binding);
-        }
         if axis.carrier == Carrier::Magnus {
-            self.support.need(Helper::BigInt);
-            let held = self.hold(Ty::BigInt, &c_name, mutable)?;
+            self.support.need(Helper::Magnus);
+            let held = self.hold(Ty::Inf, &c_name, mutable)?;
             self.line(out, &format!("{held} = {};", axis.counter));
             return Ok(Local {
                 name: if self.frame.is_some() { held } else { c_name },
-                ty: Ty::BigInt,
+                ty: Ty::Inf,
                 constant: None,
             });
         }

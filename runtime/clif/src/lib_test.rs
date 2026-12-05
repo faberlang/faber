@@ -581,16 +581,6 @@ fn list_sum_wide_preserves_unsigned_payloads_above_i64() {
 }
 
 #[test]
-fn list_sum_wide_unsigned_exceeds_u64() {
-    let arena = crate::test_arena_ptr();
-    let items = [(TAG_INT, -1), (TAG_INT, -1)];
-    let list = list_new_from(arena, &items);
-    let low = unsafe { __faber_clif_v1_list_sum_wide(arena, list, 1) };
-    let high = WIDE_HIGH.load(std::sync::atomic::Ordering::Relaxed);
-    assert_eq!(join_wide(low, high), i128::from(u64::MAX) * 2);
-}
-
-#[test]
 fn list_with_capacity_honors_the_hint_and_survives_bad_counts() {
     let arena = Arena::new();
     let arena = std::ptr::from_ref(&arena);

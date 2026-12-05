@@ -9,8 +9,8 @@ use crate::passes::kernel_legality_types::allocating_family;
 use crate::{AccessMarker, Primitive, Resolver, Type, TypeId, TypeTable};
 use handroll::FxHashMap;
 use radix_hir::{
-    DefId, HirArgMarker, HirArrayElement, HirBinOp, HirCallArg, HirExpression, HirExpressionKind,
-    HirLocal, HirNonNullKind, HirOptionalChainKind,
+    DefId, HirArgMarker, HirBinOp, HirCallArg, HirExpression, HirExpressionKind, HirLocal,
+    HirNonNullKind, HirOptionalChainKind,
 };
 use radix_lexer::{Span, Symbol};
 use radix_types::FuncSig;
@@ -221,18 +221,6 @@ pub(super) fn classify_static_expr(expr: &HirExpression) -> StaticExprAction<'_>
             StaticExprAction::Allocating,
         ),
         HirExpressionKind::Route { .. } => StaticExprAction::AllocatingFamily("route"),
-        // A field map builds a new record, so its result allocates.
-        HirExpressionKind::MapFields { .. } => expr
-            .ty
-            .map_or(StaticExprAction::None, StaticExprAction::Allocating),
-        // A range index copies the window into a fresh container, so it allocates
-        // even when the result type alone would not say so. An index is otherwise a
-        // read of one existing element and stays a read regardless of its result
-        // type (arm below); optional and non-null index forms take a single
-        // position and stay reads too.
-        HirExpressionKind::Index(_, index) if index_has_slice_range(index) => expr
-            .ty
-            .map_or(StaticExprAction::None, StaticExprAction::Allocating),
         // Closures are handled before `classify_static_expr`; remaining variants are
         // non-allocating reads, non-copy markers, control flow, or checked via nested exprs.
         HirExpressionKind::Marked {
@@ -286,28 +274,7 @@ pub(super) fn classify_static_expr(expr: &HirExpression) -> StaticExprAction<'_>
         | HirExpressionKind::CarriedReduction { .. }
         | HirExpressionKind::CarriedReduce { .. }
         | HirExpressionKind::Scan { .. }
-        | HirExpressionKind::ShapedConversion(_)
-        | HirExpressionKind::ShapedConversionAssign(_)
         | HirExpressionKind::ShapedCompare { .. } => StaticExprAction::None,
-    }
-}
-
-/// Whether an index expression selects a range window instead of one element.
-///
-/// A bare range (`xs[0 ‥ 2]`) or an axis list holding one (`m[0 ‥ 2, 1 ‥ 3]`)
-/// copies the window into a fresh container; every other index form reads one
-/// element.
-fn index_has_slice_range(index: &HirExpression) -> bool {
-    match &index.kind {
-        HirExpressionKind::Range { .. } => true,
-        HirExpressionKind::Array(elements) => elements.iter().any(|element| {
-            matches!(
-                element,
-                HirArrayElement::Expr(expr)
-                    if matches!(expr.kind, HirExpressionKind::Range { .. })
-            )
-        }),
-        _ => false,
     }
 }
 

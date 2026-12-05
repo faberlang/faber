@@ -2,66 +2,6 @@ use crate::test_support::analyze_and_get_diagnostics_la;
 use crate::{SemanticErrorKind, WarningKind};
 
 #[test]
-fn read_initializers_lower_as_one_line_read_each() {
-    for separator in [" ", "\n", "\n # comment\n ", " # inline comment\n "] {
-        let source = format!(
-            "incipit {{ sit _ a ← lege{separator}lineam\n sit _ b ← lege{separator}lineam }}"
-        );
-        let fixture = crate::test_support::analyze_ok_la(&source);
-        let entry = fixture.hir.as_ref().unwrap().entry.as_ref().unwrap();
-        assert_eq!(entry.statements.len(), 2, "{source}");
-        for stmt in &entry.statements {
-            let radix_hir::HirStatementKind::Local(local) = &stmt.kind else {
-                panic!("expected local: {source}");
-            };
-            assert!(
-                matches!(
-                    local.init.as_ref().map(|expr| &expr.kind),
-                    Some(radix_hir::HirExpressionKind::ReadLine(true))
-                ),
-                "{source}"
-            );
-        }
-    }
-}
-
-#[test]
-fn bare_and_standalone_read_initializers_lower_distinctly() {
-    let fixture =
-        crate::test_support::analyze_ok_la("incipit { sit _ all ← lege\n sit _ line ← lineam }");
-    let entry = fixture.hir.as_ref().unwrap().entry.as_ref().unwrap();
-    assert_eq!(entry.statements.len(), 2);
-    for (stmt, expected) in entry.statements.iter().zip([false, true]) {
-        let radix_hir::HirStatementKind::Local(local) = &stmt.kind else {
-            panic!("expected local");
-        };
-        assert!(
-            matches!(local.init.as_ref().map(|expr| &expr.kind), Some(radix_hir::HirExpressionKind::ReadLine(is_line)) if *is_line == expected)
-        );
-    }
-}
-
-#[test]
-fn shadowed_read_heads_lower_to_bindings() {
-    for name in ["lege", "lineam"] {
-        let source = format!("incipit {{ sit textus {name} ← \"data\"\n sit _ x ← {name} }}");
-        let fixture = crate::test_support::analyze_ok_la(&source);
-        let entry = fixture.hir.as_ref().unwrap().entry.as_ref().unwrap();
-        assert_eq!(entry.statements.len(), 2, "{source}");
-        let radix_hir::HirStatementKind::Local(binding) = &entry.statements[0].kind else {
-            panic!("binding")
-        };
-        let radix_hir::HirStatementKind::Local(read) = &entry.statements[1].kind else {
-            panic!("local")
-        };
-        assert!(
-            matches!(read.init.as_ref().map(|expr| &expr.kind), Some(radix_hir::HirExpressionKind::Path(id)) if *id == binding.def_id),
-            "{source}"
-        );
-    }
-}
-
-#[test]
 fn io_form_deprecated_warning_identity_and_replacement() {
     for (statement, replacement) in [
         ("nota 1, 2", "console.print(\"§ §\"(…, …))"),
@@ -266,18 +206,6 @@ fn io_form_deprecated_replacements_in_each_locale() {
             fixture.success(),
             "{locale}: {:?}",
             fixture.result.diagnostics
-        );
-        let entry_hir = fixture.hir.as_ref().unwrap().entry.as_ref().unwrap();
-        assert_eq!(entry_hir.statements.len(), 5, "{locale}");
-        let radix_hir::HirStatementKind::Local(local) = &entry_hir.statements[4].kind else {
-            panic!("expected localized read initializer: {locale}");
-        };
-        assert!(
-            matches!(
-                local.init.as_ref().map(|expr| &expr.kind),
-                Some(radix_hir::HirExpressionKind::ReadLine(true))
-            ),
-            "{locale}"
         );
         let warnings: Vec<_> = fixture
             .result

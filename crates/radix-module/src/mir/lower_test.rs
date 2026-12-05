@@ -4067,26 +4067,6 @@ fn generic_tensor_edge_resolves_builtin_and_custom_policies_in_mir_instances() {
     let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
         .expect("generic tensor edge policy calls lower to concrete MIR dispatches");
 
-    // Inspect the actual instantiated fixture: this lowering currently erases the generic
-    // policy argument, leaving concrete intrinsic dispatches rather than policy-typed slots.
-    let types = lowered.validated.validation().types.as_table();
-    let policy_slots = lowered
-        .validated
-        .program()
-        .functions
-        .iter()
-        .flat_map(|function| {
-            function
-                .locals
-                .iter()
-                .map(|slot| slot.ty)
-                .chain(function.temps.iter().map(|slot| slot.ty))
-                .chain(function.params.iter().map(|slot| slot.ty))
-        })
-        .filter(|ty| matches!(types.get(ty.semantic_id()), radix_types::Type::TensorEdgePolicy(_)))
-        .count();
-    assert_eq!(policy_slots, 0, "inspect instantiated MIR policy slots");
-
     let limes = lowered
         .validated
         .program()

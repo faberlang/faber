@@ -90,13 +90,10 @@ pub(super) fn record_shape_witness_from_init(
     init: &HirExpression,
 ) {
     if let Some(length) = static_collection_length(checker, init) {
-        checker
-            .const_values
-            .static_collection_lengths
-            .insert(def_id, length);
+        checker.static_collection_lengths.insert(def_id, length);
     }
     if let Some(index) = static_number_list_index(checker, init) {
-        checker.const_values.shape_witnesses.insert(def_id, index);
+        checker.shape_witnesses.insert(def_id, index);
     }
 }
 
@@ -644,12 +641,6 @@ fn constrain_gather_result_shape(
 }
 
 /// Replace the selected receiver extent with the rank-one ID extent.
-///
-/// The receiver and ids shapes accept both an authored tuple and a bare scalar
-/// dimension form, which also denotes a rank-one tensor: `tensor<T, 3>` and
-/// `tensor<T, [3]>` carry the same rank here. The checked result keeps the
-/// scalar form when it was authored that way, so a form change alone is not a
-/// shape contradiction.
 fn constrain_indexed_gather_result_shape(
     checker: &mut TypeChecker<'_>,
     receiver_ty: TypeId,
@@ -666,7 +657,7 @@ fn constrain_indexed_gather_result_shape(
     };
     let receiver_shape = checker.resolve_index(receiver_shape);
     let ids_shape = checker.resolve_index(ids_shape);
-    let Some(mut dims) = TypeChecker::shape_dimensions(receiver_shape, checker.types) else {
+    let IndexExpr::Tuple(mut dims) = checker.types.get_index(receiver_shape).clone() else {
         return;
     };
     let Ok(axis) = usize::try_from(axis) else {
@@ -685,22 +676,15 @@ fn constrain_indexed_gather_result_shape(
         );
         return;
     }
-    let Some(ids) = TypeChecker::shape_dimensions(ids_shape, checker.types) else {
+    let IndexExpr::Tuple(ids) = checker.types.get_index(ids_shape).clone() else {
         return;
     };
     let [extent] = ids.as_slice() else {
         return;
     };
-    dims[axis] = *extent;
-    let result_shape = checker.resolve_index(result_shape);
-    let result_is_scalar_form =
-        !matches!(checker.types.get_index(result_shape), IndexExpr::Tuple(_))
-            && TypeChecker::shape_dimensions(result_shape, checker.types).is_some();
-    let shape = if result_is_scalar_form && dims.len() == 1 {
-        dims[0]
-    } else {
-        checker.types.intern_index(IndexExpr::Tuple(dims))
-    };
+    let dim = &mut dims[axis];
+    *dim = *extent;
+    let shape = checker.types.intern_index(IndexExpr::Tuple(dims));
     checker.constrain_index_equal(result_shape, shape, span);
 }
 
@@ -865,7 +849,7 @@ pub(super) fn conversion_value_shape_target(
     {
         return None;
     }
-    let witness = checker.const_values.shape_witnesses.get(&def_id).copied()?;
+    let witness = checker.shape_witnesses.get(&def_id).copied()?;
     Some(checker.types.tensor_with_shape(elem, witness))
 }
 
@@ -986,11 +970,9 @@ fn static_collection_length(checker: &TypeChecker<'_>, expr: &HirExpression) -> 
         {
             u64::try_from(elements.len()).ok()
         }
-        HirExpressionKind::Path(def_id) if !checker.path_binding_is_mutable(expr) => checker
-            .const_values
-            .static_collection_lengths
-            .get(def_id)
-            .copied(),
+        HirExpressionKind::Path(def_id) if !checker.path_binding_is_mutable(expr) => {
+            checker.static_collection_lengths.get(def_id).copied()
+        }
         _ => None,
     }
 }
@@ -1610,7 +1592,7 @@ pub(super) fn check_index_scalar_expr(
     let computed = matches!(
         &expr.kind,
         HirExpressionKind::Binary(..) | HirExpressionKind::Unary(..)
-    ) || matches!(&expr.kind, HirExpressionKind::Path(id) if checker.loop_facts.computed_range_binders.contains(id));
+    ) || matches!(&expr.kind, HirExpressionKind::Path(id) if checker.computed_range_binders.contains(id));
     if computed
         && matches!(
             checker.types.get(resolved),
@@ -2664,10 +2646,7 @@ pub(super) fn record_coordinate_binder_extents(
     for ((def_id, _), extent) in coordinates.iter().zip(extents) {
         if is_definite_extent(&extent) {
             let id = checker.types.intern_index(extent);
-            checker
-                .loop_facts
-                .coordinate_binder_extents
-                .insert(*def_id, id);
+            checker.coordinate_binder_extents.insert(*def_id, id);
         }
     }
 }
@@ -2756,11 +2735,7 @@ pub(super) fn warn_unproven_kernel_index(
                 let HirExpressionKind::Path(def_id) = &component.kind else {
                     return false;
                 };
-                let Some(binder_extent) = checker
-                    .loop_facts
-                    .coordinate_binder_extents
-                    .get(def_id)
-                    .copied()
+                let Some(binder_extent) = checker.coordinate_binder_extents.get(def_id).copied()
                 else {
                     return false;
                 };
@@ -2876,7 +2851,7 @@ fn static_index_value(checker: &TypeChecker<'_>, expr: &HirExpression) -> Option
     if !super::integer_range::names_only_compile_time_values(checker, expr) {
         return None;
     }
-    super::integer_range::const_int_value_resolved(expr, &checker.const_values.const_int_values)
+    super::integer_range::const_int_value_resolved(expr, &checker.const_int_values)
 }
 
 /// Read unsigned integer literals with any chain of unary negations into `i128`.
@@ -2936,7 +2911,7 @@ fn static_number_list_index(
             Some(checker.types.intern_index(IndexExpr::Tuple(dims)))
         }
         HirExpressionKind::Path(def_id) if !checker.path_binding_is_mutable(expr) => {
-            checker.const_values.shape_witnesses.get(def_id).copied()
+            checker.shape_witnesses.get(def_id).copied()
         }
         _ => None,
     }
@@ -3280,7 +3255,7 @@ fn shape_list_index(checker: &mut TypeChecker<'_>, expr: &HirExpression) -> Opti
             Some(checker.types.intern_index(IndexExpr::Tuple(dims)))
         }
         HirExpressionKind::Path(def_id) if !checker.path_binding_is_mutable(expr) => {
-            checker.const_values.shape_witnesses.get(def_id).copied()
+            checker.shape_witnesses.get(def_id).copied()
         }
         _ => None,
     }

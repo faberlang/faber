@@ -718,20 +718,14 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                     );
                 }
             }
-            // The source and `⊥` recovery are reads; the destination is a place,
-            // including when recovering from a refused shaped assignment.
+            // `↤` stores exactly like ordinary `←`: the source (and its `⊥`
+            // recovery) are reads, then the target binding is assigned.
             HirExpressionKind::ConversionAssign {
                 target,
                 source,
                 recovery,
                 ..
-            }
-            | HirExpressionKind::ShapedConversionAssign(radix_hir::HirShapedConversionAssign {
-                target,
-                source,
-                recovery,
-                ..
-            }) => {
+            } => {
                 self.visit_expr(source);
                 if let Some(recovery) = recovery {
                     self.visit_expr(recovery);
@@ -851,21 +845,6 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                     self.write_once.insert(binding);
                     self.mark_assigned(binding);
                 }
-                for step in steps {
-                    self.visit_block(&step.body);
-                }
-            }
-            // The map binder is written by the map head for every step; the
-            // authored body stays re-emission data only, exactly as for a walk.
-            HirExpressionKind::MapFields {
-                source,
-                binder,
-                steps,
-                ..
-            } => {
-                self.visit_expr(source);
-                self.track_binding(*binder);
-                self.mark_assigned(*binder);
                 for step in steps {
                     self.visit_block(&step.body);
                 }

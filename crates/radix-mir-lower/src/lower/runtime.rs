@@ -91,8 +91,21 @@ pub(super) fn softmax_mask_op(mask: &str, base: MirCollectionOp) -> Option<MirCo
     }
 }
 
-pub(super) fn attention_error(span: Span, issue: &str) -> MirError {
-    MirError { message: issue.to_owned(), issue: issue.to_owned(), span, definition_span: None }
+// Source attention has a different operand contract from the fused MIR operation.
+// Keep it closed until source lowering can construct the fused operands.
+pub(super) fn unsupported_source_collection_op(op: MirCollectionOp, span: Span) -> Option<MirError> {
+    if op == MirCollectionOp::TensorBatchedAttention {
+        Some(MirError::not_yet(span, "source tensor attention lowering"))
+    } else {
+        None
+    }
+}
+
+pub(super) fn forwarded_attention_policy_error(span: Span, parameter: &str) -> MirError {
+    MirError::not_yet(
+        span,
+        format!("forwarded attention mask policy `{parameter}` is not specialized yet"),
+    )
 }
 
 /// What hoisting a method-call receiver ahead of its callback produced.
@@ -186,7 +199,7 @@ pub(super) enum SyntheticHelperKey {
         error_ty: MirType,
     },
     /// Runtime conversion isolated behind a function error channel.
-    Conversion {
+    Conversio {
         /// ABI types: source, optional runtime shape, then flattened declared defaults; not empty.
         params: Vec<MirType>,
         /// Semantic conversion target, distinct from a nullable result carrier.
@@ -387,7 +400,7 @@ impl FunctionBuilder<'_> {
         let mut lowered = Vec::with_capacity(args.len());
         for (ordinal, arg) in args.iter().enumerate() {
             self.set_witness_call_argument(u32::try_from(ordinal).unwrap_or(u32::MAX));
-            let Some(value) = self.lower_marked_call_arg(arg) else {
+            let Some(value) = self.lower_call_arg_value(&arg.expr) else {
                 self.end_witness_call_frame();
                 return None;
             };
@@ -850,49 +863,10 @@ impl FunctionBuilder<'_> {
         }
 
         if let Some(entry) = receiver_entry
-            && matches!(
-                entry.mir_kind,
-                radix_intrinsics::IntrinsicMirKind::ListInsert | radix_intrinsics::IntrinsicMirKind::ListSwap
-            )
-        {
-            return self.lower_list_mutation(
-                receiver,
-                args,
-                expr,
-                entry.mir_kind == radix_intrinsics::IntrinsicMirKind::ListInsert,
-                conversion,
-            );
-        }
-
-        if let Some(entry) = receiver_entry
             && radix_intrinsics::IntrinsicId::from_canonical_key(entry.faber_name)
                 == Some(radix_intrinsics::IntrinsicId::Bisect)
         {
             return self.lower_biseca(receiver, generic_args, &args[0].expr, expr);
-        }
-
-        if method_name == "argsort" && args.is_empty() {
-            let descending = self.resolve_list_direction_bool(generic_args, expr.id, expr.span, false)?;
-            let ty = self.expr_ty(expr)?;
-            let receiver = self.lower_expr_value(receiver)?;
-            return Some(self.runtime_call_value(
-                MirIntrinsic::Collection(MirCollectionOp::Argsort),
-                vec![receiver, MirOperand::Constant(MirConstant::Bool(descending))],
-                ty,
-                expr.span,
-            ));
-        }
-        if method_name == "topk" && args.len() == 1 {
-            let descending = self.resolve_list_direction_bool(generic_args, expr.id, expr.span, true)?;
-            let ty = self.expr_ty(expr)?;
-            let receiver = self.lower_expr_value(receiver)?;
-            let count = self.lower_expr_value(&args[0].expr)?;
-            return Some(self.runtime_call_value(
-                MirIntrinsic::Collection(MirCollectionOp::TopK),
-                vec![receiver, count, MirOperand::Constant(MirConstant::Bool(descending))],
-                ty,
-                expr.span,
-            ));
         }
 
         let Some(mut op) = self.collection_method_op(receiver, method, args, expr.id, expr.span) else {
@@ -900,10 +874,6 @@ impl FunctionBuilder<'_> {
                 .push(MirError::not_yet(expr.span, "method call before runtime/provider MIR lowering"));
             return None;
         };
-
-        if op == MirCollectionOp::TensorBatchedAttention {
-            return self.lower_source_attention(receiver, generic_args, args, expr);
-        }
 
         let mut deferred_tensor_policy = None;
         if op == MirCollectionOp::TensorSoftmax {
@@ -927,7 +897,7 @@ impl FunctionBuilder<'_> {
         }
         let expr_ty = self.expr_ty(expr)?;
         if op == MirCollectionOp::Sort {
-            match self.resolve_list_direction(generic_args, expr.id, expr.span, false)? {
+            match self.resolve_list_sort_direction(generic_args, expr.id, expr.span)? {
                 ListSortDirection::Descending => {
                     let reversed = self.runtime_call_value(
                         MirIntrinsic::Collection(MirCollectionOp::Reverse),
@@ -1050,31 +1020,9 @@ impl FunctionBuilder<'_> {
         } else {
             None
         };
-        // `gather(axis n, ids)` spells the axis first, but the indexed-gather
-        // intrinsic takes `[source, ids, axis]`: the checker-proven axis literal
-        // rides as the trailing constant, the layout the AIR bridge emits and
-        // `validate_tensor_indexed` reads.
-        let indexed_gather_axis = if op == MirCollectionOp::TensorIndexedGather {
-            match args.first().map(|arg| &arg.expr.kind) {
-                Some(HirExpressionKind::Literal(HirLiteral::Int(axis))) => i64::try_from(*axis).ok(),
-                _ => None,
-            }
-        } else {
-            None
-        };
-        if op == MirCollectionOp::TensorIndexedGather && indexed_gather_axis.is_none() {
-            self.errors.push(MirError::validation(
-                expr.span,
-                "gather axis must be a nonnegative int constant",
-            ));
-            return None;
-        }
         let mut lowered_args = Vec::with_capacity(args.len() + 1);
         lowered_args.push(lowered_receiver);
         for (index, arg) in args.iter().enumerate() {
-            if indexed_gather_axis.is_some() && index == 0 {
-                continue;
-            }
             if Some(index) == shape_arg
                 && let Some(shape) = &lowered_shape
             {
@@ -1099,9 +1047,6 @@ impl FunctionBuilder<'_> {
         }
         if op == MirCollectionOp::Find && args.len() == 1 {
             lowered_args.push(MirOperand::Constant(MirConstant::Int(0)));
-        }
-        if let Some(axis) = indexed_gather_axis {
-            lowered_args.push(MirOperand::Constant(MirConstant::Int(axis)));
         }
         // Intrinsic contracts stay strict even if contextual typing made the HIR result nullable.
         // Restore the optional carrier only after the checked read has produced its element.
@@ -1370,9 +1315,7 @@ impl FunctionBuilder<'_> {
         {
             let base = self.lower_expr_value(object)?;
             let ty = self.expr_ty(expr)?;
-            let operands_effect_free = args
-                .iter()
-                .all(|arg| arg.marker != Some(radix_hir::HirArgMarker::Copy) && arg.expr.is_effect_free_operand());
+            let operands_effect_free = args.iter().all(|arg| arg.expr.is_effect_free_operand());
             return self.lower_option_chain_guarded(
                 &base,
                 object.ty,
@@ -1690,7 +1633,7 @@ impl FunctionBuilder<'_> {
         receiver: &HirExpression,
         method: Symbol,
         args: &[HirCallArg],
-        _call_id: radix_hir::HirId,
+        call_id: radix_hir::HirId,
         span: Span,
     ) -> Option<MirCollectionOp> {
         let Some(receiver_ty) = receiver.ty else {
@@ -1723,77 +1666,19 @@ impl FunctionBuilder<'_> {
             other => self.lookup_method_for_payload(other, method_name, args.len())?,
         };
         let op = radix_intrinsics::mir_collection_op(entry)?;
-        Some(op)
-    }
-
-    fn lower_source_attention(
-        &mut self,
-        receiver: &HirExpression,
-        generic_args: &[TypeId],
-        args: &[HirCallArg],
-        expr: &HirExpression,
-    ) -> Option<MirOperand> {
-        let deferred = match self.resolve_softmax_mask_policy(generic_args, expr.id, expr.span)? {
-            TensorSoftmaxMask::Full => {
+        if op == MirCollectionOp::TensorBatchedAttention {
+            if let Err(parameter) = self.resolved_catalog_policy_word(call_id, "mask", "full") {
+                let parameter = self.unresolved_catalog_policy_operand(parameter);
                 self.errors
-                    .push(attention_error(expr.span, "attention_policy_full_unsupported"));
+                    .push(forwarded_attention_policy_error(span, &parameter));
                 return None;
             }
-            TensorSoftmaxMask::Causal => None,
-            TensorSoftmaxMask::Forwarded(param) => Some(param),
-        };
-        let [k, v, scale] = args else {
-            self.errors
-                .push(attention_error(expr.span, "attention_shape_unsupported"));
-            return None;
-        };
-        let scale = match &scale.expr.kind {
-            HirExpressionKind::Literal(HirLiteral::Float(value) | HirLiteral::FloatText { value, .. }) => *value,
-            _ => {
-                self.errors
-                    .push(attention_error(expr.span, "attention_scale_not_constant"));
-                return None;
-            }
-        };
-        let operand_types = [receiver.ty?, k.expr.ty?, v.expr.ty?].map(|ty| self.method_receiver_payload_id(ty));
-        let axes = match radix_types::attention::attention_axes(self.types, operand_types) {
-            Ok(axes) => axes,
-            Err(issue) => {
-                self.errors.push(attention_error(expr.span, issue));
-                return None;
-            }
-        };
-        let q = self.lower_expr_value(receiver)?;
-        let k = self.lower_expr_value(&k.expr)?;
-        let v = self.lower_expr_value(&v.expr)?;
-        let mut operands = vec![
-            q,
-            k,
-            v,
-            MirOperand::Constant(MirConstant::Float(scale)),
-            MirOperand::Constant(MirConstant::Int(5)),
-        ];
-        operands.extend(
-            axes.into_iter()
-                .map(|n| MirOperand::Constant(MirConstant::Int(n))),
-        );
-        let ty = self.expr_ty(expr)?;
-        let local = self.next_local_id();
-        self.storage
-            .locals
-            .push(MirLocalDecl { id: local, name: None, ty, mutable: true, span: expr.span });
-        self.runtime_call_to_place(
-            Some(MirPlace::local(local)),
-            MirIntrinsic::Collection(MirCollectionOp::TensorBatchedAttention),
-            operands,
-            ty,
-            expr.span,
-        );
-        let result = MirOperand::Place(MirPlace::local(local));
-        if let Some(param) = deferred {
-            self.record_deferred_tensor_policy(&result, super::MirTensorPolicyOp::AttentionMask, param, expr.span)?;
         }
-        Some(result)
+        if let Some(error) = unsupported_source_collection_op(op, span) {
+            self.errors.push(error);
+            return None;
+        }
+        Some(op)
     }
 
     /// Resolve the layout policy for `.rope<size D[, via Layout]>`, allowing a
@@ -1893,17 +1778,12 @@ impl FunctionBuilder<'_> {
         policy_param: Symbol,
         span: Span,
     ) -> Option<()> {
-        let destination = match value {
-            MirOperand::Temp(id) => super::MirTensorPolicyDestination::Temp(*id),
-            MirOperand::Place(place) if place.projections.is_empty() => match place.base {
-                MirPlaceBase::Local(id) => super::MirTensorPolicyDestination::Local(id),
-                MirPlaceBase::Temp(id) => super::MirTensorPolicyDestination::Temp(id),
-            },
-            _ => {
-                self.errors
-                    .push(MirError::validation(span, "deferred tensor policy call has no destination"));
-                return None;
-            }
+        let MirOperand::Temp(destination) = *value else {
+            self.errors.push(MirError::validation(
+                span,
+                "deferred tensor policy call did not lower to a value temporary",
+            ));
+            return None;
         };
         if let Ok(mut queue) = self.context.tensor_edges.pending_tensor_policies.lock() {
             queue.push(super::PendingTensorPolicy {
@@ -1952,17 +1832,15 @@ impl FunctionBuilder<'_> {
         Ok(fallback.to_owned())
     }
 
-    /// Resolve the direction policy for a list `ordina` / `ordinata` sort, `argsort`,
-    /// or `topk` call expression `call_id`, allowing a forwarded enclosing `via Dir`
-    /// parameter inside a generic template to defer direction expansion until
-    /// monomorphization or package instantiation. The default is the row's: sort and
-    /// argsort ascending, topk descending.
-    pub(super) fn resolve_list_direction(
+    /// Resolve the sort direction for the list `ordina` / `ordinata` call expression
+    /// `call_id`, allowing a forwarded enclosing `via Dir` parameter inside a generic
+    /// template to defer direction expansion until monomorphization or package
+    /// instantiation.
+    pub(super) fn resolve_list_sort_direction(
         &mut self,
         generic_args: &[TypeId],
         call_id: radix_hir::HirId,
         span: Span,
-        descending_default: bool,
     ) -> Option<ListSortDirection> {
         if let Some(interner) = self.context.interner {
             for &ty in generic_args {
@@ -1977,18 +1855,14 @@ impl FunctionBuilder<'_> {
                 }
             }
         }
-        let default = if descending_default {
-            radix_lexer::KeywordId::Descendens.canonical_key()
-        } else {
-            radix_lexer::KeywordId::Ascendens.canonical_key()
-        };
-        match self.resolved_catalog_policy_word(call_id, "direction", default) {
+        let default_asc = radix_lexer::KeywordId::Ascendens.canonical_key();
+        match self.resolved_catalog_policy_word(call_id, "direction", default_asc) {
             Ok(word) => match radix_lexer::KeywordId::from_canonical_key(&word) {
                 Some(radix_lexer::KeywordId::Ascendens) => Some(ListSortDirection::Ascending),
                 Some(radix_lexer::KeywordId::Descendens) => Some(ListSortDirection::Descending),
                 _ => {
                     self.errors
-                        .push(MirError::not_yet(span, format!("unknown list direction policy `{word}`")));
+                        .push(MirError::not_yet(span, format!("unknown list sort direction policy `{word}`")));
                     None
                 }
             },
@@ -1997,7 +1871,7 @@ impl FunctionBuilder<'_> {
                 let parameter = self.unresolved_catalog_policy_operand(None);
                 self.errors.push(MirError::not_yet(
                     span,
-                    format!("forwarded list direction policy `{parameter}` is not specialized yet"),
+                    format!("forwarded list sort direction policy `{parameter}` is not specialized yet"),
                 ));
                 None
             }
@@ -2103,27 +1977,14 @@ impl FunctionBuilder<'_> {
         call_id: radix_hir::HirId,
         span: Span,
     ) -> Option<bool> {
-        self.resolve_list_direction_bool(generic_args, call_id, span, false)
-    }
-
-    /// Collapse [`Self::resolve_list_direction`] to a descending flag, refusing a
-    /// forwarded parameter that has not been specialized. Argsort passes the
-    /// ascending default and topk the descending one.
-    fn resolve_list_direction_bool(
-        &mut self,
-        generic_args: &[TypeId],
-        call_id: radix_hir::HirId,
-        span: Span,
-        descending_default: bool,
-    ) -> Option<bool> {
-        match self.resolve_list_direction(generic_args, call_id, span, descending_default)? {
+        match self.resolve_list_sort_direction(generic_args, call_id, span)? {
             ListSortDirection::Ascending => Some(false),
             ListSortDirection::Descending => Some(true),
             ListSortDirection::Forwarded(param) => {
                 let parameter = self.unresolved_catalog_policy_operand(Some(param));
                 self.errors.push(MirError::not_yet(
                     span,
-                    format!("forwarded list direction policy `{parameter}` is not specialized yet"),
+                    format!("forwarded list sort direction policy `{parameter}` is not specialized yet"),
                 ));
                 None
             }
@@ -2441,16 +2302,8 @@ mod lane_coordinate_test;
 mod byte_view_conversio_test;
 
 #[cfg(test)]
-#[path = "indexed_gather_layout_test.rs"]
-mod indexed_gather_layout_test;
-
-#[cfg(test)]
 #[path = "byte_slice_view_pipeline_test.rs"]
 mod byte_slice_view_pipeline_test;
-
-#[cfg(test)]
-#[path = "coalesce_reference_pipeline_test.rs"]
-mod coalesce_reference_pipeline_test;
 
 #[cfg(test)]
 #[path = "extremum_width_test.rs"]

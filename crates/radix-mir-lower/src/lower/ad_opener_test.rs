@@ -215,20 +215,8 @@ fn corpus_fixed_width_opener_lowers_and_validates() {
         .split_once("\n+++ ")
         .unwrap()
         .0;
-    let neighbors = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../corpus/behavior/ad-serve/signed-width-reply-materialization/main.fab"
-    ));
-    let helpers = neighbors
-        .split_once("# helper-begin\n")
-        .unwrap()
-        .1
-        .split_once("\n# helper-end")
-        .unwrap()
-        .0;
-    let source = format!("{source}\n{helpers}");
     let pack = LocalePack::from_toml_path(workspace_locale_pack_path("la")).expect("Latin locale");
-    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(&source, &pack));
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
     assert!(parsed.errors.is_empty(), "parse: {:?}", parsed.errors);
     let mut config = PassConfig::for_target(Target::MirClif);
     config.locale_pack = Some(pack);
@@ -264,17 +252,6 @@ fn corpus_fixed_width_opener_lowers_and_validates() {
     };
     let lowered = lower_analyzed_unit(view, MirLoweringOptions::default())
         .unwrap_or_else(|errors| panic!("corpus route failed MIR validation: {errors:?}"));
-    let program = lowered.validated.program();
-    let entry = radix_mir::MirNames::new(program, lowered.validated.validation().types.as_table(), &lowered.interner)
-        .explicit_entry_function()
-        .map(|function| function.id);
-    let lowerability =
-        radix_mir_clif::capability::classify_clif_reachable(&lowered.validated, entry, &lowered.interner, None);
-    assert!(
-        matches!(lowerability, radix_types::vocabulary::Lowerability::Capable),
-        "corpus route must be CLIF-capable: {lowerability:?}"
-    );
-    radix_mir_clif::emit_object(&lowered.validated, &lowered.interner).expect("corpus route emits a CLIF object");
     let numerus = MirType::semantic(analysis.types.primitive(Primitive::Int));
     let valor = MirType::semantic(analysis.types.primitive(Primitive::Value));
     let openers: Vec<_> = lowered
@@ -295,9 +272,5 @@ fn corpus_fixed_width_opener_lowers_and_validates() {
             _ => None,
         })
         .collect();
-    assert_eq!(
-        openers,
-        [2, 0, 0, 2, 0, 0],
-        "all route literals are boxed from their MIR carrier"
-    );
+    assert_eq!(openers, [2, 0, 0], "all route literals are boxed from their MIR carrier");
 }

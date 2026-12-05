@@ -46,9 +46,9 @@ use crate::artifact::{
 use crate::decode::{decode as decode_unit_bytes, encode as encode_unit_bytes};
 use crate::error::HirArtifactError;
 use crate::package::{
-    BundleManifest, FhirPackage, FhirPackageError, FhirPackageModule, LibraryImportWire,
-    LocalLinkWire, PACKAGE_SCHEMA_VERSION, PackageDependencyWire, PackageIdentityWire,
-    validate_bundle_manifest,
+    FhirPackage, FhirPackageError, FhirPackageModule, LibraryImportWire, LocalLinkWire,
+    PACKAGE_SCHEMA_VERSION, PackageDependencyWire, PackageIdentityWire, validate_dependencies,
+    validate_identity, validate_local_links, validate_module_table,
 };
 use crate::shape::wire_shape_hash;
 use crate::validate::validate_referential_integrity;
@@ -1367,20 +1367,16 @@ struct HirArtifactDto {
     schema_version: u32,
     shape_hash: u64,
     source_identity: SourceIdentity,
-    portable_policy: String,
     hir: HirModule,
     presentation: HirPresentation,
     cli_program: Option<CliProgramWire>,
     types: TypeTableSnapshot,
-    authored_wide_int: Option<crate::AuthoredWideIntWire>,
     resolved_generic_calls: Vec<ResolvedGenericCall>,
-    conversion_policy_verdicts: Vec<(radix_hir::HirId, u16)>,
     radix_lanes: Vec<RadixLaneEntryWire>,
     interner: Vec<String>,
     resolver: ResolverSnapshot,
     libraries: LibraryRegistry,
     function_facts: FunctionFactTableDto,
-    callable_discipline: Vec<crate::CallableDisciplineWire>,
     resolved_uses: Vec<ResolvedUseWire>,
     analysis_stamp: u64,
     gpu_builtins: Vec<GpuBuiltinEntryDto>,
@@ -1406,14 +1402,11 @@ impl From<HirArtifact> for HirArtifactDto {
             schema_version: artifact.schema_version,
             shape_hash: artifact.shape_hash,
             source_identity: artifact.source_identity,
-            portable_policy: artifact.portable_policy,
             hir: artifact.hir,
             presentation: artifact.presentation,
             cli_program: artifact.cli_program,
             types: artifact.types,
-            authored_wide_int: artifact.authored_wide_int,
             resolved_generic_calls: artifact.resolved_generic_calls,
-            conversion_policy_verdicts: artifact.conversion_policy_verdicts,
             radix_lanes: artifact.radix_lanes,
             interner: artifact.interner,
             resolver: artifact.resolver,
@@ -1427,7 +1420,6 @@ impl From<HirArtifact> for HirArtifactDto {
                     .collect(),
                 entry: artifact.function_facts.entry,
             },
-            callable_discipline: artifact.callable_discipline,
             resolved_uses: artifact.resolved_uses,
             analysis_stamp: artifact.analysis_stamp,
             gpu_builtins: artifact
@@ -1458,14 +1450,11 @@ impl From<&HirArtifact> for HirArtifactDto {
             schema_version: artifact.schema_version,
             shape_hash: artifact.shape_hash,
             source_identity: artifact.source_identity.clone(),
-            portable_policy: artifact.portable_policy.clone(),
             hir: artifact.hir.clone(),
             presentation: artifact.presentation.clone(),
             cli_program: artifact.cli_program.clone(),
             types: artifact.types.clone(),
-            authored_wide_int: artifact.authored_wide_int,
             resolved_generic_calls: artifact.resolved_generic_calls.clone(),
-            conversion_policy_verdicts: artifact.conversion_policy_verdicts.clone(),
             radix_lanes: artifact.radix_lanes.clone(),
             interner: artifact.interner.clone(),
             resolver: artifact.resolver.clone(),
@@ -1482,7 +1471,6 @@ impl From<&HirArtifact> for HirArtifactDto {
                     .collect(),
                 entry: artifact.function_facts.entry.clone(),
             },
-            callable_discipline: artifact.callable_discipline.clone(),
             resolved_uses: artifact.resolved_uses.clone(),
             analysis_stamp: artifact.analysis_stamp,
             gpu_builtins: artifact
@@ -1515,14 +1503,11 @@ impl From<HirArtifactDto> for HirArtifact {
             schema_version: dto.schema_version,
             shape_hash: dto.shape_hash,
             source_identity: dto.source_identity,
-            portable_policy: dto.portable_policy,
             hir: dto.hir,
             presentation: dto.presentation,
             cli_program: dto.cli_program,
             types: dto.types,
-            authored_wide_int: dto.authored_wide_int,
             resolved_generic_calls: dto.resolved_generic_calls,
-            conversion_policy_verdicts: dto.conversion_policy_verdicts,
             radix_lanes: dto.radix_lanes,
             interner: dto.interner,
             resolver: dto.resolver,
@@ -1536,7 +1521,6 @@ impl From<HirArtifactDto> for HirArtifact {
                     .collect(),
                 entry: dto.function_facts.entry,
             },
-            callable_discipline: dto.callable_discipline,
             resolved_uses: dto.resolved_uses,
             analysis_stamp: dto.analysis_stamp,
             gpu_builtins: dto
@@ -1633,9 +1617,12 @@ impl FhirPackageDto {
     /// Check each artifact's integrity and hash agreement before re-encoding; then apply shared
     /// module, dependency, and link checks. No partial package escapes a later failure.
     fn into_package(self) -> Result<FhirPackage, MsgpackError> {
+        use crate::package::DecodedFhirPackageModule;
+
         let mut modules = Vec::with_capacity(self.modules.len());
+        let mut decoded = Vec::with_capacity(self.modules.len());
         for module in self.modules {
-            let mut artifact = HirArtifact::from(module.unit);
+            let artifact = HirArtifact::from(module.unit);
             let type_count = artifact.types.type_count();
             let interner_len = artifact.interner.len();
             validate_referential_integrity(&artifact, type_count, interner_len).map_err(
@@ -1646,10 +1633,6 @@ impl FhirPackageDto {
                     })
                 },
             )?;
-            // Re-derive step facts before the unit is re-encoded, so the
-            // stored postcard bytes carry the same proven facts the
-            // standalone unit decoder would return.
-            crate::step_fact::normalize_range_step_facts(&mut artifact);
             if artifact.source_identity.content_hash != module.source_hash {
                 return Err(MsgpackError::InvalidPackage(
                     FhirPackageError::MismatchedContentHash {
@@ -1679,6 +1662,15 @@ impl FhirPackageDto {
                 unit_schema_version: module.unit_schema_version,
                 unit,
             });
+            decoded.push(DecodedFhirPackageModule {
+                path: module.path,
+                module_segments: module.module_segments,
+                is_entry: module.is_entry,
+                export_names: module.export_names,
+                local_links: module.local_links,
+                library_imports: module.library_imports,
+                unit: artifact,
+            });
         }
         let pkg = FhirPackage {
             package_schema_version: self.package_schema_version,
@@ -1688,7 +1680,10 @@ impl FhirPackageDto {
             modules,
             dependencies: self.dependencies,
         };
-        validate_bundle_manifest(&BundleManifest::from(&pkg))?;
+        validate_identity(&pkg)?;
+        validate_module_table(&pkg, &decoded)?;
+        validate_dependencies(&pkg)?;
+        validate_local_links(&pkg)?;
         Ok(pkg)
     }
 }
@@ -1931,14 +1926,11 @@ pub fn decode_msgpack(bytes: &[u8]) -> Result<HirArtifact, MsgpackError> {
     let dto = HirArtifactDto::deserialize(value)?;
 
     // Sharing the validator keeps this codec from admitting references the postcard path refuses.
-    let mut artifact = HirArtifact::from(dto);
+    let artifact = HirArtifact::from(dto);
     let type_count = artifact.types.type_count();
     let interner_len = artifact.interner.len();
     validate_referential_integrity(&artifact, type_count, interner_len)
         .map_err(MsgpackError::Invalid)?;
-    // The step fact is producer data, not a proof: re-derive it from the
-    // authored step so an unprovable wire claim cannot skip a runtime guard.
-    crate::step_fact::normalize_range_step_facts(&mut artifact);
 
     Ok(artifact)
 }

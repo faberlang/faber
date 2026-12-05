@@ -8,14 +8,13 @@
 use std::collections::HashSet;
 
 use super::{
-    CatalogGenericDefault, CatalogGenericParam, INTRINSICS, IntrinsicMirKind, IntrinsicParamKind,
-    IntrinsicReceiver, IntrinsicReturnKind, MethodIntrinsic, NAMESPACE_INTRINSICS,
-    NamespaceIntrinsic, first_bucket_row, is_allocating_intrinsic, is_atomic_operator_method,
-    is_mutating_receiver, lookup_method, lookup_method_for_type, lookup_method_for_type_id,
-    lookup_method_generic, lookup_method_named, lookup_namespace_method,
-    lookup_namespace_method_by_name, method_index, method_positions, mir_atomic_op,
-    mir_collection_op, mir_is_higher_order_lista, namespace_index, namespace_positions,
-    receivers_for_type, receivers_for_type_id, unique_bucket_row,
+    CatalogGenericParam, INTRINSICS, IntrinsicMirKind, IntrinsicParamKind, IntrinsicReceiver,
+    IntrinsicReturnKind, MethodIntrinsic, NAMESPACE_INTRINSICS, NamespaceIntrinsic,
+    first_bucket_row, is_atomic_operator_method, is_mutating_receiver, lookup_method,
+    lookup_method_for_type, lookup_method_for_type_id, lookup_method_generic, lookup_method_named,
+    lookup_namespace_method, lookup_namespace_method_by_name, method_index, method_positions,
+    mir_atomic_op, mir_collection_op, mir_is_higher_order_lista, namespace_index,
+    namespace_positions, receivers_for_type, receivers_for_type_id, unique_bucket_row,
 };
 use radix_types::{
     GenericParamSort, IndexExpr, MirAtomicOp, MirCollectionOp, MirMathFunction, Primitive,
@@ -347,45 +346,6 @@ fn list_bisect_and_position_rows_are_registered_with_their_result_recipes() {
 }
 
 #[test]
-fn list_argsort_and_topk_rows_declare_selection_recipes_and_default_directions() {
-    let argsort = lookup_method_generic(IntrinsicReceiver::List, "argsort", 1, 0)
-        .expect("expected generic list argsort row");
-    assert_eq!(argsort.return_kind, IntrinsicReturnKind::ArrayInt);
-    assert_eq!(argsort.params, &[]);
-    assert_eq!(argsort.generic[0].name, "direction");
-    assert_eq!(
-        argsort.generic[0].default,
-        Some(CatalogGenericDefault::PolicyWord("ascendens"))
-    );
-    assert_eq!(argsort.valid_via_words, &["ascendens", "descendens"]);
-    assert_eq!(
-        argsort.mir_kind,
-        IntrinsicMirKind::Collection(MirCollectionOp::Argsort)
-    );
-    assert!(is_allocating_intrinsic(argsort));
-    assert!(!is_mutating_receiver(argsort));
-    assert!(lookup_method_generic(IntrinsicReceiver::List, "argsort", 0, 0).is_none());
-
-    let topk = lookup_method_generic(IntrinsicReceiver::List, "topk", 1, 1)
-        .expect("expected generic list topk row");
-    assert_eq!(topk.return_kind, IntrinsicReturnKind::TopKPair);
-    assert_eq!(topk.params, &[IntrinsicParamKind::IntIndex]);
-    assert_eq!(topk.generic[0].name, "direction");
-    assert_eq!(
-        topk.generic[0].default,
-        Some(CatalogGenericDefault::PolicyWord("descendens"))
-    );
-    assert_eq!(topk.valid_via_words, &["ascendens", "descendens"]);
-    assert_eq!(
-        topk.mir_kind,
-        IntrinsicMirKind::Collection(MirCollectionOp::TopK)
-    );
-    assert!(is_allocating_intrinsic(topk));
-    assert!(!is_mutating_receiver(topk));
-    assert!(lookup_method_generic(IntrinsicReceiver::List, "topk", 1, 0).is_none());
-}
-
-#[test]
 fn catalog_generic_param_sorts_are_declaration_data() {
     const DIM: &[CatalogGenericParam] = &[CatalogGenericParam::magnitudo("dim")];
     let typus = CatalogGenericParam::typus("T");
@@ -561,30 +521,6 @@ fn reperta_is_an_optional_predicate_search_row_beside_primus() {
     assert!(lookup_method(IntrinsicReceiver::Regex, "reperta", 1).is_none());
     assert!(lookup_method(IntrinsicReceiver::List, "inventa", 1).is_none());
     assert!(lookup_method(IntrinsicReceiver::Regex, "inventa", 1).is_some());
-}
-
-#[test]
-fn list_join_catalog_lookup_preserves_receiver_and_arity() {
-    let name = super::IntrinsicId::Join.canonical_key();
-    let row = lookup_method(IntrinsicReceiver::List, name, 1).expect("join row");
-    assert_eq!(row.params, &[IntrinsicParamKind::String]);
-    assert_eq!(row.return_kind, IntrinsicReturnKind::String);
-    assert_eq!(mir_collection_op(row), Some(MirCollectionOp::Join));
-    assert!(!is_mutating_receiver(row));
-    assert!(lookup_method(IntrinsicReceiver::List, name, 0).is_none());
-    assert!(lookup_method_for_type(&Type::Primitive(Primitive::String), name, 1).is_none());
-    let mut types = radix_types::TypeTable::new();
-    let element = types.primitive(Primitive::String);
-    let list = types.array(element);
-    assert!(lookup_method_for_type_id(list, &types, name, 1).is_some());
-    assert!(
-        lookup_method(
-            IntrinsicReceiver::List,
-            super::IntrinsicId::Extend.canonical_key(),
-            1
-        )
-        .is_some()
-    );
 }
 
 #[test]
@@ -1542,15 +1478,6 @@ fn canonical_method_ids_cover_catalog_and_round_trip() {
             .unwrap_or_else(|| panic!("missing intrinsic identity for {key}"));
         assert_eq!(id.canonical_key(), key);
     }
-    for row in INTRINSICS {
-        let id = row
-            .id()
-            .unwrap_or_else(|| panic!("missing row identity for {}", row.faber_name));
-        assert_eq!(
-            id,
-            super::IntrinsicId::from_canonical_key(row.faber_name).unwrap()
-        );
-    }
     assert_eq!(super::IntrinsicId::from_canonical_key("not_a_method"), None);
 }
 
@@ -1568,61 +1495,4 @@ fn text_find_catalog_keeps_receiver_and_arity_distinct() {
     assert!(lookup_method(IntrinsicReceiver::List, "reperi", 1).is_none());
     assert!(lookup_method(IntrinsicReceiver::List, "reperta", 1).is_some());
     assert!(lookup_method(IntrinsicReceiver::Regex, "inventa", 1).is_some());
-}
-
-#[test]
-fn cross_entropy_arity_lookup_keeps_dense_and_weighted_rows_separate() {
-    let mut types = radix_types::TypeTable::new();
-    let float = types.intern(Type::SizedNumeric(
-        Primitive::Float,
-        radix_types::NumericWidth::F32,
-    ));
-    let rows = types.intern_index(IndexExpr::Literal(2));
-    let cols = types.intern_index(IndexExpr::Literal(4));
-    let shape = types.intern_index(IndexExpr::Tuple(vec![rows, cols]));
-    let tensor = types.intern(Type::Tensor(float, shape));
-    for arity in [1, 2] {
-        let row = lookup_method(IntrinsicReceiver::Tensor, "cross_entropy", arity).unwrap();
-        assert_eq!(row.arg_count, arity);
-        assert!(std::ptr::eq(
-            row,
-            lookup_method_for_type_id(tensor, &types, "cross_entropy", arity).unwrap()
-        ));
-    }
-    let dense = lookup_method(IntrinsicReceiver::Tensor, "cross_entropy", 1).unwrap();
-    assert_eq!(
-        mir_collection_op(dense),
-        Some(MirCollectionOp::TensorCruxEntropia)
-    );
-    let weighted = lookup_method(IntrinsicReceiver::Tensor, "cross_entropy", 2).unwrap();
-    assert_eq!(mir_collection_op(weighted), None);
-    assert!(lookup_method(IntrinsicReceiver::Tensor, "cross_entropy", 0).is_none());
-    assert!(lookup_method(IntrinsicReceiver::Tensor, "cross_entropy", 3).is_none());
-    assert!(lookup_method(IntrinsicReceiver::List, "cross_entropy", 2).is_none());
-}
-
-#[test]
-fn list_mutations_have_specialized_mir_owners() {
-    for (name, kind, params) in [
-        (
-            "insere",
-            IntrinsicMirKind::ListInsert,
-            &[IntrinsicParamKind::IntIndex, IntrinsicParamKind::Inner][..],
-        ),
-        (
-            "commuta",
-            IntrinsicMirKind::ListSwap,
-            &[IntrinsicParamKind::IntIndex, IntrinsicParamKind::IntIndex][..],
-        ),
-    ] {
-        let row = lookup_method(IntrinsicReceiver::List, name, 2).unwrap();
-        assert_eq!(row.mir_kind, kind);
-        assert_eq!(row.params, params);
-        assert!(row.failable);
-        assert!(is_mutating_receiver(row));
-        assert_eq!(mir_collection_op(row), None);
-        assert_eq!(mir_atomic_op(row), None);
-        assert!(lookup_method(IntrinsicReceiver::Queue, name, 2).is_none());
-        assert!(lookup_method(IntrinsicReceiver::List, name, 1).is_none());
-    }
 }

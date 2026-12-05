@@ -2,26 +2,14 @@
 //! name their imports in the emitted object, and unsupported representations
 //! decline before an executable or in-memory image can be produced.
 
-#[path = "lower/custom_edge_jit_test.rs"]
-mod custom_edge_jit_test;
-
 #[path = "wrapping_exact_test.rs"]
 mod wrapping_exact_test;
-
-#[path = "ranged_u64_test.rs"]
-mod ranged_u64_test;
 
 #[path = "union_display_test.rs"]
 mod union_display_test;
 
 #[path = "complex_tensor_bytes_test.rs"]
 mod complex_tensor_bytes_test;
-
-#[path = "lower_test/packed_words_test.rs"]
-mod packed_words_test;
-
-#[path = "lower_test/mut_ref_list_test.rs"]
-mod mut_ref_list_test;
 
 use crate::lower::{ProgramInput, Rep, lower_program};
 use crate::{StructMeta, emit_program};

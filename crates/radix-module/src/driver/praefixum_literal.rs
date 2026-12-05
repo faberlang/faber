@@ -118,7 +118,7 @@ impl<'u> LiteralBuilder<'u> {
                 Ok(self.literal(HirLiteral::Int(*v), ty))
             }
             // Preserve arbitrary-precision magnitudes instead of truncating to a machine carrier.
-            (Type::SizedNumeric(Primitive::Int, _), Value::BigInt(v)) => {
+            (Type::SizedNumeric(Primitive::Int, _), Value::Magnus(v)) => {
                 let magnitude = self.literal(HirLiteral::BigInt(v.abs().to_string().into()), ty);
                 Ok(if v.is_negative() {
                     self.negated(magnitude, ty)
@@ -141,7 +141,7 @@ impl<'u> LiteralBuilder<'u> {
                 let payload = self.unit.interner.intern(&textus_literal_payload(text));
                 Ok(self.literal(HirLiteral::String(payload), ty))
             }
-            (Type::Primitive(Primitive::Bytes), Value::Bytes(bytes)) => {
+            (Type::Primitive(Primitive::Bytes), Value::Octeti(bytes)) => {
                 let payload = self.unit.interner.intern(&octeti_literal_payload(bytes));
                 Ok(self.literal(HirLiteral::Bytes(payload), ty))
             }
@@ -252,10 +252,10 @@ fn map_key_order(a: &MapKey, b: &MapKey) -> std::cmp::Ordering {
     /// Equal ranks still need a payload comparison below to distinguish individual keys.
     fn rank(key: &MapKey) -> u8 {
         match key {
-            MapKey::Int(_) | MapKey::UInt(_) | MapKey::BigInt(_) => 0,
+            MapKey::Int(_) | MapKey::UInt(_) | MapKey::Magnus(_) => 0,
             MapKey::Bool(_) => 1,
             MapKey::Str(_) => 2,
-            MapKey::Instant(_, _) => 3,
+            MapKey::Instans(_, _) => 3,
             MapKey::Unit => 4,
             MapKey::Tuple(_) => 5,
             // These classes have no payload tie-breaker, even for reconstructible struct keys.
@@ -269,15 +269,15 @@ fn map_key_order(a: &MapKey, b: &MapKey) -> std::cmp::Ordering {
         (MapKey::UInt(_), MapKey::Int(_)) => std::cmp::Ordering::Greater,
         (MapKey::UInt(x), MapKey::UInt(y)) => x.cmp(y),
         // Compare arbitrary-precision payloads without narrowing to a machine integer.
-        (MapKey::BigInt(x), MapKey::BigInt(y)) => x.cmp(y),
-        (MapKey::BigInt(x), MapKey::Int(_) | MapKey::UInt(_)) => {
+        (MapKey::Magnus(x), MapKey::Magnus(y)) => x.cmp(y),
+        (MapKey::Magnus(x), MapKey::Int(_) | MapKey::UInt(_)) => {
             if x.is_negative() {
                 std::cmp::Ordering::Less
             } else {
                 std::cmp::Ordering::Greater
             }
         }
-        (MapKey::Int(_) | MapKey::UInt(_), MapKey::BigInt(y)) => {
+        (MapKey::Int(_) | MapKey::UInt(_), MapKey::Magnus(y)) => {
             if y.is_negative() {
                 std::cmp::Ordering::Greater
             } else {

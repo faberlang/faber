@@ -292,7 +292,6 @@ fn matmul_plan() -> MatMulPlan {
         batch: 1,
         right_batch: 1,
         right_transposed: false,
-        right_view: None,
     }
 }
 
@@ -1490,7 +1489,7 @@ fn validate_rejects_matmul_workgroup_not_matching_tile() {
     );
 }
 
-/// T=1 one-row exception: an M=1 plan may carry workgroup
+/// PGC-B2 T=1 one-row exception: an M=1 plan may carry workgroup
 /// `(tile, 1)` (the decode GEMV launch shape); every other multi-row
 /// workgroup drift (including a one-row workgroup on an M>1 plan, and a
 /// shrunk x lane) still rejects.
@@ -4118,7 +4117,7 @@ fn packed_dequant_q5k_accepts_full_superblock() {
     assert_eq!(values.len(), 256);
 }
 
-// ── simdgroup fast-path admission (plan facts) ─────────────────
+// ── PGC-R4 simdgroup fast-path admission (plan facts) ─────────────────
 
 /// The prefill `M = 36` family: multi-row f32, `k` a tile multiple, `m` a
 /// partial band — the padded-FMA class the fast path exists for.

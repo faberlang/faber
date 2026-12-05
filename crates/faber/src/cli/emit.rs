@@ -1,16 +1,15 @@
 //! Emission arguments and product target spellings shared by `emit`, `build`, and `check`.
 //!
-//! Clap produces `EmitArgs`; its `--target` keeps the raw spelling, and dispatch normalizes
-//! builtin `FaberCliTarget` names and aliases while sending unknown spellings to the external
-//! emitter route, independently of Cargo features. `to_radix` converts builtin spellings into
-//! compiler target identity, not a proof that a backend is compiled in or that a file/package
-//! route exists. Hidden engine names remain parseable so artifact commands can reject them with
-//! specific guidance before conversion loses the distinction between `clif` and `clif-jit`.
+//! Clap produces `EmitArgs` and recognizes `FaberCliTarget` names and aliases independently of
+//! Cargo features. `to_radix` converts those spellings into compiler target identity, not a proof
+//! that a backend is compiled in or that a file/package route exists. Hidden engine names remain
+//! parseable so artifact commands can reject them with specific guidance before conversion loses
+//! the distinction between `clif` and `clif-jit`.
 //!
-//! These records carry paths and policy choices, not source text or HIR/MIR state. Defaults apply
-//! only when clap constructs them; direct Rust construction can bypass those checks. Unknown
-//! target spellings dispatch to the external emitter route; unavailable backends and unsupported
-//! input shapes are refused later by dispatch and package target gates.
+//! These records carry paths and policy choices, not source text or HIR/MIR state. Defaults and
+//! value-enum validation apply only when clap constructs them; direct Rust construction can bypass
+//! those checks. Unknown spellings are parse errors; unavailable backends and unsupported input
+//! shapes are refused later by dispatch and package target gates.
 //!
 //! Nothing here reads files, invokes tools, writes output, or terminates the process. Command
 //! dispatch in `commands/mod.rs` selects single-file emission in `commands/emit.rs` or package
@@ -18,6 +17,7 @@
 //! optional formatter/linter processes; compiler target identity lives in `radix::module::codegen`.
 
 use clap::Args;
+use faber_cli::target_catalog::FaberCliTarget;
 use std::path::PathBuf;
 
 /// KIR target profile whose descriptor and facts a `--target kir` document embeds.
@@ -77,31 +77,14 @@ pub struct EmitArgs {
     #[command(flatten)]
     pub source: super::SourcePolicyArgs,
 
-    /// Compiler output target spelling, defaulting to `rust`; acceptance here does not prove
-    /// availability. A spelling that names no builtin target resolves to an external
-    /// `faber-emit-<name>` plugin during dispatch.
-    #[arg(short = 't', long = "target", default_value = "rust")]
-    pub target: String,
+    /// Compiler output target, defaulting to `rust`; acceptance here does not prove availability.
+    #[arg(short = 't', long = "target", value_enum, default_value_t = FaberCliTarget::HirRust)]
+    pub target: FaberCliTarget,
 
     /// KIR target profile whose document `--target kir` emits. Required with
     /// `--target kir`, and refused with every other target.
     #[arg(long = "kir-target", value_enum)]
     pub kir_target: Option<KirTargetProfile>,
-
-    /// Internal transport for a negotiated external MIR lowering profile.
-    #[arg(long, hide = true)]
-    pub internal_mir_omit_i64_edge_guard: bool,
-
-    /// Internal transport for a negotiated external HIR lowering profile.
-    #[arg(long, hide = true)]
-    pub internal_hir_host_float_widen: bool,
-
-    /// Explicit opt-in in-place portable HIR cache refresh (`--target hir` only).
-    /// Forces fresh source analysis and appends or replaces the file's
-    /// freshness-stamped `+++ sexp hir sha256:<digest>` section without modifying
-    /// any other section. Rejects `-o` / `--output`.
-    #[arg(long)]
-    pub cache: bool,
 
     /// Package vs single-file routing override; neither flag keeps automatic detection.
     #[command(flatten)]

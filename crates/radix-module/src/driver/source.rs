@@ -20,8 +20,7 @@
 
 use super::file_frontmatter::{FileFrontmatter, parse_file_frontmatter};
 use super::frontmatter::{
-    FrontmatterError, IrSection, SectionFormat, SectionStream, SectionWarning, SexpIrKind, StreamSection, TestSection,
-    split_frontmatter,
+    FrontmatterError, SectionFormat, SectionStream, SectionWarning, StreamSection, TestSection, split_frontmatter,
 };
 use crate::diagnostics::{Diagnostic, DiagnosticPhase};
 use std::path::PathBuf;
@@ -68,45 +67,10 @@ pub struct PeeledSource<'a> {
     /// The program `body` never includes it: `faber build`, `faber run` and importers
     /// of this file do not compile the tests.
     pub test: Option<TestSection<'a>>,
-    /// Portable IR sections, including marker digests and original offsets.
-    pub ir: Vec<IrSection<'a>>,
-    /// Whether an authored program body is present, independently of test sections.
-    pub has_program: bool,
     /// Validated borrowed stdin/stdout/stderr sections in their original order.
     pub sections: Vec<StreamSection<'a>>,
     /// Non-fatal section findings; see [`section_warning_diagnostics`].
     pub warnings: Vec<SectionWarning>,
-}
-
-/// Owned coordinates for an IR payload in an unchanged raw source document.
-///
-/// Values produced by peeling index the original UTF-8 document. Callers constructing
-/// `IrSection` manually must also supply coherent offsets and content.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SourceIrSectionRange {
-    /// Compiler tier named by the marker.
-    pub kind: SexpIrKind,
-    /// Marker digest, without its prefix, if supplied.
-    pub digest: Option<String>,
-    /// Inclusive payload start in the raw file.
-    pub start: usize,
-    /// Exclusive payload end in the raw file.
-    pub end: usize,
-    /// One-based marker line in the raw file.
-    pub line: usize,
-}
-
-impl From<IrSection<'_>> for SourceIrSectionRange {
-    fn from(section: IrSection<'_>) -> Self {
-        let start = section.byte_offset as usize;
-        Self {
-            kind: section.kind,
-            digest: section.digest.map(str::to_owned),
-            start,
-            end: start.saturating_add(section.content.len()),
-            line: section.line,
-        }
-    }
 }
 
 /// Byte range of a validated text-section payload in [`SourceFile::raw_content`].
@@ -224,8 +188,6 @@ pub fn peel_raw_source<'a>(name: &str, raw: &'a str) -> Result<PeeledSource<'a>,
         frontmatter,
         body_byte_offset: split.body_byte_offset,
         test: split.test,
-        ir: split.ir,
-        has_program: split.has_program,
         sections: split.sections,
         warnings: split.warnings,
     })

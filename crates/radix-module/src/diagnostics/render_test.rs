@@ -3,38 +3,13 @@
 //! bidi controls are escaped; reader-pack template substitution works;
 //! missing templates degrade gracefully.
 
-use super::render_one_text;
+use super::{
+    render_expanded, render_expanded_diagnostics, render_expanded_diagnostics_with_pack, render_expanded_with_pack,
+    render_one_text, render_plain, render_plain_with_pack,
+};
 use crate::diagnostics::{Diagnostic, DiagnosticArg, DiagnosticPhase, Severity};
 use crate::lexer::Span;
 use crate::locale::{DiagnosticTemplateRenderError, LocalePack, LocalePackIssue, LocalePackLoadError, TemplateField};
-
-// Fix the destination for snapshot assertions regardless of the test runner's stderr.
-fn render_plain(diag: &Diagnostic) -> String {
-    super::render_plain_text(diag, None, false).expect("render plain")
-}
-
-fn render_plain_with_pack(diag: &Diagnostic, pack: &LocalePack) -> Result<String, DiagnosticTemplateRenderError> {
-    super::render_plain_text(diag, Some(pack), false)
-}
-
-fn render_expanded(diag: &Diagnostic) -> String {
-    super::render_expanded_text(diag, None, false).expect("render expanded")
-}
-
-fn render_expanded_with_pack(diag: &Diagnostic, pack: &LocalePack) -> Result<String, DiagnosticTemplateRenderError> {
-    super::render_expanded_text(diag, Some(pack), false)
-}
-
-fn render_expanded_diagnostics(diagnostics: &[Diagnostic]) -> String {
-    super::render_expanded_diagnostics_text(diagnostics, false)
-}
-
-fn render_expanded_diagnostics_with_pack(
-    diagnostics: &[Diagnostic],
-    pack: &LocalePack,
-) -> Result<String, DiagnosticTemplateRenderError> {
-    super::render_expanded_diagnostics_with_pack_text(diagnostics, pack, false)
-}
 
 #[test]
 fn plain_render_includes_code_location_source_and_help() {
@@ -46,7 +21,10 @@ fn plain_render_includes_code_location_source_and_help() {
         .with_source_line("fixum 123")
         .with_help("add a name");
 
-    assert_eq!(render_plain(&diagnostic), "error[PARSE001]: input.fab:4\n  | fixum 123");
+    assert_eq!(
+        render_plain(&diagnostic),
+        "error[PARSE001]: input.fab:4\n  | \u{2068}fixum 123\u{2069}"
+    );
 }
 
 /// Byte offsets printed as `file:N` leak past physical EOF (`main.fab:1846` in a 93-line file).
@@ -90,7 +68,8 @@ fn plain_render_omits_issue_suffix_from_flat_code_label() {
     assert_eq!(render_plain(&diagnostic), "error[E0510]: input.fab:5");
 }
 
-/// Package envelopes retain their specific failure prose.
+/// Package envelope (`E0470`) with no unregistered sub-issue renders its ad-hoc prose;
+/// an issue-bearing package envelope stays compact so raw IO prose never leaks.
 #[test]
 fn plain_render_shows_message_for_issueless_package_envelope() {
     let diagnostic = Diagnostic::from_id_bridged_with_message(
@@ -106,7 +85,7 @@ fn plain_render_shows_message_for_issueless_package_envelope() {
 }
 
 #[test]
-fn plain_render_shows_package_envelope_with_issue() {
+fn plain_render_keeps_compact_header_for_package_envelope_with_issue() {
     let diagnostic = Diagnostic::from_id_bridged_with_message(
         radix_diagnostics::DiagnosticId::PackageBuildFailed,
         "could not encode FHIR package: boom",
@@ -117,77 +96,7 @@ fn plain_render_shows_package_envelope_with_issue() {
     let rendered = render_plain(&diagnostic);
 
     assert!(rendered.contains("error[E0470]: foo"), "{rendered}");
-    assert!(rendered.contains(diagnostic.message.as_str()), "{rendered}");
-}
-
-#[test]
-fn spanless_structured_package_envelopes_render_in_all_modes() {
-    let pack = LocalePack::from_toml_str(PKG_ROW_PACK).expect("pack");
-    for (id, issue, detail) in [
-        (
-            radix_diagnostics::DiagnosticId::PackageBuildFailed,
-            "go_toolchain_unavailable",
-            "Go toolchain unavailable",
-        ),
-        (
-            radix_diagnostics::DiagnosticId::PackageFeatureNotYet,
-            "leaf_unsupported_on_target_not_yet",
-            "stdio leaf unsupported (route consolum:hauri)",
-        ),
-    ] {
-        let diagnostic = Diagnostic::from_id_bridged_with_message(id, detail)
-            .with_args(vec![DiagnosticArg::new("issue", issue)])
-            .with_help("specific help");
-        let plain = render_plain(&diagnostic);
-        assert!(plain.contains(detail));
-        assert!(plain.contains("specific help"));
-        assert!(
-            render_plain_with_pack(&diagnostic, &pack)
-                .expect("plain")
-                .contains(detail)
-        );
-        let expanded = render_expanded(&diagnostic);
-        assert!(expanded.contains(detail));
-        assert!(expanded.contains("specific help"));
-        assert!(
-            render_expanded_with_pack(&diagnostic, &pack)
-                .expect("expanded")
-                .contains(detail)
-        );
-        let pretty = render_one_text(&diagnostic, &[], Some(&pack)).expect("pretty");
-        assert!(pretty.contains(detail), "{pretty}");
-    }
-}
-
-/// A span-bearing package refusal names a source site, so its own reason must
-/// render instead of leaving the E0470 block blank. The observed case is an
-/// invalid-MIR validation failure in an imported Norma module.
-#[test]
-fn plain_and_expanded_package_envelope_with_issue_and_span_render_the_reason() {
-    let diagnostic = Diagnostic::from_id_bridged_with_message(
-        radix_diagnostics::DiagnosticId::PackageBuildFailed,
-        "textus index range bounds are not numerus",
-    )
-    .with_phase(DiagnosticPhase::Mir)
-    .with_file("lib/norma/src/text.fab")
-    .with_span(Span { start: 1330, end: 1350 })
-    .with_source_line("        out ← out + s[i ‥ i + 1]")
-    .with_args(vec![DiagnosticArg::new(
-        "issue",
-        "mir_validation_textus_index_range_bounds_are_not_numerus",
-    )]);
-
-    let plain = render_plain(&diagnostic);
-    assert!(
-        plain.contains("error[E0470]: lib/norma/src/text.fab:1330: textus index range bounds are not numerus"),
-        "{plain}"
-    );
-
-    let expanded = render_expanded(&diagnostic);
-    assert!(
-        expanded.contains("message: textus index range bounds are not numerus"),
-        "{expanded}"
-    );
+    assert!(!rendered.contains(diagnostic.message.as_str()), "{rendered}");
 }
 
 #[test]
@@ -389,7 +298,7 @@ fn pack_render_keeps_rowless_and_issueless_package_envelope_unchanged() {
     let rowless = render_plain_with_pack(&rowless, &pack).expect("render");
     let issueless = render_plain_with_pack(&issueless, &pack).expect("render");
 
-    assert_eq!(rowless, "error[E0470]: foo: prose fallback");
+    assert_eq!(rowless, "error[E0470]: foo");
     assert_eq!(issueless, "error[E0470]: foo: prose fallback");
 }
 
@@ -402,7 +311,7 @@ fn plain_render_omits_the_empty_location_slot_of_a_file_less_diagnostic() {
 }
 
 #[test]
-fn plain_render_keeps_embedded_source_line_copyable_without_isolation() {
+fn plain_render_wraps_embedded_source_line_in_bidi_isolation() {
     let diagnostic = Diagnostic::error("expected identifier")
         .with_phase(DiagnosticPhase::Parse)
         .with_code("PARSE001")
@@ -412,7 +321,7 @@ fn plain_render_keeps_embedded_source_line_copyable_without_isolation() {
 
     assert_eq!(
         render_plain(&diagnostic),
-        "error[PARSE001]: arabic.fab:0\n  | إذا x { nota \"ok\" }"
+        "error[PARSE001]: arabic.fab:0\n  | \u{2068}إذا x { nota \"ok\" }\u{2069}"
     );
 }
 
@@ -434,7 +343,7 @@ fn text_render_escapes_bidi_controls_in_message_and_help() {
 }
 
 /// A hostile source line must not drive the terminal: OSC, C0, and DEL bytes
-/// render as their `U+XXXX` spellings without adding directional marks around the excerpt.
+/// render as their `U+XXXX` spellings, and bidi isolation still wraps the snippet.
 #[test]
 fn plain_render_escapes_osc_c0_and_del_bytes_in_source_line() {
     let line = "ok \u{1B}]0;pwned\u{7}x \u{1}mid\u{7F}";
@@ -458,28 +367,9 @@ fn plain_render_escapes_osc_c0_and_del_bytes_in_source_line() {
         "escaped form missing: {rendered:?}"
     );
     assert!(
-        !rendered.contains('\u{2068}') && !rendered.contains('\u{2069}'),
-        "plain output must not add bidi isolation: {rendered:?}"
+        rendered.contains('\u{2068}'),
+        "bidi isolation must still wrap the snippet: {rendered:?}"
     );
-}
-
-/// Renderer-added isolation is gone, but isolates genuinely present in the
-/// source are still escaped so a copy cannot smuggle directional controls.
-#[test]
-fn plain_and_expanded_renderers_escape_source_supplied_isolates() {
-    let diagnostic = Diagnostic::error("bad token")
-        .with_phase(DiagnosticPhase::Parse)
-        .with_file("bidi.fab")
-        .with_span(Span { start: 0, end: 1 })
-        .with_source_line("a \u{2068}b\u{2069}");
-
-    let plain = render_plain(&diagnostic);
-    let expanded = render_expanded(&diagnostic);
-
-    assert!(plain.contains("a U+2068bU+2069"), "{plain:?}");
-    assert!(expanded.contains("source: a U+2068bU+2069"), "{expanded:?}");
-    assert!(!plain.contains('\u{2068}') && !plain.contains('\u{2069}'), "{plain:?}");
-    assert!(!expanded.contains('\u{2068}') && !expanded.contains('\u{2069}'), "{expanded:?}");
 }
 
 #[test]
@@ -497,7 +387,7 @@ fn expanded_render_escapes_osc_c0_and_del_bytes_in_source_line() {
         "raw control byte survived: {rendered:?}"
     );
     assert!(
-        rendered.contains("source: ok U+001B]0;pwnedU+0007x U+0001midU+007F"),
+        rendered.contains("source: \u{2068}ok U+001B]0;pwnedU+0007x U+0001midU+007F\u{2069}"),
         "escaped, isolated source line missing: {rendered:?}"
     );
 }
@@ -579,7 +469,7 @@ fn expanded_batch_uses_blank_line_separators() {
 }
 
 #[test]
-fn expanded_render_keeps_source_line_copyable_without_isolation() {
+fn expanded_render_wraps_source_line_in_bidi_isolation() {
     let diagnostic = Diagnostic::error("expected identifier")
         .with_phase(DiagnosticPhase::Parse)
         .with_code("PARSE001")
@@ -589,7 +479,7 @@ fn expanded_render_keeps_source_line_copyable_without_isolation() {
 
     assert_eq!(
         render_expanded(&diagnostic),
-        "error[PARSE001] parse arabic.fab\nphase: parse\nfile: arabic.fab\nspan: 0..9\nsource: إذا x { nota \"ok\" }"
+        "error[PARSE001] parse arabic.fab\nphase: parse\nfile: arabic.fab\nspan: 0..9\nsource: \u{2068}إذا x { nota \"ok\" }\u{2069}"
     );
 }
 
@@ -605,7 +495,7 @@ fn plain_render_with_pack_uses_explicit_pack_template_text() {
 
     assert_eq!(
         render_plain_with_pack(&diagnostic, &pack).expect("pack plain render"),
-        "error[E0326]: token.fab:0: MSG:salve:KW_FUNCTIO\n  | functio\n  = help: HELP:TY_TEXTUS"
+        "error[E0326]: token.fab:0: MSG:salve:KW_FUNCTIO\n  | \u{2068}functio\u{2069}\n  = help: HELP:TY_TEXTUS"
     );
 }
 
@@ -1194,7 +1084,7 @@ fn expanded_render_shows_sanitized_fixes_while_compact_plain_omits_them() {
 
     let expanded = render_expanded(&diag);
     assert!(
-        expanded.contains("fix (machine-applicable): 3..6 => `batchU+202EU+001B`"),
+        expanded.contains("fix (machine-applicable): 3..6 => `\u{2068}batchU+202EU+001B\u{2069}`"),
         "expanded output must include sanitized fix preview and skip empty fixes: {expanded}"
     );
     assert_eq!(
@@ -1353,44 +1243,4 @@ exemplars = ["example"]
         "{plain}"
     );
     assert!(plain.contains("add a type annotation"), "{plain}");
-}
-
-#[test]
-fn device_unsupported_detail_renders_in_reader_packs() {
-    let reason = "kernel `k11` cannot launch through KIR: i64 add";
-    let diagnostic =
-        Diagnostic::from_id_bridged_with_message(radix_diagnostics::DiagnosticId::PackageBuildFailed, reason)
-            .with_arg("issue", "E_DEVICE_UNSUPPORTED")
-            .with_arg("code", "E_DEVICE_UNSUPPORTED")
-            .with_arg("detail", reason);
-    assert_eq!(diagnostic.effective_code(), Some("E0478"));
-    for locale in ["en", "la"] {
-        let pack = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(locale)).expect("reader pack");
-        let rendered = render_plain_with_pack(&diagnostic, &pack).expect("render refusal");
-        assert!(rendered.contains(reason), "{locale}: {rendered}");
-        assert!(!rendered.contains("missing placeholder"), "{locale}: {rendered}");
-    }
-}
-
-#[test]
-fn snippet_isolation_depends_on_output_destination() {
-    let diagnostic = Diagnostic::error("bad token")
-        .with_file("bidi.fab")
-        .with_source_line("אב \u{1B}[31m \u{1} \u{2068}x\u{2069}");
-    for interactive in [false, true] {
-        let plain = super::render_plain_text(&diagnostic, None, interactive).unwrap();
-        let expanded = super::render_expanded_text(&diagnostic, None, interactive).unwrap();
-        let batch = super::render_expanded_diagnostics_text(std::slice::from_ref(&diagnostic), interactive);
-        assert_eq!(batch, expanded);
-        let snippet = "אב U+001B[31m U+0001 U+2068xU+2069";
-        let expected = if interactive {
-            format!("\u{2068}{snippet}\u{2069}")
-        } else {
-            snippet.to_owned()
-        };
-        assert!(plain.contains(&format!("\n  | {expected}")), "{plain:?}");
-        assert!(expanded.contains(&format!("\nsource: {expected}")), "{expanded:?}");
-        assert_eq!(plain.matches('\u{2068}').count(), usize::from(interactive));
-        assert_eq!(expanded.matches('\u{2069}').count(), usize::from(interactive));
-    }
 }

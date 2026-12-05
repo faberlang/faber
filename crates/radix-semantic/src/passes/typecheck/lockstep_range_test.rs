@@ -31,11 +31,6 @@ fn range(
         start: Box::new(integer(0)),
         end: Box::new(end),
         step: step.map(|n| Box::new(integer(n))),
-        step_fact: if step.is_some() {
-            radix_hir::HirRangeStepFact::Unknown
-        } else {
-            radix_hir::HirRangeStepFact::Absent
-        },
         implied_start,
         kind,
     })
@@ -51,7 +46,9 @@ fn range_lockstep_length_evidence_and_binder_types() {
         (
             range(integer(-3), true, HirRangeKind::Exclusive, None),
             range(integer(-3), false, HirRangeKind::Exclusive, None),
-            Some(DiagnosticId::ForLoopLockstepLengthMismatch),
+            // An empty implied range walks no member, so the explicit three-member
+            // axis never pairs: unequal lengths are admitted as a no-op.
+            None,
         ),
         (
             range(integer(3), true, HirRangeKind::Exclusive, None),
@@ -106,7 +103,6 @@ fn range_lockstep_length_evidence_and_binder_types() {
             &[(DefId(2), Symbol(0)), (DefId(3), Symbol(1))],
             false,
             0,
-            false,
             None,
             None,
             &mut body,
@@ -146,7 +142,6 @@ fn mixed_range_and_list_keeps_length_diagnostic() {
         &[(DefId(2), Symbol(0)), (DefId(3), Symbol(1))],
         false,
         0,
-        false,
         None,
         None,
         &mut body,
@@ -196,7 +191,6 @@ fn range_lockstep_length_large_step_and_descending_neighbor() {
             start: Box::new(start),
             end: Box::new(end),
             step: Some(Box::new(max())),
-            step_fact: radix_hir::HirRangeStepFact::Unknown,
             implied_start: false,
             kind: HirRangeKind::Exclusive,
         })
@@ -238,7 +232,6 @@ fn invalid_range_lockstep_sources_are_checked_without_spurious_length_errors() {
         &[(DefId(2), Symbol(0)), (DefId(3), Symbol(1))],
         false,
         0,
-        false,
         None,
         None,
         &mut body,
@@ -298,7 +291,6 @@ fn empty_range_lockstep_binder_arithmetic_interns_wide_type() {
             &[(DefId(2), Symbol(0)), (DefId(3), Symbol(1))],
             false,
             0,
-            false,
             None,
             None,
             &mut body,

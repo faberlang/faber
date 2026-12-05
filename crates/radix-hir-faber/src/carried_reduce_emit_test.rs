@@ -253,7 +253,6 @@ fn name_hole_only_binders_are_omitted_and_implied_range_and_ref_preserve_forms()
             start: Box::new(int_expr(31, 0)),
             end: Box::new(int_expr(32, 4)),
             step: Some(Box::new(int_expr(33, 2))),
-            step_fact: radix_hir::HirRangeStepFact::Unknown,
             kind: HirRangeKind::Exclusive,
             implied_start: true,
         },

@@ -190,8 +190,7 @@ impl TypeChecker<'_> {
             let Some(contract) = contract else {
                 return false;
             };
-            self.contracts
-                .implemented_contracts
+            self.implemented_contracts
                 .get(&def)
                 .is_some_and(|declared| {
                     declared.iter().any(|declared| {
@@ -363,7 +362,7 @@ impl TypeChecker<'_> {
     /// an empty table, and makes glyph rewriting a no-op rather than guessing a symbol.
     fn ordering_method_symbol(&self) -> Option<Symbol> {
         let contract = self.types.ordering_contract?;
-        let methods = self.contracts.interfaces.get(&contract)?;
+        let methods = self.interfaces.get(&contract)?;
         methods.keys().copied().next()
     }
 

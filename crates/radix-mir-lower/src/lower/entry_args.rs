@@ -153,7 +153,7 @@ impl FunctionBuilder<'_> {
         self.runtime_call_to_place(
             Some(MirPlace::local(binding.local)),
             MirIntrinsic::Provider(MirProvider {
-                kind: MirProviderKind::Kernel(radix_mir::KernelModule::Process),
+                kind: MirProviderKind::Kernel(radix_mir::KernelModule::Processus),
                 module: vec![module],
                 name,
             }),

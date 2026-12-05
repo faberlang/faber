@@ -817,7 +817,10 @@ fn ex_without_mutability_marker_rejected() {
 fn itera_pro_mode_rejected() {
     assert_parse_error_matches_la(
         r"itera pro 0‥3 fixum i { nota i }",
-        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ForLoopMode),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::ForLoopMode,
+            &[("expected", "'ex', 'de', or 'ab'")],
+        ),
     );
 }
 
@@ -3256,16 +3259,9 @@ fn parses_mone_diagnostic() {
 
 #[test]
 fn read_line_and_whole_input_remain_distinct() {
-    for (source, is_line) in [
-        ("lineam", true),
-        ("lege", false),
-        ("lege lineam", true),
-        ("lege\nlineam", true),
-        ("lege\n # comment\n lineam", true),
-    ] {
+    for (source, is_line) in [("lineam", true), ("lege", false)] {
         let result = parse_ok_la(source);
         let program = result.program.as_ref().expect("program");
-        assert_eq!(program.statements.len(), 1, "{source}");
         let StmtKind::Expr(stmt) = &program.statements[0].kind else {
             panic!("expected expression statement for {source}");
         };
@@ -3274,91 +3270,6 @@ fn read_line_and_whole_input_remain_distinct() {
         };
         assert_eq!(read.is_line, is_line, "{source}");
     }
-}
-
-#[test]
-fn read_initializers_consume_the_optional_line_keyword() {
-    for separator in [" ", "\n", "\n # comment\n ", " # inline comment\n "] {
-        let source = format!("sit _ a ← lege{separator}lineam\nsit _ b ← lege{separator}lineam");
-        let result = parse_ok_la(&source);
-        let program = result.program.as_ref().expect("program");
-        assert_eq!(program.statements.len(), 2, "{source}");
-        for stmt in &program.statements {
-            let StmtKind::Var(var) = &stmt.kind else {
-                panic!("expected initializer: {source}");
-            };
-            let Some(ExprKind::Read(read)) = var.init.as_ref().map(|expr| &expr.kind) else {
-                panic!("expected read: {source}");
-            };
-            assert!(read.is_line, "{source}");
-            assert_eq!(
-                read.line_leading_trivia
-                    .iter()
-                    .filter(|t| matches!(t, radix_syntax::Trivia::CommentLine(_)))
-                    .count(),
-                usize::from(separator.contains('#')),
-                "{source}"
-            );
-        }
-    }
-}
-
-#[test]
-fn read_suffix_preserves_inline_and_leading_comments_in_order() {
-    let result = parse_ok_la("sit _ a ← lege # inline\n # leading\n lineam");
-    let program = result.program.as_ref().expect("program");
-    assert_eq!(program.statements.len(), 1);
-    let StmtKind::Var(var) = &program.statements[0].kind else {
-        panic!("expected variable");
-    };
-    let Some(ExprKind::Read(read)) = var.init.as_ref().map(|expr| &expr.kind) else {
-        panic!("expected read");
-    };
-    assert!(read.is_line);
-    let comments: Vec<_> = read
-        .line_leading_trivia
-        .iter()
-        .filter_map(|trivia| match trivia {
-            radix_syntax::Trivia::CommentLine(comment) => {
-                Some(result.interner.resolve(comment.text))
-            }
-            _ => None,
-        })
-        .collect();
-    assert_eq!(comments, [" inline", " leading"]);
-}
-
-#[test]
-fn bare_read_keeps_inline_comment_on_statement() {
-    let result = parse_ok_la("sit _ a ← lege # end\nsit _ b ← 1");
-    let program = result.program.as_ref().expect("program");
-    assert_eq!(program.statements.len(), 2);
-    let StmtKind::Var(var) = &program.statements[0].kind else {
-        panic!("expected variable");
-    };
-    assert!(
-        matches!(var.init.as_ref().map(|expr| &expr.kind), Some(ExprKind::Read(read)) if !read.is_line && read.line_leading_trivia.is_empty())
-    );
-    assert!(program.statements[0].trailing_comment.is_some());
-}
-
-#[test]
-fn bare_read_leaves_following_comment_for_next_statement() {
-    let result = parse_ok_la("sit _ a ← lege\n# next statement\nsit _ b ← lineam");
-    let program = result.program.as_ref().expect("program");
-    assert_eq!(program.statements.len(), 2);
-    let StmtKind::Var(var) = &program.statements[0].kind else {
-        panic!("expected variable")
-    };
-    assert!(
-        matches!(var.init.as_ref().map(|expr| &expr.kind), Some(ExprKind::Read(read)) if !read.is_line && read.line_leading_trivia.is_empty())
-    );
-    assert!(
-        program.statements[1]
-            .leading_trivia
-            .iter()
-            .any(|t| matches!(t, radix_syntax::Trivia::CommentLine(_)))
-    );
 }
 
 #[test]
@@ -3582,7 +3493,7 @@ itera ab items sit item ergo redde item
 }
 
 #[test]
-fn rejects_statement_payload_after_therefore_joint() {
+fn rejects_therefore_glyph_as_statement_body_joint() {
     let result = parse_program_la(
         r#"
 si verum ∴ nota "yes"
@@ -3592,9 +3503,8 @@ si verum ∴ nota "yes"
         result
             .errors
             .iter()
-            .any(|err| err.diagnostic_id
-                == Some(radix_diagnostics::DiagnosticId::ExpectedExpression)),
-        "expected expression payload error, got {:?}",
+            .any(|err| err.kind == ParseErrorKind::ThereforeWrongContext),
+        "expected ThereforeWrongContext, got {:?}",
         result.errors
     );
 }

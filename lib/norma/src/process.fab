@@ -104,20 +104,8 @@ fn detach(list<string> args) → int ⇥ fault.IoFault {
 }
 
 # Execute an argv vector directly and capture status, stdout, and stderr.
-#
-# No shell is involved: `args[0]` is the executable and the remaining
-# elements are passed as literal argv entries. Stdin is closed.
-#
-# Returns the `processus:captura` record with three fields:
-# - `status` (int): the child's exit code, or -1 when it had no numeric code
-# - `stdout` (string): the child's standard output
-# - `stderr` (string): the child's standard error
-#
-# Read a field with `value.get`: `value.get(result, "status") ↦ int`. A
-# non-zero `status` is data, not a fault; only a failure to run the child
-# raises `fault.IoFault`. Both streams are buffered without a size bound and
-# decoded as UTF-8 with each invalid sequence replaced by U+FFFD, so binary
-# output must be encoded in the child (for example as base64) to survive.
+# No shell is involved; args[0] is the executable and the remaining elements
+# are passed as literal argv entries.
 @ public
 fn capture(list<string> args) → value ⇥ fault.IoFault {
     return call 'processus:captura' (args) ↦ value

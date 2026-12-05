@@ -240,19 +240,6 @@ fn tensor_to_bytes_is_accepted_for_every_element_and_order_and_is_infallible() {
 }
 
 #[test]
-fn tensor_to_bounded_bytes_checks_recovery_and_hint() {
-    for element in ["cf32", "cf64"] {
-        assert_accepts_la(&format!(
-            "functio w(tensor<{element}, [1]> t, lista<b8, [4]> fallback) → lista<b8, [4]> {{ redde t ↦ lista<b8, [4]> via le ⊥ fallback }}"
-        ));
-    }
-    error_with_id(
-        "functio w(tensor<cf32, [1]> t, lista<b8, [4]> fallback) → lista<b8, [4]> { redde t ↦ lista<b8, [4]> ⊥ fallback }",
-        DiagnosticId::ComplexEndianHintRequired,
-    );
-}
-
-#[test]
 fn tensor_to_bytes_takes_an_optional_byte_order_clause_on_one_byte_elements() {
     for element in ["u8", "i8"] {
         for hint in ["le", "be"] {

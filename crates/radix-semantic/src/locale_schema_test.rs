@@ -987,31 +987,3 @@ exemplars = ["example"]
         .collect();
     assert_eq!(duplicates, ["twice"]);
 }
-
-#[test]
-fn three_shape_wrong_context_diagnostic_has_localized_rows() {
-    use radix_parser::ParseErrorKind;
-    let kind = ParseErrorKind::ThereforeWrongContext;
-    assert_eq!(
-        crate::catalog_syntax::parse_spec(kind.clone()).code,
-        "PARSE026"
-    );
-    assert_eq!(
-        crate::catalog_syntax::parse_message(kind.clone(), &[]).as_deref(),
-        Some("∴ is not allowed in this position")
-    );
-    assert_eq!(
-        crate::catalog_syntax::parse_help(kind, &[]).as_deref(),
-        Some("use '∴' only at a compact expression body joint")
-    );
-    for locale in super::installed_locale_registry().all_ids() {
-        let pack = LocalePack::from_toml_path(super::workspace_locale_pack_path(locale)).unwrap();
-        let row = &pack.diagnostics["E0374"];
-        assert!(row.message.contains('∴'), "{locale}");
-        assert!(
-            row.help.as_ref().is_some_and(|help| help.contains('∴')),
-            "{locale}"
-        );
-        assert!(!row.message.contains("{clausura}"), "{locale}");
-    }
-}

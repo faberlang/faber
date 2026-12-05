@@ -120,13 +120,8 @@ pub fn attention_operands(
     else {
         return Err(fused());
     };
-    let returns_output = match &block.terminator.kind {
-        MirTerminatorKind::Return(None) => true,
-        MirTerminatorKind::Return(Some(MirOperand::Place(place))) => place == destination,
-        _ => false,
-    };
     if call.intrinsic != MirIntrinsic::Collection(MirCollectionOp::TensorBatchedAttention)
-        || !returns_output
+        || !matches!(block.terminator.kind, MirTerminatorKind::Return(None))
     {
         return Err(fused());
     }

@@ -906,11 +906,10 @@ pub(super) fn check_intrinsic_method_call(
     expected: Option<TypeId>,
     span: radix_lexer::Span,
 ) -> Option<TypeId> {
-    // Normalize both outside and inside the access marker: a borrowed
-    // applied alias can otherwise miss its carrier's intrinsic family.
+    // Applied aliases dispatch on their substituted builtin carrier rather
+    // than acquiring a separate compiler-owned method surface.
     let receiver_resolved = checker.value_carrier_type(receiver_ty);
     let (_, payload_ty) = checker.types.peel_access_marker(receiver_resolved);
-    let payload_ty = checker.value_carrier_type(payload_ty);
     let method_name = checker.interner.map_or_else(
         || "method".to_owned(),
         |interner| interner.resolve(*name).to_owned(),
@@ -1066,7 +1065,7 @@ pub(super) fn check_intrinsic_method_call(
         ctx.expected_ty = expected;
         let params = resolve_param_types(checker, entry, &ctx);
         let ret = resolve_return_type(checker, entry, &ctx, span);
-        check_tensor_method_args(checker, entry, &params, args, ret, receiver_ty, span);
+        check_tensor_method_args(checker, entry, &params, args, ret, span);
         return Some(check_tensor_shift(
             checker,
             receiver,
@@ -1076,7 +1075,6 @@ pub(super) fn check_intrinsic_method_call(
         ));
     }
     if checker
-        .tensor_policy
         .tensor_edge_policies
         .shifted_expressions
         .contains(&receiver.id)
@@ -1101,24 +1099,6 @@ pub(super) fn check_intrinsic_method_call(
             radix_diagnostics::DiagnosticId::ExtendRequiresPlainList,
             span,
         );
-        checker.typecheck_call_arg_exprs(args);
-        return Some(checker.error_type);
-    }
-
-    // Linear `lista<textus>` join: the receiver must be a plain list whose element
-    // is unbounded `textus`. A recipe row carries the receiver family and the text
-    // separator parameter, but not the element type, so the gate lives here and
-    // applies to the method spelling only (there is no infix twin).
-    if matches!(
-        entry.mir_kind,
-        IntrinsicMirKind::Collection(radix_types::MirCollectionOp::Join)
-    ) && !(plain_list_receiver
-        && ctx
-            .components
-            .inner()
-            .is_some_and(|inner| checker.is_text(inner)))
-    {
-        checker.invalid_operand_types(radix_diagnostics::DiagnosticId::TypeMismatch, span);
         checker.typecheck_call_arg_exprs(args);
         return Some(checker.error_type);
     }
@@ -1203,8 +1183,7 @@ pub(super) fn check_intrinsic_method_call(
         ));
     }
 
-    // Bisect, both sorting methods, and the two selection methods share the same
-    // ordering contract.
+    // Bisect and both sorting methods share the same ordering contract.
     if list_method_requires_ordering(
         entry.receiver,
         IntrinsicId::from_canonical_key(entry.faber_name),
@@ -1360,8 +1339,6 @@ impl CollectionCallback {
             | R::OptionValue
             | R::ArrayInner
             | R::ArrayKey
-            | R::ArrayInt
-            | R::TopKPair
             | R::ArrayValue
             | R::SetInner
             | R::SameAsReceiver
@@ -1430,24 +1407,8 @@ fn check_collection_callback(
             }
         }
         CollectionCallback::Reduce(carrier) => {
-            // A written accumulator type is a concrete return store, not a generic
-            // witness. Keep it concrete so arithmetic gets its checked store node.
-            // Otherwise the seed and accumulator positions share an inference hole.
-            let acc = args
-                .first()
-                .and_then(|arg| match &arg.expr.kind {
-                    HirExpressionKind::Closure(params, ..) => params.first().map(|param| param.ty),
-                    _ => None,
-                })
-                .map(|ty| checker.resolve_inferred_type(ty))
-                .filter(|ty| {
-                    checker.is_declared_slot(*ty)
-                        && !matches!(
-                            checker.types.get(checker.peel_nominal_aliases(*ty)),
-                            Type::Param(_)
-                        )
-                })
-                .unwrap_or_else(|| checker.fresh_infer());
+            // The seed and both accumulator positions share one inference hole.
+            let acc = checker.fresh_infer();
             let reducer_ty = checker
                 .types
                 .function(simple_callback_sig(vec![acc, inner], acc));
@@ -1539,13 +1500,7 @@ fn list_method_requires_ordering(receiver: IntrinsicReceiver, method: Option<Int
     matches!(receiver, IntrinsicReceiver::List)
         && matches!(
             method,
-            Some(
-                IntrinsicId::Bisect
-                    | IntrinsicId::Sort
-                    | IntrinsicId::Sorted
-                    | IntrinsicId::Argsort
-                    | IntrinsicId::TopK
-            )
+            Some(IntrinsicId::Bisect | IntrinsicId::Sort | IntrinsicId::Sorted)
         )
 }
 
@@ -2033,13 +1988,13 @@ fn check_registered_intrinsic(
             && let Some(param) = type_params.first_mut()
             && let Some(interner) = checker.interner
         {
-            param.domain = Some(radix_types::PolicyDomain::listed(
-                entry
+            param.domain = Some(radix_types::PolicyDomain {
+                members: entry
                     .valid_via_words
                     .iter()
                     .filter_map(|word| interner.lookup(word))
                     .collect(),
-            ));
+            });
         }
         let sig = FuncSig {
             type_params,
@@ -2060,8 +2015,7 @@ fn check_registered_intrinsic(
             | radix_intrinsics::IntrinsicReceiver::Sparse
             | radix_intrinsics::IntrinsicReceiver::Matrix
     ) {
-        let value_ty =
-            check_tensor_method_args(checker, entry, &params, args, ret, receiver_ty, span);
+        let value_ty = check_tensor_method_args(checker, entry, &params, args, ret, span);
         if entry.failable {
             if IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Slice) {
                 // Proven windows need no sink. Even literal invalid windows must
@@ -2173,43 +2127,7 @@ fn check_registered_intrinsic(
         // or slice can omit a sink, but an explicitly written local handler must
         // still receive its error type: stronger compiler proofs must not make
         // existing recovery syntax ill-typed.
-        // The insert value is the last checked argument. Preserve the source carrier
-        // for open-data stores, including optional destinations, so MIR can box or
-        // refuse the actual representation. Literals retain contextual typing.
-        let errors_before = checker.errors.len();
         let value_ty = checker.check_known_method_args(args, params, ret, span);
-        if entry.receiver == IntrinsicReceiver::List
-            && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Insere)
-            && args.len() == 2
-            && checker.errors.len() == errors_before
-            && ctx.components.inner().is_some_and(|ty| {
-                let ty = checker.resolve_inferred_type(ty);
-                let payload = checker.types.nullable_inner(ty).unwrap_or(ty);
-                matches!(
-                    checker.types.get(payload),
-                    Type::Primitive(Primitive::Value)
-                )
-            })
-            && matches!(
-                args[1].expr.kind,
-                HirExpressionKind::Path(_)
-                    | HirExpressionKind::Call(..)
-                    | HirExpressionKind::MethodCall(..)
-                    | HirExpressionKind::Field(..)
-                    | HirExpressionKind::Index(..)
-            )
-            && checker.expr_handoff.last_synthesized_expr == Some(args[1].expr.id)
-            && let Some(source) = checker.expr_handoff.last_synthesized_type
-        {
-            let source = checker.resolve_inferred_type(source);
-            if ctx.components.inner().is_some_and(|target| {
-                checker
-                    .types
-                    .is_assignable(source, checker.resolve_inferred_type(target))
-            }) {
-                args[1].expr.ty = Some(source);
-            }
-        }
         let access_proven = checker.list_text_access_proven(entry, receiver, args);
         if !access_proven || checker.has_local_error_sink() {
             if access_proven {
@@ -3107,9 +3025,8 @@ fn resolve_return_type(
             let Some(inner) = ctx.components.inner() else {
                 return checker.error_type;
             };
-            // A tensor sum over complex cells is still a numeric sum: the dense
-            // bridge sums its component pair and re-rounds to the declared
-            // component format. A flat list keeps numeric-only elements.
+            // A tensor sum over complex cells has no dense bridge route, so the
+            // target declines it by name after typing; it is still a numeric sum.
             let complex_tensor_sum = matches!(entry.return_kind, IntrinsicReturnKind::NumericSum)
                 && matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Tensor)
                 && checker.complex_component_of(inner).is_some();
@@ -3199,19 +3116,6 @@ fn resolve_return_type(
                 return checker.error_type;
             };
             checker.types.array(inner)
-        }
-        IntrinsicReturnKind::ArrayInt => {
-            let number = checker.number_type();
-            checker.types.array(number)
-        }
-        IntrinsicReturnKind::TopKPair => {
-            let Some(inner) = ctx.components.inner() else {
-                return checker.error_type;
-            };
-            let values = checker.types.array(inner);
-            let number = checker.number_type();
-            let indices = checker.types.array(number);
-            checker.types.intern(Type::Tuple(vec![values, indices]))
         }
         IntrinsicReturnKind::ArrayKey => {
             let Some(key) = ctx.components.key() else {
@@ -3389,8 +3293,7 @@ impl TypeChecker<'_> {
         if recv_count == target_count {
             return Some(CountProof::Static);
         }
-        self.flow
-            .range_flow
+        self.range_flow
             .proves_equal_counts(recv_count, target_count)
             .then_some(CountProof::Fact)
     }
@@ -3881,7 +3784,6 @@ fn check_tensor_method_args(
     params: &[ParamType],
     args: &mut [HirCallArg],
     ret: TypeId,
-    receiver_ty: TypeId,
     span: radix_lexer::Span,
 ) -> TypeId {
     let required = params.iter().filter(|param| !param.optional).count();
@@ -3895,9 +3797,6 @@ fn check_tensor_method_args(
     // as a whole. Its peer operands are checked against intrinsic parameter
     // types, so inheriting that boundary would reject a fresh TensorPeer shape
     // hole before the intrinsic can relate it to the receiver.
-    let weighted_cross_entropy = entry.faber_name
-        == radix_intrinsics::IntrinsicId::CrossEntropy.canonical_key()
-        && args.len() == 2;
     checker.with_cleared_shape_boundary(|tc| {
         for (arg_index, ((arg, kind), param)) in args
             .iter_mut()
@@ -3952,16 +3851,8 @@ fn check_tensor_method_args(
                 // numeric peer unifies against the dense row exactly as before.
                 let arg_ty = tc.check_expr(&mut arg.expr);
                 if tensor_integer_class_ids(tc, arg_ty) {
-                    check_integer_cross_entropy_batch(tc, receiver_ty, arg_ty, span, arg.span);
                     tc.invalid_operand_types(
                         radix_diagnostics::DiagnosticId::TensorCrossEntropyIntegerLoweringNotYet,
-                        arg.span,
-                    );
-                } else if weighted_cross_entropy {
-                    // Dense cross-entropy has no mask operand. In particular it
-                    // must never reach the dense MIR operation with three args.
-                    tc.invalid_operand_types(
-                        radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
                         arg.span,
                     );
                 } else {
@@ -3972,9 +3863,6 @@ fn check_tensor_method_args(
                         radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
                     );
                 }
-            } else if weighted_cross_entropy && arg_index == 1 {
-                let weights_ty = tc.check_expr(&mut arg.expr);
-                check_integer_cross_entropy_weights(tc, receiver_ty, weights_ty, arg.span);
             } else {
                 let site = argument_site(arg.name);
                 let arg_ty = tc.check_store_expr(&mut arg.expr, param.ty, site);
@@ -3992,132 +3880,14 @@ fn check_tensor_method_args(
     ret
 }
 
-/// Normalize tensor aliases inside and outside borrowed access markers.
-fn cross_entropy_carrier(checker: &mut TypeChecker<'_>, ty: TypeId) -> TypeId {
-    let resolved = checker.value_carrier_type(ty);
-    let (_, payload) = checker.types.peel_access_marker(resolved);
-    checker.value_carrier_type(payload)
-}
-
-/// Validate the rank, element type and batch extent of the optional row weights.
-fn check_integer_cross_entropy_weights(
-    checker: &mut TypeChecker<'_>,
-    receiver_ty: TypeId,
-    weights_ty: TypeId,
-    span: radix_lexer::Span,
-) {
-    let receiver_ty = cross_entropy_carrier(checker, receiver_ty);
-    let Type::Tensor(element, receiver_shape) = checker.types.get(receiver_ty).clone() else {
-        return;
-    };
-    let weights_ty = cross_entropy_carrier(checker, weights_ty);
-    let Type::Tensor(weight_element, weight_shape) = checker.types.get(weights_ty).clone() else {
-        checker.invalid_operand_types(
-            radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
-            span,
-        );
-        return;
-    };
-    // A tensor is passed as a buffer, not elementwise through a store; do
-    // not accept a scalar widening that the fused kernel would never perform.
-    checker.unify_invariant_issue(
-        weight_element,
-        element,
-        span,
-        radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
-    );
-    let receiver_shape = checker.resolve_index(receiver_shape);
-    let weight_shape = checker.resolve_index(weight_shape);
-    let receiver_dims = checker.types.get_index(receiver_shape).clone();
-    let weight_dims = checker.types.get_index(weight_shape).clone();
-    match (receiver_dims, weight_dims) {
-        (IndexExpr::Tuple(receiver_dims), IndexExpr::Tuple(weight_dims)) => {
-            if let ([batch, _], [weight_batch]) = (receiver_dims.as_slice(), weight_dims.as_slice())
-            {
-                if super::tensor_index::unify_tensor_shape_indices(
-                    checker,
-                    *batch,
-                    *weight_batch,
-                    span,
-                )
-                .is_err()
-                {
-                    return;
-                }
-            } else {
-                checker.invalid_operand_types(
-                    radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
-                    span,
-                );
-            }
-        }
-        (_, IndexExpr::Tuple(weight_dims)) if weight_dims.len() != 1 => {
-            checker.invalid_operand_types(
-                radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
-                span,
-            );
-        }
-        _ => {}
-    }
-}
-
-/// Check the statically known batch relation even while integer lowering is
-/// refused. An unresolved whole shape remains a later lowering obligation.
-fn check_integer_cross_entropy_batch(
-    checker: &mut TypeChecker<'_>,
-    receiver_ty: TypeId,
-    ids_ty: TypeId,
-    receiver_span: radix_lexer::Span,
-    ids_span: radix_lexer::Span,
-) {
-    let receiver_ty = cross_entropy_carrier(checker, receiver_ty);
-    let Type::Tensor(element, receiver_shape) = checker.types.get(receiver_ty).clone() else {
-        return;
-    };
-    let element = checker.resolve_inferred_type(element);
-    if !matches!(checker.types.get(element), Type::Error | Type::Infer(_))
-        && !checker.is_tensor_float_element(element)
-    {
-        checker.invalid_operand_types(
-            radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
-            receiver_span,
-        );
-    }
-    let receiver_shape = checker.resolve_index(receiver_shape);
-    let IndexExpr::Tuple(receiver_dims) = checker.types.get_index(receiver_shape).clone() else {
-        return;
-    };
-    let [batch, _] = receiver_dims.as_slice() else {
-        checker.invalid_operand_types(
-            radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
-            receiver_span,
-        );
-        return;
-    };
-    let ids_ty = cross_entropy_carrier(checker, ids_ty);
-    let Type::Tensor(_, ids_shape) = checker.types.get(ids_ty).clone() else {
-        return;
-    };
-    let ids_shape = checker.resolve_index(ids_shape);
-    let IndexExpr::Tuple(ids_dims) = checker.types.get_index(ids_shape).clone() else {
-        return;
-    };
-    if let [id_batch] = ids_dims.as_slice() {
-        if super::tensor_index::unify_tensor_shape_indices(checker, *batch, *id_batch, ids_span)
-            .is_err()
-        {
-            return;
-        }
-    }
-}
-
 /// Whether a type is the ruled integer-target cross-entropy class-ID operand:
 /// a rank-one tensor of `i32` or `u32` elements.
 ///
-/// Extent relation to the receiver batch dimension and optional weight
-/// validation are checked separately.
+/// Only the element and rank are recognized here; extent relation to the
+/// receiver batch dimension and the optional weight operand are validated by
+/// the fused lowering's checking once it lands.
 fn tensor_integer_class_ids(checker: &mut TypeChecker<'_>, ty: TypeId) -> bool {
-    let resolved = cross_entropy_carrier(checker, ty);
+    let resolved = checker.resolve_inferred_type(ty);
     match checker.types.get(resolved).clone() {
         Type::Tensor(element, shape) => {
             let element = checker.resolve_inferred_type(element);
@@ -4159,7 +3929,6 @@ fn check_tensor_shift(
     };
     let element = checker.resolve_inferred_type(element);
     if checker
-        .tensor_policy
         .tensor_edge_policies
         .shifted_expressions
         .contains(&receiver.id)
@@ -4204,12 +3973,10 @@ fn check_tensor_shift(
     let result = checker.types.tensor_with_shape(optional_element, shape);
     if let (Some(call), Some(offsets)) = (checker.shape_site.call, args.first()) {
         checker
-            .tensor_policy
             .tensor_edge_policies
             .shifted_expressions
             .insert(call);
         checker
-            .tensor_policy
             .tensor_edge_policies
             .shifted_view_expressions
             .insert(
@@ -4251,7 +4018,6 @@ fn check_tensor_limes(
         return checker.error_type;
     }
     if !checker
-        .tensor_policy
         .tensor_edge_policies
         .shifted_expressions
         .contains(&receiver.id)
@@ -4263,7 +4029,6 @@ fn check_tensor_limes(
         return checker.error_type;
     }
     let Some(shift_context) = checker
-        .tensor_policy
         .tensor_edge_policies
         .shifted_view_expressions
         .get(&receiver.id)
@@ -4349,13 +4114,8 @@ fn check_tensor_limes(
         }
     };
     if let Some(call) = checker.shape_site.call {
+        checker.tensor_edge_policies.calls.insert(call, policy);
         checker
-            .tensor_policy
-            .tensor_edge_policies
-            .calls
-            .insert(call, policy);
-        checker
-            .tensor_policy
             .tensor_edge_policies
             .limes_contexts
             .insert(call, shift_context);
@@ -4436,33 +4196,21 @@ pub(super) fn check_custom_tensor_edge_policy(
         nominal = *inner;
     }
     let def = checker.struct_def_from_type(nominal)?;
-    if checker.nominals.instance_field_counts.get(&def).copied()? != 0 {
+    if checker.instance_field_counts.get(&def).copied()? != 0 {
         return None;
     }
     let remap_name = checker.interner?.lookup("remap")?;
     let transform_name = checker.interner?.lookup("transform");
-    let remap_def = *checker.callables.method_defs.get(&(def, remap_name))?;
-    let remap_sig = checker
-        .nominals
-        .structs
-        .get(&def)?
-        .methods
-        .get(&remap_name)?
-        .clone();
+    let remap_def = *checker.method_defs.get(&(def, remap_name))?;
+    let remap_sig = checker.structs.get(&def)?.methods.get(&remap_name)?.clone();
     let remap_sig = instantiate_edge_policy_method(checker, nominal, def, &remap_sig)?;
     let coordinate =
         validate_edge_policy_callback_signature(checker, &remap_sig, element, rank, false)?;
 
     let transform = if let Some(name) = transform_name
-        && let Some(def_id) = checker.callables.method_defs.get(&(def, name)).copied()
+        && let Some(def_id) = checker.method_defs.get(&(def, name)).copied()
     {
-        let sig = checker
-            .nominals
-            .structs
-            .get(&def)?
-            .methods
-            .get(&name)?
-            .clone();
+        let sig = checker.structs.get(&def)?.methods.get(&name)?.clone();
         let sig = instantiate_edge_policy_method(checker, nominal, def, &sig)?;
         validate_edge_policy_callback_signature(checker, &sig, element, rank, true)
             .filter(|transform_coord| checker.types.equals(*transform_coord, coordinate))?;
@@ -4492,7 +4240,6 @@ fn instantiate_edge_policy_method(
         return None;
     }
     let names = checker
-        .nominals
         .type_params_by_def
         .get(&def)
         .cloned()
@@ -4830,10 +4577,6 @@ pub(super) fn check_intrinsic_lifecycle(
 #[cfg(test)]
 #[path = "intrinsics_attention_test.rs"]
 mod attention_policy_tests;
-
-#[cfg(test)]
-#[path = "list_join_test.rs"]
-mod list_join_tests;
 
 #[cfg(test)]
 #[path = "intrinsic_lifecycle_test.rs"]

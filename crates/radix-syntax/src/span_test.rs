@@ -22,7 +22,6 @@ fn spanned_impls_return_direct_parse_spans() {
 #[test]
 fn shaped_conversion_carrier_preserves_type_and_optional_tail() {
     let shaped = crate::ShapedConversionExpr {
-        operator_span: Span::default(),
         expr: Box::new(expr()),
         target: ty(),
         via: Some(crate::PolicyClause {
@@ -35,7 +34,6 @@ fn shaped_conversion_carrier_preserves_type_and_optional_tail() {
     assert_eq!(shaped.via.as_ref().unwrap().word.span, Span::new(4, 6));
     assert_eq!(shaped.recovery.as_ref().unwrap().span, Span::new(3, 7));
     let without_tail = crate::ShapedConversionExpr {
-        operator_span: Span::default(),
         expr: Box::new(expr()),
         target: ty(),
         via: None,
@@ -47,7 +45,6 @@ fn shaped_conversion_carrier_preserves_type_and_optional_tail() {
 fn program() -> Program {
     Program {
         statements: Vec::new(),
-        shaped_operator_spans: Vec::new(),
         end_trivia: Vec::new(),
         span: Span::new(1, 9),
         region: None,

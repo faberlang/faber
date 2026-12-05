@@ -245,8 +245,6 @@ const EN_KEPT_IDENTITY: &[&str] = &[
     "normalize",
     // intrinsics — the attention surface is the same standard ML term in every pack.
     "attention",
-    // The four-lane dot product keeps its technical name.
-    "dot4",
     // intrinsics — the float classification family's canonical keys are the
     // standard IEEE terms (finite/infinite/nan) kept in English.
     "finite",
@@ -289,9 +287,9 @@ fn en_identity_rows_are_english_terms() {
 }
 
 /// Non-standard technical names en keeps as identity rows and the translated
-/// packs may keep too (`formata`, `swizzle`, `nan`). Every other non-standard
+/// packs may keep too (`formata`, `swizzle`). Every other non-standard
 /// canonical must carry a translated surface in every non-la pack.
-const KEPT_IDENTITY: &[&str] = &["formata", "swizzle", "nan"];
+const KEPT_IDENTITY: &[&str] = &["formata", "swizzle"];
 
 /// The standard math and tensor built-in names every non-la pack ships
 /// untranslated (operator rulings 2026-10-27 and 2026-11-25, #504): lifted
@@ -299,7 +297,6 @@ const KEPT_IDENTITY: &[&str] = &["formata", "swizzle", "nan"];
 /// rotary embeddings, `materialize`, `matmul`, `gather`,
 /// `rank`, `norm`, `exp2`, `log2`, `expm1`, `log1p`, and `hypot`.
 const STANDARD_NAME_UNTRANSLATED: &[&str] = &[
-    "dot4",
     "sqrt",
     "rsqrt",
     "cbrt",
@@ -471,29 +468,6 @@ fn locale_pack_completeness_intrinsic_surfaces_resolve_back_per_family() {
                 "{locale}: `{surface}` must resolve to `{}` on {:?}",
                 entry.faber_name,
                 entry.receiver
-            );
-        }
-    }
-}
-
-#[test]
-fn translated_search_and_tensor_scatter_surfaces_resolve() {
-    for (locale, bisect, position, scatter) in [
-        ("hi", "द्विभाजित", "स्थान", "बिखेरें"),
-        ("zh-Hans", "二分", "位置", "散布"),
-        ("ar", "اقسم_نصفين", "موضع", "بعثر"),
-    ] {
-        let pack = owned_installed_pack(locale);
-        for (receiver, surface, expected) in [
-            (IntrinsicReceiver::List, bisect, "biseca"),
-            (IntrinsicReceiver::List, position, "positio"),
-            (IntrinsicReceiver::Tensor, scatter, "scatter"),
-            (IntrinsicReceiver::Vector, "dot4", "dot4"),
-        ] {
-            assert_eq!(
-                pack.intrinsic_canonical(receiver, surface),
-                Some(expected),
-                "{locale}: {surface}"
             );
         }
     }

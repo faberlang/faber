@@ -1,5 +1,4 @@
 +++ toml
-embed = true
 term = "purus"
 explains = ["purus"]
 kind = "modifier"

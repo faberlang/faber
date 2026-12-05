@@ -742,30 +742,6 @@ source = "modules"
             && diagnostic_has_arg(&err, "issue", "product_output_collision")
     );
 
-    let glue_collision = test_temp_dir("g10-web2-wasm-glue-static-collision");
-    write_browser_product_manifest(
-        &glue_collision,
-        r#"
-public = "generated/wasm"
-
-[product.wasm]
-source = "modules"
-"#,
-    );
-    fs::create_dir_all(glue_collision.join("pages")).expect("pages");
-    fs::create_dir_all(glue_collision.join("styles")).expect("styles");
-    fs::create_dir_all(glue_collision.join("generated/wasm")).expect("wasm dir");
-    fs::write(glue_collision.join("generated/wasm/compute.mjs"), b"static")
-        .expect("static loader-path asset");
-    let manifest = read_manifest(&glue_collision.join("faber.toml")).expect("manifest");
-    let err =
-        build_browser_product_static_assets(&glue_collision, manifest.product.as_ref().unwrap())
-            .expect_err("static assets cannot overwrite generated loader");
-    assert!(
-        diagnostic_has_id(&err, DiagnosticId::PackageBuildFailed)
-            && diagnostic_has_arg(&err, "issue", "product_output_collision")
-    );
-
     let stale_unconfigured = test_temp_dir("g10-web2-wasm-stale-unconfigured");
     write_browser_product_manifest(&stale_unconfigured, "");
     write_static_asset_roots(&stale_unconfigured);
@@ -869,8 +845,6 @@ fn shell(d.Scope scope) → void {
     assert!(esm.contains("export function mountControllers"));
     assert!(esm.contains("failures.push"));
     assert!(esm.contains("disposeCleanup"));
-    assert!(!esm.contains("loadCompute"));
-    assert!(!build.out_dir.join("generated/wasm").exists());
     let ambient = fs::read_to_string(build.out_dir.join("faber-ts/faber-browser-ambient.d.ts"))
         .expect("ambient browser declarations");
     assert!(ambient.contains("export class FrameState"));
@@ -1379,70 +1353,6 @@ fn g10_web3_failed_rebuild_keeps_previous_product_usable() {
     assert_eq!(
         fs::read_to_string(&rebuilt.controllers_json).expect("controllers"),
         first_controllers
-    );
-    assert_no_product_staging_temps(&app, "dist");
-}
-
-#[cfg(feature = "hir-ts")]
-#[test]
-#[ignore = "toolchain test: spawns node, tsc; run with scripta/toolchain-tests"]
-fn g10_web3_wasm_glue_publication_and_rollback() {
-    let (_root, app) = sample_web_app();
-    fs::create_dir_all(app.join("modules")).unwrap();
-    fs::write(app.join("modules/a.wasm"), b"first").unwrap();
-    fs::write(app.join("modules/b.wasm"), b"second").unwrap();
-    #[cfg(unix)]
-    let non_utf8 = {
-        use std::os::unix::ffi::OsStringExt;
-        let name = std::ffi::OsString::from_vec(b"bad\xff.wasm".to_vec());
-        fs::write(app.join("modules").join(&name), b"non-utf8").unwrap();
-        name
-    };
-    let mut manifest = read_manifest(&app.join("faber.toml")).unwrap();
-    let product = manifest.product.as_mut().unwrap();
-    product.wasm = Some(crate::package::manifest::ManifestProductWasm {
-        source: "modules".into(),
-    });
-    let config = Config::default().with_target(Target::HirTypeScript);
-    let build = build_browser_product(&config, &app, product).expect("wasm product");
-    let glue = build.out_dir.join("generated/wasm");
-    let entry = fs::read_to_string(&build.esm_entry).unwrap();
-    #[cfg(unix)]
-    assert_eq!(fs::read(glue.join(non_utf8)).unwrap(), b"non-utf8");
-    assert!(entry.contains("../generated/wasm/compute.mjs"));
-    let loader = fs::read_to_string(glue.join("compute.mjs")).unwrap();
-    assert!(loader.contains(r#"["a.wasm","b.wasm"]"#));
-    assert!(loader.contains("if (!modules.has(name)) throw"));
-    let worklet = fs::read_to_string(glue.join("worklet.mjs")).unwrap();
-    assert!(worklet.contains("instantiateFaber(options.processorOptions.module"));
-    assert!(worklet.contains("type: 'ready'"));
-    assert!(worklet.contains("type: 'error'"));
-    assert!(loader.contains("processorOptions: { module }"));
-    assert!(
-        fs::read_to_string(glue.join("browser.mjs"))
-            .unwrap()
-            .contains("export function instantiateFaber")
-    );
-    let identity = fs::read_to_string(build.out_dir.join("product.json")).unwrap();
-    assert!(identity.contains("generated/wasm/compute.mjs"));
-    assert!(identity.contains("wasm-glue"));
-    fs::write(app.join("modules/a.wasm"), b"changed").unwrap();
-    inject_product_failure_at(5);
-    let result = build_browser_product(&config, &app, product);
-    inject_product_failure_at(0);
-    let error = result.expect_err("injected failure after wasm assets");
-    assert!(
-        diagnostic_has_id(&error, DiagnosticId::PackageBuildFailed)
-            && diagnostic_has_arg(&error, "issue", "product_injected_failure")
-    );
-    assert_eq!(fs::read(glue.join("a.wasm")).unwrap(), b"first");
-    assert_eq!(
-        fs::read_to_string(glue.join("worklet.mjs")).unwrap(),
-        worklet
-    );
-    assert_eq!(
-        fs::read_to_string(build.out_dir.join("product.json")).unwrap(),
-        identity
     );
     assert_no_product_staging_temps(&app, "dist");
 }

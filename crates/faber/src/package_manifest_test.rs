@@ -670,7 +670,6 @@ fn load_package_with_config_rejects_malformed_manifest() {
         entry: dir.join("src/main.fab"),
         templates: BTreeMap::default(),
         manifest_backed: true,
-        explicit_file_input: false,
         entry_import_dir: None,
     };
     let resolver = library_resolver_from_config(&Config::default());

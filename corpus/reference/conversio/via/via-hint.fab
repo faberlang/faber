@@ -31,12 +31,12 @@ locale = "en"
 #     it stays an ordinary name everywhere a clause cannot start.
 #
 # Common mistakes:
-#   • writing the hint as a type argument — `int<u32, be>` is the retired
+#   • writing the hint as a type argument — `int<u32, Be>` is the retired
 #     form; write `u32 via be`
 #   • an unknown hint, or a hint on a target that takes none —
 #     `n ↦ string via hex` is rejected
 #
-# See also: ↦, ⊥, Bits, code, list<b8>
+# See also: ↦, ⊥, Bits, Code, list<b8>
 # =============================================================================
 
 # conversio — via HINT clause

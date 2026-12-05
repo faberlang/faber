@@ -2,8 +2,8 @@
 //!
 //! Analyzed package nodes supply coherent HIR, resolver/type/symbol arenas, and export names.
 //! `radix_module::hir::package` owns the schema, local call scan, body encoding, and validation
-//! routines. This layer merges records and can write `nucleum-fragments.bin` for callers
-//! that need a separate sidecar.
+//! routines. This layer merges records and writes `nucleum-fragments.bin`. The FHIR builder in
+//! `fhir` owns its envelope and output directory.
 //!
 //! Collection checks body presence and cycles in the recorded same-module device graph, not
 //! complete import-resolved acyclicity or canonical byte integrity. Module keys selected here are

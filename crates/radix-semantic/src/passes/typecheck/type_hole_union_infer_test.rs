@@ -22,7 +22,6 @@ fn fresh_union_hole(checker: &mut TypeChecker<'_>, var: u32) -> TypeId {
 
 fn members_of(checker: &TypeChecker<'_>, var: InferVar) -> Vec<TypeId> {
     checker
-        .infer
         .union_members
         .borrow()
         .get(&var)
@@ -322,7 +321,7 @@ fn resolve_inferred_type_leaves_union_hole_visible() {
     );
     assert_eq!(checker.resolve_inferred_type(hole), hole);
     assert!(
-        checker.infer.substitutions.borrow().get(&var).is_none(),
+        checker.substitutions.borrow().get(&var).is_none(),
         "union holes must never enter the substitution map"
     );
 }
@@ -348,7 +347,7 @@ fn monomorphic_infer_path_is_unchanged() {
 
     // No union accumulation happened anywhere.
     assert!(
-        checker.infer.union_members.borrow().is_empty(),
+        checker.union_members.borrow().is_empty(),
         "monomorphic `_` path must not touch union accumulation"
     );
 }

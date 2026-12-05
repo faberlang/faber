@@ -342,12 +342,6 @@ fn scan_rust_expr(expr: &Expr, file: &str, diagnostics: &mut Vec<Diagnostic>) {
                 }
             }
         },
-        ExprKind::ShapedConversion(conversion) => {
-            scan_rust_expr(&conversion.expr, file, diagnostics);
-            if let Some(recovery) = &conversion.recovery {
-                scan_rust_expr(recovery, file, diagnostics);
-            }
-        }
         ExprKind::Conversion(conversio) => {
             scan_rust_expr(&conversio.expr, file, diagnostics);
             if let Some(recovery) = &conversio.recovery {

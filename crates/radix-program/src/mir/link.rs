@@ -557,14 +557,7 @@ fn link_package_unit_imports(
                 // Loaded packages carry authoritative binding-to-module edges. Do not rediscover
                 // them from the filesystem or independently reconstruct an external library
                 // closure.
-                link_loaded_import_items(
-                    links,
-                    unit,
-                    import,
-                    loaded_links,
-                    &units_by_path,
-                    &sibling_product,
-                );
+                link_loaded_import_items(links, unit, import, loaded_links, &units_by_path);
                 continue;
             }
             let import_path = unit.analysis.interner.resolve(import.path);
@@ -635,19 +628,15 @@ fn link_loaded_import_items(
     import: &radix_module::hir::HirImport,
     loaded_links: &BTreeMap<PathBuf, BTreeMap<String, PathBuf>>,
     units_by_path: &BTreeMap<PathBuf, &AnalyzedProgramNode>,
-    product: &str,
 ) {
     let Some(unit_links) = loaded_links.get(&unit.path) else {
         return;
     };
     for import_item in &import.items {
-        let binding = if import.selective {
-            unit.analysis.interner.resolve(import.path)
-        } else {
-            unit.analysis
-                .interner
-                .resolve(import_item.alias.unwrap_or(import_item.name))
-        };
+        let binding = unit
+            .analysis
+            .interner
+            .resolve(import_item.alias.unwrap_or(import_item.name));
         let Some(target_path) = unit_links.get(binding) else {
             continue;
         };
@@ -661,14 +650,38 @@ fn link_loaded_import_items(
             .unwrap_or_default()
             .into_keys()
             .collect::<BTreeSet<_>>();
-        link_sibling_import_item(
-            links,
-            &unit.path,
-            import_item.def_id,
-            sibling,
-            &exports,
-            product,
-        );
+        links
+            .namespaces
+            .insert((unit.path.clone(), import_item.def_id), exports.clone());
+        // Exported bodies can call module-private helpers, so all function sources need identities
+        // even though the caller's namespace exposes only exported names.
+        for function in top_level_functions(sibling) {
+            let synthetic = *links
+                .source_rewrites
+                .entry((sibling.path.clone(), function.def_id))
+                .or_insert_with(|| {
+                    let def_id = DefId(links.next_synthetic);
+                    links.next_synthetic += 1;
+                    def_id
+                });
+            if exports.contains(&function.name) {
+                links.targets.insert(
+                    (unit.path.clone(), import_item.def_id, function.name),
+                    synthetic,
+                );
+            }
+        }
+        for member in top_level_consts(sibling) {
+            let exported = exports.contains(&member.name);
+            link_const_member(
+                links,
+                &unit.path,
+                import_item.def_id,
+                &sibling.path,
+                &member,
+                exported,
+            );
+        }
     }
 }
 
@@ -1991,15 +2004,7 @@ pub(super) fn rewrite_expr(
             source,
             recovery,
             ..
-        }
-        | HirExpressionKind::ShapedConversionAssign(
-            radix_module::hir::HirShapedConversionAssign {
-                target,
-                source,
-                recovery,
-                ..
-            },
-        ) => {
+        } => {
             rewrite_expr(
                 unit_path,
                 target,
@@ -2471,44 +2476,6 @@ pub(super) fn rewrite_expr(
                 );
             }
         }
-        // A field map's source, authored body, and checked step bodies can
-        // each contain a linked call, exactly like the walk above.
-        HirExpressionKind::MapFields {
-            source,
-            authored_body,
-            steps,
-            ..
-        } => {
-            rewrite_expr(
-                unit_path,
-                source,
-                interner,
-                targets,
-                data_member_targets,
-                namespaces,
-                diagnostics,
-            );
-            rewrite_block(
-                unit_path,
-                authored_body,
-                interner,
-                targets,
-                data_member_targets,
-                namespaces,
-                diagnostics,
-            );
-            for step in steps {
-                rewrite_block(
-                    unit_path,
-                    &mut step.body,
-                    interner,
-                    targets,
-                    data_member_targets,
-                    namespaces,
-                    diagnostics,
-                );
-            }
-        }
         // Every Cartesian range extent can contain a linked call, just like the loop body. This
         // traversal adds no equal-length policy: range products are not lockstep iteration.
         HirExpressionKind::ForRange { ranges, body, .. } => {
@@ -2891,12 +2858,7 @@ pub(super) fn rewrite_expr(
         }
         HirExpressionKind::Conversion {
             source, recovery, ..
-        }
-        | HirExpressionKind::ShapedConversion(radix_module::hir::HirShapedConversion {
-            source,
-            recovery,
-            ..
-        }) => {
+        } => {
             rewrite_expr(
                 unit_path,
                 source,

@@ -26,31 +26,6 @@ use super::*;
 use crate::{Primitive, Type, is_intervallum_bound_type};
 
 impl TypeChecker<'_> {
-    /// Check the interval before classifying its written step with MIR's
-    /// constant evaluator. Direct walks use this fact to select entry traps.
-    pub(super) fn check_range_expr(
-        &mut self,
-        start: &mut HirExpression,
-        end: &mut HirExpression,
-        step: &mut Option<Box<HirExpression>>,
-        step_fact: &mut radix_hir::HirRangeStepFact,
-        implied_start: bool,
-        kind: radix_hir::HirRangeKind,
-        expected: Option<TypeId>,
-        span: radix_lexer::Span,
-    ) -> TypeId {
-        let ty = self.check_intervallum_expr(start, end, step, implied_start, kind, expected, span);
-        *step_fact = match step.as_deref() {
-            None => radix_hir::HirRangeStepFact::Absent,
-            Some(expr) => match crate::passes::const_int_value(expr) {
-                Some(value) if value > 0 => radix_hir::HirRangeStepFact::KnownPositive,
-                Some(_) => radix_hir::HirRangeStepFact::KnownNonpositive,
-                None => radix_hir::HirRangeStepFact::Unknown,
-            },
-        };
-        ty
-    }
-
     /// Check an expression at a site that consumes an inline interval's step.
     ///
     /// A root `Intervallum` enables `allow_intervallum_step` for the duration of
@@ -70,19 +45,6 @@ impl TypeChecker<'_> {
         }
 
         self.with_intervallum_direct_step(|tc| tc.check_expr(expr))
-    }
-
-    /// Check an expression at a direct walk source (a range reduction source)
-    /// whose consumer traps `RangeStep` at entry: dynamic steps are admitted
-    /// like any direct consumer, and a literal nonpositive step is deferred to
-    /// that entry trap instead of the static nonpositive rejection. A non-range
-    /// root delegates without changing the active mode.
-    pub fn check_expr_as_direct_walk_source(&mut self, expr: &mut HirExpression) -> TypeId {
-        if !matches!(expr.kind, HirExpressionKind::Range { .. }) {
-            return self.check_expr(expr);
-        }
-
-        self.with_intervallum_walk_source(|tc| tc.check_expr(expr))
     }
 
     /// Check an expression at a direct `itera` range-loop head where both dynamic
@@ -205,13 +167,10 @@ impl TypeChecker<'_> {
     /// step defaults toward `numerus`; bounds must satisfy the shared interval
     /// predicate, and an explicit step must be a whole-number integer carrier
     /// (`is_integer_step_carrier`, which excludes decimal widths such as `d64`).
-    /// Literal nonpositive steps are diagnosed except where the consuming walk
-    /// defers them to its `RangeStep` entry trap (a direct walk source) or an
-    /// implied-zero direct range validates at runtime.
+    /// Literal nonpositive steps are diagnosed except for direct implied ranges,
+    /// which validate at runtime.
     /// Integer endpoints first use the range join; other pairs, including two integer
-    /// constants that both fold into `i128`, require exact type equality. A concrete
-    /// integer range expectation checks each endpoint as a store into its bound type,
-    /// retaining checked narrowing for arithmetic. Stored steps
+    /// constants that both fold into `i128`, require exact type equality. Stored steps
     /// additionally pass `stored_intervallum_step`; direct-consumer steps do not enter
     /// type identity.
     /// The caller supplies children and spans from this analysis; no ordering or
@@ -228,7 +187,6 @@ impl TypeChecker<'_> {
         step: &mut Option<Box<HirExpression>>,
         implied_start: bool,
         kind: radix_hir::HirRangeKind,
-        expected: Option<TypeId>,
         span: radix_lexer::Span,
     ) -> TypeId {
         // Consume root loop-head admission immediately so nested intervals in
@@ -245,28 +203,8 @@ impl TypeChecker<'_> {
                 allow_unbounded,
             );
         }
-        // A concrete integer range slot is also a store for each endpoint. In
-        // particular, widened arithmetic must be checked before constructing
-        // the range rather than narrowed by changing its inferred type.
-        let expected_bound = expected.and_then(|ty| {
-            let mut ty = self.resolve_inferred_type(ty);
-            while let Type::Alias(_, inner) = self.types.get(ty) {
-                ty = self.resolve_inferred_type(*inner);
-            }
-            match self.types.get(ty) {
-                Type::Range(bound, _) if self.store_int_slot(*bound).is_some() => Some(*bound),
-                _ => None,
-            }
-        });
-        let (mut start_ty, mut end_ty) = if let Some(bound) = expected_bound {
-            let site = super::store::StoreSite::new(radix_hir::HirStoreKind::Element);
-            (
-                self.check_store_expr(start, bound, site),
-                self.check_store_expr(end, bound, site),
-            )
-        } else {
-            (self.check_expr(start), self.check_expr(end))
-        };
+        let mut start_ty = self.check_expr(start);
+        let mut end_ty = self.check_expr(end);
         // A constant endpoint beside a `signed I` / `unsigned U` endpoint adopts the
         // parameter (`0 ‥ n`), as a constant beside any integer peer does.
         if self.is_integer_param_type(end_ty)
@@ -300,9 +238,7 @@ impl TypeChecker<'_> {
                     step_expr.span,
                 );
             }
-            if !self
-                .intervallum_mode
-                .defers_nonpositive_step_to_entry(implied_start)
+            if !(implied_start && self.intervallum_mode.allows_direct_step())
                 && constant_step_is_not_positive(step_expr)
             {
                 self.error_id(

@@ -20,7 +20,7 @@
 /// interpreter and retired FMIR CLI targets are not source-emission rows. The service test
 /// `discoverable_targets_equal_universe_minus_hidden` pins those exclusions against the
 /// target universe so a new variant cannot silently disappear from discovery.
-const DISCOVERABLE_TARGET_ROWS: [crate::codegen::Target; 21] = [
+const DISCOVERABLE_TARGET_ROWS: [crate::codegen::Target; 20] = [
     crate::codegen::Target::HirRust,
     crate::codegen::Target::HirFaber,
     crate::codegen::Target::HirFhir,
@@ -37,7 +37,6 @@ const DISCOVERABLE_TARGET_ROWS: [crate::codegen::Target; 21] = [
     crate::codegen::Target::MirClif,
     crate::codegen::Target::MirMetal,
     crate::codegen::Target::MirWgsl,
-    crate::codegen::Target::AirStableHlo,
     crate::codegen::Target::MirSexp,
     crate::codegen::Target::MirBasic,
     crate::codegen::Target::MirEvm,
@@ -114,7 +113,6 @@ pub fn target_extension(target: crate::codegen::Target) -> &'static str {
         crate::codegen::Target::MirClif => "o",
         crate::codegen::Target::MirMetal => "metal",
         crate::codegen::Target::MirWgsl => "wgsl",
-        crate::codegen::Target::AirStableHlo => "mlir",
         crate::codegen::Target::MirSexp => "rkt",
         crate::codegen::Target::MirBasic => "bas",
         crate::codegen::Target::MirEvm => "evm",
@@ -291,13 +289,6 @@ fn radix_target_capabilities(target: crate::codegen::Target) -> TargetCapabiliti
             package: false,
             note: "supported MIR-backed Metal compute shader source (fail-closed device-safe subset); not GPU launch or package runtime",
         },
-        crate::codegen::Target::AirStableHlo => TargetCapabilities {
-            check: true,
-            build: false,
-            run: false,
-            package: false,
-            note: "AIR-backed StableHLO MLIR (fail-closed subset); not an executable or package runtime",
-        },
         crate::codegen::Target::MirWgsl => TargetCapabilities {
             check: true,
             build: true,
@@ -335,10 +326,10 @@ fn radix_target_capabilities(target: crate::codegen::Target) -> TargetCapabiliti
         },
         crate::codegen::Target::HirFhir => TargetCapabilities {
             check: true,
-            build: false,
+            build: true,
             run: false,
             package: false,
-            note: "neutral HIR analysis; use `radix emit -t hir` to emit an IR-only .fab document",
+            note: "portable analyzed HIR artifact via `radix emit -t fhir`; re-import through loader, no package or execution surface",
         },
     }
 }
@@ -408,7 +399,6 @@ fn faber_target_capabilities(target: crate::codegen::Target) -> TargetCapabiliti
             package: true,
             note: "package build via `faber build --target wasm`: a package-aware module set + link manifest (external wat2wasm/wasm-tools conversion, execution by an external host); single-module corpus execution is that host route, not faber run",
         },
-        crate::codegen::Target::AirStableHlo => TargetCapabilities { build: false, ..capabilities },
         crate::codegen::Target::HirRust => capabilities,
         _ => {
             capabilities.package = false;

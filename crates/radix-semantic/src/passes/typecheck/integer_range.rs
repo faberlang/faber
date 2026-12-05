@@ -85,8 +85,8 @@ pub(super) fn names_only_compile_time_values(
 ) -> bool {
     match &expr.kind {
         HirExpressionKind::Path(def_id) => {
-            checker.const_values.module_const_ints.contains(def_id)
-                || checker.const_values.compile_time_locals.contains(def_id)
+            checker.module_const_ints.contains(def_id)
+                || checker.compile_time_locals.contains(def_id)
         }
         HirExpressionKind::Unary(_, inner) => names_only_compile_time_values(checker, inner),
         HirExpressionKind::Binary(_, lhs, rhs) => {
@@ -109,9 +109,7 @@ pub(super) fn const_int_exact_named(
             if !names_only_compile_time_values(checker, expr) {
                 return None;
             }
-            Some(Magnus::from_i128(
-                *checker.const_values.const_int_values.get(id)?,
-            ))
+            Some(Magnus::from_i128(*checker.const_int_values.get(id)?))
         }
         HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner) => {
             Some(-const_int_exact_named(checker, inner)?)
@@ -384,33 +382,11 @@ impl TypeChecker<'_> {
     ///
     /// Callers supply an integer width (including `Inf`), not a float or decimal width.
     /// Returns an ID in this checker's arena and does not validate that precondition.
-    ///
-    /// A checked-carrier text target declares an inferred arithmetic result in its
-    /// native width instead: every operation traps on overflow, so the exact
-    /// interval is a checking fact (stores reconstruct it through `value_range`),
-    /// not a declared carrier. Fortran, COBOL and Pascal retain widths above
-    /// 128 bits so their codegen admission gate can refuse them by name; this
-    /// does not yet provide an exact carrier for smaller inferred widths.
-    /// Targets without a carrier keep the exact width so
-    /// `reject_wide_int_type` still refuses them by name, and execution and
-    /// artifact targets keep the exact width so wide values stay exactly typed.
     pub(super) fn width_type(&mut self, width: NumericWidth) -> TypeId {
         if width == NumericWidth::I64 {
             self.number_type()
-        } else if width.is_wide_int()
-            && !self.body.preserve_wide_integers
-            && !self.config.target.preserves_inferred_wide_int()
-            && self.config.target.int_width_admission() == IntWidthAdmission::NativeAndInferredWide
-            && !(width.is_over_128_int() && self.config.target.limits_inferred_int_to_128())
-        {
-            // The native carrier is the plain integer primitive: a distinct sized
-            // identity would read as a non-default width to consumers matching
-            // `Type::Primitive` (the host-lane scalar admission among them).
-            self.number_type()
         } else {
-            // Inferred, not authored: the exact interval may exceed 64 bits.
-            // Targets still need a carrier that represents the entire interval.
-            self.types.inferred_int(width)
+            self.types.sized_numeric(Primitive::Int, width)
         }
     }
 
@@ -921,41 +897,6 @@ impl TypeChecker<'_> {
                 expected,
                 span,
             );
-        }
-        // These backends still canonicalize intermediate widths through 128
-        // bits to their native type. Reconstruct a bounded arithmetic tree so
-        // later operations cannot hide an oversized result. The node budget
-        // limits repeated range reconstruction on adversarially deep inputs.
-        fn bounded_arithmetic(expr: &HirExpression, budget: &mut usize) -> bool {
-            let Some(remaining) = budget.checked_sub(1) else {
-                return false;
-            };
-            *budget = remaining;
-            match &expr.kind {
-                HirExpressionKind::Path(_) | HirExpressionKind::Literal(_) => true,
-                HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, value) => {
-                    bounded_arithmetic(value, budget)
-                }
-                HirExpressionKind::Binary(_, left, right) => {
-                    bounded_arithmetic(left, budget) && bounded_arithmetic(right, budget)
-                }
-                _ => false,
-            }
-        }
-        let mut budget = 128;
-        if self.config.target.limits_inferred_int_to_128()
-            && bounded_arithmetic(lhs, &mut budget)
-            && bounded_arithmetic(rhs, &mut budget)
-            && let (Some(a), Some(b)) = (
-                self.value_range(lhs, Some(lhs_ty)),
-                self.value_range(rhs, Some(rhs_ty)),
-            )
-            && let Some(exact) = Self::scalar_binary_range(op, &a, &b)
-        {
-            let width = exact.smallest_width();
-            if width.is_over_128_int() {
-                return Some(self.width_type(width));
-            }
         }
         let (a, b) = (Self::operand_range(&l)?, Self::operand_range(&r)?);
         // `mul` refuses past `MAX_STATIC_BIT_WIDTH` instead of capping; widen the
@@ -1654,17 +1595,6 @@ impl TypeChecker<'_> {
             Type::Option(inner) => *inner,
             _ => ty,
         });
-        // An open-data destination describes the result store, not the numeric
-        // operand. Passing it down would type even `-7` as value before negation.
-        if expected.is_some_and(|ty| {
-            matches!(
-                self.types
-                    .get(self.numeric_expected_type(self.resolve_inferred_type(ty))),
-                Type::Primitive(Primitive::Value)
-            )
-        }) {
-            return None;
-        }
         if self.body.posture.is_device_function() || is_const_int(operand) {
             return expected;
         }

@@ -106,22 +106,6 @@ fn the_trap_line_is_error_then_the_text() {
 fn remaining_runtime_traps_use_english_words() {
     assert_eq!(text::MAP_MISSING_KEY, "map missing key");
     assert_eq!(
-        text::ASCII_PACK_NEGATIVE_SOURCE,
-        "ascii packing cannot use a negative source"
-    );
-    assert_eq!(
-        text::ASCII_PACK_WIDTH_OVERFLOW,
-        "ascii packing exceeds the available width"
-    );
-    assert_eq!(
-        text::FORMAT_VALUE_OPERAND,
-        "value cannot be formatted with ¶"
-    );
-    assert_eq!(
-        text::SORT_BY_KEYS_LENGTH_MISMATCH,
-        "sort by keys length mismatch"
-    );
-    assert_eq!(
         text::SERMO_MATERIALIZATION_FAILED,
         "channel materialization failed"
     );

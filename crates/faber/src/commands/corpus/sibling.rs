@@ -254,11 +254,9 @@ fn resolve_module_with_fallback(
 ///
 /// # Errors
 ///
-/// Returns the entry Python to write (rewritten to share one `FaberError`
-/// identity when modules cross the error channel) or a description when source
-/// parsing, import resolution, a sibling emission, or module naming fails.
-/// Missing/unreferenced imports are left to the main emitter's existing
-/// diagnostics.
+/// Returns a description when source parsing, import resolution, a sibling
+/// emission, or module naming fails. Missing/unreferenced imports are left to
+/// the main emitter's existing diagnostics.
 pub(super) fn stage_python_modules(
     library_home: Option<&Path>,
     faber: &Path,
@@ -268,7 +266,7 @@ pub(super) fn stage_python_modules(
     working_dir: &Path,
     timeout: Duration,
     format: bool,
-) -> Result<String, String> {
+) -> Result<(), String> {
     stage_python_modules_with(
         library_home,
         entry_path,
@@ -306,7 +304,6 @@ pub(super) fn stage_python_modules(
 /// the emitter only turns one resolved source path into the bytes to write.
 /// The emitting module's Python travels with its source, so a candidate import
 /// the emitted Python never names is skipped before source resolution probes it.
-/// The returned string is the entry Python to write.
 fn stage_python_modules_with<F>(
     library_home: Option<&Path>,
     entry_path: &Path,
@@ -314,14 +311,11 @@ fn stage_python_modules_with<F>(
     entry_python: &str,
     working_dir: &Path,
     mut emit: F,
-) -> Result<String, String>
+) -> Result<(), String>
 where
     F: FnMut(&Path) -> Result<Vec<u8>, String>,
 {
-    let python = radix::module::codegen::python_support::helpers()
-        .ok_or_else(|| "Python target is unavailable in this build".to_owned())?;
     let mut staged = BTreeMap::<String, PathBuf>::new();
-    let mut staged_files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
     let mut queue = VecDeque::from([(
         entry_path.to_path_buf(),
         entry_source.to_owned(),
@@ -330,7 +324,7 @@ where
 
     while let Some((source_path, raw_source, emitted_python)) = queue.pop_front() {
         for import in source_imports(&source_path, &raw_source)? {
-            let Some(module_path) = python_module_path(&import, &python) else {
+            let Some(module_path) = python_module_path(&import) else {
                 continue;
             };
             // The single-file emitter inlines the small `norma:` bridges and
@@ -375,53 +369,22 @@ where
                     .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
                 write_python_package_inits(working_dir, parent)?;
             }
-            let emitted_python = String::from_utf8_lossy(&emitted).into_owned();
-            staged_files.push((destination, emitted));
+            fs::write(&destination, &emitted)
+                .map_err(|error| format!("cannot write {}: {error}", destination.display()))?;
             staged.insert(module_path, imported_path.clone());
-            queue.push_back((imported_path, imported_source, emitted_python));
+            queue.push_back((
+                imported_path,
+                imported_source,
+                String::from_utf8_lossy(&emitted).into_owned(),
+            ));
         }
     }
-    // A failable failure crosses a module boundary only when the sender and the
-    // handler share one `FaberError` class. Single-file modules each define
-    // their own, so a staged graph with two local definitions switches to the
-    // package's shared module instead.
-    let entry_python = share_faber_error(entry_python, &mut staged_files, working_dir, &python)?;
-    for (destination, emitted) in staged_files {
-        fs::write(&destination, &emitted)
-            .map_err(|error| format!("cannot write {}: {error}", destination.display()))?;
-    }
-    Ok(entry_python)
-}
-
-/// Share the generated failure carrier across independently emitted units.
-fn share_faber_error(
-    entry_python: &str,
-    staged_files: &mut [(PathBuf, Vec<u8>)],
-    working_dir: &Path,
-    python: &radix::module::codegen::python_support::PythonModuleHelpers,
-) -> Result<String, String> {
-    let mut entry = entry_python.to_owned();
-    let mut siblings: Vec<String> = staged_files
-        .iter()
-        .map(|(_, emitted)| String::from_utf8_lossy(emitted).into_owned())
-        .collect();
-    if (python.share_local_errors)(&mut entry, &mut siblings) {
-        let shared = working_dir.join(python.shared_error_file);
-        fs::write(&shared, (python.shared_error_source)())
-            .map_err(|error| format!("cannot write {}: {error}", shared.display()))?;
-        for ((_, emitted), code) in staged_files.iter_mut().zip(siblings) {
-            *emitted = code.into_bytes();
-        }
-    }
-    Ok(entry)
+    Ok(())
 }
 
 /// The dotted Python module path an import specifier names, or `None` for a
 /// provider scheme the corpus does not stage.
-fn python_module_path(
-    specifier: &str,
-    python: &radix::module::codegen::python_support::PythonModuleHelpers,
-) -> Option<String> {
+fn python_module_path(specifier: &str) -> Option<String> {
     let (specifier, prefix) = if let Some(relative) = specifier.strip_prefix("./") {
         (relative, None)
     } else if let Some(module) = specifier.strip_prefix("norma:") {
@@ -441,9 +404,7 @@ fn python_module_path(
         }
         segments.push(segment);
     }
-    // The emitter and the staged file name must spell a standard-library
-    // top-level name the same way (`./io` -> `_faber_io`).
-    Some((python.module_spelling)(&segments))
+    Some(segments.join("."))
 }
 
 /// Add the empty `__init__.py` files that make every parent of `directory` an

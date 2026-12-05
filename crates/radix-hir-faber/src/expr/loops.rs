@@ -594,44 +594,6 @@ impl crate::FaberCodegen<'_> {
         writer.write("}");
     }
 
-    /// Emit a field map `mapa ex source sit binder { ... }` expression.
-    ///
-    /// The printed head and body are the authored ones. A `→` conversion head cannot
-    /// reach re-emission while lowering refuses it, so it is never printed.
-    pub(super) fn write_mapa_expr<S: KeywordSurface>(
-        &self,
-        expr: &HirExpression,
-        env: &EmitEnv<'_, S>,
-        writer: &mut CodeWriter,
-    ) {
-        let HirExpressionKind::MapFields {
-            source,
-            binder_name,
-            conversion: _,
-            authored_body,
-            ..
-        } = &expr.kind
-        else {
-            return;
-        };
-        let body = &**authored_body;
-        writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Mapa));
-        writer.write(" ");
-        writer.write(env.surface.keyword(TokenKind::Ex));
-        writer.write(" ");
-        self.write_expr_env(source, env, writer);
-        writer.write(" ");
-        write_loop_binder_marker(writer, false, env.surface);
-        writer.write(" ");
-        writer.write(&self.symbol_to_string(*binder_name));
-        writer.writeln(" {");
-        writer.indented(|writer| {
-            self.write_block(body, env.names, env.surface, writer);
-            self.write_block_end_trivia(body, writer);
-        });
-        writer.write("}");
-    }
-
     /// Emit a legacy range-product `IteraRange` loop.
     pub(super) fn write_itera_range_expr<S: KeywordSurface>(
         &self,

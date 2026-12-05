@@ -572,36 +572,27 @@ impl Body<'_> {
         operand: &MirOperand,
         shape: VectorShape,
     ) -> Result<Vec<Val>, LowerError> {
-        self.vector_operand_width(operand, shape.width)
-    }
-
-    /// Read a vector when the operation fixes its width independently of its lane type.
-    pub(super) fn vector_operand_width(
-        &mut self,
-        operand: &MirOperand,
-        width: u8,
-    ) -> Result<Vec<Val>, LowerError> {
-        let lanes = match operand {
+        match operand {
             MirOperand::Value(id) => self
                 .vectors
                 .values
                 .get(id)
                 .cloned()
-                .ok_or_else(|| internal("a vector value read before it is defined"))?,
-            MirOperand::Temp(temp) => self.read_vector(&MirPlace::temp(*temp), width)?,
-            MirOperand::Place(place) => self.read_vector(place, width)?,
-            MirOperand::Constant(_) => return Err(not_yet("a vector constant")),
-        };
-        if lanes.len() != usize::from(width) {
-            return Err(internal("a vector of another width than its use"));
+                .ok_or_else(|| internal("a vector value read before it is defined")),
+            MirOperand::Temp(temp) => self.read_vector(&MirPlace::temp(*temp), shape),
+            MirOperand::Place(place) => self.read_vector(place, shape),
+            MirOperand::Constant(_) => Err(not_yet("a vector constant")),
         }
-        Ok(lanes)
     }
 
     /// Every lane of the vector `place` names.
-    fn read_vector(&mut self, place: &MirPlace, width: u8) -> Result<Vec<Val>, LowerError> {
+    fn read_vector(
+        &mut self,
+        place: &MirPlace,
+        shape: VectorShape,
+    ) -> Result<Vec<Val>, LowerError> {
         if let Some(lanes) = self.read_record_cell_vector(place)? {
-            if lanes.len() != usize::from(width) {
+            if lanes.len() != usize::from(shape.width) {
                 return Err(internal("a vector of another width than its use"));
             }
             return Ok(lanes);
@@ -636,7 +627,7 @@ impl Body<'_> {
                 lanes
             }
         };
-        if lanes.len() != usize::from(width) {
+        if lanes.len() != usize::from(shape.width) {
             return Err(internal("a vector of another width than its use"));
         }
         // A cell's lanes are read now; a slot's variables may be written by
@@ -645,7 +636,7 @@ impl Body<'_> {
     }
 
     /// `value` bound to a fresh value, unless it is a constant.
-    pub(super) fn snapshot(&mut self, value: Val) -> Val {
+    fn snapshot(&mut self, value: Val) -> Val {
         if matches!(value.expr, Expr::Const(_)) {
             return value;
         }

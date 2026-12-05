@@ -111,7 +111,6 @@ pub(crate) fn loaded_package_to_analyzed(
         entry: package_root.join(&loaded.entry_path),
         templates: BTreeMap::new(),
         manifest_backed: true,
-        explicit_file_input: false,
         entry_import_dir: None,
     };
 
@@ -204,7 +203,6 @@ pub(crate) fn loaded_package_to_analyzed(
                 file_interface: radix::module::file_interface::FileInterface::new(),
                 export_names: module.export_names,
                 namespace_exports: namespace_exports_all[index].clone(),
-                portable_hir_import_digests: None,
                 expanded_library_imports,
                 locale_pack: None,
             },
@@ -235,7 +233,6 @@ pub(crate) fn loaded_package_to_analyzed(
         device_mode: Default::default(),
         keep_authored_constants: false,
         locale_pack: None,
-        carried_links: None,
     })
 }
 

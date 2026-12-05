@@ -176,48 +176,6 @@ impl Value {
     /// The error of `got` against this value, in ulps of the value (the spacing
     /// of `f64` there); infinity for a mismatch of class.
     pub fn error_ulps(&self, got: f64) -> f64 {
-        self.error_in(got, 52, -1074)
-    }
-
-    /// The error of an `f32` `got` against this value, in ulps of `f32` at the
-    /// value: the spacing of `f32` in the value's binade, floored at the
-    /// subnormal spacing `2^-149`, which is the measure `error_ulps` in
-    /// `common/mod.rs` applies the documented `f32` bound under. Infinity for
-    /// a mismatch of class.
-    pub fn error_f32_ulps(&self, got: f32) -> f64 {
-        self.error_in(f64::from(got), 23, -149)
-    }
-
-    /// The value rounded to `f64` (nearest, ties to even), for a tolerance
-    /// comparison that a few `f64` ulps cannot turn.
-    pub fn to_f64(&self) -> f64 {
-        let magnitude = self.num.abs();
-        // Keep the top 53 bits and round the rest away: nearest, ties to even.
-        let shift = (magnitude.bits() as i64 - 53).max(0);
-        let mut top = (&magnitude >> shift as usize).to_u64().expect("53 bits");
-        if shift > 0 {
-            let rest = &magnitude & ((BigInt::one() << shift as usize) - BigInt::one());
-            let half = BigInt::one() << (shift - 1) as usize;
-            if rest > half || (rest == half && top & 1 == 1) {
-                top += 1;
-            }
-        }
-        // Two power-of-two factors of a size `powi` reaches without overflowing
-        // its reciprocal: each step is exact, so the product rounds once.
-        let scale = i32::try_from(shift + self.exp - P as i64).expect("a small exponent");
-        let value = f64::from(top as f64) * 2f64.powi(scale / 2) * 2f64.powi(scale - scale / 2);
-        if self.num.is_negative() {
-            -value
-        } else {
-            value
-        }
-    }
-
-    /// The error of `got` in units of `2^(eb - frac)`, where `eb` is the
-    /// binary exponent of the value and the unit is floored at `2^floor`
-    /// (the smallest subnormal spacing of the width); infinity for a mismatch
-    /// of class.
-    fn error_in(&self, got: f64, frac: i64, floor: i64) -> f64 {
         if got.is_nan() {
             return f64::INFINITY;
         }
@@ -228,10 +186,9 @@ impl Value {
         }
         // Binary exponent of the value: 2^eb <= |value| < 2^(eb+1).
         let eb = magnitude.bits() as i64 - 1 - P as i64 + self.exp;
-        if eb >= -floor - frac + 2 {
-            // Past the largest finite of the width (`eb` at `emax + 1`):
-            // infinity is right (the half-ulp edge below the power of two is
-            // not distinguished here).
+        if eb >= 1024 {
+            // Past the largest finite: infinity is right (the half-ulp edge
+            // below 2^1024 is not distinguished here).
             return if got
                 == if negative {
                     f64::NEG_INFINITY
@@ -246,7 +203,7 @@ impl Value {
         if got.is_infinite() {
             return f64::INFINITY;
         }
-        let u = (eb - frac).max(floor);
+        let u = (eb - 52).max(-1074);
         // Compare in units of 2^u (an integer scale), with 64 extra bits.
         let want = scaled(&magnitude, self.exp - P as i64 - u + 64);
         let (gm, ge) = decompose(got.abs());

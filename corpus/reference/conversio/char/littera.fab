@@ -7,7 +7,7 @@ category = "conversion"
 canonical = false
 summary = "A char (littera) is a one-letter string: numbers convert to their digits, and code points use the code hint."
 syntax = "<n> ↦ string | ascii | char, <char> ↦ int | string, <string> ↦ char, <char> ↦ u32 via code, <n> ↦ char via code"
-related = ["↦", "char", "string", "ascii", "list<b8>", "code"]
+related = ["↦", "char", "string", "ascii", "list<b8>", "Code"]
 locale = "en"
 
 +++ faber
@@ -79,7 +79,7 @@ main {
     let ascii high ← raw[2 ‥ 3] ↦ ascii ⊥ '--'
     print high
 
-    # Code points use the code hint.
+    # Code points use the Code hint.
     let char big ← 'A'
     let u32 code ← big ↦ u32 via code
     print code

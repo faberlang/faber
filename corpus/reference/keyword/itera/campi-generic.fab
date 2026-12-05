@@ -10,9 +10,6 @@ syntax = "fn f<T>(T item) { for from item at [name] let value { ... } }"
 related = ["apud", "discerne", "itera", "ratio"]
 locale = "en"
 
-[case.targets.rust]
-diagnostics = ["E1765"]
-
 +++ faber
 fn score<T>(T item) → int {
     mut int total ← 0

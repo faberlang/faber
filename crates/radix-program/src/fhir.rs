@@ -1,322 +1,168 @@
-//! Emit analyzed source packages as FHIR bundles of `.fab` documents with embedded HIR.
+//! Assemble and write portable analyzed-HIR packages from source packages.
 //!
-//! Package identity, dependency metadata, and links live in the bundle manifest. Each
-//! unit retains its own HIR/type/symbol ID namespace. The writer assumes authored files
-//! and manifests stay stable from analysis through writing; it does not run the entry.
+//! This writer coordinates graph analysis in `analyze` and owns package identity,
+//! dependency metadata, original-source hashes, and artifact writes. The module adapter in
+//! `radix_module::hir::package` snapshots coherent analyses and normalizes record
+//! ordering; `radix_hir_fhir` owns the wire schema and codecs. Loading belongs to
+//! `radix_module::hir::package::load_package`, not a second source-analysis route.
+//!
+//! Inputs are a resolved package path, compiler configuration, and explicit
+//! product analysis callbacks. Source files and metadata must remain stable
+//! through assembly: original bytes are reread for hashes after analysis, and
+//! snapshot consistency is not verified. Module identities remain package-relative;
+//! unit-local HIR/type/symbol IDs are serialized with their own companion tables,
+//! not merged into a package-wide ID namespace.
+//!
+//! Analysis errors stop writing. The live envelope is schema-v2 MessagePack,
+//! written to `target/faber-fhir/package.fhirpkg`, followed by MIR attachment and
+//! sidecar writing through `nucleum`. Envelope encoding checks embedded units but
+//! does not run the decoder's whole-package integrity gate. Failures return
+//! diagnostics without rollback: a directory, envelope, or truncated destination
+//! may remain. Existing artifacts are overwritten. Analysis can evaluate
+//! compile-time initializers; no target toolchain or emitted entry is launched.
 #![allow(dead_code)] // Binary build/run and lib tests exercise different surfaces.
 
 use crate::analyze::{AnalysisSeams, AnalyzedProgram, AnalyzedProgramNode};
 use crate::discovery::PackageSpec;
 use crate::import_graph::{ImportResolution, resolve_import};
-use crate::source_files::FHIR_BUNDLE_DIR;
-use radix_hir_fhir::{SCHEMA_VERSION, decode_sexp, encode_sexp};
 use radix_module::diagnostics::Diagnostic;
-use radix_module::driver::{
-    Config, body_after_hir_splice, portable_hir_freshness_stamp, splice_hir_cache_section,
-    split_frontmatter,
-};
+use radix_module::driver::Config;
 use radix_module::hir::HirItemKind;
 use radix_module::hir::package::{
-    FhirPackage, LibraryImportWire, LocalLinkWire, PackageDependencyWire, PackageIdentityWire,
-    PackageUnitInput, build_package,
+    LibraryImportWire, LocalLinkWire, PackageDependencyWire, PackageIdentityWire, PackageUnitInput,
+    build_package_with_nucleum, encode_package_msgpack,
 };
-use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
-/// File name of the manifest indexing the bundled `.fab` documents.
-pub const BUNDLE_MANIFEST_FILE: &str = "faber-hir.toml";
+/// Package-root-relative artifact directory below `target`.
+const FHIR_PACKAGE_ARTIFACT_DIR: &str = "faber-fhir";
+/// Fixed envelope basename shared by repeated builds of a package.
+const FHIR_PACKAGE_FILE: &str = "package.fhirpkg";
 /// Dependency record marker when no matching lock coordinate is available.
 const FHIR_PACKAGE_UNLOCKED_LOCK_IDENTITY: &str = "unlocked";
 
-pub use radix_hir_fhir::{BUNDLE_SCHEMA_VERSION, BundleManifest, BundleModule};
-
-/// Locations returned after all bundle files have been written.
+/// Locations of a completed FHIR envelope write and nucleum sidecar write.
+///
+/// The builder returns this only after both writes succeed, not after reading
+/// them back or validating a complete load. Paths are rooted at the discovered
+/// package; they are absolute only when the package root is absolute. Public
+/// fields also allow caller-constructed values that prove no file exists.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageFhir {
-    /// Bundle root, normally `<package>/target/faber-hir`.
+    /// Artifact directory, normally `<package>/target/faber-fhir`.
     pub root: PathBuf,
-    /// Bundle index at `root/faber-hir.toml`.
+    /// Written `MessagePack` envelope, normally `root/package.fhirpkg`.
     pub package_path: PathBuf,
+    /// Nucleum metadata sidecar. Device-effect rows remain empty; canonical MIR bytes are not
+    /// attached by this writer. The builder always returns `Some`, even without device items;
+    /// `None` denotes an absent sidecar only in a caller-constructed value.
+    pub nucleum_path: Option<PathBuf>,
 }
 
-/// Analyze authored sources and replace `<package>/target/faber-hir` with a bundle.
+// ---------------------------------------------------------------------------
+// Writer
+// ---------------------------------------------------------------------------
+
+/// Analyze source once, then write a `MessagePack` FHIR envelope and MIR sidecar.
 ///
-/// Test sources are excluded. The writer copies the authored `faber.toml` verbatim,
-/// or synthesizes one for manifestless input. It refreshes any existing HIR section
-/// in place, preserving the authored text. Units whose import freshness cannot be
-/// proven have unstamped HIR and are analyzed from their authored source on reuse.
-/// No package envelope or sidecar is emitted.
+/// `input` is an absolute source-file, package-directory, or `faber.toml` path
+/// following discovery rules; relative paths are not rebased by this function.
+/// Product locale, manifest, and resolver policy enters through `AnalysisSeams`.
+/// Test sources are excluded, as in ordinary `analyze_package` analysis.
+/// Assembly rereads the manifest, lockfile, and raw source bytes and constructs a
+/// resolver again for local links. Keep those inputs stable until completion;
+/// snapshot consistency with the analyzed HIR is not verified.
+///
+/// The envelope contains entry/frontmatter metadata, module segments and exports,
+/// explicit local binding links, library references, dependencies, and per-unit
+/// analyzed artifacts. The module adapter sorts records and normalizes live
+/// analysis stamps for deterministic encoding with fixed inputs; this writer
+/// adds source hashes over complete files, including frontmatter. Dependency
+/// checksums are absent, and missing lock records use `"unlocked"` coordinates.
+/// This records dependency coordinates without acquiring their artifacts or
+/// verifying their contents. No legacy postcard package envelope is written.
+/// Successful encoding checks embedded unit integrity, not the decoder's
+/// package-wide entry, ordering, and local-link constraints; no read-back occurs.
+///
+/// Creates `<package>/target/faber-fhir`, overwrites `package.fhirpkg`, then
+/// writes `nucleum-fragments.bin`. Success returns both paths. A sidecar is written even with no
+/// device items, and its metadata skeletons contain no attached MIR bytes or effect rows.
+/// Analysis warnings alone do not stop this writer; it does not apply the source
+/// compile wrappers' final warning-policy pass, and warnings are not returned
+/// alongside the paths. It never executes the package entry.
+///
+/// # Limitations
+///
+/// Envelope device metadata uses package-relative module paths, but the delegated
+/// MIR attachment currently matches node basenames. A fragment path containing
+/// directories therefore receives no body from that attachment and fails the
+/// canonical-fragment presence gate after the envelope has already been written.
 ///
 /// # Errors
-/// Returns analysis, metadata, unit encoding, or filesystem diagnostics. Errors after
-/// the output directory is replaced may leave a partial bundle.
+///
+/// Returns analysis/resolver/manifest/lock diagnostics, source-read failures,
+/// package or nucleum assembly errors, encoding failures, directory creation or
+/// file-write errors. Source reads, envelope assembly/encoding, and envelope filesystem failures carry named `fhir_*` issues;
+/// delegated phases retain their own diagnostic identities. Errors do not roll
+/// back writes: the envelope may already exist when sidecar writing fails. Supplied analysis-callback panics are not caught.
 pub fn build_package_fhir(
     config: &Config,
     input: &Path,
     seams: &AnalysisSeams,
 ) -> Result<PackageFhir, Vec<Diagnostic>> {
-    let package = crate::analyze::analyze_package_forced_source(config, input, seams)?;
-    let authored_manifest =
-        manifest_for_spec(&package.spec).map_err(|diagnostic| vec![*diagnostic])?;
-    let mut index = package_index(
-        &package,
-        authored_manifest.as_ref().map(|(_, manifest)| manifest),
-    )?;
-    let mut modules = BTreeMap::new();
-    for unit in package.nodes.values() {
-        let (record, source) = module_record(&package, unit)?;
-        if modules
-            .insert(record.path.clone(), (record, source, unit))
-            .is_some()
-        {
-            return Err(vec![fhir_issue_diag(
-                &unit.path,
-                "fhir_package_invalid",
-                "duplicate bundle module path",
-            )]);
-        }
-    }
-
-    let manifest_text = if let Some((path, _)) = &authored_manifest {
-        fs::read(path).map_err(|error| {
-            vec![fhir_issue_diag(
-                path,
-                "fhir_source_unreadable",
-                error.to_string(),
-            )]
-        })?
-    } else {
-        synthesize_manifest(&index)
-            .map_err(|error| {
-                vec![fhir_issue_diag(
-                    input,
-                    "fhir_encode_failed",
-                    error.to_string(),
-                )]
-            })?
-            .into_bytes()
-    };
-    let root = reset_bundle_root(&package.spec.package_root)?;
-    let package_path = root.join(BUNDLE_MANIFEST_FILE);
-    write_bundle_file(&root.join(crate::MANIFEST_FILE), &manifest_text)?;
-    for (record, source, unit) in modules.into_values() {
-        let document = bundle_document(unit, &record, &source)?;
-        write_bundle_file(&root.join(&record.path), document.as_bytes())?;
-        index.modules.push(record);
-    }
-    let index_text = toml::to_string(&index).map_err(|error| {
-        vec![fhir_issue_diag(
-            input,
-            "fhir_encode_failed",
-            error.to_string(),
-        )]
-    })?;
-    write_bundle_file(&package_path, index_text.as_bytes())?;
-    Ok(PackageFhir { root, package_path })
-}
-
-fn package_index(
-    package: &AnalyzedProgram,
-    manifest: Option<&crate::manifest::FaberManifest>,
-) -> Result<BundleManifest, Vec<Diagnostic>> {
-    Ok(BundleManifest {
-        bundle_schema_version: BUNDLE_SCHEMA_VERSION,
-        identity: package_identity(package, manifest),
-        entry_path: relative_path_of(&package.spec.package_root, &package.spec.entry),
-        entry_frontmatter: package
-            .entry_frontmatter
-            .as_ref()
-            .map(|frontmatter| frontmatter.as_table().to_string()),
-        dependencies: dependency_records(package, manifest)?,
-        modules: Vec::with_capacity(package.nodes.len()),
-    })
-}
-
-fn module_record(
-    package: &AnalyzedProgram,
-    unit: &AnalyzedProgramNode,
-) -> Result<(BundleModule, String), Vec<Diagnostic>> {
-    let root = &package.spec.package_root;
-    let relative = unit.path.strip_prefix(root).ok().filter(|path| {
-        !path.as_os_str().is_empty()
-            && !path.starts_with(FHIR_BUNDLE_DIR)
-            && path
-                .components()
-                .all(|part| matches!(part, Component::Normal(_)))
-    });
-    let Some(path) = relative.and_then(Path::to_str) else {
-        return Err(vec![fhir_issue_diag(
-            &unit.path,
-            "fhir_package_invalid",
-            "module has no safe package-relative bundle path",
-        )]);
-    };
-    let source = fs::read_to_string(&unit.path).map_err(|error| {
-        vec![fhir_issue_diag(
-            &unit.path,
-            "fhir_source_unreadable",
-            format!("could not read source for FHIR package: {error}"),
-        )]
-    })?;
-    let mut export_names = unit.export_names.clone();
-    export_names.sort();
-    export_names.dedup();
-    let mut local_links = local_links_for_unit(package, unit, &package.library_resolver, root);
-    local_links.sort_by(|left, right| left.binding.cmp(&right.binding));
-    let mut library_imports = library_imports_for_unit(unit);
-    library_imports.sort_by(|left, right| {
-        (&left.binding, &left.package, &left.module).cmp(&(
-            &right.binding,
-            &right.package,
-            &right.module,
-        ))
-    });
-    Ok((
-        BundleModule {
-            path: path.to_owned(),
-            module_segments: unit.module_segments.clone(),
-            is_entry: unit.is_entry,
-            export_names,
-            local_links,
-            library_imports,
-            source_hash: handroll::sha256_hex(source.as_bytes()),
-            unit_schema_version: SCHEMA_VERSION,
-        },
-        source,
-    ))
-}
-
-fn bundle_document(
-    unit: &AnalyzedProgramNode,
-    record: &BundleModule,
-    source: &str,
-) -> Result<String, Vec<Diagnostic>> {
-    let encode_error =
-        |message: String| vec![fhir_issue_diag(&unit.path, "fhir_encode_failed", message)];
-    let split = split_frontmatter(source).map_err(|error| encode_error(error.to_string()))?;
-    let stamp = unit.portable_hir_import_digests.as_deref().map(|digests| {
-        portable_hir_freshness_stamp(&body_after_hir_splice(source, &split), digests)
-    });
-    let content_hash = stamp.as_deref().unwrap_or(&record.source_hash);
-    let mut artifact =
-        radix_module::hir::serialize::from_analyzed(&unit.analysis, content_hash, &record.path);
-    artifact.analysis_stamp = 0;
-    // Dual documents resolve current providers from source and the import contract.
-    artifact.provider_units.clear();
-    let payload = encode_sexp(&artifact).map_err(|error| encode_error(error.to_string()))?;
-    // Preserve the binary writer's unit-integrity gate on the actual portable representation.
-    decode_sexp(&payload).map_err(|error| encode_error(error.to_string()))?;
-    splice_hir_cache_section(source, stamp.as_deref(), &payload)
-        .map_err(|error| encode_error(error.to_string()))
-}
-
-fn synthesize_manifest(index: &BundleManifest) -> Result<String, toml::ser::Error> {
-    #[derive(Serialize)]
-    struct Paths<'a> {
-        source: &'static str,
-        entry: &'a str,
-    }
-    #[derive(Serialize)]
-    struct Manifest<'a> {
-        package: &'a PackageIdentityWire,
-        paths: Paths<'a>,
-    }
-    toml::to_string(&Manifest {
-        package: &index.identity,
-        paths: Paths {
-            source: ".",
-            entry: &index.entry_path,
-        },
-    })
-}
-
-fn reset_bundle_root(package_root: &Path) -> Result<PathBuf, Vec<Diagnostic>> {
-    let target_dir = package_root.join("target");
-    let bundle_dir = package_root.join(FHIR_BUNDLE_DIR);
-    let dir_error = |error: std::io::Error| {
-        vec![fhir_issue_diag(
-            &bundle_dir,
-            "fhir_artifact_dir_failed",
-            error.to_string(),
-        )]
-    };
-    // Do not follow a redirected `target` when clearing a previous output tree.
-    match fs::symlink_metadata(&target_dir) {
-        Ok(metadata) if metadata.is_dir() => (),
-        Ok(_) => {
-            return Err(vec![fhir_issue_diag(
-                &target_dir,
-                "fhir_artifact_dir_failed",
-                "bundle output parent is not a directory",
-            )]);
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
-        Err(error) => return Err(dir_error(error)),
-    }
-    match fs::symlink_metadata(&bundle_dir) {
-        Ok(metadata) if metadata.is_dir() => fs::remove_dir_all(&bundle_dir).map_err(dir_error)?,
-        Ok(_) => fs::remove_file(&bundle_dir).map_err(dir_error)?,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
-        Err(error) => return Err(dir_error(error)),
-    }
-    fs::create_dir_all(&bundle_dir).map_err(dir_error)?;
-    Ok(bundle_dir)
-}
-
-fn write_bundle_file(path: &Path, bytes: &[u8]) -> Result<(), Vec<Diagnostic>> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|error| {
-            vec![fhir_issue_diag(
-                parent,
-                "fhir_artifact_dir_failed",
-                error.to_string(),
-            )]
-        })?;
-    }
-    fs::write(path, bytes).map_err(|error| {
-        vec![fhir_issue_diag(
-            path,
-            "fhir_artifact_write_failed",
-            error.to_string(),
-        )]
-    })
-}
-
-/// Assemble the old envelope for tests and the binary seam probe until they migrate to bundles.
-///
-/// # Errors
-/// Returns analysis, metadata, and legacy unit-encoding diagnostics.
-#[doc(hidden)]
-pub fn assemble_legacy_fhir_package(
-    config: &Config,
-    input: &Path,
-    seams: &AnalysisSeams,
-) -> Result<FhirPackage, Vec<Diagnostic>> {
     let package = crate::analyze::analyze_package(config, input, seams)?;
+    if package
+        .diagnostics
+        .iter()
+        .any(radix_module::Diagnostic::is_error)
+    {
+        return Err(package.diagnostics);
+    }
+    let package_root = package.spec.package_root.clone();
+    let library_resolver = (seams.resolver_for_package)(config, &package_root)?;
     let manifest = manifest_for_spec(&package.spec).map_err(|diagnostic| vec![*diagnostic])?;
-    let index = package_index(&package, manifest.as_ref().map(|(_, manifest)| manifest))?;
+
+    let identity = package_identity(&package, manifest.as_ref());
+    let entry_path = relative_path_of(&package_root, &package.spec.entry);
+    let entry_frontmatter = package
+        .entry_frontmatter
+        .as_ref()
+        .map(|frontmatter| frontmatter.as_table().to_string());
+    let dependencies = dependency_records(&package, manifest.as_ref())?;
+
     let mut inputs = Vec::with_capacity(package.nodes.len());
     for unit in package.nodes.values() {
-        let (record, _) = module_record(&package, unit)?;
+        let relative_path = relative_path_of(&package_root, &unit.path);
+        // Hash the original bytes, not the peeled analysis body, so frontmatter
+        // and other authored file content participate in the source identity.
+        let source_bytes = fs::read(&unit.path).map_err(|error| {
+            vec![fhir_issue_diag(
+                &unit.path,
+                "fhir_source_unreadable",
+                format!("could not read source for FHIR package: {error}"),
+            )]
+        })?;
+        let local_links = local_links_for_unit(&package, unit, &library_resolver, &package_root);
         inputs.push(PackageUnitInput {
-            relative_path: record.path,
-            module_segments: record.module_segments,
-            is_entry: record.is_entry,
-            export_names: record.export_names,
-            local_links: record.local_links,
-            library_imports: record.library_imports,
-            content_hash: record.source_hash,
+            relative_path,
+            module_segments: unit.module_segments.clone(),
+            is_entry: unit.is_entry,
+            export_names: unit.export_names.clone(),
+            local_links,
+            library_imports: library_imports_for_unit(unit),
+            content_hash: sha256_hex(&source_bytes),
             analysis: &unit.analysis,
         });
     }
-    build_package(
-        index.identity,
-        &index.entry_path,
-        index.entry_frontmatter,
+
+    let (fhir_package, nucleum) = build_package_with_nucleum(
+        identity,
+        &entry_path,
+        entry_frontmatter,
         inputs,
-        index.dependencies,
+        dependencies,
     )
     .map_err(|error| {
         vec![fhir_issue_diag(
@@ -324,6 +170,38 @@ pub fn assemble_legacy_fhir_package(
             "fhir_package_invalid",
             error.to_string(),
         )]
+    })?;
+    let bytes = encode_package_msgpack(&fhir_package).map_err(|error| {
+        vec![fhir_issue_diag(
+            input,
+            "fhir_encode_failed",
+            format!("could not encode FHIR package: {error}"),
+        )]
+    })?;
+
+    let artifact_root = package_root.join("target").join(FHIR_PACKAGE_ARTIFACT_DIR);
+    fs::create_dir_all(&artifact_root).map_err(|error| {
+        vec![fhir_issue_diag(
+            input,
+            "fhir_artifact_dir_failed",
+            error.to_string(),
+        )]
+    })?;
+    let package_path = artifact_root.join(FHIR_PACKAGE_FILE);
+    fs::write(&package_path, &bytes).map_err(|error| {
+        vec![fhir_issue_diag(
+            input,
+            "fhir_artifact_write_failed",
+            error.to_string(),
+        )]
+    })?;
+    // Sidecar persistence happens after the envelope write. A later failure must not be
+    // interpreted as absence of a package file on disk.
+    let nucleum_path = crate::nucleum::write_nucleum_sidecar(&artifact_root, &nucleum)?;
+    Ok(PackageFhir {
+        root: artifact_root,
+        package_path,
+        nucleum_path: Some(nucleum_path),
     })
 }
 
@@ -332,7 +210,7 @@ pub fn assemble_legacy_fhir_package(
 /// losing it after discovery is an error rather than permission to use defaults.
 fn manifest_for_spec(
     spec: &PackageSpec,
-) -> Result<Option<(PathBuf, crate::manifest::FaberManifest)>, Box<Diagnostic>> {
+) -> Result<Option<crate::manifest::FaberManifest>, Box<Diagnostic>> {
     if !spec.manifest_backed {
         return Ok(None);
     }
@@ -350,7 +228,7 @@ fn manifest_for_spec(
             .with_arg("issue", "package_manifest_missing_after_validation"),
         ));
     };
-    crate::manifest::read_manifest(&path).map(|manifest| Some((path, manifest)))
+    crate::manifest::read_manifest(&path).map(Some)
 }
 
 /// Preserve manifest coordinates or supply legacy manifestless defaults.
@@ -465,7 +343,7 @@ fn local_links_for_unit(
 }
 
 /// Copy already expanded library bindings into provider-qualified wire references.
-/// Preserves recorded order here; the bundle writer sorts them. No library
+/// Preserves recorded order here; the package adapter sorts them. No library
 /// source loading, filesystem-path embedding, or import resolution occurs.
 fn library_imports_for_unit(unit: &AnalyzedProgramNode) -> Vec<LibraryImportWire> {
     unit.expanded_library_imports
@@ -486,6 +364,11 @@ fn relative_path_of(root: &Path, path: &Path) -> String {
         .unwrap_or(path)
         .to_string_lossy()
         .into_owned()
+}
+
+/// Hash original source bytes as lowercase SHA-256 hexadecimal for wire identity.
+fn sha256_hex(bytes: &[u8]) -> String {
+    handroll::sha256_hex(bytes)
 }
 
 // ---------------------------------------------------------------------------

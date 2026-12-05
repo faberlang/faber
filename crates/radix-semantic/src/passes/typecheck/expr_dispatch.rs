@@ -94,17 +94,11 @@ impl TypeChecker<'_> {
                 } else {
                     self.check_binary(*op, lhs, rhs, expected)
                 };
-                self.tensor_policy
-                    .tensor_edge_policies
-                    .word_routes
-                    .remove(&expr.id);
+                self.tensor_edge_policies.word_routes.remove(&expr.id);
                 if let Some(route) =
                     radix_hir::word_route_for_binary(*op, lhs.ty, rhs.ty, self.types)
                 {
-                    self.tensor_policy
-                        .tensor_edge_policies
-                        .word_routes
-                        .insert(expr.id, route);
+                    self.tensor_edge_policies.word_routes.insert(expr.id, route);
                 }
                 ty
             }
@@ -295,10 +289,6 @@ impl TypeChecker<'_> {
                         bindings,
                         *mutable,
                         *guard_prelude_len,
-                        self.loop_facts
-                            .carried_reduce_stack
-                            .last()
-                            .is_some_and(|(_, ids)| ids.contains(&expr.id)),
                         guard.as_mut(),
                         filter.as_deref_mut(),
                         body,
@@ -317,10 +307,6 @@ impl TypeChecker<'_> {
                         bindings,
                         *mutable,
                         *guard_prelude_len,
-                        self.loop_facts
-                            .carried_reduce_stack
-                            .last()
-                            .is_some_and(|(_, ids)| ids.contains(&expr.id)),
                         guard.as_mut(),
                         filter.as_deref_mut(),
                         body,
@@ -379,23 +365,6 @@ impl TypeChecker<'_> {
                 }
                 self.vacuum_type()
             }
-            HirExpressionKind::MapFields {
-                source,
-                binder,
-                binder_name,
-                conversion,
-                authored_body,
-                steps,
-            } => super::map_fields::check_map_fields_expr(
-                self,
-                source,
-                *binder,
-                *binder_name,
-                *conversion,
-                authored_body,
-                steps,
-                expr.span,
-            ),
             HirExpressionKind::Reduction {
                 op,
                 source,
@@ -449,15 +418,9 @@ impl TypeChecker<'_> {
                 carry,
                 state_ty,
                 nest,
-                levels,
+                ..
             } => super::reduction::check_carried_reduce_expr(
-                self,
-                init,
-                *carry,
-                state_ty,
-                (nest, *levels),
-                expected,
-                expr.span,
+                self, init, *carry, state_ty, nest, expected, expr.span,
             ),
             HirExpressionKind::Scan {
                 op,
@@ -486,19 +449,9 @@ impl TypeChecker<'_> {
                 start,
                 end,
                 step,
-                step_fact,
                 implied_start,
                 kind,
-            } => self.check_range_expr(
-                start,
-                end,
-                step,
-                step_fact,
-                *implied_start,
-                *kind,
-                expected,
-                expr.span,
-            ),
+            } => self.check_intervallum_expr(start, end, step, *implied_start, *kind, expr.span),
             HirExpressionKind::Assign(target, value) => self.check_assign(target, value),
             HirExpressionKind::Marked {
                 marker,
@@ -526,32 +479,6 @@ impl TypeChecker<'_> {
                     }
                 }
                 ty
-            }
-            HirExpressionKind::ShapedConversion(conversion) => {
-                self.check_expr(&mut conversion.source);
-                if let Some(recovery) = &mut conversion.recovery {
-                    self.check_expr(recovery);
-                }
-                self.error_id(
-                    SemanticErrorKind::TypeMismatch,
-                    radix_diagnostics::DiagnosticId::ShapedConversionExecutionUnsupported,
-                    conversion.operator_span,
-                );
-                self.error_type
-            }
-            HirExpressionKind::ShapedConversionAssign(assignment) => {
-                self.invalidate_assignment_target(&assignment.target);
-                self.check_lvalue(&mut assignment.target);
-                self.check_expr(&mut assignment.source);
-                if let Some(recovery) = &mut assignment.recovery {
-                    self.check_expr(recovery);
-                }
-                self.error_id(
-                    SemanticErrorKind::TypeMismatch,
-                    radix_diagnostics::DiagnosticId::ShapedConversionExecutionUnsupported,
-                    assignment.operator_span,
-                );
-                self.error_type
             }
             HirExpressionKind::ConversionAssign {
                 target,
@@ -632,7 +559,7 @@ impl TypeChecker<'_> {
                     // canonical shape back. The memoized cache may hold the
                     // pre-solve shape, so drop it first.
                     if self.verte_type_has_inference_hole(*target) {
-                        self.infer.canonical_cache.clear();
+                        self.canonical_cache.clear();
                         *target = self.canonicalize_type(*target);
                     }
                     checked

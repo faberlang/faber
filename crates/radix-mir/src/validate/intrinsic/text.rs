@@ -164,42 +164,6 @@ impl Validator<'_, '_> {
         }
     }
 
-    /// Linear `lista<textus>` join (`conglutina`): operands `[receiver, separator]` build
-    /// one text. The receiver is a list of text, never a text receiver, and the
-    /// separator is one text; the result is text.
-    pub(super) fn validate_list_join(
-        &mut self,
-        scope: &FunctionScope<'_, '_>,
-        first_arg_ty: Option<MirType>,
-        call: &MirRuntimeCall,
-        span: Span,
-    ) {
-        if let Some(receiver_ty) = first_arg_ty
-            && !matches!(
-                self.type_kind(receiver_ty),
-                Type::Array(inner) if *inner == self.primitive(Primitive::String).semantic_id()
-            )
-        {
-            self.error(span, "list join receiver is not a list of text");
-        }
-        if let Some(separator) = call.args.get(1)
-            && let Some(separator_ty) = self.validate_operand(scope, separator, span)
-        {
-            self.require_exact(
-                separator_ty,
-                self.primitive(Primitive::String),
-                span,
-                "list join separator is not text",
-            );
-        }
-        self.require_exact(
-            call.return_ty,
-            self.primitive(Primitive::String),
-            span,
-            "list join result is not text",
-        );
-    }
-
     pub(super) fn validate_text_replace(
         &mut self,
         scope: &FunctionScope<'_, '_>,

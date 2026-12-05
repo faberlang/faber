@@ -1311,18 +1311,8 @@ fn frontmatter_build_target(table: &toml::Table) -> Option<String> {
         .and_then(toml::Value::as_table)
         .and_then(|build| build.get("target"))
         .and_then(toml::Value::as_str)?;
-    if target == "clif-jit" {
-        return None;
-    }
-    corpus_binding_target(target)?;
+    radix::module::Target::from_import_word(target)?;
     Some(target.to_owned())
-}
-
-fn corpus_binding_target(target: &str) -> Option<radix::module::Target> {
-    match target {
-        "clif" | "clif-jit" => Some(radix::module::Target::MirClif),
-        _ => radix::module::Target::from_import_word(target),
-    }
 }
 
 /// The reject-oracle tokens a single-file header declares: the `["CODE:issue", ...]`
@@ -2123,7 +2113,8 @@ fn resolve_case(
         expectation.reject_tokens = diagnostics.clone();
     }
     if let Some(bound_target) = bound_target.as_deref()
-        && corpus_binding_target(bound_target) != corpus_binding_target(target)
+        && radix::module::Target::from_import_word(bound_target)
+            != radix::module::Target::from_import_word(target)
     {
         expectation.outcome = Outcome::NotApplicable;
         expectation.reason = Some(format!(

@@ -219,24 +219,17 @@ impl Lowerer<'_> {
                 for error in domain_errors {
                     self.push_semantic_error(error);
                 }
-                // A list domain carries authored spellings here, while a named
-                // domain carries enum variant identities; only the former can be
-                // a foreign-locale spelling of a sort direction or bisect bound.
-                let authored = param.domain.as_ref().and_then(|written| match written {
-                    radix_syntax::TypeParamDomain::Named(_) => None,
-                    radix_syntax::TypeParamDomain::Members(spellings) => Some(spellings.as_slice()),
-                });
                 let domain = param.domain.as_ref().and_then(|written| {
                     resolved_domain.as_ref().map(|domain| {
                         let members = domain
                             .members
                             .iter()
-                            .enumerate()
-                            .map(|(index, member)| {
-                                let span = authored
-                                    .and_then(|spellings| spellings.get(index))
-                                    .map_or(param.span, |spelling| spelling.span);
-                                self.lower_policy_domain_member(*member, authored.is_some(), span)
+                            .map(|member| {
+                                super::policy_domain::canonicalize_direction_symbol(
+                                    *member,
+                                    self.interner,
+                                    self.locale_pack,
+                                )
                             })
                             .collect::<Vec<_>>();
                         match written {
@@ -298,27 +291,11 @@ impl Lowerer<'_> {
                                 self.interner.intern(key);
                             }
                             radix_types::SemanticGenericParamDefault::PolicyName(
-                                if matches!(
-                                    param.domain,
-                                    Some(radix_syntax::TypeParamDomain::Members(_))
-                                ) {
-                                    super::policy_domain::canonicalize_policy_symbol(
-                                        member.name,
-                                        self.interner,
-                                        self.locale_pack,
-                                    )
-                                } else if matches!(
-                                    param.domain,
-                                    Some(radix_syntax::TypeParamDomain::Named(_))
-                                ) {
-                                    member.name
-                                } else {
-                                    super::policy_domain::canonicalize_direction_symbol(
-                                        member.name,
-                                        self.interner,
-                                        self.locale_pack,
-                                    )
-                                },
+                                super::policy_domain::canonicalize_direction_symbol(
+                                    member.name,
+                                    self.interner,
+                                    self.locale_pack,
+                                ),
                             )
                         }
                     }),
@@ -326,49 +303,6 @@ impl Lowerer<'_> {
                 }
             })
             .collect()
-    }
-
-    /// Canonicalize one policy-domain member to its Latin identity, sealing a
-    /// foreign-locale direction or reduction key that a list domain wrote here.
-    ///
-    /// A foreign spelling survives canonicalization unchanged and is then
-    /// indistinguishable from the canonical key of a valid localized
-    /// declaration, so a forwarded domain could admit it even though a direct
-    /// `via` argument refuses the same word. Reporting it at the authored site
-    /// keeps forwarding and direct use in agreement.
-    fn lower_policy_domain_member(&mut self, member: Symbol, authored: bool, span: Span) -> Symbol {
-        let word = self.interner.resolve(member).to_owned();
-        if authored && super::policy_domain::is_foreign_direction_spelling(&word, self.locale_pack)
-        {
-            self.seal_foreign_policy_spelling(&word, span);
-        }
-        if authored
-            && self.locale_pack.is_some()
-            && super::policy_domain::canonical_builtin_policy_word(&word, self.locale_pack)
-                .is_none()
-            && super::policy_domain::canonical_builtin_policy_word(&word, None).is_some()
-        {
-            self.seal_foreign_policy_spelling(&word, span);
-        }
-        if authored {
-            super::policy_domain::canonicalize_policy_symbol(
-                member,
-                self.interner,
-                self.locale_pack,
-            )
-        } else {
-            member
-        }
-    }
-
-    /// Report an authored foreign policy key as an invalid policy name.
-    fn seal_foreign_policy_spelling(&mut self, word: &str, span: Span) {
-        self.push_error(
-            radix_diagnostics::DiagnosticId::GenericPolicyArgInvalid,
-            crate::SemanticErrorKind::OperandTypesInvalid,
-            vec![DiagnosticArg::new("policy", word)],
-            span,
-        );
     }
 
     /// Resolve `implet` bounds after the entire matching generic row is in scope.
@@ -759,7 +693,6 @@ impl Lowerer<'_> {
             )
         });
         self.signature_type_nesting -= 1;
-        let err_ty = self.types.inhabited_error_channel(err_ty);
         if let Some(ret_ty) = ret_ty {
             self.destructure_callable_returns.insert(def_id, ret_ty);
         }
@@ -1174,7 +1107,6 @@ impl Lowerer<'_> {
 
         let ret_ty = method.ret.as_ref().map(|ty| self.lower_signature_type(ty));
         let err_ty = method.err.as_ref().map(|ty| self.lower_signature_type(ty));
-        let err_ty = self.types.inhabited_error_channel(err_ty);
         self.pop_type_params();
 
         let posture = self.resolve_callable_posture(method.posture, &annotations, member.span);
@@ -1468,8 +1400,6 @@ impl Lowerer<'_> {
             })
             .collect();
         self.check_readonly_params(qualifiers.is_readonly, &params, &method.params);
-        let err_ty = method.err.as_ref().map(|ty| self.lower_signature_type(ty));
-        let err_ty = self.types.inhabited_error_channel(err_ty);
         HirInterfaceMethod {
             def_id,
             availability,
@@ -1477,7 +1407,7 @@ impl Lowerer<'_> {
             // Interface signatures keep the declared name; aliases are binding-only.
             params,
             ret_ty: method.ret.as_ref().map(|ty| self.lower_signature_type(ty)),
-            err_ty,
+            err_ty: method.err.as_ref().map(|ty| self.lower_signature_type(ty)),
             posture,
             is_capturing: false,
             is_pure: qualifiers.is_pure,

@@ -137,8 +137,8 @@ impl Emitter<'_> {
     /// cross-family equality (`≅` / `≇`) and ordering use integer/float helpers instead
     /// of C's lossy integer promotion. Relative-tolerance equality lives in `expr.rs`.
     /// Binary32 wins if either carrier is binary32; compatibility is an upstream obligation,
-    /// not a check here. Narrow-integer true division is rounded by `binary` after this
-    /// helper. Most paths sequence operands in supplied order; the
+    /// not a check here. The narrow-integer true-division restriction is enforced by `binary`
+    /// in `expr.rs`, before dispatch. Most paths sequence operands in supplied order; the
     /// cross-family equality path instead places the integer first, even when it was on the right.
     /// Runtime support and any sequencing prelude are recorded during emission.
     ///

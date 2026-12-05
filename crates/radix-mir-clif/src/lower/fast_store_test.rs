@@ -49,7 +49,7 @@ unsafe extern "C" fn unexpected_wide_call() {
     std::process::abort();
 }
 
-fn runtime_stubs() -> [(&'static str, *const u8); 20] {
+fn runtime_stubs() -> [(&'static str, *const u8); 19] {
     [
         (
             abi::SET_DISPLAY_TOKENS.name,
@@ -97,7 +97,6 @@ fn runtime_stubs() -> [(&'static str, *const u8); 20] {
             abi::WIDE_LIMBS_FROM_I128.name,
             unexpected_wide_call as *const u8,
         ),
-        (abi::WIDE_DIV.name, unexpected_wide_call as *const u8),
     ]
 }
 
@@ -601,143 +600,8 @@ fn positive_constant_division_fuses_with_floor_semantics() {
             MirOperand::Temp(MirTempId(1)),
         );
         assert_eq!(result, expected);
-        assert!(ir[0].contains("umulhi"), "{}", ir[0]);
-        assert!(!ir[0].contains("srem"), "{}", ir[0]);
-        assert!(!ir[0].contains("sdiv"), "{}", ir[0]);
+        assert!(ir[0].contains("srem"), "{}", ir[0]);
         assert!(!ir[0].contains("trapnz"), "{}", ir[0]);
-    }
-}
-
-#[test]
-fn positive_constant_floor_division_matches_reference_across_boundaries() {
-    let types = TypeTable::new();
-    let interner = Interner::new();
-    let int = MirType::semantic(types.primitive(Primitive::Int));
-    for divisor in [3, 6, 8, 100003, i64::MAX] {
-        let dividends = [
-            i64::MIN,
-            -divisor - 1,
-            -divisor,
-            -1,
-            0,
-            1,
-            divisor - 1,
-            divisor,
-            i64::MAX,
-        ];
-        for dividend in dividends {
-            for op in [MirBinOp::Div, MirBinOp::Mod] {
-                let expected = if op == MirBinOp::Div {
-                    dividend.div_euclid(divisor)
-                } else {
-                    dividend.rem_euclid(divisor)
-                };
-                let (result, ir) = run_single_i64(
-                    &types,
-                    &interner,
-                    vec![local(0, int)],
-                    vec![temp(0, int), temp(1, int)],
-                    vec![
-                        assign_stmt(
-                            MirPlace::local(MirLocalId(0)),
-                            0,
-                            MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(dividend))),
-                            int,
-                        ),
-                        assign_stmt(
-                            MirPlace::temp(MirTempId(0)),
-                            1,
-                            MirValueKind::Binary {
-                                op,
-                                lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
-                                rhs: MirOperand::Constant(MirConstant::Int(divisor)),
-                            },
-                            int,
-                        ),
-                        store_convert_stmt(
-                            MirPlace::temp(MirTempId(1)),
-                            MirOperand::Temp(MirTempId(0)),
-                            int,
-                            None,
-                        ),
-                    ],
-                    MirOperand::Temp(MirTempId(1)),
-                );
-                assert_eq!(
-                    result, expected,
-                    "{dividend} {op:?} {divisor} emitted:\n{}",
-                    ir[0]
-                );
-                assert!(!ir[0].contains("sdiv"), "{}", ir[0]);
-                assert!(!ir[0].contains("srem"), "{}", ir[0]);
-            }
-        }
-    }
-}
-
-#[test]
-fn positive_constant_division_uses_wide_exact_path_without_fusing() {
-    let types = TypeTable::new();
-    let interner = Interner::new();
-    let int = MirType::semantic(types.primitive(Primitive::Int));
-    for (op, expected) in [(MirBinOp::Div, -3), (MirBinOp::Mod, 6)] {
-        let (result, ir) = run_single_i64(
-            &types,
-            &interner,
-            vec![local(0, int)],
-            vec![temp(0, int), temp(1, int), temp(2, int), temp(3, int)],
-            vec![
-                assign_stmt(
-                    MirPlace::local(MirLocalId(0)),
-                    0,
-                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(-15))),
-                    int,
-                ),
-                assign_stmt(
-                    MirPlace::temp(MirTempId(0)),
-                    1,
-                    MirValueKind::Binary {
-                        op: MirBinOp::Add,
-                        lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
-                        rhs: MirOperand::Constant(MirConstant::Int(0)),
-                    },
-                    int,
-                ),
-                assign_stmt(
-                    MirPlace::temp(MirTempId(1)),
-                    2,
-                    MirValueKind::Binary {
-                        op,
-                        lhs: MirOperand::Temp(MirTempId(0)),
-                        rhs: MirOperand::Constant(MirConstant::Int(7)),
-                    },
-                    int,
-                ),
-                store_convert_stmt(
-                    MirPlace::temp(MirTempId(2)),
-                    MirOperand::Temp(MirTempId(1)),
-                    int,
-                    None,
-                ),
-                // Reading the quotient twice keeps the store chain unfused, so the
-                // general `wide_arithmetic` route lowers the constant divisor.
-                assign_stmt(
-                    MirPlace::temp(MirTempId(3)),
-                    3,
-                    MirValueKind::Binary {
-                        op: MirBinOp::Add,
-                        lhs: MirOperand::Temp(MirTempId(1)),
-                        rhs: MirOperand::Temp(MirTempId(2)),
-                    },
-                    int,
-                ),
-            ],
-            MirOperand::Temp(MirTempId(3)),
-        );
-        assert_eq!(result, expected + expected);
-        assert!(ir[0].contains("umulhi"), "{}", ir[0]);
-        assert!(!ir[0].contains("sdiv"), "{}", ir[0]);
-        assert!(!ir[0].contains("srem"), "{}", ir[0]);
     }
 }
 
@@ -791,9 +655,7 @@ fn inferred_wide_modulo_chain_avoids_limbs_on_hot_path() {
     );
     assert_eq!(result, 6);
     assert!(ir[0].contains("smul_overflow"), "{}", ir[0]);
-    assert!(ir[0].contains("umulhi"), "{}", ir[0]);
-    assert!(!ir[0].contains("srem"), "{}", ir[0]);
-    assert!(!ir[0].contains("sdiv"), "{}", ir[0]);
+    assert!(ir[0].contains("srem"), "{}", ir[0]);
 }
 
 #[test]
@@ -1090,9 +952,7 @@ fn narrow_copy_store_fuses_wide_remainder_chain() {
     );
     assert_eq!(result, 6);
     assert!(ir[0].contains("smul_overflow"), "{}", ir[0]);
-    assert!(ir[0].contains("umulhi"), "{}", ir[0]);
-    assert!(!ir[0].contains("srem"), "{}", ir[0]);
-    assert!(!ir[0].contains("sdiv"), "{}", ir[0]);
+    assert!(ir[0].contains("srem"), "{}", ir[0]);
 }
 
 #[test]

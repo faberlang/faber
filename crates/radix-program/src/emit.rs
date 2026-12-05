@@ -827,25 +827,6 @@ fn clif_leaf_gate(lowered: &crate::mir::LoweredMirUnit<'_>, input: &Path) -> Opt
         })
 }
 
-#[cfg(feature = "mir-clif")]
-fn clif_refusal_diagnostic(input: &Path, error: radix_mir_clif::ClifError) -> Diagnostic {
-    let diagnostic = if error.category == "clif-policy" {
-        Diagnostic::from_id_bridged_with_message(
-            radix_module::diagnostics::DiagnosticId::CodegenUnsupportedNotYet,
-            error.message,
-        )
-        .with_phase(radix_module::diagnostics::DiagnosticPhase::Codegen)
-    } else {
-        crate::package_diagnostic_error(error.message)
-    };
-    diagnostic
-        .with_file(input.display().to_string())
-        .with_arg("issue", error.category.clone())
-        .with_arg("category", error.category)
-        .with_arg("shape", error.shape)
-        .with_arg("detail", error.detail)
-}
-
 /// Emit a native object or JIT image from linked, validated package MIR.
 ///
 /// Supply an absolute source-file, package-directory, or `faber.toml` input and
@@ -911,8 +892,14 @@ pub fn compile_package_clif_with_arguments(
             if let Some(diagnostic) = clif_leaf_gate(lowered, input) {
                 return Err(vec![diagnostic]);
             }
-            let declined =
-                |error: radix_mir_clif::ClifError| vec![clif_refusal_diagnostic(input, error)];
+            let declined = |error: radix_mir_clif::ClifError| {
+                vec![
+                    crate::package_diagnostic_error(error.message)
+                        .with_file(input.display().to_string())
+                        .with_arg("issue", error.category)
+                        .with_arg("shape", error.shape),
+                ]
+            };
             match &config.clif_engine {
                 radix_module::ClifEngine::Object => {
                     // The empty route binds the runtime archive's host-tensor
@@ -994,8 +981,14 @@ pub fn compile_package_clif_with_timing(
                 return Err(vec![diagnostic]);
             }
             let started = std::time::Instant::now();
-            let declined =
-                |error: radix_mir_clif::ClifError| vec![clif_refusal_diagnostic(input, error)];
+            let declined = |error: radix_mir_clif::ClifError| {
+                vec![
+                    crate::package_diagnostic_error(error.message)
+                        .with_file(input.display().to_string())
+                        .with_arg("issue", error.category)
+                        .with_arg("shape", error.shape),
+                ]
+            };
             let output = match &config.clif_engine {
                 radix_module::ClifEngine::Object => {
                     radix_mir_clif::emit_object(&lowered.validated, &lowered.interner)
@@ -1114,7 +1107,3 @@ pub fn compile_package_wasm(
 #[cfg(test)]
 #[path = "emit_test.rs"]
 mod tests;
-
-#[cfg(all(test, feature = "mir-clif"))]
-#[path = "elementary_math_refusal_test.rs"]
-mod elementary_math_refusal_test;

@@ -337,14 +337,6 @@ impl HirVisitor for TypeSiteRegistry {
                     *target,
                 );
             }
-            radix_hir::HirExpressionKind::ShapedConversion(conversion) => {
-                register_site(
-                    &mut self.sites,
-                    radix_hir::HirOwnerRef::Hir(expr.id),
-                    radix_hir::HirTypeSlot::ConversionTarget,
-                    conversion.target_element,
-                );
-            }
             radix_hir::HirExpressionKind::Conversion { target: radix_hir::HirConversionTarget::Type(ty), .. } => {
                 register_site(
                     &mut self.sites,
@@ -483,12 +475,8 @@ fn normalize_type_form(form: &mut radix_hir::HirTypeForm, expected: TypeId, type
             normalize_first_type_arg(form, *inner, types);
         }
         Type::Tensor(inner, shape) => {
-            // A named alias still spells its own arguments after its carrier
-            // is finalized. Its size argument is not the tensor's full shape.
-            if !matches!(form.head, radix_hir::HirTypeFormHead::Named { .. }) {
-                normalize_first_type_arg(form, *inner, types);
-                normalize_size_arg(form, *shape);
-            }
+            normalize_first_type_arg(form, *inner, types);
+            normalize_size_arg(form, *shape);
         }
         Type::Map(key, value) | Type::PromiseFailable(key, value) | Type::AsyncCursor(key, value) => {
             normalize_type_args(form, &[*key, *value], types);

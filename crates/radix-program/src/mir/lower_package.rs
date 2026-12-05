@@ -161,9 +161,18 @@ pub(crate) fn lower_package_units<'a>(
             "internal invariant: entry id selected from program nodes",
         )]);
     };
-    // Transplant defaults into the entry and sibling callers before data-member
-    // injection so consts referenced only inside transplanted default expressions
-    // are also discovered when computing each unit's needed data members.
+    // Linked const data members (sibling units + libraries) are transplanted
+    // into the entry analysis before the entry lowers: the entry's rewritten
+    // `Path(synthetic_def)` member references then materialize through the
+    // entry's existing top-level-const seam.
+    inject_package_data_members(
+        &entry.path,
+        &mut entry.analysis,
+        others.values(),
+        links,
+        library_resolver,
+        library_cache,
+    )?;
     let entry_imported_function_params = imported_function_params_for_caller(
         &entry.path,
         &mut entry.analysis,
@@ -172,31 +181,82 @@ pub(crate) fn lower_package_units<'a>(
         library_resolver,
         library_cache,
     )?;
-    let mut entry_extra_const_refs = HashSet::new();
-    collect_default_param_paths(&entry_imported_function_params, &mut entry_extra_const_refs);
-    // Linked const data members (sibling units + libraries) referenced by the
-    // entry (or its transplanted defaults) are transplanted into the entry
-    // analysis before the entry lowers so rewritten `Path(synthetic_def)` reads
-    // materialize through the entry's top-level-const seam without leaking
-    // unrelated modules' nominal types into this unit.
-    inject_package_data_members(
-        &entry.path,
-        &mut entry.analysis,
-        others.values(),
-        links,
-        library_resolver,
-        library_cache,
-        &entry_extra_const_refs,
-    )?;
     let entry_path = entry.path.clone();
+    // The same rewrite also fires inside SIBLING units: a reader unit's
+    // function body referencing another unit's exported const
+    // (`k between keys.KEYS`) was rewritten to `Path(synthetic)`, but the
+    // synthetic const item only exists in the entry analysis — the reader
+    // then lowers "path that does not resolve to a local value". Transplant
+    // the linked members into every sibling reader before it lowers, so the
+    // rewritten path materializes through that unit's own top-level-const
+    // seam (same data-member ABI as the entry).
+    let data_member_reader_paths: HashSet<&PathBuf> = links
+        .data_member_targets
+        .keys()
+        .map(|(caller_path, _, _)| caller_path)
+        .filter(|caller_path| **caller_path != entry_path)
+        .collect();
+    let sibling_reader_ids: Vec<ModuleId> = others
+        .iter()
+        .filter(|(_, unit)| data_member_reader_paths.contains(&unit.path))
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in sibling_reader_ids {
+        let Some((_, mut reader)) = others.remove_entry(&id) else {
+            return Err(vec![crate::package_diagnostic_error(
+                "internal invariant: reader id from map",
+            )]);
+        };
+        let injection = inject_package_data_members(
+            &reader.path,
+            &mut reader.analysis,
+            others.values(),
+            links,
+            library_resolver,
+            library_cache,
+        );
+        others.insert(id, reader);
+        injection?;
+    }
+    // Cached library analyses sit outside `others`, but their namespace
+    // const reads use the same synthetic paths. Inject while package source
+    // analyses are still borrowable; pending sibling MIR retains their borrows.
+    for library in &links.libraries {
+        if !data_member_reader_paths.contains(&library.path) {
+            continue;
+        }
+        let mut diagnostics = Vec::new();
+        with_library_cached_analysis_mut(
+            &library.import,
+            library_resolver,
+            library_cache,
+            |analysis, cache| {
+                if let Err(errors) = inject_package_data_members(
+                    &library.path,
+                    analysis,
+                    std::iter::once(&*entry).chain(others.values()),
+                    links,
+                    library_resolver,
+                    cache,
+                ) {
+                    diagnostics.extend(errors);
+                }
+                Ok(())
+            },
+        )
+        .map_err(|diagnostic| vec![diagnostic])?;
+        if !diagnostics.is_empty() {
+            return Err(diagnostics);
+        }
+    }
     // Transplant defaults into each sibling caller before lowering begins.
     // The lowered units retain borrows into their map nodes until package
     // merging, so keep those owners in `others` while doing this id-driven
     // remove/inspect/reinsert pass.
     let sibling_ids: Vec<ModuleId> = others.keys().cloned().collect();
     let mut sibling_imported_function_params = HashMap::new();
-    for id in &sibling_ids {
-        let Some((_, mut unit)) = others.remove_entry(id) else {
+    for id in sibling_ids {
+        let Some((_, mut unit)) = others.remove_entry(&id) else {
             continue;
         };
         let unit_path = unit.path.clone();
@@ -208,37 +268,8 @@ pub(crate) fn lower_package_units<'a>(
             library_resolver,
             library_cache,
         )?;
-        others.insert(id.clone(), unit);
+        others.insert(id, unit);
         sibling_imported_function_params.insert(unit_path, imported_function_params);
-    }
-    // The same const rewrite also fires inside SIBLING units: a reader unit's
-    // function body referencing another unit's exported const
-    // (`k between keys.KEYS`) was rewritten to `Path(synthetic)`, so transplant
-    // only the linked consts reachable from each sibling (and its transplanted
-    // default expressions) before it lowers.
-    if !links.data_members.is_empty() {
-        for id in &sibling_ids {
-            let Some((_, mut reader)) = others.remove_entry(id) else {
-                return Err(vec![crate::package_diagnostic_error(
-                    "internal invariant: reader id from map",
-                )]);
-            };
-            let mut extra_refs = HashSet::new();
-            if let Some(params) = sibling_imported_function_params.get(&reader.path) {
-                collect_default_param_paths(params, &mut extra_refs);
-            }
-            let injection = inject_package_data_members(
-                &reader.path,
-                &mut reader.analysis,
-                std::iter::once(&*entry).chain(others.values()),
-                links,
-                library_resolver,
-                library_cache,
-                &extra_refs,
-            );
-            others.insert(id.clone(), reader);
-            injection?;
-        }
     }
 
     let mut pending = Vec::new();
@@ -311,68 +342,6 @@ pub(crate) fn lower_package_units<'a>(
             return Err(rewrite_diagnostics);
         }
         rewritten_libraries.insert(library.path.clone());
-    }
-    // Cached library analyses sit outside `others`, and their namespace const
-    // reads were just rewritten to `Path(synthetic)` above. Transplant their
-    // imported-call defaults first, then inject only the linked consts
-    // reachable from each library's HIR or transplanted default expressions
-    // while package source analyses are still borrowable (pending sibling MIR
-    // retains their borrows below).
-    let mut library_imported_function_params: HashMap<
-        PathBuf,
-        std::sync::Arc<HashMap<DefId, Vec<radix_mir_lower::lower::ImportedCallableParam>>>,
-    > = HashMap::new();
-    for library in &links.libraries {
-        if library_imported_function_params.contains_key(&library.path) {
-            continue;
-        }
-        let mut diagnostics = Vec::new();
-        let mut collected_params = None;
-        with_library_cached_analysis_mut(
-            &library.import,
-            library_resolver,
-            library_cache,
-            |analysis, cache| {
-                let imported_params = match imported_function_params_for_caller(
-                    &library.path,
-                    analysis,
-                    std::iter::empty::<&AnalyzedProgramNode>(),
-                    links,
-                    library_resolver,
-                    cache,
-                ) {
-                    Ok(parameters) => parameters,
-                    Err(errors) => {
-                        diagnostics.extend(errors);
-                        return Ok(());
-                    }
-                };
-                if !links.data_members.is_empty() {
-                    let mut extra_refs = HashSet::new();
-                    collect_default_param_paths(&imported_params, &mut extra_refs);
-                    if let Err(errors) = inject_package_data_members(
-                        &library.path,
-                        analysis,
-                        std::iter::once(&*entry).chain(others.values()),
-                        links,
-                        library_resolver,
-                        cache,
-                        &extra_refs,
-                    ) {
-                        diagnostics.extend(errors);
-                    }
-                }
-                collected_params = Some(imported_params);
-                Ok(())
-            },
-        )
-        .map_err(|diagnostic| vec![diagnostic])?;
-        if !diagnostics.is_empty() {
-            return Err(diagnostics);
-        }
-        if let Some(imported_params) = collected_params {
-            library_imported_function_params.insert(library.path.clone(), imported_params);
-        }
     }
     let air_import_plan = if super::air_backward::any_unit_has_backward(
         &entry.analysis,
@@ -701,7 +670,7 @@ pub(crate) fn lower_package_units<'a>(
             &library.import,
             library_resolver,
             library_cache,
-            |analysis, _| {
+            |analysis, cache| {
                 // All linked libraries were rewritten above before collecting synthetic references.
                 // Build the canonical nominal remap
                 // while the library analysis is freely borrowable (the entry
@@ -784,10 +753,20 @@ pub(crate) fn lower_package_units<'a>(
                         return Ok(());
                     }
                 };
-                let imported_function_params = library_imported_function_params
-                    .get(&library.path)
-                    .cloned()
-                    .unwrap_or_else(|| std::sync::Arc::new(HashMap::new()));
+                let imported_function_params = match imported_function_params_for_caller(
+                    &library.path,
+                    analysis,
+                    std::iter::empty::<&AnalyzedProgramNode>(),
+                    links,
+                    library_resolver,
+                    cache,
+                ) {
+                    Ok(parameters) => parameters,
+                    Err(errors) => {
+                        diagnostics.extend(errors);
+                        return Ok(());
+                    }
+                };
                 let removed_templates =
                     crate::mir::air_specialize::take_unused_numeric_host_templates_in_analysis(
                         &library.path,
@@ -1321,81 +1300,12 @@ fn linked_const_path_rewrites(links: &PackageMirLinks) -> HashMap<&PathBuf, Hash
     rewrites
 }
 
-fn collect_default_param_paths(
-    params: &HashMap<DefId, Vec<radix_mir_lower::lower::ImportedCallableParam>>,
-    out: &mut HashSet<DefId>,
-) {
-    for list in params.values() {
-        for param in list {
-            if let Some(default) = &param.default {
-                crate::mir::air_specialize::collect_referenced_expr_paths(default, out);
-            }
-        }
-    }
-}
-
-/// Compute the transitive set of linked-const synthetic definitions actually
-/// referenced by `target` (or `extra_referenced`, such as transplanted default
-/// parameter expressions). Restricting injection to reachable consts prevents
-/// unrelated modules' struct-typed constants from leaking unmapped nominal
-/// definitions into readers that never imported those modules.
-fn needed_package_data_members(
-    target: &AnalyzedModule,
-    extra_referenced: &HashSet<DefId>,
-    links: &PackageMirLinks,
-    const_path_rewrites: &HashMap<&PathBuf, HashMap<DefId, DefId>>,
-) -> HashSet<DefId> {
-    let all_synthetics: HashSet<DefId> = links
-        .data_members
-        .iter()
-        .map(|member| member.synthetic)
-        .collect();
-    if all_synthetics.is_empty() {
-        return HashSet::new();
-    }
-    let mut direct_refs = HashSet::new();
-    crate::mir::air_specialize::collect_referenced_paths(&target.hir, &mut direct_refs);
-    direct_refs.extend(extra_referenced.iter().copied());
-    let mut needed: HashSet<DefId> = direct_refs
-        .into_iter()
-        .filter(|def_id| all_synthetics.contains(def_id))
-        .collect();
-    let mut expanded = HashSet::new();
-    loop {
-        let mut added = false;
-        for member in &links.data_members {
-            if !needed.contains(&member.synthetic) || !expanded.insert(member.synthetic) {
-                continue;
-            }
-            let mut init_refs = HashSet::new();
-            crate::mir::air_specialize::collect_referenced_expr_paths(
-                &member.konst.value,
-                &mut init_refs,
-            );
-            let source_rewrites = const_path_rewrites.get(&member.source_path);
-            for def_id in init_refs {
-                let mapped = source_rewrites
-                    .and_then(|map| map.get(&def_id).copied())
-                    .unwrap_or(def_id);
-                if all_synthetics.contains(&mapped) && needed.insert(mapped) {
-                    added = true;
-                }
-            }
-        }
-        if !added {
-            break;
-        }
-    }
-    needed
-}
-
-/// Inject linked constant bindings reachable from a reader analysis before single-module lowering.
+/// Inject linked constant bindings into a reader analysis before single-module lowering.
 ///
-/// Only linked members reachable from `target`'s HIR or `extra_referenced` (transitively through
-/// constant initializers) are injected, avoiding leaking unrelated modules' nominal types into
-/// readers that never imported them. Text and types are imported, and a synthetic constant item
-/// gives the ordinary top-level-constant lowerer a binding to find. Source analyses come from
-/// `others` or the library cache; same-source and already-present members are skipped.
+/// Every linked member from another source is considered, not just members read by this unit.
+/// Initializer paths may reference only linked constants. Text and types are imported, and a
+/// synthetic constant item gives the ordinary top-level-constant lowerer a binding to find.
+/// Source analyses come from `others` or the library cache; same-source members are skipped.
 ///
 /// # Errors
 ///
@@ -1409,25 +1319,15 @@ fn inject_package_data_members<'a>(
     links: &PackageMirLinks,
     library_resolver: &LibraryResolver,
     library_cache: &mut LibraryInterfaceCache,
-    extra_referenced: &HashSet<DefId>,
 ) -> Result<(), Vec<Diagnostic>> {
-    let const_path_rewrites = linked_const_path_rewrites(links);
-    let needed = needed_package_data_members(target, extra_referenced, links, &const_path_rewrites);
-    if needed.is_empty() {
-        return Ok(());
-    }
     let others = others.into_iter().collect::<Vec<_>>();
     let mut diagnostics = Vec::new();
+    let const_path_rewrites = linked_const_path_rewrites(links);
     let no_rewrites = HashMap::new();
-    let mut injected: HashSet<DefId> = target.hir.items.iter().map(|item| item.def_id).collect();
     for member in &links.data_members {
-        if member.source_path == target_path
-            || !needed.contains(&member.synthetic)
-            || !injected.insert(member.synthetic)
-        {
+        if member.source_path == target_path {
             // Same-unit reads already use the target's original const
-            // definitions, unreachable consts must not leak foreign types,
-            // and repeated imports share one synthetic item.
+            // definitions rather than rewritten namespace member paths.
             continue;
         }
         // The source analysis is borrowed from the sibling nodes (disjoint

@@ -939,7 +939,7 @@ fn lifetime_view_escape_help_uses_first_issue_and_category() {
     for (issue, expected) in [
         (
             "ref_view_escape_return",
-            "return a ref view only when its roots are borrowed inputs",
+            "return a ref view only when its roots are parameters",
         ),
         (
             "ref_view_escape_store",

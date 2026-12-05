@@ -26,7 +26,6 @@ fn range_artifact(start: HirLiteral, implied_start: bool) -> crate::artifact::Hi
                 span: Span::default(),
             }),
             step: None,
-            step_fact: radix_hir::HirRangeStepFact::Absent,
             implied_start,
             kind: HirRangeKind::Exclusive,
         },
@@ -134,17 +133,10 @@ fn implied_and_explicit_ranges_survive_both_wire_formats() {
                 panic!("expected function");
             };
             let range = function.body.as_mut().unwrap().expr.as_mut().unwrap();
-            let HirExpressionKind::Range {
-                kind,
-                step,
-                step_fact,
-                ..
-            } = &mut range.kind
-            else {
+            let HirExpressionKind::Range { kind, step, .. } = &mut range.kind else {
                 panic!("expected interval");
             };
             *kind = HirRangeKind::Inclusive;
-            *step_fact = radix_hir::HirRangeStepFact::KnownPositive;
             *step = Some(Box::new(HirExpression {
                 id: HirId(80),
                 kind: HirExpressionKind::Literal(HirLiteral::Int(2)),
@@ -170,14 +162,12 @@ fn implied_and_explicit_ranges_survive_both_wire_formats() {
                 implied_start: actual_implied,
                 kind,
                 step,
-                step_fact,
             } = &range.kind
             else {
                 panic!("expected interval");
             };
             assert_eq!(*actual_implied, implied_start);
             if inclusive_step {
-                assert_eq!(*step_fact, radix_hir::HirRangeStepFact::KnownPositive);
                 assert!(matches!(kind, HirRangeKind::Inclusive));
                 assert!(matches!(
                     step.as_deref().map(|expr| &expr.kind),
@@ -186,7 +176,6 @@ fn implied_and_explicit_ranges_survive_both_wire_formats() {
             } else {
                 assert!(matches!(kind, HirRangeKind::Exclusive));
                 assert!(step.is_none());
-                assert_eq!(*step_fact, radix_hir::HirRangeStepFact::Absent);
             }
             assert!(matches!(
                 start.kind,
@@ -418,7 +407,7 @@ fn implied_range_parameter_defaults_are_validated() {
 
 #[test]
 fn schema_carries_the_intervallum_node_flag() {
-    assert!(crate::artifact::SCHEMA_VERSION >= 144);
+    assert!(crate::artifact::SCHEMA_VERSION >= 102);
 }
 
 /// A folded module constant keeps its authored body for re-emission; its
@@ -441,7 +430,6 @@ fn constant_authored_artifact() -> crate::artifact::HirArtifact {
                 span: Span::default(),
             }),
             step: None,
-            step_fact: radix_hir::HirRangeStepFact::Absent,
             kind: HirRangeKind::Exclusive,
             implied_start: true,
         },
@@ -708,148 +696,4 @@ fn ordered_lockstep_ranges_preserve_zero_provenance() {
         Err(HirArtifactError::MalformedSnapshot { kind: "hir", detail })
             if detail == "lockstep walk requires at least two sources, one binder per source, and at most one coordinate"
     ));
-}
-
-#[test]
-fn interface_size_annotation_ranges_validate_the_implied_start() {
-    for (implied, start) in [(false, 1), (true, 0), (true, 1)] {
-        let mut artifact = range_artifact(HirLiteral::Int(start), implied);
-        let HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
-            panic!("expected function");
-        };
-        let range = function.body.take().unwrap().expr.unwrap();
-        artifact.hir.items.push(radix_hir::HirItem {
-            annotations: Vec::new(),
-            id: HirId(100),
-            def_id: radix_types::DefId(radix_types::USER_DEF_ID_BASE + 9),
-            kind: HirItemKind::Interface(radix_hir::HirInterface {
-                name: radix_lexer::Symbol(0),
-                type_params: Vec::new(),
-                sizes: vec![radix_hir::HirInterfaceSize {
-                    def_id: radix_types::DefId(42),
-                    name: radix_lexer::Symbol(1),
-                    annotations: vec![radix_hir::HirAnnotation::with_fields(
-                        radix_lexer::Symbol(0),
-                        vec![radix_hir::HirAnnotationField {
-                            name: radix_lexer::Symbol(1),
-                            value: radix_hir::HirAnnotationValue::Expr(range),
-                            span: Span::default(),
-                        }],
-                        Span::default(),
-                    )],
-                    span: Span::default(),
-                }],
-                methods: Vec::new(),
-            }),
-            span: Span::default(),
-        });
-        let postcard = decode(&encode(&artifact).unwrap());
-        let msgpack =
-            crate::msgpack::decode_msgpack(&crate::msgpack::encode_msgpack(&artifact).unwrap());
-        if implied && start != 0 {
-            assert!(
-                matches!(
-                    postcard,
-                    Err(HirArtifactError::InvalidPresentation {
-                        issue: "implied_range_start_not_zero",
-                        anchor: 77
-                    })
-                ),
-                "{postcard:?}"
-            );
-            assert!(
-                matches!(
-                    msgpack,
-                    Err(crate::msgpack::MsgpackError::Invalid(
-                        HirArtifactError::InvalidPresentation {
-                            issue: "implied_range_start_not_zero",
-                            anchor: 77
-                        }
-                    ))
-                ),
-                "{msgpack:?}"
-            );
-        } else {
-            postcard.expect("valid annotation range in postcard");
-            msgpack.expect("valid annotation range in msgpack");
-        }
-    }
-}
-
-#[test]
-fn test_hook_ranges_validate_implied_starts_in_both_codecs() {
-    for (implied, nonliteral, start_value) in [
-        (true, false, 0),
-        (true, false, 1),
-        (true, true, 0),
-        (false, false, 1),
-        (false, true, 0),
-    ] {
-        let mut artifact = range_artifact(HirLiteral::Int(start_value), implied);
-        let HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
-            panic!("expected function");
-        };
-        let mut body = function.body.take().unwrap();
-        if nonliteral {
-            let HirExpressionKind::Range { start, .. } = &mut body.expr.as_mut().unwrap().kind
-            else {
-                panic!("expected range");
-            };
-            start.kind = HirExpressionKind::Block(HirBlock::simple(
-                Vec::new(),
-                Some(Box::new(HirExpression {
-                    id: HirId(80),
-                    kind: HirExpressionKind::Literal(HirLiteral::Int(0)),
-                    ty: None,
-                    span: Span::default(),
-                })),
-                Span::default(),
-            ));
-        }
-        for (kind, body) in [
-            (radix_hir::HirTestHookKind::Setup, HirBlock::default()),
-            (radix_hir::HirTestHookKind::TeardownAsync, body),
-        ] {
-            artifact
-                .presentation
-                .test_hooks
-                .push(radix_hir::HirTestHook {
-                    suite_path: vec![radix_lexer::Symbol(1)],
-                    kind,
-                    all: false,
-                    body,
-                    span: Span::default(),
-                });
-        }
-        let postcard = decode(&encode(&artifact).unwrap());
-        let msgpack =
-            crate::msgpack::decode_msgpack(&crate::msgpack::encode_msgpack(&artifact).unwrap());
-        if implied && (nonliteral || start_value != 0) {
-            assert!(
-                matches!(
-                    postcard,
-                    Err(HirArtifactError::InvalidPresentation {
-                        issue: "implied_range_start_not_zero",
-                        anchor: 77
-                    })
-                ),
-                "{postcard:?}"
-            );
-            assert!(
-                matches!(
-                    msgpack,
-                    Err(crate::msgpack::MsgpackError::Invalid(
-                        HirArtifactError::InvalidPresentation {
-                            issue: "implied_range_start_not_zero",
-                            anchor: 77
-                        }
-                    ))
-                ),
-                "{msgpack:?}"
-            );
-        } else {
-            postcard.expect("valid hook range in postcard");
-            msgpack.expect("valid hook range in msgpack");
-        }
-    }
 }

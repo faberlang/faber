@@ -1,21 +1,24 @@
-//! Schema root of the FMIR device wire model.
+//! Schema root of the FMIR portable package image.
 //!
-//! This module re-exports the optional device section with its typed device
-//! program, backend artifacts, and optional distributed and session carriers
-//! (`wire`, `device`, `distributed`, `executor_plan`), the artifact admission
-//! gates and compatibility tables (`admit`, `requirements`,
-//! `executor_plan_admission`), the identity digests (`hash`), the wire-level
-//! semantic validation (`validate`), and the v1 physical execution/invocation
-//! packets with their projection (`host_execution`,
-//! `host_execution_project`). Every failure these schemas can produce is a
+//! This module re-exports the wire structs the two codecs serialize: the
+//! text/binary image files (`image`), the optional device section with its
+//! typed device program, backend artifacts, and optional distributed and
+//! session carriers (`wire`, `device`, `distributed`, `executor_plan`), the
+//! artifact admission gates and compatibility tables (`admit`,
+//! `requirements`, `executor_plan_admission`), the identity digests
+//! (`hash`), the wire-level semantic validation (`validate`), and the v1
+//! physical execution/invocation packets with their projection
+//! (`host_execution`, `host_execution_project`). Parsing and serialization
+//! live in `crate::codec`; every failure these schemas can produce is a
 //! structured [`crate::error::FmirImageError`].
 //!
 //! The constants below are the format's version ratchets. Each one is an
 //! exact-match clean break: a carried value that differs fails admission
 //! with a structured version diagnostic, and no compatibility decoder
-//! upgrades an older shape. The nested device-program wire version and each
-//! optional section's own version are admitted independently, so a consumer
-//! never silently misreads a newer sibling field it does not know.
+//! upgrades an older shape. The outer image version, the nested
+//! device-program wire version, and each optional section's own version are
+//! admitted independently, so a consumer never silently misreads a newer
+//! sibling field it does not know.
 
 mod admit;
 mod device;
@@ -26,6 +29,7 @@ mod executor_plan_admission;
 mod hash;
 mod host_execution;
 mod host_execution_project;
+mod image;
 mod requirements;
 mod scatter;
 mod validate;
@@ -41,6 +45,7 @@ pub use executor_plan_admission::*;
 pub use hash::*;
 pub use host_execution::*;
 pub use host_execution_project::*;
+pub use image::*;
 pub use requirements::*;
 pub use scatter::*;
 pub(crate) use validate::*;
@@ -78,12 +83,41 @@ mod host_execution_test;
 #[path = "host_execution_project_test.rs"]
 mod host_execution_project_test;
 
-/// Package MIR artifact schema version. This is the scena manifest version
-/// written by `radix-program`; ratchets as clean breaks with no compatibility
-/// decoder. The nested device-program wire version
-/// ([`WIRE_DEVICE_PROGRAM_VERSION`]) has its own independent ratchet.
+/// Image schema version. Ratchets as clean breaks; there is no compatibility
+/// decoder. The ratchet history records what each bump changed on the wire:
+///
+/// - `3 → 4` added the optional `device` section (canonical device-program
+///   payload, backend selection, backend artifacts, device runtime
+///   requirements).
+/// - `4 → 5` replaced the section's opaque payload string with the typed
+///   complete device program (kernels, launches, results, per-resource
+///   access and version, lifetime) and moved CUDA symbols and host input
+///   values to per-artifact and declared-inputs metadata, so the canonical
+///   program bytes carry semantics only.
+/// - `5 → 6` carried the repaired semantic facts: a semantic-value identity
+///   per buffer, explicit value generations per write slot, carried roots
+///   and producer/consumer dependencies, the lossless primal/companion
+///   relation, and independent initialization and observation axes. The
+///   nested device-program wire version ([`WIRE_DEVICE_PROGRAM_VERSION`])
+///   and this outer version fail closed independently at the decode
+///   boundary.
+/// - `6 → 7` migrated `FmirDeviceArtifact` to the frozen `DeviceArtifact`
+///   packet: typed backend id (with the unknown-representable case),
+///   explicit format id, materialization stage, typed target id and
+///   required features, ABI/schema version, canonical raw bytes, explicit
+///   text/binary payload encoding, the entrypoint symbol map, and the
+///   `content_sha256`/`packet_sha256` identity fields.
+/// - `7 → 8` added the ordered `MirIntrinsic::Scan` payload to the
+///   serialized MIR program; a version-7 decoder cannot interpret that enum
+///   variant, so the bump makes the break explicit.
+/// - `12 → 13` added `MirVectorOp::Math` to the serialized MIR program; a
+///   version-12 decoder cannot interpret that enum variant, so the bump
+///   makes the break explicit.
+///
+/// An image with any other version fails closed with
+/// [`UnsupportedVersion`](crate::error::FmirImageError::VersionMismatch).
 // EligibilityScope changes the serialized intrinsic vocabulary. Old readers
-// must reject the payload before interpreting the MIR program.
+// must reject the image before interpreting the MIR payload.
 // Version 10 records mandatory compilation-mode identity in the toolchain.
 // Version 11 preserves complete compiled device-function provenance.
 // Version 12 carries the word-origin division/remainder operation tags.
@@ -109,9 +143,7 @@ mod host_execution_project_test;
 // Version 30 records authored page-block widths in the type table snapshot.
 // Version 31 adds character-indexed text search to the MIR collection vocabulary.
 // Version 32 adds the serialized MirVectorOp::IntDot variant.
-// Version 33 adds the text-list join collection operation.
-// Version 34 records authored over-128-bit integer provenance in type snapshots.
-pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 34;
+pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 32;
 
 /// The accepted artifact ABI/schema version of the `DeviceArtifact` packet:
 /// the exact-match admission set for an artifact's declared `abi_version`.
@@ -222,9 +254,22 @@ pub const WIRE_DEVICE_PROGRAM_VERSION: u32 = 23;
 /// versions independently.
 pub const WIRE_DISTRIBUTED_SECTION_VERSION: u32 = 1;
 
+/// Text image `target` tag: the exact value a TOML image must declare in its
+/// `target` field to decode through `crate::decode_text_image`. Any other
+/// value fails closed with a target-mismatch diagnostic, so an image cannot
+/// be decoded through the wrong codec.
+pub const FMIR_TEXT_TARGET_NAME: &str = "fmir-text";
+
+/// Binary image `target` tag: the exact value a postcard image must declare
+/// in its `target` field to decode through `crate::decode_binary_image`. Any
+/// other value fails closed with a target-mismatch diagnostic.
+pub const FMIR_TARGET_NAME: &str = "fmir";
+
 /// Deterministic canonical bytes of the complete device program — the
 /// substrate of the same-package identity hash
-/// ([`device_identity_hash`]). Postcard serialization is deterministic for
+/// ([`device_identity_hash`]). Both image routes carry the identical typed
+/// program (Metal and CUDA images derive the same `WireDeviceProgram`), so
+/// both derive identical bytes. Postcard serialization is deterministic for
 /// a fixed struct shape and infallible for these scalar/string/enum fields.
 ///
 /// # Panics

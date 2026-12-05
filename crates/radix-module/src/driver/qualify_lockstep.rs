@@ -2,9 +2,8 @@
 //!
 //! Authored `et` clauses can join sources onto a reduction head, and the analyzed HIR keeps
 //! them as `lockstep` entries. Supported tensor heads are desugared before this scan;
-//! remaining heads are refused by name except plain range forms supported by TypeScript,
-//! Swift, Haskell and COBOL, the range-led heads C folds, the range-led heads Go folds over its
-//! shared machine-index walk, and MIR range walks. Faber re-emission and
+//! remaining heads are refused by name except plain range forms supported by Haskell and
+//! COBOL, the range-led heads C folds, and MIR range walks. Faber re-emission and
 //! the FHIR artifact return before this check. The visitor
 //! reads the module without mutation, loading, or I/O and reports the first offending
 //! reduction in walk order.
@@ -56,22 +55,6 @@ fn range_source(types: &TypeTable, expr: &HirExpression) -> bool {
     cobol_integer_cell(types, *bound)
 }
 
-// Range lockstep cursors and their exact length checks require integer members.
-fn ts_integer_range(types: &TypeTable, expr: &HirExpression) -> bool {
-    let Some(ty) = expr.ty else { return false };
-    let Type::Range(element, _) = types.get(types.peel_access_marker(ty).1) else {
-        return false;
-    };
-    fn integer(types: &TypeTable, ty: TypeId) -> bool {
-        match types.get(types.peel_access_marker(ty).1) {
-            Type::Alias(_, inner) => integer(types, *inner),
-            Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _) => true,
-            _ => false,
-        }
-    }
-    integer(types, *element)
-}
-
 fn single_term(body: &HirBlock) -> bool {
     matches!((body.statements.as_slice(), body.expr.as_deref()), ([], Some(_)))
         || matches!((body.statements.as_slice(), body.expr.as_deref()), ([statement], None) if matches!(statement.kind, HirStatementKind::Return(Some(_))))
@@ -115,7 +98,6 @@ impl HirVisitor for LockstepScan<'_> {
             identity,
             mutable,
             prelude,
-            raw_binding,
             ..
         } = &expr.kind
             && !lockstep.is_empty()
@@ -125,15 +107,18 @@ impl HirVisitor for LockstepScan<'_> {
                     .iter()
                     .all(|joined| matches!(joined.source.kind, HirExpressionKind::Range { .. }));
             // The C emitter folds range-led heads over its reduction walk:
-            // the supported identities with no coordinates, grouping,
+            // the eight integer identities with no coordinates, grouping,
             // thread, or custom identity. Mixed range/list and range/tensor
             // companions reach the emitter, which owns their carrier refusals.
             let range_led = matches!(source.kind, HirExpressionKind::Range { .. })
                 || lockstep
                     .iter()
                     .any(|joined| matches!(joined.source.kind, HirExpressionKind::Range { .. }));
-            // C and clif native walks bind raw members and execute the ordered
-            // conversion prelude; the other native walks still refuse it.
+            // A converted lockstep binder converts its source member before the term,
+            // which only the desugared shaped path can carry. A head that survives
+            // desugaring keeps its prelude local on the binder definition, and the
+            // native range walks below bind the raw member, so they must refuse it
+            // rather than silently drop the conversion.
             let converted_survivor = lockstep.iter().any(|joined| {
                 prelude.iter().any(
                     |stmt| matches!(&stmt.kind, HirStatementKind::Local(local) if local.def_id == joined.binding.0),
@@ -196,76 +181,6 @@ impl HirVisitor for LockstepScan<'_> {
                                 | radix_hir::HirReductionOp::First
                         )
                 }
-                target if target.supports_python_range_lockstep() => {
-                    binding.is_some()
-                        && body.as_ref().is_some_and(single_term)
-                        && prelude.is_empty()
-                        && raw_binding.is_none()
-                        && lockstep.iter().all(|joined| joined.raw_binding.is_none())
-                        && range_kinds
-                        && coordinates.is_empty()
-                        && walk_coordinates.is_empty()
-                        && group.is_none()
-                        && !*filum
-                        && filter.is_none()
-                        && !*mutable
-                        && matches!(
-                            op,
-                            radix_hir::HirReductionOp::Sum
-                                | radix_hir::HirReductionOp::Product
-                                | radix_hir::HirReductionOp::Max
-                                | radix_hir::HirReductionOp::Min
-                                | radix_hir::HirReductionOp::Count
-                                | radix_hir::HirReductionOp::All
-                                | radix_hir::HirReductionOp::Any
-                                | radix_hir::HirReductionOp::First
-                        )
-                }
-                target if target.supports_swift_range_reduction_lockstep() => {
-                    binding.is_some()
-                        && body.is_some()
-                        && prelude.is_empty()
-                        && raw_binding.is_none()
-                        && lockstep.iter().all(|joined| joined.raw_binding.is_none())
-                        && range_kinds
-                        && ts_integer_range(self.types, source)
-                        && lockstep
-                            .iter()
-                            .all(|joined| ts_integer_range(self.types, &joined.source))
-                        && coordinates.is_empty()
-                        && walk_coordinates.is_empty()
-                        && group.is_none()
-                        && !*filum
-                        && filter.is_none()
-                        && !*mutable
-                }
-                Target::HirTypeScript => {
-                    binding.is_some()
-                        && prelude.is_empty()
-                        && raw_binding.is_none()
-                        && lockstep.iter().all(|joined| joined.raw_binding.is_none())
-                        && range_kinds
-                        && ts_integer_range(self.types, source)
-                        && lockstep
-                            .iter()
-                            .all(|joined| ts_integer_range(self.types, &joined.source))
-                        && coordinates.is_empty()
-                        && walk_coordinates.is_empty()
-                        && group.is_none()
-                        && !*filum
-                        && !*mutable
-                        && matches!(
-                            op,
-                            radix_hir::HirReductionOp::Sum
-                                | radix_hir::HirReductionOp::Product
-                                | radix_hir::HirReductionOp::Max
-                                | radix_hir::HirReductionOp::Min
-                                | radix_hir::HirReductionOp::Count
-                                | radix_hir::HirReductionOp::All
-                                | radix_hir::HirReductionOp::Any
-                                | radix_hir::HirReductionOp::First
-                        )
-                }
                 Target::HirHaskell => {
                     binding.is_some()
                         && body.is_some()
@@ -313,41 +228,8 @@ impl HirVisitor for LockstepScan<'_> {
                                 | radix_hir::HirReductionOp::First
                         ) && identity.is_some())
                 }
-                Target::HirGo => {
-                    // The Go walk folds range-led heads over the shared
-                    // machine-index `itera` lockstep walk: written integer
-                    // ranges, no coordinates beyond the synthetic rank one,
-                    // grouping, thread, custom identity, or conversion
-                    // prelude. Mixed range/list and range/tensor companions,
-                    // inf carriers, and nonportable machine widths reach the
-                    // emitter, which owns their named refusals.
-                    binding.is_some()
-                        && range_kinds
-                        && ts_integer_range(self.types, source)
-                        && lockstep
-                            .iter()
-                            .all(|joined| joined.raw_binding.is_none() && ts_integer_range(self.types, &joined.source))
-                        && coordinates.is_empty()
-                        && walk_coordinates.len() <= 1
-                        && group.is_none()
-                        && !*filum
-                        && identity.is_none()
-                        && prelude.is_empty()
-                        && raw_binding.is_none()
-                        && matches!(
-                            op,
-                            radix_hir::HirReductionOp::Sum
-                                | radix_hir::HirReductionOp::Product
-                                | radix_hir::HirReductionOp::Max
-                                | radix_hir::HirReductionOp::Min
-                                | radix_hir::HirReductionOp::Count
-                                | radix_hir::HirReductionOp::All
-                                | radix_hir::HirReductionOp::Any
-                                | radix_hir::HirReductionOp::First
-                        )
-                }
                 _ => false,
-            } && (!converted_survivor || matches!(self.target, Target::MirClif | Target::HirC));
+            } && (!converted_survivor || self.target == Target::MirClif);
             if !supported {
                 self.found = Some(SemanticError::from_id(
                     radix_diagnostics::DiagnosticId::ReductionLockstepUnsupported,

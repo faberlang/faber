@@ -126,10 +126,9 @@ impl TypeChecker<'_> {
         };
         // A nonconstant axis owns the first diagnostic even when the target
         // count is also wrong. Argument type/extent checks remain downstream.
-        let Some(axis) = super::integer_range::const_int_value_resolved(
-            &args[1].expr,
-            &self.const_values.const_int_values,
-        ) else {
+        let Some(axis) =
+            super::integer_range::const_int_value_resolved(&args[1].expr, &self.const_int_values)
+        else {
             self.error_id(
                 SemanticErrorKind::TypeMismatch,
                 radix_diagnostics::DiagnosticId::ExpandedAxisNotConstant,

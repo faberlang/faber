@@ -5,61 +5,15 @@ use super::{
     Block, FunctionLower, FxHashSet, InstBuilder, Lowered, MemFlagsData, MirBlockId,
     MirClosureEnvironment, MirConstant, MirFunction, MirIntrinsic, MirOperand, MirParamMode,
     MirPlaceBase, MirRuntimeCall, MirStatementKind, MirTempId, MirValueKind, NumericWidth, Rep,
-    Slot, Type, call, closure, direct_slot_rep, resolve, types, wide::bit_pattern_plan,
+    Slot, Type, call, closure, rep_of, resolve, types, wide::bit_pattern_plan,
 };
 
 impl FunctionLower<'_, '_> {
-    /// AOT uses the runtime's repr(C) arena prefix; JIT embedders retain the callback ABI.
-    pub(super) fn enter_function_frame(&mut self) -> Lowered<()> {
-        if !self.state.inline_call_depth {
-            self.call_runtime(&super::abi::CALL_ENTER, &[])?;
-            return Ok(());
-        }
-        let arena = self.abi.arena();
-        let depth = self.builder.ins().load(
-            self.state.pointer,
-            MemFlagsData::new(),
-            arena,
-            radix_runtime_contract::clif_shapes::ARENA_CALL_DEPTH_OFFSET,
-        );
-        let limit = self.builder.ins().icmp_imm_s(
-            cranelift_codegen::ir::condcodes::IntCC::UnsignedGreaterThanOrEqual,
-            depth,
-            radix_runtime_contract::clif_shapes::CALL_DEPTH_LIMIT,
-        );
-        self.trap_if(limit, super::trap_text::CALL_DEPTH_LIMIT_EXCEEDED)?;
-        let next = self.builder.ins().iadd_imm_s(depth, 1);
-        self.builder.ins().store(
-            MemFlagsData::new(),
-            next,
-            arena,
-            radix_runtime_contract::clif_shapes::ARENA_CALL_DEPTH_OFFSET,
-        );
-        Ok(())
-    }
-
     /// Close all run-local function bookkeeping on every returning path.
     pub(super) fn leave_function_frame(&mut self) -> Lowered<()> {
         self.finish_stepped_cursors()?;
         self.leave_tensor_roots()?;
-        if self.state.inline_call_depth {
-            let arena = self.abi.arena();
-            let depth = self.builder.ins().load(
-                self.state.pointer,
-                MemFlagsData::new(),
-                arena,
-                radix_runtime_contract::clif_shapes::ARENA_CALL_DEPTH_OFFSET,
-            );
-            let next = self.builder.ins().iadd_imm_s(depth, -1);
-            self.builder.ins().store(
-                MemFlagsData::new(),
-                next,
-                arena,
-                radix_runtime_contract::clif_shapes::ARENA_CALL_DEPTH_OFFSET,
-            );
-        } else {
-            self.call_runtime(&super::abi::CALL_LEAVE, &[])?;
-        }
+        self.call_runtime(&super::abi::CALL_LEAVE, &[])?;
         Ok(())
     }
 
@@ -143,16 +97,6 @@ impl FunctionLower<'_, '_> {
                     self.state.param_type(function.id, index, local.ty)
                 });
             let slot = Slot::Local(local.id);
-            if (cells.contains(&slot) || env_slot)
-                && (super::rep_of(table, declared).is_ok_and(|rep| rep == Rep::ByteRef)
-                    || function.params.iter().any(|param| {
-                        param.local == local.id
-                            && super::carrier_param_rep(table, param.mode, declared)
-                                .is_ok_and(|rep| rep == Rep::ByteRef)
-                    }))
-            {
-                return Err(super::Decline::new("byte-list carrier in captured cell"));
-            }
             let saturating_u64 = matches!(
                 resolve(table, declared.semantic_id()),
                 Type::SaturatingWord(NumericWidth::U64)
@@ -173,11 +117,8 @@ impl FunctionLower<'_, '_> {
                 Rep::List
             } else if env_slot {
                 Rep::Record
-            } else if let Some(param) = function.params.iter().find(|param| param.local == local.id)
-            {
-                super::direct_param_rep(table, param.mode, declared, self.state.opaque_maps_safe)?
             } else {
-                direct_slot_rep(table, declared, self.state.opaque_maps_safe)?
+                rep_of(table, declared)?
             };
             self.declare(slot, rep, declared);
         }
@@ -205,11 +146,6 @@ impl FunctionLower<'_, '_> {
             .collect();
         for temp in &function.temps {
             let slot = Slot::Temp(temp.id);
-            if (cells.contains(&slot) || environments.contains(&slot))
-                && super::rep_of(table, temp.ty).is_ok_and(|rep| rep == Rep::ByteRef)
-            {
-                return Err(super::Decline::new("byte-list carrier in captured cell"));
-            }
             let saturating_u64 = matches!(
                 resolve(table, temp.ty.semantic_id()),
                 Type::SaturatingWord(NumericWidth::U64)
@@ -232,7 +168,7 @@ impl FunctionLower<'_, '_> {
             } else if nil_staged.contains(&temp.id) {
                 Rep::Opt
             } else {
-                direct_slot_rep(table, temp.ty, self.state.opaque_maps_safe)?
+                rep_of(table, temp.ty)?
             };
             self.declare(slot, rep, temp.ty);
         }
@@ -272,12 +208,7 @@ impl FunctionLower<'_, '_> {
             cursor += 1;
         }
         for (index, param) in function.params.iter().enumerate() {
-            let rep = super::direct_param_rep(
-                table,
-                param.mode,
-                self.state.param_type(function.id, index, param.ty),
-                self.state.opaque_maps_safe,
-            )?;
+            let rep = rep_of(table, self.state.param_type(function.id, index, param.ty))?;
             // A unit parameter is erased from the signature, so it consumes no entry-block
             // parameter and its dummy slot stays unbound; the cursor follows the layout.
             let Some(cl) = rep.cl_type() else {
@@ -286,16 +217,7 @@ impl FunctionLower<'_, '_> {
             let value = self.builder.block_params(entry)[cursor];
             cursor += 1;
             let (variable, _) = self.slot(Slot::Local(param.local))?;
-            if rep == Rep::ByteRef {
-                let (_, handle, _) = self
-                    .slots
-                    .pair(Slot::Local(param.local))
-                    .ok_or_else(|| super::Decline::new("byte-list carrier parameter slot"))?;
-                let handle_value = self.builder.block_params(entry)[cursor];
-                cursor += 1;
-                self.builder.def_var(variable, value);
-                self.builder.def_var(handle, handle_value);
-            } else if call::pointer_param(self.state.input.types, function, index) {
+            if call::pointer_param(self.state.input.types, function, index) {
                 let address = self.builder.declare_var(types::I64);
                 self.builder.def_var(address, value);
                 if super::wide_limbs::is_wide_rep(rep) {
@@ -325,9 +247,6 @@ impl FunctionLower<'_, '_> {
             };
             if let Some(zero) = zero {
                 self.builder.def_var(variable, zero);
-                if let Some((_, second, Rep::ByteRef)) = self.slots.pair(slot) {
-                    self.builder.def_var(second, zero);
-                }
             }
         }
 

@@ -336,16 +336,7 @@ fn the_exact_rows_spell_as_faber_exact_functions_in_rust() {
         .iter()
         .filter(|row| row.ns == Namespace::Exact && row.targets.contains(&Target::HirRust))
         .collect();
-    assert_eq!(rows.len(), 26);
-    for item in [
-        &EXACT_ADD_WIDE,
-        &EXACT_SUB_WIDE,
-        &EXACT_MUL_WIDE,
-        &EXACT_REM_WIDE,
-        &EXACT_SHL_WIDE,
-    ] {
-        assert!(rows.contains(&item));
-    }
+    assert_eq!(rows.len(), 21);
     for row in rows {
         assert_eq!(
             spell_any(Target::HirRust, row),
@@ -616,8 +607,8 @@ fn the_go_exact_rows_spell_as_the_flat_rt_names() {
         .iter()
         .filter(|row| row.ns == Namespace::Exact && row.targets.contains(&Target::HirGo))
         .collect();
-    // 40 functions and the `ExactX` carrier type.
-    assert_eq!(go_rows.len(), 41);
+    // 39 functions and the `ExactX` carrier type.
+    assert_eq!(go_rows.len(), 40);
     assert_eq!(
         go_rows
             .iter()
@@ -629,7 +620,6 @@ fn the_go_exact_rows_spell_as_the_flat_rt_names() {
     for (row, spelled) in [
         (&EXACT_ADD, "rt.ExactAdd"),
         (&EXACT_MUL, "rt.ExactMul"),
-        (&EXACT_MUL_REM, "rt.ExactMulRem"),
         (&EXACT_MOD, "rt.ExactMod"),
         (&EXACT_DIV, "rt.ExactDiv"),
         (&EXACT_DIV_M, "rt.ExactDivM"),

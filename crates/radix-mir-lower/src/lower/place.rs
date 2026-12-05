@@ -262,7 +262,7 @@ impl FunctionBuilder<'_> {
         // type distinguishes the `Index` collection call from a byte-carrier read in the runner.
         if self.is_list_window(object, index) {
             let receiver = self.lower_expr_value(object)?;
-            let range = self.lower_window_range(index, false, true)?;
+            let range = self.lower_window_range(index, false)?;
             let ty = self.expr_ty(expr)?;
             return Some(self.runtime_call_value(
                 MirIntrinsic::Collection(MirCollectionOp::Index),
@@ -405,7 +405,7 @@ impl FunctionBuilder<'_> {
             )
         });
         let operand = if window {
-            self.lower_window_range(index, text_window, false)?
+            self.lower_window_range(index, text_window)?
         } else {
             self.lower_expr_value(index)?
         };
@@ -413,45 +413,15 @@ impl FunctionBuilder<'_> {
     }
 
     /// Window endpoints cross the runtime's signed index boundary individually.
-    fn lower_window_range(
-        &mut self,
-        index: &HirExpression,
-        text_window: bool,
-        list_window: bool,
-    ) -> Option<MirOperand> {
+    fn lower_window_range(&mut self, index: &HirExpression, text_window: bool) -> Option<MirOperand> {
         let HirExpressionKind::Range { start, end, step: None, kind, .. } = &index.kind else {
-            if matches!(index.kind, HirExpressionKind::Range { .. }) {
-                return self.lower_expr_value(index);
-            }
-            let source = self.expr_ty(index)?;
-            let value = self.lower_expr_value(index)?;
-            if matches!(self.normalized_type(source.semantic_id()), Type::Range(..)) {
-                return Some(value);
-            }
-            let integer = self.types.primitive(Primitive::Int);
-            // A scalar u64 index is accepted by MIR and must retain its unsigned type so
-            // the backend can report a bounds failure instead of a conversion failure.
-            let unsigned_index = matches!(
-                self.normalized_type(source.semantic_id()),
-                Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
-                    | Type::RangedInt { width: NumericWidth::U64, .. }
-                    | Type::WitnessRangedInt { width: NumericWidth::U64, .. }
-            );
-            return Some(if self.types.is_assignable(source.semantic_id(), integer) || unsigned_index {
-                value
-            } else {
-                self.convert_operand_to(value, source, integer, index.span)
-            });
+            return self.lower_expr_value(index);
         };
         let integer = self.types.primitive(Primitive::Int);
         let Type::Range(bound, step) = self.normalized_type(index.ty?) else {
             return self.lower_expr_value(index);
         };
-        // List windows need a plain-integer interval carrier: an assignable
-        // narrow bound alone still leaves a narrow interval in MIR. Convert
-        // each endpoint in evaluation order, as for byte/text windows.
-        let already_integer =
-            self.types.is_assignable(*bound, integer) && (!list_window || self.types.equals(*bound, integer));
+        let already_integer = self.types.is_assignable(*bound, integer);
         if already_integer && !text_window {
             return self.lower_expr_value(index);
         }
@@ -1361,12 +1331,10 @@ impl FunctionBuilder<'_> {
     /// Recover addressable storage for a HIR use, materializing rvalues where necessary.
     ///
     /// Paths must resolve to captured or lexical bindings in this function and are adapted to any
-    /// flow-narrowed use type. Field bases are likewise adapted, and sponte field payloads are
-    /// materialized before further projection. Imported constants and union-field results are
-    /// materialized before further projection. A host record-tensor element is a decoded copy,
-    /// registered for later `TensorSet` only while `element_writebacks` collection is active.
-    /// Other field/index cases append projections; other expression kinds lower as values and
-    /// acquire a temp if needed.
+    /// flow-narrowed use type. Imported constants and union-field results are materialized before
+    /// further projection. A host record-tensor element is a decoded copy, registered for later
+    /// `TensorSet` only while `element_writebacks` collection is active. Other field/index cases
+    /// append projections; other expression kinds lower as values and acquire a temp if needed.
     /// Existing places retain their projections, and a bare temp becomes a temp-based place.
     /// The helper does not uniformly snapshot reads: locals and captures can remain live storage.
     ///
@@ -1450,31 +1418,7 @@ impl FunctionBuilder<'_> {
                 place
                     .projections
                     .push(self.lower_field_projection(object.ty, *name));
-                let storage_ty = self.place_ty(&place);
-                // Sponte fields have a plain declared MIR type but an optional storage carrier.
-                // Materialize the payload before adding another projection, just as for narrowed
-                // optional parameters; the backend's typed store unwraps the carrier.
-                let sponte = object
-                    .ty
-                    .and_then(|ty| self.method_receiver_struct_def(ty))
-                    .is_some_and(|def| {
-                        self.context
-                            .body_tables
-                            .nullable_struct_fields
-                            .get(&def)
-                            .is_some_and(|fields| fields.contains(name))
-                    });
-                if sponte
-                    && let Some(ty) = storage_ty
-                    && self.types.nullable_inner(ty.semantic_id()).is_none()
-                {
-                    return Some(self.assign_temp_place(
-                        MirValueKind::Operand(MirOperand::Place(place)),
-                        ty,
-                        expr.span,
-                    ));
-                }
-                Some(self.adapt_narrowed_place(place, storage_ty, expr))
+                Some(place)
             }
             HirExpressionKind::Index(object, index) => {
                 if self.is_tensor_window(expr) {
@@ -1538,9 +1482,7 @@ impl FunctionBuilder<'_> {
         let operands_effect_free = match chain {
             HirOptionalChainKind::Member(_) => true,
             HirOptionalChainKind::Index(index) => index.is_effect_free_operand(),
-            HirOptionalChainKind::Call(args) => args
-                .iter()
-                .all(|arg| arg.marker != Some(radix_hir::HirArgMarker::Copy) && arg.expr.is_effect_free_operand()),
+            HirOptionalChainKind::Call(args) => args.iter().all(|arg| arg.expr.is_effect_free_operand()),
         };
         self.lower_option_chain_guarded(&base, object.ty, operands_effect_free, ty, expr.span, |this, captured_base| {
             this.lower_optional_chain_link(captured_base.clone(), object.ty, chain, expr.span)
@@ -1565,7 +1507,7 @@ impl FunctionBuilder<'_> {
             HirOptionalChainKind::Call(args) => {
                 let mut lowered_args = Vec::with_capacity(args.len());
                 for arg in args {
-                    lowered_args.push(self.lower_marked_call_arg(arg)?);
+                    lowered_args.push(self.lower_expr_value(&arg.expr)?);
                 }
                 self.coerce_call_args_for_callable_ty(object_ty, args, &mut lowered_args, span);
                 Some(MirOptionChainLink::Call { callee: MirCallee::Value(base), args: lowered_args })
@@ -1635,15 +1577,6 @@ impl FunctionBuilder<'_> {
     /// not suppress unwrapping. The outer `None` means place/type lowering failed.
     fn lower_non_null_base(&mut self, object: &HirExpression) -> Option<(MirPlace, Option<(MirPlace, MirType)>)> {
         let place = self.lower_projectable_place(object)?;
-        self.lower_non_null_base_at_place(object, place)
-    }
-
-    /// Assert an already stabilized place without evaluating its projections again.
-    pub(super) fn lower_non_null_base_at_place(
-        &mut self,
-        object: &HirExpression,
-        place: MirPlace,
-    ) -> Option<(MirPlace, Option<(MirPlace, MirType)>)> {
         if let Some(inner_ty) = self.nullable_inner_ty(object) {
             // Typecheck wraps `sponte` field loads as `T ∪ nihil`, but MIR
             // stores those fields as `T` (omitted construction is `nihil` in
@@ -1674,8 +1607,7 @@ impl FunctionBuilder<'_> {
     /// Method lowering saves the vector length before evaluating a receiver and calls this only for
     /// receiver-writing methods; nonmutating methods discard their records instead. Rewrapping is
     /// necessary when mutation replaces a payload value rather than updating shared backing
-    /// storage. Records are collected from outer to inner and written back in reverse order, then
-    /// removed from the builder even when the
+    /// storage. Records are stored in insertion order and removed from the builder even when the
     /// suffix is empty. `mark` must be a saved length from this builder and must not exceed the
     /// current length. Earlier records stay intact. `span` labels generated wraps and stores,
     /// not the original assertion. No new unwrap or assertion is emitted.
@@ -1685,7 +1617,7 @@ impl FunctionBuilder<'_> {
     /// Panics if `mark` exceeds the current `asserted_receivers` length.
     pub(super) fn store_back_asserted_receivers(&mut self, mark: usize, span: Span) {
         let recorded = self.aux.asserted_receivers.split_off(mark);
-        for (storage, payload, storage_ty) in recorded.into_iter().rev() {
+        for (storage, payload, storage_ty) in recorded {
             let wrapped = self.assign_temp(
                 MirValueKind::Option(MirOptionOp::Some(MirOperand::Place(payload))),
                 storage_ty,

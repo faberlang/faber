@@ -190,7 +190,7 @@ impl KernelLowerer<'_, '_> {
         let written = self.function.blocks.iter().flat_map(|block| &block.statements).any(|statement| {
             let MirStatementKind::Assign { place, .. } = &statement.kind else { return false; };
             let writes_storage = !place.projections.is_empty()
-                || matches!(place.base, MirPlaceBase::Local(local) if self.tensor_bindings.parameter(local).is_some());
+                || matches!(place.base, MirPlaceBase::Local(local) if self.tensors.contains_key(&local));
             writes_storage && self.tensor_binding_of(place).is_some_and(|target| target.binding == source.binding)
         });
         if written {
@@ -229,7 +229,7 @@ impl KernelLowerer<'_, '_> {
     ) -> Result<(), String> {
         let expression = self.tensor_operand(operand).ok_or("kernel tensor source")?;
         if let MirPlaceBase::Local(local) = destination.base
-            && let Some(target) = self.tensor_bindings.parameter(local).map(owned_binding)
+            && let Some(target) = self.tensors.get(&local).map(owned_binding)
         {
             self.check_tensor_flow()?;
             // Until scratch reads have a dominance proof, a whole-buffer copy must end
@@ -581,8 +581,8 @@ impl KernelLowerer<'_, '_> {
         let mut fast = TensorExpression::hoistable_leaves(expression, &mut leaves)
             && leaves
                 .iter()
-                .all(|leaf| self.scratch_policy.stripe(leaf.binding).is_none())
-            && self.scratch_policy.stripe(target.binding).is_none();
+                .all(|leaf| self.reads_own_writes || !self.row_stripes.contains_key(&leaf.binding))
+            && (self.reads_own_writes || !self.row_stripes.contains_key(&target.binding));
         if fast {
             for leaf in &leaves {
                 let known_total = (leaf.binding == target.binding).then_some(output_count);

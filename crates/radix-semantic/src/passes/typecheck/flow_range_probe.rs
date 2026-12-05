@@ -65,7 +65,7 @@ pub(super) fn observe(checker: &TypeChecker<'_>, def_id: DefId) {
     let (Some(interner), Some(name)) = (checker.interner, name) else {
         return;
     };
-    let range = checker.flow.range_flow.get(def_id).cloned();
+    let range = checker.range_flow.get(def_id).cloned();
     READS.with(|reads| {
         reads
             .borrow_mut()

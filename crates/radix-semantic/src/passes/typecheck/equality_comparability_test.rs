@@ -17,15 +17,9 @@ fn equality_comparability_walks_collections_and_variant_payloads() {
     let field = interner.intern("payload");
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
-    checker.variants.variant_parent.insert(variant_id, enum_id);
-    checker
-        .variants
-        .variant_fields
-        .insert(variant_id, vec![tuple]);
-    checker
-        .variants
-        .variant_field_names
-        .insert(variant_id, vec![field]);
+    checker.variant_parent.insert(variant_id, enum_id);
+    checker.variant_fields.insert(variant_id, vec![tuple]);
+    checker.variant_field_names.insert(variant_id, vec![field]);
     assert_eq!(
         checker.equality_non_comparable_field(union),
         (true, Some(field))
@@ -90,7 +84,7 @@ fn equality_comparability_uses_class_field_order() {
     let mut fields = FxHashMap::default();
     fields.insert(second, field(set));
     fields.insert(first, field(set));
-    checker.nominals.structs.insert(
+    checker.structs.insert(
         owner,
         StructInfo {
             fields,
@@ -99,7 +93,6 @@ fn equality_comparability_uses_class_field_order() {
         },
     );
     checker
-        .nominals
         .struct_field_order
         .insert(owner, vec![first, second]);
     assert_eq!(
@@ -121,13 +114,9 @@ fn equality_comparability_terminates_on_recursive_variants() {
     let bad = interner.intern("bad");
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
-    checker.variants.variant_parent.insert(variant_id, enum_id);
+    checker.variant_parent.insert(variant_id, enum_id);
+    checker.variant_fields.insert(variant_id, vec![union, set]);
     checker
-        .variants
-        .variant_fields
-        .insert(variant_id, vec![union, set]);
-    checker
-        .variants
         .variant_field_names
         .insert(variant_id, vec![next, bad]);
     assert_eq!(
@@ -153,14 +142,8 @@ fn equality_comparability_substitutes_only_stored_generic_fields() {
     let siblings = types.tuple(vec![good, bad]);
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
-    checker
-        .nominals
-        .type_params_by_def
-        .insert(owner, vec![param_name]);
-    checker
-        .nominals
-        .struct_field_order
-        .insert(owner, vec![field_name]);
+    checker.type_params_by_def.insert(owner, vec![param_name]);
+    checker.struct_field_order.insert(owner, vec![field_name]);
     let field = StructFieldInfo {
         ty: param,
         optional: false,
@@ -171,7 +154,7 @@ fn equality_comparability_substitutes_only_stored_generic_fields() {
     };
     let mut fields = FxHashMap::default();
     fields.insert(field_name, field);
-    checker.nominals.structs.insert(
+    checker.structs.insert(
         owner,
         StructInfo {
             fields,
@@ -190,7 +173,6 @@ fn equality_comparability_substitutes_only_stored_generic_fields() {
     );
     // A type argument not stored in any field must not itself cause refusal.
     checker
-        .nominals
         .structs
         .get_mut(&owner)
         .unwrap()
@@ -270,13 +252,9 @@ fn equality_comparability_cycle_admits_below_budget() {
     let depth = interner.intern("depth");
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
-    checker.variants.variant_parent.insert(variant_id, enum_id);
+    checker.variant_parent.insert(variant_id, enum_id);
+    checker.variant_fields.insert(variant_id, vec![union, int]);
     checker
-        .variants
-        .variant_fields
-        .insert(variant_id, vec![union, int]);
-    checker
-        .variants
         .variant_field_names
         .insert(variant_id, vec![next, depth]);
     assert_eq!(checker.equality_non_comparable_field(union), (false, None));
@@ -302,13 +280,9 @@ fn equality_comparability_cycle_at_node_budget_boundary_admits() {
     let depth = interner.intern("depth");
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
-    checker.variants.variant_parent.insert(variant_id, enum_id);
+    checker.variant_parent.insert(variant_id, enum_id);
+    checker.variant_fields.insert(variant_id, vec![chain, int]);
     checker
-        .variants
-        .variant_fields
-        .insert(variant_id, vec![chain, int]);
-    checker
-        .variants
         .variant_field_names
         .insert(variant_id, vec![next, depth]);
     assert_eq!(checker.equality_non_comparable_field(union), (false, None));
@@ -342,10 +316,7 @@ fn equality_comparability_cycle_at_application_budget_boundary_admits() {
     }
     let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
     for (index, owner) in owners.iter().enumerate() {
-        checker
-            .nominals
-            .struct_field_order
-            .insert(*owner, vec![next]);
+        checker.struct_field_order.insert(*owner, vec![next]);
         let mut fields = FxHashMap::default();
         fields.insert(
             next,
@@ -358,7 +329,7 @@ fn equality_comparability_cycle_at_application_budget_boundary_admits() {
                 visibility: radix_syntax::MemberVisibility::Public,
             },
         );
-        checker.nominals.structs.insert(
+        checker.structs.insert(
             *owner,
             StructInfo {
                 fields,

@@ -209,27 +209,16 @@ pub fn decode_semantic_generic_param_default(
 
 /// Encode the resolved member set of a scoped policy parameter's domain.
 ///
-/// The leading kind atom records the written domain kind: `named` domains hold
-/// authored enum member identities, `listed` domains resolve reduction members
-/// to builtin identities.
-///
 /// # Panics
 /// Panics if a member symbol is absent from `interner`.
 pub fn encode_policy_domain(value: &PolicyDomain, interner: &Interner) -> Sexp {
-    let mut items = vec![Sexp::Symbol(
-        match value.kind {
-            PolicyDomainKind::Named => "named",
-            PolicyDomainKind::Listed => "listed",
-        }
-        .to_owned(),
-    )];
-    items.extend(
+    node(
+        "domain",
         value
             .members
             .iter()
             .map(|member| encode_symbol(*member, interner)),
-    );
-    node("domain", items)
+    )
 }
 
 /// Decode the member set of a scoped policy parameter's domain, interning
@@ -241,27 +230,15 @@ pub fn decode_policy_domain(
     value: &Sexp,
     interner: &mut Interner,
 ) -> Result<PolicyDomain, HirArtifactError> {
-    let (tag, items) = index_tag(value)?;
+    let (tag, members) = index_tag(value)?;
     if tag != "domain" {
         return Err(invalid("expected domain node"));
     }
-    let [kind, members @ ..] = items else {
-        return Err(invalid("expected domain kind and members"));
-    };
-    let Sexp::Symbol(kind) = kind else {
-        return Err(invalid("expected domain kind"));
-    };
-    let kind = match kind.as_str() {
-        "named" => PolicyDomainKind::Named,
-        "listed" => PolicyDomainKind::Listed,
-        _ => return Err(invalid("expected domain kind")),
-    };
     Ok(PolicyDomain {
         members: members
             .iter()
             .map(|member| decode_symbol(member, interner))
             .collect::<Result<_, _>>()?,
-        kind,
     })
 }
 

@@ -1,7 +1,6 @@
 use super::*;
 
 use crate::package::test_support::stdout_section;
-use crate::package::ts_project::generate_ts_project_files;
 use radix::module::driver::Config;
 
 #[test]
@@ -368,89 +367,6 @@ fn a_local_package_alias_import_emits_the_sibling_module_on_ts() {
         stdout_section(&case)
     );
     fs::remove_dir_all(&root).ok();
-}
-
-#[test]
-#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
-fn a_reference_case_importing_a_norma_provider_builds_and_runs_on_ts() {
-    // The single-file emit route writes no provider for a `norma:` namespace
-    // import, so `tsc` reports TS2307 against the `./norma-*.js` specifier.
-    // Routing the build through the package builder emits the provider module
-    // and the real `tsc`/`node` run must reach the case's golden stdout.
-    assert!(
-        tool_available("tsc") && tool_available("node"),
-        "tsc and node are required to verify the norma provider TypeScript cases"
-    );
-    let reference = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference");
-    for (index, (case, providers)) in [
-        (
-            "concept/async-fs-leget/async-solum-leget.fab",
-            &["src/norma-fs.ts", "src/norma-process.ts"][..],
-        ),
-        (
-            "concept/fs-lege-carpe-hauri/solum-lege-generic.fab",
-            &["src/norma-fs.ts", "src/norma-process.ts"][..],
-        ),
-        (
-            "concept/norma-python-import/python-norma-import.fab",
-            &["src/norma-math.ts"][..],
-        ),
-        (
-            "operator-group/size/lista-tensor-explicit-shape.fab",
-            &["src/norma-tensor.ts"][..],
-        ),
-        (
-            "operator-group/tensor/tensor-construct-length.fab",
-            &["src/norma-tensor.ts"][..],
-        ),
-        (
-            "keyword/importa/default-minimal.fab",
-            &["src/norma-text.ts"][..],
-        ),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let case = reference.join(case);
-        assert!(
-            super::super::cmd::use_package_compiler_for_build(
-                radix::module::codegen::Target::HirTypeScript,
-                &case,
-                false,
-            ),
-            "{}: a norma-importing case must build through the provider-carrying package route",
-            case.display()
-        );
-        let root = temp_package(&format!("norma-provider-{index}"));
-        fs::create_dir_all(&root).expect("build root");
-        let layout = super::super::cmd::discover_build_layout(&case, &root).expect("build layout");
-        let config = Config::default().with_target(radix::module::codegen::Target::HirTypeScript);
-        let program = build_ts_program(&config, &case, &layout)
-            .unwrap_or_else(|diagnostics| panic!("{}: {diagnostics:?}", case.display()));
-        for provider in providers {
-            assert!(
-                program.root.join(provider).is_file(),
-                "{}: the consumer's `./norma-*.js` specifier needs {provider}",
-                case.display()
-            );
-        }
-        let output = Command::new("node")
-            .arg(&program.launcher)
-            .output()
-            .expect("node runs the built program");
-        assert!(
-            output.status.success(),
-            "{}: node run failed: {output:?}",
-            case.display()
-        );
-        assert_eq!(
-            String::from_utf8_lossy(&output.stdout),
-            stdout_section(&case),
-            "{}: stdout",
-            case.display()
-        );
-        fs::remove_dir_all(&root).ok();
-    }
 }
 
 #[test]

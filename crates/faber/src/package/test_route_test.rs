@@ -126,49 +126,6 @@ fn descent_selects_only_the_named_test_file() {
     );
 }
 
-#[cfg(unix)]
-#[test]
-fn standalone_descent_does_not_enumerate_parent_tree() {
-    let dir = test_temp_dir("route-descent-standalone");
-    let input = dir.path().join("cache.proba");
-    fs::write(&input, "test \"cache\" {\n    assert 1 ≡ 1\n}\n").expect("cache.proba");
-    fs::write(
-        dir.path().join("sibling.proba"),
-        "test \"sibling\" {\n    assert 2 ≡ 2\n}\n",
-    )
-    .expect("sibling.proba");
-    fs::create_dir_all(dir.path().join("unrelated")).expect("unrelated dir");
-    std::os::unix::fs::symlink(
-        dir.path().join("unrelated/missing-target"),
-        dir.path().join("unrelated/broken"),
-    )
-    .expect("broken symlink");
-
-    let filter = test_source_filter_for_input(&input, Vec::new(), Vec::new());
-    let descent = test_route_descent(&input, filter.as_ref());
-    assert_eq!(
-        descent.discovered,
-        vec!["cache.proba".to_owned()],
-        "a standalone file must snapshot only itself, not sibling suites: {:?}",
-        descent.discovered
-    );
-    assert_eq!(descent.selected, vec!["cache.proba".to_owned()]);
-}
-
-#[test]
-fn manifest_backed_descent_still_names_sibling_suites() {
-    let dir = test_temp_dir("route-descent-package");
-    write_named_test_file_fixture(dir.path());
-    let input = dir.join("src/cache.proba");
-    let filter = test_source_filter_for_input(&input, Vec::new(), Vec::new());
-    let descent = test_route_descent(&input, filter.as_ref());
-    assert!(
-        descent.discovered.iter().any(|name| name == "decode.proba"),
-        "package discovery must still name sibling suites: {:?}",
-        descent.discovered
-    );
-}
-
 #[test]
 fn bounded_diagnostic_names_input_filter_and_descent() {
     let descent = TestRouteDescent {

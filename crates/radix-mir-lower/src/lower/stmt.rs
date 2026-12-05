@@ -111,7 +111,7 @@ impl HirVisitor for FunctionBuilder<'_> {
                 // Inline scan and reduction terms reuse `redde` to yield a term value.
                 // `ReturnTarget` makes `FilumCapture` and `ReductionFold` mutually exclusive.
                 match &self.scopes.return_target {
-                    super::ReturnTarget::ThreadCapture(capture) => {
+                    super::ReturnTarget::FilumCapture(capture) => {
                         let capture = *capture;
                         let Some(value) = self.lower_expr_value(expr) else {
                             return;

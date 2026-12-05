@@ -101,7 +101,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
     // Package discovery and execution require absolute inputs; resolve the
     // caller-relative path before any route selection or package handoff.
     let input_path = package::absolutize_path(&args.path);
-    if package::manifestless_file_is_unsupported_ir_only(&input_path) {
+    if package::manifestless_file_is_ir_only(&input_path) {
         eprintln!("error: cannot run an IR-only file; S-expression IR input is not supported");
         exit_status::exit_usage();
     }
@@ -173,7 +173,6 @@ pub(super) fn cmd_run(args: &RunArgs) {
     // the refusal is installed once, before any route.
     faber_cli::engine_route::configure(
         analysis_config(
-            radix::module::Target::HirTypeScript,
             &input_path,
             args.source.locale.as_deref(),
             args.diagnostics.diagnostics_locale.as_deref(),
@@ -382,7 +381,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
                 args.source.locale.as_deref(),
                 args.diagnostics.diagnostics_locale.as_deref(),
                 kernel,
-                clif_jit_analysis_config(
+                analysis_config(
                     &input_path,
                     args.source.locale.as_deref(),
                     args.diagnostics.diagnostics_locale.as_deref(),
@@ -1286,7 +1285,6 @@ fn script_package_config(
     Box<Diagnostic>,
 > {
     analysis_config(
-        radix::module::Target::HirTypeScript,
         input,
         locale,
         diagnostics_locale,
@@ -1299,6 +1297,13 @@ fn script_package_config(
     })
 }
 
+/// The TypeScript target identity configures analysis, not source emission; this configuration is
+/// also shared with the CLIF JIT route. It carries the requested reader and diagnostics locales
+/// and supplied admission mode.
+///
+/// # Errors
+///
+/// Returns package-discovery, manifest, or locale-resolution diagnostics without printing/exiting.
 /// When diagnostic policy can promote any non-error diagnostic to an error, analyze the source
 /// input under that policy before launching any execution engine so promoted diagnostics fail closed.
 fn enforce_run_diagnostic_policy(
@@ -1445,31 +1450,7 @@ fn single_file_run_config(
     Ok((config.with_device_mode(device_mode), diag_pack))
 }
 
-fn clif_jit_analysis_config(
-    input: &Path,
-    locale: Option<&str>,
-    diagnostics_locale: Option<&str>,
-    device_mode: radix::module::driver::DeviceMode,
-    no_package: bool,
-) -> Result<
-    (
-        radix::module::driver::Config,
-        Option<radix::module::locale::LocalePack>,
-    ),
-    Box<Diagnostic>,
-> {
-    analysis_config(
-        radix::module::Target::MirClif,
-        input,
-        locale,
-        diagnostics_locale,
-        device_mode,
-        no_package,
-    )
-}
-
 fn analysis_config(
-    target: radix::module::Target,
     input: &Path,
     locale: Option<&str>,
     diagnostics_locale: Option<&str>,
@@ -1482,6 +1463,7 @@ fn analysis_config(
     ),
     Box<Diagnostic>,
 > {
+    let target = radix::module::Target::HirTypeScript;
     if no_package {
         return single_file_run_config(target, locale, diagnostics_locale, device_mode);
     }
@@ -1498,7 +1480,8 @@ fn analysis_config(
 #[cfg(feature = "interpreter")]
 /// Build the MIR runner's interpreter analysis configuration for a source/package path.
 ///
-/// This installs the MIR-stepper identity for reference execution.
+/// Unlike `analysis_config`, which is also shared with the CLIF JIT route, this installs the
+/// MIR-stepper identity so MIR-only language lanes are admitted for reference execution.
 fn runner_analysis_config(
     input: &Path,
     locale: Option<&str>,
@@ -1641,8 +1624,7 @@ pub(super) fn package_prep_reason(
         Some(HostFallback::CliEntry)
     } else if package::manifestless_file_declares_non_kernel_import_with_locale(
         input_path, cli_locale,
-    ) || package::manifestless_file_is_hir_only(input_path)
-    {
+    ) {
         Some(HostFallback::FileImports)
     } else {
         None
@@ -1666,7 +1648,6 @@ pub(super) fn is_package_interpret_input(path: &Path) -> bool {
 fn is_package_interpret_input_with_locale(path: &Path, cli_locale: Option<&str>) -> bool {
     package::is_manifest_backed_or_directory_package_input(path)
         || package::manifestless_file_declares_non_kernel_import_with_locale(path, cli_locale)
-        || package::manifestless_file_is_hir_only(path)
 }
 
 /// Whether `path` is an existing file with exactly the UTF-8 extension `fab`.
@@ -2001,10 +1982,6 @@ pub(super) fn cmd_repl(args: ReplArgs) {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "run_analysis_test.rs"]
-mod run_analysis_tests;
 
 #[cfg(all(test, feature = "interpreter", feature = "hir-faber"))]
 #[path = "run_test.rs"]

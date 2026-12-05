@@ -193,7 +193,7 @@ fn rebuild_scope_state(model: &ScopeStateModel) -> ControlScopeState {
     state.return_target = match model.return_target {
         ReturnTargetTag::Function => ReturnTarget::Function,
         ReturnTargetTag::ReductionFold => ReturnTarget::ReductionFold(Box::new(dummy_fold())),
-        ReturnTargetTag::FilumCapture => ReturnTarget::ThreadCapture(dummy_capture()),
+        ReturnTargetTag::FilumCapture => ReturnTarget::FilumCapture(dummy_capture()),
     };
     state
 }
@@ -400,7 +400,7 @@ fn apply_scope_op(state: &mut ControlScopeState, model: &mut ScopeStateModel, op
             let next = match tag {
                 ReturnTargetTag::Function => ReturnTarget::Function,
                 ReturnTargetTag::ReductionFold => ReturnTarget::ReductionFold(Box::new(dummy_fold())),
-                ReturnTargetTag::FilumCapture => ReturnTarget::ThreadCapture(dummy_capture()),
+                ReturnTargetTag::FilumCapture => ReturnTarget::FilumCapture(dummy_capture()),
             };
             let _prev = state.return_target.replace(next);
             model.return_target = tag;
@@ -580,7 +580,7 @@ fn return_target_and_writebacks_and_pattern_mode_transitions() {
     let prev = rt.replace(ReturnTarget::ReductionFold(Box::new(7)));
     assert_eq!(rt.reduction_fold(), Some(&7));
     assert!(rt.filum_capture().is_none());
-    let prev2 = rt.replace(ReturnTarget::ThreadCapture(9));
+    let prev2 = rt.replace(ReturnTarget::FilumCapture(9));
     assert!(rt.reduction_fold().is_none());
     assert_eq!(rt.filum_capture(), Some(&9));
     rt.replace(prev2);

@@ -61,9 +61,9 @@ array_destruct ::= ('設為' | '變值') array_pattern ('←' (expression | awai
 # [025] object_destruct
 object_destruct ::= ('設為' | '變值') object_pattern ('←' (expression | await_rhs))
 # [026] functio_decl
-functio_decl ::= '函式' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause? statement_body
+functio_decl ::= '函式' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause? block_stmt
 # [027] kernel_decl
-kernel_decl ::= annotation* '內核' IDENTIFIER generic_params? '(' param_list ')' func_modifier* kernel_mode? return_clause? alternate_exit_clause? statement_body
+kernel_decl ::= annotation* '內核' IDENTIFIER generic_params? '(' param_list ')' func_modifier* kernel_mode? return_clause? alternate_exit_clause? block_stmt
 # [028] kernel_mode
 kernel_mode ::= '寬鬆' | '不安全'
 # [029] param_list
@@ -161,7 +161,7 @@ genus_const_decl ::= '定值' type_annotation IDENTIFIER '=' const_init
 # [075] field_decl
 field_decl ::= (('設為' | '變值')? type_annotation IDENTIFIER '可選'? ('=' const_init)?) | genus_const_decl
 # [076] functio_method_decl
-functio_method_decl ::= '函式' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause? statement_body
+functio_method_decl ::= '函式' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause? block_stmt
 # [077] annotation
 annotation ::= nucleum_annotation | faber_annotation | radix_annotation | braced_annotation | annotation_sugar
 # [078] annotation_name
@@ -332,371 +332,369 @@ si_stmt ::= '若' si_tail
 si_tail ::= expression arm ('否則若' si_tail | secus_clause)?
 # [161] secus_clause
 secus_clause ::= '否則' else_arm
-# [162] statement_body
-statement_body ::= block_stmt | ergo_joint statement | '∴' expression
-# [163] arm
-arm ::= statement_body cape_clause?
-# [164] else_arm
-else_arm ::= statement_body cape_clause?
-# [165] dum_stmt
-dum_stmt ::= '當' expression statement_body cape_clause?
-# [166] itera_stmt
-itera_stmt ::= '遍歷' (itera_clause (',' itera_clause)* | '從' expression) apud_clause? filum_clause? (('變值' | '設為') itera_binding)? (('當' | '直至') expression)? ('若' expression)? statement_body cape_clause?
-# [167] itera_clause
+# [162] arm
+arm ::= (block_stmt | ergo_joint statement) cape_clause?
+# [163] else_arm
+else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
+# [164] dum_stmt
+dum_stmt ::= '當' expression (block_stmt | ergo_joint statement) cape_clause?
+# [165] itera_stmt
+itera_stmt ::= '遍歷' (itera_clause (',' itera_clause)* | '從' expression) apud_clause? filum_clause? (('變值' | '設為') itera_binding)? (('當' | '直至') expression)? ('若' expression)? (block_stmt | ergo_joint statement) cape_clause?
+# [166] itera_clause
 itera_clause ::= ('取自' | '範圍') expression ('與' expression)* | implied_range ('與' (implied_range | expression))* | unbounded_range
-# [168] implied_range
+# [167] implied_range
 implied_range ::= ('之前' | '直到') additive_expr ('每' additive_expr)?
-# [169] unbounded_range
+# [168] unbounded_range
 unbounded_range ::= '∞' ('每' additive_expr)?
-# [170] itera_binding
+# [169] itera_binding
 itera_binding ::= array_pattern | object_pattern | name_slot conversio_expr? (('與' name_slot conversio_expr?) | (',' name_slot conversio_expr?))*
-# [171] apud_clause
+# [170] apud_clause
 apud_clause ::= '在' '[' IDENTIFIER (',' IDENTIFIER)* ']'
-# [172] elige_stmt
+# [171] elige_stmt
 elige_stmt ::= '選擇' expression '{' casu_elige_clause* ceterum_clause? '}' cape_clause?
-# [173] casu_elige_clause
-casu_elige_clause ::= '分支' expression (',' expression)* statement_body
-# [174] ceterum_clause
-ceterum_clause ::= '預設' statement_body
-# [175] discerne_stmt
+# [172] casu_elige_clause
+casu_elige_clause ::= '分支' expression (',' expression)* (block_stmt | ergo_joint statement)
+# [173] ceterum_clause
+ceterum_clause ::= '預設' (block_stmt | ergo_joint statement)
+# [174] discerne_stmt
 discerne_stmt ::= '比對' '全部'? discriminants '{' casu_variant_clause* ceterum_clause? '}'
-# [176] discriminants
+# [175] discriminants
 discriminants ::= subject_path ('與' subject_path)*
-# [177] subject_path
+# [176] subject_path
 subject_path ::= IDENTIFIER ('.' IDENTIFIER)*
-# [178] casu_variant_clause
-casu_variant_clause ::= '分支' patterns statement_body
-# [179] patterns
+# [177] casu_variant_clause
+casu_variant_clause ::= '分支' patterns (block_stmt | ergo_joint statement)
+# [178] patterns
 patterns ::= pattern ('與' pattern)*
-# [180] pattern
+# [179] pattern
 pattern ::= pattern_atom ('或' pattern_atom)*
-# [181] pattern_atom
+# [180] pattern_atom
 pattern_atom ::= '_' | negated_number | literal | type_pattern | (IDENTIFIER ut_pattern?)
-# [182] negated_number
+# [181] negated_number
 negated_number ::= '-' NUMBER
-# [183] type_pattern
+# [182] type_pattern
 type_pattern ::= IDENTIFIER type_arguments? ut_pattern?
-# [184] ut_pattern
+# [183] ut_pattern
 ut_pattern ::= ('作為' IDENTIFIER) | (('設為' | '變值') pattern_binding (',' pattern_binding)*)
-# [185] pattern_binding
+# [184] pattern_binding
 pattern_binding ::= (IDENTIFIER ('作為' IDENTIFIER)?) | '?'
-# [186] custodi_stmt
+# [185] custodi_stmt
 custodi_stmt ::= '守衛' '{' si_guard_clause+ '}'
-# [187] si_guard_clause
-si_guard_clause ::= '若' expression statement_body
-# [188] ex_stmt
+# [186] si_guard_clause
+si_guard_clause ::= '若' expression (block_stmt | ergo_joint statement)
+# [187] ex_stmt
 ex_stmt ::= '取自' expression ('設為' | '變值') extract_fields
-# [189] extract_fields
+# [188] extract_fields
 extract_fields ::= extract_field (',' extract_field)* (',' ceteri_field)? | ceteri_field
-# [190] extract_field
+# [189] extract_field
 extract_field ::= IDENTIFIER ('作為' IDENTIFIER)?
-# [191] ceteri_field
+# [190] ceteri_field
 ceteri_field ::= '其餘' IDENTIFIER
-# [192] redde_stmt
+# [191] redde_stmt
 redde_stmt ::= '傳回' ('執行緒' expression? | '等棄' expression | expression?)
-# [193] exspecta_stmt
+# [192] exspecta_stmt
 exspecta_stmt ::= '等棄' expression
-# [194] await_rhs
+# [193] await_rhs
 await_rhs ::= '等棄' expression
-# [195] cede_stmt
+# [194] cede_stmt
 cede_stmt ::= '讓出' ('等棄' expression | expression)
-# [196] rumpe_stmt
+# [195] rumpe_stmt
 rumpe_stmt ::= '中斷'
-# [197] perge_stmt
+# [196] perge_stmt
 perge_stmt ::= '繼續'
-# [198] tacet_stmt
+# [197] tacet_stmt
 tacet_stmt ::= '靜默'
-# [199] siste_stmt
+# [198] siste_stmt
 siste_stmt ::= '停止'
-# [200] iace_stmt
+# [199] iace_stmt
 iace_stmt ::= iace_expr | iace_guarded_expr
-# [201] iace_expr
+# [200] iace_expr
 iace_expr ::= ('拋出' | '崩潰') expression
-# [202] iace_guarded_expr
+# [201] iace_guarded_expr
 iace_guarded_expr ::= ('拋出' | '崩潰') expression NO_NEWLINE '若' expression
-# [203] cape_clause
+# [202] cape_clause
 cape_clause ::= '捕捉' IDENTIFIER block_stmt
-# [204] adfirma_stmt
+# [203] adfirma_stmt
 adfirma_stmt ::= '斷言' expression ('崩潰' expression)?
-# [205] requirit_stmt
+# [204] requirit_stmt
 requirit_stmt ::= '需要' expression '拋出' expression
-# [206] reice_stmt
+# [205] reice_stmt
 reice_stmt ::= '拒絕' expression '拋出' expression
-# [207] expression
+# [206] expression
 expression ::= assignment
-# [208] transfer
+# [207] transfer
 transfer ::= ternary ('⇇' ternary)?
-# [209] value_marker
+# [208] value_marker
 value_marker ::= '擁有' | '拷貝'
-# [210] assignment
+# [209] assignment
 assignment ::= transfer ('←' ('拷貝'? assignment | await_rhs) | ('↤' | '↞') (assignment | await_rhs) via_clause? inline_default?)?
-# [211] inc_dec_stmt
+# [210] inc_dec_stmt
 inc_dec_stmt ::= place ('↑' | '↓')
-# [212] place
+# [211] place
 place ::= call_expr
-# [213] ternary
+# [212] ternary
 ternary ::= aut_expr ('✓' expression '✗' aut_expr)?
-# [214] aut_expr
+# [213] aut_expr
 aut_expr ::= et_expr (('或') et_expr)*
-# [215] et_expr
+# [214] et_expr
 et_expr ::= equality (('且') equality)*
-# [216] equality
+# [215] equality
 equality ::= comparison equality_tail*
-# [217] equality_tail
+# [216] equality_tail
 equality_tail ::= ('≡' | '≢' | '≅' | '≇' | '≈' | '≉') comparison | ('是' | '非' '是') type_annotation
-# [218] comparison
+# [217] comparison
 comparison ::= format_expr (('≺' | '≻' | '≼' | '≽' | '∈' | '∉' | '⊂' | '⊆' | '⊃' | '⊇' | '⊏' | '⊑' | '⊐' | '⊒') format_expr)*
-# [219] format_expr
+# [218] format_expr
 format_expr ::= bitwise_or_expr ('¶' STRING)?
-# [220] bitwise_or_expr
+# [219] bitwise_or_expr
 bitwise_or_expr ::= bitwise_xor_expr ('∨' bitwise_xor_expr)*
-# [221] bitwise_xor_expr
+# [220] bitwise_xor_expr
 bitwise_xor_expr ::= bitwise_and_expr ('⊻' bitwise_and_expr)*
-# [222] bitwise_and_expr
+# [221] bitwise_and_expr
 bitwise_and_expr ::= shift_expr ('∧' shift_expr)*
-# [223] shift_expr
+# [222] shift_expr
 shift_expr ::= range_expr (('⇐' | '⇒') range_expr)*
-# [224] range_expr
+# [223] range_expr
 range_expr ::= additive_expr range_tail?
-# [225] range_tail
+# [224] range_tail
 range_tail ::= ('‥' | '…') additive_expr ('每' additive_expr)?
-# [226] additive_expr
+# [225] additive_expr
 additive_expr ::= multiplicative_expr (('+' | '-' | '⊔' | '⊓') multiplicative_expr)*
-# [227] multiplicative_expr
+# [226] multiplicative_expr
 multiplicative_expr ::= vel_expr (('*' | '/' | '÷' | '%' | '⋅' | '×' | '⊗' | '⊙' | '⊘') vel_expr)*
-# [228] vel_expr
+# [227] vel_expr
 vel_expr ::= unary_expr ('或取' '逐項'? vel_rhs)*
-# [229] vel_rhs
+# [228] vel_rhs
 vel_rhs ::= unary_expr vel_range_tail?
-# [230] vel_range_tail
+# [229] vel_range_tail
 vel_range_tail ::= ('‥' | '…') unary_expr ('每' unary_expr)?
-# [231] unary_expr
+# [230] unary_expr
 unary_expr ::= ('-' | '¬' | '非' | '√' | '∛' | '∜' | MATH_WORD) unary_expr | rounding_expr | finge_expr | cast_expr
-# [232] rounding_expr
+# [231] rounding_expr
 rounding_expr ::= '⌊' expression ('⌋' | '⌉') | '⌈' expression '⌉'
-# [233] gradient_expr
+# [232] gradient_expr
 gradient_expr ::= call_expr ('∇' gradient_selection?)?
-# [234] gradient_selection
+# [233] gradient_selection
 gradient_selection ::= '[' gradient_place (',' gradient_place)* ']'
-# [235] gradient_place
+# [234] gradient_place
 gradient_place ::= expression
-# [236] cast_expr
+# [235] cast_expr
 cast_expr ::= gradient_expr ('∷' type_annotation | conversio_expr | '↠' type_annotation via_clause? inline_default?)* inline_default?
-# [237] conversio_expr
+# [236] conversio_expr
 conversio_expr ::= conversio_tail
-# [238] conversio_tail
+# [237] conversio_tail
 conversio_tail ::= '↦' type_annotation via_clause? inline_default?
-# [239] via_clause
+# [238] via_clause
 via_clause ::= '經由' IDENTIFIER
-# [240] inline_default
+# [239] inline_default
 inline_default ::= '⊥' unary_expr
-# [241] call_expr
+# [240] call_expr
 call_expr ::= primary (call_suffix | member_suffix | transpose_suffix | imaginary_suffix | optional_suffix | non_null_suffix)*
-# [242] call_suffix
+# [241] call_suffix
 call_suffix ::= call_type_args? '(' argument_list ')'
-# [243] member_suffix
+# [242] member_suffix
 member_suffix ::= '.' IDENTIFIER | '[' expression ']'
-# [244] transpose_suffix
+# [243] transpose_suffix
 transpose_suffix ::= '⊺'
-# [245] imaginary_suffix
+# [244] imaginary_suffix
 imaginary_suffix ::= 'ⅈ'
-# [246] optional_suffix
+# [245] optional_suffix
 optional_suffix ::= '?.' IDENTIFIER | '?[' expression ']' | '?(' argument_list ')'
-# [247] non_null_suffix
+# [246] non_null_suffix
 non_null_suffix ::= '!.' IDENTIFIER | '![' expression ']' | '!(' argument_list ')'
-# [248] argument_list
+# [247] argument_list
 argument_list ::= (argument (',' argument)*)?
-# [249] argument
+# [248] argument
 argument ::= template_argument | (call_marker | '軸')? '展開'? expression
-# [250] call_marker
+# [249] call_marker
 call_marker ::= '從' | '變值' | '擁有' | '拷貝'
-# [251] template_argument
+# [250] template_argument
 template_argument ::= '展開'? IDENTIFIER ':' expression
-# [252] literal
+# [251] literal
 literal ::= NUMBER | STRING | ASCII_STRING | BACKTICK_STRING | OCTETI_STRING | '真' | '假' | '缺失' | '∞' | 'NaN' | 'π'
-# [253] regex_literal
+# [252] regex_literal
 regex_literal ::= REGEX_TYPE_WORD REGEX_BODY | '_' REGEX_BODY
-# [254] primary
+# [253] primary
 primary ::= IDENTIFIER | literal | regex_literal | '自身' | array_literal | json_literal | typed_constructor | iuncta_expr | ad_expr | clausura_expr | praefixum_expr | scriptum_expr | lege_expr | reducta_expr | carried_reducta_expr | mapa_expr | scan_expr | sort_expr | capta_expr | '(' expression ')'
-# [255] ad_expr
+# [254] ad_expr
 ad_expr ::= '端點' ASCII_STRING ad_opener?
-# [256] ad_opener
+# [255] ad_opener
 ad_opener ::= '(' expression ')'
-# [257] array_literal
+# [256] array_literal
 array_literal ::= '[' array_element_list? ']'
-# [258] array_element_list
+# [257] array_element_list
 array_element_list ::= array_element (',' array_element)*
-# [259] array_element
+# [258] array_element
 array_element ::= argument | '_'
-# [260] iuncta_expr
+# [259] iuncta_expr
 iuncta_expr ::= '元組' type_arguments '[' argument_list? ']'
-# [261] json_literal
+# [260] json_literal
 json_literal ::= '{' (json_member (',' json_member)*)? '}'
-# [262] json_member
+# [261] json_member
 json_member ::= STRING ':' json_value
-# [263] typed_constructor
+# [262] typed_constructor
 typed_constructor ::= type_annotation '{' field_list? '}' construction_source? | hole_type '{' field_list? '}' construction_source? | type_annotation json_literal | hole_type json_literal | '{' field_list '}' construction_source? | type_annotation '[' array_element_list? ']'
-# [264] field_list
+# [263] field_list
 field_list ::= field_init (',' field_init)*
-# [265] field_init
+# [264] field_init
 field_init ::= (field_key ('←' | '=') expression) | (field_key '↤' expression via_clause? inline_default?) | IDENTIFIER
-# [266] field_key
+# [265] field_key
 field_key ::= IDENTIFIER | STRING | '[' expression ']'
-# [267] construction_source
+# [266] construction_source
 construction_source ::= '取自' call_expr
-# [268] json_value
+# [267] json_value
 json_value ::= json_object | json_array | json_string | json_number | 'true' | 'false' | 'null'
-# [269] json_object
+# [268] json_object
 json_object ::= '{' (json_member (',' json_member)*)? '}'
-# [270] json_array
+# [269] json_array
 json_array ::= '[' (json_value (',' json_value)*)? ']'
-# [271] json_string
+# [270] json_string
 json_string ::= STRING
-# [272] json_number
+# [271] json_number
 json_number ::= NUMBER
-# [273] finge_expr
+# [272] finge_expr
 finge_expr ::= '虛構' qualified_ident ('{' field_list? '}')? ('∷' type_annotation)?
-# [274] qualified_ident
+# [273] qualified_ident
 qualified_ident ::= IDENTIFIER ('.' IDENTIFIER)*
-# [275] praefixum_expr
+# [274] praefixum_expr
 praefixum_expr ::= '前綴' block_stmt
-# [276] scriptum_expr
+# [275] scriptum_expr
 scriptum_expr ::= '格式文字' '(' STRING (',' expression)* ')'
-# [277] lege_expr
+# [276] lege_expr
 lege_expr ::= '讀取' '行'?
-# [278] mapa_expr
+# [277] mapa_expr
 mapa_expr ::= '映射' '取自' equality ('且' equality)* apud_clause? ('設為' IDENTIFIER ('且' IDENTIFIER)*)? ('→' type_annotation)? block_stmt
-# [279] reducta_head
+# [278] reducta_head
 reducta_head ::= '歸約' '經由' reducta_op | '∑' | '∏' | '∀' | '∃'
-# [280] reducta_expr
+# [279] reducta_expr
 reducta_expr ::= reducta_head ('取自' reducta_source | implied_range_tight) ('與' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
-# [281] reducta_op
+# [280] reducta_op
 reducta_op ::= '求和' | '求積' | '最大' | '最小' | '最大值索引' | '最小值索引' | '全部' | '任一' | '計數' | '第一個' | IDENTIFIER
-# [282] reducta_source
+# [281] reducta_source
 reducta_source ::= vel_rhs | implied_range_tight
-# [283] implied_range_tight
+# [282] implied_range_tight
 implied_range_tight ::= ('之前' | '直到') unary_expr ('每' unary_expr)?
-# [284] reducta_group
+# [283] reducta_group
 reducta_group ::= '按' (group_key | '[' expression (',' expression)* ']')
-# [285] group_key
+# [284] group_key
 group_key ::= unary_expr
-# [286] reducta_body
+# [285] reducta_body
 reducta_body ::= ('設為' | '變值') IDENTIFIER conversio_expr? ('與' IDENTIFIER conversio_expr?)* ('若' expression)* (block_stmt | '∴' expression)
-# [287] carried_reducta_expr
+# [286] carried_reducta_expr
 carried_reducta_expr ::= '歸約' (itera_clause (',' itera_clause)* | '從' expression) apud_clause? '攜帶' expression '作為' IDENTIFIER (('變值' | '設為') itera_binding)? ('若' expression)* (block_stmt | '∴' expression)
-# [288] scan_expr
-scan_expr ::= 'scan' '經由' scan_op ('total' ('inclusive' | 'exclusive'))? '取自' expression apud_clause scan_group? scan_order_clause? filum_clause '設為' IDENTIFIER conversio_tail? (block_stmt | '∴' expression)
-# [289] scan_op
+# [287] scan_expr
+scan_expr ::= 'scan' '經由' scan_op ('total' ('inclusive' | 'exclusive'))? '取自' expression apud_clause scan_group? scan_order_clause? filum_clause '設為' IDENTIFIER conversio_tail? block_stmt
+# [288] scan_op
 scan_op ::= '求和' | '求積' | '最大' | '最小' | '最大值索引' | '最小值索引' | '第一個' | '全部' | '任一' | '計數' | IDENTIFIER
-# [290] scan_group
+# [289] scan_group
 scan_group ::= '按' expression
-# [291] scan_order_clause
+# [290] scan_order_clause
 scan_order_clause ::= 'order' ('升序' | '降序')
-# [292] sort_expr
+# [291] sort_expr
 sort_expr ::= '排序' '經由' sort_direction ('取自' | '從') expression sort_body?
-# [293] sort_direction
+# [292] sort_direction
 sort_direction ::= '升序' | '降序' | IDENTIFIER
-# [294] sort_body
-sort_body ::= ('設為' | '變值') IDENTIFIER (block_stmt | '∴' expression)
-# [295] filum_clause
+# [293] sort_body
+sort_body ::= ('設為' | '變值') IDENTIFIER block_stmt
+# [294] filum_clause
 filum_clause ::= '執行緒' ('lane' | 'group')
-# [296] capta_expr
+# [295] capta_expr
 capta_expr ::= '陷阱' block_stmt
-# [297] object_pattern
+# [296] object_pattern
 object_pattern ::= '{' pattern_property (',' pattern_property)* '}'
-# [298] pattern_property
+# [297] pattern_property
 pattern_property ::= '其餘'? IDENTIFIER ('作為' IDENTIFIER)?
-# [299] array_pattern
+# [298] array_pattern
 array_pattern ::= '[' array_pattern_element (',' array_pattern_element)* ']'
-# [300] array_pattern_element
+# [299] array_pattern_element
 array_pattern_element ::= '?' | '其餘'? name_slot
-# [301] nota_stmt
+# [300] nota_stmt
 nota_stmt ::= ('註記' | '檢視' | '警告' | '寫出') expression (',' expression)*
-# [302] entry_header
+# [301] entry_header
 entry_header ::= ('引數' IDENTIFIER)? '異步'? ('出口' expression)?
-# [303] incipit_stmt
+# [302] incipit_stmt
 incipit_stmt ::= '入口' entry_header block_stmt
-# [304] probandum_decl
+# [303] probandum_decl
 probandum_decl ::= '測試規格' STRING proba_modifier* '{' probandum_body '}'
-# [305] probandum_body
+# [304] probandum_body
 probandum_body ::= (praepara_block | probandum_decl | proba_stmt)*
-# [306] proba_stmt
+# [305] proba_stmt
 proba_stmt ::= '測試' STRING proba_modifier* block_stmt
-# [307] proba_modifier
+# [306] proba_modifier
 proba_modifier ::= '預期失敗' | '略過' STRING | '預期' STRING | '僅限' | '標籤' STRING | '時限' NATURAL | '測量' | '重複' NATURAL | '脆弱' NATURAL | '僅限於' STRING
-# [308] praepara_block
+# [307] praepara_block
 praepara_block ::= ('準備' | '準備非同步' | '後置準備' | '後置準備非同步') '全部'? '異步'? block_stmt
-# [309] fac_stmt
+# [308] fac_stmt
 fac_stmt ::= '執行' fac_modifier* block_stmt cape_clause? ('當' expression)?
-# [310] fac_modifier
+# [309] fac_modifier
 fac_modifier ::= '全部' | 'gregatim' | '裝置' | '合格' | '純' | '不變' | '靜態'
-# [311] sexp_ir_section
+# [310] sexp_ir_section
 sexp_ir_section ::= (SEXP_HIR_MARKER | SEXP_MIR_MARKER | SEXP_KIR_MARKER) NEWLINE SEXP_IR_LINES
-# [312] IDENTIFIER
+# [311] IDENTIFIER
 IDENTIFIER ::=
-# [313] MATH_WORD
+# [312] MATH_WORD
 MATH_WORD ::=
-# [314] NUMBER
+# [313] NUMBER
 NUMBER ::=
-# [315] NATURAL
+# [314] NATURAL
 NATURAL ::=
-# [316] STRING
+# [315] STRING
 STRING ::=
-# [317] ASCII_STRING
+# [316] ASCII_STRING
 ASCII_STRING ::=
-# [318] BACKTICK_STRING
+# [317] BACKTICK_STRING
 BACKTICK_STRING ::=
-# [319] OCTETI_STRING
+# [318] OCTETI_STRING
 OCTETI_STRING ::=
-# [320] REGEX_TYPE_WORD
+# [319] REGEX_TYPE_WORD
 REGEX_TYPE_WORD ::=
-# [321] REGEX_BODY
+# [320] REGEX_BODY
 REGEX_BODY ::=
-# [322] NEWLINE
+# [321] NEWLINE
 NEWLINE ::=
-# [323] WIDTH_MARKER
+# [322] WIDTH_MARKER
 WIDTH_MARKER ::=
-# [324] COMPLEX_WIDTH_SUGAR
+# [323] COMPLEX_WIDTH_SUGAR
 COMPLEX_WIDTH_SUGAR ::=
-# [325] LISTA_WIDTH_SUGAR
+# [324] LISTA_WIDTH_SUGAR
 LISTA_WIDTH_SUGAR ::=
-# [326] TENSOR_WIDTH_SUGAR
+# [325] TENSOR_WIDTH_SUGAR
 TENSOR_WIDTH_SUGAR ::=
-# [327] SPARSA_WIDTH_SUGAR
+# [326] SPARSA_WIDTH_SUGAR
 SPARSA_WIDTH_SUGAR ::=
-# [328] VECTOR_WIDTH_SUGAR
+# [327] VECTOR_WIDTH_SUGAR
 VECTOR_WIDTH_SUGAR ::=
-# [329] MATRIX_WIDTH_SUGAR
+# [328] MATRIX_WIDTH_SUGAR
 MATRIX_WIDTH_SUGAR ::=
-# [330] FRONTMATTER_DELIMITER
+# [329] FRONTMATTER_DELIMITER
 FRONTMATTER_DELIMITER ::=
-# [331] TOML_LINES
+# [330] TOML_LINES
 TOML_LINES ::=
-# [332] TOML_MARKER
+# [331] TOML_MARKER
 TOML_MARKER ::=
-# [333] FABER_MARKER
+# [332] FABER_MARKER
 FABER_MARKER ::=
-# [334] FABER_TEST_MARKER
+# [333] FABER_TEST_MARKER
 FABER_TEST_MARKER ::=
-# [335] STREAM_MARKER
+# [334] STREAM_MARKER
 STREAM_MARKER ::=
-# [336] STREAM_LINES
+# [335] STREAM_LINES
 STREAM_LINES ::=
-# [337] SEXP_HIR_MARKER
+# [336] SEXP_HIR_MARKER
 SEXP_HIR_MARKER ::=
-# [338] SEXP_MIR_MARKER
+# [337] SEXP_MIR_MARKER
 SEXP_MIR_MARKER ::=
-# [339] SEXP_KIR_MARKER
+# [338] SEXP_KIR_MARKER
 SEXP_KIR_MARKER ::=
-# [340] SEXP_IR_LINES
+# [339] SEXP_IR_LINES
 SEXP_IR_LINES ::=
-# [341] ANNOTATION_NAME
+# [340] ANNOTATION_NAME
 ANNOTATION_NAME ::=
-# [342] ANNOTATION_FIELD_NAME
+# [341] ANNOTATION_FIELD_NAME
 ANNOTATION_FIELD_NAME ::=
-# [343] NON_NEWLINE_TOKEN
+# [342] NON_NEWLINE_TOKEN
 NON_NEWLINE_TOKEN ::=
-# [344] NO_NEWLINE
+# [343] NO_NEWLINE
 NO_NEWLINE ::=
 ```
 
@@ -898,7 +896,6 @@ NO_NEWLINE ::=
 | [`si_stmt`](#si-stmt) | #si-stmt | live |
 | [`si_tail`](#si-tail) | #si-tail | live |
 | [`secus_clause`](#secus-clause) | #secus-clause | live |
-| [`statement_body`](#statement-body) | #statement-body | live |
 | [`arm`](#arm) | #arm | live |
 | [`else_arm`](#else-arm) | #else-arm | live |
 | [`dum_stmt`](#dum-stmt) | #dum-stmt | live |
@@ -1081,10 +1078,10 @@ driver. `capture-pending` rows intentionally carry no invented token shape.
 | `FABER_TEST_MARKER` | `capture-pending` | driver peels a whole line that is exactly `+++ faber test` before lexing; `test` is reserved on faber sections beside the reserved stream names stdin/stdout/stderr. The test section is compiled and run only by `faber test`; a file whose only Faber section is the tests is a test-only file (its first marker line declares what the file is), which nothing imports and `faber run`/`faber build` refuse or skip |
 | `STREAM_MARKER` | `capture-pending` | driver peels a whole line `+++ <text|json|jsonl|base64> <stdin|stdout|stderr>` before lexing; a base64 stream ends with ` sha256:<64 lowercase hex>`, the digest of its decoded bytes; other recognized markers include the S-expression IR markers below |
 | `STREAM_LINES` | `capture-pending` | driver; raw lines of a stream section, up to the next marker line or end of file |
-| `SEXP_HIR_MARKER` | `capture-pending` | Whole line `+++ sexp hir`; optional ` sha256:` plus exactly 64 lowercase hex digits. |
-| `SEXP_MIR_MARKER` | `capture-pending` | Whole line `+++ sexp mir`; optional ` sha256:` plus exactly 64 lowercase hex digits. |
-| `SEXP_KIR_MARKER` | `capture-pending` | Whole line `+++ sexp kir`; optional ` sha256:` plus exactly 64 lowercase hex digits. |
-| `SEXP_IR_LINES` | `capture-pending` | Raw S-expression IR payload up to the next marker or EOF; must contain non-whitespace text. |
+| `SEXP_HIR_MARKER` | `capture-pending` | Whole-line S-expression IR markers and their raw payload up to the next marker or EOF. |
+| `SEXP_MIR_MARKER` | `capture-pending` | — |
+| `SEXP_KIR_MARKER` | `capture-pending` | — |
+| `SEXP_IR_LINES` | `capture-pending` | — |
 | `ANNOTATION_NAME` | `capture-pending` | parser; identifier spelling after @, including keyword spellings |
 | `ANNOTATION_FIELD_NAME` | `capture-pending` | parser; identifier spelling in annotation field position |
 | `NON_NEWLINE_TOKEN` | `capture-pending` | parser; one ordinary token other than TokenKind::Newline |
@@ -1547,19 +1544,20 @@ explicit-value acquisition rule does not change `paginae`, loop or match binders
   through it is `SEM056` `assign_through_ref`, a scalar type takes no marker
   (`SEM008` `scalar_access_marker`), and `拷貝`/`擁有` do not belong on it
   (`PARSE010` `ref_local_value_marker`). Over a bounded buffer —
-  `lista<T, [N]>` (en `list<T, [N]>`), upper-bounded ranged lists,
-  `lista<b8, [N]>`, `textus[N]` (en `string[N]`), `ascii[N]`, and bounded
-  `queue<T, [N]>` / `stack<T, [N]>` — `從` is read-only and borrows
-  without copying. Until its last use, a source write is `E1535`
-  `write_while_borrowed` and an `擁有` move is `E1537`
-  `cannot_move_while_borrowed`. The source unfreezes
-  after last use, even in the same block. Return requires a `ref` type
-  rooted in borrowed parameters or the borrowed receiver (`E1539`
-  `ref_view_escape_return`). Escaping stores are `E1832`
-  `ref_view_escape_store`. Closure capture is refused (`E1538`
-  `ref_view_escape_closure`); closure escape is not analyzed.
-  `設為 _ c ← b` inherits and freezes the roots until `c`'s last use.
-  Re-pointing (`cur ← other`) requires a source at least as long-lived as the slot.
+  `lista<T, [N]>` (en `list<T, [N]>`), the byte buffer
+  `lista<b8, [N]>`, `textus[N]` (en `string[N]`),
+  `ascii[N]`, or a bounded `queue<T, [N]>` /
+  `stack<T, [N]>` — a `從` view is read-only, and the buffer is
+  frozen while the view is live: a write to the source is `SEM052`
+  `write_while_borrowed` and an `擁有` move of it is `SEM053`
+  `cannot_move_while_borrowed`. The source is released after the view's last
+  use. A bounded view cannot escape its source: return is `E1539`
+  `ref_view_escape_return` unless all roots are parameters and the return is
+  `ref`-marked; escaping storage is `E1832` `ref_view_escape_store`. Closure
+  capture is always refused (`E1538` `ref_view_escape_closure`); closure escape
+  is not analyzed. An immutable inferred binding `設為 _ c ← b` inherits the
+  view's roots and freezes them until its last use. Re-pointing an existing
+  `ref` view slot (`cur ← other`) is allowed.
 - `↢` is the await-directed initializer for an ordinary run-time declaration:
   `變值 T name ↢ future` or `設為 T name ↢ future`. It awaits a `promissum<T>`
   or `promissum<T ⇥ E>`, binds the resolved `T`, and propagates a compatible
@@ -1691,22 +1689,9 @@ anywhere else (`x ← 嵌入 "p"`, a call argument, a `傳回` value) it is `SEM
 - Generic lists put type parameters before sizes; a type parameter after a size is `type_param_after_magnitudo`. Float constraints use `小數 F` (en `float F`); this [types] word is a marker only before an identifier, so `<float>` alone is a type parameter named `float`. Decimal constraints use `十進制 D` (en `decimal D`, witnesses `d64` and any concrete `decimal[W, S]` / `decimal[S]`; bare `decimal` and non-decimal types are refused with `decimal_param_type_arg_not_decimal`). Integer constraints use `有號 I` (en `signed I`, witnesses concrete `有號[W]` for `W ∈ 2..=65535`, including `i8`/`i16`/`i32`/`i64`/`i128`/`i256`/`i512`) and `無號 U` (en `unsigned U`, witnesses concrete `無號[W]` for `W ∈ 1..=65535`, including `u8`/`u16`/`u32`/`u64`/`u128`/`u256`/`u512`); bare `有號`, `無號`, and `int`, plus policy and ranged integers, are refused (`signed_param_type_arg_not_signed`, `unsigned_param_type_arg_not_unsigned`). Raw-bits constraints use `位元 B` (la `bits` too, witnesses `位元[1]`..`位元[64]` including `b8`..`b64`; others are `bits_param_type_arg_not_bits`). Like `小數`, they are markers only before an identifier. Numeric parameters allow type defaults (`= f32`, `= d64`, `= i32`), not `實作` bounds. Defaults must trail (`generic_default_not_trailing`).
 - The `出口` function modifier takes an identifier or a non-negative integer literal; the entry-point `出口` (below) takes an expression.
 
-### Statement and callable bodies
-
-`if`/`elif`/`else`/`while`/`for`/`case`/`default` (including bound patterns
-and guards), and named `fn`, `kernel`, and class methods after the full signature,
-take a block, `then <stmt>` / `則 <stmt>` (one full statement), or `∴ <expr>` (exactly one
-expression). The latter means `then return <expr>` (`則 傳回 <expr>`);
-void return is `then return` / `則 傳回`, not bare `∴`. Explicit bodies
-precede bodyless exemptions. `catch`/`捕捉` ownership and positions are unchanged.
-
-Value-producing `reduce` (including glyph and carried forms), `sort`, and `scan`
-take a block or `∴ <expr>` = `{ return <expr> }`. Sort's key body is optional;
-scan's head clauses remain required.
-
 ### Closures
 
-Closure syntax is unchanged: `∴ <expr>` or `∴ 執行 { ... }` (en `∴ do { ... }`); bare `{ ... }` is not a closure body.
+The body joint keeps the existing closure law: `∴` followed by one expression, or `∴ 執行 { ... }` (`do` in the English reader); bare `{ ... }` is not a closure body.
 
 - Return syntax: `→` declares the normal success type. A bodyful function with no `→` is effect-only (`vacuum`) and must not contain `傳回`. A statement-bodied closure (`執行 { ... }` or legacy block body) must also spell `→ T` before it can use `傳回`; expression-bodied closures may infer their result from the expression.
 - Recoverable alternate-exit syntax: `⇥` declares the error-channel type. It can appear after `→ T` or alone on an effect-only failable function or closure. A closure body that uses an escaping `拋出` must declare its own `⇥ E`; it cannot inherit the enclosing function's error channel. A local `執行 { ... } 捕捉 err { ... }` may catch `拋出` without an enclosing `⇥`. A failable function call (`→ T ⇥ E`) inside a `⇥`-declaring function propagates to the function's alternate exit without a `執行`/`捕捉` wrapper, mirroring how bare `↦` conversio and `拋出` throws already behave; the call lowers to Rust `?`. A closure must still declare its own `⇥` to propagate a failable call — the enclosing function's error channel does not cross the closure boundary.
@@ -1717,6 +1702,8 @@ Closure syntax is unchanged: `∴ <expr>` or `∴ 執行 { ... }` (en `∴ do { 
 - `其餘` marks rest parameter
 - Ordinary `函式` declarations and genus methods require bodies. Signature-only methods belong in `待實作介面`. The one exception is a top-level `函式` or a genus method marked `@ 不穩定`, which may omit its block (see `nondum_functio_decl`, `nondum_method_decl`).
 - `錯誤 NAME` is a legacy runtime-injected `ignotum` local, and `可拋` is a legacy marker with no current semantic effect. Neither declares the typed alternate-exit contract. New failable APIs should use `⇥ E`; whether either legacy modifier should survive is unresolved.
+- `則` is the compact **statement-body** joint only (one-statement `若`/`當`/`分支`/… arms).
+- `∴` is the compact **clausura** joint only. The two are not aliases.
 - Compact closure block bodies must use `執行 { ... }`; a closure-local `執行` body may attach `捕捉`, but cannot use postfix `當`.
 
 ### Classes
@@ -2812,14 +2799,14 @@ prefer sugar. Choose per module or file.
   are rejected with a migration diagnostic; write `c ✓ a ✗ b`. `sic` stays a
   reserved word only to carry that diagnostic. The look-alikes `✔` and `✘` are
   rejected with a "did you mean" hint.
-- `則` for one-statement bodies, including `則 傳回`, `則 拋出`, `則 崩潰`, and `則 靜默` (`∴ <expr>` abbreviates a valued return)
+- `則` for one-statement bodies, including `則 傳回`, `則 拋出`, `則 崩潰`, and `則 靜默` (`∴` is not accepted here)
 - `靜默` for explicit no-op (from musical notation: "it is silent")
 
 ### Loops
 
 
 - `當` = while
-- `遍歷` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `取自`/`from` clause, one or more list sources are joined lockstep by `與`/`with`, with one same-clause binder per source joined by `與`/`with`. An `範圍`/`range` clause can join range sources with `與`/`with`, with one same-clause binder per source; mixing `取自` collection sources with range sources is refused by name. Statically known unequal range lengths are refused (`E0924 itera_lockstep_length_mismatch`), including an empty implied range paired with a nonempty range. MIR and Rust admit unknown lengths in range-only heads for runtime checking. Other targets retain `E0925 itera_lockstep_length_unproven` for unproven explicit-only heads. In MIR, a dynamic range head checks exact lengths before entering the body and traps on a mismatch, after evaluating each axis once in source order and validating its written step. List lockstep likewise traps on a runtime length mismatch. `在`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. Any written binder series opens with `設為`/`let` or `變值`/`mut` (`let mut` in English makes every head binder mutable). The entire binder series may be omitted when the body or a guard opens immediately after the head; every iterated value is then discarded. An empty typed constructor used as the source at a binderless `{}` boundary must be parenthesized, as in `for from (Empty {}) { … }`. Boolean `且`/`and` remains exclusively logical conjunction in source expressions without extra parentheses. `從` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `每` belongs to a range expression, as in `遍歷 範圍 0 ‥ 10 每 2 設為 i { 註記 i }`.
+- `遍歷` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `取自`/`from` clause, one or more list sources are joined lockstep by `與`/`with`, with one same-clause binder per source joined by `與`/`with`. An `範圍`/`range` clause can join range sources with `與`/`with`, with one same-clause binder per source; mixing `取自` collection sources with range sources is refused by name. Statically known unequal range lengths are refused, except that the whole head is an admitted no-op when every range source in the head has constant start and end (its step constant or absent) and one source is a provably empty implied range; a head mixing that constant-bounded empty implied range with a dynamically bounded range still refuses its known unequal lengths (`SEM010 itera_lockstep_length_mismatch`). When range lengths are not statically known, an all-range head with no implied-zero source (`之前 n`/`直到 n`) is refused with `SEM010 itera_lockstep_length_unproven` unless its lengths are proven — by constant witnesses, by all sources reading the same immutable path, or by pairwise equal proven lengths; a head with at least one implied-zero source is never refused as unproven. At runtime an unproven dynamic range head zips to the shortest range: dynamic range lockstep is current behavior and is lowered by MIR, with no runtime range-length mismatch trap; list lockstep instead traps on a runtime length mismatch. `在`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. Any written binder series opens with `設為`/`let` or `變值`/`mut` (`let mut` in English makes every head binder mutable). The entire binder series may be omitted when the body or a guard opens immediately after the head; every iterated value is then discarded. An empty typed constructor used as the source at a binderless `{}` boundary must be parenthesized, as in `for from (Empty {}) { … }`. Boolean `且`/`and` remains exclusively logical conjunction in source expressions without extra parentheses. `從` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `每` belongs to a range expression, as in `遍歷 範圍 0 ‥ 10 每 2 設為 i { 註記 i }`.
 - In an `遍歷 ... 執行緒` lane body, `傳回 執行緒` (en `return thread`) ends only the current lane from any depth, including inside nested ordinary loops. Lanes are independent, so plain `傳回` stays forbidden there; `傳回 執行緒` is forbidden outside a lane and inside a nested closure or reduction body. It takes no value: lanes publish results through their stores. `繼續` (en `continue`) also ends the current lane when used at that lane's top level.
 - A host `遍歷 ... 執行緒` lane body follows the kernel rules for effects and escaping errors. A direct host effect written in the lane body (such as `print`) is refused with `unproved_call_effect`, the same refusal the same effect gets inside a called helper. An error (`拋出`/`throw`) that escapes the lane is admitted, and the winner is the lowest failing lane's first throw site in program order, identical at every thread count including 1. Outside `do batch` (`執行 gregatim`, legacy `執行 全部`) it is delivered at loop completion to the enclosing `捕捉`/`catch` or caller; inside `do batch` it is delivered at the next host read or the `do batch` handler. Writes to mutated targets from other lanes on a failing loop are unspecified (partial): only the winning error is deterministic, and backends are not required to roll back lanes after the failing one. Fatal faults are unchanged.
 
@@ -3108,8 +3095,6 @@ semantics.
 
 **Tensor lifting (FLD K4, K5):** the scalar operators lift to tensors elementwise with no grammar change. Shipped: `+` and `-` (binary and unary) against a scalar or an equal-shape tensor, `*` by a scalar, `/` and `%` by a scalar, `÷` on any shape (with the per-element result widths of the [Numeric model](#numeric-model)), `⊔`/`⊓` tensor against tensor, the comparisons `≺ ≻ ≼ ≽ ≅ ≇` (each yields a `tensor<bivalens>`; `≡` and `≢` compare whole tensors and yield one `bivalens`), the logic words `且` / `或` / `非` on `tensor<bivalens>`, the `✓ ✗` select with a `tensor<bivalens>` condition, and `或取 逐項 v` (en `coalesce each v`) when the elements are nullable: each nihil cell becomes the cell value `v` (`tensor_coalesce_element_nullable_required` when no cell can be nihil). A plain `或取` acts on the whole value, and a tensor is never nihil, so `t 或取 v` on a tensor is `tensor_coalesce_requires_each` (ruling 2026-11-16). The math methods `abs sqrt rsqrt cbrt exp ln log10 否則若 cos tan asin acos atan sinh cosh tanh asinh acosh atanh exp2 log2 expm1 log1p sign floor ceiling round truncate` (canonical standard names, untranslated in every locale pack) and the rounding glyphs `⌊x⌋` `⌈x⌉` `⌊x⌉` lift the same way, alongside `atan2`, `hypot`, `ldexp`, fused `fma`, and `lerp` (scalar broadcast or equal-shape weight); the float functions need float elements, and a user function is never lifted (`tensor_function_not_lifted`). Tensor `≈`/`≉` are deferred (`tensor_approx_comparison_deferred`), and `*` or `/` between two tensors (or any two aggregates) is rejected naming the glyph (`tensor_multiply_requires_glyph`, `elementwise_division_requires_glyph`): write `⊙ ⊘` per element or `⋅` for contraction. Lifting runs on the MIR runner (the math methods also lower on Rust); every other emitter fails closed (`tensor_lift_unsupported_on_target`). A numeric `list` takes the same per-element comparisons `≺ ≻ ≼ ≽ ≅ ≇` against a list of equal length or a scalar and yields a `list<bivalens>`; `≡` and `≢` stay whole-value, and a list of bits has whole-value equality only (`lista_bits_whole_equality_only`).
 
-**Integer-target cross-entropy:** `logits.cross_entropy(ids[, weights])` is the ruled overload for rank-2 `[B,V]` logits and rank-1 `i32` or `u32` class IDs `[B]`; optional weights are a rank-1 batch tensor `[B]`. Valid integer-ID calls currently report `E1841`. The fused implementation must differentiate logits only, not IDs or weights; zero-weight rows are masked. The existing one-argument dense-target overload remains separate.
-
 **Division (`/` and `÷`):** both bind at the multiplicative tier with `*`,
 left-associative. `/` floors on integers and `%` takes the divisor's sign; `÷`
 is true division and yields a float (`f32` for 8- and 16-bit integer operands,
@@ -3263,7 +3248,7 @@ scalar element type and preserves the container family and shape; `place ↞ val
 and typed `設為`/`變值` initializers use the declared destination shape. Both
 mirror the scalar arrows' `經由` and `⊥` tails; assignment is right-associative
 and requires a concrete place. Only fixed-rank numeric tensors, vectors and
-matrices qualify for future execution. Both forms parse but emit `E1419`.
+matrices are admitted. The parser and execution gate are not implemented yet.
 
 **Runtime conversion (`↦` / conversio):**
 
@@ -3642,13 +3627,13 @@ call arguments. Copy-with-changes uses `Genus { … } 取自 source`, and labell
 ### Special Expressions
 
 
-`歸約 經由 <op> 取自 source [在 [coords]] [按 key | 按 [key, …]] ([執行緒 lane] (定值 | 變值) x { 傳回 term })?` is the general reduction form. The source is tight: one operand, a parenthesized expression, or a written range with operand bounds. A following operator applies to the reduction's result, as with a big operator in math: `歸約 經由 求和 取自 xs + 1` is `(歸約 經由 求和 取自 xs) + 1`, and a compound source is parenthesized, `歸約 經由 求和 取自 (a ⊙ b)`. A reduction ends with its body, or after its source and clauses when it has none; without a body, the source elements are the terms. There is no `coalesce` (`或取`) fallback clause on a reduction. A grouped `最大` / `最小` (keyed by coordinates or by data) has per-bucket optional cells, `tensor<T ∪ nihil, [B]>`: a bucket no element reaches is nihil, and `或取 逐項 v` fills exactly those buckets in the same grouped pass (ruling 2026-11-16); a destination whose cells cannot be nihil without that fill is `reducta_group_cells_may_be_empty`. A grouped `最大值索引` / `最小值索引` over one source axis returns one index per bucket, `tensor<numerus ∪ nihil, [B]>`; ties keep the lowest source index, and empty buckets are nihil unless `或取 逐項 v` fills them in the same pass. Multi-axis grouped arg-extrema remain refused by name. Over a source not proven non-empty an extremum is optional; a following `或取 v` is the ordinary operator on that result, and `v` is used only for an empty source (ruling 2026-11-12): `歸約 經由 最大 取自 xs 或取 0.0`. `經由` is mandatory and selects exactly one of `求和`, `求積`, `最大`, `最小`, `最大值索引`, `最小值索引`, `全部`, `任一`, `計數`, or `第一個`. Each operator uses its locale pack's existing method spelling, or its keyword spelling where there is no method row. The operator word is claimed only after `經由` and remains an ordinary identifier elsewhere. This does not change list folds such as `xs.歸約(f)` (en `xs.reduce(f)`).
+`歸約 經由 <op> 取自 source [在 [coords]] [按 key | 按 [key, …]] ([執行緒 lane] (定值 | 變值) x { 傳回 term })?` is the general reduction form. The source is tight (ruling 2026-11-16): one operand, a parenthesized expression, or a written range with operand bounds. A following operator applies to the reduction's result, as with a big operator in math: `歸約 經由 求和 取自 xs + 1` is `(歸約 經由 求和 取自 xs) + 1`, and a compound source is parenthesized, `歸約 經由 求和 取自 (a ⊙ b)`. A reduction ends with its body, or after its source and clauses when it has none; without a body, the source elements are the terms. There is no `coalesce` (`或取`) fallback clause on a reduction. A grouped `最大` / `最小` (keyed by coordinates or by data) has per-bucket optional cells, `tensor<T ∪ nihil, [B]>`: a bucket no element reaches is nihil, and `或取 逐項 v` fills exactly those buckets in the same grouped pass (ruling 2026-11-16); a destination whose cells cannot be nihil without that fill is `reducta_group_cells_may_be_empty`. A grouped `最大值索引` / `最小值索引` over one source axis returns one index per bucket, `tensor<numerus ∪ nihil, [B]>`; ties keep the lowest source index, and empty buckets are nihil unless `或取 逐項 v` fills them in the same pass. Multi-axis grouped arg-extrema remain refused by name. Over a source not proven non-empty an extremum is optional; a following `或取 v` is the ordinary operator on that result, and `v` is used only for an empty source (ruling 2026-11-12): `歸約 經由 最大 取自 xs 或取 0.0`. `經由` is mandatory and selects exactly one of `求和`, `求積`, `最大`, `最小`, `最大值索引`, `最小值索引`, `全部`, `任一`, `計數`, or `第一個`. Each operator uses its locale pack's existing method spelling, or its keyword spelling where there is no method row. The operator word is claimed only after `經由` and remains an ordinary identifier elsewhere. This does not change list folds such as `xs.歸約(f)` (en `xs.reduce(f)`).
 
 A head may join several sources in lockstep with `with` (la `cum`): `reduce 經由 sum from a with b let x with y { return x * y }` walks both sources together and binds one name per source. `with` directly after a source joins another source; other operators apply to the reduction's result. The old `and` (la `et`) join is retired and reported as `E0194:lockstep_and_retired`. Parenthesize a reduction result before boolean conjunction: `(reduce 經由 all from flags) and ready`. A lockstep head requires a body and exactly one binder per source (`reducta_lockstep_requires_body`, `reducta_lockstep_binder_arity`); the binder count is checked against the source count, so one source with several binders is refused the same way. Written ranges parse in a lockstep reduction head; lockstep with `每` is refused (`reducta_lockstep_group_refused`) and lockstep with `thread` is refused (`reducta_lockstep_filum_refused`). A comma clause in a reduce head is refused (`reducta_comma_clause`). Tensor/matrix lockstep heads desugar on compiling routes. Remaining heads are refused by name (`SEM008:reducta_lockstep_unsupported`), except on Haskell when all sources are ranges, with a binding and body and no coordinates, grouping or `thread`, on C when a range leads or joins the head, with at most the shared walk coordinate and no grouping, `thread` or custom identity, over one of `sum`, `product`, `count`, `all`, `any`, `max`, `min` or `first` (the emitter further rejects Magnus (`inf`) range carriers and requires integer elements for list or tensor companions; qualification alone does not guarantee emission), and on COBOL when all sources are plain integer ranges, with a binding, one binder per source, a single-term body, no coordinates, grouping, `thread`, filter or mutable binder, and a supported operator and result cells: `sum`, `product`, `count`, `all`, `any`, `max`, `min` or `first` over integer cells (`bivalens` for `all`/`any`; optional trapping integer cells for `max`/`min`/`first`, which take no `coalesce` (`或取`) identity).
 
 Carried-state reduction is a separate form: `reduce from xs at [i] carry initial as total let item { … }` (la `reducta ex xs apud [i] fer initial ut total sit item { … }`). It folds each iterated value into the preceding accumulator, starting with `initial`; clause modes, lockstep `with` (`與`), nested comma clauses, range modes, and coordinate names follow the `for` head, and binders must mirror the source grouping. Written binders open with `let` or `mut` (`設為` or `變值`); omitting the binder series entirely discards all source values, and `?` discards a single slot. `每` and `thread` are refused (`reducta_carry_group_refused`, `reducta_carry_filum_refused`); an unparenthesized trailing `coalesce` is also refused, while a parenthesized carried reduction may be coalesced. `stop` (la `siste`) is a statement only at a statement boundary inside the carried body, including an `則` body; elsewhere both words remain ordinary names. A carried record field whose type is an unbounded list or a list range without an upper bound is refused with `E1835` (`reducta_carry_unbounded_trace`); use a finite maximum for a trace field.
 
-Sources are shaped tensors, matrices, or written ranges; lists keep their methods. `在 [coords]` optionally binds one integer per axis. A binder followed by a block or `∴` claims a body, not a following declaration such as `定值 numerus x ← 1`. Bodies must be pure and yield one `傳回` term per element. Written-range `計數` requires a body unless the range has an implied zero start (`reducta_range_source_requires_body`). `執行緒 lane` requires a body and kernel context; only sum is implemented, other operators fail closed by name. Without `執行緒`, iteration is sequential: row-major for shaped sources, iteration order for ranges. Width policies apply at stores or conversions, not inside a reduction expression.
+The source is a shaped tensor, matrix, or written range; lists keep their methods. An optional `在 [coords]` binds one integer coordinate per source axis. A body is claimed only when `(定值 | 變值) IDENTIFIER '{'` follows, so a declaration such as `定值 numerus x ← 1` on the next line remains a separate statement. The body must be pure and yield exactly one `傳回` term per element. Without a body, each source element is the term. Written-range `計數` requires a body unless the range has an implied zero start (`reducta_range_source_requires_body`). `執行緒 lane` requires a body and a kernel context; it retains the existing sum path, while other `執行緒` operators fail closed by name until their lowering is implemented. Without `執行緒`, the reduction is sequential in row-major order for shaped sources and iteration order for ranges. The numeric store rule still applies: width policies are observed at stores or conversions, never in the middle of a reduction expression.
 
 | Operators | Term | Result | Empty source |
 | --- | --- | --- | --- |
@@ -3666,7 +3651,7 @@ Sources are shaped tensors, matrices, or written ranges; lists keep their method
 
 **List search and insertion index.** `xs.bisect(value)` (la `biseca`) returns the insertion index that keeps a sorted list ordered: the first position whose element is not less than `value` (lower bound). `xs.bisect<經由 upper>(value)` (la `biseca<via superior>`) returns the first position whose element is greater than `value` (upper bound). Both return a non-negative `int`, including `0` for a value below every element and the list length for a value above every element, and both leave the receiver unchanged. The direction word is `inferior` by default and `superior` for the upper bound; the receiver and the value are each evaluated once, and the element type must be orderable (the same contract as sorting, `E1064` otherwise). `xs.position(pred)` (la `positio`) is the index twin of `find`: it evaluates the predicate left to right once per element, stops at the first true, and returns that index as `int ∪ none` (la `numerus ∪ nihil`), or `none` on no match or an empty list. Both methods run on the MIR runner and the Rust emitter.
 
-**Checked list mutation.** `xs.insert(i, value)` (la `insere`) inserts into a mutable list at `0 ≤ i ≤ length`; `xs.swap(i, j)` (la `commuta`) exchanges two elements at `0 ≤ i, j < length`. A bad method index reports through the error channel and leaves the list unchanged. Receiver access is evaluated first, then arguments once from left to right; insertion evaluates its value even if its index is invalid. Bounded and maximum-capacity carriers remain refused. Rust and host MIR support unbounded list places rooted in a local with list/map-index or field projections and asserted local receivers. Other receiver shapes, some inserted-value conversions, and bounded carriers remain not yet supported.
+**Checked list mutation.** `xs.insert(i, value)` (la `insere`) inserts into a mutable list at `0 ≤ i ≤ length`; `xs.swap(i, j)` (la `commuta`) exchanges two elements at `0 ≤ i, j < length`. A bad method index reports through the error channel and leaves the list unchanged. Receiver access is evaluated first, then arguments once from left to right; insertion evaluates its value even if its index is invalid. Bounded and maximum-capacity carriers remain refused. Rust emission supports unbounded list places rooted in a local with list/map-index or field projections; other receiver shapes and MIR lowering remain not yet supported.
 
 **Sized tensor window (ruled, not yet admitted).**
 `t.slice<size N>(off)` (la `t.sectio<magnitudo N>(off)`) is to have type
@@ -3691,7 +3676,7 @@ The old `求和 取自`, `最大 取自`, and `最小 取自` forms (English `su
 
 The tensor method `.mean()` is not a reduction operator and has no `經由` form. It is sugar over the sum reduction: `t.mean()` is `t.求和() / count`, where `count` is the element count of `t` (en `t.mean()` is `t.sum() / count`). The grouped form `t.mean(軸 n)` is the grouped sum divided by the grouped count, elementwise. A mean is not a true reduction (two partial means do not combine; sums and counts do), so the reduction operator set stays the set of real reductions. An empty source is `0 / 0`, which follows the float rules and is not-a-number (NaN); it is not a no-value result and has no fallback.
 
-`排序 經由 <direction> (取自 | 從) source [(定值 | 變值) x { 傳回 key }]` is the sort expression (en `sort via asc from xs`). `經由` is mandatory and selects `升序` or `降序` (en `asc`, `desc`). `取自` (en `from`) orders a list, a set, or a map's values; `從` (en `ref`) orders a map's keys. The optional reduce-form body returns the key; otherwise source elements are keys. A selector may return a nonempty bracket tuple key, e.g. `傳回 [x.a, x.b]` (en `return [x.a, x.b]`); components recursively contain numbers, text, bools, or bracket tuples. Keys compare lexicographically; equal keys retain source order. Brackets mean tuples only in selector returns; ordinary lists remain lists and parenthesized comma tuples are not sort keys. Sort returns a new list without changing the source. `排序`, `升序`, and `降序` are claimed only in their slots and remain ordinary identifiers elsewhere; the list method `.ordina()` (en `.sort()`) is unchanged. The checker reports `sort_source_unordered` for a source without natural order (e.g. a nested list without a key), `sort_source_not_collection` for a non-collection, `sort_ref_requires_map` for a list or set under `從`/`ref`, `sort_tensor_unsupported` for a tensor, `sort_key_unordered` for an unordered key, and `sort_body_requires_redde` for a body without `傳回`; a map under `從`/`ref` yields its keys as `lista<K>`, a map or set under `取自`/`from` its values; the list method `.sorted(key)` is retired (`sorted_key_retired`) in favour of this expression. It runs on the MIR runner and on the Rust, Go, TypeScript, Swift, LLVM, Wasm and Python emitters.
+`排序 經由 <direction> (取自 | 從) source [(定值 | 變值) x { 傳回 key }]` is the sort expression (en `sort via asc from xs`). `經由` is mandatory and selects `升序` or `降序` (en `asc`, `desc`). `取自` (en `from`) orders a list, a set, or a map's values; `從` (en `ref`) orders a map's keys. The optional body is the reduce body form and returns the sort key; without a body the source elements are the keys. A selector may return a nonempty bracket tuple key, for example `傳回 [x.a, x.b]` (en `return [x.a, x.b]`); its components can themselves be bracket tuples and must recursively be numbers, text, or bools. Keys are compared lexicographically in the chosen direction, and equal keys retain source order. Brackets have this tuple meaning only in a selector return; ordinary list literals remain lists, and parenthesized comma tuples are not sort-key syntax. The result is always a new list and the source is not changed. The sort is stable. `排序`, `升序`, and `降序` are claimed only in their slots and remain ordinary identifiers elsewhere; the list method `.ordina()` (en `.sort()`) is unchanged. The checker types it (`sort_source_unordered` refuses a source with no natural order, such as a nested list with no body key; `sort_source_not_collection` refuses a non-collection; `sort_ref_requires_map` refuses a list or set under `從`/`ref`; `sort_tensor_unsupported` refuses a tensor; `sort_key_unordered` refuses an unordered key; `sort_body_requires_redde` refuses a body with no `傳回`); a map under `從`/`ref` yields its keys as `lista<K>`, a map or set under `取自`/`from` its values; the list method `.sorted(key)` is retired (`sorted_key_retired`) in favour of this expression. It runs on the MIR runner and on the Rust, Go, TypeScript, Swift, LLVM, Wasm and Python emitters.
 
 `格式文字` and `讀取`/`行` are builtin claims that resolve to a user binding
 when the surface spelling is bound in scope (parameter, local, function, or any
@@ -3938,8 +3923,6 @@ are **stable** in both directions, and coexist with the allocating
 result must be a number or `textus`; other key types are rejected.
 `排序[<經由 ...>](key)` is retired (`SEM011:sorted_key_retired`); use the
 keyed `排序 經由 升序 取自 xs 設為 x { 傳回 key }` expression for a copy.
-
-List `argsort` / `topk`, each `<經由 asc | desc>`: argsort defaults asc, topk desc, both stable; topk yields values with source indices, clamps past the end, refuses negatives.
 
 `取自` is used for iteration (`遍歷 取自 items 設為 x`) and imports (`匯入 取自 "path"`).
 

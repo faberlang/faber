@@ -299,25 +299,6 @@ impl KernelWalk<'_, '_> {
     /// `site` names where the type appeared (parameter, return, local,
     /// expression).
     fn check_type(&mut self, ty: TypeId, span: Span, site: &str) {
-        // A bottom return or expression is control flow, not a device scalar.
-        // Parameters and locals, however, require a representable value slot.
-        let (_, scalar) = self.env.types.peel_access_marker(ty);
-        if matches!(site, "parameter" | "local")
-            && matches!(
-                self.env.types.get(scalar),
-                Type::Primitive(Primitive::Never)
-            )
-        {
-            self.sink.report(
-                ISSUE_HOST_TYPE,
-                span,
-                &[
-                    ("family", Primitive::Never.canonical_name()),
-                    ("site", site),
-                ],
-            );
-            return;
-        }
         let Some(family) = host_only_family(ty, self.env.types, self.env.facts) else {
             return;
         };

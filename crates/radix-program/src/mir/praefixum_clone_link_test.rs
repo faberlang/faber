@@ -68,7 +68,6 @@ fn cloned_closure_links_and_runs_imported_call() {
         device_mode: package.device_mode,
         keep_authored_constants: package.keep_authored_constants,
         locale_pack: package.locale_pack.clone(),
-        carried_links: None,
     };
     let scope = TestPackageScope {
         remap_anchor: entry_path.clone(),

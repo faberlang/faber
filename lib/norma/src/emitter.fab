@@ -81,9 +81,9 @@ class CodeWriter {
 # adapter below is the only place that writes to the standard streams.
 @ public
 class Reply {
-    let int status
-    let string stdout
-    let string stderr
+    int status
+    string stdout
+    string stderr
 }
 
 fn quoted(string s) → string {
@@ -234,16 +234,6 @@ fn schema_of(sexp.Tree tree, string tier) → string ⇥ string {
         }
 
         return version
-    }
-
-    if tier ≡ "hir" and symbol_is(tree, root[0], "artifact") {
-        let list<int> header ← sexp.kids_of(tree, root[1])
-
-        if header.length() ≢ 3 then throw "invalid HIR header"
-
-        if not symbol_is(tree, header[0], "header") or not sexp.is_symbol(tree, header[1]) or not sexp.is_symbol(tree, header[2]) then throw "invalid HIR header"
-
-        return sexp.text(tree, header[1])
     }
 
     if not symbol_is(tree, root[0], tier) then throw "wrong envelope tier"

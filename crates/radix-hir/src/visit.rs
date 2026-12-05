@@ -590,21 +590,6 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
                 visitor.visit_block(&step.body);
             }
         }
-        HirExpressionKind::MapFields {
-            source,
-            binder,
-            binder_name,
-            conversion: _,
-            authored_body,
-            steps,
-        } => {
-            visitor.visit_expr(source);
-            visitor.visit_def(*binder, *binder_name);
-            visitor.visit_block(authored_body);
-            for step in steps {
-                visitor.visit_block(&step.body);
-            }
-        }
         HirExpressionKind::ForRange {
             ranges,
             bindings,
@@ -717,12 +702,6 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
                 visitor.visit_block(body);
             }
         }
-        HirExpressionKind::ShapedConversion(conversion) => {
-            walk_shaped_conversion(visitor, conversion)
-        }
-        HirExpressionKind::ShapedConversionAssign(assignment) => {
-            walk_shaped_conversion_assign(visitor, assignment)
-        }
         HirExpressionKind::ShapedCompare(compare) => {
             visitor.visit_expr(compare.operands.left());
             visitor.visit_expr(compare.operands.right());
@@ -807,7 +786,7 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
     }
 }
 
-/// Visit the expression children of a shaped conversion carrier.
+/// Visit the expression children of an unattached shaped conversion carrier.
 pub fn walk_shaped_conversion<V: HirVisitor>(visitor: &mut V, conversion: &HirShapedConversion) {
     visitor.visit_expr(&conversion.source);
     if let Some(recovery) = &conversion.recovery {
@@ -815,7 +794,7 @@ pub fn walk_shaped_conversion<V: HirVisitor>(visitor: &mut V, conversion: &HirSh
     }
 }
 
-/// Visit the expression children of a shaped assignment carrier.
+/// Visit the expression children of an unattached shaped assignment carrier.
 pub fn walk_shaped_conversion_assign<V: HirVisitor>(
     visitor: &mut V,
     assignment: &HirShapedConversionAssign,
@@ -827,7 +806,7 @@ pub fn walk_shaped_conversion_assign<V: HirVisitor>(
     }
 }
 
-/// Mutably visit the expression children of a shaped conversion carrier.
+/// Mutably visit the expression children of an unattached shaped conversion carrier.
 pub fn walk_shaped_conversion_mut<V: HirVisitorMut>(
     visitor: &mut V,
     conversion: &mut HirShapedConversion,
@@ -838,7 +817,7 @@ pub fn walk_shaped_conversion_mut<V: HirVisitorMut>(
     }
 }
 
-/// Mutably visit the expression children of a shaped assignment carrier.
+/// Mutably visit the expression children of an unattached shaped assignment carrier.
 pub fn walk_shaped_conversion_assign_mut<V: HirVisitorMut>(
     visitor: &mut V,
     assignment: &mut HirShapedConversionAssign,
@@ -1478,21 +1457,6 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
                 visitor.visit_block_mut(&mut step.body);
             }
         }
-        HirExpressionKind::MapFields {
-            source,
-            binder,
-            binder_name,
-            conversion: _,
-            authored_body,
-            steps,
-        } => {
-            visitor.visit_expr_mut(source);
-            visitor.visit_def(*binder, *binder_name);
-            visitor.visit_block_mut(authored_body);
-            for step in steps {
-                visitor.visit_block_mut(&mut step.body);
-            }
-        }
         HirExpressionKind::ForRange {
             ranges,
             bindings,
@@ -1604,12 +1568,6 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
             if let Some(body) = body {
                 visitor.visit_block_mut(body);
             }
-        }
-        HirExpressionKind::ShapedConversion(conversion) => {
-            walk_shaped_conversion_mut(visitor, conversion)
-        }
-        HirExpressionKind::ShapedConversionAssign(assignment) => {
-            walk_shaped_conversion_assign_mut(visitor, assignment)
         }
         HirExpressionKind::ShapedCompare(compare) => {
             let (left, right) = compare.operands.both_mut();

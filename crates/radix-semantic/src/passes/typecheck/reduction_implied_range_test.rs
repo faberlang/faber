@@ -25,7 +25,6 @@ fn range(end: i64, kind: HirRangeKind, implied_start: bool) -> HirExpression {
         start: Box::new(integer(0)),
         end: Box::new(integer(end)),
         step: None,
-        step_fact: radix_hir::HirRangeStepFact::Absent,
         kind,
         implied_start,
     })
@@ -226,7 +225,6 @@ fn range_lockstep_reduction_length_diagnostics_have_stable_identity_and_argument
             start: Box::new(start),
             end: Box::new(end),
             step: None,
-            step_fact: radix_hir::HirRangeStepFact::Absent,
             kind,
             implied_start: false,
         })
@@ -516,7 +514,7 @@ fn range_lockstep_extra_binder_proves_index_and_does_not_escape() {
             .proven_indexes
             .contains(&HirId(99))
     );
-    assert!(checker.flow.range_flow.get(DefId(602)).is_none());
+    assert!(checker.range_flow.get(DefId(602)).is_none());
     assert!(checker.lookup_binding(DefId(602)).is_none());
 
     // A larger neighbouring range can reach past the tensor; its access must
@@ -538,7 +536,7 @@ fn range_lockstep_extra_binder_proves_index_and_does_not_escape() {
             .proven_indexes
             .contains(&HirId(99))
     );
-    assert!(checker.flow.range_flow.get(DefId(602)).is_none());
+    assert!(checker.range_flow.get(DefId(602)).is_none());
 }
 
 #[test]

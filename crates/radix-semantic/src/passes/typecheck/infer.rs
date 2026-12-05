@@ -72,11 +72,11 @@ impl TypeChecker<'_> {
     /// Panics if any inspected type ID is outside this checker's type arena.
     pub fn occurs_in(&mut self, var: InferVar, ty: TypeId) -> bool {
         let resolved = self.resolve_inferred_type(ty);
-        if let Some(&cached) = self.infer.occurs_cache.get(&(var, resolved)) {
+        if let Some(&cached) = self.occurs_cache.get(&(var, resolved)) {
             return cached;
         }
         let result = self.occurs_in_uncached(var, resolved);
-        self.infer.occurs_cache.insert((var, resolved), result);
+        self.occurs_cache.insert((var, resolved), result);
         result
     }
 
@@ -169,7 +169,7 @@ impl TypeChecker<'_> {
         issue: radix_diagnostics::DiagnosticId,
     ) -> TypeId {
         let resolved = self.resolve_inferred_type(ty);
-        let existing = self.infer.substitutions.borrow().get(&var).copied();
+        let existing = self.substitutions.borrow().get(&var).copied();
         if let Some(existing) = existing {
             return self.unify_with_policy(existing, resolved, span, issue, UnifyPolicy::Join);
         }
@@ -179,7 +179,8 @@ impl TypeChecker<'_> {
             return self.error_type;
         }
 
-        self.infer.bind(var, resolved);
+        self.occurs_cache.clear();
+        self.substitutions.borrow_mut().insert(var, resolved);
         resolved
     }
 
@@ -205,8 +206,7 @@ impl TypeChecker<'_> {
         if self.errors.len() > before {
             return self.error_type;
         }
-        self.infer
-            .substitutions
+        self.substitutions
             .borrow()
             .get(&var)
             .copied()
@@ -274,7 +274,7 @@ impl TypeChecker<'_> {
         issue: radix_diagnostics::DiagnosticId,
     ) {
         let resolved = self.resolve_inferred_type(ty);
-        let existing = self.infer.substitutions.borrow().get(&var).copied();
+        let existing = self.substitutions.borrow().get(&var).copied();
         if let Some(existing) = existing {
             let existing_resolved = self.resolve_inferred_type(existing);
             if !self.types.equals(existing_resolved, resolved) {
@@ -288,7 +288,8 @@ impl TypeChecker<'_> {
             return;
         }
 
-        self.infer.bind(var, resolved);
+        self.occurs_cache.clear();
+        self.substitutions.borrow_mut().insert(var, resolved);
     }
 
     /// Join two partial arena-local types using compatibility in either direction.
@@ -451,8 +452,7 @@ impl TypeChecker<'_> {
 
     /// Query collected interface IDs for a nominal definition; absent metadata is `false`.
     fn struct_implements(&self, from: DefId, iface: DefId) -> bool {
-        self.contracts
-            .implemented_interfaces
+        self.implemented_interfaces
             .get(&from)
             .is_some_and(|interfaces| interfaces.contains(&iface))
     }
@@ -1666,7 +1666,7 @@ impl TypeChecker<'_> {
         let mut path: Vec<InferVar> = Vec::new();
         loop {
             if let Some(infer) = self.infer_var_of(current)
-                && let Some(subst) = self.infer.substitutions.borrow().get(&infer).copied()
+                && let Some(subst) = self.substitutions.borrow().get(&infer).copied()
             {
                 path.push(infer);
                 current = subst;
@@ -1675,7 +1675,7 @@ impl TypeChecker<'_> {
             match self.types.get(current) {
                 Type::Alias(_, resolved) => current = *resolved,
                 Type::MarkerHole { var, .. } => {
-                    if let Some(subst) = self.infer.substitutions.borrow().get(var).copied() {
+                    if let Some(subst) = self.substitutions.borrow().get(var).copied() {
                         path.push(*var);
                         current = subst;
                         continue;
@@ -1687,7 +1687,7 @@ impl TypeChecker<'_> {
         }
         let representative = current;
         if !path.is_empty() {
-            let mut subs = self.infer.substitutions.borrow_mut();
+            let mut subs = self.substitutions.borrow_mut();
             for var in path {
                 if subs.get(&var).copied() != Some(representative) {
                     subs.insert(var, representative);
@@ -1714,20 +1714,14 @@ impl TypeChecker<'_> {
             return ty;
         };
         let base_resolved = self.resolve_inferred_type(base);
-        // A local tensor alias with size parameters retains its declaration
-        // metadata; substituting those parameters preserves fixed dimensions.
-        // The wrapper-free imported route still reconstructs the whole shape.
-        let local_tensor_sizes = matches!(self.types.get(base), Type::Alias(def, _) if self.nominals.alias_type_params.get(def).is_some_and(|params| params.len() == args.len()))
-            && matches!(self.types.get(base_resolved), Type::Tensor(_, _))
-            && args
-                .iter()
-                .all(|arg| matches!(arg, radix_types::AppliedArg::Size(_)));
-        if !local_tensor_sizes
-            && matches!(
-                self.types.get(base_resolved),
-                Type::Vector(_, _) | Type::Matrix(_, _) | Type::Tensor(_, _) | Type::Sparse(_, _)
-            )
-        {
+        // Imported alias applications carry the alias body (a register
+        // carrier with free index params) as the base — the interface route
+        // stores no `Type::Alias` wrapper — so they expand by binding the
+        // applied size args onto the base's free params.
+        if matches!(
+            self.types.get(base_resolved),
+            Type::Vector(_, _) | Type::Matrix(_, _) | Type::Tensor(_, _) | Type::Sparse(_, _)
+        ) {
             return self
                 .rebuild_carrier_with_size_args(base_resolved, &args)
                 .unwrap_or(ty);
@@ -1735,7 +1729,7 @@ impl TypeChecker<'_> {
         let Type::Alias(def, body) = self.types.get(base).clone() else {
             return ty;
         };
-        let Some(param_names) = self.nominals.alias_type_params.get(&def).cloned() else {
+        let Some(param_names) = self.alias_type_params.get(&def).cloned() else {
             return ty;
         };
         if param_names.len() != args.len() {
@@ -1845,9 +1839,10 @@ impl TypeChecker<'_> {
     /// Debug builds panic if incrementing `next_infer` overflows. Exhaustion must be
     /// prevented even without overflow checks, since wrapping would reuse a token.
     pub fn fresh_infer(&mut self) -> TypeId {
-        let var = self.infer.allocate_var();
+        let var = InferVar(self.next_infer);
+        self.next_infer += 1;
         let id = self.types.intern(Type::Infer(var));
-        self.infer.infer_ids.insert(var, id);
+        self.infer_ids.insert(var, id);
         id
     }
 
@@ -1871,7 +1866,9 @@ impl TypeChecker<'_> {
     ///
     /// Debug builds panic if incrementing `next_infer` overflows.
     pub(crate) fn fresh_union_hole(&mut self) -> InferVar {
-        self.infer.allocate_var()
+        let var = InferVar(self.next_infer);
+        self.next_infer += 1;
+        var
     }
 
     /// Mark alternate-exit flow toward the active trap and return its union-hole type.
@@ -1887,15 +1884,14 @@ impl TypeChecker<'_> {
     /// Accumulate one member type into a union hole, deduplicated via
     /// structural `TypeTable::equals` so repeated flows do not inflate the set.
     fn accumulate_union_member(&mut self, var: InferVar, ty: TypeId) {
-        let duplicate = {
-            let members = self.infer.union_members.borrow();
-            members.get(&var).is_some_and(|entry| {
-                entry
-                    .iter()
-                    .any(|existing| self.types.equals(*existing, ty))
-            })
-        };
-        self.infer.accumulate_member(var, ty, duplicate);
+        let mut members = self.union_members.borrow_mut();
+        let entry = members.entry(var).or_default();
+        if !entry
+            .iter()
+            .any(|existing| self.types.equals(*existing, ty))
+        {
+            entry.push(ty);
+        }
     }
 
     /// Occurs-guarded member push: accumulating a type that contains the hole
@@ -1990,7 +1986,7 @@ impl TypeChecker<'_> {
                 return self.union_hole_type_id(var);
             }
             // Union-with-union: copy the other hole's accumulated members in.
-            let borrowed = self.infer.union_members.borrow();
+            let borrowed = self.union_members.borrow();
             let other_members: Vec<TypeId> = borrowed.get(&other_var).cloned().unwrap_or_default();
             drop(borrowed);
             for member in other_members {
@@ -2011,7 +2007,7 @@ impl TypeChecker<'_> {
             Type::Infer(mono_var) => {
                 // Cross-shape `_` → `∪`: contribute the monomorphic resolution
                 // when known; otherwise keep the pending hole as a member.
-                let subst = self.infer.substitutions.borrow().get(&mono_var).copied();
+                let subst = self.substitutions.borrow().get(&mono_var).copied();
                 match subst {
                     Some(ty) => {
                         if !self.push_union_member_guarded(var, ty, span, issue) {

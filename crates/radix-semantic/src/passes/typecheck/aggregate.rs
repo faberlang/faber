@@ -67,7 +67,7 @@ impl TypeChecker<'_> {
         target: TypeId,
         span: radix_lexer::Span,
     ) {
-        let Some(info) = self.nominals.structs.get(&def_id) else {
+        let Some(info) = self.structs.get(&def_id) else {
             self.error_id(
                 SemanticErrorKind::TypeUndefined,
                 radix_diagnostics::DiagnosticId::UnknownStruct,
@@ -87,7 +87,7 @@ impl TypeChecker<'_> {
             let mut vars = FxHashMap::default();
             let mut shape_vars = FxHashMap::default();
             let mut policy_vars = FxHashMap::default();
-            if let Some(params) = self.nominals.type_params_by_def.get(&def_id) {
+            if let Some(params) = self.type_params_by_def.get(&def_id) {
                 for (param, arg) in params.iter().zip(args.iter()) {
                     match arg {
                         radix_types::AppliedArg::Type(witness) => {
@@ -314,12 +314,12 @@ impl TypeChecker<'_> {
         // facts may already be stale. Keep only facts that the range invalidation policy treats
         // as stable (such as immutable scalar bindings and tensor extents), then restore the
         // outer snapshot after checking the deferred body.
-        let ranges_outside = self.flow.range_flow.snapshot();
+        let ranges_outside = self.range_flow.snapshot();
         // The body runs when the closure is called, not here: a persistent
         // field fact proven at the definition site may already be dead then,
         // so the deferred body is checked without them and they return for
         // the continuation, like the interval snapshot above.
-        let persistent_outside = self.flow.persistent_field_facts.clone();
+        let persistent_outside = self.persistent_field_facts.clone();
         self.kill_mutable_source_ranges();
         self.kill_persistent_field_facts();
 
@@ -408,8 +408,8 @@ impl TypeChecker<'_> {
         };
 
         self.pop_scope();
-        self.flow.range_flow.restore(&ranges_outside);
-        self.flow.persistent_field_facts = persistent_outside;
+        self.range_flow.restore(&ranges_outside);
+        self.persistent_field_facts = persistent_outside;
 
         let qualifiers = self.resolver.clausura_qualifiers(hir_id);
         let sig = FuncSig {
@@ -523,7 +523,7 @@ impl TypeChecker<'_> {
         def_id: DefId,
         fields: &mut Vec<(Symbol, HirExpression)>,
     ) -> TypeId {
-        let Some(info) = self.nominals.structs.get(&def_id) else {
+        let Some(info) = self.structs.get(&def_id) else {
             self.error_id(
                 SemanticErrorKind::TypeUndefined,
                 radix_diagnostics::DiagnosticId::UnknownStruct,
@@ -550,7 +550,7 @@ impl TypeChecker<'_> {
             .collect();
         let field_types: FxHashMap<Symbol, StructFieldInfo> = {
             let mut vars = FxHashMap::default();
-            if let Some(params) = self.nominals.type_params_by_def.get(&def_id) {
+            if let Some(params) = self.type_params_by_def.get(&def_id) {
                 for (param, arg) in params.iter().zip(applied_args.iter()) {
                     if let radix_types::AppliedArg::Type(witness) = arg {
                         vars.insert(*param, *witness);

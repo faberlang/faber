@@ -396,15 +396,12 @@ impl TypeChecker<'_> {
         if let Some(key) = self.size_param_bound(def_id) {
             let base = IntRange {
                 lo: Some(Endpoint::new(
-                    BoundKey::Const(i128::from(
-                        self.nominals.lane_positive_size_params.contains(&def_id),
-                    )),
+                    BoundKey::Const(i128::from(self.lane_positive_size_params.contains(&def_id))),
                     false,
                 )),
                 hi: Some(Endpoint::new(key, false)),
             };
             return self
-                .flow
                 .range_flow
                 .get(def_id)
                 .map_or(base.clone(), |fact| base.meet(fact));
@@ -412,12 +409,7 @@ impl TypeChecker<'_> {
         let Some(binding) = self.lookup_binding(def_id) else {
             return IntRange::default();
         };
-        let fact = self
-            .flow
-            .range_flow
-            .get(def_id)
-            .cloned()
-            .unwrap_or_default();
+        let fact = self.range_flow.get(def_id).cloned().unwrap_or_default();
         if binding.mutable {
             return fact;
         }
@@ -698,10 +690,7 @@ impl TypeChecker<'_> {
             };
             return IntRange {
                 lo: Some(Endpoint::new(BoundKey::Const(0), false)),
-                hi: Some(Endpoint::new(
-                    self.flow.range_flow.live_length(source),
-                    false,
-                )),
+                hi: Some(Endpoint::new(self.range_flow.live_length(source), false)),
             };
         }
         let numeric = matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Numeric);
@@ -913,7 +902,7 @@ impl TypeChecker<'_> {
     fn assume_binder(&mut self, binder: DefId, range: IntRange) {
         let range = range.normalized();
         if !range.is_unbounded() {
-            self.flow.range_flow.assume(binder, &range);
+            self.range_flow.assume(binder, &range);
         }
     }
 
@@ -965,7 +954,7 @@ impl TypeChecker<'_> {
                 };
                 let hi = source
                     .and_then(|source| self.length_source(source))
-                    .map(|source| Endpoint::new(self.flow.range_flow.live_length(source), true));
+                    .map(|source| Endpoint::new(self.range_flow.live_length(source), true));
                 self.assume_binder(
                     *coordinate,
                     IntRange {
@@ -1021,7 +1010,7 @@ impl TypeChecker<'_> {
     /// and lexical scope teardown are separate. An empty iterator is a no-op.
     pub(super) fn release_range_binders(&mut self, binders: impl IntoIterator<Item = DefId>) {
         for binder in binders {
-            self.flow.range_flow.drop_subject(binder);
+            self.range_flow.drop_subject(binder);
         }
     }
 

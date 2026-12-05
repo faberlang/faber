@@ -36,7 +36,7 @@ functio นับคะแนน(de lista<numerus> marks) → numerus {
 functio ลดลง(numerus start) → numerus {
     varia numerus current ← start
 
-    itera ∞ dum current ≻ 0 {
+    itera ∞ donec current ≼ 0 {
         current ← current - 1
     }
 

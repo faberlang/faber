@@ -167,7 +167,7 @@ impl TypeChecker<'_> {
         if !matches!(self.types.get(base), Type::Enum(found) if *found == parent) {
             return fields;
         }
-        let Some(params) = self.nominals.type_params_by_def.get(&parent).cloned() else {
+        let Some(params) = self.type_params_by_def.get(&parent).cloned() else {
             return fields;
         };
         let mut vars = FxHashMap::default();
@@ -270,8 +270,7 @@ impl TypeChecker<'_> {
                 {
                     // Unit-variant aliases can validate the enum parent
                     // without recursing into an empty destructuring shape.
-                    let Some(parent) = self.variants.variant_parent.get(variant_def).copied()
-                    else {
+                    let Some(parent) = self.variant_parent.get(variant_def).copied() else {
                         self.error_id(
                             SemanticErrorKind::VariableUndefined,
                             radix_diagnostics::DiagnosticId::UnknownVariant,
@@ -315,7 +314,7 @@ impl TypeChecker<'_> {
                 );
             }
             HirPattern::Variant(variant_def, patterns) => {
-                let Some(parent) = self.variants.variant_parent.get(variant_def).copied() else {
+                let Some(parent) = self.variant_parent.get(variant_def).copied() else {
                     self.error_id(
                         SemanticErrorKind::VariableUndefined,
                         radix_diagnostics::DiagnosticId::UnknownVariant,
@@ -334,7 +333,7 @@ impl TypeChecker<'_> {
                     );
                 }
 
-                let Some(fields) = self.variants.variant_fields.get(variant_def).cloned() else {
+                let Some(fields) = self.variant_fields.get(variant_def).cloned() else {
                     self.error_id(
                         SemanticErrorKind::VariableUndefined,
                         radix_diagnostics::DiagnosticId::UnknownVariantFields,

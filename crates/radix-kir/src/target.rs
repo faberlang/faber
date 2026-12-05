@@ -180,8 +180,7 @@ pub struct Target {
     pub fill: FillRules,
     /// The per-thread private memory a kernel may use, in bytes, when known.
     pub max_private_bytes: Option<u64>,
-    /// The named operations the target's printer lowers. Each feature appears
-    /// at most once; the list is a set.
+    /// The named operations the target's printer lowers.
     pub features: Vec<Feature>,
 }
 

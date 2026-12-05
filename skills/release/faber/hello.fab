@@ -1,5 +1,0 @@
-import from "norma:console" let console
-
-main {
-    console.print("hello")
-}

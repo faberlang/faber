@@ -26,15 +26,6 @@ fn sexp_provenance_round_trip_and_order() {
     };
     let value = FunctionProvenanceTableWire {
         functions: vec![
-            row(6, ReturnedBorrowWire::Receiver(DefId(2))),
-            row(
-                5,
-                ReturnedBorrowWire::ReceiverAndParameters {
-                    receiver: DefId(2),
-                    parameters: vec![DefId(3)],
-                },
-            ),
-            row(4, ReturnedBorrowWire::Parameters(vec![DefId(2), DefId(3)])),
             row(3, ReturnedBorrowWire::Parameter(DefId(2))),
             row(2, ReturnedBorrowWire::Definition(DefId(3))),
             row(1, ReturnedBorrowWire::None),

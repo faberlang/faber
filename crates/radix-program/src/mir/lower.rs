@@ -372,9 +372,6 @@ fn complete_def_remap(
     next_synthetic: &mut u32,
 ) {
     for def in source_defs {
-        if def.is_builtin() {
-            continue;
-        }
         remap.entry(def).or_insert_with(|| {
             let id = DefId(*next_synthetic);
             *next_synthetic += 1;
@@ -1811,7 +1808,7 @@ fn rewrite_tensor_edge_type_identity(
         | MirTensorEdgeTypeIdentity::Tensor(inner, _)
         | MirTensorEdgeTypeIdentity::Vector(inner, _)
         | MirTensorEdgeTypeIdentity::Matrix(inner, _)
-        | MirTensorEdgeTypeIdentity::Sparse(inner, _) => {
+        | MirTensorEdgeTypeIdentity::Sparsa(inner, _) => {
             rewrite_tensor_edge_type_identity(inner, rewrites);
         }
         MirTensorEdgeTypeIdentity::Tuple(items)
@@ -1832,7 +1829,7 @@ fn rewrite_tensor_edge_type_identity(
         | MirTensorEdgeTypeIdentity::ModularWord(_)
         | MirTensorEdgeTypeIdentity::SaturatingWord(_)
         | MirTensorEdgeTypeIdentity::PolicyFloat(_, _)
-        | MirTensorEdgeTypeIdentity::SizedInstant(_) => {}
+        | MirTensorEdgeTypeIdentity::SizedInstans(_) => {}
     }
 }
 

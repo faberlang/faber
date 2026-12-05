@@ -259,7 +259,7 @@ impl Emitter<'_> {
             if let radix_types::Type::Func(sig) = self.types.get(radix_types::TypeId(id)) {
                 let ret_ty = sig.ret;
                 let ret = returns(self.type_view(), ret_ty)?;
-                self.static_sret_for_return(Some(ret_ty), ret)?
+                self.static_sret_for_type(Some(ret_ty), ret)?
             } else {
                 None
             }
@@ -476,7 +476,7 @@ impl Emitter<'_> {
                 Some(class) => class,
                 None => classify(self.type_view(), param.ty)?,
             };
-            let shared = matches!(class, Ty::List(_) | Ty::Tensor(_) | Ty::Class(_));
+            let shared = matches!(class, Ty::List(_) | Ty::Tensor(_) | Ty::Genus(_));
             match param.mode {
                 HirParamMode::Owned | HirParamMode::From => {}
                 HirParamMode::Ref if shared || pointee.is_some() || class == Ty::Text => {}
@@ -647,7 +647,7 @@ impl Emitter<'_> {
             self.ref_params.remove(def_id);
         }
         let closure_sret = if pending.is_static {
-            self.static_sret_for_return(pending.ret_ty, pending.ret)?
+            self.static_sret_for_type(pending.ret_ty, pending.ret)?
         } else {
             None
         };
@@ -668,7 +668,6 @@ impl Emitter<'_> {
         self.allow_static_stack = pending.is_static
             && self.closure_allows_static_stack(
                 &pending.body,
-                pending.ret_ty,
                 pending.ret,
                 closure_sret.is_some(),
                 &non_cell_params,

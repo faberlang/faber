@@ -76,9 +76,6 @@ pub enum FaberCliTarget {
     #[value(name = "wgsl-text", alias = "wgsl")]
     MirWgsl,
 
-    #[value(name = "stablehlo", alias = "tpu", alias = "xla")]
-    AirStableHlo,
-
     /// Experimental MIR-backed Racket s-expression probe.
     #[value(name = "sexp", alias = "racket", alias = "lisp")]
     MirSexp,
@@ -94,10 +91,6 @@ pub enum FaberCliTarget {
     /// Swift backend.
     #[value(name = "swift")]
     HirSwift,
-
-    /// Canonical portable HIR `.fab` document (`+++ toml` + `+++ sexp hir`, emit only).
-    #[value(name = "hir")]
-    HirDocument,
 
     /// HIR artifact serialization target.
     #[value(name = "fhir")]
@@ -181,13 +174,12 @@ impl FaberCliTarget {
             FaberCliTarget::HirC => Target::HirC,
             FaberCliTarget::MirWasm => Target::MirWasm,
             FaberCliTarget::MirMetal => Target::MirMetal,
-            FaberCliTarget::AirStableHlo => Target::AirStableHlo,
             FaberCliTarget::MirWgsl => Target::MirWgsl,
             FaberCliTarget::MirSexp => Target::MirSexp,
             FaberCliTarget::MirBasic => Target::MirBasic,
             FaberCliTarget::MirEvm => Target::MirEvm,
             FaberCliTarget::HirSwift => Target::HirSwift,
-            FaberCliTarget::HirDocument | FaberCliTarget::HirFhir => Target::HirFhir,
+            FaberCliTarget::HirFhir => Target::HirFhir,
             FaberCliTarget::MirClif | FaberCliTarget::ClifJit => Target::MirClif,
             // Artifact commands reject engine spellings before this total mapping. Keep the
             // interpreter identity distinct from the compiled Cranelift target above.
@@ -235,7 +227,6 @@ pub fn faber_target_row_specs() -> Result<Vec<FaberTargetRowSpec>, String> {
             FaberCliTarget::MirScena
                 | FaberCliTarget::ClifJit
                 | FaberCliTarget::Interpreter
-                | FaberCliTarget::HirDocument
                 | FaberCliTarget::Kir
                 | FaberCliTarget::MirDocument
         ) {
@@ -343,9 +334,6 @@ pub fn compiled_features() -> BTreeSet<&'static str> {
     }
     if cfg!(feature = "mir-metal") {
         compiled.insert("mir-metal");
-    }
-    if cfg!(feature = "air-stablehlo") {
-        compiled.insert("air-stablehlo");
     }
     if cfg!(feature = "mir-wgsl") {
         compiled.insert("mir-wgsl");

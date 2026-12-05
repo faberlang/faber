@@ -310,18 +310,11 @@ meus = "meus"
 tuus = "tuus"
 
 [intrinsics]
-# The cross-entropy stem is shared with English, including the reserved ID form.
-cross_entropy = "cross_entropy"
-argsort = "argsort"
-topk = "topk"
-biseca = "biseca"
-positio = "positio"
 dot4 = "dot4"
 reperi = "reperi"
 # Checked list mutation stems pair with the en rows (`insere`/`commuta`).
 insere = "insere"
 commuta = "commuta"
-conglutina = "conglutina"
 
 [diagnostics.E0001]
 message = "annotatio nuclei non est declarationi nuclei adnexa"
@@ -524,7 +517,7 @@ message = "tabula definitionum inter emissionem codicis deest"
 help = "cura ut analysis semantica ante emissionem codicis perficiatur"
 
 [diagnostics.E0051]
-message = "hoc programma exsequi non potest: {detail}"
+message = "exsecutio in interprete MIR recusatur: {detail}"
 help = "si haec compilatio interpretem continet, praebe `--device interpreter`; aliter cum facultate `interpreter` recompila"
 
 [diagnostics.E0052]
@@ -1044,7 +1037,7 @@ message = "ligamina `{itera}` `{de}` semper fixa sunt (`{expected}` exspectabatu
 help = "`{de}` indicem aut clavem ligat, non elementum mutabile; `{sit}` utere"
 
 [diagnostics.E0181]
-message = "exspectabatur `{ex}`, `{de}`, aut `{ab}`"
+message = "exspectabatur {expected}"
 help = "elige `{ex}`, `{de}`, aut `{ab}` ante expressionem iterabilem"
 
 [diagnostics.E0182]
@@ -1816,8 +1809,8 @@ message = "valor casus invalidus"
 help = "utere expressione casus valida"
 
 [diagnostics.E0374]
-message = "`∴` hoc loco non licet"
-help = "utere `∴` tantum ad corpus expressionis compactum"
+message = "`∴` solum pro expressionibus compactis `{clausura}` est"
+help = "utere `{ergo}` pro corpore unius sententiae, aut corpus uncis circumda"
 
 [diagnostics.E0375]
 message = "`{ergo}` solum pro corporibus unius sententiae est"
@@ -5713,7 +5706,7 @@ message = "clavis tabulae ad valorem vel a valore conversa textus esse debet"
 help = "scribe tabulam cum clavibus `textus`; conversio claves numquam legit, et `@ {json}` in genere mappationem fili definit"
 
 [diagnostics.E1359]
-message = "`{via} Bits` retractum est: exemplar bitorum in nota `bN` tenetur, non indicio eligitur"
+message = "`via Bits` retractum est: exemplar bitorum in nota `bN` tenetur, non indicio eligitur"
 help = "scribe `x ↦ b32` ad fractum ut exemplar bitorum legendum (`b16`, `b32` aut `b64` pro latitudine) et `b32 ↦ f32` ad unum construendum; exemplar in numero tentum per notam suam prius transit, ut in `u16 ↦ b16 ↦ f16`"
 
 [diagnostics.E1360]
@@ -6434,7 +6427,7 @@ help = "fontem clausurae trade pro visu capiendo"
 
 [diagnostics.E1539]
 message = "visus referentiae finitus{?name| `|`} ultra fontem suum reddi non potest"
-help = "visum referentiae redde tantum cum radices eius ad parametra mutuo accepta vel ad receptorem mutuo acceptum pertinent"
+help = "visum referentiae redde tantum cum radices eius parametra sunt"
 
 [diagnostics.E1540]
 message = "variabilis obumbrata"
@@ -8132,19 +8125,3 @@ help = "in tensorem integrum copia"
 [diagnostics.E1850]
 message = "`{exspecta}` in subexpressione admittere non potest"
 help = "liga valorem `{sit} T nomen ← {exspecta} f` (aut `↢`), aut tolle `{exspecta}` in suam sententiam"
-
-[diagnostics.E1851]
-message = "the ASCII `{operator}` is not Faber syntax; the Faber spelling is `{glyph}`"
-help = "arrows are `←` and `→`, negation is `{non}`, and a union is `∪`; `|…|` delimits a byte literal"
-
-[diagnostics.E1852]
-message = "this declaration is not Faber syntax"
-help = "write the type before the name (`{sit} int x ← 5`) and declare functions with `{functio} add(int a, int b) → int`"
-
-[diagnostics.E1853]
-message = "corpus mapae agrum reddere debet generis ipsius ({field})"
-help = "valorem generis agri redde"
-
-[diagnostics.E1854]
-message = "elementum tensoris, vectoris, matricis, vel sparsae `numquam` esse non potest"
-help = "typum numeralem habitatum elementi adhibe"

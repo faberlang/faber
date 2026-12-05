@@ -222,9 +222,6 @@ impl<V: Copy> FunctionAbi<V> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct DefinedValue<V> {
     pub(super) value: Option<V>,
-    /// Second word of a paired carrier (the backing handle for [`Rep::ByteRef`]),
-    /// if the definition moved both words.
-    pub(super) second: Option<V>,
     pub(super) rep: Rep,
     pub(super) ty: MirType,
 }
@@ -283,54 +280,12 @@ impl<B: Copy + PartialEq + std::fmt::Debug, V: Copy> FunctionCfg<B, V> {
 
     /// Record a defined MIR value ID together with its carrier value, representation, and type.
     pub(super) fn define_value(&mut self, id: MirValueId, value: Option<V>, rep: Rep, ty: MirType) {
-        self.values.insert(
-            id,
-            DefinedValue {
-                value,
-                second: None,
-                rep,
-                ty,
-            },
-        );
-    }
-
-    /// Record a defined MIR value ID whose carrier is two SSA words. Both words move
-    /// together: neither alone represents the value, so scalar sinks must decline
-    /// instead of reading `first` in isolation.
-    pub(super) fn define_value_pair(
-        &mut self,
-        id: MirValueId,
-        first: Option<V>,
-        second: Option<V>,
-        rep: Rep,
-        ty: MirType,
-    ) {
-        self.values.insert(
-            id,
-            DefinedValue {
-                value: first,
-                second,
-                rep,
-                ty,
-            },
-        );
+        self.values.insert(id, DefinedValue { value, rep, ty });
     }
 
     /// Look up the computed carrier value and representation of a defined MIR value ID.
     pub(super) fn value(&self, id: MirValueId) -> Option<(Option<V>, Rep)> {
-        self.values
-            .get(&id)
-            .filter(|entry| entry.rep != Rep::ByteRef)
-            .map(|entry| (entry.value, entry.rep))
-    }
-
-    /// Look up both SSA words of a defined two-word carrier. A scalar definition
-    /// reports `None` for its second word, so callers can reject half carriers
-    /// instead of silently reading one word.
-    pub(super) fn value_pair(&self, id: MirValueId) -> Option<(Option<V>, Option<V>, Rep)> {
-        self.values
-            .get(&id)
-            .map(|entry| (entry.value, entry.second, entry.rep))
+        self.values.get(&id).map(|entry| (entry.value, entry.rep))
     }
 
     /// Look up the semantic type of a defined MIR value ID.
@@ -399,7 +354,8 @@ impl<Var: Copy> SlotStorage<Var> {
         );
     }
 
-    /// Register ordered physical words for a two-word carrier.
+    /// Register ordered physical words for a future two-word carrier.
+    #[allow(dead_code)]
     pub(super) fn declare_pair(
         &mut self,
         slot: Slot,
@@ -420,6 +376,7 @@ impl<Var: Copy> SlotStorage<Var> {
     }
 
     /// Look up both words of a paired slot without treating scalar slots as pairs.
+    #[allow(dead_code)]
     pub(super) fn pair(&self, slot: Slot) -> Option<(Var, Var, Rep)> {
         let entry = self.entries.get(&slot)?;
         Some((entry.var, entry.second?, entry.rep))
@@ -978,7 +935,7 @@ pub(super) enum DeviceBlockRouting<Var, P> {
     #[default]
     Direct,
     /// Function opens at least one omnia device block and routes queued faults through the bridge.
-    AllRouted {
+    OmniaRouted {
         base: Var,
         sites: Vec<(MirBlockId, P)>,
     },
@@ -987,19 +944,19 @@ pub(super) enum DeviceBlockRouting<Var, P> {
 impl<Var: Copy, P> DeviceBlockRouting<Var, P> {
     /// Activate omnia handled-block routing with its entry stack base and collected sites.
     pub(super) fn enable_omnia(&mut self, base: Var, sites: Vec<(MirBlockId, P)>) {
-        *self = Self::AllRouted { base, sites };
+        *self = Self::OmniaRouted { base, sites };
     }
 
     /// Whether this function routes device launches under an omnia block stack.
     pub(super) fn is_omnia_routed(&self) -> bool {
-        matches!(self, Self::AllRouted { .. })
+        matches!(self, Self::OmniaRouted { .. })
     }
 
     /// Variable holding this function's entry block-stack depth, when omnia-routed.
     pub(super) fn base(&self) -> Option<Var> {
         match self {
             Self::Direct => None,
-            Self::AllRouted { base, .. } => Some(*base),
+            Self::OmniaRouted { base, .. } => Some(*base),
         }
     }
 
@@ -1007,7 +964,7 @@ impl<Var: Copy, P> DeviceBlockRouting<Var, P> {
     pub(super) fn sites(&self) -> Option<&[(MirBlockId, P)]> {
         match self {
             Self::Direct => None,
-            Self::AllRouted { sites, .. } => Some(sites),
+            Self::OmniaRouted { sites, .. } => Some(sites),
         }
     }
 }

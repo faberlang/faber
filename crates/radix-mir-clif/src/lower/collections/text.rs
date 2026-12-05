@@ -71,25 +71,6 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Linear text-list join: the receiver's pieces and the separator between
-    /// neighbours are copied once into the result slot by the runtime call.
-    pub(super) fn collection_join_list(
-        &mut self,
-        destination: Option<&MirPlace>,
-        args: &[MirOperand],
-        handle: Value,
-    ) -> Lowered<()> {
-        let [_, separator] = args else {
-            return Err(Decline::new("list join arity"));
-        };
-        let (separator, separator_rep) = self.scalar(separator)?;
-        if separator_rep != Rep::Text {
-            return Err(Decline::new("list join separator"));
-        }
-        let joined = self.call_runtime(&abi::TEXT_JOIN_LIST, &[handle, separator])?;
-        self.finish_collection(destination, (joined, Rep::Text))
-    }
-
     /// Case/trim operations use runtime modes.
     pub(super) fn collection_map_text(
         &mut self,

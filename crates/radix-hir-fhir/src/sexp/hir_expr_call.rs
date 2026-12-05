@@ -3,7 +3,7 @@ use super::*;
 use radix_hir::{HirArgMarker, HirCallArg};
 use radix_types::TypeTable;
 
-pub(super) fn marker(v: Option<HirArgMarker>) -> Sexp {
+fn marker(v: Option<HirArgMarker>) -> Sexp {
     match v {
         None => Sexp::Nil,
         Some(v) => Sexp::Symbol(
@@ -18,7 +18,7 @@ pub(super) fn marker(v: Option<HirArgMarker>) -> Sexp {
         ),
     }
 }
-pub(super) fn read_marker(v: &Sexp) -> Result<Option<HirArgMarker>, HirArtifactError> {
+fn read_marker(v: &Sexp) -> Result<Option<HirArgMarker>, HirArtifactError> {
     Ok(match v {
         Sexp::Nil => None,
         Sexp::Symbol(s) if s == "ref" => Some(HirArgMarker::Ref),
@@ -37,7 +37,23 @@ pub(super) fn encode_call_args(
 ) -> Result<[Sexp; 3], HirArtifactError> {
     Ok([
         node("types", types.iter().map(|t| encode_u64(t.0.into()))),
-        encode_arguments(args, i)?,
+        node(
+            "arguments",
+            args.iter()
+                .map(|a| {
+                    Ok(node(
+                        "argument",
+                        [
+                            a.name.map_or(Sexp::Nil, |s| encode_symbol(s, i)),
+                            Sexp::Bool(a.spread),
+                            marker(a.marker),
+                            encode_hir_expression(&a.expr, i)?,
+                            encode_span(a.span),
+                        ],
+                    ))
+                })
+                .collect::<Result<Vec<_>, HirArtifactError>>()?,
+        ),
         error.map_or(Ok(Sexp::Nil), encode_def_id)?,
     ])
 }
@@ -62,51 +78,12 @@ pub(super) fn decode_call_args(
             Ok(ty)
         })
         .collect::<Result<_, HirArtifactError>>()?;
-    let args = decode_arguments(a, i, types)?;
-    Ok((
-        ts,
-        args,
-        if matches!(e, Sexp::Nil) {
-            None
-        } else {
-            Some(decode_def_id(e)?)
-        },
-    ))
-}
-
-pub(super) fn encode_arguments(
-    args: &[HirCallArg],
-    i: &Interner,
-) -> Result<Sexp, HirArtifactError> {
-    Ok(node(
-        "arguments",
-        args.iter()
-            .map(|a| {
-                Ok(node(
-                    "argument",
-                    [
-                        a.name.map_or(Sexp::Nil, |s| encode_symbol(s, i)),
-                        Sexp::Bool(a.spread),
-                        marker(a.marker),
-                        encode_hir_expression(&a.expr, i)?,
-                        encode_span(a.span),
-                    ],
-                ))
-            })
-            .collect::<Result<Vec<_>, HirArtifactError>>()?,
-    ))
-}
-
-pub(super) fn decode_arguments(
-    a: &Sexp,
-    i: &mut Interner,
-    types: &TypeTable,
-) -> Result<Vec<HirCallArg>, HirArtifactError> {
     let (tag, args) = index_tag(a)?;
     if tag != "arguments" {
         return Err(invalid("expected call arguments"));
     }
-    args.iter()
+    let args = args
+        .iter()
         .map(|v| {
             let a = children(v, "argument", 5)?;
             let spread = match a[1] {
@@ -125,5 +102,14 @@ pub(super) fn decode_arguments(
                 span: decode_span(&a[4])?,
             })
         })
-        .collect()
+        .collect::<Result<_, HirArtifactError>>()?;
+    Ok((
+        ts,
+        args,
+        if matches!(e, Sexp::Nil) {
+            None
+        } else {
+            Some(decode_def_id(e)?)
+        },
+    ))
 }

@@ -63,9 +63,7 @@ The `radix` crate is a library only: it has no binary.
 
 `faber debug` carries single-file phase commands (`lex`, `parse`, `hir`, `mir`,
 `cli-ir`), alongside `faber emit`, so most probes need only that binary. `faber --device interpreter -c '<source>'`
-and `faber repl --device interpreter` interpret one-liners in a source build with
-cargo feature `interpreter`; official release binaries omit that runner, so use
-`fsh -c` / `fsh -e` there. Read diagnostics with the default expanded `faber check` output or
+and `faber repl --device interpreter` interpret one-liners. Read diagnostics with the default expanded `faber check` output or
 `faber explain <CODE>`; `--no-diagnostics` selects the compact code-first identity (`error[E####]`).
 
 `faber check --lower <file-or-package>` also lowers what it checked to MIR (the
@@ -511,7 +509,6 @@ The public website https://faberlang.dev holds the language guide, reference, ch
 - `references/naming.md` — Seam 2 Latin/English architectural wall, internal naming rules (R1–R7), and `radix-hygiene` ratchets
 - `references/source-map.md` — first stops per concern, lookup and grep hints
 - `references/compiler-work.md` — parser, AST, diagnostics and lowering work: stance, workflow, review format
-- `references/corpus-triage.md` — iterative corpus failure classification, root-cause analysis and issue filing
 
 When reading generated target code, parameters are emitted with `p_` and locals
 with `l_` unconditionally. The prefixes identify binding kind rather than

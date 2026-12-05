@@ -38,26 +38,10 @@ main {
         let (int) capture → int bump ← int n capture → int ∴ n + x
         x ← x + 1
         print bump(10)
-        let () capture → int step ← () capture → int ∴ do {
-            x ← x + 10
-            return x
-        }
-        print step()
-        print step()
-        print x
     }
 }
 
 +++ text stdout
 11
 12
-22
-2
-12
 13
-23
-3
-13
-14
-24
-4

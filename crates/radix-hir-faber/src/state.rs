@@ -114,7 +114,7 @@ pub(crate) enum ExprSurfacePayload {
     /// Authored label of a by-label `iuncta` read (`Index` expression).
     TupleLabel(Symbol),
     /// Authored build-time embed path `insere "path"` (`Literal` expression).
-    InsertPath(Symbol),
+    InserePath(Symbol),
     /// Authored template text and labeled actuals (`Scriptum` / `Verte` `forma` capture).
     TemplateHoles(HirTemplateHoles),
 }
@@ -148,7 +148,7 @@ impl ExprSurfaceWitnesses {
     /// Look up an authored `insere "path"` embed on a folded `Literal` expression.
     pub(crate) fn insere_path(&self, id: HirId) -> Option<Symbol> {
         match self.payloads.get(&id) {
-            Some(ExprSurfacePayload::InsertPath(path)) => Some(*path),
+            Some(ExprSurfacePayload::InserePath(path)) => Some(*path),
             _ => None,
         }
     }
@@ -293,7 +293,7 @@ impl PresentationIndex {
                 HirExprPayload::Embed(insere) => {
                     expr_surface
                         .payloads
-                        .insert(insere.expr, ExprSurfacePayload::InsertPath(insere.path));
+                        .insert(insere.expr, ExprSurfacePayload::InserePath(insere.path));
                 }
                 HirExprPayload::TemplateHoles(holes) => {
                     expr_surface

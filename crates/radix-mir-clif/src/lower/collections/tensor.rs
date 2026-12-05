@@ -110,9 +110,7 @@ impl FunctionLower<'_, '_> {
                 format!("decimal {what} element")
             ));
         }
-        match tensor_kind_code(self.state.input.types, element)
-            .or_else(|| packed_tensor_kind_code(self.state.input.types, element))
-        {
+        match tensor_kind_code(self.state.input.types, element) {
             Some(kind) => Ok(kind),
             None => Err(crate::lower::decline_not_yet!(
                 "element",
@@ -242,7 +240,7 @@ impl FunctionLower<'_, '_> {
             return Ok((tag, raw));
         }
         let tag = self.cell_tag_value(rep, element)?;
-        let bits = self.element_bits(value, rep)?;
+        let bits = self.element_bits(value, rep);
         Ok((tag, bits))
     }
 
@@ -259,9 +257,7 @@ impl FunctionLower<'_, '_> {
         }
         // A vector element of dense scalar lanes flattens into a list of lane lists: the
         // bridge reads each boxed vector and emits one `TAG_LIST` cell per element.
-        // Packed and complex elements keep the scalar route.
         if tensor_kind_code(self.state.input.types, element).is_none()
-            && packed_tensor_kind_code(self.state.input.types, element).is_none()
             && self
                 .state
                 .input
@@ -289,14 +285,6 @@ impl FunctionLower<'_, '_> {
         handle: Value,
         element: TypeId,
     ) -> Lowered<Value> {
-        // This list keeps its dense-only contract: a packed tensor's cells exchange
-        // through the word-image, flat and flatten routes, not here.
-        if packed_tensor_kind_code(self.state.input.types, element).is_some() {
-            return Err(crate::lower::decline_not_yet!(
-                "element",
-                "tensor flatten element"
-            ));
-        }
         self.flat_kind(element, "tensor flatten")?;
         self.tensor_cell_list(handle, element)
     }
@@ -1084,7 +1072,7 @@ impl FunctionLower<'_, '_> {
         let element_ty = MirType::semantic(element);
         let (value, rep) = self.element_operand(fill, element_ty)?;
         let tag = self.cell_tag_value(rep, element_ty)?;
-        let bits = self.element_bits_unpinned(value, rep)?;
+        let bits = self.element_bits_unpinned(value, rep);
         Ok((tag, bits, 1))
     }
 
@@ -1135,13 +1123,7 @@ impl FunctionLower<'_, '_> {
             .call_runtime(&abi::LIST_NEW, &[])?
             .ok_or_else(|| Decline::new("list new result"))?;
         for argument in args {
-            // Only a plain parameter read needs the box. Projected operands may contain index
-            // expressions that must retain ordinary optional-parameter read semantics.
-            let raw = matches!(argument, MirOperand::Place(place) if place.projections.is_empty());
-            let previous = self.optional_reads.enter_raw_if(raw);
-            let read = self.scalar(argument);
-            self.optional_reads.restore(previous);
-            let (value, rep) = read?;
+            let (value, rep) = self.scalar(argument)?;
             let tag = self
                 .builder
                 .ins()

@@ -140,28 +140,6 @@ pub(crate) fn permute_result_reaches_local(
     aliases.contains(&MirPlaceBase::Local(output))
 }
 
-/// An assignment result can be observed through its value ID, not just its destination slot.
-pub(crate) fn permute_forward_value_is_read(
-    function: &MirFunction,
-    id: radix_mir::MirValueId,
-) -> bool {
-    struct ValueUse {
-        id: radix_mir::MirValueId,
-        found: bool,
-    }
-    impl radix_mir::visit::MirVisitor for ValueUse {
-        fn visit_operand(&mut self, operand: &MirOperand) {
-            if matches!(operand, MirOperand::Value(id) if *id == self.id) {
-                self.found = true;
-            }
-            radix_mir::visit::walk_operand(self, operand);
-        }
-    }
-    let mut observer = ValueUse { id, found: false };
-    radix_mir::visit::MirVisitor::visit_function(&mut observer, function);
-    observer.found
-}
-
 /// Whether two view calls are connected only by unobserved whole-buffer moves.
 pub(crate) fn permute_chain_link(
     function: &MirFunction,
@@ -219,7 +197,26 @@ pub(crate) fn permute_chain_link(
         let MirValueKind::Operand(operand) = &value.kind else {
             return false;
         };
-        if permute_forward_value_is_read(function, value.id)
+        // A statement value can be read independently of the slot it was stored in.
+        // Slot-read counts alone cannot prove that such an observer is absent.
+        struct ValueUse {
+            id: radix_mir::MirValueId,
+            found: bool,
+        }
+        impl radix_mir::visit::MirVisitor for ValueUse {
+            fn visit_operand(&mut self, operand: &MirOperand) {
+                if matches!(operand, MirOperand::Value(id) if *id == self.id) {
+                    self.found = true;
+                }
+                radix_mir::visit::walk_operand(self, operand);
+            }
+        }
+        let mut value_use = ValueUse {
+            id: value.id,
+            found: false,
+        };
+        radix_mir::visit::MirVisitor::visit_function(&mut value_use, function);
+        if value_use.found
             || !place.projections.is_empty()
             || operand_base(operand).as_ref() != Some(&current)
             || !single_read(&current)
