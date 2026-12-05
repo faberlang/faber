@@ -413,14 +413,20 @@ fn construction_equals_format_fixtures_canonicalize_and_reparse() {
             assert!(source.contains(fact), "missing fixture fact {fact}");
             assert_eq!(
                 source.matches(fact).count(),
-                emitted.matches(&fact.replace(" = ", " ← ")).count(),
-                "{fact}\n{emitted}"
+                emitted.matches(fact).count(),
+                "authored field equals separator not preserved: {fact}\n{emitted}"
+            );
+            assert!(
+                !emitted.contains(&fact.replace(" = ", " ← ")),
+                "field equals separator rewritten to arrow: {fact}\n{emitted}"
             );
         }
         assert!(
             source.contains(binding) && emitted.contains(binding),
             "{binding}\n{emitted}"
         );
+        // Reparse the emitted text (emit asserts parse and analysis success)
+        // and require a fixed point: preserved equals separators stay stable.
         assert_eq!(emit(&emitted), emitted);
     }
 }
@@ -455,7 +461,7 @@ fn construction_conversion_assign_remains_distinct() {
         .unwrap()
         .code;
     assert!(emitted.contains("b ↤ \"200\" ⊥ 0"), "{emitted}");
-    assert!(emitted.contains("a ← 10"), "{emitted}");
+    assert!(emitted.contains("a = 10"), "{emitted}");
     let reparsed = parse(lex_with_locale_pack(
         &emitted,
         config.locale_pack.as_ref().unwrap(),
