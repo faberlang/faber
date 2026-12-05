@@ -317,3 +317,105 @@ main {
         "expected TensorCausalMaskedSoftmax in linked package MIR: {observed_ops:?}"
     );
 }
+
+#[test]
+fn imported_map_policy_calls_are_specialized_before_package_mir() {
+    let util = include_str!(
+        "../../../../corpus/behavior/generic-params/imported-policy-in-map-helper/math.fab"
+    )
+    .split_once("+++ faber\n")
+    .unwrap()
+    .1;
+    let util = format!(
+        r#"{util}
+@ public
+fn forward<via Mask ∈ [full, causal]>(list<int> xs) → list<tensor<f32, [2, 2]>> {{
+    return apply<via Mask>(xs)
+}}
+"#
+    );
+    for (import, calls) in [
+        ("import from \"./util\" * as utilModule", "utilModule.apply"),
+        ("import from \"./util\" let { forward }", "forward"),
+        ("import from \"./bridge\" let { relay }", "relay"),
+    ] {
+        let main = format!(
+            r#"{import}
+
+main {{
+    let list<int> xs ← [0]
+    let _ a ← {calls}<via full>(xs)
+    let _ b ← {calls}<via causal>(xs)
+}}
+"#
+        );
+        for mode in [
+            radix_types::DeviceMode::Explicit,
+            radix_types::DeviceMode::Eligible,
+        ] {
+            let dir = crate::test_support::test_temp_dir("map-policy-hir-instances");
+            let entry = write_package(dir.as_ref(), &util, &main, Some("en"));
+            fs::write(
+                dir.join("src/bridge.fab"),
+                r#"import from "./util" * as utilModule
+
+@ public
+fn relay<via Mask ∈ [full, causal]>(list<int> xs) → list<tensor<f32, [2, 2]>> {
+    return utilModule.apply<via Mask>(xs)
+}
+"#,
+            )
+            .unwrap();
+            with_interpreted_lowered_package_mir(
+                &Config::default().with_device_mode(mode),
+                &entry,
+                &crate::test_support::test_mir_seams(),
+                |lowered| {
+                    let names: Vec<_> = lowered
+                        .validated
+                        .program()
+                        .functions
+                        .iter()
+                        .filter_map(|f| {
+                            f.name.map(|name| lowered.interner.resolve(name).to_owned())
+                        })
+                        .collect();
+                    assert!(names.iter().any(|name| name == "apply__full"), "{names:?}");
+                    assert!(
+                        names.iter().any(|name| name == "apply__causal"),
+                        "{names:?}"
+                    );
+                    for (name, expected) in [
+                        ("apply__full", radix_mir::MirCollectionOp::TensorSoftmax),
+                        ("apply__causal", radix_mir::MirCollectionOp::TensorCausalMaskedSoftmax),
+                    ] {
+                        let functions = &lowered.validated.program().functions;
+                        let parent = functions.iter().find(|f| f.name.is_some_and(|n| lowered.interner.resolve(n) == name)).unwrap();
+                        let callees = parent.blocks.iter().flat_map(|b| &b.statements).filter_map(|s| match &s.kind {
+                            MirStatementKind::Call { callee: radix_mir::MirCallee::Function(id), .. } => Some(*id),
+                            _ => None,
+                        });
+                        assert!(callees.filter_map(|id| functions.iter().find(|f| f.id == id)).any(|helper| {
+                            helper.source.is_none() && helper.blocks.iter().flat_map(|b| &b.statements).any(|s|
+                                matches!(&s.kind, MirStatementKind::RuntimeCall { call, .. } if call.intrinsic == MirIntrinsic::Collection(expected)))
+                        }), "{name} must call a source-less helper with {expected:?}");
+                    }
+                    let helpers = &lowered.tensor_edge_policy_metadata.generic_tensor_policy_helpers;
+                    if calls == "relay" {
+                        assert_eq!(helpers.len(), 1, "the provider retains a source-less policy site");
+                        let helper = lowered.validated.program().functions.iter()
+                            .find(|f| f.id == helpers[0].helper).expect("exported helper");
+                        assert!(helper.source.is_none());
+                        assert!(!lowered.validated.program().functions.iter().any(|f| f.blocks.iter().any(|b|
+                            b.statements.iter().any(|s| matches!(&s.kind,
+                                MirStatementKind::Call { callee: radix_mir::MirCallee::Function(id), .. } if *id == helper.id)))));
+                    } else {
+                        assert!(helpers.is_empty());
+                    }
+                    assert!(lowered.monomorphizations.is_empty());
+                },
+            )
+            .unwrap_or_else(|errors| panic!("package lowering failed: {errors:?}"));
+        }
+    }
+}

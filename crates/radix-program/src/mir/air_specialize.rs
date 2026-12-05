@@ -26,6 +26,20 @@
 //! that cursor space is not exhausted. Library allocation sorts map results by definition ID
 //! to avoid hash-seed-dependent numbering. There is no direct output I/O or process launch;
 //! library-cache access may read/analyze source through the resolver and locale configuration.
+//!
+//! For discovered namespace and selective-import calls, policy-generic targets (including
+//! kernels) are planned here before package MIR lowering: concrete instances replace the
+//! original calls, and missing bindings or instances stop preparation. Nested requests are
+//! discovered from materialized callers in subsequent rounds. A deferred helper site names
+//! an enclosing `via` parameter; a concrete instance has already substituted that policy.
+//! Thus these calls do not supply a policy-bearing template call to package MIR
+//! instantiation; source-less helper-site
+//! instantiation remains relevant to callers supplied directly to the MIR lowering API.
+//! A forwarded call can leave a provider's unused helper site in the merged metadata,
+//! but the retargeted calls still use HIR instances rather than that template. The MIR
+//! instantiator scans direct definition calls, not indirect function-value calls.
+//! This invariant is limited to discovered calls with available provider analyses, not
+//! arbitrary reconstructed HIR or the cache-read failures described above.
 
 use super::{
     AnalyzedProgram, BTreeMap, Config, DefId, Diagnostic, DiagnosticPhase, HashMap, HashSet,
