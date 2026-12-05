@@ -2000,9 +2000,9 @@ qualified_ident := IDENTIFIER ('.' IDENTIFIER)*
 praefixum_expr := 'praefixum' block_stmt
 scriptum_expr  := 'scriptum' '(' STRING (',' expression)* ')'
 lege_expr      := 'lege' 'lineam'?
-# Field map parse implemented, semantics staged. `et` joins lockstep sources
-# and binders; comma heads are refused. Unlike itera and reducta, map keeps
-# `et` as its lockstep separator.
+# Single-source field-map execution awaits clif corpus verification. Multiple
+# sources, coordinates, and result conversion remain staged. `et` joins lockstep
+# sources and binders; comma heads are refused.
 @status planned
 mapa_expr := 'mapa' 'ex' equality ('et' equality)* apud_clause? ('sit' IDENTIFIER ('et' IDENTIFIER)*)? ('→' type_annotation)? block_stmt
 # General shaped-source reduction. `via` is mandatory; the operator is one of

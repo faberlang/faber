@@ -3,14 +3,17 @@
 
 use handroll::FxHashMap;
 
+use super::super::aggregate::NamedAggregateKind;
+use radix_mir::MirNamedOperand;
+
 use super::{
-    ArrayIteraLowering, BreakableContext, CollectionIteraKind, DefId, FunctionBuilder, HirBlock, HirExpression,
-    HirExpressionKind, HirExpressionLoweringVisitor, HirForMode, HirRangeKind, HirVisitor, IndexId, LocalBinding,
-    MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinOp, MirCallee, MirCollectionOp, MirConstant,
-    MirConversion, MirConversionFlavor, MirError, MirIntrinsic, MirLiftOp, MirLocalDecl, MirOperand, MirOptionOp,
-    MirOptionUnwrapMode, MirPlace, MirProjection, MirRuntimeCall, MirStatement, MirStatementKind, MirSwitchCase,
-    MirTerminatorKind, MirType, MirValueKind, Primitive, Span, Symbol, Type, TypeId, body_bracket_stores_into,
-    bounded_kernel_reduction_identity, i64s_from_literal_index,
+    ArrayIteraLowering, BreakableContext, CollectionIteraKind, DefId, FilumCapture, FunctionBuilder, HirBlock,
+    HirExpression, HirExpressionKind, HirExpressionLoweringVisitor, HirForMode, HirRangeKind, HirVisitor, IndexId,
+    LocalBinding, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinOp, MirCallee, MirCollectionOp,
+    MirConstant, MirConversion, MirConversionFlavor, MirError, MirIntrinsic, MirLiftOp, MirLocalDecl, MirOperand,
+    MirOptionOp, MirOptionUnwrapMode, MirPlace, MirProjection, MirRuntimeCall, MirStatement, MirStatementKind,
+    MirSwitchCase, MirTerminatorKind, MirType, MirValueKind, Primitive, Span, Symbol, Type, TypeId,
+    body_bracket_stores_into, bounded_kernel_reduction_identity, i64s_from_literal_index,
 };
 
 impl FunctionBuilder<'_> {
@@ -1816,6 +1819,104 @@ impl FunctionBuilder<'_> {
         }
         self.switch_to(after);
         Some(MirOperand::Constant(MirConstant::Unit))
+    }
+
+    /// Evaluate each checked map term once and rebuild the complete source aggregate.
+    pub(in crate::lower) fn lower_map_fields_expr(
+        &mut self,
+        source: &HirExpression,
+        binder: DefId,
+        steps: &[radix_hir::HirFieldStep],
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let Some(source_ty) = source.ty else {
+            self.errors
+                .push(MirError::missing_type(source.span, "field map source"));
+            return None;
+        };
+        self.expr_ty(expr)?;
+        let (kind, fields): (NamedAggregateKind, FxHashMap<Symbol, TypeId>) = match self.normalized_type(source_ty) {
+            Type::Record(fields) => (NamedAggregateKind::Record, fields.iter().map(|(n, t)| (*n, *t)).collect()),
+            Type::Struct(def) => {
+                let def = *def;
+                let Some(declared) = self.context.body_tables.structs.get(&def) else {
+                    self.errors
+                        .push(MirError::not_yet(expr.span, "field map source cannot be rebuilt"));
+                    return None;
+                };
+                (
+                    NamedAggregateKind::Struct(def),
+                    declared
+                        .iter()
+                        .filter(|f| !f.is_static())
+                        .map(|f| (f.name, f.ty))
+                        .collect(),
+                )
+            }
+            _ => {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "field map source cannot be rebuilt"));
+                return None;
+            }
+        };
+        let mut seen = handroll::FxHashSet::default();
+        if steps.len() != fields.len()
+            || steps
+                .iter()
+                .any(|step| !fields.contains_key(&step.name) || !seen.insert(step.name))
+        {
+            self.errors
+                .push(MirError::not_yet(expr.span, "field map source cannot be rebuilt"));
+            return None;
+        }
+        let source_value = self.lower_expr_value(source)?;
+        let subject = self.materialize_operand_place(source_value, MirType::semantic(source_ty), source.span);
+        let previous_binding = self.bindings.remove(&binder);
+        let mut values = Vec::with_capacity(steps.len());
+        for step in steps {
+            let field_ty = MirType::semantic(fields[&step.name]);
+            let input = self.next_local_id();
+            self.storage.locals.push(MirLocalDecl {
+                id: input,
+                name: Some(step.name),
+                ty: field_ty,
+                mutable: false,
+                span: expr.span,
+            });
+            self.bindings
+                .insert(binder, LocalBinding { local: input, ty: field_ty });
+            let mut field = subject.clone();
+            field.projections.push(MirProjection::Field(step.name));
+            self.assign(MirPlace::local(input), MirOperand::Place(field), field_ty, expr.span);
+            let result = self.next_local_id();
+            self.storage.locals.push(MirLocalDecl {
+                id: result,
+                name: None,
+                ty: field_ty,
+                mutable: true,
+                span: expr.span,
+            });
+            let exit = self.fresh_block(expr.span);
+            self.with_breakable(Some(exit), exit, None, |builder| {
+                builder.with_return_target(
+                    super::super::ReturnTarget::ThreadCapture(FilumCapture { term_result: result, ty: field_ty }),
+                    |builder| builder.visit_block(&step.body),
+                );
+            });
+            self.terminate_open_current(MirTerminatorKind::Goto(exit), expr.span);
+            self.switch_to(exit);
+            values.push((step.name, result, field_ty));
+        }
+        self.bindings.remove(&binder);
+        if let Some(binding) = previous_binding {
+            self.bindings.insert(binder, binding);
+        }
+        let fields = values
+            .into_iter()
+            .map(|(name, local, _)| MirNamedOperand { name, value: MirOperand::Place(MirPlace::local(local)) })
+            .collect();
+        let ty = self.expr_ty(expr)?;
+        Some(self.construct_named_aggregate(kind, fields, ty, expr.span))
     }
 
     /// Lower a supported bounded-list reduction in a device body as N straight-line steps.

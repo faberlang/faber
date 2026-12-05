@@ -45,6 +45,12 @@ pub(super) enum StructFieldFill {
     AllZero,
 }
 
+/// Named aggregates whose fields have already been lowered.
+pub(in crate::lower) enum NamedAggregateKind {
+    Record,
+    Struct(DefId),
+}
+
 impl FunctionBuilder<'_> {
     /// Construct an interval with ordered start, end, and optional step operands.
     ///
@@ -362,14 +368,26 @@ impl FunctionBuilder<'_> {
         let explicit: Vec<_> = fields.iter().map(|(name, value)| (*name, value)).collect();
         let named =
             self.materialize_struct_fields(def_id, Some(ty), &explicit, &StructFieldFill::Construction, expr.span)?;
-        let constructed = self.construct_temp(
-            MirAggregateKind::Struct(def_id),
-            MirAggregateFields::Named(named),
-            ty,
-            expr.span,
-        );
-        self.call_creo_hook(def_id, &constructed, expr.span);
-        Some(constructed)
+        Some(self.construct_named_aggregate(NamedAggregateKind::Struct(def_id), named, ty, expr.span))
+    }
+
+    /// Construct from already lowered named operands, retaining struct construction hooks.
+    pub(in crate::lower) fn construct_named_aggregate(
+        &mut self,
+        kind: NamedAggregateKind,
+        fields: Vec<MirNamedOperand>,
+        ty: MirType,
+        span: Span,
+    ) -> MirOperand {
+        let (aggregate, hook) = match kind {
+            NamedAggregateKind::Record => (MirAggregateKind::Record, None),
+            NamedAggregateKind::Struct(def) => (MirAggregateKind::Struct(def), Some(def)),
+        };
+        let result = self.construct_temp(aggregate, MirAggregateFields::Named(fields), ty, span);
+        if let Some(def) = hook {
+            self.call_creo_hook(def, &result, span);
+        }
+        result
     }
 
     /// Run the genus's `creo` post-construction hook on a freshly constructed
@@ -506,7 +524,7 @@ impl FunctionBuilder<'_> {
                 // `entries` retain source order; the target record contributes
                 // only the solved field carrier for each named value.
                 let ty = self.expr_ty(expr)?;
-                Some(self.construct_temp(MirAggregateKind::Record, MirAggregateFields::Named(fields), ty, expr.span))
+                Some(self.construct_named_aggregate(NamedAggregateKind::Record, fields, ty, expr.span))
             }
             Type::Complex(component) => {
                 let component = *component;

@@ -29,7 +29,7 @@ Ruled syntax, not yet implemented:
 
 | en spelling | Canonical (la) | Status |
 | --- | --- | --- |
-| `map from r let x { return x }` | `mapa ex r sit x { redde x }` | Single-source record and accessible class maps typecheck to pure field steps; target lowering remains unsupported. Multiple sources are `E1842`, missing or multiple binders `E1843`, `at`/`apud` `E1844`, and `→` `E1845`; comma heads are `E1837`. |
+| `map from r let x { return x }` | `mapa ex r sit x { redde x }` | Single-source record and rebuildable accessible class maps are lowered with pure field steps; clif execution awaits corpus verification. Multiple sources are `E1842`, missing or multiple binders `E1843`, `at`/`apud` `E1844`, and `→` `E1845`; comma heads are `E1837`. Other backends refuse field maps. |
 
 The en forms writers most often need (all probed against the built binary):
 

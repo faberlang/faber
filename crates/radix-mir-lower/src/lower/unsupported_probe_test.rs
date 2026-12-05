@@ -456,3 +456,113 @@ fn unsupported_probe_empty_discretio_refuses_in_semantics() {
     };
     assert_eq!(errors, vec!["SEM001:<none>".to_owned()]);
 }
+
+#[test]
+fn map_fields_record_lowers_through_real_pipeline() {
+    let source = "functio copia(ratio<nomen: textus, aetas: numerus> r) → ratio<nomen: textus, aetas: numerus> { redde mapa ex r sit x { redde x } }";
+    assert_eq!(lower_source(source), Ok(()));
+}
+
+#[test]
+fn map_fields_class_lowers_with_static_field_excluded() {
+    let source =
+        "genus P { sit numerus a fixum numerus k = 3 } functio copia(P p) → P { redde mapa ex p sit x { redde x } }";
+    assert_eq!(lower_source(source), Ok(()));
+}
+
+#[test]
+fn map_fields_rebuilds_from_captured_locals() {
+    let source = "functio copia(ratio<a: numerus, b: numerus> r) → ratio<a: numerus, b: numerus> { redde mapa ex r sit x { redde x } }";
+    super::range_lockstep_pipeline_test::with_lowered_case_mode_and_interner(
+        source,
+        "la",
+        false,
+        true,
+        |mir, interner| {
+            let function = mir
+                .program()
+                .functions
+                .iter()
+                .find(|f| f.name.is_some_and(|n| interner.resolve(n) == "copia"))
+                .unwrap();
+            let fields = function
+                .blocks
+                .iter()
+                .flat_map(|b| &b.statements)
+                .find_map(|s| match &s.kind {
+                    MirStatementKind::Construct { aggregate, .. } if aggregate.kind == MirAggregateKind::Record => {
+                        match &aggregate.fields {
+                            MirAggregateFields::Named(fields) => Some(fields),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                })
+                .expect("rebuilt record");
+            assert_eq!(fields.len(), 2);
+            let mut locals = Vec::new();
+            for field in fields {
+                let MirOperand::Place(place) = &field.value else {
+                    panic!("expected captured local")
+                };
+                assert!(place.projections.is_empty());
+                let radix_mir::MirPlaceBase::Local(local) = place.base else {
+                    panic!("expected local")
+                };
+                assert!(
+                    function
+                        .locals
+                        .iter()
+                        .any(|decl| decl.id == local && decl.mutable && decl.name.is_none())
+                );
+                assert!(function.blocks.iter().flat_map(|b| &b.statements).any(
+                    |s| matches!(&s.kind, MirStatementKind::Assign { place: destination, .. } if *destination == *place)
+                ));
+                locals.push(local);
+            }
+            assert_ne!(locals[0], locals[1]);
+        },
+    );
+}
+
+#[test]
+fn map_fields_source_once_corpus_lowers() {
+    let case = include_str!("../../../../corpus/behavior/map-fields/source-once/main.fab");
+    let source = case
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("\n+++ text stdout")
+        .unwrap()
+        .0;
+    super::range_lockstep_pipeline_test::with_lowered_case_mode_and_interner(
+        source,
+        "en",
+        false,
+        true,
+        |mir, interner| {
+            let functions = &mir.program().functions;
+            let source_fn = functions
+                .iter()
+                .find(|f| f.name.is_some_and(|n| interner.resolve(n) == "source"))
+                .unwrap();
+            let transform = functions
+                .iter()
+                .find(|f| f.name.is_some_and(|n| interner.resolve(n) == "transform"))
+                .unwrap();
+            let calls = transform
+                .blocks
+                .iter()
+                .flat_map(|b| &b.statements)
+                .filter(|s| match &s.kind {
+                    MirStatementKind::Call { callee: MirCallee::Definition { source, .. }, .. } => {
+                        Some(*source) == source_fn.source
+                    }
+                    MirStatementKind::Call { callee: MirCallee::Function(id), .. } => *id == source_fn.id,
+                    _ => false,
+                })
+                .count();
+            assert_eq!(calls, 1, "the mapped source is evaluated once");
+        },
+    );
+}
