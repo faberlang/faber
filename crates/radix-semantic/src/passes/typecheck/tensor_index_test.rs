@@ -634,3 +634,131 @@ main {}",
         );
     }
 }
+
+#[test]
+fn integer_cross_entropy_borrowed_applied_logits_alias_dispatches() {
+    let pack =
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap();
+    for (call, ids, weights) in [
+        ("logits.cross_entropy(ids)", 3, 2),
+        ("logits.cross_entropy(ids, weights)", 3, 2),
+        ("logits.cross_entropy(ids, weights)", 2, 3),
+    ] {
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(pack.clone());
+        let source = format!(
+            "type Logits<size B> = tf32[B, 4]\n\
+             fn loss(ref Logits<size 2> logits, tensor<u32, [{ids}]> ids, tf32[{weights}] weights) → f32 {{\n\
+             return {call}\n}}\nmain {{}}"
+        );
+        let result = crate::test_support::analyze_source_with_config(&source, config);
+        for id in [
+            radix_diagnostics::DiagnosticId::IncompatibleTensorIndex,
+            radix_diagnostics::DiagnosticId::TensorCrossEntropyIntegerLoweringNotYet,
+        ] {
+            assert!(
+                result
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.diagnostic_id == Some(id)),
+                "{call}: {:?}",
+                result.diagnostics
+            );
+        }
+        assert!(
+            !result.diagnostics.iter().any(|d| d.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch)),
+            "{call}: {:?}",
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn dense_cross_entropy_borrowed_applied_logits_alias_keeps_peer_dispatch() {
+    let pack =
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap();
+    for source in [
+        r"type Logits<size B> = tf32[B, 4]
+fn loss(ref Logits<size 2> logits, tf32[2, 4] targets) → f32 {
+    return logits.cross_entropy(targets)
+}
+main {}",
+        // The declaration's dimension order, not the parameter order,
+        // determines the carrier shape.
+        r"type Logits<size B, size V> = tf32[V, B]
+fn loss(ref Logits<size 2, size 4> logits, tf32[4, 2] targets) → f32 {
+    return logits.cross_entropy(targets)
+}
+main {}",
+    ] {
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(pack.clone());
+        let result = crate::test_support::analyze_source_with_config(source, config);
+        assert!(result.is_ok(), "{:?}", result.diagnostics);
+    }
+}
+
+#[test]
+fn borrowed_tensor_alias_other_intrinsics_stay_closed() {
+    let pack =
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap();
+    for (method, expected) in [
+        ("sum", None),
+        (
+            "not_a_tensor_method",
+            Some(radix_diagnostics::DiagnosticId::UnknownMethod),
+        ),
+    ] {
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(pack.clone());
+        let source = format!(
+            "type Matrix<size N> = tf32[N, 4]\n\
+             fn reduce(ref Matrix<size 2> tensor) → f32 {{ return tensor.{method}() }}\nmain {{}}"
+        );
+        let result = crate::test_support::analyze_source_with_config(&source, config);
+        if let Some(expected) = expected {
+            assert!(
+                result
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.diagnostic_id == Some(expected)),
+                "{:?}",
+                result.diagnostics
+            );
+        } else {
+            assert!(result.is_ok(), "{:?}", result.diagnostics);
+        }
+    }
+}
+
+#[test]
+fn integer_cross_entropy_latin_borrowed_logits_alias_checks_batch() {
+    let source = r"typus Logits<magnitudo B> = tf32[B, 4]
+functio amittit(de Logits<magnitudo 2> logits, tensor<u32, [3]> ids, tf32[2] pondera) → f32 {
+    redde logits.cross_entropy(ids, pondera)
+}
+incipit {}";
+    rejects_with_id(
+        source,
+        radix_diagnostics::DiagnosticId::IncompatibleTensorIndex,
+    );
+    rejects_with_id(
+        source,
+        radix_diagnostics::DiagnosticId::TensorCrossEntropyIntegerLoweringNotYet,
+    );
+}
+
+#[test]
+fn dense_cross_entropy_latin_borrowed_logits_alias_keeps_peer_dispatch() {
+    crate::test_support::assert_accepts_la(
+        r"typus Logits<magnitudo B> = tf32[B, 4]
+functio amittit(de Logits<magnitudo 2> logits, tf32[2, 4] destinata) → f32 {
+    redde logits.cross_entropy(destinata)
+}
+incipit {}",
+    );
+}

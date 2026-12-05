@@ -403,6 +403,9 @@ fn build_fused(
                             |k| {
                                 let m = k.var(ScalarType::F32, lit_f32(f32::NEG_INFINITY));
                                 let s = k.var(ScalarType::F32, lit_f32(0.0));
+                                // Accumulate non-target exponentials separately: subtracting
+                                // the target probability from one loses small gradients.
+                                let other = k.var(ScalarType::F32, lit_f32(0.0));
                                 let chosen = k.var(ScalarType::F32, lit_f32(0.0));
                                 k.for_serial(
                                     SerialLaw::StreamingSoftmax,
@@ -413,13 +416,11 @@ fn build_fused(
                                             base.clone(),
                                             convert(col.clone(), ScalarType::U64),
                                         )));
+                                        let is_target =
+                                            eq(convert(col, ScalarType::I64), id.clone());
                                         k.assign(
                                             chosen,
-                                            select(
-                                                eq(convert(col, ScalarType::I64), id.clone()),
-                                                x.clone(),
-                                                chosen.get(),
-                                            ),
+                                            select(is_target.clone(), x.clone(), chosen.get()),
                                         );
                                         let next = k.bind(select(
                                             gt(x.clone(), m.get()),
@@ -431,16 +432,17 @@ fn build_fused(
                                             lit_f32(0.0),
                                             next.clone(),
                                         ));
+                                        let rescale =
+                                            k.bind(math1(MathFn::Exp, sub(m.get(), shift.clone())));
+                                        let exp_x = k.bind(math1(MathFn::Exp, sub(x, shift)));
                                         k.assign(
-                                            s,
+                                            other,
                                             add(
-                                                mul(
-                                                    s.get(),
-                                                    math1(MathFn::Exp, sub(m.get(), shift.clone())),
-                                                ),
-                                                math1(MathFn::Exp, sub(x, shift)),
+                                                mul(other.get(), rescale.clone()),
+                                                select(is_target, lit_f32(0.0), exp_x.clone()),
                                             ),
                                         );
+                                        k.assign(s, add(mul(s.get(), rescale), exp_x));
                                         k.assign(m, next);
                                     },
                                 );
@@ -456,27 +458,38 @@ fn build_fused(
                                                 base.clone(),
                                                 convert(col.clone(), ScalarType::U64),
                                             );
-                                            let probability = div(
-                                                math1(
-                                                    MathFn::Exp,
-                                                    sub(logits.load(offset.clone()), m.get()),
-                                                ),
-                                                s.get(),
+                                            let exponential = math1(
+                                                MathFn::Exp,
+                                                sub(logits.load(offset.clone()), m.get()),
                                             );
-                                            let indicator = select(
+                                            let numerator = k.bind(select(
                                                 eq(convert(col, ScalarType::I64), id.clone()),
-                                                lit_f32(1.0),
-                                                lit_f32(0.0),
+                                                sub(lit_f32(0.0), other.get()),
+                                                exponential,
+                                            ));
+                                            // When the numerator is at most one, apply
+                                            // upstream before dividing by the softmax sum.
+                                            // Otherwise a tiny probability can underflow
+                                            // even though its final cotangent is representable.
+                                            // For larger numerators, divide first to avoid
+                                            // overflowing a finite upstream cotangent.
+                                            let scaled = select(
+                                                and(
+                                                    le(
+                                                        math1(MathFn::Abs, numerator.clone()),
+                                                        lit_f32(1.0),
+                                                    ),
+                                                    ge(s.get(), lit_f32(1.0)),
+                                                ),
+                                                div(
+                                                    mul(numerator.clone(), upstream.clone()),
+                                                    s.get(),
+                                                ),
+                                                mul(div(numerator, s.get()), upstream),
                                             );
-                                            let value = sub(probability, indicator);
                                             // Applying the upstream gradient before the
                                             // weight normalization keeps a representable
-                                            // gradient when w / total underflows: |value| <=
-                                            // 1, so value * upstream cannot overflow, and
-                                            // the remaining factors (w <= 1, or the
-                                            // pre-divided ratio <= 1, then total >= 1) never
-                                            // raise |value * upstream|.
-                                            let scaled = mul(value, upstream);
+                                            // gradient when w / total underflows.
                                             let contribution = select(
                                                 and(
                                                     le(w.clone(), lit_f32(1.0)),
@@ -506,9 +519,39 @@ fn build_fused(
                                             mul(value, scale.clone()),
                                         )
                                     };
+                                    // log(1 + x) loses precision for tiny x in f32.
+                                    // When the target is a maximum, other is precisely x;
+                                    // the fourth-order truncation has relative error
+                                    // below 2.1e-9 for 0 <= x < 0.01, before f32 rounding.
+                                    let log_denom = select(
+                                        and(
+                                            eq(m.get(), chosen.get()),
+                                            lt(other.get(), lit_f32(0.01)),
+                                        ),
+                                        mul(
+                                            other.get(),
+                                            add(
+                                                lit_f32(1.0),
+                                                mul(
+                                                    other.get(),
+                                                    add(
+                                                        lit_f32(-0.5),
+                                                        mul(
+                                                            other.get(),
+                                                            sub(
+                                                                lit_f32(1.0 / 3.0),
+                                                                mul(lit_f32(0.25), other.get()),
+                                                            ),
+                                                        ),
+                                                    ),
+                                                ),
+                                            ),
+                                        ),
+                                        math1(MathFn::Log, s.get()),
+                                    );
                                     let contribution = add(
                                         mul(weighted(half_delta), lit_f32(2.0)),
-                                        weighted(math1(MathFn::Log, s.get())),
+                                        weighted(log_denom),
                                     );
                                     k.assign(loss, add(loss.get(), contribution));
                                 }

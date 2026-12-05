@@ -906,10 +906,11 @@ pub(super) fn check_intrinsic_method_call(
     expected: Option<TypeId>,
     span: radix_lexer::Span,
 ) -> Option<TypeId> {
-    // Applied aliases dispatch on their substituted builtin carrier rather
-    // than acquiring a separate compiler-owned method surface.
+    // Normalize both outside and inside the access marker: a borrowed
+    // applied alias can otherwise miss its carrier's intrinsic family.
     let receiver_resolved = checker.value_carrier_type(receiver_ty);
     let (_, payload_ty) = checker.types.peel_access_marker(receiver_resolved);
+    let payload_ty = checker.value_carrier_type(payload_ty);
     let method_name = checker.interner.map_or_else(
         || "method".to_owned(),
         |interner| interner.resolve(*name).to_owned(),
