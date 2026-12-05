@@ -1782,3 +1782,129 @@ fn conditional_repoint_corpus_reports_write_while_borrowed() {
         assert_eq!(errors, [Some(DiagnosticId::WriteWhileBorrowed)], "{locale}");
     }
 }
+
+#[test]
+fn conditional_bounded_ref_with_temporary_tracks_named_source() {
+    for bind in [
+        "ref list<int, size 4> b ← true ✓ a ✗ [2]",
+        "ref list<int, size 4> b ← a\n    b ← true ✓ [2] ✗ a",
+    ] {
+        let prefix = format!("main {{\n    mut list<int, size 4> a ← [1]\n    {bind}\n");
+        let blocked = format!("{prefix}    a[0] ← 9\n    print b[0]\n}}");
+        let found = error_diagnostics(&blocked);
+        assert!(
+            found.contains(&("SEM052", Some(DiagnosticId::WriteWhileBorrowed))),
+            "{bind}: {found:?}"
+        );
+        let released = format!("{prefix}    print b[0]\n    a[0] ← 9\n}}");
+        let found = error_diagnostics(&released);
+        assert!(found.is_empty(), "{bind}: {found:?}");
+    }
+}
+
+#[test]
+fn conditional_bounded_ref_with_temporary_blocks_move_and_return() {
+    let source = "main {\n    mut list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← true ✓ a ✗ [2]\n    let _ moved ← own a\n    print b[0]\n}";
+    let found = error_diagnostics(source);
+    assert!(
+        found.contains(&("SEM053", Some(DiagnosticId::CannotMoveWhileBorrowed))),
+        "{found:?}"
+    );
+    let source = "fn make() → ref list<int, size 4> {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← true ✓ [2] ✗ a\n    return b\n}\nmain {}";
+    let found = error_diagnostics(source);
+    assert!(
+        found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeReturn))),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn conditional_repoint_with_temporary_in_loop_tracks_source() {
+    let source = "main {\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> other ← [2]\n    ref list<int, size 4> b ← a\n    mut int i ← 0\n    while i ≺ 2 {\n        b ← true ✓ other ✗ [3]\n        i ← i + 1\n    }\n    other[0] ← 9\n    print b[0]\n}";
+    let found = error_diagnostics(source);
+    assert!(
+        found.contains(&("SEM052", Some(DiagnosticId::WriteWhileBorrowed))),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn mixed_bounded_conditional_freezes_text_and_queue_sources() {
+    for (ty, init, alternative, write) in [
+        (
+            "string<size 8>",
+            "\"abc\" ↦ string<size 8>",
+            "\"def\" ↦ string<size 8>",
+            "a[0] ← 'x'",
+        ),
+        ("ascii<size 8>", "'abc'", "'def'", "a[0] ← 'x'"),
+        ("queue<int, size 2>", "empty", "empty", "a.append(1)"),
+    ] {
+        let prefix = format!(
+            "main {{\n    mut {ty} a ← {init}\n    ref {ty} b ← true ✓ a ✗ {alternative}\n"
+        );
+        let blocked = format!("{prefix}    {write}\n    print b.length()\n}}");
+        let found = error_diagnostics(&blocked);
+        assert!(
+            found.contains(&("SEM052", Some(DiagnosticId::WriteWhileBorrowed))),
+            "{ty}: {found:?}"
+        );
+        let released = format!("{prefix}    print b.length()\n    {write}\n}}");
+        let found = error_diagnostics(&released);
+        assert!(found.is_empty(), "{ty}: {found:?}");
+    }
+}
+
+#[test]
+fn mixed_bounded_conditional_still_refuses_store_and_closure_escape() {
+    let prefix =
+        "main {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← true ✓ a ✗ [2]\n";
+    for (tail, id) in [
+        (
+            "    mut list<int, size 4> c ← [3]\n    c ← b\n}",
+            DiagnosticId::RefViewEscapeStore,
+        ),
+        (
+            "    let () → void read ← () → void ∴ do { print b[0] }\n    read()\n}",
+            DiagnosticId::RefViewEscapeClosure,
+        ),
+    ] {
+        let found = error_diagnostics(&format!("{prefix}{tail}"));
+        assert!(found.contains(&("SEM054", Some(id))), "{id:?}: {found:?}");
+    }
+    let found = error_diagnostics(&format!("{prefix}    let _ x ← b[0]\n    print x\n}}"));
+    assert!(found.is_empty(), "scalar read: {found:?}");
+}
+
+#[test]
+fn mixed_parameter_and_temporary_view_cannot_escape() {
+    for body in [
+        "ref list<int, size 4> b ← true ✓ a ✗ [2]\n    return b",
+        "ref list<int, size 4> b ← true ✓ [2] ✗ a\n    ref list<int, size 4> c ← b\n    return c",
+        "ref list<int, size 4> b ← a\n    b ← true ✓ a ✗ [2]\n    return b",
+        "ref list<int, size 4> b ← a\n    b ← [2]\n    return b",
+        "ref list<int, size 4> b ← a\n    ref list<int, size 4> c ← a\n    mut int i ← 0\n    while i ≺ 2 {\n        c ← b\n        b ← true ✓ a ✗ [2]\n        i ← i + 1\n    }\n    return c",
+    ] {
+        let source = format!(
+            "fn identity(list<int, size 4> a) → ref list<int, size 4> {{\n    {body}\n}}\nmain {{}}\n"
+        );
+        let found = error_diagnostics(&source);
+        assert_eq!(
+            found,
+            [("SEM054", Some(DiagnosticId::RefViewEscapeReturn))],
+            "{body}"
+        );
+    }
+    let replaced = "fn identity(list<int, size 4> a) → ref list<int, size 4> {
+    ref list<int, size 4> b ← true ✓ a ✗ [2]
+    b ← a
+    return b
+}
+main {}
+";
+    assert!(
+        error_diagnostics(replaced).is_empty(),
+        "{:?}",
+        error_diagnostics(replaced)
+    );
+}

@@ -801,7 +801,10 @@ impl<'a> BorrowChecker<'a> {
                 .is_some_and(|ty| self.types.is_ref_view(ty))
                 && roots
                     .iter()
-                    .all(|root| self.body.control.return_params.contains(root));
+                    .all(|root| self.body.control.return_params.contains(root))
+                && !self
+                    .regions
+                    .is_some_and(|facts| facts.has_unknown_bounded_origin(view));
             if !allowed {
                 let name = self
                     .def_spelling(view)
@@ -896,7 +899,12 @@ impl<'a> BorrowChecker<'a> {
             if let Some(roots) = inherited {
                 self.check_expr(init);
                 for root in roots {
-                    self.borrow_shared_with(root, Some(local.def_id), init.span);
+                    if !self
+                        .regions
+                        .is_some_and(|facts| facts.has_unknown_bounded_origin(root))
+                    {
+                        self.borrow_shared_with(root, Some(local.def_id), init.span);
+                    }
                 }
                 self.note_de_alias(local.def_id, local.ty, init);
                 self.note_bind_alias(local.def_id, local.ty, init, Rebind::Fresh);
@@ -908,7 +916,7 @@ impl<'a> BorrowChecker<'a> {
             .ty
             .is_some_and(|ty| self.types.is_ref_view(ty) && self.types.is_bounded_buffer(ty))
             && Self::root_def_id(init).is_none()
-            && let Some(places) = super::borrow_region::bounded_ref_places(init)
+            && let Some(places) = super::borrow_region::bounded_ref_known_places(init)
         {
             let mut roots = handroll::FxHashSet::default();
             for (source, _) in places {
@@ -918,19 +926,42 @@ impl<'a> BorrowChecker<'a> {
                     roots.insert(source);
                 }
             }
+            // A partial set of places is not complete provenance: retain an
+            // unreturnable local origin for any temporary alternative.
+            let mut provenance = roots.clone();
+            if super::borrow_region::bounded_ref_places(init).is_none() {
+                provenance.insert(local.def_id);
+            }
             self.body
                 .aliases
                 .bounded_view_roots
-                .insert(local.def_id, roots.clone());
+                .insert(local.def_id, provenance);
             self.check_expr(init);
             let mut sorted: Vec<_> = roots.into_iter().collect();
             sorted.sort_unstable_by_key(|root| root.0);
             for root in sorted {
-                self.borrow_shared_with(root, Some(local.def_id), init.span);
+                if !self
+                    .regions
+                    .is_some_and(|facts| facts.has_unknown_bounded_origin(root))
+                {
+                    self.borrow_shared_with(root, Some(local.def_id), init.span);
+                }
             }
             self.note_bind_alias(local.def_id, local.ty, init, Rebind::Fresh);
             self.note_local_mutability_alias(local);
             return;
+        }
+        if local
+            .ty
+            .is_some_and(|ty| self.types.is_ref_view(ty) && self.types.is_bounded_buffer(ty))
+            && Self::root_def_id(init).is_none()
+            && super::borrow_region::bounded_ref_known_places(init).is_none()
+        {
+            // The source is not a named place; its lifetime is not a parameter's.
+            self.body
+                .aliases
+                .bounded_view_roots
+                .insert(local.def_id, std::iter::once(local.def_id).collect());
         }
         if self.try_region_explicit_ref_init(local, init) {
             return;

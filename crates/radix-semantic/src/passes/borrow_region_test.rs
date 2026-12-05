@@ -1954,3 +1954,23 @@ incipit {
         "v's loop-carried region on b must remain live into post-loop use"
     );
 }
+
+#[test]
+fn mixed_temporary_return_provenance_is_not_a_parameter_summary() {
+    for init in ["true ✓ a ✗ [2]", "true ✓ [2] ✗ a"] {
+        let source = format!(
+            "fn identity(list<int, size 4> a) → ref list<int, size 4> {{\n    ref list<int, size 4> b ← {init}\n    return b\n}}\nmain {{}}\n"
+        );
+        let result = analyze_en(&source);
+        let hir = result.hir.as_ref().expect("HIR");
+        let facts = result.access_facts.as_ref().expect("access facts");
+        let regions = borrow_region::analyze(hir, &result.types, facts).expect("regions");
+        assert!(
+            matches!(
+                borrow_region::reduce(hir, &result.types, Some(&regions)),
+                Err(borrow_region::ProvenanceError::Incoherent { .. })
+            ),
+            "{init}"
+        );
+    }
+}

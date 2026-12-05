@@ -464,7 +464,7 @@ impl BorrowChecker<'_> {
     /// `bounded_view_roots` so later return and closure escape checks observe the new roots.
     fn repoint_bounded_ref_view(&mut self, local: DefId, value: &HirExpression, rebind: Rebind) {
         let Some(source) = Self::root_def_id(value) else {
-            if let Some(places) = super::super::borrow_region::bounded_ref_places(value) {
+            if let Some(places) = super::super::borrow_region::bounded_ref_known_places(value) {
                 let mut roots = FxHashSet::default();
                 for (source, _) in places {
                     if let Some(inherited) = self.body.aliases.bounded_view_roots.get(&source) {
@@ -473,26 +473,48 @@ impl BorrowChecker<'_> {
                         roots.insert(source);
                     }
                 }
+                let mut provenance = roots.clone();
+                if super::super::borrow_region::bounded_ref_places(value).is_none() {
+                    provenance.insert(local);
+                }
                 if self.is_must_rebind(local, rebind) {
                     self.body
                         .aliases
                         .bounded_view_roots
-                        .insert(local, roots.clone());
+                        .insert(local, provenance.clone());
                 } else {
                     self.body
                         .aliases
                         .bounded_view_roots
                         .entry(local)
                         .or_default()
-                        .extend(roots.iter().copied());
+                        .extend(provenance.iter().copied());
                 }
                 self.visit_expr(value);
                 let mut sorted: Vec<_> = roots.into_iter().collect();
                 sorted.sort_unstable_by_key(|root| root.0);
                 for root in sorted {
-                    self.borrow_shared_with(root, Some(local), value.span);
+                    if !self
+                        .regions
+                        .is_some_and(|facts| facts.has_unknown_bounded_origin(root))
+                    {
+                        self.borrow_shared_with(root, Some(local), value.span);
+                    }
                 }
             } else {
+                if self.is_must_rebind(local, rebind) {
+                    self.body
+                        .aliases
+                        .bounded_view_roots
+                        .insert(local, std::iter::once(local).collect());
+                } else {
+                    self.body
+                        .aliases
+                        .bounded_view_roots
+                        .entry(local)
+                        .or_default()
+                        .insert(local);
+                }
                 self.visit_expr(value);
             }
             return;
@@ -516,7 +538,12 @@ impl BorrowChecker<'_> {
             let mut sorted: Vec<DefId> = roots.into_iter().collect();
             sorted.sort_unstable_by_key(|def_id| def_id.0);
             for root in sorted {
-                self.borrow_shared_with(root, Some(local), value.span);
+                if !self
+                    .regions
+                    .is_some_and(|facts| facts.has_unknown_bounded_origin(root))
+                {
+                    self.borrow_shared_with(root, Some(local), value.span);
+                }
             }
         } else {
             self.bind_ref_from(value, Some(local));
