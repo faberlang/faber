@@ -97,6 +97,22 @@ fn constructor_static_resident_view_reuses_input() {
     );
     let mut runtime_literal = function.clone();
     runtime_literal.blocks[0].statements[0].span = Span::new(4, 5);
+    let mut repeated_runtime = runtime_literal.clone();
+    repeated_runtime.locals.push(MirLocal {
+        id: MirLocalId(3),
+        name: None,
+        ty: view,
+        mutable: false,
+        span: span(),
+    });
+    repeated_runtime.blocks[0]
+        .statements
+        .push(collection_statement(
+            MirCollectionOp::TensorNeg,
+            &[1],
+            3,
+            view,
+        ));
     // A second use of the physical input needs a distinct logical binding.
     let mut shared_source = function.clone();
     shared_source.locals.push(MirLocal {
@@ -154,6 +170,10 @@ fn constructor_static_resident_view_reuses_input() {
     assert!(
         build(vec![runtime_literal]).is_err(),
         "a literal runtime reshape remains refused"
+    );
+    assert!(
+        build(vec![repeated_runtime]).is_err(),
+        "repeated literal runtime reshape reads remain refused"
     );
     assert!(
         build(vec![shared_source]).is_err(),

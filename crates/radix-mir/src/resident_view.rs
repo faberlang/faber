@@ -2,7 +2,8 @@
 //!
 //! A candidate reads an unprojected, unwritten parameter into an unprojected temp,
 //! optionally forwarded once into an unwritten non-parameter local. The view must have
-//! exactly one whole-tensor read in a runtime call and no terminator reads. A two-operand
+//! whole-tensor reads in runtime calls and no terminator reads. The legacy census
+//! requires one read; the static census permits multiple independent reads. A two-operand
 //! shape is considered only when it is a literal integer array matching the result shape and
 //! is synthesized at the reshape call itself, which is how static `formata`/`view` builds its
 //! target; a user-written literal list for runtime `forma`/`reshape` keeps its own span and is
@@ -97,12 +98,17 @@ fn resident_candidates(function: &MirFunction, allow_static_shape: bool) -> Vec<
                 let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
                     return false;
                 };
-                if reads != 1 || !call.args.iter().any(|arg| resident.is_view_operand(arg)) {
+                let whole_reads = call
+                    .args
+                    .iter()
+                    .filter(|arg| resident.is_view_operand(arg))
+                    .count();
+                if reads != whole_reads || (!allow_static_shape && reads != 1) {
                     return false;
                 }
                 uses += 1;
             }
-            uses == 1
+            (uses == 1 || (allow_static_shape && uses > 1))
                 && !function
                     .blocks
                     .iter()

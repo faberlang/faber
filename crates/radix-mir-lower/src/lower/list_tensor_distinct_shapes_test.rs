@@ -229,6 +229,13 @@ fn runtime_shape(tf32[4] x) → tf32[2, 2] {
     let tf32[2, 2] y ← x.reshape([2, 2])
     return -y
 }
+
+@ public
+fn runtime_shape_repeated(tf32[4] x) → tf32[2, 2] {
+    let tf32[2, 2] y ← x.reshape([2, 2])
+    let tf32[2, 2] a ← -y
+    return a + y
+}
 "#,
     );
     let validation = radix_mir::MirValidationContext::new(&types);
@@ -239,7 +246,7 @@ fn runtime_shape(tf32[4] x) → tf32[2, 2] {
         .collect();
     assert_eq!(
         counts,
-        [1, 1, 0],
+        [1, 1, 0, 0],
         "the formata spellings are static views; a literal runtime reshape stays refused"
     );
 }
@@ -309,5 +316,81 @@ fn real_lowered_static_view_device_program() {
             radix_kir::Determinism::Bounded,
         )
         .expect("the planned view must lower to a real tensor kernel");
+    }
+}
+
+#[test]
+fn real_lowered_repeated_static_view_reads_reuse_producer() {
+    let (program, types, interner, metadata) = lower_device_case(include_str!(
+        "../../../../corpus/behavior/tensor/static-resident-multiple-reads/main.fab"
+    ));
+    let validated = radix_mir::ValidatedMir::new(program, radix_mir::MirValidationContext::new(&types))
+        .expect("lowered corpus validates");
+    let (program, _, emissions) = radix_kir_lower::device_program::build_device_program_with_emissions(
+        &validated,
+        &interner,
+        &radix_mir::device::MirCompanionMap::default(),
+        None,
+        radix_kir_lower::device_program::DeviceProgramLifetime::SingleRun,
+        &metadata,
+        &radix_kir_lower::device_program::DeviceProgramBuildOptions::default(),
+        None,
+    )
+    .expect("repeated view reads must build");
+    assert_eq!(program.kernels.len(), 4);
+    assert_eq!(program.launches.len(), 4);
+    let mut launched: Vec<_> = program
+        .launches
+        .iter()
+        .map(|launch| launch.kernel_index)
+        .collect();
+    launched.sort_unstable();
+    assert_eq!(launched, [0, 1, 2, 3]);
+    assert_eq!(program.kernels[1].resources.len(), program.kernels[3].resources.len());
+    assert_eq!(program.kernels[2].resources.len(), program.kernels[3].resources.len());
+    let output = &emissions[0].signature.output;
+    let produced = program.kernels[0]
+        .resources
+        .iter()
+        .find(|r| r.binding.group == output.group && r.binding.binding == output.binding)
+        .unwrap();
+    let input = &emissions[1].signature.input;
+    let consumed = program.kernels[1]
+        .resources
+        .iter()
+        .find(|r| r.binding.group == input.group && r.binding.binding == input.binding)
+        .unwrap();
+    assert_eq!(consumed.buffer.id, produced.buffer.id);
+    assert_eq!(consumed.version.shape, Some(vec![4]));
+    let inferred_input = &emissions[2].signature.input;
+    let inferred = program.kernels[2]
+        .resources
+        .iter()
+        .find(|r| r.binding.group == inferred_input.group && r.binding.binding == inferred_input.binding)
+        .unwrap();
+    assert_eq!(inferred.buffer.id, produced.buffer.id);
+    assert_eq!(inferred.version.shape, Some(vec![4]));
+    let context = radix_mir::MirValidationContext::new(&types);
+    for index in [1, 2] {
+        let lane = radix_kir_lower::lane::LaneKernel {
+            name: "repeated_static_view",
+            function: &emissions[index].function,
+            signature: &emissions[index].signature,
+            context: &context,
+            domain: 0,
+            rank: 2,
+            nested_workgroup: None,
+            functions: &[],
+            recoverable: &[],
+            checked_slots: &[],
+        };
+        radix_kir_lower::lane::lower_tensor_kernel(
+            &lane,
+            &program.kernels[index].plan,
+            &radix_kir::Target::cranelift(),
+            radix_mir::device::KernelTier::Default,
+            radix_kir::Determinism::Bounded,
+        )
+        .expect("repeated view reads must lower");
     }
 }

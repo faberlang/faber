@@ -432,14 +432,16 @@ fn elementwise_resident_view_snapshot(
         .iter_mut()
         .find(|local| local.id == view.source)?
         .ty = view_ty;
-    let MirStatementKind::RuntimeCall { call, .. } =
-        &mut snapshot.blocks[0].statements[consumer_at].kind
-    else {
-        return None;
-    };
-    for arg in &mut call.args {
-        if view.is_view_operand(arg) {
-            *arg = MirOperand::Place(MirPlace::local(view.source));
+    for statement in &mut snapshot.blocks[0].statements {
+        if view.is_view_statement(statement) {
+            continue;
+        }
+        if let MirStatementKind::RuntimeCall { call, .. } = &mut statement.kind {
+            for arg in &mut call.args {
+                if view.is_view_operand(arg) {
+                    *arg = MirOperand::Place(MirPlace::local(view.source));
+                }
+            }
         }
     }
     snapshot.blocks[0].statements = snapshot.blocks[0]
