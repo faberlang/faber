@@ -474,6 +474,9 @@ fn validate_implied_range_starts(
             radix_hir::visit::HirVisitor::visit_expr(&mut collector, authored);
         }
     }
+    for hook in &artifact.presentation.test_hooks {
+        radix_hir::visit::HirVisitor::visit_block(&mut collector, &hook.body);
+    }
     for (id, starts_at_zero) in collector.0 {
         checks.check_hir(id)?;
         if !starts_at_zero {
