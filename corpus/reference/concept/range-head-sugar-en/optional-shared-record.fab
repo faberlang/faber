@@ -1,0 +1,77 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr"]
+canonical = false
+summary = "Optional mutable records retain alias identity across stores and returns."
+syntax = "<class> ∪ none"
+related = ["reduce", "first"]
+
++++ faber
+class Pair { mut int x }
+
+fn wrap(Pair p) → Pair ∪ none {
+    return p
+}
+
+fn relay(Pair ∪ none p) → Pair ∪ none {
+    return p
+}
+
+fn cloned(copy Pair p) → Pair {
+    return p
+}
+
+fn make() → Pair ∪ none {
+    return Pair { x = 77 }
+}
+
+fn bump(mut Pair p) → int {
+    p.x ← 99
+    return 1
+}
+
+fn see(copy Pair p, int n) → int {
+    return p.x
+}
+
+main {
+    mut Pair original ← Pair { x = 3 }
+    mut Pair ∪ none held ← relay(wrap(original))
+    mut Pair ∪ none absent ← null
+    print absent is none
+    original.x ← 9
+    mut Pair fallback ← Pair { x = 5 }
+    mut Pair alias ← held coalesce fallback
+    print alias.x
+    alias.x ← 12
+    print original.x
+    mut Pair other ← absent coalesce fallback
+    other.x ← 8
+    print fallback.x
+    mut Pair duplicate ← copy original
+    duplicate.x ← 33
+    print original.x
+    mut Pair from_function ← cloned(copy original)
+    from_function.x ← 44
+    print original.x
+    let Pair ∪ none fresh ← make()
+    let Pair selected ← fresh coalesce fallback
+    print selected.x
+    print see(copy original, reduce via sum exclusive bump(mut original))
+    print original.x
+}
+
++++ text stdout
+true
+9
+12
+8
+12
+12
+77
+12
+99

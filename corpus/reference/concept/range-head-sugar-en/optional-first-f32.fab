@@ -1,0 +1,51 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "implied_range", "range_expr"]
+canonical = false
+summary = "A single-precision first predicate rounds the binder but returns the original integer."
+syntax = "reduce via first from <start> … <end> let <binder> ↦ f32 { return <predicate> }"
+related = ["reduce", "first"]
+
++++ faber
+fn end_value() → int {
+    print 11
+    return -1
+}
+
+fn stride_value() → int {
+    print 12
+    return 2
+}
+
+main {
+    print reduce via first from 16777217 … 16777219 let x ↦ f32 { return x ≻ 16777217.0 }
+    print reduce via first from 16777217 … 16777219 let x ↦ f32 { return x + 1.0 ≻ 16777217.0 }
+    print reduce via first from 16777217 … 16777215 let x ↦ f32 { return x ≺ 16777216.0 }
+    print reduce via first from -16777217 … -16777219 let x ↦ f32 { return x ≺ -16777217.0 }
+    print reduce via first from -9223372036854775808 … -9223372036854775808 let x ↦ f32 { return x ≺ -1.0 }
+    print reduce via first from 4611686293305294849 … 4611686293305294849 let x ↦ f32 { return x ≻ 4611686018427387904.0 }
+    print reduce via first exclusive end_value() step stride_value() let x ↦ f32 { return x ≻ 0.0 }
+    print reduce via first exclusive -1 let x ↦ f32 { let int z ← 0
+        let int y ← 1 / z
+        return x ≻ 0.0 }
+    print reduce via first from 2 … 0 let x ↦ f32 if x ≺ 2.0 { mut int y ← 1
+        y ← y - 1
+        return x ≺ 1.0 }
+}
+
++++ text stdout
+16777218
+16777217
+16777215
+-16777218
+-9223372036854775808
+4611686293305294849
+11
+12
+none
+none
+0
