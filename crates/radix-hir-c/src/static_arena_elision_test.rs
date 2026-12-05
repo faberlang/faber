@@ -1180,3 +1180,75 @@ fn imported_static_and_non_static_functions_follow_imported_flag() {
     );
     assert!(code.contains("f_slow(faber_a, INT64_C(21));"), "{code}");
 }
+
+#[test]
+fn static_function_and_method_returning_an_unbounded_list_keep_arena_elision() {
+    // An unbounded list is a shared pointer carrier, like text: an arena-elided
+    // static body returns the pointer it was given instead of copying into
+    // caller-owned out-storage, so such a return does not force the arena back
+    // onto the callable. `wrap` is unmarked and only returns its parameter, so
+    // the discipline report settles it static; `Head::first` is the method
+    // neighbour of the same shape.
+    let source = "\
+class Head {
+    let list<int> items
+
+    fn first() → list<int> {
+        return self.items
+    }
+}
+
+fn wrap(list<int> v) → list<int> ∪ none {
+    return v
+}
+
+fn forward(list<int> v) → list<int> ∪ none {
+    return wrap(v)
+}
+
+fn greeting() → string ∪ none {
+    return \"hello\"
+}
+
+main {
+    let list<int> base ← [1, 2]
+    mut list<int> ∪ none xs ← wrap(base)
+    xs!.append(3)
+    xs!.append(4)
+    print xs!.length()
+    let string ∪ none text ← greeting()
+    print text!.length()
+    print xs![2]
+    let Head h ← Head { items = [7, 8] }
+    print h.first().length()
+    print forward(base)!.length()
+}";
+    let code = emitted(source);
+
+    // `wrap` keeps the arena elided: no `faber_arena *` in prototype or definition.
+    assert!(
+        code.contains("static faber_list_i64 *f_wrap(faber_list_i64 *p_v) {"),
+        "{code}"
+    );
+    assert!(!code.contains("f_wrap(faber_arena"), "{code}");
+    assert!(!code.contains("f_wrap(faber_a"), "{code}");
+
+    // The method neighbour of the same return shape also elides the arena.
+    assert!(
+        code.contains("static faber_list_i64 *g_Head_first(g_Head *faber_self) {"),
+        "{code}"
+    );
+    assert!(!code.contains("g_Head_first(faber_arena"), "{code}");
+    assert!(!code.contains("g_Head_first(faber_a"), "{code}");
+
+    // A second settled-static caller forwards no arena into the elided callee.
+    assert!(
+        code.contains("static faber_list_i64 *f_forward(faber_list_i64 *p_v) {"),
+        "{code}"
+    );
+    assert!(!code.contains("f_forward(faber_arena"), "{code}");
+    assert!(code.contains("f_forward(l_base)"), "{code}");
+    assert!(code.contains("return f_wrap(p_v);"), "{code}");
+
+    assert_eq!(run_c_sanitized(source), "4\n5\n3\n2\n4\n");
+}

@@ -106,9 +106,9 @@ impl Emitter<'_> {
 
     /// Determine and register the caller-owned `sret` layout for a static return type, if any.
     ///
-    /// Returns `Ok(None)` for by-value return carriers without pointer-backed fields (scalars,
-    /// vectors, matrices, strings, unit-only enums, tensors, ranges, function values, and
-    /// value-only records).
+    /// Returns `Ok(None)` for return carriers that need no caller-owned out-storage: scalars,
+    /// vectors, matrices, strings, unit-only enums, tensors, ranges, function values,
+    /// value-only records, and unbounded lists, which are shared pointers.
     pub(crate) fn static_sret_for_type(
         &mut self,
         ret_ty: Option<TypeId>,
@@ -211,9 +211,12 @@ impl Emitter<'_> {
         visiting: &mut FxHashSet<DefId>,
     ) -> Result<Option<StaticSret>, CodegenError> {
         let Some(capacity) = type_id.and_then(|ty| self.sret_list_capacity(ty)) else {
-            return Err(not_yet(
-                "unbounded list return in an arena-elided static function",
-            ));
+            // An unbounded list is a shared pointer carrier, not by-value storage: the
+            // callee returns the pointer it was handed, exactly as a text or tensor
+            // return does, so no caller-owned out-storage is involved. A settled-static
+            // body cannot construct one (list construction there needs an arena), so an
+            // arena-elided callee can only return a pointer that already outlives it.
+            return Ok(None);
         };
         if let Elem::Genus(def_id) = elem {
             self.static_sret_for_genus(def_id, false, visiting)?;
