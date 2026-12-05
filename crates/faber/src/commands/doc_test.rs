@@ -271,6 +271,32 @@ fn text_render_lists_signature_and_doc() {
     );
 }
 
+#[test]
+fn norma_process_capture_documents_its_result_fields() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/norma/src/process.fab");
+    let files = super::document_input(&path).expect("document norma:process");
+    let file = files.first().expect("one documented file");
+    let capture = item(file, "capture");
+    let doc = capture.doc.as_deref().expect("capture carries a doc block");
+
+    // `faber doc` must expose the returned map's field names and types, so
+    // callers do not have to print a runtime value to discover them.
+    for field in ["`status` (int)", "`stdout` (string)", "`stderr` (string)"] {
+        assert!(doc.contains(field), "capture doc must name {field}: {doc}");
+    }
+    // Binary output does not survive the text decode; the doc says so and
+    // names the workaround.
+    assert!(
+        doc.contains("U+FFFD"),
+        "capture doc must state the text decode: {doc}"
+    );
+    assert!(
+        doc.contains("base64"),
+        "capture doc must state the binary workaround: {doc}"
+    );
+}
+
 /// Use the binary's embedded runtime `lib/` as an explicit home so these tests do
 /// not race the process-wide library-home setting used by other module tests.
 fn embedded_home_config() -> radix::module::driver::Config {
