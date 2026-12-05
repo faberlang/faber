@@ -1141,3 +1141,6 @@ fn int_dot_widens_mixed_bytes_and_rejects_other_widths() {
     );
     assert!(has_vector_op(&function));
 }
+
+#[path = "vector_shader_dot_test.rs"]
+mod vector_shader_dot_test;
