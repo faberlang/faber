@@ -118,9 +118,8 @@ pub fn is_recipe_op(op: MirCollectionOp) -> bool {
 }
 
 /// Whether a collection op is one of the S6-P1 transformer-shaped recipes — the
-/// ops resolved from typed facts. `TensorScatterAdd` is included as a facts-only boundary;
-/// mapping constructs its facts and refuses it before dispatch. No `CollectionOpContract`
-/// variant exists for these operations.
+/// ops resolved from typed facts. `TensorScatterAdd` resolves through the same typed facts as
+/// the transformer recipes. No `CollectionOpContract` variant exists for these operations.
 #[must_use]
 pub fn is_transformer_recipe_op(op: MirCollectionOp) -> bool {
     matches!(
@@ -142,8 +141,7 @@ pub fn is_transformer_recipe_op(op: MirCollectionOp) -> bool {
             // the two tensor operands' dims directly (no `CollectionOpContract`
             // variant exists for it).
             | MirCollectionOp::TensorCruxEntropia
-            // Facts-only recipe boundary: the mapper refuses device admission before calling
-            // `from_transformer_op`, because scatter dispatch has not been implemented.
+            // Scatter-add resolves through typed facts like the transformer recipes.
             | MirCollectionOp::TensorScatterAdd
     )
 }
