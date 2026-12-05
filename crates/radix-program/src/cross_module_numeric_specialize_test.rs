@@ -1228,6 +1228,9 @@ fn lockstep_corpus_cpu_jit_matches_stdout() {
     }
 }
 
+#[path = "elementary_math_reference_test.rs"]
+mod elementary_math_reference_test;
+
 #[test]
 fn lockstep_kernel_captured_tensor_bounds_faults_on_cpu() {
     // The forked JIT case redirects OS descriptors; libtest's in-process capture
