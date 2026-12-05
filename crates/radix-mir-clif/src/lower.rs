@@ -56,6 +56,7 @@ mod collections;
 pub(crate) mod complex;
 pub(crate) mod convert;
 pub(crate) mod convert_bytes;
+pub(crate) mod convert_words;
 mod decimal_methods;
 mod device;
 mod display;
@@ -86,8 +87,8 @@ pub(crate) use convert::{
     optional_numeric_conversion, sequence_conversion, tensor_array_conversion,
     tensor_bytes_conversion, tensor_float_conversion, tensor_float_to_int_conversion,
     tensor_identity_conversion, tensor_integer_conversion, tensor_integer_store,
-    tensor_representation_conversion, tensor_store_kind_code, u64_to_trapping_int,
-    wrapping_u64_to_u64,
+    tensor_representation_conversion, tensor_store_kind_code, tensor_word_list_conversion,
+    u64_to_trapping_int, words_tensor_conversion, wrapping_u64_to_u64,
 };
 /// Entry-surface selection implemented in `lower/jit.rs`.
 pub(crate) use jit::EntryMode;

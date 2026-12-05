@@ -625,6 +625,10 @@ impl<'a> ClifCapability<'a> {
                                 .is_some()
                             || crate::lower::tensor_array_conversion(types, source, target)
                                 .is_some()
+                            || crate::lower::tensor_word_list_conversion(types, source, target)
+                                .is_some()
+                            || crate::lower::words_tensor_conversion(types, source, target)
+                                .is_some()
                             || crate::lower::tensor_representation_conversion(
                                 types, source, target,
                             )
@@ -2301,6 +2305,20 @@ impl MirVisitor for ClifCapability<'_> {
                         conversion.target_ty.semantic_id(),
                     )
                     .is_some())
+                || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && (crate::lower::tensor_word_list_conversion(
+                        self.types,
+                        conversion.source_ty.semantic_id(),
+                        conversion.target_ty.semantic_id(),
+                    )
+                    .is_some()
+                        || crate::lower::words_tensor_conversion(
+                            self.types,
+                            conversion.source_ty.semantic_id(),
+                            conversion.target_ty.semantic_id(),
+                        )
+                        .is_some()))
                 || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
                 if conversion.store.is_none()
                     && crate::lower::bytes_tensor_conversion(

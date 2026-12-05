@@ -110,7 +110,9 @@ impl FunctionLower<'_, '_> {
                 format!("decimal {what} element")
             ));
         }
-        match tensor_kind_code(self.state.input.types, element) {
+        match tensor_kind_code(self.state.input.types, element)
+            .or_else(|| packed_tensor_kind_code(self.state.input.types, element))
+        {
             Some(kind) => Ok(kind),
             None => Err(crate::lower::decline_not_yet!(
                 "element",
@@ -257,7 +259,9 @@ impl FunctionLower<'_, '_> {
         }
         // A vector element of dense scalar lanes flattens into a list of lane lists: the
         // bridge reads each boxed vector and emits one `TAG_LIST` cell per element.
+        // Packed and complex elements keep the scalar route.
         if tensor_kind_code(self.state.input.types, element).is_none()
+            && packed_tensor_kind_code(self.state.input.types, element).is_none()
             && self
                 .state
                 .input
@@ -285,6 +289,14 @@ impl FunctionLower<'_, '_> {
         handle: Value,
         element: TypeId,
     ) -> Lowered<Value> {
+        // This list keeps its dense-only contract: a packed tensor's cells exchange
+        // through the word-image, flat and flatten routes, not here.
+        if packed_tensor_kind_code(self.state.input.types, element).is_some() {
+            return Err(crate::lower::decline_not_yet!(
+                "element",
+                "tensor flatten element"
+            ));
+        }
         self.flat_kind(element, "tensor flatten")?;
         self.tensor_cell_list(handle, element)
     }

@@ -729,6 +729,8 @@ pub(crate) use super::convert_bytes::{
     tensor_bytes_conversion,
 };
 
+pub(crate) use super::convert_words::{tensor_word_list_conversion, words_tensor_conversion};
+
 /// Dense/sparse representation changes share the runner's tensor cell, not a copy.
 /// Only matching element types and shapes are representation-only conversions.
 pub(crate) fn tensor_representation_conversion(
@@ -1418,6 +1420,10 @@ impl Failure {
     }
 }
 
+/// The shared `lista ↦ tensor` conversion failure identity, used by both the flat
+/// import and the packed word import.
+const LIST_TO_TENSOR_FAILURE: Failure = Failure::conversion("Failed", "lista", "tensor");
+
 /// Context shared by field recursion while decoding one open-data record.
 #[derive(Clone, Copy)]
 struct StructDecodeContext<'a> {
@@ -2095,6 +2101,84 @@ impl FunctionLower<'_, '_> {
         }
     }
 
+    /// Encode a packed tensor's row-padded words as a fresh `lista<b32>`.
+    ///
+    /// The export has no failure mode and no byte-order hint: the bridge takes the
+    /// words at the handle's snapshot shape, exactly as the interpreter's word
+    /// export does.
+    ///
+    /// # Errors
+    ///
+    /// A non-tensor operand or a missing runtime result declines.
+    pub(super) fn tensor_words_convert(
+        &mut self,
+        destination: &MirPlace,
+        argument: &MirOperand,
+    ) -> Lowered<()> {
+        let (tensor, rep) = self.scalar(argument)?;
+        if rep != Rep::Tensor {
+            return Err(Decline::new("tensor word source"));
+        }
+        let words = self
+            .call_runtime(&abi::device::PACKED_TENSOR_TO_WORDS, &[tensor])?
+            .ok_or_else(|| Decline::new("tensor word encoding result"))?;
+        self.define_result(destination, Some(words), Rep::List)
+    }
+
+    /// Build a packed tensor from a `lista<b32>` word image, routing a wrong word
+    /// count as conversion failure.
+    ///
+    /// The target's literal dimensions (a plan invariant) give the extents; the
+    /// bridge returns the zero handle when the word count is not the shape's padded
+    /// layout, which follows the conversion's recovery or error route with the
+    /// interpreter's own `lista ↦ tensor` failure identity.
+    ///
+    /// # Errors
+    ///
+    /// A non-list operand or a runtime result mismatch declines.
+    pub(super) fn words_to_tensor_convert(
+        &mut self,
+        destination: &MirPlace,
+        conversion: &MirConversion,
+        plan: (u8, bool),
+        argument: &MirOperand,
+    ) -> Lowered<()> {
+        let region = self.recovery_region(conversion);
+        let recovery = match (&conversion.recovery, region) {
+            (Some(operand), None) => Some(self.scalar(operand)?),
+            _ => None,
+        };
+        let (words, rep) = self.scalar(argument)?;
+        if rep != Rep::List {
+            return Err(Decline::new("tensor from words source"));
+        }
+        let extents = self.tensor_extents(conversion.target_ty, None, "tensor from words")?;
+        let (bits, signed) = plan;
+        let bits = self.builder.ins().iconst(types::I64, i64::from(bits));
+        let signed = self.builder.ins().iconst(types::I32, i64::from(signed));
+        let handle = self
+            .call_runtime(
+                &abi::device::PACKED_TENSOR_FROM_WORDS,
+                &[words, extents, bits, signed],
+            )?
+            .ok_or_else(|| Decline::new("tensor from words result"))?;
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let failed = self.builder.ins().icmp(IntCC::Equal, handle, zero);
+        let converted = self.finish_conversion(
+            handle,
+            Some((failed, LIST_TO_TENSOR_FAILURE)),
+            recovery,
+            Rep::Tensor,
+            region,
+        )?;
+        let (variable, slot_rep) = self.place_slot(destination)?;
+        if slot_rep != Rep::Tensor {
+            return Err(Decline::new("result representation mismatch"));
+        }
+        self.builder.def_var(variable, converted);
+        Ok(())
+    }
+
     /// Decode a byte list into a bridge tensor, routing a wrong byte count as conversion failure.
     ///
     /// The target's literal dimensions win over the evaluated shape operand, exactly as in the
@@ -2364,7 +2448,7 @@ impl FunctionLower<'_, '_> {
         ) {
             Failure::conversion("Failed", "vector", "tensor")
         } else {
-            Failure::conversion("Failed", "lista", "tensor")
+            LIST_TO_TENSOR_FAILURE
         };
         let converted = self.finish_conversion(
             handle,

@@ -1250,6 +1250,47 @@ fn host_tensor_route_admits_explicit_integer_tensor_retags() {
 }
 
 #[test]
+fn packed_word_conversions_preserve_device_route_guard() {
+    let mut types = TypeTable::new();
+    let element = types.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(3));
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent]));
+    let tensor = MirType::semantic(types.intern(Type::Tensor(element, shape)));
+    let word = types.bits(radix_types::BitsWidth::B32);
+    let words = MirType::semantic(types.array(word));
+    let route = crate::capability::DeviceRoute::default();
+    for (source, target) in [(tensor, words), (words, tensor)] {
+        let program = single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![local(0, source), local(1, target)],
+            temps: Vec::new(),
+            statements: vec![runtime_call(
+                explicit_conversion(source, target),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                target,
+            )],
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: ty(&types, Primitive::Void),
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        });
+        let routed = crate::capability::classify_with_types_and_device(&program, &types, &route);
+        assert!(routed.is_capable(), "device route: {routed:?}");
+        let object = classify_with_types(&program, &types);
+        let expected = if source == tensor {
+            "runtime call Convert Runtime explicit Tensor->Array"
+        } else {
+            "runtime call Convert Runtime explicit Array->Tensor"
+        };
+        assert!(
+            object.gaps().iter().any(|gap| gap.shape() == expected),
+            "object route must refuse by name: {object:?}"
+        );
+    }
+}
+
+#[test]
 fn host_tensor_route_admits_reductions_with_optional_results() {
     let mut types = TypeTable::new();
     let float = types.primitive(Primitive::Float);
