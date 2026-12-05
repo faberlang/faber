@@ -34,8 +34,8 @@
 //! remain in the parent module.
 
 use super::{
-    Aliases, BodyProof, Coordinate, Facts, LoopCtx, Owned, ParamRoots, Root, ScopeState,
-    StructTensorField, coordinate, is_access_intrinsic, is_aggregate, is_owned_root,
+    AliasInput, Aliases, BodyProof, Coordinate, Facts, LoopCtx, Owned, ParamRoots, Root,
+    ScopeState, StructTensorField, coordinate, is_access_intrinsic, is_aggregate, is_owned_root,
     numeric_type_params, param_root,
 };
 use crate::passes::kernel_legality::struct_def_from_type;
@@ -330,18 +330,18 @@ fn add_helper<'a>(
             .filter(|param| !is_aggregate(types, param.ty, &numeric_params))
             .map(|param| param.def_id),
     );
-    let aliases = Aliases::build(
-        &function.params,
+    let aliases = Aliases::build(AliasInput {
+        params: &function.params,
         body,
         types,
         interner,
-        ParamRoots::PerParam,
-        None,
-        receiver.as_ref(),
-        &numeric_params,
+        mode: ParamRoots::PerParam,
+        scan: None,
+        receiver: receiver.as_ref(),
+        numeric_params: &numeric_params,
         constants,
-        Some(struct_tensor_fields),
-    );
+        struct_fields: Some(struct_tensor_fields),
+    });
     helpers.insert(
         def,
         Helper {

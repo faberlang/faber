@@ -283,6 +283,21 @@ fn invalidate_reachable<T: Copy + Eq + std::hash::Hash>(
     }
 }
 
+/// Inputs for one alias-equation build: the analysed body plus the shared
+/// analysis environment that reads it.
+struct AliasInput<'a, 'm> {
+    params: &'a [HirParam],
+    body: &'a HirBlock,
+    types: &'a TypeTable,
+    interner: &'a Interner,
+    mode: ParamRoots,
+    scan: Option<&'a Module<'m>>,
+    receiver: Option<&'a Receiver>,
+    numeric_params: &'a FxHashMap<Symbol, radix_syntax::NumericParamKind>,
+    constants: &'a FxHashSet<DefId>,
+    struct_fields: Option<&'a FxHashMap<DefId, Vec<StructTensorField>>>,
+}
+
 impl Aliases {
     /// Build storage equations to a bounded fixed point, then resolve stable affine initializers.
     /// All inputs must share the typed body's definition/type/symbol namespaces.
@@ -293,31 +308,8 @@ impl Aliases {
     /// `receiver` is set for an instance-method body: `ego` and each tensor
     /// field of it get roots of their own, which a call maps to the storage of
     /// the receiver expression.
-    #[allow(clippy::too_many_arguments)]
-    fn build(
-        params: &[HirParam],
-        body: &HirBlock,
-        types: &TypeTable,
-        interner: &Interner,
-        mode: ParamRoots,
-        scan: Option<&Module<'_>>,
-        receiver: Option<&Receiver>,
-        numeric_params: &FxHashMap<Symbol, radix_syntax::NumericParamKind>,
-        constants: &FxHashSet<DefId>,
-        struct_fields: Option<&FxHashMap<DefId, Vec<StructTensorField>>>,
-    ) -> Self {
-        let mut result = Self::build_aliases(
-            params,
-            body,
-            types,
-            interner,
-            mode,
-            scan,
-            receiver,
-            numeric_params,
-            constants,
-            struct_fields,
-        );
+    fn build(input: AliasInput<'_, '_>) -> Self {
+        let mut result = Self::build_aliases(input);
         result.init_coords =
             InitCoords::resolve(&result.inits, &result.bindings, &result.poisoned_vars);
         result
@@ -329,19 +321,19 @@ impl Aliases {
     /// First propagate aliases, then discover which facts calls invalidate, and repeat until
     /// neither changes. Poisoning can reveal another reachable field root on the next pass.
     /// Either fixed-point budget expiring makes every later provenance query unknown.
-    #[allow(clippy::too_many_arguments)]
-    fn build_aliases(
-        params: &[HirParam],
-        body: &HirBlock,
-        types: &TypeTable,
-        interner: &Interner,
-        mode: ParamRoots,
-        scan: Option<&Module<'_>>,
-        receiver: Option<&Receiver>,
-        numeric_params: &FxHashMap<Symbol, radix_syntax::NumericParamKind>,
-        constants: &FxHashSet<DefId>,
-        struct_fields: Option<&FxHashMap<DefId, Vec<StructTensorField>>>,
-    ) -> Self {
+    fn build_aliases(input: AliasInput<'_, '_>) -> Self {
+        let AliasInput {
+            params,
+            body,
+            types,
+            interner,
+            mode,
+            scan,
+            receiver,
+            numeric_params,
+            constants,
+            struct_fields,
+        } = input;
         let mut declarations = Declarations::default();
         declarations.visit_block(body);
         let locals: FxHashSet<DefId> = params
@@ -3031,18 +3023,18 @@ impl Scopes<'_> {
         if !finder.0 {
             return;
         }
-        let aliases = Aliases::build(
+        let aliases = Aliases::build(AliasInput {
             params,
             body,
-            self.types,
-            self.interner,
-            ParamRoots::Classes,
-            Some(self.module),
-            None,
+            types: self.types,
+            interner: self.interner,
+            mode: ParamRoots::Classes,
+            scan: Some(self.module),
+            receiver: None,
             numeric_params,
-            &self.module.constants,
-            Some(&self.module.struct_tensor_fields),
-        );
+            constants: &self.module.constants,
+            struct_fields: Some(&self.module.struct_tensor_fields),
+        });
         let mut loops = Loops {
             aliases: &aliases,
             module: self.module,
