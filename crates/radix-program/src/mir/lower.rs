@@ -796,7 +796,14 @@ fn collect_remapped_validation(
     // identity, while an unmapped source-local definition (including a companion-flagged source
     // id) is foreign: keeping it would let its stale signature validate a call that never left
     // the unit.
-    let destination_defs: HashSet<DefId> = source_rewrites.values().copied().collect();
+    // An entry-local ordering sentinel is not a globally allocated destination: another
+    // unit may use the same raw number for an unrelated source definition. Only the
+    // path-qualified rewrite above may authorize that identity.
+    let destination_defs: HashSet<DefId> = source_rewrites
+        .values()
+        .copied()
+        .filter(|def| Some(*def) != entry_types.ordering_contract || def.is_package_mir_synthetic())
+        .collect();
     let remap_function_def = |def: DefId| -> Result<DefId, DefId> {
         if let Some(mapped) = source_rewrites.get(&(unit_path.to_path_buf(), def)) {
             return Ok(*mapped);

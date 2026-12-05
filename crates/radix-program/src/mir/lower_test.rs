@@ -1218,3 +1218,29 @@ fn collect_remapped_validation_rewrites_method_signature_identity_and_types() {
     assert_eq!(sig.return_ty, MirType::semantic(error));
     assert_eq!(sig.error_ty, Some(MirType::semantic(receiver)));
 }
+
+#[test]
+fn collect_remapped_validation_does_not_accept_foreign_ordering_destination() {
+    let mut types = TypeTable::new();
+    let destination = DefId(4099);
+    types.ordering_contract = Some(destination);
+    let mut source = radix_mir::MirValidationContext::new(&types);
+    source
+        .functions
+        .insert(destination, vacuum_signature(&types));
+    let mut rewrites = SourceRewrites::new();
+    rewrites.insert((PathBuf::from("other.fab"), DefId(4096)), destination);
+    let result = collect_remapped_validation(
+        &source,
+        &Interner::new(),
+        &mut Interner::new(),
+        &[],
+        &HashMap::new(),
+        &HashMap::new(),
+        &HashMap::new(),
+        &types,
+        &rewrites,
+        Path::new("linked.fab"),
+    );
+    assert!(matches!(result, Err((def, "functions")) if def == destination));
+}

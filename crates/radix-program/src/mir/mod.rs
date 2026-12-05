@@ -878,6 +878,10 @@ mod generic_size_forwarding_tests;
 mod conversion_policy_link_tests;
 
 #[cfg(test)]
+#[path = "ordering_import_link_test.rs"]
+mod ordering_import_link_tests;
+
+#[cfg(test)]
 #[path = "monomorphization_budget_test.rs"]
 mod monomorphization_budget_tests;
 

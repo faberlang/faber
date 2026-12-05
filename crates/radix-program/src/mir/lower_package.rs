@@ -8,8 +8,12 @@ use super::*;
 /// themselves on the identity, while contract methods are recorded in validation metadata
 /// because a contract declares no body at all. The ordering-bound sentinel signature is keyed
 /// by the contract's own definition, so its reservation keeps a linked template's bound call
-/// rewriting to the identity its signature travels under.
-fn signature_only_sources(lowered: &LoweredMirUnit<'_>) -> Vec<DefId> {
+/// rewriting to the identity its signature travels under. A declaration need not intern its own
+/// interface type, so the source HIR supplies those identities separately.
+fn signature_only_sources(
+    lowered: &LoweredMirUnit<'_>,
+    declared_interfaces: &HashSet<DefId>,
+) -> Vec<DefId> {
     let validation = lowered.validated.validation();
     let types = validation.types.as_table();
     let interface_defs: Vec<DefId> = (0..types.type_count())
@@ -28,10 +32,46 @@ fn signature_only_sources(lowered: &LoweredMirUnit<'_>) -> Vec<DefId> {
             def.is_companion()
                 || validation.contract_method_defs.contains(def)
                 || interface_defs.contains(def)
+                || declared_interfaces.contains(def)
         })
         .collect();
     sources.sort_unstable_by_key(|def| def.0);
     sources
+}
+
+fn interface_definitions(hir: &radix_module::hir::HirModule) -> HashSet<DefId> {
+    hir.items
+        .iter()
+        .filter_map(|item| matches!(item.kind, HirItemKind::Interface(_)).then_some(item.def_id))
+        .collect()
+}
+
+/// Map the ordering sentinel only when the entry imported this exact interface.
+fn imported_ordering_source(
+    source: &AnalyzedModule,
+    identity: Option<&radix_module::file_interface::InterfaceLibraryIdentity>,
+    entry: &AnalyzedModule,
+    declared: &HashSet<DefId>,
+) -> Option<(DefId, DefId)> {
+    let (def, target, identity) = (
+        source.types.ordering_contract?,
+        entry.types.ordering_contract?,
+        identity?,
+    );
+    if !declared.contains(&def) {
+        return None;
+    }
+    let symbol = source.resolver.get_symbol(def)?;
+    let name = entry
+        .interner
+        .lookup(source.interner.resolve(symbol.name))?;
+    let imported = entry.resolver.imported_nominal_type_by_identity(
+        InterfaceNominalKind::Interface,
+        Some(identity),
+        name,
+    )?;
+    matches!(entry.types.get(imported), Type::Interface(id) if *id == target)
+        .then_some((def, target))
 }
 
 /// Lower and merge a linked, qualified package using the selected entry's arenas.
@@ -333,6 +373,14 @@ pub(crate) fn lower_package_units<'a>(
             .unwrap_or_else(|| std::sync::Arc::new(HashMap::new()));
         let source_exports = exported_nominal_names(&unit.file_interface);
         let source_declared = declared_nominal_defs(&unit.analysis.hir);
+        let declared_interfaces = interface_definitions(&unit.analysis.hir);
+        let ordering_source = imported_ordering_source(
+            &unit.analysis,
+            unit.file_interface.identity.as_ref(),
+            &entry.analysis,
+            &declared_interfaces,
+        );
+
         // Build the canonical nominal remap while the
         // source analysis is freely borrowable (lowering mutates it below).
         let nominal_map = match build_nominal_remap(
@@ -499,7 +547,7 @@ pub(crate) fn lower_package_units<'a>(
         // (including `@ radix backward` companion templates and contract methods, neither of
         // which has a body) first, so `collect_remapped_validation` maps their signatures into
         // the merged namespace instead of refusing them as foreign.
-        let signature_only_sigs = signature_only_sources(&lowered);
+        let signature_only_sigs = signature_only_sources(&lowered, &declared_interfaces);
         extend_unmapped_library_sources(
             lowered.validated.program(),
             &lowered.generic_templates,
@@ -508,6 +556,12 @@ pub(crate) fn lower_package_units<'a>(
             &mut source_rewrites,
             &mut next_synthetic,
         );
+        // Keep the entry-local sentinel out of the global synthetic destination set: its
+        // numeric identity may be a different source in another unit.
+        let mut unit_rewrites = source_rewrites.clone();
+        if let Some((source, target)) = ordering_source {
+            unit_rewrites.insert((unit_path.clone(), source), target);
+        }
         let validation = match collect_remapped_validation(
             lowered.validated.validation(),
             &source_interner,
@@ -517,7 +571,7 @@ pub(crate) fn lower_package_units<'a>(
             &variant_remap,
             &nominal_map,
             &entry.analysis.types,
-            &source_rewrites,
+            &unit_rewrites,
             &unit_path,
         ) {
             Ok(validation) => validation,
@@ -570,12 +624,11 @@ pub(crate) fn lower_package_units<'a>(
         )?;
         lowered = rewrite_lowered_variant_defs(lowered, &variant_remap, &unit_path);
         lowered = rewrite_lowered_struct_defs(lowered, &nominal_def_remap, &unit_path);
-        lowered =
-            rewrite_lowered_program_sources(lowered, &unit_path, &source_rewrites, &unit_path)?;
+        lowered = rewrite_lowered_program_sources(lowered, &unit_path, &unit_rewrites, &unit_path)?;
         lowered = rewrite_generic_identity(
             lowered,
             &unit_path,
-            &source_rewrites,
+            &unit_rewrites,
             &nominal_def_remap,
             links.method_targets.get(&unit_path),
         );
@@ -623,9 +676,17 @@ pub(crate) fn lower_package_units<'a>(
                 // while the library analysis is freely borrowable (the entry
                 // registered the library's file interface under the same
                 // module identity during analysis).
+                let declared_interfaces = interface_definitions(&analysis.hir);
+
                 let source_identity = cached_interface
                     .as_ref()
                     .and_then(|interface| interface.identity.clone());
+                let ordering_source = imported_ordering_source(
+                    analysis,
+                    source_identity.as_ref(),
+                    &entry.analysis,
+                    &declared_interfaces,
+                );
                 let source_exports = cached_interface
                     .as_ref()
                     .map(exported_nominal_names)
@@ -815,7 +876,8 @@ pub(crate) fn lower_package_units<'a>(
                         &source_to_entry_types,
                         &mut shared_nominals,
                     );
-                    let signature_only_sigs = signature_only_sources(&lowered);
+                    let signature_only_sigs =
+                        signature_only_sources(&lowered, &declared_interfaces);
                     extend_unmapped_library_sources(
                         lowered.validated.program(),
                         &lowered.generic_templates,
@@ -824,6 +886,11 @@ pub(crate) fn lower_package_units<'a>(
                         &mut source_rewrites,
                         &mut next_synthetic,
                     );
+                    // As for sibling units, keep the entry-local sentinel scoped to this unit.
+                    let mut unit_rewrites = source_rewrites.clone();
+                    if let Some((source, target)) = ordering_source {
+                        unit_rewrites.insert((library.path.clone(), source), target);
+                    }
                     let validation = match collect_remapped_validation(
                         lowered.validated.validation(),
                         &source_interner,
@@ -833,7 +900,7 @@ pub(crate) fn lower_package_units<'a>(
                         &variant_remap,
                         &nominal_map,
                         &entry.analysis.types,
-                        &source_rewrites,
+                        &unit_rewrites,
                         &library.path,
                     ) {
                         Ok(validation) => validation,
@@ -891,7 +958,7 @@ pub(crate) fn lower_package_units<'a>(
                     lowered = match rewrite_lowered_program_sources(
                         lowered,
                         &library.path,
-                        &source_rewrites,
+                        &unit_rewrites,
                         &library.path,
                     ) {
                         Ok(lowered) => lowered,
@@ -903,7 +970,7 @@ pub(crate) fn lower_package_units<'a>(
                     lowered = rewrite_generic_identity(
                         lowered,
                         &library.path,
-                        &source_rewrites,
+                        &unit_rewrites,
                         &nominal_def_remap,
                         links.method_targets.get(&library.path),
                     );
