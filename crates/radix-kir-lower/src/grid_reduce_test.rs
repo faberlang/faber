@@ -18,6 +18,7 @@ fn spec(op: FoldOp, elem: ScalarType) -> GridReduceSpec {
         value: crate::lane::ReduceValue::Number,
         term: None,
         group: None,
+        group_captures: Vec::new(),
         group_empty: None,
         input: "x".into(),
         output: "out".into(),

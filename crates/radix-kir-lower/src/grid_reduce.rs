@@ -246,6 +246,10 @@ pub struct GridReduceSpec {
     /// buckets (row-major over the key axes) and `out_index` is unused. Sum
     /// product and float or integer extrema; see [`build_grouped`].
     pub group: Option<crate::scan::ScanGroup>,
+    /// What the group keys capture from the kernel (read-only), bound to every
+    /// stage that computes a bucket. Shared by all axes: the group expression
+    /// captures once and repeats per key.
+    pub group_captures: Vec<TermCapture>,
     /// Constant for empty extremum buckets, or the native infinity identity.
     /// An integer extremum's constant is exact in this `f64` carrier (the
     /// operand analysis refuses one that rounds).
@@ -1419,6 +1423,7 @@ pub(crate) fn build_exact_grouped_sum(
     });
     let mut kernel = KernelBuilder::new(&format!("{}.exact", spec.name));
     let input = kernel.buffer(&spec.input, spec.elem, Access::Read);
+    bind_group_captures(&mut kernel, spec);
     let output =
         (!copy_output).then(|| kernel.buffer(&spec.output, spec.output_elem, Access::Write));
     let n = size_expr(&mut kernel, &spec.count)?;
@@ -2476,6 +2481,30 @@ fn store_final(
     });
 }
 
+/// Bind the group keys' captures to `kernel` (read-only), as the terms stage
+/// binds a term's: a tensor is a buffer with its extents, a scalar or record
+/// one parameter.
+fn bind_group_captures(kernel: &mut KernelBuilder, spec: &GridReduceSpec) {
+    for capture in &spec.group_captures {
+        match capture {
+            TermCapture::Tensor { name, elem, axes } => {
+                if name != &spec.input {
+                    kernel.buffer(name, *elem, Access::Read);
+                }
+                for axis in axes {
+                    kernel.extent(name, *axis);
+                }
+            }
+            TermCapture::Scalar { name, ty } => {
+                kernel.scalar(name, *ty);
+            }
+            TermCapture::Record { name, record } => {
+                kernel.scalar(name, radix_kir::Type::Record(record.clone()));
+            }
+        }
+    }
+}
+
 /// A grouped grid reduction (sum, product or float extremum): every bucket folds its own
 /// elements.
 ///
@@ -2498,8 +2527,8 @@ fn store_final(
 ///    bucket.
 ///
 /// No stage is split across partitions. An element whose key lies outside its
-/// bucket extent is not detected: the grouped keys of this recipe are the ones
-/// the recipe proves cannot.
+/// bucket extent faults: the proven key forms cannot leave it, and a captured
+/// key's value is checked against its extent at run time.
 #[allow(
     clippy::too_many_lines,
     reason = "three stages of one reduction, written once"
@@ -2677,6 +2706,7 @@ fn build_grouped(
     // Stage 2: lane `c` walks chunk `c`.
     let mut kernel = KernelBuilder::new(&format!("{}.chunks", spec.name));
     let input = kernel.buffer(&spec.input, spec.elem, Access::Read);
+    bind_group_captures(&mut kernel, spec);
     let n = size_expr(&mut kernel, &count)?;
     let n = kernel.bind(n);
     let b = size_expr(&mut kernel, &block)?;

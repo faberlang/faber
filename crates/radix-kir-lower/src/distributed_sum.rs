@@ -310,6 +310,7 @@ fn declared_operands_from(
         term,
         group: None,
         group_empty: None,
+        group_captures: Vec::new(),
         cpu_only_group_key: false,
         cpu_only_group_copy: false,
         source: source_resource.binding,

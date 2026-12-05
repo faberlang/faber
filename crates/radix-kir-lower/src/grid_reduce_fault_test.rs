@@ -163,6 +163,7 @@ fn boolean_grid_identities_and_type_checks() {
             value: ReduceValue::Number,
             term: None,
             group: None,
+            group_captures: Vec::new(),
             group_empty: None,
             input: "input".into(),
             output: "output".into(),

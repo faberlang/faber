@@ -11,7 +11,10 @@
 //! `per [key...]` into a tensor of buckets (sum, product, and float or integer
 //! extrema), whose keys are
 //! proven to land in their bucket extent. On the CPU a whole grouped result may also be copied
-//! to a mutable output, and a proven coordinate quotient can select a bucket. An `all` or `any`
+//! to a mutable output, a proven coordinate quotient can select a bucket, and a
+//! key that captures the kernel's read-only tensors and scalars computes at
+//! run time, its value checked against its bucket extent (a key outside it
+//! faults, like an index outside its bucket tensor). An `all` or `any`
 //! is a whole-tensor quantifier over a boolean source or boolean term, folded natively as
 //! `FoldOp::All`/`FoldOp::Any` (ungrouped only). The body must be exactly that: the
 //! extent and `coalesce` temps, the reduction call, optionally the i32
@@ -42,9 +45,10 @@ use crate::lane::{CapturedKind, captured_kind};
 use crate::product_recipe::{Slot, slot_of_operand, slot_of_place};
 use crate::recipes::{buffer_name, recipe_name};
 use crate::scan::{KEY_VAR_BASE, KEY_VAR_SPAN, KeyAxis, ScanGroup};
-use radix_kir::ir::StorePolicy;
+use radix_kir::ir::{FaultRecord, StorePolicy};
 use radix_kir::{
-    Determinism, Expr, FoldOp, KernelTier, Program, ScalarType, Size, Target, TargetKind, VarId,
+    Determinism, Expr, FAULT_FATAL_BOUNDS, FoldOp, KernelTier, Program, ScalarType, Size, Stmt,
+    Target, TargetKind, VarId,
 };
 use radix_mir::{
     MirConstant, MirConversionFlavor, MirFilumForm, MirFunction, MirIntrinsic,
@@ -204,6 +208,10 @@ pub struct GridOperands {
     pub group: Option<ScanGroup>,
     /// Constant fallback for an empty grouped extremum bucket.
     pub group_empty: Option<f64>,
+    /// What the group keys capture from the kernel (read-only), bound to every
+    /// stage that computes a bucket. Shared by all axes: the group expression
+    /// captures once and repeats per key.
+    pub group_captures: Vec<TermCapture>,
     /// A quotient key proven from a concrete source shape (CPU only).
     pub cpu_only_group_key: bool,
     /// The whole grouped result is copied to a mutable output (CPU only).
@@ -737,33 +745,42 @@ fn quotient_key(
 
 /// The bucket keys of a grouped reduction. A remainder, a proven quotient, or a bare
 /// coordinate of a concretely bounded source axis must fit its bucket extent;
-/// any unproven key is refused by name.
-/// `keys` are the call's operands after the term: per key, its helper
-/// (captures are refused).
+/// a key that captures kernel operands (CPU only) lowers its helper inline over
+/// the captured parameters and its coordinates, and its value — run-time data —
+/// is checked against its bucket extent at run time, faulting like an index
+/// outside its bucket tensor when it does not land in it.
+/// `keys` are the call's operands after the term: per key, its captures and
+/// then its helper.
 fn lower_group(
     group: &radix_mir::MirFilumGroupOp,
     mut keys: &[MirOperand],
     rank: u8,
+    emission: &KernelEmission,
     functions: &[MirFunction],
+    context: &MirValidationContext<'_>,
     source_dims: Option<&[u64]>,
     coordinate_keys: bool,
     cpu_quotient_keys: bool,
-) -> Result<(ScanGroup, bool), LowerError> {
+) -> Result<(ScanGroup, Vec<TermCapture>, bool), LowerError> {
     if group.keys.len() != group.dimensions.len() || group.keys.is_empty() {
         return Err(shape(
             "a grouped reduction whose keys and dimensions disagree",
         ));
     }
     let mut axes = Vec::with_capacity(group.keys.len());
+    let mut captures = Vec::new();
     let mut cpu_only = false;
     for (index, (key, extent)) in group.keys.iter().zip(&group.dimensions).enumerate() {
-        if key.captures != 0 {
-            return Err(refuse("a grouped grid reduction whose key has captures"));
+        let capture_count =
+            usize::try_from(key.captures).map_err(|_| shape("too many grouped key captures"))?;
+        if keys.len() < capture_count + 1 {
+            return Err(shape("a grouped reduction call with another operand list"));
         }
+        let (captured, rest) = keys.split_at(capture_count);
         let [
             MirOperand::Constant(MirConstant::Function(helper)),
             rest @ ..,
-        ] = keys
+        ] = rest
         else {
             return Err(shape("a grouped reduction call with another operand list"));
         };
@@ -772,7 +789,7 @@ fn lower_group(
             .iter()
             .find(|function| function.id == *helper)
             .ok_or(shape("the reduction's key helper is not in the program"))?;
-        if function.params.len() != usize::from(rank) {
+        if function.params.len() != capture_count + usize::from(rank) {
             return Err(shape(
                 "a key helper that does not take one coordinate per axis",
             ));
@@ -780,7 +797,81 @@ fn lower_group(
         let axis_index = u32::try_from(index).map_err(|_| shape("too many key axes"))?;
         let base = KEY_VAR_BASE + axis_index * KEY_VAR_SPAN;
         let coords: Vec<VarId> = (0..u32::from(rank)).map(|k| VarId(base + k)).collect();
-        let value = if let Some(remainder) = crate::scan::remainder_key(function, rank)
+        let value = if capture_count > 0 {
+            // The captured operands repeat per axis (they come from the one
+            // group expression); a differing axis is a shape error.
+            let (key_captures, mut args) = lower_captures(function, captured, emission, context)?;
+            if captures.is_empty() {
+                captures = key_captures;
+            } else if captures != key_captures {
+                return Err(shape(
+                    "a grouped reduction whose key axes capture other operands",
+                ));
+            }
+            cpu_only = true;
+            args.extend(coords.iter().map(|var| crate::lane::TermParam::Scalar {
+                expr: Expr::Var(*var),
+                scalar: Some(ScalarType::U64),
+            }));
+            let term = crate::lane::lower_term(
+                function,
+                functions,
+                &emission.signature,
+                context,
+                args,
+                true,
+                base + u32::from(rank),
+            )
+            .map_err(|_| {
+                refuse("a grouped grid reduction whose key the term lowering does not take")
+            })?;
+            if term.vars >= KEY_VAR_SPAN - u32::from(rank) {
+                return Err(refuse("a grouped grid reduction whose key is too large"));
+            }
+            if !matches!(
+                term.scalar,
+                ScalarType::I8
+                    | ScalarType::I16
+                    | ScalarType::I32
+                    | ScalarType::I64
+                    | ScalarType::U8
+                    | ScalarType::U16
+                    | ScalarType::U32
+                    | ScalarType::U64
+            ) {
+                return Err(refuse(
+                    "a grouped grid reduction whose key is not an integer",
+                ));
+            }
+            let key = radix_kir::build::expr::convert(term.value.clone(), ScalarType::I64);
+            let out_of_bucket = radix_kir::build::expr::or(
+                radix_kir::build::expr::lt(
+                    key.clone(),
+                    radix_kir::build::expr::lit_int(ScalarType::I64, 0),
+                ),
+                radix_kir::build::expr::ge(
+                    key.clone(),
+                    radix_kir::build::expr::lit_int(ScalarType::I64, i128::from(*extent)),
+                ),
+            );
+            let mut block = term.block;
+            block.push(Stmt::If {
+                cond: out_of_bucket,
+                then_block: vec![Stmt::Fault(FaultRecord {
+                    code: FAULT_FATAL_BOUNDS,
+                    detail: Some(key),
+                })],
+                else_block: Vec::new(),
+            });
+            axes.push(KeyAxis {
+                min: 0,
+                extent: *extent,
+                value: term.value,
+                coords,
+                block,
+            });
+            continue;
+        } else if let Some(remainder) = crate::scan::remainder_key(function, rank)
             .filter(|key| key.offset == 0 && key.modulus <= *extent)
         {
             remainder.value(&coords)
@@ -838,7 +929,7 @@ fn lower_group(
     if !keys.is_empty() {
         return Err(shape("a grouped reduction call with another operand list"));
     }
-    Ok((ScanGroup { axes }, cpu_only))
+    Ok((ScanGroup { axes }, captures, cpu_only))
 }
 
 /// The operand bindings of a grid-reduce kernel from the body and signature
@@ -1274,21 +1365,23 @@ fn analyze_grid_operands(
     }
     let signature = &emission.signature;
     let dims = source_dimensions(emission, source_local, context);
-    let (group, cpu_only_group_key) = match &reduce.group {
+    let (group, group_captures, cpu_only_group_key) = match &reduce.group {
         Some(group) => {
-            let (group, cpu_only) = lower_group(
+            let (group, captures, cpu_only) = lower_group(
                 group,
                 keys,
                 *rank,
+                emission,
                 functions,
+                context,
                 dims.as_deref(),
                 matches!(op, MirReduceOp::Max | MirReduceOp::Min)
                     || (op == MirReduceOp::Sum && reduce.term_captures.is_none()),
                 op == MirReduceOp::Sum && term.is_none(),
             )?;
-            (Some(group), cpu_only)
+            (Some(group), captures, cpu_only)
         }
-        None => (None, false),
+        None => (None, Vec::new(), false),
     };
     let mut used_aliases = BTreeSet::new();
     let is_reduction_result = |operand: &MirOperand| alias_chain(operand, destination, &aliases);
@@ -1392,6 +1485,7 @@ fn analyze_grid_operands(
         term,
         group,
         group_empty,
+        group_captures,
         cpu_only_group_key,
         cpu_only_group_copy: grouped && returned.is_none(),
         source: source_resource.binding,
@@ -1608,6 +1702,7 @@ pub fn grid_spec(
         term: operands.term.as_ref().map(|term| term.stage.clone()),
         group: operands.group.clone(),
         group_empty: operands.group_empty,
+        group_captures: operands.group_captures.clone(),
         input,
         output: buffer_name(operands.output),
         output_elem,
