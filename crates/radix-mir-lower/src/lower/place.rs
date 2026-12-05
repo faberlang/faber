@@ -262,7 +262,7 @@ impl FunctionBuilder<'_> {
         // type distinguishes the `Index` collection call from a byte-carrier read in the runner.
         if self.is_list_window(object, index) {
             let receiver = self.lower_expr_value(object)?;
-            let range = self.lower_window_range(index, false)?;
+            let range = self.lower_window_range(index, false, true)?;
             let ty = self.expr_ty(expr)?;
             return Some(self.runtime_call_value(
                 MirIntrinsic::Collection(MirCollectionOp::Index),
@@ -405,7 +405,7 @@ impl FunctionBuilder<'_> {
             )
         });
         let operand = if window {
-            self.lower_window_range(index, text_window)?
+            self.lower_window_range(index, text_window, false)?
         } else {
             self.lower_expr_value(index)?
         };
@@ -413,7 +413,12 @@ impl FunctionBuilder<'_> {
     }
 
     /// Window endpoints cross the runtime's signed index boundary individually.
-    fn lower_window_range(&mut self, index: &HirExpression, text_window: bool) -> Option<MirOperand> {
+    fn lower_window_range(
+        &mut self,
+        index: &HirExpression,
+        text_window: bool,
+        list_window: bool,
+    ) -> Option<MirOperand> {
         let HirExpressionKind::Range { start, end, step: None, kind, .. } = &index.kind else {
             if matches!(index.kind, HirExpressionKind::Range { .. }) {
                 return self.lower_expr_value(index);
@@ -434,7 +439,11 @@ impl FunctionBuilder<'_> {
         let Type::Range(bound, step) = self.normalized_type(index.ty?) else {
             return self.lower_expr_value(index);
         };
-        let already_integer = self.types.is_assignable(*bound, integer);
+        // List windows need a plain-integer interval carrier: an assignable
+        // narrow bound alone still leaves a narrow interval in MIR. Convert
+        // each endpoint in evaluation order, as for byte/text windows.
+        let already_integer =
+            self.types.is_assignable(*bound, integer) && (!list_window || self.types.equals(*bound, integer));
         if already_integer && !text_window {
             return self.lower_expr_value(index);
         }

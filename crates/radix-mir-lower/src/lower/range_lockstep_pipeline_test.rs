@@ -68,8 +68,8 @@ pub(super) fn with_lowered_case_mode_and_interner<R>(
     } else {
         radix_mir_clif::capability::classify_with_interner(
             lowered.validated.program(),
-            &analysis.types,
-            &parsed.interner,
+            &lowered.validated.validation().types,
+            &lowered.interner,
         )
     };
     assert!(
@@ -1421,4 +1421,36 @@ fn early_exit_range_cases_print_their_declared_stdout() {
         });
         assert_eq!(format!("{}\n", printed.join("\n")), oracle);
     }
+}
+
+#[test]
+fn proven_length_reference_lowers_through_pipeline() {
+    let source = include_str!("../../../../corpus/reference/keyword/itera/lockstep-proven-length.fab");
+    let body = source
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("\n+++ ")
+        .unwrap()
+        .0;
+    with_lowered_case_mode_and_interner(body, "en", false, true, |validated, interner| {
+        let object = radix_mir_clif::emit_object(validated, interner).expect("CLIF object emission");
+        assert!(!object.bytes.is_empty());
+    });
+}
+
+#[test]
+fn narrow_list_window_with_break_lowers_through_pipeline() {
+    let source = include_str!("../../../../corpus/behavior/lockstep/narrow-list-windows/main.fab");
+    let body = source
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("\n+++ ")
+        .unwrap()
+        .0;
+    with_lowered_case_mode_and_interner(body, "en", false, true, |validated, interner| {
+        let object = radix_mir_clif::emit_object(validated, interner).expect("CLIF object emission");
+        assert!(!object.bytes.is_empty());
+    });
 }
