@@ -4161,6 +4161,10 @@ mod wrapping_product_pipeline_test;
 mod range_head_nest_cases_test;
 
 #[cfg(test)]
+#[path = "lower/exact_comparison_literal_test.rs"]
+mod exact_comparison_literal_test;
+
+#[cfg(test)]
 #[path = "lower/failable_copy_test.rs"]
 mod failable_copy_test;
 
