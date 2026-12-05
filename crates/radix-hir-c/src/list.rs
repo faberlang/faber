@@ -567,6 +567,9 @@ impl Emitter<'_> {
     ) -> Result<Operand, CodegenError> {
         let list = self.expr(base)?;
         if list.value == Value::Text {
+            if matches!(index.kind, HirExpressionKind::Range { .. }) {
+                return self.text_window(list, index);
+            }
             return self.text_index(list, index);
         }
         let Value::List(elem) = list.value else {
@@ -704,14 +707,22 @@ impl Emitter<'_> {
             } else {
                 end_cell.to_owned()
             };
-            format!(
+            let overflow_guard = if inclusive {
+                format!(
+                    "if ({end_cell} == INT64_MAX) {{ faber_trap(\"list range outside bounds\"); }} "
+                )
+            } else {
+                String::new()
+            };
+            let guard = format!(
                 "if ({from_cell} < 0 || {end_cell} < 0) {{ \
                 faber_trap(\"expected non-negative integer index\"); }} \
                 if (!({from_cell} <= {guard_end} && {guard_end} <= {len_cell})) {{ \
                 char faber_reason[128]; (void)snprintf(faber_reason, sizeof faber_reason, \
                 \"list range %\" PRId64 \"‥%\" PRId64 \" outside 0‥%\" PRId64, \
                 {from_cell}, {guard_end}, {len_cell}); faber_trap(faber_reason); }} "
-            )
+            );
+            format!("{overflow_guard}{guard}")
         };
         let text = match stride {
             None => {
@@ -724,12 +735,16 @@ impl Emitter<'_> {
                 let len_cell = format!("faber_w{}", self.temps);
                 self.temps += 1;
                 let guard = bound_guard(&start_cell, &end_cell, &len_cell);
+                let comparison = if inclusive { "<=" } else { "<" };
                 format!(
                     "(__extension__ ({{ {prelude}\
                     int64_t {start_cell} = (int64_t)({from}); \
                     int64_t {end_cell} = (int64_t)({to}); int64_t {len_cell} = ({list})->len; \
                     {guard}\
-                    ({c_type})faber_list_{suffix}_slice(faber_a, {list}, {start_cell}, {end_cell}); }}))"
+                    {c_type} {slot} = faber_list_{suffix}_new(faber_a, 0); \
+                    for (int64_t faber_i = {start_cell}; faber_i {comparison} {end_cell}; faber_i++) {{ \
+                        faber_list_{suffix}_push(faber_a, {slot}, faber_list_{suffix}_at({list}, faber_i)); \
+                    }} {slot}; }}))"
                 )
             }
             Some(stride) => {
