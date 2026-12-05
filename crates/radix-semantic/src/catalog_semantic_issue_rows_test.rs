@@ -973,3 +973,29 @@ fn lifetime_view_escape_help_uses_first_issue_and_category() {
         None
     );
 }
+
+#[test]
+fn shadowed_builtin_help_prefers_console_then_rename() {
+    let kind = SemanticErrorKind::Warning(crate::WarningKind::EmptyMarkerShadowing);
+    let issue = DiagnosticArg::new("issue", "builtin_word_shadowed");
+    let console = DiagnosticArg::new("console", "");
+    let rename = DiagnosticArg::new("rename", "");
+    let word = DiagnosticArg::new("word", "length");
+    assert_eq!(
+        super::semantic_help(
+            kind,
+            &[issue.clone(), console, rename.clone(), word.clone()]
+        )
+        .as_deref(),
+        Some("import from \"norma:console\" and reach the built-in as `console.print()`")
+    );
+    assert_eq!(
+        super::semantic_help(kind, &[issue.clone(), rename, word.clone()]).as_deref(),
+        Some("rename the binding to use the output statement")
+    );
+    assert_eq!(
+        super::semantic_help(kind, &[issue.clone(), word]).as_deref(),
+        Some("reach it as `x.length()`")
+    );
+    assert_eq!(super::semantic_help(kind, &[issue]), None);
+}

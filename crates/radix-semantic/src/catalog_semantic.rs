@@ -451,8 +451,8 @@ pub fn semantic_help_for_id(
 /// - AIR method findings need `method`, even though their shared help does not display it.
 /// - Fragment type/effect findings need a recognized `reason`; expansion findings need `kind`
 ///   or, if absent, `reason`. Context and cycle findings have generic defaults without these facts.
-/// - The `value_literal_shadowing` issue needs `keyword`; other issues in its warning category
-///   receive generic marker-shadowing advice instead.
+/// - Shadowed built-in words use `console`, `rename`, or `word`; value literals need `keyword`.
+///   Other issues in that warning category receive generic marker-shadowing advice.
 ///
 /// Optional `source`, `head`, `caller`, `cycle`/`chain`, and `op` facts specialize selected
 /// recommendations. Defaults are local to each handler, not validation of the supplied facts.
@@ -2095,10 +2095,10 @@ fn semantic_monomorphic_hole_solved_to_union_help(args: &[DiagnosticArg]) -> Opt
     }
 }
 
-/// Name the shadowed value literal when `issue` is `value_literal_shadowing`.
+/// Select shadowing advice for built-in words or value literals.
 ///
-/// That case requires `keyword` and returns `None` without it. All other issues, including an
-/// absent issue, receive the empty-collection-marker recommendation for this warning category.
+/// Built-in words use `console`, then `rename`, then the required `word`; value literals
+/// require `keyword`. Other or absent issues use the empty-collection-marker recommendation.
 fn semantic_keyword_shadowing_help(args: &[DiagnosticArg]) -> Option<String> {
     match arg_value(args, "issue") {
         Some("builtin_word_shadowed") => {

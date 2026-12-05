@@ -873,8 +873,7 @@ fn bind_shape_param(
     }
 }
 
-/// Match a possibly-symbolic index expression against a concrete `u64` literal (used when
-/// matching `Type::SymbolicFloat` against a concrete `SizedNumeric(Fractus, ...)`).
+/// Evaluate an index using the current shape witnesses, if it is concrete and valid.
 fn eval_index_with_bindings(
     types: &TypeTable,
     index_id: IndexId,
@@ -1553,7 +1552,7 @@ fn instantiate_type_id<W: InstantiateWalk>(
     span: Span,
     index: &ExistingTypeIndex,
 ) -> Result<TypeId, MirGenericError> {
-    match types.get(ty).clone() {
+    match types.get(ty) {
         Type::Param(sym) => env
             .generic
             .get(&sym)
