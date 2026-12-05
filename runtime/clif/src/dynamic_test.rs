@@ -116,3 +116,31 @@ fn bare_int_unsigned_json_record_fields_preserve_high_values_and_reject_negative
 fn dynamic_module_has_no_clippy_suppressions() {
     assert!(!include_str!("dynamic.rs").contains("clippy::"));
 }
+
+#[test]
+fn wide_integer_boxing_is_exact_and_bits_remain_bits() {
+    use crate::wide_limbs::{
+        __faber_clif_v1_wide_limbs_from_i128, __faber_clif_v1_wide_limbs_from_u64,
+    };
+
+    let arena = crate::test_arena_ptr();
+    let mut slot = [0_u64; 3];
+    let ptr = slot.as_mut_ptr().cast::<u8>();
+    unsafe {
+        __faber_clif_v1_wide_limbs_from_i128(arena, ptr, 0, 1, 128, 0, 0);
+        let source = list_new_from(arena, &[(TAG_WIDE_INT, ptr as i64)]);
+        let boxed = __faber_clif_v1_dyn_box(arena, TAG_LIST, source as i64);
+        __faber_clif_v1_wide_limbs_from_u64(arena, ptr, 7, 128, 0, 0);
+        let elements = __faber_clif_v1_dyn_list(arena, boxed);
+        let (tag, cell) = list_ref(elements).items[0];
+        assert_eq!(tag, TAG_OPT);
+        let item = &*(cell as *const Present);
+        assert_eq!(item.tag, TAG_INF);
+        assert_eq!(inf::text(item.bits as *const u8), "18446744073709551616");
+        let small = &*__faber_clif_v1_dyn_box(arena, TAG_WIDE_INT, ptr as i64);
+        assert_eq!((small.tag, small.bits), (TAG_INT, 7));
+        __faber_clif_v1_wide_limbs_from_u64(arena, ptr, 7, 128, 0, 1);
+        let bits = &*__faber_clif_v1_dyn_box(arena, TAG_WIDE_BITS, ptr as i64);
+        assert_eq!(bits.tag, TAG_WIDE_BITS);
+    }
+}

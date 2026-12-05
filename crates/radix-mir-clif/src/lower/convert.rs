@@ -28,6 +28,10 @@
 //! `abi.rs` defines the imported signatures; `runtime/clif` implements parsing, encoding, boxing,
 //! formatting, and traps. `jit.rs` packages the generated definitions into an object or JIT image.
 
+#[path = "convert_numeric_policy.rs"]
+mod convert_numeric_policy;
+
+use convert_numeric_policy::{carrier_exact, pattern_word, signed_width};
 use std::fmt::Write as _;
 
 use radix_mir::MirPlace;
@@ -281,32 +285,6 @@ impl Plan {
     }
 }
 
-/// Identify signed fixed-width integer cells; callers supply an integer width.
-fn signed_width(width: NumericWidth) -> bool {
-    matches!(
-        width,
-        NumericWidth::I8
-            | NumericWidth::I16
-            | NumericWidth::I32
-            | NumericWidth::I64
-            | NumericWidth::SignedBits(_)
-    )
-}
-
-/// Whether a kind is `wrapping<u64>`, the one word whose pattern the `i64` carrier holds as bits
-/// rather than as a value.
-fn pattern_word(kind: IntKind) -> bool {
-    !kind.ranged && kind.policy == IntPolicy::Wrap && kind.width == NumericWidth::U64
-}
-
-/// Whether a fixed integer cell's declared interval fits the signed `i64` carrier.
-///
-/// This range predicate is independent of policy; planning separately requires a trapping target
-/// for float/text inputs. A `u64` descriptor's capped upper bound is not its full declared range.
-fn carrier_exact(kind: IntKind) -> bool {
-    kind.ranged || kind.width != NumericWidth::U64
-}
-
 /// Admit a scalar source/target pair supported by this backend's conversion emitter.
 ///
 /// Both IDs belong to `table`; aliases are resolved. `None` declines this planner's subset,
@@ -318,9 +296,15 @@ pub(crate) fn numeric_conversion(
     source: TypeId,
     target: TypeId,
 ) -> Option<Plan> {
+    let wide_to_value = matches!(
+        (resolve(table, source), resolve(table, target)),
+        (Type::SizedNumeric(Primitive::Int, width), Type::Primitive(Primitive::Value))
+            if width.is_wide_int()
+    );
     let source = num_of(table, source)?;
     let target = num_of(table, target)?;
     let supported = match (source.bare_float(), target.bare_float()) {
+        (Num::WideInt(..), Num::Dyn) if wide_to_value => true,
         // A `wrapping<u64>` is a bit pattern in the `i64` carrier. It is read zero-extended,
         // so consumers that preserve the full unsigned value (including conversion to a float)
         // must not route it through a signed cast.
@@ -436,6 +420,15 @@ pub(crate) fn optional_numeric_conversion(
         resolve(table, *inner),
         Type::Option(_) | Type::Primitive(Primitive::Json | Primitive::Value)
     ) {
+        return None;
+    }
+    if matches!(
+        (resolve(table, *inner), resolve(table, target)),
+        (Type::SizedNumeric(Primitive::Int, width), Type::Primitive(Primitive::Value))
+            if width.is_wide_int()
+    ) {
+        // Optional wide payloads need the dedicated wide conversion path, not
+        // numeric_value's scalar carrier. List insertion unwraps before conversion.
         return None;
     }
     numeric_conversion(table, *inner, target).map(|plan| (*inner, plan))
@@ -6505,6 +6498,10 @@ impl FunctionLower<'_, '_> {
 #[cfg(test)]
 #[path = "convert_test.rs"]
 mod convert_test;
+
+#[cfg(test)]
+#[path = "convert_wide_value_test.rs"]
+mod convert_wide_value_test;
 
 #[path = "convert_type_check.rs"]
 mod convert_type_check;

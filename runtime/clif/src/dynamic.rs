@@ -22,7 +22,14 @@ use crate::{exact_trap, inf};
 fn box_open_element(arena: *const Arena, tag: i32, bits: i64) -> (i32, i64) {
     let payload = match tag {
         TAG_OPT => return (tag, bits),
-        TAG_WIDE_INT | TAG_WIDE_BITS => {
+        TAG_WIDE_INT => {
+            // Open-data integers use the same canonical representation whether boxed
+            // individually or as list elements. Copy before the source list can change.
+            let value = unsafe { crate::wide_limbs::to_magnus(bits as *const u8) };
+            let inf = inf::make(arena, value);
+            return box_open_element(arena, TAG_INF, inf as i64);
+        }
+        TAG_WIDE_BITS => {
             return (
                 TAG_OPT,
                 unsafe { alloc_present_wide(arena, tag, bits as *const u8, 0) } as i64,

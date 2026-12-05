@@ -927,26 +927,12 @@ main {
 }
 
 #[test]
-fn list_mutation_wide_value_widening_remains_refused_clif() {
-    let session = Session::new(
-        Config::default()
-            .with_target(Target::MirClif)
-            .with_dev_locale_root(),
-    );
+fn list_mutation_wide_value_widening_clif() {
     for value in ["source()", "saved"] {
         let source = format!(
-            "+++\nlocale = \"en\"\n+++\nfn source() → u128 {{ return 1 }}\nmain {{\n    let u128 saved ← source()\n    mut list<value> xs ← []\n    xs.insert(0, {value})\n}}\n"
+            "+++\nlocale = \"en\"\n+++\nfn source() → u128 {{ return 1 }}\nmain {{\n    let u128 saved ← source()\n    mut list<value> xs ← []\n    xs.insert(0, {value})\n    print xs[0] ↦ int\n}}\n"
         );
-        let result = compile(&session, "value-widening.fab", &source, ModuleCompileRequest::default());
-        assert!(!result.success(), "{value}");
-        assert!(
-            result
-                .diagnostics
-                .iter()
-                .any(|d| d.issue() == Some("unsupported_mir_lowering_list_insert_element_conversion_not_yet")),
-            "{value}: {:?}",
-            result.diagnostics
-        );
+        run_and_assert(&source, &[1]);
     }
 }
 
@@ -1104,29 +1090,30 @@ main {
 }
 
 #[test]
-fn list_mutation_wide_collection_value_remains_refused_clif() {
+fn list_mutation_wide_collection_value_clif() {
     let source = r#"+++
 locale = "en"
 +++
+fn number() → u128 {
+    print 40
+    return "18446744073709551616" ↦ u128 ⊥ 0
+}
+fn numbers() → list<u128> { return [1, number()] }
 main {
-    let list<u128> values ← [1, 2]
+    mut list<u128> values ← numbers()
     mut list<value> xs ← []
     xs.insert(0, values)
+    values[0] ← 9
+    do { xs.insert(-1, numbers()) } catch err { print 41 }
+    let list<value> boxed ← xs[0] ↦ list<value>
+    print boxed[0] ↦ int
+    let string text ← "§{x}"(x: boxed[1])
+    if text ≡ "18446744073709551616" { print 42 }
+    print xs.length()
 }
 "#;
-    let session = Session::new(
-        Config::default()
-            .with_target(Target::MirClif)
-            .with_dev_locale_root(),
-    );
-    let result = compile(&session, "sized-list-value.fab", source, ModuleCompileRequest::default());
-    assert!(!result.success());
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|d| d.issue() == Some("unsupported_mir_lowering_list_insert_element_conversion_not_yet")),
-        "{:?}",
-        result.diagnostics
-    );
+    run_and_assert(source, &[40, 40, 41, 1, 42, 1]);
 }
+
+#[path = "list_mutation_wide_jit_test.rs"]
+mod wide_test;
