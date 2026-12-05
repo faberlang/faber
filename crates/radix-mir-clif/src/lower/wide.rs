@@ -656,10 +656,10 @@ impl radix_mir::visit::MirVisitor for TrackedReads<'_> {
 ///
 /// A raw 64-bit pattern read as `u64` can exceed `i64::MAX`, which no `I64` slot carries. The
 /// conversion is therefore admitted only when everything derived from it stays exact: it flows
-/// through copies and integer arithmetic, bit and shift results (themselves tracked), range-checked
-/// integer conversions, wide diagnostics, pattern calls or an exact `u64` return. Any other
-/// consumer would narrow the value at run time, so the conversion declines before execution
-/// instead of trapping on some bit patterns.
+/// through copies and integer arithmetic, bit and shift results (themselves tracked), arithmetic
+/// into a wide (`> 64`-bit) integer handle, range-checked integer conversions, wide diagnostics,
+/// pattern calls or an exact `u64` return. Any other consumer would narrow the value at run time,
+/// so the conversion declines before execution instead of trapping on some bit patterns.
 ///
 /// On success returns the tracked slots; the caller declares the locals among them `I128` (the
 /// tracked temporaries are already in `wide_temps`). A tracked local is defined by plain
@@ -755,6 +755,16 @@ pub(super) fn bit_pattern_flow(
                 if derived {
                     if !place.projections.is_empty() {
                         return None;
+                    }
+                    // Arithmetic into a wide (`> 64`-bit) integer destination consumes the exact
+                    // value whole: the operands are promoted into limbs and the handle keeps the
+                    // full value, so no `I128` slot is needed and later consumers narrow it only
+                    // through the limbs' checked conversions.
+                    if matches!(&value.kind, MirValueKind::Binary { op, .. } if arithmetic(*op))
+                        && wide_int_destination(table, function, place)
+                        && matches!(resolve(table, value.ty.semantic_id()), Type::SizedNumeric(Primitive::Int, width) if width.is_wide_int())
+                    {
+                        continue;
                     }
                     slots.insert(FunctionLower::base_slot(place));
                     values.insert(value.id);
@@ -870,6 +880,38 @@ fn is_comparison(op: MirBinOp) -> bool {
             | MirBinOp::LtEq
             | MirBinOp::GtEq
     )
+}
+
+/// A wide (`> 64`-bit) fixed-integer destination: the slot holds a limbs handle, and the value
+/// read from a tracked exact operand is promoted whole into it (`WIDE_LIMBS_FROM_I128`), so the
+/// exact value survives without an `I128` slot and later consumers narrow it only through the
+/// limbs' own checked conversions.
+fn wide_int_destination(table: &TypeTable, function: &MirFunction, place: &MirPlace) -> bool {
+    let ty = match place.base {
+        MirPlaceBase::Temp(id) => function
+            .temps
+            .iter()
+            .find(|temp| temp.id == id)
+            .map(|temp| temp.ty),
+        MirPlaceBase::Local(id) => function
+            .locals
+            .iter()
+            .find(|local| local.id == id)
+            .map(|local| local.ty)
+            .or_else(|| {
+                function
+                    .params
+                    .iter()
+                    .find(|param| param.local == id)
+                    .map(|param| param.ty)
+            }),
+    };
+    ty.is_some_and(|ty| {
+        matches!(
+            resolve(table, ty.semantic_id()),
+            Type::SizedNumeric(Primitive::Int, width) if width.is_wide_int()
+        )
+    })
 }
 
 /// Recognize a list-of-`int` sum whose exact result can flow to a checked store.
