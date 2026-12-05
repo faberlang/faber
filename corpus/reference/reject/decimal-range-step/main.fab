@@ -1,0 +1,18 @@
++++ toml
+embed = true
+term = "decimal-range-step"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt", "implied_range"]
+locale = "la"
+diagnostics = ["E1236"]
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit d64 stride ← 0.5
+
+    itera ante 3 per stride sit i { nota i }
+}

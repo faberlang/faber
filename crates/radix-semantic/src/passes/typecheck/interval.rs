@@ -132,7 +132,7 @@ impl TypeChecker<'_> {
                     radix_diagnostics::DiagnosticId::SemanticRangeStepMustBeNumeric,
                 );
             } else if resolved_step != self.error_type
-                && !self.is_integer(resolved_step)
+                && !self.is_integer_step_carrier(resolved_step)
                 && !self.is_integer_param_type(resolved_step)
             {
                 self.invalid_operand_types(
@@ -165,8 +165,10 @@ impl TypeChecker<'_> {
     ///
     /// `step == None` denotes the implicit unit stride. An unresolved bound or
     /// step defaults toward `numerus`; bounds must satisfy the shared interval
-    /// predicate, and an explicit step must be numeric. Literal nonpositive steps
-    /// are diagnosed except for direct implied ranges, which validate at runtime.
+    /// predicate, and an explicit step must be a whole-number integer carrier
+    /// (`is_integer_step_carrier`, which excludes decimal widths such as `d64`).
+    /// Literal nonpositive steps are diagnosed except for direct implied ranges,
+    /// which validate at runtime.
     /// Integer endpoints first use the range join; other pairs, including two integer
     /// constants that both fold into `i128`, require exact type equality. Stored steps
     /// additionally pass `stored_intervallum_step`; direct-consumer steps do not enter
@@ -228,7 +230,7 @@ impl TypeChecker<'_> {
             let resolved_step = self.resolve_inferred_type(step_ty);
             if resolved_step != self.error_type
                 && !self.is_infer(resolved_step)
-                && !self.is_integer(resolved_step)
+                && !self.is_integer_step_carrier(resolved_step)
                 && !self.is_integer_param_type(resolved_step)
             {
                 self.invalid_operand_types(

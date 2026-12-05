@@ -43,6 +43,44 @@ fn fractional_steps_are_rejected_in_loops_and_reductions() {
 }
 
 #[test]
+fn decimal_width_steps_are_rejected_in_loops_and_reductions() {
+    use radix_diagnostics::DiagnosticId::SemanticRangeStepMustBeNumeric011;
+    for head in [
+        "itera ante 3",
+        "itera usque 3",
+        "itera ab 0 ‥ 3",
+        "itera ab 0 ‥ ∞",
+    ] {
+        let source =
+            format!("incipit {{ sit d64 stride ← 0.5\n {head} per stride sit i {{ nota i }} }}");
+        assert_rejects_with_id_la(&source, SemanticRangeStepMustBeNumeric011);
+    }
+    assert_rejects_with_id_la(
+        "incipit { sit d64 stride ← 0.5\n nota reducta via summa ante 3 per stride }",
+        SemanticRangeStepMustBeNumeric011,
+    );
+    assert_rejects_with_id_la(
+        "incipit { sit d64 stride ← 0.5\n nota reducta via summa ante 3 per stride sit i { redde i } }",
+        SemanticRangeStepMustBeNumeric011,
+    );
+}
+
+#[test]
+fn integer_generic_steps_remain_valid_for_bounded_and_unbounded_loops() {
+    for head in [
+        "itera ante 3",
+        "itera usque 3",
+        "itera ab 0 ‥ 3",
+        "itera ab 0 ‥ ∞",
+    ] {
+        let source = format!(
+            "functio somma<signatus I>(I stride) → numerus {{\n    varia numerus total ← 0\n    {head} per stride sit i {{ total ← total + i }}\n    redde total\n}}\nincipit {{ nota somma<i32>(2) }}"
+        );
+        assert_accepts_la(&source);
+    }
+}
+
+#[test]
 fn integer_steps_remain_valid_for_bounded_and_unbounded_loops() {
     for head in [
         "itera ante 3",
@@ -68,6 +106,18 @@ fn unbounded_loop_rejects_fractional_steps() {
 fn fractional_step_reject_corpus_reaches_semantic_analysis() {
     let case =
         include_str!("../../../../../corpus/reference/reject/fractional-range-step/main.fab");
+    let (_, source) = case
+        .split_once("+++ faber\n")
+        .expect("Faber source section");
+    assert_rejects_with_id_la(
+        source,
+        radix_diagnostics::DiagnosticId::SemanticRangeStepMustBeNumeric011,
+    );
+}
+
+#[test]
+fn decimal_step_reject_corpus_reaches_semantic_analysis() {
+    let case = include_str!("../../../../../corpus/reference/reject/decimal-range-step/main.fab");
     let (_, source) = case
         .split_once("+++ faber\n")
         .expect("Faber source section");

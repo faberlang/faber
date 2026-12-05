@@ -354,6 +354,22 @@ impl TypeChecker<'_> {
         ) || self.is_integer_param_type(payload)
     }
 
+    /// Recognize carriers admitted as a range step: whole-number integer carriers.
+    ///
+    /// Like `is_integer`, but excludes decimal-width sized numerics (`d64` and every
+    /// other `is_decimal` width), whose `Int` storage carries a scale and can hold a
+    /// fraction; a range stride is a whole number. Policy words, ranged integers, and
+    /// active `signed I` / `unsigned U` parameters remain admitted. Raw bits stay out.
+    pub(super) fn is_integer_step_carrier(&self, ty: TypeId) -> bool {
+        let (_, payload) = self
+            .types
+            .peel_access_marker(self.resolve_inferred_type(ty));
+        !matches!(
+            self.types.get(payload),
+            Type::SizedNumeric(Primitive::Int, width) if width.is_decimal()
+        ) && self.is_integer(payload)
+    }
+
     /// Numeric family of an active rigid generic parameter named `symbol`, if it has one.
     pub(super) fn numeric_param_family(
         &self,
