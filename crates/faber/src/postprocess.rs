@@ -367,6 +367,57 @@ pub(crate) fn print_explain_footer(diagnostics: &[radix::module::diagnostics::Di
     }
 }
 
+/// Failure before or during emission of a MIR document.
+#[cfg(feature = "run")]
+#[derive(Debug)]
+pub enum MirDocumentEmitError {
+    /// Source preparation, lowering, validation, or encoding failed.
+    Source(Vec<String>),
+    /// The document could not be written to its sink.
+    Output(io::Error),
+}
+
+/// Lower a source document and write its canonical MIR section to the selected sink.
+///
+/// # Errors
+/// Returns source diagnostics or an output I/O error; source errors write nothing.
+#[cfg(feature = "run")]
+pub fn emit_mir_document(
+    name: &str,
+    source: &str,
+    config: radix::module::Config,
+    path: Option<&Path>,
+    stdout: &mut impl io::Write,
+) -> Result<(), MirDocumentEmitError> {
+    let text = radix::services::mir_output_for_source_with_config(name, source, config)
+        .map_err(MirDocumentEmitError::Source)?;
+    write_document_artifact(path, stdout, &text).map_err(MirDocumentEmitError::Output)
+}
+
+/// Write an already-rendered document to a file or to the supplied stdout sink.
+///
+/// # Errors
+/// Returns an I/O error if a directory or output cannot be written.
+#[cfg(feature = "run")]
+fn write_document_artifact(
+    path: Option<&Path>,
+    stdout: &mut impl io::Write,
+    text: &str,
+) -> io::Result<()> {
+    match path {
+        Some(path) => {
+            if let Some(parent) = path
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+            {
+                fs::create_dir_all(parent)?;
+            }
+            fs::write(path, text)
+        }
+        None => stdout.write_all(text.as_bytes()),
+    }
+}
+
 /// Write a text artifact, creating parent directories as needed. Terminates
 /// the process (`exit_cant_create`) when a directory cannot be created or the
 /// file cannot be written, except that broken pipes are ignored. Writes the supplied UTF-8

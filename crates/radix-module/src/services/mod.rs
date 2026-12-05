@@ -19,7 +19,7 @@
 //! configured external checker. They return those outcomes without printing or
 //! exiting. Individual owners document effects, recovery, and optional values.
 //!
-//! MIR dumps and reflection serialization are exposed only with `mir-core`; a compiled reflection
+//! MIR documents and reflection serialization are exposed only with `mir-core`; a compiled reflection
 //! service still needs a supported GPU output variant with attached metadata. Neither a service's
 //! presence nor a target's discovery row establishes an executable product route.
 
@@ -50,7 +50,7 @@ pub use inspect::{
     hir_inspection_for_source, hir_inspection_for_source_with_config, hir_inspection_json, lex_inspection_for_source,
     lex_inspection_for_source_with_config, parse_inspection_for_source, parse_inspection_for_source_with_config,
 };
-/// Analyzed, validated MIR dumps from `inspect`; no execution is requested.
+/// Analyzed, validated MIR documents from `inspect`; no execution is requested.
 #[cfg(feature = "mir-core")]
 pub use inspect::{mir_output_for_source, mir_output_for_source_with_config};
 /// Unified two-tier migration runner (`TextEdit` + HIR normalizers) from `migrate`.

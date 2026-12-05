@@ -473,7 +473,7 @@ pub fn hir_inspection_json(
     out
 }
 
-/// Analyze raw source, lower to validated MIR, and return its human-readable dump.
+/// Analyze raw source, lower to validated MIR, and return its canonical S-expression section.
 ///
 /// Uses the default driver config with the development locale root. Existing
 /// file names enable import discovery; no program is executed and no persisted
@@ -482,7 +482,7 @@ pub fn hir_inspection_json(
 /// # Errors
 ///
 /// Returns source-load, import-preparation, analysis, MIR-lowering, or validation
-/// failures as human-readable lines, with no partial dump.
+/// failures as human-readable lines, with no partial document.
 #[cfg(feature = "mir-core")]
 pub fn mir_output_for_source(name: &str, raw_source: &str) -> Result<String, Vec<String>> {
     mir_output_for_source_with_config(name, raw_source, crate::driver::Config::default().with_dev_locale_root())
@@ -493,15 +493,15 @@ pub fn mir_output_for_source(name: &str, raw_source: &str) -> Result<String, Vec
 /// frontmatter `locale` participates in the driver's reader policy).
 ///
 /// The prepared session and import contract travel together into analysis.
-/// Success returns a text dump of validated MIR, not FMIR bytes or executable
+/// Success returns an IR-only section containing validated MIR, not FMIR bytes or executable
 /// output. Lowering options use defaults except that helper inference follows
 /// the prepared session's eligible device mode. Analysis warnings are not included
-/// in a successful dump. Locale/import preparation may read files.
+/// in a successful document. Locale/import preparation may read files.
 ///
 /// # Errors
 ///
 /// Returns load/preparation/analysis failures and unsupported or invalid MIR as
-/// formatted error lines. No partial dump is returned and no program is run.
+/// formatted error lines. No partial document is returned and no program is run.
 #[cfg(feature = "mir-core")]
 pub fn mir_output_for_source_with_config(
     name: &str,
@@ -534,7 +534,9 @@ pub fn mir_output_for_source_with_config(
         ..crate::mir::MirLoweringOptions::default()
     };
     match crate::mir::lower_analyzed_unit(analysis.application_view(), options) {
-        Ok(lowered) => Ok(crate::mir::dump_program(lowered.validated.program())),
+        Ok(lowered) => radix_mir::sexp::serde_codec::encode_document(lowered.validated.program())
+            .map(|document| format!("+++ sexp mir\n{document}\n"))
+            .map_err(|error| vec![format!("error: {error}")]),
         Err(errors) => Err(format_mir_errors(&source_file, errors)),
     }
 }

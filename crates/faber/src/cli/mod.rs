@@ -688,7 +688,7 @@ pub enum DebugCommand {
     Parse(InputArgs),
     /// Lower AST to HIR and output as JSON
     Hir(HirInputArgs),
-    /// Lower checked HIR to MIR and output a deterministic text dump
+    /// Lower checked HIR to a canonical MIR S-expression section
     Mir(MirInputArgs),
     /// Validate and output normalized CLI IR as JSON
     #[command(name = "cli-ir")]
@@ -1191,7 +1191,7 @@ pub struct CorpusEmitArgs {
     #[arg(value_name = "ID")]
     pub id: String,
 
-    /// Target language to emit (`rust`, `go`, `ts`, `c`, `swift`, `python`, `sexp`, `mir`, ...)
+    /// Target language to emit (`rust`, `go`, `ts`, `c`, `swift`, `python`, `sexp`, ...)
     #[arg(short = 't', long = "target", value_enum, value_name = "TARGET")]
     pub target: FaberCliTarget,
 
@@ -1276,7 +1276,7 @@ pub struct HirInputArgs {
     pub input: Vec<String>,
 }
 
-/// Source inspection inputs and library lookup override for MIR dumps.
+/// Source inspection inputs and library lookup override for MIR documents.
 #[derive(clap::Args, Debug)]
 pub struct MirInputArgs {
     #[command(flatten)]

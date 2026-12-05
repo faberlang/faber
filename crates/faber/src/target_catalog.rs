@@ -115,6 +115,10 @@ pub enum FaberCliTarget {
     #[value(name = "scena", hide = true)]
     MirScena,
 
+    /// Canonical MIR S-expression document (emit only).
+    #[value(name = "mir")]
+    MirDocument,
+
     /// Canonical KIR program S-expression document for the selected
     /// `--kir-target` profile. Emit-only: `build` and `check` refuse the
     /// spelling, and `faber targets` does not report it as a product target.
@@ -185,7 +189,7 @@ impl FaberCliTarget {
             // neutral device-inspection identity admits source analysis and
             // device lowering. Emit dispatch selects the route first and
             // build/check refuse the spelling.
-            FaberCliTarget::Kir => Target::MirStepper,
+            FaberCliTarget::Kir | FaberCliTarget::MirDocument => Target::MirStepper,
         }
     }
 }
@@ -202,7 +206,7 @@ pub struct FaberTargetRowSpec {
 
 /// Derive report rows from the emit grammar, preserving variant order.
 ///
-/// Hidden execution spellings and the emit-only `kir` document spelling have
+/// Hidden execution spellings and the emit-only MIR and KIR document spellings have
 /// no emit row. `wasm` and `wasm-text` deliberately share a target and feature;
 /// other clap aliases do not receive separate rows.
 ///
@@ -224,10 +228,11 @@ pub fn faber_target_row_specs() -> Result<Vec<FaberTargetRowSpec>, String> {
                 | FaberCliTarget::ClifJit
                 | FaberCliTarget::Interpreter
                 | FaberCliTarget::Kir
+                | FaberCliTarget::MirDocument
         ) {
             // Execution engines are not additional emit products. A plain run can try JIT and
             // fall back to interpretation before execution; neither deserves a separate emit row.
-            // `kir` is a document sink over the host identity, not a product target of its own.
+            // MIR and KIR are document sinks, not product target rows.
             continue;
         }
         let target = variant.to_radix();

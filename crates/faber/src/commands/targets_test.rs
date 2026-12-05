@@ -37,7 +37,7 @@ fn row_spec<'a>(specs: &'a [FaberTargetRowSpec], name: &str) -> &'a FaberTargetR
 
 /// The CLI-selectable target universe: every `FaberCliTarget` variant except
 /// the deliberately hidden `scena`, `clif-jit` and `runner` spellings and the
-/// emit-only `kir` document spelling.
+/// emit-only MIR and KIR document spellings.
 fn selectable_cli_targets() -> Vec<Target> {
     FaberCliTarget::value_variants()
         .iter()
@@ -48,6 +48,7 @@ fn selectable_cli_targets() -> Vec<Target> {
                     | FaberCliTarget::ClifJit
                     | FaberCliTarget::Interpreter
                     | FaberCliTarget::Kir
+                    | FaberCliTarget::MirDocument
             )
         })
         .map(|variant| variant.to_radix())
@@ -67,6 +68,7 @@ fn selectable_cli_names() -> BTreeSet<String> {
                     | FaberCliTarget::ClifJit
                     | FaberCliTarget::Interpreter
                     | FaberCliTarget::Kir
+                    | FaberCliTarget::MirDocument
             )
         })
         .map(|variant| {

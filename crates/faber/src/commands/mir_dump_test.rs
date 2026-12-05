@@ -29,7 +29,7 @@ fn mir_reads_plain_english_source_without_frontmatter() {
     let (ok, stdout, stderr) = run_mir(&[path]);
     assert!(ok, "plain en source must parse:\n{stderr}");
     assert!(
-        stdout.contains("function f0"),
+        stdout.starts_with("+++ sexp mir\n(mir"),
         "MIR text on stdout:\n{stdout}"
     );
 }
@@ -48,7 +48,7 @@ fn mir_keeps_a_files_own_frontmatter_locale() {
     let (ok, stdout, stderr) = run_mir(&[path]);
     assert!(ok, "a la file with frontmatter must parse:\n{stderr}");
     assert!(
-        stdout.contains("function f0"),
+        stdout.starts_with("+++ sexp mir\n(mir"),
         "MIR text on stdout:\n{stdout}"
     );
 }
@@ -95,4 +95,67 @@ fn source_policy_mir_config_preserves_default_and_explicit_home() {
         default.library_home,
         super::single_file_locale_config(&[]).library_home
     );
+}
+
+#[test]
+#[ignore = "toolchain test: spawns cargo and faber; run with scripta/toolchain-tests"]
+fn mir_emit_stdout_and_file_round_trip() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source.fab");
+    let file = root.path().join("output.fab");
+    std::fs::write(&source, "fn f() → int { return 3 }\n").unwrap();
+    let binary = super::format_test::faber_binary().canonicalize().unwrap();
+    let stdout = Command::new(&binary)
+        .args(["emit", "--target", "mir"])
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert!(
+        stdout.status.success(),
+        "{}",
+        String::from_utf8_lossy(&stdout.stderr)
+    );
+    let written = Command::new(&binary)
+        .args(["emit", "--target", "mir", "-o"])
+        .arg(&file)
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert!(
+        written.status.success(),
+        "{}",
+        String::from_utf8_lossy(&written.stderr)
+    );
+    assert!(written.stdout.is_empty());
+    let text = String::from_utf8(stdout.stdout).unwrap();
+    assert_eq!(text, std::fs::read_to_string(file).unwrap());
+    let debug = Command::new(binary)
+        .args(["debug", "mir"])
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert!(debug.status.success());
+    assert_eq!(text.as_bytes(), debug.stdout);
+    let sections = radix::module::driver::split_frontmatter(&text).unwrap();
+    assert!(sections.is_ir_only());
+    let document = sections.mir_section().unwrap().content;
+    let program = radix_mir::sexp::serde_codec::decode_document(document).unwrap();
+    assert_eq!(
+        radix_mir::sexp::serde_codec::encode_document(&program)
+            .unwrap()
+            .trim(),
+        document.trim()
+    );
+}
+
+#[test]
+#[ignore = "toolchain test: spawns cargo and faber; run with scripta/toolchain-tests"]
+fn corpus_emit_refuses_mir_document_target() {
+    let binary = super::format_test::faber_binary().canonicalize().unwrap();
+    let output = Command::new(binary)
+        .args(["corpus", "emit", "verbum-01", "--target", "mir"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("use `faber emit --target mir`"));
 }

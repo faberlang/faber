@@ -505,11 +505,16 @@ fn cmd_device_kernels(args: &crate::cli::DeviceKernelsArgs) {
     }
 }
 
-/// Refuse the emit-only KIR document spelling where an artifact target is required.
+/// Refuse emit-only document spellings where an artifact target is required.
 ///
-/// `kir` names a document sink rather than a build or check product, so those
-/// commands refuse it by name instead of lowering it as the Cranelift identity.
+/// MIR and KIR documents are not build or check products.
 fn reject_emit_only_target(target: Option<crate::cli::FaberCliTarget>) {
+    if target == Some(crate::cli::FaberCliTarget::MirDocument) {
+        eprintln!(
+            "error: `mir` emits a MIR document through `faber emit`; it has no build or check artifact"
+        );
+        exit_status::exit_usage();
+    }
     if target.is_some_and(crate::cli::FaberCliTarget::is_kir) {
         eprintln!(
             "error: `kir` emits a KIR document through `faber emit`; it has no build or check artifact"
@@ -653,6 +658,94 @@ fn dispatch(command: Command) {
                 && !args.routing.no_package
                 && is_fhir_package_input(&args.input, args.routing.package);
             let diagnostic_policy = args.diagnostics.diagnostic_policy();
+            if args.target == crate::cli::FaberCliTarget::MirDocument {
+                if args.kir_target.is_some()
+                    || args.format
+                    || args.linter
+                    || args.reflection
+                    || args.threads.is_some()
+                    || args.routing.package
+                    || args.routing.no_package
+                    || args.diagnostics.diagnostics_locale.is_some()
+                    || args.input.len() != 1
+                {
+                    eprintln!(
+                        "error: `emit --target mir` accepts one source file or stdin and no package-routing, diagnostics-locale, KIR profile, postprocessing, reflection or threads options"
+                    );
+                    exit_status::exit_usage();
+                }
+                #[cfg(feature = "run")]
+                {
+                    configure_embedded_library_fallback_if_needed(true);
+                    let (name, source) = read_source(&args.input);
+                    let path = args
+                        .input
+                        .first()
+                        .filter(|s| s.as_str() != "-")
+                        .map(std::path::Path::new);
+                    let kernel = package::KernelPolicy {
+                        device_mode: args.kernel.device_mode.to_compiler(),
+                        safe: args.kernel.safe,
+                        deterministic: args.kernel.deterministic,
+                        providers: args.kernel.providers.map(crate::cli::Providers::choice),
+                    };
+                    let effective_policy = match path {
+                        Some(path) => package::resolve_diagnostic_policy(&diagnostic_policy, path)
+                            .unwrap_or_else(|diagnostic| {
+                                eprintln!(
+                                    "{}",
+                                    radix::module::diagnostics::render_plain(&diagnostic)
+                                );
+                                exit_status::exit_for_diagnostic(&diagnostic);
+                            }),
+                        None => diagnostic_policy.clone(),
+                    };
+                    let mut config =
+                        mir_dump_config(&args.input, args.library.library_home.as_deref())
+                            .with_diagnostic_policy(effective_policy);
+                    if let Some(locale) = args.source.locale.as_deref() {
+                        match package::locale_pack_for_emit_with_diagnostic(
+                            &args.input,
+                            Some(locale),
+                        ) {
+                            Ok(Some(pack)) => config = config.with_resolved_locale_pack(pack),
+                            Ok(None) => {}
+                            Err(diagnostic) => {
+                                eprintln!(
+                                    "{}",
+                                    radix::module::diagnostics::render_plain(&diagnostic)
+                                );
+                                exit_status::exit_for_diagnostic(&diagnostic);
+                            }
+                        }
+                    }
+                    let config = kernel.apply(config, path);
+                    match faber_cli::postprocess::emit_mir_document(
+                        &name,
+                        &source,
+                        config,
+                        args.output.as_deref(),
+                        &mut std::io::stdout().lock(),
+                    ) {
+                        Ok(()) => {}
+                        Err(faber_cli::postprocess::MirDocumentEmitError::Output(error)) => {
+                            if error.kind() != std::io::ErrorKind::BrokenPipe {
+                                eprintln!("error: failed to write MIR document: {error}");
+                                exit_status::exit_cant_create();
+                            }
+                        }
+                        Err(faber_cli::postprocess::MirDocumentEmitError::Source(messages)) => {
+                            for message in messages {
+                                eprintln!("{message}");
+                            }
+                            exit_status::exit_data_error();
+                        }
+                    }
+                }
+                #[cfg(not(feature = "run"))]
+                exit_runner_feature_unavailable("emit --target mir");
+                return;
+            }
             if args.target.is_kir() {
                 let Some(profile) = args.kir_target else {
                     eprintln!("error: `emit --target kir` requires `--kir-target <PROFILE>`");
@@ -1570,10 +1663,11 @@ fn cmd_inspect_hir_load_fhir(path: &std::path::Path) {
     exit_status::exit_unavailable();
 }
 
-/// Analyze source and print a MIR dump without executing it or writing a portable image.
+/// Analyze source and print a canonical MIR section without executing it.
 /// Preparation/lowering errors are printed as service messages and exit with `DATA_ERROR`.
 #[cfg(feature = "run")]
 fn cmd_inspect_mir(input: &[String], library_home: Option<&std::path::Path>) {
+    configure_embedded_library_fallback_if_needed(true);
     let (name, source) = read_source(input);
     match radix::services::mir_output_for_source_with_config(
         &name,
@@ -1752,6 +1846,12 @@ pub(super) fn emit_corpus_target(
     locale: Option<String>,
 ) {
     reject_in_memory_engine(Some(target));
+    if target == crate::cli::FaberCliTarget::MirDocument {
+        eprintln!(
+            "error: `faber corpus emit` does not emit MIR documents; use `faber emit --target mir` with a source file"
+        );
+        exit_status::exit_usage();
+    }
     let radix_target = target.to_radix();
     if !package::target_gate::target_compiled_in(radix_target) {
         package::target_gate::exit_target_not_in_this_build(radix_target);

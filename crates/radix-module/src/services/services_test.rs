@@ -1658,15 +1658,84 @@ fn emit_faber_file_preserves_namespace_qualified_type_references() {
 fn mir_output_for_source_returns_deterministic_text() {
     let output = mir_output_for_source("main.fab", &la("functio saluta() {}")).expect("MIR output");
 
+    let split = crate::driver::split_frontmatter(&output).expect("split MIR document");
+    assert!(split.is_ir_only());
+    let document = split.mir_section().expect("MIR section").content;
+    let program = radix_mir::sexp::serde_codec::decode_document(document).expect("decode MIR");
+    assert_eq!(program.functions.len(), 1);
     assert_eq!(
-        output,
-        "\
-function f0 -> ty#5 {
-  bb0:
-    return
-}
-"
+        crate::mir::dump_program(&program),
+        "function f0 -> ty#5 {\n  bb0:\n    return\n}\n"
     );
+    assert_eq!(
+        radix_mir::sexp::serde_codec::encode_document(&program)
+            .unwrap()
+            .trim(),
+        document.trim()
+    );
+    assert_eq!(output, mir_output_for_source("main.fab", &la("functio saluta() {}")).unwrap());
+}
+
+#[test]
+fn mir_document_target_catalog_keeps_racket_separate() {
+    use faber_cli::target_catalog::{FaberCliTarget, faber_target_row_specs};
+    assert_ne!(FaberCliTarget::MirDocument.to_radix(), FaberCliTarget::MirSexp.to_radix());
+    let rows = faber_target_row_specs().expect("target catalog");
+    assert!(
+        rows.iter()
+            .any(|row| row.name == "sexp" && row.target == FaberCliTarget::MirSexp.to_radix())
+    );
+    assert!(!rows.iter().any(|row| row.name == "mir"));
+}
+
+#[test]
+fn mir_document_emission_sinks_round_trip() {
+    let source = la("functio saluta() {}");
+    let config =
+        || faber_cli::package::default_config_with_locale(faber_cli::package::product_locale_base().target).unwrap();
+    let mut stdout = Vec::new();
+    faber_cli::postprocess::emit_mir_document("main.fab", &source, config(), None, &mut stdout).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("nested/output.fab");
+    let mut unused_stdout = Vec::new();
+    faber_cli::postprocess::emit_mir_document("main.fab", &source, config(), Some(&path), &mut unused_stdout).unwrap();
+    assert!(unused_stdout.is_empty());
+    let file = std::fs::read(path).unwrap();
+    assert_eq!(stdout, file);
+    for bytes in [&stdout, &file] {
+        let captured = std::str::from_utf8(bytes).unwrap();
+        let split = crate::driver::split_frontmatter(captured).unwrap();
+        assert!(split.is_ir_only());
+        let document = split.mir_section().unwrap().content;
+        let program = radix_mir::sexp::serde_codec::decode_document(document).unwrap();
+        assert_eq!(program.functions.len(), 1);
+        assert_eq!(
+            radix_mir::sexp::serde_codec::encode_document(&program)
+                .unwrap()
+                .trim(),
+            document.trim()
+        );
+    }
+    let bad_output = directory.path().join("bad.fab");
+    let mut error_stdout = Vec::new();
+    let result = faber_cli::postprocess::emit_mir_document(
+        "bad.fab",
+        "si verum tacet",
+        config(),
+        Some(&bad_output),
+        &mut error_stdout,
+    );
+    assert!(matches!(result, Err(faber_cli::postprocess::MirDocumentEmitError::Source(_))));
+    assert!(!bad_output.exists());
+    assert!(error_stdout.is_empty());
+    let result = faber_cli::postprocess::emit_mir_document(
+        "main.fab",
+        &source,
+        config(),
+        Some(directory.path()),
+        &mut Vec::new(),
+    );
+    assert!(matches!(result, Err(faber_cli::postprocess::MirDocumentEmitError::Output(_))));
 }
 
 #[test]
@@ -1702,8 +1771,12 @@ fn mir_output_for_control_flow_source_returns_deterministic_text() {
     )
     .expect("MIR output");
 
+    let split = crate::driver::split_frontmatter(&output).expect("split MIR document");
+    let document = split.mir_section().expect("MIR section").content;
+    let program = radix_mir::sexp::serde_codec::decode_document(document).expect("decode control flow");
+    assert_eq!(program.functions.len(), 1);
     assert_eq!(
-        output,
+        crate::mir::dump_program(&program),
         "\
 function f0 -> ty#1 {
   params:
@@ -1723,6 +1796,12 @@ function f0 -> ty#1 {
     return %1
 }
 "
+    );
+    assert_eq!(
+        radix_mir::sexp::serde_codec::encode_document(&program)
+            .unwrap()
+            .trim(),
+        document.trim()
     );
 }
 
