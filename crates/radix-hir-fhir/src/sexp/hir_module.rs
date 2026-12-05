@@ -1,8 +1,94 @@
 //! Complete module envelope shared by root and provider modules.
 use super::hir_decl;
 use super::*;
+use crate::{
+    FunctionProvenanceTableWire, KernelRequirementsWire, ShapeObligationTableWire,
+    TensorEdgePolicyTableWire,
+};
 use radix_hir::{HirId, HirItem, HirItemKind, HirModule};
-use radix_types::TypeTable;
+use radix_types::{ResolvedGenericCall, TypeTable};
+
+/// Block-level range bindings have no HIR node, so analysis reserves this ID for their
+/// diagnostic-only kernel reports.
+const BLOCK_RANGE_SENTINEL: HirId = HirId(u32::MAX - 2);
+
+/// Semantic side tables decoded beside one module, for reference validation.
+///
+/// The module envelope does not carry these tables. A caller decodes them from the same
+/// snapshot and hands them over so the module decoder collects the `HirId`s they name
+/// itself, instead of trusting a caller-built identity list to be complete. Root modules
+/// supply every family; a carried provider supplies only the three tables it persists
+/// (`resolved_generic_calls`, `tensor_edge_policies`, `shape_obligations`), matching
+/// `crate::ProviderUnitWire`.
+#[derive(Default, Clone, Copy)]
+pub struct ModuleSideTables<'a> {
+    /// Checked generic binding rows; each row may name its call expression.
+    pub resolved_generic_calls: &'a [ResolvedGenericCall],
+    /// Edge-policy dispatch, shifted-view provenance, ordering and word-route rows.
+    pub tensor_edge_policies: Option<&'a TensorEdgePolicyTableWire>,
+    /// Call, store, and proven-index identities for runtime shape obligations.
+    pub shape_obligations: Option<&'a ShapeObligationTableWire>,
+    /// Borrow last-use sites per analyzed body.
+    pub capability_provenance: Option<&'a FunctionProvenanceTableWire>,
+    /// Per-kernel intermediate identities carried through device lowering.
+    pub kernel_requirements: Option<&'a KernelRequirementsWire>,
+    /// Discard binding initializer expressions.
+    pub discard_binding_exprs: &'a [HirId],
+}
+
+impl ModuleSideTables<'_> {
+    /// Every module-local `HirId` the supplied tables name, in table order.
+    ///
+    /// Nested payloads are followed: a shifted-view context contributes its own offset
+    /// expression beside its key, provenance rows contribute one site per last use, and
+    /// shape rows contribute both call keys and initializer keys. The reserved
+    /// block-range sentinel is skipped, because analysis records it for ranges without a
+    /// node; every other ID must name a node of the completed module.
+    pub fn hir_ids(&self) -> Vec<HirId> {
+        let mut ids = Vec::new();
+        ids.extend(self.discard_binding_exprs.iter().copied());
+        ids.extend(self.resolved_generic_calls.iter().filter_map(|c| c.call_id));
+        if let Some(provenance) = self.capability_provenance {
+            for row in &provenance.functions {
+                ids.extend(row.last_uses.iter().map(|u| u.site));
+            }
+        }
+        if let Some(shape) = self.shape_obligations {
+            ids.extend(shape.calls.iter().map(|r| r.call));
+            ids.extend(shape.call_size_bindings.iter().map(|r| r.call));
+            ids.extend(shape.stores.iter().map(|r| r.initializer));
+            ids.extend(shape.proven_indexes.iter().copied());
+        }
+        if let Some(edge) = self.tensor_edge_policies {
+            ids.extend(edge.calls.iter().map(|r| r.call));
+            ids.extend(edge.shifted_expressions.iter().copied());
+            for (expression, context) in &edge.shifted_view_expressions {
+                ids.push(*expression);
+                ids.push(context.shift_expression);
+            }
+            for (_, context) in &edge.shifted_view_bindings {
+                ids.push(context.shift_expression);
+            }
+            for (call, context) in &edge.limes_contexts {
+                ids.push(*call);
+                ids.push(context.shift_expression);
+            }
+            ids.extend(edge.ordo_order.iter().map(|r| r.lhs));
+            ids.extend(edge.word_routes.iter().map(|r| r.site));
+        }
+        if let Some(kernels) = self.kernel_requirements {
+            for row in &kernels.kernels {
+                ids.extend(
+                    row.carried_intermediates
+                        .iter()
+                        .copied()
+                        .filter(|id| *id != BLOCK_RANGE_SENTINEL),
+                );
+            }
+        }
+        ids
+    }
+}
 
 fn item(v: &HirItem, i: &Interner) -> Result<Sexp, HirArtifactError> {
     let kind = match &v.kind {
@@ -74,20 +160,21 @@ pub fn encode_hir_module(v: &HirModule, i: &Interner) -> Result<Sexp, HirArtifac
         ],
     ))
 }
-/// Decode a module against the destination type table.
+/// Decode a module against the destination type table and its side tables.
 ///
-/// `references` must contain every module-local HirId referenced by the
-/// surrounding side tables; those tables are not inspected by this codec.
-/// Validation happens after the complete module has been reconstructed.
+/// `tables` are the semantic side tables decoded from the same snapshot. Their node
+/// references are collected here and checked against the completed module, so a table
+/// entry naming a node the decoded module does not contain is refused, including a
+/// reference nested inside a shifted-view context.
 ///
 /// # Errors
-/// Rejects malformed declarations, entry nodes, out-of-table types, and
-/// supplied references that do not name a module node.
+/// Rejects malformed declarations, entry nodes, out-of-table types, and side-table
+/// references that do not name a module node.
 pub fn decode_hir_module(
     v: &Sexp,
     i: &mut Interner,
     t: &TypeTable,
-    references: impl IntoIterator<Item = HirId>,
+    tables: &ModuleSideTables<'_>,
 ) -> Result<HirModule, HirArtifactError> {
     let a = children(v, "module", 5)?;
     let (tag, items) = index_tag(&a[0])?;
@@ -125,7 +212,7 @@ pub fn decode_hir_module(
         entry_args_name,
         entry_is_async,
     };
-    validate_hir_references(&module, references)?;
+    validate_hir_references(&module, tables.hir_ids())?;
     Ok(module)
 }
 

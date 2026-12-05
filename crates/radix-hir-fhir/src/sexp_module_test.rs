@@ -222,7 +222,13 @@ fn sexp_module_fixture() -> (HirModule, Interner) {
 fn sexp_module_roundtrip_and_references() {
     let (mut module, mut source) = sexp_module_fixture();
     let wire = encode_hir_module(&module, &source).unwrap();
-    let same_symbols = decode_hir_module(&wire, &mut source, &TypeTable::new(), []).unwrap();
+    let same_symbols = decode_hir_module(
+        &wire,
+        &mut source,
+        &TypeTable::new(),
+        &ModuleSideTables::default(),
+    )
+    .unwrap();
     for ann in &mut module.entry_annotations {
         ann.raw_args.clear();
     }
@@ -261,14 +267,17 @@ fn sexp_module_roundtrip_and_references() {
         &wire,
         &mut destination,
         &TypeTable::new(),
-        [
-            HirId(1),
-            HirId(81),
-            HirId(84),
-            HirId(90),
-            HirId(91),
-            HirId(80),
-        ],
+        &ModuleSideTables {
+            discard_binding_exprs: &[
+                HirId(1),
+                HirId(81),
+                HirId(84),
+                HirId(90),
+                HirId(91),
+                HirId(80),
+            ],
+            ..ModuleSideTables::default()
+        },
     )
     .unwrap();
     assert_eq!(encode_hir_module(&decoded, &destination).unwrap(), wire);
@@ -276,7 +285,15 @@ fn sexp_module_roundtrip_and_references() {
     assert!(decoded.items[0].annotations[0].raw_args.is_empty());
     assert!(decoded.entry_is_async);
     assert!(matches!(
-        decode_hir_module(&wire, &mut destination, &TypeTable::new(), [HirId(89)]),
+        decode_hir_module(
+            &wire,
+            &mut destination,
+            &TypeTable::new(),
+            &ModuleSideTables {
+                discard_binding_exprs: &[HirId(89)],
+                ..ModuleSideTables::default()
+            }
+        ),
         Err(HirArtifactError::DanglingIndex {
             kind: "HirId",
             index: 89,
@@ -310,7 +327,9 @@ fn sexp_module_rejects_malformed_nested_nodes() {
         panic!()
     };
     field[3] = Sexp::Uint(u64::MAX);
-    assert!(decode_hir_module(&corrupt, &mut symbols, &types, []).is_err());
+    assert!(
+        decode_hir_module(&corrupt, &mut symbols, &types, &ModuleSideTables::default()).is_err()
+    );
     // Removing a declaration also removes the retained authored initializer's
     // nested ID; references must be checked after reconstructing the module.
     let mut missing = wire.clone();
@@ -322,7 +341,15 @@ fn sexp_module_rejects_malformed_nested_nodes() {
     };
     items.remove(7);
     assert!(matches!(
-        decode_hir_module(&missing, &mut symbols, &types, [HirId(84)]),
+        decode_hir_module(
+            &missing,
+            &mut symbols,
+            &types,
+            &ModuleSideTables {
+                discard_binding_exprs: &[HirId(84)],
+                ..ModuleSideTables::default()
+            }
+        ),
         Err(HirArtifactError::DanglingIndex {
             kind: "HirId",
             index: 84,
@@ -334,7 +361,9 @@ fn sexp_module_rejects_malformed_nested_nodes() {
         panic!()
     };
     root[5] = Sexp::Uint(1);
-    assert!(decode_hir_module(&corrupt, &mut symbols, &types, []).is_err());
+    assert!(
+        decode_hir_module(&corrupt, &mut symbols, &types, &ModuleSideTables::default()).is_err()
+    );
 }
 
 #[test]
@@ -349,11 +378,25 @@ fn sexp_module_empty_entry_roundtrip() {
     };
     let wire = encode_hir_module(&module, &i).unwrap();
     assert_eq!(
-        decode_hir_module(&wire, &mut i, &TypeTable::new(), []).unwrap(),
+        decode_hir_module(
+            &wire,
+            &mut i,
+            &TypeTable::new(),
+            &ModuleSideTables::default()
+        )
+        .unwrap(),
         module
     );
     assert!(matches!(
-        decode_hir_module(&wire, &mut i, &TypeTable::new(), [HirId(0)]),
+        decode_hir_module(
+            &wire,
+            &mut i,
+            &TypeTable::new(),
+            &ModuleSideTables {
+                discard_binding_exprs: &[HirId(0)],
+                ..ModuleSideTables::default()
+            }
+        ),
         Err(HirArtifactError::DanglingIndex {
             kind: "HirId",
             index: 0,
@@ -376,9 +419,26 @@ fn sexp_module_aggregate_nested_references() {
     module.entry.as_mut().unwrap().expr = Some(Box::new(tuple));
     let wire = encode_hir_module(&module, &symbols).unwrap();
     let types = TypeTable::new();
-    decode_hir_module(&wire, &mut symbols, &types, [HirId(203)]).unwrap();
+    decode_hir_module(
+        &wire,
+        &mut symbols,
+        &types,
+        &ModuleSideTables {
+            discard_binding_exprs: &[HirId(203)],
+            ..ModuleSideTables::default()
+        },
+    )
+    .unwrap();
     assert!(matches!(
-        decode_hir_module(&wire, &mut symbols, &types, [HirId(204)]),
+        decode_hir_module(
+            &wire,
+            &mut symbols,
+            &types,
+            &ModuleSideTables {
+                discard_binding_exprs: &[HirId(204)],
+                ..ModuleSideTables::default()
+            }
+        ),
         Err(HirArtifactError::DanglingIndex {
             kind: "HirId",
             index: 204,
