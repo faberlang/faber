@@ -7,6 +7,9 @@
 //! the same `cargo` into the profile directory it is running from. A failed
 //! build fails the test loudly rather than skipping.
 
+#[path = "link_and_run/call_depth_test.rs"]
+mod call_depth_test;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{Duration, Instant, SystemTime};

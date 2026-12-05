@@ -915,6 +915,7 @@ struct ModuleState<'a> {
     module: &'a mut (dyn Module + 'static),
     input: &'a ProgramInput<'a>,
     pointer: ClType,
+    inline_call_depth: bool,
     /// MIR-to-module IDs for declarations already queued or defined.
     functions: FxHashMap<MirFunctionId, FuncId>,
     pending: Vec<MirFunctionId>,
@@ -960,6 +961,7 @@ pub(super) fn lower_module(
         module,
         input,
         pointer,
+        inline_call_depth: mode == EntryMode::Process,
         functions: FxHashMap::default(),
         pending: Vec::new(),
         runtime: FxHashMap::default(),
@@ -1224,7 +1226,7 @@ impl FunctionLower<'_, '_> {
     /// Bind slots and parameters on the already-entered `entry` block, then translate live blocks
     /// in MIR order.
     fn run(&mut self, function: &MirFunction, entry: Block) -> Lowered<()> {
-        self.call_runtime(&abi::CALL_ENTER, &[])?;
+        self.enter_function_frame()?;
         self.begin_device_blocks(function)?;
 
         let environment = self.state.closure_environment(function.id);

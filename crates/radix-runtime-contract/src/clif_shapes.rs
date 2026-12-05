@@ -23,6 +23,11 @@
 //! (`__faber_clif_v1_sermo_fault_kind` / `_path` / `_record` / `_message`)
 //! carry the kind and path facts per conversation handle instead.
 
+/// Byte offset of the pointer-sized call-depth cell in the AOT root arena.
+pub const ARENA_CALL_DEPTH_OFFSET: i32 = 0;
+/// Maximum number of simultaneously entered Faber frames, including the entry.
+pub const CALL_DEPTH_LIMIT: i64 = 10_000;
+
 /// A raw pointer and explicit byte length, with no header at the pointer.
 ///
 /// Use this shape when the callee reads the argument by its explicit length.

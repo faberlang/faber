@@ -9,11 +9,57 @@ use super::{
 };
 
 impl FunctionLower<'_, '_> {
+    /// AOT uses the runtime's repr(C) arena prefix; JIT embedders retain the callback ABI.
+    pub(super) fn enter_function_frame(&mut self) -> Lowered<()> {
+        if !self.state.inline_call_depth {
+            self.call_runtime(&super::abi::CALL_ENTER, &[])?;
+            return Ok(());
+        }
+        let arena = self.abi.arena();
+        let depth = self.builder.ins().load(
+            self.state.pointer,
+            MemFlagsData::new(),
+            arena,
+            radix_runtime_contract::clif_shapes::ARENA_CALL_DEPTH_OFFSET,
+        );
+        let limit = self.builder.ins().icmp_imm_s(
+            cranelift_codegen::ir::condcodes::IntCC::UnsignedGreaterThanOrEqual,
+            depth,
+            radix_runtime_contract::clif_shapes::CALL_DEPTH_LIMIT,
+        );
+        self.trap_if(limit, super::trap_text::CALL_DEPTH_LIMIT_EXCEEDED)?;
+        let next = self.builder.ins().iadd_imm_s(depth, 1);
+        self.builder.ins().store(
+            MemFlagsData::new(),
+            next,
+            arena,
+            radix_runtime_contract::clif_shapes::ARENA_CALL_DEPTH_OFFSET,
+        );
+        Ok(())
+    }
+
     /// Close all run-local function bookkeeping on every returning path.
     pub(super) fn leave_function_frame(&mut self) -> Lowered<()> {
         self.finish_stepped_cursors()?;
         self.leave_tensor_roots()?;
-        self.call_runtime(&super::abi::CALL_LEAVE, &[])?;
+        if self.state.inline_call_depth {
+            let arena = self.abi.arena();
+            let depth = self.builder.ins().load(
+                self.state.pointer,
+                MemFlagsData::new(),
+                arena,
+                radix_runtime_contract::clif_shapes::ARENA_CALL_DEPTH_OFFSET,
+            );
+            let next = self.builder.ins().iadd_imm_s(depth, -1);
+            self.builder.ins().store(
+                MemFlagsData::new(),
+                next,
+                arena,
+                radix_runtime_contract::clif_shapes::ARENA_CALL_DEPTH_OFFSET,
+            );
+        } else {
+            self.call_runtime(&super::abi::CALL_LEAVE, &[])?;
+        }
         Ok(())
     }
 
