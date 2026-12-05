@@ -38,12 +38,12 @@ main {
         print label
     }
 
-    let list<int> bases ← [100, 200]
-    let list<int> keys ← [1, 2]
-    let list<int> payloads ← [10, 20]
+    let list<i16> bases ← [100, 200]
+    let list<i8> keys ← [1, 2]
+    let list<i8> payloads ← [10, 20]
 
     for from bases with keys with payloads at [slot] let base with key with payload {
-        let int total ← slot + base + key + payload
+        let int total ← ((slot ↦ i8) + base) + (key + payload)
         print total
     }
 }
