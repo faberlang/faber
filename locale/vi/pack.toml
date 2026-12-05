@@ -1793,8 +1793,8 @@ message = "giá trị nhánh case không hợp lệ"
 help = "hãy dùng một biểu thức case hợp lệ"
 
 [diagnostics.E0374]
-message = "`∴` chỉ dành cho các biểu thức `{clausura}` gọn"
-help = "hãy dùng `{ergo}` cho thân một câu lệnh, hoặc bọc thân trong dấu ngoặc nhọn"
+message = "Không cho phép `∴` ở vị trí này"
+help = "chỉ dùng `∴` cho thân biểu thức ngắn gọn"
 
 [diagnostics.E0375]
 message = "`{ergo}` chỉ dành cho thân một câu lệnh"

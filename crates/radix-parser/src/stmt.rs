@@ -122,7 +122,7 @@ impl Parser {
     /// branch-tail := expr if-body [cape-clause] [else-tail]
     /// else-tail := `secus` secus-clause | `sin` branch-tail
     /// secus-clause := if-body [cape-clause]
-    /// if-body := block | `ergo` stmt   (`∴` is closure-only; not accepted)
+    /// if-body := block | `ergo` stmt | `∴` expr
     /// ```
     ///
     /// Branch bodies accept either a block or `ergo` single statement. `cape`
@@ -176,14 +176,20 @@ impl Parser {
 
     /// Parse a statement body that can be braced or introduced by `ergo`.
     ///
-    /// `∴` belongs to closure syntax, so accepting it here would erase a context error.
+    /// `∴` produces the same valued-return statement as `ergo redde`.
     /// An `ergo` body is one full `Stmt`, including that statement's own optional clauses;
     /// this makes a catch on a nested statement bind before a catch on the outer branch.
     fn parse_then_body(&mut self) -> Result<IfBody, ParseError> {
         if self.check(&TokenKind::LBrace) {
             Ok(IfBody::Block(self.parse_block()?))
         } else if self.check(&TokenKind::Therefore) {
-            Err(self.therefore_wrong_context_error())
+            let mut body = self.parse_reduce_body()?;
+            let mut stmt = body.statements.remove(0);
+            // Retain an inline arm comment as trivia on the synthetic return.
+            if let Some(comment) = self.parse_inline_comment() {
+                stmt.leading_trivia.push(Trivia::CommentLine(comment));
+            }
+            Ok(IfBody::Then(Box::new(stmt)))
         } else if self.eat_keyword_ident(TokenKind::Ergo) {
             Ok(IfBody::Then(Box::new(self.parse_stmt()?)))
         } else {
@@ -209,7 +215,18 @@ impl Parser {
                 leading_trivia,
             })
         } else if self.check(&TokenKind::Therefore) {
-            Err(self.therefore_wrong_context_error())
+            let mut body = self.parse_reduce_body()?;
+            let mut stmt = body.statements.remove(0);
+            if let Some(comment) = self.parse_inline_comment() {
+                stmt.leading_trivia.push(Trivia::CommentLine(comment));
+            }
+            let stmt = Box::new(stmt);
+            let catch = self.try_parse_catch_stmt()?;
+            Ok(ElseClause::Stmt {
+                stmt,
+                catch,
+                leading_trivia,
+            })
         } else if self.eat_keyword_ident(TokenKind::Ergo) {
             let stmt = Box::new(self.parse_stmt()?);
             let catch = self.try_parse_catch_stmt()?;
@@ -236,7 +253,7 @@ impl Parser {
     }
 
     /// Distinguish a closure joint in statement position from a missing brace.
-    fn therefore_wrong_context_error(&self) -> ParseError {
+    pub(super) fn therefore_wrong_context_error(&self) -> ParseError {
         ParseError::from_id(
             DiagnosticId::ThereforeWrongContext,
             ParseErrorKind::ThereforeWrongContext,

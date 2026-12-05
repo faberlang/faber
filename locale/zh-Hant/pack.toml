@@ -1793,8 +1793,8 @@ message = "無效的分支值"
 help = "請使用有效的分支運算式"
 
 [diagnostics.E0374]
-message = "`∴` 僅適用於精簡型 `{clausura}` 運算式"
-help = "若為單一陳述式主體請使用 `{ergo}`，或以大括號包覆主體"
+message = "此位置不允許使用 `∴`"
+help = "僅在精簡運算式主體處使用 `∴`"
 
 [diagnostics.E0375]
 message = "`{ergo}` 僅適用於單一陳述式主體"

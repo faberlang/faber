@@ -212,7 +212,7 @@ pub fn parse_spec(kind: ParseErrorKind) -> DiagnosticSpec {
         },
         ParseErrorKind::ThereforeWrongContext => DiagnosticSpec {
             code: "PARSE026",
-            help: Some("use 'ergo' for a single-statement body, or wrap the body in braces"),
+            help: Some("use '∴' only at a compact expression body joint"),
         },
         ParseErrorKind::ErgoWrongContext => DiagnosticSpec {
             code: "PARSE027",
@@ -446,7 +446,7 @@ pub fn parse_message(kind: ParseErrorKind, args: &[DiagnosticArg]) -> Option<Str
             quote_arg(args, "ergo").map(|ergo| format!("expected {block} block or {ergo} body"))
         }),
         ParseErrorKind::ThereforeWrongContext => {
-            Some("∴ is only for compact clausurae; use ergo for a single-statement body".to_owned())
+            Some("∴ is not allowed in this position".to_owned())
         }
         ParseErrorKind::ErgoWrongContext => {
             Some("then is only for single-statement bodies; use ∴ for a compact lambda".to_owned())
@@ -547,7 +547,7 @@ pub fn parse_help(kind: ParseErrorKind, args: &[DiagnosticArg]) -> Option<String
             ))
         }
         ParseErrorKind::ThereforeWrongContext => {
-            Some("use 'ergo' for a single-statement body, or wrap the body in braces".to_owned())
+            Some("use '∴' only at a compact expression body joint".to_owned())
         }
         ParseErrorKind::ErgoWrongContext => {
             Some("use '∴' between a closure signature and its body".to_owned())

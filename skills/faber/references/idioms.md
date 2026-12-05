@@ -30,7 +30,7 @@ Prefer:
 - small direct blocks
 - vocabulary already present in `corpus` and stdlib
 - visible control flow over compressed cleverness
-- `then return` (la `ergo redde`) for compact single-statement returns; `∴` is the compact-closure joint and the compact reduction-body joint (`∑ from xs let x ∴ 2 * x`)
+- `∴ expr` for valued returns in control-flow arms, named callables, reduce, sort and scan; use `then return` (la `ergo redde`) for a void return
 - `const T X = e` (la `fixum T X = e`) for a module constant, `=` because the value is a compile-time fact; run-time names are `let` (write-once, la `sit`), `mut` (writable, la `varia`) and `ref` (la `de`: re-pointable read-only name over aliasing containers — including `pages[N]` — and classes; borrowed freezing read-only view over bounded buffers; refused with `E0739` on scalars and register-class `vector`/`matrix`), never `const`
 - bare width markers (`i32`, `u8`, `f32`, `inf`) in every type position
 - the parameter's access marker at the call: `bump(mut a)`, `eat(own a)`, `dup(copy a)` (la `in` / `own` / `copy`), optional `ref`; a bare argument to a marked parameter is `E1550`

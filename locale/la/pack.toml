@@ -1814,8 +1814,8 @@ message = "valor casus invalidus"
 help = "utere expressione casus valida"
 
 [diagnostics.E0374]
-message = "`∴` solum pro expressionibus compactis `{clausura}` est"
-help = "utere `{ergo}` pro corpore unius sententiae, aut corpus uncis circumda"
+message = "`∴` hoc loco non licet"
+help = "utere `∴` tantum ad corpus expressionis compactum"
 
 [diagnostics.E0375]
 message = "`{ergo}` solum pro corporibus unius sententiae est"

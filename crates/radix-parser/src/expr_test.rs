@@ -2769,3 +2769,38 @@ sit _ value ← Box { x ← 1, y ↤ "2" ⊥ 0 }
         Some(radix_syntax::FieldInitOp::ConversionAssign)
     );
 }
+
+#[test]
+fn three_shape_sort_scan_return_blocks() {
+    for source in [
+        "sit _ result ← ordinata via ascendens ex xs sit x ∴ x.score",
+        "sit _ result ← scan via summa ex xs apud [i] filum lane sit x ∴ x * 2",
+    ] {
+        let parsed = parse_ok_la(source);
+        let StmtKind::Var(var) = &parsed.program.as_ref().unwrap().statements[0].kind else {
+            panic!("variable")
+        };
+        let body = match &var.init.as_ref().unwrap().kind {
+            ExprKind::Sort(sort) => sort.body.as_ref().unwrap(),
+            ExprKind::Scan(scan) => &scan.body,
+            _ => panic!("binder expression"),
+        };
+        assert!(matches!(
+            &body.statements[..],
+            [radix_syntax::Stmt {
+                kind: StmtKind::Return(radix_syntax::ReturnStmt { value: Some(_) }),
+                ..
+            }]
+        ));
+    }
+}
+
+#[test]
+fn three_shape_sort_scan_missing_payload_rejected() {
+    for source in [
+        "sit _ result ← ordinata via ascendens ex xs sit x ∴",
+        "sit _ result ← scan via summa ex xs apud [i] filum lane sit x ∴",
+    ] {
+        assert!(!parse_program_la(source).success(), "{source}");
+    }
+}

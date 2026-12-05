@@ -143,6 +143,7 @@ impl Parser {
 
         let kind = match self.peek().kind {
             TokenKind::LBrace => StmtKind::Block(self.parse_block()?),
+            TokenKind::Therefore => return Err(self.therefore_wrong_context_error()),
 
             // Keyword identity is locale-independent and claimed only in
             // statement-initial position.
@@ -1534,8 +1535,19 @@ impl Parser {
             None
         };
 
-        let body = if self.check(&TokenKind::LBrace) {
-            Some(self.parse_block()?)
+        let body = if self.check(&TokenKind::LBrace) || self.check(&TokenKind::Therefore) {
+            Some(self.parse_reduce_body()?)
+        } else if self.check_keyword_ident(TokenKind::Ergo) {
+            let start = self.current_span();
+            self.advance();
+            let stmt = self.parse_stmt()?;
+            let span = start.merge(stmt.span);
+            Some(BlockStmt {
+                statements: vec![stmt],
+                end_trivia: Vec::new(),
+                opener_comment: None,
+                span,
+            })
         } else if self.options.allow_bodyless_functions || nondum_declared {
             None
         } else {

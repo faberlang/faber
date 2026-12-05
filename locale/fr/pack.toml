@@ -1975,8 +1975,8 @@ message = "valeur de cas invalide"
 help = "utilisez une expression de cas valide"
 
 [diagnostics.E0374]
-message = "`∴` est réservé aux expressions `{clausura}` compactes"
-help = "utilisez `{ergo}` pour un corps à instruction unique, ou entourez le corps d'accolades"
+message = "`∴` est interdit à cet endroit"
+help = "utilisez `∴` uniquement pour un corps exprimé de façon compacte"
 
 [diagnostics.E0375]
 message = "`{ergo}` est réservé aux corps à instruction unique"

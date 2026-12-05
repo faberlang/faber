@@ -23,7 +23,7 @@ locale = "en"
 #   • Block bodies (`{ … }`) and single-statement `then` arms mix freely
 #
 # Common mistakes:
-#   • Using `∴` instead of `then` for a single-statement arm (PARSE026)
+#   • Using a statement after `∴`: it requires a single expression
 #   • Writing a new `si` where `elif` continues the same ladder
 #
 # See also: sin, secus, ergo, ternarius

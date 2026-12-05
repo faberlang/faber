@@ -3490,7 +3490,7 @@ itera ab items sit item ergo redde item
 }
 
 #[test]
-fn rejects_therefore_glyph_as_statement_body_joint() {
+fn rejects_statement_payload_after_therefore_joint() {
     let result = parse_program_la(
         r#"
 si verum ∴ nota "yes"
@@ -3500,8 +3500,9 @@ si verum ∴ nota "yes"
         result
             .errors
             .iter()
-            .any(|err| err.kind == ParseErrorKind::ThereforeWrongContext),
-        "expected ThereforeWrongContext, got {:?}",
+            .any(|err| err.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::ExpectedExpression)),
+        "expected expression payload error, got {:?}",
         result.errors
     );
 }

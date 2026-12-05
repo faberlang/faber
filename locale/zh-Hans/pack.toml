@@ -1793,8 +1793,8 @@ message = "无效的分支值"
 help = "请使用有效的分支表达式"
 
 [diagnostics.E0374]
-message = "`∴` 仅用于紧凑 `{clausura}` 表达式"
-help = "单语句函数体请使用 `{ergo}`，或用花括号包裹函数体"
+message = "此位置不允许使用 `∴`"
+help = "仅在紧凑表达式体处使用 `∴`"
 
 [diagnostics.E0375]
 message = "`{ergo}` 仅用于单语句函数体"

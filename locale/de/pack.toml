@@ -1975,8 +1975,8 @@ message = "Ungültiger Fallwert"
 help = "Einen gültigen Fallausdruck verwenden"
 
 [diagnostics.E0374]
-message = "`∴` ist nur für kompakte `{clausura}`-Ausdrücke zulässig"
-help = "`{ergo}` für einen Rumpf aus einer einzelnen Anweisung verwenden oder den Rumpf in geschweifte Klammern setzen"
+message = "`∴` ist an dieser Stelle nicht erlaubt"
+help = "verwenden Sie `∴` nur für einen kompakten Ausdruckskörper"
 
 [diagnostics.E0375]
 message = "`{ergo}` ist nur für Rümpfe mit einer einzelnen Anweisung zulässig"

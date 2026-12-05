@@ -38,7 +38,7 @@ Entry shape: `id` heading, bold one-line claim, one metadata line
 | anonymous-object-literal | non-preferred | construction states its destination: `Type { field ← expr }`, `_ { … }` or bare `{ field ← expr }` for a typed cell; quoted-key `{ "k": v }` is JSON, not a record |
 | empty-collection-type | canon-violation | empty collections carry a declared type with `empty`; the untyped `let x ← empty` is rejected |
 | optional-slot-sponte | non-preferred | omittable slots use the optional marker, not `∪ none` |
-| guard-ergo-redde | non-preferred | single-statement guards use the `then return` consequent (la `ergo redde`); `∴` is the compact-closure and compact-reduction-body joint only (rejected as a statement joint, `E0374`) |
+| guard-ergo-redde | non-preferred | use `∴ expr` for a valued return, or `then return` (la `ergo redde`) for a void return |
 | conversion-directed-assign | non-preferred | `↤` when the conversion is the point of the line; recovery is `⊥ default`, never `⇥` |
 | stroustrup-braces | non-preferred | opening brace on the same line |
 | naming-case-regime | non-preferred | snake_case functions, PascalCase types, SCREAMING_SNAKE constants; helpers are ordinary fns, no `_` prefix |
@@ -225,7 +225,7 @@ fn paginate(int page optional coalesce 1) → int {
 
 ## guard-ergo-redde
 
-**Single-statement consequents — especially guard returns — use the compact `then return` consequent (la `ergo redde`; `∴` in that slot is rejected, `E0374` — `∴` is the compact-closure joint and the compact reduction-body joint, nothing else), not a full block.**
+**Use `∴ expr` for a valued guard return, or `then return` (la `ergo redde`) for a void return.**
 
 non-preferred · Evidence: `corpus/reference/operator-group/ergo/ergo-redde.fab` (the locale surface of the `then return` consequent is the preferred form)
 

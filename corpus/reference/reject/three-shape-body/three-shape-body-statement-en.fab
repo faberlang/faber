@@ -1,0 +1,16 @@
++++ toml
+embed = true
+term = "three-shape-body-statement-en"
+kind = "reject"
+category = "branch"
+grammar = ["si_stmt"]
+locale = "en"
+diagnostics = ["E0397"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn f() {
+    if true ∴ print "yes"
+}

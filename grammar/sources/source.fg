@@ -1238,7 +1238,7 @@ ref_decl      := 'de' concrete_type IDENTIFIER '←' expression
 array_destruct := ('sit' | 'varia') array_pattern ('←' (expression | await_rhs))
 object_destruct := ('sit' | 'varia') object_pattern ('←' (expression | await_rhs))
 
-functio_decl     := 'functio' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause? block_stmt
+functio_decl     := 'functio' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause? statement_body
 # Canonical kernel head (operator ruling 2026-10-30): `nucleum` (en `kernel`)
 # replaces `functio`, not a post-signature modifier. It is claimed contextually
 # only before a declaration-name/header shape; ordinary identifiers and calls
@@ -1248,7 +1248,7 @@ functio_decl     := 'functio' IDENTIFIER generic_params? '(' param_list ')' func
 # this head is a named error, never a silent merge. `@ conversio` (en
 # `@ conversion`) must accept the kernel head or refuse it by name, not silently
 # require `functio`.
-kernel_decl   := annotation* 'nucleum' IDENTIFIER generic_params? '(' param_list ')' func_modifier* kernel_mode? return_clause? alternate_exit_clause? block_stmt
+kernel_decl   := annotation* 'nucleum' IDENTIFIER generic_params? '(' param_list ')' func_modifier* kernel_mode? return_clause? alternate_exit_clause? statement_body
 kernel_mode   := 'laxus' | 'intutus'
 param_list    := (parameter (',' parameter)*)?
 generic_params := '<' (type_param_list (',' size_param_list)? (',' policy_param_list)? | size_param_list (',' policy_param_list)? | policy_param_list) '>'
@@ -1387,7 +1387,7 @@ genus_const_decl := 'fixum' type_annotation IDENTIFIER '=' const_init
 # `field_decl` is the `discretio` shared-field form, where the modifier stays
 # optional (F7 held); `genus_field_decl` above is the `genus` form.
 field_decl    := (('sit' | 'varia')? type_annotation IDENTIFIER 'sponte'? ('=' const_init)?) | genus_const_decl
-functio_method_decl   := 'functio' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause? block_stmt
+functio_method_decl   := 'functio' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause? statement_body
 
 annotation            := nucleum_annotation | faber_annotation | radix_annotation | braced_annotation | annotation_sugar
 annotation_name        := ANNOTATION_NAME | 'fragment'
@@ -1639,10 +1639,11 @@ si_stmt     := 'si' si_tail
 # and `secus si b` are parse errors. Each branch arm may carry its own `cape`.
 si_tail     := expression arm ('sin' si_tail | secus_clause)?
 secus_clause := 'secus' else_arm
-arm        := (block_stmt | ergo_joint statement) cape_clause?
-else_arm    := (block_stmt | ergo_joint statement) cape_clause?
+statement_body := block_stmt | ergo_joint statement | '∴' expression
+arm        := statement_body cape_clause?
+else_arm    := statement_body cape_clause?
 
-dum_stmt  := 'dum' expression (block_stmt | ergo_joint statement) cape_clause?
+dum_stmt  := 'dum' expression statement_body cape_clause?
 # Each clause is one loop level: a comma opens the next level inward, outermost first.
 # `cum` (en `with`) joins same-clause sources; `apud` coordinates and binders
 # follow clause groups. The complete binder series is optional; without it,
@@ -1653,7 +1654,7 @@ dum_stmt  := 'dum' expression (block_stmt | ergo_joint statement) cape_clause?
 # binders (`dum` breaks when false; `donec` breaks when true; either precedes `si`, which
 # skips when false). Both `dum` and `donec` are allowed on single-clause heads including
 # lockstep `cum` and refused on comma multi-heads, `filum` loops, and reductions.
-itera_stmt  := 'itera' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? filum_clause? (('varia' | 'sit') itera_binding)? (('dum' | 'donec') expression)? ('si' expression)? (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt  := 'itera' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? filum_clause? (('varia' | 'sit') itera_binding)? (('dum' | 'donec') expression)? ('si' expression)? statement_body cape_clause?
 itera_clause := ('ex' | 'ab') expression ('cum' expression)* | implied_range ('cum' (implied_range | expression))* | unbounded_range
 implied_range := ('ante' | 'usque') additive_expr ('per' additive_expr)?
 unbounded_range := '∞' ('per' additive_expr)?
@@ -1685,15 +1686,15 @@ apud_clause := 'apud' '[' IDENTIFIER (',' IDENTIFIER)* ']'
 
 elige_stmt    := 'elige' expression '{' casu_elige_clause* ceterum_clause? '}' cape_clause?
 # Case expressions are tested in order; the first match executes the body once.
-casu_elige_clause    := 'casu' expression (',' expression)* (block_stmt | ergo_joint statement)
-ceterum_clause  := 'ceterum' (block_stmt | ergo_joint statement)
+casu_elige_clause    := 'casu' expression (',' expression)* statement_body
+ceterum_clause  := 'ceterum' statement_body
 
 discerne_stmt := 'discerne' 'omnia'? discriminants '{' casu_variant_clause* ceterum_clause? '}'
 discriminants := subject_path ('cum' subject_path)*
 # A `discerne` subject is a name or member path, not an expression; bind a
 # call or computed value to a name first.
 subject_path := IDENTIFIER ('.' IDENTIFIER)*
-casu_variant_clause  := 'casu' patterns (block_stmt | ergo_joint statement)
+casu_variant_clause  := 'casu' patterns statement_body
 patterns     := pattern ('cum' pattern)*
 # `aut` joins alternatives for one subject into one pattern; `cum` separates
 # patterns for multi-subject arms. A comma only separates the field bindings
@@ -1719,7 +1720,7 @@ ut_pattern  := ('ut' IDENTIFIER) | (('sit' | 'varia') pattern_binding (',' patte
 pattern_binding := (IDENTIFIER ('ut' IDENTIFIER)?) | '?'
 
 custodi_stmt   := 'custodi' '{' si_guard_clause+ '}'
-si_guard_clause := 'si' expression (block_stmt | ergo_joint statement)
+si_guard_clause := 'si' expression statement_body
 
 
 ex_stmt   := 'ex' expression ('sit' | 'varia') extract_fields
@@ -2041,7 +2042,7 @@ carried_reducta_expr := 'reducta' (itera_clause (',' itera_clause)* | 'de' expre
 # so a trailing coalesce wraps the complete source-shaped scan result and is
 # never captured as an accumulator seed. The total mode defaults to inclusive;
 # grouped keys require a compiler-proven finite domain.
-scan_expr := 'scan' 'via' scan_op ('scan_total' ('scan_inclusive' | 'scan_exclusive'))? 'ex' expression apud_clause scan_group? scan_order_clause? filum_clause 'sit' IDENTIFIER conversio_tail? block_stmt
+scan_expr := 'scan' 'via' scan_op ('scan_total' ('scan_inclusive' | 'scan_exclusive'))? 'ex' expression apud_clause scan_group? scan_order_clause? filum_clause 'sit' IDENTIFIER conversio_tail? (block_stmt | '∴' expression)
 # Semantic analysis rejects prima, argmaxima, and argminima for scans; an
 # unclaimed identifier after `via` names an enclosing `via V` policy parameter.
 scan_op := 'summa' | 'factum' | 'maxima' | 'minima' | 'argmaxima' | 'argminima' | 'prima' | 'omnia' | 'quilibet' | 'numeratio' | IDENTIFIER
@@ -2056,7 +2057,7 @@ scan_order_clause := 'scan_order' ('ascendens' | 'descendens')
 # outside their slots.
 sort_expr := 'ordinata' 'via' sort_direction ('ex' | 'de') expression sort_body?
 sort_direction := 'ascendens' | 'descendens' | IDENTIFIER
-sort_body := ('sit' | 'varia') IDENTIFIER block_stmt
+sort_body := ('sit' | 'varia') IDENTIFIER (block_stmt | '∴' expression)
 # `filum` is claimed by exact spelling only inside a reduction production.
 # The word after `filum` is the required `lane` or `group` directive, not a
 # binding: it binds no name, and both words keep their ordinary-identifier

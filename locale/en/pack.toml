@@ -2105,8 +2105,8 @@ message = "invalid case value"
 help = "use a valid case expression"
 
 [diagnostics.E0374]
-message = "`∴` is only for compact `{clausura}` expressions"
-help = "use `{ergo}` for a single-statement body, or wrap the body in braces"
+message = "`∴` is not allowed in this position"
+help = "use `∴` only at a compact expression body joint"
 
 [diagnostics.E0375]
 message = "`{ergo}` is only for single-statement bodies"

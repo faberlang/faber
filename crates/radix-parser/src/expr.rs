@@ -3177,7 +3177,7 @@ impl Parser {
             .with_arg("type", self.interner.resolve(binding.name).to_owned())
             .with_arg("binder", self.interner.resolve(name).to_owned()));
         }
-        let body = self.parse_block()?;
+        let body = self.parse_reduce_body()?;
 
         Ok(Expr {
             id: self.next_id(),
@@ -3312,12 +3312,16 @@ impl Parser {
         // moves the counter, and the bar applies to this expression's depth.
         let body_barred = self.sort_body_barred_at == Some(self.expression_contexts);
         let source = self.parse_expression()?;
-        let has_body = !body_barred && self.inline_body_head();
+        let has_body = !body_barred
+            && (self.inline_body_head()
+                || (self.binder_head_word_at(0)
+                    && matches!(self.peek_at(1).kind, TokenKind::Ident(_))
+                    && self.peek_at(2).kind == TokenKind::Therefore));
         let (mutability, binding, body) = if has_body {
             (
                 self.parse_binder_mutability()?,
                 Some(self.parse_ident()?),
-                Some(self.parse_block()?),
+                Some(self.parse_reduce_body()?),
             )
         } else {
             (AstMutability::Immutable, None, None)
@@ -3387,10 +3391,62 @@ impl Parser {
     }
 
     /// Parse a reduction body: either a braced block or compact `∴ expr` (`{ return expr }`).
-    fn parse_reduce_body(&mut self) -> Result<BlockStmt, ParseError> {
+    pub(super) fn parse_reduce_body(&mut self) -> Result<BlockStmt, ParseError> {
         if self.eat(&TokenKind::Therefore) {
             let start = self.previous_span();
+            // A branch tail with its own body marker belongs to the enclosing
+            // branch, not to the required expression following this joint.
+            if self.check_keyword_ident(TokenKind::Secus)
+                && (self.peek_at(1).kind == TokenKind::Therefore
+                    || self.keyword_ident_at(1) == Some(TokenKind::Ergo))
+            {
+                return Err(self.invalid_expression_error(DiagnosticId::ExpectedExpression));
+            }
             let expr = self.parse_expression()?;
+            // An adjacent atom is not part of an expression. Do not silently
+            // turn a statement payload such as `∴ print x` into two statements.
+            // Clause words belong to the enclosing construct, in its reader locale.
+            if !self.raw_newline_before_next_word()
+                && matches!(
+                    self.peek().kind,
+                    TokenKind::Ident(_)
+                        | TokenKind::String(_)
+                        | TokenKind::AsciiString(_)
+                        | TokenKind::Integer(_)
+                        | TokenKind::BigInteger(_)
+                        | TokenKind::FloatText { .. }
+                )
+                && !self.inline_lockstep_body_head()
+                && !(self.binder_head_word_at(0)
+                    && matches!(self.peek_at(1).kind, TokenKind::Ident(_))
+                    && self.keyword_ident_at(2) == Some(TokenKind::Ergo))
+                && ![
+                    radix_lexer::KeywordId::Pro,
+                    radix_lexer::KeywordId::Filum,
+                    radix_lexer::KeywordId::Fer,
+                    radix_lexer::KeywordId::Ut,
+                    radix_lexer::KeywordId::Cum,
+                    radix_lexer::KeywordId::ScanOrder,
+                ]
+                .iter()
+                .any(|&key| self.is_keyword_key(key))
+                && ![
+                    TokenKind::Apud,
+                    TokenKind::Secus,
+                    TokenKind::Sin,
+                    TokenKind::Cape,
+                    TokenKind::Casu,
+                    TokenKind::Ceterum,
+                ]
+                .iter()
+                .any(|kind| self.check_keyword_ident(kind.clone()))
+            {
+                return Err(ParseError::from_id(
+                    DiagnosticId::ExpectedExpression,
+                    ParseErrorKind::ExpressionInvalid,
+                    self.current_span(),
+                ));
+            }
             let span = start.merge(expr.span);
             let return_stmt = Stmt {
                 id: self.next_id(),

@@ -671,3 +671,64 @@ fn yield_await_roundtrips_in_both_locales() {
     assert!(output.contains("cede x"), "{output}");
     assert!(!output.contains("cede exspecta valor()"), "{output}");
 }
+
+#[test]
+fn three_shape_corpus_round_trips_in_both_locales() {
+    for (locale, fixture) in [
+        (
+            "en",
+            include_str!(
+                "../../../corpus/reference/concept/three-shape-body/three-shape-body-en.fab"
+            ),
+        ),
+        (
+            "la",
+            include_str!(
+                "../../../corpus/reference/concept/three-shape-body/three-shape-body-la.fab"
+            ),
+        ),
+    ] {
+        let source = fixture
+            .split_once("+++ faber\n")
+            .unwrap()
+            .1
+            .split_once("\n+++ text stdout")
+            .unwrap()
+            .0;
+        let pack = radix_semantic::locale::LocalePack::from_toml_path(
+            radix_semantic::locale::workspace_locale_pack_path(locale),
+        )
+        .unwrap();
+        let mut config = PassConfig::base();
+        config.locale_pack = Some(pack);
+        let emit = |source: &str| {
+            let parsed = parse(lex_with_locale_pack(
+                source,
+                config.locale_pack.as_ref().unwrap(),
+            ));
+            assert!(parsed.success(), "{locale}: {:?}\n{source}", parsed.errors);
+            let mut interner = parsed.interner;
+            let analysis =
+                radix_semantic::analyze(parsed.program.as_ref().unwrap(), &config, &mut interner);
+            assert!(
+                analysis.success(),
+                "{locale}: {:?}\n{source}",
+                analysis.diagnostics
+            );
+            let surface = EnSurface(radix_semantic::locale::KeywordSurface::locale(
+                config.locale_pack.as_ref().unwrap(),
+            ));
+            FaberCodegen::new(&analysis.types, &interner)
+                .generate(
+                    analysis.hir.as_ref().unwrap(),
+                    &analysis.presentation,
+                    &surface,
+                )
+                .unwrap()
+                .code
+        };
+        let first = emit(source);
+        let second = emit(&first);
+        assert_eq!(first, second, "{locale}");
+    }
+}

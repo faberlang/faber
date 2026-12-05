@@ -1975,8 +1975,8 @@ message = "valor de caso no válido"
 help = "usa una expresión de caso válida"
 
 [diagnostics.E0374]
-message = "`∴` es solo para expresiones `{clausura}` compactas"
-help = "usa `{ergo}` para un cuerpo de una sola sentencia, o encierra el cuerpo entre llaves"
+message = "`∴` no está permitido en esta posición"
+help = "use `∴` solo para un cuerpo de expresión compacto"
 
 [diagnostics.E0375]
 message = "`{ergo}` es solo para cuerpos de una sola sentencia"
