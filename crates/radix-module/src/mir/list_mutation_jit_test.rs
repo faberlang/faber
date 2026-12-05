@@ -481,6 +481,7 @@ fn list_mutation_receiver_failure_precedes_arguments_clif() {
             "member_swap" => "missing_holder!.values.swap(value(), value())",
             "asserted_index_none" => "missing_outer![value()].insert(value(), value())",
             "asserted_index_oob" => "present_outer![bad_index()].swap(value(), value())",
+            "multiple_assertions_none" => "present_holder!.maybe!.insert(value(), value())",
             "nested_member_none" => "missing_holder!.rows[value()].insert(value(), value())",
             "nested_member_oob" => "present_holder!.rows[bad_index()].swap(value(), value())",
             _ => unreachable!(),
@@ -506,9 +507,10 @@ fn present() → list<list<int>> ∪ none {{
 class Holder {{
     mut list<int> values
     mut list<list<int>> rows
+    mut list<int> ∪ none maybe
 }}
 fn make_holder() → Holder ∪ none {{
-    return Holder {{ values = [], rows = [[1]] }}
+    return Holder {{ values = [], rows = [[1]], maybe = null }}
 }}
 fn absent_holder() → Holder ∪ none {{
     return null
@@ -556,6 +558,7 @@ main {{
         "member_swap",
         "asserted_index_none",
         "asserted_index_oob",
+        "multiple_assertions_none",
         "nested_member_none",
         "nested_member_oob",
     ] {
@@ -575,7 +578,8 @@ main {{
             && (case.starts_with("asserted_")
                 || case.starts_with("projected_")
                 || case.starts_with("member_")
-                || case.starts_with("nested_member_"))
+                || case.starts_with("nested_member_")
+                || case == "multiple_assertions_none")
         {
             "unwrap"
         } else {
@@ -611,4 +615,78 @@ fn list_mutation_bounded_receivers_remain_refused_clif() {
             );
         }
     }
+}
+
+#[test]
+fn list_mutation_multiple_assertions_clif() {
+    let source = r#"+++
+locale = "en"
++++
+class Holder {
+    mut list<int> ∪ none values
+}
+fn wrap() → Holder ∪ none {
+    return Holder { values = [1, 2] }
+}
+fn value() → int {
+    print 40
+    return 9
+}
+main {
+    mut Holder ∪ none holder ← wrap()
+    holder!.values!.insert(holder!.values!.length(), 7)
+    holder!.values!.swap(0, holder!.values!.length() - 1)
+    print holder!.values![0]
+    print holder!.values![2]
+    do {
+        holder!.values!.insert(-1, value())
+    } catch err {
+        print 41
+    }
+    print holder!.values![0]
+    print holder!.values!.length()
+}
+"#;
+    run_and_assert(source, &[7, 1, 40, 41, 7, 3]);
+}
+
+#[test]
+fn list_mutation_instant_widening_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn value(instant<ms> result) → instant<ms> {
+    print 40
+    return result
+}
+fn present(instant<ms> result) → instant<ms> ∪ none {
+    return value(result)
+}
+fn absent() → instant<ms> ∪ none {
+    return null
+}
+main {
+    let instant<us> expected ← "1969-12-31T23:59:59.500000Z" ↦ instant<us>
+    let instant<ms> source ← "1969-12-31T23:59:59.500Z" ↦ instant<ms>
+    mut list<instant<us>> xs ← []
+    xs.insert(0, value(source))
+    if xs[0] ≡ expected { print 41 }
+    do {
+        xs.insert(-1, value(source))
+    } catch err {
+        print 42
+    }
+    print xs.length()
+    mut list<instant<us> ∪ none> ys ← [null]
+    ys.insert(0, present(source))
+    ys.insert(1, absent())
+    let instant<us> fallback ← "1970-01-01T00:00:00Z" ↦ instant<us>
+    let instant<us> actual ← ys.get(0) coalesce fallback
+    let instant<us> missing ← ys.get(1) coalesce fallback
+    if actual ≡ expected { print 43 }
+    if missing ≡ fallback { print 44 }
+    print ys.length()
+}
+"#;
+    run_and_assert(source, &[40, 41, 40, 42, 1, 40, 43, 44, 3]);
 }

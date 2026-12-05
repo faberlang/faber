@@ -1638,7 +1638,8 @@ impl FunctionBuilder<'_> {
     /// Method lowering saves the vector length before evaluating a receiver and calls this only for
     /// receiver-writing methods; nonmutating methods discard their records instead. Rewrapping is
     /// necessary when mutation replaces a payload value rather than updating shared backing
-    /// storage. Records are stored in insertion order and removed from the builder even when the
+    /// storage. Records are collected from outer to inner and written back in reverse order, then
+    /// removed from the builder even when the
     /// suffix is empty. `mark` must be a saved length from this builder and must not exceed the
     /// current length. Earlier records stay intact. `span` labels generated wraps and stores,
     /// not the original assertion. No new unwrap or assertion is emitted.
@@ -1648,7 +1649,7 @@ impl FunctionBuilder<'_> {
     /// Panics if `mark` exceeds the current `asserted_receivers` length.
     pub(super) fn store_back_asserted_receivers(&mut self, mark: usize, span: Span) {
         let recorded = self.aux.asserted_receivers.split_off(mark);
-        for (storage, payload, storage_ty) in recorded {
+        for (storage, payload, storage_ty) in recorded.into_iter().rev() {
             let wrapped = self.assign_temp(
                 MirValueKind::Option(MirOptionOp::Some(MirOperand::Place(payload))),
                 storage_ty,

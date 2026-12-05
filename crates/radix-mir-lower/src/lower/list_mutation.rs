@@ -27,7 +27,7 @@ impl FunctionBuilder<'_> {
                 .push(MirError::not_yet(expr.span, "projected list insert/swap"));
             return None;
         }
-        let receiver = self.stabilize_list_mutation_receiver(receiver, true)?;
+        let receiver = self.stabilize_list_mutation_receiver(receiver)?;
         let index_ty = self.expr_ty(&args[0].expr)?;
         let mut second_ty = self.expr_ty(&args[1].expr)?;
         let result_ty = self.expr_ty(expr)?;
@@ -42,6 +42,7 @@ impl FunctionBuilder<'_> {
             let second = if wrap
                 && let Some(source) = self.types.nullable_inner(second_ty.semantic_id())
                 && (radix_types::is_numeric_assignable(self.types, source, payload)
+                    || radix_types::is_instans_assignable(self.types, source, payload)
                     || (matches!(self.normalized_type(source), Type::Primitive(Primitive::Char))
                         && matches!(self.normalized_type(payload), Type::Primitive(Primitive::String))))
             {
@@ -85,9 +86,10 @@ impl FunctionBuilder<'_> {
         ))
     }
 
-    /// Restrict implicit conversions to lossless numeric and character-to-text widening.
+    /// Admit lossless numeric, instant and character-to-text widening.
     fn list_mutation_can_widen(&self, source: TypeId, target: TypeId) -> bool {
         radix_types::is_numeric_assignable(self.types, source, target)
+            || radix_types::is_instans_assignable(self.types, source, target)
             || (matches!(self.normalized_type(target), Type::Primitive(Primitive::String))
                 && (matches!(self.normalized_type(source), Type::Primitive(Primitive::Char))
                     || self.types.ascii_payload_widens_to_textus(source)))
@@ -136,11 +138,11 @@ impl FunctionBuilder<'_> {
 
     /// Evaluate each projection and force its access before lowering the next one.
     /// Saved indices, not borrowed receivers, survive evaluation of the arguments.
-    fn stabilize_list_mutation_receiver(&mut self, expr: &HirExpression, allow_assert: bool) -> Option<MirPlace> {
+    fn stabilize_list_mutation_receiver(&mut self, expr: &HirExpression) -> Option<MirPlace> {
         match &expr.kind {
             HirExpressionKind::Path(_) => self.lower_projectable_place(expr),
-            HirExpressionKind::NonNull(base, radix_hir::HirNonNullKind::Value) if allow_assert => {
-                let storage_place = self.stabilize_list_mutation_receiver(base, false)?;
+            HirExpressionKind::NonNull(base, radix_hir::HirNonNullKind::Value) => {
+                let storage_place = self.stabilize_list_mutation_receiver(base)?;
                 let (payload, storage) = self.lower_non_null_base_at_place(base, storage_place)?;
                 if let Some((storage, storage_ty)) = storage {
                     self.aux
@@ -149,8 +151,8 @@ impl FunctionBuilder<'_> {
                 }
                 Some(payload)
             }
-            HirExpressionKind::NonNull(base, radix_hir::HirNonNullKind::Member(name)) if allow_assert => {
-                let storage_place = self.stabilize_list_mutation_receiver(base, false)?;
+            HirExpressionKind::NonNull(base, radix_hir::HirNonNullKind::Member(name)) => {
+                let storage_place = self.stabilize_list_mutation_receiver(base)?;
                 let (mut payload, storage) = self.lower_non_null_base_at_place(base, storage_place)?;
                 if let Some((storage, storage_ty)) = storage {
                     self.aux
@@ -171,7 +173,7 @@ impl FunctionBuilder<'_> {
                     .push(self.lower_field_projection(Some(inner), *name));
                 Some(payload)
             }
-            HirExpressionKind::NonNull(base, radix_hir::HirNonNullKind::Index(index)) if allow_assert => {
+            HirExpressionKind::NonNull(base, radix_hir::HirNonNullKind::Index(index)) => {
                 let inner = self.types.nullable_inner(base.ty?).unwrap_or(base.ty?);
                 if !matches!(
                     self.normalized_type(inner),
@@ -181,7 +183,7 @@ impl FunctionBuilder<'_> {
                         .push(MirError::not_yet(expr.span, "list mutation indexed receiver"));
                     return None;
                 }
-                let storage_place = self.stabilize_list_mutation_receiver(base, false)?;
+                let storage_place = self.stabilize_list_mutation_receiver(base)?;
                 let (mut payload, storage) = self.lower_non_null_base_at_place(base, storage_place)?;
                 if let Some((storage, storage_ty)) = storage {
                     self.aux
@@ -206,7 +208,7 @@ impl FunctionBuilder<'_> {
                         .push(MirError::not_yet(expr.span, "list mutation field receiver"));
                     return None;
                 }
-                let mut place = self.stabilize_list_mutation_receiver(base, allow_assert)?;
+                let mut place = self.stabilize_list_mutation_receiver(base)?;
                 place
                     .projections
                     .push(self.lower_field_projection(base.ty, *name));
@@ -222,7 +224,7 @@ impl FunctionBuilder<'_> {
                         .push(MirError::not_yet(expr.span, "list mutation indexed receiver"));
                     return None;
                 }
-                let mut place = self.stabilize_list_mutation_receiver(base, allow_assert)?;
+                let mut place = self.stabilize_list_mutation_receiver(base)?;
                 let ty = self.expr_ty(index)?;
                 let value = self.lower_expr_value(index)?;
                 let saved = self.assign_temp(MirValueKind::Operand(value), ty, index.span);
