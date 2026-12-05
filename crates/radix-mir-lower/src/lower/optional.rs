@@ -67,8 +67,14 @@ impl FunctionBuilder<'_> {
         rhs: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        // `vel` over a tensor fills each `nihil` element; both operands are evaluated.
-        if let Some(lift) = self.tensor_lift_binary_op(HirBinOp::Coalesce, lhs, rhs) {
+        // An optional *whole tensor* chooses one value and must short-circuit; only a tensor
+        // of optional cells uses the eager elementwise lift.
+        let optional_tensor = lhs.ty.is_some_and(|ty| {
+            self.types
+                .nullable_inner(ty)
+                .is_some_and(|inner| matches!(self.normalized_type(inner), super::Type::Tensor(..)))
+        });
+        if !optional_tensor && let Some(lift) = self.tensor_lift_binary_op(HirBinOp::Coalesce, lhs, rhs) {
             return self.lower_tensor_lift(lift, &[lhs, rhs], expr);
         }
         if rhs.is_effect_free_operand() {

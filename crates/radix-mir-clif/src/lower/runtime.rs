@@ -1,8 +1,8 @@
 //! Small runtime intrinsics: assert, duplicate, cede, abort, and result definition.
 
 use super::{
-    Decline, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData, MirPlace, MirRuntimeCall,
-    Rep, TrapCode, Value, abi, trap_text, types,
+    BlockArg, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData, MirPlace,
+    MirRuntimeCall, Rep, TrapCode, Type, Value, abi, resolve, trap_text, types,
 };
 
 impl FunctionLower<'_, '_> {
@@ -86,7 +86,38 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("duplicate shape"));
         };
         let (value, rep) = self.scalar(argument)?;
-        let copied = if rep == Rep::Tensor {
+        let optional_tensor = if rep == Rep::Opt {
+            let ty = self.operand_type(argument)?;
+            let table = self.state.input.types;
+            table
+                .nullable_inner(ty.semantic_id())
+                .is_some_and(|inner| matches!(resolve(table, inner), Type::Tensor(..)))
+        } else {
+            false
+        };
+        let copied = if optional_tensor {
+            // The generic optional duplicator cannot copy device handles. Duplicate only a
+            // present payload through the bridge, then box and pin it for the arena lifetime.
+            let done = self.builder.create_block();
+            self.builder.append_block_param(done, types::I64);
+            let present = self.builder.create_block();
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            let is_none = self.builder.ins().icmp(IntCC::Equal, value, zero);
+            self.builder
+                .ins()
+                .brif(is_none, done, &[BlockArg::Value(zero)], present, &[]);
+            self.builder.switch_to_block(present);
+            let payload = self
+                .call_runtime(&abi::OPT_BITS, &[value])?
+                .ok_or_else(|| Decline::new("optional tensor payload"))?;
+            let copy = self
+                .call_runtime(&abi::device::TENSOR_DUPLICATE, &[payload])?
+                .ok_or_else(|| Decline::new("optional tensor duplicate"))?;
+            let wrapped = self.wrap_some(copy, Rep::Tensor)?;
+            self.builder.ins().jump(done, &[BlockArg::Value(wrapped)]);
+            self.builder.switch_to_block(done);
+            Some(self.builder.block_params(done)[0])
+        } else if rep == Rep::Tensor {
             // A copied tensor is independent storage: a plain handle copy would
             // alias every element write through the other name.
             self.call_runtime(&abi::device::TENSOR_DUPLICATE, &[value])?

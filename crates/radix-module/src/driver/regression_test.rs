@@ -2512,3 +2512,62 @@ fn omitted_optional_parameter_nil_equality_compiles_on_clif() {
         result.diagnostics
     );
 }
+
+/// Real corpus sources must lower through the device-aware JIT; execution is checked by corpus.
+#[cfg(feature = "mir-clif")]
+#[test]
+fn optional_tensor_reassignment_emits_with_device_route() {
+    let session = test_session_en(Target::MirClif);
+    let runtime: Vec<_> = radix_mir_clif::abi::RUNTIME_SYMBOLS
+        .iter()
+        .map(|s| (s.name, unused_runtime_symbol as *const u8))
+        .collect();
+    for source in [
+        include_str!("../../../../corpus/behavior/optional/composite-tensor-present-absent-fallback/main.fab"),
+        include_str!("../../../../corpus/behavior/optional/tensor-copy-independence/main.fab"),
+    ] {
+        let unit = crate::program::analyze_prepared_program_name(&session, "main.fab", source).unwrap();
+        let lowered =
+            crate::mir::lower_analyzed_unit(unit.application_view(), crate::mir::MirLoweringOptions::default())
+                .unwrap();
+        let dump = radix_mir::dump::dump_program(lowered.validated.program());
+        assert!(dump.contains("is_nil") && dump.contains("unwrap_assume"), "{dump}");
+        assert!(!dump.contains("tensor_lift coalesce"), "{dump}");
+        let result =
+            radix_mir_clif::emit_jit_with_device(&lowered.validated, &lowered.interner, &runtime, &Default::default());
+        assert!(result.is_ok(), "{:?}", result.err());
+        let object =
+            radix_mir_clif::emit_object_with_device(&lowered.validated, &lowered.interner, &Default::default())
+                .expect("object emission");
+        for symbol in [
+            radix_mir_clif::abi::device::TENSOR_DUPLICATE.name,
+            radix_mir_clif::abi::device::TENSOR_PIN.name,
+        ] {
+            assert!(
+                object
+                    .bytes
+                    .windows(symbol.len())
+                    .any(|bytes| bytes == symbol.as_bytes()),
+                "missing {symbol}"
+            );
+        }
+    }
+}
+
+/// A tensor of optional cells still uses the eager elementwise lift, not whole-value coalescing.
+#[cfg(feature = "mir-clif")]
+#[test]
+fn tensor_optional_cells_coalesce_still_lifts() {
+    let source = include_str!("../../../../corpus/behavior/tensor-lift/coalesce-fills-the-none-elements/main.fab");
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::MirClif)
+            .with_latin_locale()
+            .with_dev_locale_root(),
+    );
+    let unit = crate::program::analyze_prepared_program_name(&session, "main.fab", source).unwrap();
+    let lowered =
+        crate::mir::lower_analyzed_unit(unit.application_view(), crate::mir::MirLoweringOptions::default()).unwrap();
+    let dump = radix_mir::dump::dump_program(lowered.validated.program());
+    assert!(dump.contains("tensor_lift coalesce"), "{dump}");
+}

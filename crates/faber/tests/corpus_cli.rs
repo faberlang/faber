@@ -201,19 +201,19 @@ fn valor_conversio_cases_pass_on_clif_jit() {
 
 /// The optional-reassignment regression: a `mut` optional reassigned present → null → present must
 /// parse and run on the Cranelift JIT, and its coalesce fallback must print exactly on the null
-/// leg (the golden stdout pins that). The composite struct and scalar paths are covered here; the
-/// tensor composite still refuses at MIR lowering (a tensor literal ascribed into an optional
-/// return), so it stays out of this passing list.
+/// leg (the golden stdout pins that). Tensor copy independence and absent copies are also covered.
 #[cfg(feature = "mir-clif")]
 #[test]
 fn optional_reassignment_cases_pass_on_clif_jit() {
     let suite = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/behavior/optional");
     for case in [
         "composite-struct-present-absent-fallback",
+        "composite-tensor-present-absent-fallback",
+        "tensor-copy-independence",
         "scalar-reassignment-fallback",
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_faber"))
-            .args(["corpus", "--target", "clif-jit"])
+            .args(["corpus", "--target", "clif-jit", "--device", "cpu"])
             .arg(suite.join(case).join("main.fab"))
             .output()
             .expect("run optional reassignment case");
