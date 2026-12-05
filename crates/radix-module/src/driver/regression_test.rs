@@ -2082,6 +2082,23 @@ fn imported_console_sink_annotation_case_emits_raw_go_write() {
     assert!(!output.code.contains(".Sink("), "{}", output.code);
 }
 
+/// An await binding whose awaited payload is an optional policy integer lands
+/// in the destination optional slot through the Go pointer carrier the call
+/// already returns, never through a second `*T` wrapper.
+#[cfg(feature = "hir-go")]
+#[test]
+fn awaited_optional_policy_store_emits_one_go_pointer() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/reference/concept/store-policy/optional-policy-store.fab");
+    let result = crate::program::compile_cli_path(&path, false, Target::HirGo);
+
+    assert!(result.success(), "Go emission failed: {:?}", result.diagnostics);
+    let Some(crate::Output::Go(output)) = result.output else {
+        panic!("expected Go output");
+    };
+    assert!(!output.code.contains("**uint8"), "{}", output.code);
+}
+
 /// The stderr sibling of the annotation exemplar: `console.err ⇇ item` lowers
 /// to the raw stderr write, never the unbound namespace receiver.
 #[test]
