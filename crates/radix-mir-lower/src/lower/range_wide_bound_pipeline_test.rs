@@ -312,3 +312,63 @@ main {
         "an out-of-carrier dynamic lockstep bound must narrow through the checked conversion: {conversions:?}"
     );
 }
+
+/// The unsigned-wide implied-range case walks `u64` bounds (`for exclusive n`,
+/// `for inclusive n`). Its counter, bound and step stay in the bound's width, so
+/// MIR lowering, validation and CLIF emission all accept the walk instead of
+/// declining the wide bound as a representation mismatch. Corpus case:
+/// `corpus/behavior/implied-range/unsigned-wide`.
+#[test]
+fn unsigned_implied_walk_bounds_lower_and_emit_through_clif() {
+    let case = include_str!("../../../../corpus/behavior/implied-range/unsigned-wide/main.fab");
+    let source = case.split_once("+++ faber\n").unwrap().1;
+    let source = source
+        .split_once("\n+++ ")
+        .map_or(source, |(source, _)| source);
+    // `with_lowered_source` requires validation and CLIF object emission to accept the body.
+    let walks = with_lowered_source(source, |validated, interner| {
+        let capability = radix_mir_clif::capability::classify_with_interner(
+            validated.program(),
+            validated.validation().types.as_table(),
+            interner,
+        );
+        assert!(
+            matches!(capability, radix_types::vocabulary::Lowerability::Capable),
+            "CLIF capability: {capability:?}"
+        );
+        let types = validated.validation().types.as_table();
+        let u64_carrier = |ty: MirType| {
+            matches!(
+                types.get(types.peel_access_marker(ty.semantic_id()).1),
+                Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
+            )
+        };
+        validated
+            .program()
+            .functions
+            .iter()
+            .filter(|function| function.source.is_some())
+            .filter(|function| {
+                // A walk counter is a mutable u64 local the loop assigns; `collect` and
+                // `first` keep the bound's full width rather than falling back to `int`.
+                function.locals.iter().any(|local| {
+                    local.mutable
+                        && u64_carrier(local.ty)
+                        && function.blocks.iter().any(|block| {
+                            block.statements.iter().any(|statement| {
+                                matches!(
+                                    &statement.kind,
+                                    MirStatementKind::Assign { place, .. }
+                                        if place.base == MirPlaceBase::Local(local.id)
+                                )
+                            })
+                        })
+                })
+            })
+            .count()
+    });
+    assert!(
+        walks >= 2,
+        "collect and first must walk u64 counters, not the int carrier: {walks} kept the width"
+    );
+}
