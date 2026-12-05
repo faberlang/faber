@@ -2,7 +2,7 @@
 //! combining reduction buckets.
 
 use super::{
-    BreakableContext, DefId, FilumReduceLowering, FunctionBuilder, HirBlock, HirExpression,
+    BreakableContext, DefId, DivergenceMark, FilumReduceLowering, FunctionBuilder, HirBlock, HirExpression,
     HirExpressionLoweringVisitor, HirReductionLockstep, HirStatement, HirStatementKind, HirVisitor, LocalBinding,
     MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinOp, MirBlockId, MirCollectionOp, MirConstant,
     MirError, MirFilumForm, MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand, MirOptionOp, MirOptionUnwrapMode,
@@ -62,7 +62,10 @@ pub(in crate::lower) struct ReductionExpr<'a> {
 }
 
 /// A staged frame either publishes all of its state or returns it for diagnostics only.
-/// A sealed frontier alone is not evidence of divergence: partial CFG can seal it too.
+/// Divergence is published only with authored evidence: an outward exit recorded at the
+/// terminator during staging whose mark still matches the frame, proving nothing was emitted
+/// or allocated after it. A sealed frontier alone is not evidence of divergence: partial CFG
+/// can seal it too, and state mutated after the last authored exit is a silent failure.
 enum ReductionOutcome<T> {
     Value(T),
     Diverged(T),
@@ -79,6 +82,19 @@ fn finish_reduction_frame<T>(staged: T, has_value: bool, new_errors: bool, diver
     } else {
         ReductionOutcome::Abort(staged)
     }
+}
+
+/// Whether a frame that stopped without a value on a closed frontier carries authored
+/// divergence evidence: an outward exit was recorded during staging and the frame is frozen
+/// at its mark, so the exit — not a later silent failure — explains the missing value.
+/// Pure over the mark, so the bounded proof test explores every publication decision.
+fn frame_diverged_explicitly(
+    mark: Option<&DivergenceMark>,
+    now: &DivergenceMark,
+    was_open: bool,
+    closed: bool,
+) -> bool {
+    was_open && closed && matches!(mark, Some(recorded) if recorded == now)
 }
 
 enum ReductionRoute {
@@ -193,11 +209,15 @@ impl<'a> FunctionBuilder<'a> {
             closures: self.closures.clone(),
             synthetics: self.synthetics.clone(),
             aux: self.aux.clone(),
+            divergence_mark: self.divergence_mark,
         }
     }
 
     /// An outward edge is not sufficient if another newly created, reachable branch is
     /// unfinished. Original blocks other than the entry belong to the enclosing context.
+    /// The transaction pairs this completeness walk with the explicit [`DivergenceMark`]
+    /// recorded at `terminate_current`: the walk proves the staged CFG is closed, the mark
+    /// proves the outward exit was authored and nothing followed it.
     fn reduction_outward_terminator(&self, enclosing: &Self) -> bool {
         let Some(entry) = enclosing.storage.frontier.current() else {
             return false;
@@ -279,9 +299,11 @@ impl<'a> FunctionBuilder<'a> {
     /// # Errors
     /// Unsupported source/rank/device placement records errors. Missing metadata,
     /// unsupported result shapes, or failed nested lowering can return `None`.
-    /// Diagnosed failures and silent failures without a closed outward CFG discard staged state.
-    /// Intentional divergence commits its terminating control flow. Bindings and fold state are
-    /// restored even when nested lowering returns `None`.
+    /// Diagnosed failures and silent failures discard staged state unless the frame carries
+    /// an authored outward exit — recorded at the terminator — that is unchanged since the
+    /// exit and whose CFG is complete. Such an intentional divergence commits its terminating
+    /// control flow. Bindings and fold state are restored even when nested lowering returns
+    /// `None`.
     /// A walk whose block closes mid-body (control leaving through an enclosing
     /// `perge`/`redde` edge) refuses by `reduction_walk_body_block_closed` so a
     /// half-emitted loop body is always discarded with the lowering errors.
@@ -294,6 +316,9 @@ impl<'a> FunctionBuilder<'a> {
         // append storage. Stage the entire builder and publish only a completed reduction.
         // Deferred-policy queues are shared across builders, so stage those separately too.
         let mut staged = self.reduction_snapshot();
+        // Exits recorded before this staging started belong to the enclosing frame; only an
+        // authored exit emitted while staging counts as this frame's divergence evidence.
+        staged.divergence_mark = None;
         let queues = self.context.tensor_edges.clone();
         staged.context.tensor_edges.pending_limes = Default::default();
         staged.context.tensor_edges.pending_sort_directions = Default::default();
@@ -302,8 +327,10 @@ impl<'a> FunctionBuilder<'a> {
         let was_open = self.storage.frontier.current().is_some();
         let result = lower(&mut staged);
         let new_errors = staged.errors.len() != error_count;
-        let diverged =
-            was_open && staged.storage.frontier.current().is_none() && staged.reduction_outward_terminator(self);
+        let closed = staged.storage.frontier.current().is_none();
+        let frozen = staged.divergence_freeze_fingerprint();
+        let diverged = frame_diverged_explicitly(staged.divergence_mark.as_ref(), &frozen, was_open, closed)
+            && staged.reduction_outward_terminator(self);
         let mut staged = match finish_reduction_frame(staged, result.is_some(), new_errors, diverged) {
             ReductionOutcome::Value(staged) | ReductionOutcome::Diverged(staged) => staged,
             ReductionOutcome::Abort(mut staged) => {

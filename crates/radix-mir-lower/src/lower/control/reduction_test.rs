@@ -914,6 +914,144 @@ fn reduction_rejects_silent_failure_after_one_conditional_arm_diverges() {
 }
 
 #[test]
+fn reduction_transaction_publishes_frozen_authored_exit_and_refuses_post_exit_drift() {
+    let types = TypeTable::new();
+    let span = Span::default();
+    let ty = MirType::semantic(types.primitive(Primitive::Int));
+    // An authored outward exit with nothing after it publishes its terminating CFG.
+    let mut builder = FunctionBuilder::new(&types);
+    let entry = builder.fresh_block(span);
+    let external = builder.fresh_block(span);
+    builder.switch_to(entry);
+    builder
+        .scopes
+        .push_breakable(Some(external), external, None);
+    let result = builder.with_reduction_transaction(span, |staged| {
+        staged.terminate_current(MirTerminatorKind::Return(None), span);
+        None::<()>
+    });
+    assert!(result.is_none());
+    assert_eq!(builder.blocks.len(), 2);
+    assert!(builder.blocks[entry.0 as usize].terminator.is_some());
+    assert!(builder.storage.frontier.current().is_none());
+    // The same exit followed by post-exit allocation is a silent failure, not divergence:
+    // the staged frame is discarded and the silence is diagnosed.
+    let mut builder = FunctionBuilder::new(&types);
+    let entry = builder.fresh_block(span);
+    let external = builder.fresh_block(span);
+    builder.switch_to(entry);
+    builder
+        .scopes
+        .push_breakable(Some(external), external, None);
+    let result = builder.with_reduction_transaction(span, |staged| {
+        staged.terminate_current(MirTerminatorKind::Return(None), span);
+        staged.push_temp(ty, span);
+        staged.fresh_block(span);
+        None::<()>
+    });
+    assert!(result.is_none());
+    assert_eq!(builder.errors.len(), 1);
+    assert_eq!(
+        builder.errors[0].issue,
+        "invalid_mir_reduction_lowering_failed_without_a_diagnostic"
+    );
+    assert_eq!(builder.blocks.len(), 2);
+    assert!(builder.blocks[entry.0 as usize].terminator.is_none());
+    assert!(builder.temps.is_empty());
+    assert_eq!(builder.storage.frontier.current(), Some(entry));
+}
+
+#[test]
+fn reduction_transaction_refuses_each_post_exit_queue_append() {
+    let types = TypeTable::new();
+    let span = Span::default();
+    for queue in 0..3 {
+        let mut builder = FunctionBuilder::new(&types);
+        let entry = builder.fresh_block(span);
+        builder.switch_to(entry);
+        let result = builder.with_reduction_transaction(span, |staged| {
+            staged.terminate_current(MirTerminatorKind::Return(None), span);
+            match queue {
+                0 => staged
+                    .context
+                    .tensor_edges
+                    .pending_limes
+                    .lock()
+                    .unwrap()
+                    .push(PendingTensorLimes {
+                        function: MirFunctionId(0),
+                        destination: MirTempId(0),
+                        dispatch: PendingTensorLimesDispatch::Deferred { policy_type: types.primitive(Primitive::Int) },
+                        span,
+                    }),
+                1 => staged
+                    .context
+                    .tensor_edges
+                    .pending_sort_directions
+                    .lock()
+                    .unwrap()
+                    .push(PendingSortDirection {
+                        function: MirFunctionId(0),
+                        destination: MirTempId(0),
+                        policy_param: Symbol(1),
+                        span,
+                    }),
+                2 => staged
+                    .context
+                    .tensor_edges
+                    .pending_tensor_policies
+                    .lock()
+                    .unwrap()
+                    .push(PendingTensorPolicy {
+                        function: MirFunctionId(0),
+                        destination: MirTensorPolicyDestination::Temp(MirTempId(0)),
+                        policy_param: Symbol(1),
+                        op: MirTensorPolicyOp::RopeLayout,
+                        span,
+                    }),
+                _ => unreachable!(),
+            }
+            None::<()>
+        });
+        assert!(result.is_none());
+        assert_eq!(builder.errors.len(), 1);
+        assert_eq!(
+            builder.errors[0].issue,
+            "invalid_mir_reduction_lowering_failed_without_a_diagnostic"
+        );
+        assert!(builder.blocks[entry.0 as usize].terminator.is_none());
+        assert_eq!(builder.storage.frontier.current(), Some(entry));
+        assert!(
+            builder
+                .context
+                .tensor_edges
+                .pending_limes
+                .lock()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            builder
+                .context
+                .tensor_edges
+                .pending_sort_directions
+                .lock()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            builder
+                .context
+                .tensor_edges
+                .pending_tensor_policies
+                .lock()
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+#[test]
 fn poisoned_deferred_queue_rejects_publication_without_partial_commit() {
     let types = TypeTable::new();
     let span = Span::default();

@@ -3655,6 +3655,22 @@ pub(super) struct CallWitnessSubstitution {
 /// not overflow. Type/index IDs and symbols must be in bounds; arena access can panic on malformed
 /// input.
 ///
+/// Authoritative record of the last authored outward exit (`redde`/`iace` transfer, abort,
+/// escape edge) sealed on this builder: the high-water fingerprint of every append-only
+/// construction surface at the moment the terminator was sealed. A staged reduction frame
+/// publishes a silent failure only when its current state still equals this mark, so the
+/// exit — not a later silent failure — explains the missing value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::lower) struct DivergenceMark {
+    temps: usize,
+    blocks: usize,
+    statements: usize,
+    locals: usize,
+    pending_limes: usize,
+    pending_sort_directions: usize,
+    pending_tensor_policies: usize,
+}
+
 /// Expression lowering uses `None` both for failure and intentional divergence. A returned operand
 /// likewise does not prove the frontier is open. The whole-module coordinator, rather than this
 /// construction API, owns final diagnostic rejection and the validation token.
@@ -3683,6 +3699,10 @@ pub struct FunctionBuilder<'a> {
     closures: ClosureLoweringState,
     synthetics: SyntheticBodyOutput,
     aux: LoweringAuxState,
+    /// Divergence evidence recorded by `terminate_current` at the last authored outward exit.
+    /// A reduction staging transaction clears its staged copy at entry so only exits emitted
+    /// while staging count, and publishes only when the frame is still frozen at the mark.
+    divergence_mark: Option<DivergenceMark>,
 }
 
 impl<'a> FunctionBuilder<'a> {
@@ -3721,6 +3741,7 @@ impl<'a> FunctionBuilder<'a> {
             closures: ClosureLoweringState::default(),
             synthetics: SyntheticBodyOutput::default(),
             aux: LoweringAuxState::default(),
+            divergence_mark: None,
         }
     }
 
