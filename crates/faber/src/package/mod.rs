@@ -34,6 +34,8 @@ pub mod binding;
 mod binding_manifest;
 #[cfg(feature = "hir-rust")]
 mod binding_probe;
+#[cfg(any(feature = "hir-rust", feature = "mir-clif"))]
+mod build_lock;
 mod build_recipe;
 #[cfg(feature = "hir-c")]
 mod c_build;

@@ -40,7 +40,6 @@ use crate::input_shape::{diagnostics_locale_without_package_error, locale_withou
 #[cfg(feature = "hir-rust")]
 use super::cargo::{
     emit_generated_crate_with_runtime_plan, invoke_cargo_build, invoke_cargo_build_library,
-    lock_generated_crate_build,
 };
 #[cfg(feature = "hir-rust")]
 use super::manifest::FaberManifest;
@@ -795,6 +794,20 @@ pub fn cmd_build(
         let radix::module::Output::ClifObject(object) = output else {
             fail("clif compilation produced no object");
         };
+        let _build_lock = if is_package {
+            let layout = match super::discover_build_layout(&input_path) {
+                Ok(layout) => layout,
+                Err(diagnostic) => fail_with_diagnostic(&diagnostic),
+            };
+            Some(
+                match super::build_lock::lock_generated_crate_build(&layout) {
+                    Ok(lock) => lock,
+                    Err(diagnostic) => fail_with_diagnostic(&diagnostic),
+                },
+            )
+        } else {
+            None
+        };
         let (link_dir, stem) = match clif_link_destination(
             &input_path,
             &command.out_dir,
@@ -825,7 +838,7 @@ pub fn cmd_build(
         // sequence (library crates, generated crate snapshot, Cargo invocation)
         // so concurrent builds of this package cannot interleave files from
         // different runtime plans. Dropped when the block ends.
-        let _build_lock = match lock_generated_crate_build(&layout) {
+        let _build_lock = match super::build_lock::lock_generated_crate_build(&layout) {
             Ok(lock) => lock,
             Err(d) => fail_with_diagnostic(&d),
         };
@@ -921,7 +934,7 @@ pub fn cmd_build(
                     radix::program::discovery::BuildLayout::from_package_root(&package_root, stem);
                 // Same per-package lock as package builds: the emit + cargo
                 // sequence shares `target/faber/` under the current directory.
-                let _build_lock = match lock_generated_crate_build(&layout) {
+                let _build_lock = match super::build_lock::lock_generated_crate_build(&layout) {
                     Ok(lock) => lock,
                     Err(d) => fail_with_diagnostic(&d),
                 };
