@@ -1425,8 +1425,24 @@ fn check_collection_callback(
             }
         }
         CollectionCallback::Reduce(carrier) => {
-            // The seed and both accumulator positions share one inference hole.
-            let acc = checker.fresh_infer();
+            // A written accumulator type is a concrete return store, not a generic
+            // witness. Keep it concrete so arithmetic gets its checked store node.
+            // Otherwise the seed and accumulator positions share an inference hole.
+            let acc = args
+                .first()
+                .and_then(|arg| match &arg.expr.kind {
+                    HirExpressionKind::Closure(params, ..) => params.first().map(|param| param.ty),
+                    _ => None,
+                })
+                .map(|ty| checker.resolve_inferred_type(ty))
+                .filter(|ty| {
+                    checker.is_declared_slot(*ty)
+                        && !matches!(
+                            checker.types.get(checker.peel_nominal_aliases(*ty)),
+                            Type::Param(_)
+                        )
+                })
+                .unwrap_or_else(|| checker.fresh_infer());
             let reducer_ty = checker
                 .types
                 .function(simple_callback_sig(vec![acc, inner], acc));

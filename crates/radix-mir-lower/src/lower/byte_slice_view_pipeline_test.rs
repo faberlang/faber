@@ -427,3 +427,37 @@ fn list_join_corpus_lowers_with_ascii_separator() {
         assert_eq!(count, 5);
     });
 }
+
+#[test]
+fn optional_range_extremum_store_emits_clif() {
+    for (case, expected) in [
+        (
+            include_str!("../../../../corpus/behavior/optional-range-extremum-store/main.fab"),
+            2,
+        ),
+        (
+            include_str!("../../../../corpus/behavior/optional-range-extremum-store-overflow/main.fab"),
+            1,
+        ),
+    ] {
+        let source = case
+            .split_once("+++ faber\n")
+            .unwrap()
+            .1
+            .split("\n+++ ")
+            .next()
+            .unwrap();
+        with_lowered_case(source, "en", true, |program, types| {
+            let stores = program.functions.iter().flat_map(|f| &f.blocks)
+                .flat_map(|b| &b.statements)
+                .filter(|stmt| matches!(&stmt.kind,
+                    MirStatementKind::RuntimeCall { call, .. }
+                        if matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
+                            if conversion.store.is_some()
+                                && matches!(types.get(conversion.source_ty.semantic_id()), Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::SignedBits(128)))
+                                && matches!(types.get(conversion.target_ty.semantic_id()), Type::Primitive(Primitive::Int)))))
+                .count();
+            assert_eq!(stores, expected, "each selected payload must have one checked store");
+        });
+    }
+}

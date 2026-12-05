@@ -172,3 +172,57 @@ fn bad(set<int> s) → list<string> {
     let result = crate::test_support::analyze_source_with_config(source, config);
     assert!(!result.is_ok(), "set map result must be a set, not a list");
 }
+
+#[test]
+fn reducer_explicit_accumulator_keeps_checked_return_store() {
+    for source in [
+        "fn fold(list<int> xs) → int { return xs.reduce((int acc, int x) ∴ acc + x, 0) }",
+        "fn scan(list<int> xs) → list<int> { return xs.cumulate((int acc, int x) ∴ acc + x, 0) }",
+    ] {
+        let mut config = crate::PassConfig::for_target(Target::MirClif);
+        config.locale_pack = Some(en_pack());
+        let result = crate::test_support::analyze_source_with_config(source, config);
+        assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
+        struct Stores(usize);
+        impl radix_hir::visit::HirVisitor for Stores {
+            fn visit_expr(&mut self, expr: &radix_hir::HirExpression) {
+                if matches!(&expr.kind, radix_hir::HirExpressionKind::Conversion {
+                    implicit: Some(site), ..
+                } if site.kind == radix_hir::HirStoreKind::Return)
+                {
+                    self.0 += 1;
+                }
+                radix_hir::visit::walk_expr(self, expr);
+            }
+        }
+        let mut stores = Stores(0);
+        radix_hir::visit::walk_program(&mut stores, result.hir.as_ref().unwrap());
+        assert_eq!(stores.0, 1, "closure result needs a checked return store");
+    }
+}
+
+#[test]
+fn reducer_rejects_incompatible_seed_and_element() {
+    for (source, expected) in [
+        (
+            "fn bad(list<int> xs) → int { return xs.reduce((int acc, int x) ∴ acc + x, false) }",
+            radix_diagnostics::DiagnosticId::ExpressionTypeMismatch,
+        ),
+        (
+            "fn bad(list<int> xs) → int { return xs.reduce((int acc, bool x) ∴ acc, 0) }",
+            radix_diagnostics::DiagnosticId::ClosureParameterTypeMismatch,
+        ),
+    ] {
+        let mut config = crate::PassConfig::for_target(Target::MirClif);
+        config.locale_pack = Some(en_pack());
+        let result = crate::test_support::analyze_source_with_config(source, config);
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.diagnostic_id == Some(expected)),
+            "expected {expected:?} for {source}: {:?}",
+            result.diagnostics
+        );
+    }
+}

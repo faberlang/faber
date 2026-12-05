@@ -45,6 +45,20 @@ impl FunctionBuilder<'_> {
             self.expr_ty(expr)?
         };
         let target = self.materialized_conversio_target(target, ty);
+        if let Some(site) = implicit.as_ref()
+            && matches!(source.kind, HirExpressionKind::Reduction { .. })
+            && let (Type::Option(src), Type::Option(dst)) =
+                (self.normalized_type(source_type_id), self.normalized_type(target))
+            && matches!(
+                self.normalized_type(*src),
+                Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::SignedBits(128))
+            )
+            && matches!(self.normalized_type(*dst), Type::Primitive(Primitive::Int))
+        {
+            let src = *src;
+            let dst = *dst;
+            return self.lower_optional_reduction_store(source, src, dst, ty, site.clone(), expr.span);
+        }
         // A record and a genus with the same fields convert field by field in
         // either direction. Lower the pair as an ordinary construction so every
         // MIR backend runs it instead of refusing a generic runtime conversion.
@@ -350,6 +364,68 @@ impl FunctionBuilder<'_> {
         );
         self.wire_conversio_recovery_tail(lowered_recovery.as_ref(), conversion_block, &result, ty, expr.span);
         Some(result)
+    }
+
+    /// Narrow only a present selected extremum; an empty result stays absent.
+    fn lower_optional_reduction_store(
+        &mut self,
+        source: &HirExpression,
+        src: TypeId,
+        dst: TypeId,
+        result_ty: MirType,
+        site: radix_hir::HirStoreSite,
+        span: Span,
+    ) -> Option<MirOperand> {
+        let value = self.lower_expr_value(source)?;
+        if !self.current_is_open() {
+            return None;
+        }
+        let absent = self.fresh_block(span);
+        let present = self.fresh_block(span);
+        let join = self.fresh_block(span);
+        let result = self.push_temp(result_ty, span);
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let is_nil = self.assign_temp(
+            MirValueKind::Unary { op: MirUnOp::IsNil, operand: value.clone() },
+            boolean,
+            span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: is_nil, then_block: absent, else_block: present },
+            span,
+        );
+        self.switch_to(absent);
+        let none = self.assign_temp(MirValueKind::Option(MirOptionOp::None), result_ty, span);
+        self.assign(MirPlace::temp(result), none, result_ty, span);
+        self.terminate_current(MirTerminatorKind::Goto(join), span);
+        self.switch_to(present);
+        let source_ty = MirType::semantic(src);
+        let target_ty = MirType::semantic(dst);
+        let payload = self.assign_temp(
+            MirValueKind::Option(MirOptionOp::Unwrap { value, mode: MirOptionUnwrapMode::Assume }),
+            source_ty,
+            span,
+        );
+        let converted = self.runtime_call_value(
+            MirIntrinsic::Convert(MirConversion {
+                store: Some(site),
+                flavor: MirConversionFlavor::Runtime,
+                source_ty,
+                target_ty,
+                params: Vec::new(),
+                recovery: None,
+                recovery_block: None,
+                struct_defaults: Vec::new(),
+            }),
+            vec![payload],
+            target_ty,
+            span,
+        );
+        let some = self.assign_temp(MirValueKind::Option(MirOptionOp::Some(converted)), result_ty, span);
+        self.assign(MirPlace::temp(result), some, result_ty, span);
+        self.terminate_current(MirTerminatorKind::Goto(join), span);
+        self.switch_to(join);
+        Some(MirOperand::Temp(result))
     }
 
     /// Materialize the inclusive ends of a witness-ended store target as `numerus` operands.
