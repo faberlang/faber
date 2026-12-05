@@ -1,0 +1,137 @@
+use super::{RefusalClass, judge_reject_diagnostic_tokens, load_suite};
+use radix::module::driver::{AnalyzeRequest, Session, analyze_source, reemit_faber};
+use radix::module::locale::latin_locale_pack;
+use std::path::Path;
+
+#[test]
+#[cfg(feature = "hir-faber")]
+fn resource_identity_target_diagnostics_are_judged() {
+    let suite = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/behavior");
+    let id =
+        "closing/retained-channel-resource-identity-requires-a-text-kind-and-error-sink-2/main.fab";
+    let mut observed = Vec::new();
+    for (target, expected) in [("clif-jit", "E1248"), ("roundtrip", "E1137")] {
+        let suite = load_suite(&suite, target).unwrap_or_else(|error| panic!("{error}"));
+        let case = suite.cases.iter().find(|case| case.id == id).expect("case");
+        assert_eq!(case.target.reject_tokens, [expected]);
+        let source = std::fs::read_to_string(&case.input).expect("source");
+        let config = super::external::corpus_locale_base();
+        let name = case.input.display().to_string();
+        let diagnostics = if target == "roundtrip" {
+            let session = Session::new(config);
+            let result = reemit_faber(&session, &latin_locale_pack(), &name, &source);
+            assert!(result.output.is_none(), "roundtrip must reject");
+            result.diagnostics
+        } else {
+            let session = Session::new(config.with_target(radix::module::Target::MirClif));
+            match analyze_source(&session, &name, &source, AnalyzeRequest::default()) {
+                Err(diagnostics) => diagnostics,
+                Ok(_) => panic!("clif must reject"),
+            }
+        };
+        let rendered = super::external::emit_diagnostic_summaries(&diagnostics);
+        assert_eq!(
+            judge_reject_diagnostic_tokens(&case.target.reject_tokens, false, &rendered),
+            Some((
+                "refused",
+                Some(expected.to_owned()),
+                Some(RefusalClass::Designed)
+            ))
+        );
+        assert_eq!(
+            judge_reject_diagnostic_tokens(&case.target.reject_tokens, true, &rendered)
+                .unwrap()
+                .0,
+            "fail"
+        );
+        observed.push((case.target.reject_tokens.clone(), rendered));
+    }
+    // Each target must reject the other target's real compiler diagnostic, not merely any error.
+    assert_eq!(
+        judge_reject_diagnostic_tokens(&observed[0].0, false, &observed[1].1)
+            .unwrap()
+            .0,
+        "fail"
+    );
+    assert_eq!(
+        judge_reject_diagnostic_tokens(&observed[1].0, false, &observed[0].1)
+            .unwrap()
+            .0,
+        "fail"
+    );
+}
+
+#[test]
+fn target_diagnostics_validate_and_do_not_leak_to_neighbors() {
+    let source = "+++ toml\ndiagnostics = [\"E1248\"]\n[case.targets.interpreter]\ndiagnostics = [\"E1137\"]\n+++ faber\nmain {}\n";
+    let load = |source: &str, target: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("main.fab");
+        std::fs::write(&path, source).unwrap();
+        super::single_case(&path, target).map_err(|e| e.to_string())
+    };
+    assert_eq!(
+        load(source, "interpreter").unwrap().target.reject_tokens,
+        ["E1137"]
+    );
+    assert_eq!(
+        load(source, "clif-jit").unwrap().target.reject_tokens,
+        ["E1248"]
+    );
+    assert_eq!(
+        load(source, "roundtrip").unwrap().target.reject_tokens,
+        ["E1248"]
+    );
+    for bad in ["[]", "[\"invalid\"]"] {
+        let malformed = source.replace("[\"E1137\"]", bad);
+        assert!(load(&malformed, "roundtrip").is_err(), "{bad}");
+    }
+    let no_shared = source.replace("diagnostics = [\"E1248\"]\n", "");
+    assert_eq!(
+        load(&no_shared, "interpreter")
+            .unwrap()
+            .target
+            .reject_tokens,
+        ["E1137"]
+    );
+    assert!(
+        load(&no_shared, "clif-jit")
+            .unwrap()
+            .target
+            .reject_tokens
+            .is_empty()
+    );
+    let conflicting = source.replace(
+        "[case.targets.interpreter]\n",
+        "[case.targets.interpreter]\nexpect = { exit = 0 }\n",
+    );
+    assert!(load(&conflicting, "interpreter").is_err());
+}
+
+#[test]
+fn manifest_target_diagnostics_override_the_input_header() {
+    use std::collections::BTreeMap;
+    let root = tempfile::tempdir().unwrap();
+    let input = root.path().join("main.fab");
+    std::fs::write(
+        &input,
+        "+++ toml\ndiagnostics = [\"E1248\"]\n+++ faber\nmain {}\n",
+    )
+    .unwrap();
+    let manifest =
+        "version = 1\ninput = 'main.fab'\n[targets.roundtrip]\ndiagnostics = ['E1137']\n";
+    let path = root.path().join("case.toml");
+    for (target, code) in [("roundtrip", "E1137"), ("clif-jit", "E1248")] {
+        let case = super::parse_case(
+            manifest,
+            &path,
+            root.path(),
+            target,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(case.target.reject_tokens, [code]);
+    }
+}

@@ -51,6 +51,9 @@ mod standard_targets_test;
 #[cfg(test)]
 #[path = "corpus/target_binding_test.rs"]
 mod target_binding_test;
+#[cfg(test)]
+#[path = "corpus_target_diagnostics_test.rs"]
+mod target_diagnostics_test;
 mod test_section;
 
 use crate::cli::{CorpusArgs, CorpusCommand, CorpusRunArgs};
@@ -469,11 +472,16 @@ struct TargetOptions {
     timeout_secs: Option<u64>,
     /// Target-specific exit and output oracle, when behavior differs by backend.
     expect: Option<RawExpected>,
+    /// Target-specific diagnostic identities, replacing the shared header oracle.
+    diagnostics: Option<Vec<String>>,
 }
 
 impl From<TargetOptions> for TargetExpectation {
     fn from(options: TargetOptions) -> Self {
+        let rejects = options.diagnostics.is_some();
         Self {
+            rejects,
+            reject_tokens: options.diagnostics.unwrap_or_default(),
             args: options.args,
             device_mode: options.device_mode,
             engine: options.engine,
@@ -2043,6 +2051,19 @@ fn resolve_case(
         frontmatter_category: _,
         sections,
     } = spec;
+    // Validate every declared target, including targets other than the selected one.
+    for (name, pin) in &mut targets {
+        if pin.rejects {
+            if pin.reject_tokens.is_empty() {
+                return Err(format!("{id}: {name} diagnostics must be non-empty"));
+            }
+            let mut tokens = Vec::new();
+            for token in &pin.reject_tokens {
+                push_diagnostic_token(&mut tokens, token, "diagnostics entries")?;
+            }
+            pin.reject_tokens = tokens;
+        }
+    }
     // Resolve target-specific invocation options and any backend-specific oracle.
     let target_pin = targets.remove(target);
     let interpreter_pin = (target != "interpreter")
@@ -2061,6 +2082,8 @@ fn resolve_case(
     if inherited_clif_pin {
         // Invocation settings may be inherited, but an oracle is specific to its target.
         expectation.expect = None;
+        expectation.rejects = false;
+        expectation.reject_tokens.clear();
         if expectation.engine.as_deref() == Some("cpu") {
             expectation.engine = None;
             expectation.threads = None;
@@ -2077,12 +2100,14 @@ fn resolve_case(
             expectation.threads = interpreter_pin.threads.take();
         }
     }
-    if !diagnostics.is_empty() && expectation.expect.is_some() {
+    if (!diagnostics.is_empty() || expectation.rejects) && expectation.expect.is_some() {
         return Err(format!(
             "{id}: target-specific expectation conflicts with diagnostics"
         ));
     }
-    if !diagnostics.is_empty() {
+    if expectation.rejects {
+        expectation.outcome = Outcome::Rejects;
+    } else if !diagnostics.is_empty() {
         expectation.outcome = Outcome::Rejects;
         expectation.rejects = true;
         expectation.reject_tokens = diagnostics.clone();
