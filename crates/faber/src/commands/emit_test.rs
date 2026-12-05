@@ -629,18 +629,27 @@ fn stablehlo_emit_route_is_deterministic() {
 #[test]
 fn stablehlo_emit_refuses_host_program() {
     let dir = tempfile::tempdir().unwrap();
-    let entry = fixture(
-        dir.path(),
-        "host.fab",
-        "+++\nlocale = \"la\"\n+++\nincipit { sit numerus x ← 2 }\n",
-    );
-    let command = emit_command(&entry, Target::AirStableHlo);
-    let pack = code_pack(&command);
-    let result = single_file_result(&command, pack.as_ref());
-    assert!(result.output.is_none());
-    assert!(result.diagnostics.iter().any(|d| {
-        d.args.iter().any(|arg| {
-            arg.name == "issue" && arg.value == "stablehlo_host_entry_unsupported_not_yet"
-        })
-    }));
+    for (name, source, issue) in [
+        (
+            "host.fab",
+            "+++\nlocale = \"la\"\n+++\nincipit { sit numerus x ← 2 }\n",
+            "stablehlo_host_entry_unsupported_not_yet",
+        ),
+        (
+            "generic.fab",
+            "+++\nlocale = \"la\"\n+++\nfunctio identity<T>(T x) → T { redde x }\n@ faber lane \"air\"\nfunctio f(tf32[2] x) → tf32[2] { redde x + x }\n",
+            "stablehlo_host_function_unsupported_not_yet",
+        ),
+    ] {
+        let entry = fixture(dir.path(), name, source);
+        let command = emit_command(&entry, Target::AirStableHlo);
+        let pack = code_pack(&command);
+        let result = single_file_result(&command, pack.as_ref());
+        assert!(result.output.is_none());
+        assert!(result.diagnostics.iter().any(|d| {
+            d.args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == issue)
+        }));
+    }
 }

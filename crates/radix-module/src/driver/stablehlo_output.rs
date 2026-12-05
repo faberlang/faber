@@ -14,7 +14,7 @@ pub(super) fn generate(
         )
         .into());
     }
-    if analysis.hir.items.iter().any(|item| matches!(&item.kind, crate::hir::HirItemKind::Function(function) if function.type_params.is_empty() && analysis.radix_lanes.lane_for(item.def_id) != Some(super::RadixLane::Air))) {
+    if analysis.hir.items.iter().any(|item| matches!(&item.kind, crate::hir::HirItemKind::Function(_) if analysis.radix_lanes.lane_for(item.def_id) != Some(super::RadixLane::Air))) {
         return Err(super::codegen::not_yet("StableHLO requires AIR-lane functions", "stablehlo_host_function_unsupported").into());
     }
     let air = if analysis.radix_lanes.has_backward() {

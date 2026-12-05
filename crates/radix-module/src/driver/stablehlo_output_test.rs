@@ -68,6 +68,14 @@ fn stablehlo_rejects_host_entry_and_non_air_function() {
             "functio f(numerus x) → numerus { redde x }",
             "stablehlo_host_function_unsupported_not_yet",
         ),
+        (
+            r#"
+functio identity<T>(T x) → T { redde x }
+@ radix lane "air"
+functio f(tf32[2] x) → tf32[2] { redde x + x }
+"#,
+            "stablehlo_host_function_unsupported_not_yet",
+        ),
     ] {
         let result = compile(&session, "host.fab", source, ModuleCompileRequest::default());
         assert!(result.output.is_none());
