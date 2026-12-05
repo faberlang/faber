@@ -304,6 +304,116 @@ fn use_call() → Headers {
 }
 
 #[test]
+fn yield_await_lowers_to_hidden_await_local_then_yield() {
+    let unit = analyze(
+        r#"functio fetch() fiet → numerus {
+  redde 7
+}
+
+functio stream() fiet fiunt → numerus {
+  cede exspecta fetch()
+}"#,
+    );
+    assert!(unit.success(), "diagnostics: {:?}", unit.diagnostics);
+    let HirItemKind::Function(function) = &unit.hir.as_ref().expect("hir").items[1].kind else {
+        panic!("expected stream function");
+    };
+    let statements = &function.body.as_ref().expect("stream body").statements;
+    assert_eq!(statements.len(), 2, "expected the two-statement await run");
+    let HirStatementKind::Local(local) = &statements[0].kind else {
+        panic!("expected the hidden await local");
+    };
+    assert!(local.is_await);
+    assert!(!local.mutable);
+    assert!(
+        local.ty.is_some(),
+        "typecheck installs the awaited payload type"
+    );
+    let HirStatementKind::Expr(expr) = &statements[1].kind else {
+        panic!("expected the yield statement");
+    };
+    let HirExpressionKind::Yield(yielded) = &expr.kind else {
+        panic!("expected a yield of the awaited payload");
+    };
+    assert!(
+        matches!(yielded.kind, HirExpressionKind::Path(_)),
+        "the yielded operand is the hidden await local's path"
+    );
+}
+
+#[test]
+fn yield_await_synthetic_name_avoids_authored_identifiers() {
+    // Intern every likely generated name before lowering, including names used
+    // after the yield. The emitted local must not shadow an authored name.
+    let names = (1_000_000..1_000_128)
+        .map(|n| format!("\"__yield_await_{n}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let source = format!(
+        "functio fetch() fiet → numerus {{ redde 7 }}\n\
+         functio stream() fiet fiunt → numerus {{\n\
+         cede exspecta fetch()\n\
+         sit _ ? ← [{names}]\n\
+         }}"
+    );
+    let unit = analyze(&source);
+    assert!(unit.success(), "diagnostics: {:?}", unit.diagnostics);
+    let HirItemKind::Function(function) = &unit.hir.as_ref().unwrap().items[1].kind else {
+        panic!("expected stream function");
+    };
+    let HirStatementKind::Local(local) = &function.body.as_ref().unwrap().statements[0].kind else {
+        panic!("expected hidden local");
+    };
+    let name = unit.interner.resolve(local.name);
+    assert!(name.ends_with('_'), "collision was not avoided: {name}");
+}
+
+#[test]
+fn cede_exspecta_is_refused_outside_async_and_outside_generators() {
+    // A synchronous generator cannot await: the hidden await binding keeps
+    // the async-context refusal (E0833, `await_bind_requires_async_context`).
+    let unit = analyze(
+        "functio stream() fiunt → numerus { cede exspecta unum() }
+functio unum() → numerus { redde 1 }",
+    );
+    assert!(unit.is_err());
+    assert!(unit.err().unwrap().iter().any(|error| error.diagnostic_id
+        == Some(radix_diagnostics::DiagnosticId::AwaitBindRequiresAsyncContext)));
+
+    // A plain async function can await but cannot yield: the yield keeps the
+    // generator refusal (E0850, `yield_requires_generator`).
+    let unit = analyze(
+        "functio fetch() fiet → numerus { redde 1 }
+functio caller() fiet → vacuum { cede exspecta fetch() }",
+    );
+    assert!(unit.is_err());
+    assert!(unit.err().unwrap().iter().any(|error| error.diagnostic_id
+        == Some(radix_diagnostics::DiagnosticId::YieldRequiresGenerator)));
+
+    // The implicit entry is also synchronous; expansion must still reach the
+    // ordinary await context check rather than the single-statement fallback.
+    let unit = analyze("cede exspecta 1");
+    assert!(unit.is_err());
+    assert!(unit.err().unwrap().iter().any(|error| error.diagnostic_id
+        == Some(radix_diagnostics::DiagnosticId::AwaitBindRequiresAsyncContext)));
+
+    // A non-promise operand keeps the await promise-type refusal.
+    let unit = analyze("functio stream() fiet fiunt → numerus { cede exspecta 1 }");
+    assert!(unit.is_err());
+    assert!(unit.err().unwrap().iter().any(|error| error.diagnostic_id
+        == Some(radix_diagnostics::DiagnosticId::AwaitBindRequiresPromise)));
+
+    // A failable promise with no alternate exit keeps the failable refusal.
+    let unit = analyze(
+        "functio pete() fiet → numerus ⇥ textus { iace \"malum\" }
+functio flumen() fiet fiunt → numerus { cede exspecta pete() }",
+    );
+    assert!(unit.is_err());
+    assert!(unit.err().unwrap().iter().any(|error| error.diagnostic_id
+        == Some(radix_diagnostics::DiagnosticId::AwaitFailableRequiresAlternateExit)));
+}
+
+#[test]
 fn accepts_await_directed_binding_of_a_stored_promise() {
     let unit = analyze(
         r#"functio fetch() fiet → textus {

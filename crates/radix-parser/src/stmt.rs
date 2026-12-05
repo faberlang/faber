@@ -1201,6 +1201,15 @@ impl Parser {
     pub(super) fn parse_yield_stmt(&mut self) -> Result<StmtKind, ParseError> {
         let start = self.current_span();
         self.expect_keyword_ident(TokenKind::Cede)?;
+        // `cede exspecta future` awaits the promise and yields its resolved
+        // value (operator ruling 2026-12-04): a statement-boundary await form
+        // mirroring `redde exspecta`, never a nested sub-expression operator.
+        if !self.raw_newline_before_next_word() && self.check_keyword_ident(TokenKind::Exspecta) {
+            self.advance();
+            let future = Box::new(self.parse_await_promise()?);
+            let span = start.merge(self.previous_span());
+            return Ok(StmtKind::YieldAwait(YieldAwaitStmt { future, span }));
+        }
         let expr = self.parse_expression()?;
         let span = start.merge(expr.span);
         let id = self.next_id();

@@ -213,6 +213,9 @@ pub enum StmtKind {
     ReturnAwait(ReturnAwaitStmt),
     /// `exspecta future` await-discard.
     AwaitDiscard(AwaitDiscardStmt),
+    /// `cede exspecta future` await-yield: await a promise and yield its resolved
+    /// value (in an async generator only).
+    YieldAwait(YieldAwaitStmt),
 }
 
 // =============================================================================
@@ -1508,6 +1511,18 @@ pub struct ReturnAwaitStmt {
 /// (not only `vacuum`) and propagates a compatible `E`.
 #[derive(Debug)]
 pub struct AwaitDiscardStmt {
+    /// Promise-valued operand; callable context and channel compatibility are checked later.
+    pub future: Box<Expr>,
+    /// Source byte span covering this construct.
+    pub span: Span,
+}
+
+/// `cede exspecta future` — await a promise and yield its resolved value.
+///
+/// Valid only inside an async generator (`fiet fiunt`) body; the operand must be a
+/// compatible `promissum<T>` whose payload becomes the yielded stream value.
+#[derive(Debug)]
+pub struct YieldAwaitStmt {
     /// Promise-valued operand; callable context and channel compatibility are checked later.
     pub future: Box<Expr>,
     /// Source byte span covering this construct.

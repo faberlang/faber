@@ -271,6 +271,7 @@ fn claim_stmt(stmt: &Stmt, claimed: &mut HashSet<u32>) {
         | StmtKind::Output(_)
         | StmtKind::ReturnAwait(_)
         | StmtKind::AwaitDiscard(_)
+        | StmtKind::YieldAwait(_)
         | StmtKind::Stop => {}
         StmtKind::Describe(probandum) => claim_describe(probandum, claimed),
         StmtKind::Test(proba) => claim_block(&proba.body, claimed),

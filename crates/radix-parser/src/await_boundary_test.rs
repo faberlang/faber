@@ -30,8 +30,10 @@ impl KeywordPack for AwaitBoundaryEnPack {
             "let" => Some("sit"),
             "mut" => Some("varia"),
             "async" => Some("fiet"),
+            "generator" => Some("fiunt"),
             "await" => Some("exspecta"),
             "return" => Some("redde"),
+            "yield" => Some("cede"),
             "if" => Some("si"),
             "note" => Some("nota"),
             "int" => Some("numerus"),
@@ -342,4 +344,53 @@ fn rejects_nested_await_with_array_operand() {
     assert_refused_en("fn f() async { if await [ready()] { } }");
     let result = parse_program_la("functio f() { sit _ x ← exspecta[0] }");
     assert!(result.errors.is_empty(), "{:?}", result.errors);
+}
+
+#[test]
+fn yield_await_parses_as_statement_boundary_form() {
+    // `cede exspecta future` mirrors `redde exspecta`: the introducer consumes
+    // the keyword before expression parsing, so the promise stays flat and the
+    // operand may be a compound expression without operators on the result.
+    for source in [
+        "functio f() fiet fiunt → numerus { cede exspecta fut() }",
+        "functio f() fiet fiunt → numerus { cede exspecta (fut()) }",
+        "functio f() fiet fiunt → numerus { cede exspecta futures[i + 1].get() }",
+    ] {
+        let result = parse_ok_la(source);
+        let StmtKind::Func(func) = &result.program.as_ref().expect("program").statements[0].kind
+        else {
+            panic!("function")
+        };
+        assert!(
+            matches!(
+                func.body.as_ref().expect("body").statements[0].kind,
+                StmtKind::YieldAwait(_)
+            ),
+            "{source}"
+        );
+    }
+    for source in [
+        "fn f() async generator → int { yield await fut() }",
+        "fn f() async generator → int { yield await (fut()) }",
+    ] {
+        let result = parse_en(source);
+        assert!(result.errors.is_empty(), "{source}: {:?}", result.errors);
+        let StmtKind::Func(func) = &result.program.as_ref().expect("program").statements[0].kind
+        else {
+            panic!("function")
+        };
+        assert!(
+            matches!(
+                func.body.as_ref().expect("body").statements[0].kind,
+                StmtKind::YieldAwait(_)
+            ),
+            "{source}"
+        );
+    }
+    // An operator on the awaited result is a nested use, refused by name.
+    assert_refused_la("functio f() fiet fiunt → numerus { cede exspecta fut() + 1 }");
+    assert_refused_en("fn f() async generator → int { yield await fut() + 1 }");
+    // `cede 1 + await fut()` reaches the refusal through the value expression.
+    assert_refused_la("functio f() fiet fiunt → numerus { cede 1 + exspecta fut() }");
+    assert_refused_en("fn f() async generator → int { yield 1 + await fut() }");
 }

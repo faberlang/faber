@@ -71,6 +71,16 @@ fn await_discard_inventory_uses_one_identity_across_reader_packs() {
 }
 
 #[test]
+fn yield_await_inventory_matches_expanded_yield_without_masking_loss() {
+    let source = inventory_of("yield await task()\n");
+    let expanded = inventory_of("let _ value ↢ task()\nyield value\n");
+    assert_eq!(count(&source, "", "top:expr"), 1);
+    assert!(lost(&source, &expanded).is_empty());
+    let missing_yield = inventory_of("let _ value ↢ task()\n");
+    assert_eq!(lost(&source, &missing_yield)[0].construct, "top:expr");
+}
+
+#[test]
 fn counts_every_hook_kind_and_suite_member() {
     let inv = inventory_of(&format!("{SUITE}\nmain {{}}\n"));
     assert_eq!(count(&inv, "", "top:probandum"), 1);

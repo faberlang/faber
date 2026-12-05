@@ -318,6 +318,7 @@ pub fn lower_stmt_expanded(lowerer: &mut Lowerer, stmt: &Stmt) -> Vec<HirStateme
             lowerer.lower_object_destructure_stmt(decl)
         }
         StmtKind::Extract(stmt) => lowerer.lower_ex_stmt(stmt),
+        StmtKind::YieldAwait(stmt) => lowerer.lower_yield_await_stmt(stmt),
         _ => vec![lower_stmt(lowerer, stmt)],
     }
 }
@@ -575,6 +576,57 @@ impl Lowerer<'_> {
             span,
         };
         (vec![local], Some(subject))
+    }
+
+    /// Expand `cede exspecta future` (operator ruling 2026-12-04) into the
+    /// two-statement run the existing await pipeline already owns: one hidden
+    /// immutable await local resolves the promise (inheriting the async-context,
+    /// promise-type, and failable alternate-exit checks of every await
+    /// binding), and a `cede` of that local's path yields the resolved payload.
+    /// The yielded path refers directly to the synthetic definition; it must not
+    /// enter the authored name lookup scope.
+    fn lower_yield_await_stmt(&mut self, stmt: &radix_syntax::YieldAwaitStmt) -> Vec<HirStatement> {
+        let span = stmt.span;
+        let def_id = self.next_def_id();
+        let mut candidate = format!("__yield_await_{}", def_id.0);
+        while self.interner.lookup(&candidate).is_some() {
+            candidate.push('_');
+        }
+        let name = self.interner.intern(&candidate);
+        let init = self.lower_expr(&stmt.future);
+        let local = HirStatement {
+            id: self.next_hir_id(),
+            kind: HirStatementKind::Local(radix_hir::HirLocal {
+                def_id,
+                name,
+                ty: None,
+                init: Some(init),
+                mutable: false,
+                is_await: true,
+                runtime_provided: false,
+                await_store: None,
+                size: radix_hir::HirLocalSize::None,
+            }),
+            span,
+        };
+        let path = HirExpression {
+            id: self.next_hir_id(),
+            kind: HirExpressionKind::Path(def_id),
+            ty: None,
+            span: stmt.future.span,
+        };
+        let yield_expr = HirExpression {
+            id: self.next_hir_id(),
+            kind: HirExpressionKind::Yield(Box::new(path)),
+            ty: None,
+            span,
+        };
+        let yield_stmt = HirStatement {
+            id: self.next_hir_id(),
+            kind: HirStatementKind::Expr(yield_expr),
+            span,
+        };
+        vec![local, yield_stmt]
     }
 
     /// Intern the active reader pack's spelling of a canonical intrinsic name.

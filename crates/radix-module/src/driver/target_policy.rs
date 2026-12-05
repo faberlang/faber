@@ -177,6 +177,7 @@ fn scan_rust_stmt(stmt: &Stmt, file: &str, diagnostics: &mut Vec<Diagnostic>) {
         StmtKind::ReturnAwait(stmt) => scan_rust_expr(&stmt.future, file, diagnostics),
         StmtKind::SizeDecl(decl) => scan_rust_expr(&decl.init, file, diagnostics),
         StmtKind::AwaitDiscard(stmt) => scan_rust_expr(&stmt.future, file, diagnostics),
+        StmtKind::YieldAwait(stmt) => scan_rust_expr(&stmt.future, file, diagnostics),
         StmtKind::Extract(stmt) => scan_rust_expr(&stmt.source, file, diagnostics),
     }
 }

@@ -676,9 +676,15 @@ impl<'a> Lowerer<'a> {
                     ) {
                         beside_entry_spans.push(stmt.span);
                     }
-                    let lowered = stmt::lower_stmt(self, stmt);
-                    self.attach_stmt_trivia(stmt, std::slice::from_ref(&lowered));
-                    implicit_entry_stmts.push(lowered);
+                    if matches!(&stmt.kind, StmtKind::YieldAwait(_)) {
+                        let lowered = stmt::lower_stmt_expanded(self, stmt);
+                        self.attach_stmt_trivia(stmt, &lowered);
+                        implicit_entry_stmts.extend(lowered);
+                    } else {
+                        let lowered = stmt::lower_stmt(self, stmt);
+                        self.attach_stmt_trivia(stmt, std::slice::from_ref(&lowered));
+                        implicit_entry_stmts.push(lowered);
+                    }
                 } else {
                     self.attach_item_trivia(stmt, &lowered_items);
                     items.extend(lowered_items);

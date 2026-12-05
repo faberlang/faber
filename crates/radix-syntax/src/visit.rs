@@ -508,6 +508,7 @@ pub fn walk_stmt<V: Visitor>(visitor: &mut V, stmt: &Stmt) {
         }
         StmtKind::ReturnAwait(stmt) => visitor.visit_expr(&stmt.future),
         StmtKind::AwaitDiscard(stmt) => visitor.visit_expr(&stmt.future),
+        StmtKind::YieldAwait(stmt) => visitor.visit_expr(&stmt.future),
     }
 }
 

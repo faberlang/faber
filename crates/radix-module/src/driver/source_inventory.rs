@@ -218,6 +218,11 @@ fn kind_name(kind: &StmtKind) -> &'static str {
         StmtKind::Entry(_) => "incipit",
         StmtKind::ReturnAwait(_) => "reddet",
         StmtKind::AwaitDiscard(_) => "exspecta",
+        // An await-yield re-emits as one hidden await local plus an ordinary
+        // yield expression statement, so it counts with the expression label:
+        // the yield survives as an expression statement and the added local is
+        // one-sided surplus the construct guard tolerates.
+        StmtKind::YieldAwait(_) => "expr",
     }
 }
 
