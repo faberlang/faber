@@ -809,7 +809,32 @@ impl Emitter<'_> {
             }
             HirExpressionKind::MethodCall(receiver, method, type_args, args, arm) => {
                 if !type_args.is_empty() || arm.is_some() {
-                    return Err(not_yet("generic or propagating method call"));
+                    // The type-directed tensor reshape carries its target shape as
+                    // a complete type argument and has no value arguments; its
+                    // extents come from the resolved result type.
+                    let formata = type_args.len() == 1
+                        && arm.is_none()
+                        && args.is_empty()
+                        && receiver.ty.is_some_and(|receiver_ty| {
+                            matches!(classify(self.type_view(), receiver_ty), Ok(Ty::Tensor(_)))
+                                && radix_intrinsics::lookup_method_for_type_id(
+                                    receiver_ty,
+                                    self.types,
+                                    self.names.resolve_symbol(*method),
+                                    0,
+                                )
+                                .is_some_and(|entry| {
+                                    matches!(
+                                        entry.mir_kind,
+                                        radix_intrinsics::IntrinsicMirKind::Collection(
+                                            radix_types::MirCollectionOp::TensorReshape
+                                        )
+                                    )
+                                })
+                        });
+                    if !formata {
+                        return Err(not_yet("generic or propagating method call"));
+                    }
                 }
                 self.method_expression(expr, receiver, *method, args)
             }
