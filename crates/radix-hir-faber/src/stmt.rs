@@ -584,6 +584,10 @@ impl super::FaberCodegen<'_> {
                 writer.write(" ");
                 self.write_destructure_pattern(&binding.pattern, surface, writer);
                 writer.write(" ← ");
+                if binding.is_await {
+                    writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Exspecta));
+                    writer.write(" ");
+                }
                 self.write_expr(subject, names, surface, writer);
                 writer.newline();
                 index += binding.stmt_ids.len();

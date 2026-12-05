@@ -544,3 +544,48 @@ fn complex_call_retirement_latin_parameterized_float() {
         error.args
     );
 }
+
+#[test]
+fn awaited_destructuring_roundtrips_in_both_locales() {
+    let la = radix_semantic::locale::LocalePack::from_toml_path(
+        radix_semantic::locale::workspace_locale_pack_path("la"),
+    )
+    .unwrap();
+    let en = radix_semantic::locale::LocalePack::from_toml_path(
+        radix_semantic::locale::workspace_locale_pack_path("en"),
+    )
+    .unwrap();
+    let source = "functio par() fiet → lista<numerus> { redde [7, 8] }\nincipit fiet { sit [a, b] ← exspecta par()\n sit [?, ?] ← exspecta par()\n nota a + b }";
+    let emit = |source: &str,
+                from: &radix_semantic::locale::LocalePack,
+                to: &radix_semantic::locale::LocalePack| {
+        let mut parsed = parse(lex_with_locale_pack(source, from));
+        assert!(parsed.success(), "{:?}", parsed.errors);
+        let program = parsed.program.take().unwrap();
+        let mut config = PassConfig::base();
+        config.locale_pack = Some(from.clone());
+        let analysis = radix_semantic::analyze(&program, &config, &mut parsed.interner);
+        assert!(analysis.success(), "{:?}", analysis.diagnostics);
+        FaberCodegen::new(&analysis.types, &parsed.interner)
+            .generate(
+                analysis.hir.as_ref().unwrap(),
+                &analysis.presentation,
+                &EnSurface(radix_semantic::locale::KeywordSurface::locale(to)),
+            )
+            .unwrap()
+            .code
+    };
+    let latin = emit(source, &la, &la);
+    assert!(latin.contains("[a, b] ← exspecta par()"), "{latin}");
+    assert!(latin.contains("[?, ?] ← exspecta par()"), "{latin}");
+    let english = emit(&latin, &la, &en);
+    assert!(english.contains("[a, b] ← await par()"), "{english}");
+    assert!(english.contains("[?, ?] ← await par()"), "{english}");
+    let back = emit(&english, &en, &la);
+    assert!(back.contains("[a, b] ← exspecta par()"), "{back}");
+    let object = "genus Punctum { varia numerus x\n varia numerus y }\nfunctio fac() fiet → Punctum { redde Punctum { x = 1, y = 2 } }\nincipit fiet { sit {x, y} ← exspecta fac()\n nota x + y }";
+    let object_en = emit(object, &la, &en);
+    assert!(object_en.contains("{x, y} ← await fac()"), "{object_en}");
+    let object_la = emit(&object_en, &en, &la);
+    assert!(object_la.contains("{x, y} ← exspecta fac()"), "{object_la}");
+}

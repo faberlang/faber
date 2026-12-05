@@ -263,3 +263,28 @@ fn arrow_await_named_binding_parses_as_await_binding() {
     assert_refused_en("fn f() async { let _ x ← await fut() + 1 }");
     assert_refused_la("functio f() fiet → vacuum { sit textus x ← exemplum exspecta fut() }");
 }
+
+#[test]
+fn arrow_await_destructuring_parses() {
+    for source in [
+        "functio f() fiet { sit [a, b] ← exspecta fut() }",
+        "functio f() fiet { varia {a, b} ← exspecta fut() }",
+        "fn f() async { let [a, b] ← await fut() }",
+        "fn f() async { mut {a, b} ← await fut() }",
+    ] {
+        let result = if source.starts_with("fn ") {
+            parse_en(source)
+        } else {
+            parse_program_la(source)
+        };
+        assert!(result.errors.is_empty(), "{source}: {:?}", result.errors);
+        let StmtKind::Func(func) = &result.program.as_ref().unwrap().statements[0].kind else {
+            panic!("function")
+        };
+        let StmtKind::Var(decl) = &func.body.as_ref().unwrap().statements[0].kind else {
+            panic!("declaration")
+        };
+        assert!(decl.is_await());
+    }
+    assert_refused_en("fn f() async { let [a] ← await fut() + 1 }");
+}

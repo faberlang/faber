@@ -574,18 +574,14 @@ impl Parser {
 
         let mut compile_time = false;
         let (init, await_form) = if self.eat(&TokenKind::Assign) {
-            // Reuse the existing await-binding lowering for named declarations.
-            // Destructuring still needs its own awaited-subject emission path.
+            // Reuse await-binding lowering for declarations and destructuring.
             // A spaced `await (promise)` is a prefix; an adjacent `await(...)`
             // remains a call to the identifier, and a newline ends the binding.
-            if matches!(
-                binding,
-                BindingPattern::Ident(_) | BindingPattern::NameHole(_)
-            ) && (self.nested_await_refusal().is_some()
+            if self.nested_await_refusal().is_some()
                 || (self.check_keyword_ident(TokenKind::Exspecta)
                     && self.peek_at(1).kind == TokenKind::LParen
                     && self.peek_at(1).span.start > self.peek().span.end
-                    && self.operand_starts_same_line()))
+                    && self.operand_starts_same_line())
             {
                 self.advance();
                 (

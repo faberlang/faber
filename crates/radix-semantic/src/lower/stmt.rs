@@ -351,8 +351,7 @@ fn member_segments(member: &radix_syntax::MemberExpr) -> Option<Vec<radix_lexer:
 impl Lowerer<'_> {
     /// Expand an array-pattern declaration. The initializer is required: a
     /// missing one records `array_destructuring_initializer` and yields no
-    /// statements. `is_await` is forwarded from the AST even though the current
-    /// parser rejects await-directed destructuring declarations.
+    /// statements. The await flag is forwarded to the subject hoist.
     fn lower_array_destructure_stmt(&mut self, decl: &radix_syntax::VarDecl) -> Vec<HirStatement> {
         let Some(init) = &decl.init else {
             self.error(radix_diagnostics::DiagnosticId::ArrayDestructuringInitializer);
@@ -375,7 +374,7 @@ impl Lowerer<'_> {
     /// Nested array/object patterns emit `nested_*_destructuring` and are skipped;
     /// other positions still expand. If no statements were produced, a plain
     /// expression statement retains the initializer. In particular, holes-only
-    /// patterns use that path, without an await-local. `record_destructure` stores
+    /// patterns use that path unless awaited. `record_destructure` stores
     /// the authored pattern, await flag, and ordered statement IDs for re-emission.
     ///
     /// Also used by `itera` pattern binders with an already-bound synthetic element
@@ -396,8 +395,8 @@ impl Lowerer<'_> {
             _ => return Vec::new(),
         };
         let mutable = mutability == radix_syntax::AstMutability::Mutable;
-        // A pattern of holes only binds nothing; its initializer lowers to one
-        // expression statement below, which already evaluates it once.
+        // A non-awaited holes-only pattern evaluates its initializer once in
+        // an expression statement; awaiting still requires a subject local.
         let binds = rest.is_some()
             || elements.iter().any(|element| {
                 !matches!(
@@ -406,7 +405,7 @@ impl Lowerer<'_> {
                         | radix_syntax::BindingPattern::NameHole(_)
                 )
             });
-        let (mut out, hoisted_subject) = if binds {
+        let (mut out, hoisted_subject) = if binds || is_await {
             self.destructure_subject(init, is_await, span)
         } else {
             (Vec::new(), None)
@@ -656,8 +655,7 @@ impl Lowerer<'_> {
 
     /// Expand an object-pattern declaration. The initializer is required: a
     /// missing one records `object_destructuring_initializer` and yields no
-    /// statements. Like the array path, it forwards the AST's await flag without
-    /// rechecking the parser's restriction on await-directed destructuring.
+    /// statements. Like the array path, it forwards the AST's await flag.
     fn lower_object_destructure_stmt(&mut self, decl: &radix_syntax::VarDecl) -> Vec<HirStatement> {
         let Some(init) = &decl.init else {
             self.error(radix_diagnostics::DiagnosticId::ObjectDestructuringInitializer);

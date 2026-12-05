@@ -378,3 +378,59 @@ fn guard_desugars_requirit_and_reice_to_opposite_if_conditions() {
         .count();
     assert_eq!(not_count, 1, "exactly `requirit` negates its condition");
 }
+
+#[test]
+fn awaited_destructuring_hoists_once_even_for_holes() {
+    let unit = test_support::analyze_ok_la(
+        "functio par() fiet → lista<numerus> { redde [7, 8] }
+incipit fiet { sit [a, b] ← exspecta par()
+ sit [?, ?] ← exspecta par()
+ nota a + b }",
+    );
+    let locals = entry_locals(&unit);
+    assert_eq!(locals.iter().filter(|local| local.is_await).count(), 2);
+    assert_eq!(entry_call_count(&unit), 2);
+}
+
+#[test]
+fn awaited_object_destructuring_hoists_once() {
+    let unit = test_support::analyze_ok_la(
+        "genus Punctum { varia numerus x
+ varia numerus y }
+functio fac() fiet → Punctum { redde Punctum { x = 1, y = 2 } }
+incipit fiet { sit {x, y} ← exspecta fac()
+ nota x + y }",
+    );
+    assert_eq!(
+        entry_locals(&unit)
+            .iter()
+            .filter(|local| local.is_await)
+            .count(),
+        1
+    );
+    assert_eq!(entry_call_count(&unit), 1);
+}
+
+#[test]
+fn awaited_holes_keep_await_checks() {
+    for (source, id) in [
+        (
+            "incipit fiet { sit [?, ?] ← exspecta 1 }",
+            radix_diagnostics::DiagnosticId::AwaitBindRequiresPromise,
+        ),
+        (
+            "functio par() fiet → lista<numerus> { redde [1, 2] }\nincipit { sit [?, ?] ← exspecta par() }",
+            radix_diagnostics::DiagnosticId::AwaitBindRequiresAsyncContext,
+        ),
+        (
+            "functio par() fiet → lista<numerus> ⇥ textus { iace \"bad\" }\nfunctio caller() fiet → vacuum { sit [?, ?] ← exspecta par() }",
+            radix_diagnostics::DiagnosticId::AwaitFailableRequiresAlternateExit,
+        ),
+    ] {
+        let errors = test_support::analyze_and_get_diagnostics_la(source);
+        assert!(
+            errors.iter().any(|error| error.diagnostic_id == Some(id)),
+            "{source}: {errors:?}"
+        );
+    }
+}
