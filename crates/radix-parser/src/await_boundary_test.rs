@@ -288,3 +288,22 @@ fn arrow_await_destructuring_parses() {
     }
     assert_refused_en("fn f() async { let [a] ← await fut() + 1 }");
 }
+
+#[test]
+fn rejects_await_in_json_values() {
+    for source in [
+        "functio f() fiet { sit _ x ← {\"a\": exspecta fut()} }",
+        "functio f() fiet { sit _ x ← {\"a\": [1, -exspecta fut()]} }",
+    ] {
+        assert_refused_la(source);
+    }
+    for source in [
+        "fn f() async { let _ x ← {\"a\": await fut()} }",
+        "fn f() async { let _ x ← {\"a\": [1, -await fut()]} }",
+    ] {
+        assert_refused_en(source);
+    }
+    let result = parse_program_la("functio f() { sit _ x ← {\"a\": ignotus} }");
+    assert!(result.errors.iter().any(|error| error.diagnostic_id
+        == Some(radix_diagnostics::DiagnosticId::JsonUnknownIdentifierValue)));
+}

@@ -5380,6 +5380,9 @@ impl Parser {
     /// numeric text. Registry keyword spellings and other names have distinct
     /// diagnostics.
     fn parse_json_value_body(&mut self) -> Result<JsonValue, ParseError> {
+        if let Some(error) = self.nested_await_refusal() {
+            return Err(error);
+        }
         match &self.peek().kind {
             TokenKind::LBrace => {
                 self.advance();
@@ -5457,6 +5460,9 @@ impl Parser {
     /// rather than wrapped; floating values are negated without a range check.
     fn parse_json_negative_number(&mut self) -> Result<JsonValue, ParseError> {
         self.advance();
+        if let Some(error) = self.nested_await_refusal() {
+            return Err(error);
+        }
         match &self.peek().kind {
             TokenKind::Integer(n) => {
                 let n = *n;
