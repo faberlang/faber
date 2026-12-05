@@ -409,3 +409,22 @@ fn wide_mul_and_constant_power_past_the_bit_cap_widen_to_inf() {
         Some(NumericWidth::UnsignedBits(128))
     );
 }
+
+#[test]
+fn range_product_term_keeps_its_widened_width() {
+    // The term is i256, so this product is not subject to the i64/u64 exact cap.
+    assert_eq!(
+        width_of(
+            "",
+            "reducta via factum usque 2 sit k { redde 9223372036854775807 * (k + 1) }"
+        ),
+        Some(NumericWidth::SignedBits(256))
+    );
+    assert_eq!(
+        width_of(
+            "sit numerus max ← 9223372036854775807",
+            "reducta via factum usque 1 sit k { redde max }"
+        ),
+        Some(I64)
+    );
+}

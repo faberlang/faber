@@ -1,0 +1,25 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "implied_range"]
+canonical = false
+summary = "A bounded integer product reduction traps when its accumulator leaves the exact carrier."
+syntax = "reduce via product inclusive <end> let <item> { return <term> }"
+related = ["reduce", "product", "integer overflow"]
+
+[case.expect]
+exit = 70
+stderr_contains = "integer overflow"
+
++++ faber
+main {
+    let int max ← 9223372036854775807
+    print reduce via product inclusive 1 let k {
+        return max
+    }
+}
+
++++ text stdout
