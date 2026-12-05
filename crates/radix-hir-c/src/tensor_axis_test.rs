@@ -192,3 +192,22 @@ fn axis_residual_corpus_diagnostics_are_preserved_on_c() {
         );
     }
 }
+
+#[test]
+fn static_tensor_display_streams_boolean_and_empty_values() {
+    let body = "fn show(tensor<bool, [_]> values) → void {\n    print values\n}\nfn show_sum(tensor<i32, [_, _]> values) → void {\n    print values.sum(axis 1)\n}\nmain {\n    let list<bool> flag_data ← [true, false]\n    let tensor<bool, [2]> flags ← flag_data ↦ tensor<bool, [2]>\n    show(flags)\n    let list<bool> no_flags ← []\n    let tensor<bool, [0]> blank ← no_flags ↦ tensor<bool, [0]>\n    show(blank)\n    let tensor<i32, [2, 2]> grid ← [[1, 2], [3, 4]] ↦ tensor<i32, [2, 2]>\n    show_sum(grid)\n}";
+    assert_eq!(run_c(body), "[true, false]\n[]\n[3, 7]\n");
+}
+
+#[test]
+fn static_tensor_display_keeps_rank_zero_and_argument_order() {
+    let body = "fn make() → tensor<f32, []> {\n    print \"made\"\n    return empty\n}\nfn count() → int {\n    print \"counted\"\n    return 4\n}\nfn show(tensor<f32, []> value, int number) → void {\n    print value, number\n}\nmain {\n    show(make(), count())\n}";
+    let code = crate::test_support::program(
+        "static-tensor-display.fab",
+        &crate::test_support::inline(body),
+    );
+    assert!(code.contains("faber_print_tensor"));
+    let output = crate::test_support::run_c_output(&code);
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"made\ncounted\n[] 4\n");
+}

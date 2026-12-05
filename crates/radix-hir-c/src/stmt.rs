@@ -2826,7 +2826,11 @@ impl Emitter<'_> {
             && operands.iter().any(|operand| {
                 matches!(
                     operand.value,
-                    Value::List(_) | Value::Set(_) | Value::Class(_) | Value::Opt(_)
+                    Value::List(_)
+                        | Value::Set(_)
+                        | Value::Class(_)
+                        | Value::Opt(_)
+                        | Value::Tensor(_)
                 )
             });
         let tokens = self.names.display_tokens().clone();
@@ -2951,15 +2955,38 @@ impl Emitter<'_> {
                             let shown = self.matrix_show(&value, element, rows, columns);
                             stmts.push(format!("fputs({shown}, {stream});"));
                         }
-                        Value::Tensor(_) => {
-                            let shown = self.tensor_show(
-                                &value,
-                                arg.ty,
-                                u8::from(crate::tensor::is_fresh_tensor(
-                                    arg, self.names, self.types,
-                                )),
-                            )?;
-                            stmts.push(format!("fputs({shown}, {stream});"));
+                        Value::Tensor(element) => {
+                            match element {
+                                crate::ty::TensorElem::Opt => {
+                                    return Err(not_yet(crate::list::DISPLAY_OPTIONAL_LIST));
+                                }
+                                crate::ty::TensorElem::Class(_) => {
+                                    return Err(not_yet(crate::list::DISPLAY_CLASS_LIST));
+                                }
+                                _ => {}
+                            }
+                            let ty = arg.ty.ok_or_else(|| {
+                                not_yet("showing a tensor without a resolved shape")
+                            })?;
+                            let marker = element.marker();
+                            let name = format!("faber_print_tensor{}", self.temps);
+                            self.temps += 1;
+                            let read = format!("faber_tensor_{marker}_flat_at({name}, faber_i)");
+                            let print = self.fprint_field(stream, &read, element.ty())?;
+                            let rank_zero =
+                                crate::tensor::tensor_shape_rank(self.types, ty) == Some(0);
+                            let length = if rank_zero {
+                                "0".to_owned()
+                            } else {
+                                format!("faber_tensor_{marker}_length({name})")
+                            };
+                            let release =
+                                if crate::tensor::is_fresh_tensor(arg, self.names, self.types) {
+                                    format!("faber_tensor_{marker}_release(&{name});")
+                                } else {
+                                    String::new()
+                                };
+                            stmts.push(format!("{{ faber_tensor_{marker} {name} = {}; fputc('[', {stream}); for (int64_t faber_i = 0; faber_i < {length}; ++faber_i) {{ if (faber_i) fputs(\", \", {stream}); {print} }} fputc(']', {stream}); {release} }}", value.text));
                         }
                         Value::None => {
                             let none = self.text_literal(&tokens.none)?;

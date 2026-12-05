@@ -83,6 +83,9 @@ fn sort_body_return_type(body: &HirBlock) -> Option<TypeId> {
     found.0
 }
 
+pub(crate) const DISPLAY_OPTIONAL_LIST: &str = "display of a list of optionals";
+pub(crate) const DISPLAY_CLASS_LIST: &str = "display of a list of genus";
+
 impl Emitter<'_> {
     /// Classify the expression's resolved type as a supported list and return its element class.
     /// Missing types, unsupported types, and non-list classes return a named rejection.
@@ -2093,13 +2096,13 @@ impl Emitter<'_> {
             return Err(not_yet("display of a list of regex matches"));
         }
         if matches!(elem, Elem::Class(_)) {
-            return Err(not_yet("display of a list of genus"));
+            return Err(not_yet(DISPLAY_CLASS_LIST));
         }
         if matches!(elem, Elem::Nested(_)) {
             return Err(not_yet("display of a nested list"));
         }
         if elem == Elem::OptionalInt {
-            return Err(not_yet("display of a list of optionals"));
+            return Err(not_yet(DISPLAY_OPTIONAL_LIST));
         }
         if matches!(elem, Elem::Tensor(_)) {
             return Err(not_yet("display of a list of tensors"));
