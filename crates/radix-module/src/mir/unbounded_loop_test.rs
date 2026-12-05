@@ -22,8 +22,10 @@ fn run_clif_jit(source: &str) -> (i32, Vec<String>, Vec<String>) {
     use std::ffi::c_void;
     use std::sync::Mutex;
 
+    static LOCK: Mutex<()> = Mutex::new(());
     static TRAPS: Mutex<Vec<String>> = Mutex::new(Vec::new());
     static UNSUPPORTED: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+    let _guard = LOCK.lock().unwrap();
 
     extern "C" fn boundary(_: *const c_void) {}
     extern "C" fn tokens(
@@ -303,4 +305,37 @@ fn unbounded_loop_retirement_preserves_infinite_type_bounds() {
         "infinite type bounds must remain valid: {:?}",
         result.diagnostics
     );
+}
+
+#[cfg(feature = "mir-clif")]
+#[test]
+fn mixed_carrier_minmax_store_executes_clif_jit() {
+    let fixture = include_str!("../../../../corpus/behavior/clamp/mixed-carrier-minmax-store/main.fab");
+    let (source, expected) = strip_stdout_section(fixture);
+    let (status, printed, traps) = run_clif_jit(&source);
+    assert_eq!(status, 0);
+    assert!(traps.is_empty(), "unexpected traps: {traps:?}");
+    assert_eq!(printed.join("\n"), expected);
+}
+
+#[cfg(feature = "mir-clif")]
+#[test]
+fn unsigned_minmax_executes_clif_jit() {
+    let fixture = include_str!("../../../../corpus/behavior/saturating-word-methods/u64-min-max-order/main.fab");
+    let (source, expected) = strip_stdout_section(fixture);
+    let (status, printed, traps) = run_clif_jit(&source);
+    assert_eq!(status, 0);
+    assert!(traps.is_empty(), "unexpected traps: {traps:?}");
+    assert_eq!(printed.join("\n"), expected);
+}
+
+#[cfg(feature = "mir-clif")]
+#[test]
+fn word_unsigned_call_flow_executes_clif_jit() {
+    let fixture = include_str!("../../../../corpus/behavior/conversio-matrix/word-unsigned-call-flow/main.fab");
+    let (source, expected) = strip_stdout_section(fixture);
+    let (status, printed, traps) = run_clif_jit(&source);
+    assert_eq!(status, 0);
+    assert!(traps.is_empty(), "unexpected traps: {traps:?}");
+    assert_eq!(printed.join("\n"), expected);
 }

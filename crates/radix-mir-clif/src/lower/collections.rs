@@ -37,7 +37,11 @@ impl FunctionLower<'_, '_> {
         if let Some(lift) = lift::list_lift(op) {
             return self.list_lift(destination, lift, args);
         }
-        let (handle, rep) = self.scalar(receiver)?;
+        let (handle, rep) = if matches!(op, MirCollectionOp::Minimum | MirCollectionOp::Maximum) {
+            self.scalar_wide(receiver)?
+        } else {
+            self.scalar(receiver)?
+        };
         self.collection_scalar(destination, op, args, receiver, handle, rep)
     }
 

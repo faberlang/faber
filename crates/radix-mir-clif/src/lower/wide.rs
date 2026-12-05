@@ -221,6 +221,8 @@ pub(crate) struct PatternFacts {
     pub(super) returns: handroll::FxHashSet<MirFunctionId>,
     /// `(function, parameter index)` pairs that take the pattern of an exact `u64`.
     pub(super) params: handroll::FxHashSet<(MirFunctionId, usize)>,
+    /// Definition calls resolve only when exactly one body has that source.
+    definitions: handroll::FxHashMap<radix_hir::DefId, Option<MirFunctionId>>,
 }
 
 impl PatternFacts {
@@ -313,6 +315,15 @@ impl PatternFacts {
     /// returned `u64` shift. Callers that cannot keep the result exact decline instead.
     pub(crate) fn of_program(table: &TypeTable, program: &MirProgram) -> Self {
         let mut facts = Self::default();
+        for function in &program.functions {
+            if let Some(source) = function.source {
+                facts
+                    .definitions
+                    .entry(source)
+                    .and_modify(|id| *id = None)
+                    .or_insert(Some(function.id));
+            }
+        }
         for function in &program.functions {
             let (cells, _) = closure::construction_slots(function);
             for index in 0..function.params.len() {
@@ -417,9 +428,12 @@ impl PatternFacts {
 }
 
 /// The callee of a direct call, when the call names one.
-fn direct_callee(callee: &MirCallee) -> Option<MirFunctionId> {
+fn direct_callee(callee: &MirCallee, facts: &PatternFacts) -> Option<MirFunctionId> {
     match callee {
         MirCallee::Function(id) => Some(*id),
+        MirCallee::Definition { source, type_args } if type_args.is_empty() => {
+            facts.definitions.get(source).copied().flatten()
+        }
         _ => None,
     }
 }
@@ -433,7 +447,7 @@ fn pattern_call_consumer(
     values: &handroll::FxHashSet<MirValueId>,
     facts: &PatternFacts,
 ) -> bool {
-    let Some(id) = direct_callee(callee) else {
+    let Some(id) = direct_callee(callee, facts) else {
         return false;
     };
     args.iter().enumerate().all(|(index, arg)| {
@@ -594,7 +608,7 @@ pub(super) fn bit_pattern_destinations(
                     callee,
                     ..
                 } if destination.is_some()
-                    && direct_callee(callee).is_some_and(|id| facts.returns(id))
+                    && direct_callee(callee, facts).is_some_and(|id| facts.returns(id))
                     && !track(destination) =>
                 {
                     return None;
@@ -608,7 +622,7 @@ pub(super) fn bit_pattern_destinations(
             ..
         } = &block.terminator.kind
             && destination.is_some()
-            && direct_callee(callee).is_some_and(|id| facts.returns(id))
+            && direct_callee(callee, facts).is_some_and(|id| facts.returns(id))
             && !track(destination)
         {
             return None;

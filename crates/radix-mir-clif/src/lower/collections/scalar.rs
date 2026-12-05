@@ -3,7 +3,8 @@
 use crate::abi;
 use crate::lower::{
     Decline, FloatCC, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData, MirCollectionOp,
-    MirMathFunction, MirOperand, MirPlace, Primitive, Rep, Type, Value, resolve, types,
+    MirMathFunction, MirOperand, MirPlace, NumericWidth, Primitive, Rep, Type, Value,
+    is_trapping_u64, resolve, types,
 };
 
 impl FunctionLower<'_, '_> {
@@ -228,6 +229,11 @@ impl FunctionLower<'_, '_> {
             (a, b) if a == b => other,
             _ => return Err(Decline::new("minimum operand representation")),
         };
+        let (handle, other) = if rep == Rep::Int && (self.is_wide(handle) || self.is_wide(other)) {
+            (self.widen(handle), self.widen(other))
+        } else {
+            (handle, other)
+        };
         let smallest = op == MirCollectionOp::Minimum;
         let picked = match (rep, smallest) {
             // The unbounded runtime's three-way order selects the exact operand.
@@ -270,6 +276,29 @@ impl FunctionLower<'_, '_> {
             (Rep::Int, false) => self.builder.ins().smax(handle, other),
             (_, true) => self.builder.ins().fmin(handle, other),
             (_, false) => self.builder.ins().fmax(handle, other),
+        };
+        let picked = if rep == Rep::Int && self.is_wide(picked) {
+            if let Some(place) = destination
+                && !self.int_carriers.is_wide_slot(Self::base_slot(place))
+            {
+                let ty = self.place_type(place)?;
+                let ty = resolve(self.state.input.types, ty.semantic_id());
+                if is_trapping_u64(ty)
+                    || matches!(
+                        ty,
+                        Type::SaturatingWord(NumericWidth::U64)
+                            | Type::ModularWord(NumericWidth::U64)
+                    )
+                {
+                    self.u64_pattern(picked)?
+                } else {
+                    self.narrow(picked)?
+                }
+            } else {
+                picked
+            }
+        } else {
+            picked
         };
         self.finish_collection(destination, (Some(picked), rep))
     }
