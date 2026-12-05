@@ -340,6 +340,12 @@ fn is_trapping_u64(ty: &Type) -> bool {
     trapping_int_width(ty) == Some(NumericWidth::U64)
 }
 
+/// Whether this explicit conversion boxes a full-width unsigned scalar as open data.
+pub(crate) fn u64_value_conversion(table: &TypeTable, source: TypeId, target: TypeId) -> bool {
+    is_trapping_u64(resolve(table, source))
+        && matches!(resolve(table, target), Type::Primitive(Primitive::Value))
+}
+
 /// Whether `ty` is a trapping 64-bit signed integer (`int`, `signed`, or `i64`).
 fn is_trapping_i64(ty: &Type) -> bool {
     trapping_int_width(ty) == Some(NumericWidth::I64)

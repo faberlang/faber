@@ -1334,7 +1334,11 @@ impl<'a> ClifCapability<'a> {
             intrinsic,
             MirIntrinsic::Convert(conversion)
                 if conversion.store.is_none()
-                    && (crate::lower::numeric_conversion(
+                    && (crate::lower::u64_value_conversion(
+                        self.types,
+                        conversion.source_ty.semantic_id(),
+                        conversion.target_ty.semantic_id(),
+                    ) || crate::lower::numeric_conversion(
                         self.types,
                         conversion.source_ty.semantic_id(),
                         conversion.target_ty.semantic_id(),

@@ -29,8 +29,13 @@ fn box_open_element(arena: *const Arena, tag: i32, bits: i64) -> (i32, i64) {
             );
         }
         // An instant carrier boxes as its own tag, the same present `ins_box` builds.
-        TAG_INT | TAG_U64 | TAG_FLOAT | TAG_FLOAT32 | TAG_BOOL | TAG_TEXT | TAG_CHAR | TAG_INS
-        | TAG_STRUCT | TAG_TENSOR_VALUE | TAG_COMPLEX => (tag, bits),
+        // Open data erases the storage width of floating point values, just as
+        // scalar conversion does. The payload is already an f64 carrier.
+        TAG_FLOAT32 => (TAG_FLOAT, bits),
+        // Open-data integers that fit the signed carrier use the ordinary tag.
+        TAG_U64 if bits >= 0 => (TAG_INT, bits),
+        TAG_INT | TAG_U64 | TAG_FLOAT | TAG_BOOL | TAG_TEXT | TAG_CHAR | TAG_INS | TAG_STRUCT
+        | TAG_TENSOR_VALUE | TAG_COMPLEX => (tag, bits),
         TAG_INF => match unsafe { inf::as_i64(bits as *const u8) } {
             Some(integer) => (TAG_INT, integer),
             None => (TAG_INF, bits),

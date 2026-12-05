@@ -106,6 +106,7 @@ impl FunctionBuilder<'_> {
                             | radix_types::NumericWidth::U8
                             | radix_types::NumericWidth::U16
                             | radix_types::NumericWidth::U32
+                            | radix_types::NumericWidth::U64
                     ) | Type::SizedNumeric(
                         Primitive::Float,
                         radix_types::NumericWidth::F32 | radix_types::NumericWidth::F64
@@ -117,7 +118,10 @@ impl FunctionBuilder<'_> {
                 if matches!(self.normalized_type(*element), Type::Primitive(
                     Primitive::Int | Primitive::Float | Primitive::Bool
                         | Primitive::String | Primitive::Ascii | Primitive::Value
-                )))
+                ) | Type::SizedNumeric(Primitive::Int,
+                    NumericWidth::I8 | NumericWidth::I16 | NumericWidth::I32 | NumericWidth::I64
+                        | NumericWidth::U8 | NumericWidth::U16 | NumericWidth::U32 | NumericWidth::U64
+                ) | Type::SizedNumeric(Primitive::Float, NumericWidth::F32 | NumericWidth::F64)))
                 && self.types.is_assignable(source, target))
             || (matches!(self.normalized_type(target), Type::Primitive(Primitive::String))
                 && (matches!(self.normalized_type(source), Type::Primitive(Primitive::Char))

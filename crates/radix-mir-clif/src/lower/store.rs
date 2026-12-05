@@ -604,6 +604,24 @@ impl FunctionLower<'_, '_> {
             let (variable, _) = self.place_slot(destination)?;
             return self.wide_u64_to_int_convert(conversion, value, to, variable);
         }
+        // Preserve the entire unsigned carrier when boxing it as open data.
+        // The generic integer conversion narrows to signed i64 before boxing.
+        if rep == Rep::Int
+            && super::u64_value_conversion(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
+        {
+            let bits = self.u64_pattern(value)?;
+            let tag = self.builder.ins().iconst(types::I32, abi::TAG_U64);
+            let boxed = self
+                .call_runtime(&abi::DYN_BOX, &[tag, bits])?
+                .ok_or_else(|| Decline::new("open data result"))?;
+            let (variable, _) = self.place_slot(destination)?;
+            self.builder.def_var(variable, boxed);
+            return Ok(());
+        }
         let target_rep = rep_of(self.state.input.types, conversion.target_ty)?;
         if rep == Rep::Opt
             && let Type::Option(inner) =

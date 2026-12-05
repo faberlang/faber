@@ -16,6 +16,21 @@ fn convert_dyn_map_value_widens_and_narrows_with_nearest_even_rounding() {
 }
 
 #[test]
+fn open_data_boxing_erases_narrow_float_and_small_unsigned_tags() {
+    let arena = crate::test_arena_ptr();
+    for (tag, bits, expected_tag) in [
+        (TAG_FLOAT32, 1.5_f64.to_bits().cast_signed(), TAG_FLOAT),
+        (TAG_FLOAT, (-2.5_f64).to_bits().cast_signed(), TAG_FLOAT),
+        (TAG_U64, 7, TAG_INT),
+        (TAG_U64, u64::MAX.cast_signed(), TAG_U64),
+    ] {
+        let boxed = unsafe { __faber_clif_v1_dyn_box(arena, tag, bits) };
+        let present = unsafe { &*boxed };
+        assert_eq!((present.tag, present.bits), (expected_tag, bits));
+    }
+}
+
+#[test]
 fn bare_int_unsigned_json_record_fields_preserve_high_values_and_reject_negatives() {
     let arena = crate::test_arena_ptr();
     let name = text_new(arena, b"Row");

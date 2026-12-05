@@ -144,7 +144,12 @@ fn exact_u64_consumer(
             conversion.target_ty.semantic_id(),
         )
         .is_none()
-            && !u64_to_unbounded_int(table, conversion))
+            && !u64_to_unbounded_int(table, conversion)
+            && !super::u64_value_conversion(
+                table,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            ))
     {
         return false;
     }

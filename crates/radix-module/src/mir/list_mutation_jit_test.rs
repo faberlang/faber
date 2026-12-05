@@ -863,7 +863,71 @@ main {
 }
 
 #[test]
-fn list_mutation_unsupported_value_widening_remains_refused_clif() {
+fn list_mutation_unsigned_value_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn high() → u64 {
+    print 80
+    let u64 n ← "18446744073709551615" ↦ u64 ⊥ 0
+    return n
+}
+main {
+    mut list<value> xs ← []
+    let u64 low ← 7
+    xs.insert(0, low)
+    xs.insert(1, high())
+    do {
+        xs.insert(-1, high())
+    } catch err {
+        print 81
+    }
+    print xs[0] ↦ int
+    if (xs[0] ↦ float) ≡ 7.0 { print 79 }
+    let string text ← "§{x}"(x: xs[1])
+    if text ≡ "18446744073709551615" { print 82 }
+    let list<u64> numbers ← [7, 8]
+    xs.insert(2, numbers)
+    let list<value> boxed ← xs[2] ↦ list<value>
+    print boxed[0] ↦ int
+    let string second ← "§{x}"(x: boxed[1])
+    if second ≡ "8" { print 83 }
+    print xs.length()
+}
+"#;
+    run_and_assert(source, &[80, 80, 81, 7, 79, 82, 7, 83, 3]);
+}
+
+#[test]
+fn list_mutation_optional_unsigned_value_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn present() → u64 ∪ none {
+    print 84
+    let u64 n ← 17
+    return n
+}
+fn absent() → u64 ∪ none { return null }
+main {
+    mut list<value ∪ none> xs ← []
+    xs.insert(0, present())
+    xs.insert(1, absent())
+    let value fallback ← 0 ↦ value
+    let value first ← xs.get(0) coalesce fallback
+    let string text ← "§{x}"(x: first)
+    if text ≡ "17" { print 85 }
+    let value fallback2 ← 0 ↦ value
+    let value second ← xs.get(1) coalesce fallback2
+    print second ↦ int
+    print xs.length()
+}
+"#;
+    run_and_assert(source, &[84, 85, 0, 2]);
+}
+
+#[test]
+fn list_mutation_wide_value_widening_remains_refused_clif() {
     let session = Session::new(
         Config::default()
             .with_target(Target::MirClif)
@@ -871,7 +935,7 @@ fn list_mutation_unsupported_value_widening_remains_refused_clif() {
     );
     for value in ["source()", "saved"] {
         let source = format!(
-            "+++\nlocale = \"en\"\n+++\nfn source() → u64 {{ return 1 }}\nmain {{\n    let u64 saved ← source()\n    mut list<value> xs ← []\n    xs.insert(0, {value})\n}}\n"
+            "+++\nlocale = \"en\"\n+++\nfn source() → u128 {{ return 1 }}\nmain {{\n    let u128 saved ← source()\n    mut list<value> xs ← []\n    xs.insert(0, {value})\n}}\n"
         );
         let result = compile(&session, "value-widening.fab", &source, ModuleCompileRequest::default());
         assert!(!result.success(), "{value}");
@@ -1016,12 +1080,36 @@ main {
 }
 
 #[test]
-fn list_mutation_sized_collection_value_remains_refused_clif() {
+fn list_mutation_sized_collection_value_clif() {
     let source = r#"+++
 locale = "en"
 +++
 main {
-    let list<i32> values ← [1, 2]
+    mut list<i32> values ← [-12, 2]
+    mut list<value> xs ← []
+    xs.insert(0, values)
+    values[0] ← 10
+    let list<f32> floats ← [1.5, -2.5]
+    xs.insert(1, floats)
+    let list<value> first ← xs[0] ↦ list<value>
+    print first[0] ↦ int
+    print first[1] ↦ int
+    let list<value> second ← xs[1] ↦ list<value>
+    if (second[0] ↦ float) ≡ 1.5 { print 17 }
+    if (second[1] ↦ float) ≡ -2.5 { print 18 }
+    print xs.length()
+}
+"#;
+    run_and_assert(source, &[-12, 2, 17, 18, 2]);
+}
+
+#[test]
+fn list_mutation_wide_collection_value_remains_refused_clif() {
+    let source = r#"+++
+locale = "en"
++++
+main {
+    let list<u128> values ← [1, 2]
     mut list<value> xs ← []
     xs.insert(0, values)
 }
