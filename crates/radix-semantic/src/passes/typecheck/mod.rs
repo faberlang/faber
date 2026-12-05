@@ -2275,7 +2275,6 @@ mod format_test;
 #[path = "failable_conversion_handler_test.rs"]
 mod failable_conversion_handler_test;
 #[cfg(test)]
-#[cfg(test)]
 #[path = "regex_conversion_failable_test.rs"]
 mod regex_conversion_failable_test;
 
