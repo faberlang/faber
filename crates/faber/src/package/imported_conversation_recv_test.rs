@@ -47,11 +47,11 @@ fn run_batch(list<b8> input, int batch_size) → BatchResult ⇥ string {
     mut list<b8> stream ← empty
     mut list<b8> reconstruction ← empty
     mut int start ← 0
-    for ∞ until start ≽ input.length() {
+    for ∞ while start ≺ input.length() {
         let int end ← (start + batch_size).minimum(input.length())
         mut list<channel<list<int>, list<int>>> pending ← empty
         mut int i ← start
-        for ∞ until i ≽ end {
+        for ∞ while i ≺ end {
             let int b0 ← (input[i] ↦ u8) ↦ int
             let int b1 ← (i + 1) % 251
             pending.append(call 'test:work' ([b0, b1]))

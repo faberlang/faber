@@ -291,7 +291,7 @@ fn prefix_link_endless_imported_callee_hits_the_step_limit() {
     write(
         dir,
         "consts.fab",
-        "@ public\nfn spin() → int {\n    mut int i ← 0\n    for ∞ until false {\n        i ← i + 1\n    }\n    return i\n}\n",
+        "@ public\nfn spin() → int {\n    mut int i ← 0\n    for ∞ while true {\n        i ← i + 1\n    }\n    return i\n}\n",
     );
     write(
         dir,
