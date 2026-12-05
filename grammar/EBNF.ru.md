@@ -1572,8 +1572,9 @@ explicit-value acquisition rule does not change `paginae`, loop or match binders
   alternate `E`. It is not a general expression operator and cannot target an
   existing place. `константа`/`const` has no await initializer: compile-time
   constants use `=` only.
-- Planned: `← await` binds, destructures or reassigns; `↤ await` / `↞ await`
-  resolve then convert (`через` / `⊥` apply).
+- `← await` binds the resolved value, including in array and object
+  destructuring declarations. Reassignment and `↤ await` / `↞ await`
+  (resolve then convert, with `через` / `⊥`) are planned.
 - Use `_` as the type annotation when the initializer determines the type: `изменяемый _ name ← value`
 - `пусть _ name ← value` is the inferred write-once local; `пусть T name ← value` is the typed one
 - `пусть _ name` (no initializer) is the inferred deferred
@@ -3002,7 +3003,8 @@ function that `верни`s.
   value.
 - `уступи` is statement-initial yield from `генератор` / `асинхронный генератор`; it is not an
   expression-form await.
-- Planned: `уступи жди` awaits before yielding.
+- `уступи жди` awaits a compatible promise and yields its success value
+  from a `асинхронный генератор` function.
 - Await is statement-boundary only: bind with `← await` / `↢` or lift it.
 
 ---

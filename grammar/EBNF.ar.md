@@ -1572,8 +1572,9 @@ explicit-value acquisition rule does not change `paginae`, loop or match binders
   alternate `E`. It is not a general expression operator and cannot target an
   existing place. `ثابت`/`const` has no await initializer: compile-time
   constants use `=` only.
-- Planned: `← await` binds, destructures or reassigns; `↤ await` / `↞ await`
-  resolve then convert (`عبر` / `⊥` apply).
+- `← await` binds the resolved value, including in array and object
+  destructuring declarations. Reassignment and `↤ await` / `↞ await`
+  (resolve then convert, with `عبر` / `⊥`) are planned.
 - Use `_` as the type annotation when the initializer determines the type: `متغير _ name ← value`
 - `ليكن _ name ← value` is the inferred write-once local; `ليكن T name ← value` is the typed one
 - `ليكن _ name` (no initializer) is the inferred deferred
@@ -3002,7 +3003,8 @@ function that `أعد`s.
   value.
 - `سلم` is statement-initial yield from `مولد` / `غيرمتزامن مولد`; it is not an
   expression-form await.
-- Planned: `سلم انتظر` awaits before yielding.
+- `سلم انتظر` awaits a compatible promise and yields its success value
+  from a `غيرمتزامن مولد` function.
 - Await is statement-boundary only: bind with `← await` / `↢` or lift it.
 
 ---

@@ -2184,3 +2184,34 @@ functio consume(bivalens flag) fiet → vacuum ⇥ textus {
         result.diagnostics
     );
 }
+
+#[test]
+fn yield_await_checks_failable_alternate_exit() {
+    let source = "functio pete() fiet → numerus ⇥ textus { redde 1 }\nfunctio flumen() fiet fiunt → numerus ⇥ textus { cede exspecta pete() }";
+    let unit = analyze(source);
+    assert!(unit.success(), "{:?}", unit.diagnostics);
+    let mismatch = analyze(
+        "functio pete() fiet → numerus ⇥ textus { redde 1 }\nfunctio flumen() fiet fiunt → numerus ⇥ numerus { cede exspecta pete() }",
+    );
+    assert!(mismatch.is_err());
+    assert!(
+        mismatch
+            .err()
+            .unwrap()
+            .iter()
+            .any(|error| error.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::AwaitFailableAlternateTypeMismatch))
+    );
+    let case = include_str!(
+        "../../../../corpus/behavior/async-await/yield-await-failable-matching/main.fab"
+    );
+    let source = case
+        .split("+++ faber\n")
+        .nth(1)
+        .unwrap()
+        .split("+++ text stdout")
+        .next()
+        .unwrap();
+    let case_unit = analyze(source);
+    assert!(case_unit.success(), "{:?}", case_unit.diagnostics);
+}

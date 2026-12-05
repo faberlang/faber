@@ -1572,8 +1572,9 @@ explicit-value acquisition rule does not change `paginae`, loop or match binders
   alternate `E`. It is not a general expression operator and cannot target an
   existing place. `hằng`/`const` has no await initializer: compile-time
   constants use `=` only.
-- Planned: `← await` binds, destructures or reassigns; `↤ await` / `↞ await`
-  resolve then convert (`thông_qua` / `⊥` apply).
+- `← await` binds the resolved value, including in array and object
+  destructuring declarations. Reassignment and `↤ await` / `↞ await`
+  (resolve then convert, with `thông_qua` / `⊥`) are planned.
 - Use `_` as the type annotation when the initializer determines the type: `biến _ name ← value`
 - `đặt _ name ← value` is the inferred write-once local; `đặt T name ← value` is the typed one
 - `đặt _ name` (no initializer) is the inferred deferred
@@ -3002,7 +3003,8 @@ function that `trả`s.
   value.
 - `nhường` is statement-initial yield from `sinh` / `async sinh`; it is not an
   expression-form await.
-- Planned: `nhường đợi_bỏ` awaits before yielding.
+- `nhường đợi_bỏ` awaits a compatible promise and yields its success value
+  from a `async sinh` function.
 - Await is statement-boundary only: bind with `← await` / `↢` or lift it.
 
 ---

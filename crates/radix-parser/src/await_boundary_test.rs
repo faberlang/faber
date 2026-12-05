@@ -246,6 +246,7 @@ fn arrow_await_named_binding_parses_as_await_binding() {
             panic!("expected binding");
         };
         assert!(decl.is_await());
+        assert_eq!(decl.await_form, Some(radix_syntax::AwaitBindingForm::Arrow));
     }
     for source in [
         "fn f() async { let _ x ← await fut() }",
@@ -393,4 +394,41 @@ fn yield_await_parses_as_statement_boundary_form() {
     // `cede 1 + await fut()` reaches the refusal through the value expression.
     assert_refused_la("functio f() fiet fiunt → numerus { cede 1 + exspecta fut() }");
     assert_refused_en("fn f() async generator → int { yield 1 + await fut() }");
+}
+
+#[test]
+fn rejects_nested_await_with_json_operand_without_claiming_a_block() {
+    assert_refused_la("functio f() fiet { g(exspecta {\"a\": 1}) }");
+    assert_refused_en("fn f() async { g(await {\"a\": 1}) }");
+    // A condition named exspecta followed by a block is not an await prefix.
+    let result = parse_program_la("functio f() { si exspecta { nota 1 } }");
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+}
+
+#[test]
+fn rejects_operators_applied_to_statement_await_result() {
+    for source in [
+        "functio f() fiet { exspecta fut() ↦ numerus }",
+        "functio f() fiet { redde exspecta fut() ∷ numerus }",
+        "functio f() fiet fiunt → numerus { cede exspecta fut() ‥ 2 }",
+    ] {
+        assert_refused_la(source);
+    }
+    for source in [
+        "fn f() async { await fut() ↦ int }",
+        "fn f() async { return await fut() ∷ int }",
+    ] {
+        assert_refused_en(source);
+    }
+    // An operator explicitly inside the promise operand remains an operand.
+    let result = parse_program_la("functio f() fiet { exspecta (fut() ↦ Promissum) }");
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+}
+
+#[test]
+fn rejects_unary_and_conditional_operands_in_both_locales() {
+    assert_refused_en("fn f() async { let _ x ← -await fut() }");
+    assert_refused_la("functio f() fiet { sit _ x ← -exspecta fut() }");
+    assert_refused_en("fn f() async { let _ x ← flag ✓ await fut() ✗ other() }");
+    assert_refused_la("functio f() fiet { sit _ x ← flag ✓ exspecta fut() ✗ other() }");
 }

@@ -589,3 +589,79 @@ fn awaited_destructuring_roundtrips_in_both_locales() {
     let object_la = emit(&object_en, &en, &la);
     assert!(object_la.contains("{x, y} ← exspecta fac()"), "{object_la}");
 }
+
+#[test]
+fn yield_await_roundtrips_in_both_locales() {
+    let la = radix_semantic::locale::LocalePack::from_toml_path(
+        radix_semantic::locale::workspace_locale_pack_path("la"),
+    )
+    .unwrap();
+    let en = radix_semantic::locale::LocalePack::from_toml_path(
+        radix_semantic::locale::workspace_locale_pack_path("en"),
+    )
+    .unwrap();
+    let emit = |source: &str,
+                from: &radix_semantic::locale::LocalePack,
+                to: &radix_semantic::locale::LocalePack| {
+        let mut parsed = parse(lex_with_locale_pack(source, from));
+        assert!(parsed.success(), "{:?}", parsed.errors);
+        let program = parsed.program.take().unwrap();
+        let mut config = PassConfig::base();
+        config.locale_pack = Some(from.clone());
+        let analysis = radix_semantic::analyze(&program, &config, &mut parsed.interner);
+        assert!(analysis.success(), "{:?}", analysis.diagnostics);
+        FaberCodegen::new(&analysis.types, &parsed.interner)
+            .generate(
+                analysis.hir.as_ref().unwrap(),
+                &analysis.presentation,
+                &EnSurface(radix_semantic::locale::KeywordSurface::locale(to)),
+            )
+            .unwrap()
+            .code
+    };
+    let source = "functio valor() fiet → numerus { redde 9 }\nfunctio flumen() fiet fiunt → numerus {\n # before first\n cede exspecta valor()\n # before second\n cede exspecta valor() }";
+    let latin = emit(source, &la, &la);
+    assert!(latin.contains("# before first"), "{latin}");
+    assert!(latin.contains("# before second"), "{latin}");
+    assert_eq!(latin.matches("cede exspecta valor()").count(), 2, "{latin}");
+    assert!(!latin.contains("__yield_await_"), "{latin}");
+    let english = emit(&latin, &la, &en);
+    assert_eq!(
+        english.matches("yield await valor()").count(),
+        2,
+        "{english}"
+    );
+    let back = emit(&english, &en, &la);
+    assert_eq!(back.matches("cede exspecta valor()").count(), 2, "{back}");
+    let compound = "functio valor() fiet → numerus { redde 9 }\nfunctio flumen(bivalens b) fiet fiunt → numerus { cede exspecta (b ✓ valor() ✗ valor()) }\nfunctio aliud(bivalens b) fiet → numerus { redde exspecta (b ✓ valor() ✗ valor()) }";
+    let regrouped = emit(compound, &la, &la);
+    assert!(regrouped.contains("cede exspecta ("), "{regrouped}");
+    assert!(regrouped.contains("redde exspecta ("), "{regrouped}");
+    let _ = emit(&regrouped, &la, &en);
+    let destructure = "functio par() fiet → lista<numerus> { redde [1, 2] }\nfunctio f(bivalens b) fiet → numerus { sit [a, c] ← exspecta (b ✓ par() ✗ par())\n redde a + c }";
+    let regrouped = emit(destructure, &la, &la);
+    assert!(regrouped.contains("← exspecta ("), "{regrouped}");
+    let _ = emit(&regrouped, &la, &en);
+    let discard = "functio p() fiet → numerus { redde 1 }\nfunctio f(bivalens b) fiet { exspecta (b ✓ p() ✗ p()) }";
+    let regrouped = emit(discard, &la, &la);
+    assert!(regrouped.contains("exspecta ("), "{regrouped}");
+    let _ = emit(&regrouped, &la, &en);
+    let binding = "functio valor() fiet → numerus { redde 9 }\nfunctio f(bivalens b) fiet → numerus { sit _ a ← exspecta (b ✓ valor() ✗ valor())\n sit numerus ? ← exspecta valor()\n sit numerus c ↢ valor()\n redde a + c }";
+    let latin_binding = emit(binding, &la, &la);
+    assert!(latin_binding.contains("a ← exspecta ("), "{latin_binding}");
+    assert!(
+        latin_binding.contains("? ← exspecta valor()"),
+        "{latin_binding}"
+    );
+    assert!(latin_binding.contains("c ↢ valor()"), "{latin_binding}");
+    let en_binding = emit(&latin_binding, &la, &en);
+    assert!(en_binding.contains("a ← await ("), "{en_binding}");
+    assert!(en_binding.contains("? ← await valor()"), "{en_binding}");
+    assert!(en_binding.contains("c ↢ valor()"), "{en_binding}");
+    let _ = emit(&en_binding, &en, &la);
+    // An authored await binding followed by a yield is not this expansion.
+    let separate = "functio valor() fiet → numerus { redde 9 }\nfunctio flumen() fiet fiunt → numerus { sit _ x ← exspecta valor()\n cede x }";
+    let output = emit(separate, &la, &la);
+    assert!(output.contains("cede x"), "{output}");
+    assert!(!output.contains("cede exspecta valor()"), "{output}");
+}

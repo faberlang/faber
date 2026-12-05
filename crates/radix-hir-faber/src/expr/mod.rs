@@ -460,7 +460,7 @@ impl super::FaberCodegen<'_> {
                         .contextual_keyword(radix_lexer::KeywordId::Exspecta),
                 );
                 writer.write(" ");
-                self.write_expr_env(inner, env, writer);
+                self.write_expr_prec_env(inner, 13, env, writer);
             }
             HirExpressionKind::Await(inner) => {
                 writer.write(
@@ -468,7 +468,7 @@ impl super::FaberCodegen<'_> {
                         .contextual_keyword(radix_lexer::KeywordId::Exspecta),
                 );
                 writer.write(" ");
-                self.write_expr_env(inner, env, writer);
+                self.write_expr_prec_env(inner, 13, env, writer);
             }
             HirExpressionKind::Ascribe {
                 source,

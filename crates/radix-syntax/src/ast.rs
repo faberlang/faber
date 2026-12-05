@@ -266,6 +266,8 @@ impl VarDecl {
 /// Source spelling used to request await-binding behavior.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AwaitBindingForm {
+    /// Ordinary assignment arrow followed by `await` / `exspecta`.
+    Arrow,
     /// Ordinary declaration keyword with the `↢` initializer operator.
     Assignment,
 }

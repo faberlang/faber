@@ -1539,7 +1539,17 @@ impl Parser {
     pub(super) fn parse_await_promise(&mut self) -> Result<Expr, ParseError> {
         let span = self.previous_span();
         let future = self.parse_expression()?;
-        if matches!(future.kind, ExprKind::Binary(_) | ExprKind::Ternary(_)) {
+        if matches!(
+            future.kind,
+            ExprKind::Binary(_)
+                | ExprKind::Ternary(_)
+                | ExprKind::Assign(_)
+                | ExprKind::Ascribe(_)
+                | ExprKind::Conversion(_)
+                | ExprKind::CopyInto(_)
+                | ExprKind::Range(_)
+                | ExprKind::TypeCheck(_)
+        ) {
             return Err(ParseError::from_id(
                 DiagnosticId::AwaitRequiresStatementBoundary,
                 ParseErrorKind::ExpressionInvalid,
@@ -1558,7 +1568,9 @@ impl Parser {
     /// identifier where a normal expression continues or ends it: an adjacent call
     /// `exspecta(x)`, a member `exspecta.f`, an adjacent index `exspecta[i]`, a lone
     /// `exspecta` operand, or the same word continued on a following line. A spaced
-    /// parenthesis or bracket starts an await operand. This lookahead consumes nothing.
+    /// parenthesis or bracket starts an await operand; a spaced brace does so only
+    /// when a quoted key and colon identify a JSON object, not a following block.
+    /// This lookahead consumes nothing.
     pub(super) fn nested_await_refusal(&self) -> Option<ParseError> {
         if !self.check_keyword_ident(TokenKind::Exspecta) {
             return None;
@@ -1570,8 +1582,16 @@ impl Parser {
             *next == TokenKind::LParen && self.peek_at(1).span.start > self.peek().span.end;
         let spaced_bracket =
             *next == TokenKind::LBracket && self.peek_at(1).span.start > self.peek().span.end;
+        // A brace after a condition can open its body, so do not treat every
+        // spaced brace as an operand. A quoted key followed by ':' unambiguously
+        // starts a JSON object instead of a statement block.
+        let json_object = *next == TokenKind::LBrace
+            && self.peek_at(1).span.start > self.peek().span.end
+            && matches!(self.peek_at(2).kind, TokenKind::String(_))
+            && self.peek_at(3).kind == TokenKind::Colon;
         let starts_operand = spaced_parenthesis
             || spaced_bracket
+            || json_object
             || (Self::can_start_expression(next)
                 && !matches!(
                     next,

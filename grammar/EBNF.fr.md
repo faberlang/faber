@@ -1572,8 +1572,9 @@ explicit-value acquisition rule does not change `paginae`, loop or match binders
   alternate `E`. It is not a general expression operator and cannot target an
   existing place. `constante`/`const` has no await initializer: compile-time
   constants use `=` only.
-- Planned: `← await` binds, destructures or reassigns; `↤ await` / `↞ await`
-  resolve then convert (`via` / `⊥` apply).
+- `← await` binds the resolved value, including in array and object
+  destructuring declarations. Reassignment and `↤ await` / `↞ await`
+  (resolve then convert, with `via` / `⊥`) are planned.
 - Use `_` as the type annotation when the initializer determines the type: `mutable _ name ← value`
 - `soit _ name ← value` is the inferred write-once local; `soit T name ← value` is the typed one
 - `soit _ name` (no initializer) is the inferred deferred
@@ -3002,7 +3003,8 @@ function that `retourner`s.
   value.
 - `produire` is statement-initial yield from `générateur` / `asynchrone générateur`; it is not an
   expression-form await.
-- Planned: `produire attendre` awaits before yielding.
+- `produire attendre` awaits a compatible promise and yields its success value
+  from a `asynchrone générateur` function.
 - Await is statement-boundary only: bind with `← await` / `↢` or lift it.
 
 ---

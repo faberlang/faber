@@ -197,6 +197,8 @@ impl DefWitnessFlags {
     pub(crate) const AWAIT_ASSIGNMENT: Self = Self(1 << 0);
     /// Local authored as a compile-time binding (`fixum T x = e`), printed with `=`.
     pub(crate) const COMPILE_TIME_LOCAL: Self = Self(1 << 1);
+    /// Synthetic local originating in a yield-await statement.
+    pub(crate) const YIELD_AWAIT: Self = Self(1 << 3);
     /// Function authored with the keyword `kernel` / `nucleum` declaration head.
     pub(crate) const KERNEL_HEAD: Self = Self(1 << 2);
 
@@ -383,6 +385,7 @@ impl PresentationIndex {
         for &mark in &presentation.decls.marks {
             let (def_id, flag) = match mark {
                 HirDefMark::AwaitAssignment(def_id) => (def_id, DefWitnessFlags::AWAIT_ASSIGNMENT),
+                HirDefMark::YieldAwait(def_id) => (def_id, DefWitnessFlags::YIELD_AWAIT),
                 HirDefMark::CompileTimeLocal(def_id) => {
                     (def_id, DefWitnessFlags::COMPILE_TIME_LOCAL)
                 }

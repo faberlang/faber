@@ -588,6 +588,9 @@ impl Lowerer<'_> {
     fn lower_yield_await_stmt(&mut self, stmt: &radix_syntax::YieldAwaitStmt) -> Vec<HirStatement> {
         let span = stmt.span;
         let def_id = self.next_def_id();
+        self.presentation
+            .decls
+            .mark(def_id, radix_hir::HirDefMarkKind::YieldAwait);
         let mut candidate = format!("__yield_await_{}", def_id.0);
         while self.interner.lookup(&candidate).is_some() {
             candidate.push('_');
@@ -1243,6 +1246,9 @@ impl Lowerer<'_> {
                     None => radix_hir::HirDiscardAwait::Sync,
                     Some(radix_syntax::AwaitBindingForm::Assignment) => {
                         radix_hir::HirDiscardAwait::Assignment
+                    }
+                    Some(radix_syntax::AwaitBindingForm::Arrow) => {
+                        radix_hir::HirDiscardAwait::Arrow
                     }
                 };
                 self.presentation

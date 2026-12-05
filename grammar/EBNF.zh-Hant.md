@@ -1572,8 +1572,9 @@ explicit-value acquisition rule does not change `paginae`, loop or match binders
   alternate `E`. It is not a general expression operator and cannot target an
   existing place. `定值`/`const` has no await initializer: compile-time
   constants use `=` only.
-- Planned: `← await` binds, destructures or reassigns; `↤ await` / `↞ await`
-  resolve then convert (`經由` / `⊥` apply).
+- `← await` binds the resolved value, including in array and object
+  destructuring declarations. Reassignment and `↤ await` / `↞ await`
+  (resolve then convert, with `經由` / `⊥`) are planned.
 - Use `_` as the type annotation when the initializer determines the type: `變值 _ name ← value`
 - `設為 _ name ← value` is the inferred write-once local; `設為 T name ← value` is the typed one
 - `設為 _ name` (no initializer) is the inferred deferred
@@ -3002,7 +3003,8 @@ function that `傳回`s.
   value.
 - `讓出` is statement-initial yield from `流` / `異步 流`; it is not an
   expression-form await.
-- Planned: `讓出 等棄` awaits before yielding.
+- `讓出 等棄` awaits a compatible promise and yields its success value
+  from a `異步 流` function.
 - Await is statement-boundary only: bind with `← await` / `↢` or lift it.
 
 ---

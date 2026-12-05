@@ -313,6 +313,81 @@ fn collect_item_defs(items: &[radix_hir::HirItem], registry: &mut FxHashSet<radi
     }
 }
 
+/// Inventory complete yield-await runs and all path uses, including nested scopes.
+#[derive(Default)]
+struct YieldAwaitInventory {
+    runs: FxHashMap<radix_types::DefId, radix_lexer::Symbol>,
+    uses: FxHashMap<radix_types::DefId, usize>,
+    definitions: FxHashMap<radix_types::DefId, usize>,
+}
+
+impl radix_hir::visit::HirVisitor for YieldAwaitInventory {
+    fn visit_block(&mut self, block: &radix_hir::HirBlock) {
+        use radix_hir::{HirExpressionKind as E, HirStatementKind as S};
+        for pair in block.statements.windows(2) {
+            if let (S::Local(local), S::Expr(expr)) = (&pair[0].kind, &pair[1].kind)
+                && local.is_await
+                && !local.mutable
+                && !local.runtime_provided
+                && local.await_store.is_none()
+                && local.init.is_some()
+                && pair[0].span == pair[1].span
+                && pair[1].span == expr.span
+                && matches!(local.size, radix_hir::HirLocalSize::None)
+                && let E::Yield(value) = &expr.kind
+                && matches!(value.kind, E::Path(id) if id == local.def_id)
+            {
+                self.runs.insert(local.def_id, local.name);
+            }
+        }
+        radix_hir::visit::walk_block(self, block);
+    }
+
+    fn visit_def(&mut self, id: radix_types::DefId, _name: radix_lexer::Symbol) {
+        *self.definitions.entry(id).or_default() += 1;
+    }
+
+    fn visit_expr(&mut self, expr: &radix_hir::HirExpression) {
+        use radix_hir::{HirConversionRoute, HirExpressionKind as E};
+        match &expr.kind {
+            E::Path(id) | E::Struct(id, _) => *self.uses.entry(*id).or_default() += 1,
+            E::Call(_, _, _, Some(id)) | E::MethodCall(_, _, _, _, Some(id)) => {
+                *self.uses.entry(*id).or_default() += 1;
+            }
+            E::Conversion {
+                route: Some(HirConversionRoute::Function { def_id, .. }),
+                ..
+            } => {
+                *self.uses.entry(*def_id).or_default() += 1;
+            }
+            E::Conversion {
+                route: Some(HirConversionRoute::Enum { members, .. }),
+                ..
+            } => {
+                for member in members {
+                    *self.uses.entry(member.variant).or_default() += 1;
+                }
+            }
+            _ => {}
+        }
+        radix_hir::visit::walk_expr(self, expr);
+    }
+
+    fn visit_pattern(&mut self, pattern: &radix_hir::HirPattern) {
+        match pattern {
+            radix_hir::HirPattern::Variant(id, _)
+            | radix_hir::HirPattern::TypeTest {
+                candidate: Some(id),
+                ..
+            } => {
+                *self.uses.entry(*id).or_default() += 1;
+            }
+            _ => {}
+        }
+        radix_hir::visit::walk_pattern(self, pattern);
+    }
+}
+
 /// Find awaited constant/local definitions eligible for await-assignment witnesses.
 #[derive(Default)]
 struct AwaitBindingCollector {
@@ -3326,7 +3401,10 @@ pub(crate) fn validate_referential_integrity(
 
         let mut await_bindings = AwaitBindingCollector::default();
         radix_hir::visit::walk_program(&mut await_bindings, &artifact.hir);
+        let mut yield_await_inventory = YieldAwaitInventory::default();
+        radix_hir::visit::walk_program(&mut yield_await_inventory, &artifact.hir);
         let mut await_assignment_defs = FxHashSet::default();
+        let mut yield_await_defs = FxHashSet::default();
         for mark in &presentation.decls.marks {
             let def_id = mark.def_id();
             checks.check_def(def_id)?;
@@ -3341,6 +3419,37 @@ pub(crate) fn validate_referential_integrity(
                     if !await_assignment_defs.insert(def_id) {
                         return Err(HirArtifactError::InvalidPresentation {
                             issue: "duplicate_await_assignment_binding",
+                            anchor: def_id.0,
+                        });
+                    }
+                }
+                radix_hir::HirDefMark::YieldAwait(_) => {
+                    if !await_bindings.defs.contains(&def_id) {
+                        return Err(HirArtifactError::InvalidPresentation {
+                            issue: "yield_await_binding_not_awaited",
+                            anchor: def_id.0,
+                        });
+                    }
+                    if !yield_await_defs.insert(def_id) {
+                        return Err(HirArtifactError::InvalidPresentation {
+                            issue: "duplicate_yield_await_binding",
+                            anchor: def_id.0,
+                        });
+                    }
+                    let name_is_synthetic = yield_await_inventory
+                        .runs
+                        .get(&def_id)
+                        .and_then(|name| artifact.interner.get(name.0 as usize))
+                        .is_some_and(|name| {
+                            name.strip_prefix(&format!("__yield_await_{}", def_id.0))
+                                .is_some_and(|suffix| suffix.bytes().all(|b| b == b'_'))
+                        });
+                    if !name_is_synthetic
+                        || yield_await_inventory.definitions.get(&def_id) != Some(&1)
+                        || yield_await_inventory.uses.get(&def_id) != Some(&1)
+                    {
+                        return Err(HirArtifactError::InvalidPresentation {
+                            issue: "invalid_yield_await_expansion",
                             anchor: def_id.0,
                         });
                     }

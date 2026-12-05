@@ -721,6 +721,8 @@ impl HirBindingPresentation {
 pub enum HirDefMarkKind {
     /// Definition whose awaited initializer was authored with `↢`.
     AwaitAssignment,
+    /// Synthetic await local for an authored yield-await statement.
+    YieldAwait,
     /// Local declared as a compile-time constant (`fixum T x = e`).
     CompileTimeLocal,
     /// Function or method authored with the keyword `kernel` / `nucleum` head.
@@ -735,6 +737,8 @@ pub enum HirDefMarkKind {
 pub enum HirDefMark {
     /// Definition whose awaited initializer was authored with `↢`.
     AwaitAssignment(DefId),
+    /// Synthetic await local for an authored yield-await statement.
+    YieldAwait(DefId),
     /// Local declared as a compile-time constant (`fixum T x = e`).
     CompileTimeLocal(DefId),
     /// Function or method authored with the keyword `kernel` / `nucleum` head.
@@ -747,6 +751,7 @@ impl HirDefMark {
     pub const fn new(def_id: DefId, kind: HirDefMarkKind) -> Self {
         match kind {
             HirDefMarkKind::AwaitAssignment => Self::AwaitAssignment(def_id),
+            HirDefMarkKind::YieldAwait => Self::YieldAwait(def_id),
             HirDefMarkKind::CompileTimeLocal => Self::CompileTimeLocal(def_id),
             HirDefMarkKind::KernelHead => Self::KernelHead(def_id),
         }
@@ -757,6 +762,7 @@ impl HirDefMark {
     pub const fn def_id(self) -> DefId {
         match self {
             Self::AwaitAssignment(def_id)
+            | Self::YieldAwait(def_id)
             | Self::CompileTimeLocal(def_id)
             | Self::KernelHead(def_id) => def_id,
         }
@@ -767,6 +773,7 @@ impl HirDefMark {
     pub const fn kind(self) -> HirDefMarkKind {
         match self {
             Self::AwaitAssignment(_) => HirDefMarkKind::AwaitAssignment,
+            Self::YieldAwait(_) => HirDefMarkKind::YieldAwait,
             Self::CompileTimeLocal(_) => HirDefMarkKind::CompileTimeLocal,
             Self::KernelHead(_) => HirDefMarkKind::KernelHead,
         }
@@ -1329,6 +1336,8 @@ pub enum HirDiscardAwait {
     Morphology,
     /// Awaited via the `↢` assignment operator.
     Assignment,
+    /// Awaited via `← await` / `← exspecta`.
+    Arrow,
 }
 
 impl HirDiscardAwait {
@@ -1337,7 +1346,7 @@ impl HirDiscardAwait {
     pub const fn is_await(self) -> bool {
         match self {
             Self::Sync => false,
-            Self::Morphology | Self::Assignment => true,
+            Self::Morphology | Self::Assignment | Self::Arrow => true,
         }
     }
 
@@ -1345,7 +1354,7 @@ impl HirDiscardAwait {
     #[must_use]
     pub const fn is_assignment(self) -> bool {
         match self {
-            Self::Sync | Self::Morphology => false,
+            Self::Sync | Self::Morphology | Self::Arrow => false,
             Self::Assignment => true,
         }
     }

@@ -1572,8 +1572,9 @@ explicit-value acquisition rule does not change `paginae`, loop or match binders
   alternate `E`. It is not a general expression operator and cannot target an
   existing place. `स्थिर`/`const` has no await initializer: compile-time
   constants use `=` only.
-- Planned: `← await` binds, destructures or reassigns; `↤ await` / `↞ await`
-  resolve then convert (`द्वारा` / `⊥` apply).
+- `← await` binds the resolved value, including in array and object
+  destructuring declarations. Reassignment and `↤ await` / `↞ await`
+  (resolve then convert, with `द्वारा` / `⊥`) are planned.
 - Use `_` as the type annotation when the initializer determines the type: `चर _ name ← value`
 - `बैठा _ name ← value` is the inferred write-once local; `बैठा T name ← value` is the typed one
 - `बैठा _ name` (no initializer) is the inferred deferred
@@ -3002,7 +3003,8 @@ function that `लौटाओ`s.
   value.
 - `आगेबढ़ो` is statement-initial yield from `जनक` / `async जनक`; it is not an
   expression-form await.
-- Planned: `आगेबढ़ो रुको` awaits before yielding.
+- `आगेबढ़ो रुको` awaits a compatible promise and yields its success value
+  from a `async जनक` function.
 - Await is statement-boundary only: bind with `← await` / `↢` or lift it.
 
 ---

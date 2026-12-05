@@ -16,6 +16,7 @@ fn encode_decode_round_trip_preserves_await_assignment_presentation() {
     use radix_types::DefId;
 
     let mut artifact = stub_artifact();
+    artifact.interner[1] = "__yield_await_1".to_string();
     let local_def = DefId(1);
     let HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
         panic!("stub item must be a function");
@@ -27,7 +28,12 @@ fn encode_decode_round_trip_preserves_await_assignment_presentation() {
                 def_id: local_def,
                 name: Symbol(1),
                 ty: None,
-                init: None,
+                init: Some(radix_hir::HirExpression {
+                    id: HirId(4),
+                    kind: radix_hir::HirExpressionKind::Literal(radix_hir::HirLiteral::Nil),
+                    ty: None,
+                    span: Span::default(),
+                }),
                 mutable: false,
                 is_await: true,
                 runtime_provided: false,
@@ -43,9 +49,167 @@ fn encode_decode_round_trip_preserves_await_assignment_presentation() {
         .presentation
         .decls
         .mark(local_def, radix_hir::HirDefMarkKind::AwaitAssignment);
+    let HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
+        unreachable!()
+    };
+    function
+        .body
+        .as_mut()
+        .unwrap()
+        .statements
+        .push(HirStatement {
+            id: HirId(2),
+            kind: HirStatementKind::Expr(radix_hir::HirExpression {
+                id: HirId(3),
+                kind: radix_hir::HirExpressionKind::Yield(Box::new(radix_hir::HirExpression {
+                    id: HirId(5),
+                    kind: radix_hir::HirExpressionKind::Path(local_def),
+                    ty: None,
+                    span: Span::default(),
+                })),
+                ty: None,
+                span: Span::default(),
+            }),
+            span: Span::default(),
+        });
+    artifact
+        .presentation
+        .bindings
+        .discards
+        .push(radix_hir::HirDiscardBinding {
+            expr_id: HirId(3),
+            ty: None,
+            mutable: false,
+            await_form: radix_hir::HirDiscardAwait::Arrow,
+        });
 
+    artifact
+        .presentation
+        .decls
+        .mark(local_def, radix_hir::HirDefMarkKind::YieldAwait);
     let bytes = encode(&artifact).expect("encode artifact");
     let decoded = decode(&bytes).expect("decode artifact");
+    assert_eq!(
+        decoded
+            .presentation
+            .decls
+            .ids_with_mark(radix_hir::HirDefMarkKind::YieldAwait)
+            .collect::<Vec<_>>(),
+        vec![local_def]
+    );
+    let mut duplicated = artifact.clone();
+    duplicated
+        .presentation
+        .decls
+        .mark(local_def, radix_hir::HirDefMarkKind::YieldAwait);
+    assert!(matches!(
+        decode(&encode(&duplicated).unwrap()),
+        Err(HirArtifactError::InvalidPresentation {
+            issue: "duplicate_yield_await_binding",
+            ..
+        })
+    ));
+    let mut authored = artifact.clone();
+    authored.interner[1] = "authored".to_string();
+    assert!(matches!(
+        decode(&encode(&authored).unwrap()),
+        Err(HirArtifactError::InvalidPresentation {
+            issue: "invalid_yield_await_expansion",
+            ..
+        })
+    ));
+    let mut colliding_name = artifact.clone();
+    colliding_name.interner[1] = "__yield_await_1__".to_string();
+    decode(&encode(&colliding_name).unwrap()).expect("collision suffix is synthetic");
+    let mut reused = artifact.clone();
+    let HirItemKind::Function(function) = &mut reused.hir.items[0].kind else {
+        unreachable!()
+    };
+    function
+        .body
+        .as_mut()
+        .unwrap()
+        .statements
+        .push(HirStatement {
+            id: HirId(6),
+            kind: HirStatementKind::Expr(radix_hir::HirExpression {
+                id: HirId(7),
+                kind: radix_hir::HirExpressionKind::Block(HirBlock::simple(
+                    vec![],
+                    Some(Box::new(radix_hir::HirExpression {
+                        id: HirId(8),
+                        kind: radix_hir::HirExpressionKind::Path(local_def),
+                        ty: None,
+                        span: Span::default(),
+                    })),
+                    Span::default(),
+                )),
+                ty: None,
+                span: Span::default(),
+            }),
+            span: Span::default(),
+        });
+    assert!(matches!(
+        decode(&encode(&reused).unwrap()),
+        Err(HirArtifactError::InvalidPresentation {
+            issue: "invalid_yield_await_expansion",
+            ..
+        })
+    ));
+    let mut type_use = reused.clone();
+    let HirItemKind::Function(function) = &mut type_use.hir.items[0].kind else {
+        unreachable!()
+    };
+    let HirStatementKind::Expr(expr) = &mut function.body.as_mut().unwrap().statements[2].kind
+    else {
+        unreachable!()
+    };
+    expr.kind = radix_hir::HirExpressionKind::Struct(local_def, vec![]);
+    assert!(matches!(
+        decode(&encode(&type_use).unwrap()),
+        Err(HirArtifactError::InvalidPresentation {
+            issue: "invalid_yield_await_expansion",
+            ..
+        })
+    ));
+    let mut separated = artifact.clone();
+    let HirItemKind::Function(function) = &mut separated.hir.items[0].kind else {
+        unreachable!()
+    };
+    function.body.as_mut().unwrap().statements.swap(0, 1);
+    assert!(matches!(
+        decode(&encode(&separated).unwrap()),
+        Err(HirArtifactError::InvalidPresentation {
+            issue: "invalid_yield_await_expansion",
+            ..
+        })
+    ));
+    let mut not_awaited = artifact.clone();
+    let HirItemKind::Function(function) = &mut not_awaited.hir.items[0].kind else {
+        unreachable!()
+    };
+    let HirStatementKind::Local(local) = &mut function.body.as_mut().unwrap().statements[0].kind
+    else {
+        unreachable!()
+    };
+    local.is_await = false;
+    // Leave only the new witness so its own validation is exercised.
+    not_awaited
+        .presentation
+        .decls
+        .marks
+        .retain(|mark| matches!(mark, radix_hir::HirDefMark::YieldAwait(_)));
+    assert!(matches!(
+        decode(&encode(&not_awaited).unwrap()),
+        Err(HirArtifactError::InvalidPresentation {
+            issue: "yield_await_binding_not_awaited",
+            ..
+        })
+    ));
+    assert_eq!(
+        decoded.presentation.bindings.discards[0].await_form,
+        radix_hir::HirDiscardAwait::Arrow
+    );
     assert_eq!(
         decoded
             .presentation

@@ -1572,8 +1572,9 @@ explicit-value acquisition rule does not change `paginae`, loop or match binders
   alternate `E`. It is not a general expression operator and cannot target an
   existing place. `คงที่`/`const` has no await initializer: compile-time
   constants use `=` only.
-- Planned: `← await` binds, destructures or reassigns; `↤ await` / `↞ await`
-  resolve then convert (`ผ่านทาง` / `⊥` apply).
+- `← await` binds the resolved value, including in array and object
+  destructuring declarations. Reassignment and `↤ await` / `↞ await`
+  (resolve then convert, with `ผ่านทาง` / `⊥`) are planned.
 - Use `_` as the type annotation when the initializer determines the type: `แปร _ name ← value`
 - `กำหนด _ name ← value` is the inferred write-once local; `กำหนด T name ← value` is the typed one
 - `กำหนด _ name` (no initializer) is the inferred deferred
@@ -3002,7 +3003,8 @@ function that `คืน`s.
   value.
 - `ให้` is statement-initial yield from `สตรีม` / `อะซิงก์ สตรีม`; it is not an
   expression-form await.
-- Planned: `ให้ รอทิ้ง` awaits before yielding.
+- `ให้ รอทิ้ง` awaits a compatible promise and yields its success value
+  from a `อะซิงก์ สตรีม` function.
 - Await is statement-boundary only: bind with `← await` / `↢` or lift it.
 
 ---

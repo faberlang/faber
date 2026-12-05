@@ -276,6 +276,7 @@ fn witness_bitflags_keep_every_flag_bit_independent() {
         DefWitnessFlags::AWAIT_ASSIGNMENT,
         DefWitnessFlags::COMPILE_TIME_LOCAL,
         DefWitnessFlags::KERNEL_HEAD,
+        DefWitnessFlags::YIELD_AWAIT,
     ];
     for mask in 0u8..(1u8 << def_bits.len()) {
         let mut flags = DefWitnessFlags::default();
@@ -341,6 +342,9 @@ fn presentation_index_builds_all_witness_buckets_from_sidecar() {
     presentation
         .decls
         .mark(DefId(10), HirDefMarkKind::AwaitAssignment);
+    presentation
+        .decls
+        .mark(DefId(10), HirDefMarkKind::YieldAwait);
     presentation
         .decls
         .mark(DefId(11), HirDefMarkKind::CompileTimeLocal);
@@ -423,6 +427,11 @@ fn presentation_index_builds_all_witness_buckets_from_sidecar() {
         index
             .decls
             .has_flag(DefId(10), DefWitnessFlags::AWAIT_ASSIGNMENT)
+    );
+    assert!(
+        index
+            .decls
+            .has_flag(DefId(10), DefWitnessFlags::YIELD_AWAIT)
     );
     assert!(
         index

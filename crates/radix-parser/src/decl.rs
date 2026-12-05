@@ -510,9 +510,9 @@ impl Parser {
         if mutability == AstMutability::Immutable
             && let StmtKind::Var(decl) = &stmt
             && !decl.compile_time
-            && decl
-                .await_form
-                .is_none_or(|form| form == AwaitBindingForm::Assignment)
+            && decl.await_form.is_none_or(|form| {
+                matches!(form, AwaitBindingForm::Assignment | AwaitBindingForm::Arrow)
+            })
             && matches!(
                 decl.binding,
                 BindingPattern::Ident(_) | BindingPattern::Wildcard(_)
@@ -586,7 +586,7 @@ impl Parser {
                 self.advance();
                 (
                     Some(Box::new(self.parse_await_promise()?)),
-                    Some(AwaitBindingForm::Assignment),
+                    Some(AwaitBindingForm::Arrow),
                 )
             } else {
                 // Value-side marker (`mut T b ← copy a`, `mut T b ← own a`): the

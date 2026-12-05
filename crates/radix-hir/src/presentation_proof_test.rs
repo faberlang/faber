@@ -119,6 +119,7 @@ fn def_mark_tag(kind: HirDefMarkKind) -> u8 {
         HirDefMarkKind::AwaitAssignment => 0,
         HirDefMarkKind::CompileTimeLocal => 1,
         HirDefMarkKind::KernelHead => 2,
+        HirDefMarkKind::YieldAwait => 3,
     }
 }
 
@@ -539,6 +540,7 @@ fn apply_action(p: &mut HirPresentation, action: Action) -> Result<(), HirTrivia
                         kind: HirFunctionModifierKind::Errors,
                     });
                 p.decls.mark(DefId(1), HirDefMarkKind::AwaitAssignment);
+                p.decls.mark(DefId(1), HirDefMarkKind::YieldAwait);
                 p.decls.mark(DefId(2), HirDefMarkKind::CompileTimeLocal);
                 p.authored_types.push(HirAuthoredTypeUse {
                     site: HirTypeSite {
@@ -749,4 +751,6 @@ fn illegal_trivia_transitions_are_rejected_without_mutation() {
     assert!(!HirDiscardAwait::Morphology.is_assignment());
     assert!(HirDiscardAwait::Assignment.is_await());
     assert!(HirDiscardAwait::Assignment.is_assignment());
+    assert!(HirDiscardAwait::Arrow.is_await());
+    assert!(!HirDiscardAwait::Arrow.is_assignment());
 }

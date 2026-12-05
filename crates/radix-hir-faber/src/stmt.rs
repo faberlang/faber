@@ -565,6 +565,30 @@ impl super::FaberCodegen<'_> {
         let mut previous_was_block = false;
         while index < stmts.len() {
             let stmt = &stmts[index];
+            if let Some(subject) = self.yield_await_run(&stmts[index..]) {
+                let separate = wrote_any && previous_was_block;
+                if separate {
+                    writer.newline();
+                } else {
+                    self.write_authored_blank_line(stmt.id, wrote_any, writer);
+                }
+                self.write_statement_trivia_at_boundary(
+                    stmt.id,
+                    separate || !wrote_any,
+                    false,
+                    writer,
+                );
+                writer.write(surface.keyword(TokenKind::Cede));
+                writer.write(" ");
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Exspecta));
+                writer.write(" ");
+                self.write_expr_prec(subject, 13, names, surface, writer);
+                writer.newline();
+                wrote_any = true;
+                previous_was_block = false;
+                index += 2;
+                continue;
+            }
             if let Some((binding, subject)) = self.destructure_run(&stmts[index..]) {
                 let separate = wrote_any && previous_was_block;
                 if separate {
@@ -588,7 +612,11 @@ impl super::FaberCodegen<'_> {
                     writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Exspecta));
                     writer.write(" ");
                 }
-                self.write_expr(subject, names, surface, writer);
+                if binding.is_await {
+                    self.write_expr_prec(subject, 13, names, surface, writer);
+                } else {
+                    self.write_expr(subject, names, surface, writer);
+                }
                 writer.newline();
                 index += binding.stmt_ids.len();
                 continue;
@@ -619,6 +647,36 @@ impl super::FaberCodegen<'_> {
             self.write_stmt_without_trivia(stmt, names, surface, writer);
         }
         previous_was_block
+    }
+
+    /// Reconstruct only an intact, witnessed yield-await expansion.
+    fn yield_await_run<'s>(&self, stmts: &'s [HirStatement]) -> Option<&'s HirExpression> {
+        let [first, second, ..] = stmts else {
+            return None;
+        };
+        let HirStatementKind::Local(local) = &first.kind else {
+            return None;
+        };
+        if !local.is_await
+            || local.await_store.is_some()
+            || !self
+                .presentation
+                .decls
+                .has_flag(local.def_id, DefWitnessFlags::YIELD_AWAIT)
+            || self.presentation.trivia.for_hir(second.id).is_some()
+        {
+            return None;
+        }
+        let HirStatementKind::Expr(expr) = &second.kind else {
+            return None;
+        };
+        let HirExpressionKind::Yield(value) = &expr.kind else {
+            return None;
+        };
+        if !matches!(value.kind, HirExpressionKind::Path(id) if id == local.def_id) {
+            return None;
+        }
+        local.init.as_ref()
     }
 
     /// Whether an authored statement emits a block-form control construct rather than a value.
@@ -868,12 +926,19 @@ impl super::FaberCodegen<'_> {
                         writer.write(&rendered);
                         writer.write(" ");
                     }
-                    writer.write(if discard.is_await() {
-                        "? ↢ "
+                    if discard.await_form == radix_hir::HirDiscardAwait::Arrow {
+                        writer.write("? ← ");
+                        writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Exspecta));
+                        writer.write(" ");
+                        self.write_expr_prec(expr, 13, names, surface, writer);
                     } else {
-                        "? ← "
-                    });
-                    self.write_expr(expr, names, surface, writer);
+                        writer.write(if discard.is_await() {
+                            "? ↢ "
+                        } else {
+                            "? ← "
+                        });
+                        self.write_expr(expr, names, surface, writer);
+                    }
                     writer.newline();
                     return;
                 }
@@ -890,7 +955,7 @@ impl super::FaberCodegen<'_> {
                     writer.write(" ");
                     writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Exspecta));
                     writer.write(" ");
-                    self.write_expr(future, names, surface, writer);
+                    self.write_expr_prec(future, 13, names, surface, writer);
                     writer.newline();
                     return;
                 }
@@ -1123,20 +1188,27 @@ impl super::FaberCodegen<'_> {
                     self.write_expr_prec(recovery, 12, names, surface, writer);
                 }
             } else {
+                let arrow_await = local.is_await && !await_assignment && value_marker.is_none();
                 let glyph = if compile_time {
                     " = "
-                } else if local.is_await || await_assignment {
+                } else if await_assignment || (local.is_await && !arrow_await) {
                     " ↢ "
                 } else {
                     " ← "
                 };
                 writer.write(glyph);
+                if arrow_await {
+                    writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Exspecta));
+                    writer.write(" ");
+                }
                 if let Some(word) = value_marker {
                     writer.write(word);
                     writer.write(" ");
                 }
                 if let Some(pattern) = self.inferred_optional_regex_literal(local, init) {
                     self.write_inferred_regex_literal(pattern, writer);
+                } else if arrow_await {
+                    self.write_expr_prec(init, 13, names, surface, writer);
                 } else {
                     self.write_expr(init, names, surface, writer);
                 }
