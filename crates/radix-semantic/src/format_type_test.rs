@@ -532,3 +532,24 @@ fn format_faber_type_spells_static_callable_modifier_in_order() {
         "(numerus) immutata captura purus generis → numerus"
     );
 }
+
+#[test]
+fn non_byte_policy_widths_follow_the_reader_locale() {
+    use radix_types::IntPolicy;
+    let interner = Interner::new();
+    let mut types = TypeTable::new();
+    let direct = types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(7));
+    let wrapping = types.intern(Type::ModularWord(NumericWidth::UnsignedBits(4)));
+    let ranged = types.ranged_int(IntPolicy::Trapping, NumericWidth::SignedBits(7), -4, 4);
+    let name = |_| "unused".to_owned();
+    for (locale, unsigned, signed) in [
+        ("en", "unsigned[4]", "signed[7]"),
+        ("la", "insignatus[4]", "signatus[7]"),
+    ] {
+        let pack = load_pack(locale);
+        let render = |ty| format_faber_type_for_locale(ty, &types, &interner, Some(&pack), &name);
+        assert_eq!(render(direct), signed);
+        assert!(render(wrapping).contains(unsigned), "{}", render(wrapping));
+        assert!(render(ranged).contains(signed), "{}", render(ranged));
+    }
+}

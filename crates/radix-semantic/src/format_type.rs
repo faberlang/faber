@@ -86,6 +86,13 @@ pub fn format_faber_type_for_locale<F: Fn(DefId) -> String>(
         |id: TypeId| format_faber_type_for_locale(id, types, interner, locale_pack, resolve_def);
     let type_word = |kind: TypeBindingKind| surface_for_type(locale_pack, kind);
     let kw_word = |kind: TokenKind| surface_for_keyword(locale_pack, kind);
+    let int_width = |width: radix_types::NumericWidth| {
+        width.faber_spelling_localized(
+            type_word(TypeBindingKind::ParamSigned),
+            type_word(TypeBindingKind::ParamUnsigned),
+            type_word(TypeBindingKind::Primitive(Primitive::Float)),
+        )
+    };
 
     match ty {
         Type::Primitive(prim) => primitive_to_surface(*prim, locale_pack),
@@ -259,13 +266,7 @@ pub fn format_faber_type_for_locale<F: Fn(DefId) -> String>(
         // Width markers already identify the numeric family; do not invent a wrapper spelling.
         // An unexpected primitive/width pairing remains a display fallback, not a repaired type.
         Type::SizedNumeric(prim, width) => match prim {
-            Primitive::Int => width
-                .faber_spelling_localized(
-                    type_word(TypeBindingKind::Primitive(Primitive::Signed)),
-                    type_word(TypeBindingKind::Primitive(Primitive::Unsigned)),
-                    type_word(TypeBindingKind::Primitive(Primitive::Float)),
-                )
-                .into_owned(),
+            Primitive::Int => int_width(*width).into_owned(),
             Primitive::Float => width.display_marker().into_owned(),
             _ => type_word(TypeBindingKind::Primitive(Primitive::Unknown)).to_owned(),
         },
@@ -280,12 +281,12 @@ pub fn format_faber_type_for_locale<F: Fn(DefId) -> String>(
         }
 
         Type::ModularWord(width) => {
-            format!("{}<{}>", kw_word(TokenKind::Modulus), width.faber_marker())
+            format!("{}<{}>", kw_word(TokenKind::Modulus), int_width(*width))
         }
         Type::SaturatingWord(width) => format!(
             "{}<{}>",
             type_word(TypeBindingKind::SaturatingWord),
-            width.faber_marker()
+            int_width(*width)
         ),
         Type::RangedInt {
             policy,
@@ -295,7 +296,7 @@ pub fn format_faber_type_for_locale<F: Fn(DefId) -> String>(
         } => format!(
             "{}<{}, {lo} … {hi}>",
             surface_for_int_policy(locale_pack, *policy),
-            width.faber_marker()
+            int_width(*width)
         ),
         Type::WitnessRangedInt {
             policy,
@@ -305,7 +306,7 @@ pub fn format_faber_type_for_locale<F: Fn(DefId) -> String>(
         } => format!(
             "{}<{}, {} … {}>",
             surface_for_int_policy(locale_pack, *policy),
-            width.faber_marker(),
+            int_width(*width),
             format_capacity(*lo, types, interner, locale_pack),
             format_capacity(*hi, types, interner, locale_pack)
         ),

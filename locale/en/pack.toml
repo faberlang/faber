@@ -5294,8 +5294,8 @@ message = "incompatible instant operands"
 help = "compare two {instans} values"
 
 [diagnostics.E1172]
-message = "integer width `{width}` is outside the admitted bit widths (`u1`..`u64`, `i2`..`i64`)"
-help = "use u1 through u64 for unsigned integers, or i2 through i64 for signed integers (i1 is not supported)"
+message = "integer width marker `{width}` is not supported"
+help = "use a byte/word shorthand such as `i8` or `u64`, or a parameterized width such as `signed[7]` or `unsigned[4]`"
 
 [diagnostics.E1173]
 message = "integer operand required"

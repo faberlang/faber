@@ -4091,7 +4091,7 @@ fn non_native_out_of_range_stores_reach_the_store_trap() {
             value: 16_777_216,
             kind: radix_hir::HirStoreKind::Declaration,
             slot: "cell",
-            suffix: " does not fit in `u24` (declaration of `cell`)",
+            suffix: " does not fit in `unsigned[24]` (declaration of `cell`)",
             unsigned: 1,
         },
         OutOfRangeCase {
@@ -4099,7 +4099,7 @@ fn non_native_out_of_range_stores_reach_the_store_trap() {
             value: -1,
             kind: radix_hir::HirStoreKind::Declaration,
             slot: "cell",
-            suffix: " does not fit in `u24` (declaration of `cell`)",
+            suffix: " does not fit in `unsigned[24]` (declaration of `cell`)",
             unsigned: 1,
         },
         OutOfRangeCase {
@@ -4107,7 +4107,7 @@ fn non_native_out_of_range_stores_reach_the_store_trap() {
             value: -(1_i64 << 39) - 1,
             kind: radix_hir::HirStoreKind::Assignment,
             slot: "moved",
-            suffix: " does not fit in `i40` (assignment to `moved`)",
+            suffix: " does not fit in `signed[40]` (assignment to `moved`)",
             unsigned: 0,
         },
         OutOfRangeCase {
@@ -4115,7 +4115,7 @@ fn non_native_out_of_range_stores_reach_the_store_trap() {
             value: 1_i64 << 39,
             kind: radix_hir::HirStoreKind::Assignment,
             slot: "moved",
-            suffix: " does not fit in `i40` (assignment to `moved`)",
+            suffix: " does not fit in `signed[40]` (assignment to `moved`)",
             unsigned: 0,
         },
         OutOfRangeCase {
@@ -4123,7 +4123,7 @@ fn non_native_out_of_range_stores_reach_the_store_trap() {
             value: 2,
             kind: radix_hir::HirStoreKind::Declaration,
             slot: "cell",
-            suffix: " does not fit in `u1` (declaration of `cell`)",
+            suffix: " does not fit in `unsigned[1]` (declaration of `cell`)",
             unsigned: 1,
         },
         OutOfRangeCase {
@@ -4131,7 +4131,7 @@ fn non_native_out_of_range_stores_reach_the_store_trap() {
             value: 2,
             kind: radix_hir::HirStoreKind::Declaration,
             slot: "cell",
-            suffix: " does not fit in `i2` (declaration of `cell`)",
+            suffix: " does not fit in `signed[2]` (declaration of `cell`)",
             unsigned: 0,
         },
         OutOfRangeCase {
@@ -4139,7 +4139,7 @@ fn non_native_out_of_range_stores_reach_the_store_trap() {
             value: -3,
             kind: radix_hir::HirStoreKind::Declaration,
             slot: "cell",
-            suffix: " does not fit in `i2` (declaration of `cell`)",
+            suffix: " does not fit in `signed[2]` (declaration of `cell`)",
             unsigned: 0,
         },
         OutOfRangeCase {
@@ -4147,7 +4147,7 @@ fn non_native_out_of_range_stores_reach_the_store_trap() {
             value: 1 << 17,
             kind: radix_hir::HirStoreKind::Declaration,
             slot: "cell",
-            suffix: " does not fit in `u17` (declaration of `cell`)",
+            suffix: " does not fit in `unsigned[17]` (declaration of `cell`)",
             unsigned: 1,
         },
         OutOfRangeCase {
@@ -4155,7 +4155,7 @@ fn non_native_out_of_range_stores_reach_the_store_trap() {
             value: -(1_i64 << 16) - 1,
             kind: radix_hir::HirStoreKind::Declaration,
             slot: "cell",
-            suffix: " does not fit in `i17` (declaration of `cell`)",
+            suffix: " does not fit in `signed[17]` (declaration of `cell`)",
             unsigned: 0,
         },
         OutOfRangeCase {
@@ -4163,7 +4163,7 @@ fn non_native_out_of_range_stores_reach_the_store_trap() {
             value: 1 << 33,
             kind: radix_hir::HirStoreKind::Declaration,
             slot: "cell",
-            suffix: " does not fit in `u33` (declaration of `cell`)",
+            suffix: " does not fit in `unsigned[33]` (declaration of `cell`)",
             unsigned: 1,
         },
         OutOfRangeCase {
@@ -4171,7 +4171,7 @@ fn non_native_out_of_range_stores_reach_the_store_trap() {
             value: 1 << 32,
             kind: radix_hir::HirStoreKind::Declaration,
             slot: "cell",
-            suffix: " does not fit in `i33` (declaration of `cell`)",
+            suffix: " does not fit in `signed[33]` (declaration of `cell`)",
             unsigned: 0,
         },
         OutOfRangeCase {
@@ -4179,7 +4179,7 @@ fn non_native_out_of_range_stores_reach_the_store_trap() {
             value: -1,
             kind: radix_hir::HirStoreKind::Declaration,
             slot: "cell",
-            suffix: " does not fit in `u63` (declaration of `cell`)",
+            suffix: " does not fit in `unsigned[63]` (declaration of `cell`)",
             unsigned: 1,
         },
         OutOfRangeCase {
@@ -4187,7 +4187,7 @@ fn non_native_out_of_range_stores_reach_the_store_trap() {
             value: 1 << 62,
             kind: radix_hir::HirStoreKind::Declaration,
             slot: "cell",
-            suffix: " does not fit in `i63` (declaration of `cell`)",
+            suffix: " does not fit in `signed[63]` (declaration of `cell`)",
             unsigned: 0,
         },
         OutOfRangeCase {
@@ -4195,7 +4195,7 @@ fn non_native_out_of_range_stores_reach_the_store_trap() {
             value: -(1_i64 << 62) - 1,
             kind: radix_hir::HirStoreKind::Declaration,
             slot: "cell",
-            suffix: " does not fit in `i63` (declaration of `cell`)",
+            suffix: " does not fit in `signed[63]` (declaration of `cell`)",
             unsigned: 0,
         },
     ];

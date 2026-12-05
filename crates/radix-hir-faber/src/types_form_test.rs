@@ -734,3 +734,25 @@ fn symbolic_integer_forms_and_fallback_use_integer_heads() {
         );
     }
 }
+
+#[test]
+fn non_byte_integer_widths_render_localized_without_fused_sugar() {
+    let mut fx = fixture();
+    let signed = fx
+        .types
+        .sized_numeric(Primitive::Int, NumericWidth::SignedBits(7));
+    let unsigned = fx
+        .types
+        .sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(4));
+    let cg = codegen_with_forms(&fx, vec![]);
+    assert_eq!(
+        render_at(&cg, &declared_site(1), signed, &LaSurface),
+        "signatus[7]"
+    );
+    assert_eq!(
+        render_at(&cg, &declared_site(2), unsigned, &LaSurface),
+        "insignatus[4]"
+    );
+    let child = semantic_form(TypeFormLevel::SHORT, unsigned, vec![]);
+    assert!(cg.fused_child_marker(&child).is_err());
+}

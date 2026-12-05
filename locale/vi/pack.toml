@@ -4961,8 +4961,8 @@ message = "các toán hạng thời điểm (instant) không tương thích"
 help = "hãy so sánh hai giá trị {instans}"
 
 [diagnostics.E1172]
-message = "độ rộng số nguyên `{width}` nằm ngoài các độ rộng bit được chấp nhận (`u1`..`u64`, `i2`..`i64`)"
-help = "hãy dùng từ u1 đến u64 cho số nguyên không dấu, hoặc từ i2 đến i64 cho số nguyên có dấu (i1 không được hỗ trợ)"
+message = "ký hiệu độ rộng số nguyên `{width}` không được hỗ trợ"
+help = "dùng ký hiệu như `i8` hoặc `u64`, hoặc độ rộng có tham số như `có_dấu[7]` hoặc `không_dấu[4]`"
 
 [diagnostics.E1173]
 message = "yêu cầu toán hạng số nguyên"

@@ -2302,6 +2302,47 @@ impl Lowerer<'_> {
             self.error(radix_diagnostics::DiagnosticId::GenericSizeArgumentInTypePosition);
             return self.types.intern(Type::Error);
         };
+        if let [arg] = type_params.as_slice()
+            && matches!(arg.kind, TypeExprKind::ParamInt { .. })
+        {
+            let resolved = crate::numeric_width::resolve_param_int_width(arg, &mut |ident| {
+                if type_param_scopes
+                    .iter()
+                    .rev()
+                    .any(|layer| layer.contains_key(&ident.name))
+                {
+                    return None;
+                }
+                let local = local_scopes
+                    .iter()
+                    .zip(local_static_sizes)
+                    .rev()
+                    .find(|(scope, _)| scope.contains_key(&ident.name));
+                match local {
+                    Some((_, statics)) => statics.get(&ident.name).copied(),
+                    None => static_sizes.get(&ident.name).copied(),
+                }
+            });
+            return match resolved {
+                Ok(Some(width)) => match policy {
+                    radix_types::IntPolicy::Trapping => {
+                        self.types.sized_numeric(Primitive::Int, width)
+                    }
+                    radix_types::IntPolicy::Wrapping => self.types.intern(Type::ModularWord(width)),
+                    radix_types::IntPolicy::Saturating => {
+                        self.types.intern(Type::SaturatingWord(width))
+                    }
+                },
+                Err(issue) => {
+                    self.error(width_lower_diagnostic_id(issue));
+                    self.types.intern(Type::Error)
+                }
+                Ok(None) => {
+                    self.error(radix_diagnostics::DiagnosticId::ParamIntInvalidWidth);
+                    self.types.intern(Type::Error)
+                }
+            };
+        }
         let mut issues = Vec::new();
         let ty = lower(&type_params, self.interner, self.types, &mut |issue| {
             issues.push(issue);

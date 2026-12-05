@@ -1064,7 +1064,7 @@ driver. `capture-pending` rows intentionally carry no invented token shape.
 | `REGEX_TYPE_WORD` | `capture-pending` | the file locale's regex type word (English `regex`); the lexer opens a raw body at `/` only after this spelling or `_`; not a lexer token |
 | `REGEX_BODY` | `capture-pending` | scan.rs scan_slash; raw body between slashes, only after the regex type word or `_`; TokenKind::RegexString |
 | `NEWLINE` | `capture-pending` | scan.rs scan_line_break; LF or CRLF; TokenKind::Newline |
-| `WIDTH_MARKER` | `capture-pending` | parser type-position identifier i2..i64 / u1..u64 plus power-of-two wide shorthands i128/u128, i256/u256, i512/u512 (excluding i1; non-native sub-64 widths u1..u63 / i2..i63 are storage-only bit-packed in tensors and sit in the next native register as scalars; wide widths above 64 lower via native 128-bit registers or fixed-count [u64; ceil(W / 64)] limbs) and decimal d64 (numerus and exactus), f16/bf16/f32/f64 (fractus only); every integer width (modulus; no d64, no float); every integer width and float width f16..f64 (saturatus; no d64); integer widths, d64 and float widths (exactus; a float cell traps only when a non-finite value is stored or converted into it); the unbounded integer marker `inf` (numerus, exactus, modulus and saturatus all name the same type; locale-invariant, not a keyword; never prefixed sugar; not a float width; not a tensor, sparsa, vector or matrix element; host-only, so no kernel or AIR-lane position takes it); not a lexer token |
+| `WIDTH_MARKER` | `capture-pending` | parser type-position identifier i8/i16/i32/i64/i128/i256/i512 or u8/u16/u32/u64/u128/u256/u512 (other widths use signed[W] or unsigned[W]; non-native sub-64 widths are bit-packed in tensors and sit in the next native register as scalars; wide widths above 64 lower via native 128-bit registers or fixed-count [u64; ceil(W / 64)] limbs) and decimal d64 (numerus and exactus), f16/bf16/f32/f64 (fractus only); every integer width (modulus; no d64, no float); every integer width and float width f16..f64 (saturatus; no d64); integer widths, d64 and float widths (exactus; a float cell traps only when a non-finite value is stored or converted into it); the unbounded integer marker `inf` (numerus, exactus, modulus and saturatus all name the same type; locale-invariant, not a keyword; never prefixed sugar; not a float width; not a tensor, sparsa, vector or matrix element; host-only, so no kernel or AIR-lane position takes it); not a lexer token |
 | `COMPLEX_WIDTH_SUGAR` | `capture-pending` | parser type-position identifier cf32 or cf64 (locale-invariant, type-position and braced-constructor head only so value identifiers stay unreserved); long form complexus<f32> / complexus<f64> (en complex<f32> / complex<f64>); not a lexer token |
 | `LISTA_WIDTH_SUGAR` | `capture-pending` | parser type-position l + numeric WIDTH_MARKER (except inf) or b8/b16/b32/b64/b128/b256/b512: lb8..lb512 denote lista<b8>..lista<b512>; other collection prefixes do not accept bits widths; not a lexer token |
 | `TENSOR_WIDTH_SUGAR` | `capture-pending` | parser type-position t + WIDTH_MARKER; not a lexer token |
@@ -1686,7 +1686,7 @@ anywhere else (`x ← 嵌入 "p"`, a call argument, a `返回` value) it is `SEM
 
 ### Functions
 
-- Generic lists put type parameters before sizes; a type parameter after a size is `type_param_after_magnitudo`. Float constraints use `小数 F` (en `float F`); this [types] word is a marker only before an identifier, so `<float>` alone is a type parameter named `float`. Decimal constraints use `十进制 D` (en `decimal D`, witnesses `d64` and any concrete `decimal[W, S]` / `decimal[S]`; bare `decimal` and non-decimal types are refused with `decimal_param_type_arg_not_decimal`). Integer constraints use `有符号 I` (en `signed I`, witnesses concrete `有符号[W]` for `W ∈ 2..=65535`, including `i2`..`i64` and `i128`..`i512`) and `无符号 U` (en `unsigned U`, witnesses concrete `无符号[W]` for `W ∈ 1..=65535`, including `u1`..`u64` and `u128`..`u512`); bare `有符号`, `无符号`, and `int`, plus policy and ranged integers, are refused (`signed_param_type_arg_not_signed`, `unsigned_param_type_arg_not_unsigned`). Raw-bits constraints use `位 B` (la `bits` too, witnesses `位[1]`..`位[64]` including `b8`..`b64`; others are `bits_param_type_arg_not_bits`). Like `小数`, they are markers only before an identifier. Numeric parameters allow type defaults (`= f32`, `= d64`, `= i32`), not `实现` bounds. Defaults must trail (`generic_default_not_trailing`).
+- Generic lists put type parameters before sizes; a type parameter after a size is `type_param_after_magnitudo`. Float constraints use `小数 F` (en `float F`); this [types] word is a marker only before an identifier, so `<float>` alone is a type parameter named `float`. Decimal constraints use `十进制 D` (en `decimal D`, witnesses `d64` and any concrete `decimal[W, S]` / `decimal[S]`; bare `decimal` and non-decimal types are refused with `decimal_param_type_arg_not_decimal`). Integer constraints use `有符号 I` (en `signed I`, witnesses concrete `有符号[W]` for `W ∈ 2..=65535`, including `i8`/`i16`/`i32`/`i64`/`i128`/`i256`/`i512`) and `无符号 U` (en `unsigned U`, witnesses concrete `无符号[W]` for `W ∈ 1..=65535`, including `u8`/`u16`/`u32`/`u64`/`u128`/`u256`/`u512`); bare `有符号`, `无符号`, and `int`, plus policy and ranged integers, are refused (`signed_param_type_arg_not_signed`, `unsigned_param_type_arg_not_unsigned`). Raw-bits constraints use `位 B` (la `bits` too, witnesses `位[1]`..`位[64]` including `b8`..`b64`; others are `bits_param_type_arg_not_bits`). Like `小数`, they are markers only before an identifier. Numeric parameters allow type defaults (`= f32`, `= d64`, `= i32`), not `实现` bounds. Defaults must trail (`generic_default_not_trailing`).
 - The `退出` function modifier takes an identifier or a non-negative integer literal; the entry-point `退出` (below) takes an expression.
 
 ### Closures
@@ -2168,7 +2168,7 @@ length one (the type of `'x'`), not a separate character type; it widens
 implicitly `ascii[1] → littera → textus`, so `s[i] ≡ '\n'` keeps
 working across the chain.
 
-A sized numeric type is written as its **bare width marker** (not a user type parameter): `i2`..`i64`, `u1`..`u64` (non-native widths `u1`..`u63` and `i2`..`i63` excluding `{8, 16, 32}` pack contiguously LSB-first into row-padded 32-bit words in `tensor<uK|iK, …>` and sit in the next native register as standalone scalars; `i1` is refused), `d64`, `inf` (the integer family) and `f16`, `bf16`, `f32`, `f64` (the float family). The three policy words wrap a marker and keep their `<W>` argument:
+A sized numeric type uses `signed[W]` or `unsigned[W]` (la `signatus[W]` or `无符号[W]`), with bare shorthands `i8`/`i16`/`i32`/`i64`/`i128`/`i256`/`i512` and `u8`/`u16`/`u32`/`u64`/`u128`/`u256`/`u512`; non-byte widths pack into row-padded 32-bit tensor words. Other bare markers are `d64`, `inf`, `f16`, `bf16`, `f32`, and `f64`. The three policy words wrap a marker and keep their `<W>` argument:
 
 | Family | Markers | Invalid example |
 | ------ | ------- | --------------- |
@@ -2179,8 +2179,8 @@ A sized numeric type is written as its **bare width marker** (not a user type pa
 Bare `numerus` / `小数` remain shorthand for `i64` / `f64`.
 
 **Ruled, implementation pending:** Numeric width types expose compile-time members using
-`Type.MEMBER`. For signed `i2`..`i64` and `numerus` (en `int`), `MIN` is
-`-2^(N-1)` and `MAX` is `2^(N-1)-1`. For unsigned `u1`..`u64`, `MIN` is
+`Type.MEMBER`. For signed integer widths and `numerus` (en `int`), `MIN` is
+`-2^(N-1)` and `MAX` is `2^(N-1)-1`. For unsigned integer widths, `MIN` is
 zero and `MAX` is `2^N-1`. For `f16`, `bf16`, `f32`, `f64` and `小数`
 (en `float`), `MAX` is the largest finite value, `MIN` the most negative finite
 value, and `NAN` a canonical quiet NaN. These members are constants, not float
@@ -2757,8 +2757,7 @@ Parameterized integers are written `有符号[W]` / `无符号[W]` (en
 signed and `1..=65535` for unsigned; static size expressions and size generics are
 accepted. Assignments allow symbolic integer widening when the target width is
 provably at least the source width in the same family, or strictly greater when
-an unsigned value flows into a signed slot. `i2`..`i64`, `u1`..`u64`, and the power-of-two wide shorthands
-`i128`/`u128`, `i256`/`u256`, and `i512`/`u512` are canonical aliases for the
+an unsigned value flows into a signed slot. The power-of-two byte/word shorthands `i8`/`u8` through `i512`/`u512` are canonical aliases for the
 corresponding widths. Bare `signed` and `unsigned` default to `i64` and `u64`
 on the host, but are refused in kernel signatures and bodies and as witnesses
 for `<signed I>` and `<unsigned U>`. Symbolic widths are also refused in kernels.

@@ -4961,8 +4961,8 @@ message = "不相容的執行個體運算元"
 help = "請比較兩個 {instans} 值"
 
 [diagnostics.E1172]
-message = "整數寬度 `{width}` 超出允許的位元寬度範圍（`u1`..`u64`、`i2`..`i64`）"
-help = "無號整數請使用 u1 至 u64，有號整數請使用 i2 至 i64（不支援 i1）"
+message = "不支援整數位元寬度標記 `{width}`"
+help = "請使用 `i8` 或 `u64` 等標記，或使用 `有號[7]` 或 `無號[4]` 等參數化寬度"
 
 [diagnostics.E1173]
 message = "需要整數運算元"

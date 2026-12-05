@@ -5,7 +5,7 @@ kind = "type"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "functio_decl", "generic_params", "type_param_list", "generic_param", "signed_param", "unsigned_param", "fixum_decl", "type_annotation", "owned_type", "base_type", "param_int_type", "figura", "expression", "literal", "nota_stmt"]
 category = "arithmetic"
 canonical = true
-summary = "Parameterized fixed-width integers `signed[W]` (`W ∈ 2..=65535`) and `unsigned[W]` (`W ∈ 1..=65535`) unifying with canonical aliases (`i2`..`i64`, `u1`..`u64`, `i128`..`u512`), bare host defaults `signed` (`≡ i64`) and `unsigned` (`≡ u64`), and `<signed I>` / `<unsigned U>` generics."
+summary = "Parameterized fixed-width integers `signed[W]` (`W ∈ 2..=65535`) and `unsigned[W]` (`W ∈ 1..=65535`) unifying with power-of-two byte/word aliases (`i8`..`i512`, `u8`..`u512`), bare host defaults `signed` (`≡ i64`) and `unsigned` (`≡ u64`), and `<signed I>` / `<unsigned U>` generics."
 syntax = "signed[W] | unsigned[W] | signed | unsigned"
 related = ["numerus", "param-bits", "wide-int"]
 locale = "en"

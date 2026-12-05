@@ -1902,8 +1902,8 @@ fn cast_list<bits B, unsigned U>(list<U> xs) → list<B> {
     return xs ↦ list<B>
 }
 main {
-    let list<u4> xs ← [1, 2]
-    let list<bits[4]> ys ← cast_list<bits[4], u4>(xs)
+    let list<unsigned[4]> xs ← [1, 2]
+    let list<bits[4]> ys ← cast_list<bits[4], unsigned[4]>(xs)
     print ys
 }
 "#,

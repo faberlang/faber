@@ -44,12 +44,12 @@ main {
     print byte_param ≡ byte_short
     print wide
 
-    let i4 neg_one ← -1
+    let signed[4] neg_one ← -1
     let bits[4] neg_bits ↤ neg_one
-    let i4 back_i4 ↤ neg_bits
-    let u12 u12_val ← 2748
+    let signed[4] back_i4 ↤ neg_bits
+    let unsigned[12] u12_val ← 2748
     let bits[12] u12_bits ↤ u12_val
-    let u12 back_u12 ↤ u12_bits
+    let unsigned[12] back_u12 ↤ u12_bits
     print neg_bits
     print back_i4
     print u12_bits

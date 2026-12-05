@@ -242,3 +242,65 @@ fn bits_markers_resolve_as_bare_markers_and_stay_apart_from_numbers() {
     assert!(!is_numeric_width_type_sugar("tb8"));
     assert!(standalone_width_type("b8").is_none());
 }
+
+#[test]
+fn retired_integer_widths_are_unknown_but_parameterized_widths_resolve() {
+    use crate::test_support::{analyze_source_la, assert_accepts_la};
+    for marker in ["i7", "u4", "i13", "ti7", "tu4", "li7", "vu4"] {
+        let result = analyze_source_la(&format!("functio f({marker} x) → vacuum {{}}"));
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|error| error.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::UnknownType)),
+            "{marker}: {:?}",
+            result.diagnostics
+        );
+    }
+    assert_accepts_la(
+        "functio f(signatus[7] x, insignatus[4] y, ti8[2] z) → signatus[7] { redde x }",
+    );
+}
+
+#[test]
+fn parameterized_integer_policy_and_ranges_preserve_non_byte_widths() {
+    use crate::test_support::{analyze_source_la, assert_accepts_la};
+    assert_accepts_la(
+        "functio f(modulus<insignatus[6]> a, saturatus<signatus[7]> b, exactus<insignatus[4]> c, exactus<insignatus[6], 10‥50> d, modulus<signatus[7], -10‥10> e, saturatus<insignatus[4], 0‥12> f) → vacuum {} ",
+    );
+    assert_accepts_la(
+        "fixum magnitudo W = 6\nfunctio g(modulus<insignatus[W]> x, exactus<insignatus[W], 0‥10> y) → vacuum {}",
+    );
+    let invalid = analyze_source_la("functio f(exactus<insignatus[4], 0‥20> x) → vacuum {}");
+    assert!(
+        invalid.diagnostics.iter().any(|error| error.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::RangedPolicyRangeOutsideWidth)),
+        "{:?}",
+        invalid.diagnostics
+    );
+    for (source, expected) in [
+        (
+            "functio f(modulus<insignatus[0]> x) → vacuum {}",
+            radix_diagnostics::DiagnosticId::ParamIntInvalidWidth,
+        ),
+        (
+            "functio f(saturatus<signatus[1]> x) → vacuum {}",
+            radix_diagnostics::DiagnosticId::ParamIntInvalidWidth,
+        ),
+        (
+            "functio f(exactus<insignatus[_]> x) → vacuum {}",
+            radix_diagnostics::DiagnosticId::ParamIntExtentNotStatic,
+        ),
+    ] {
+        let invalid_width = analyze_source_la(source);
+        assert!(
+            invalid_width
+                .diagnostics
+                .iter()
+                .any(|error| error.diagnostic_id == Some(expected)),
+            "{source}: {:?}",
+            invalid_width.diagnostics
+        );
+    }
+}

@@ -4977,8 +4977,8 @@ message = "operanda `instans` incongruentia"
 help = "compara duos valores `{instans}`"
 
 [diagnostics.E1172]
-message = "latitudo integra `{width}` extra fines bituum admissos (`u1`..`u64`, `i2`..`i64`) est"
-help = "utere `u1` usque ad `u64` pro integris insignatis, aut `i2` usque ad `i64` pro integris signatis (`i1` non sustinetur)"
+message = "nota latitudinis integrae `{width}` non sustinetur"
+help = "utere nota sicut `i8` vel `u64`, aut latitudine parametrica sicut `signatus[7]` vel `insignatus[4]`"
 
 [diagnostics.E1173]
 message = "operandus integer requiritur"

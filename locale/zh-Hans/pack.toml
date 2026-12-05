@@ -4961,8 +4961,8 @@ message = "不兼容的时间点（instant）操作数"
 help = "请比较两个 {instans} 值"
 
 [diagnostics.E1172]
-message = "整数位宽 `{width}` 超出了允许的位宽范围（`u1`..`u64`、`i2`..`i64`）"
-help = "无符号整数请使用 u1 到 u64，有符号整数请使用 i2 到 i64（不支持 i1）"
+message = "不支持整数位宽标记 `{width}`"
+help = "请使用 `i8` 或 `u64` 等标记，或使用 `有符号[7]` 或 `无符号[4]` 等参数化位宽"
 
 [diagnostics.E1173]
 message = "需要整数操作数"

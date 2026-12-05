@@ -1858,7 +1858,11 @@ impl super::FaberCodegen<'_> {
             ));
         }
         match self.types.get(child.ty) {
-            Type::SizedNumeric(_, width) => Ok(width.faber_marker().into_owned()),
+            Type::SizedNumeric(_, width) => {
+                width.shorthand_marker().map(str::to_owned).ok_or_else(|| {
+                    malformed_type_form("fused short root requires a shorthand width".to_owned())
+                })
+            }
             _ => Err(malformed_type_form(
                 "fused short root child must be a sized numeric width".to_owned(),
             )),

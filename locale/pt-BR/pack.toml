@@ -5138,8 +5138,8 @@ message = "operandos de instante incompatíveis"
 help = "compare dois valores {instans}"
 
 [diagnostics.E1172]
-message = "a largura de inteiro `{width}` está fora das larguras de bits admitidas (`u1`..`u64`, `i2`..`i64`)"
-help = "use u1 até u64 para inteiros sem sinal, ou i2 até i64 para inteiros com sinal (i1 não é suportado)"
+message = "o marcador de largura inteira `{width}` não é suportado"
+help = "use um marcador como `i8` ou `u64`, ou uma largura parametrizada como `sinalizado[7]` ou `sem_sinal[4]`"
 
 [diagnostics.E1173]
 message = "operando inteiro obrigatório"

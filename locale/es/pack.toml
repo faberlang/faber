@@ -5138,8 +5138,8 @@ message = "operandos de instante incompatibles"
 help = "compara dos valores {instans}"
 
 [diagnostics.E1172]
-message = "el ancho de entero `{width}` está fuera de los anchos de bits admitidos (`u1`..`u64`, `i2`..`i64`)"
-help = "usa de u1 a u64 para enteros sin signo, o de i2 a i64 para enteros con signo (i1 no está soportado)"
+message = "el marcador de ancho entero `{width}` no está admitido"
+help = "usa un marcador como `i8` o `u64`, o un ancho parametrizado como `signado[7]` o `sin_signo[4]`"
 
 [diagnostics.E1173]
 message = "se requiere un operando entero"

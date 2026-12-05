@@ -5138,8 +5138,8 @@ message = "inkompatible Zeitpunktoperanden"
 help = "zwei {instans}-Werte vergleichen"
 
 [diagnostics.E1172]
-message = "Ganzzahlbreite `{width}` liegt außerhalb der zugelassenen Bitbreiten (`u1`..`u64`, `i2`..`i64`)"
-help = "u1 bis u64 für vorzeichenlose Ganzzahlen oder i2 bis i64 für vorzeichenbehaftete Ganzzahlen verwenden (i1 wird nicht unterstützt)"
+message = "Ganzzahlbreitenmarker `{width}` wird nicht unterstützt"
+help = "Verwende einen Marker wie `i8` oder `u64` oder eine parametrisierte Breite wie `vorzeichenbehaftet[7]` oder `vorzeichenlos[4]`"
 
 [diagnostics.E1173]
 message = "Ganzzahloperand erforderlich"

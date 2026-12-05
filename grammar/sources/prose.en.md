@@ -414,7 +414,7 @@ anywhere else (`x ← insere "p"`, a call argument, a `redde` value) it is `SEM0
 
 ### Functions
 
-- Generic lists put type parameters before sizes; a type parameter after a size is `type_param_after_magnitudo`. Float constraints use `fractus F` (en `float F`); this [types] word is a marker only before an identifier, so `<float>` alone is a type parameter named `float`. Decimal constraints use `decimalis D` (en `decimal D`, witnesses `d64` and any concrete `decimal[W, S]` / `decimal[S]`; bare `decimal` and non-decimal types are refused with `decimal_param_type_arg_not_decimal`). Integer constraints use `signatus I` (en `signed I`, witnesses concrete `signatus[W]` for `W ∈ 2..=65535`, including `i2`..`i64` and `i128`..`i512`) and `insignatus U` (en `unsigned U`, witnesses concrete `insignatus[W]` for `W ∈ 1..=65535`, including `u1`..`u64` and `u128`..`u512`); bare `signatus`, `insignatus`, and `int`, plus policy and ranged integers, are refused (`signed_param_type_arg_not_signed`, `unsigned_param_type_arg_not_unsigned`). Raw-bits constraints use `bits B` (la `bits` too, witnesses `bits[1]`..`bits[64]` including `b8`..`b64`; others are `bits_param_type_arg_not_bits`). Like `fractus`, they are markers only before an identifier. Numeric parameters allow type defaults (`= f32`, `= d64`, `= i32`), not `implet` bounds. Defaults must trail (`generic_default_not_trailing`).
+- Generic lists put type parameters before sizes; a type parameter after a size is `type_param_after_magnitudo`. Float constraints use `fractus F` (en `float F`); this [types] word is a marker only before an identifier, so `<float>` alone is a type parameter named `float`. Decimal constraints use `decimalis D` (en `decimal D`, witnesses `d64` and any concrete `decimal[W, S]` / `decimal[S]`; bare `decimal` and non-decimal types are refused with `decimal_param_type_arg_not_decimal`). Integer constraints use `signatus I` (en `signed I`, witnesses concrete `signatus[W]` for `W ∈ 2..=65535`, including `i8`/`i16`/`i32`/`i64`/`i128`/`i256`/`i512`) and `insignatus U` (en `unsigned U`, witnesses concrete `insignatus[W]` for `W ∈ 1..=65535`, including `u8`/`u16`/`u32`/`u64`/`u128`/`u256`/`u512`); bare `signatus`, `insignatus`, and `int`, plus policy and ranged integers, are refused (`signed_param_type_arg_not_signed`, `unsigned_param_type_arg_not_unsigned`). Raw-bits constraints use `bits B` (la `bits` too, witnesses `bits[1]`..`bits[64]` including `b8`..`b64`; others are `bits_param_type_arg_not_bits`). Like `fractus`, they are markers only before an identifier. Numeric parameters allow type defaults (`= f32`, `= d64`, `= i32`), not `implet` bounds. Defaults must trail (`generic_default_not_trailing`).
 - The `exitus` function modifier takes an identifier or a non-negative integer literal; the entry-point `exitus` (below) takes an expression.
 
 ### Closures
@@ -896,7 +896,7 @@ length one (the type of `'x'`), not a separate character type; it widens
 implicitly `ascii[1] → littera → textus`, so `s[i] ≡ '\n'` keeps
 working across the chain.
 
-A sized numeric type is written as its **bare width marker** (not a user type parameter): `i2`..`i64`, `u1`..`u64` (non-native widths `u1`..`u63` and `i2`..`i63` excluding `{8, 16, 32}` pack contiguously LSB-first into row-padded 32-bit words in `tensor<uK|iK, …>` and sit in the next native register as standalone scalars; `i1` is refused), `d64`, `inf` (the integer family) and `f16`, `bf16`, `f32`, `f64` (the float family). The three policy words wrap a marker and keep their `<W>` argument:
+A sized numeric type uses `signed[W]` or `unsigned[W]` (la `signatus[W]` or `insignatus[W]`), with bare shorthands `i8`/`i16`/`i32`/`i64`/`i128`/`i256`/`i512` and `u8`/`u16`/`u32`/`u64`/`u128`/`u256`/`u512`; non-byte widths pack into row-padded 32-bit tensor words. Other bare markers are `d64`, `inf`, `f16`, `bf16`, `f32`, and `f64`. The three policy words wrap a marker and keep their `<W>` argument:
 
 | Family | Markers | Invalid example |
 | ------ | ------- | --------------- |
@@ -907,8 +907,8 @@ A sized numeric type is written as its **bare width marker** (not a user type pa
 Bare `numerus` / `fractus` remain shorthand for `i64` / `f64`.
 
 **Ruled, implementation pending:** Numeric width types expose compile-time members using
-`Type.MEMBER`. For signed `i2`..`i64` and `numerus` (en `int`), `MIN` is
-`-2^(N-1)` and `MAX` is `2^(N-1)-1`. For unsigned `u1`..`u64`, `MIN` is
+`Type.MEMBER`. For signed integer widths and `numerus` (en `int`), `MIN` is
+`-2^(N-1)` and `MAX` is `2^(N-1)-1`. For unsigned integer widths, `MIN` is
 zero and `MAX` is `2^N-1`. For `f16`, `bf16`, `f32`, `f64` and `fractus`
 (en `float`), `MAX` is the largest finite value, `MIN` the most negative finite
 value, and `NAN` a canonical quiet NaN. These members are constants, not float
@@ -1485,8 +1485,7 @@ Parameterized integers are written `signatus[W]` / `insignatus[W]` (en
 signed and `1..=65535` for unsigned; static size expressions and size generics are
 accepted. Assignments allow symbolic integer widening when the target width is
 provably at least the source width in the same family, or strictly greater when
-an unsigned value flows into a signed slot. `i2`..`i64`, `u1`..`u64`, and the power-of-two wide shorthands
-`i128`/`u128`, `i256`/`u256`, and `i512`/`u512` are canonical aliases for the
+an unsigned value flows into a signed slot. The power-of-two byte/word shorthands `i8`/`u8` through `i512`/`u512` are canonical aliases for the
 corresponding widths. Bare `signed` and `unsigned` default to `i64` and `u64`
 on the host, but are refused in kernel signatures and bodies and as witnesses
 for `<signed I>` and `<unsigned U>`. Symbolic widths are also refused in kernels.

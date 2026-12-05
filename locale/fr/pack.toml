@@ -5138,8 +5138,8 @@ message = "opérandes d'instant incompatibles"
 help = "comparez deux valeurs {instans}"
 
 [diagnostics.E1172]
-message = "la largeur d'entier `{width}` est en dehors des largeurs en bits admises (`u1`..`u64`, `i2`..`i64`)"
-help = "utilisez u1 à u64 pour les entiers non signés, ou i2 à i64 pour les entiers signés (i1 n'est pas pris en charge)"
+message = "le marqueur de largeur entière `{width}` ne est pas pris en charge"
+help = "utilisez un marqueur comme `i8` ou `u64`, ou une largeur paramétrée comme `signé[7]` ou `non_signé[4]`"
 
 [diagnostics.E1173]
 message = "opérande entier requis"

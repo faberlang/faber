@@ -1585,47 +1585,24 @@ fn non_native_int_widths_roundtrip_range_widening_and_packed_words() {
         WidthError, packed_tensor_word_count, parse_out_of_range_int_width,
     };
 
-    // Admitted widths: u1..u63 and i2..i63 (excluding {8, 16, 32} which keep canonical variants).
-    assert_eq!(
-        NumericWidth::from_marker("u1", Primitive::Int),
-        Ok(NumericWidth::UnsignedBits(1))
-    );
-    assert_eq!(
-        NumericWidth::from_marker("u6", Primitive::Int),
-        Ok(NumericWidth::UnsignedBits(6))
-    );
-    assert_eq!(
-        NumericWidth::from_marker("u63", Primitive::Int),
-        Ok(NumericWidth::UnsignedBits(63))
-    );
+    for marker in ["u1", "u6", "u63", "i2", "i24", "i63", "i7", "u4"] {
+        assert_eq!(
+            NumericWidth::from_marker(marker, Primitive::Int),
+            Err(WidthError::UnrecognizedMarker)
+        );
+        assert!(standalone_width_type(marker).is_none());
+    }
     assert_eq!(
         NumericWidth::from_marker("u8", Primitive::Int),
         Ok(NumericWidth::U8)
     );
     assert_eq!(
-        NumericWidth::from_marker("i2", Primitive::Int),
-        Ok(NumericWidth::SignedBits(2))
-    );
-    assert_eq!(
-        NumericWidth::from_marker("i24", Primitive::Int),
-        Ok(NumericWidth::SignedBits(24))
-    );
-    assert_eq!(
-        NumericWidth::from_marker("i63", Primitive::Int),
-        Ok(NumericWidth::SignedBits(63))
-    );
-    assert_eq!(
         NumericWidth::from_marker("i16", Primitive::Int),
         Ok(NumericWidth::I16)
     );
-    assert_eq!(
-        NumericWidth::from_marker("u6", Primitive::Float),
-        Err(WidthError::IntOnFloat)
-    );
-    assert_eq!(
-        NumericWidth::from_marker("i1", Primitive::Int),
-        Err(WidthError::UnrecognizedMarker)
-    );
+    assert_eq!(tensor_sugar_width_marker("tu4"), None);
+    assert_eq!(tensor_sugar_width_marker("ti7"), None);
+    assert_eq!(tensor_sugar_width_marker("tu8"), Some("u8"));
 
     assert_eq!(parse_out_of_range_int_width("i1"), Some((true, 1)));
     assert_eq!(parse_out_of_range_int_width("i0"), Some((true, 0)));
@@ -1646,8 +1623,8 @@ fn non_native_int_widths_roundtrip_range_widening_and_packed_words() {
     assert_eq!(u6.integer_range(), Some((0, 63)));
     assert_eq!(i2.integer_range(), Some((-2, 1)));
     assert_eq!(i4.integer_range(), Some((-8, 7)));
-    assert_eq!(u6.faber_marker(), "u6");
-    assert_eq!(i24_width().faber_marker(), "i24");
+    assert_eq!(u6.faber_marker(), "unsigned[6]");
+    assert_eq!(i24_width().faber_marker(), "signed[24]");
 
     assert!(NumericWidth::is_widening_assignable(u1, u4));
     assert!(NumericWidth::is_widening_assignable(u1, i2));
@@ -1982,13 +1959,15 @@ fn width_constant_endpoints_and_refusals() {
 fn constant_marker_recognizes_only_ruled_widths() {
     use super::NumericWidth as W;
 
-    for bits in 2..=64 {
-        let width = W::constant_marker(&format!("i{bits}")).unwrap();
-        assert_eq!(width, W::signed_int(bits).unwrap());
-    }
     for bits in 1..=64 {
-        let width = W::constant_marker(&format!("u{bits}")).unwrap();
-        assert_eq!(width, W::unsigned_int(bits).unwrap());
+        for prefix in ["i", "u"] {
+            let marker = format!("{prefix}{bits}");
+            assert_eq!(
+                W::constant_marker(&marker).is_some(),
+                matches!(bits, 8 | 16 | 32 | 64),
+                "{marker}"
+            );
+        }
     }
     for (marker, width) in [
         ("f16", W::F16),

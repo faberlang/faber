@@ -445,24 +445,6 @@ fn parse_prefixed_sugar_count(name: &str, prefix: char) -> Option<u64> {
     digits.parse::<u64>().ok()
 }
 
-/// Static marker table for signed integer bit widths `0..=63` (`i0`..`i63`).
-const SIGNED_BIT_MARKERS: [&str; 64] = [
-    "i0", "i1", "i2", "i3", "i4", "i5", "i6", "i7", "i8", "i9", "i10", "i11", "i12", "i13", "i14",
-    "i15", "i16", "i17", "i18", "i19", "i20", "i21", "i22", "i23", "i24", "i25", "i26", "i27",
-    "i28", "i29", "i30", "i31", "i32", "i33", "i34", "i35", "i36", "i37", "i38", "i39", "i40",
-    "i41", "i42", "i43", "i44", "i45", "i46", "i47", "i48", "i49", "i50", "i51", "i52", "i53",
-    "i54", "i55", "i56", "i57", "i58", "i59", "i60", "i61", "i62", "i63",
-];
-
-/// Static marker table for unsigned integer bit widths `0..=63` (`u0`..`u63`).
-const UNSIGNED_BIT_MARKERS: [&str; 64] = [
-    "u0", "u1", "u2", "u3", "u4", "u5", "u6", "u7", "u8", "u9", "u10", "u11", "u12", "u13", "u14",
-    "u15", "u16", "u17", "u18", "u19", "u20", "u21", "u22", "u23", "u24", "u25", "u26", "u27",
-    "u28", "u29", "u30", "u31", "u32", "u33", "u34", "u35", "u36", "u37", "u38", "u39", "u40",
-    "u41", "u42", "u43", "u44", "u45", "u46", "u47", "u48", "u49", "u50", "u51", "u52", "u53",
-    "u54", "u55", "u56", "u57", "u58", "u59", "u60", "u61", "u62", "u63",
-];
-
 /// Parse a canonical `i<N>` or `u<N>` marker (no leading zeros except `0`).
 fn parse_prefixed_int_width(name: &str) -> Option<(bool, u64)> {
     if let Some(count) = parse_prefixed_sugar_count(name, 'i') {
@@ -472,8 +454,8 @@ fn parse_prefixed_int_width(name: &str) -> Option<(bool, u64)> {
 }
 
 /// Return `Some((signed, count))` when `name` is an integer-width-shaped spelling (`i0`, `i1`,
-/// `u0`, `i65`, `u65`, …) outside the admitted bare shorthand set (`i2..=i64`, `u1..=u64`,
-/// plus power-of-two wide shorthands `i128`/`u128`, `i256`/`u256`, `i512`/`u512`).
+/// `u0`, `i65`, `u65`, …) outside the legacy shorthand bounds; parameterized widths
+/// have their own independent limits.
 #[must_use]
 pub fn parse_out_of_range_int_width(name: &str) -> Option<(bool, u64)> {
     let (signed, count) = parse_prefixed_int_width(name)?;
@@ -485,7 +467,7 @@ pub fn parse_out_of_range_int_width(name: &str) -> Option<(bool, u64)> {
     (!valid).then_some((signed, count))
 }
 
-/// Row-padded 32-bit word count for a packed `tensor<uK|iK, dims>` (inner row padded to a
+/// Row-padded 32-bit word count for a packed `tensor<unsigned[K]|signed[K], dims>` (inner row padded to a
 /// whole number of 32-bit words, LSB-first, matching MLX `group_affine`).
 ///
 /// Returns `None` on empty dimensions or arithmetic overflow.
@@ -1135,26 +1117,7 @@ impl NumericWidth {
                 | "u64" | "u128" | "u256" | "u512" | "inf",
                 Primitive::Float,
             ) => Err(WidthError::IntOnFloat),
-            _ => {
-                if let Some((signed, count)) = parse_prefixed_int_width(marker)
-                    && count <= 64
-                    && let Ok(bits) = u16::try_from(count)
-                {
-                    let parsed = if signed {
-                        Self::signed_int(bits)
-                    } else {
-                        Self::unsigned_int(bits)
-                    };
-                    if let Some(width) = parsed {
-                        return match prim {
-                            Primitive::Int => Ok(width),
-                            Primitive::Float => Err(WidthError::IntOnFloat),
-                            _ => Err(WidthError::UnrecognizedMarker),
-                        };
-                    }
-                }
-                Err(WidthError::UnrecognizedMarker)
-            }
+            _ => Err(WidthError::UnrecognizedMarker),
         }
     }
 
@@ -1206,7 +1169,7 @@ impl NumericWidth {
         self == Self::Inf
     }
 
-    /// Canonical bare shorthand marker (`i2..=i64`, `i128`, `i256`, `i512`, `u1..=u64`,
+    /// Canonical bare shorthand marker (`i8`, `i16`, `i32`, `i64`, `i128`, `i256`, `i512`, `u8`, `u16`, `u32`, `u64`,
     /// `u128`, `u256`, `u512`, `f16`, `bf16`, `f32`, `f64`, `d64`, `inf`), or `None` for
     /// parameterized widths without a bare shorthand (e.g. `signed[200]`, `float[4, 3]`).
     #[must_use]
@@ -1216,18 +1179,26 @@ impl NumericWidth {
             Self::I16 => Some("i16"),
             Self::I32 => Some("i32"),
             Self::I64 => Some("i64"),
+            Self::SignedBits(8) => Some("i8"),
+            Self::SignedBits(16) => Some("i16"),
+            Self::SignedBits(32) => Some("i32"),
+            Self::SignedBits(64) => Some("i64"),
             Self::SignedBits(128) => Some("i128"),
             Self::SignedBits(256) => Some("i256"),
             Self::SignedBits(512) => Some("i512"),
-            Self::SignedBits(bits) => SIGNED_BIT_MARKERS.get(usize::from(bits)).copied(),
+            Self::SignedBits(_) => None,
             Self::U8 => Some("u8"),
             Self::U16 => Some("u16"),
             Self::U32 => Some("u32"),
             Self::U64 => Some("u64"),
+            Self::UnsignedBits(8) => Some("u8"),
+            Self::UnsignedBits(16) => Some("u16"),
+            Self::UnsignedBits(32) => Some("u32"),
+            Self::UnsignedBits(64) => Some("u64"),
             Self::UnsignedBits(128) => Some("u128"),
             Self::UnsignedBits(256) => Some("u256"),
             Self::UnsignedBits(512) => Some("u512"),
-            Self::UnsignedBits(bits) => UNSIGNED_BIT_MARKERS.get(usize::from(bits)).copied(),
+            Self::UnsignedBits(_) => None,
             Self::F16 => Some("f16"),
             Self::BF16 => Some("bf16"),
             Self::F32 => Some("f32"),
@@ -1668,12 +1639,12 @@ pub fn lower_standalone_width_type(
 
 /// Lower the compiler-owned wrapping integer family into `types`.
 ///
-/// Requires exactly one bare marker for `i8`..`i64` or `u8`..`u64`. `inf` becomes the
+/// Requires one integer shorthand or concrete parameterized integer width. `inf` becomes the
 /// plain unbounded integer because there is no bound to wrap. A single inferred argument
 /// creates a `MarkerHole` in the `Modulus` family using its source-span start as the
 /// inference variable. Parameter names must belong to `interner`.
 ///
-/// Invalid arity, non-bare syntax, float, decimal, removed, or unknown markers report
+/// Invalid arity, non-width syntax, float, decimal, removed, or unknown markers report
 /// one `WidthLowerIssue` and return an interned `Type::Error`. Binary floats use the
 /// historically named `ModularWordUnsignedRequired` issue; signed integer markers are
 /// valid. No runtime arithmetic or overflow check is performed here.
@@ -1720,6 +1691,14 @@ pub fn lower_modular_word(
         }
         Ok(None) => {}
     }
+    match resolve_param_int_width(&params[0], &mut |_| None) {
+        Ok(Some(width)) => return types.intern(Type::ModularWord(width)),
+        Err(issue) => {
+            report(issue);
+            return types.intern(Type::Error);
+        }
+        Ok(None) => {}
+    }
     let Some(marker) = type_expr_width_marker(&params[0], interner) else {
         report(WidthLowerIssue::ModularWordShape);
         return types.intern(Type::Error);
@@ -1748,12 +1727,12 @@ pub fn lower_modular_word(
 
 /// Lower the compiler-owned saturating integer or policy-float family into `types`.
 ///
-/// Requires one bare signed/unsigned integer or binary-float marker. Integer markers
+/// Requires one concrete signed/unsigned integer width or binary-float marker. Integer widths
 /// produce `SaturatingWord`; binary floats produce a distinct `PolicyFloat` identity.
 /// `inf` becomes the plain unbounded integer. A single inferred argument instead creates
 /// a `Saturatus` marker hole keyed by its source-span start. Symbols must use `interner`.
 ///
-/// Wrong arity, non-bare syntax, decimal, removed, or unknown markers report one issue
+/// Wrong arity, non-width syntax, decimal, removed, or unknown markers report one issue
 /// and return an interned `Type::Error`. This creates policy identity only; store and
 /// arithmetic behavior are enforced by consumers, not executed here.
 ///
@@ -1789,6 +1768,14 @@ pub fn lower_saturating_word(
             report(WidthLowerIssue::SaturatingWordUnsupported);
             return types.intern(Type::Error);
         }
+        Err(issue) => {
+            report(issue);
+            return types.intern(Type::Error);
+        }
+        Ok(None) => {}
+    }
+    match resolve_param_int_width(&params[0], &mut |_| None) {
+        Ok(Some(width)) => return types.intern(Type::SaturatingWord(width)),
         Err(issue) => {
             report(issue);
             return types.intern(Type::Error);
@@ -2049,6 +2036,14 @@ pub fn lower_ranged_word_with_sizes(
         IntPolicy::Wrapping => WidthLowerIssue::ModularWordShape,
         IntPolicy::Saturating => WidthLowerIssue::SaturatingWordShape,
     };
+    let int_width = if let GenericArgExpr::Type(ty) = width_arg {
+        match resolve_param_int_width(ty, size_value) {
+            Ok(width) => width,
+            Err(issue) => return Some(fail(issue, types)),
+        }
+    } else {
+        None
+    };
     if let GenericArgExpr::Type(ty) = width_arg {
         match resolve_param_float_width(ty, size_value) {
             Ok(Some(width)) => {
@@ -2113,6 +2108,7 @@ pub fn lower_ranged_word_with_sizes(
         }
     }
     let marker = match width_arg {
+        GenericArgExpr::Type(_) if int_width.is_some() => Some(""),
         GenericArgExpr::Type(ty) => type_expr_width_marker(ty, interner),
         GenericArgExpr::Name(ident) => Some(interner.resolve(ident.name)),
         _ => None,
@@ -2178,7 +2174,9 @@ pub fn lower_ranged_word_with_sizes(
     if marker == "tf32" {
         return Some(fail(WidthLowerIssue::RangedWidthUnsupported, types));
     }
-    let width = if matches!(marker, "numerus" | "int") {
+    let width = if let Some(width) = int_width {
+        width
+    } else if matches!(marker, "numerus" | "int") {
         // `int` / `numerus` is admitted as a range width for ranged policy types only
         // (mapping to its `i64` carrier); bare `trapping<int>` and standalone sugar stay rejected.
         NumericWidth::I64
@@ -2335,12 +2333,12 @@ fn policy_float_cell(policy: FloatPolicy, marker: &str, types: &mut TypeTable) -
 
 /// Lower an explicit trapping-policy width into `types`.
 ///
-/// One bare integer, decimal, or `inf` marker produces the same sized type ID as that
+/// One concrete integer width, decimal, or `inf` marker produces the same sized type ID as that
 /// marker without a policy word. A binary-float marker produces a distinct trapping
 /// `PolicyFloat` cell. Unlike wrapping/saturating lowering, an inferred argument is not
 /// accepted as a marker hole. Symbols must belong to `interner`.
 ///
-/// Wrong arity, non-bare syntax, removed, or unknown markers report one issue and return
+/// Wrong arity, non-width syntax, removed, or unknown markers report one issue and return
 /// an interned `Type::Error`. This creates types only; it does not emit store checks.
 ///
 /// # Panics
@@ -2365,6 +2363,14 @@ pub fn lower_trapping_word(
         Ok(None) => {}
     }
     match resolve_param_decimal_width(&params[0], &mut |_| None) {
+        Ok(Some(width)) => return types.sized_numeric(Primitive::Int, width),
+        Err(issue) => {
+            report(issue);
+            return types.intern(Type::Error);
+        }
+        Ok(None) => {}
+    }
+    match resolve_param_int_width(&params[0], &mut |_| None) {
         Ok(Some(width)) => return types.sized_numeric(Primitive::Int, width),
         Err(issue) => {
             report(issue);
@@ -2526,6 +2532,22 @@ fn eval_param_float_dim(
         }
         _ => None,
     }
+}
+
+/// Resolve a concrete parameterized integer width in a policy word.
+///
+/// # Errors
+/// Returns an issue if the extent is not static or outside the integer width limits.
+pub fn resolve_param_int_width(
+    ty: &radix_syntax::TypeExpr,
+    size_value: &mut dyn FnMut(&radix_syntax::Ident) -> Option<u64>,
+) -> Result<Option<NumericWidth>, WidthLowerIssue> {
+    let radix_syntax::TypeExprKind::ParamInt { signed, width } = &ty.kind else {
+        return Ok(None);
+    };
+    let bits =
+        eval_param_float_dim(width, size_value).ok_or(WidthLowerIssue::ParamIntExtentNotStatic)?;
+    NumericWidth::parameterized_integer(bits, *signed).map(Some)
 }
 
 /// Resolve a concrete `TypeExprKind::ParamFloat` into its canonical [`NumericWidth`].

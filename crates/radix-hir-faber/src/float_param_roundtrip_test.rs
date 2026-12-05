@@ -47,7 +47,21 @@ impl KeywordPack for FloatParamLocale {
     }
 
     fn type_latin_key(&self, text: &str) -> Option<&str> {
-        (text == self.float_spelling()).then_some("fractus")
+        if text == self.float_spelling() {
+            Some("fractus")
+        } else if text == if self.english { "signed" } else { "signatus" } {
+            Some("signatus")
+        } else if text
+            == if self.english {
+                "unsigned"
+            } else {
+                "insignatus"
+            }
+        {
+            Some("insignatus")
+        } else {
+            None
+        }
     }
 
     fn type_surfaces(&self) -> Vec<(String, String)> {
@@ -93,6 +107,20 @@ impl KeywordSurface for FloatParamLocale {
     fn type_surface(&self, kind: TypeBindingKind) -> &str {
         match kind {
             TypeBindingKind::Primitive(Primitive::Float) => self.float_spelling(),
+            TypeBindingKind::ParamSigned => {
+                if self.english {
+                    "signed"
+                } else {
+                    "signatus"
+                }
+            }
+            TypeBindingKind::ParamUnsigned => {
+                if self.english {
+                    "unsigned"
+                } else {
+                    "insignatus"
+                }
+            }
             _ => "type",
         }
     }
@@ -246,5 +274,49 @@ fn reducta_f32_binder_roundtrip_both_locales() {
             assert_eq!(first, expected);
             assert_eq!(first, extrema_emit(&first, &locale, &locale));
         }
+    }
+}
+
+#[test]
+fn non_byte_integer_types_roundtrip_through_production_emitter() {
+    let en = FloatParamLocale { english: true };
+    let mut parsed = parse_source(
+        "fn narrow(signed[7] x, unsigned[4] y, i8 z) → signed[7] { return x }",
+        &en,
+    );
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let program = parsed.program.take().unwrap();
+    let mut interner = parsed.interner;
+    let analysis = radix_semantic::analyze(&program, &PassConfig::base(), &mut interner);
+    assert!(analysis.success(), "{:?}", analysis.diagnostics);
+    for (locale, signed, unsigned) in [
+        (
+            FloatParamLocale { english: true },
+            "signed[7]",
+            "unsigned[4]",
+        ),
+        (
+            FloatParamLocale { english: false },
+            "signatus[7]",
+            "insignatus[4]",
+        ),
+    ] {
+        let output = FaberCodegen::new(&analysis.types, &interner)
+            .generate(
+                analysis.hir.as_ref().unwrap(),
+                &analysis.presentation,
+                &locale,
+            )
+            .unwrap()
+            .code;
+        assert!(
+            output.contains(signed) && output.contains(unsigned) && output.contains("i8"),
+            "{output}"
+        );
+        let mut reparsed = parse_source(&output, &locale);
+        assert!(reparsed.success(), "{:?}: {output}", reparsed.errors);
+        let program = reparsed.program.take().unwrap();
+        let result = radix_semantic::analyze(&program, &PassConfig::base(), &mut reparsed.interner);
+        assert!(result.success(), "{:?}: {output}", result.diagnostics);
     }
 }
