@@ -2024,3 +2024,57 @@ fn named_actuals_on_ordinary_calls_are_refused_by_the_parser() {
         "{found:?}"
     );
 }
+
+#[test]
+fn method_call_bounded_view_tracks_returned_parameters() {
+    let funcs = "class Selector {\n fn choose(ref list<int, size 4> a, ref list<int, size 4> b, ref list<int, size 4> c) → ref list<int, size 4> { return true ✓ a ✗ b }\n}\n";
+    for root in ["a", "b"] {
+        let prefix = format!(
+            "{funcs}main {{\n let Selector s ← Selector {{}}\n mut list<int, size 4> a ← [1]\n mut list<int, size 4> b ← [2]\n mut list<int, size 4> c ← [3]\n ref list<int, size 4> v ← s.choose(a, b, c)\n"
+        );
+        for (action, id) in [
+            (format!("{root}[0] ← 9"), DiagnosticId::WriteWhileBorrowed),
+            (
+                format!("let _ moved ← own {root}"),
+                DiagnosticId::CannotMoveWhileBorrowed,
+            ),
+        ] {
+            let blocked = error_diagnostics(&format!("{prefix} {action}\n print v[0]\n}}"));
+            assert!(
+                blocked.iter().any(|(_, found)| *found == Some(id)),
+                "{root}: {blocked:?}"
+            );
+        }
+        let released = error_diagnostics(&format!("{prefix} print v[0]\n {root}[0] ← 9\n}}"));
+        assert!(released.is_empty(), "{root}: {released:?}");
+        let unrelated = error_diagnostics(&format!("{prefix} c[0] ← 9\n print v[0]\n}}"));
+        assert!(unrelated.is_empty(), "unrelated: {unrelated:?}");
+    }
+}
+
+#[test]
+fn forwarded_method_bounded_return_preserves_only_actual_sources() {
+    let funcs = "class Selector {\n fn choose(ref list<int, size 4> a, ref list<int, size 4> b, ref list<int, size 4> c) → ref list<int, size 4> { return true ✓ a ✗ b }\n}\nfn forward(ref list<int, size 4> a, ref list<int, size 4> b, ref list<int, size 4> c) → ref list<int, size 4> {\n let Selector s ← Selector {}\n return s.choose(a, b, c)\n}\n";
+    let prefix = format!(
+        "{funcs}main {{\n mut list<int, size 4> a ← [1]\n mut list<int, size 4> b ← [2]\n mut list<int, size 4> c ← [3]\n ref list<int, size 4> v ← forward(a, b, c)\n"
+    );
+    for root in ["a", "b"] {
+        let found = error_diagnostics(&format!("{prefix} {root}[0] ← 9\n print v[0]\n}}"));
+        assert!(
+            found.contains(&("SEM052", Some(DiagnosticId::WriteWhileBorrowed))),
+            "{root}: {found:?}"
+        );
+    }
+    let found = error_diagnostics(&format!("{prefix} c[0] ← 9\n print v[0]\n}}"));
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn method_return_cannot_hide_a_local_origin() {
+    let source = "class Selector {\n fn choose(ref list<int, size 4> a, ref list<int, size 4> b) → ref list<int, size 4> { return true ✓ a ✗ b }\n}\nfn leak(ref list<int, size 4> p) → ref list<int, size 4> {\n let Selector s ← Selector {}\n let list<int, size 4> local ← [2]\n return s.choose(p, local)\n}\nmain {}";
+    let found = error_diagnostics(source);
+    assert!(
+        found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeReturn))),
+        "{found:?}"
+    );
+}

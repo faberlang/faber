@@ -95,7 +95,7 @@ use handroll::{FxHashMap, FxHashSet};
 use radix_diagnostics::DiagnosticId;
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{
-    DefId, HirBlock, HirExpression, HirExpressionKind, HirFunction, HirItem, HirItemKind,
+    DefId, HirBlock, HirExpression, HirExpressionKind, HirFunction, HirId, HirItem, HirItemKind,
     HirModule, HirParam, HirParamMode, HirStatement, HirStatementKind,
 };
 use radix_lexer::{Interner, Span, Symbol};
@@ -303,12 +303,13 @@ struct BorrowChecker<'a> {
 /// Returns `None` for unsupported control flow or unknown return expressions.
 #[must_use]
 pub fn returned_parameter_indexes(func: &HirFunction) -> Option<FxHashSet<usize>> {
-    returned_parameter_indexes_with_calls(func, &FxHashMap::default())
+    returned_parameter_indexes_with_calls(func, &FxHashMap::default(), &FxHashMap::default())
 }
 
 pub(super) fn returned_parameter_indexes_with_calls(
     func: &HirFunction,
     calls: &FxHashMap<DefId, FxHashSet<usize>>,
+    methods: &FxHashMap<HirId, DefId>,
 ) -> Option<FxHashSet<usize>> {
     let body = func.body.as_ref()?;
     let bindings = func
@@ -324,6 +325,7 @@ pub(super) fn returned_parameter_indexes_with_calls(
     let mut collector = ReturnedParameterCollector {
         bindings,
         calls,
+        methods,
         complete: true,
         sources: FxHashSet::default(),
         saw_value_return: false,
@@ -335,6 +337,7 @@ pub(super) fn returned_parameter_indexes_with_calls(
 
 struct ReturnedParameterCollector<'a> {
     calls: &'a FxHashMap<DefId, FxHashSet<usize>>,
+    methods: &'a FxHashMap<HirId, DefId>,
     /// Current parameter-source possibilities for named bindings.
     bindings: FxHashMap<DefId, FxHashSet<usize>>,
     sources: FxHashSet<usize>,
@@ -357,6 +360,17 @@ impl ReturnedParameterCollector<'_> {
                     return None;
                 };
                 let indexes = self.calls.get(&id)?;
+                if args.iter().any(|arg| arg.spread || arg.name.is_some()) {
+                    return None;
+                }
+                let mut result = FxHashSet::default();
+                for &index in indexes {
+                    result.extend(self.expression_sources(&args.get(index)?.expr)?);
+                }
+                return Some(result);
+            }
+            HirExpressionKind::MethodCall(_, _, _, args, _) => {
+                let indexes = self.calls.get(self.methods.get(&expression.id)?)?;
                 if args.iter().any(|arg| arg.spread || arg.name.is_some()) {
                     return None;
                 }

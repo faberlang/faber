@@ -141,6 +141,13 @@ pub(super) struct BoundedCallSources {
     complete: bool,
 }
 
+/// Proven direct-call and statically resolved local-method sources.
+#[derive(Debug, Clone, Default)]
+pub(super) struct BoundedCalls {
+    functions: FxHashMap<DefId, BoundedCallSources>,
+    methods: FxHashMap<HirId, BoundedCallSources>,
+}
+
 /// Owned CFG and inferred local-borrow liveness for one semantic analysis run.
 ///
 /// Keep this with the HIR and arenas used to construct it. It is transient analysis state rather
@@ -153,7 +160,7 @@ pub struct RegionFacts {
     /// One solved row per collected local/source pair; a borrower may appear more than once.
     regions: Vec<BorrowRegion>,
     /// Parameter positions proven to supply bounded ref returns of local functions.
-    pub(super) bounded_call_sources: FxHashMap<DefId, BoundedCallSources>,
+    pub(super) bounded_call_sources: BoundedCalls,
     /// Views whose provenance includes an unclassified temporary source.
     unknown_bounded_views: FxHashSet<DefId>,
     /// Accounting counter: dead-source row count plus two fact lookups per initialized local.
@@ -677,6 +684,41 @@ pub fn analyze_with_interner(
                 .is_some_and(|ty| types.is_ref_view(ty) && types.is_bounded_buffer(ty))
         })
         .collect();
+    // Resolve only concrete local struct methods; contracts, namespace calls and
+    // missing bodies do not establish a return-source proof.
+    let mut method_defs = FxHashMap::default();
+    for item in &hir.items {
+        if let HirItemKind::Struct(strukt) = &item.kind {
+            for method in &strukt.methods {
+                method_defs.insert((item.def_id, method.func.name), method.def_id);
+            }
+        }
+    }
+    struct MethodSites<'a> {
+        types: &'a TypeTable,
+        defs: &'a FxHashMap<(DefId, radix_lexer::Symbol), DefId>,
+        sites: FxHashMap<HirId, DefId>,
+    }
+    impl HirVisitor for MethodSites<'_> {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if let HirExpressionKind::MethodCall(receiver, method, _, _, _) = &expr.kind
+                && let Some(owner) = receiver
+                    .ty
+                    .and_then(|ty| super::method_receiver_mutation::class_def(self.types, ty))
+                && let Some(def) = self.defs.get(&(owner, *method))
+            {
+                self.sites.insert(expr.id, *def);
+            }
+            walk_expr(self, expr);
+        }
+    }
+    let mut sites = MethodSites {
+        types,
+        defs: &method_defs,
+        sites: FxHashMap::default(),
+    };
+    sites.visit_program(hir);
+    let method_sites = sites.sites;
     let mut proven_call_sources: FxHashMap<DefId, FxHashSet<usize>> = FxHashMap::default();
     // Only proven summaries enter the fixed point; recursive or opaque calls stay unknown.
     loop {
@@ -688,6 +730,7 @@ pub fn analyze_with_interner(
             let Some(indexes) = super::borrow::returned_parameter_indexes_with_calls(
                 function,
                 &proven_call_sources,
+                &method_sites,
             ) else {
                 continue;
             };
@@ -741,8 +784,20 @@ pub fn analyze_with_interner(
             },
         );
     }
-    let mut collector =
-        EventCollector::new(&cfg, types, access_facts, interner, bounded_call_sources);
+    let methods = method_sites
+        .iter()
+        .filter_map(|(&site, def)| {
+            bounded_call_sources
+                .get(def)
+                .cloned()
+                .map(|summary| (site, summary))
+        })
+        .collect();
+    let calls = BoundedCalls {
+        functions: bounded_call_sources,
+        methods,
+    };
+    let mut collector = EventCollector::new(&cfg, types, access_facts, interner, calls);
     collector.visit_program(hir);
     if let Some(error) = collector.missing_location {
         // A borrow bound at a site the CFG builder did not cover is a named
@@ -1110,7 +1165,7 @@ struct EventCollector<'a> {
     types: &'a TypeTable,
     access_facts: &'a AccessFactTable,
     interner: &'a Interner,
-    bounded_call_sources: FxHashMap<DefId, BoundedCallSources>,
+    bounded_call_sources: BoundedCalls,
     /// Previously encountered view-valued locals mapped to every recovered storage root.
     tensor_view_roots: FxHashMap<DefId, FxHashSet<DefId>>,
     /// Bounded reference views and their original storage roots.
@@ -1148,7 +1203,7 @@ impl<'a> EventCollector<'a> {
         types: &'a TypeTable,
         access_facts: &'a AccessFactTable,
         interner: &'a Interner,
-        bounded_call_sources: FxHashMap<DefId, BoundedCallSources>,
+        bounded_call_sources: BoundedCalls,
     ) -> Self {
         let mut source_kills: FxHashMap<DefId, Vec<CfgNodeId>> = FxHashMap::default();
         for fact in access_facts.dead_sources() {
@@ -1462,7 +1517,7 @@ struct BoundedViewTransfer {
 /// closure or comptime components.
 struct BoundedViewTransferCollector<'a> {
     types: &'a TypeTable,
-    calls: Option<&'a FxHashMap<DefId, BoundedCallSources>>,
+    calls: Option<&'a BoundedCalls>,
     transfers: Vec<BoundedViewTransfer>,
 }
 
@@ -1571,7 +1626,7 @@ pub(super) fn propagate_loop_bounded_view_roots(
     body: &HirBlock,
     types: &TypeTable,
     bounded_view_roots: &mut FxHashMap<DefId, FxHashSet<DefId>>,
-    calls: Option<&FxHashMap<DefId, BoundedCallSources>>,
+    calls: Option<&BoundedCalls>,
 ) -> Vec<(DefId, DefId, Vec<radix_lexer::Symbol>)> {
     let mut collector = BoundedViewTransferCollector {
         types,
@@ -1897,7 +1952,7 @@ fn strict_place_key(expression: &HirExpression) -> Option<(DefId, Vec<radix_lexe
 /// alternatives are retained only for freezing named sources, never for escape proof.
 fn bounded_places_with_calls(
     expression: &HirExpression,
-    calls: &FxHashMap<DefId, BoundedCallSources>,
+    calls: &BoundedCalls,
     partial: bool,
 ) -> Option<Vec<(DefId, Vec<radix_lexer::Symbol>)>> {
     if let Some(place) = root_place(expression) {
@@ -1916,7 +1971,26 @@ fn bounded_places_with_calls(
                 let HirExpressionKind::Path(id) = callee.kind else {
                     return None;
                 };
-                let summary = calls.get(&id)?;
+                let summary = calls.functions.get(&id)?;
+                if !summary.complete && !partial {
+                    return None;
+                }
+                let mut ordered: Vec<_> = summary.indexes.iter().copied().collect();
+                ordered.sort_unstable();
+                ordered
+                    .into_iter()
+                    .map(|i| args.get(i).map(|arg| &arg.expr))
+                    .collect::<Option<Vec<_>>>()?
+            }
+        }
+        HirExpressionKind::MethodCall(_, _, _, args, _) => {
+            let summary = calls.methods.get(&expression.id)?;
+            if args.iter().any(|arg| arg.spread || arg.name.is_some()) {
+                if !partial {
+                    return None;
+                }
+                args.iter().map(|arg| &arg.expr).collect()
+            } else {
                 if !summary.complete && !partial {
                     return None;
                 }
