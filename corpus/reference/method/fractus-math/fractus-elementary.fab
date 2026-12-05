@@ -74,6 +74,22 @@ main {
     print past.log1p()
     print big.expm1()
 
+    # Each method propagates NaN; positive infinity and negative infinity keep
+    # their respective exponential/logarithmic classifications.
+    let f64 quiet ← NaN
+    let f64 nan_exp2 ← quiet.exp2()
+    let f64 nan_log2 ← quiet.log2()
+    let f64 nan_expm1 ← quiet.expm1()
+    let f64 nan_log1p ← quiet.log1p()
+    assert nan_exp2 ≢ nan_exp2
+    assert nan_log2 ≢ nan_log2
+    assert nan_expm1 ≢ nan_expm1
+    assert nan_log1p ≢ nan_log1p
+    assert 1.0 ÷ (-∞).exp2() ≡ ∞
+    assert (∞).log2() ≡ ∞
+    assert (-∞).expm1() ≡ -1.0
+    assert (∞).log1p() ≡ ∞
+
     # Reciprocal distinguishes the two IEEE zero signs.
     let f64 negzero ← -0.0
     let f64 least ← 5.0e-324

@@ -35,6 +35,8 @@ mod math_word_locale002;
 mod numeric_list_conversion_test;
 mod pipeline_smoke_test;
 mod reduction_swift_nan_test;
+#[cfg(feature = "mir-clif")]
+mod source_math_refusal;
 mod swift_bounded_bits_test;
 mod types_test;
 #[cfg(feature = "mir-clif")]

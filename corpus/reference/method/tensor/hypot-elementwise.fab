@@ -2,7 +2,7 @@
 embed = true
 term = "tensor"
 kind = "method"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "redde_stmt", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "redde_stmt", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt", "adfirma_stmt", "equality", "equality_tail"]
 category = "tensor"
 canonical = false
 summary = "Binary elementary math lifted over two equal-shape tensors: hypot is the per-element hypotenuse without intermediate overflow, atan2 the quadrant-aware angle."
@@ -63,6 +63,18 @@ main {
     print close("hypot", vast.hypot(vast).get([0]), 1.4142135623730951e200)
     print close("hypot", vast.hypot(vast).get([1]), 1.2727922061357859e-199)
 
+    # Distinguish positive zero in every combination, and test subnormal legs.
+    let list<f64> zero_y_data ← [0.0, -0.0, 0.0, -0.0, 5.0e-324]
+    let list<f64> zero_x_data ← [0.0, 0.0, -0.0, -0.0, 5.0e-324]
+    let tensor<f64, [5]> zero_y ← zero_y_data ↦ tensor<f64, [5]>
+    let tensor<f64, [5]> zero_x ← zero_x_data ↦ tensor<f64, [5]>
+    let tensor<f64, [5]> zero_spans ← zero_y.hypot(zero_x)
+    assert 1.0 ÷ zero_spans.get([0]) ≡ ∞
+    assert 1.0 ÷ zero_spans.get([1]) ≡ ∞
+    assert 1.0 ÷ zero_spans.get([2]) ≡ ∞
+    assert 1.0 ÷ zero_spans.get([3]) ≡ ∞
+    assert zero_spans.get([4]) ≻ 0.0
+
     let f64 up ← ∞
     let f64 quiet ← (-1.0).sqrt()
     let list<f64> edges_data ← [up, quiet]
@@ -76,6 +88,14 @@ main {
     print close("atan2", angles.get([0]), 0.6435011087932844)
     print close("atan2", angles.get([1]), 0.9272952180016122)
     print close("atan2", angles.get([2]), 0.3947911196997615)
+    let tensor<f64, [2]> edge_spans ← edges.hypot(unit)
+    assert edge_spans.get([0]) ≡ ∞
+    assert edge_spans.get([1]) ≢ edge_spans.get([1])
+    let list<f64> cross_data ← [quiet, up]
+    let tensor<f64, [2]> cross ← cross_data ↦ tensor<f64, [2]>
+    let tensor<f64, [2]> cross_spans ← edges.hypot(cross)
+    assert cross_spans.get([0]) ≡ ∞
+    assert cross_spans.get([1]) ≡ ∞
     print edges.hypot(unit).flatten()
     let tensor<f64, [2]> edge_angles ← edges.atan2(unit)
     print close("atan2 infinity", edge_angles.get([0]), 1.5707963267948966)

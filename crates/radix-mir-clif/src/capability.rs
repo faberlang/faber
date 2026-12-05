@@ -1092,8 +1092,9 @@ impl<'a> ClifCapability<'a> {
     }
 
     /// Readable intrinsic name for gap shapes (family plus operation).
-    /// Conversions include flavor, store/explicit posture and endpoint kinds. Other names
-    /// use at most 64 characters of the debug head to keep embedded metadata out of diagnostics.
+    /// Conversions include flavor, store/explicit posture and endpoint kinds; tensor math uses
+    /// its canonical operation spelling. Other names use at most 64 characters of the debug head
+    /// to keep embedded metadata out of diagnostics.
     fn intrinsic_name(&self, intrinsic: &MirIntrinsic) -> String {
         match intrinsic {
             MirIntrinsic::Convert(conversion) => format!(
@@ -1107,6 +1108,12 @@ impl<'a> ClifCapability<'a> {
                 self.kind_name(conversion.source_ty),
                 self.kind_name(conversion.target_ty),
             ),
+            MirIntrinsic::Collection(MirCollectionOp::TensorMath(function)) => {
+                format!("tensor {}", function.name())
+            }
+            MirIntrinsic::Collection(MirCollectionOp::TensorMath2(function)) => {
+                format!("tensor {}", function.name())
+            }
             MirIntrinsic::Channel(op) => {
                 // The family label is the operation type's own name without its
                 // Rust wrapper affixes, so it stays the serialized `Sermo`.
