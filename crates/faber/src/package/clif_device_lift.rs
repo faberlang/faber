@@ -1070,7 +1070,7 @@ pub(super) unsafe extern "C" fn tensor_store(
             .into_iter()
             .map(|value| {
                 let exact = match &value {
-                    Value::Magnus(value) => value
+                    Value::BigInt(value) => value
                         .to_i128()
                         .unwrap_or_else(|| trap(arena, "integer tensor store carrier")),
                     _ => value_as_int(arena, &value),

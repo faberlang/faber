@@ -108,37 +108,37 @@ impl ConversioCoverage {
 pub enum ConversioTypeFamily {
     // Scalar lane (HIR).
     /// Integer family, including sized integers recognized by `from_type`.
-    Numerus,
+    Int,
     /// Floating-point family, including sized floats recognized by `from_type`.
-    Fractus,
+    Float,
     /// Boolean scalar family.
-    Bivalens,
+    Bool,
     /// Text scalar family; bounded text variants are not mapped by `from_type`.
-    Textus,
+    Text,
     /// ASCII scalar family; bounded ASCII variants are not mapped by `from_type`.
     Ascii,
     /// Byte-buffer primitive family, distinct from arrays of numeric elements.
-    Octeti,
+    Bytes,
     // Dynamic / data lane (HIR).
     /// Regular-expression value family.
     Regex,
     /// JSON value family, distinct from the dynamic `Valor` carrier.
     Json,
     /// Dynamic value-carrier family.
-    Valor,
+    Value,
     /// Instant family, collapsing both primitive and sized precisions.
-    Instans,
+    Instant,
     /// Modular-word family, collapsing word widths but not other arithmetic-policy types.
-    Modulus,
+    Modular,
     // Collection lane (HIR).
     /// Array family, collapsing ordinary, bounded, and ranged array forms.
-    Lista,
+    Array,
     /// Map family, ignoring key and value types.
-    Tabula,
+    Map,
     /// Set family, ignoring element type.
-    Copia,
+    Set,
     /// Interval family, ignoring element and bound details.
-    Intervallum,
+    Interval,
     // ML aggregate lane (systems).
     /// Tensor family, ignoring element type, rank, and shape.
     Tensor,
@@ -147,39 +147,39 @@ pub enum ConversioTypeFamily {
     /// Matrix family, ignoring element type and dimensions.
     Matrix,
     /// Sparse tensor family, ignoring element type and shape.
-    Sparsa,
+    Sparse,
     // Stream / async lane (cross).
     /// Cursor family, combining synchronous and asynchronous cursors.
     Cursor,
     /// Promise family, combining ordinary and failable promises.
-    Promissum,
+    Promise,
 }
 
 impl ConversioTypeFamily {
     /// Every tracked family in stable row/column order; not a list of all semantic types.
     /// Matrix consumers should iterate this slice rather than infer a numeric enum range.
     pub const ALL: &[Self] = &[
-        Self::Numerus,
-        Self::Fractus,
-        Self::Bivalens,
-        Self::Textus,
+        Self::Int,
+        Self::Float,
+        Self::Bool,
+        Self::Text,
         Self::Ascii,
-        Self::Octeti,
+        Self::Bytes,
         Self::Regex,
         Self::Json,
-        Self::Valor,
-        Self::Instans,
-        Self::Modulus,
-        Self::Lista,
-        Self::Tabula,
-        Self::Copia,
-        Self::Intervallum,
+        Self::Value,
+        Self::Instant,
+        Self::Modular,
+        Self::Array,
+        Self::Map,
+        Self::Set,
+        Self::Interval,
         Self::Tensor,
         Self::Vector,
         Self::Matrix,
-        Self::Sparsa,
+        Self::Sparse,
         Self::Cursor,
-        Self::Promissum,
+        Self::Promise,
     ];
 
     /// Return an exhaustive spelling anchor for the family domain.
@@ -190,27 +190,27 @@ impl ConversioTypeFamily {
     #[must_use]
     pub fn universe_spelling(self) -> &'static str {
         match self {
-            Self::Numerus => "numerus",
-            Self::Fractus => "fractus",
-            Self::Bivalens => "bivalens",
-            Self::Textus => "textus",
+            Self::Int => "numerus",
+            Self::Float => "fractus",
+            Self::Bool => "bivalens",
+            Self::Text => "textus",
             Self::Ascii => "ascii",
-            Self::Octeti => "octeti",
+            Self::Bytes => "octeti",
             Self::Regex => "regex",
             Self::Json => "json",
-            Self::Valor => "valor",
-            Self::Instans => "instans",
-            Self::Modulus => "modulus",
-            Self::Lista => "lista",
-            Self::Tabula => "tabula",
-            Self::Copia => "copia",
-            Self::Intervallum => "intervallum",
+            Self::Value => "valor",
+            Self::Instant => "instans",
+            Self::Modular => "modulus",
+            Self::Array => "lista",
+            Self::Map => "tabula",
+            Self::Set => "copia",
+            Self::Interval => "intervallum",
             Self::Tensor => "tensor",
             Self::Vector => "vector",
             Self::Matrix => "matrix",
-            Self::Sparsa => "sparsa",
+            Self::Sparse => "sparsa",
             Self::Cursor => "cursor",
-            Self::Promissum => "promissum",
+            Self::Promise => "promissum",
         }
     }
 
@@ -218,27 +218,27 @@ impl ConversioTypeFamily {
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
-            Self::Numerus => "numerus",
-            Self::Fractus => "fractus",
-            Self::Bivalens => "bivalens",
-            Self::Textus => "textus",
+            Self::Int => "numerus",
+            Self::Float => "fractus",
+            Self::Bool => "bivalens",
+            Self::Text => "textus",
             Self::Ascii => "ascii",
-            Self::Octeti => "octeti",
+            Self::Bytes => "octeti",
             Self::Regex => "regex",
             Self::Json => "json",
-            Self::Valor => "valor",
-            Self::Instans => "instans",
-            Self::Modulus => "modulus",
-            Self::Lista => "lista",
-            Self::Tabula => "tabula",
-            Self::Copia => "copia",
-            Self::Intervallum => "intervallum",
+            Self::Value => "valor",
+            Self::Instant => "instans",
+            Self::Modular => "modulus",
+            Self::Array => "lista",
+            Self::Map => "tabula",
+            Self::Set => "copia",
+            Self::Interval => "intervallum",
             Self::Tensor => "tensor",
             Self::Vector => "vector",
             Self::Matrix => "matrix",
-            Self::Sparsa => "sparsa",
+            Self::Sparse => "sparsa",
             Self::Cursor => "cursor",
-            Self::Promissum => "promissum",
+            Self::Promise => "promissum",
         }
     }
 
@@ -255,27 +255,27 @@ impl ConversioTypeFamily {
     pub fn from_type(ty: &crate::semantic::Type) -> Option<Self> {
         use crate::semantic::{Primitive, Type};
         match ty {
-            Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _) => Some(Self::Numerus),
-            Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => Some(Self::Fractus),
-            Type::Primitive(Primitive::Bool) => Some(Self::Bivalens),
-            Type::Primitive(Primitive::String) => Some(Self::Textus),
+            Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _) => Some(Self::Int),
+            Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => Some(Self::Float),
+            Type::Primitive(Primitive::Bool) => Some(Self::Bool),
+            Type::Primitive(Primitive::String) => Some(Self::Text),
             Type::Primitive(Primitive::Ascii) => Some(Self::Ascii),
-            Type::Primitive(Primitive::Bytes) => Some(Self::Octeti),
+            Type::Primitive(Primitive::Bytes) => Some(Self::Bytes),
             Type::Primitive(Primitive::Regex) => Some(Self::Regex),
             Type::Primitive(Primitive::Json) => Some(Self::Json),
-            Type::Primitive(Primitive::Value) => Some(Self::Valor),
-            Type::Primitive(Primitive::Instant) | Type::SizedInstant(_) => Some(Self::Instans),
-            Type::ModularWord(_) => Some(Self::Modulus),
-            Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. } => Some(Self::Lista),
-            Type::Map(_, _) => Some(Self::Tabula),
-            Type::Set(_) => Some(Self::Copia),
-            Type::Range(..) => Some(Self::Intervallum),
+            Type::Primitive(Primitive::Value) => Some(Self::Value),
+            Type::Primitive(Primitive::Instant) | Type::SizedInstant(_) => Some(Self::Instant),
+            Type::ModularWord(_) => Some(Self::Modular),
+            Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. } => Some(Self::Array),
+            Type::Map(_, _) => Some(Self::Map),
+            Type::Set(_) => Some(Self::Set),
+            Type::Range(..) => Some(Self::Interval),
             Type::Tensor(_, _) => Some(Self::Tensor),
             Type::Vector(_, _) => Some(Self::Vector),
             Type::Matrix(_, _) => Some(Self::Matrix),
-            Type::Sparse(_, _) => Some(Self::Sparsa),
+            Type::Sparse(_, _) => Some(Self::Sparse),
             Type::Cursor(_) | Type::AsyncCursor(_, _) => Some(Self::Cursor),
-            Type::Promise(_) | Type::PromiseFailable(_, _) => Some(Self::Promissum),
+            Type::Promise(_) | Type::PromiseFailable(_, _) => Some(Self::Promise),
             _ => None,
         }
     }
@@ -381,7 +381,7 @@ pub fn classify_conversio_coverage(
             // Keep the byte/tensor prediction asymmetric: TypeScript models
             // decoding but excludes encoding before the shared dedicated set.
             if ts_modular_word_excluded(src, tgt)
-                || (src == ConversioTypeFamily::Tensor && tgt == ConversioTypeFamily::Octeti)
+                || (src == ConversioTypeFamily::Tensor && tgt == ConversioTypeFamily::Bytes)
             {
                 ConversioCoverage::NotEmitted
             } else if ts_has_dedicated_conversio_arm(src, tgt) {
@@ -441,8 +441,8 @@ pub fn classify_conversio_coverage(
 fn octeti_tensor_declined(src: ConversioTypeFamily, tgt: ConversioTypeFamily) -> bool {
     matches!(
         (src, tgt),
-        (ConversioTypeFamily::Octeti, ConversioTypeFamily::Tensor)
-            | (ConversioTypeFamily::Tensor, ConversioTypeFamily::Octeti)
+        (ConversioTypeFamily::Bytes, ConversioTypeFamily::Tensor)
+            | (ConversioTypeFamily::Tensor, ConversioTypeFamily::Bytes)
     )
 }
 
@@ -458,37 +458,37 @@ fn sexp_lowers_conversio(src: ConversioTypeFamily, tgt: ConversioTypeFamily) -> 
     }
     // Map/list projection is a dedicated prediction independent of its key/value
     // selector, which the family pair cannot encode.
-    if src == ConversioTypeFamily::Tabula && tgt == ConversioTypeFamily::Lista {
+    if src == ConversioTypeFamily::Map && tgt == ConversioTypeFamily::Array {
         return true;
     }
     // Flat tensor/list projection is distinct from construction of a tensor target.
-    if src == ConversioTypeFamily::Tensor && tgt == ConversioTypeFamily::Lista {
+    if src == ConversioTypeFamily::Tensor && tgt == ConversioTypeFamily::Array {
         return true;
     }
     let boxable = |family: ConversioTypeFamily| {
         matches!(
             family,
-            ConversioTypeFamily::Numerus
-                | ConversioTypeFamily::Fractus
-                | ConversioTypeFamily::Bivalens
-                | ConversioTypeFamily::Textus
+            ConversioTypeFamily::Int
+                | ConversioTypeFamily::Float
+                | ConversioTypeFamily::Bool
+                | ConversioTypeFamily::Text
         )
     };
     // Scalar and selected composite boxing are explicit predictions; nominal
     // values are outside the family universe and cannot be attributed here.
     let composite_source = matches!(
         src,
-        ConversioTypeFamily::Lista | ConversioTypeFamily::Tabula | ConversioTypeFamily::Tensor
+        ConversioTypeFamily::Array | ConversioTypeFamily::Map | ConversioTypeFamily::Tensor
     );
-    if tgt == ConversioTypeFamily::Valor && (boxable(src) || src == ConversioTypeFamily::Modulus || composite_source) {
+    if tgt == ConversioTypeFamily::Value && (boxable(src) || src == ConversioTypeFamily::Modular || composite_source) {
         return true;
     }
     // Dynamic extraction and identity precede the broader tensor-target set.
-    if src == ConversioTypeFamily::Valor
+    if src == ConversioTypeFamily::Value
         && (boxable(tgt)
             || matches!(
                 tgt,
-                ConversioTypeFamily::Valor | ConversioTypeFamily::Lista | ConversioTypeFamily::Tabula
+                ConversioTypeFamily::Value | ConversioTypeFamily::Array | ConversioTypeFamily::Map
             ))
     {
         return true;
@@ -496,40 +496,40 @@ fn sexp_lowers_conversio(src: ConversioTypeFamily, tgt: ConversioTypeFamily) -> 
     if tgt == ConversioTypeFamily::Tensor {
         return matches!(
             src,
-            ConversioTypeFamily::Bivalens
-                | ConversioTypeFamily::Textus
+            ConversioTypeFamily::Bool
+                | ConversioTypeFamily::Text
                 | ConversioTypeFamily::Ascii
-                | ConversioTypeFamily::Octeti
+                | ConversioTypeFamily::Bytes
                 | ConversioTypeFamily::Json
-                | ConversioTypeFamily::Valor
-                | ConversioTypeFamily::Modulus
-                | ConversioTypeFamily::Lista
+                | ConversioTypeFamily::Value
+                | ConversioTypeFamily::Modular
+                | ConversioTypeFamily::Array
                 | ConversioTypeFamily::Tensor
                 | ConversioTypeFamily::Vector
                 | ConversioTypeFamily::Matrix
-                | ConversioTypeFamily::Sparsa
+                | ConversioTypeFamily::Sparse
         );
     }
-    if tgt == ConversioTypeFamily::Textus {
+    if tgt == ConversioTypeFamily::Text {
         return matches!(
             src,
-            ConversioTypeFamily::Numerus
-                | ConversioTypeFamily::Fractus
-                | ConversioTypeFamily::Bivalens
-                | ConversioTypeFamily::Textus
+            ConversioTypeFamily::Int
+                | ConversioTypeFamily::Float
+                | ConversioTypeFamily::Bool
+                | ConversioTypeFamily::Text
                 | ConversioTypeFamily::Ascii
-                | ConversioTypeFamily::Octeti
+                | ConversioTypeFamily::Bytes
                 | ConversioTypeFamily::Regex
         );
     }
     // Word sources join the integer coercion set, but word-target legality has
     // already been filtered by the target-independent rejection model.
     let is_integer =
-        |family: ConversioTypeFamily| matches!(family, ConversioTypeFamily::Numerus | ConversioTypeFamily::Modulus);
-    if is_integer(src) && (is_integer(tgt) || tgt == ConversioTypeFamily::Fractus) {
+        |family: ConversioTypeFamily| matches!(family, ConversioTypeFamily::Int | ConversioTypeFamily::Modular);
+    if is_integer(src) && (is_integer(tgt) || tgt == ConversioTypeFamily::Float) {
         return true;
     }
-    if src == ConversioTypeFamily::Fractus && tgt == ConversioTypeFamily::Fractus {
+    if src == ConversioTypeFamily::Float && tgt == ConversioTypeFamily::Float {
         return true;
     }
     src == ConversioTypeFamily::Vector && tgt == ConversioTypeFamily::Vector
@@ -547,47 +547,45 @@ fn sexp_lowers_conversio(src: ConversioTypeFamily, tgt: ConversioTypeFamily) -> 
 fn is_numeric_family(family: ConversioTypeFamily) -> bool {
     matches!(
         family,
-        ConversioTypeFamily::Numerus | ConversioTypeFamily::Fractus | ConversioTypeFamily::Bivalens
+        ConversioTypeFamily::Int | ConversioTypeFamily::Float | ConversioTypeFamily::Bool
     )
 }
 
 /// Integer and float families excluded from scalar/tensor conversion in this model.
 fn is_scalar_extract_family(family: ConversioTypeFamily) -> bool {
-    matches!(family, ConversioTypeFamily::Numerus | ConversioTypeFamily::Fractus)
+    matches!(family, ConversioTypeFamily::Int | ConversioTypeFamily::Float)
 }
 
 /// Apply the target-independent family rejection model, not the actual typechecker.
 /// Identity is not universally admitted: special-family restrictions run first.
 fn semantic_conversio_rejected(src: ConversioTypeFamily, tgt: ConversioTypeFamily) -> bool {
     // Ambiguous byte-reinterpretation pairs (`{numerus,fractus,bivalens} ↔ octeti`).
-    if is_numeric_family(src) && tgt == ConversioTypeFamily::Octeti {
+    if is_numeric_family(src) && tgt == ConversioTypeFamily::Bytes {
         return true;
     }
-    if src == ConversioTypeFamily::Octeti && is_numeric_family(tgt) {
+    if src == ConversioTypeFamily::Bytes && is_numeric_family(tgt) {
         return true;
     }
 
     // Word targets admit only integer-like sources in this model; allowing text
     // or float here would bypass the word-specific conversion restriction.
-    if tgt == ConversioTypeFamily::Modulus
-        && !matches!(src, ConversioTypeFamily::Numerus | ConversioTypeFamily::Modulus)
-    {
+    if tgt == ConversioTypeFamily::Modular && !matches!(src, ConversioTypeFamily::Int | ConversioTypeFamily::Modular) {
         return true;
     }
 
     // Async boundary: `promissum` converts only to `promissum`.
-    if (src == ConversioTypeFamily::Promissum) != (tgt == ConversioTypeFamily::Promissum) {
+    if (src == ConversioTypeFamily::Promise) != (tgt == ConversioTypeFamily::Promise) {
         return true;
     }
 
     // Dense/sparse representation: `sparsa` converts only to/from `tensor`/`sparsa`.
-    if matches!(src, ConversioTypeFamily::Sparsa)
-        && !matches!(tgt, ConversioTypeFamily::Tensor | ConversioTypeFamily::Sparsa)
+    if matches!(src, ConversioTypeFamily::Sparse)
+        && !matches!(tgt, ConversioTypeFamily::Tensor | ConversioTypeFamily::Sparse)
     {
         return true;
     }
-    if matches!(tgt, ConversioTypeFamily::Sparsa)
-        && !matches!(src, ConversioTypeFamily::Tensor | ConversioTypeFamily::Sparsa)
+    if matches!(tgt, ConversioTypeFamily::Sparse)
+        && !matches!(src, ConversioTypeFamily::Tensor | ConversioTypeFamily::Sparse)
     {
         return true;
     }
@@ -601,15 +599,15 @@ fn semantic_conversio_rejected(src: ConversioTypeFamily, tgt: ConversioTypeFamil
     }
 
     // `valor` extraction holdouts (promissum handled above).
-    if src == ConversioTypeFamily::Valor && matches!(tgt, ConversioTypeFamily::Regex | ConversioTypeFamily::Cursor) {
+    if src == ConversioTypeFamily::Value && matches!(tgt, ConversioTypeFamily::Regex | ConversioTypeFamily::Cursor) {
         return true;
     }
-    if tgt == ConversioTypeFamily::Valor && src == ConversioTypeFamily::Cursor {
+    if tgt == ConversioTypeFamily::Value && src == ConversioTypeFamily::Cursor {
         return true;
     }
 
     // `↦ regex` requires a text-shaped source.
-    if tgt == ConversioTypeFamily::Regex && !matches!(src, ConversioTypeFamily::Textus | ConversioTypeFamily::Ascii) {
+    if tgt == ConversioTypeFamily::Regex && !matches!(src, ConversioTypeFamily::Text | ConversioTypeFamily::Ascii) {
         return true;
     }
 
@@ -627,12 +625,12 @@ fn semantic_conversio_rejected(src: ConversioTypeFamily, tgt: ConversioTypeFamil
 fn is_semantic_collection_family(family: ConversioTypeFamily) -> bool {
     matches!(
         family,
-        ConversioTypeFamily::Lista
-            | ConversioTypeFamily::Copia
-            | ConversioTypeFamily::Tabula
+        ConversioTypeFamily::Array
+            | ConversioTypeFamily::Set
+            | ConversioTypeFamily::Map
             | ConversioTypeFamily::Tensor
             | ConversioTypeFamily::Cursor
-            | ConversioTypeFamily::Promissum
+            | ConversioTypeFamily::Promise
     )
 }
 
@@ -651,14 +649,14 @@ fn collection_conversio_rejected(src: ConversioTypeFamily, tgt: ConversioTypeFam
     let allowed = matches!(
         (src, tgt),
         (
-            ConversioTypeFamily::Lista,
-            ConversioTypeFamily::Copia | ConversioTypeFamily::Tensor | ConversioTypeFamily::Cursor
+            ConversioTypeFamily::Array,
+            ConversioTypeFamily::Set | ConversioTypeFamily::Tensor | ConversioTypeFamily::Cursor
         ) | (
-            ConversioTypeFamily::Copia
+            ConversioTypeFamily::Set
                 | ConversioTypeFamily::Tensor
                 | ConversioTypeFamily::Cursor
-                | ConversioTypeFamily::Tabula,
-            ConversioTypeFamily::Lista
+                | ConversioTypeFamily::Map,
+            ConversioTypeFamily::Array
         )
     );
     !allowed
@@ -686,17 +684,17 @@ fn rust_has_dedicated_conversio_arm(src: ConversioTypeFamily, tgt: ConversioType
 /// Shared scalar/text/byte/truthiness prediction reused by other HIR columns.
 /// Callers must apply semantic and target-specific exclusions independently.
 fn rust_dedicated_scalar_arm(src: ConversioTypeFamily, tgt: ConversioTypeFamily) -> bool {
-    use ConversioTypeFamily::{Ascii, Bivalens, Fractus, Instans, Numerus, Octeti, Regex, Textus};
+    use ConversioTypeFamily::{Ascii, Bool, Bytes, Float, Instant, Int, Regex, Text};
     matches!(
         (src, tgt),
         // Text parsing and truthiness.
-        (Textus | Fractus | Bivalens, Numerus)
-            | (Textus | Numerus | Bivalens, Fractus)
-            | (Textus | Numerus | Fractus | Ascii, Bivalens)
-            | (Numerus | Fractus | Ascii | Octeti | Instans, Textus)
+        (Text | Float | Bool, Int)
+            | (Text | Int | Bool, Float)
+            | (Text | Int | Float | Ascii, Bool)
+            | (Int | Float | Ascii | Bytes | Instant, Text)
             // Integer-to-ASCII belongs to digit formatting, not byte reinterpretation.
-            | (Textus | Numerus | Octeti, Ascii)
-            | (Textus | Ascii, Regex | Octeti)
+            | (Text | Int | Bytes, Ascii)
+            | (Text | Ascii, Regex | Bytes)
     )
 }
 
@@ -704,18 +702,18 @@ fn rust_dedicated_scalar_arm(src: ConversioTypeFamily, tgt: ConversioTypeFamily)
 /// Shape, width, conversion modifiers, and runtime validation are not represented.
 fn rust_dedicated_composite_arm(src: ConversioTypeFamily, tgt: ConversioTypeFamily) -> bool {
     use ConversioTypeFamily::{
-        Ascii, Bivalens, Copia, Cursor, Fractus, Instans, Intervallum, Json, Lista, Matrix, Numerus, Octeti, Sparsa,
-        Tabula, Tensor, Textus, Valor, Vector,
+        Array, Ascii, Bool, Bytes, Cursor, Float, Instant, Int, Interval, Json, Map, Matrix, Set, Sparse, Tensor, Text,
+        Value, Vector,
     };
 
     // Tensor / sparsa element bridges.
-    if matches!((src, tgt), (Tensor | Sparsa, Tensor) | (Tensor, Sparsa)) {
+    if matches!((src, tgt), (Tensor | Sparse, Tensor) | (Tensor, Sparse)) {
         return true;
     }
 
     // `octeti ↦ tensor<E, [shape]> via le|be`: chunked `from_*_bytes` decode;
     // `tensor<E, [shape]> ↦ octeti via le|be`: `to_*_bytes` flatten.
-    if matches!((src, tgt), (Octeti, Tensor) | (Tensor, Octeti)) {
+    if matches!((src, tgt), (Bytes, Tensor) | (Tensor, Bytes)) {
         return true;
     }
 
@@ -723,47 +721,42 @@ fn rust_dedicated_composite_arm(src: ConversioTypeFamily, tgt: ConversioTypeFami
     // dimensions are deliberately not part of the family prediction.
     if matches!(
         (src, tgt),
-        (Lista, Copia | Tensor | Cursor | Vector | Matrix) | (Copia | Tensor | Cursor | Tabula, Lista)
+        (Array, Set | Tensor | Cursor | Vector | Matrix) | (Set | Tensor | Cursor | Map, Array)
     ) {
         return true;
     }
 
     // Instant precision and parsing/epoch-source bridges share a family verdict;
     // the concrete precision and epoch interpretation are outside this model.
-    if matches!((src, tgt), (Instans | Valor | Textus | Numerus, Instans)) {
+    if matches!((src, tgt), (Instant | Value | Text | Int, Instant)) {
         return true;
     }
 
     // JSON genus / wire arms.
-    if matches!((src, tgt), (Json, Valor | Textus | Json) | (Valor | Textus, Json)) {
+    if matches!((src, tgt), (Json, Value | Text | Json) | (Value | Text, Json)) {
         return true;
     }
 
     // Scalar `valor ↦ T` extraction (nihil is not a matrix family).
-    if src == Valor && matches!(tgt, Bivalens | Numerus | Fractus | Textus | Ascii | Octeti) {
+    if src == Value && matches!(tgt, Bool | Int | Float | Text | Ascii | Bytes) {
         return true;
     }
 
     // Aggregate `valor ↦ lista|tabula` extraction.
-    if src == Valor && matches!(tgt, Lista | Tabula) {
+    if src == Value && matches!(tgt, Array | Map) {
         return true;
     }
 
     // Dynamic boxing is explicit only for the modeled source families.
-    if tgt == Valor
-        && matches!(
-            src,
-            Numerus | Fractus | Bivalens | Textus | Ascii | Instans | Octeti | Tensor | Lista | Tabula
-        )
-    {
+    if tgt == Value && matches!(src, Int | Float | Bool | Text | Ascii | Instant | Bytes | Tensor | Array | Map) {
         return true;
     }
 
     // `intervallum` clamp and materialization.
-    if matches!(tgt, Intervallum) && matches!(src, Numerus | Fractus | Intervallum) {
+    if matches!(tgt, Interval) && matches!(src, Int | Float | Interval) {
         return true;
     }
-    if src == Intervallum && matches!(tgt, Lista | Tensor | Intervallum) {
+    if src == Interval && matches!(tgt, Array | Tensor | Interval) {
         return true;
     }
 
@@ -780,7 +773,7 @@ fn rust_dedicated_composite_arm(src: ConversioTypeFamily, tgt: ConversioTypeFami
 
 /// TypeScript-only modular-word exclusion applied before dedicated-arm prediction.
 fn ts_modular_word_excluded(src: ConversioTypeFamily, tgt: ConversioTypeFamily) -> bool {
-    src == ConversioTypeFamily::Modulus || tgt == ConversioTypeFamily::Modulus
+    src == ConversioTypeFamily::Modular || tgt == ConversioTypeFamily::Modular
 }
 
 /// Reuse the Rust dedicated set for TypeScript, but remove every JSON edge.
@@ -793,7 +786,7 @@ fn ts_has_dedicated_conversio_arm(src: ConversioTypeFamily, tgt: ConversioTypeFa
 
 /// Add Go instant/dynamic-value/word/regex predictions to the shared scalar set.
 fn go_has_dedicated_conversio_arm(src: ConversioTypeFamily, tgt: ConversioTypeFamily) -> bool {
-    use ConversioTypeFamily::{Ascii, Bivalens, Fractus, Instans, Modulus, Numerus, Octeti, Regex, Textus, Valor};
+    use ConversioTypeFamily::{Ascii, Bool, Bytes, Float, Instant, Int, Modular, Regex, Text, Value};
     // The scalar set is shared, while instant/dynamic/word bridges below are
     // Go-specific. Tensor/sparse pairs without an explicit rule receive Fallback;
     // vector/matrix/interval pairs were already excluded by the caller.
@@ -802,7 +795,7 @@ fn go_has_dedicated_conversio_arm(src: ConversioTypeFamily, tgt: ConversioTypeFa
     }
     if matches!(
         (src, tgt),
-        (Instans | Valor | Textus | Numerus, Instans) | (Numerus | Fractus | Bivalens | Textus | Ascii, Valor)
+        (Instant | Value | Text | Int, Instant) | (Int | Float | Bool | Text | Ascii, Value)
     ) {
         return true;
     }
@@ -811,21 +804,18 @@ fn go_has_dedicated_conversio_arm(src: ConversioTypeFamily, tgt: ConversioTypeFa
     // Collection and ML targets take the type-assertion fallback.
     if matches!(
         (src, tgt),
-        (
-            Modulus,
-            Numerus | Fractus | Bivalens | Textus | Ascii | Octeti | Valor | Instans | Modulus
-        ) | (Numerus, Modulus)
+        (Modular, Int | Float | Bool | Text | Ascii | Bytes | Value | Instant | Modular) | (Int, Modular)
     ) {
         return true;
     }
     // The arm model includes dynamic-value-to-regex, but the semantic rejection
     // filter currently rules that pair out before this helper can be consulted.
-    if tgt == Regex && matches!(src, Textus | Ascii | Valor) {
+    if tgt == Regex && matches!(src, Text | Ascii | Value) {
         return true;
     }
     // `valor ↦ T` scalar/byte extraction only; collection and ML targets fall
     // to the type-assertion fallback.
-    matches!((src, tgt), (Valor, Numerus | Fractus | Bivalens | Textus | Ascii | Octeti))
+    matches!((src, tgt), (Value, Int | Float | Bool | Text | Ascii | Bytes))
 }
 
 /// Value-family exclusions for the Go prediction, not an emitter query.
@@ -836,7 +826,7 @@ fn go_has_dedicated_conversio_arm(src: ConversioTypeFamily, tgt: ConversioTypeFa
 fn go_family_unrepresentable(family: ConversioTypeFamily) -> bool {
     matches!(
         family,
-        ConversioTypeFamily::Vector | ConversioTypeFamily::Matrix | ConversioTypeFamily::Intervallum
+        ConversioTypeFamily::Vector | ConversioTypeFamily::Matrix | ConversioTypeFamily::Interval
     )
 }
 
@@ -855,13 +845,11 @@ fn go_family_unrepresentable(family: ConversioTypeFamily) -> bool {
 fn wasm_text_lowers_conversio(src: ConversioTypeFamily, tgt: ConversioTypeFamily) -> bool {
     matches!(
         (src, tgt),
-        (
-            ConversioTypeFamily::Textus,
-            ConversioTypeFamily::Numerus | ConversioTypeFamily::Fractus
-        ) | (
-            ConversioTypeFamily::Numerus | ConversioTypeFamily::Fractus | ConversioTypeFamily::Bivalens,
-            ConversioTypeFamily::Textus
-        )
+        (ConversioTypeFamily::Text, ConversioTypeFamily::Int | ConversioTypeFamily::Float)
+            | (
+                ConversioTypeFamily::Int | ConversioTypeFamily::Float | ConversioTypeFamily::Bool,
+                ConversioTypeFamily::Text
+            )
     )
 }
 

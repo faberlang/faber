@@ -1685,7 +1685,7 @@ fn f086_bytes_append_non_place_returns_modified() {
         .last_mut()
         .unwrap()
         .values
-        .insert(MirValueId(0), crate::Value::Octeti(vec![]));
+        .insert(MirValueId(0), crate::Value::Bytes(vec![]));
     // Byte to append: 42.
     runner
         .frames
@@ -1710,7 +1710,7 @@ fn f086_bytes_append_non_place_returns_modified() {
     );
     assert_eq!(
         result.unwrap(),
-        crate::Value::Octeti(vec![42]),
+        crate::Value::Bytes(vec![42]),
         "F-086: octeti append must return modified octeti"
     );
 }

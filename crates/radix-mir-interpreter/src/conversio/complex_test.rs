@@ -50,7 +50,7 @@ fn complex_list_decode_index_mutate_encode() {
         let mut host = crate::host::BufferHost::default();
         let mut runner = Runner::new(&program, &context, &types, &interner, &mut host);
         runner.push_frame(MirFunctionId(0), MirBlockId(0));
-        let malformed = Value::Octeti(vec![0]);
+        let malformed = Value::Bytes(vec![0]);
         let error = runner
             .convert_complex(&malformed, bytes, list, &[le], None, Span::default())
             .unwrap()
@@ -59,7 +59,7 @@ fn complex_list_decode_index_mutate_encode() {
         assert_eq!(error.issue, "runner_bits_list_length_mismatch");
         let error = runner
             .convert_complex(
-                &Value::Octeti(little.clone()),
+                &Value::Bytes(little.clone()),
                 bytes,
                 list,
                 &[],
@@ -84,7 +84,7 @@ fn complex_list_decode_index_mutate_encode() {
         }
         let nan = runner
             .convert_complex(
-                &Value::Octeti(nan_image),
+                &Value::Bytes(nan_image),
                 bytes,
                 list,
                 &[le],
@@ -105,7 +105,7 @@ fn complex_list_decode_index_mutate_encode() {
             nan_big
         );
         for (image, hint, other, expected) in [(&little, le, be, &big), (&big, be, le, &little)] {
-            let input = Value::Octeti(image.clone());
+            let input = Value::Bytes(image.clone());
             let decoded = runner
                 .convert_complex(&input, bytes, list, &[hint], None, Span::default())
                 .unwrap()

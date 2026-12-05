@@ -573,13 +573,13 @@ impl Emitter<'_> {
             .ty
             .map(|ty| classify(self.type_view(), ty))
             .transpose()?;
-        if value.value == Value::Inf && class == Ty::List(Elem::Bits(BitsWidth::B8)) {
+        if value.value == Value::BigInt && class == Ty::List(Elem::Bits(BitsWidth::B8)) {
             return self.magnus_to_bytes(&value, params);
         }
-        if value.value == Value::List(Elem::Bits(BitsWidth::B8)) && class == Ty::Inf {
+        if value.value == Value::List(Elem::Bits(BitsWidth::B8)) && class == Ty::BigInt {
             return self.bytes_to_magnus(&value, params);
         }
-        if value.value == Value::Valor || class == Ty::Valor {
+        if value.value == Value::Dynamic || class == Ty::Value {
             let allow_missing_defaults = source
                 .ty
                 .is_some_and(|source_ty| valor_origin(self.types, source_ty));
@@ -730,8 +730,8 @@ impl Emitter<'_> {
             )
             .with_effect(value.effect));
         }
-        if value.value == Value::Valor {
-            self.support.need(Helper::Valor);
+        if value.value == Value::Dynamic {
+            self.support.need(Helper::Dynamic);
             self.support.need_ints();
             let temp = format!("faber_instans_result_{}", self.temps);
             self.temps += 1;
@@ -753,7 +753,7 @@ impl Emitter<'_> {
             )
             .with_effect(true));
         }
-        if value.value != Value::Text && value.value != Value::Valor {
+        if value.value != Value::Text && value.value != Value::Dynamic {
             return Err(not_yet("time instant type"));
         }
         self.support.need_ints();
@@ -874,28 +874,28 @@ impl Emitter<'_> {
             (Value::Int | Value::Exact | Value::Float, Ty::Float32) => {
                 Operand::new(format!("((float){})", value.text), Value::Float32)
             }
-            (Value::Inf, Ty::Inf) => value,
-            (Value::Int | Value::Exact, Ty::Inf) => {
+            (Value::BigInt, Ty::BigInt) => value,
+            (Value::Int | Value::Exact, Ty::BigInt) => {
                 let effect = value.effect;
                 let text = self.magnus_value(&value);
-                Operand::new(text, Value::Inf).with_effect(effect)
+                Operand::new(text, Value::BigInt).with_effect(effect)
             }
-            (Value::Inf, Ty::Float) => {
-                self.support.need(Helper::Magnus);
+            (Value::BigInt, Ty::Float) => {
+                self.support.need(Helper::BigInt);
                 Operand::new(
                     format!("faber_magnus_f64(faber_a, {})", value.text),
                     Value::Float,
                 )
             }
-            (Value::Inf, Ty::Float32) => {
-                self.support.need(Helper::Magnus);
+            (Value::BigInt, Ty::Float32) => {
+                self.support.need(Helper::BigInt);
                 Operand::new(
                     format!("((float)faber_magnus_f64(faber_a, {}))", value.text),
                     Value::Float32,
                 )
             }
-            (Value::Inf, Ty::Text) => {
-                self.support.need(Helper::Magnus);
+            (Value::BigInt, Ty::Text) => {
+                self.support.need(Helper::BigInt);
                 Operand::new(
                     format!("faber_magnus_text_value(faber_a, {})", value.text),
                     Value::Text,
@@ -1087,7 +1087,7 @@ impl Emitter<'_> {
                     Value::Text,
                 )
             }
-            (Value::Inf, Ty::Decimal) => self.magnus_to_decimal(&value, recovery)?,
+            (Value::BigInt, Ty::Decimal) => self.magnus_to_decimal(&value, recovery)?,
             // Integer-to-decimal conversion lands at scale 0 and then uses the checked store.
             (Value::Int | Value::Exact, Ty::Decimal) => {
                 self.support.need(Helper::Decimal);
@@ -1128,8 +1128,8 @@ impl Emitter<'_> {
             (Value::Int | Value::Exact, Ty::Modular(width)) => {
                 self.store_word(&value, Ty::Modular(width), "wrapping", width)
             }
-            (Value::Inf, Ty::Modular(width)) => {
-                self.support.need(Helper::Magnus);
+            (Value::BigInt, Ty::Modular(width)) => {
+                self.support.need(Helper::BigInt);
                 let reduced = Operand::new(
                     format!("faber_magnus_mod({}, {})", value.text, width.bits()),
                     Value::Exact,
@@ -1140,8 +1140,8 @@ impl Emitter<'_> {
             (Value::Int | Value::Exact, Ty::Saturating(width)) => {
                 self.store_word(&value, Ty::Saturating(width), "saturating", width)
             }
-            (Value::Inf, Ty::Saturating(width)) => {
-                self.support.need(Helper::Magnus);
+            (Value::BigInt, Ty::Saturating(width)) => {
+                self.support.need(Helper::BigInt);
                 let (low, high) = width.range();
                 let clamped = Operand::new(
                     format!(
@@ -1407,20 +1407,20 @@ impl Emitter<'_> {
         params: &[Symbol],
         recovery: Option<&HirExpression>,
     ) -> Result<Operand, CodegenError> {
-        let integer = matches!(value.value, Value::Int | Value::Exact | Value::Inf);
+        let integer = matches!(value.value, Value::Int | Value::Exact | Value::BigInt);
         let operand = match (value.value, class) {
-            (Value::Inf, Ty::Int | Ty::Sized(_)) => {
+            (Value::BigInt, Ty::Int | Ty::Sized(_)) => {
                 self.fallible_int(value, class, Kind::MagnusInt, None, params, recovery)?
             }
-            (Value::List(Elem::Bits(BitsWidth::B8)), Ty::Inf) => {
+            (Value::List(Elem::Bits(BitsWidth::B8)), Ty::BigInt) => {
                 self.bytes_to_magnus(value, params)?
             }
-            (Value::Text, Ty::Inf) => self.text_to_magnus(value, params, recovery)?,
-            (Value::Float | Value::Float32, Ty::Inf) => {
+            (Value::Text, Ty::BigInt) => self.text_to_magnus(value, params, recovery)?,
+            (Value::Float | Value::Float32, Ty::BigInt) => {
                 let mode = self.rounding_mode(params)?;
                 self.float_to_magnus(value, mode, recovery)?
             }
-            (Value::Decimal, Ty::Inf) => {
+            (Value::Decimal, Ty::BigInt) => {
                 let mode = self.rounding_mode(params)?;
                 self.decimal_to_magnus(value, mode)
             }
@@ -2124,7 +2124,7 @@ impl Emitter<'_> {
         params: &[Symbol],
         recovery: Option<&HirExpression>,
     ) -> Result<Operand, CodegenError> {
-        self.support.need(Helper::Magnus);
+        self.support.need(Helper::BigInt);
         self.support.need(Helper::Conv);
         self.support.need(Helper::Types);
         let radix = self.radix_hint(params)?;
@@ -2138,9 +2138,9 @@ impl Emitter<'_> {
         let mut effect = value.effect;
         let tail = if let Some(recovery) = recovery {
             let fallback_value = self.expr(recovery)?;
-            let fallback = self.settle(fallback_value, Ty::Inf)?;
+            let fallback = self.settle(fallback_value, Ty::BigInt)?;
             effect |= fallback.effect;
-            if fallback.value != Value::Inf {
+            if fallback.value != Value::BigInt {
                 return Err(unsupported("recovery value of a different class"));
             }
             format!("{status} == FABER_CONV_OK ? {parsed} : {}", fallback.text)
@@ -2154,7 +2154,7 @@ impl Emitter<'_> {
              int {status} = {ok} ? FABER_CONV_OK : FABER_CONV_SYNTAX; {tail}; }}))",
             value.text,
         );
-        Ok(Operand::new(text, Value::Inf).with_effect(effect))
+        Ok(Operand::new(text, Value::BigInt).with_effect(effect))
     }
 
     /// Round a finite float into an arbitrary-precision integer; NaN and infinities fail.
@@ -2164,7 +2164,7 @@ impl Emitter<'_> {
         mode: u8,
         recovery: Option<&HirExpression>,
     ) -> Result<Operand, CodegenError> {
-        self.support.need(Helper::Magnus);
+        self.support.need(Helper::BigInt);
         self.support.need(Helper::Conv);
         self.support.need(Helper::Types);
         let n = self.temps;
@@ -2177,9 +2177,9 @@ impl Emitter<'_> {
         let mut effect = value.effect;
         let tail = if let Some(recovery) = recovery {
             let fallback_value = self.expr(recovery)?;
-            let fallback = self.settle(fallback_value, Ty::Inf)?;
+            let fallback = self.settle(fallback_value, Ty::BigInt)?;
             effect |= fallback.effect;
-            if fallback.value != Value::Inf {
+            if fallback.value != Value::BigInt {
                 return Err(unsupported("recovery value of a different class"));
             }
             format!("{status} == FABER_CONV_OK ? {parsed} : {}", fallback.text)
@@ -2193,7 +2193,7 @@ impl Emitter<'_> {
              int {status} = {ok} ? FABER_CONV_OK : FABER_CONV_RANGE; {tail}; }}))",
             value.text,
         );
-        Ok(Operand::new(text, Value::Inf).with_effect(effect))
+        Ok(Operand::new(text, Value::BigInt).with_effect(effect))
     }
 
     /// Convert an unbounded integer to the checked fixed-width decimal carrier.
@@ -2202,7 +2202,7 @@ impl Emitter<'_> {
         value: &Operand,
         recovery: Option<&HirExpression>,
     ) -> Result<Operand, CodegenError> {
-        self.support.need(Helper::Magnus);
+        self.support.need(Helper::BigInt);
         self.support.need(Helper::Decimal);
         self.support.need(Helper::Conv);
         self.support.need(Helper::Types);
@@ -2262,7 +2262,7 @@ impl Emitter<'_> {
         let elem = Elem::Bits(BitsWidth::B8);
         let suffix = self.elem_suffix(elem)?;
         let pointer = self.elem_list_c_pointer(elem)?;
-        self.support.need(Helper::Magnus);
+        self.support.need(Helper::BigInt);
         self.support.need(Helper::List(elem, ListOp::New));
         self.support.need(Helper::List(elem, ListOp::Push));
         let n = self.temps;
@@ -2291,7 +2291,7 @@ impl Emitter<'_> {
         let endian = self
             .inf_endian(params)
             .ok_or_else(|| not_yet("list<b8> to inf conversion without a byte-order hint"))?;
-        self.support.need(Helper::Magnus);
+        self.support.need(Helper::BigInt);
         let mut source = value.clone();
         let prelude = self.bind(&mut source)?;
         let big_endian = matches!(endian, EndianHint::Be);
@@ -2300,13 +2300,13 @@ impl Emitter<'_> {
              ({0})->items, (size_t)({0})->len, {big_endian}); }}))",
             source.text
         );
-        Ok(Operand::new(text, Value::Inf).with_effect(value.effect))
+        Ok(Operand::new(text, Value::BigInt).with_effect(value.effect))
     }
 
     /// Round the bounded exact decimal carrier into an unbounded integer.
     fn decimal_to_magnus(&mut self, value: &Operand, mode: u8) -> Operand {
         self.support.need(Helper::Decimal);
-        self.support.need(Helper::Magnus);
+        self.support.need(Helper::BigInt);
         let helper = match mode {
             0 => "faber_dec_round_floor",
             1 => "faber_dec_round_ceil",
@@ -2315,7 +2315,7 @@ impl Emitter<'_> {
         };
         Operand::new(
             format!("faber_magnus_from_i128(faber_a, {helper}({}))", value.text),
-            Value::Inf,
+            Value::BigInt,
         )
         .with_effect(value.effect)
     }
@@ -2460,7 +2460,7 @@ impl Emitter<'_> {
                 value.text
             ),
             Kind::MagnusInt => {
-                self.support.need(Helper::Magnus);
+                self.support.need(Helper::BigInt);
                 format!(
                     "faber_magnus_try_int({}, {low_text}, {high_text}, &{v})",
                     value.text

@@ -310,7 +310,7 @@ pub(super) enum ReturnTarget<Fold, Capture> {
     ReductionFold(Box<Fold>),
     /// Captured `filum` or `scan` term body: valued `redde` stores into `term_result` and exits
     /// the term; valueless `redde` is rejected.
-    FilumCapture(Capture),
+    ThreadCapture(Capture),
 }
 
 impl<Fold, Capture> ReturnTarget<Fold, Capture> {
@@ -321,20 +321,20 @@ impl<Fold, Capture> ReturnTarget<Fold, Capture> {
     pub(super) fn reduction_fold(&self) -> Option<&Fold> {
         match self {
             Self::ReductionFold(fold) => Some(fold),
-            Self::Function | Self::FilumCapture(_) => None,
+            Self::Function | Self::ThreadCapture(_) => None,
         }
     }
 
     pub(super) fn reduction_fold_mut(&mut self) -> Option<&mut Fold> {
         match self {
             Self::ReductionFold(fold) => Some(fold),
-            Self::Function | Self::FilumCapture(_) => None,
+            Self::Function | Self::ThreadCapture(_) => None,
         }
     }
 
     pub(super) const fn filum_capture(&self) -> Option<&Capture> {
         match self {
-            Self::FilumCapture(capture) => Some(capture),
+            Self::ThreadCapture(capture) => Some(capture),
             Self::Function | Self::ReductionFold(_) => None,
         }
     }

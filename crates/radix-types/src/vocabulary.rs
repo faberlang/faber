@@ -1318,13 +1318,16 @@ pub enum KernelModule {
     /// The retained `solum` coordinate, spelled `faber:solum` in kernel paths.
     Solum,
     /// The retained `processus` coordinate, spelled `faber:processus` in kernel paths.
-    Processus,
+    #[serde(rename = "Processus")]
+    Process,
     /// The retained `aleator` coordinate, spelled `faber:aleator` in kernel paths.
-    Aleator,
+    #[serde(rename = "Aleator")]
+    Random,
     /// The retained `json` coordinate, spelled `faber:json` in kernel paths.
     Json,
     /// The retained `consolum` coordinate, spelled `faber:consolum` in kernel paths.
-    Consolum,
+    #[serde(rename = "Consolum")]
+    Console,
     /// The retained `toml` coordinate, spelled `faber:toml` in kernel paths.
     Toml,
 }
@@ -1338,10 +1341,10 @@ impl KernelModule {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Solum => "solum",
-            Self::Processus => "processus",
-            Self::Aleator => "aleator",
+            Self::Process => "processus",
+            Self::Random => "aleator",
             Self::Json => "json",
-            Self::Consolum => "consolum",
+            Self::Console => "consolum",
             Self::Toml => "toml",
         }
     }

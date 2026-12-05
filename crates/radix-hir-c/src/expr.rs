@@ -79,11 +79,11 @@ pub(crate) enum Value {
     /// a full-width unsigned read. Modular operations also use it before store reduction.
     Exact,
     /// An arena-backed `faber_magnus` value for unbounded integers.
-    Inf,
+    BigInt,
     /// Counted runtime text, represented by `const char *` pointing after its text header.
     Text,
     /// A dynamically tagged value tree allocated from the current arena.
-    Valor,
+    Dynamic,
     /// An arena-owned regex carrier pointer.
     Regex,
     /// A match borrowed from a regex replacement callback.
@@ -109,7 +109,7 @@ pub(crate) enum Value {
     Map(Elem, Elem),
     /// A pointer to a genus or enumeration object, keyed by its module-local `DefId`.
     /// Instances usually use the arena; unit variants can reference static objects.
-    Genus(DefId),
+    Class(DefId),
     /// A binary64 value (`double`).
     Float,
     /// A binary32 value (`float`), rounded per operation and displayed at the
@@ -143,7 +143,7 @@ impl From<Ty> for Value {
             | Ty::Modular(IntWidth::U64)
             | Ty::Saturating(IntWidth::U64)
             | Ty::Bits(BitsWidth::B64) => Value::Exact,
-            Ty::Inf => Value::Inf,
+            Ty::BigInt => Value::BigInt,
             // A narrower raw-bits cell widens to an `int64_t` like `u8`…`u32`.
             Ty::Int
             | Ty::Char
@@ -152,7 +152,7 @@ impl From<Ty> for Value {
             | Ty::Saturating(_)
             | Ty::Bits(_) => Value::Int,
             Ty::Text => Value::Text,
-            Ty::Valor => Value::Valor,
+            Ty::Value => Value::Dynamic,
             Ty::Regex => Value::Regex,
             Ty::Match => Value::Match,
             Ty::Bool => Value::Truth,
@@ -162,7 +162,7 @@ impl From<Ty> for Value {
             Ty::Matrix(elem, rows, columns) => Value::Matrix(elem, rows, columns),
             Ty::Set(elem) => Value::Set(elem),
             Ty::Map(k, v) => Value::Map(k, v),
-            Ty::Genus(def_id) => Value::Genus(def_id),
+            Ty::Class(def_id) => Value::Class(def_id),
             Ty::Record(id) => Value::Record(id),
             Ty::Float => Value::Float,
             Ty::Float32 => Value::Float32,
@@ -273,7 +273,7 @@ impl Operand {
     /// Whether this is an integer arithmetic carrier, not a float, decimal, or optional.
     /// The answer does not distinguish signed, unsigned, raw-bits, or word origins.
     pub(crate) fn is_integer(&self) -> bool {
-        matches!(self.value, Value::Int | Value::Exact | Value::Inf)
+        matches!(self.value, Value::Int | Value::Exact | Value::BigInt)
     }
 }
 
@@ -498,7 +498,7 @@ impl Emitter<'_> {
         literal: &HirLiteral,
     ) -> Result<Operand, CodegenError> {
         if let HirLiteral::JsonValue(value) = literal
-            && let Some(Ty::Valor) = expr
+            && let Some(Ty::Value) = expr
                 .ty
                 .map(|ty| classify(self.type_view(), ty))
                 .transpose()?
@@ -507,7 +507,7 @@ impl Emitter<'_> {
         }
         if expr
             .ty
-            .is_some_and(|ty| classify(self.type_view(), ty).is_ok_and(|class| class == Ty::Valor))
+            .is_some_and(|ty| classify(self.type_view(), ty).is_ok_and(|class| class == Ty::Value))
         {
             return self.valor_typed_literal(literal);
         }
@@ -524,7 +524,7 @@ impl Emitter<'_> {
         // An integer literal typed as a float is that float (`1` in a
         // `float` slot is `1.0`); typecheck admits no other crossing.
         let float_class = expr.ty.and_then(|ty| classify(self.type_view(), ty).ok());
-        let as_inf = matches!(float_class, Some(Ty::Inf));
+        let as_inf = matches!(float_class, Some(Ty::BigInt));
         let as_float = matches!(float_class, Some(Ty::Float | Ty::Float32));
         let as_float32 = matches!(float_class, Some(Ty::Float32));
         let as_decimal = expr.ty.is_some_and(|ty| {
@@ -700,14 +700,14 @@ impl Emitter<'_> {
                     Some(Ty::Matrix(element, rows, columns)) => {
                         self.matrix_literal(elements, element, rows, columns)
                     }
-                    Some(Ty::Valor) => self.valor_array_literal(elements),
+                    Some(Ty::Value) => self.valor_array_literal(elements),
                     _ => self.list_literal(expr, elements),
                 }
             }
             HirExpressionKind::ReadLine(line) => self.read_line(expr, *line),
             HirExpressionKind::Index(base, index) => {
                 if base.ty.is_some_and(|ty| {
-                    classify(self.type_view(), ty).is_ok_and(|class| class == Ty::Valor)
+                    classify(self.type_view(), ty).is_ok_and(|class| class == Ty::Value)
                 }) {
                     return Err(not_yet("indexing a valor value"));
                 }
@@ -804,7 +804,7 @@ impl Emitter<'_> {
                     let ty = expr.ty.ok_or_else(|| {
                         unsupported("generic genus construction without an analyzed type")
                     })?;
-                    let Ty::Genus(instance) = classify(self.type_view(), ty)? else {
+                    let Ty::Class(instance) = classify(self.type_view(), ty)? else {
                         return Err(unsupported(
                             "generic genus construction without an analyzed instance",
                         ));
@@ -821,7 +821,7 @@ impl Emitter<'_> {
                 entries: Some(entries),
                 ..
             } => match classify(self.type_view(), *target)? {
-                Ty::Genus(def_id) => self.construct_entries(def_id, entries),
+                Ty::Class(def_id) => self.construct_entries(def_id, entries),
                 Ty::Record(id) => self.construct_record(id, entries),
                 Ty::Map(k, v) => self.map_entries(k, v, entries),
                 _ => Err(not_yet("object literal that is not a genus")),
@@ -966,13 +966,13 @@ impl Emitter<'_> {
             .ty
             .map(|ty| classify(self.type_view(), ty))
             .transpose()?;
-        if matches!(class, Some(Ty::Valor)) {
+        if matches!(class, Some(Ty::Value)) {
             return Err(not_yet("valor method outside the conversion subset"));
         }
         if matches!(class, Some(Ty::Decimal)) {
             return Err(not_yet("decimal numeric method"));
         }
-        if let Some(Ty::Genus(_)) = class {
+        if let Some(Ty::Class(_)) = class {
             let receiver = self.expr(receiver)?;
             return self.genus_method(receiver, method, args);
         }
@@ -1118,7 +1118,7 @@ impl Emitter<'_> {
             | TensorElem::Bits(_) => (format!("((int64_t){text})"), Value::Int),
             TensorElem::Float => (text, Value::Float),
             TensorElem::Float32 => (text, Value::Float32),
-            TensorElem::Opt | TensorElem::Genus(_) => return Err(not_yet("genus vector lane")),
+            TensorElem::Opt | TensorElem::Class(_) => return Err(not_yet("genus vector lane")),
         };
         Ok(Operand::new(text, carrier).with_effect(value.effect))
     }
@@ -1894,7 +1894,7 @@ impl Emitter<'_> {
                 return Err(not_yet("named or spread argument"));
             }
             let class = classify(self.type_view(), param.ty)?;
-            let shared = matches!(class, Ty::List(_) | Ty::Tensor(_) | Ty::Genus(_));
+            let shared = matches!(class, Ty::List(_) | Ty::Tensor(_) | Ty::Class(_));
             match arg.marker {
                 Some(radix_hir::HirArgMarker::Ref | radix_hir::HirArgMarker::Mut) if !shared => {
                     return Err(not_yet(
@@ -2184,8 +2184,8 @@ impl Emitter<'_> {
                             | Ty::Text
                             | Ty::Regex
                             | Ty::Match
-                            | Ty::Genus(_)
-                            | Ty::Opt(Inner::Genus(_))
+                            | Ty::Class(_)
+                            | Ty::Opt(Inner::Class(_))
                     )
                 {
                     return Err(not_yet("borrowed parameter without a scalar class"));
@@ -2529,7 +2529,7 @@ impl Emitter<'_> {
         expr: Option<&HirExpression>,
         marker: Option<radix_hir::HirArgMarker>,
     ) -> Result<Operand, CodegenError> {
-        let shared = matches!(param, Ty::List(_) | Ty::Tensor(_) | Ty::Genus(_));
+        let shared = matches!(param, Ty::List(_) | Ty::Tensor(_) | Ty::Class(_));
         match marker {
             // Lists and genera already alias through their pointer representation; scalars
             // require a pointer parameter to expose the caller's cell. `copy_value` only
@@ -2773,12 +2773,12 @@ impl Emitter<'_> {
             Value::None => "int ".to_owned(),
             Value::Int => "int64_t ".to_owned(),
             Value::Exact => "faber_i128 ".to_owned(),
-            Value::Inf => {
-                self.support.need(Helper::Magnus);
+            Value::BigInt => {
+                self.support.need(Helper::BigInt);
                 "faber_magnus ".to_owned()
             }
             Value::Text => "const char *".to_owned(),
-            Value::Valor => "faber_valor *".to_owned(),
+            Value::Dynamic => "faber_valor *".to_owned(),
             Value::Regex => "faber_regex *".to_owned(),
             Value::Match => "faber_match *".to_owned(),
             Value::Truth => {
@@ -2810,7 +2810,7 @@ impl Emitter<'_> {
                 Ok(c_type) => format!("{c_type} "),
                 Err(error) => return Err(error),
             },
-            Value::Genus(def_id) => self.c_type(Ty::Genus(def_id))?,
+            Value::Class(def_id) => self.c_type(Ty::Class(def_id))?,
             Value::Record(id) => format!("{} ", self.c_type(Ty::Record(id))?),
             Value::Range => "faber_range ".to_owned(),
             // `Void` also represents call-argument addresses, not a C value to declare.
@@ -2868,10 +2868,10 @@ impl Emitter<'_> {
     /// The literal's analyzed type must be `inf`; the runtime constructor copies it into the
     /// current program arena, which is guaranteed by the Magnus helper request.
     fn inf_u64(&mut self, value: u64) -> Operand {
-        self.support.need(Helper::Magnus);
+        self.support.need(Helper::BigInt);
         Operand::new(
             format!("faber_magnus_from_u64(faber_a, UINT64_C({value}))"),
-            Value::Inf,
+            Value::BigInt,
         )
     }
 
@@ -2879,7 +2879,7 @@ impl Emitter<'_> {
     /// The source parser has already validated the decimal digits, but the generated runtime
     /// status check keeps the C helper's success contract explicit.
     fn inf_decimal_literal(&mut self, digits: &str) -> Operand {
-        self.support.need(Helper::Magnus);
+        self.support.need(Helper::BigInt);
         self.support.need(Helper::Trap);
         let n = self.temps;
         self.temps += 1;
@@ -2889,15 +2889,15 @@ impl Emitter<'_> {
                  faber_magnus_parse(faber_a, \"{digits}\", 10, &faber_ok{n}); \\
                  if (!faber_ok{n}) faber_trap(\"invalid inf literal\"); faber_v{n}; }}))"
             ),
-            Value::Inf,
+            Value::BigInt,
         )
     }
 
     /// Convert a bounded integer expression to the arena-backed carrier, or retain an existing
     /// inf value unchanged. `value` must be integer-like; callers establish that before use.
     pub(crate) fn magnus_value(&mut self, value: &Operand) -> String {
-        self.support.need(Helper::Magnus);
-        if value.value == Value::Inf {
+        self.support.need(Helper::BigInt);
+        if value.value == Value::BigInt {
             value.text.clone()
         } else {
             format!(
@@ -2911,7 +2911,7 @@ impl Emitter<'_> {
     /// Values outside that intermediate fail explicitly rather than wrapping before the
     /// destination's own width check runs.
     pub(crate) fn magnus_exact(&mut self, value: &Operand) -> Operand {
-        self.support.need(Helper::Magnus);
+        self.support.need(Helper::BigInt);
         Operand::new(
             format!("faber_magnus_i128_or_trap({})", value.text),
             Value::Exact,
@@ -3063,7 +3063,7 @@ impl Emitter<'_> {
                 "membership of a value of another element class",
             ));
         }
-        if let Elem::Genus(def_id) = list_elem {
+        if let Elem::Class(def_id) = list_elem {
             let is_enum = self
                 .genera
                 .get(&def_id)
@@ -3315,7 +3315,7 @@ impl Emitter<'_> {
             // A stored decimal is a `faber_dec` pair at scale 8; a read is the
             // pair itself.
             Ty::Decimal => Operand::new(cell.to_owned(), Value::Decimal),
-            Ty::Inf => Operand::new(cell.to_owned(), Value::Inf),
+            Ty::BigInt => Operand::new(cell.to_owned(), Value::BigInt),
             // A modular or saturating word reads widened like a sized integer,
             // but with no `int64_t` fast path: its arithmetic must stay exact
             // until the store reduces or clamps.
@@ -3441,10 +3441,10 @@ impl Emitter<'_> {
                 Ok(Self::float_negate(&inner))
             }
             HirUnOp::Neg if inner.value == Value::Decimal => Ok(self.decimal_negate(&inner)),
-            HirUnOp::Neg if inner.value == Value::Inf => {
-                self.support.need(Helper::Magnus);
+            HirUnOp::Neg if inner.value == Value::BigInt => {
+                self.support.need(Helper::BigInt);
                 Ok(
-                    Operand::new(format!("faber_magnus_neg({})", inner.text), Value::Inf)
+                    Operand::new(format!("faber_magnus_neg({})", inner.text), Value::BigInt)
                         .with_effect(inner.effect),
                 )
             }
@@ -3926,7 +3926,7 @@ impl Emitter<'_> {
             // language: text and truth have no arithmetic
             return Err(impossible("arithmetic on text or a boolean"));
         }
-        if l.value == Value::Inf || r.value == Value::Inf {
+        if l.value == Value::BigInt || r.value == Value::BigInt {
             let name = match op {
                 HirBinOp::Add => "faber_magnus_add",
                 HirBinOp::Sub => "faber_magnus_sub",
@@ -3939,10 +3939,10 @@ impl Emitter<'_> {
             let [left, right] = operands;
             let left = self.magnus_value(&left);
             let right = self.magnus_value(&right);
-            self.support.need(Helper::Magnus);
+            self.support.need(Helper::BigInt);
             return Ok(Operand::new(
                 wrap(&prelude, &format!("{name}(faber_a, {left}, {right})")),
-                Value::Inf,
+                Value::BigInt,
             )
             .with_effect(effect));
         }
@@ -4044,7 +4044,7 @@ impl Emitter<'_> {
         mut l: Operand,
         mut r: Operand,
     ) -> Result<Operand, CodegenError> {
-        if l.value == Value::Inf || r.value == Value::Inf {
+        if l.value == Value::BigInt || r.value == Value::BigInt {
             if !l.is_integer() || !r.is_integer() {
                 return Err(not_yet("approximate equality between inf and float"));
             }
@@ -4054,7 +4054,7 @@ impl Emitter<'_> {
             let [l, r] = operands;
             let left = self.magnus_value(&l);
             let right = self.magnus_value(&r);
-            self.support.need(Helper::Magnus);
+            self.support.need(Helper::BigInt);
             self.support.need(Helper::Approx);
             let call = format!("faber_magnus_approx(faber_a, {left}, {right})");
             let text = if op == HirBinOp::FuzzyNotEq {
@@ -4255,7 +4255,7 @@ impl Emitter<'_> {
     /// Rejects any exact constant rather than emitting a fit check for it; this path
     /// expects dynamic exact intermediates. Dynamic overflow is a generated runtime trap.
     pub(crate) fn fit(&mut self, value: Operand) -> Result<Operand, CodegenError> {
-        if value.value == Value::Inf {
+        if value.value == Value::BigInt {
             let exact = self.magnus_exact(&value);
             return self.fit(exact);
         }
@@ -4301,7 +4301,7 @@ impl Emitter<'_> {
         l: Operand,
         r: Operand,
     ) -> Result<Operand, CodegenError> {
-        if let (Value::Genus(left), Value::Genus(right)) = (l.value, r.value)
+        if let (Value::Class(left), Value::Class(right)) = (l.value, r.value)
             && left == right
             && matches!(
                 op,
@@ -4335,8 +4335,8 @@ impl Emitter<'_> {
         // read as unsigned: exactly what `strcmp` compares.
         let body = if text_pair {
             format!("(strcmp({}, {}) {glyph} 0)", l.text, r.text)
-        } else if l.value == Value::Inf || r.value == Value::Inf {
-            self.support.need(Helper::Magnus);
+        } else if l.value == Value::BigInt || r.value == Value::BigInt {
+            self.support.need(Helper::BigInt);
             let left = self.magnus_value(&l);
             let right = self.magnus_value(&r);
             format!("(faber_magnus_cmp({left}, {right}) {glyph} 0)")
@@ -4432,11 +4432,11 @@ impl Emitter<'_> {
             | (Ty::Bool, Value::Truth)
             | (Ty::Float, Value::Float)
             | (Ty::Float32, Value::Float32)
-            | (Ty::Inf, Value::Inf) => Ok(value),
-            (Ty::Inf, Value::Int | Value::Exact) => {
+            | (Ty::BigInt, Value::BigInt) => Ok(value),
+            (Ty::BigInt, Value::Int | Value::Exact) => {
                 let effect = value.effect;
                 let text = self.magnus_value(&value);
-                Ok(Operand::new(text, Value::Inf).with_effect(effect))
+                Ok(Operand::new(text, Value::BigInt).with_effect(effect))
             }
             // A store across the two float widths is the C cast: `f32`
             // narrows, `float` widens.
@@ -4462,14 +4462,14 @@ impl Emitter<'_> {
                 Ok(value)
             }
             (Ty::List(slot), Value::List(elem)) if slot == elem => Ok(value),
-            (Ty::Genus(slot), Value::Genus(genus)) if slot == genus => Ok(value),
+            (Ty::Class(slot), Value::Class(genus)) if slot == genus => Ok(value),
             (Ty::Int, Value::Exact) => {
                 let at = self.text_literal(&self.store_position(site))?;
                 let text = self.store_exact(&value, &at);
                 Ok(Operand::new(text, Value::Int).with_effect(value.effect))
             }
-            (Ty::Int, Value::Inf) => {
-                self.support.need(Helper::Magnus);
+            (Ty::Int, Value::BigInt) => {
+                self.support.need(Helper::BigInt);
                 let at = self.text_literal(&self.store_position(site))?;
                 let low = i128::from(i64::MIN);
                 let high = i128::from(i64::MAX);
@@ -4488,8 +4488,8 @@ impl Emitter<'_> {
                 let at = self.text_literal(&self.store_position(site))?;
                 Ok(self.store_sized(&value, width, &at))
             }
-            (Ty::Sized(width), Value::Inf) => {
-                self.support.need(Helper::Magnus);
+            (Ty::Sized(width), Value::BigInt) => {
+                self.support.need(Helper::BigInt);
                 let at = self.text_literal(&self.store_position(site))?;
                 let (low, high) = width.range();
                 let c_type = width.c_type();
@@ -4511,8 +4511,8 @@ impl Emitter<'_> {
             (Ty::Modular(width), Value::Int | Value::Exact) => {
                 Ok(self.store_word(&value, Ty::Modular(width), "wrapping", width))
             }
-            (Ty::Modular(width), Value::Inf) => {
-                self.support.need(Helper::Magnus);
+            (Ty::Modular(width), Value::BigInt) => {
+                self.support.need(Helper::BigInt);
                 let reduced = Operand::new(
                     format!("faber_magnus_mod({}, {})", value.text, width.bits()),
                     Value::Exact,
@@ -4523,8 +4523,8 @@ impl Emitter<'_> {
             (Ty::Saturating(width), Value::Int | Value::Exact) => {
                 Ok(self.store_word(&value, Ty::Saturating(width), "saturating", width))
             }
-            (Ty::Saturating(width), Value::Inf) => {
-                self.support.need(Helper::Magnus);
+            (Ty::Saturating(width), Value::BigInt) => {
+                self.support.need(Helper::BigInt);
                 let (low, high) = width.range();
                 let clamped = Operand::new(
                     format!(
@@ -5261,10 +5261,10 @@ impl Emitter<'_> {
     /// recursive optional settling can propagate the same errors. Dynamic fit failures
     /// become runtime traps rather than emission errors.
     pub(crate) fn settle(&mut self, value: Operand, class: Ty) -> Result<Operand, CodegenError> {
-        if value.value == Value::Inf {
+        if value.value == Value::BigInt {
             match class {
                 Ty::Modular(width) => {
-                    self.support.need(Helper::Magnus);
+                    self.support.need(Helper::BigInt);
                     let reduced = Operand::new(
                         format!("faber_magnus_mod({}, {})", value.text, width.bits()),
                         Value::Exact,
@@ -5273,7 +5273,7 @@ impl Emitter<'_> {
                     return self.settle(reduced, class);
                 }
                 Ty::Saturating(width) => {
-                    self.support.need(Helper::Magnus);
+                    self.support.need(Helper::BigInt);
                     let (low, high) = width.range();
                     let clamped = Operand::new(
                         format!(
@@ -5305,10 +5305,10 @@ impl Emitter<'_> {
                         .with_effect(value.effect),
                 )
             }
-            Ty::Inf if value.value == Value::Inf => Ok(value),
-            Ty::Inf if matches!(value.value, Value::Int | Value::Exact) => {
+            Ty::BigInt if value.value == Value::BigInt => Ok(value),
+            Ty::BigInt if matches!(value.value, Value::Int | Value::Exact) => {
                 let text = self.magnus_value(&value);
-                Ok(Operand::new(text, Value::Inf).with_effect(value.effect))
+                Ok(Operand::new(text, Value::BigInt).with_effect(value.effect))
             }
             Ty::Sized(width) => {
                 let integer = matches!(value.value, Value::Int | Value::Exact);

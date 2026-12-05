@@ -156,21 +156,21 @@ pub struct CliOperand {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CliType {
     /// Text value (`textus`).
-    Textus,
+    Text,
     /// Default integer value (`numerus`).
-    Numerus,
+    Int,
     /// Default floating-point value (`fractus`).
-    Fractus,
+    Float,
     /// Boolean value (`bivalens`), used for presence flags when `flag` is set.
-    Bivalens,
+    Bool,
     /// Byte-list value (`lista<b8>`); the variant retains its historical name.
-    Octeti,
+    Bytes,
     /// Dynamic value category (`ignotum`); concrete parsing is consumer policy.
-    Ignotum,
+    Unknown,
     /// List of text values (`lista<textus>`).
-    ListaTextus,
+    TextList,
     /// List of integer values (`lista<numerus>`).
-    ListaNumerus,
+    IntList,
 }
 
 /// Default captured by CLI analysis, including explicit non-literal fallbacks.

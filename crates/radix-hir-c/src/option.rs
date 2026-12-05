@@ -62,7 +62,7 @@ impl Emitter<'_> {
         }
         // A nonoptional genus can use the same nullable-pointer path: its object is present,
         // but the result still needs the chain's optional representation.
-        let (Value::Opt(Inner::Genus(def_id)) | Value::Genus(def_id)) = base.value else {
+        let (Value::Opt(Inner::Class(def_id)) | Value::Class(def_id)) = base.value else {
             return Err(unsupported(
                 "optional chaining over a value that is not an optional genus",
             ));
@@ -76,14 +76,14 @@ impl Emitter<'_> {
         let n = self.temps;
         self.temps += 1;
         let held = format!("faber_c{n}");
-        let object = Operand::new(held.clone(), Value::Genus(def_id));
+        let object = Operand::new(held.clone(), Value::Class(def_id));
         let field = self.field_from(&object, *name)?;
         let present = match field.value {
             Value::Opt(_) => field,
             _ => self.some_value(&field, inner),
         };
         let none = self.none_of(Ty::Opt(inner))?;
-        let c_type = self.c_type(Ty::Genus(def_id))?;
+        let c_type = self.c_type(Ty::Class(def_id))?;
         let text = format!(
             "(__extension__ ({{ {c_type}{held} = {}; {held} == NULL ? {} : {}; }}))",
             base.text, none.text, present.text
@@ -120,7 +120,7 @@ impl Emitter<'_> {
         if !matches!(at.value, Value::Int | Value::Exact) {
             return Err(unsupported("list position that is not an integer"));
         }
-        if matches!(elem, Elem::Genus(_)) {
+        if matches!(elem, Elem::Class(_)) {
             return Err(not_yet("optional index on a list of genus"));
         }
         let Some(inner) = Inner::from_ty(elem.ty()) else {

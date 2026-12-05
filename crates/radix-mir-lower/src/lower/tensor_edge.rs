@@ -94,7 +94,7 @@ pub enum MirTensorEdgeTypeIdentity {
     /// A matrix element identity and closed shape tree, in that order.
     Matrix(Box<Self>, MirTensorEdgeShapeIdentity),
     /// A sparse-tensor element identity and closed shape tree, in that order.
-    Sparsa(Box<Self>, MirTensorEdgeShapeIdentity),
+    Sparse(Box<Self>, MirTensorEdgeShapeIdentity),
     /// A sized numeric primitive and its width, both significant to provider matching.
     SizedNumeric(Primitive, NumericWidth),
     /// A modular word distinguished by its numeric width.
@@ -104,7 +104,7 @@ pub enum MirTensorEdgeTypeIdentity {
     /// A floating-point policy and width, both retained rather than reduced to a carrier.
     PolicyFloat(radix_types::FloatPolicy, NumericWidth),
     /// An instant type retaining its declared precision.
-    SizedInstans(radix_types::InstansPrecision),
+    SizedInstant(radix_types::InstansPrecision),
     /// An ordered tuple of element identities; an empty tuple remains representable.
     Tuple(Vec<Self>),
     /// Union alternatives in arena order, without sorting, flattening, or deduplication.
@@ -597,7 +597,7 @@ pub(super) fn portable_tensor_edge_type_identity(
             Box::new(portable_tensor_edge_type_identity(types, interner, *element)?),
             portable_tensor_edge_shape_identity(types, *shape)?,
         ),
-        Type::Sparse(element, shape) => MirTensorEdgeTypeIdentity::Sparsa(
+        Type::Sparse(element, shape) => MirTensorEdgeTypeIdentity::Sparse(
             Box::new(portable_tensor_edge_type_identity(types, interner, *element)?),
             portable_tensor_edge_shape_identity(types, *shape)?,
         ),
@@ -606,7 +606,7 @@ pub(super) fn portable_tensor_edge_type_identity(
         Type::ModularWord(width) => MirTensorEdgeTypeIdentity::ModularWord(*width),
         Type::SaturatingWord(width) => MirTensorEdgeTypeIdentity::SaturatingWord(*width),
         Type::PolicyFloat(policy, width) => MirTensorEdgeTypeIdentity::PolicyFloat(*policy, *width),
-        Type::SizedInstant(precision) => MirTensorEdgeTypeIdentity::SizedInstans(*precision),
+        Type::SizedInstant(precision) => MirTensorEdgeTypeIdentity::SizedInstant(*precision),
         Type::Tuple(items) => MirTensorEdgeTypeIdentity::Tuple(
             items
                 .iter()

@@ -345,7 +345,7 @@ impl FunctionBuilder<'_> {
         // leak into an enclosing reduction fold.
         self.with_breakable(Some(yielded), after, None, |builder| {
             builder.with_return_target(
-                super::ReturnTarget::FilumCapture(FilumCapture { term_result: term_local, ty: term_ty }),
+                super::ReturnTarget::ThreadCapture(FilumCapture { term_result: term_local, ty: term_ty }),
                 |builder| builder.visit_block(body),
             );
         });

@@ -26,7 +26,7 @@ fn byte_list(bytes: &[u8]) -> Value {
 }
 
 fn list_bytes(value: &Value) -> Vec<u8> {
-    if let Value::Octeti(bytes) = value {
+    if let Value::Bytes(bytes) = value {
         return bytes.clone();
     }
     let Value::Array(cell) = value else {
@@ -51,7 +51,7 @@ fn bytes_to_list(bytes: &[u8], element: NumericWidth, hint: &str) -> Result<Valu
     let array = convert(&types, byte_list(bytes), source, target, hint);
     let primitive = convert(
         &types,
-        Value::Octeti(bytes.to_vec()),
+        Value::Bytes(bytes.to_vec()),
         types.primitive(Primitive::Bytes),
         target,
         hint,

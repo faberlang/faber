@@ -706,12 +706,12 @@ impl Emitter<'_> {
             .into_iter()
             .flatten()
             .filter_map(|expression| expression.ty)
-            .any(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::Inf)))
+            .any(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::BigInt)))
             || iter.ty.is_some_and(|ty| {
                 matches!(
                     self.type_view().get(ty),
                     radix_types::Type::Range(bound, _)
-                        if matches!(classify(self.type_view(), *bound), Ok(Ty::Inf))
+                        if matches!(classify(self.type_view(), *bound), Ok(Ty::BigInt))
                 )
             });
         self.support.need(Helper::Types);
@@ -741,7 +741,7 @@ impl Emitter<'_> {
                 };
                 self.support.need(Helper::Trap);
                 if magnus {
-                    self.support.need(Helper::Magnus);
+                    self.support.need(Helper::BigInt);
                     self.line(
                         out,
                         &format!(
@@ -767,9 +767,9 @@ impl Emitter<'_> {
                 name
             }
             None if magnus && track_counter => {
-                self.support.need(Helper::Magnus);
+                self.support.need(Helper::BigInt);
                 let step_raw = format!("faber_s{n}");
-                let held = self.hold(Ty::Inf, &step_raw, true)?;
+                let held = self.hold(Ty::BigInt, &step_raw, true)?;
                 self.line(out, &format!("{held} = faber_magnus_from_i64(faber_a, 1);"));
                 if self.frame.is_some() { held } else { step_raw }
             }
@@ -790,7 +790,7 @@ impl Emitter<'_> {
         }
         let counter_raw = format!("faber_i{n}");
         let (counter, counter_init) = if magnus {
-            let held = self.hold(Ty::Inf, &counter_raw, true)?;
+            let held = self.hold(Ty::BigInt, &counter_raw, true)?;
             if self.frame.is_some() {
                 (held.clone(), held)
             } else {
@@ -829,12 +829,12 @@ impl Emitter<'_> {
         let raw = self.names.resolve_symbol(bind_sym);
         let c_name = self.scope.claim(&prefixed_binding_name(kind, raw));
         let local = if magnus {
-            self.support.need(Helper::Magnus);
-            let held = self.hold(Ty::Inf, &c_name, mutable)?;
+            self.support.need(Helper::BigInt);
+            let held = self.hold(Ty::BigInt, &c_name, mutable)?;
             self.line(out, &format!("{held} = {counter};"));
             Local {
                 name: if self.frame.is_some() { held } else { c_name },
-                ty: Ty::Inf,
+                ty: Ty::BigInt,
                 constant: None,
             }
         } else {
@@ -1037,7 +1037,7 @@ impl Emitter<'_> {
             .into_iter()
             .flatten()
             .filter_map(|expression| expression.ty)
-            .any(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::Inf)));
+            .any(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::BigInt)));
         let start = self.range_bound(out, start, &start_raw, magnus)?;
         let end = self.range_bound(out, end, &end_raw, magnus)?;
         let start_name = if self.frame.is_some() {
@@ -1060,7 +1060,7 @@ impl Emitter<'_> {
                     step_raw
                 };
                 if magnus {
-                    self.support.need(Helper::Magnus);
+                    self.support.need(Helper::BigInt);
                     self.support.need(Helper::Trap);
                     self.line(out, &format!("if (!(faber_magnus_cmp({step_name}, (faber_magnus){{0}}) > 0)) {{ {abort}; }}", abort = crate::trap::c_abort_lit("range step must be positive", radix_runtime_contract::trap::TrapKind::ProgramLogic)));
                 } else {
@@ -1079,9 +1079,9 @@ impl Emitter<'_> {
                 (step_name, bound.constant, bound.fits)
             }
             None if magnus => {
-                self.support.need(Helper::Magnus);
+                self.support.need(Helper::BigInt);
                 let step_raw = format!("faber_s{n}");
-                let held = self.hold(Ty::Inf, &step_raw, true)?;
+                let held = self.hold(Ty::BigInt, &step_raw, true)?;
                 if self.frame.is_some() {
                     self.line(
                         out,
@@ -1126,7 +1126,7 @@ impl Emitter<'_> {
             let condition = if implied {
                 "true".to_owned()
             } else if magnus {
-                self.support.need(Helper::Magnus);
+                self.support.need(Helper::BigInt);
                 format!("faber_magnus_cmp({start_name}, {end_name}) <= 0")
             } else {
                 format!("{start_name} <= {end_name}")
@@ -1153,7 +1153,7 @@ impl Emitter<'_> {
         };
         let counter_raw = format!("faber_r{n}");
         let counter_ty = if magnus || (narrow.is_some() || native) {
-            Some(if magnus { Ty::Inf } else { Ty::Int })
+            Some(if magnus { Ty::BigInt } else { Ty::Int })
         } else {
             None
         };
@@ -1307,12 +1307,12 @@ impl Emitter<'_> {
     ) -> Result<RangeBound, CodegenError> {
         let value = self.expr(expr)?;
         let held = if magnus {
-            self.hold(Ty::Inf, name, true)?
+            self.hold(Ty::BigInt, name, true)?
         } else {
             self.hold_c_type("faber_i128", name)
         };
         if magnus {
-            if !matches!(value.value, Value::Int | Value::Exact | Value::Inf) {
+            if !matches!(value.value, Value::Int | Value::Exact | Value::BigInt) {
                 return Err(unsupported("range bound that is not an integer"));
             }
             let text = self.magnus_value(&value);
@@ -1359,12 +1359,12 @@ impl Emitter<'_> {
         let raw = self.names.resolve_symbol(name);
         let c_name = self.scope.claim(&prefixed_binding_name(kind, raw));
         if axis.carrier == Carrier::Magnus {
-            self.support.need(Helper::Magnus);
-            let held = self.hold(Ty::Inf, &c_name, mutable)?;
+            self.support.need(Helper::BigInt);
+            let held = self.hold(Ty::BigInt, &c_name, mutable)?;
             self.line(out, &format!("{held} = {};", axis.counter));
             return Ok(Local {
                 name: if self.frame.is_some() { held } else { c_name },
-                ty: Ty::Inf,
+                ty: Ty::BigInt,
                 constant: None,
             });
         }

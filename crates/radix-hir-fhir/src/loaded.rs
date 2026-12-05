@@ -467,14 +467,14 @@ pub fn map_cli_program(wire: crate::CliProgramWire) -> radix_codegen_shared::cli
     /// Retain the argument parser's stored category, including the explicit unknown category.
     fn map_cli_type(w: &CliTypeWire) -> radix_codegen_shared::cli_ir::CliType {
         match w {
-            CliTypeWire::Textus => radix_codegen_shared::cli_ir::CliType::Textus,
-            CliTypeWire::Numerus => radix_codegen_shared::cli_ir::CliType::Numerus,
-            CliTypeWire::Fractus => radix_codegen_shared::cli_ir::CliType::Fractus,
-            CliTypeWire::Bivalens => radix_codegen_shared::cli_ir::CliType::Bivalens,
-            CliTypeWire::Octeti => radix_codegen_shared::cli_ir::CliType::Octeti,
-            CliTypeWire::Ignotum => radix_codegen_shared::cli_ir::CliType::Ignotum,
-            CliTypeWire::ListaTextus => radix_codegen_shared::cli_ir::CliType::ListaTextus,
-            CliTypeWire::ListaNumerus => radix_codegen_shared::cli_ir::CliType::ListaNumerus,
+            CliTypeWire::Textus => radix_codegen_shared::cli_ir::CliType::Text,
+            CliTypeWire::Numerus => radix_codegen_shared::cli_ir::CliType::Int,
+            CliTypeWire::Fractus => radix_codegen_shared::cli_ir::CliType::Float,
+            CliTypeWire::Bivalens => radix_codegen_shared::cli_ir::CliType::Bool,
+            CliTypeWire::Octeti => radix_codegen_shared::cli_ir::CliType::Bytes,
+            CliTypeWire::Ignotum => radix_codegen_shared::cli_ir::CliType::Unknown,
+            CliTypeWire::ListaTextus => radix_codegen_shared::cli_ir::CliType::TextList,
+            CliTypeWire::ListaNumerus => radix_codegen_shared::cli_ir::CliType::IntList,
         }
     }
 

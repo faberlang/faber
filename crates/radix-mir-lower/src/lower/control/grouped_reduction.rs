@@ -841,7 +841,7 @@ impl FunctionBuilder<'_> {
         self.storage.frontier.restore_current(Some(capture_entry));
         self.with_breakable(Some(capture_exit), capture_exit, None, |builder| {
             builder.with_return_target(
-                super::super::ReturnTarget::FilumCapture(FilumCapture { term_result, ty: term_mir_ty }),
+                super::super::ReturnTarget::ThreadCapture(FilumCapture { term_result, ty: term_mir_ty }),
                 |builder| {
                     if let Some(prelude) = prelude {
                         for statement in prelude {

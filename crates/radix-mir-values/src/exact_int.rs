@@ -67,7 +67,7 @@ pub fn exact_carrier(value: i128, width: NumericWidth) -> Option<Value> {
 }
 
 /// Choose a bounded runner carrier when `value` fits `[i64::MIN, u64::MAX]`,
-/// or canonical `Value::Magnus` when it overflows the 64-bit carrier range (#5622).
+/// or canonical `Value::BigInt` when it overflows the 64-bit carrier range (#5622).
 pub fn exact_carrier_or_magnus(value: i128, width: NumericWidth) -> Value {
     if let Some(carrier) = exact_carrier(value, width) {
         carrier
@@ -203,7 +203,7 @@ pub fn exact_int_binop(
 ) -> Option<Result<Value, RunnerError>> {
     if width == NumericWidth::Inf
         || width.is_wide_int()
-        || matches!((left, right), (Value::Magnus(_), _) | (_, Value::Magnus(_)))
+        || matches!((left, right), (Value::BigInt(_), _) | (_, Value::BigInt(_)))
     {
         return Some(inf::binop(
             op,
@@ -233,7 +233,7 @@ pub fn exact_neg(
     width: NumericWidth,
     _span: Span,
 ) -> Option<Result<Value, RunnerError>> {
-    if width == NumericWidth::Inf || width.is_wide_int() || matches!(value, Value::Magnus(_)) {
+    if width == NumericWidth::Inf || width.is_wide_int() || matches!(value, Value::BigInt(_)) {
         return Some(Ok(inf::neg(&inf::to_magnus(value)?)));
     }
     let a = int_value(value)?;
@@ -248,7 +248,7 @@ pub fn exact_bitnot(
     width: NumericWidth,
     _span: Span,
 ) -> Option<Result<Value, RunnerError>> {
-    if width == NumericWidth::Inf || width.is_wide_int() || matches!(value, Value::Magnus(_)) {
+    if width == NumericWidth::Inf || width.is_wide_int() || matches!(value, Value::BigInt(_)) {
         return Some(Ok(inf::bit_not(&inf::to_magnus(value)?)));
     }
     let a = int_value(value)?;
@@ -297,11 +297,11 @@ pub fn cmp_int_float(int: i128, float: f64) -> Option<std::cmp::Ordering> {
 pub fn cmp_numeric(left: &Value, right: &Value) -> Option<std::cmp::Ordering> {
     match (left, right) {
         // Route bignums before bounded extraction, which intentionally does not accept Magnus.
-        (Value::Magnus(a), Value::Float(b)) => inf::cmp_magnus_float(a, *b),
-        (Value::Float(a), Value::Magnus(b)) => {
+        (Value::BigInt(a), Value::Float(b)) => inf::cmp_magnus_float(a, *b),
+        (Value::Float(a), Value::BigInt(b)) => {
             inf::cmp_magnus_float(b, *a).map(std::cmp::Ordering::reverse)
         }
-        (Value::Magnus(_), _) | (_, Value::Magnus(_)) => {
+        (Value::BigInt(_), _) | (_, Value::BigInt(_)) => {
             Some(inf::to_magnus(left)?.cmp(&inf::to_magnus(right)?))
         }
         (Value::Float(a), Value::Float(b)) => a.partial_cmp(b),

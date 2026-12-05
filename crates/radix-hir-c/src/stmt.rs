@@ -163,7 +163,7 @@ impl Emitter<'_> {
         // below holds it as a plain C temporary.
         if end
             .ty
-            .is_some_and(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::Inf)))
+            .is_some_and(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::BigInt)))
         {
             return Ok(false);
         }
@@ -2789,7 +2789,7 @@ impl Emitter<'_> {
             | radix_types::Type::BoundedAscii { .. }
             | radix_types::Type::BoundedString { .. } => false,
             _ => classify(self.type_view(), ty).is_ok_and(|class| {
-                !matches!(class, Ty::Genus(_) | Ty::Opt(crate::ty::Inner::Genus(_)))
+                !matches!(class, Ty::Class(_) | Ty::Opt(crate::ty::Inner::Class(_)))
             }),
         }
     }
@@ -2826,7 +2826,7 @@ impl Emitter<'_> {
             && operands.iter().any(|operand| {
                 matches!(
                     operand.value,
-                    Value::List(_) | Value::Set(_) | Value::Genus(_) | Value::Opt(_)
+                    Value::List(_) | Value::Set(_) | Value::Class(_) | Value::Opt(_)
                 )
             });
         let tokens = self.names.display_tokens().clone();
@@ -2881,7 +2881,7 @@ impl Emitter<'_> {
                             let call = self.fprint_list(stream, &value.text, elem, as_float)?;
                             stmts.push(format!("{call};"));
                         }
-                        Value::Genus(def_id) => {
+                        Value::Class(def_id) => {
                             let call = self.fprint_genus(stream, &value.text, def_id)?;
                             stmts.push(format!("{call};"));
                         }
@@ -2969,8 +2969,8 @@ impl Emitter<'_> {
                             let shown = self.show(&value)?;
                             stmts.push(format!("fputs({shown}, {stream});"));
                         }
-                        Value::Inf => return Err(not_yet("arena-free printing of inf")),
-                        Value::Valor => return Err(not_yet("arena-free printing of valor")),
+                        Value::BigInt => return Err(not_yet("arena-free printing of inf")),
+                        Value::Dynamic => return Err(not_yet("arena-free printing of valor")),
                         Value::Map(..) => return Err(not_yet("printing a map")),
                         Value::Match => return Err(not_yet("printing a regex match value")),
                         Value::Record(_) => return Err(not_yet("printing a structural record")),
@@ -3037,16 +3037,16 @@ impl Emitter<'_> {
                             format!("faber_i128_text({}, (char[41]){{0}})", value.text),
                         )
                     }
-                    Value::Inf => {
-                        self.support.need(Helper::Magnus);
+                    Value::BigInt => {
+                        self.support.need(Helper::BigInt);
                         (
                             "%s",
                             format!("faber_magnus_decimal(faber_a, {})", value.text),
                         )
                     }
                     Value::Text => ("%s", value.text),
-                    Value::Valor => {
-                        self.support.need(Helper::Valor);
+                    Value::Dynamic => {
+                        self.support.need(Helper::Dynamic);
                         (
                             "%s",
                             format!(
@@ -3088,7 +3088,7 @@ impl Emitter<'_> {
                     Value::Matrix(element, rows, columns) => {
                         ("%s", self.matrix_show(&value, element, rows, columns))
                     }
-                    Value::Genus(def_id) => ("%s", self.show_genus(&value.text, def_id)?),
+                    Value::Class(def_id) => ("%s", self.show_genus(&value.text, def_id)?),
                     Value::Record(_) => return Err(not_yet("printing a structural record")),
                     Value::Range => return Err(not_yet("printing a range value")),
                     Value::Opt(inner) => ("%s", self.show_option(&value.text, inner)?),

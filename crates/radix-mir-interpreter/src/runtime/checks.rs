@@ -219,7 +219,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                     )
                     | (Value::Char(_), Type::Primitive(Primitive::Char))
                     | (
-                        Value::Octeti(_),
+                        Value::Bytes(_),
                         Type::Primitive(Primitive::Bytes)
                             | Type::Array(_)
                             | Type::BoundedBytes { .. }
@@ -232,7 +232,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                     | (Value::Ledger(_), Type::Ledger(_, _))
                     | (Value::Set(_), Type::Set(_))
                     | (
-                        Value::Instans(_),
+                        Value::Instant(_),
                         Type::Primitive(Primitive::Instant) | Type::SizedInstant(_)
                     )
                     | (Value::Regex(_), Type::Primitive(Primitive::Regex))

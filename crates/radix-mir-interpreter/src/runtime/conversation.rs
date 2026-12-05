@@ -34,7 +34,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                 "sermo_set_opener runtime arity",
             ));
         };
-        let Value::Sermo(sermo) = self.eval_operand(sermo, span)? else {
+        let Value::Conversation(sermo) = self.eval_operand(sermo, span)? else {
             return Err(RunnerError::internal(
                 span,
                 "sermo_set_opener requires sermo handle",
@@ -77,7 +77,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                 "sermo operation requires receiver",
             ));
         };
-        let Value::Sermo(sermo) = self.eval_operand(receiver, span)? else {
+        let Value::Conversation(sermo) = self.eval_operand(receiver, span)? else {
             return Err(RunnerError::internal(
                 span,
                 "sermo operation receiver mismatch",
@@ -114,11 +114,11 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
             MirSermoOp::ResourceIdError => {
                 Ok(Value::Str(Self::sermo_take_resource_error(&sermo).into()))
             }
-            MirSermoOp::SendView => Ok(Value::Sermo(Rc::new(RefCell::new(
-                sermo.borrow().with_view(SermoView::Meus),
+            MirSermoOp::SendView => Ok(Value::Conversation(Rc::new(RefCell::new(
+                sermo.borrow().with_view(SermoView::Outbound),
             )))),
-            MirSermoOp::ReceiveView => Ok(Value::Sermo(Rc::new(RefCell::new(
-                sermo.borrow().with_view(SermoView::Tuus),
+            MirSermoOp::ReceiveView => Ok(Value::Conversation(Rc::new(RefCell::new(
+                sermo.borrow().with_view(SermoView::Inbound),
             )))),
             MirSermoOp::Send => Ok(Value::Unit),
             MirSermoOp::Flush => Self::sermo_flush(&sermo, span),

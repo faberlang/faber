@@ -1072,12 +1072,12 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             .params
             .iter()
             .filter_map(|seed| match *seed {
-                ParamSeed::Genus { local, binding } => Some((local, binding)),
+                ParamSeed::Class { local, binding } => Some((local, binding)),
                 _ => None,
             })
             .collect();
         for (local, binding) in genus_seeds {
-            let BindingFact::Genus { fields } = &self.bindings[binding] else {
+            let BindingFact::Class { fields } = &self.bindings[binding] else {
                 return Err("genus parameter binding is not a genus".to_owned());
             };
             let fields = fields.clone();
@@ -1177,7 +1177,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                     let zero = self.builder.ins().iconst(types::I64, 0);
                     self.def_local(local, zero, Carrier::Int);
                 }
-                ParamSeed::Scalar { .. } | ParamSeed::Genus { .. } | ParamSeed::Tensor { .. } => {}
+                ParamSeed::Scalar { .. } | ParamSeed::Class { .. } | ParamSeed::Tensor { .. } => {}
             }
         }
         let lane = self.builder.use_var(self.lane);

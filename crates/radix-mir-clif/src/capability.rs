@@ -2094,7 +2094,7 @@ impl MirVisitor for ClifCapability<'_> {
         // The `processus::argv` kernel provider is served by either the runtime or the device
         // bridge from the captured program arguments, as the interpreter does.
         let process_argv = matches!(&call.intrinsic, MirIntrinsic::Provider(provider)
-            if provider.kind == MirProviderKind::Kernel(radix_mir::KernelModule::Processus)
+            if provider.kind == MirProviderKind::Kernel(radix_mir::KernelModule::Process)
                 && self.interner.is_some_and(|interner| interner.resolve(provider.name) == "argv"));
         if let MirIntrinsic::Provider(provider) = &call.intrinsic
             && !process_argv

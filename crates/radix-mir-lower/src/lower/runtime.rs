@@ -186,7 +186,7 @@ pub(super) enum SyntheticHelperKey {
         error_ty: MirType,
     },
     /// Runtime conversion isolated behind a function error channel.
-    Conversio {
+    Conversion {
         /// ABI types: source, optional runtime shape, then flattened declared defaults; not empty.
         params: Vec<MirType>,
         /// Semantic conversion target, distinct from a nullable result carrier.

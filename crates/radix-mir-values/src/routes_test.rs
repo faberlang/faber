@@ -66,7 +66,7 @@ fn solum_funde_writes_a_nested_signed_int_byte_list() {
     assert_eq!(serve("solum:funde", &opener), Ok(Vec::new()));
     let read = serve("solum:hauri", &Value::Str(path_text.into()));
     std::fs::remove_file(&path).expect("remove scratch file");
-    assert_eq!(read, Ok(vec![Value::Octeti(vec![0x6f, 0x6b])]));
+    assert_eq!(read, Ok(vec![Value::Bytes(vec![0x6f, 0x6b])]));
 }
 
 #[test]
@@ -104,7 +104,7 @@ fn solum_funde_round_trips_a_nested_byte_list() {
     assert_eq!(serve("solum:funde", &opener), Ok(Vec::new()));
     let read = serve("solum:hauri", &Value::Str(path_text.into()));
     std::fs::remove_file(&path).expect("remove scratch file");
-    assert_eq!(read, Ok(vec![Value::Octeti(data.to_vec())]));
+    assert_eq!(read, Ok(vec![Value::Bytes(data.to_vec())]));
 }
 
 #[test]
@@ -140,7 +140,7 @@ fn solum_hauri_reply_reaches_consolum_funde() {
     assert_eq!(serve("solum:funde", &opener), Ok(Vec::new()));
     let read = serve("solum:hauri", &Value::Str(path_text.into())).expect("read bytes");
     std::fs::remove_file(&path).expect("remove scratch file");
-    assert_eq!(read, vec![Value::Octeti(data)]);
+    assert_eq!(read, vec![Value::Bytes(data)]);
     // The `solum.read_bytes` reply value is accepted by `consolum` write as a
     // whole-opener byte value, with no re-wrapping or text round trip.
     assert_eq!(serve("consolum:funde", &read[0]), Ok(Vec::new()));

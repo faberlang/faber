@@ -1777,7 +1777,7 @@ impl FunctionLower<'_, '_> {
                 self.tensor_shape_size(destination, expression, &call.args)
             }
             MirIntrinsic::Provider(provider)
-                if provider.kind == MirProviderKind::Kernel(radix_mir::KernelModule::Processus)
+                if provider.kind == MirProviderKind::Kernel(radix_mir::KernelModule::Process)
                     && self.state.input.interner.resolve(provider.name) == "argv" =>
             {
                 let Some(destination) = destination else {

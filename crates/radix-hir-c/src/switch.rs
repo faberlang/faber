@@ -105,7 +105,7 @@ impl Emitter<'_> {
             let ty = match operand.value {
                 Value::Int => Ty::Int,
                 Value::Text => Ty::Text,
-                Value::Valor => return Err(not_yet("switch over a valor value")),
+                Value::Dynamic => return Err(not_yet("switch over a valor value")),
                 Value::Regex => return Err(not_yet("switch over a regex value")),
                 Value::Match => return Err(not_yet("switch over a regex match value")),
                 Value::Truth => Ty::Bool,
@@ -115,7 +115,7 @@ impl Emitter<'_> {
                 Value::List(elem) => Ty::List(elem),
                 Value::Set(elem) => Ty::Set(elem),
                 Value::Map(k, v) => Ty::Map(k, v),
-                Value::Genus(def_id) => Ty::Genus(def_id),
+                Value::Class(def_id) => Ty::Class(def_id),
                 Value::Record(_) => return Err(not_yet("switch over a structural record")),
                 Value::Range => return Err(not_yet("switch over a range value")),
                 Value::Opt(inner) => Ty::Opt(inner),
@@ -131,7 +131,7 @@ impl Emitter<'_> {
                 Value::Exact | Value::Void | Value::None => {
                     return Err(unsupported("switch over a value with no class"));
                 }
-                Value::Inf => return Err(not_yet("switch over an inf value")),
+                Value::BigInt => return Err(not_yet("switch over an inf value")),
                 Value::Func(_) => {
                     return Err(not_yet("switch over a function value"));
                 }
@@ -472,7 +472,7 @@ impl Emitter<'_> {
                 "variant pattern of a name that is not a variant",
             ));
         };
-        if subject.value != Value::Genus(enum_def) {
+        if subject.value != Value::Class(enum_def) {
             return Err(unsupported("variant pattern over a different value class"));
         }
         let (tag, fields) = (variant.tag, variant.fields.clone());

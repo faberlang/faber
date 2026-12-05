@@ -1077,7 +1077,7 @@ pub(crate) struct Emitter<'a> {
     /// `true` while emitting the body of a settled-static closure so `faber_a` is never used.
     in_static_closure: bool,
     /// The genera the program declares.
-    genera: FxHashMap<DefId, crate::genus::Genus>,
+    genera: FxHashMap<DefId, crate::genus::Class>,
     /// The genera whose list families are required by a concrete list type.
     genus_list_elements: FxHashSet<DefId>,
     /// Synthesized callbacks for independently evaluated grid-reduction terms.
@@ -1568,8 +1568,8 @@ impl Emitter<'_> {
             Ty::Bool => self.support.need_bool(),
             Ty::Float | Ty::Float32 => self.support.need(crate::helpers::Helper::Float),
             Ty::Decimal => self.support.need(crate::helpers::Helper::Decimal),
-            Ty::Inf => self.support.need(crate::helpers::Helper::Magnus),
-            Ty::Text | Ty::Genus(_) | Ty::None => {}
+            Ty::BigInt => self.support.need(crate::helpers::Helper::BigInt),
+            Ty::Text | Ty::Class(_) | Ty::None => {}
             Ty::Record(id) => {
                 let fields = match self.types.get(radix_types::TypeId(id)) {
                     radix_types::Type::Record(fields) => {
@@ -1583,7 +1583,7 @@ impl Emitter<'_> {
                     }
                 }
             }
-            Ty::Valor => self.support.need(crate::helpers::Helper::Valor),
+            Ty::Value => self.support.need(crate::helpers::Helper::Dynamic),
             Ty::Regex | Ty::Match => self.support.need(crate::helpers::Helper::Regex),
             Ty::List(elem) | Ty::Set(elem) => {
                 self.support.need(crate::helpers::Helper::List(
@@ -1593,14 +1593,14 @@ impl Emitter<'_> {
                 if elem == crate::ty::Elem::Match {
                     self.support.need(crate::helpers::Helper::Regex);
                 }
-                if let Elem::Genus(def_id) = elem {
+                if let Elem::Class(def_id) = elem {
                     self.genus_list_elements.insert(def_id);
                 }
                 if elem == crate::ty::Elem::Bool {
                     self.support.need_bool();
                 }
-                if elem == crate::ty::Elem::Inf {
-                    self.support.need(crate::helpers::Helper::Magnus);
+                if elem == crate::ty::Elem::BigInt {
+                    self.support.need(crate::helpers::Helper::BigInt);
                 }
                 // A tensor list's cell is that family's handle struct, so the
                 // family declaration must precede the list family.

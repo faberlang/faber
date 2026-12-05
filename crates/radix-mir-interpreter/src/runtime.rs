@@ -605,7 +605,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     // Text storage retains scalar and ASCII metadata, so this hot path is constant-time.
                     Value::Str(text) => text.scalar_len(),
                     Value::Ascii(_) => 1,
-                    Value::Octeti(bytes) => bytes.len(),
+                    Value::Bytes(bytes) => bytes.len(),
                     _ => return Err(RunnerError::internal(span, "length receiver type mismatch")),
                 };
                 Ok(Value::Int(len as i64))
@@ -817,7 +817,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                             ))
                         }
                     }
-                    Value::Octeti(mut bytes) => {
+                    Value::Bytes(mut bytes) => {
                         if let Some(capacity) = self.collection_capacity(receiver_operand, span)?
                             && bytes.len() >= capacity
                         {
@@ -832,10 +832,10 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         // bytes owns its bytes, so place receivers need write-back for mutation to
                         // persist.
                         if let MirOperand::Place(place) = receiver_operand {
-                            self.write_place(place, Value::Octeti(bytes), span)?;
+                            self.write_place(place, Value::Bytes(bytes), span)?;
                             Ok(Value::Unit)
                         } else {
-                            Ok(Value::Octeti(bytes))
+                            Ok(Value::Bytes(bytes))
                         }
                     }
                     Value::ComplexList(cell) => {
@@ -1608,7 +1608,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         let identity = provider_identity(provider, self.interner);
         if let MirProviderKind::Kernel(module) = provider.kind {
             // No kernel module serves argv; Host already owns the script arguments.
-            if module == radix_mir::KernelModule::Processus
+            if module == radix_mir::KernelModule::Process
                 && self.interner.resolve(provider.name) == "argv"
             {
                 let argv: Vec<Value> = self
@@ -1672,7 +1672,7 @@ pub(crate) fn integer_tag_matches(value: &Value, target: &Type) -> bool {
         && match value {
             Value::Int(_) => true,
             Value::UInt(magnitude) => unbounded || i64::try_from(*magnitude).is_ok(),
-            Value::Magnus(_) => unbounded,
+            Value::BigInt(_) => unbounded,
             _ => false,
         }
 }
@@ -1888,8 +1888,8 @@ fn interval_bounds_reversed(start: &Value, end: &Value) -> bool {
         (Value::UInt(a), Value::UInt(b)) => a > b,
         (Value::Float(a), Value::Float(b)) => a > b,
         // Compare large integer bounds without a float round-trip.
-        (Value::Magnus(_), Value::Int(_) | Value::UInt(_) | Value::Magnus(_))
-        | (Value::Int(_) | Value::UInt(_), Value::Magnus(_)) => {
+        (Value::BigInt(_), Value::Int(_) | Value::UInt(_) | Value::BigInt(_))
+        | (Value::Int(_) | Value::UInt(_), Value::BigInt(_)) => {
             super::exact_int::cmp_numeric(start, end).is_some_and(std::cmp::Ordering::is_gt)
         }
         _ => false,
@@ -2370,7 +2370,7 @@ fn value_needs_tensor_escape_preparation(value: &Value) -> bool {
             .any(value_needs_tensor_escape_preparation),
         Value::Int(_)
         | Value::UInt(_)
-        | Value::Magnus(_)
+        | Value::BigInt(_)
         | Value::Float(_)
         | Value::Dec(..)
         | Value::DecWide(..)
@@ -2380,11 +2380,11 @@ fn value_needs_tensor_escape_preparation(value: &Value) -> bool {
         | Value::Char(_)
         | Value::Nil
         | Value::Unit
-        | Value::Octeti(_)
-        | Value::Instans(_)
+        | Value::Bytes(_)
+        | Value::Instant(_)
         | Value::Regex(_)
         | Value::Match(_)
-        | Value::Sermo(_)
+        | Value::Conversation(_)
         | Value::Function(_)
         | Value::Closure(_, _, _)
         | Value::ClosureEnvironment(_, _)
@@ -2774,7 +2774,7 @@ pub(crate) fn format_value(
         (Value::Int(v), FormatSpec::Layout(layout)) => Ok(render_integer(i128::from(*v), &layout)),
         (Value::UInt(v), FormatSpec::Layout(layout)) => Ok(render_integer(i128::from(*v), &layout)),
         // Render arbitrary-precision integer digits without rounding.
-        (Value::Magnus(v), FormatSpec::Layout(layout)) => {
+        (Value::BigInt(v), FormatSpec::Layout(layout)) => {
             Ok(radix_types::format_spec::render_magnus(v, &layout))
         }
         (Value::Float(v), FormatSpec::Layout(layout)) => {
@@ -2783,7 +2783,7 @@ pub(crate) fn format_value(
             }))
         }
         (Value::Str(v), FormatSpec::Layout(layout)) => Ok(render_text(v, &layout)),
-        (Value::Instans(v), FormatSpec::Preset(preset)) => {
+        (Value::Instant(v), FormatSpec::Preset(preset)) => {
             Ok(render_instans_preset(&v.to_rfc3339(), preset))
         }
         _ => Err(RunnerError::internal(

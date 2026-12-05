@@ -935,7 +935,7 @@ pub(super) enum DeviceBlockRouting<Var, P> {
     #[default]
     Direct,
     /// Function opens at least one omnia device block and routes queued faults through the bridge.
-    OmniaRouted {
+    AllRouted {
         base: Var,
         sites: Vec<(MirBlockId, P)>,
     },
@@ -944,19 +944,19 @@ pub(super) enum DeviceBlockRouting<Var, P> {
 impl<Var: Copy, P> DeviceBlockRouting<Var, P> {
     /// Activate omnia handled-block routing with its entry stack base and collected sites.
     pub(super) fn enable_omnia(&mut self, base: Var, sites: Vec<(MirBlockId, P)>) {
-        *self = Self::OmniaRouted { base, sites };
+        *self = Self::AllRouted { base, sites };
     }
 
     /// Whether this function routes device launches under an omnia block stack.
     pub(super) fn is_omnia_routed(&self) -> bool {
-        matches!(self, Self::OmniaRouted { .. })
+        matches!(self, Self::AllRouted { .. })
     }
 
     /// Variable holding this function's entry block-stack depth, when omnia-routed.
     pub(super) fn base(&self) -> Option<Var> {
         match self {
             Self::Direct => None,
-            Self::OmniaRouted { base, .. } => Some(*base),
+            Self::AllRouted { base, .. } => Some(*base),
         }
     }
 
@@ -964,7 +964,7 @@ impl<Var: Copy, P> DeviceBlockRouting<Var, P> {
     pub(super) fn sites(&self) -> Option<&[(MirBlockId, P)]> {
         match self {
             Self::Direct => None,
-            Self::OmniaRouted { sites, .. } => Some(sites),
+            Self::AllRouted { sites, .. } => Some(sites),
         }
     }
 }

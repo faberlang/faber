@@ -493,7 +493,7 @@ impl Emitter<'_> {
         let operand = self.expr(value)?;
         let operand = match elem {
             Elem::Int => self.store_value(operand, Ty::Int)?,
-            Elem::Inf => self.store_value(operand, Ty::Inf)?,
+            Elem::BigInt => self.store_value(operand, Ty::BigInt)?,
             // A sized element keeps the sized store rule: the typechecker's
             // element store (an `Element` site) already checked the range, and
             // an exact value that arrives with no store node narrows through
@@ -509,13 +509,13 @@ impl Emitter<'_> {
             Elem::OptionalInt => self.store_value(operand, Ty::Opt(Inner::Int))?,
             // Optional genus cells use the same nullable pointer representation as
             // ordinary genus cells; retain NULL for none and the pointer for presence.
-            Elem::Genus(def_id) => match operand.value {
+            Elem::Class(def_id) => match operand.value {
                 Value::None => {
-                    let none = self.none_of(Ty::Opt(Inner::Genus(def_id)))?;
-                    Operand::new(none.text, Value::Genus(def_id)).with_effect(operand.effect)
+                    let none = self.none_of(Ty::Opt(Inner::Class(def_id)))?;
+                    Operand::new(none.text, Value::Class(def_id)).with_effect(operand.effect)
                 }
-                Value::Genus(actual) | Value::Opt(Inner::Genus(actual)) if actual == def_id => {
-                    Operand::new(operand.text, Value::Genus(def_id)).with_effect(operand.effect)
+                Value::Class(actual) | Value::Opt(Inner::Class(actual)) if actual == def_id => {
+                    Operand::new(operand.text, Value::Class(def_id)).with_effect(operand.effect)
                 }
                 _ => operand,
             },
@@ -1026,7 +1026,7 @@ impl Emitter<'_> {
         {
             return Err(not_yet("list method outside tensor-element storage"));
         }
-        if matches!(elem, Elem::Genus(_))
+        if matches!(elem, Elem::Class(_))
             && !matches!(
                 entry.mir_kind,
                 IntrinsicMirKind::Collection(
@@ -1670,7 +1670,7 @@ impl Emitter<'_> {
             }
             _ => return Err(unsupported("sort of a value that is not a list")),
         };
-        if matches!(elem, Elem::Genus(_)) {
+        if matches!(elem, Elem::Class(_)) {
             return Err(not_yet("sorting a list of genus"));
         }
         if matches!(elem, Elem::Nested(_)) {
@@ -1713,7 +1713,7 @@ impl Emitter<'_> {
         entry: &radix_intrinsics::MethodIntrinsic,
         args: &[HirCallArg],
     ) -> Result<Operand, CodegenError> {
-        if matches!(elem, Elem::Genus(_))
+        if matches!(elem, Elem::Class(_))
             && !(op == MirCollectionOp::Index
                 && entry.return_kind == IntrinsicReturnKind::OptionInner)
         {
@@ -2092,7 +2092,7 @@ impl Emitter<'_> {
         if elem == Elem::Match {
             return Err(not_yet("display of a list of regex matches"));
         }
-        if matches!(elem, Elem::Genus(_)) {
+        if matches!(elem, Elem::Class(_)) {
             return Err(not_yet("display of a list of genus"));
         }
         if matches!(elem, Elem::Nested(_)) {
@@ -2104,8 +2104,8 @@ impl Emitter<'_> {
         if matches!(elem, Elem::Tensor(_)) {
             return Err(not_yet("display of a list of tensors"));
         }
-        if elem == Elem::Inf {
-            self.support.need(Helper::Magnus);
+        if elem == Elem::BigInt {
+            self.support.need(Helper::BigInt);
             self.support.need(Helper::List(elem, ListOp::Show));
             let name = format!("faber_magnus_list_{}", self.temps);
             self.temps += 1;

@@ -685,7 +685,7 @@ impl ConstTrack {
         matches!(
             self.temp_aggregates.get(&temp),
             Some(
-                TempAggregate::VacuaTensor { .. }
+                TempAggregate::EmptyTensor { .. }
                     | TempAggregate::ConstTensor { .. }
                     | TempAggregate::ConstArray { .. }
             )
@@ -702,12 +702,12 @@ impl ConstTrack {
     pub(super) fn take_vacua_tensor(&mut self, temp: MirTempId) -> Option<(MirType, Option<Val>)> {
         if !matches!(
             self.temp_aggregates.get(&temp),
-            Some(TempAggregate::VacuaTensor { .. })
+            Some(TempAggregate::EmptyTensor { .. })
         ) {
             return None;
         }
         match self.temp_aggregates.remove(&temp) {
-            Some(TempAggregate::VacuaTensor { ty, fill }) => Some((ty, fill)),
+            Some(TempAggregate::EmptyTensor { ty, fill }) => Some((ty, fill)),
             _ => None,
         }
     }

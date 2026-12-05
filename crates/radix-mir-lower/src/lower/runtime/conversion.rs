@@ -1389,7 +1389,7 @@ impl FunctionBuilder<'_> {
             .iter()
             .flat_map(|defaults| defaults.fields.iter().map(|field| field.value.clone()))
             .collect();
-        let key = SyntheticHelperKey::Conversio {
+        let key = SyntheticHelperKey::Conversion {
             params: helper_param_tys.clone(),
             target,
             conversion_params: params.to_vec(),

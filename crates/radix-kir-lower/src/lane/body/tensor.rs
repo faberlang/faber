@@ -37,7 +37,7 @@ pub(in super::super) struct PrivateTensor {
 #[derive(Debug, Clone)]
 pub(super) enum TempAggregate {
     /// Freshly constructed vacua/filled tensor temp before local assignment.
-    VacuaTensor { ty: MirType, fill: Option<Val> },
+    EmptyTensor { ty: MirType, fill: Option<Val> },
     /// Array aggregate temp holding compile-time scalar constants.
     ConstArray {
         ty: MirType,
@@ -291,7 +291,7 @@ impl<'a> Body<'a> {
         if let MirPlaceBase::Temp(temp) = destination.base {
             self.consts.temp_aggregates.insert(
                 temp,
-                TempAggregate::VacuaTensor {
+                TempAggregate::EmptyTensor {
                     ty: aggregate.ty,
                     fill: None,
                 },
@@ -337,7 +337,7 @@ impl<'a> Body<'a> {
             if let MirPlaceBase::Temp(dst_temp) = destination.base {
                 self.consts.temp_aggregates.insert(
                     dst_temp,
-                    TempAggregate::VacuaTensor {
+                    TempAggregate::EmptyTensor {
                         ty,
                         fill: Some(fill_val),
                     },

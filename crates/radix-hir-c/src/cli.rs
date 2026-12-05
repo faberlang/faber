@@ -87,13 +87,13 @@ impl CliField {
     /// The classified C storage one CLI value lands in.
     fn class(self_ty: &CliType) -> Result<Ty, crate::CodegenError> {
         Ok(match self_ty {
-            CliType::Textus => Ty::Text,
-            CliType::Numerus => Ty::Int,
-            CliType::Fractus => Ty::Float,
-            CliType::Bivalens => Ty::Bool,
-            CliType::ListaTextus => Ty::List(Elem::Text),
-            CliType::ListaNumerus => Ty::List(Elem::Int),
-            CliType::Octeti | CliType::Ignotum => {
+            CliType::Text => Ty::Text,
+            CliType::Int => Ty::Int,
+            CliType::Float => Ty::Float,
+            CliType::Bool => Ty::Bool,
+            CliType::TextList => Ty::List(Elem::Text),
+            CliType::IntList => Ty::List(Elem::Int),
+            CliType::Bytes | CliType::Unknown => {
                 return Err(not_yet(ISSUE_OPERAND_TYPE));
             }
         })
@@ -132,9 +132,9 @@ impl CliField {
     /// The parse expression turning one raw C string into the field's value.
     fn parse_expression(&self, raw: &str) -> String {
         match self.ty {
-            CliType::Numerus | CliType::ListaNumerus => format!("faber_cli_integer({raw})"),
-            CliType::Fractus => format!("faber_cli_float({raw})"),
-            CliType::Bivalens => format!("faber_cli_boolean({raw})"),
+            CliType::Int | CliType::IntList => format!("faber_cli_integer({raw})"),
+            CliType::Float => format!("faber_cli_float({raw})"),
+            CliType::Bool => format!("faber_cli_boolean({raw})"),
             _ => format!("faber_cli_text(faber_a, {raw})"),
         }
     }
@@ -143,11 +143,11 @@ impl CliField {
 /// The `<…>` value name help prints for a value-taking option.
 fn cli_value_name(ty: &CliType) -> &'static str {
     match ty {
-        CliType::Numerus | CliType::ListaNumerus => "<NUMERUS>",
-        CliType::Fractus => "<FRACTUS>",
-        CliType::Bivalens => "<BIVALENS>",
-        CliType::Textus | CliType::ListaTextus => "<TEXTUS>",
-        CliType::Octeti | CliType::Ignotum => "<OCTETI>",
+        CliType::Int | CliType::IntList => "<NUMERUS>",
+        CliType::Float => "<FRACTUS>",
+        CliType::Bool => "<BIVALENS>",
+        CliType::Text | CliType::TextList => "<TEXTUS>",
+        CliType::Bytes | CliType::Unknown => "<OCTETI>",
     }
 }
 
@@ -264,10 +264,10 @@ fn plan_field(
     // A rest operand captures a list whatever its element tag spells; a
     // `lista` tag is already a list (the MIR lowering's rule).
     let class = match (&ty, rest) {
-        (CliType::Textus, true) => Ty::List(Elem::Text),
-        (CliType::Numerus, true) => Ty::List(Elem::Int),
-        (CliType::Bivalens, true) => Ty::List(Elem::Bool),
-        (CliType::Fractus, true) => Ty::List(Elem::Float),
+        (CliType::Text, true) => Ty::List(Elem::Text),
+        (CliType::Int, true) => Ty::List(Elem::Int),
+        (CliType::Bool, true) => Ty::List(Elem::Bool),
+        (CliType::Float, true) => Ty::List(Elem::Float),
         (ty, _) => CliField::class(ty)?,
     };
     Ok(CliField {
@@ -452,7 +452,7 @@ fn cli_helpers(plan: &CliPlan) -> String {
         "__attribute__((noreturn)) static void faber_cli_error(const char *first, const char *second, const char *third) {\n    \
          fprintf(stderr, \"error: %s%s%s\\n\", first, second, third);\n    exit(2);\n}\n\n",
     );
-    if plan.any_value_field_of(|ty| matches!(ty, CliType::Numerus | CliType::ListaNumerus)) {
+    if plan.any_value_field_of(|ty| matches!(ty, CliType::Int | CliType::IntList)) {
         out.push_str(
             "__attribute__((unused)) static int64_t faber_cli_integer(const char *raw) {\n    \
              const char *at = raw;\n    \
@@ -464,7 +464,7 @@ fn cli_helpers(plan: &CliPlan) -> String {
              return (int64_t)(strtoll(raw, NULL, 10));\n}\n\n",
         );
     }
-    if plan.any_value_field_of(|ty| ty == CliType::Fractus) {
+    if plan.any_value_field_of(|ty| ty == CliType::Float) {
         out.push_str(
             "__attribute__((unused)) static double faber_cli_float(const char *raw) {\n    \
              const char *at = raw;\n    \
@@ -478,7 +478,7 @@ fn cli_helpers(plan: &CliPlan) -> String {
              return strtod(raw, NULL);\n}\n\n",
         );
     }
-    if plan.any_value_field_of(|ty| ty == CliType::Bivalens) {
+    if plan.any_value_field_of(|ty| ty == CliType::Bool) {
         out.push_str(
             "__attribute__((unused)) static bool faber_cli_boolean(const char *raw) {\n    \
              if (strcmp(raw, \"true\") == 0) return true;\n    \
@@ -877,15 +877,15 @@ pub(crate) fn cli_prototypes(plan: &CliPlan) -> String {
     out.push_str(
         "__attribute__((noreturn)) static void faber_cli_error(const char *first, const char *second, const char *third);\n",
     );
-    if plan.any_value_field_of(|ty| matches!(ty, CliType::Numerus | CliType::ListaNumerus)) {
+    if plan.any_value_field_of(|ty| matches!(ty, CliType::Int | CliType::IntList)) {
         out.push_str(
             "__attribute__((unused)) static int64_t faber_cli_integer(const char *raw);\n",
         );
     }
-    if plan.any_value_field_of(|ty| ty == CliType::Fractus) {
+    if plan.any_value_field_of(|ty| ty == CliType::Float) {
         out.push_str("__attribute__((unused)) static double faber_cli_float(const char *raw);\n");
     }
-    if plan.any_value_field_of(|ty| ty == CliType::Bivalens) {
+    if plan.any_value_field_of(|ty| ty == CliType::Bool) {
         out.push_str("__attribute__((unused)) static bool faber_cli_boolean(const char *raw);\n");
     }
     if plan.version.is_some() {

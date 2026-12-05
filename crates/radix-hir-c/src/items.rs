@@ -1443,7 +1443,7 @@ impl Emitter<'_> {
         // the same idea for a cell. `ref string` is the identity pointer a
         // plain string already is; `mut string` would need a pointer to the
         // caller's pointer, which this subset does not emit.
-        let shared = matches!(class, Ty::List(_) | Ty::Tensor(_) | Ty::Genus(_));
+        let shared = matches!(class, Ty::List(_) | Ty::Tensor(_) | Ty::Class(_));
         match param.mode {
             HirParamMode::Owned | HirParamMode::From => {}
             HirParamMode::Ref if shared || pointee.is_some() || class == Ty::Text => {}
@@ -1510,7 +1510,7 @@ impl Emitter<'_> {
         };
         let mut base_slots = Vec::with_capacity(function.params.len() + 2);
         if let Some(genus) = function.receiver {
-            base_slots.push(self.c_type(Ty::Genus(function.instance.unwrap_or(genus)))?);
+            base_slots.push(self.c_type(Ty::Class(function.instance.unwrap_or(genus)))?);
         }
         for (ty, pointer) in function.params.iter().zip(&function.pointee) {
             let c = self.c_type(*ty)?;
@@ -1941,7 +1941,7 @@ impl Emitter<'_> {
         // class is the concrete instance layout the method copy belongs to.
         if let Some(genus) = receiver {
             let layout = instance.unwrap_or(genus);
-            params.push(self.declare(Ty::Genus(layout), "faber_self", true)?);
+            params.push(self.declare(Ty::Class(layout), "faber_self", true)?);
             // A method body that never names `self` still declares the
             // receiver, so mark it used below like any other parameter.
             param_names.push("faber_self".to_owned());
@@ -1949,7 +1949,7 @@ impl Emitter<'_> {
                 genus,
                 Local {
                     name: "faber_self".to_owned(),
-                    ty: Ty::Genus(layout),
+                    ty: Ty::Class(layout),
                     constant: None,
                 },
             );

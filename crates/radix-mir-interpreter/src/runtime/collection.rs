@@ -231,7 +231,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                         ));
                     };
                     let step = window_step(index, span)?;
-                    return Ok(Value::Octeti(
+                    return Ok(Value::Bytes(
                         bytes[start..end].iter().step_by(step).copied().collect(),
                     ));
                 }
@@ -345,7 +345,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                     ))
                 }
             }
-            Value::Octeti(bytes) => {
+            Value::Bytes(bytes) => {
                 if let Some((start, end)) = window_bounds(index, span)? {
                     let Some((start, end)) = window_inside(start, end, bytes.len()) else {
                         return Err(window_failure(
@@ -356,7 +356,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                         ));
                     };
                     let step = window_step(index, span)?;
-                    return Ok(Value::Octeti(
+                    return Ok(Value::Bytes(
                         bytes[start..end].iter().step_by(step).copied().collect(),
                     ));
                 }
@@ -438,7 +438,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
             Value::Ascii(byte) => Ok(optional_index
                 .and_then(|idx| (idx == 0).then_some(Value::Char(char::from(byte))))
                 .unwrap_or(Value::Nil)),
-            Value::Octeti(bytes) => Ok(optional_index
+            Value::Bytes(bytes) => Ok(optional_index
                 .and_then(|idx| bytes.get(idx).copied())
                 .map_or(Value::Nil, |byte| Value::Int(i64::from(byte)))),
             other => Self::collection_index(other, index, span),

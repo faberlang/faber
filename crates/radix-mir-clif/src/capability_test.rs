@@ -697,7 +697,7 @@ fn process_argv_provider_is_admitted_without_a_device_route() {
         temps: Vec::new(),
         statements: vec![runtime_call(
             MirIntrinsic::Provider(MirProvider {
-                kind: MirProviderKind::Kernel(radix_mir::KernelModule::Processus),
+                kind: MirProviderKind::Kernel(radix_mir::KernelModule::Process),
                 module: vec![module],
                 name,
             }),

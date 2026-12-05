@@ -40,7 +40,7 @@ impl Emitter<'_> {
         params: &[radix_lexer::Symbol],
         recovery: Option<&radix_hir::HirExpression>,
     ) -> Result<Operand, CodegenError> {
-        let TensorElem::Genus(def_id) = element else {
+        let TensorElem::Class(def_id) = element else {
             return Err(unsupported("record tensor decoder without a genus element"));
         };
         if self.endian_hint(params) != Some(false) {
@@ -345,7 +345,7 @@ fn row_scalar(types: TypeView<'_>, type_id: TypeId) -> Option<(TensorElem, usize
 fn tensor_byte_width(elem: TensorElem) -> Option<usize> {
     match elem {
         TensorElem::Sized(IntWidth::I8 | IntWidth::U8) => Some(1),
-        TensorElem::Genus(_) => None,
+        TensorElem::Class(_) => None,
         other => crate::tensor::tensor_element_byte_width(other),
     }
 }

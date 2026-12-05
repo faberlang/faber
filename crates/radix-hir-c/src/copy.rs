@@ -67,7 +67,7 @@ impl Emitter<'_> {
     fn copy_field(&mut self, read: &str, ty: Ty) -> Result<String, CodegenError> {
         Ok(match ty {
             Ty::List(elem) => {
-                if matches!(elem, Elem::Genus(_)) {
+                if matches!(elem, Elem::Class(_)) {
                     return Err(not_yet("copy of a list of genus field"));
                 }
                 self.support.need(Helper::List(elem, ListOp::Of));
@@ -76,7 +76,7 @@ impl Emitter<'_> {
                     self.elem_suffix(elem)?
                 )
             }
-            Ty::Genus(inner) => self.genus_copy_call(inner, read)?,
+            Ty::Class(inner) => self.genus_copy_call(inner, read)?,
             Ty::Opt(inner) => match inner {
                 Inner::Text
                 | Inner::Regex
@@ -91,7 +91,7 @@ impl Emitter<'_> {
                 | Inner::Modular(_)
                 | Inner::Bits(_) => read.to_owned(),
                 Inner::List(elem) => {
-                    if matches!(elem, Elem::Genus(_)) {
+                    if matches!(elem, Elem::Class(_)) {
                         return Err(not_yet("copy of an optional list of genus field"));
                     }
                     self.support.need(Helper::List(elem, ListOp::Of));
@@ -100,7 +100,7 @@ impl Emitter<'_> {
                         self.elem_suffix(elem)?
                     )
                 }
-                Inner::Genus(id) => {
+                Inner::Class(id) => {
                     let clone = self.genus_copy_call(id, read)?;
                     format!("({read} == NULL ? NULL : {clone})")
                 }
@@ -112,13 +112,13 @@ impl Emitter<'_> {
             | Ty::Float
             | Ty::Float32
             | Ty::Decimal
-            | Ty::Inf
+            | Ty::BigInt
             | Ty::Sized(_)
             | Ty::Modular(_)
             | Ty::Saturating(_)
             | Ty::Bits(_)
             | Ty::Text
-            | Ty::Valor
+            | Ty::Value
             | Ty::Regex
             | Ty::Match
             | Ty::Set(_)
@@ -171,7 +171,7 @@ impl Emitter<'_> {
                     ));
                 }
                 self.support.need(Helper::Arena);
-                if let Elem::Genus(def_id) = elem {
+                if let Elem::Class(def_id) = elem {
                     let Some(genus) = self.genera.get(&def_id) else {
                         return Err(unsupported("copy of a genus outside the program"));
                     };
@@ -205,18 +205,18 @@ impl Emitter<'_> {
                 let text = format!("faber_list_{suffix}_copy(faber_a, {})", value.text);
                 Ok(Operand::new(text, Value::List(elem)).with_effect(effect))
             }
-            Value::Genus(def_id) => {
+            Value::Class(def_id) => {
                 let c_name = self.genus(def_id)?.c_name.clone();
                 if static_body {
                     if let Some(sret) =
-                        self.static_sret_for_type(copy_ty, Some(Ty::Genus(def_id)))?
+                        self.static_sret_for_type(copy_ty, Some(Ty::Class(def_id)))?
                     {
                         let slot = self.alloc_static_stack_slot(
                             sret.c_type(),
                             "escaping class copy in an arena-elided static function",
                         )?;
                         let text = self.sret_store_expr(&sret, &format!("&{slot}"), &value.text)?;
-                        return Ok(Operand::new(text, Value::Genus(def_id)).with_effect(effect));
+                        return Ok(Operand::new(text, Value::Class(def_id)).with_effect(effect));
                     }
                     let is_unit_enum = matches!(
                         &self.genus(def_id)?.shape,
@@ -230,7 +230,7 @@ impl Emitter<'_> {
                 self.support.need(Helper::Arena);
                 self.copies.push(def_id);
                 let text = format!("{c_name}_copy(faber_a, {})", value.text);
-                Ok(Operand::new(text, Value::Genus(def_id)).with_effect(effect))
+                Ok(Operand::new(text, Value::Class(def_id)).with_effect(effect))
             }
             Value::Record(id) => {
                 if static_body
@@ -252,9 +252,9 @@ impl Emitter<'_> {
             }
             Value::Int
             | Value::Exact
-            | Value::Inf
+            | Value::BigInt
             | Value::Text
-            | Value::Valor
+            | Value::Dynamic
             | Value::Regex
             | Value::Match
             | Value::Truth

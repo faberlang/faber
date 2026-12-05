@@ -251,7 +251,7 @@ fn const_track_temp_aggregates_are_mutually_exclusive_by_kind() {
     track.temp_aggregates.insert(t0, TempAggregate::DeadArray);
     track.temp_aggregates.insert(
         t1,
-        TempAggregate::VacuaTensor {
+        TempAggregate::EmptyTensor {
             ty: dummy_ty,
             fill: None,
         },

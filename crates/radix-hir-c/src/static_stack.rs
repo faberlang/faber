@@ -9,7 +9,7 @@
 
 use crate::Emitter;
 use crate::error::{not_yet, unsupported};
-use crate::genus::{Field, Genus, Shape};
+use crate::genus::{Class, Field, Shape};
 use crate::helpers::{Helper, ListOp};
 use crate::ty::{Elem, Inner, Ty, TypeView, classify};
 use handroll::{FxHashMap, FxHashSet};
@@ -128,8 +128,8 @@ impl Emitter<'_> {
         visiting: &mut FxHashSet<DefId>,
     ) -> Result<Option<StaticSret>, CodegenError> {
         match class {
-            Ty::Genus(def_id) => self.static_sret_for_genus(def_id, false, visiting),
-            Ty::Opt(Inner::Genus(def_id)) => self.static_sret_for_genus(def_id, true, visiting),
+            Ty::Class(def_id) => self.static_sret_for_genus(def_id, false, visiting),
+            Ty::Opt(Inner::Class(def_id)) => self.static_sret_for_genus(def_id, true, visiting),
             Ty::List(elem) => self.static_sret_for_list(type_id, elem, false, visiting),
             Ty::Opt(Inner::List(elem)) => self.static_sret_for_list(type_id, elem, true, visiting),
             Ty::Record(id) => self.static_sret_for_record(id, visiting),
@@ -142,13 +142,13 @@ impl Emitter<'_> {
             | Ty::Float
             | Ty::Float32
             | Ty::Decimal
-            | Ty::Inf
+            | Ty::BigInt
             | Ty::Sized(_)
             | Ty::Modular(_)
             | Ty::Saturating(_)
             | Ty::Bits(_)
             | Ty::Text
-            | Ty::Valor
+            | Ty::Value
             | Ty::Regex
             | Ty::Match
             | Ty::Tensor(_)
@@ -218,7 +218,7 @@ impl Emitter<'_> {
             // arena-elided callee can only return a pointer that already outlives it.
             return Ok(None);
         };
-        if let Elem::Genus(def_id) = elem {
+        if let Elem::Class(def_id) = elem {
             self.static_sret_for_genus(def_id, false, visiting)?;
         }
         self.need_class(Ty::List(elem));
@@ -324,7 +324,7 @@ impl Emitter<'_> {
         let suffix = self.elem_suffix(elem)?;
         let elem_ty = self.elem_c_type(elem)?;
         let sret_type = format!("faber_sret_list_{suffix}_{capacity}");
-        let genus_elem_sret = if let Elem::Genus(def_id) = elem {
+        let genus_elem_sret = if let Elem::Class(def_id) = elem {
             self.genus_sret_info(def_id)?
         } else {
             None
@@ -360,7 +360,7 @@ impl Emitter<'_> {
                     "    for (int64_t faber_i = 0; faber_i < src->len; faber_i++) {{"
                 )
                 .ok();
-                if let Elem::Genus(def_id) = elem {
+                if let Elem::Class(def_id) = elem {
                     let c_name = &self.genus(def_id)?.c_name;
                     if elem_is_nested {
                         writeln!(
@@ -492,8 +492,8 @@ impl Emitter<'_> {
 
     fn existing_sret_for_field(&self, field: &Field) -> Result<Option<StaticSret>, CodegenError> {
         match field.ty {
-            Ty::Genus(def_id) => self.existing_sret_for_genus(def_id, false),
-            Ty::Opt(Inner::Genus(def_id)) => self.existing_sret_for_genus(def_id, true),
+            Ty::Class(def_id) => self.existing_sret_for_genus(def_id, false),
+            Ty::Opt(Inner::Class(def_id)) => self.existing_sret_for_genus(def_id, true),
             Ty::List(elem) => self.existing_sret_for_list(field.type_id, elem, false),
             Ty::Opt(Inner::List(elem)) => self.existing_sret_for_list(field.type_id, elem, true),
             Ty::Record(id) => {
@@ -512,13 +512,13 @@ impl Emitter<'_> {
             | Ty::Float
             | Ty::Float32
             | Ty::Decimal
-            | Ty::Inf
+            | Ty::BigInt
             | Ty::Sized(_)
             | Ty::Modular(_)
             | Ty::Saturating(_)
             | Ty::Bits(_)
             | Ty::Text
-            | Ty::Valor
+            | Ty::Value
             | Ty::Regex
             | Ty::Match
             | Ty::Tensor(_)
@@ -618,7 +618,7 @@ impl Emitter<'_> {
             )),
             StaticSret::BoundedList { elem, capacity, .. } => {
                 let suffix = self.elem_suffix(*elem)?;
-                let has_genus_store = if let Elem::Genus(def_id) = elem {
+                let has_genus_store = if let Elem::Class(def_id) = elem {
                     self.genus_sret_info(*def_id)?.is_some()
                 } else {
                     false
@@ -863,7 +863,7 @@ impl Emitter<'_> {
 struct EscapeChecker<'a> {
     types: &'a TypeTable,
     view: TypeView<'a>,
-    genera: &'a FxHashMap<DefId, Genus>,
+    genera: &'a FxHashMap<DefId, Class>,
     has_sret: bool,
     loop_depth: usize,
     local_loop_depth: FxHashMap<DefId, usize>,
@@ -876,7 +876,7 @@ impl<'a> EscapeChecker<'a> {
     fn new(
         types: &'a TypeTable,
         view: TypeView<'a>,
-        genera: &'a FxHashMap<DefId, Genus>,
+        genera: &'a FxHashMap<DefId, Class>,
         has_sret: bool,
         non_cell_params: &[DefId],
     ) -> Self {
@@ -969,7 +969,7 @@ impl<'a> EscapeChecker<'a> {
 
     fn ty_has_pointer_carrier(&self, ty: Ty) -> bool {
         match ty {
-            Ty::Genus(def_id) => match self.genera.get(&def_id) {
+            Ty::Class(def_id) => match self.genera.get(&def_id) {
                 Some(genus) => match &genus.shape {
                     Shape::Class => true,
                     Shape::Enum { variants } => variants.iter().any(|v| !v.fields.is_empty()),
@@ -993,13 +993,13 @@ impl<'a> EscapeChecker<'a> {
             | Ty::Float
             | Ty::Float32
             | Ty::Decimal
-            | Ty::Inf
+            | Ty::BigInt
             | Ty::Sized(_)
             | Ty::Modular(_)
             | Ty::Saturating(_)
             | Ty::Bits(_)
             | Ty::Text
-            | Ty::Valor
+            | Ty::Value
             | Ty::Regex
             | Ty::Match
             | Ty::Tensor(_)
@@ -1013,7 +1013,7 @@ impl<'a> EscapeChecker<'a> {
 
     fn elem_has_pointer_carrier(&self, elem: Elem) -> bool {
         match elem {
-            Elem::Genus(def_id) => self.ty_has_pointer_carrier(Ty::Genus(def_id)),
+            Elem::Class(def_id) => self.ty_has_pointer_carrier(Ty::Class(def_id)),
             Elem::Nested(_) => true,
             Elem::Int
             | Elem::Text
@@ -1021,7 +1021,7 @@ impl<'a> EscapeChecker<'a> {
             | Elem::Float
             | Elem::Float32
             | Elem::Decimal
-            | Elem::Inf
+            | Elem::BigInt
             | Elem::Match
             | Elem::Sized(_)
             | Elem::Modular(_)
@@ -1053,7 +1053,7 @@ impl<'a> EscapeChecker<'a> {
 
     fn ty_can_store_pointer_carrier(&self, ty: Ty) -> bool {
         match ty {
-            Ty::Genus(def_id) => match self.genera.get(&def_id) {
+            Ty::Class(def_id) => match self.genera.get(&def_id) {
                 Some(genus) => match &genus.shape {
                     Shape::Class => genus
                         .fields
@@ -1086,13 +1086,13 @@ impl<'a> EscapeChecker<'a> {
             | Ty::Float
             | Ty::Float32
             | Ty::Decimal
-            | Ty::Inf
+            | Ty::BigInt
             | Ty::Sized(_)
             | Ty::Modular(_)
             | Ty::Saturating(_)
             | Ty::Bits(_)
             | Ty::Text
-            | Ty::Valor
+            | Ty::Value
             | Ty::Regex
             | Ty::Match
             | Ty::Tensor(_)

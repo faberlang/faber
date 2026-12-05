@@ -820,7 +820,7 @@ impl Emitter<'_> {
         params: &[Symbol],
         recovery: Option<&HirExpression>,
     ) -> Result<Operand, CodegenError> {
-        if matches!(elem, TensorElem::Genus(_)) {
+        if matches!(elem, TensorElem::Class(_)) {
             return self.tensor_from_genus_bytes(source, target, elem, params, recovery);
         }
         let Some(source_ty) = source.ty else {
@@ -962,7 +962,7 @@ impl Emitter<'_> {
         expr: &HirExpression,
         elem: TensorElem,
     ) -> Result<Operand, CodegenError> {
-        if matches!(elem, TensorElem::Genus(_)) {
+        if matches!(elem, TensorElem::Class(_)) {
             return Err(not_yet("empty tensor of fixed-layout genus elements"));
         }
         let Some(type_id) = expr.ty else {
@@ -1009,7 +1009,7 @@ impl Emitter<'_> {
         args: &[HirCallArg],
         elem: TensorElem,
     ) -> Result<Operand, CodegenError> {
-        if matches!(elem, TensorElem::Genus(_)) {
+        if matches!(elem, TensorElem::Class(_)) {
             return Err(not_yet("filled tensor of fixed-layout genus elements"));
         }
         let Some(type_id) = receiver.ty else {
@@ -1477,7 +1477,7 @@ impl Emitter<'_> {
                 ) {
                     return Err(not_yet("tensor media outside the numeric element families"));
                 }
-                self.support.need(Helper::TensorMedia(elem.family()));
+                self.support.need(Helper::TensorMean(elem.family()));
                 let release = u8::from(is_fresh_tensor(receiver, self.names, self.types));
                 Ok(Operand::new(
                     format!(
@@ -1575,7 +1575,7 @@ impl Emitter<'_> {
                     TensorElem::Modular(width) => Elem::Modular(width),
                     TensorElem::Bits(width) => Elem::Bits(width),
                     TensorElem::Opt => Elem::OptionalInt,
-                    TensorElem::Genus(id) => Elem::Genus(radix_hir::DefId(id)),
+                    TensorElem::Class(id) => Elem::Class(radix_hir::DefId(id)),
                 };
                 let release = u8::from(is_fresh_tensor(receiver, self.names, self.types));
                 self.tensor_flat_list(&tensor, elem, list_elem, release)
@@ -2827,11 +2827,11 @@ impl Emitter<'_> {
             TensorElem::Float => (text, Value::Float),
             TensorElem::Float32 => (text, Value::Float32),
             TensorElem::Opt => (text, Value::Opt(crate::ty::Inner::Int)),
-            TensorElem::Genus(id) => {
-                let c_type = self.c_type(Ty::Genus(radix_hir::DefId(id)))?;
+            TensorElem::Class(id) => {
+                let c_type = self.c_type(Ty::Class(radix_hir::DefId(id)))?;
                 (
                     format!("(({c_type})({text}))"),
-                    Value::Genus(radix_hir::DefId(id)),
+                    Value::Class(radix_hir::DefId(id)),
                 )
             }
         };
@@ -3105,8 +3105,8 @@ impl Emitter<'_> {
             TensorElem::Opt => {
                 return Err(not_yet("tensor element store outside the optional carrier"));
             }
-            TensorElem::Genus(id) if value.value == Value::Genus(radix_hir::DefId(id)) => value,
-            TensorElem::Genus(_) => return Err(unsupported("tensor element genus mismatch")),
+            TensorElem::Class(id) if value.value == Value::Class(radix_hir::DefId(id)) => value,
+            TensorElem::Class(_) => return Err(unsupported("tensor element genus mismatch")),
         };
         if value.value != Value::from(class) {
             return Err(unsupported("value stored without a tensor element check"));
@@ -3140,7 +3140,7 @@ fn tensor_conversion_can_fail(source: TensorElem, target: TensorElem) -> bool {
         | TensorElem::Float
         | TensorElem::Float32
         | TensorElem::Opt
-        | TensorElem::Genus(_) => {
+        | TensorElem::Class(_) => {
             return false;
         }
     };
@@ -3153,7 +3153,7 @@ fn tensor_conversion_can_fail(source: TensorElem, target: TensorElem) -> bool {
         | TensorElem::Opt
         | TensorElem::Modular(_)
         | TensorElem::Bits(_)
-        | TensorElem::Genus(_) => return false,
+        | TensorElem::Class(_) => return false,
     };
     source_range.0 < target_range.0 || source_range.1 > target_range.1
 }
@@ -3187,7 +3187,7 @@ fn tensor_element_store(source: TensorElem, target: TensorElem, cell: &str) -> O
             Some(format!("(({cell_type})({cell}))"))
         }
         (TensorElem::Opt, _) | (_, TensorElem::Opt) => None,
-        (TensorElem::Genus(_), _) | (_, TensorElem::Genus(_)) => None,
+        (TensorElem::Class(_), _) | (_, TensorElem::Class(_)) => None,
     }
 }
 
@@ -3269,7 +3269,7 @@ fn tensor_list_elem(elem: TensorElem) -> Result<Elem, CodegenError> {
         TensorElem::Modular(width) => Elem::Modular(width),
         TensorElem::Bits(width) => Elem::Bits(width),
         TensorElem::Opt => Elem::OptionalInt,
-        TensorElem::Genus(id) => Elem::Genus(radix_hir::DefId(id)),
+        TensorElem::Class(id) => Elem::Class(radix_hir::DefId(id)),
     })
 }
 

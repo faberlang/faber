@@ -736,9 +736,9 @@ fn train_step_4x4_fold_reports_literal_shape_facts() {
         assert_eq!(fact.dims, vec![4, 4], "fact {index} dims are literal 4×4");
         assert_eq!(fact.element_count, 16, "fact {index} flat element count");
         let expected_source = if index < 4 {
-            ShapeFactSource::Magnitudines
+            ShapeFactSource::Dims
         } else {
-            ShapeFactSource::Crea
+            ShapeFactSource::Create
         };
         assert_eq!(fact.source, expected_source, "fact {index} source op");
     }
@@ -1040,7 +1040,7 @@ fn lowered_temp_destination_create_folds_through_the_local_copy() {
         .report
         .facts
         .iter()
-        .filter(|fact| fact.source == ShapeFactSource::Crea)
+        .filter(|fact| fact.source == ShapeFactSource::Create)
         .collect();
     assert_eq!(crea_facts.len(), 1);
     assert_eq!(

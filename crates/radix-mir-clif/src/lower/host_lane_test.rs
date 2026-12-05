@@ -185,7 +185,7 @@ fn host_lane_runtime_extent_program(
                         destination: Some(MirPlace::local(MirLocalId(1))),
                         call: MirRuntimeCall {
                             intrinsic: MirIntrinsic::Provider(MirProvider {
-                                kind: MirProviderKind::Kernel(radix_mir::KernelModule::Processus),
+                                kind: MirProviderKind::Kernel(radix_mir::KernelModule::Process),
                                 module: vec![processus],
                                 name: argv,
                             }),

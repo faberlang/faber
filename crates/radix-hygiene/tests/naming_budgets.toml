@@ -4,7 +4,7 @@ mixed_pair_identifiers = 125
 mixed_pair_identifiers_public_floor = 84
 # The LLVM runtime carries the byte-identical Magnus twin, including its pre-existing `signum`
 # declaration; that adds one rowless-Latin identifier to the repository-wide Rust scan.
-rowless_latin_identifiers = 218
+rowless_latin_identifiers = 208
 rowless_latin_identifiers_public_floor = 142
 # Reviewed short-stem `ad` debt: locale/en/pack.toml lines 2172, 2173,
 # 3883, 3891, 6892, 6940. Line 6892 is the English acronym AD, a counted
@@ -41,12 +41,12 @@ zone_latin_string_literals_public = 719
 # tensor index keywords (`accipe`, `ponde`); the trap prose stays English.
 zone_latin_literal_fragments = 3220
 # Exact count on the exported tree, measured with the same test.
-zone_latin_literal_fragments_public = 1856
+zone_latin_literal_fragments_public = 1848
 # Seam 2: production `pub enum` definitions across English Zone crates
 # (`crates/*` excluding `radix-lexer`) whose variants mix Latin and English
 # construct spellings.
-mixed_language_enums = 51
-mixed_language_enums_public = 31
+mixed_language_enums = 13
+mixed_language_enums_public = 12
 # Seam 2: non-`pub` production enums whose variants mix Latin and English
 # construct spellings. Augments `mixed_language_enums`, whose scanner keeps the
 # public/private split. Measured 2026-12-02; remediation tracked by Seam 2 epic
@@ -60,9 +60,9 @@ mixed_language_enums_private_public = 8
 # `radix-hir-fhir/src/artifact.rs`) remain counted as remediation debt for epic
 # #6223 rather than silently exempted. Measured 2026-12-03 after the
 # radix-semantic variant renames.
-latin_only_enums = 6
+latin_only_enums = 4
 # Exact count on the exported tree, measured with the same test.
-latin_only_enums_public = 5
+latin_only_enums_public = 4
 # Previously uncounted boundary files, measured separately (2026-12-03):
 # locale.rs: locale-projection; registry.rs: intrinsic-catalog-boundary;
 # types.rs: locale-projection; faults.rs: stable-fault-identity;
