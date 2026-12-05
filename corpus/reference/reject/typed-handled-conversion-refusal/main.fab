@@ -19,7 +19,7 @@ main {
     let list<i32> values ← [1, 2, 3]
     let _ result ← trap {
         if false {
-            throw variant ConversionFault.Failed { from = "list<i32>", to = "list<i32, size 2>" }
+            throw variant ConversionFault.Failed { from = "list<i32>", to = "list<i32, [2]>" }
         }
 
         values ↦ list<i32, [2]>
