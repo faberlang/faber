@@ -1228,8 +1228,8 @@ impl FunctionBuilder<'_> {
     /// runs once per shared member; `perge` advances and `rumpe` leaves.
     ///
     /// # Errors
-    /// A literal length that overflows the walk count returns `None`.
-    /// Dynamic ranges use guarded cursors.
+    /// The indexed path refuses unrepresentable literal starts or strides.
+    /// Large counts, dynamic ranges, and out-of-carrier endpoints use guarded cursors.
     fn lower_itera_lockstep_ranges(
         &mut self,
         sources: &[HirExpression],
@@ -1307,6 +1307,11 @@ impl FunctionBuilder<'_> {
                     return None;
                 }
             };
+            // The indexed path elides constant endpoint evaluation. An endpoint
+            // outside the walk carrier must instead take the checked entry path.
+            if i64::try_from(end_value).is_err() {
+                return self.lower_dynamic_lockstep_ranges(sources, coordinates, bindings, body, expr);
+            }
             axes.push(LockstepRangeAxis {
                 start,
                 stride,

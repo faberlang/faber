@@ -144,6 +144,65 @@ main {
     );
 }
 
+/// A constant out-of-carrier endpoint must still be evaluated; a fitting
+/// constant can stay on the indexed path.
+#[test]
+fn static_lockstep_checks_out_of_carrier_endpoint_before_walking() {
+    for (case, literal, rhs_literal, must_evaluate) in [
+        (
+            include_str!("../../../../corpus/behavior/lockstep/range-static-wide-endpoint-traps/main.fab"),
+            i64::MAX,
+            1,
+            true,
+        ),
+        (
+            include_str!("../../../../corpus/behavior/lockstep/range-static-wide-explicit-endpoint/main.fab"),
+            i64::MAX,
+            1,
+            true,
+        ),
+        (
+            include_str!("../../../../corpus/behavior/lockstep/range-static-wide-endpoint-fits/main.fab"),
+            i64::MAX - 1,
+            1,
+            false,
+        ),
+        (
+            include_str!("../../../../corpus/behavior/lockstep/range-static-literal-endpoint-fits/main.fab"),
+            i64::MAX,
+            1,
+            false,
+        ),
+    ] {
+        let source = case
+            .split_once("+++ faber\n")
+            .unwrap()
+            .1
+            .split("\n+++ ")
+            .next()
+            .unwrap();
+        with_lowered_source(source, |validated, _| {
+            let evaluated = validated
+                .program()
+                .functions
+                .iter()
+                .flat_map(|f| &f.blocks)
+                .flat_map(|b| &b.statements)
+                .any(|statement| {
+                    matches!(
+                        &statement.kind,
+                        MirStatementKind::Assign { value: MirValue { kind: MirValueKind::Binary {
+                            op: MirBinOp::Add,
+                            lhs: MirOperand::Constant(MirConstant::Int(lhs)),
+                            rhs: MirOperand::Constant(MirConstant::Int(rhs)),
+                        }, .. }, .. } if *lhs == literal && *rhs == rhs_literal
+                    )
+                });
+            assert_eq!(evaluated, must_evaluate, "endpoint expression evaluation");
+        });
+    }
+}
+
 /// A written stride takes the same checked narrowing: exact arithmetic widens the step past the
 /// counter carrier before the walk settles its sign and stride.
 #[test]
