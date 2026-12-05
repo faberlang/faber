@@ -17,9 +17,9 @@ check_only = true
 
 +++ faber
 # `verbum W` declares a generic type parameter for word-aligned types,
-# such as `w4` or `w8`; an optional default follows the parameter name.
+# such as `verba[4]` or `verba[8]`; an optional default follows the parameter name.
 # The `@ radix typus` bound below is invalid on this parameter kind.
-@ radix typus W in w4 w8
+@ radix typus W in verba[4] verba[8]
 functio bad<verbum W>(W a) → W {
     redde a
 }

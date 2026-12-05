@@ -13,6 +13,6 @@ diagnostic = "E1221"
 check_only = true
 
 +++ faber
-fn bad<page P = w4>(ref P x) → w32 {
+fn bad<page P = words[4]>(ref P x) → words[32] {
     return x[0]
 }

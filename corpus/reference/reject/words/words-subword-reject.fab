@@ -13,6 +13,6 @@ diagnostic = "E1347"
 check_only = true
 
 +++ faber
-fn bad(w1 a) → b8 {
+fn bad(words[1] a) → b8 {
     return a ↦ b8
 }

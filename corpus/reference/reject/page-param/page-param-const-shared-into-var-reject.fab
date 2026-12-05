@@ -13,7 +13,7 @@ diagnostic = "E1662"
 check_only = true
 
 +++ faber
-fn bad<page P>(P a) → w32 {
+fn bad<page P>(P a) → words[32] {
     mut P b ← a
     return b[0]
 }

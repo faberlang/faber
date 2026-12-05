@@ -598,6 +598,7 @@ fn bounded_capacities_emit_canonical_bracket_syntax() {
         // words[N] unifies with bits[32 * N] and pages[N] uses bracket syntax.
         (types.symbolic_bits(words_n), "verba[N]"),
         (types.pages(param_n), "paginae[N]"),
+        (types.pages(four), "paginae[4]"),
     ];
 
     let codegen = FaberCodegen::new(&types, &interner);

@@ -48,12 +48,23 @@ impl KeywordPack for IntegerParamPack {
         }
     }
 
-    fn type_latin_key(&self, _text: &str) -> Option<&str> {
-        None
+    fn type_latin_key(&self, text: &str) -> Option<&str> {
+        match (self.english, text) {
+            (true, "words") => Some("verba"),
+            (true, "pages") => Some("paginae"),
+            _ => None,
+        }
     }
 
     fn type_surfaces(&self) -> Vec<(String, String)> {
-        Vec::new()
+        if self.english {
+            vec![
+                ("verba".into(), "words".into()),
+                ("paginae".into(), "pages".into()),
+            ]
+        } else {
+            Vec::new()
+        }
     }
 
     fn keyword_suggestion(&self, _text: &str) -> Option<String> {
@@ -371,7 +382,7 @@ fn bits_marker_records_the_bits_family_and_stays_a_name_alone() {
 
 #[test]
 fn word_marker_records_the_word_family_and_stays_a_name_alone() {
-    let english = parse_with_surface("fn f<word W = w8>(W x) → W { return x }", true);
+    let english = parse_with_surface("fn f<word W = words[8]>(W x) → W { return x }", true);
     assert!(
         english.success(),
         "English parse errors: {:?}",
@@ -397,7 +408,10 @@ fn word_marker_records_the_word_family_and_stays_a_name_alone() {
 
 #[test]
 fn page_marker_records_the_page_family_and_stays_a_name_alone() {
-    let english = parse_with_surface("fn f<page P = p1>(P x) → w32 { return x[0] }", true);
+    let english = parse_with_surface(
+        "fn f<page P = pages[1]>(P x) → words[32] { return x[0] }",
+        true,
+    );
     assert!(
         english.success(),
         "English parse errors: {:?}",
@@ -407,7 +421,7 @@ fn page_marker_records_the_page_family_and_stays_a_name_alone() {
         marker_kinds(only_function(&english, 0)),
         vec![Some(NumericParamKind::Page)]
     );
-    let latin = parse_with_surface("functio f<pagina P>(P x) → w32 { redde x[0] }", false);
+    let latin = parse_with_surface("functio f<pagina P>(P x) → verba[32] { redde x[0] }", false);
     assert!(latin.success(), "Latin parse errors: {:?}", latin.errors);
     assert_eq!(
         marker_kinds(only_function(&latin, 0)),

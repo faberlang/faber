@@ -154,18 +154,11 @@ pub fn format_faber_type_for_locale<F: Fn(DefId) -> String>(
             type_word(TypeBindingKind::Collection(CollectionKind::List)),
             format_capacity(*capacity, types, interner, locale_pack)
         ),
-        Type::Pages { count } => match types.get_index(*count) {
-            IndexExpr::Literal(n)
-                if (1..=radix_types::numeric_width::MAX_PAGES_SHORTHAND).contains(n) =>
-            {
-                format!("p{n}")
-            }
-            _ => format!(
-                "{}[{}]",
-                type_word(TypeBindingKind::Pages),
-                format_capacity(*count, types, interner, locale_pack)
-            ),
-        },
+        Type::Pages { count } => format!(
+            "{}[{}]",
+            type_word(TypeBindingKind::Pages),
+            format_capacity(*count, types, interner, locale_pack)
+        ),
 
         Type::Map(key, value) => format!(
             "{}<{}, {}>",

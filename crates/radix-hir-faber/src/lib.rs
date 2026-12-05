@@ -93,6 +93,9 @@ mod float_constraint_emit_test;
 #[cfg(test)]
 mod float_param_roundtrip_test;
 
+#[cfg(test)]
+mod count_types_roundtrip_test;
+
 // Test-only fixtures stay out of ordinary library builds so their support code
 // does not introduce unused or dead-code lint failures.
 #[cfg(test)]

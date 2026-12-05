@@ -7,7 +7,7 @@ grammar = ["fab_file", "generic_params", "generic_param", "page_param"]
 category = "page-param"
 canonical = true
 summary = "`pagina` marks a page-aligned buffer generic type parameter; it cannot be combined with a `@ radix typus` bound."
-syntax = "functio f<pagina P>(de P x) → w32"
+syntax = "functio f<pagina P>(de P x) → verba[32]"
 locale = "la"
 no_expected = "rejects"
 diagnostic = "E0715"
@@ -17,9 +17,9 @@ check_only = true
 
 +++ faber
 # `pagina P` declares a generic type parameter for page-aligned buffers,
-# such as `p1` or `p4`; an optional default follows the parameter name.
+# such as `paginae[1]` or `paginae[4]`; an optional default follows the parameter name.
 # The `@ radix typus` bound below is invalid on this parameter kind.
-@ radix typus P in p1 p4
-functio bad<pagina P>(de P x) → w32 {
+@ radix typus P in paginae[1] paginae[4]
+functio bad<pagina P>(de P x) → verba[32] {
     redde x[0]
 }

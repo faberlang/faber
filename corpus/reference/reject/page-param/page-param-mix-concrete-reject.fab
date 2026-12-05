@@ -13,6 +13,6 @@ diagnostic = "E1225"
 check_only = true
 
 +++ faber
-fn bad<page P>(ref P a, ref p1 b) → P {
+fn bad<page P>(ref P a, ref pages[1] b) → P {
     return a ⊻ b
 }

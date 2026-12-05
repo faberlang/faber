@@ -429,11 +429,7 @@ impl Parser {
                 head_out = head_kind;
                 self.parse_angle_type_args(name, path, &name_str, head_kind)?
             } else if path.len() == 1 {
-                if radix_types::numeric_width::parse_words_sugar_count(&name_str).is_some() {
-                    form = TypeFormLevel::WORDS_SHORT;
-                } else if radix_types::numeric_width::is_standalone_width_name(&name_str)
-                    || radix_types::numeric_width::parse_pages_sugar_count(&name_str).is_some()
-                {
+                if radix_types::numeric_width::is_standalone_width_name(&name_str) {
                     form = TypeFormLevel::SHORT;
                 }
                 head_out = head_kind;

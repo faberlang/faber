@@ -5335,23 +5335,23 @@ help = "`<{via} {ascendens}>` oder `<{via} {descendens}>` verwenden"
 
 [diagnostics.E1221]
 message = "Standardtyp {rejected} ist keine Page-Breite für Page-Parameter {param}"
-help = "eine Page-ausgerichtete Pufferbreite (p1..p32 oder `{paginae}<{magnitudo} N>`) als Standardwert für einen generischen Page-Parameter verwenden"
+help = "eine Page-ausgerichtete Pufferbreite (`{paginae}[N]`) als Standardwert für einen generischen Page-Parameter verwenden"
 
 [diagnostics.E1222]
 message = "Typargument {rejected} ist keine Page-Breite für Page-Parameter {param}"
-help = "eine Page-ausgerichtete Pufferbreite (p1..p32 oder `{paginae}<{magnitudo} N>`) für diesen generischen Page-Parameter übergeben"
+help = "eine Page-ausgerichtete Pufferbreite (`{paginae}[N]`) für diesen generischen Page-Parameter übergeben"
 
 [diagnostics.E1223]
 message = "Pages unterstützen keine Arithmetik"
-help = "zuerst einen w32-Block mit x[i] extrahieren oder mit ↦ konvertieren"
+help = "zuerst einen {verba}[32]-Block mit x[i] extrahieren oder mit ↦ konvertieren"
 
 [diagnostics.E1224]
-message = "Page-Anzahl {count} liegt außerhalb des zulässigen Bereichs 1..=32"
-help = "eine statische Page-Anzahl von 1 bis 32 verwenden (p1 bis p32 oder `{paginae}<{magnitudo} N>`)"
+message = "Page-Anzahl {count} liegt außerhalb des zulässigen Bereichs 1..=65535"
+help = "eine statische Page-Anzahl von 1 bis 65535 verwenden (`{paginae}[N]`)"
 
 [diagnostics.E1225]
 message = "Page-Operanden müssen dieselbe Anzahl haben und dürfen nicht mit Zahlen gemischt werden"
-help = "zwei Werte derselben pN-Breite verwenden; ein pN lässt sich nicht mit Zahlen oder anderen Breiten mischen"
+help = "zwei Werte derselben {paginae}[N]-Breite verwenden; ein {paginae}[N] lässt sich nicht mit Zahlen oder anderen Breiten mischen"
 
 [diagnostics.E1226]
 message = "Pages haben keine implizite Gesamtwert-Ordnung"
@@ -5675,15 +5675,15 @@ help = "ein Fenster [lo ‥ hi] nur von einem {lista}-, {textus}-, {ascii}- oder
 
 [diagnostics.E1307]
 message = "Standardtyp {rejected} ist keine Word-Breite für den Word-Parameter {param}"
-help = "eine Word-ausgerichtete Breite (w1..w32 oder `{verba}<{magnitudo} N>`) als Standardwert für einen generischen Word-Parameter verwenden"
+help = "eine Word-ausgerichtete Breite (`{verba}[N]`) als Standardwert für einen generischen Word-Parameter verwenden"
 
 [diagnostics.E1308]
 message = "Typargument {rejected} ist keine Word-Breite für den Word-Parameter {param}"
-help = "eine Word-ausgerichtete Breite (w1..w32 oder `{verba}<{magnitudo} N>`) für diesen generischen Word-Parameter übergeben"
+help = "eine Word-ausgerichtete Breite (`{verba}[N]`) für diesen generischen Word-Parameter übergeben"
 
 [diagnostics.E1310]
-message = "Word-Anzahl {count} liegt außerhalb des zulässigen Bereichs 1..=32"
-help = "eine statische Word-Anzahl von 1 bis 32 verwenden (w1 bis w32 oder `{verba}<{magnitudo} N>`)"
+message = "Word-Anzahl {count} liegt außerhalb des zulässigen Bereichs 1..=2047"
+help = "eine statische Word-Anzahl von 1 bis 2047 verwenden (`{verba}[N]`)"
 
 [diagnostics.E1314]
 message = "Aufrufziel ist nicht aufrufbar"

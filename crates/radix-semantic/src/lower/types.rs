@@ -1607,43 +1607,6 @@ impl Lowerer<'_> {
             _ => {}
         }
 
-        if let Some(word_count) = crate::numeric_width::parse_words_sugar_count(name_str) {
-            if !params.is_empty() {
-                self.error(radix_diagnostics::DiagnosticId::SemanticWidthMarkerParams008);
-                return Some(self.types.intern(Type::Error));
-            }
-            if word_count == 0 || word_count > radix_types::numeric_width::MAX_WORDS_SHORTHAND {
-                self.push_error(
-                    radix_diagnostics::DiagnosticId::WordsCountOutOfRange,
-                    crate::SemanticErrorKind::OperandTypesInvalid,
-                    vec![DiagnosticArg::new("count", word_count.to_string())],
-                    self.current_span,
-                );
-                return Some(self.types.intern(Type::Error));
-            }
-            let width = radix_types::BitsWidth::from_word_count(word_count)
-                .unwrap_or(radix_types::BitsWidth::B32);
-            return Some(self.types.bits(width));
-        }
-
-        if let Some(page_count) = crate::numeric_width::parse_pages_sugar_count(name_str) {
-            if !params.is_empty() {
-                self.error(radix_diagnostics::DiagnosticId::SemanticWidthMarkerParams008);
-                return Some(self.types.intern(Type::Error));
-            }
-            if page_count == 0 || page_count > radix_types::numeric_width::MAX_PAGES_SHORTHAND {
-                self.push_error(
-                    radix_diagnostics::DiagnosticId::PagesCountOutOfRange,
-                    crate::SemanticErrorKind::OperandTypesInvalid,
-                    vec![DiagnosticArg::new("count", page_count.to_string())],
-                    self.current_span,
-                );
-                return Some(self.types.intern(Type::Error));
-            }
-            let count = self.types.intern_index(IndexExpr::Literal(page_count));
-            return Some(self.types.pages(count));
-        }
-
         if let Some((_, bit_count)) = crate::numeric_width::parse_out_of_range_int_width(name_str) {
             if !params.is_empty() {
                 self.error(radix_diagnostics::DiagnosticId::SemanticWidthMarkerParams008);

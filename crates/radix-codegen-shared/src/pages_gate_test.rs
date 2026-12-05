@@ -34,7 +34,7 @@ fn authored_pages_admitted_on_faber_rust_and_clif_and_rejected_elsewhere() {
         assert!(
             err.args
                 .iter()
-                .any(|arg| arg.name == "type" && arg.value == "p4")
+                .any(|arg| arg.name == "type" && arg.value == "pages[4]")
         );
     }
 }

@@ -13,6 +13,6 @@ diagnostic = "E1348"
 check_only = true
 
 +++ faber
-fn bad(w2 a) → i64 {
+fn bad(words[2] a) → i64 {
     return a ↦ i64 via le
 }

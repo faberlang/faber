@@ -13,6 +13,6 @@ diagnostic = "E1224"
 check_only = true
 
 +++ faber
-fn bad(p0 x) → i32 {
+fn bad(pages[0] x) → i32 {
     return 0
 }

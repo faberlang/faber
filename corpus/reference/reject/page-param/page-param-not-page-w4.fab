@@ -13,10 +13,10 @@ diagnostic = "E1222"
 check_only = true
 
 +++ faber
-fn first_word<page P>(ref P x) → w32 {
+fn first_word<page P>(ref P x) → words[32] {
     return x[0]
 }
 
-fn bad(w4 x) → w32 {
+fn bad(words[4] x) → words[32] {
     return first_word(x)
 }

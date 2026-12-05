@@ -13,5 +13,5 @@ diagnostic = "E1310"
 check_only = true
 
 +++ faber
-fn bad(w33 x) → void {
+fn bad(words[2048] x) → void {
 }

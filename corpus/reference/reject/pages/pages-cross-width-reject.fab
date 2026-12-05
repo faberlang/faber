@@ -13,6 +13,6 @@ diagnostic = "E1347"
 check_only = true
 
 +++ faber
-fn bad(p2 a) → p4 {
-    return a ↦ p4
+fn bad(pages[2] a) → pages[4] {
+    return a ↦ pages[4]
 }

@@ -13,6 +13,6 @@ diagnostic = "E1430"
 check_only = true
 
 +++ faber
-fn bad(p1 a) → string {
+fn bad(pages[1] a) → string {
     return a ↦ string
 }

@@ -13,6 +13,6 @@ diagnostic = "E1348"
 check_only = true
 
 +++ faber
-fn bad(p1 a) → list<w32> {
-    return a ↦ list<w32> via le
+fn bad(pages[1] a) → list<words[32]> {
+    return a ↦ list<words[32]> via le
 }

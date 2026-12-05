@@ -3410,6 +3410,49 @@ fn bare_capacity_hole_reports_sem008_capacity_hole_requires_size() {
 }
 
 #[test]
+fn retired_count_names_are_ordinary_type_identifiers() {
+    for name in ["w4", "p2", "w0", "p33"] {
+        let source = format!("typus Bad = {name}");
+        let fixture = crate::test_support::analyze_source_la(&source);
+        assert!(
+            fixture
+                .diagnostics
+                .iter()
+                .any(|d| d.diagnostic_id == Some(DiagnosticId::UnknownType)),
+            "{name}: {:?}",
+            fixture.diagnostics
+        );
+    }
+    let fixture = crate::test_support::analyze_source_la(
+        "typus w4 = i32\ntypus p2 = i64\ntypus A = w4\ntypus B = p2",
+    );
+    assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
+}
+
+#[test]
+fn count_types_in_radix_domains_keep_the_bounded_parameter_refusal() {
+    for fixture in [
+        include_str!(
+            "../../../../corpus/reference/reject/word-param/word-param-radix-typus-reject.fab"
+        ),
+        include_str!(
+            "../../../../corpus/reference/reject/page-param/page-param-radix-typus-reject.fab"
+        ),
+    ] {
+        let source = fixture.split_once("+++ faber\n").unwrap().1;
+        let result = crate::test_support::analyze_source_la(source);
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.diagnostic_id == Some(DiagnosticId::RadixTypeBoundedParam)),
+            "{:?}",
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
 fn named_words_pages_declarations_and_ranges() {
     use crate::test_support::analyze_source_with_config;
     let config = || {
@@ -3424,24 +3467,31 @@ fn named_words_pages_declarations_and_ranges() {
     };
     let source = r#"
 const size COUNT = 4
-type A = w1
+type A = words[1]
 type B = words[COUNT]
 type BigWords = words[64]
+type NextWords = words[33]
 type Sized<size COUNT> = words[COUNT]
 type StaticPage = pages[COUNT]
-type C = p32
+type C = pages[32]
 type D = pages[2]
 type BigPages = pages[64]
-type Alias<word W = w8> = W
+type NextPages = pages[33]
+type Alias<word W = words[8]> = W
 class Box<word W = words[4]> { let W value }
-interface Contract<word W = w4> { fn get() → W }
-union Choice<page P = p1> { First { P value } }
-schema S { column w4 id
+interface Contract<word W = words[4]> { fn get() → W }
+union Choice<page P = pages[1]> { First { P value } }
+schema S { column words[4] id
  column pages[2] block }
 "#;
     let mut fixture = analyze_source_with_config(source, config());
     assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
-    for (name, expected_bits) in [("A", 32u32), ("B", 128), ("BigWords", 2048)] {
+    for (name, expected_bits) in [
+        ("A", 32u32),
+        ("B", 128),
+        ("BigWords", 2048),
+        ("NextWords", 1056),
+    ] {
         let symbol = fixture.interner.intern(name);
         let def = fixture.result.resolver.lookup(symbol).unwrap();
         let ty = fixture.result.resolver.get_symbol(def).unwrap().ty.unwrap();
@@ -3453,7 +3503,13 @@ schema S { column w4 id
         };
         assert_eq!(width.bits(), expected_bits);
     }
-    for (name, expected) in [("C", 32u64), ("D", 2), ("StaticPage", 4), ("BigPages", 64)] {
+    for (name, expected) in [
+        ("C", 32u64),
+        ("D", 2),
+        ("StaticPage", 4),
+        ("BigPages", 64),
+        ("NextPages", 33),
+    ] {
         let symbol = fixture.interner.intern(name);
         let def = fixture.result.resolver.lookup(symbol).unwrap();
         let ty = fixture.result.resolver.get_symbol(def).unwrap().ty.unwrap();
@@ -3487,9 +3543,9 @@ schema S { column w4 id
         &radix_types::IndexExpr::Param(param)
     );
     for (source, id) in [
-        ("type Bad = w0", DiagnosticId::WordsCountOutOfRange),
-        ("type Bad = w33", DiagnosticId::WordsCountOutOfRange),
-        ("type Bad = p0", DiagnosticId::PagesCountOutOfRange),
+        ("type Bad = words[0]", DiagnosticId::WordsCountOutOfRange),
+        ("type Bad = words[2049]", DiagnosticId::WordsCountOutOfRange),
+        ("type Bad = pages[0]", DiagnosticId::PagesCountOutOfRange),
         (
             "type Bad = pages[65536]",
             DiagnosticId::PagesCountOutOfRange,
@@ -3500,7 +3556,7 @@ schema S { column w4 id
         ),
         ("type Bad = words[2048]", DiagnosticId::WordsCountOutOfRange),
         (
-            "class Bad<page P = p33> {}",
+            "class Bad<page P = pages[65536]> {}",
             DiagnosticId::PagesCountOutOfRange,
         ),
         (
@@ -3523,17 +3579,17 @@ schema S { column w4 id
 fn named_words_pages_latin_declarations() {
     let fixture = crate::test_support::analyze_source_la(
         r#"
-typus A = w32
+typus A = verba[32]
 typus B = verba[4]
 typus BigW = verba[64]
-typus C = p1
+typus C = paginae[1]
 typus D = paginae[2]
 typus BigP = paginae[64]
-typus Alias<verbum W = w8> = W
+typus Alias<verbum W = verba[8]> = W
 genus Box<verbum W = verba[4]> { varia W value }
-implendum Contract<verbum W = w4> { functio get() → W }
-discretio Choice<pagina P = p1> { First { P value } }
-schema S { columna w4 id
+implendum Contract<verbum W = verba[4]> { functio get() → W }
+discretio Choice<pagina P = paginae[1]> { First { P value } }
+schema S { columna verba[4] id
  columna paginae[2] block }
 "#,
     );
@@ -3541,12 +3597,15 @@ schema S { columna w4 id
 }
 
 #[test]
-fn named_words_pages_latin_range_and_parameter_errors() {
+fn named_words_pages_latin_range_errors() {
     for (source, id) in [
         ("typus Bad = verba[0]", DiagnosticId::WordsCountOutOfRange),
-        ("typus Bad = p33", DiagnosticId::PagesCountOutOfRange),
         (
-            "schema S { columna w33 x }",
+            "typus Bad = paginae[65536]",
+            DiagnosticId::PagesCountOutOfRange,
+        ),
+        (
+            "schema S { columna verba[2048] x }",
             DiagnosticId::WordsCountOutOfRange,
         ),
         (
@@ -3557,14 +3616,6 @@ fn named_words_pages_latin_range_and_parameter_errors() {
         let fixture = crate::test_support::analyze_source_la(source);
         let error = expect_diagnostic(&fixture.diagnostics, "SEM011", id);
         assert!(error.args.iter().any(|arg| arg.name == "count"));
-    }
-    for source in ["typus Bad = w4<numerus>", "typus Bad = p1<numerus>"] {
-        let fixture = crate::test_support::analyze_source_la(source);
-        expect_diagnostic(
-            &fixture.diagnostics,
-            "SEM008",
-            DiagnosticId::SemanticWidthMarkerParams008,
-        );
     }
 }
 

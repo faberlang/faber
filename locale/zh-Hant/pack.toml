@@ -5158,23 +5158,23 @@ help = "請使用 `<{via} {ascendens}>` 或 `<{via} {descendens}>`"
 
 [diagnostics.E1221]
 message = "預設型別 {rejected} 不是頁參數 {param} 的頁寬度"
-help = "請使用頁對齊的緩衝區寬度（p1..p32 或 `{paginae}<{magnitudo} N>`）作為頁泛型參數的預設值"
+help = "請使用頁對齊的緩衝區寬度(`{paginae}[N]`)作為頁泛型參數的預設值"
 
 [diagnostics.E1222]
 message = "型別引數 {rejected} 不是頁參數 {param} 的頁寬度"
-help = "請為此頁泛型參數傳入頁對齊的緩衝區寬度（p1..p32 或 `{paginae}<{magnitudo} N>`）"
+help = "請為此頁泛型參數傳入頁對齊的緩衝區寬度(`{paginae}[N]`)"
 
 [diagnostics.E1223]
 message = "頁不支援算術運算"
-help = "請先以 x[i] 擷取 w32 區塊或使用 ↦ 轉換"
+help = "請先以 x[i] 擷取 {verba}[32] 區塊或使用 ↦ 轉換"
 
 [diagnostics.E1224]
-message = "頁數 {count} 超出允許範圍 1..=32"
-help = "請使用 1 到 32 之間的靜態頁數（p1 至 p32，或 `{paginae}<{magnitudo} N>`）"
+message = "頁數 {count} 超出允許範圍 1..=65535"
+help = "請使用 1 到 65535 之間的靜態頁數(`{paginae}[N]`)"
 
 [diagnostics.E1225]
 message = "頁運算元必須具有相同頁數，且不可與數值混用"
-help = "請使用兩個相同 pN 寬度的值；pN 不可與數值或其他寬度混用"
+help = "請使用兩個相同 {paginae}[N] 寬度的值；{paginae}[N] 不可與數值或其他寬度混用"
 
 [diagnostics.E1226]
 message = "頁不支援隱含的整體值排序比較"
@@ -5498,15 +5498,15 @@ help = "僅能對 {lista}、{textus}、{ascii} 或 {lista}<b8> 值取視窗 [lo 
 
 [diagnostics.E1307]
 message = "預設型別 {rejected} 不是字組參數 {param} 的字組寬度"
-help = "請使用字組對齊的寬度（w1..w32 或 `{verba}<{magnitudo} N>`）作為字組泛型參數的預設值"
+help = "請使用字組對齊的寬度(`{verba}[N]`)作為字組泛型參數的預設值"
 
 [diagnostics.E1308]
 message = "型別引數 {rejected} 不是字組參數 {param} 的字組寬度"
-help = "請為此字組泛型參數傳入字組對齊的寬度（w1..w32 或 `{verba}<{magnitudo} N>`）"
+help = "請為此字組泛型參數傳入字組對齊的寬度(`{verba}[N]`)"
 
 [diagnostics.E1310]
-message = "字組數 {count} 超出允許範圍 1..=32"
-help = "請使用 1 到 32 之間的靜態字組數（w1 至 w32，或 `{verba}<{magnitudo} N>`）"
+message = "字組數 {count} 超出允許範圍 1..=2047"
+help = "請使用 1 到 2047 之間的靜態字組數(`{verba}[N]`)"
 
 [diagnostics.E1314]
 message = "被呼叫端不可呼叫"

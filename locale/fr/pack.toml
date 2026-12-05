@@ -5335,23 +5335,23 @@ help = "utilisez `<{via} {ascendens}>` ou `<{via} {descendens}>`"
 
 [diagnostics.E1221]
 message = "le type par défaut {rejected} n'est pas une largeur de page pour le paramètre de page {param}"
-help = "utilisez une largeur de tampon alignée sur les pages (p1..p32 ou `{paginae}<{magnitudo} N>`) comme valeur par défaut pour un paramètre générique de page"
+help = "utilisez une largeur de tampon alignée sur les pages (`{paginae}[N]`) comme valeur par défaut pour un paramètre générique de page"
 
 [diagnostics.E1222]
 message = "l'argument de type {rejected} n'est pas une largeur de page pour le paramètre de page {param}"
-help = "passez une largeur de tampon alignée sur les pages (p1..p32 ou `{paginae}<{magnitudo} N>`) pour ce paramètre générique de page"
+help = "passez une largeur de tampon alignée sur les pages (`{paginae}[N]`) pour ce paramètre générique de page"
 
 [diagnostics.E1223]
 message = "les pages n'ont pas d'arithmétique"
-help = "extrayez un bloc w32 avec x[i] ou convertissez d'abord avec ↦"
+help = "extrayez un bloc {verba}[32] avec x[i] ou convertissez d'abord avec ↦"
 
 [diagnostics.E1224]
-message = "le nombre de pages {count} est en dehors de l'intervalle admis 1..=32"
-help = "utilisez un nombre statique de pages de 1 à 32 (p1 à p32, ou `{paginae}<{magnitudo} N>`)"
+message = "le nombre de pages {count} est en dehors de l'intervalle admis 1..=65535"
+help = "utilisez un nombre statique de pages de 1 à 65535 (`{paginae}[N]`)"
 
 [diagnostics.E1225]
 message = "les opérandes de type page doivent avoir le même nombre de pages et ne peuvent pas être mélangés avec des nombres"
-help = "utilisez deux valeurs de la même largeur pN ; un pN ne se mélange ni avec des nombres ni avec d'autres largeurs"
+help = "utilisez deux valeurs de la même largeur {paginae}[N] ; un {paginae}[N] ne se mélange ni avec des nombres ni avec d'autres largeurs"
 
 [diagnostics.E1226]
 message = "les pages n'ont pas d'ordre implicite sur la valeur entière"
@@ -5675,15 +5675,15 @@ help = "ne prenez une fenêtre [lo ‥ hi] que sur une valeur {lista}, {textus},
 
 [diagnostics.E1307]
 message = "le type par défaut {rejected} n'est pas une largeur de mot pour le paramètre de mot {param}"
-help = "utilisez une largeur alignée sur les mots (w1..w32 ou `{verba}<{magnitudo} N>`) comme valeur par défaut pour un paramètre générique de mot"
+help = "utilisez une largeur alignée sur les mots (`{verba}[N]`) comme valeur par défaut pour un paramètre générique de mot"
 
 [diagnostics.E1308]
 message = "l'argument de type {rejected} n'est pas une largeur de mot pour le paramètre de mot {param}"
-help = "passez une largeur alignée sur les mots (w1..w32 ou `{verba}<{magnitudo} N>`) pour ce paramètre générique de mot"
+help = "passez une largeur alignée sur les mots (`{verba}[N]`) pour ce paramètre générique de mot"
 
 [diagnostics.E1310]
-message = "le nombre de mots {count} est en dehors de l'intervalle admis 1..=32"
-help = "utilisez un nombre statique de mots de 1 à 32 (w1 à w32, ou `{verba}<{magnitudo} N>`)"
+message = "le nombre de mots {count} est en dehors de l'intervalle admis 1..=2047"
+help = "utilisez un nombre statique de mots de 1 à 2047 (`{verba}[N]`)"
 
 [diagnostics.E1314]
 message = "la cible de l'appel n'est pas appelable"

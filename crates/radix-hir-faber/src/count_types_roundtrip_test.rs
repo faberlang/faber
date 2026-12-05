@@ -1,0 +1,68 @@
+//! Bracketed count types survive the source-to-HIR-to-Faber path.
+
+use crate::{FaberCodegen, KeywordSurface, TypeBindingKind};
+use radix_lexer::{KeywordId, TokenKind, lex_with_locale_pack};
+use radix_semantic::locale::{
+    KeywordSurface as PackSurface, LocalePack, workspace_locale_pack_path,
+};
+
+struct Surface<'a>(PackSurface<'a>);
+impl KeywordSurface for Surface<'_> {
+    fn keyword(&self, kind: TokenKind) -> &str {
+        self.0.keyword(kind)
+    }
+    fn contextual_keyword(&self, id: KeywordId) -> &str {
+        self.0.contextual_keyword(id)
+    }
+    fn type_surface(&self, kind: TypeBindingKind) -> &str {
+        self.0.type_surface(kind)
+    }
+}
+
+#[test]
+fn count_types_reemit_in_both_locales() {
+    for (locale, fixture, expected) in [
+        (
+            "en",
+            include_str!("../../../corpus/behavior/resolve/words-pages-reemit-en/main.fab"),
+            ["words[4]", "pages[2]", "words[64]", "pages[64]"],
+        ),
+        (
+            "la",
+            include_str!("../../../corpus/behavior/resolve/words-pages-reemit-la/main.fab"),
+            ["verba[4]", "paginae[2]", "verba[64]", "paginae[64]"],
+        ),
+    ] {
+        let source = fixture.split_once("+++ faber\n").unwrap().1;
+        let pack = LocalePack::from_toml_path(workspace_locale_pack_path(locale)).unwrap();
+        let mut parsed = radix_parser::parse(lex_with_locale_pack(source, &pack));
+        assert!(parsed.success(), "{locale}: {:?}", parsed.errors);
+        let mut config = radix_semantic::PassConfig::base();
+        config.locale_pack = Some(pack);
+        let mut interner = parsed.interner;
+        let analysis =
+            radix_semantic::analyze(&parsed.program.take().unwrap(), &config, &mut interner);
+        assert!(analysis.success(), "{locale}: {:?}", analysis.diagnostics);
+        let surface = Surface(PackSurface::locale(config.locale_pack.as_ref().unwrap()));
+        let output = FaberCodegen::new(&analysis.types, &interner)
+            .generate(
+                analysis.hir.as_ref().unwrap(),
+                &analysis.presentation,
+                &surface,
+            )
+            .unwrap()
+            .code;
+        for spelling in expected {
+            assert!(output.contains(spelling), "{locale}: {output}");
+        }
+        let reparsed = radix_parser::parse(lex_with_locale_pack(
+            &output,
+            config.locale_pack.as_ref().unwrap(),
+        ));
+        assert!(
+            reparsed.success(),
+            "{locale}: {:?}\n{output}",
+            reparsed.errors
+        );
+    }
+}

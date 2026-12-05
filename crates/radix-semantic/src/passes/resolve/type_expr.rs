@@ -1113,8 +1113,6 @@ fn resolve_qualified_type_path(
 fn is_builtin_sugar_type(name: &str) -> bool {
     crate::numeric_width::is_numeric_width_type_sugar(name)
         || crate::numeric_width::complex_sugar_width_marker(name).is_some()
-        || crate::numeric_width::parse_words_sugar_count(name).is_some()
-        || crate::numeric_width::parse_pages_sugar_count(name).is_some()
         || crate::numeric_width::parse_out_of_range_int_width(name).is_some()
 }
 

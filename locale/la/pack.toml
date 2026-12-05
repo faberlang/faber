@@ -5174,27 +5174,27 @@ help = "adhibe `<via ascendens>` aut `<via descendens>`"
 
 [diagnostics.E1221]
 message = "typus praedefinitus `{rejected}` non est latitudo paginae pro parametro paginae `{param}`"
-help = "adhibe latitudinem memoriae paginis aequatam (`p1`..`p32` vel `paginae[N]`) ut praedefinitam pro parametro generico paginae"
+help = "adhibe latitudinem memoriae paginis aequatam (`paginae[N]`) ut praedefinitam pro parametro generico paginae"
 
 [diagnostics.E1222]
 message = "argumentum typi `{rejected}` non est latitudo paginae pro parametro paginae `{param}`"
-help = "trade latitudinem memoriae paginis aequatam (`p1`..`p32` vel `paginae[N]`) pro hoc parametro generico paginae"
+help = "trade latitudinem memoriae paginis aequatam (`paginae[N]`) pro hoc parametro generico paginae"
 
 [diagnostics.E1223]
 message = "paginae arithmeticam non habent"
-help = "extrahe frustum `w32` per `x[i]` aut converte per `↦` prius"
+help = "extrahe frustum `verba[32]` per `x[i]` aut converte per `↦` prius"
 
 [diagnostics.E1224]
 message = "numerus paginarum {count} extra fines admissos est"
-help = "adhibe numerum paginarum staticum in `1..=65535` (`paginae[N]`) aut compendia `p1`..`p32`"
+help = "adhibe numerum paginarum staticum in `1..=65535` (`paginae[N]`)"
 
 [diagnostics.E1225]
 message = "operandi paginarum eundem numerum habere debent neque cum numeris misceri possunt"
-help = "adhibe duos valores eiusdem latitudinis `pN`; `pN` cum numeris aut aliis latitudinibus non miscetur"
+help = "adhibe duos valores eiusdem latitudinis `paginae[N]`; `paginae[N]` cum numeris aut aliis latitudinibus non miscetur"
 
 [diagnostics.E1226]
 message = "paginae ordinem implicitum totius valoris non habent"
-help = "compara singulos tramites `w32`/`b32` aut converte explicite prius"
+help = "compara singulos tramites `verba[32]`/`b32` aut converte explicite prius"
 
 [diagnostics.E1227]
 message = "paginae translationem trans paginas non habent"
@@ -5514,15 +5514,15 @@ help = "sume fenestram `[lo ‥ hi]` tantum ex valore `{lista}`, `{textus}`, `{a
 
 [diagnostics.E1307]
 message = "typus praedefinitus `{rejected}` non est latitudo verbi pro parametro verbi `{param}`"
-help = "adhibe latitudinem bitis per 32 divisibilem (`b32`, `b64`, `w1`..`w32`, `verba[N]`, vel `bits[32 * N]`) ut praedefinitam pro parametro generico verbi"
+help = "adhibe latitudinem bitis per 32 divisibilem (`b32`, `b64`, `verba[N]`, vel `bits[32 * N]`) ut praedefinitam pro parametro generico verbi"
 
 [diagnostics.E1308]
 message = "argumentum typi `{rejected}` non est latitudo verbi pro parametro verbi `{param}`"
-help = "trade latitudinem bitis per 32 divisibilem (`b32`, `b64`, `w1`..`w32`, `verba[N]`, vel `bits[32 * N]`) pro hoc parametro generico verbi"
+help = "trade latitudinem bitis per 32 divisibilem (`b32`, `b64`, `verba[N]`, vel `bits[32 * N]`) pro hoc parametro generico verbi"
 
 [diagnostics.E1310]
 message = "numerus verborum {count} extra fines admissos est"
-help = "adhibe numerum verborum staticum in `1..=2047` (`verba[N]`) aut compendia `w1`..`w32`"
+help = "adhibe numerum verborum staticum in `1..=2047` (`verba[N]`)"
 
 [diagnostics.E1314]
 message = "vocatum vocabile non est"

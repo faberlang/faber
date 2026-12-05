@@ -5158,23 +5158,23 @@ help = "请使用 `<{via} {ascendens}>` 或 `<{via} {descendens}>`"
 
 [diagnostics.E1221]
 message = "默认类型 {rejected} 不是页参数 {param} 的有效页宽度"
-help = "请使用页对齐缓冲区宽度（p1..p32 或 `{paginae}<{magnitudo} N>`）作为页泛型参数的默认值"
+help = "请使用页对齐缓冲区宽度(`{paginae}[N]`)作为页泛型参数的默认值"
 
 [diagnostics.E1222]
 message = "类型实参 {rejected} 不是页参数 {param} 的有效页宽度"
-help = "请为此页泛型参数传入页对齐缓冲区宽度（p1..p32 或 `{paginae}<{magnitudo} N>`）"
+help = "请为此页泛型参数传入页对齐缓冲区宽度(`{paginae}[N]`)"
 
 [diagnostics.E1223]
 message = "页类型不支持算术运算"
-help = "请先通过 x[i] 提取 w32 块，或使用 ↦ 进行转换"
+help = "请先通过 x[i] 提取 {verba}[32] 块，或使用 ↦ 进行转换"
 
 [diagnostics.E1224]
-message = "页数量 {count} 超出允许范围 1..=32"
-help = "请使用 1 到 32 之间的静态页数量（p1 到 p32，或 `{paginae}<{magnitudo} N>`）"
+message = "页数量 {count} 超出允许范围 1..=65535"
+help = "请使用 1 到 65535 之间的静态页数量(`{paginae}[N]`)"
 
 [diagnostics.E1225]
 message = "页操作数必须具有相同的页数，且不能与数值混用"
-help = "请使用两个相同 pN 宽度的值；pN 不能与数值或其他宽度混用"
+help = "请使用两个相同 {paginae}[N] 宽度的值；{paginae}[N] 不能与数值或其他宽度混用"
 
 [diagnostics.E1226]
 message = "页类型不支持隐式整体比较排序"
@@ -5498,15 +5498,15 @@ help = "仅可对 {lista}、{textus}、{ascii} 或 {lista}<b8> 值使用窗口�
 
 [diagnostics.E1307]
 message = "默认类型 {rejected} 不是字参数 {param} 的有效字宽度"
-help = "请使用字对齐宽度（w1..w32 或 `{verba}<{magnitudo} N>`）作为字泛型参数的默认值"
+help = "请使用字对齐宽度(`{verba}[N]`)作为字泛型参数的默认值"
 
 [diagnostics.E1308]
 message = "类型实参 {rejected} 不是字参数 {param} 的有效字宽度"
-help = "请为此字泛型参数传入字对齐宽度（w1..w32 或 `{verba}<{magnitudo} N>`）"
+help = "请为此字泛型参数传入字对齐宽度(`{verba}[N]`)"
 
 [diagnostics.E1310]
-message = "字数量 {count} 超出允许范围 1..=32"
-help = "请使用 1 到 32 之间的静态字数量（w1 到 w32，或 `{verba}<{magnitudo} N>`）"
+message = "字数量 {count} 超出允许范围 1..=2047"
+help = "请使用 1 到 2047 之间的静态字数量(`{verba}[N]`)"
 
 [diagnostics.E1314]
 message = "被调用对象不可调用"

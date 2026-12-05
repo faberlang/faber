@@ -5158,23 +5158,23 @@ help = "dùng `<{via} {ascendens}>` hoặc `<{via} {descendens}>`"
 
 [diagnostics.E1221]
 message = "kiểu mặc định {rejected} không phải là độ rộng trang hợp lệ cho tham số trang {param}"
-help = "dùng độ rộng bộ đệm căn chỉnh theo trang (p1..p32 hoặc `{paginae}<{magnitudo} N>`) làm mặc định cho tham số tổng quát kiểu trang"
+help = "dùng độ rộng bộ đệm căn chỉnh theo trang (`{paginae}[N]`) làm mặc định cho tham số tổng quát kiểu trang"
 
 [diagnostics.E1222]
 message = "đối số kiểu {rejected} không phải là độ rộng trang hợp lệ cho tham số trang {param}"
-help = "truyền độ rộng bộ đệm căn chỉnh theo trang (p1..p32 hoặc `{paginae}<{magnitudo} N>`) cho tham số tổng quát kiểu trang này"
+help = "truyền độ rộng bộ đệm căn chỉnh theo trang (`{paginae}[N]`) cho tham số tổng quát kiểu trang này"
 
 [diagnostics.E1223]
 message = "kiểu trang không hỗ trợ phép toán số học"
-help = "trích xuất một khối w32 bằng x[i] hoặc chuyển đổi bằng ↦ trước"
+help = "trích xuất một khối {verba}[32] bằng x[i] hoặc chuyển đổi bằng ↦ trước"
 
 [diagnostics.E1224]
-message = "số lượng trang {count} nằm ngoài phạm vi cho phép 1..=32"
-help = "dùng số lượng trang tĩnh từ 1 đến 32 (p1 đến p32, hoặc `{paginae}<{magnitudo} N>`)"
+message = "số lượng trang {count} nằm ngoài phạm vi cho phép 1..=65535"
+help = "dùng số lượng trang tĩnh từ 1 đến 65535 (`{paginae}[N]`)"
 
 [diagnostics.E1225]
 message = "các toán hạng trang phải có cùng số lượng và không được trộn lẫn với số"
-help = "dùng hai giá trị có cùng độ rộng pN; pN không trộn lẫn được với số hoặc độ rộng khác"
+help = "dùng hai giá trị có cùng độ rộng {paginae}[N]; {paginae}[N] không trộn lẫn được với số hoặc độ rộng khác"
 
 [diagnostics.E1226]
 message = "kiểu trang không có thứ tự toàn giá trị ngầm định"
@@ -5498,15 +5498,15 @@ help = "chỉ lấy cửa sổ [lo ‥ hi] từ một giá trị {lista}, {textu
 
 [diagnostics.E1307]
 message = "kiểu mặc định {rejected} không phải là độ rộng từ máy cho tham số từ máy {param}"
-help = "dùng độ rộng căn chỉnh theo từ máy (w1..w32 hoặc `{verba}<{magnitudo} N>`) làm mặc định cho tham số tổng quát kiểu từ máy"
+help = "dùng độ rộng căn chỉnh theo từ máy (`{verba}[N]`) làm mặc định cho tham số tổng quát kiểu từ máy"
 
 [diagnostics.E1308]
 message = "đối số kiểu {rejected} không phải là độ rộng từ máy cho tham số từ máy {param}"
-help = "truyền độ rộng căn chỉnh theo từ máy (w1..w32 hoặc `{verba}<{magnitudo} N>`) cho tham số tổng quát kiểu từ máy này"
+help = "truyền độ rộng căn chỉnh theo từ máy (`{verba}[N]`) cho tham số tổng quát kiểu từ máy này"
 
 [diagnostics.E1310]
-message = "số lượng từ máy {count} nằm ngoài phạm vi cho phép 1..=32"
-help = "dùng số lượng từ máy tĩnh từ 1 đến 32 (w1 đến w32, hoặc `{verba}<{magnitudo} N>`)"
+message = "số lượng từ máy {count} nằm ngoài phạm vi cho phép 1..=2047"
+help = "dùng số lượng từ máy tĩnh từ 1 đến 2047 (`{verba}[N]`)"
 
 [diagnostics.E1314]
 message = "đích gọi không thể gọi được"

@@ -5335,23 +5335,23 @@ help = "use `<{via} {ascendens}>` ou `<{via} {descendens}>`"
 
 [diagnostics.E1221]
 message = "o tipo padrão {rejected} não é uma largura de página para o parâmetro de página {param}"
-help = "use uma largura de buffer alinhada a página (p1..p32 ou `{paginae}<{magnitudo} N>`) como padrão para um parâmetro genérico de página"
+help = "use uma largura de buffer alinhada a página (`{paginae}[N]`) como padrão para um parâmetro genérico de página"
 
 [diagnostics.E1222]
 message = "o argumento de tipo {rejected} não é uma largura de página para o parâmetro de página {param}"
-help = "passe uma largura de buffer alinhada a página (p1..p32 ou `{paginae}<{magnitudo} N>`) para este parâmetro genérico de página"
+help = "passe uma largura de buffer alinhada a página (`{paginae}[N]`) para este parâmetro genérico de página"
 
 [diagnostics.E1223]
 message = "páginas não possuem aritmética"
-help = "extraia um bloco w32 com x[i] ou converta com ↦ primeiro"
+help = "extraia um bloco {verba}[32] com x[i] ou converta com ↦ primeiro"
 
 [diagnostics.E1224]
-message = "a contagem de páginas {count} está fora do intervalo permitido 1..=32"
-help = "use uma contagem estática de páginas de 1 a 32 (p1 até p32, ou `{paginae}<{magnitudo} N>`)"
+message = "a contagem de páginas {count} está fora do intervalo permitido 1..=65535"
+help = "use uma contagem estática de páginas de 1 a 65535 (`{paginae}[N]`)"
 
 [diagnostics.E1225]
 message = "operandos de página devem ter a mesma contagem e não podem ser misturados com números"
-help = "use dois valores da mesma largura pN; um pN não se mistura com números nem com outras larguras"
+help = "use dois valores da mesma largura {paginae}[N]; um {paginae}[N] não se mistura com números nem com outras larguras"
 
 [diagnostics.E1226]
 message = "páginas não possuem ordenação implícita de valor inteiro"
@@ -5675,15 +5675,15 @@ help = "obtenha uma janela [lo ‥ hi] apenas de um valor {lista}, {textus}, {as
 
 [diagnostics.E1307]
 message = "o tipo padrão {rejected} não é uma largura de palavra para o parâmetro de palavra {param}"
-help = "use uma largura alinhada a palavra (w1..w32 ou `{verba}<{magnitudo} N>`) como padrão para um parâmetro genérico de palavra"
+help = "use uma largura alinhada a palavra (`{verba}[N]`) como padrão para um parâmetro genérico de palavra"
 
 [diagnostics.E1308]
 message = "o argumento de tipo {rejected} não é uma largura de palavra para o parâmetro de palavra {param}"
-help = "passe uma largura alinhada a palavra (w1..w32 ou `{verba}<{magnitudo} N>`) para este parâmetro genérico de palavra"
+help = "passe uma largura alinhada a palavra (`{verba}[N]`) para este parâmetro genérico de palavra"
 
 [diagnostics.E1310]
-message = "a contagem de palavras {count} está fora do intervalo permitido 1..=32"
-help = "use uma contagem estática de palavras de 1 a 32 (w1 até w32, ou `{verba}<{magnitudo} N>`)"
+message = "a contagem de palavras {count} está fora do intervalo permitido 1..=2047"
+help = "use uma contagem estática de palavras de 1 a 2047 (`{verba}[N]`)"
 
 [diagnostics.E1314]
 message = "o alvo da chamada não é chamável"

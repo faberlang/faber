@@ -13,6 +13,6 @@ diagnostic = "E1108"
 check_only = true
 
 +++ faber
-fn bad<word W>(W a, w4 b) → W {
+fn bad<word W>(W a, words[4] b) → W {
     return a ∧ b
 }

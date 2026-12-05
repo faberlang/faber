@@ -391,14 +391,8 @@ impl BitsWidth {
     }
 }
 
-/// Maximum shorthand word count (`w1`..`w32`).
-pub const MAX_WORDS_SHORTHAND: u64 = 32;
-
 /// Maximum static word count for `words[N]` (`32 * 2047 = 65504 <= 65535`).
 pub const MAX_WORDS_COUNT: u64 = (MAX_STATIC_BIT_WIDTH as u64) / 32;
-
-/// Maximum shorthand page count (`p1`..`p32`).
-pub const MAX_PAGES_SHORTHAND: u64 = 32;
 
 /// Maximum static page count for `pages[N]` (`1..=65535`).
 pub const MAX_PAGES_COUNT: u64 = MAX_STATIC_BIT_WIDTH as u64;
@@ -449,38 +443,6 @@ fn parse_prefixed_sugar_count(name: &str, prefix: char) -> Option<u64> {
         return None;
     }
     digits.parse::<u64>().ok()
-}
-
-/// Parse a `wN` type-position word-count marker (`w0`, `w1`..`w32`, `w33`, ...).
-///
-/// Requires `w` followed by canonical decimal digits with no leading zeros
-/// (except `w0`). Returns `None` for non-digit suffixes or leading-zero
-/// spellings like `w01`.
-#[must_use]
-pub fn parse_words_sugar_count(name: &str) -> Option<u64> {
-    parse_prefixed_sugar_count(name, 'w')
-}
-
-/// Whether `name` is a valid short-sugar multi-word type marker (`w1`..`w32`).
-#[must_use]
-pub fn is_words_sugar_name(name: &str) -> bool {
-    matches!(parse_words_sugar_count(name), Some(1..=MAX_WORDS_SHORTHAND))
-}
-
-/// Parse a `pN` type-position page-count marker (`p0`, `p1`..`p32`, `p33`, ...).
-///
-/// Requires `p` followed by canonical decimal digits with no leading zeros
-/// (except `p0`). Returns `None` for non-digit suffixes or leading-zero
-/// spellings like `p01`.
-#[must_use]
-pub fn parse_pages_sugar_count(name: &str) -> Option<u64> {
-    parse_prefixed_sugar_count(name, 'p')
-}
-
-/// Whether `name` is a valid short-sugar page-buffer type marker (`p1`..`p32`).
-#[must_use]
-pub fn is_pages_sugar_name(name: &str) -> bool {
-    matches!(parse_pages_sugar_count(name), Some(1..=MAX_PAGES_SHORTHAND))
 }
 
 /// Static marker table for signed integer bit widths `0..=63` (`i0`..`i63`).

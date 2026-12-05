@@ -5335,23 +5335,23 @@ help = "usa `<{via} {ascendens}>` o `<{via} {descendens}>`"
 
 [diagnostics.E1221]
 message = "el tipo predeterminado {rejected} no es un ancho de página para el parámetro de página {param}"
-help = "usa un ancho de búfer alineado a página (p1..p32 o `{paginae}<{magnitudo} N>`) como predeterminado para un parámetro genérico de página"
+help = "usa un ancho de búfer alineado a página (`{paginae}[N]`) como predeterminado para un parámetro genérico de página"
 
 [diagnostics.E1222]
 message = "el argumento de tipo {rejected} no es un ancho de página para el parámetro de página {param}"
-help = "pasa un ancho de búfer alineado a página (p1..p32 o `{paginae}<{magnitudo} N>`) para este parámetro genérico de página"
+help = "pasa un ancho de búfer alineado a página (`{paginae}[N]`) para este parámetro genérico de página"
 
 [diagnostics.E1223]
 message = "las páginas no tienen aritmética"
-help = "extrae un bloque w32 con x[i] o convierte primero con ↦"
+help = "extrae un bloque {verba}[32] con x[i] o convierte primero con ↦"
 
 [diagnostics.E1224]
-message = "el recuento de páginas {count} está fuera del rango admitido 1..=32"
-help = "usa un recuento de páginas estático de 1 a 32 (de p1 a p32, o `{paginae}<{magnitudo} N>`)"
+message = "el recuento de páginas {count} está fuera del rango admitido 1..=65535"
+help = "usa un recuento de páginas estático de 1 a 65535 (`{paginae}[N]`)"
 
 [diagnostics.E1225]
 message = "los operandos de página deben tener el mismo recuento y no pueden mezclarse con números"
-help = "usa dos valores del mismo ancho pN; un pN no se mezcla con números ni con otros anchos"
+help = "usa dos valores del mismo ancho {paginae}[N]; un {paginae}[N] no se mezcla con números ni con otros anchos"
 
 [diagnostics.E1226]
 message = "las páginas no tienen ordenación implícita de valor completo"
@@ -5675,15 +5675,15 @@ help = "toma una ventana [lo ‥ hi] solo de un valor {lista}, {textus}, {ascii}
 
 [diagnostics.E1307]
 message = "el tipo predeterminado {rejected} no es un ancho de palabra para el parámetro de palabra {param}"
-help = "usa un ancho alineado a palabra (w1..w32 o `{verba}<{magnitudo} N>`) como predeterminado para un parámetro genérico de palabra"
+help = "usa un ancho alineado a palabra (`{verba}[N]`) como predeterminado para un parámetro genérico de palabra"
 
 [diagnostics.E1308]
 message = "el argumento de tipo {rejected} no es un ancho de palabra para el parámetro de palabra {param}"
-help = "pasa un ancho alineado a palabra (w1..w32 o `{verba}<{magnitudo} N>`) para este parámetro genérico de palabra"
+help = "pasa un ancho alineado a palabra (`{verba}[N]`) para este parámetro genérico de palabra"
 
 [diagnostics.E1310]
-message = "el recuento de palabras {count} está fuera del rango admitido 1..=32"
-help = "usa un recuento de palabras estático de 1 a 32 (de w1 a w32, o `{verba}<{magnitudo} N>`)"
+message = "el recuento de palabras {count} está fuera del rango admitido 1..=2047"
+help = "usa un recuento de palabras estático de 1 a 2047 (`{verba}[N]`)"
 
 [diagnostics.E1314]
 message = "el destino de la llamada no es invocable"

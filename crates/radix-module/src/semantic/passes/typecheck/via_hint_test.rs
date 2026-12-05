@@ -374,7 +374,7 @@ fn via_on_a_target_that_takes_no_hint_is_a_structured_error() {
         "functio f(numerus n) → textus { redde n ↦ textus via hex }",
         "functio f(numerus n) → bivalens { redde n ↦ bivalens via le }",
         "functio f(numerus n) → lista<numerus> { redde n ↦ lista<numerus> via hex }",
-        "functio f(w4 n) → lista<b32, magnitudo 4> { redde n ↦ lista<b32, magnitudo 4> via le }",
+        "functio f(verba[4] n) → lista<b32, magnitudo 4> { redde n ↦ lista<b32, magnitudo 4> via le }",
     ] {
         assert_id(
             &diagnostics_with(latin_config(), source),

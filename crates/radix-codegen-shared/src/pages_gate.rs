@@ -31,11 +31,6 @@ pub fn reject_pages_type(types: &TypeTable, target: Target) -> Result<(), Codege
         return Ok(());
     };
     let marker = match types.get_index(count_id) {
-        IndexExpr::Literal(n)
-            if (1..=radix_types::numeric_width::MAX_PAGES_SHORTHAND).contains(n) =>
-        {
-            format!("p{n}")
-        }
         IndexExpr::Literal(n) => format!("pages[{n}]"),
         _ => "pages[N]".to_owned(),
     };

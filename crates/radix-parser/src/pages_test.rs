@@ -1,11 +1,11 @@
-//! Parser tests for `p1`–`p32` short sugar, `paginae[N]` / `pages[N]` brackets, and retired angle syntax.
+//! Parser tests for `p1`–`p32` ordinary identifiers, `paginae[N]` / `pages[N]` brackets, and retired angle syntax.
 
 use crate::test_support::{parse_ok_la, parse_program_la};
 use radix_diagnostics::DiagnosticId;
 use radix_syntax::{ShapeExpr, StmtKind, TypeExprKind, TypeFormLevel};
 
 #[test]
-fn parses_pages_short_sugar_and_keeps_value_identifiers_unreserved() {
+fn parses_pages_names_and_keeps_value_identifiers_unreserved() {
     let result = parse_ok_la(
         r"
 functio f(p1 a, p32 b) → p4 {
@@ -21,14 +21,14 @@ functio f(p1 a, p32 b) → p4 {
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected functio");
     };
-    assert_eq!(func.params[0].ty.form, TypeFormLevel::SHORT);
+    assert_eq!(func.params[0].ty.form, TypeFormLevel::LONG);
     assert!(matches!(
         &func.params[0].ty.kind,
         TypeExprKind::Named(_, args) if args.is_empty()
     ));
-    assert_eq!(func.params[1].ty.form, TypeFormLevel::SHORT);
+    assert_eq!(func.params[1].ty.form, TypeFormLevel::LONG);
     let ret = func.ret.as_ref().expect("return type");
-    assert_eq!(ret.form, TypeFormLevel::SHORT);
+    assert_eq!(ret.form, TypeFormLevel::LONG);
 }
 
 #[test]

@@ -510,9 +510,9 @@ functio id<verbum W>(W x) → W {
     redde x
 }
 
-functio caller(w8 a, w2 b) → vacuum {
-    sit w8 r1 ← id(a)
-    sit w2 r2 ← id(b)
+functio caller(verba[8] a, verba[2] b) → vacuum {
+    sit verba[8] r1 ← id(a)
+    sit verba[2] r2 ← id(b)
     tacet
 }
 "#,
@@ -551,7 +551,7 @@ functio to_u32<verbum W>(W x) → u32 {
     redde x ↦ u32
 }
 
-functio caller(w4 a) → u32 {
+functio caller(verba[4] a) → u32 {
     redde to_u32(a)
 }
 "#,
@@ -570,7 +570,7 @@ functio caller(w4 a) → u32 {
         &mut types,
         &mut interner,
     )
-    .expect_err("w4 -> u32 must fail at specialization");
+    .expect_err("verba[4] -> u32 must fail at specialization");
     assert!(
         errors.iter().any(|err| {
             err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch)
@@ -583,13 +583,13 @@ functio caller(w4 a) → u32 {
 fn page_generic_host_function_specializes_to_p1_and_p4() {
     let mut fixture = analyze_source_for_target_la(
         r#"
-functio first_word<pagina P>(de P buf) → w32 {
+functio first_word<pagina P>(de P buf) → verba[32] {
     redde buf[0]
 }
 
-functio caller(de p1 a, de p4 b) → w32 {
-    sit w32 r1 ← first_word(a)
-    sit w32 r2 ← first_word(b)
+functio caller(de paginae[1] a, de paginae[4] b) → verba[32] {
+    sit verba[32] r1 ← first_word(a)
+    sit verba[32] r2 ← first_word(b)
     redde r1 ⊻ r2
 }
 "#,
@@ -630,11 +630,11 @@ functio caller(de p1 a, de p4 b) → w32 {
 fn page_generic_conversion_width_mismatch_refused_at_specialization() {
     let mut fixture = analyze_source_for_target_la(
         r#"
-functio as_one_page_words<pagina P>(de P buf) → lista<w32, magnitudo 32> {
-    redde buf ↦ lista<w32, magnitudo 32>
+functio as_one_page_words<pagina P>(de P buf) → lista<verba[32], magnitudo 32> {
+    redde buf ↦ lista<verba[32], magnitudo 32>
 }
 
-functio caller(de p2 a) → lista<w32, magnitudo 32> {
+functio caller(de paginae[2] a) → lista<verba[32], magnitudo 32> {
     redde as_one_page_words(a)
 }
 "#,
@@ -653,7 +653,7 @@ functio caller(de p2 a) → lista<w32, magnitudo 32> {
         &mut types,
         &mut interner,
     )
-    .expect_err("p2 -> list<w32, size 32> must fail at specialization");
+    .expect_err("paginae[2] -> list<verba[32], size 32> must fail at specialization");
     assert!(
         errors.iter().any(|err| {
             err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch)
@@ -772,10 +772,10 @@ incipit {
 #[test]
 fn aliased_bounded_list_generic_conversion_widths() {
     for (kind, element, capacity, actual, mismatch) in [
-        ("verbum", "b32", 1, "w2", true),
-        ("verbum", "b32", 2, "w2", false),
-        ("pagina", "b32", 1024, "p2", true),
-        ("pagina", "b32", 2048, "p2", false),
+        ("verbum", "b32", 1, "verba[2]", true),
+        ("verbum", "b32", 2, "verba[2]", false),
+        ("pagina", "b32", 1024, "paginae[2]", true),
+        ("pagina", "b32", 2048, "paginae[2]", false),
     ] {
         let source = format!(
             r#"
@@ -816,10 +816,10 @@ functio caller({actual} x) → lista<MyBits, magnitudo {capacity}> {{
 #[test]
 fn aliased_bounded_b8_generic_conversion_widths() {
     for (kind, capacity, actual, mismatch) in [
-        ("verbum", 7, "w2", true),
-        ("verbum", 8, "w2", false),
-        ("pagina", 8191, "p2", true),
-        ("pagina", 8192, "p2", false),
+        ("verbum", 7, "verba[2]", true),
+        ("verbum", 8, "verba[2]", false),
+        ("pagina", 8191, "paginae[2]", true),
+        ("pagina", 8192, "paginae[2]", false),
     ] {
         let source = format!(
             r#"
@@ -880,10 +880,10 @@ functio convert<verbum T>(T x) {
 #[test]
 fn aliased_bounded_list_generic_source_conversion_widths() {
     for (kind, capacity, actual, mismatch) in [
-        ("verbum", 1, "w2", true),
-        ("verbum", 2, "w2", false),
-        ("pagina", 1024, "p2", true),
-        ("pagina", 2048, "p2", false),
+        ("verbum", 1, "verba[2]", true),
+        ("verbum", 2, "verba[2]", false),
+        ("pagina", 1024, "paginae[2]", true),
+        ("pagina", 2048, "paginae[2]", false),
     ] {
         let source = format!(
             r#"
@@ -1016,7 +1016,7 @@ fn aliased_bounded_elements_checked_in_both_directions() {
 
 #[test]
 fn aliased_bounded_b8_generic_return_conversion() {
-    for (kind, capacity, actual) in [("verbum", 8, "w2"), ("pagina", 8192, "p2")] {
+    for (kind, capacity, actual) in [("verbum", 8, "verba[2]"), ("pagina", 8192, "paginae[2]")] {
         let source = format!(
             r#"
 typus MyBits = b8
@@ -2201,7 +2201,7 @@ fn word_param_list_buffer_rows_carry_the_direct_spelling_verdicts() {
         (
             "w4_to_b32",
             "ws ↦ list<b32>",
-            "list<w4>",
+            "list<words[4]>",
             "list<b32>",
             "word W",
             "list<W>",
@@ -2209,7 +2209,7 @@ fn word_param_list_buffer_rows_carry_the_direct_spelling_verdicts() {
         (
             "w4_to_b8_via_be",
             "ws ↦ list<b8> via be",
-            "list<w4>",
+            "list<words[4]>",
             "list<b8>",
             "word W",
             "list<W>",
@@ -2217,7 +2217,7 @@ fn word_param_list_buffer_rows_carry_the_direct_spelling_verdicts() {
         (
             "w2_to_b32",
             "ws ↦ list<b32>",
-            "list<w2>",
+            "list<words[2]>",
             "list<b32>",
             "word W",
             "list<W>",
@@ -2225,32 +2225,32 @@ fn word_param_list_buffer_rows_carry_the_direct_spelling_verdicts() {
         (
             "w2_to_b8_via_be",
             "ws ↦ list<b8> via be",
-            "list<w2>",
+            "list<words[2]>",
             "list<b8>",
             "word W",
             "list<W>",
         ),
         (
             "w4_identity",
-            "ws ↦ list<w4>",
-            "list<w4>",
-            "list<w4>",
+            "ws ↦ list<words[4]>",
+            "list<words[4]>",
+            "list<words[4]>",
             "word W",
             "list<W>",
         ),
         (
             "w4_to_b16_via_le",
             "ws ↦ list<b16> via le",
-            "list<w4>",
+            "list<words[4]>",
             "list<b16>",
             "word W",
             "list<W>",
         ),
         (
             "b32_to_w2_recovery",
-            "ws ↦ list<w2> ⊥ []",
+            "ws ↦ list<words[2]> ⊥ []",
             "list<b32>",
-            "list<w2>",
+            "list<words[2]>",
             "word W",
             "list<b32>",
         ),
@@ -2290,7 +2290,7 @@ fn word_param_list_buffer_rows_carry_the_direct_spelling_verdicts() {
         (
             "w4_to_b8_no_via",
             "ws ↦ list<b8>",
-            "list<w4>",
+            "list<words[4]>",
             "list<b8>",
             "word W",
             "list<W>",
@@ -2299,7 +2299,7 @@ fn word_param_list_buffer_rows_carry_the_direct_spelling_verdicts() {
         (
             "w4_to_b32_via_le",
             "ws ↦ list<b32> via le",
-            "list<w4>",
+            "list<words[4]>",
             "list<b32>",
             "word W",
             "list<W>",
@@ -2308,7 +2308,7 @@ fn word_param_list_buffer_rows_carry_the_direct_spelling_verdicts() {
         (
             "w4_to_b16_no_via",
             "ws ↦ list<b16>",
-            "list<w4>",
+            "list<words[4]>",
             "list<b16>",
             "word W",
             "list<W>",
