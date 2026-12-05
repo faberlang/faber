@@ -5295,7 +5295,7 @@ impl FunctionLower<'_, '_> {
     /// A source interval contained by the target needs no check, clamp, or mask. Trapping policy
     /// returns the unchanged candidate plus a failure flag; wrapping/saturating policies produce
     /// the reduced/clamped value without failure. `Plan` must have excluded unsupported widths.
-    fn int_to_int(
+    pub(super) fn int_to_int(
         &mut self,
         from: IntKind,
         to: IntKind,

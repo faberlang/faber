@@ -136,3 +136,12 @@ pedantic = { level = "deny", priority = -1 }
 # which would rewrite every previously exported root manifest.
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("mir-evm"))'] }
+
+# Compiler pipeline dependencies for the route execution regression on every host.
+[target.'cfg(all())'.dev-dependencies]
+radix-hir = { path = "../radix-hir" }
+radix-lexer = { path = "../radix-lexer" }
+radix-mir-lower = { path = "../radix-mir-lower" }
+radix-parser = { path = "../radix-parser" }
+radix-semantic = { path = "../radix-semantic" }
+radix-target = { path = "../radix-target" }

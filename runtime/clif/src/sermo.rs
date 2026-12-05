@@ -955,16 +955,7 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_i64(
     let Some(open) = slot(&mut table, handle) else {
         return fallback;
     };
-    match open.conversation.int() {
-        Ok(value) => {
-            open.fault = None;
-            value
-        }
-        Err(fault) => {
-            open.fault = Some(fault);
-            fallback
-        }
-    }
+    record(open, Conversation::int).unwrap_or(fallback)
 }
 
 /// Run one materialization on `open`, clearing or recording its fault.

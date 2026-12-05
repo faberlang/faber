@@ -1124,7 +1124,7 @@ impl<'a> ClifCapability<'a> {
 
     /// A conversation handle materializing to a CLIF-supported value. The
     /// `SERMO_MATERIALIZE_*` family covers the scalar replies (`number`,
-    /// `float`, `bivalens`, `text`), the two list replies (`list<b8>`,
+    /// signed fixed-width integers, `float`, `bivalens`, `text`), the two list replies (`list<b8>`,
     /// `list<text>`), open data, and the two epoch forms (`vacuum` drain,
     /// `instans`); every other target stays a named gap.
     fn sermo_materialization(&self, conversion: &MirConversion) -> bool {
@@ -1145,7 +1145,14 @@ impl<'a> ClifCapability<'a> {
                     | Primitive::Value
                     | Primitive::Json,
                 )
-                | Type::SizedInstant(_) => true,
+                | Type::SizedInstant(_)
+                | Type::SizedNumeric(
+                    Primitive::Int,
+                    radix_types::NumericWidth::I8
+                    | radix_types::NumericWidth::I16
+                    | radix_types::NumericWidth::I32
+                    | radix_types::NumericWidth::I64,
+                ) => true,
                 Type::Array(element) | Type::BoundedArray { element, .. } => {
                     matches!(
                         self.types.get(self.resolve_alias(*element)),
