@@ -321,6 +321,7 @@ pub(super) unsafe extern "C" fn tensor_rows(
                     trap(arena, "tensor crux_entropia shape mismatch");
                 }
                 let mut loss = 0.0;
+                let mut unscaled = 0.0_f64;
                 for (row, targets) in values
                     .chunks_exact(columns)
                     .zip(targets.chunks_exact(columns))
@@ -347,15 +348,24 @@ pub(super) unsafe extern "C" fn tensor_rows(
                             let value = number(arena, logit);
                             let batch = rows as f64;
                             let distance = max - value;
-                            loss += if distance.is_infinite() {
-                                target * (max / batch) - target * (value / batch)
-                                    + target * (log_sum / batch)
+                            if distance.is_infinite() {
+                                loss += target * (max / batch) - target * (value / batch)
+                                    + target * (log_sum / batch);
                             } else {
-                                (target * distance) / batch + (target * log_sum) / batch
-                            };
+                                // Preserve subnormal means without overflowing
+                                // the unscaled intermediate reduction.
+                                for term in [target * distance, target * log_sum] {
+                                    if (unscaled + term).is_infinite() && term.is_finite() {
+                                        loss += unscaled / batch;
+                                        unscaled = 0.0;
+                                    }
+                                    unscaled += term;
+                                }
+                            }
                         }
                     }
                 }
+                loss += unscaled / rows as f64;
                 return i64::from_ne_bytes(loss.to_bits().to_ne_bytes());
             }
             _ => trap(arena, "tensor row operation code"),

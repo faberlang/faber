@@ -707,6 +707,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         let target_values = self.tensor_logical_values(&targets, span)?;
         let batch = logits_values.len() / last_dim;
         let mut total_loss = 0.0_f64;
+        let mut unscaled = 0.0_f64;
         for b in 0..batch {
             let base = b * last_dim;
             let row: Vec<f64> = logits_values[base..base + last_dim]
@@ -730,16 +731,24 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                 if target != 0.0 {
                     let batch = batch as f64;
                     let distance = max - value;
-                    total_loss += if distance.is_infinite() {
-                        target * (max / batch) - target * (value / batch)
-                            + target * (log_sum / batch)
+                    if distance.is_infinite() {
+                        total_loss += target * (max / batch) - target * (value / batch)
+                            + target * (log_sum / batch);
                     } else {
-                        (target * distance) / batch + (target * log_sum) / batch
-                    };
+                        // Sum before division to retain subnormal batch means;
+                        // flush before a finite unscaled sum can overflow.
+                        for term in [target * distance, target * log_sum] {
+                            if (unscaled + term).is_infinite() && term.is_finite() {
+                                total_loss += unscaled / batch;
+                                unscaled = 0.0;
+                            }
+                            unscaled += term;
+                        }
+                    }
                 }
             }
         }
         // A vector is one batch; a matrix averages row losses, not class losses.
-        Ok(Value::Float(total_loss))
+        Ok(Value::Float(total_loss + unscaled / batch as f64))
     }
 }

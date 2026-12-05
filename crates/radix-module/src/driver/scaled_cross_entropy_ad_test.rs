@@ -412,3 +412,19 @@ fn cross_entropy_backward_corpus_compiles() {
         result.diagnostics
     );
 }
+
+#[test]
+fn cross_entropy_subnormal_batch_mean_production_route() {
+    let source = r#"
+main {
+    let list<f64> lf ← [0.0, -745.0, 0.0, -745.0]
+    let list<f64> tf ← [1.0, 0.0, 1.0, 0.0]
+    let tensor<f64, [2, 2]> lg ← lf ↦ tensor<f64, [2, 2]>
+    let tensor<f64, [2, 2]> tg ← tf ↦ tensor<f64, [2, 2]>
+    let f64 loss ← lg.cross_entropy(tg)
+    print "§"(loss)
+}
+"#;
+    let lines = run_and_parse("subnormal_cross_entropy.fab", source);
+    assert_eq!(lines, vec![f64::from_bits(1)]);
+}

@@ -5645,6 +5645,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_rows(
             }
             let targets = row_numbers_from_raw(targets.kind, &targets.cells);
             let mut loss = 0.0;
+            let mut unscaled = 0.0_f64;
             for (row, target) in numbers
                 .chunks_exact_mut(columns)
                 .zip(targets.chunks_exact(columns))
@@ -5667,15 +5668,22 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_rows(
                         let distance = max - value;
                         // A finite weighted distance may have an overflowing
                         // unweighted difference (opposite f64 extremes).
-                        loss += if distance.is_infinite() {
-                            expected * (max / batch) - expected * (value / batch)
-                                + expected * (log_sum / batch)
+                        if distance.is_infinite() {
+                            loss += expected * (max / batch) - expected * (value / batch)
+                                + expected * (log_sum / batch);
                         } else {
-                            (expected * distance) / batch + (expected * log_sum) / batch
-                        };
+                            for term in [expected * distance, expected * log_sum] {
+                                if (unscaled + term).is_infinite() && term.is_finite() {
+                                    loss += unscaled / batch;
+                                    unscaled = 0.0;
+                                }
+                                unscaled += term;
+                            }
+                        }
                     }
                 }
             }
+            loss += unscaled / rows as f64;
             return i64::from_ne_bytes(loss.to_bits().to_ne_bytes());
         }
         _ => exit_trap("tensor row operation code", TrapKind::ProgramLogic),

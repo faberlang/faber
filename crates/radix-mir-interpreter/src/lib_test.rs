@@ -1063,6 +1063,12 @@ fn cross_entropy_stable_log_softmax() {
             vec![2, 2],
             2.0_f64.ln(),
         ),
+        (
+            vec![0.0, -745.0, 0.0, -745.0],
+            vec![1.0, 0.0, 1.0, 0.0],
+            vec![2, 2],
+            f64::from_bits(1),
+        ),
         // Extreme logits across several rows: the batch mean must combine
         // the saturated row losses, masked and fractional targets included.
         (
@@ -1116,7 +1122,9 @@ fn cross_entropy_stable_log_softmax() {
         // Only the small-tail case needs a relative tolerance; retain the
         // original absolute bound for all pre-existing cases.
         assert!(
-            if case == 2 {
+            if expected == f64::from_bits(1) {
+                loss == expected
+            } else if case == 2 {
                 (loss - expected).abs() / expected.abs() < 1e-12
             } else if expected == 0.0 {
                 loss == 0.0
