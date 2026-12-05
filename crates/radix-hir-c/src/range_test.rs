@@ -1130,7 +1130,7 @@ main {
             break
         }
     }
-    for range 10 ‥ -∞ step 3 let d {
+    for range 10 ‥ 0 step 3 let d {
         print d
         if d ≼ 4 {
             break

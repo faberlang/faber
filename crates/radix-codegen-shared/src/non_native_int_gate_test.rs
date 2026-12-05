@@ -155,7 +155,7 @@ fn native_only_refuses_inferred_wide_intermediates() {
     ] {
         let mut types = TypeTable::new();
         let _ = types.inferred_int(width);
-        for target in [Target::HirGo, Target::HirFortran] {
+        for target in [Target::MirWgsl, Target::HirHaskell] {
             let err = reject_wide_int_type(&types, target)
                 .expect_err("wide intermediate needs a carrier");
             assert!(err.args.iter().any(|arg| arg.name == "issue"
@@ -181,4 +181,40 @@ fn authored_wide_marker_takes_precedence_over_inferred_width() {
             .iter()
             .any(|arg| arg.name == "type" && arg.value == "u128")
     );
+}
+
+#[test]
+fn checked_carrier_text_emitters_admit_inferred_wide_and_refuse_authored_wide() {
+    for target in [
+        Target::HirC,
+        Target::HirCobol,
+        Target::HirGo,
+        Target::HirFortran,
+        Target::HirOdin,
+        Target::HirPascal,
+        Target::HirPython,
+        Target::HirSwift,
+        Target::HirTypeScript,
+    ] {
+        let mut inferred = TypeTable::new();
+        let _ = inferred.inferred_int(NumericWidth::SignedBits(128));
+        assert!(
+            reject_wide_int_type(&inferred, target).is_ok(),
+            "{target:?} lowers inferred wide intermediates in its checked native carrier"
+        );
+
+        let mut authored = TypeTable::new();
+        let _ = authored.sized_numeric(Primitive::Int, NumericWidth::SignedBits(128));
+        let err = reject_wide_int_type(&authored, target)
+            .expect_err("an authored wide slot has no carrier");
+        assert!(
+            err.args.iter().any(|arg| arg.name == "issue"
+                && arg.value == "wide_int_width_target_unsupported_not_yet")
+        );
+        assert!(
+            err.args
+                .iter()
+                .any(|arg| arg.name == "target" && arg.value == format!("{target:?}"))
+        );
+    }
 }

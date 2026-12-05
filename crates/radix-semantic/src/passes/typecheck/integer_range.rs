@@ -382,8 +382,22 @@ impl TypeChecker<'_> {
     ///
     /// Callers supply an integer width (including `Inf`), not a float or decimal width.
     /// Returns an ID in this checker's arena and does not validate that precondition.
+    ///
+    /// A checked-carrier text target declares an inferred arithmetic result in its
+    /// native width instead: every operation traps on overflow, so the exact
+    /// interval is a checking fact (stores reconstruct it through `value_range`),
+    /// not a declared carrier. Targets without a carrier keep the exact width so
+    /// `reject_wide_int_type` still refuses them by name, and execution and
+    /// artifact targets keep the exact width so wide values stay exactly typed.
     pub(super) fn width_type(&mut self, width: NumericWidth) -> TypeId {
         if width == NumericWidth::I64 {
+            self.number_type()
+        } else if width.is_wide_int()
+            && self.config.target.int_width_admission() == IntWidthAdmission::NativeAndInferredWide
+        {
+            // The native carrier is the plain integer primitive: a distinct sized
+            // identity would read as a non-default width to consumers matching
+            // `Type::Primitive` (the host-lane scalar admission among them).
             self.number_type()
         } else {
             // Inferred, not authored: the exact interval may exceed 64 bits.

@@ -138,7 +138,14 @@ pub enum IntWidthAdmission {
     UpTo128,
     /// Admits native (`8/16/32/64`) and wide (`65..=65535`); refuses non-native (`< 64`).
     NativeAndWide,
-    /// Admits native (`8/16/32/64`) only.
+    /// Admits native widths plus inferred wide arithmetic intermediates.
+    ///
+    /// The target lowers host integer arithmetic in its checked native carrier
+    /// (the operation traps on overflow), so an intermediate the exact interval
+    /// types as `i128` still lowers there; an authored wide slot (`i128`/`u128`)
+    /// has no carrier and refuses by name.
+    NativeAndInferredWide,
+    /// Admits native (`8/16/32/64`) only; inferred wide intermediates refuse too.
     NativeOnly,
 }
 
@@ -513,16 +520,18 @@ impl Target {
             Self::HirFaber | Self::HirFhir | Self::MirStepper => IntWidthAdmission::All,
             Self::HirRust => IntWidthAdmission::UpTo128,
             Self::MirClif => IntWidthAdmission::NativeAndWide,
+            // Text emitters that lower host integer arithmetic in checked native
+            // carriers admit inferred wide intermediates; authored wide slots refuse.
             Self::HirTypeScript
             | Self::HirGo
             | Self::HirSwift
             | Self::HirPython
-            | Self::HirHaskell
-            | Self::HirPascal
             | Self::HirCobol
             | Self::HirFortran
             | Self::HirOdin
-            | Self::HirC
+            | Self::HirPascal
+            | Self::HirC => IntWidthAdmission::NativeAndInferredWide,
+            Self::HirHaskell
             | Self::MirWasm
             | Self::MirAmd
             | Self::MirMetal
