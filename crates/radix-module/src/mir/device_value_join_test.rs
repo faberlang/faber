@@ -158,3 +158,54 @@ fn real_source_chain_shares_one_buffer_by_host_value_and_survives_renaming() {
     assert_eq!(original, renamed);
     assert_eq!(original_semantics, renamed_semantics);
 }
+
+fn build_cpu_case(case: &str) -> (DeviceProgram, DeviceSemantics) {
+    let source = case
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("+++ text stdout")
+        .unwrap()
+        .0;
+    let unit = analyze_prepared_program_name(
+        &Session::new(Config::default().with_target(Target::MirClif)),
+        "device-case.fab",
+        &format!("+++\nlocale = \"en\"\n+++\n{source}"),
+    )
+    .expect("case analysis");
+    let options = MirLoweringOptions { kernel_lowering: KernelLowering::Device, ..Default::default() };
+    let lowered = lower_analyzed_unit(unit.application_view(), options).expect("device lowering");
+    build_device_program(
+        &lowered.validated,
+        &lowered.interner,
+        &MirCompanionMap::default(),
+        None,
+        DeviceProgramLifetime::SingleRun,
+        &lowered.device_function_metadata,
+    )
+    .expect("device program")
+}
+
+#[test]
+fn transpose_tile_boundaries_device_program_builds() {
+    let case = include_str!("../../../../corpus/reference/kernel/transpose/tile-boundaries.fab");
+    build_cpu_case(case);
+}
+
+#[test]
+fn shared_input_dependencies_keep_distinct_buffers() {
+    let case = include_str!("../../../../corpus/reference/kernel/transpose/shared-inputs.fab");
+    let (program, semantics) = build_cpu_case(case);
+    assert_eq!(program.launches.len(), 2);
+    assert_eq!(
+        semantics.dependencies.len(),
+        2,
+        "both distinct buffers must remain dependencies: {:?}",
+        semantics.dependencies
+    );
+    assert_ne!(semantics.dependencies[0].buffer, semantics.dependencies[1].buffer);
+    for edge in &semantics.dependencies {
+        assert_eq!(edge.producer, program.launches[0].id);
+        assert_eq!(edge.consumer, program.launches[1].id);
+    }
+}
