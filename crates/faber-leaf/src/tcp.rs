@@ -29,7 +29,7 @@ mod tests;
 use crate::error::LeafError;
 use crate::value::{Arg, Reply};
 use rustls::pki_types::{CertificateDer, ServerName};
-use rustls::{ClientConfig, ClientConnection, RootCertStore, ServerConfig, ServerConnection};
+use rustls::{ClientConfig, ClientConnection, ServerConfig, ServerConnection};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
@@ -538,11 +538,10 @@ fn install_ring() {
     drop(rustls::crypto::ring::default_provider().install_default());
 }
 
-/// Use bundled Web PKI trust roots and no client certificate; OS roots are not loaded here.
+/// Use bundled and platform trust roots and no client certificate.
 fn client_config() -> Arc<ClientConfig> {
     install_ring();
-    let mut roots = RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let roots = crate::tls_roots::client_roots();
     Arc::new(
         ClientConfig::builder()
             .with_root_certificates(roots)
