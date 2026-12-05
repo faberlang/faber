@@ -1,3 +1,5 @@
+import from "norma:console" let console
+
 main {
-    print "hello"
+    console.print("hello")
 }
