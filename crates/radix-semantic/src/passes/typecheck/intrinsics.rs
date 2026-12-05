@@ -1065,7 +1065,7 @@ pub(super) fn check_intrinsic_method_call(
         ctx.expected_ty = expected;
         let params = resolve_param_types(checker, entry, &ctx);
         let ret = resolve_return_type(checker, entry, &ctx, span);
-        check_tensor_method_args(checker, entry, &params, args, ret, span);
+        check_tensor_method_args(checker, entry, &params, args, ret, receiver_ty, span);
         return Some(check_tensor_shift(
             checker,
             receiver,
@@ -2015,7 +2015,8 @@ fn check_registered_intrinsic(
             | radix_intrinsics::IntrinsicReceiver::Sparse
             | radix_intrinsics::IntrinsicReceiver::Matrix
     ) {
-        let value_ty = check_tensor_method_args(checker, entry, &params, args, ret, span);
+        let value_ty =
+            check_tensor_method_args(checker, entry, &params, args, ret, receiver_ty, span);
         if entry.failable {
             if IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Slice) {
                 // Proven windows need no sink. Even literal invalid windows must
@@ -3784,6 +3785,7 @@ fn check_tensor_method_args(
     params: &[ParamType],
     args: &mut [HirCallArg],
     ret: TypeId,
+    receiver_ty: TypeId,
     span: radix_lexer::Span,
 ) -> TypeId {
     let required = params.iter().filter(|param| !param.optional).count();
@@ -3851,6 +3853,7 @@ fn check_tensor_method_args(
                 // numeric peer unifies against the dense row exactly as before.
                 let arg_ty = tc.check_expr(&mut arg.expr);
                 if tensor_integer_class_ids(tc, arg_ty) {
+                    check_integer_cross_entropy_batch(tc, receiver_ty, arg_ty, span, arg.span);
                     tc.invalid_operand_types(
                         radix_diagnostics::DiagnosticId::TensorCrossEntropyIntegerLoweringNotYet,
                         arg.span,
@@ -3880,12 +3883,53 @@ fn check_tensor_method_args(
     ret
 }
 
+/// Check the statically known batch relation even while integer lowering is
+/// refused. An unresolved whole shape remains a later lowering obligation.
+fn check_integer_cross_entropy_batch(
+    checker: &mut TypeChecker<'_>,
+    receiver_ty: TypeId,
+    ids_ty: TypeId,
+    receiver_span: radix_lexer::Span,
+    ids_span: radix_lexer::Span,
+) {
+    let receiver_ty = checker.resolve_inferred_type(receiver_ty);
+    let (_, receiver_ty) = checker.types.peel_access_marker(receiver_ty);
+    let Type::Tensor(_, receiver_shape) = checker.types.get(receiver_ty).clone() else {
+        return;
+    };
+    let receiver_shape = checker.resolve_index(receiver_shape);
+    let IndexExpr::Tuple(receiver_dims) = checker.types.get_index(receiver_shape).clone() else {
+        return;
+    };
+    let [batch, _] = receiver_dims.as_slice() else {
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
+            receiver_span,
+        );
+        return;
+    };
+    let ids_ty = checker.resolve_inferred_type(ids_ty);
+    let Type::Tensor(_, ids_shape) = checker.types.get(ids_ty).clone() else {
+        return;
+    };
+    let ids_shape = checker.resolve_index(ids_shape);
+    let IndexExpr::Tuple(ids_dims) = checker.types.get_index(ids_shape).clone() else {
+        return;
+    };
+    if let [id_batch] = ids_dims.as_slice() {
+        if super::tensor_index::unify_tensor_shape_indices(checker, *batch, *id_batch, ids_span)
+            .is_err()
+        {
+            return;
+        }
+    }
+}
+
 /// Whether a type is the ruled integer-target cross-entropy class-ID operand:
 /// a rank-one tensor of `i32` or `u32` elements.
 ///
-/// Only the element and rank are recognized here; extent relation to the
-/// receiver batch dimension and the optional weight operand are validated by
-/// the fused lowering's checking once it lands.
+/// Extent relation to the receiver batch dimension is checked separately;
+/// the optional weight operand is validated once the fused lowering lands.
 fn tensor_integer_class_ids(checker: &mut TypeChecker<'_>, ty: TypeId) -> bool {
     let resolved = checker.resolve_inferred_type(ty);
     match checker.types.get(resolved).clone() {
