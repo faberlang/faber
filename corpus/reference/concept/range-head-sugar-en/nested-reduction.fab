@@ -1,0 +1,38 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "implied_range"]
+canonical = false
+summary = "Nested reductions run in order within value expressions."
+syntax = "reduce via all exclusive <end>"
+related = ["reduce", "exclusive"]
+
++++ faber
+fn before() → bool {
+    print "before"
+    return true
+}
+
+fn bound() → int {
+    print "bound"
+    return 3
+}
+
+main {
+    print before() ≡ (reduce via all exclusive bound() let i { return i ≻ -1 })
+    let int lo ← 3
+    let int hi ← 0
+    print false ≡ (reduce via any from lo ‥ hi let i { return i ≡ 2 })
+    let int negative ← -1
+    print true ≡ (reduce via all exclusive negative let i { return i ≻ 0 })
+}
+
++++ text stdout
+before
+bound
+true
+false
+true
