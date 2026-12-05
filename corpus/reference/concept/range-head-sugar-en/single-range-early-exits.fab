@@ -1,0 +1,43 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "implied_range"]
+canonical = false
+summary = "Break and continue retain their targets in implied and explicit range walks."
+syntax = "for exclusive <end> let <i> { … }"
+related = ["itera", "exclusive"]
+
++++ faber
+fn early() → int {
+    for inclusive 3 let i {
+        return i
+    }
+
+    return -1
+}
+
+main {
+    for exclusive 3 let i {
+        print i
+
+        break
+    }
+
+    print early()
+
+    for range 3 ‥ 0 let i {
+        print i
+
+        continue
+    }
+}
+
++++ text stdout
+0
+0
+3
+2
+1

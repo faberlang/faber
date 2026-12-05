@@ -7,7 +7,7 @@ use super::{
     MirConstant, MirError, MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand, MirPlace, MirRuntimeCall, MirStatement,
     MirStatementKind, MirTerminatorKind, MirType, MirUnOp, MirValueKind, Primitive, RangeGuardParts,
     RangeIteraLowering, RangeIteraOutcome, RangeLockstepExtraKind, RangeProductAxis, Span, Symbol, Type, TypeId,
-    coordinate_type,
+    coordinate_type, terminator_successors,
 };
 
 impl FunctionBuilder<'_> {
@@ -306,28 +306,32 @@ impl FunctionBuilder<'_> {
         lowered_body?;
         self.terminate_open_current(MirTerminatorKind::Goto(increment_id), range.span);
 
-        self.switch_to(increment_id);
-        if let Some(ordinal) = ordinal {
-            let ordinal_ty = MirType::semantic(self.types.primitive(Primitive::Int));
-            let next = self.binary_temp(
-                MirBinOp::Add,
-                MirOperand::Place(MirPlace::local(ordinal)),
-                MirOperand::Constant(MirConstant::Int(1)),
-                ordinal_ty,
+        if self.range_increment_has_predecessor(increment_id) {
+            self.switch_to(increment_id);
+            if let Some(ordinal) = ordinal {
+                let ordinal_ty = MirType::semantic(self.types.primitive(Primitive::Int));
+                let next = self.binary_temp(
+                    MirBinOp::Add,
+                    MirOperand::Place(MirPlace::local(ordinal)),
+                    MirOperand::Constant(MirConstant::Int(1)),
+                    ordinal_ty,
+                    range.span,
+                );
+                self.assign(MirPlace::local(ordinal), next, ordinal_ty, range.span);
+            }
+            self.lower_guarded_range_increment(
+                index,
+                step_local,
+                guard.as_ref(),
+                cond_id,
+                after_id,
+                bivalens,
+                index_ty,
                 range.span,
             );
-            self.assign(MirPlace::local(ordinal), next, ordinal_ty, range.span);
+        } else {
+            self.seal_unreachable(increment_id, range.span);
         }
-        self.lower_guarded_range_increment(
-            index,
-            step_local,
-            guard.as_ref(),
-            cond_id,
-            after_id,
-            bivalens,
-            index_ty,
-            range.span,
-        );
 
         self.switch_to(after_id);
         Some(RangeIteraOutcome { identity })
@@ -731,21 +735,36 @@ impl FunctionBuilder<'_> {
             self.lower_range_product_level(axes, body, level + 1, next_entry, increment_id, hir_id, span)?;
         }
 
-        self.switch_to(increment_id);
-        self.lower_guarded_range_increment(
-            range_axis.index,
-            range_axis.step,
-            range_axis.guard.as_ref(),
-            cond_id,
-            loop_after_id,
-            bivalens,
-            numerus,
-            span,
-        );
+        if self.range_increment_has_predecessor(increment_id) {
+            self.switch_to(increment_id);
+            self.lower_guarded_range_increment(
+                range_axis.index,
+                range_axis.step,
+                range_axis.guard.as_ref(),
+                cond_id,
+                loop_after_id,
+                bivalens,
+                numerus,
+                span,
+            );
+        } else {
+            self.seal_unreachable(increment_id, span);
+        }
 
         self.switch_to(loop_after_id);
         self.terminate_open_current(MirTerminatorKind::Goto(continuation), span);
         Some(())
+    }
+
+    /// An unconditional break or return leaves the increment without an incoming edge.
+    /// Do not emit its back edge: that would make an unreachable CFG cycle.
+    fn range_increment_has_predecessor(&self, increment: MirBlockId) -> bool {
+        self.blocks.iter().any(|block| {
+            block
+                .terminator
+                .as_ref()
+                .is_some_and(|term| terminator_successors(&term.kind).contains(&increment))
+        })
     }
 
     /// Use the first unbounded integer bound/step type, otherwise default to `numerus`.

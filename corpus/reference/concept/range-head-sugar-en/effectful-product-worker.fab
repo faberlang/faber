@@ -6,7 +6,7 @@ kind = "concept"
 category = "loop"
 grammar = ["itera_stmt", "itera_clause", "implied_range"]
 canonical = false
-summary = "Nested effectful product bounds run before a counted worker."
+summary = "A nested comma head re-enters its inner clause each outer iteration, and break exits only the nearest clause loop."
 syntax = "for exclusive <end>, inclusive <end> let <i>, <j> { … }"
 related = ["itera", "exclusive", "inclusive"]
 
@@ -32,3 +32,5 @@ main {
 low
 high
 0 0
+high
+1 0

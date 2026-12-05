@@ -1332,3 +1332,42 @@ main {}
         );
     });
 }
+
+#[test]
+fn early_exit_range_cases_lower_through_the_pipeline() {
+    for source in [
+        include_str!("../../../../corpus/reference/concept/range-head-sugar-en/effectful-product-worker.fab"),
+        include_str!("../../../../corpus/reference/concept/range-head-sugar-en/single-range-early-exits.fab"),
+    ] {
+        let body = source
+            .split_once("+++ faber\n")
+            .and_then(|(_, rest)| rest.split_once("\n+++ text stdout\n"))
+            .expect("case declares source and stdout")
+            .0;
+        lower_case(body, "en");
+    }
+}
+
+/// A range body that always breaks or returns leaves the increment block without
+/// an incoming edge: the walk must not emit that unreachable back edge, and the
+/// early exits must keep their authored targets (return out of the loop, break
+/// out of the walk, continue to the next iteration).
+#[test]
+fn early_exit_range_cases_print_their_declared_stdout() {
+    for source in [
+        include_str!("../../../../corpus/reference/concept/range-head-sugar-en/effectful-product-worker.fab"),
+        include_str!("../../../../corpus/reference/concept/range-head-sugar-en/single-range-early-exits.fab"),
+    ] {
+        let (body, oracle) = source
+            .split_once("+++ faber\n")
+            .and_then(|(_, rest)| rest.split_once("\n+++ text stdout\n"))
+            .expect("case declares its Faber source and stdout");
+        let printed = with_lowered_case(body, "en", |validated| {
+            let mut host = radix_mir_interpreter::BufferHost::default();
+            radix_mir_interpreter::run_entry(validated, &mut host)
+                .unwrap_or_else(|errors| panic!("the early-exit range case failed: {errors:?}"));
+            host.stdout_lines
+        });
+        assert_eq!(format!("{}\n", printed.join("\n")), oracle);
+    }
+}
