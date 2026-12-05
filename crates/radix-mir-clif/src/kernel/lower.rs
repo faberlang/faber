@@ -46,10 +46,14 @@ mod declared_lower;
 mod matmul_lower;
 #[path = "scan_lower.rs"]
 mod scan_lower;
+#[path = "state.rs"]
+mod state;
 #[path = "stripe.rs"]
 pub(super) mod stripe;
 #[path = "tensor_lower.rs"]
 mod tensor_lower;
+
+use self::state::{EntryAbi, EntryBinding};
 
 use super::abi::{self, PackedArgRepr};
 use super::{
@@ -767,12 +771,10 @@ struct KernelLowerer<'a, 'f> {
     lane: Variable,
     /// Fault detail word shared with the exit blocks.
     fault_detail: Variable,
-    /// Entry-block parameter values, set by `emit_entry`.
-    lane_end_param: Option<Value>,
-    args_ptr: Option<Value>,
-    status_ptr: Option<Value>,
-    /// Entry shape of this function.
-    entry_kind: EntryKind,
+    /// The entry block, whose parameters are bound when the lowerer is built.
+    entry: Block,
+    /// Bound entry-parameter shape, fixed for the whole pass.
+    entry_abi: EntryAbi<Value>,
     /// Whether the chunk is one sequential call with no lane identity, so a
     /// read of a write target sees the call's own earlier writes (see
     /// [`Self::cell_read_base`]). A lane grid keeps the launch snapshot.
@@ -795,8 +797,8 @@ struct KernelLowerer<'a, 'f> {
     bulk_targets: FxHashMap<MirTempId, TensorBinding>,
     /// The fresh output buffer of a whole-call kernel that returns a value.
     output: Option<TensorBinding>,
-    /// Whether this internal helper receives the chunk's argument descriptors.
-    takes_args: bool,
+    /// Records an invalid descriptor access until emission can return an error.
+    missing_descriptor: bool,
     /// Set when this function emitted any guard that can fault.
     faults_possible: bool,
     /// The body's gather sites, in lowering order: where a gather-bounds fault
@@ -868,6 +870,20 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 }
             }
         }
+        let entry = builder.create_block();
+        builder.append_block_params_for_function_params(entry);
+        let entry_params = builder.block_params(entry).to_vec();
+        let entry_binding = match entry_kind {
+            EntryKind::Chunk => {
+                EntryBinding::Unbound.bind_chunk(entry_params[1], entry_params[2], entry_params[4])
+            }
+            EntryKind::Internal => {
+                EntryBinding::Unbound.bind_internal_params(&entry_params, takes_args)
+            }
+        }?;
+        let entry_abi = entry_binding
+            .abi()
+            .ok_or_else(|| "kernel entry parameters are unbound".to_owned())?;
         let loop_head = builder.create_block();
         let lane_next = builder.create_block();
         let done_ok = builder.create_block();
@@ -991,21 +1007,19 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                     .iter()
                     .any(|seed| matches!(seed, ParamSeed::Lane { .. })),
             row_stripes,
-            entry_kind,
             term_refs,
             libm,
             grouped,
             grouped_state,
             bulk_targets,
             output,
-            takes_args,
+            missing_descriptor: false,
             faults_possible: false,
             gather_sites: Vec::new(),
             lane,
             fault_detail,
-            lane_end_param: None,
-            args_ptr: None,
-            status_ptr: None,
+            entry,
+            entry_abi,
             loop_head,
             lane_next,
             done_ok,
@@ -1018,14 +1032,16 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
 
     /// Emit the whole executor: entry, per-lane loop, body, exits.
     fn emit(&mut self) -> Result<(), String> {
-        match self.entry_kind {
-            EntryKind::Chunk => {
+        match self.entry_abi {
+            EntryAbi::Chunk { lane_end, .. } => {
                 self.emit_entry()?;
+                self.create_body_blocks();
+                self.emit_loop_head(lane_end);
                 self.emit_body_blocks()?;
                 self.emit_lane_next();
                 self.emit_exits();
             }
-            EntryKind::Internal => {
+            EntryAbi::Internal { .. } => {
                 self.emit_internal_entry();
                 self.emit_body_blocks()?;
                 // Guards in a helper write the fault-status words the caller
@@ -1033,19 +1049,18 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 self.emit_exits();
             }
         }
+        if self.missing_descriptor {
+            return Err("kernel entry has no descriptor argument".to_owned());
+        }
         Ok(())
     }
 
     /// Entry block: read parameters, decode scalar bindings once per chunk.
     fn emit_entry(&mut self) -> Result<(), String> {
-        let entry = self.builder.create_block();
-        self.builder.append_block_params_for_function_params(entry);
+        let entry = self.entry;
         self.builder.switch_to_block(entry);
         self.builder.seal_block(entry);
         let params: Vec<_> = self.builder.block_params(entry).to_vec();
-        self.lane_end_param = Some(params[1]);
-        self.args_ptr = Some(params[2]);
-        self.status_ptr = Some(params[4]);
         // Scalar parameters are launch-invariant: decode once per chunk.
         let scalar_seeds: Vec<(MirLocalId, usize)> = self
             .params
@@ -1106,16 +1121,10 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     /// Internal entry: parameters become block parameters of the carrier
     /// signature, followed by the fault-status out-parameter.
     fn emit_internal_entry(&mut self) {
-        let entry = self.builder.create_block();
-        self.builder.append_block_params_for_function_params(entry);
+        let entry = self.entry;
         self.builder.switch_to_block(entry);
         self.builder.seal_block(entry);
         let params: Vec<_> = self.builder.block_params(entry).to_vec();
-        let status = params[params.len() - 1];
-        self.status_ptr = Some(status);
-        if self.takes_args {
-            self.args_ptr = Some(params[params.len() - 2]);
-        }
         let mut next = 0usize;
         for param in &self.function.params {
             let Some((variable, carrier)) = self.slots.get(&SlotKey::Local(param.local)).copied()
@@ -1144,12 +1153,8 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         self.blocks[&MirBlockId(0)]
     }
 
-    /// Emit all MIR body blocks in order, with the lane loop head first.
+    /// Emit all MIR body blocks in order; the caller has already created them and the loop head.
     fn emit_body_blocks(&mut self) -> Result<(), String> {
-        if self.entry_kind == EntryKind::Chunk {
-            self.create_body_blocks();
-            self.emit_loop_head();
-        }
         for (block_index, block) in self.function.blocks.iter().enumerate() {
             self.builder.switch_to_block(self.blocks[&block.id]);
             self.statement_values.clear();
@@ -1164,7 +1169,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
 
     /// Per-lane loop head: stop past the interval end, otherwise seed the
     /// builtin lane parameters and enter the body's first block.
-    fn emit_loop_head(&mut self) {
+    fn emit_loop_head(&mut self, lane_end: Value) {
         self.builder.switch_to_block(self.loop_head);
         // Seeding happens per iteration before the body runs.
         for seed in self.params {
@@ -1181,8 +1186,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             }
         }
         let lane = self.builder.use_var(self.lane);
-        let end = self.lane_end();
-        let lane_end = self.builder.ins().uextend(types::I64, end);
+        let lane_end = self.builder.ins().uextend(types::I64, lane_end);
         let more = self
             .builder
             .ins()
@@ -4325,18 +4329,18 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     fn lower_terminator(&mut self, terminator: &MirTerminatorKind) -> Result<(), String> {
         match terminator {
             MirTerminatorKind::Return(None) => {
-                match self.entry_kind {
-                    EntryKind::Chunk => {
+                match self.entry_abi {
+                    EntryAbi::Chunk { .. } => {
                         self.builder.ins().jump(self.lane_next, &[]);
                     }
-                    EntryKind::Internal => {
+                    EntryAbi::Internal { .. } => {
                         self.builder.ins().return_(&[]);
                     }
                 }
                 Ok(())
             }
-            MirTerminatorKind::Return(Some(operand)) => match self.entry_kind {
-                EntryKind::Chunk => {
+            MirTerminatorKind::Return(Some(operand)) => match self.entry_abi {
+                EntryAbi::Chunk { .. } => {
                     let Some(output) = self.output.as_ref().map(owned_binding) else {
                         return Err("kernel lane return value".to_owned());
                     };
@@ -4371,7 +4375,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                     self.builder.ins().jump(self.lane_next, &[]);
                     Ok(())
                 }
-                EntryKind::Internal => {
+                EntryAbi::Internal { .. } => {
                     let want = carrier_of(self.types, self.function.return_ty)?;
                     let value = self.eval_operand_as(operand, want)?;
                     self.builder.ins().return_(&[value]);
@@ -4848,21 +4852,22 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     }
 
     /// Byte offset of binding `index`'s descriptor row.
-    fn args_ptr(&self) -> Value {
-        self.args_ptr.expect("entry parameters are bound")
-    }
-
-    fn lane_end(&self) -> Value {
-        self.lane_end_param.expect("entry parameters are bound")
+    fn args_ptr(&mut self) -> Value {
+        match self.entry_abi.args() {
+            Some(args) => args,
+            None => {
+                self.missing_descriptor = true;
+                self.builder.ins().iconst(self.pointer, 0)
+            }
+        }
     }
 
     fn status_ptr(&self) -> Value {
-        self.status_ptr.expect("entry parameters are bound")
+        self.entry_abi.status()
     }
 
     fn descriptor_offset(&mut self, index: usize) -> Value {
-        let stride = i64::try_from(std::mem::size_of::<PackedArgRepr>())
-            .expect("descriptor stride fits i64");
+        let stride = std::mem::size_of::<PackedArgRepr>() as i64;
         let offset = i64::try_from(index).unwrap_or(i64::MAX) * stride;
         self.builder.ins().iconst(self.pointer, offset)
     }
