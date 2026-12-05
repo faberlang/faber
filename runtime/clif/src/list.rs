@@ -1055,55 +1055,24 @@ fn list_from_tag_and_values<T: Copy>(
 /// destination arena buffer without staging a second `(i32, i64)` vector.
 fn try_sort_homogeneous_scalars(arena: *const Arena, src: &[(i32, i64)]) -> Option<*mut List> {
     let first_tag = src.first()?.0;
-    if first_tag == TAG_INT || first_tag == TAG_BOOL {
-        let mut values = Vec::with_capacity(src.len());
-        for &(tag, bits) in src {
-            if tag != first_tag {
-                return None;
-            }
-            values.push(bits);
-        }
-        values.sort_unstable();
-        return Some(list_from_tag_and_values(
-            arena,
-            first_tag,
-            &values,
-            |bits| bits,
-        ));
+    // Each class maps its payloads to an order-preserving `i64` key and back, so
+    // one sort covers signed, unsigned and float cells alike.
+    let (to_key, from_key): (fn(i64) -> i64, fn(i64) -> i64) =
+        if first_tag == TAG_INT || first_tag == TAG_BOOL {
+            (|bits| bits, |bits| bits)
+        } else if first_tag == TAG_U64 || is_bits_tag(first_tag) {
+            (|bits| bits ^ i64::MIN, |key| key ^ i64::MIN)
+        } else if is_float_tag(first_tag) {
+            (float_total_order_key, float_total_order_key)
+        } else {
+            return None;
+        };
+    if src.iter().any(|&(tag, _)| tag != first_tag) {
+        return None;
     }
-    if first_tag == TAG_U64 || is_bits_tag(first_tag) {
-        let mut values = Vec::with_capacity(src.len());
-        for &(tag, bits) in src {
-            if tag != first_tag {
-                return None;
-            }
-            values.push(bits.cast_unsigned());
-        }
-        values.sort_unstable();
-        return Some(list_from_tag_and_values(
-            arena,
-            first_tag,
-            &values,
-            u64::cast_signed,
-        ));
-    }
-    if is_float_tag(first_tag) {
-        let mut keys = Vec::with_capacity(src.len());
-        for &(tag, bits) in src {
-            if tag != first_tag {
-                return None;
-            }
-            keys.push(float_total_order_key(bits));
-        }
-        keys.sort_unstable();
-        return Some(list_from_tag_and_values(
-            arena,
-            first_tag,
-            &keys,
-            float_total_order_key,
-        ));
-    }
-    None
+    let mut keys: Vec<i64> = src.iter().map(|&(_, bits)| to_key(bits)).collect();
+    keys.sort_unstable();
+    Some(list_from_tag_and_values(arena, first_tag, &keys, from_key))
 }
 
 /// An ascending sorted copy.
