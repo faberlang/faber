@@ -108,6 +108,7 @@ pub mod device_semantics;
 pub mod distributed;
 pub mod distributed_sum;
 pub mod elementwise_plan;
+mod exact_f32_sum;
 pub mod gather;
 pub mod gemv;
 pub mod gemv_recipe;

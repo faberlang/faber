@@ -1237,6 +1237,87 @@ fn lower_fused_term(
     Ok(shared)
 }
 
+/// An exact CPU bucket sum for a declared, identity-term f32 axis reduction.
+/// Each lane owns one bucket and visits its source in row-major order.
+pub(crate) fn build_exact_grouped_sum(
+    spec: &GridReduceSpec,
+    rank: u8,
+    target: &Target,
+    tier: KernelTier,
+) -> Result<Program, LowerError> {
+    use crate::scan::{coordinates, group_bucket};
+    use radix_kir::build::expr::{eq, lit_u32};
+    let group = spec.group.as_ref().ok_or(LowerError::NotYet {
+        recipe: "an exact axis sum without grouping",
+    })?;
+    if rank == 0
+        || group
+            .axes
+            .iter()
+            .any(|axis| axis.coords.len() != usize::from(rank))
+    {
+        return Err(LowerError::NotYet {
+            recipe: "an exact axis sum with mismatched key rank",
+        });
+    }
+    let groups = group
+        .axes
+        .iter()
+        .try_fold(1u64, |n, axis| n.checked_mul(axis.extent))
+        .filter(|n| *n > 0)
+        .ok_or(LowerError::NotYet {
+            recipe: "an exact axis sum with an empty or oversized key domain",
+        })?;
+    let mut program = ProgramBuilder::new(&spec.name, target, tier);
+    program.determinism(spec.determinism);
+    let mut kernel = KernelBuilder::new(&format!("{}.exact", spec.name));
+    let input = kernel.buffer(&spec.input, spec.elem, Access::Read);
+    let output = kernel.buffer(&spec.output, spec.output_elem, Access::Write);
+    let n = size_expr(&mut kernel, &spec.count)?;
+    let n = kernel.bind(n);
+    let bucket = kernel.bind(add(
+        mul(
+            convert(group_x(), ScalarType::U64),
+            lit_u64(u64::from(GRID_LANES)),
+        ),
+        convert(thread_x(), ScalarType::U64),
+    ));
+    kernel.if_then(lt(bucket.clone(), lit_u64(groups)), |kernel| {
+        let accumulator = crate::exact_f32_sum::ExactF32Sum::new(kernel);
+        kernel.for_range(
+            lit_u32(0),
+            convert(n.clone(), ScalarType::U32),
+            Size::lit(1),
+            |kernel, step| {
+                let position = convert(step, ScalarType::U64);
+                let coords = coordinates(kernel, &spec.input, rank, &position);
+                let current = group_bucket(kernel, group, &coords);
+                kernel.if_then(eq(current, bucket.clone()), |kernel| {
+                    accumulator.add(kernel, input.load(position));
+                });
+            },
+        );
+        let total = accumulator.total(kernel);
+        kernel.store_with(
+            output.at(bucket),
+            convert(total, spec.output_elem),
+            radix_kir::types::AccessWidth::W1,
+            spec.output_policy,
+        );
+    });
+    program.stage(
+        kernel.finish(),
+        Launch::linear(
+            Size::lit(u64::from(GRID_LANES)),
+            Size::lit(groups.div_ceil(u64::from(GRID_LANES))),
+        ),
+    );
+    program.span(StageSpan::First {
+        reason: SpanReason::Staged,
+    });
+    Ok(program.build())
+}
+
 /// Build the grid reduction of `spec` for `target` at `tier`.
 ///
 /// # Errors

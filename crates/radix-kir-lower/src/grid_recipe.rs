@@ -195,6 +195,8 @@ pub struct GridOperands {
     pub ordered: bool,
     /// The term, when it computes on its element.
     pub term: Option<GridTerm>,
+    /// The source reduction omitted a term helper and directly uses the binder.
+    pub declared_body: bool,
     /// The bucket keys, when the reduction is grouped: the output is the
     /// tensor of buckets and `out_index` is unused.
     pub group: Option<ScanGroup>,
@@ -1101,10 +1103,10 @@ fn analyze_grid_operands(
         };
         (term, &rest[term_at + 1..], term_at - captures)
     } else {
-        // A grouped float sum needs an exact per-bucket accumulator; the
-        // blocked sum recipe cannot implement a bodiless axis sum.
+        // A declared identity body has no helper. Only a grouped sum or
+        // extremum can derive its term directly from the source element.
         if !grouped
-            || !matches!(op, MirReduceOp::Max | MirReduceOp::Min)
+            || !matches!(op, MirReduceOp::Sum | MirReduceOp::Max | MirReduceOp::Min)
             || reduce.term_result != reduce.term_binder
         {
             return Err(refuse("a grid reduction whose term is a declared body"));
@@ -1195,7 +1197,8 @@ fn analyze_grid_operands(
             *rank,
             functions,
             dims.as_deref(),
-            matches!(op, MirReduceOp::Max | MirReduceOp::Min),
+            matches!(op, MirReduceOp::Max | MirReduceOp::Min)
+                || (op == MirReduceOp::Sum && reduce.term_captures.is_none()),
         )?),
         None => None,
     };
@@ -1274,6 +1277,7 @@ fn analyze_grid_operands(
     };
     Ok(GridOperands {
         ordered: false,
+        declared_body: reduce.term_captures.is_none(),
         term,
         group,
         source: source_resource.binding,
@@ -1305,6 +1309,13 @@ pub fn grid_spec(
     determinism: Determinism,
     target: &Target,
 ) -> Result<GridReduceSpec, LowerError> {
+    if operands.declared_body
+        && operands.group.is_some()
+        && operands.op == MirReduceOp::Sum
+        && target.kind != radix_kir::TargetKind::Cranelift
+    {
+        return Err(refuse("a grid reduction whose term is a declared body"));
+    }
     let elem = |binding: u32| {
         elems
             .get(&binding)
@@ -1489,6 +1500,26 @@ pub fn lower_grid_kernel(
     tier: KernelTier,
     determinism: Determinism,
 ) -> Result<Vec<Program>, LowerError> {
+    if operands.declared_body && operands.group.is_some() && operands.op == MirReduceOp::Sum {
+        if target.kind != radix_kir::TargetKind::Cranelift {
+            return Err(refuse("a grid reduction whose term is a declared body"));
+        }
+        let spec = grid_spec(name, operands, elems, determinism, target)?;
+        if spec.elem != ScalarType::F32
+            || spec.output_elem != ScalarType::F32
+            || spec.term.is_some()
+        {
+            return Err(refuse(
+                "a grouped declared sum over elements other than f32",
+            ));
+        }
+        return Ok(vec![crate::grid_reduce::build_exact_grouped_sum(
+            &spec,
+            operands.rank,
+            target,
+            tier,
+        )?]);
+    }
     Ok(vec![build(
         &grid_spec(name, operands, elems, determinism, target)?,
         target,

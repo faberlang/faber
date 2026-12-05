@@ -102,6 +102,7 @@ fn lower(target: &Target, returns_value: bool, nested_workgroup: Option<u32>) ->
     };
     let operands = GridOperands {
         ordered: false,
+        declared_body: false,
         term: None,
         group: None,
         source: 0,

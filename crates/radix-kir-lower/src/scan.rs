@@ -73,10 +73,13 @@
 //! flag for all (min) and any (max). An extremum follows the reduction law the
 //! CPU device and the reference share: a number beats a NaN, an equal value
 //! keeps the earlier element, and a float extremum starts from NaN, the
-//! identity of that law. Integer sum and product scans, computed float sums,
+//! identity of that law. `build` keeps the explicitly ordered KIR scan contract,
+//! including its refusals. The MIR entry point `lower_scan_kernel` instead uses an exact
+//! binary64 expansion for CPU binary32 sums (including scalar-captured and
+//! grouped terms); it rounds each prefix once to binary64 before storing.
+//! Integer sum and product scans,
 //! terms that may fault or capture tensors, and exclusive extrema remain
-//! refused by name. The barrier-free two-level f32 sum is also refused until
-//! its prefixes use exact accumulation. A `d64`
+//! refused by name. A `d64`
 //! extremum scans its `i64` mantissa (exact: every operand has the same
 //! scale), while a `d64` sum or product scan has no exact decimal fold yet
 //! and is refused by name.
@@ -87,6 +90,7 @@
 use crate::CollectionKernelPlan;
 use crate::KernelEmission;
 use crate::LowerError;
+use crate::exact_f32_sum::ExactF32Sum;
 use crate::grid_reduce::{
     TermCapture, TermStage, no_fault_or_tensor_capture, safe_statement_term, size_expr,
 };
@@ -486,6 +490,109 @@ fn check(spec: &ScanSpec) -> Result<(), LowerError> {
         }
     }
     Ok(())
+}
+
+/// CPU binary32 sums: one lane per bucket walks source positions in order.
+fn build_exact_sum(
+    spec: &ScanSpec,
+    target: &Target,
+    tier: KernelTier,
+    output_policy: radix_kir::ir::StorePolicy,
+) -> Result<Program, LowerError> {
+    let (source, source_elem, rank) = (&spec.source.0, spec.source.1, spec.source.2);
+    let (output, output_elem) = (&spec.output.0, spec.output.1);
+    let groups = if let Some(group) = &spec.group {
+        if group
+            .axes
+            .iter()
+            .any(|axis| axis.coords.len() != usize::from(rank))
+        {
+            return Err(impossible_shape(
+                "a group key that does not read every coordinate",
+            ));
+        }
+        group
+            .axes
+            .iter()
+            .try_fold(1u64, |n, axis| n.checked_mul(axis.extent))
+            .filter(|n| *n > 0)
+            .ok_or(impossible_shape(
+                "a group domain with no groups or too many",
+            ))?
+    } else {
+        1
+    };
+    let mut program = ProgramBuilder::new(&spec.name, target, tier);
+    program.determinism(spec.determinism);
+    let mut kernel = KernelBuilder::new(&format!("{}.exact", spec.name));
+    let input = kernel.buffer(source, source_elem, Access::Read);
+    bind_term(&mut kernel, spec);
+    let result = kernel.buffer(output, output_elem, Access::Write);
+    let count = count_expr(&mut kernel, source, rank);
+    let count = kernel.bind(count);
+    let bucket = kernel.bind(add(
+        mul(
+            convert(group_x(), ScalarType::U64),
+            lit_u64(u64::from(GROUP_LANES)),
+        ),
+        convert(thread_x(), ScalarType::U64),
+    ));
+    kernel.if_then(lt(bucket.clone(), lit_u64(groups)), |kernel| {
+        let accumulator = ExactF32Sum::new(kernel);
+        kernel.for_range(
+            lit_u32(0),
+            convert(count.clone(), ScalarType::U32),
+            Size::lit(1),
+            |kernel, step| {
+                let position = kernel.bind(traversal_position(
+                    spec.reverse,
+                    convert(step, ScalarType::U64),
+                    &count,
+                ));
+                let matches = if let Some(group) = &spec.group {
+                    let coords = coordinates(kernel, source, rank, &position);
+                    let current = group_bucket(kernel, group, &coords);
+                    eq(current, bucket.clone())
+                } else {
+                    radix_kir::build::expr::lit_bool(true)
+                };
+                kernel.if_then(matches, |kernel| {
+                    if spec.total == ScanTotal::Exclusive {
+                        let total = accumulator.total(kernel);
+                        kernel.store_with(
+                            result.at(position.clone()),
+                            convert(total, output_elem),
+                            radix_kir::types::AccessWidth::W1,
+                            output_policy,
+                        );
+                    }
+                    let loaded = input.load(position.clone());
+                    let term = term_in(spec, kernel, position.clone(), loaded);
+                    accumulator.add(kernel, term);
+                    if spec.total == ScanTotal::Inclusive {
+                        let total = accumulator.total(kernel);
+                        kernel.store_with(
+                            result.at(position),
+                            convert(total, output_elem),
+                            radix_kir::types::AccessWidth::W1,
+                            output_policy,
+                        );
+                    }
+                });
+            },
+        );
+    });
+    program.stage(
+        kernel.finish(),
+        Launch::linear(
+            Size::lit(u64::from(GROUP_LANES)),
+            Size::lit(groups.div_ceil(u64::from(GROUP_LANES))),
+        ),
+    );
+    program.span(StageSpan::First {
+        reason: SpanReason::Staged,
+    });
+    Ok(program.build())
 }
 
 /// The source position of traversal index `at` of a scan over `elements`
@@ -1295,6 +1402,8 @@ fn build_grouped(
 pub struct ScanOperands {
     pub source: u32,
     pub output: u32,
+    /// The destination cell's numeric store policy.
+    pub output_policy: radix_kir::ir::StorePolicy,
     pub op: MirReduceOp,
     pub total: MirScanTotal,
     pub rank: u8,
@@ -1527,6 +1636,11 @@ pub fn scan_operands(
         source,
         group,
         output: signature.output.binding,
+        output_policy: crate::lane::tensor_cell_policy(
+            &emission.function,
+            context,
+            signature.output.source_local,
+        )?,
         op: scan.op,
         total: scan.total,
         rank: scan.rank,
@@ -1834,11 +1948,23 @@ pub fn lower_scan_kernel(
     tier: KernelTier,
     determinism: Determinism,
 ) -> Result<Vec<Program>, LowerError> {
-    Ok(vec![build(
-        &scan_spec(name, plan, operands, elems, determinism)?,
-        target,
-        tier,
-    )?])
+    let spec = scan_spec(name, plan, operands, elems, determinism)?;
+    if target.kind == radix_kir::TargetKind::Cranelift
+        && spec.op == ScanOp::Sum
+        && spec.carrier == ScalarType::F32
+    {
+        if spec.source.0 == spec.output.0 {
+            return Err(impossible_shape("a scan whose output is its source"));
+        }
+        check(&spec)?;
+        return Ok(vec![build_exact_sum(
+            &spec,
+            target,
+            tier,
+            operands.output_policy,
+        )?]);
+    }
+    Ok(vec![build(&spec, target, tier)?])
 }
 
 #[cfg(test)]
