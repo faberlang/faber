@@ -22,7 +22,7 @@ en_explain_strings = 0
 # type, or intrinsic string literals (ordinary and raw strings) across English
 # Zone crates (`crates/*` excluding `radix-lexer`), except the separately
 # counted zone_latin_boundary_literals files.
-zone_latin_string_literals = 1483
+zone_latin_string_literals = 1481
 # Public export remains 719; the changed emitter crates are private.
 zone_latin_string_literals_public = 719
 # Seam 2: Latin words embedded inside otherwise-English string literals in
