@@ -129,6 +129,9 @@ impl<'a> Body<'a> {
             MirPlaceBase::Local(local) => Slot::Local(local),
             MirPlaceBase::Temp(temp) => Slot::Temp(temp),
         };
+        if self.strided_views.contains_key(&slot) {
+            return Err(not_yet("a lane-local tensor assigned over a permute view"));
+        }
         if self.views.contains_key(&slot) {
             return Err(not_yet("a lane-local tensor assigned over a reshape view"));
         }
@@ -139,6 +142,88 @@ impl<'a> Body<'a> {
         !self.private.tensors.contains_key(&slot)
             && !matches!(destination.base, MirPlaceBase::Temp(temp) if self.consts.temp_aggregates.contains_key(&temp))
             && self.buffer_for_place(destination).is_none()
+    }
+
+    /// Bind a statically shaped permutation to its backing buffer.
+    pub(super) fn tensor_permute_view(
+        &mut self,
+        destination: &MirPlace,
+        args: &[MirOperand],
+        return_ty: MirType,
+        map: &radix_mir::MirTensorPermute,
+    ) -> Result<(), LowerError> {
+        if !destination.projections.is_empty() {
+            return Err(not_yet("a permute stored through a projection"));
+        }
+        let [source] = args else {
+            return Err(not_yet("a permute without one source"));
+        };
+        let slot = self.view_destination(destination)?;
+        if !self.view_binding_available(destination, slot) {
+            return Err(not_yet("a permute assigned over an existing tensor"));
+        }
+        let place = match source {
+            MirOperand::Place(place) if place.projections.is_empty() => place.clone(),
+            MirOperand::Temp(temp) => MirPlace::temp(*temp),
+            _ => return Err(not_yet("a permute of a projected or unnamed tensor")),
+        };
+        let Some((buffer, _)) = self.buffer_for_place(&place) else {
+            return Err(not_yet("a permute of a tensor that is not a kernel buffer"));
+        };
+        if buffer.record.is_some() || buffer.packed.is_some() || buffer.lanes.is_some() {
+            return Err(not_yet("a permute of a packed, record or vector tensor"));
+        }
+        let source_ty = radix_mir::local_ty::operand_ty(self.function(), source)
+            .ok_or_else(|| internal("a permute source with no type"))?;
+        let (source_element, source_shape) = tensor_type_parts(self.types(), source_ty)
+            .ok_or_else(|| internal("a permute with a non-tensor source"))?;
+        let (result_element, result_shape) = tensor_type_parts(self.types(), return_ty)
+            .ok_or_else(|| internal("a permute with a non-tensor result"))?;
+        let dims = |shape| {
+            radix_mir::figura::i64s_from_literal_index(shape, self.types()).and_then(|dims| {
+                dims.into_iter()
+                    .map(|d| u64::try_from(d).ok())
+                    .collect::<Option<Vec<_>>>()
+            })
+        };
+        let source_dims =
+            dims(source_shape).ok_or_else(|| not_yet("a permute with dynamic shape"))?;
+        let result_dims =
+            dims(result_shape).ok_or_else(|| not_yet("a permute with dynamic shape"))?;
+        let source_slot = match place.base {
+            MirPlaceBase::Local(local) => Slot::Local(local),
+            MirPlaceBase::Temp(temp) => Slot::Temp(temp),
+        };
+        let source_view = match self.strided_views.get(&source_slot) {
+            Some(view) => view.clone(),
+            None => radix_mir::MirStridedView::contiguous(source_dims.clone(), 0)
+                .ok_or_else(|| not_yet("a permute with unrepresentable strides"))?,
+        };
+        let view = source_view
+            .permute(map)
+            .ok_or_else(|| internal("a permute with mismatched rank"))?;
+        if source_element != result_element
+            || source_view.dims() != source_dims
+            || view.dims() != result_dims
+        {
+            return Err(internal("a permute with mismatched shape or element type"));
+        }
+        // Address arithmetic in lane bodies uses signed 64-bit indices.
+        let count = result_dims
+            .iter()
+            .try_fold(1u64, |n, &d| n.checked_mul(d))
+            .ok_or_else(|| not_yet("a permute with unrepresentable element count"))?;
+        if count == 0
+            || count > i64::MAX as u64
+            || view
+                .linear_element_offset(count - 1)
+                .is_none_or(|n| n > i64::MAX as u64)
+        {
+            return Err(not_yet("an empty or unrepresentable permute view"));
+        }
+        self.views.insert(slot, buffer);
+        self.strided_views.insert(slot, view);
+        Ok(())
     }
 
     /// Bind `destination ← source.reshape(shape)` as a zero-copy view.
@@ -170,6 +255,13 @@ impl<'a> Body<'a> {
         };
         if !source_place.projections.is_empty() {
             return Err(not_yet("a reshape of a projected tensor"));
+        }
+        let source_slot = match source_place.base {
+            MirPlaceBase::Local(local) => Slot::Local(local),
+            MirPlaceBase::Temp(temp) => Slot::Temp(temp),
+        };
+        if self.strided_views.contains_key(&source_slot) {
+            return Err(not_yet("a reshape of a strided view"));
         }
         let Some((buffer, _)) = self.buffer_for_place(source_place) else {
             return Err(not_yet("a reshape of a tensor that is not a kernel buffer"));
@@ -632,6 +724,9 @@ impl<'a> Body<'a> {
                 return Err(not_yet("a reshape assigned over an existing tensor"));
             }
             self.views.insert(dest_slot, buffer);
+            if let Some(view) = self.strided_views.get(&source_slot).cloned() {
+                self.strided_views.insert(dest_slot, view);
+            }
             return Ok(());
         }
         let Some(src) = src else {

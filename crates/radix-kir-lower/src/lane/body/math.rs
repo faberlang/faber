@@ -172,6 +172,11 @@ impl Body<'_> {
                     destination.ok_or_else(|| internal("a reshape without a destination"))?;
                 self.tensor_reshape_view(destination, &call.args, call.return_ty)
             }
+            MirIntrinsic::TensorPermute(map) => {
+                let destination =
+                    destination.ok_or_else(|| internal("a permute without a destination"))?;
+                self.tensor_permute_view(destination, &call.args, call.return_ty, map)
+            }
             MirIntrinsic::ShapedCompare(compare) => {
                 let destination =
                     destination.ok_or_else(|| internal("shaped compare without a destination"))?;
