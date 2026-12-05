@@ -1,3 +1,4 @@
+use radix_kir::capability::Feature;
 use radix_kir::target::{Target, accelerate_routines};
 use radix_kir::target_codec::{TargetCodecError, decode_target, encode_target};
 
@@ -54,6 +55,19 @@ fn target_codec_rejects_invalid_and_unsupported() {
         decode_target("{"),
         Err(TargetCodecError::Malformed(_))
     ));
+
+    let mut target = Target::nvptx_sm80();
+    target.subgroup_width = 0;
+    assert_eq!(
+        encode_target(&target),
+        Err(TargetCodecError::Invalid("launch limits"))
+    );
+    let mut json: serde_json::Value = serde_json::from_str(&valid).unwrap();
+    json["subgroup_width"] = 0.into();
+    assert_eq!(
+        decode_target(&json.to_string()),
+        Err(TargetCodecError::Invalid("launch limits"))
+    );
 }
 
 #[test]
@@ -125,8 +139,34 @@ fn target_codec_canonical_wire_and_fragment_refusals() {
 }
 
 #[test]
+fn target_codec_rejects_duplicate_features() {
+    let mut target = Target::wgsl();
+    let feature = target.features[0];
+    target.features.push(feature);
+    assert_eq!(
+        encode_target(&target),
+        Err(TargetCodecError::Invalid("duplicate feature"))
+    );
+
+    // A repeat that is not adjacent is still a duplicate.
+    let mut target = Target::wgsl();
+    target.features = vec![Feature::Dot, Feature::SharedMemory, Feature::Dot];
+    assert_eq!(
+        encode_target(&target),
+        Err(TargetCodecError::Invalid("duplicate feature"))
+    );
+
+    let mut json: serde_json::Value =
+        serde_json::from_str(&encode_target(&Target::wgsl()).unwrap()).unwrap();
+    json["features"] = serde_json::json!(["dot", "shared-memory", "dot"]);
+    assert_eq!(
+        decode_target(&json.to_string()),
+        Err(TargetCodecError::Invalid("duplicate feature"))
+    );
+}
+
+#[test]
 fn target_codec_all_feature_tags_match_capability_names() {
-    use radix_kir::capability::Feature;
     let mut target = Target::cranelift();
     target.features = vec![
         Feature::SharedMemory,

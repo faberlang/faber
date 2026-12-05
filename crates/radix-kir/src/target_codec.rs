@@ -124,6 +124,12 @@ fn validate(t: &Target) -> Result<(), TargetCodecError> {
     if t.id.0.is_empty() {
         return Err(TargetCodecError::Invalid("empty id"));
     }
+    let mut seen = std::collections::BTreeSet::new();
+    for feature in &t.features {
+        if !seen.insert(*feature) {
+            return Err(TargetCodecError::Invalid("duplicate feature"));
+        }
+    }
     if t.subgroup_width == 0
         || t.max_workgroup == 0
         || t.subgroup_width > t.max_workgroup
@@ -162,6 +168,7 @@ fn validate(t: &Target) -> Result<(), TargetCodecError> {
 }
 
 /// Encode a descriptor, refusing any descriptor the decoder would reject.
+/// A feature listed more than once is refused, because `features` is a set.
 pub fn encode_target(target: &Target) -> Result<String, TargetCodecError> {
     validate(target)?;
     let w = Wire {
