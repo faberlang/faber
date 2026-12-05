@@ -137,8 +137,9 @@ pub enum Target {
 pub enum IntWidthAdmission {
     /// Admits all static widths (`1..=65535`), both non-native and wide.
     All,
-    /// Admits non-native (`< 64`) and wide up to 128 bits (`<= 128`); refuses `> 128`.
-    UpTo128,
+    /// Admits non-native and authored integers through 128 bits, and inferred
+    /// wider intermediates subject to Rust's use-site precision checks.
+    UpTo128AndInferredWide,
     /// Admits native (`8/16/32/64`) and wide (`65..=65535`); refuses non-native (`< 64`).
     NativeAndWide,
     /// Admits native widths plus inferred wide arithmetic intermediates.
@@ -537,7 +538,7 @@ impl Target {
     pub const fn int_width_admission(self) -> IntWidthAdmission {
         match self {
             Self::HirFaber | Self::HirFhir | Self::MirStepper => IntWidthAdmission::All,
-            Self::HirRust => IntWidthAdmission::UpTo128,
+            Self::HirRust => IntWidthAdmission::UpTo128AndInferredWide,
             Self::MirClif => IntWidthAdmission::NativeAndWide,
             // Text emitters that lower host integer arithmetic in checked native
             // carriers admit inferred wide intermediates; authored wide slots refuse.

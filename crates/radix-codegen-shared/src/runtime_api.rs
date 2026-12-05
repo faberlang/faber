@@ -167,6 +167,8 @@ const fn exact_row_for(
 
 /// `exact.add`: Exact integer intermediate addition entry, not a destination-width store.
 pub const EXACT_ADD: RuntimeItem = exact_row_for("add", RuntimeKind::Fn, EXACT_RUST_GO_TS);
+/// Checked `i128` addition for proven wide intermediates.
+pub const EXACT_ADD_WIDE: RuntimeItem = exact_row("add_wide", RuntimeKind::Fn);
 /// `exact.approx_int`: Integer approximation entry for exact intermediates.
 pub const EXACT_APPROX_INT: RuntimeItem = exact_row("approx_int", RuntimeKind::Fn);
 /// `exact.approx_f32`: Single-precision approximation entry for exact intermediates.
@@ -205,6 +207,8 @@ pub const EXACT_FIT: RuntimeItem = exact_row("fit", RuntimeKind::Fn);
 pub const EXACT_INT: RuntimeItem = exact_row("int", RuntimeKind::Fn);
 /// `exact.mul`: Exact integer intermediate multiplication entry, not a destination-width store.
 pub const EXACT_MUL: RuntimeItem = exact_row_for("mul", RuntimeKind::Fn, EXACT_RUST_GO_TS);
+/// Checked `i128` multiplication for proven wide intermediates.
+pub const EXACT_MUL_WIDE: RuntimeItem = exact_row("mul_wide", RuntimeKind::Fn);
 /// `exact.pow`: Exact integer intermediate exponentiation entry, not a destination-width store.
 pub const EXACT_POW: RuntimeItem = exact_row_for("pow", RuntimeKind::Fn, EXACT_RUST_GO_TS);
 /// `exact.rem`: Exact integer intermediate remainder entry, not a destination-width store.
@@ -221,6 +225,8 @@ pub const EXACT_STORE: RuntimeItem = exact_row_for("store", RuntimeKind::StoreFn
 pub const EXACT_STORE_INFERRED: RuntimeItem = exact_row("store_inferred", RuntimeKind::StoreFn);
 /// `exact.sub`: Exact integer intermediate subtraction entry, not a destination-width store.
 pub const EXACT_SUB: RuntimeItem = exact_row_for("sub", RuntimeKind::Fn, EXACT_RUST_GO_TS);
+/// Checked `i128` subtraction for proven wide intermediates.
+pub const EXACT_SUB_WIDE: RuntimeItem = exact_row("sub_wide", RuntimeKind::Fn);
 
 /// `exact.X`: Go exact-intermediate carrier type, spelled `rt.ExactX`.
 pub const EXACT_X: RuntimeItem = exact_row_for("X", RuntimeKind::Type, EXACT_GO);
@@ -1536,6 +1542,7 @@ pub const TABLE: &[RuntimeItem] = &[
     DISPLAY_VALUE,
     DISPLAY_VERUM,
     EXACT_ADD,
+    EXACT_ADD_WIDE,
     EXACT_APPROX_INT,
     EXACT_APPROX_F32,
     EXACT_APPROX_F64,
@@ -1551,6 +1558,7 @@ pub const TABLE: &[RuntimeItem] = &[
     EXACT_FIT,
     EXACT_INT,
     EXACT_MUL,
+    EXACT_MUL_WIDE,
     EXACT_POW,
     EXACT_REM,
     EXACT_REM_WORD,
@@ -1589,6 +1597,7 @@ pub const TABLE: &[RuntimeItem] = &[
     EXACT_CLAMP_U,
     EXACT_STORE_INFERRED,
     EXACT_SUB,
+    EXACT_SUB_WIDE,
     EXACT_CHK,
     FLOAT_POWER,
     FLOAT_ATAN2,

@@ -234,7 +234,7 @@ fn rust_wide_gate_prefers_authored_over_inferred_marker() {
     );
     let mut inferred = TypeTable::new();
     inferred.inferred_int(NumericWidth::SignedBits(256));
-    assert!(reject_wide_int_type(&inferred, Target::HirRust).is_err());
+    assert!(reject_wide_int_type(&inferred, Target::HirRust).is_ok());
 }
 
 #[test]
