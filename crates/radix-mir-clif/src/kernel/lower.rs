@@ -42,6 +42,8 @@ use radix_types::{
 mod aggregate_lower;
 #[path = "declared_lower.rs"]
 mod declared_lower;
+#[path = "entry_lower.rs"]
+mod entry_lower;
 #[path = "matmul_lower.rs"]
 mod matmul_lower;
 #[path = "reduction_lower.rs"]
@@ -59,9 +61,11 @@ mod tensor_lower;
 
 use self::reduction_lower::TermCall;
 use self::reduction_lower::bulk_result_targets;
-use self::state::{BlockScope, EntryAbi, EntryBinding, GroupedScope, SlotTable};
+use self::state::{
+    BlockScope, EntryAbi, EntryBinding, GroupedScope, ScratchPolicy, SlotTable, TensorBindings,
+};
 
-use super::abi::{self, PackedArgRepr};
+use super::abi;
 use super::{
     BindingFact, CellCodec, GatherSite, LaneKernelJit, LaneKernelRequest, ParamSeed, define_error,
     descriptor_flags, host_isa, libm_symbols,
@@ -122,6 +126,7 @@ enum SlotKey {
 type Scalar = (Value, Carrier);
 
 /// Compiled tensor facts for one tensor parameter.
+#[derive(Clone)]
 struct TensorBinding {
     /// Launch binding index.
     binding: usize,
@@ -742,11 +747,9 @@ struct KernelLowerer<'a, 'f> {
     blocks: BlockScope<MirBlockId, Block>,
     /// Carrier variables for locals and temps.
     slots: SlotTable<SlotKey, Variable>,
-    /// Tensor parameters by their base local.
-    tensors: FxHashMap<MirLocalId, TensorBinding>,
-    /// Folded bodies route tensor parameters through synthetic tensor
-    /// locals; each alias records the parameter local it currently names.
-    tensor_aliases: FxHashMap<MirLocalId, MirLocalId>,
+    /// Tensor parameters, rebind records, bulk sinks and the output buffer
+    /// of this pass, in one pure state machine (see `state.rs`).
+    tensor_bindings: TensorBindings<MirLocalId, MirTempId, TensorBinding>,
     /// Immutable expression DAGs for straight-line whole-tensor values.
     tensor_values: FxHashMap<SlotKey, std::rc::Rc<tensor_lower::TensorExpression>>,
     /// Block-local scalarized aggregate fields, including index tuples.
@@ -773,10 +776,7 @@ struct KernelLowerer<'a, 'f> {
     /// Whether the chunk is one sequential call with no lane identity, so a
     /// read of a write target sees the call's own earlier writes (see
     /// [`Self::cell_read_base`]). A lane grid keeps the launch snapshot.
-    reads_own_writes: bool,
-    /// Per-binding `(stride, offset)` when every write to the tensor lands inside
-    /// `[offset + lane * stride, offset + (lane + 1) * stride)`.
-    row_stripes: FxHashMap<usize, (i64, i64)>,
+    scratch_policy: ScratchPolicy,
     /// Compiled internal term functions by their MIR id.
     term_refs: FxHashMap<radix_mir::MirFunctionId, TermRef>,
     /// The libm imports available to this function's body.
@@ -789,12 +789,6 @@ struct KernelLowerer<'a, 'f> {
     /// Whether a grouped-reduction bucket set is live: enter types the
     /// allocation, release is the total exit transition.
     grouped_scope: GroupedScope,
-    /// The binding each bulk result (grouped reduction or product) is written into: the
-    /// output buffer it is returned in, or the tensor parameter it is copied
-    /// into. The forward or return that names the temp then moves nothing.
-    bulk_targets: FxHashMap<MirTempId, TensorBinding>,
-    /// The fresh output buffer of a whole-call kernel that returns a value.
-    output: Option<TensorBinding>,
     /// Records an invalid descriptor access until emission can return an error.
     missing_descriptor: bool,
     /// Set when this function emitted any guard that can fault.
@@ -829,7 +823,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         } = inputs;
         // The tensor-parameter map is the chunk function's own local space;
         // internal helpers must not inherit it (ids collide across functions).
-        let mut tensors = FxHashMap::default();
+        let mut tensor_bindings = TensorBindings::new();
         // An internal helper reads its captured tensor parameters through the
         // chunk's bindings, passed in as the argument descriptors.
         for (local, binding) in &internal_tensors {
@@ -837,14 +831,14 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             else {
                 return Err("captured tensor binding is not a tensor".to_owned());
             };
-            tensors.insert(
+            tensor_bindings.bind_parameter(
                 *local,
                 TensorBinding {
                     binding: *binding,
                     codec: *codec,
                     extent_args: extent_args.clone(),
                 },
-            );
+            )?;
         }
         let takes_args = !internal_tensors.is_empty();
         if entry_kind == EntryKind::Chunk {
@@ -857,14 +851,14 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                     else {
                         return Err("tensor parameter binding is not a tensor".to_owned());
                     };
-                    tensors.insert(
+                    tensor_bindings.bind_parameter(
                         local,
                         TensorBinding {
                             binding,
                             codec: *codec,
                             extent_args: extent_args.clone(),
                         },
-                    );
+                    )?;
                 }
             }
         }
@@ -892,20 +886,27 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         let lane = builder.declare_var(types::I64);
         let fault_detail = builder.declare_var(types::I64);
         let grouped_state = builder.declare_var(pointer);
-        let output = request
-            .bindings
-            .iter()
-            .enumerate()
-            .find_map(|(binding, fact)| match fact {
-                BindingFact::Output { codec } => Some(TensorBinding {
-                    binding,
-                    codec: *codec,
-                    extent_args: Vec::new(),
-                }),
-                _ => None,
-            })
-            .filter(|_| entry_kind == EntryKind::Chunk);
-        let bulk_targets = bulk_result_targets(function, &tensors, output.as_ref());
+        if entry_kind == EntryKind::Chunk
+            && let Some((binding, codec)) =
+                request
+                    .bindings
+                    .iter()
+                    .enumerate()
+                    .find_map(|(binding, fact)| match fact {
+                        BindingFact::Output { codec } => Some((binding, *codec)),
+                        _ => None,
+                    })
+        {
+            tensor_bindings.bind_output(TensorBinding {
+                binding,
+                codec,
+                extent_args: Vec::new(),
+            });
+        }
+        let bulk_targets = bulk_result_targets(function, &tensor_bindings);
+        for (temp, binding) in bulk_targets {
+            tensor_bindings.declare_bulk_target(temp, binding);
+        }
         let wide_temps = wide_d64_temps(function, request.types);
         let mut slots = SlotTable::new();
         // Tensor parameters have no scalar slot; every other local and temp
@@ -920,7 +921,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 return Ok(());
             };
             if let SlotKey::Local(local) = key
-                && tensors.contains_key(&local)
+                && tensor_bindings.parameter(local).is_some()
             {
                 return Ok(());
             }
@@ -966,7 +967,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         let row_stripes = stripe::row_stripes(
             function,
             request.params.as_slice(),
-            &bulk_targets.values().map(|b| b.binding).collect(),
+            &tensor_bindings.bulk_targets().map(|b| b.binding).collect(),
         );
         Ok(Self {
             builder,
@@ -986,8 +987,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             function,
             blocks: BlockScope::new(),
             slots,
-            tensors,
-            tensor_aliases: FxHashMap::default(),
+            tensor_bindings,
             tensor_values: FxHashMap::default(),
             aggregates: FxHashMap::default(),
             arg_coordinates: FxHashMap::default(),
@@ -996,19 +996,19 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             struct_fields: &request.validated.validation().struct_fields,
             present_reads: FxHashMap::default(),
             statement_values: FxHashMap::default(),
-            reads_own_writes: matches!(entry_kind, EntryKind::Chunk)
-                && !request
-                    .params
-                    .iter()
-                    .any(|seed| matches!(seed, ParamSeed::Lane { .. })),
-            row_stripes,
+            scratch_policy: ScratchPolicy::new(
+                matches!(entry_kind, EntryKind::Chunk)
+                    && !request
+                        .params
+                        .iter()
+                        .any(|seed| matches!(seed, ParamSeed::Lane { .. })),
+                row_stripes,
+            ),
             term_refs,
             libm,
             grouped,
             grouped_state,
             grouped_scope: GroupedScope::Idle,
-            bulk_targets,
-            output,
             missing_descriptor: false,
             faults_possible: false,
             gather_sites: Vec::new(),
@@ -1048,94 +1048,6 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         if self.missing_descriptor {
             return Err("kernel entry has no descriptor argument".to_owned());
         }
-        Ok(())
-    }
-
-    /// Entry block: read parameters, decode scalar bindings once per chunk.
-    fn emit_entry(&mut self) -> Result<(), String> {
-        let entry = self.entry;
-        self.builder.switch_to_block(entry);
-        self.builder.seal_block(entry);
-        let params: Vec<_> = self.builder.block_params(entry).to_vec();
-        // Scalar parameters are launch-invariant: decode once per chunk.
-        let scalar_seeds: Vec<(MirLocalId, usize)> = self
-            .params
-            .iter()
-            .filter_map(|seed| match *seed {
-                ParamSeed::Scalar { local, binding } => Some((local, binding)),
-                _ => None,
-            })
-            .collect();
-        for (local, binding) in scalar_seeds {
-            let value = self.load_scalar_binding(binding);
-            let Some((variable, slot_carrier)) = self.slots.binding(SlotKey::Local(local)) else {
-                continue;
-            };
-            let carrier = match &self.bindings[binding] {
-                BindingFact::Scalar { codec } => cell_carrier(*codec),
-                _ => continue,
-            };
-            let value = self.coerce(value, carrier, slot_carrier)?;
-            self.builder.def_var(variable, value);
-        }
-        let genus_seeds: Vec<(MirLocalId, usize)> = self
-            .params
-            .iter()
-            .filter_map(|seed| match *seed {
-                ParamSeed::Class { local, binding } => Some((local, binding)),
-                _ => None,
-            })
-            .collect();
-        for (local, binding) in genus_seeds {
-            let BindingFact::Class { fields } = &self.bindings[binding] else {
-                return Err("genus parameter binding is not a genus".to_owned());
-            };
-            let fields = fields.clone();
-            let base = self.binding_read_ptr(binding);
-            let mut values = Vec::with_capacity(fields.len());
-            for field in fields {
-                let address = self.builder.ins().iadd_imm_u(base, i64::from(field.offset));
-                let value = self.load_cell(field.codec, address);
-                values.push((field.name, (value, cell_carrier(field.codec))));
-            }
-            self.genus_params.insert(local, values);
-        }
-        let lane_start = params[0];
-        let lane = self.builder.ins().uextend(types::I64, lane_start);
-        self.builder.def_var(self.lane, lane);
-        // The exits read the fault-detail word on every path, including
-        // bodies that never throw; define it once here.
-        let no_fault = self.builder.ins().iconst(types::I64, 0);
-        self.builder.def_var(self.fault_detail, no_fault);
-        let no_state = self.builder.ins().iconst(self.pointer, 0);
-        self.builder.def_var(self.grouped_state, no_state);
-        self.builder.ins().jump(self.loop_head, &[]);
-        Ok(())
-    }
-
-    /// Internal entry: parameters become block parameters of the carrier
-    /// signature, followed by the fault-status out-parameter.
-    fn emit_internal_entry(&mut self) -> Result<(), String> {
-        let entry = self.entry;
-        self.builder.switch_to_block(entry);
-        self.builder.seal_block(entry);
-        let params: Vec<_> = self.builder.block_params(entry).to_vec();
-        let mut next = 0usize;
-        for param in &self.function.params {
-            let Some((variable, carrier)) = self.slots.binding(SlotKey::Local(param.local)) else {
-                continue;
-            };
-            let _ = carrier;
-            let value = params[next];
-            next += 1;
-            self.builder.def_var(variable, value);
-        }
-        let no_fault = self.builder.ins().iconst(types::I64, 0);
-        self.builder.def_var(self.fault_detail, no_fault);
-        let zero = self.builder.ins().iconst(types::I64, 0);
-        self.builder.def_var(self.lane, zero);
-        let body_entry = self.create_body_blocks()?;
-        self.builder.ins().jump(body_entry, &[]);
         Ok(())
     }
 
@@ -1394,7 +1306,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             && let MirValueKind::Operand(operand) = &value.kind
             && self.tensor_operand(operand).is_some()
             && (self.tensor_value_operand(operand)
-                || matches!(place.base, MirPlaceBase::Local(local) if self.tensors.contains_key(&local)))
+                || matches!(place.base, MirPlaceBase::Local(local) if self.tensor_bindings.parameter(local).is_some()))
         {
             return self.assign_tensor(place, operand);
         }
@@ -1402,7 +1314,8 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         // forwarding its result temp moves nothing.
         if place.projections.is_empty()
             && let MirValueKind::Operand(operand) = &value.kind
-            && operand_temp(operand).is_some_and(|temp| self.bulk_targets.contains_key(&temp))
+            && operand_temp(operand)
+                .is_some_and(|temp| self.tensor_bindings.bulk_target(temp).is_some())
         {
             return Ok(());
         }
@@ -1437,7 +1350,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         {
             // A tensor parameter is a launch binding, not a name: assigning to it moves data
             // into the buffer the host reads back (`out ⇇ a`), which an alias would drop.
-            if self.tensors.contains_key(&destination) {
+            if self.tensor_bindings.parameter(destination).is_some() {
                 return Err("kernel tensor assignment to a parameter".to_owned());
             }
             let MirValueKind::Operand(MirOperand::Place(source)) = &value.kind else {
@@ -1452,16 +1365,8 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             {
                 return Err("kernel tensor rebind source".to_owned());
             }
-            let resolved = self
-                .tensor_aliases
-                .get(&source_local)
-                .copied()
-                .unwrap_or(source_local);
-            if let Some(previous) = self.tensor_aliases.insert(destination, resolved)
-                && previous != resolved
-            {
-                return Err("kernel tensor rebind to another binding".to_owned());
-            }
+            let resolved = self.tensor_bindings.resolve(source_local);
+            self.tensor_bindings.rebind(destination, resolved)?;
             return Ok(());
         }
         // Tensor store: base local is a tensor parameter with one flat index.
@@ -3068,7 +2973,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             }
             MirTerminatorKind::Return(Some(operand)) => match self.entry_abi {
                 EntryAbi::Chunk { .. } => {
-                    let Some(output) = self.output.as_ref().map(owned_binding) else {
+                    let Some(output) = self.tensor_bindings.output().map(owned_binding) else {
                         return Err("kernel lane return value".to_owned());
                     };
                     // A rank-r arg reduction returns its winner's coordinate tuple through
@@ -3088,7 +2993,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                     }
                     // A bulk operation wrote the output buffer itself.
                     if !operand_temp(operand)
-                        .is_some_and(|temp| self.bulk_targets.contains_key(&temp))
+                        .is_some_and(|temp| self.tensor_bindings.bulk_target(temp).is_some())
                     {
                         if let Some(expression) = self.tensor_operand(operand) {
                             self.emit_tensor_expression(&output, &expression)?;
@@ -3458,8 +3363,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
 
     fn tensor_binding_of(&self, place: &MirPlace) -> Option<&TensorBinding> {
         if let MirPlaceBase::Local(local) = place.base {
-            let local = self.tensor_aliases.get(&local).copied().unwrap_or(local);
-            self.tensors.get(&local)
+            self.tensor_bindings.binding_of(local)
         } else {
             None
         }
@@ -3480,16 +3384,6 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     }
 
     // ---- Binding access ----
-
-    /// Decode one inline scalar binding into its carrier value.
-    fn load_scalar_binding(&mut self, index: usize) -> Value {
-        let codec = match &self.bindings[index] {
-            BindingFact::Scalar { codec } => *codec,
-            _ => CellCodec::I32,
-        };
-        let read_ptr = self.binding_read_ptr(index);
-        self.load_cell(codec, read_ptr)
-    }
 
     /// Load a typed cell from `address`, widening into the carrier.
     fn load_cell(&mut self, codec: CellCodec, address: Value) -> Value {
@@ -3571,65 +3465,6 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         }
     }
 
-    /// Load a binding's little-endian u32 payload (scalar/extent bindings).
-    fn load_u32_binding(&mut self, index: usize) -> Value {
-        let read_ptr = self.binding_read_ptr(index);
-        self.builder
-            .ins()
-            .load(types::I32, descriptor_flags(), read_ptr, 0)
-    }
-
-    /// Byte offset of binding `index`'s descriptor row.
-    fn args_ptr(&mut self) -> Value {
-        match self.entry_abi.args() {
-            Some(args) => args,
-            None => {
-                self.missing_descriptor = true;
-                self.builder.ins().iconst(self.pointer, 0)
-            }
-        }
-    }
-
-    fn status_ptr(&self) -> Value {
-        self.entry_abi.status()
-    }
-
-    fn descriptor_offset(&mut self, index: usize) -> Value {
-        let stride = std::mem::size_of::<PackedArgRepr>() as i64;
-        let offset = i64::try_from(index).unwrap_or(i64::MAX) * stride;
-        self.builder.ins().iconst(self.pointer, offset)
-    }
-
-    /// Load the read pointer of binding `index`.
-    fn binding_read_ptr(&mut self, index: usize) -> Value {
-        let base = self.args_ptr();
-        let offset = self.descriptor_offset(index);
-        let address = self.builder.ins().iadd(base, offset);
-        self.builder
-            .ins()
-            .load(self.pointer, descriptor_flags(), address, 0)
-    }
-
-    /// Load the scratch pointer of binding `index` (write targets only).
-    fn binding_scratch_ptr(&mut self, index: usize) -> Value {
-        let base = self.args_ptr();
-        let offset = self.descriptor_offset(index);
-        let address = self.builder.ins().iadd(base, offset);
-        self.builder
-            .ins()
-            .load(self.pointer, descriptor_flags(), address, 8)
-    }
-
-    /// Load the byte length of binding `index`.
-    fn binding_len(&mut self, index: usize) -> Value {
-        let base = self.args_ptr();
-        let offset = self.descriptor_offset(index);
-        let address = self.builder.ins().iadd(base, offset);
-        self.builder
-            .ins()
-            .load(types::I64, descriptor_flags(), address, 16)
-    }
-
     // ---- Tensor cell access ----
 
     /// Checked flat load: `0 <= index < total elements`, like `value_at`.
@@ -3693,7 +3528,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     /// handled here (see [`Self::cell_read_base`]).
     fn index_free_read_base(&mut self, binding: &TensorBinding) -> Value {
         let base = self.binding_read_ptr(binding.binding);
-        if self.reads_own_writes {
+        if self.scratch_policy.reads_own_writes() {
             let scratch = self.binding_scratch_ptr(binding.binding);
             let none = self.builder.ins().icmp_imm_s(IntCC::Equal, scratch, 0);
             self.builder.ins().select(none, base, scratch)
@@ -3710,7 +3545,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         binding: &TensorBinding,
         known_total: Option<Value>,
     ) -> Option<HoistedBinding> {
-        if !self.reads_own_writes && self.row_stripes.contains_key(&binding.binding) {
+        if self.scratch_policy.stripe(binding.binding).is_some() {
             return None;
         }
         let read_base = self.index_free_read_base(binding);
@@ -3735,9 +3570,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     /// (a null pointer) and keeps the snapshot.
     fn cell_read_base(&mut self, binding: &TensorBinding, index: Value) -> Value {
         let mut base = self.index_free_read_base(binding);
-        if !self.reads_own_writes
-            && let Some(&(stride, offset)) = self.row_stripes.get(&binding.binding)
-        {
+        if let Some((stride, offset)) = self.scratch_policy.stripe(binding.binding) {
             let lane = self.builder.use_var(self.lane);
             let stride_val = self.builder.ins().iconst(types::I64, stride);
             let mut row_start = self.builder.ins().imul(lane, stride_val);

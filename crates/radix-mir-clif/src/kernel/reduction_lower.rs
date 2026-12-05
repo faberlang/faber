@@ -8,7 +8,6 @@
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::types;
 use cranelift_codegen::ir::{InstBuilder, MemFlagsData, Value};
-use handroll::FxHashMap;
 use radix_mir::{
     MirCollectionOp, MirConstant, MirFunction, MirIntrinsic, MirLocalId, MirOperand, MirPlace,
     MirPlaceBase, MirRuntimeCall, MirStatementKind, MirTempId, MirTerminatorKind, MirValueKind,
@@ -16,8 +15,9 @@ use radix_mir::{
 use radix_types::{Primitive, Type as SemanticType};
 
 use super::{
-    Carrier, GroupedInlineSlots, KernelLowerer, TensorBinding, TermRef, carrier_of, cell_carrier,
-    grouped_uses_inline_fold, operand_temp, owned_binding, rounds_f32, usize_from_u32_saturating,
+    Carrier, GroupedInlineSlots, KernelLowerer, TensorBinding, TensorBindings, TermRef, carrier_of,
+    cell_carrier, grouped_uses_inline_fold, operand_temp, owned_binding, rounds_f32,
+    usize_from_u32_saturating,
 };
 
 impl KernelLowerer<'_, '_> {
@@ -446,7 +446,9 @@ impl KernelLowerer<'_, '_> {
         let target = destination
             .filter(|place| place.projections.is_empty())
             .and_then(|place| match place.base {
-                MirPlaceBase::Temp(temp) => self.bulk_targets.get(&temp).map(owned_binding),
+                MirPlaceBase::Temp(temp) => {
+                    self.tensor_bindings.bulk_target(temp).map(owned_binding)
+                }
                 MirPlaceBase::Local(_) => None,
             })
             .ok_or("kernel grouped reduce result is not stored into a tensor binding")?;
@@ -1046,12 +1048,14 @@ pub(super) struct TermCall {
     pub(super) carrier: Carrier,
 }
 
+/// The bulk result sinks of one body: for each result temp whose only
+/// consumer is a return or one forward into a tensor binding, the binding
+/// the operation writes directly, so the forward moves nothing.
 pub(super) fn bulk_result_targets(
     function: &MirFunction,
-    tensors: &FxHashMap<MirLocalId, TensorBinding>,
-    output: Option<&TensorBinding>,
-) -> FxHashMap<MirTempId, TensorBinding> {
-    let mut targets = FxHashMap::default();
+    bindings: &TensorBindings<MirLocalId, MirTempId, TensorBinding>,
+) -> Vec<(MirTempId, TensorBinding)> {
+    let mut targets = Vec::new();
     let bulk: Vec<MirTempId> = function
         .blocks
         .iter()
@@ -1094,7 +1098,7 @@ pub(super) fn bulk_result_targets(
             if matches!(&block.terminator.kind, MirTerminatorKind::Return(Some(operand))
                 if operand_temp(operand) == Some(temp))
             {
-                sinks.push(output);
+                sinks.push(bindings.output());
             }
             for statement in &block.statements {
                 if let MirStatementKind::Assign { place, value } = &statement.kind
@@ -1103,7 +1107,7 @@ pub(super) fn bulk_result_targets(
                 {
                     let sink = if place.projections.is_empty() {
                         match place.base {
-                            MirPlaceBase::Local(local) => tensors.get(&local),
+                            MirPlaceBase::Local(local) => bindings.parameter(local),
                             MirPlaceBase::Temp(_) => None,
                         }
                     } else {
@@ -1114,7 +1118,7 @@ pub(super) fn bulk_result_targets(
             }
         }
         if let [Some(binding)] = sinks.as_slice() {
-            targets.insert(temp, owned_binding(binding));
+            targets.push((temp, owned_binding(binding)));
         }
     }
     targets

@@ -14,6 +14,43 @@
 
 use super::Carrier;
 
+/// Read policy for scratch-backed tensor bindings, fixed for a kernel entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum ScratchPolicy {
+    /// A sequential whole-call body observes its own writes.
+    WholeCall,
+    /// Lanes see their own row stripes, and otherwise the launch snapshot.
+    /// Each `(stride, offset)` bounds writes to `[offset + lane * stride,
+    /// offset + (lane + 1) * stride)`.
+    Lane {
+        stripes: handroll::FxHashMap<usize, (i64, i64)>,
+    },
+}
+
+impl ScratchPolicy {
+    pub(super) fn new(
+        reads_own_writes: bool,
+        stripes: handroll::FxHashMap<usize, (i64, i64)>,
+    ) -> Self {
+        if reads_own_writes {
+            Self::WholeCall
+        } else {
+            Self::Lane { stripes }
+        }
+    }
+
+    pub(super) fn reads_own_writes(&self) -> bool {
+        matches!(self, Self::WholeCall)
+    }
+
+    pub(super) fn stripe(&self, binding: usize) -> Option<(i64, i64)> {
+        match self {
+            Self::WholeCall => None,
+            Self::Lane { stripes } => stripes.get(&binding).copied(),
+        }
+    }
+}
+
 /// Bound entry-parameter shape of one kernel lowerer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum EntryAbi<V> {
@@ -192,6 +229,146 @@ impl<K: Copy + Eq, V: Copy> SlotTable<K, V> {
     #[cfg(test)]
     pub(super) fn is_empty(&self) -> bool {
         self.slots.is_empty()
+    }
+}
+
+/// Tensor-binding state of one lowering pass: which locals name launch
+/// bindings, which locals are recorded rebinds of them, and which sinks a
+/// bulk result is copy-elided into.
+///
+/// The machine owns the pass's whole tensor map — bound parameters, rebind
+/// records, bulk sinks and the whole-call output buffer — with transitions
+/// that validate before they mutate, so the lowerer can never overwrite a
+/// binding or drop a rebind: binding one parameter twice is an explicit
+/// error (the internal-capture and chunk-seed construction paths were
+/// already exclusive), aliasing a parameter is refused (a parameter is a
+/// launch binding, not a name), and rebinding one local to two different
+/// parameters is refused. The ABI facts of one binding are the generic
+/// payload `T`, so `lower_proof_test.rs` walks every reachable state with
+/// small handles and no Cranelift.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(super) struct TensorBindings<L, M, T> {
+    /// Bound tensor parameters by base local, in binding order.
+    parameters: Vec<(L, T)>,
+    /// Recorded rebinds: an alias local to the parameter local it names.
+    aliases: Vec<(L, L)>,
+    /// The binding each bulk result is copy-elided into, by result temp.
+    bulk_targets: Vec<(M, T)>,
+    /// The fresh output buffer of a whole-call kernel that returns a value.
+    output: Option<T>,
+}
+
+impl<L: Copy + Eq, M: Copy + Eq, T: Clone> TensorBindings<L, M, T> {
+    /// An empty binding state.
+    pub(super) fn new() -> Self {
+        Self {
+            parameters: Vec::new(),
+            aliases: Vec::new(),
+            bulk_targets: Vec::new(),
+            output: None,
+        }
+    }
+
+    /// Bind one tensor parameter; a second binding of one local is a
+    /// request error rather than a silent overwrite, and a local that
+    /// already carries a rebind record is a name, not a binding.
+    pub(super) fn bind_parameter(&mut self, local: L, binding: T) -> Result<(), String> {
+        if self.parameter(local).is_some() {
+            return Err("tensor parameter is bound twice".to_owned());
+        }
+        if self.aliases.iter().any(|(aliased, _)| *aliased == local) {
+            return Err("tensor rebind local is bound as a parameter".to_owned());
+        }
+        self.parameters.push((local, binding));
+        Ok(())
+    }
+
+    /// Record a rebind: `destination` names the parameter `resolved` names.
+    /// Aliasing a bound parameter is refused (assigning to a parameter moves
+    /// data into the buffer the host reads back, which an alias would drop);
+    /// rebinding one local to another parameter is refused; the same rebind
+    /// again is a no-op.
+    pub(super) fn rebind(&mut self, destination: L, resolved: L) -> Result<(), String> {
+        if self.parameter(destination).is_some() {
+            return Err("kernel tensor assignment to a parameter".to_owned());
+        }
+        if let Some((_, previous)) = self
+            .aliases
+            .iter()
+            .find(|(aliased, _)| *aliased == destination)
+            && *previous != resolved
+        {
+            return Err("kernel tensor rebind to another binding".to_owned());
+        }
+        if self.resolve(destination) != resolved {
+            self.aliases.push((destination, resolved));
+        }
+        Ok(())
+    }
+
+    /// The parameter local this local names: its rebind record, or itself.
+    pub(super) fn resolve(&self, local: L) -> L {
+        self.aliases
+            .iter()
+            .find(|(aliased, _)| *aliased == local)
+            .map_or(local, |(_, resolved)| *resolved)
+    }
+
+    /// The launch binding this local names, after rebinds.
+    pub(super) fn binding_of(&self, local: L) -> Option<&T> {
+        self.parameter(self.resolve(local))
+    }
+
+    /// The launch binding this local names as a parameter, without following
+    /// rebinds: a rebind records a name, not a write target.
+    pub(super) fn parameter(&self, local: L) -> Option<&T> {
+        self.parameters
+            .iter()
+            .find(|(bound, _)| *bound == local)
+            .map(|(_, binding)| binding)
+    }
+
+    /// The recorded rebind target of one local, when it has one.
+    #[cfg(test)]
+    pub(super) fn aliases_of(&self, local: L) -> Option<L> {
+        self.aliases
+            .iter()
+            .find(|(aliased, _)| *aliased == local)
+            .map(|(_, resolved)| *resolved)
+    }
+
+    /// The bulk sink a result temp is copy-elided into.
+    pub(super) fn bulk_target(&self, temp: M) -> Option<&T> {
+        self.bulk_targets
+            .iter()
+            .find(|(sink, _)| *sink == temp)
+            .map(|(_, binding)| binding)
+    }
+
+    /// Record the bulk sink of one result temp; a planning pass names each
+    /// temp once, and a second record for one temp replaces it.
+    pub(super) fn declare_bulk_target(&mut self, temp: M, binding: T) {
+        if let Some(sink) = self.bulk_targets.iter_mut().find(|(sink, _)| *sink == temp) {
+            sink.1 = binding;
+        } else {
+            self.bulk_targets.push((temp, binding));
+        }
+    }
+
+    /// Every bulk sink, in planning order.
+    pub(super) fn bulk_targets(&self) -> impl Iterator<Item = &T> + '_ {
+        self.bulk_targets.iter().map(|(_, binding)| binding)
+    }
+
+    /// The fresh output buffer of a whole-call kernel that returns a value.
+    pub(super) fn output(&self) -> Option<&T> {
+        self.output.as_ref()
+    }
+
+    /// Bind the whole-call output buffer; at most one launch binding is the
+    /// output, and rebinding replaces it.
+    pub(super) fn bind_output(&mut self, binding: T) {
+        self.output = Some(binding);
     }
 }
 

@@ -69,7 +69,7 @@ impl KernelLowerer<'_, '_> {
                 let target = destination
                     .filter(|place| place.projections.is_empty())
                     .and_then(|place| match place.base {
-                        MirPlaceBase::Temp(temp) => self.bulk_targets.get(&temp),
+                        MirPlaceBase::Temp(temp) => self.tensor_bindings.bulk_target(temp),
                         MirPlaceBase::Local(_) => None,
                     })
                     .ok_or("native CPU matmul result must be returned or copied into a binding")?;
@@ -106,7 +106,9 @@ impl KernelLowerer<'_, '_> {
         let target = destination
             .filter(|place| place.projections.is_empty())
             .and_then(|place| match place.base {
-                MirPlaceBase::Temp(temp) => self.bulk_targets.get(&temp).map(owned_binding),
+                MirPlaceBase::Temp(temp) => {
+                    self.tensor_bindings.bulk_target(temp).map(owned_binding)
+                }
                 MirPlaceBase::Local(_) => None,
             })
             .ok_or("native CPU matmul result must be returned or copied into a binding")?;
