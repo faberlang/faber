@@ -2610,3 +2610,35 @@ fn literal_arithmetic_preserves_overflow_faults_and_carriers() {
     check(ArithOp::Mul, i64_lit(-1), x(), true);
     check(ArithOp::Mul, x(), i64_lit(0), false);
 }
+
+#[test]
+fn right_shift_preserves_signed_interval_and_rejects_unknown_counts() {
+    let shift = |value, count| Expr::Arith(ArithOp::Shr, Box::new(value), Box::new(count));
+    let mut facts = Facts::standalone();
+    assert_eq!(
+        facts.range(&shift(i64_lit(-129), i64_lit(7))),
+        (Some(-2), Some(-2))
+    );
+    assert_eq!(
+        facts.range(&shift(i64_lit(-129), i64_lit(1000))),
+        (Some(-1), Some(-1))
+    );
+    assert_eq!(
+        facts.range(&shift(i64_lit(129), i64_lit(1000))),
+        (Some(0), Some(0))
+    );
+    assert_eq!(facts.range(&shift(i64_lit(129), i64_lit(-1))), (None, None));
+    assert_eq!(facts.range(&shift(i64_lit(129), var(0))), (None, None));
+    let mut facts = Facts::analyze(&vec![], &params(), None);
+    assert_eq!(
+        facts.range(&shift(expr::scalar_of("wide"), i64_lit(16))),
+        (
+            Some(i128::from(i64::MIN) >> 16),
+            Some(i128::from(i64::MAX) >> 16)
+        )
+    );
+    assert_eq!(
+        facts.range(&shift(expr::scalar_of("wide"), i64_lit(0))),
+        (Some(i128::from(i64::MIN)), Some(i128::from(i64::MAX)))
+    );
+}

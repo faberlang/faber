@@ -233,8 +233,7 @@ fn runtime_shape(tf32[4] x) → tf32[2, 2] {
 @ public
 fn runtime_shape_repeated(tf32[4] x) → tf32[2, 2] {
     let tf32[2, 2] y ← x.reshape([2, 2])
-    let tf32[2, 2] a ← -y
-    return a + y
+    return y + y
 }
 "#,
     );
@@ -317,6 +316,122 @@ fn real_lowered_static_view_device_program() {
         )
         .expect("the planned view must lower to a real tensor kernel");
     }
+}
+
+#[test]
+fn runtime_extent_flat_call_conversion_lowers() {
+    let case = include_str!("../../../../corpus/behavior/size-witness/runtime-flat-call-conversion/main.fab");
+    let (program, _) = lower_case(case);
+    assert!(program.functions.iter().flat_map(|f| &f.blocks).flat_map(|b| &b.statements).any(|s| matches!(&s.kind, MirStatementKind::RuntimeCall { call, .. } if call.intrinsic == MirIntrinsic::Collection(MirCollectionOp::TensorFromFlat))));
+}
+
+#[test]
+fn widened_fragment_argument_lowers_to_metal_kir() {
+    let (program, types, interner, metadata) = lower_device_case(include_str!(
+        "../../../../corpus/behavior/kernel-launch/widen-fragment-argument/main.fab"
+    ));
+    let validated = radix_mir::ValidatedMir::new(program, radix_mir::MirValidationContext::new(&types)).unwrap();
+    let (device, _, emissions) = radix_kir_lower::device_program::build_device_program_with_emissions(
+        &validated,
+        &interner,
+        &radix_mir::device::MirCompanionMap::default(),
+        None,
+        radix_kir_lower::device_program::DeviceProgramLifetime::SingleRun,
+        &metadata,
+        &radix_kir_lower::device_program::DeviceProgramBuildOptions::default(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(device.kernels.len(), 1);
+    let emission = &emissions[0];
+    let context = radix_mir::MirValidationContext::new(&types);
+    let lane = radix_kir_lower::lane::LaneKernel {
+        name: "widen",
+        function: &emission.function,
+        signature: &emission.signature,
+        context: &context,
+        domain: 0,
+        rank: 1,
+        nested_workgroup: None,
+        functions: &[],
+        recoverable: &[],
+        checked_slots: &[],
+    };
+    let target = radix_kir::Target::metal();
+    let kir = radix_kir_lower::lane::lower_lane_kernel(
+        &lane,
+        &target,
+        radix_mir::device::KernelTier::Default,
+        radix_kir::Determinism::Bounded,
+    )
+    .expect("widened call lowers");
+    let report = radix_kir::capability::report(&kir, &target);
+    assert!(report.is_supported(), "{report:?}");
+    use radix_kir::printer::Printer;
+    let printed = radix_kir_msl::kir::MetalPrinter
+        .print(&kir, &target)
+        .expect("Metal MSL emission succeeds");
+    assert!(
+        printed
+            .artifact
+            .text()
+            .is_some_and(|text| text.contains("kernel void"))
+    );
+}
+
+#[test]
+fn bounded_color_shift_needs_no_wide_carrier_on_metal() {
+    let (program, types, interner, metadata) = lower_device_case(include_str!(
+        "../../../../corpus/behavior/kernel-launch/bounded-shift-color/main.fab"
+    ));
+    let validated = radix_mir::ValidatedMir::new(program, radix_mir::MirValidationContext::new(&types)).unwrap();
+    let (device, _, emissions) = radix_kir_lower::device_program::build_device_program_with_emissions(
+        &validated,
+        &interner,
+        &radix_mir::device::MirCompanionMap::default(),
+        None,
+        radix_kir_lower::device_program::DeviceProgramLifetime::SingleRun,
+        &metadata,
+        &radix_kir_lower::device_program::DeviceProgramBuildOptions::default(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(device.kernels.len(), 1);
+    let emission = &emissions[0];
+    let context = radix_mir::MirValidationContext::new(&types);
+    let lane = radix_kir_lower::lane::LaneKernel {
+        name: "color",
+        function: &emission.function,
+        signature: &emission.signature,
+        context: &context,
+        domain: 0,
+        rank: 1,
+        nested_workgroup: None,
+        functions: &[],
+        recoverable: &[],
+        checked_slots: &[],
+    };
+    let target = radix_kir::Target::metal();
+    let kir = radix_kir_lower::lane::lower_lane_kernel(
+        &lane,
+        &target,
+        radix_mir::device::KernelTier::Default,
+        radix_kir::Determinism::Bounded,
+    )
+    .unwrap();
+    let report = radix_kir::capability::report(&kir, &target);
+    assert!(report.is_supported(), "{report:?}");
+    use radix_kir::printer::Printer;
+    let printed = radix_kir_msl::kir::MetalPrinter
+        .print(&kir, &target)
+        .expect("Metal MSL emission succeeds");
+    assert!(
+        printed
+            .artifact
+            .text()
+            .is_some_and(|text| text.contains(">>")),
+        "the shifted color computation must be emitted"
+    );
 }
 
 #[test]
