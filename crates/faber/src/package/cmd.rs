@@ -300,6 +300,126 @@ pub fn cmd_build(
     deterministic: bool,
     no_package: bool,
 ) {
+    let setup = resolve_build_setup(&command, no_package);
+    let (config, locale_pack) = resolve_build_config(&command, &setup, safe, deterministic);
+    let context = BuildContext {
+        command: &command,
+        config: &config,
+        locale_pack: locale_pack.as_ref(),
+        input_path: &setup.input_path,
+        target: setup.target,
+        is_package: setup.is_package,
+        postprocess: BuildPostprocess { format, linter },
+    };
+
+    if let Some(route) = package_build_route(context.is_package, context.target) {
+        match route {
+            PackageBuildRoute::Scena => build_scena_artifact(&context),
+            PackageBuildRoute::Fhir => build_fhir_package(&context),
+            PackageBuildRoute::Wasm => build_wasm_package(&context),
+            PackageBuildRoute::Metal => build_metal_text_package(&context),
+            PackageBuildRoute::TypeScript => build_typescript_package(&context),
+            PackageBuildRoute::Go => build_go_package(&context),
+            PackageBuildRoute::C => build_c_package(&context),
+            PackageBuildRoute::Python => build_python_package(&context),
+        }
+        return;
+    }
+
+    let stdin_source = if !context.is_package && command.input == "-" {
+        let mut source = String::new();
+        if let Err(err) = std::io::Read::read_to_string(&mut std::io::stdin(), &mut source) {
+            eprintln!("error: failed to read stdin: {err}");
+            crate::exit_status::exit_no_input();
+        }
+        Some(source)
+    } else {
+        None
+    };
+    let source_admitted = !context.is_package
+        && (stdin_source.is_some() || std::fs::read_to_string(context.input_path).is_ok());
+    if source_admitted {
+        // The standalone compiler resolves imports through the shared module resolver. Wait until
+        // the target and input are admitted (including a successful stdin/file read) before the
+        // embedded runtime's full table can be materialized.
+        crate::library::configure_embedded_library_home_if_unset();
+    }
+    let result = if context.is_package {
+        package_compile_result(&config, context.input_path, context.target, &[])
+    } else {
+        let compiler = radix::module::Compiler::new(config.clone());
+        match stdin_source.as_deref() {
+            Some(source) => compiler.compile_str("<stdin>", source),
+            None if setup.no_package => {
+                let scratch = tempfile::Builder::new()
+                    .prefix("faber-build-single-")
+                    .tempdir()
+                    .unwrap_or_else(|error| {
+                        eprintln!("error: could not create build scratch directory: {error}");
+                        crate::exit_status::exit_cant_create();
+                    });
+                let staged =
+                    match super::stage_no_package_source(context.input_path, scratch.path()) {
+                        Ok(staged) => staged,
+                        Err(diag) => {
+                            drop(scratch);
+                            fail_with_diagnostic(&diag);
+                        }
+                    };
+                let mut compiled = compiler.compile(&staged);
+                super::remap_staged_diagnostic_paths(
+                    &mut compiled.diagnostics,
+                    &staged,
+                    context.input_path,
+                );
+                drop(scratch);
+                compiled
+            }
+            None => compiler.compile(context.input_path),
+        }
+    };
+
+    crate::postprocess::print_diagnostics(
+        &result.diagnostics,
+        command.diagnostic_mode,
+        context.locale_pack,
+    );
+
+    let Some(output) = result.output else {
+        fail_compilation(&result.diagnostics);
+    };
+
+    match output_build_route(context.is_package, context.target) {
+        OutputBuildRoute::Clif => build_clif_output(&context, output),
+        OutputBuildRoute::PackageRust => {
+            build_package_rust_output(&context, output, setup.host_worker_count);
+        }
+        OutputBuildRoute::SingleFileRust => {
+            if let Some(code) =
+                build_single_file_rust_output(&context, output, stdin_source.as_deref())
+            {
+                write_emitted_code(&context, &code);
+            }
+        }
+        OutputBuildRoute::EmittedFile => write_emitted_output(&context, output),
+    }
+}
+
+/// Build inputs resolved before semantic analysis.
+struct BuildSetup {
+    no_package: bool,
+    target: Target,
+    is_package: bool,
+    input_path: PathBuf,
+    host_worker_count: Option<radix::module::driver::HostWorkerCount>,
+}
+
+/// Resolve the build's input shape, target, feature availability, and worker policy.
+///
+/// Invalid command shapes terminate with the usage class, an unavailable target with the
+/// unavailable class, and an invalid interpreter recipe with its diagnostic. The returned
+/// layout is not proof that the selected backend can build the input.
+fn resolve_build_setup(command: &radix::services::BuildCommand, no_package: bool) -> BuildSetup {
     if let Some(message) = locale_without_package_error(
         command.locale.as_deref(),
         std::slice::from_ref(&command.input),
@@ -333,7 +453,7 @@ pub fn cmd_build(
     let target = if no_package {
         command.target
     } else {
-        resolve_build_target(&command, &raw_input_path)
+        resolve_build_target(command, &raw_input_path)
     };
     if !super::target_gate::target_compiled_in(target) {
         super::target_gate::exit_target_not_in_this_build(target);
@@ -384,10 +504,35 @@ pub fn cmd_build(
     } else {
         raw_input_path
     };
-    let diagnostic_policy = if no_package {
-        command.diagnostic_policy
+    BuildSetup {
+        no_package,
+        target,
+        is_package,
+        input_path,
+        host_worker_count,
+    }
+}
+
+/// Resolve the compiler configuration shared by every build route.
+///
+/// Policy, kernel, deterministic, device, and host-worker selections are merged here so route
+/// helpers only consume the finished config. A malformed policy or locale selection terminates
+/// through its structured diagnostic.
+fn resolve_build_config(
+    command: &radix::services::BuildCommand,
+    setup: &BuildSetup,
+    safe: bool,
+    deterministic: bool,
+) -> (
+    radix::module::Config,
+    Option<radix::module::locale::LocalePack>,
+) {
+    let target = setup.target;
+    let input_path = &setup.input_path;
+    let diagnostic_policy = if setup.no_package {
+        command.diagnostic_policy.clone()
     } else {
-        match super::resolve_diagnostic_policy(&command.diagnostic_policy, &input_path) {
+        match super::resolve_diagnostic_policy(&command.diagnostic_policy, input_path) {
             Ok(policy) => policy,
             Err(diag) => {
                 let diag = super::attach_path_diagnostic_context(diag);
@@ -395,20 +540,20 @@ pub fn cmd_build(
             }
         }
     };
-    let safe = if no_package {
+    let safe = if setup.no_package {
         safe
     } else {
-        super::resolve_safe_kernels(safe, &input_path)
+        super::resolve_safe_kernels(safe, input_path)
     };
-    let deterministic = if no_package {
+    let deterministic = if setup.no_package {
         deterministic
     } else {
-        super::resolve_deterministic_kernels(deterministic, &input_path)
+        super::resolve_deterministic_kernels(deterministic, input_path)
     };
-    let (config, locale_pack) = if is_package {
+    let (config, locale_pack) = if setup.is_package {
         match config_with_locale(
             target,
-            &input_path,
+            input_path,
             command.locale.as_deref(),
             command.diagnostics_locale.as_deref(),
         ) {
@@ -422,7 +567,7 @@ pub fn cmd_build(
             }
         }
     } else if command.locale.is_some() || command.diagnostics_locale.is_some() {
-        let resolved = if no_package {
+        let resolved = if setup.no_package {
             super::locale::no_package_config_with_locale(
                 target,
                 command.locale.as_deref(),
@@ -431,7 +576,7 @@ pub fn cmd_build(
         } else {
             super::locale::single_file_build_config_with_locale(
                 target,
-                &input_path,
+                input_path,
                 command.locale.as_deref(),
                 command.diagnostics_locale.as_deref(),
             )
@@ -465,133 +610,210 @@ pub fn cmd_build(
     } else {
         config
     };
-    let config = match host_worker_count {
+    let config = match setup.host_worker_count {
         Some(count) => config.with_host_worker_count(count),
         None => config,
     };
+    (config, locale_pack)
+}
 
-    if is_package && target == Target::MirScena {
-        #[cfg(not(feature = "run"))]
-        exit_runner_feature_unavailable();
-        #[cfg(feature = "run")]
-        {
-            let artifact = match radix::program::mir::build_package_mir_artifact(
-                &config,
-                &input_path,
-                &[],
-                &super::mir::faber_mir_seams(),
-            ) {
-                Ok(artifact) => artifact,
-                Err(diagnostics) => report_diagnostics_and_exit_mode(
-                    &diagnostics,
-                    locale_pack.as_ref(),
-                    "scena artifact build failed",
-                    command.diagnostic_mode,
-                ),
-            };
-            println!("{}", artifact.manifest_path.display());
-            return;
-        }
+/// Resolved inputs shared by the build route helpers.
+struct BuildContext<'a> {
+    command: &'a radix::services::BuildCommand,
+    config: &'a radix::module::Config,
+    locale_pack: Option<&'a radix::module::locale::LocalePack>,
+    input_path: &'a Path,
+    target: Target,
+    is_package: bool,
+    postprocess: BuildPostprocess,
+}
+
+/// Postprocessing requests carried by a build route.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct BuildPostprocess {
+    format: bool,
+    linter: bool,
+}
+
+/// Package artifact routes selected before semantic compilation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PackageBuildRoute {
+    Scena,
+    Fhir,
+    Wasm,
+    Metal,
+    TypeScript,
+    Go,
+    C,
+    Python,
+}
+
+/// Select the package artifact route for a target, or `None` for an ordinary output route.
+///
+/// Only the targets listed here have a package artifact builder; every other target takes the
+/// ordinary output route. It selects a route, not feature availability or program acceptance; the
+/// product feature gate and each builder remain separate checks.
+fn package_build_route(is_package: bool, target: Target) -> Option<PackageBuildRoute> {
+    if !is_package {
+        return None;
     }
+    if target == Target::MirScena {
+        Some(PackageBuildRoute::Scena)
+    } else if target == Target::HirFhir {
+        Some(PackageBuildRoute::Fhir)
+    } else if target == Target::MirWasm {
+        Some(PackageBuildRoute::Wasm)
+    } else if target == Target::MirMetal {
+        Some(PackageBuildRoute::Metal)
+    } else if target == Target::HirTypeScript {
+        Some(PackageBuildRoute::TypeScript)
+    } else if target == Target::HirGo {
+        Some(PackageBuildRoute::Go)
+    } else if target == Target::HirC {
+        Some(PackageBuildRoute::C)
+    } else if target == Target::HirPython {
+        Some(PackageBuildRoute::Python)
+    } else {
+        None
+    }
+}
 
-    if is_package && target == Target::HirFhir {
-        #[cfg(not(feature = "hir-fhir"))]
-        exit_target_feature_unavailable(Target::HirFhir);
-        #[cfg(feature = "hir-fhir")]
+/// Output routes selected after semantic compilation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OutputBuildRoute {
+    Clif,
+    PackageRust,
+    SingleFileRust,
+    EmittedFile,
+}
+
+/// Select the artifact route for a compiled output.
+///
+/// Only `clif` and Rust have dedicated output builders; every other target writes one emitted
+/// file. The route does not prove that the output variant matches the target.
+fn output_build_route(is_package: bool, target: Target) -> OutputBuildRoute {
+    if target == Target::MirClif {
+        OutputBuildRoute::Clif
+    } else if target == Target::HirRust {
+        if is_package {
+            OutputBuildRoute::PackageRust
+        } else {
+            OutputBuildRoute::SingleFileRust
+        }
+    } else {
+        OutputBuildRoute::EmittedFile
+    }
+}
+
+fn build_scena_artifact(_context: &BuildContext) {
+    #[cfg(feature = "run")]
+    {
+        let artifact = match radix::program::mir::build_package_mir_artifact(
+            _context.config,
+            _context.input_path,
+            &[],
+            &super::mir::faber_mir_seams(),
+        ) {
+            Ok(artifact) => artifact,
+            Err(diagnostics) => report_diagnostics_and_exit_mode(
+                &diagnostics,
+                _context.locale_pack,
+                "scena artifact build failed",
+                _context.command.diagnostic_mode,
+            ),
+        };
+        println!("{}", artifact.manifest_path.display());
+    }
+}
+
+fn build_fhir_package(context: &BuildContext) {
+    #[cfg(not(feature = "hir-fhir"))]
+    exit_target_feature_unavailable(context.target);
+    #[cfg(feature = "hir-fhir")]
+    {
         let artifact = match radix::program::fhir::build_package_fhir(
-            &config,
-            &input_path,
+            context.config,
+            context.input_path,
             &super::faber_analysis_seams(),
         ) {
             Ok(artifact) => artifact,
             Err(diagnostics) => report_diagnostics_and_exit_mode(
                 &diagnostics,
-                locale_pack.as_ref(),
+                context.locale_pack,
                 "fhir package build failed",
-                command.diagnostic_mode,
+                context.command.diagnostic_mode,
             ),
         };
-        #[cfg(feature = "hir-fhir")]
         println!("{}", artifact.package_path.display());
-        #[cfg(feature = "hir-fhir")]
-        return;
     }
+}
 
-    // Package Wasm builds emit one linked, instantiable `.wasm` binary for the
-    // whole package and print its path. The merged package-MIR consumer links
-    // sibling and Norma library bodies, so cross-module calls and exports
-    // resolve inside the artifact; only `faber_rt_v1` host rows stay imports.
-    // The target spelling stays `wasm-text`; binary encoding is in-tree.
-    if is_package && target == Target::MirWasm {
-        #[cfg(not(feature = "mir-wasm"))]
-        exit_target_feature_unavailable(Target::MirWasm);
-        #[cfg(feature = "mir-wasm")]
-        {
-            let output_dir = match discover_build_layout(&input_path, &command.out_dir) {
-                Ok(layout) => layout.cargo_target_dir.join("faber").join("wasm"),
-                Err(d) => fail_with_diagnostic(&d),
-            };
-            let options = radix::program::wasm::PackageWasmOptions::new(output_dir);
-            let build = match radix::program::wasm::build_package_wasm_binary(
-                &config,
-                &input_path,
-                &options,
-                &super::mir::faber_mir_seams(),
-            ) {
-                Ok(build) => build,
-                Err(diagnostics) => report_diagnostics_and_exit_mode(
-                    &diagnostics,
-                    locale_pack.as_ref(),
-                    "wasm package build failed",
-                    command.diagnostic_mode,
-                ),
-            };
-            crate::postprocess::print_diagnostics(
-                &build.diagnostics,
-                command.diagnostic_mode,
-                locale_pack.as_ref(),
-            );
-            println!("{}", build.binary_path.display());
-            return;
-        }
+// Package Wasm builds emit one linked, instantiable `.wasm` binary for the
+// whole package and print its path. The merged package-MIR consumer links
+// sibling and Norma library bodies, so cross-module calls and exports
+// resolve inside the artifact; only `faber_rt_v1` host rows stay imports.
+// The target spelling stays `wasm-text`; binary encoding is in-tree.
+fn build_wasm_package(context: &BuildContext) {
+    #[cfg(not(feature = "mir-wasm"))]
+    exit_target_feature_unavailable(context.target);
+    #[cfg(feature = "mir-wasm")]
+    {
+        let output_dir = match discover_build_layout(context.input_path, &context.command.out_dir) {
+            Ok(layout) => layout.cargo_target_dir.join("faber").join("wasm"),
+            Err(d) => fail_with_diagnostic(&d),
+        };
+        let options = radix::program::wasm::PackageWasmOptions::new(output_dir);
+        let build = match radix::program::wasm::build_package_wasm_binary(
+            context.config,
+            context.input_path,
+            &options,
+            &super::mir::faber_mir_seams(),
+        ) {
+            Ok(build) => build,
+            Err(diagnostics) => report_diagnostics_and_exit_mode(
+                &diagnostics,
+                context.locale_pack,
+                "wasm package build failed",
+                context.command.diagnostic_mode,
+            ),
+        };
+        crate::postprocess::print_diagnostics(
+            &build.diagnostics,
+            context.command.diagnostic_mode,
+            context.locale_pack,
+        );
+        println!("{}", build.binary_path.display());
     }
+}
 
-    // `.fab` metal-text builds use the package lane. The interpreted
-    // merged consumer instantiates library imports so concrete imported device
-    // kernels join the device program KIR lowers; the single-file lane has no
-    // registrations and fails the empty-kernels gate.
-    if is_package && target == Target::MirMetal {
-        #[cfg(not(feature = "mir-metal"))]
-        exit_target_feature_unavailable(Target::MirMetal);
-        #[cfg(feature = "mir-metal")]
-        {
-            let code = match compile_package_metal_text(&config, &input_path) {
-                Ok(code) => code,
-                Err(diagnostics) => report_diagnostics_and_exit_mode(
-                    &diagnostics,
-                    locale_pack.as_ref(),
-                    "metal-text package build failed",
-                    command.diagnostic_mode,
-                ),
-            };
-            let output_path = radix::services::build_output_path(
-                &command.out_dir,
-                &input_path,
-                target,
-                is_package,
-            );
-            let code = crate::postprocess::postprocess_code(code, target, format, linter);
-            write_output_file(&output_path, code.as_bytes());
-            println!("{}", output_path.display());
-            return;
-        }
+// `.fab` metal-text builds use the package lane. The interpreted
+// merged consumer instantiates library imports so concrete imported device
+// kernels join the device program KIR lowers; the single-file lane has no
+// registrations and fails the empty-kernels gate.
+fn build_metal_text_package(context: &BuildContext) {
+    #[cfg(not(feature = "mir-metal"))]
+    exit_target_feature_unavailable(Target::MirMetal);
+    #[cfg(feature = "mir-metal")]
+    {
+        let code = match compile_package_metal_text(context.config, context.input_path) {
+            Ok(code) => code,
+            Err(diagnostics) => report_diagnostics_and_exit_mode(
+                &diagnostics,
+                context.locale_pack,
+                "metal-text package build failed",
+                context.command.diagnostic_mode,
+            ),
+        };
+        write_emitted_code(context, &code);
     }
+}
 
-    // Browser products use the TypeScript target and a separate product build
-    // path.
+// Browser products use the TypeScript target and a separate product build
+// path.
+fn build_typescript_package(_context: &BuildContext) {
     #[cfg(feature = "hir-ts")]
-    if is_package && target == Target::HirTypeScript {
-        let layout = match discover_build_layout(&input_path, &command.out_dir) {
+    {
+        let layout = match discover_build_layout(_context.input_path, &_context.command.out_dir) {
             Ok(l) => l,
             Err(d) => fail_with_diagnostic(&d),
         };
@@ -600,11 +822,11 @@ pub fn cmd_build(
                 .unwrap_or_else(|diag| fail_with_diagnostic(&diag));
             if let Some(product) = manifest.product.as_ref() {
                 match super::build_browser_product_with_postprocess(
-                    &config,
-                    &input_path,
+                    _context.config,
+                    _context.input_path,
                     product,
-                    format,
-                    linter,
+                    _context.postprocess.format,
+                    _context.postprocess.linter,
                 ) {
                     Ok(build) => {
                         println!("{}", build.esm_entry.display());
@@ -617,185 +839,119 @@ pub fn cmd_build(
         // Otherwise the package is a Node program: write a self-contained
         // project under target/faber/ts, compile it with the backend recipe
         // and print the launcher.
-        match super::ts_build::build_ts_program(&config, &input_path, &layout) {
+        match super::ts_build::build_ts_program(_context.config, _context.input_path, &layout) {
             Ok(program) => {
                 println!("{}", program.launcher.display());
-                return;
             }
             Err(diagnostics) => super::build_recipe::report_and_exit_mode(
                 &diagnostics,
-                locale_pack.as_ref(),
-                command.diagnostic_mode,
+                _context.locale_pack,
+                _context.command.diagnostic_mode,
             ),
         }
     }
+}
 
-    // Package Go builds write target/faber/go (module, vendored runtime) and
-    // run the backend recipe's build command. The multi-module file collection
-    // travels inside the compile result itself.
-    if is_package && target == Target::HirGo {
-        #[cfg(not(feature = "hir-go"))]
-        exit_target_feature_unavailable(Target::HirGo);
-        #[cfg(feature = "hir-go")]
-        {
-            let layout = match discover_build_layout(&input_path, &command.out_dir) {
-                Ok(l) => l,
-                Err(d) => fail_with_diagnostic(&d),
-            };
-            match super::go_build::go_program::build_go_program(
-                &config,
-                &input_path,
-                &layout,
-                format,
-                linter,
-                locale_pack.as_ref(),
-                command.diagnostic_mode,
-            ) {
-                Ok(program) => {
-                    println!("{}", program.binary.display());
-                    return;
-                }
-                Err(failure) => failure.exit(locale_pack.as_ref(), command.diagnostic_mode),
+// Package Go builds write target/faber/go (module, vendored runtime) and
+// run the backend recipe's build command. The multi-module file collection
+// travels inside the compile result itself.
+fn build_go_package(_context: &BuildContext) {
+    #[cfg(feature = "hir-go")]
+    {
+        let layout = match discover_build_layout(_context.input_path, &_context.command.out_dir) {
+            Ok(l) => l,
+            Err(d) => fail_with_diagnostic(&d),
+        };
+        match super::go_build::go_program::build_go_program(
+            _context.config,
+            _context.input_path,
+            &layout,
+            _context.postprocess.format,
+            _context.postprocess.linter,
+            _context.locale_pack,
+            _context.command.diagnostic_mode,
+        ) {
+            Ok(program) => {
+                println!("{}", program.binary.display());
             }
+            Err(failure) => failure.exit(_context.locale_pack, _context.command.diagnostic_mode),
         }
     }
+}
 
-    // C builds need the complete module set and embedded header-only runtime at the link
-    // step; the generic single-output path below cannot supply sibling translation units.
-    if is_package && target == Target::HirC {
-        #[cfg(not(feature = "hir-c"))]
-        super::target_gate::exit_target_not_in_this_build(target);
-        #[cfg(feature = "hir-c")]
-        {
-            let layout = match discover_build_layout(&input_path, &command.out_dir) {
-                Ok(l) => l,
-                Err(d) => fail_with_diagnostic(&d),
-            };
-            match super::c_build::build_c_program(
-                &config,
-                &input_path,
-                &layout,
-                command.release,
-                locale_pack.as_ref(),
-                command.diagnostic_mode,
-            ) {
-                Ok(program) => {
-                    println!("{}", program.binary.display());
-                    return;
-                }
-                Err(failure) => failure.exit(locale_pack.as_ref(), command.diagnostic_mode),
+// C builds need the complete module set and embedded header-only runtime at the link
+// step; the generic single-output path below cannot supply sibling translation units.
+fn build_c_package(context: &BuildContext) {
+    #[cfg(not(feature = "hir-c"))]
+    super::target_gate::exit_target_not_in_this_build(context.target);
+    #[cfg(feature = "hir-c")]
+    {
+        let layout = match discover_build_layout(context.input_path, &context.command.out_dir) {
+            Ok(l) => l,
+            Err(d) => fail_with_diagnostic(&d),
+        };
+        match super::c_build::build_c_program(
+            context.config,
+            context.input_path,
+            &layout,
+            context.command.release,
+            context.locale_pack,
+            context.command.diagnostic_mode,
+        ) {
+            Ok(program) => {
+                println!("{}", program.binary.display());
             }
+            Err(failure) => failure.exit(context.locale_pack, context.command.diagnostic_mode),
         }
     }
+}
 
-    // Package Python builds write target/faber/python: the entry main.py
-    // plus every sibling unit as its own importable module file (imports
-    // spelled by the per-unit emitter), and print the entry. An explicit
-    // --out-dir relocates the module set. No backend recipe runs: python3
-    // executes the entry directly.
-    if is_package && target == Target::HirPython {
-        #[cfg(not(feature = "hir-python"))]
-        exit_target_feature_unavailable(Target::HirPython);
-        #[cfg(feature = "hir-python")]
-        {
-            let layout = match discover_build_layout(&input_path, &command.out_dir) {
-                Ok(l) => l,
-                Err(d) => fail_with_diagnostic(&d),
-            };
-            match super::python_build::build_python_program(
-                &config,
-                &input_path,
-                &layout,
-                &command.out_dir,
-                format,
-                linter,
-                locale_pack.as_ref(),
-                command.diagnostic_mode,
-            ) {
-                Ok(entry) => {
-                    println!("{}", entry.display());
-                    return;
-                }
-                Err(diagnostics) => super::build_recipe::report_and_exit_mode(
-                    &diagnostics,
-                    locale_pack.as_ref(),
-                    command.diagnostic_mode,
-                ),
+// Package Python builds write target/faber/python: the entry main.py
+// plus every sibling unit as its own importable module file (imports
+// spelled by the per-unit emitter), and print the entry. An explicit
+// --out-dir relocates the module set. No backend recipe runs: python3
+// executes the entry directly.
+fn build_python_package(context: &BuildContext) {
+    #[cfg(not(feature = "hir-python"))]
+    exit_target_feature_unavailable(context.target);
+    #[cfg(feature = "hir-python")]
+    {
+        let layout = match discover_build_layout(context.input_path, &context.command.out_dir) {
+            Ok(l) => l,
+            Err(d) => fail_with_diagnostic(&d),
+        };
+        match super::python_build::build_python_program(
+            context.config,
+            context.input_path,
+            &layout,
+            &context.command.out_dir,
+            context.postprocess.format,
+            context.postprocess.linter,
+            context.locale_pack,
+            context.command.diagnostic_mode,
+        ) {
+            Ok(entry) => {
+                println!("{}", entry.display());
             }
+            Err(diagnostics) => super::build_recipe::report_and_exit_mode(
+                &diagnostics,
+                context.locale_pack,
+                context.command.diagnostic_mode,
+            ),
         }
     }
+}
 
-    let stdin_source = if !is_package && command.input == "-" {
-        let mut source = String::new();
-        if let Err(err) = std::io::Read::read_to_string(&mut std::io::stdin(), &mut source) {
-            eprintln!("error: failed to read stdin: {err}");
-            crate::exit_status::exit_no_input();
-        }
-        Some(source)
-    } else {
-        None
-    };
-    let source_admitted =
-        !is_package && (stdin_source.is_some() || std::fs::read_to_string(&input_path).is_ok());
-    if source_admitted {
-        // The standalone compiler resolves imports through the shared module resolver. Wait until
-        // the target and input are admitted (including a successful stdin/file read) before the
-        // embedded runtime's full table can be materialized.
-        crate::library::configure_embedded_library_home_if_unset();
-    }
-    let result = if is_package {
-        package_compile_result(&config, &input_path, target, &[])
-    } else {
-        let compiler = radix::module::Compiler::new(config.clone());
-        match stdin_source.as_deref() {
-            Some(source) => compiler.compile_str("<stdin>", source),
-            None if no_package => {
-                let scratch = tempfile::Builder::new()
-                    .prefix("faber-build-single-")
-                    .tempdir()
-                    .unwrap_or_else(|error| {
-                        eprintln!("error: could not create build scratch directory: {error}");
-                        crate::exit_status::exit_cant_create();
-                    });
-                let staged = match super::stage_no_package_source(&input_path, scratch.path()) {
-                    Ok(staged) => staged,
-                    Err(diag) => {
-                        drop(scratch);
-                        fail_with_diagnostic(&diag);
-                    }
-                };
-                let mut compiled = compiler.compile(&staged);
-                super::remap_staged_diagnostic_paths(
-                    &mut compiled.diagnostics,
-                    &staged,
-                    &input_path,
-                );
-                drop(scratch);
-                compiled
-            }
-            None => compiler.compile(&input_path),
-        }
-    };
-
-    crate::postprocess::print_diagnostics(
-        &result.diagnostics,
-        command.diagnostic_mode,
-        locale_pack.as_ref(),
-    );
-
-    let Some(output) = result.output else {
-        fail_compilation(&result.diagnostics);
-    };
-
-    // Native `clif` builds: the compiler emits an object, Faber links it
-    // against the runtime archive with the system C linker.
+// Native `clif` builds: the compiler emits an object, Faber links it
+// against the runtime archive with the system C linker.
+fn build_clif_output(_context: &BuildContext, _output: radix::module::Output) {
     #[cfg(feature = "mir-clif")]
-    if target == Target::MirClif {
-        let radix::module::Output::ClifObject(object) = output else {
+    {
+        let radix::module::Output::ClifObject(object) = _output else {
             fail("clif compilation produced no object");
         };
-        let _build_lock = if is_package {
-            let layout = match super::discover_build_layout(&input_path) {
+        let _build_lock = if _context.is_package {
+            let layout = match super::discover_build_layout(_context.input_path) {
                 Ok(layout) => layout,
                 Err(diagnostic) => fail_with_diagnostic(&diagnostic),
             };
@@ -809,28 +965,31 @@ pub fn cmd_build(
             None
         };
         let (link_dir, stem) = match clif_link_destination(
-            &input_path,
-            &command.out_dir,
-            command.out_dir_explicit,
-            is_package,
+            _context.input_path,
+            &_context.command.out_dir,
+            _context.command.out_dir_explicit,
+            _context.is_package,
         ) {
             Ok(destination) => destination,
             Err(diagnostic) => fail_with_diagnostic(&diagnostic),
         };
         match super::clif_build::link_executable(&object.bytes, &link_dir, &stem) {
-            Ok(path) => {
-                println!("{}", path.display());
-                return;
-            }
+            Ok(path) => println!("{}", path.display()),
             Err(diagnostic) => fail_with_diagnostic(&diagnostic),
         }
     }
+}
 
-    // Package Rust builds own a generated crate under target/faber/ and let
-    // Cargo place artifacts in sibling debug/release directories.
+// Package Rust builds own a generated crate under target/faber/ and let
+// Cargo place artifacts in sibling debug/release directories.
+fn build_package_rust_output(
+    _context: &BuildContext,
+    _output: radix::module::Output,
+    _host_worker_count: Option<radix::module::driver::HostWorkerCount>,
+) {
     #[cfg(feature = "hir-rust")]
-    if is_package && target == Target::HirRust {
-        let layout = match discover_build_layout(&input_path, &command.out_dir) {
+    {
+        let layout = match discover_build_layout(_context.input_path, &_context.command.out_dir) {
             Ok(l) => l,
             Err(d) => fail_with_diagnostic(&d),
         };
@@ -848,17 +1007,17 @@ pub fn cmd_build(
             None
         };
         let mut runtime_plan = match radix::program::emit::package_rust_runtime_plan(
-            &config,
-            &input_path,
+            _context.config,
+            _context.input_path,
             &super::faber_analysis_seams(),
             super::rust_runtime_plan_for_package,
         ) {
             Ok(plan) => plan,
             Err(diagnostics) => report_diagnostics_and_exit_mode(
                 &diagnostics,
-                locale_pack.as_ref(),
+                _context.locale_pack,
                 "runtime plan failed",
-                command.diagnostic_mode,
+                _context.command.diagnostic_mode,
             ),
         };
         if let Some(diagnostic) =
@@ -866,16 +1025,16 @@ pub fn cmd_build(
         {
             report_diagnostics_and_exit_mode(
                 &[diagnostic],
-                locale_pack.as_ref(),
+                _context.locale_pack,
                 "runtime plan failed",
-                command.diagnostic_mode,
+                _context.command.diagnostic_mode,
             );
         }
         // Emit native-binding library crates before the application crate links them.
         match super::library_link::emit_linked_library_crates(
             &layout.package_root,
             &layout,
-            host_worker_count,
+            _host_worker_count,
         ) {
             Ok(linked) => {
                 runtime_plan.library_path_deps = linked
@@ -885,26 +1044,26 @@ pub fn cmd_build(
             }
             Err(diagnostics) => report_diagnostics_and_exit_mode(
                 &diagnostics,
-                locale_pack.as_ref(),
+                _context.locale_pack,
                 "library dependency graph failed",
-                command.diagnostic_mode,
+                _context.command.diagnostic_mode,
             ),
         }
         let package_code = crate::postprocess::postprocess_code(
-            radix::services::output_code(output),
-            target,
-            format,
-            linter,
+            radix::services::output_code(_output),
+            _context.target,
+            _context.postprocess.format,
+            _context.postprocess.linter,
         );
         let binary_path = emit_crate_and_build(
             &layout,
             &package_code,
             meta.as_ref(),
             &runtime_plan,
-            command.release,
+            _context.command.release,
         );
-        let artifact_path = if command.out_dir_explicit {
-            match copy_package_rust_artifact(&binary_path, &command.out_dir) {
+        let artifact_path = if _context.command.out_dir_explicit {
+            match copy_package_rust_artifact(&binary_path, &_context.command.out_dir) {
                 Ok(path) => path,
                 Err(diagnostic) => fail_with_diagnostic(&diagnostic),
             }
@@ -912,20 +1071,25 @@ pub fn cmd_build(
             binary_path
         };
         println!("{}", artifact_path.display());
-        return;
     }
+}
 
-    let code = radix::services::output_code(output);
-
-    // Single-file Rust builds that need the `faber` runtime / tokio (from HIR facts,
-    // not emitted-text sniffing) emit a generated Cargo crate under
-    // `target/faber/`. Programs without those deps keep the bare `.rs` path.
+// Single-file Rust builds that need the `faber` runtime / tokio (from HIR facts,
+// not emitted-text sniffing) emit a generated Cargo crate under
+// `target/faber/`. Programs without those deps keep the bare `.rs` path.
+fn build_single_file_rust_output(
+    _context: &BuildContext,
+    _output: radix::module::Output,
+    _stdin_source: Option<&str>,
+) -> Option<String> {
     #[cfg(feature = "hir-rust")]
-    if target == Target::HirRust {
-        match single_file_rust_runtime_plan(&config, &input_path, stdin_source.as_deref()) {
+    {
+        let code = radix::services::output_code(_output);
+        match single_file_rust_runtime_plan(_context.config, _context.input_path, _stdin_source) {
             Ok(plan) if plan.requires_generated_crate() => {
                 let package_root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-                let stem = input_path
+                let stem = _context
+                    .input_path
                     .file_stem()
                     .and_then(|s| s.to_str())
                     .filter(|s| !s.is_empty())
@@ -938,31 +1102,58 @@ pub fn cmd_build(
                     Ok(lock) => lock,
                     Err(d) => fail_with_diagnostic(&d),
                 };
-                let generated_code =
-                    crate::postprocess::postprocess_code(code.clone(), target, format, linter);
-                let binary_path =
-                    emit_crate_and_build(&layout, &generated_code, None, &plan, command.release);
+                let generated_code = crate::postprocess::postprocess_code(
+                    code.clone(),
+                    _context.target,
+                    _context.postprocess.format,
+                    _context.postprocess.linter,
+                );
+                let binary_path = emit_crate_and_build(
+                    &layout,
+                    &generated_code,
+                    None,
+                    &plan,
+                    _context.command.release,
+                );
                 println!("{}", binary_path.display());
-                return;
+                None
             }
-            Ok(_) => {}
+            Ok(_) => Some(code),
             Err(diagnostics) => report_diagnostics_and_exit_mode(
                 &diagnostics,
-                locale_pack.as_ref(),
+                _context.locale_pack,
                 "runtime plan failed",
-                command.diagnostic_mode,
+                _context.command.diagnostic_mode,
             ),
         }
     }
+    #[cfg(not(feature = "hir-rust"))]
+    {
+        Some(radix::services::output_code(_output))
+    }
+}
 
-    // Routes without a dedicated project/image builder expose the emitted artifact as one
-    // file. Selecting an output directory alone does not select this route.
-    let output_path =
-        radix::services::build_output_path(&command.out_dir, &input_path, target, is_package);
+/// Write a compiled output as one emitted file on a target without a dedicated builder.
+fn write_emitted_output(context: &BuildContext, output: radix::module::Output) {
+    let code = radix::services::output_code(output);
+    write_emitted_code(context, &code);
+}
 
-    let code = crate::postprocess::postprocess_code(code, target, format, linter);
+/// Postprocess and write already-emitted code to the target's output path, then print it.
+fn write_emitted_code(context: &BuildContext, code: &str) {
+    let output_path = radix::services::build_output_path(
+        &context.command.out_dir,
+        context.input_path,
+        context.target,
+        context.is_package,
+    );
+    let code = crate::postprocess::postprocess_code(
+        code.to_owned(),
+        context.target,
+        context.postprocess.format,
+        context.postprocess.linter,
+    );
     write_output_file(&output_path, code.as_bytes());
-
     println!("{}", output_path.display());
 }
 
@@ -1491,114 +1682,22 @@ pub fn cmd_check_package_with_routing(
     let advice_target = device.map(advice_target);
 
     let input_path = super::absolutize_path(std::path::Path::new(&command.input[0]));
-
-    // Analysis must use the selected target too: MIR-backed packages can otherwise fail
-    // target qualification under an unrelated default. Read the manifest before applying
-    // the CLI override so an invalid package configuration never becomes invisible.
-    let (manifest_target, declared_manifest_target) = if no_package {
-        (None, None)
-    } else {
-        let manifest_target = match manifest_build_target_for_input(&input_path) {
-            Ok(target) => target,
-            Err(diag) => fail_with_diagnostic(&diag),
-        };
-        let declared_manifest_target = match super::manifest_declared_build_target(&input_path) {
-            Ok(declared) => declared,
-            Err(diag) => fail_with_diagnostic(&diag),
-        };
-        (manifest_target, declared_manifest_target)
-    };
-    let target_explicit = check_target.is_some() || declared_manifest_target.is_some();
-    // Only declarations or explicit flags request a backend probe; an implicit analysis
-    // default must not turn plain checking into compilation. Libraries are exempt from a
-    // declaration-only probe because image builders require an entry that libraries lack.
-    // An explicit target still asks for the full refusal surface, even for a library.
-    let refusal_target =
-        if lower && check_target == Some(radix::module::codegen::Target::MirStepper) {
-            // `check --lower --target interpreter` asks for the runner's MIR admission and validation, not
-            // an emitted artifact: the stepper is an execution target and has no codegen artifact.
-            None
-        } else if let Some(target) = check_target {
-            Some(target)
-        } else {
-            match declared_manifest_target {
-                Some(target) => {
-                    let library = match super::manifest_declares_library(&input_path) {
-                        Ok(library) => library,
-                        Err(diag) => fail_with_diagnostic(&diag),
-                    };
-                    if library { None } else { Some(target) }
-                }
-                None => None,
-            }
-        };
-    if let Some(target) = refusal_target
+    let routing = resolve_check_routing(&input_path, no_package, check_target, lower);
+    if let Some(target) = routing.refusal_target
         && !super::target_gate::target_compiled_in(target)
     {
         super::target_gate::exit_target_not_in_this_build(target);
     }
-    let check_target = check_target.or(manifest_target).unwrap_or(Target::HirRust);
+    let (config, locale_pack) = resolve_check_config(
+        command,
+        &input_path,
+        no_package,
+        &routing,
+        complexity_budget,
+        kernel_complexity_budget,
+        kernel,
+    );
 
-    let config_result = if no_package {
-        super::no_package_config_with_locale(
-            check_target,
-            command.locale.as_deref(),
-            command.diagnostics_locale.as_deref(),
-        )
-    } else {
-        config_with_locale(
-            check_target,
-            &input_path,
-            command.locale.as_deref(),
-            command.diagnostics_locale.as_deref(),
-        )
-    };
-    let (config, locale_pack) = match config_result {
-        Ok((config, pack)) => {
-            let diagnostic_policy = if no_package {
-                command.diagnostic_policy.clone()
-            } else {
-                match super::resolve_diagnostic_policy(&command.diagnostic_policy, &input_path) {
-                    Ok(policy) => policy,
-                    Err(diag) => {
-                        let diag = super::attach_path_diagnostic_context(diag);
-                        fail_with_diagnostic(&diag)
-                    }
-                }
-            };
-            let config = config
-                .with_target_explicit(target_explicit)
-                .with_diagnostic_policy(diagnostic_policy);
-            // Each CLI flag beats its manifest `[check]` key, which beats the baked
-            // default; the two budgets never borrow each other's layers.
-            let check = if no_package {
-                None
-            } else {
-                super::manifest::manifest_check_section(&input_path)
-            };
-            let budget = complexity_budget.or_else(|| check.as_ref()?.complexity_budget);
-            let kernel_budget =
-                kernel_complexity_budget.or_else(|| check.as_ref()?.kernel_complexity_budget);
-            let config = match budget {
-                Some(budget) => config.with_complexity_budget(budget),
-                None => config,
-            };
-            let config = match kernel_budget {
-                Some(budget) => config.with_kernel_complexity_budget(budget),
-                None => config,
-            };
-            let config = match command.edition {
-                Some(edition) => config.with_explicit_edition(edition),
-                None => config,
-            };
-            let manifest_input = (!no_package).then_some(input_path.as_path());
-            (kernel.apply(config, manifest_input), pack)
-        }
-        Err(diag) => {
-            let diag = super::attach_path_diagnostic_context(diag);
-            fail_with_diagnostic(&diag)
-        }
-    };
     let mut isolated_scratch = if no_package {
         Some(
             tempfile::Builder::new()
@@ -1635,62 +1734,9 @@ pub fn cmd_check_package_with_routing(
     diagnostics = crate::postprocess::drop_declared_locale002_notes(diagnostics);
     radix::module::apply_diagnostic_policy(&mut diagnostics, &config.diagnostic_policy);
 
-    let mut fatal_errors = 0usize;
-    let mut fatal_diagnostics = Vec::new();
-    let mut downgraded = 0usize;
-    if command.diagnostic_mode == DiagnosticMode::Diagnostics && !diagnostics.is_empty() {
-        match locale_pack.as_ref() {
-            Some(pack) => {
-                match radix::module::diagnostics::render_expanded_diagnostics_with_pack(
-                    &diagnostics,
-                    pack,
-                ) {
-                    Ok(rendered) => eprintln!("{rendered}"),
-                    Err(err) => {
-                        eprintln!("error: failed to render reader-pack diagnostics: {err}");
-                        crate::exit_status::exit_software();
-                    }
-                }
-            }
-            None => eprintln!(
-                "{}",
-                radix::module::diagnostics::render_expanded_diagnostics(&diagnostics)
-            ),
-        }
-        crate::postprocess::print_explain_footer(&diagnostics);
-    }
-
-    // Permissive mode changes the command's verdict and normal-mode display, not the
-    // original diagnostics. Expanded rendering above therefore retains error severities.
-    for diag in &diagnostics {
-        let downgraded_error =
-            command.permissive && diag.is_error() && is_permissive_check_diagnostic(diag);
-        if command.diagnostic_mode == DiagnosticMode::Normal {
-            let display = if downgraded_error {
-                diag.clone()
-                    .with_severity(radix::module::diagnostics::Severity::Warning)
-            } else {
-                diag.clone()
-            };
-            eprintln!("{}", radix::module::diagnostics::render_plain(&display));
-        }
-        if diag.is_error() {
-            if downgraded_error {
-                downgraded += 1;
-            } else {
-                fatal_errors += 1;
-                fatal_diagnostics.push(diag.clone());
-            }
-        }
-    }
-
-    if command.permissive && downgraded > 0 {
-        eprintln!(
-            "warning:{}: downgraded {} unresolved/import-driven semantic error(s) in permissive mode",
-            input_path.display(),
-            downgraded
-        );
-    }
+    let verdict =
+        render_check_diagnostics(&diagnostics, command, &input_path, locale_pack.as_ref());
+    let fatal_errors = verdict.fatal_errors;
 
     // Backend probes come after the fatal-error decision: a recovered or permissively
     // accepted analysis is not itself a MIR validation token or a target capability proof.
@@ -1739,18 +1785,261 @@ pub fn cmd_check_package_with_routing(
     drop(isolated_scratch);
 
     if fatal_errors == 0
-        && let (Some(target), Some(step)) = (refusal_target, refusal_step)
+        && let (Some(target), Some(step)) = (routing.refusal_target, refusal_step)
     {
         // The target-refusal step is command glue (it prints and exits), so
         // the command layer owns it and hands it in as a seam, in the style
         // of `EmissionSeams`.
-        step(target, &command, &input_path, locale_pack.as_ref(), kernel);
+        step(target, command, &input_path, locale_pack.as_ref(), kernel);
     }
 
     if fatal_errors == 0 {
         eprintln!("ok: {}", input_path.display());
     } else {
-        crate::exit_status::exit_for_compile_failure(&fatal_diagnostics);
+        crate::exit_status::exit_for_compile_failure(&verdict.fatal_diagnostics);
+    }
+}
+
+/// Resolved check routing: the analysis target and any eligible backend refusal probe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CheckRouting {
+    check_target: Target,
+    target_explicit: bool,
+    refusal_target: Option<Target>,
+}
+
+/// Read the manifest's build/check targets and choose the check routing.
+///
+/// Manifest failures terminate through their structured diagnostic. The library probe is read
+/// only when a declaration with no explicit target can choose it, so ordinary checking does not
+/// add a manifest read.
+fn resolve_check_routing(
+    input_path: &Path,
+    no_package: bool,
+    check_target: Option<Target>,
+    lower: bool,
+) -> CheckRouting {
+    let (manifest_target, declared_manifest_target) = if no_package {
+        (None, None)
+    } else {
+        let manifest_target = match manifest_build_target_for_input(input_path) {
+            Ok(target) => target,
+            Err(diag) => fail_with_diagnostic(&diag),
+        };
+        let declared_manifest_target = match super::manifest_declared_build_target(input_path) {
+            Ok(declared) => declared,
+            Err(diag) => fail_with_diagnostic(&diag),
+        };
+        (manifest_target, declared_manifest_target)
+    };
+    let declared_manifest_library = if check_target.is_none() && declared_manifest_target.is_some()
+    {
+        match super::manifest_declares_library(input_path) {
+            Ok(library) => library,
+            Err(diag) => fail_with_diagnostic(&diag),
+        }
+    } else {
+        false
+    };
+    route_check(
+        lower,
+        check_target,
+        manifest_target,
+        declared_manifest_target,
+        declared_manifest_library,
+    )
+}
+
+/// Pure target-routing decision for checking, exhaustively over the supplied declarations.
+///
+/// Only an explicit target or a manifest declaration requests a backend refusal probe; an
+/// implicit analysis default does not. A library declaration is exempt unless an explicit target
+/// asks for the full refusal surface, and a lowered stepper request uses the runner's MIR
+/// admission rather than an emitted artifact.
+fn route_check(
+    lower: bool,
+    requested_target: Option<Target>,
+    manifest_target: Option<Target>,
+    declared_manifest_target: Option<Target>,
+    declared_manifest_library: bool,
+) -> CheckRouting {
+    let target_explicit = requested_target.is_some() || declared_manifest_target.is_some();
+    let refusal_target = if lower && requested_target == Some(Target::MirStepper) {
+        None
+    } else if let Some(target) = requested_target {
+        Some(target)
+    } else {
+        match declared_manifest_target {
+            Some(target) if !declared_manifest_library => Some(target),
+            Some(_) => None,
+            None => None,
+        }
+    };
+    let check_target = requested_target
+        .or(manifest_target)
+        .unwrap_or(Target::HirRust);
+    CheckRouting {
+        check_target,
+        target_explicit,
+        refusal_target,
+    }
+}
+
+/// Resolve the check's compiler configuration, including budgets and kernel policy.
+///
+/// CLI budgets beat the manifest `[check]` keys, which beat the driver defaults. A malformed
+/// manifest or locale selection terminates through its structured diagnostic.
+fn resolve_check_config(
+    command: &radix::services::CheckCommand,
+    input_path: &Path,
+    no_package: bool,
+    routing: &CheckRouting,
+    complexity_budget: Option<u32>,
+    kernel_complexity_budget: Option<u32>,
+    kernel: KernelPolicy,
+) -> (
+    radix::module::Config,
+    Option<radix::module::locale::LocalePack>,
+) {
+    let config_result = if no_package {
+        super::no_package_config_with_locale(
+            routing.check_target,
+            command.locale.as_deref(),
+            command.diagnostics_locale.as_deref(),
+        )
+    } else {
+        config_with_locale(
+            routing.check_target,
+            input_path,
+            command.locale.as_deref(),
+            command.diagnostics_locale.as_deref(),
+        )
+    };
+    match config_result {
+        Ok((config, pack)) => {
+            let diagnostic_policy = if no_package {
+                command.diagnostic_policy.clone()
+            } else {
+                match super::resolve_diagnostic_policy(&command.diagnostic_policy, input_path) {
+                    Ok(policy) => policy,
+                    Err(diag) => {
+                        let diag = super::attach_path_diagnostic_context(diag);
+                        fail_with_diagnostic(&diag)
+                    }
+                }
+            };
+            let config = config
+                .with_target_explicit(routing.target_explicit)
+                .with_diagnostic_policy(diagnostic_policy);
+            // Each CLI flag beats its manifest `[check]` key, which beats the baked
+            // default; the two budgets never borrow each other's layers.
+            let check = if no_package {
+                None
+            } else {
+                super::manifest::manifest_check_section(input_path)
+            };
+            let budget = complexity_budget.or_else(|| check.as_ref()?.complexity_budget);
+            let kernel_budget =
+                kernel_complexity_budget.or_else(|| check.as_ref()?.kernel_complexity_budget);
+            let config = match budget {
+                Some(budget) => config.with_complexity_budget(budget),
+                None => config,
+            };
+            let config = match kernel_budget {
+                Some(budget) => config.with_kernel_complexity_budget(budget),
+                None => config,
+            };
+            let config = match command.edition {
+                Some(edition) => config.with_explicit_edition(edition),
+                None => config,
+            };
+            let manifest_input = (!no_package).then_some(input_path);
+            (kernel.apply(config, manifest_input), pack)
+        }
+        Err(diag) => {
+            let diag = super::attach_path_diagnostic_context(diag);
+            fail_with_diagnostic(&diag)
+        }
+    }
+}
+
+/// Fatal-error classification after diagnostic presentation and permissive downgrading.
+struct CheckVerdict {
+    fatal_errors: usize,
+    fatal_diagnostics: Vec<radix::module::diagnostics::Diagnostic>,
+}
+
+/// Present check diagnostics and classify which errors keep the command fatal.
+///
+/// Expanded mode renders every diagnostic before permissive downgrading, so displayed
+/// severities stay original. Normal mode renders downgraded errors as warnings. The verdict
+/// counts only errors that remain fatal; the permissive warning is printed here.
+fn render_check_diagnostics(
+    diagnostics: &[radix::module::diagnostics::Diagnostic],
+    command: &radix::services::CheckCommand,
+    input_path: &Path,
+    locale_pack: Option<&radix::module::locale::LocalePack>,
+) -> CheckVerdict {
+    if command.diagnostic_mode == DiagnosticMode::Diagnostics && !diagnostics.is_empty() {
+        match locale_pack {
+            Some(pack) => {
+                match radix::module::diagnostics::render_expanded_diagnostics_with_pack(
+                    diagnostics,
+                    pack,
+                ) {
+                    Ok(rendered) => eprintln!("{rendered}"),
+                    Err(err) => {
+                        eprintln!("error: failed to render reader-pack diagnostics: {err}");
+                        crate::exit_status::exit_software();
+                    }
+                }
+            }
+            None => eprintln!(
+                "{}",
+                radix::module::diagnostics::render_expanded_diagnostics(diagnostics)
+            ),
+        }
+        crate::postprocess::print_explain_footer(diagnostics);
+    }
+
+    let mut fatal_errors = 0usize;
+    let mut fatal_diagnostics = Vec::new();
+    let mut downgraded = 0usize;
+    // Permissive mode changes the command's verdict and normal-mode display, not the
+    // original diagnostics. Expanded rendering above therefore retains error severities.
+    for diag in diagnostics {
+        let downgraded_error =
+            command.permissive && diag.is_error() && is_permissive_check_diagnostic(diag);
+        if command.diagnostic_mode == DiagnosticMode::Normal {
+            let display = if downgraded_error {
+                diag.clone()
+                    .with_severity(radix::module::diagnostics::Severity::Warning)
+            } else {
+                diag.clone()
+            };
+            eprintln!("{}", radix::module::diagnostics::render_plain(&display));
+        }
+        if diag.is_error() {
+            if downgraded_error {
+                downgraded += 1;
+            } else {
+                fatal_errors += 1;
+                fatal_diagnostics.push(diag.clone());
+            }
+        }
+    }
+
+    if command.permissive && downgraded > 0 {
+        eprintln!(
+            "warning:{}: downgraded {} unresolved/import-driven semantic error(s) in permissive mode",
+            input_path.display(),
+            downgraded
+        );
+    }
+
+    CheckVerdict {
+        fatal_errors,
+        fatal_diagnostics,
     }
 }
 

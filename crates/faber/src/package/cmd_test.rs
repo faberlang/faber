@@ -679,3 +679,355 @@ fn clif_package_build_from_parent_directory_writes_inside_the_package() {
         false,
     );
 }
+
+#[test]
+fn package_build_route_selects_each_package_backend_and_defers_every_other_target() {
+    use super::PackageBuildRoute;
+    use super::package_build_route;
+
+    let table = [
+        (Target::MirScena, Some(PackageBuildRoute::Scena)),
+        (Target::HirFhir, Some(PackageBuildRoute::Fhir)),
+        (Target::MirWasm, Some(PackageBuildRoute::Wasm)),
+        (Target::MirMetal, Some(PackageBuildRoute::Metal)),
+        (Target::HirTypeScript, Some(PackageBuildRoute::TypeScript)),
+        (Target::HirGo, Some(PackageBuildRoute::Go)),
+        (Target::HirC, Some(PackageBuildRoute::C)),
+        (Target::HirPython, Some(PackageBuildRoute::Python)),
+        (Target::MirStepper, None),
+        (Target::HirRust, None),
+        (Target::HirSwift, None),
+        (Target::HirHaskell, None),
+        (Target::HirPascal, None),
+        (Target::HirCobol, None),
+        (Target::HirFortran, None),
+        (Target::HirOdin, None),
+        (Target::HirFaber, None),
+        (Target::MirClif, None),
+        (Target::MirAmd, None),
+        (Target::MirWgsl, None),
+        (Target::MirSexp, None),
+        (Target::MirBasic, None),
+        (Target::MirEvm, None),
+    ];
+    assert_eq!(table.len(), 23, "every target identity has a route row");
+    for (target, expected) in table {
+        assert_eq!(
+            package_build_route(true, target),
+            expected,
+            "package route for {target}"
+        );
+        assert_eq!(
+            package_build_route(false, target),
+            None,
+            "single-file inputs must not take a package route: {target}"
+        );
+    }
+}
+
+#[test]
+fn output_build_route_selects_dedicated_outputs_and_emits_every_other_target() {
+    use super::OutputBuildRoute;
+    use super::output_build_route;
+
+    let table = [
+        (
+            Target::MirClif,
+            OutputBuildRoute::Clif,
+            OutputBuildRoute::Clif,
+        ),
+        (
+            Target::HirRust,
+            OutputBuildRoute::PackageRust,
+            OutputBuildRoute::SingleFileRust,
+        ),
+        (
+            Target::MirScena,
+            OutputBuildRoute::EmittedFile,
+            OutputBuildRoute::EmittedFile,
+        ),
+        (
+            Target::MirStepper,
+            OutputBuildRoute::EmittedFile,
+            OutputBuildRoute::EmittedFile,
+        ),
+        (
+            Target::HirTypeScript,
+            OutputBuildRoute::EmittedFile,
+            OutputBuildRoute::EmittedFile,
+        ),
+        (
+            Target::HirGo,
+            OutputBuildRoute::EmittedFile,
+            OutputBuildRoute::EmittedFile,
+        ),
+        (
+            Target::HirSwift,
+            OutputBuildRoute::EmittedFile,
+            OutputBuildRoute::EmittedFile,
+        ),
+        (
+            Target::HirPython,
+            OutputBuildRoute::EmittedFile,
+            OutputBuildRoute::EmittedFile,
+        ),
+        (
+            Target::HirHaskell,
+            OutputBuildRoute::EmittedFile,
+            OutputBuildRoute::EmittedFile,
+        ),
+        (
+            Target::HirPascal,
+            OutputBuildRoute::EmittedFile,
+            OutputBuildRoute::EmittedFile,
+        ),
+        (
+            Target::HirCobol,
+            OutputBuildRoute::EmittedFile,
+            OutputBuildRoute::EmittedFile,
+        ),
+        (
+            Target::HirFortran,
+            OutputBuildRoute::EmittedFile,
+            OutputBuildRoute::EmittedFile,
+        ),
+        (
+            Target::HirOdin,
+            OutputBuildRoute::EmittedFile,
+            OutputBuildRoute::EmittedFile,
+        ),
+        (
+            Target::HirC,
+            OutputBuildRoute::EmittedFile,
+            OutputBuildRoute::EmittedFile,
+        ),
+        (
+            Target::HirFaber,
+            OutputBuildRoute::EmittedFile,
+            OutputBuildRoute::EmittedFile,
+        ),
+        (
+            Target::HirFhir,
+            OutputBuildRoute::EmittedFile,
+            OutputBuildRoute::EmittedFile,
+        ),
+        (
+            Target::MirWasm,
+            OutputBuildRoute::EmittedFile,
+            OutputBuildRoute::EmittedFile,
+        ),
+        (
+            Target::MirAmd,
+            OutputBuildRoute::EmittedFile,
+            OutputBuildRoute::EmittedFile,
+        ),
+        (
+            Target::MirMetal,
+            OutputBuildRoute::EmittedFile,
+            OutputBuildRoute::EmittedFile,
+        ),
+        (
+            Target::MirWgsl,
+            OutputBuildRoute::EmittedFile,
+            OutputBuildRoute::EmittedFile,
+        ),
+        (
+            Target::MirSexp,
+            OutputBuildRoute::EmittedFile,
+            OutputBuildRoute::EmittedFile,
+        ),
+        (
+            Target::MirBasic,
+            OutputBuildRoute::EmittedFile,
+            OutputBuildRoute::EmittedFile,
+        ),
+        (
+            Target::MirEvm,
+            OutputBuildRoute::EmittedFile,
+            OutputBuildRoute::EmittedFile,
+        ),
+    ];
+    assert_eq!(table.len(), 23, "every target identity has a route row");
+    for (target, package, single_file) in table {
+        assert_eq!(
+            output_build_route(true, target),
+            package,
+            "package output route for {target}"
+        );
+        assert_eq!(
+            output_build_route(false, target),
+            single_file,
+            "single-file output route for {target}"
+        );
+    }
+}
+
+#[test]
+fn check_route_table_covers_precedence_library_exemption_and_stepper_lowering() {
+    use super::CheckRouting;
+    use super::route_check;
+
+    let cases = [
+        (
+            false,
+            None,
+            None,
+            None,
+            false,
+            CheckRouting {
+                check_target: Target::HirRust,
+                target_explicit: false,
+                refusal_target: None,
+            },
+        ),
+        (
+            false,
+            None,
+            Some(Target::HirFhir),
+            None,
+            false,
+            CheckRouting {
+                check_target: Target::HirFhir,
+                target_explicit: false,
+                refusal_target: None,
+            },
+        ),
+        (
+            false,
+            Some(Target::HirGo),
+            Some(Target::HirFhir),
+            Some(Target::HirC),
+            false,
+            CheckRouting {
+                check_target: Target::HirGo,
+                target_explicit: true,
+                refusal_target: Some(Target::HirGo),
+            },
+        ),
+        (
+            false,
+            Some(Target::MirStepper),
+            None,
+            None,
+            false,
+            CheckRouting {
+                check_target: Target::MirStepper,
+                target_explicit: true,
+                refusal_target: Some(Target::MirStepper),
+            },
+        ),
+        (
+            true,
+            Some(Target::MirStepper),
+            None,
+            None,
+            false,
+            CheckRouting {
+                check_target: Target::MirStepper,
+                target_explicit: true,
+                refusal_target: None,
+            },
+        ),
+        (
+            false,
+            None,
+            None,
+            Some(Target::HirGo),
+            false,
+            CheckRouting {
+                check_target: Target::HirRust,
+                target_explicit: true,
+                refusal_target: Some(Target::HirGo),
+            },
+        ),
+        (
+            false,
+            None,
+            None,
+            Some(Target::HirGo),
+            true,
+            CheckRouting {
+                check_target: Target::HirRust,
+                target_explicit: true,
+                refusal_target: None,
+            },
+        ),
+        (
+            false,
+            Some(Target::HirC),
+            None,
+            Some(Target::HirGo),
+            true,
+            CheckRouting {
+                check_target: Target::HirC,
+                target_explicit: true,
+                refusal_target: Some(Target::HirC),
+            },
+        ),
+        (
+            false,
+            None,
+            Some(Target::HirPython),
+            Some(Target::HirGo),
+            true,
+            CheckRouting {
+                check_target: Target::HirPython,
+                target_explicit: true,
+                refusal_target: None,
+            },
+        ),
+    ];
+    for (lower, requested, manifest, declared, library, expected) in cases {
+        assert_eq!(
+            route_check(lower, requested, manifest, declared, library),
+            expected,
+            "lower={lower} requested={requested:?} manifest={manifest:?} declared={declared:?} library={library}"
+        );
+    }
+}
+
+#[test]
+fn check_route_table_is_exhaustive_over_every_combination() {
+    use super::route_check;
+
+    let targets = [
+        None,
+        Some(Target::MirStepper),
+        Some(Target::HirRust),
+        Some(Target::HirGo),
+    ];
+    for lower in [false, true] {
+        for requested in targets {
+            for manifest in targets {
+                for declared in targets {
+                    for library in [false, true] {
+                        let routing = route_check(lower, requested, manifest, declared, library);
+                        assert_eq!(
+                            routing.check_target,
+                            requested.or(manifest).unwrap_or(Target::HirRust),
+                            "analysis target: lower={lower} requested={requested:?} manifest={manifest:?}"
+                        );
+                        assert_eq!(
+                            routing.target_explicit,
+                            requested.is_some() || declared.is_some(),
+                            "explicit bit: requested={requested:?} declared={declared:?}"
+                        );
+                        let expected_refusal = if lower && requested == Some(Target::MirStepper) {
+                            None
+                        } else if requested.is_some() {
+                            requested
+                        } else if declared.is_some() && !library {
+                            declared
+                        } else {
+                            None
+                        };
+                        assert_eq!(
+                            routing.refusal_target, expected_refusal,
+                            "refusal target: lower={lower} requested={requested:?} declared={declared:?} library={library}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
