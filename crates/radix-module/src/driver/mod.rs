@@ -1390,6 +1390,31 @@ fn clif_codegen_error(error: radix_mir_clif::ClifError) -> codegen::CodegenError
     }
 }
 
+// Per-thread so a no-route regression cannot affect concurrent compiler tests.
+#[cfg(feature = "mir-clif")]
+thread_local! {
+    static CLIF_TEST_NO_TENSOR_ROUTE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Test seam: run one compilation with the CLIF object route absent.
+///
+/// The object route otherwise always supplies the default device route, whose
+/// empty form still binds the runtime archive's host-tensor entries. A
+/// source-level no-route regression needs the route-less leaf through the real
+/// [`crate::Compiler`] path, so this thread-local selects it for the duration
+/// of one closure and resets it after; the normal host route is untouched and
+/// production code never calls this.
+#[cfg(feature = "mir-clif")]
+#[doc(hidden)]
+pub fn with_clif_no_tensor_route<R>(body: impl FnOnce() -> R) -> R {
+    CLIF_TEST_NO_TENSOR_ROUTE.with(|route| {
+        route.set(true);
+        let result = body();
+        route.set(false);
+        result
+    })
+}
+
 /// Lower one unit with the Cranelift backend (public `clif` target): a native
 /// object for the linker, or an in-memory image, per the configured engine.
 #[cfg(feature = "mir-clif")]
@@ -1410,7 +1435,13 @@ fn generate_clif_output(
         crate::ClifEngine::Object => {
             // The empty route binds the runtime archive's host-tensor entries
             // (dense tensor values, the tensor collection and arithmetic
-            // operations); kernel dispatch stays refused by name.
+            // operations); kernel dispatch stays refused by name. The
+            // [`with_clif_no_tensor_route`] seam selects the route-less leaf for
+            // no-route regressions; the flag defaults to false.
+            if CLIF_TEST_NO_TENSOR_ROUTE.with(std::cell::Cell::get) {
+                let object = radix_mir_clif::emit_object(&mir.validated, &mir.interner).map_err(clif_codegen_error)?;
+                return Ok(crate::Output::ClifObject(crate::ClifObjectOutput { bytes: object.bytes }));
+            }
             let route = radix_mir_clif::capability::DeviceRoute::default();
             let object = radix_mir_clif::emit_object_with_cli_help(&mir.validated, &mir.interner, &route, cli_help)
                 .map_err(clif_codegen_error)?;

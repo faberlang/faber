@@ -83,6 +83,52 @@ fn source_tensor_math_no_route_retains_the_operation() {
     }
 }
 
+/// The source-facing no-route refusal through the real `Compiler` path: the
+/// driver's test seam selects the absent CLIF tensor route, and the resulting
+/// E1765 diagnostic must name each method's tensor operation exactly.
+#[test]
+fn compiler_no_route_tensor_math_names_each_operation_in_e1765() {
+    use radix_module::diagnostics::{DiagnosticId, DiagnosticPhase};
+    use radix_module::driver::with_clif_no_tensor_route;
+
+    let compiler = Compiler::new(
+        Config::default()
+            .with_target(Target::MirClif)
+            .with_dev_locale_root(),
+    );
+    for method in ["exp2", "log2", "expm1", "log1p", "hypot", "atan2"] {
+        let argument = if matches!(method, "hypot" | "atan2") { "x" } else { "" };
+        let source = format!(
+            "fn probe(tf32[3] x) → tf32[3] {{ return x.{method}({argument}) }}\nmain {{ let tf32[3] x ← tf32[3] {{}} let tf32[3] y ← probe(x) print y.flatten() }}\n"
+        );
+        let result = with_clif_no_tensor_route(|| compiler.compile_str("probe.fab", &source));
+        assert!(result.output.is_none(), "{method}: an output was emitted");
+        let diagnostic = result
+            .diagnostics
+            .iter()
+            .find(|d| d.diagnostic_id == Some(DiagnosticId::CodegenUnsupportedNotYet))
+            .unwrap_or_else(|| panic!("{method}: no E1765 diagnostic in {:#?}", result.diagnostics));
+        assert_eq!(diagnostic.phase, DiagnosticPhase::Codegen, "{method}");
+        assert_eq!(diagnostic.code.as_deref(), Some("E1765"), "{method}");
+        assert!(
+            diagnostic
+                .args
+                .iter()
+                .any(|a| a.name == "category" && a.value == "clif-policy"),
+            "{method}: {:?}",
+            diagnostic.args
+        );
+        assert!(
+            diagnostic.args.iter().any(|a| a.name == "detail"
+                && a.value
+                    .split(", ")
+                    .any(|v| v == format!("runtime call tensor {method}"))),
+            "{method}: {:?}",
+            diagnostic.args
+        );
+    }
+}
+
 #[test]
 fn object_route_refuses_unrouted_kernel_dispatch() {
     use radix_module::diagnostics::{DiagnosticId, DiagnosticPhase};
