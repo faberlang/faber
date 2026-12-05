@@ -486,3 +486,7 @@ mod conversion_policy_words_pack_test;
 #[cfg(all(test, feature = "hir-rust"))]
 #[path = "join_emit_test.rs"]
 mod join_emit_tests;
+
+#[cfg(all(test, feature = "hir-rust"))]
+#[path = "checked_shift_emit_test.rs"]
+mod checked_shift_emit_tests;
