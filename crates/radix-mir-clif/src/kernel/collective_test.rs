@@ -44,6 +44,8 @@ enum Probe {
     Scan {
         exclusive: bool,
         reverse: bool,
+        guarded: bool,
+        guarded_key: bool,
     },
     /// A select with rank-zero tensor operands: which argument slot holds the
     /// rank-zero tensor decides the probe (or a rank-two branch declines).
@@ -259,19 +261,54 @@ fn with_request_ids_width<T>(
             term_ty: float,
             group: None,
         })),
-        Probe::Scan { exclusive, reverse } => {
+        Probe::Scan {
+            exclusive,
+            reverse,
+            guarded,
+            guarded_key,
+        } => {
             functions.push(MirFunction {
                 id: MirFunctionId(1),
                 source: None,
                 name: None,
                 params: vec![param(0, integer), param(1, float)],
                 locals: vec![],
-                temps: vec![],
+                temps: if guarded {
+                    vec![MirTemp {
+                        id: MirTempId(0),
+                        ty: float,
+                        span,
+                    }]
+                } else {
+                    vec![]
+                },
                 blocks: vec![MirBlock {
                     id: MirBlockId(0),
-                    statements: vec![],
+                    statements: if guarded {
+                        vec![MirStatement {
+                            kind: MirStatementKind::Assign {
+                                place: MirPlace::temp(MirTempId(0)),
+                                value: MirValue {
+                                    id: MirValueId(0),
+                                    kind: MirValueKind::Unary {
+                                        op: MirUnOp::Exp,
+                                        operand: local(1),
+                                    },
+                                    ty: float,
+                                    span,
+                                },
+                            },
+                            span,
+                        }]
+                    } else {
+                        vec![]
+                    },
                     terminator: MirTerminator {
-                        kind: MirTerminatorKind::Return(Some(local(1))),
+                        kind: MirTerminatorKind::Return(Some(if guarded {
+                            MirOperand::Temp(MirTempId(0))
+                        } else {
+                            local(1)
+                        })),
                         span,
                     },
                     span,
@@ -283,6 +320,50 @@ fn with_request_ids_width<T>(
                 shader_stage: None,
                 span,
             });
+            if guarded_key {
+                functions.push(MirFunction {
+                    id: MirFunctionId(2),
+                    source: None,
+                    name: None,
+                    params: vec![param(0, integer)],
+                    locals: vec![],
+                    temps: vec![MirTemp {
+                        id: MirTempId(0),
+                        ty: integer,
+                        span,
+                    }],
+                    blocks: vec![MirBlock {
+                        id: MirBlockId(0),
+                        statements: vec![MirStatement {
+                            kind: MirStatementKind::Assign {
+                                place: MirPlace::temp(MirTempId(0)),
+                                value: MirValue {
+                                    id: MirValueId(0),
+                                    ty: integer,
+                                    span,
+                                    kind: MirValueKind::Binary {
+                                        op: MirBinOp::Mod,
+                                        lhs: local(0),
+                                        rhs: MirOperand::Constant(MirConstant::Int(2)),
+                                    },
+                                },
+                            },
+                            span,
+                        }],
+                        terminator: MirTerminator {
+                            kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+                            span,
+                        },
+                        span,
+                    }],
+                    return_ty: integer,
+                    error_ty: None,
+                    is_async: false,
+                    is_generator: false,
+                    shader_stage: None,
+                    span,
+                });
+            }
             Some(MirIntrinsic::Scan(MirScanOp {
                 op: MirReduceOp::Sum,
                 total: if exclusive {
@@ -295,7 +376,14 @@ fn with_request_ids_width<T>(
                 term_ty: float,
                 result_element_ty: float,
                 term_captures: 0,
-                group: None,
+                group: guarded_key.then(|| MirScanGroupOp {
+                    axes: vec![MirScanGroupAxis {
+                        min: 0,
+                        extent: 2,
+                        key_ty: integer,
+                        captures: 0,
+                    }],
+                }),
             }))
         }
     };
@@ -312,10 +400,15 @@ fn with_request_ids_width<T>(
         if matches!(probe, Probe::LiftPair { .. } | Probe::FillTensor { .. }) {
             args.push(local(1));
         }
-        if matches!(probe, Probe::Scan { .. }) {
+        if let Probe::Scan { guarded_key, .. } = probe {
             args.push(MirOperand::Constant(MirConstant::Function(MirFunctionId(
                 1,
             ))));
+            if guarded_key {
+                args.push(MirOperand::Constant(MirConstant::Function(MirFunctionId(
+                    2,
+                ))));
+            }
         }
         statements.push(MirStatement {
             kind: MirStatementKind::RuntimeCall {
@@ -1335,7 +1428,12 @@ fn native_scan_prefixes_are_exact_in_both_directions_and_empty_is_safe() {
     let input = [1.0e20_f32, 1.0, -1.0e20, 2.0];
     for exclusive in [false, true] {
         for reverse in [false, true] {
-            let probe = Probe::Scan { exclusive, reverse };
+            let probe = Probe::Scan {
+                exclusive,
+                reverse,
+                guarded: false,
+                guarded_key: false,
+            };
             let (status, output) = run(probe, &input, 4);
             assert_eq!(status[0], abi::STATUS_OK);
             let mut sum = ExactF64Sum::default();
@@ -2006,4 +2104,32 @@ fn gather_fault_preserves_completed_rows_and_empty_domains_do_not_read_ids() {
 fn tensor_mask_select_declines_an_incompatible_nonzero_rank_branch() {
     // A rank-two branch has no broadcast against the rank-one mask domain.
     compile(Probe::BroadcastSelect(BroadcastRole::RankClash));
+}
+
+#[test]
+fn scan_fault_relay_preserves_live_scope_on_continuation() {
+    let probe = Probe::Scan {
+        exclusive: false,
+        reverse: false,
+        guarded: true,
+        guarded_key: false,
+    };
+    let (status, output) = run(probe, &[0.0, 0.0], 2);
+    assert_eq!(status[0], abi::STATUS_OK);
+    assert_eq!(output, [1.0, 2.0]);
+    let (status, _) = run(probe, &[1000.0], 1);
+    assert_eq!(status[0], abi::STATUS_FATAL);
+}
+
+#[test]
+fn scan_faulting_key_relay_preserves_live_scope() {
+    let probe = Probe::Scan {
+        exclusive: false,
+        reverse: false,
+        guarded: false,
+        guarded_key: true,
+    };
+    let (status, output) = run(probe, &[1.0, 2.0, 3.0, 4.0], 4);
+    assert_eq!(status[0], abi::STATUS_OK);
+    assert_eq!(output, [1.0, 2.0, 4.0, 6.0]);
 }

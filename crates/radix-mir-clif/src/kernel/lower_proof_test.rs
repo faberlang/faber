@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeSet, VecDeque};
 
-use super::{EntryAbi, EntryBinding};
+use super::{BlockScope, Carrier, EntryAbi, EntryBinding, GroupedScope, SlotTable};
 
 const LANE_END: u8 = 1;
 const ARGS: u8 = 2;
@@ -111,4 +111,160 @@ fn internal_parameter_shapes_do_not_alias_status() {
     }
     assert!(bind(&[], false).is_err());
     assert!(bind(&[STATUS], true).is_err());
+}
+
+const BODY_ENTRY: u8 = 10;
+const LOOP_HEAD: u8 = 11;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BlockOp {
+    Declare(u8, u8),
+    Read(u8),
+}
+
+/// Every block scope reachable from the empty scope keeps each MIR id mapped to
+/// exactly the handle it was declared with: a second declaration is refused, a
+/// declared read returns the declared handle, and an undeclared read is refused.
+#[test]
+fn block_scope_bfs_preserves_declaration_invariants() {
+    let mut seen = vec![BlockScope::<u8, u8>::new()];
+    let mut queue = VecDeque::from([BlockScope::<u8, u8>::new()]);
+    let mut refused = 0;
+    let mut reads = 0;
+    let ids = [BODY_ENTRY, LOOP_HEAD];
+
+    while let Some(scope) = queue.pop_front() {
+        for &id in &ids {
+            let expected = scope.blocks.iter().find(|(key, _)| *key == id);
+            match expected {
+                Some((_, handle)) => assert_eq!(scope.declared(id), Ok(*handle)),
+                None => assert_eq!(
+                    scope.declared(id),
+                    Err("MIR block target is not declared".to_owned())
+                ),
+            }
+            reads += 1;
+        }
+
+        let mut ops = Vec::new();
+        for &id in &ids {
+            ops.push(BlockOp::Read(id));
+            for &handle in &[BODY_ENTRY, LOOP_HEAD] {
+                ops.push(BlockOp::Declare(id, handle));
+            }
+        }
+        for op in ops {
+            let mut next = scope.clone();
+            match op {
+                BlockOp::Declare(id, handle) => match next.declare(id, handle) {
+                    Ok(()) => {
+                        assert_eq!(
+                            scope.declared(id).ok(),
+                            None,
+                            "only an undeclared id declares"
+                        );
+                        assert_eq!(next.declared(id).ok(), Some(handle));
+                        if !seen.contains(&next) {
+                            seen.push(next.clone());
+                            queue.push_back(next);
+                        }
+                    }
+                    Err(_) => {
+                        assert!(
+                            scope.declared(id).ok().is_some(),
+                            "only a declared id refuses"
+                        );
+                        refused += 1;
+                    }
+                },
+                BlockOp::Read(_) => {}
+            }
+        }
+    }
+
+    // Two ids, two handles: the walk covers the empty scope, every ordered
+    // single declaration, and every ordered pair (13 states), and every
+    // declared id refuses both handles (40 refusals).
+    assert_eq!(seen.len(), 13);
+    assert_eq!(refused, 40);
+    assert!(reads > 0);
+}
+
+const SLOT_VAR: u8 = 20;
+
+/// Every slot table reachable by declarations keeps the first binding: an
+/// idempotent re-declaration is a no-op, and a lookup returns exactly the
+/// first (variable, carrier) pair.
+#[test]
+fn slot_table_bfs_keeps_first_binding() {
+    let mut seen = vec![SlotTable::<u8, u8>::new()];
+    let mut queue = VecDeque::from([SlotTable::<u8, u8>::new()]);
+
+    while let Some(table) = queue.pop_front() {
+        assert_eq!(table.is_empty(), table.binding(SLOT_VAR).is_none());
+        for carrier in [Carrier::Int, Carrier::Wide(3)] {
+            let mut next = table.clone();
+            next.ensure_declared(SLOT_VAR, SLOT_VAR, carrier);
+            match table.binding(SLOT_VAR) {
+                Some(first) => {
+                    assert_eq!(next.binding(SLOT_VAR), Some(first), "first binding wins")
+                }
+                None => {
+                    assert_eq!(
+                        next.binding(SLOT_VAR),
+                        Some((SLOT_VAR, carrier)),
+                        "an undeclared slot takes the new carrier"
+                    );
+                }
+            }
+            if !seen.contains(&next) {
+                seen.push(next.clone());
+                queue.push_back(next);
+            }
+        }
+    }
+
+    assert_eq!(
+        seen.len(),
+        3,
+        "empty, int-bound, and wide-bound — re-declaration adds no state"
+    );
+}
+
+/// Every grouped scope reachable by enter/release obeys the bucket discipline:
+/// entering a live scope is refused, releasing is total, and liveness only
+/// turns on through enter.
+#[test]
+fn grouped_scope_bfs_preserves_bucket_discipline() {
+    let mut live_enters = 0;
+    let mut seen = BTreeSet::from([GroupedScope::Idle]);
+    let mut queue = VecDeque::from([GroupedScope::Idle]);
+
+    while let Some(scope) = queue.pop_front() {
+        assert_eq!(scope.is_live(), scope == GroupedScope::Live);
+        match scope.enter() {
+            Ok(GroupedScope::Live) => {
+                assert_eq!(scope, GroupedScope::Idle);
+                live_enters += 1;
+                if seen.insert(GroupedScope::Live) {
+                    queue.push_back(GroupedScope::Live);
+                }
+            }
+            Ok(GroupedScope::Idle) => unreachable!("enter never returns idle"),
+            Err(_) => {
+                assert_eq!(scope, GroupedScope::Live, "only a live scope refuses enter");
+            }
+        }
+        let released = scope.release();
+        assert_eq!(released, GroupedScope::Idle, "release is total");
+        if seen.insert(released) {
+            queue.push_back(released);
+        }
+    }
+
+    assert_eq!(live_enters, 1, "exactly the idle scope enters");
+    assert_eq!(
+        seen,
+        BTreeSet::from([GroupedScope::Idle, GroupedScope::Live])
+    );
 }
