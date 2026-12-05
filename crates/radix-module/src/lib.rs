@@ -490,3 +490,7 @@ mod join_emit_tests;
 #[cfg(all(test, feature = "hir-rust"))]
 #[path = "checked_shift_emit_test.rs"]
 mod checked_shift_emit_tests;
+
+#[cfg(all(test, feature = "hir-rust"))]
+#[path = "lane_chunk_log_emit_test.rs"]
+mod lane_chunk_log_emit_tests;
