@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "identifier"
 canonical = true
 summary = "A user function named print called with ordinary call syntax."
-syntax = "fn print(string value) { console.print(value) }"
+syntax = "fn print(string value) → void ⇥ fault.IoFault { console.print(value) }"
 related = ["nota", "functio"]
 locale = "en"
 
@@ -30,7 +30,7 @@ locale = "en"
 # =============================================================================
 #
 # Operator example:
-#   fn print(string value) { console.print(value) }
+#   fn print(string value) → void ⇥ fault.IoFault { console.print(value) }
 #
 # GRAMMAR:
 #   outputStmt :← 'print' expr            -- bare: intrinsic
@@ -40,8 +40,9 @@ locale = "en"
 #   print-fn.expected — hello
 
 import from "norma:console" let console
+import from "norma:fault" let fault
 
-fn print(string value) → void {
+fn print(string value) → void ⇥ fault.IoFault {
     console.print(value)
 }
 

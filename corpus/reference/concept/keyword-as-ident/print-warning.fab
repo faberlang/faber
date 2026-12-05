@@ -9,7 +9,8 @@ summary = "A user print function remains callable with parentheses."
 
 +++ faber
 import from "norma:console" let console
-fn print(string value) → void { console.print(value) }
+import from "norma:fault" let fault
+fn print(string value) → void ⇥ fault.IoFault { console.print(value) }
 main { print("b") }
 
 +++ text stdout
