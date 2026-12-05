@@ -22,7 +22,7 @@ main {
     mut list<Counter> items ← []
 
     for exclusive 3 let i {
-        items.append(Counter { n = 0 })
+        items.append(Counter { n ← 0 })
     }
 
     for exclusive 5 let pass {

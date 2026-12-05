@@ -73,16 +73,16 @@ class Circulus {
 main {
     # --- Validation in creo ---
 
-    let Terminus rectus ← Terminus { valor = 50 }
+    let Terminus rectus ← Terminus { valor ← 50 }
     print rectus.accipe()
 
     # creo clamps to 100
-    let Terminus coactus ← Terminus { valor = 200 }
+    let Terminus coactus ← Terminus { valor ← 200 }
     print coactus.accipe()
 
     # --- Derived initialization in creo ---
 
-    let Circulus c ← Circulus { radius = 5 }
+    let Circulus c ← Circulus { radius ← 5 }
     print c.radius
     print c.diameter
     print c.area

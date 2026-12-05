@@ -62,12 +62,12 @@ union Nuntius {
 }
 
 main {
-    let Punctum p ← Punctum { x = 1, nomen = "hello" }
+    let Punctum p ← Punctum { x ← 1, nomen ← "hello" }
     print p
     print Vacuus {}
-    let Involucrum i ← Involucrum { p = p, gradus = [0, 1, 2], titulus = "t" }
+    let Involucrum i ← Involucrum { p ← p, gradus ← [0, 1, 2], titulus ← "t" }
     print i
-    let Nuntius n ← variant Pulsus { x = 1, y = "hello" } ∷ Nuntius
+    let Nuntius n ← variant Pulsus { x ← 1, y ← "hello" } ∷ Nuntius
     print n
     let Nuntius f ← variant Finis ∷ Nuntius
     print f

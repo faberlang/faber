@@ -16,7 +16,7 @@ locale = "en"
 # =============================================================================
 #
 # What this teaches:
-#   • `Class { field = [a, b] }` stores the literal in a `list<T, size N>`
+#   • `Class { field ← [a, b] }` stores the literal in a `list<T, size N>`
 #     field, the same as a typed local `let list<T, size N> x ← [a, b]`.
 #   • An aliased sized list, an optional sized field (`∪ none`) and a field
 #     default take a literal the same way.
@@ -35,7 +35,7 @@ class Block {
 }
 
 main {
-    let Block block ← Block { qs = [1, 2, 3, 4], aliased = [5, 6, 7, 8], bytes = [11, 12], maybe = [13, 14] }
+    let Block block ← Block { qs ← [1, 2, 3, 4], aliased ← [5, 6, 7, 8], bytes ← [11, 12], maybe ← [13, 14] }
     print block.qs
     print block.aliased
     print block.bytes

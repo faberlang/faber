@@ -89,12 +89,12 @@ union Shape {
 }
 
 main {
-    let Rec r ← Rec { ok = true, opt = 3, c = 'q', a = 'abc', u = 'q', names = ["a", "b"], price = 0.1, ratio = 0.1 }
+    let Rec r ← Rec { ok ← true, opt ← 3, c ← 'q', a ← 'abc', u ← 'q', names ← ["a", "b"], price ← 0.1, ratio ← 0.1 }
     print r
-    let Rec e ← Rec { ok = false, opt = null, c = 'z', a = 'xyz', u = 'z', names = [], price = 2.0, ratio = 0.25 }
+    let Rec e ← Rec { ok ← false, opt ← null, c ← 'z', a ← 'xyz', u ← 'z', names ← [], price ← 2.0, ratio ← 0.25 }
     print e
     print Vacuus {}
-    let Node leaf ← variant Leaf { v = 1 } ∷ Node
+    let Node leaf ← variant Leaf { v ← 1 } ∷ Node
     print leaf
     let Node end ← variant Finis ∷ Node
     print end
@@ -102,9 +102,9 @@ main {
     print s
     let Color k ← Color.Red
     print k
-    let Shape dot ← variant Dot { kind = 1 } ∷ Shape
+    let Shape dot ← variant Dot { kind ← 1 } ∷ Shape
     print dot
-    let Shape circle ← variant Circle { kind = 2, r = 1.5 } ∷ Shape
+    let Shape circle ← variant Circle { kind ← 2, r ← 1.5 } ∷ Shape
     print circle
     let list<string> words ← ["a", "b"]
     print words

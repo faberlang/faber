@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "genus_decl", "
 category = "class"
 canonical = false
 summary = "Against an optional slot `T ∪ none`, the inferred constructor `_ { … }` builds T."
-syntax = "<type> ∪ none <name> ← _ { <field> = <value>, … }"
+syntax = "<type> ∪ none <name> ← _ { <field> ← <value>, … }"
 related = ["genus"]
 locale = "en"
 
@@ -30,7 +30,7 @@ class Punctum {
 }
 
 fn origo() → Punctum ∪ none {
-    return _ { x = 7, y = 9 }
+    return _ { x ← 7, y ← 9 }
 }
 
 fn abscissa(Punctum ∪ none p) → int {
@@ -42,13 +42,13 @@ fn pondus(map<string, int> ∪ none m) → int {
 }
 
 main {
-    let Punctum ∪ none a ← _ { x = 1, y = 2 }
+    let Punctum ∪ none a ← _ { x ← 1, y ← 2 }
     print a?.x coalesce (-1)
     print a?.y coalesce (-1)
     let Punctum ∪ none b ← origo()
     print b?.x coalesce (-1)
     print b?.y coalesce (-1)
-    print abscissa(_ { x = 5 })
+    print abscissa(_ { x ← 5 })
     let map<string, int> ∪ none m ← _ { "a": 3 }
     print m?["a"] coalesce (-1)
     print pondus(_ { "a": 4 })

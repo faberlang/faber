@@ -21,7 +21,7 @@ class Punctum {
 }
 
 fn make_punctum(int seed) → Punctum {
-    return Punctum { x = seed, y = seed + 1 }
+    return Punctum { x ← seed, y ← seed + 1 }
 }
 
 fn make_list(int seed) → list<Punctum> {

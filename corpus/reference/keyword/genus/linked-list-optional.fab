@@ -31,8 +31,8 @@ class Nodus {
 }
 
 main {
-    let Nodus tail ← Nodus { valor = 2, sequens = null }
-    let Nodus head ← Nodus { valor = 1, sequens = tail }
+    let Nodus tail ← Nodus { valor ← 2, sequens ← null }
+    let Nodus head ← Nodus { valor ← 1, sequens ← tail }
     ref Nodus ∪ none cursor ← head
 
     for ∞ until cursor is none {

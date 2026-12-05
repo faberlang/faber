@@ -16,7 +16,7 @@ locale = "en"
 # =============================================================================
 #
 # What this teaches:
-#   • `Class { field = [a, b] }` stores the literal in a `list<T, size lo ‥ hi>`
+#   • `Class { field ← [a, b] }` stores the literal in a `list<T, size lo ‥ hi>`
 #     field; the range is a store rule on the plain list, not a bounded carrier.
 #
 # See also: genus
@@ -28,7 +28,7 @@ class Window {
 }
 
 main {
-    let Window window ← Window { ranged = [9, 10], open = [1, 2, 3] }
+    let Window window ← Window { ranged ← [9, 10], open ← [1, 2, 3] }
     print window.ranged
     print window.open
 }

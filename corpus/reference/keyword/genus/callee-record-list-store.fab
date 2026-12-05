@@ -27,7 +27,7 @@ fn build(int n) → H {
         v.append(i * 10)
     }
 
-    return H { values = v, n = n }
+    return H { values ← v, n ← n }
 }
 
 fn fill(int n) → list<H> {

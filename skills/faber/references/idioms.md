@@ -61,7 +61,7 @@ Avoid:
 - `static` is not a declaration or class-member modifier; type-level constants are class members written `const T X = e`
 - `var` is not a binding word (`E0324`); run-time bindings use `let` or `mut`, while `const` defines compile-time values with `=`. A type-usable run-time size witness is `let size N ← e` (la `sit magnitudo N ← e`).
 - a posture annotation above a declaration; write `async` / `generator` after the parameters
-- anonymous `{ key = expr }` objects — use JSON `{ "key": constant }` or `Type { field = expr }`
+- confusing JSON `{ "key": constant }` with runtime constructions: use `Type { field ← expr }` or bare `{ key ← expr }` (an inferred record without a destination type)
 
 ## CLI Application Style
 
@@ -350,7 +350,7 @@ Preserve visible distinctions:
 - `ref` versus `mut` versus `from` (la `de` / `in` / `ex`); a `ref` view over a sized buffer freezes the source while the view is live (`E1535` on a write, `E1537` on an `own` move) and releases it after the view's last use; the view cannot escape its source (`E1539` by return, `E1832` by storage, `E1538` by closure capture, which is always refused), and re-pointing an existing `ref` view slot (`cur ← other`) is accepted
 - `T ∪ none` (la `T ∪ nihil`) versus `optional` (la `sponte`) slots
 - `async` / `generator` / `async generator` (la `fiet` / `fiunt` / `fiet fiunt`) versus ordinary functions
-- JSON `{ "key": constant }` versus `Type { field = expr }`
+- JSON `{ "key": constant }` versus `Type { field ← expr }`
 
 Do not flatten these into generic “type”, “class”, or “match” language without naming the actual Faber construct.
 
@@ -802,7 +802,7 @@ reminders, not a second EBNF.
 
 ### Tagged-union construction and case binding
 
-- **What:** Construct a payload variant with `variant Tag { field = value }`
+- **What:** Construct a payload variant with `variant Tag { field ← value }`
   and bind that payload in a match arm with `case Tag let field { … }`.
 - **Why:** The `variant` marker distinguishes tagged-union construction from
   genus construction, JSON, and an anonymous object; the case binder exposes

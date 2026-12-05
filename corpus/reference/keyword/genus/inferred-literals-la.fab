@@ -5,8 +5,8 @@ kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "genus_decl", "genus_member", "field_decl", "functio_decl", "return_clause", "type_annotation", "owned_type", "base_type", "redde_stmt", "incipit_stmt", "fixum_decl", "typed_constructor", "field_list", "field_init", "field_key", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "array_literal", "nota_stmt"]
 category = "class"
 canonical = false
-summary = "A tuple cell takes `_ [ … ]` or a bare `[ … ]`; a class cell takes a bare `{ field = value }`."
-syntax = "<type> <name> ← _ [ <value>, … ]  |  <type> <name> ← { <field> = <value>, … }"
+summary = "A tuple cell takes `_ [ … ]` or a bare `[ … ]`; a class cell takes a bare `{ field ← value }`."
+syntax = "<type> <name> ← _ [ <value>, … ]  |  <type> <name> ← { <field> ← <value>, … }"
 related = ["genus"]
 locale = "la"
 
@@ -18,7 +18,7 @@ locale = "la"
 # What this teaches:
 #   • `_ [ a, b ]` builds the expected tuple (or list) from its cell.
 #   • A bare `[ a, b ]` takes a tuple cell's type; with no typed cell it stays a list.
-#   • A bare `{ field = value }` takes a class cell's type, like `_ { … }`.
+#   • A bare `{ field ← value }` takes a class cell's type, like `_ { … }`.
 #
 # See also: genus
 # =============================================================================
@@ -33,7 +33,7 @@ functio par() → iuncta<numerus, textus> {
 }
 
 functio origo() → Punctum {
-    redde _ { x = 7, y = 9 }
+    redde _ { x ← 7, y ← 9 }
 }
 
 functio summa(Punctum p) → numerus {
@@ -48,12 +48,12 @@ incipit {
     nota u[0]
     sit iuncta<numerus, numerus> v ← [5, 6]
     nota v[1]
-    sit Punctum p ← _ { x = 1, y = 2 }
+    sit Punctum p ← _ { x ← 1, y ← 2 }
     nota p.x
     nota p.y
     sit Punctum q ← origo()
     nota q.y
-    nota summa(_ { x = 10, y = 20 })
+    nota summa(_ { x ← 10, y ← 20 })
     sit lista<numerus> xs ← [1, 2, 3]
     nota xs.longitudo()
     sit lista<numerus> ys ← [4, 5]

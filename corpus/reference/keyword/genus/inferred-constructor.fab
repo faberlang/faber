@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "genus_decl", "
 category = "class"
 canonical = false
 summary = "The inferred constructor `_ { … }` builds the expected type of a binding or return."
-syntax = "<type> <name> ← _ { <field> = <value>, … }"
+syntax = "<type> <name> ← _ { <field> ← <value>, … }"
 related = ["genus"]
 locale = "en"
 
@@ -16,7 +16,7 @@ locale = "en"
 # =============================================================================
 #
 # What this teaches:
-#   • `_ { field = value }` is the short form of `Type { field = value }`.
+#   • `_ { field ← value }` is the short form of `Type { field ← value }`.
 #   • The hole takes the expected type: an annotated binding or a declared return.
 #
 # See also: genus
@@ -28,11 +28,11 @@ class Punctum {
 }
 
 fn origo() → Punctum {
-    return _ { x = 7, y = 9 }
+    return _ { x ← 7, y ← 9 }
 }
 
 main {
-    let Punctum a ← _ { x = 1, y = 2 }
+    let Punctum a ← _ { x ← 1, y ← 2 }
     print a.x
     print a.y
     let Punctum b ← origo()

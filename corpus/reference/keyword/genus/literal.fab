@@ -20,7 +20,7 @@ locale = "en"
 #   • Related keywords: genus, valor
 #
 # Common mistakes:
-#   • Omitting a mandatory field without a genus default — all required fields must be provided in the `Type { field = expr }` constructor.
+#   • Omitting a mandatory field without a genus default — all required fields must be provided in the `Type { field ← expr }` constructor.
 #
 # See also: genus, valor
 # =============================================================================
@@ -47,12 +47,12 @@ class Persona {
 
 main {
     # All required fields supplied
-    let Punctum p1 ← Punctum { x = 10, y = 20 }
+    let Punctum p1 ← Punctum { x ← 10, y ← 20 }
     print p1.x
     print p1.y
 
     # Omitted field picks up genus default
-    let Persona persona ← Persona { nomen = "Marcus" }
+    let Persona persona ← Persona { nomen ← "Marcus" }
     print persona.nomen
     print persona.aetas
 }

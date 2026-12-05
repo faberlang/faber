@@ -5,8 +5,8 @@ kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "genus_decl", "genus_member", "field_decl", "type_annotation", "owned_type", "base_type", "incipit_stmt", "fixum_decl", "typed_constructor", "field_list", "field_init", "field_key", "expression", "literal", "cast_expr", "member_suffix", "nota_stmt"]
 category = "class"
 canonical = false
-summary = "A non-empty keyed brace literal ascribed with `∷` builds the class; a bare `{ field = value }` takes a class cell."
-syntax = "<type> <name> ← { <field> = <value>, … } ∷ <Class>"
+summary = "A non-empty keyed brace literal ascribed with `∷` builds the class; a bare `{ field ← value }` takes a class cell."
+syntax = "<type> <name> ← { <field> ← <value>, … } ∷ <Class>"
 related = ["genus"]
 locale = "en"
 
@@ -16,8 +16,8 @@ locale = "en"
 # =============================================================================
 #
 # What this teaches:
-#   • `{ field = value, … } ∷ Class` is the same value as `Class { field = value, … }`.
-#   • A bare `{ field = value }` into a typed cell takes the cell's class.
+#   • `{ field ← value, … } ∷ Class` is the same value as `Class { field ← value, … }`.
+#   • A bare `{ field ← value }` into a typed cell takes the cell's class.
 #   • A field left out of the literal keeps its declared default.
 #
 # See also: genus
@@ -29,8 +29,8 @@ class Calc {
 }
 
 main {
-    let Calc a ← Calc { flag = true, bonus = null }
-    let Calc b ← _ { flag = false }
+    let Calc a ← Calc { flag ← true, bonus ← null }
+    let Calc b ← _ { flag ← false }
     print a.flag
     print b.flag
     print a.bonus

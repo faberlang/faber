@@ -47,7 +47,7 @@ class Out {
 }
 
 main {
-    mut Out o ← Out { inner = In { v = 1 }, items = [In { v = 10 }] }
+    mut Out o ← Out { inner ← In { v ← 1 }, items ← [In { v ← 10 }] }
     o.inner.v ← 7
     o.items[0].v ← 11
     print o.inner.v
