@@ -4977,6 +4977,282 @@ fn host_kernel_tensor_float_binder_conversion_uses_sequential_fold() {
     );
 }
 
+/// A filtered tensor fold evaluates the binder conversion once per element and shares
+/// the converted local with both the filter and the term, so neither re-runs the
+/// prelude and a false filter still advances the walk without folding a term.
+#[test]
+fn filtered_tensor_binder_conversion_runs_once_and_feeds_filter_and_term() {
+    let mut types = TypeTable::new();
+    let integer = types.primitive(Primitive::Int);
+    types.array(integer);
+    types.option(integer);
+    let float = types.primitive(Primitive::Float);
+
+    let raw_def = DefId(51);
+    let raw_name = Symbol(21);
+    let converted_binding = (BINDER, ITEM);
+    let dim = types.intern_index(IndexExpr::Literal(4));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![dim]));
+    let tensor = types.tensor_with_shape(integer, shape);
+    let source_def = DefId(52);
+    let source = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Path(source_def),
+        ty: Some(tensor),
+        span: Span::default(),
+    };
+    let prelude = vec![HirStatement {
+        id: HirId(4),
+        kind: HirStatementKind::Local(radix_hir::HirLocal {
+            def_id: converted_binding.0,
+            name: converted_binding.1,
+            ty: Some(float),
+            init: Some(HirExpression {
+                id: HirId(5),
+                kind: HirExpressionKind::Conversion {
+                    source: Box::new(HirExpression {
+                        id: HirId(6),
+                        kind: HirExpressionKind::Path(raw_def),
+                        ty: Some(integer),
+                        span: Span::default(),
+                    }),
+                    target: radix_hir::HirConversionTarget::Type(float),
+                    params: Vec::new(),
+                    recovery: None,
+                    route: None,
+                    implicit: None,
+                },
+                ty: Some(float),
+                span: Span::default(),
+            }),
+            mutable: false,
+            is_await: false,
+            runtime_provided: false,
+            await_store: None,
+            size: radix_hir::HirLocalSize::None,
+        }),
+        span: Span::default(),
+    }];
+    let filter = HirExpression {
+        id: HirId(10),
+        kind: HirExpressionKind::Binary(
+            HirBinOp::Gt,
+            Box::new(HirExpression {
+                id: HirId(11),
+                kind: HirExpressionKind::Path(converted_binding.0),
+                ty: Some(float),
+                span: Span::default(),
+            }),
+            Box::new(HirExpression {
+                id: HirId(12),
+                kind: HirExpressionKind::Literal(HirLiteral::Float(2.0)),
+                ty: Some(float),
+                span: Span::default(),
+            }),
+        ),
+        ty: Some(types.primitive(Primitive::Bool)),
+        span: Span::default(),
+    };
+    let body = HirBlock::simple(
+        vec![HirStatement {
+            id: HirId(7),
+            kind: HirStatementKind::Return(Some(HirExpression {
+                id: HirId(8),
+                kind: HirExpressionKind::Path(converted_binding.0),
+                ty: Some(float),
+                span: Span::default(),
+            })),
+            span: Span::default(),
+        }],
+        None,
+        Span::default(),
+    );
+    let expr = HirExpression { id: HirId(9), kind: HirExpressionKind::Empty, ty: Some(float), span: Span::default() };
+    let mut builder = FunctionBuilder::new(&types);
+    builder.add_test_binding(source_def, MirType::semantic(tensor), false);
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    let lowered = builder.lower_reduction_expr(
+        radix_hir::HirReductionOp::Sum,
+        &source,
+        &[],
+        &[],
+        None,
+        false,
+        Some(&converted_binding),
+        Some(&filter),
+        Some(&body),
+        None,
+        Some((prelude.as_slice(), Some(&(raw_def, raw_name)))),
+        &expr,
+    );
+    assert!(lowered.is_some(), "lowering errors: {:?}", builder.errors);
+    assert!(builder.errors.is_empty(), "lowering errors: {:?}", builder.errors);
+    let conversions = builder
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .filter(|stmt| {
+            matches!(&stmt.kind, MirStatementKind::RuntimeCall { call, .. }
+                if matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
+                    if conversion.target_ty == MirType::semantic(float)))
+        })
+        .count();
+    assert_eq!(conversions, 1, "the prelude conversion runs exactly once per element");
+    let converted_local = builder
+        .storage
+        .locals
+        .iter()
+        .find(|local| local.name == Some(converted_binding.1) && local.ty == MirType::semantic(float))
+        .map(|local| local.id)
+        .expect("the prelude declares the converted binder local");
+    let raw_local = builder
+        .storage
+        .locals
+        .iter()
+        .find(|local| local.name == Some(raw_name))
+        .expect("raw element local")
+        .id;
+    let element_block = builder
+        .blocks
+        .iter()
+        .find(|block| {
+            block.statements.iter().any(|stmt| {
+                matches!(&stmt.kind, MirStatementKind::RuntimeCall { call, .. }
+            if matches!(call.intrinsic, MirIntrinsic::Convert(_)))
+            })
+        })
+        .expect("conversion block");
+    let load = element_block
+        .statements
+        .iter()
+        .position(|stmt| {
+            matches!(&stmt.kind,
+        MirStatementKind::RuntimeCall { call, .. }
+            if matches!(call.intrinsic, MirIntrinsic::Collection(MirCollectionOp::TensorGet)))
+        })
+        .expect("element load in conversion block");
+    let bind_raw = element_block
+        .statements
+        .iter()
+        .position(|stmt| {
+            matches!(&stmt.kind,
+        MirStatementKind::Assign { place, .. } if *place == MirPlace::local(raw_local))
+        })
+        .expect("raw element binding");
+    let convert = element_block
+        .statements
+        .iter()
+        .position(|stmt| {
+            matches!(&stmt.kind,
+        MirStatementKind::RuntimeCall { call, .. } if matches!(call.intrinsic, MirIntrinsic::Convert(_))
+            && call.args.contains(&MirOperand::Place(MirPlace::local(raw_local))))
+        })
+        .expect("conversion reads raw element");
+    let conversion_result = match &element_block.statements[convert].kind {
+        MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace { base: MirPlaceBase::Temp(temp), .. }), ..
+        } => *temp,
+        other => panic!("conversion must produce a temporary: {other:?}"),
+    };
+    let bind_converted = element_block
+        .statements
+        .iter()
+        .position(|stmt| {
+            matches!(&stmt.kind,
+        MirStatementKind::Assign { place, value: MirValue { kind: MirValueKind::Operand(MirOperand::Temp(temp)), .. } }
+            if *place == MirPlace::local(converted_local) && *temp == conversion_result)
+        })
+        .expect("conversion initializes the shared binder");
+    let filter_index = element_block
+        .statements
+        .iter()
+        .position(|stmt| {
+            matches!(&stmt.kind,
+        MirStatementKind::Assign { value: MirValue { kind: MirValueKind::Binary { op: MirBinOp::Gt, .. }, .. }, .. }
+            if radix_mir::read_analysis::statement_reads_local(stmt, converted_local))
+        })
+        .expect("filter reads converted binder");
+    assert!(load < bind_raw && bind_raw < convert && convert < bind_converted && bind_converted < filter_index);
+    let (filter_condition, term_id, advance_id) = match &element_block.terminator.as_ref().unwrap().kind {
+        MirTerminatorKind::Branch { condition, then_block, else_block } => (condition, *then_block, *else_block),
+        other => panic!("expected filter branch, got {other:?}"),
+    };
+    assert!(matches!(&element_block.statements[filter_index].kind,
+        MirStatementKind::Assign { place: MirPlace { base: MirPlaceBase::Temp(temp), .. }, .. }
+            if *filter_condition == MirOperand::Temp(*temp)));
+    let block = |id| {
+        builder
+            .blocks
+            .iter()
+            .find(|block| block.id == id)
+            .expect("CFG target")
+    };
+    let term = block(term_id);
+    let accumulator = term
+        .statements
+        .iter()
+        .find_map(|stmt| match &stmt.kind {
+            MirStatementKind::Assign {
+                place,
+                value: MirValue { kind: MirValueKind::Binary { op: MirBinOp::Add, .. }, .. },
+            } if radix_mir::read_analysis::statement_reads_local(stmt, converted_local) => Some(place),
+            _ => None,
+        })
+        .expect("true branch folds the converted binder");
+    assert!(
+        matches!(term.terminator.as_ref().map(|t| &t.kind), Some(MirTerminatorKind::Goto(id)) if *id == advance_id)
+    );
+    let advance = block(advance_id);
+    assert!(
+        !advance.statements.iter().any(|stmt| matches!(&stmt.kind,
+        MirStatementKind::Assign { place, .. } if place == accumulator)),
+        "false branch must not update the accumulator"
+    );
+    let header_id = match advance.terminator.as_ref().map(|t| &t.kind) {
+        Some(MirTerminatorKind::Goto(id)) => *id,
+        other => panic!("advance must return to loop header: {other:?}"),
+    };
+    let header = block(header_id);
+    assert!(
+        matches!(header.terminator.as_ref().map(|t| &t.kind),
+        Some(MirTerminatorKind::Branch { then_block, .. }) if *then_block == element_block.id),
+        "loop header must re-enter the element load and conversion"
+    );
+    let (counter, next) = advance
+        .statements
+        .iter()
+        .find_map(|stmt| match &stmt.kind {
+            MirStatementKind::Assign {
+                place: MirPlace { base: MirPlaceBase::Temp(next), .. },
+                value:
+                    MirValue {
+                        kind:
+                            MirValueKind::Binary {
+                                op: MirBinOp::Add,
+                                lhs: MirOperand::Place(counter),
+                                rhs: MirOperand::Constant(MirConstant::Int(1)),
+                            },
+                        ..
+                    },
+            } => Some((counter, next)),
+            _ => None,
+        })
+        .expect("advance adds one to the walk counter");
+    assert!(
+        advance.statements.iter().any(|stmt| matches!(&stmt.kind,
+        MirStatementKind::Assign { place, value: MirValue { kind: MirValueKind::Operand(MirOperand::Temp(value)), .. } }
+            if place == counter && value == next)),
+        "advance stores the incremented counter"
+    );
+    assert!(
+        header.statements.iter().any(|stmt| matches!(&stmt.kind,
+        MirStatementKind::Assign { value: MirValue { kind: MirValueKind::Binary { op: MirBinOp::Lt,
+            lhs: MirOperand::Place(place), .. }, .. }, .. } if place == counter)),
+        "loop header tests the counter advanced on the false edge"
+    );
+}
+
 /// An extras-only prelude converts a lockstep member while the primary binder stays
 /// unconverted. The primary binder must still name and bind the fold's element local,
 /// so a term or filter read of it resolves the raw element instead of an unbound path.
