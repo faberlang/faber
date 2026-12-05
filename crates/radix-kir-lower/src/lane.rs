@@ -71,7 +71,7 @@
 //! constant throw and panic sites (the fault record), grouped and grid
 //! reductions, scans, collective operations, half-even float to integer
 //! conversion, float remainder, grouped nested reductions, nested reductions
-//! with inline term bodies, faulting function terms, or d64 sums and products,
+//! with inline term bodies, or d64 sums and products,
 //! and every runtime call the body does not name above. A nested reduction is cooperative: one
 //! workgroup per outer coordinate, and one fold per site over the whole
 //! source in the plan's defined order ([`nested`]); CPU lowering runs it
@@ -93,12 +93,14 @@
 //! `GroupId.x` as the lane, and emits one fold per nested site over the whole
 //! source: workgroup scope and the plan's defined order on a GPU, a serial
 //! fold of the same order on Cranelift. A site's term is its source element
-//! or a function term lowered inline over row-major coordinates, captures and
-//! the element; a term that can fault is refused. Signed-zero ties of an ordered fold follow source order, because the defined order's
+//! or a function term over row-major coordinates, captures and the element.
+//! Pure terms lower inline; terms with statements or faults run before the fold
+//! into per-outer-coordinate scratch, with faults reported by the stage.
+//! Signed-zero ties of an ordered fold follow source order, because the defined order's
 //! partials meet elements in source order and combine first to last. Buffer
 //! effects are guarded to thread 0 because every workgroup lane computes
-//! the same outer-coordinate result. Grouped reductions, inline term bodies,
-//! faulting terms and plans without a nested site remain refused.
+//! the same outer-coordinate result. Grouped reductions, nonempty inline MIR
+//! term bodies and plans without a nested site remain refused.
 //!
 //! # The lane domain
 //!
@@ -216,8 +218,8 @@ pub struct LaneKernel<'a> {
     /// The plan's cooperative lane width for an inner reduction, when present.
     /// A power of two lowers as [`single::Shape::Cooperative`]: one workgroup
     /// per outer coordinate, and one fold per nested reduction site over the
-    /// whole source (`nested`). Grouping and inline term bodies remain
-    /// unsupported.
+    /// whole source (`nested`). Grouping and nonempty inline MIR term bodies
+    /// remain unsupported; statement-bearing function helpers are staged.
     pub nested_workgroup: Option<u32>,
     /// Linked program functions used for lane calls and nested reduction terms.
     pub functions: &'a [MirFunction],
