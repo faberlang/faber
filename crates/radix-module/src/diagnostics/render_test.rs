@@ -1318,6 +1318,23 @@ exemplars = ["example"]
 }
 
 #[test]
+fn device_unsupported_detail_renders_in_reader_packs() {
+    let reason = "kernel `k11` cannot launch through KIR: i64 add";
+    let diagnostic =
+        Diagnostic::from_id_bridged_with_message(radix_diagnostics::DiagnosticId::PackageBuildFailed, reason)
+            .with_arg("issue", "E_DEVICE_UNSUPPORTED")
+            .with_arg("code", "E_DEVICE_UNSUPPORTED")
+            .with_arg("detail", reason);
+    assert_eq!(diagnostic.effective_code(), Some("E0478"));
+    for locale in ["en", "la"] {
+        let pack = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(locale)).expect("reader pack");
+        let rendered = render_plain_with_pack(&diagnostic, &pack).expect("render refusal");
+        assert!(rendered.contains(reason), "{locale}: {rendered}");
+        assert!(!rendered.contains("missing placeholder"), "{locale}: {rendered}");
+    }
+}
+
+#[test]
 fn snippet_isolation_depends_on_output_destination() {
     let diagnostic = Diagnostic::error("bad token")
         .with_file("bidi.fab")

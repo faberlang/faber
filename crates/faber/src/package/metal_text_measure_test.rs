@@ -145,3 +145,31 @@ fn metal_text_deterministic_kernels_disables_fp_contraction() {
         "deterministic metal-text must emit contraction pragma:\n{deterministic}"
     );
 }
+
+#[test]
+fn metal_text_refusal_renders_its_detail() {
+    let temp = test_temp_dir("metal-text-refusal-detail");
+    let entry = package_entry(temp.path());
+    std::fs::write(
+        &entry,
+        COPY_PACKAGE
+            .replace("f32", "i32")
+            .replace("dst[[i]] ← value", "dst[[i]] ← value ⇐ 1"),
+    )
+    .expect("write unsupported kernel");
+    let (config, _) = config_with_locale(Target::MirMetal, &entry, None, None).expect("config");
+    let errors = compile_package_metal_text(&config, &entry)
+        .expect_err("Metal must refuse an exact left shift");
+    let diagnostic = errors
+        .iter()
+        .find(|d| d.effective_code() == Some("E0478"))
+        .expect("device unsupported diagnostic");
+    let pack = radix::module::locale::LocalePack::from_toml_path(
+        radix::module::locale::workspace_locale_pack_path("en"),
+    )
+    .expect("English locale");
+    let rendered = radix::module::diagnostics::render_plain_with_pack(diagnostic, &pack)
+        .expect("render refusal");
+    assert!(rendered.contains("cannot launch through KIR"), "{rendered}");
+    assert!(!rendered.contains("missing placeholder"), "{rendered}");
+}

@@ -2574,7 +2574,8 @@ fn metal_text_kir_source(
             crate::package_diagnostic_error(reason.clone())
                 .with_file(input_path.display().to_string())
                 .with_arg("issue", "E_DEVICE_UNSUPPORTED")
-                .with_arg("code", "E_DEVICE_UNSUPPORTED"),
+                .with_arg("code", "E_DEVICE_UNSUPPORTED")
+                .with_arg("detail", reason.clone()),
         ]);
     }
     Ok(library.text)
