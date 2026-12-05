@@ -1286,3 +1286,21 @@ fn callable_import_preserves_existing_async_wrapper_and_error() {
     assert_eq!(*inner, types.primitive(Primitive::Int));
     assert_eq!(sig.err, Some(types.primitive(Primitive::String)));
 }
+
+#[test]
+fn library_identity_display_key_preserves_optional_and_empty_components() {
+    use crate::file_interface::InterfaceLibraryIdentity;
+
+    let mut identity = InterfaceLibraryIdentity {
+        provider: "provider".into(),
+        package: None,
+        module_path: vec![],
+    };
+    assert_eq!(identity.display_key(), "provider");
+    identity.module_path = vec!["one".into(), "two".into()];
+    assert_eq!(identity.display_key(), "provider::one::two");
+    identity.package = Some(String::new());
+    assert_eq!(identity.display_key(), "provider::::one::two");
+    identity.package = Some("pkg".into());
+    assert_eq!(identity.display_key(), "provider::pkg::one::two");
+}

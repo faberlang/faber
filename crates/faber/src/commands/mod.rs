@@ -218,28 +218,28 @@ mod air_json {
     /// Version placed in every advisory AIR JSON row; currently the census-tier verdict schema.
     pub(super) const AIR_SCHEMA_VERSION: u32 = 2;
 
-    /// Owned serialization view of one advisory function row, not a semantic-analysis result.
+    /// Borrowed serialization view of one advisory function row, not a semantic-analysis result.
     #[derive(Serialize)]
-    pub(super) struct AirRowJson {
+    pub(super) struct AirRowJson<'a> {
         /// Machine schema discriminator repeated on each independently readable line.
         schema_version: u32,
         /// Function display name supplied by the advisory report.
-        name: String,
+        name: &'a str,
         /// Census-tier label derived from both verdict and annotation state.
-        verdict: String,
+        verdict: &'a str,
         /// Whether the function already carries its AIR annotation.
         annotated: bool,
         /// Rejection evidence in report order; empty when there are no reported blockers.
-        reasons: Vec<AirReasonJson>,
+        reasons: Vec<AirReasonJson<'a>>,
         /// Explanatory report note; `None` is serialized as JSON null, not omitted.
-        note: Option<String>,
+        note: Option<&'a str>,
     }
 
     /// One blocker with its report-provided rule identifier and source attribution.
     #[derive(Serialize)]
-    pub(super) struct AirReasonJson {
+    pub(super) struct AirReasonJson<'a> {
         /// Stable report rule identifier rather than localized prose.
-        rule: String,
+        rule: &'a str,
         /// Source byte range copied without conversion to line/column coordinates.
         span: AirSpanJson,
         /// True when the reason is attributed through a callee rather than the row's own body.
@@ -270,14 +270,14 @@ mod air_json {
         for row in rows {
             let view = AirRowJson {
                 schema_version: AIR_SCHEMA_VERSION,
-                name: row.name.clone(),
-                verdict: row.verdict.census_label(row.annotated).to_owned(),
+                name: &row.name,
+                verdict: row.verdict.census_label(row.annotated),
                 annotated: row.annotated,
                 reasons: row
                     .reasons
                     .iter()
                     .map(|reason| AirReasonJson {
-                        rule: reason.rule.clone(),
+                        rule: &reason.rule,
                         span: AirSpanJson {
                             start: reason.start,
                             end: reason.end,
@@ -285,7 +285,7 @@ mod air_json {
                         via_callee: reason.via_callee,
                     })
                     .collect(),
-                note: row.note.clone(),
+                note: row.note.as_deref(),
             };
             let json = serde_json::to_string(&view).map_err(std::io::Error::other)?;
             writeln!(out, "{json}")?;

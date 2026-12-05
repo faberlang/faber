@@ -283,12 +283,11 @@ impl InterfaceLibraryIdentity {
     /// this is a readable key, not a collision-resistant serialization of arbitrary strings.
     #[must_use]
     pub fn display_key(&self) -> String {
-        let mut parts = vec![self.provider.clone()];
-        if let Some(package) = &self.package {
-            parts.push(package.clone());
-        }
-        parts.extend(self.module_path.iter().cloned());
-        parts.join("::")
+        std::iter::once(self.provider.as_str())
+            .chain(self.package.as_deref())
+            .chain(self.module_path.iter().map(String::as_str))
+            .collect::<Vec<_>>()
+            .join("::")
     }
 }
 
