@@ -5,32 +5,32 @@ kind = "concept"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "binding_decl", "functio_decl", "param_list", "return_clause", "redde_stmt", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "array_literal", "expression"]
 category = "binding"
 summary = "A named bounded buffer can be copied, moved, or borrowed read-only."
-syntax = "let list<int, size 4> b ← copy a"
+syntax = "let list<int, [4]> b ← copy a"
 related = ["copy", "own", "ref"]
 locale = "en"
 
 +++ faber
-fn fresh_return() → list<int, size 4> {
+fn fresh_return() → list<int, [4]> {
     return [4]
 }
 
-fn local_return() → list<int, size 4> {
-    let list<int, size 4> local ← [3]
+fn local_return() → list<int, [4]> {
+    let list<int, [4]> local ← [3]
     return local
 }
 
-fn copy_return(list<int, size 4> source) → list<int, size 4> {
-    let list<int, size 4> result ← copy source
+fn copy_return(list<int, [4]> source) → list<int, [4]> {
+    let list<int, [4]> result ← copy source
     return result
 }
 
 main {
-    let list<int, size 4> a ← [1]
-    let list<int, size 4> b ← copy a
-    ref list<int, size 4> view ← a
+    let list<int, [4]> a ← [1]
+    let list<int, [4]> b ← copy a
+    ref list<int, [4]> view ← a
     print view[0]
-    let list<int, size 4> c ← own a
-    let (list<int, size 4>) → int read ← (list<int, size 4> values) → int ∴ values[0]
+    let list<int, [4]> c ← own a
+    let (list<int, [4]>) → int read ← (list<int, [4]> values) → int ∴ values[0]
     print b[0] + read(c)
     print local_return()[0]
     print copy_return(b)[0]

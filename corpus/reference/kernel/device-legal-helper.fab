@@ -54,7 +54,7 @@ kernel shifted(tensor<f32, [4]> input, mut tensor<f32, [4]> output) → void {
 }
 
 main {
-    let list<f32, size 4> values ← [1.5, 2.5, 3.5, 4.5]
+    let list<f32, [4]> values ← [1.5, 2.5, 3.5, 4.5]
     let tensor<f32, [4]> input ← values ↦ tensor<f32, [4]>
     mut tensor<f32, [4]> output ← tf32[4] {}
 

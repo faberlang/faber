@@ -4,8 +4,8 @@ kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "expression", "literal", "nota_stmt"]
 category = "text"
 canonical = false
-summary = "A string literal whose Unicode scalar count exceeds `string<size N>` is rejected at compile time with `textus_literal_too_long`."
-syntax = "let string<size 4> s ← \"héllo\"  — rejected"
+summary = "A string literal whose Unicode scalar count exceeds `string[N]` is rejected at compile time with `textus_literal_too_long`."
+syntax = "let string[4] s ← \"héllo\"  — rejected"
 related = ["textus", "bounded-string-literal"]
 locale = "en"
 no_expected = "rejects"
@@ -16,10 +16,10 @@ check_only = true
 
 +++ faber
 # textus reject case — `"héllo"` has 5 Unicode scalars and does not fit
-# `string<size 4>`. This exemplum intentionally fails to check with
+# `string[4]`. This exemplum intentionally fails to check with
 # `textus_literal_too_long` (`E1294`).
 
 main {
-    let string<size 4> s ← "héllo"
+    let string[4] s ← "héllo"
     print s
 }

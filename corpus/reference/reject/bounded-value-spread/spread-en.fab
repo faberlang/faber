@@ -17,7 +17,7 @@ check_only = true
 
 +++ faber
 main {
-    let list<list<int, size 4>> xs ← [[1]]
+    let list<list<int, [4]>> xs ← [[1]]
     let _ out ← [spread xs]
     print out[0][0]
 }

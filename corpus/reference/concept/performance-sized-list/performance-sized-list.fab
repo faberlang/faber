@@ -5,7 +5,7 @@ kind = "concept"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "itera_stmt", "itera_clause", "itera_binding", "expression", "literal", "call_expr", "call_suffix", "member_suffix", "argument_list", "argument", "assignment", "equality", "equality_tail", "additive_expr", "array_literal", "nota_stmt", "incipit_stmt"]
 category = "list"
 summary = "Contrasts dynamically growing append-built output with a statically capacity-sized list."
-syntax = "mut list<T> xs ← [] | mut list<T, size N> xs ← []"
+syntax = "mut list<T> xs ← [] | mut list<T, [N]> xs ← []"
 related = ["lista", "itera", "performance-fast-forms"]
 locale = "en"
 
@@ -30,7 +30,7 @@ fn dynamic_total(list<int> input) → int {
 }
 
 fn sized_total(list<int> input) → int ⇥ string {
-    mut list<int, size 200000> values ← []
+    mut list<int, [200000]> values ← []
 
     for from input let value {
         values.append(value)

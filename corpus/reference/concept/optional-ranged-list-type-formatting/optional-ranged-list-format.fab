@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "functio_decl", "param_list", "parameter", "re
 category = "list"
 canonical = false
 summary = "Formatting an optional bounded list preserves the authored length range."
-syntax = "list<int, size 0 … 3> ∪ none"
+syntax = "list<int, [0 … 3]> ∪ none"
 related = ["list<T, size lo … hi>", "format"]
 locale = "en"
 
@@ -16,7 +16,7 @@ locale = "en"
 # =============================================================================
 #
 # What this teaches:
-#   • `list<int, size 0 … 3> ∪ none` is an optional list whose length is limited
+#   • `list<int, [0 … 3]> ∪ none` is an optional list whose length is limited
 #     to 0 through 3; `faber format` writes the same range back, not a single
 #     size.
 #   • A caller passes a list within the range, or `null`.
@@ -28,12 +28,12 @@ locale = "en"
 # See also: lista
 # =============================================================================
 
-fn show(list<int, size 0 … 3> ∪ none xs) → void {
+fn show(list<int, [0 … 3]> ∪ none xs) → void {
     print xs
 }
 
 main {
-    let list<int, size 0 … 3> pair ← [1, 2, 3]
+    let list<int, [0 … 3]> pair ← [1, 2, 3]
     show(pair)
     show(null)
 }

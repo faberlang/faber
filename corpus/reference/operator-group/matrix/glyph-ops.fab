@@ -49,15 +49,15 @@ locale = "en"
 # EXPECTED stdout: see glyph-ops.expected
 
 main {
-    let vf32[3] a ← [1.0, 2.0, 3.0] ↦ vector<f32, size 3>
-    let vf32[2] p ← [1.0, 1.0] ↦ vector<f32, size 2>
+    let vf32[3] a ← [1.0, 2.0, 3.0] ↦ vector<f32, [3]>
+    let vf32[2] p ← [1.0, 1.0] ↦ vector<f32, [2]>
     let matrix<f32, [3, 2]> o ← a ⊗ p
-    let vf32[2] q ← [1.0, 1.0] ↦ vector<f32, size 2>
-    let vf32[4] s ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, size 4>
+    let vf32[2] q ← [1.0, 1.0] ↦ vector<f32, [2]>
+    let vf32[4] s ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, [4]>
     let matrix<f32, [2, 4]> right ← q ⊗ s
     print o ⋅ right
     print o.transpose()
-    print o.apply([2.0, 3.0] ↦ vector<f32, size 2>)
+    print o.apply([2.0, 3.0] ↦ vector<f32, [2]>)
     print o ⊙ o
     let matrix<f32, [2, 2]> m ← [[4.0, 7.0], [2.0, 6.0]] ↦ matrix<f32, [2, 2]>
     let matrix<f32, [2, 2]> ∪ none inverted ← m.invert()

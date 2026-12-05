@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "binding"
 canonical = false
 summary = "Returning a borrowed bounded parameter requires an explicit acquisition."
-syntax = "fn take(bool b, list<int, size 4> a) → list<int, size 4> { return b ✓ [1] ✗ a } — rejected"
+syntax = "fn take(bool b, list<int, [4]> a) → list<int, [4]> { return b ✓ [1] ✗ a } — rejected"
 related = ["copy", "own", "ref"]
 locale = "en"
 diagnostic = "E1665"
@@ -16,11 +16,11 @@ diagnostics = ["E1665"]
 check_only = true
 
 +++ faber
-fn take(bool b, list<int, size 4> a) → list<int, size 4> {
+fn take(bool b, list<int, [4]> a) → list<int, [4]> {
     return b ✓ [1] ✗ a
 }
 
 main {
-    let list<int, size 4> a ← [1]
+    let list<int, [4]> a ← [1]
     print take(true, a)[0]
 }

@@ -5,7 +5,7 @@ kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "binding_decl", "varia_decl", "ref_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "spelled_lift", "array_literal", "assignment", "transfer", "place", "call_expr", "expression", "literal"]
 category = "binding"
 summary = "Storing a ref view into a longer-lived writable place is refused once: ref_view_escape_store."
-syntax = "ref list<int, size 4> b ← a; mut list<int, size 4> dst ← [5, 6, 7, 8]; dst ← b"
+syntax = "ref list<int, [4]> b ← a; mut list<int, [4]> dst ← [5, 6, 7, 8]; dst ← b"
 related = ["ref", "mut", "list<T, size N>", "de", "varia"]
 locale = "en"
 no_expected = "rejects"
@@ -25,9 +25,9 @@ check_only = true
 # (`cur ← other`) stays allowed (ref-bounded-view).
 
 main {
-    mut list<int, size 4> a ← [1, 2, 3, 4]
+    mut list<int, [4]> a ← [1, 2, 3, 4]
 
-    ref list<int, size 4> b ← a
-    mut list<int, size 4> dst ← [5, 6, 7, 8]
+    ref list<int, [4]> b ← a
+    mut list<int, [4]> dst ← [5, 6, 7, 8]
     dst ← b
 }

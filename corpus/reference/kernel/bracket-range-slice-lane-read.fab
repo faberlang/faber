@@ -16,7 +16,7 @@ kernel pick(tensor<f32, [4, 8]> src, mut tensor<f32, [4]> out) → void {
     for from out at [i] thread lane let lane_value {
         let _ row ← src[[i, 0 ‥ 8]]
         let _ stepped ← src[[i, 1 ‥ 8 step 2]]
-        let vf32[4] v ← [i ↦ f32, 2.0, 3.0, 4.0] ↦ vector<f32, size 4>
+        let vf32[4] v ← [i ↦ f32, 2.0, 3.0, 4.0] ↦ vector<f32, [4]>
         let vf32[2] pair ← v[0 ‥ 2]
         mut f32 total ← lane_value
 

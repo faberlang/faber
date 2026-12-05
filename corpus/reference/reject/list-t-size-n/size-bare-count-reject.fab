@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "list"
 canonical = false
 summary = "A list count is written after size: a bare list<T, 4> is retired by name."
-syntax = "list<int, 4> — rejected; write list<int, size 4>"
+syntax = "list<int, 4> — rejected; write list<int, [4]>"
 related = ["list<T, size lo ‥ hi>", "size", "‥", "…"]
 locale = "en"
 no_expected = "rejects"
@@ -22,7 +22,7 @@ check_only = true
 # This exemplum intentionally fails to compile.
 #
 # What this teaches:
-#   • A list bound is a count, so it follows `size`: `list<int, size 4>` holds at most 4 elements and is the sugar for `list<int, size 0 … 4>`.
+#   • A list bound is a count, so it follows `size`: `list<int, [4]>` holds at most 4 elements and is the sugar for `list<int, [0 … 4]>`.
 #
 # Common mistakes:
 #   • Writing the capacity as a bare number, as the other bounded heads still do; a list takes `size` first.

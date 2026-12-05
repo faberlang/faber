@@ -6,7 +6,7 @@ kind = "reject"
 category = "binding"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "binding_decl", "fixum_decl", "varia_decl", "ref_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "sized_range_argument", "range_argument", "range_glyph", "range_bound", "array_literal", "assignment", "transfer", "place", "call_expr", "member_suffix", "expression", "literal", "nota_stmt"]
 summary = "A write through a ref view over a bounded buffer is refused once: assign_through_ref."
-syntax = "de lista<numerus, magnitudo 4> b ← a; b[0] ← 9"
+syntax = "de lista<numerus, [4]> b ← a; b[0] ← 9"
 related = ["de", "lista<T, magnitudo lo ‥ hi>", "ref", "varia"]
 no_expected = "rejects"
 diagnostic = "E1542"
@@ -19,14 +19,14 @@ check_only = true
 # =============================================================================
 # mutabilitas — no write through a `ref` view of a bounded buffer
 # =============================================================================
-# `de lista<numerus, magnitudo 4> b ← a` is a read-only, zero-copy borrow. The single
+# `de lista<numerus, [4]> b ← a` is a read-only, zero-copy borrow. The single
 # diagnostic for the write is `assign_through_ref`; the read-only discipline
 # is ref-bounded-view.
 
 incipit {
-    varia lista<numerus, magnitudo 4> a ← [1, 2, 3, 4]
+    varia lista<numerus, [4]> a ← [1, 2, 3, 4]
 
-    de lista<numerus, magnitudo 4> b ← a
+    de lista<numerus, [4]> b ← a
     b[0] ← 9
     nota b[0]
 }

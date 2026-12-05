@@ -5,32 +5,32 @@ kind = "concept"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "binding_decl", "functio_decl", "param_list", "return_clause", "redde_stmt", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "array_literal", "expression"]
 category = "binding"
 summary = "A named bounded buffer can be copied, moved, or borrowed read-only."
-syntax = "sit lista<numerus, magnitudo 4> b ← exemplum a"
+syntax = "sit lista<numerus, [4]> b ← exemplum a"
 related = ["copy", "own", "ref"]
 locale = "la"
 
 +++ faber
-functio fresh_return() → lista<numerus, magnitudo 4> {
+functio fresh_return() → lista<numerus, [4]> {
     redde [4]
 }
 
-functio local_return() → lista<numerus, magnitudo 4> {
-    sit lista<numerus, magnitudo 4> local ← [3]
+functio local_return() → lista<numerus, [4]> {
+    sit lista<numerus, [4]> local ← [3]
     redde local
 }
 
-functio copy_return(lista<numerus, magnitudo 4> source) → lista<numerus, magnitudo 4> {
-    sit lista<numerus, magnitudo 4> result ← exemplum source
+functio copy_return(lista<numerus, [4]> source) → lista<numerus, [4]> {
+    sit lista<numerus, [4]> result ← exemplum source
     redde result
 }
 
 incipit {
-    sit lista<numerus, magnitudo 4> a ← [1]
-    sit lista<numerus, magnitudo 4> b ← exemplum a
-    de lista<numerus, magnitudo 4> view ← a
+    sit lista<numerus, [4]> a ← [1]
+    sit lista<numerus, [4]> b ← exemplum a
+    de lista<numerus, [4]> view ← a
     nota view[0]
-    sit lista<numerus, magnitudo 4> c ← penes a
-    sit (lista<numerus, magnitudo 4>) → numerus read ← (lista<numerus, magnitudo 4> values) → numerus ∴ values[0]
+    sit lista<numerus, [4]> c ← penes a
+    sit (lista<numerus, [4]>) → numerus read ← (lista<numerus, [4]> values) → numerus ∴ values[0]
     nota b[0] + read(c)
     nota local_return()[0]
     nota copy_return(b)[0]

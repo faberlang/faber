@@ -12,8 +12,8 @@ related = ["reduce", "for"]
 
 +++ faber
 main {
-    let list<int, size 3> xs ← [1, 2, 3]
-    let list<int, size 3> ys ← [10, 20, 30]
+    let list<int, [3]> xs ← [1, 2, 3]
+    let list<int, [3]> ys ← [10, 20, 30]
     let list<int> zs ← [1, 2]
 
     # Lockstep head: 1*10 + 2*20 + 3*30 = 140

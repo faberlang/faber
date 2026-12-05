@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "list"
 canonical = false
 summary = "A kernel needs a finite constant upper size: a list with size … ∞ is refused by name."
-syntax = "@ kernel fn k(list<int, size 1 … ∞> xs) — rejected"
+syntax = "@ kernel fn k(list<int, [1 … ∞]> xs) — rejected"
 related = ["list<T, size lo ‥ hi>", "size", "‥", "…"]
 locale = "en"
 no_expected = "rejects"
@@ -17,7 +17,7 @@ check_only = true
 
 +++ faber
 # =============================================================================
-# list<T, size 1 … ∞> — a kernel needs a finite size
+# list<T, [1 … ∞]> — a kernel needs a finite size
 # =============================================================================
 # This exemplum intentionally fails to compile.
 #
@@ -29,7 +29,7 @@ check_only = true
 
 @ kernel
 @ public
-fn launch(list<int, size 1 … ∞> xs, u32 lane) → void {
+fn launch(list<int, [1 … ∞]> xs, u32 lane) → void {
 }
 
 main {

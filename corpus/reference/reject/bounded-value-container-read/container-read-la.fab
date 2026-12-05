@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "binding"
 canonical = false
 summary = "An unmarked container read into a bounded buffer binding is refused."
-syntax = "sit lista<numerus, magnitudo 4> b ← values[0] — rejected"
+syntax = "sit lista<numerus, [4]> b ← values[0] — rejected"
 related = ["copy", "own", "ref"]
 locale = "la"
 diagnostic = "E1666"
@@ -17,7 +17,7 @@ check_only = true
 
 +++ faber
 incipit {
-    sit lista<lista<numerus, magnitudo 4>> values ← [[1]]
-    sit lista<numerus, magnitudo 4> b ← values[0]
+    sit lista<lista<numerus, [4]>> values ← [[1]]
+    sit lista<numerus, [4]> b ← values[0]
     nota b[0]
 }

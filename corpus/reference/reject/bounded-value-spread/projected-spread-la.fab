@@ -17,7 +17,7 @@ check_only = true
 
 +++ faber
 genus Capsa {
-    varia lista<lista<numerus, magnitudo 4>> valores
+    varia lista<lista<numerus, [4]>> valores
 }
 
 incipit {

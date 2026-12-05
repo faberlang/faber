@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "binding"
 canonical = false
 summary = "Returning a field of a named bounded buffer is refused: bind a local copy or move first."
-syntax = "fn take(Holder holder) → list<int, size 4> { return holder.values } — rejected"
+syntax = "fn take(Holder holder) → list<int, [4]> { return holder.values } — rejected"
 related = ["copy", "own", "ref", "genus"]
 locale = "en"
 diagnostic = "E1665"
@@ -17,10 +17,10 @@ check_only = true
 
 +++ faber
 class Holder {
-    mut list<int, size 4> values
+    mut list<int, [4]> values
 }
 
-fn take(Holder holder) → list<int, size 4> {
+fn take(Holder holder) → list<int, [4]> {
     return holder.values
 }
 

@@ -16,10 +16,10 @@ main {
     let list<i8> narrow ← values ↦ list<i8> ⊥ [0]
     print narrow
     let list<int> long ← [1, 2, 3]
-    let list<i8, size 2> small ← long ↦ list<i8, size 2> ⊥ [0, 0]
+    let list<i8, [2]> small ← long ↦ list<i8, [2]> ⊥ [0, 0]
     print small
     let list<int> fits ← [1, 2]
-    let list<i8, size 2> bounded ← fits ↦ list<i8, size 2>
+    let list<i8, [2]> bounded ← fits ↦ list<i8, [2]>
     print bounded
     let list<f64> floats ← fits ↦ list<f64>
     print floats
@@ -29,12 +29,12 @@ main {
     print from_float
     let list<int> literal ← [13, 17, 11, 12, 16, 14, 10, 15] ↦ list<int>
     print literal
-    let list<i8, size 3> source ← [1, -2, 127]
+    let list<i8, [3]> source ← [1, -2, 127]
     let list<int> widened ← source ↦ list<int>
     print widened
-    let list<int, size 3> bounded_widened ← source ↦ list<int, size 3>
+    let list<int, [3]> bounded_widened ← source ↦ list<int, [3]>
     print bounded_widened
-    let list<int, size 2> too_small ← source ↦ list<int, size 2> ⊥ [9]
+    let list<int, [2]> too_small ← source ↦ list<int, [2]> ⊥ [9]
     print too_small
     let list<f64> wide ← [9007199254740992.0]
     let list<i64> signed_wide ← wide ↦ list<i64>
@@ -42,7 +42,7 @@ main {
     let list<u64> unsigned_wide ← wide ↦ list<u64>
     print unsigned_wide
     let list<f64> upper ← [9223372036854775808.0]
-    let list<u64, size 1> unsigned_upper ← upper ↦ list<u64, size 1>
+    let list<u64, [1]> unsigned_upper ← upper ↦ list<u64, [1]>
     print unsigned_upper
     let list<f64> overflow ← [18446744073709551616.0]
     let list<u64> unsigned_fallback ← overflow ↦ list<u64> ⊥ [7]

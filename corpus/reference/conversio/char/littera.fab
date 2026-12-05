@@ -28,7 +28,7 @@ locale = "en"
 #   • code points use the `code` hint: `'A' ↦ u32 via code` is 65 and
 #     `65 ↦ char via code` is 'A' (fails above U+10FFFF and on surrogates).
 #   • Every failable row takes a `⊥` default (or propagates through `⇥`).
-#     A one-letter literal is ascii<size 1>, so a bare ascii default needs two.
+#     A one-letter literal is ascii[1], so a bare ascii default needs two.
 #
 # Common mistakes:
 #   • Expecting `65 ↦ char` to be 'A' — without `code` it is the digits rule

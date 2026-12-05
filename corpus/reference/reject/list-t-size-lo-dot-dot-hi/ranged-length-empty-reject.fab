@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "list"
 canonical = false
 summary = "empty is refused for a range whose minimum is one or more."
-syntax = "let list<int, size 1 … ∞> xs ← empty — rejected"
+syntax = "let list<int, [1 … ∞]> xs ← empty — rejected"
 related = ["list<T, size lo ‥ hi>", "‥", "…"]
 locale = "en"
 no_expected = "rejects"
@@ -17,7 +17,7 @@ check_only = true
 
 +++ faber
 # =============================================================================
-# list<T, size lo ‥ hi> — empty has length zero
+# list<T, [lo ‥ hi]> — empty has length zero
 # =============================================================================
 # This exemplum intentionally fails to compile.
 #
@@ -28,6 +28,6 @@ check_only = true
 #   • Writing empty to mean a list to fill later; use a range from 0, or list<int>.
 
 main {
-    let list<int, size 1 … ∞> xs ← empty
+    let list<int, [1 … ∞]> xs ← empty
     print xs
 }

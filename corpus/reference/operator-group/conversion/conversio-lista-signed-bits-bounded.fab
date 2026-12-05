@@ -6,19 +6,19 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "conversion"
 canonical = false
 summary = "Same-width signed list patterns into bounded bits lists."
-syntax = "list<i16> ↦ list<b16, size N>"
+syntax = "list<i16> ↦ list<b16, [N]>"
 related = ["↦", "list<b16>", "i16", "lista", "bounded"]
 locale = "en"
 
 +++ faber
 main {
     let list<i16> signed ← [-1, -128, 127, 1]
-    let list<b16, size 4> bits ← signed ↦ list<b16, size 4>
-    let list<i16, size 4> restored ← bits ↦ list<i16, size 4>
+    let list<b16, [4]> bits ← signed ↦ list<b16, [4]>
+    let list<i16, [4]> restored ← bits ↦ list<i16, [4]>
     print restored
-    let list<i16, size 2> bounded_overflow ← bits ↦ list<i16, size 2> ⊥ [7, 8]
+    let list<i16, [2]> bounded_overflow ← bits ↦ list<i16, [2]> ⊥ [7, 8]
     print bounded_overflow
-    let list<b16, size 2> overflow ← signed ↦ list<b16, size 2> ⊥ [(0 ↦ u16) ↦ b16, (1 ↦ u16) ↦ b16]
+    let list<b16, [2]> overflow ← signed ↦ list<b16, [2]> ⊥ [(0 ↦ u16) ↦ b16, (1 ↦ u16) ↦ b16]
     let list<i16> recovered ← overflow ↦ list<i16>
     print recovered
 }

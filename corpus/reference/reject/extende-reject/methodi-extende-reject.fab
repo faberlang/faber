@@ -19,7 +19,7 @@ check_only = true
 # grow in place. Extend into a plain list, or append one element at a time
 # (the bounded append reports an overflow on the alternate channel).
 main {
-    mut list<int, size 2> small ← [1, 2]
+    mut list<int, [2]> small ← [1, 2]
     let list<int> more ← [3, 4]
     small.extend(more)
 }

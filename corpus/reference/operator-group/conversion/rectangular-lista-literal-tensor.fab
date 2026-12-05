@@ -32,7 +32,7 @@ locale = "en"
 
 main {
     let tf32[3, 3] grid ← [[0.0, 0.0, 0.0], [1.0, 2.0, 0.0], [0.0, 0.0, 0.0]] ↦ tensor<f32, [3, 3]>
-    let list<int, size 2> dims ← grid.shape()
+    let list<int, [2]> dims ← grid.shape()
     let list<f32> flat ← grid.flatten()
     print dims
     print grid.length()

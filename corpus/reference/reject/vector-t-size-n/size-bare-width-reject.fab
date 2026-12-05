@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "vector"
 canonical = false
 summary = "A vector lane count is written after size: a bare vector<T, 4> is retired by name."
-syntax = "vector<f32, 4> — rejected; write vector<f32, size 4> (the vf32[4] shorthand is unchanged)"
+syntax = "vector<f32, 4> — rejected; write vector<f32, [4]> (the vf32[4] shorthand is unchanged)"
 related = ["vector<T, size N>", "vf32[N]", "size"]
 locale = "en"
 no_expected = "rejects"
@@ -22,7 +22,7 @@ check_only = true
 # This exemplum intentionally fails to compile.
 #
 # What this teaches:
-#   • A vector lane count is a count, so the long form writes it after `size`: `vector<f32, size 4>`. The `vf32[4]` shorthand keeps its brackets, which already mark an extent.
+#   • A vector lane count is a count, so the long form writes it after `size`: `vector<f32, [4]>`. The `vf32[4]` shorthand keeps its brackets, which already mark an extent.
 #
 # Common mistakes:
 #   • Writing the lane count as a bare number or name in the long form; it takes `size` first.

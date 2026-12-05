@@ -17,7 +17,7 @@ check_only = true
 
 +++ faber
 incipit {
-    sit lista<lista<numerus, magnitudo 4>> xs ← [[1]]
+    sit lista<lista<numerus, [4]>> xs ← [[1]]
     sit _ exitus ← [sparge xs]
     nota exitus[0][0]
 }

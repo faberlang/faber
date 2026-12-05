@@ -6,7 +6,7 @@ kind = "reject"
 category = "binding"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "binding_decl", "varia_decl", "ref_decl", "sit_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "spelled_lift", "array_literal", "clausura_expr", "clausura_signature", "callable_purity", "clausura_joint", "call_expr", "call_suffix", "argument_list", "member_suffix", "nota_stmt", "expression", "literal"]
 summary = "Capturing a ref view in a closure is always refused: ref_view_escape_closure."
-syntax = "de lista<numerus, magnitudo 4> b ← a; sit () captura → numerus read ← () captura → numerus ∴ b[0]"
+syntax = "de lista<numerus, [4]> b ← a; sit () captura → numerus read ← () captura → numerus ∴ b[0]"
 related = ["de", "captura", "clausura", "lista<T, magnitudo N>", "ref"]
 no_expected = "rejects"
 diagnostic = "E1538"
@@ -25,9 +25,9 @@ check_only = true
 # source to the closure as a parameter instead (ref-bounded-view).
 
 incipit {
-    varia lista<numerus, magnitudo 4> a ← [1, 2, 3, 4]
+    varia lista<numerus, [4]> a ← [1, 2, 3, 4]
 
-    de lista<numerus, magnitudo 4> b ← a
+    de lista<numerus, [4]> b ← a
     sit () captura → numerus read ← () captura → numerus ∴ b[0]
     nota read()
 }

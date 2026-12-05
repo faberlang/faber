@@ -5,7 +5,7 @@ kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "return_clause", "incipit_stmt", "binding_decl", "varia_decl", "ref_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "spelled_lift", "array_literal", "redde_stmt", "expression", "literal"]
 category = "binding"
 summary = "Returning a ref view from the function that owns its source is refused once: ref_view_escape_return."
-syntax = "ref list<int, size 4> b ← a inside a function; return b"
+syntax = "ref list<int, [4]> b ← a inside a function; return b"
 related = ["ref", "return", "fn", "list<T, size N>", "de", "redde"]
 locale = "en"
 no_expected = "rejects"
@@ -24,10 +24,10 @@ check_only = true
 # `ref_view_escape_return`: a return is legal only when every root of the
 # view is a parameter and the return type is marked `ref` (ref-bounded-view).
 
-fn make() → ref list<int, size 4> {
-    mut list<int, size 4> a ← [1, 2, 3, 4]
+fn make() → ref list<int, [4]> {
+    mut list<int, [4]> a ← [1, 2, 3, 4]
 
-    ref list<int, size 4> b ← a
+    ref list<int, [4]> b ← a
     return b
 }
 

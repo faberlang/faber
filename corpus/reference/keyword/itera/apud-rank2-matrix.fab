@@ -39,8 +39,8 @@ locale = "en"
 #   r, c, cell per line — rows outer (0‥2), columns inner (0‥3).
 
 main {
-    let vf32[2] a ← [1.0, 2.0] ↦ vector<f32, size 2>
-    let vf32[3] b ← [10.0, 20.0, 30.0] ↦ vector<f32, size 3>
+    let vf32[2] a ← [1.0, 2.0] ↦ vector<f32, [2]>
+    let vf32[3] b ← [10.0, 20.0, 30.0] ↦ vector<f32, [3]>
     let matrix<f32, [2, 3]> m ← a ⊗ b
 
     for from m at [r, c] let cell {

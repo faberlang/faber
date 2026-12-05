@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "binding"
 canonical = false
 summary = "Returning a borrowed bounded parameter requires an explicit acquisition."
-syntax = "functio take(lista<numerus, magnitudo 4> a) → lista<numerus, magnitudo 4> { redde a } — rejected"
+syntax = "functio take(lista<numerus, [4]> a) → lista<numerus, [4]> { redde a } — rejected"
 related = ["copy", "own", "ref"]
 locale = "la"
 diagnostic = "E1665"
@@ -16,11 +16,11 @@ diagnostics = ["E1665"]
 check_only = true
 
 +++ faber
-functio take(lista<numerus, magnitudo 4> a) → lista<numerus, magnitudo 4> {
+functio take(lista<numerus, [4]> a) → lista<numerus, [4]> {
     redde a
 }
 
 incipit {
-    sit lista<numerus, magnitudo 4> a ← [1]
+    sit lista<numerus, [4]> a ← [1]
     nota take(a)[0]
 }

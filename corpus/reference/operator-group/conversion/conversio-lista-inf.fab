@@ -18,12 +18,12 @@ main {
     let list<f64> values ← [-2.9, 3.8]
     let list<inf> integers ← values ↦ list<inf>
     print integers
-    let list<inf, size 2> bounded ← values ↦ list<inf, size 2>
+    let list<inf, [2]> bounded ← values ↦ list<inf, [2]>
     print bounded
-    let list<inf, size 1> overflow ← values ↦ list<inf, size 1> ⊥ [0]
+    let list<inf, [1]> overflow ← values ↦ list<inf, [1]> ⊥ [0]
     print overflow
     let list<f32> narrow ← [-1.5, 2.5]
-    let list<inf, size 2> narrow_bounded ← narrow ↦ list<inf, size 2>
+    let list<inf, [2]> narrow_bounded ← narrow ↦ list<inf, [2]>
     print narrow_bounded
 }
 

@@ -16,12 +16,12 @@ diagnostics = ["E1664"]
 check_only = true
 
 +++ faber
-functio inspect(lista<numerus, magnitudo 4> values) {
+functio inspect(lista<numerus, [4]> values) {
     sit () captura → numerus read ← () captura → numerus ∴ values[0]
     nota read()
 }
 
 incipit {
-    sit lista<numerus, magnitudo 4> values ← [1]
+    sit lista<numerus, [4]> values ← [1]
     inspect(values)
 }

@@ -17,7 +17,7 @@ kernel floor_glyph<size N>(tensor<f32, [N]> qs, mut tensor<f32, [N]> cells) → 
 }
 
 main {
-    let list<f32, size 4> values ← [2.5, -2.5, 0.0, 7.0]
+    let list<f32, [4]> values ← [2.5, -2.5, 0.0, 7.0]
     let tensor<f32, [4]> qs ← values ↦ tensor<f32, [4]>
     mut tensor<f32, [4]> glyph ← tf32[4] {}
     floor_glyph(qs, mut glyph)

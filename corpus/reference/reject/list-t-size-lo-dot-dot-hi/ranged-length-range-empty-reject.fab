@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "list"
 canonical = false
 summary = "A range that holds no length is refused."
-syntax = "list<int, size 4 ‥ 4> — rejected"
+syntax = "list<int, [4 ‥ 4]> — rejected"
 related = ["list<T, size lo ‥ hi>", "‥", "…"]
 locale = "en"
 no_expected = "rejects"
@@ -17,7 +17,7 @@ check_only = true
 
 +++ faber
 # =============================================================================
-# list<T, size lo ‥ hi> — a range with no length
+# list<T, [lo ‥ hi]> — a range with no length
 # =============================================================================
 # This exemplum intentionally fails to compile.
 #
@@ -25,9 +25,9 @@ check_only = true
 #   • 4‥4 is half open, so it holds no length; 4…4 holds exactly 4.
 #
 # Common mistakes:
-#   • Writing 4‥4 for exactly four; write 4…4, or list<int, size 4>.
+#   • Writing 4‥4 for exactly four; write 4…4, or list<int, [4]>.
 
 main {
-    let list<int, size 4 ‥ 4> xs ← [1, 2, 3, 4]
+    let list<int, [4 ‥ 4]> xs ← [1, 2, 3, 4]
     print xs
 }

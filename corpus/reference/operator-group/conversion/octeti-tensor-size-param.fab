@@ -69,7 +69,7 @@ main {
         let tensor<f32, [size n]> decoded ← decode(proto, raw)
         print decoded[[0]]
         print decoded[[2]]
-        let list<int, size 1> dims ← proto.shape()
+        let list<int, [1]> dims ← proto.shape()
         print dims
     }
     catch err {

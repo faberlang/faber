@@ -40,10 +40,10 @@ locale = "en"
 #   [6.0, 12.0]
 
 main {
-    let vf32[2] a ← [1.0, 2.0] ↦ vector<f32, size 2>
-    let vf32[3] p ← [1.0, 1.0, 1.0] ↦ vector<f32, size 3>
+    let vf32[2] a ← [1.0, 2.0] ↦ vector<f32, [2]>
+    let vf32[3] p ← [1.0, 1.0, 1.0] ↦ vector<f32, [3]>
     let matrix<f32, [2, 3]> m ← a ⊗ p
-    let vf32[3] v ← [1.0, 2.0, 3.0] ↦ vector<f32, size 3>
+    let vf32[3] v ← [1.0, 2.0, 3.0] ↦ vector<f32, [3]>
     let vf32[2] product ← m ⋅ v
     let vf32[2] method_product ← m.apply(v)
     print product

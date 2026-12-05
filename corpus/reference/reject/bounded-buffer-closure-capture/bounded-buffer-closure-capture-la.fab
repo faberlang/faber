@@ -17,7 +17,7 @@ check_only = true
 
 +++ faber
 incipit {
-    sit lista<numerus, magnitudo 4> values ← [1]
+    sit lista<numerus, [4]> values ← [1]
     sit () captura → numerus read ← () captura → numerus ∴ values[0]
     nota read()
 }

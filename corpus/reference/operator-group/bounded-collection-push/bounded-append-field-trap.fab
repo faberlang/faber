@@ -16,7 +16,7 @@ stderr_contains = "bounded collection push at capacity"
 
 +++ faber
 class Box {
-    mut list<int, size 1> values
+    mut list<int, [1]> values
 }
 
 main {

@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "list"
 canonical = false
 summary = "An inferred ascii count needs the size marker: bare ascii<_> is retired by name."
-syntax = "ascii<_> — rejected; write ascii<size _>"
+syntax = "ascii<_> — rejected; write ascii[_]"
 related = ["ascii<size _>", "size"]
 locale = "en"
 no_expected = "rejects"
@@ -17,7 +17,7 @@ check_only = true
 
 +++ faber
 # =============================================================================
-# ascii<size _> — the bare count hole is retired
+# ascii[_] — the bare count hole is retired
 # =============================================================================
 # This exemplum intentionally fails to compile.
 

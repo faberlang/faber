@@ -4,8 +4,8 @@ term = "textus"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "conversio_expr", "expression"]
 category = "conversion"
-summary = "Decline: bounded textus<magnitudo N> cannot resize directly to bounded textus<magnitudo M>."
-syntax = "textus<magnitudo N> ↦ textus<magnitudo M>"
+summary = "Decline: bounded textus[N] cannot resize directly to bounded textus[M]."
+syntax = "textus[N] ↦ textus[M]"
 related = ["↦", "textus"]
 locale = "en"
 diagnostics = ["E1430"]
@@ -27,6 +27,6 @@ check_only = true
 # Common mistakes:
 #   • expecting a resize to truncate Unicode scalars silently.
 
-fn resize(string<size 8> raw) → string<size 4> {
-    return raw ↦ string<size 4>
+fn resize(string[8] raw) → string[4] {
+    return raw ↦ string[4]
 }

@@ -17,13 +17,13 @@ locale = "en"
 #
 # What this teaches:
 #   • `≅` and `≇` compare two text values by their character sequence, across
-#     `string`, `ascii`, `string<size N>` and `ascii<size N>`.
+#     `string`, `ascii`, `string[N]` and `ascii[N]`.
 #   • `"hi" ≅ 'hi'` is true; the carriers differ but the characters agree.
 #   • `≡` still needs identical types; reach for `≅` when the carriers differ.
 #
 # Common mistakes:
 #   • Expecting `≈` to compare text — `≈` is numeric only.
-#   • Expecting a capacity to matter — `string<size 8>` holding "hi" equals "hi".
+#   • Expecting a capacity to matter — `string[8]` holding "hi" equals "hi".
 #
 # See also: ≡, ≢, string, ascii
 # =============================================================================
@@ -31,8 +31,8 @@ locale = "en"
 main {
     let string s ← "hi"
     let ascii a ← 'hi'
-    let string<size 8> sized ← s ↦ string<size 8>
-    let ascii<size 4> code ← a ↦ ascii<size 4>
+    let string[8] sized ← s ↦ string[8]
+    let ascii[4] code ← a ↦ ascii[4]
     print s ≅ a
     print a ≅ sized
     print sized ≅ code

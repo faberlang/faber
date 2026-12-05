@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "list"
 canonical = false
 summary = "A name as a range end is refused: ends are integer literals or ∞."
-syntax = "list<int, size 1 ‥ n> — rejected"
+syntax = "list<int, [1 ‥ n]> — rejected"
 related = ["list<T, size lo ‥ hi>", "‥", "…"]
 locale = "en"
 no_expected = "rejects"
@@ -17,7 +17,7 @@ check_only = true
 
 +++ faber
 # =============================================================================
-# list<T, size lo ‥ hi> — a named end
+# list<T, [lo ‥ hi]> — a named end
 # =============================================================================
 # This exemplum intentionally fails to compile.
 #
@@ -29,6 +29,6 @@ check_only = true
 
 main {
     let int n ← 3
-    let list<int, size 1 ‥ n> xs ← [1]
+    let list<int, [1 ‥ n]> xs ← [1]
     print xs
 }

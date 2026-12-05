@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "binding"
 canonical = false
 summary = "Returning a field of a named bounded buffer is refused: bind a local copy or move first."
-syntax = "functio sumere(Capsa capsa) → lista<numerus, magnitudo 4> { redde capsa.valores } — rejected"
+syntax = "functio sumere(Capsa capsa) → lista<numerus, [4]> { redde capsa.valores } — rejected"
 related = ["copy", "own", "ref", "genus"]
 locale = "la"
 diagnostic = "E1665"
@@ -17,10 +17,10 @@ check_only = true
 
 +++ faber
 genus Capsa {
-    varia lista<numerus, magnitudo 4> valores
+    varia lista<numerus, [4]> valores
 }
 
-functio sumere(Capsa capsa) → lista<numerus, magnitudo 4> {
+functio sumere(Capsa capsa) → lista<numerus, [4]> {
     redde capsa.valores
 }
 

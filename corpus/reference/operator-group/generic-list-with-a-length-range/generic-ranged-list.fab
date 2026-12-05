@@ -6,17 +6,17 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "list"
 canonical = false
 summary = "A generic element parameter accepts a list whose length is described by a range."
-syntax = "fn count<T>(list<T, size 1 … ∞> xs)"
+syntax = "fn count<T>(list<T, [1 … ∞]> xs)"
 related = ["list<T, size lo … hi>", "generic function"]
 locale = "en"
 
 +++ faber
-fn count<T>(list<T, size 1 … ∞> xs) → int {
+fn count<T>(list<T, [1 … ∞]> xs) → int {
     return xs.length()
 }
 
 main {
-    let list<int, size 1 … ∞> xs ← [7]
+    let list<int, [1 … ∞]> xs ← [7]
     print count<int>(xs)
 }
 

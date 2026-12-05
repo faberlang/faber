@@ -17,11 +17,11 @@ check_only = true
 
 +++ faber
 genus Capsa {
-    varia lista<numerus, magnitudo 4> valores
+    varia lista<numerus, [4]> valores
 }
 
 incipit {
-    sit lista<numerus, magnitudo 4> fons ← [1]
+    sit lista<numerus, [4]> fons ← [1]
     sit Capsa basis ← Capsa { valores = [2] }
     sit Capsa nova ← Capsa { valores = fons } ex basis
     nota nova.valores[0]

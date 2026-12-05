@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "list"
 canonical = false
 summary = "A list literal whose length is outside the range is refused at compile time."
-syntax = "let list<int, size 2 ‥ 5> xs ← [1] — rejected"
+syntax = "let list<int, [2 ‥ 5]> xs ← [1] — rejected"
 related = ["list<T, size lo ‥ hi>", "‥", "…"]
 locale = "en"
 no_expected = "rejects"
@@ -17,7 +17,7 @@ check_only = true
 
 +++ faber
 # =============================================================================
-# list<T, size lo ‥ hi> — a literal outside the range
+# list<T, [lo ‥ hi]> — a literal outside the range
 # =============================================================================
 # This exemplum intentionally fails to compile.
 #
@@ -28,6 +28,6 @@ check_only = true
 #   • Expecting the length check to wait for run time; build it from a list with ↦ and recover with ⊥ instead.
 
 main {
-    let list<int, size 2 ‥ 5> xs ← [1]
+    let list<int, [2 ‥ 5]> xs ← [1]
     print xs
 }

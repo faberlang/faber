@@ -41,7 +41,7 @@ kernel floornum<size N>(tensor<f32, [N]> qs, mut tensor<i32, [N]> cells) → voi
 }
 
 main {
-    let list<f32, size 7> values ← [2.9, -0.5, 7.0, 0.25, -2.7, 31.999, 3000000000.0]
+    let list<f32, [7]> values ← [2.9, -0.5, 7.0, 0.25, -2.7, 31.999, 3000000000.0]
     let tensor<f32, [7]> qs ← values ↦ tensor<f32, [7]>
     mut tensor<i32, [7]> cells ← ti32[7] {}
     floornum(qs, mut cells)

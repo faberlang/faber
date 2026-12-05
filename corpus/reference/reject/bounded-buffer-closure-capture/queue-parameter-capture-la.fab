@@ -16,7 +16,7 @@ diagnostics = ["E1664"]
 check_only = true
 
 +++ faber
-functio inspect(queue<numerus, magnitudo 4> values) {
+functio inspect(queue<numerus, [4]> values) {
     sit () captura → vacuum read ← () captura → vacuum ∴ fac { nota values }
     read()
 }

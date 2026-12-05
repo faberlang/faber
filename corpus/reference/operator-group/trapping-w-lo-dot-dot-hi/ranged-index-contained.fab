@@ -24,7 +24,7 @@ fn read(tensor<f32, [8]> t, trapping<i32, 0 ‥ 8> row) → f32 {
 }
 
 main {
-    let list<f32, size 8> values ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+    let list<f32, [8]> values ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
     let tensor<f32, [8]> data ← values ↦ tensor<f32, [8]>
     let trapping<i32, 0 ‥ 8> row ← 3
     print data[row]

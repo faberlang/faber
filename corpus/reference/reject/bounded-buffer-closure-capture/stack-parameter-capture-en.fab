@@ -16,7 +16,7 @@ diagnostics = ["E1664"]
 check_only = true
 
 +++ faber
-fn inspect(stack<int, size 4> values) {
+fn inspect(stack<int, [4]> values) {
     let () capture → void read ← () capture → void ∴ do { print values }
     read()
 }

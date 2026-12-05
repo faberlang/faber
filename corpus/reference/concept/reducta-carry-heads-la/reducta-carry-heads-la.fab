@@ -12,8 +12,8 @@ related = ["reducta", "itera"]
 
 +++ faber
 incipit {
-    sit lista<numerus, magnitudo 3> xs ← [1, 2, 3]
-    sit lista<numerus, magnitudo 3> ys ← [10, 20, 30]
+    sit lista<numerus, [3]> xs ← [1, 2, 3]
+    sit lista<numerus, [3]> ys ← [10, 20, 30]
     sit lista<numerus> zs ← [1, 2]
 
     sit numerus productum ← reducta ex xs cum ys fer 0 ut acc sit x cum y {

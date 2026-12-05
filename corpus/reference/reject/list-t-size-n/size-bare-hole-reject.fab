@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "list"
 canonical = false
 summary = "An inferred list count needs the size marker: bare list<int, _> is retired by name."
-syntax = "list<int, _> — rejected; write list<int, size _>"
+syntax = "list<int, _> — rejected; write list<int, [_]>"
 related = ["list<T, size _>", "size"]
 locale = "en"
 no_expected = "rejects"
@@ -17,7 +17,7 @@ check_only = true
 
 +++ faber
 # =============================================================================
-# list<T, size _> — the bare count hole is retired
+# list<T, [_]> — the bare count hole is retired
 # =============================================================================
 # This exemplum intentionally fails to compile.
 
