@@ -661,7 +661,7 @@ fn failable_call_propagation_composes_declared_row_channel() {
     };
 
     let mut checker = h.checker();
-    checker.functions.insert(row_fn, row_sig);
+    checker.callables.functions.insert(row_fn, row_sig);
     checker.body.error_sink = Some(super::ErrorSink::Function(number));
 
     let admitted = checker.reject_failable_call(&call_sig, crate::test_support::test_span());
@@ -691,7 +691,7 @@ fn failable_call_propagation_rejects_declared_channel_mismatch() {
     call_sig.err = Some(text);
 
     let mut checker = h.checker();
-    checker.functions.insert(row_fn, row_sig);
+    checker.callables.functions.insert(row_fn, row_sig);
     checker.body.error_sink = Some(super::ErrorSink::Function(number));
 
     let admitted = checker.reject_failable_call(&call_sig, crate::test_support::test_span());
@@ -776,7 +776,7 @@ fn local_handler_keeps_original_error_with_registered_row_present() {
     call_sig.err = Some(text);
 
     let mut checker = h.checker();
-    checker.functions.insert(row_fn, row_sig);
+    checker.callables.functions.insert(row_fn, row_sig);
     checker.body.error_sink = Some(super::ErrorSink::Local(text));
 
     let admitted = checker.reject_failable_call(&call_sig, crate::test_support::test_span());
@@ -808,7 +808,7 @@ fn local_handler_mismatch_keeps_handler_issue_not_registry_seam() {
     call_sig.err = Some(text);
 
     let mut checker = h.checker();
-    checker.functions.insert(row_fn, row_sig);
+    checker.callables.functions.insert(row_fn, row_sig);
     checker.body.error_sink = Some(super::ErrorSink::Local(number));
 
     let admitted = checker.reject_failable_call(&call_sig, crate::test_support::test_span());
@@ -840,7 +840,7 @@ fn raise_throw_never_consults_registry_seam() {
     let row_sig = h.conversion_fn_sig(Some(bivalens));
 
     let mut checker = h.checker();
-    checker.functions.insert(row_fn, row_sig);
+    checker.callables.functions.insert(row_fn, row_sig);
     checker.body.error_sink = Some(super::ErrorSink::Function(number));
 
     let thrown = text_literal_expr(1);
@@ -874,7 +874,7 @@ fn bare_arrow_through_registered_row_composes_declared_channel() {
     let row_sig = h.conversion_fn_sig(Some(bivalens));
 
     let mut checker = h.checker();
-    checker.functions.insert(row_fn, row_sig);
+    checker.callables.functions.insert(row_fn, row_sig);
     checker.body.error_sink = Some(super::ErrorSink::Function(number));
 
     let mut source = text_literal_expr(1);
@@ -920,7 +920,7 @@ fn bare_arrow_through_registered_row_accepts_assignable_declared_channel() {
     let row_sig = h.conversion_fn_sig(Some(number));
 
     let mut checker = h.checker();
-    checker.functions.insert(row_fn, row_sig);
+    checker.callables.functions.insert(row_fn, row_sig);
     checker.body.error_sink = Some(super::ErrorSink::Function(number));
 
     let mut source = text_literal_expr(1);
@@ -956,7 +956,7 @@ fn inline_recovery_stays_target_typed() {
     let row_sig = h.conversion_fn_sig(Some(bivalens));
 
     let mut checker = h.checker();
-    checker.functions.insert(row_fn, row_sig);
+    checker.callables.functions.insert(row_fn, row_sig);
     checker.body.error_sink = Some(super::ErrorSink::Function(number));
 
     // Target-typed recovery: `⊥ 0` (number) admits, despite the declared channel.
@@ -1015,7 +1015,7 @@ fn conversion_assign_composes_declared_channel_through_conversion_seam() {
     let row_sig = h.conversion_fn_sig(Some(number));
 
     let mut checker = h.checker();
-    checker.functions.insert(row_fn, row_sig);
+    checker.callables.functions.insert(row_fn, row_sig);
     checker.body.error_sink = Some(super::ErrorSink::Function(number));
     checker.push_scope();
     checker.insert_binding(DefId(500), number);
@@ -1057,7 +1057,7 @@ fn conversion_assign_channel_mismatch_keeps_sem010_shape() {
     let row_sig = h.conversion_fn_sig(Some(bivalens));
 
     let mut checker = h.checker();
-    checker.functions.insert(row_fn, row_sig);
+    checker.callables.functions.insert(row_fn, row_sig);
     checker.body.error_sink = Some(super::ErrorSink::Function(number));
     checker.push_scope();
     checker.insert_binding(DefId(501), number);

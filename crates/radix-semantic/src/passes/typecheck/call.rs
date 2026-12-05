@@ -164,6 +164,7 @@ impl TypeChecker<'_> {
         for arg in args {
             self.check_expr(&mut arg.expr);
             if self
+                .tensor_policy
                 .tensor_edge_policies
                 .shifted_expressions
                 .contains(&arg.expr.id)
@@ -283,13 +284,18 @@ impl TypeChecker<'_> {
         name: Symbol,
         span: radix_lexer::Span,
     ) -> bool {
-        if self.unavailable_methods.is_empty() {
+        if self.callables.unavailable_methods.is_empty() {
             return false;
         }
         let Some(owner) = self.struct_def_from_type(receiver_ty) else {
             return false;
         };
-        let Some(gates) = self.unavailable_methods.get(&(owner, name)).cloned() else {
+        let Some(gates) = self
+            .callables
+            .unavailable_methods
+            .get(&(owner, name))
+            .cloned()
+        else {
             return false;
         };
         let owner_name = self.resolver.get_symbol(owner).map_or_else(
@@ -323,10 +329,13 @@ impl TypeChecker<'_> {
         def_id: DefId,
         span: radix_lexer::Span,
     ) -> bool {
-        if self.unavailable_functions.is_empty() && !self.resolver.has_unavailable_bindings() {
+        if self.callables.unavailable_functions.is_empty()
+            && !self.resolver.has_unavailable_bindings()
+        {
             return false;
         }
         let Some(gates) = self
+            .callables
             .unavailable_functions
             .get(&def_id)
             .cloned()
@@ -558,8 +567,7 @@ impl TypeChecker<'_> {
                 // A shifted tensor view must acquire an edge policy before it crosses an argument
                 // boundary. Its carrier type alone cannot establish that policy, so stop this
                 // argument's compatibility checks after reporting the missing resolution.
-                if tc
-                    .tensor_edge_policies
+                if tc.tensor_policy.tensor_edge_policies
                     .shifted_expressions
                     .contains(&arg.expr.id)
                 {
@@ -846,12 +854,14 @@ impl TypeChecker<'_> {
                 self.typecheck_call_arg_exprs(args);
                 return Some(self.error_type);
             }
-            self.imported_field_walk_calls.push(ImportedFieldWalkCall {
-                call_span: receiver.span,
-                namespace,
-                member: name,
-                is_selective: false,
-            });
+            self.tensor_policy
+                .imported_field_walk_calls
+                .push(ImportedFieldWalkCall {
+                    call_span: receiver.span,
+                    namespace,
+                    member: name,
+                    is_selective: false,
+                });
         }
         if let Some(gates) = self
             .resolver
@@ -869,7 +879,8 @@ impl TypeChecker<'_> {
             .namespace_file_tensor_edge_policy_requirements_canonical(namespace, name)
             .map(|(def_id, requirements)| (def_id, requirements.to_vec()));
         if let Some((def_id, requirements)) = &imported_policy {
-            self.tensor_edge_policy_imported_requirements
+            self.tensor_policy
+                .tensor_edge_policy_imported_requirements
                 .insert(*def_id, requirements.clone());
         }
         // The consumer has no local declaration carrying this function's axis flags, so the
@@ -1156,6 +1167,7 @@ impl TypeChecker<'_> {
             method_name
         };
         if self
+            .tensor_policy
             .tensor_edge_policies
             .shifted_expressions
             .contains(&receiver.id)
@@ -1265,7 +1277,7 @@ impl TypeChecker<'_> {
                 .map(|method| method.axis.clone());
             let method_def = self
                 .struct_def_from_type(receiver_ty)
-                .and_then(|def| self.method_defs.get(&(def, *name)).copied());
+                .and_then(|def| self.callables.method_defs.get(&(def, *name)).copied());
             let ret = self.with_chorda_scalar_closure_context(*name, |tc| {
                 if let Some(method_def) = method_def {
                     tc.check_instantiated_method_call_for_callee(
@@ -2087,7 +2099,7 @@ impl TypeChecker<'_> {
         }
         let method_def = self
             .struct_def_from_type(inner_ty)
-            .and_then(|def| self.method_defs.get(&(def, name)).copied());
+            .and_then(|def| self.callables.method_defs.get(&(def, name)).copied());
         let ret = if let Some(method_def) = method_def {
             self.check_instantiated_method_call_for_callee(
                 method_def,
@@ -2134,11 +2146,11 @@ impl TypeChecker<'_> {
             return Some(self.error_type);
         }
 
-        if let Some(sig) = self.functions.get(&def_id).cloned() {
+        if let Some(sig) = self.callables.functions.get(&def_id).cloned() {
             return Some(self.check_direct_function_call(def_id, &sig, site));
         }
 
-        if let Some(parent) = self.variant_parent.get(&def_id).copied() {
+        if let Some(parent) = self.variants.variant_parent.get(&def_id).copied() {
             return Some(self.check_variant_constructor_call(def_id, parent, site));
         }
 
@@ -2240,8 +2252,8 @@ impl TypeChecker<'_> {
             );
         }
         let (Some(fields), Some(field_names)) = (
-            self.variant_fields.get(&def_id).cloned(),
-            self.variant_field_names.get(&def_id).cloned(),
+            self.variants.variant_fields.get(&def_id).cloned(),
+            self.variants.variant_field_names.get(&def_id).cloned(),
         ) else {
             self.error_id(
                 SemanticErrorKind::VariableUndefined,
@@ -2262,6 +2274,7 @@ impl TypeChecker<'_> {
         let witnesses =
             self.constructor_witnesses(parent, site.explicit_type_args, site.expected, site.span);
         let mut vars: FxHashMap<Symbol, TypeId> = self
+            .nominals
             .type_params_by_def
             .get(&parent)
             .map_or_default(|params| {
@@ -2404,12 +2417,14 @@ impl TypeChecker<'_> {
             self.typecheck_call_arg_exprs(args);
             return Some(self.error_type);
         }
-        self.imported_field_walk_calls.push(ImportedFieldWalkCall {
-            call_span: span,
-            namespace,
-            member: exported,
-            is_selective: true,
-        });
+        self.tensor_policy
+            .imported_field_walk_calls
+            .push(ImportedFieldWalkCall {
+                call_span: span,
+                namespace,
+                member: exported,
+                is_selective: true,
+            });
         None
     }
 
@@ -2711,14 +2726,14 @@ impl TypeChecker<'_> {
     fn constituent_member_names(&self, member: TypeId) -> Vec<Symbol> {
         let mut names: Vec<Symbol> = Vec::new();
         if let Some(struct_def) = self.struct_def_from_type(member) {
-            if let Some(info) = self.structs.get(&struct_def) {
+            if let Some(info) = self.nominals.structs.get(&struct_def) {
                 names.extend(info.fields.keys().copied());
                 names.extend(info.methods.keys().copied());
             }
             return names;
         }
         if let Some(interface_def) = self.interface_def_from_type(member) {
-            if let Some(methods) = self.interfaces.get(&interface_def) {
+            if let Some(methods) = self.contracts.interfaces.get(&interface_def) {
                 names.extend(methods.keys().copied());
             }
             return names;
@@ -2826,7 +2841,8 @@ impl TypeChecker<'_> {
                     if let Some(row) = self.resolver.conversion_row_for(source_ty, destination_ty)
                         && let Some(fn_id) = row.fn_def_id
                     {
-                        if let Some(channel) = self.functions.get(&fn_id).and_then(|sig| sig.err)
+                        if let Some(channel) =
+                            self.callables.functions.get(&fn_id).and_then(|sig| sig.err)
                             && !self.check_registered_row_channel(channel, span)
                         {
                             return false;
@@ -2946,7 +2962,7 @@ impl TypeChecker<'_> {
 
         if let HirExpressionKind::Path(def_id) = &target.kind
             && self.lookup_binding(*def_id).is_none()
-            && self.consts.contains_key(def_id)
+            && self.const_values.consts.contains_key(def_id)
         {
             self.immutable_assignment(
                 radix_diagnostics::DiagnosticId::AssignmentToConstant,
@@ -3157,7 +3173,7 @@ impl TypeChecker<'_> {
     /// Preserve sink loop-shape diagnostics regardless of which into spelling selected the pair.
     fn check_sink_loop_shape(&mut self, sink: &HirExpression, span: radix_lexer::Span) {
         if let HirExpressionKind::Path(def_id) = &TypeChecker::method_receiver_place(sink).kind
-            && self.loop_iterated.contains(def_id)
+            && self.loop_facts.loop_iterated.contains(def_id)
         {
             let binding = self.binding_display_name(*def_id);
             self.error_id_with_args(
@@ -3199,7 +3215,8 @@ impl TypeChecker<'_> {
         match self.types.get(inner).clone() {
             Type::Struct(def) => {
                 let contract = self.types.sinking_contract?;
-                self.implemented_contracts
+                self.contracts
+                    .implemented_contracts
                     .get(&def)?
                     .iter()
                     .find(|declared| declared.contract == contract)
@@ -3287,7 +3304,8 @@ impl TypeChecker<'_> {
     /// `def_id` is in the checker's definition namespace. Missing metadata and an explicitly empty
     /// list both return `false`; this does not inspect a type application or emit diagnostics.
     pub fn nominal_is_generic(&self, def_id: DefId) -> bool {
-        self.type_params_by_def
+        self.nominals
+            .type_params_by_def
             .get(&def_id)
             .is_some_and(|params| !params.is_empty())
     }
@@ -3311,6 +3329,7 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
     ) -> Vec<TypeId> {
         let params = self
+            .nominals
             .type_params_by_def
             .get(&def_id)
             .cloned()

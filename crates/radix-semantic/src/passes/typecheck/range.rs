@@ -147,12 +147,12 @@ pub(super) fn check_range_product_expr(
     for ((def_id, name), range) in bindings.iter().zip(ranges.iter()) {
         checker.seed_range_loop_binder(*def_id, *name, range);
         if has_computed_endpoint(range) {
-            checker.computed_range_binders.insert(*def_id);
+            checker.loop_facts.computed_range_binders.insert(*def_id);
         }
     }
     checker.check_loop_block(body);
     for (def_id, _) in bindings.iter() {
-        checker.computed_range_binders.remove(def_id);
+        checker.loop_facts.computed_range_binders.remove(def_id);
     }
     checker.release_range_binders(bindings.iter().map(|(def_id, _)| *def_id));
     checker.pop_scope();

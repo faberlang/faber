@@ -76,7 +76,7 @@ impl TypeChecker<'_> {
     /// so an invalid rename can also expose a duplicate name. This does not check
     /// field defaults or generate serialization metadata; `item.rs` checks defaults.
     pub fn check_json_struct_contract(&mut self, def_id: DefId, strukt: &HirStruct) {
-        let is_json = self.json_structs.contains(&def_id);
+        let is_json = self.nominals.json_structs.contains(&def_id);
         let mut output_names = FxHashMap::default();
 
         for field in &strukt.fields {
@@ -168,7 +168,7 @@ impl TypeChecker<'_> {
                 self.check_json_safe_type(value, span);
             }
             Type::Union(members) => self.check_json_union(members, span),
-            Type::Struct(nested) if self.json_structs.contains(&nested) => {}
+            Type::Struct(nested) if self.nominals.json_structs.contains(&nested) => {}
             Type::Struct(_) => {
                 self.error_id(
                     SemanticErrorKind::AnnotationInvalid,

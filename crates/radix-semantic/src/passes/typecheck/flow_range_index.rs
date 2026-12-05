@@ -126,7 +126,7 @@ impl TypeChecker<'_> {
         if !visited.insert(intermediate) {
             return false;
         }
-        self.range_flow.get(intermediate).is_some_and(|next| {
+        self.flow.range_flow.get(intermediate).is_some_and(|next| {
             self.range_proves_at_most(next, bound, strict && !endpoint.strict, visited)
         })
     }
@@ -150,7 +150,7 @@ impl TypeChecker<'_> {
                 let Some(source) = self.length_source(object) else {
                     return false;
                 };
-                let bound = self.range_flow.live_length(source);
+                let bound = self.flow.range_flow.live_length(source);
                 super::integer_range::const_int_value(index).is_none()
                     && self.component_proven(index, &bound)
             }

@@ -242,10 +242,10 @@ pub(super) fn field_slots(
         // WHY: declaration order is the stable order here; no field order is
         // promised to a program, so a walk may not depend on it.
         Type::Struct(def_id) => {
-            let order = checker.struct_field_order.get(&def_id)?.clone();
+            let order = checker.nominals.struct_field_order.get(&def_id)?.clone();
             let mut slots = Vec::with_capacity(order.len());
             for name in order {
-                let ty = checker.structs.get(&def_id)?.fields.get(&name)?.ty;
+                let ty = checker.nominals.structs.get(&def_id)?.fields.get(&name)?.ty;
                 // The field read is an ordinary member read: a private field
                 // outside its genus is denied exactly as `x.name` would be.
                 checker.check_field_visibility(dispatch_ty, name, MemberAccess::Read, span);
@@ -391,7 +391,7 @@ fn pattern_matches_field_type(
             }
         }
         HirPattern::Variant(variant_def, _) => {
-            let Some(parent) = checker.variant_parent.get(variant_def).copied() else {
+            let Some(parent) = checker.variants.variant_parent.get(variant_def).copied() else {
                 return true;
             };
             if let Some(expected_parent) = checker.enum_def_from_type(field_ty) {

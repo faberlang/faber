@@ -201,7 +201,7 @@ impl TypeChecker<'_> {
         if let Some(row) = self.resolver.conversion_row_for(value_ty, error_ty)
             && let Some(fn_id) = row.fn_def_id
         {
-            if let Some(channel) = self.functions.get(&fn_id).and_then(|sig| sig.err)
+            if let Some(channel) = self.callables.functions.get(&fn_id).and_then(|sig| sig.err)
                 && !self.check_registered_row_channel(channel, span)
             {
                 return;

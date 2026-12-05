@@ -149,10 +149,12 @@ impl TypeChecker<'_> {
         value: &HirExpression,
     ) -> bool {
         let unresolved_edge_view = self
+            .tensor_policy
             .tensor_edge_policies
             .shifted_expressions
             .contains(&value.id);
         let edge_view_context = self
+            .tensor_policy
             .tensor_edge_policies
             .shifted_view_expressions
             .get(&value.id)
@@ -165,17 +167,25 @@ impl TypeChecker<'_> {
                 );
                 return false;
             };
-            self.tensor_edge_policies.shifted_bindings.insert(*binding);
+            self.tensor_policy
+                .tensor_edge_policies
+                .shifted_bindings
+                .insert(*binding);
             if let Some(context) = edge_view_context {
-                self.tensor_edge_policies
+                self.tensor_policy
+                    .tensor_edge_policies
                     .shifted_view_bindings
                     .insert(*binding, context);
             }
             return true;
         }
         if let HirExpressionKind::Path(binding) = &target.kind {
-            self.tensor_edge_policies.shifted_bindings.remove(binding);
-            self.tensor_edge_policies
+            self.tensor_policy
+                .tensor_edge_policies
+                .shifted_bindings
+                .remove(binding);
+            self.tensor_policy
+                .tensor_edge_policies
                 .shifted_view_bindings
                 .remove(binding);
         }
@@ -195,9 +205,9 @@ impl TypeChecker<'_> {
             HirExpressionKind::Path(source) if self.is_namespace_binding(*source)
         );
         if namespace_alias {
-            self.namespace_aliases.insert(*binding);
+            self.imports.namespace_aliases.insert(*binding);
         } else {
-            self.namespace_aliases.remove(binding);
+            self.imports.namespace_aliases.remove(binding);
         }
     }
 

@@ -1076,6 +1076,7 @@ pub(super) fn check_intrinsic_method_call(
         ));
     }
     if checker
+        .tensor_policy
         .tensor_edge_policies
         .shifted_expressions
         .contains(&receiver.id)
@@ -3365,7 +3366,8 @@ impl TypeChecker<'_> {
         if recv_count == target_count {
             return Some(CountProof::Static);
         }
-        self.range_flow
+        self.flow
+            .range_flow
             .proves_equal_counts(recv_count, target_count)
             .then_some(CountProof::Fact)
     }
@@ -4134,6 +4136,7 @@ fn check_tensor_shift(
     };
     let element = checker.resolve_inferred_type(element);
     if checker
+        .tensor_policy
         .tensor_edge_policies
         .shifted_expressions
         .contains(&receiver.id)
@@ -4178,10 +4181,12 @@ fn check_tensor_shift(
     let result = checker.types.tensor_with_shape(optional_element, shape);
     if let (Some(call), Some(offsets)) = (checker.shape_site.call, args.first()) {
         checker
+            .tensor_policy
             .tensor_edge_policies
             .shifted_expressions
             .insert(call);
         checker
+            .tensor_policy
             .tensor_edge_policies
             .shifted_view_expressions
             .insert(
@@ -4223,6 +4228,7 @@ fn check_tensor_limes(
         return checker.error_type;
     }
     if !checker
+        .tensor_policy
         .tensor_edge_policies
         .shifted_expressions
         .contains(&receiver.id)
@@ -4234,6 +4240,7 @@ fn check_tensor_limes(
         return checker.error_type;
     }
     let Some(shift_context) = checker
+        .tensor_policy
         .tensor_edge_policies
         .shifted_view_expressions
         .get(&receiver.id)
@@ -4319,8 +4326,13 @@ fn check_tensor_limes(
         }
     };
     if let Some(call) = checker.shape_site.call {
-        checker.tensor_edge_policies.calls.insert(call, policy);
         checker
+            .tensor_policy
+            .tensor_edge_policies
+            .calls
+            .insert(call, policy);
+        checker
+            .tensor_policy
             .tensor_edge_policies
             .limes_contexts
             .insert(call, shift_context);
@@ -4401,21 +4413,33 @@ pub(super) fn check_custom_tensor_edge_policy(
         nominal = *inner;
     }
     let def = checker.struct_def_from_type(nominal)?;
-    if checker.instance_field_counts.get(&def).copied()? != 0 {
+    if checker.nominals.instance_field_counts.get(&def).copied()? != 0 {
         return None;
     }
     let remap_name = checker.interner?.lookup("remap")?;
     let transform_name = checker.interner?.lookup("transform");
-    let remap_def = *checker.method_defs.get(&(def, remap_name))?;
-    let remap_sig = checker.structs.get(&def)?.methods.get(&remap_name)?.clone();
+    let remap_def = *checker.callables.method_defs.get(&(def, remap_name))?;
+    let remap_sig = checker
+        .nominals
+        .structs
+        .get(&def)?
+        .methods
+        .get(&remap_name)?
+        .clone();
     let remap_sig = instantiate_edge_policy_method(checker, nominal, def, &remap_sig)?;
     let coordinate =
         validate_edge_policy_callback_signature(checker, &remap_sig, element, rank, false)?;
 
     let transform = if let Some(name) = transform_name
-        && let Some(def_id) = checker.method_defs.get(&(def, name)).copied()
+        && let Some(def_id) = checker.callables.method_defs.get(&(def, name)).copied()
     {
-        let sig = checker.structs.get(&def)?.methods.get(&name)?.clone();
+        let sig = checker
+            .nominals
+            .structs
+            .get(&def)?
+            .methods
+            .get(&name)?
+            .clone();
         let sig = instantiate_edge_policy_method(checker, nominal, def, &sig)?;
         validate_edge_policy_callback_signature(checker, &sig, element, rank, true)
             .filter(|transform_coord| checker.types.equals(*transform_coord, coordinate))?;
@@ -4445,6 +4469,7 @@ fn instantiate_edge_policy_method(
         return None;
     }
     let names = checker
+        .nominals
         .type_params_by_def
         .get(&def)
         .cloned()

@@ -109,9 +109,10 @@ impl TypeChecker<'_> {
             // A named compile-time integer binding (an immutable `const int`
             // local or a module constant) is a constant axis; a run-time
             // variable has no recorded value and stays refused.
-            let Some(position) =
-                super::integer_range::const_int_value_resolved(&arg.expr, &self.const_int_values)
-            else {
+            let Some(position) = super::integer_range::const_int_value_resolved(
+                &arg.expr,
+                &self.const_values.const_int_values,
+            ) else {
                 self.error_id(
                     SemanticErrorKind::TypeMismatch,
                     radix_diagnostics::DiagnosticId::AxisReductionNotConstant,
@@ -446,7 +447,7 @@ impl TypeChecker<'_> {
         // presentation emission prints `t.summa(axis n)` again. A rest-form
         // call records one entry per removed axis, in source order.
         for axis in axes_u32 {
-            self.axis_sugar.push(HirAxisSugar {
+            self.presentation.axis_sugar.push(HirAxisSugar {
                 id: expr.id,
                 axis,
                 method: axis_method,
@@ -808,9 +809,10 @@ impl TypeChecker<'_> {
             _ => return SoftmaxAxis::NotApplicable,
         };
         let rank = dims.len();
-        let Some(axis) =
-            super::integer_range::const_int_value_resolved(&args[0].expr, &self.const_int_values)
-        else {
+        let Some(axis) = super::integer_range::const_int_value_resolved(
+            &args[0].expr,
+            &self.const_values.const_int_values,
+        ) else {
             self.error_id(
                 SemanticErrorKind::TypeMismatch,
                 radix_diagnostics::DiagnosticId::AxisReductionNotConstant,
@@ -1135,7 +1137,7 @@ pub(super) fn check_reduction_expr(
     for ((id, _), coord_ty) in coordinates.iter().zip(coordinate_types) {
         checker.types.array(coord_ty);
         checker.insert_binding(*id, coord_ty);
-        checker.dimension_binders.insert(*id);
+        checker.loop_facts.dimension_binders.insert(*id);
     }
     checker.seed_coordinates(dispatch, None, coordinates);
     if checker.body.posture.is_nucleum_entry() {
@@ -2335,9 +2337,9 @@ pub(super) fn check_carried_reduction_expr(
     check_carried_body_laws(checker, walk);
     checker.push_scope();
     checker.insert_binding_with_scalar(carry.0, state, false, false);
-    checker.carried_reduce_stack.push(state);
+    checker.loop_facts.carried_reduce_stack.push(state);
     let (_, term) = checker.with_inferred_return(|checker| checker.check_expr(walk));
-    checker.carried_reduce_stack.pop();
+    checker.loop_facts.carried_reduce_stack.pop();
     checker.pop_scope();
     if let Some(term) = term {
         checker.unify_carrier_assign(
@@ -2384,9 +2386,9 @@ pub(super) fn check_carried_reduce_expr(
 
     checker.push_scope();
     checker.insert_binding_with_scalar(carry.0, state, false, false);
-    checker.carried_reduce_stack.push(state);
+    checker.loop_facts.carried_reduce_stack.push(state);
     checker.check_expr(nest);
-    checker.carried_reduce_stack.pop();
+    checker.loop_facts.carried_reduce_stack.pop();
     checker.pop_scope();
     state
 }
@@ -2397,7 +2399,7 @@ pub(super) fn check_reduce_next(
     value: &mut HirExpression,
     span: Span,
 ) {
-    if let Some(&expected) = checker.carried_reduce_stack.last() {
+    if let Some(&expected) = checker.loop_facts.carried_reduce_stack.last() {
         let value_ty =
             checker.check_store_expr(value, expected, StoreSite::new(HirStoreKind::Return));
         checker.unify_carrier_assign(
@@ -3170,11 +3172,11 @@ impl ReductionBodyState {
         if checker.resolver.gpu_builtin(def_id).is_some() {
             return;
         }
-        if checker.kernel_defs.contains(&def_id) {
+        if checker.callables.kernel_defs.contains(&def_id) {
             // A kernel the thread pass inlines into its caller (public or
             // private) is a term function here; its body is proved
             // write-free after typecheck (`thread_independence`).
-            if !checker.inlinable_kernels.contains(&def_id) {
+            if !checker.callables.inlinable_kernels.contains(&def_id) {
                 context(checker, span, "entry_callee");
             }
         } else {
@@ -3222,7 +3224,10 @@ fn is_kernel_method(checker: &TypeChecker<'_>, receiver: &HirExpression, method:
     let Some(struct_def) = struct_def_from_type(receiver_ty, checker.types) else {
         return false;
     };
-    checker.kernel_methods.contains(&(struct_def, method))
+    checker
+        .callables
+        .kernel_methods
+        .contains(&(struct_def, method))
 }
 
 /// Test whether the statically identified method belongs to `inlinable_kernels`.
@@ -3238,8 +3243,8 @@ fn is_inlinable_method(
     receiver
         .ty
         .and_then(|ty| struct_def_from_type(ty, checker.types))
-        .and_then(|class| checker.method_defs.get(&(class, method)))
-        .is_some_and(|def| checker.inlinable_kernels.contains(def))
+        .and_then(|class| checker.callables.method_defs.get(&(class, method)))
+        .is_some_and(|def| checker.callables.inlinable_kernels.contains(def))
 }
 
 /// Test whether the call is a float classification predicate (`.finite()`, `.infinite()`,

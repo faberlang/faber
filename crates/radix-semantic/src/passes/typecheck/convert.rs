@@ -1231,11 +1231,11 @@ impl TypeChecker<'_> {
             let errors_len = self.errors.len();
             let saved_pending_conversion = self.expr_handoff.pending_conversion;
             let saved_failable_calls = self.failable_calls.clone();
-            let saved_substitutions = self.substitutions.borrow().clone();
-            let saved_union_members = self.union_members.borrow().clone();
+            let saved_substitutions = self.infer.substitutions.borrow().clone();
+            let saved_union_members = self.infer.union_members.borrow().clone();
             let saved_index_infer = self.index_infer.clone();
-            let saved_occurs_cache = self.occurs_cache.clone();
-            let saved_canonical_cache = self.canonical_cache.clone();
+            let saved_occurs_cache = self.infer.occurs_cache.clone();
+            let saved_canonical_cache = self.infer.canonical_cache.clone();
             let saved_probing =
                 std::mem::replace(&mut self.expr_handoff.probing_conversion_policy, true);
 
@@ -1266,11 +1266,11 @@ impl TypeChecker<'_> {
             self.errors.truncate(errors_len);
             self.expr_handoff.pending_conversion = saved_pending_conversion;
             self.failable_calls = saved_failable_calls;
-            *self.substitutions.borrow_mut() = saved_substitutions;
-            *self.union_members.borrow_mut() = saved_union_members;
+            *self.infer.substitutions.borrow_mut() = saved_substitutions;
+            *self.infer.union_members.borrow_mut() = saved_union_members;
             self.index_infer = saved_index_infer;
-            self.occurs_cache = saved_occurs_cache;
-            self.canonical_cache = saved_canonical_cache;
+            self.infer.occurs_cache = saved_occurs_cache;
+            self.infer.canonical_cache = saved_canonical_cache;
 
             if probe_ok {
                 allowed_mask |= policy.bit();
@@ -1755,7 +1755,7 @@ impl TypeChecker<'_> {
 
         let faber_served = matches!(
             &source.kind,
-            HirExpressionKind::Route { route, .. } if self.ad_routes.contains_key(route)
+            HirExpressionKind::Route { route, .. } if self.imports.ad_routes.contains_key(route)
         );
         if let Some(result_ty) = self.check_sermo_materialize_conversion(
             source_ty,
@@ -2245,7 +2245,7 @@ impl TypeChecker<'_> {
         if !params.is_empty() {
             return Some(self.reject_conversion_via_hint_unsupported(params, span));
         }
-        let channel = self.functions.get(&fn_id).and_then(|sig| sig.err);
+        let channel = self.callables.functions.get(&fn_id).and_then(|sig| sig.err);
         if let Some(channel) = channel {
             if let Some(recovery) = recovery.as_deref_mut() {
                 self.note_conversion_recovery_checked(recovery, target_resolved);
@@ -2676,7 +2676,7 @@ impl TypeChecker<'_> {
         ) {
             (Type::Struct(def_id), Type::Primitive(Primitive::Json))
             | (Type::Primitive(Primitive::Json), Type::Struct(def_id)) => {
-                if self.json_structs.contains(def_id) {
+                if self.nominals.json_structs.contains(def_id) {
                     Some(target_resolved)
                 } else {
                     self.invalid_conversion(
@@ -2738,7 +2738,7 @@ impl TypeChecker<'_> {
             | Type::Alias(_, inner)
             | Type::Range(inner, _)
             | Type::Atomic(inner) => self.value_extraction_type_has_non_text_map_key(*inner, seen),
-            Type::Struct(def_id) => self.structs.get(def_id).is_some_and(|fields| {
+            Type::Struct(def_id) => self.nominals.structs.get(def_id).is_some_and(|fields| {
                 fields
                     .fields
                     .values()
@@ -2844,7 +2844,7 @@ impl TypeChecker<'_> {
                 self.value_extraction_type_needs_missing_width_runtime(*key, true, seen)
                     || self.value_extraction_type_needs_missing_width_runtime(*value, true, seen)
             }
-            Type::Struct(def_id) => self.structs.get(def_id).is_some_and(|fields| {
+            Type::Struct(def_id) => self.nominals.structs.get(def_id).is_some_and(|fields| {
                 fields.fields.values().any(|field| {
                     self.value_extraction_type_needs_missing_width_runtime(field.ty, false, seen)
                 })
@@ -4377,7 +4377,7 @@ impl TypeChecker<'_> {
             | (Type::Struct(def), Type::Record(fields)) => (fields.clone(), *def),
             _ => return false,
         };
-        let Some(info) = self.structs.get(&struct_def) else {
+        let Some(info) = self.nominals.structs.get(&struct_def) else {
             return false;
         };
         record_fields.len() == info.fields.len()

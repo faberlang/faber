@@ -821,11 +821,12 @@ impl TypeChecker<'_> {
         span: Span,
         seen: &mut FxHashSet<TypeId>,
     ) -> bool {
-        let Some(info) = self.structs.get(&def) else {
+        let Some(info) = self.nominals.structs.get(&def) else {
             return false;
         };
         let fields: Vec<TypeId> = info.fields.values().map(|field| field.ty).collect();
         let params = self
+            .nominals
             .type_params_by_def
             .get(&def)
             .cloned()

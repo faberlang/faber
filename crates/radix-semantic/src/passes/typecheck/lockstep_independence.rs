@@ -40,8 +40,8 @@ pub(super) fn prove_tensor_independence(
     for source in sources {
         let root = source_root(
             source,
-            &checker.lockstep_path_aliases,
-            &checker.lockstep_alias_unknown,
+            &checker.loop_facts.lockstep_path_aliases,
+            &checker.loop_facts.lockstep_alias_unknown,
         );
         match root {
             Some(root) => roots.push((root, source.span)),
@@ -71,8 +71,8 @@ pub(super) fn prove_tensor_independence(
     let mut body_check = BodyAccesses {
         roots: distinct,
         coordinates,
-        aliases: &checker.lockstep_path_aliases,
-        unknown: &checker.lockstep_alias_unknown,
+        aliases: &checker.loop_facts.lockstep_path_aliases,
+        unknown: &checker.loop_facts.lockstep_alias_unknown,
         body_aliases: FxHashMap::default(),
         errors: Vec::new(),
     };

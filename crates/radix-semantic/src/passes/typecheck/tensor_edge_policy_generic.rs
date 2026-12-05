@@ -283,7 +283,8 @@ impl TypeChecker<'_> {
             .map(|(symbol, _)| *symbol)
         {
             if type_contains_param(self.types, ty, symbol, &mut FxHashSet::default()) {
-                self.tensor_edge_policy_runtime_params
+                self.tensor_policy
+                    .tensor_edge_policy_runtime_params
                     .insert((owner, symbol));
             }
         }
@@ -312,13 +313,19 @@ impl TypeChecker<'_> {
         symbol: Symbol,
     ) -> bool {
         !self
+            .tensor_policy
             .tensor_edge_policy_runtime_params
             .contains(&(function, symbol))
             && self
+                .tensor_policy
                 .tensor_edge_policies
                 .function_requirements
                 .get(&function)
-                .or_else(|| self.tensor_edge_policy_imported_requirements.get(&function))
+                .or_else(|| {
+                    self.tensor_policy
+                        .tensor_edge_policy_imported_requirements
+                        .get(&function)
+                })
                 .is_some_and(|requirements| {
                     requirements.iter().any(|requirement| {
                         type_param_symbol(self.types, requirement.policy_type) == Some(symbol)
@@ -346,7 +353,7 @@ impl TypeChecker<'_> {
     pub(super) fn discharge_tensor_edge_policy_obligations(&mut self, hir: &HirModule) {
         let (direct_facts, function_type_params) = {
             let mut collector = PolicyUsageCollector {
-                policies: &self.tensor_edge_policies,
+                policies: &self.tensor_policy.tensor_edge_policies,
                 types: self.types,
                 owner: None,
                 enclosing_type_params: Vec::new(),
@@ -367,7 +374,8 @@ impl TypeChecker<'_> {
                     if let Some(owner) = fact.owner {
                         let policy_param = type_param_symbol(self.types, fact.policy_type);
                         if policy_param.is_some_and(|symbol| {
-                            self.tensor_edge_policy_runtime_params
+                            self.tensor_policy
+                                .tensor_edge_policy_runtime_params
                                 .contains(&(owner, symbol))
                         }) {
                             self.invalid_operand_types(
@@ -376,7 +384,7 @@ impl TypeChecker<'_> {
                             );
                         } else {
                             push_requirement(
-                                &mut self.tensor_edge_policies,
+                                &mut self.tensor_policy.tensor_edge_policies,
                                 owner,
                                 TensorEdgePolicyRequirement {
                                     policy_type: fact.policy_type,
@@ -388,7 +396,7 @@ impl TypeChecker<'_> {
                     }
                 }
                 policy => push_provider(
-                    &mut self.tensor_edge_policies,
+                    &mut self.tensor_policy.tensor_edge_policies,
                     TensorEdgePolicyProviderImpl {
                         policy_type: fact.policy_type,
                         element_type: fact.element_type,
@@ -426,12 +434,20 @@ impl TypeChecker<'_> {
         let mut diagnosed_runtime_forwarders = FxHashSet::default();
         // Keep a stable call list while requirement insertion and substitution mutate checker
         // state; newly forwarded rows become input only in the next round.
-        let calls = self.tensor_edge_generic_calls.clone();
+        let calls = self.tensor_policy.tensor_edge_generic_calls.clone();
         loop {
             // Snapshotting prevents a row found earlier in this round from being consumed only
             // by later calls; every hop is reconsidered against the next shared snapshot.
-            let mut requirements = self.tensor_edge_policies.function_requirements.clone();
-            requirements.extend(self.tensor_edge_policy_imported_requirements.clone());
+            let mut requirements = self
+                .tensor_policy
+                .tensor_edge_policies
+                .function_requirements
+                .clone();
+            requirements.extend(
+                self.tensor_policy
+                    .tensor_edge_policy_imported_requirements
+                    .clone(),
+            );
             let mut forwarded = Vec::new();
             let mut runtime_forward_spans = Vec::new();
             for call in &calls {
@@ -472,6 +488,7 @@ impl TypeChecker<'_> {
                     // report once per (caller, parameter) across fixpoint
                     // iterations.
                     if self
+                        .tensor_policy
                         .tensor_edge_policy_runtime_params
                         .contains(&(caller, caller_policy_param))
                         && diagnosed_runtime_forwarders.insert((caller, caller_policy_param))
@@ -505,7 +522,11 @@ impl TypeChecker<'_> {
             // element types or ranks, and each combination must propagate independently.
             let mut changed = false;
             for (function, requirement) in forwarded {
-                changed |= push_requirement(&mut self.tensor_edge_policies, function, requirement);
+                changed |= push_requirement(
+                    &mut self.tensor_policy.tensor_edge_policies,
+                    function,
+                    requirement,
+                );
             }
             if !changed {
                 break;
@@ -536,10 +557,18 @@ impl TypeChecker<'_> {
         &mut self,
         function_type_params: &FxHashMap<DefId, FxHashSet<Symbol>>,
     ) {
-        let mut requirements = self.tensor_edge_policies.function_requirements.clone();
-        requirements.extend(self.tensor_edge_policy_imported_requirements.clone());
+        let mut requirements = self
+            .tensor_policy
+            .tensor_edge_policies
+            .function_requirements
+            .clone();
+        requirements.extend(
+            self.tensor_policy
+                .tensor_edge_policy_imported_requirements
+                .clone(),
+        );
         let mut invalid_marker_bindings = FxHashSet::default();
-        let calls = self.tensor_edge_generic_calls.clone();
+        let calls = self.tensor_policy.tensor_edge_generic_calls.clone();
 
         // Validate marker placement before provider lookup: a marker hidden in a container, or
         // supplied to an unrelated generic parameter, is not a usable policy selector.
@@ -636,7 +665,7 @@ impl TypeChecker<'_> {
                     continue;
                 };
                 push_provider(
-                    &mut self.tensor_edge_policies,
+                    &mut self.tensor_policy.tensor_edge_policies,
                     TensorEdgePolicyProviderImpl {
                         policy_type: actual_policy,
                         element_type,

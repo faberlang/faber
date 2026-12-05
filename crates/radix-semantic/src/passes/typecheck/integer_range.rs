@@ -85,8 +85,8 @@ pub(super) fn names_only_compile_time_values(
 ) -> bool {
     match &expr.kind {
         HirExpressionKind::Path(def_id) => {
-            checker.module_const_ints.contains(def_id)
-                || checker.compile_time_locals.contains(def_id)
+            checker.const_values.module_const_ints.contains(def_id)
+                || checker.const_values.compile_time_locals.contains(def_id)
         }
         HirExpressionKind::Unary(_, inner) => names_only_compile_time_values(checker, inner),
         HirExpressionKind::Binary(_, lhs, rhs) => {
@@ -109,7 +109,9 @@ pub(super) fn const_int_exact_named(
             if !names_only_compile_time_values(checker, expr) {
                 return None;
             }
-            Some(Magnus::from_i128(*checker.const_int_values.get(id)?))
+            Some(Magnus::from_i128(
+                *checker.const_values.const_int_values.get(id)?,
+            ))
         }
         HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner) => {
             Some(-const_int_exact_named(checker, inner)?)

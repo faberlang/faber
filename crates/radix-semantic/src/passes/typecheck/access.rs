@@ -79,7 +79,7 @@ impl TypeChecker<'_> {
                 // initializer here; constants and size parameters are never storage.
                 if let Some(binding) = self.lookup_binding(*def_id) {
                     binding.ty
-                } else if let Some(ty) = self.consts.get(def_id).copied() {
+                } else if let Some(ty) = self.const_values.consts.get(def_id).copied() {
                     self.immutable_assignment(
                         radix_diagnostics::DiagnosticId::AssignmentToConstant,
                         target.span,
@@ -254,7 +254,12 @@ impl TypeChecker<'_> {
             .peel_access_marker(self.resolve_inferred_type(ty))
             .1;
         let struct_def = self.struct_def_from_type(peeled)?;
-        self.structs.get(&struct_def)?.fields.get(&name)?.modifier
+        self.nominals
+            .structs
+            .get(&struct_def)?
+            .fields
+            .get(&name)?
+            .modifier
     }
 
     /// Compute bracket-result typing from already-checked receiver and index types.
@@ -618,7 +623,7 @@ impl TypeChecker<'_> {
             return self.project_ref_view(object_ty, field_ty);
         }
         if let Some(struct_def) = self.struct_def_from_type(object_ty) {
-            if let Some(info) = self.structs.get(&struct_def)
+            if let Some(info) = self.nominals.structs.get(&struct_def)
                 && let Some(field) = info.fields.get(&name).copied()
             {
                 if let Some(payload_ty) =
@@ -701,7 +706,13 @@ impl TypeChecker<'_> {
             return None;
         }
         let struct_def = self.struct_def_from_type(object_ty)?;
-        let field = self.structs.get(&struct_def)?.fields.get(&name).copied()?;
+        let field = self
+            .nominals
+            .structs
+            .get(&struct_def)?
+            .fields
+            .get(&name)
+            .copied()?;
         let field_ty = self.applied_field_type(object_ty, struct_def, field.ty);
         let field_ty = if field.optional {
             self.types.option(field_ty)
@@ -883,11 +894,13 @@ impl TypeChecker<'_> {
             return None;
         };
         let field_index = self
+            .variants
             .variant_field_names
             .get(variant_def)?
             .iter()
             .position(|field_name| *field_name == name)?;
-        self.variant_fields
+        self.variants
+            .variant_fields
             .get(variant_def)?
             .get(field_index)
             .copied()
@@ -904,7 +917,13 @@ impl TypeChecker<'_> {
             return Some(field_ty);
         }
         if let Some(struct_def) = self.struct_def_from_type(member) {
-            let field = self.structs.get(&struct_def)?.fields.get(&name).copied()?;
+            let field = self
+                .nominals
+                .structs
+                .get(&struct_def)?
+                .fields
+                .get(&name)
+                .copied()?;
             return Some(self.applied_field_type(member, struct_def, field.ty));
         }
         if let Some(enum_def) = self.enum_def_from_type(member) {
@@ -965,7 +984,7 @@ impl TypeChecker<'_> {
         let Type::Applied(_, args) = self.types.get(resolved).clone() else {
             return field_ty;
         };
-        let Some(params) = self.type_params_by_def.get(&struct_def) else {
+        let Some(params) = self.nominals.type_params_by_def.get(&struct_def) else {
             return field_ty;
         };
         let (mut vars, mut shape_vars, policy_vars) =
@@ -1004,7 +1023,7 @@ impl TypeChecker<'_> {
         let Some(struct_def) = self.struct_def_from_type(receiver_ty) else {
             return sig;
         };
-        let Some(params) = self.type_params_by_def.get(&struct_def).cloned() else {
+        let Some(params) = self.nominals.type_params_by_def.get(&struct_def).cloned() else {
             return sig;
         };
         let (mut vars, mut shape_vars, mut policy_vars) =
@@ -1299,6 +1318,7 @@ impl TypeChecker<'_> {
         );
         let obj_ty = self.with_kernel_slice_receiver(slice_receiver, |tc| tc.check_expr(object));
         if self
+            .tensor_policy
             .tensor_edge_policies
             .shifted_expressions
             .contains(&object.id)
@@ -1714,7 +1734,7 @@ impl TypeChecker<'_> {
         // In a program bound to a target by a target-native import, member
         // access on an `ignotum` value is admitted unchecked: the target's own
         // compiler or runtime judges it.
-        if !self.trusted_imports.is_empty()
+        if !self.imports.trusted_imports.is_empty()
             && matches!(
                 self.types.get(self.resolve_inferred_type(obj_ty)),
                 Type::Primitive(Primitive::Unknown)
@@ -1723,6 +1743,7 @@ impl TypeChecker<'_> {
             return self.types.primitive(Primitive::Unknown);
         }
         if self
+            .tensor_policy
             .tensor_edge_policies
             .shifted_expressions
             .contains(&object.id)
@@ -1762,9 +1783,10 @@ impl TypeChecker<'_> {
             if !key_path.is_empty() {
                 let key = (base, key_path);
                 if let Some(&ty) = self
+                    .flow
                     .field_facts
                     .get(&key)
-                    .or_else(|| self.persistent_field_facts.get(&key))
+                    .or_else(|| self.flow.persistent_field_facts.get(&key))
                 {
                     return ty;
                 }
@@ -1786,6 +1808,7 @@ impl TypeChecker<'_> {
         let object_ty = self.check_expr(object);
         let span = object.span;
         let Some(field) = self
+            .nominals
             .structs
             .get(&type_def)
             .and_then(|info| info.fields.get(&name))
@@ -1891,15 +1914,15 @@ impl TypeChecker<'_> {
             return binding.ty;
         }
 
-        if let Some(ty) = self.consts.get(&def_id) {
+        if let Some(ty) = self.const_values.consts.get(&def_id) {
             return *ty;
         }
 
-        if let Some(sig) = self.functions.get(&def_id) {
+        if let Some(sig) = self.callables.functions.get(&def_id) {
             return self.types.function(sig.clone());
         }
 
-        if let Some(parent) = self.variant_parent.get(&def_id).copied() {
+        if let Some(parent) = self.variants.variant_parent.get(&def_id).copied() {
             return self.types.intern(Type::Enum(parent));
         }
 
@@ -1921,7 +1944,7 @@ impl TypeChecker<'_> {
                 _ => {}
             }
 
-            if self.import_receivers.contains(&def_id) {
+            if self.imports.import_receivers.contains(&def_id) {
                 return self.types.primitive(Primitive::Unknown);
             }
 
@@ -1930,7 +1953,7 @@ impl TypeChecker<'_> {
                 self.insert_binding(def_id, ty);
                 return ty;
             }
-        } else if self.import_receivers.contains(&def_id) {
+        } else if self.imports.import_receivers.contains(&def_id) {
             return self.types.primitive(Primitive::Unknown);
         }
 

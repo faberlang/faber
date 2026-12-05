@@ -466,7 +466,7 @@ impl TypeChecker<'_> {
         // override; local callees and imported methods read `axis_params`.
         let axis = axis_override.map(<[bool]>::to_vec).or_else(|| {
             let axis_key = callee.or(if user_function { None } else { policy_callee });
-            axis_key.and_then(|key| self.axis_params.get(&key).cloned())
+            axis_key.and_then(|key| self.callables.axis_params.get(&key).cloned())
         });
         let lifted = self.with_call_declared_params(declared_params.clone(), |tc| {
             tc.check_call_args_lifting(&sig, args, span, user_function, markers, axis.as_deref())
@@ -580,7 +580,7 @@ impl TypeChecker<'_> {
                     bindings,
                 };
                 if !resolved_call.bindings.is_empty() {
-                    self.tensor_edge_generic_calls.push(
+                    self.tensor_policy.tensor_edge_generic_calls.push(
                         super::tensor_edge_policy_generic::GenericPolicyCall {
                             caller: self.fn_scope.def_id,
                             callee: policy_callee,
@@ -822,10 +822,11 @@ impl TypeChecker<'_> {
                     // through the scope stack.
                     IndexExpr::Param(sym) => self
                         .hir_value_binding_def(*sym)
-                        .and_then(|def| self.static_size_values.get(&def).copied())
+                        .and_then(|def| self.const_values.static_size_values.get(&def).copied())
                         .map(|value| i128::from(value) + *offset)
                         .filter(|total| *total < 0),
                     IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(def)) => self
+                        .const_values
                         .static_size_values
                         .get(def)
                         .map(|value| i128::from(*value) + *offset)
@@ -869,7 +870,7 @@ impl TypeChecker<'_> {
                         _ => None,
                     };
                     let Some(total) = binding
-                        .and_then(|def| self.static_size_values.get(&def).copied())
+                        .and_then(|def| self.const_values.static_size_values.get(&def).copied())
                         .map(|value| i128::from(value) + offset)
                         .filter(|total| *total < 0)
                     else {
@@ -2843,7 +2844,10 @@ impl TypeChecker<'_> {
         };
         if family.is_some_and(|family| !self.is_numeric_family_witness(family, default_ty)) {
             if let Some(var) = self.infer_var_of(var_ty) {
-                self.substitutions.borrow_mut().insert(var, self.error_type);
+                self.infer
+                    .substitutions
+                    .borrow_mut()
+                    .insert(var, self.error_type);
             }
             return None;
         }

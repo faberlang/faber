@@ -103,11 +103,12 @@ impl TypeChecker<'_> {
     ) {
         // Keep the outer prefix so an inner loop cannot hide mutation of an
         // outer source. Restoring by depth also preserves repeated source IDs.
-        let depth = self.loop_iterated.len();
-        self.loop_iterated
+        let depth = self.loop_facts.loop_iterated.len();
+        self.loop_facts
+            .loop_iterated
             .extend(sources.into_iter().filter_map(iterated_def));
         self.check_loop_block_guarded(guard_prelude_len, guard, filter, block);
-        self.loop_iterated.truncate(depth);
+        self.loop_facts.loop_iterated.truncate(depth);
     }
 
     /// Diagnose a forbidden intrinsic on a registered iteration root.
@@ -129,7 +130,7 @@ impl TypeChecker<'_> {
         let HirExpressionKind::Path(def_id) = &place.kind else {
             return;
         };
-        if !self.loop_iterated.contains(def_id) || !changes_shape(entry) {
+        if !self.loop_facts.loop_iterated.contains(def_id) || !changes_shape(entry) {
             return;
         }
         let binding = self

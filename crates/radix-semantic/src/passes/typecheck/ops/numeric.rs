@@ -239,7 +239,7 @@ impl TypeChecker<'_> {
         let HirExpressionKind::Path(def_id) = expr.kind else {
             return false;
         };
-        self.dimension_binders.contains(&def_id)
+        self.loop_facts.dimension_binders.contains(&def_id)
             || self.fn_scope.size_params.defs().contains(&def_id)
     }
 

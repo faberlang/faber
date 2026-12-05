@@ -402,9 +402,11 @@ fn source_length(checker: &TypeChecker<'_>, source: &HirExpression) -> Option<u6
         {
             u64::try_from(elements.len()).ok()
         }
-        HirExpressionKind::Path(def_id) if !checker.path_binding_is_mutable(source) => {
-            checker.static_collection_lengths.get(def_id).copied()
-        }
+        HirExpressionKind::Path(def_id) if !checker.path_binding_is_mutable(source) => checker
+            .const_values
+            .static_collection_lengths
+            .get(def_id)
+            .copied(),
         _ => None,
     }
 }
@@ -444,7 +446,7 @@ fn all_pair_lengths_proven(checker: &TypeChecker<'_>, sources: &[HirExpression])
                     if !checker.path_binding_is_mutable(&sources[left])
                         && !checker.path_binding_is_mutable(&sources[right]) =>
                 {
-                    checker.range_flow.proves_equal_length(*a, *b)
+                    checker.flow.range_flow.proves_equal_length(*a, *b)
                 }
                 _ => false,
             };

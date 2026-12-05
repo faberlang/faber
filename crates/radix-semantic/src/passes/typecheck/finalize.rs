@@ -54,7 +54,7 @@ impl TypeChecker<'_> {
     /// module with changed substitutions requires discarding or invalidating those cached facts.
     pub fn finalize_hir(&mut self, hir: &mut HirModule) {
         WARNED_HOLE_VARS.with(|cell| cell.borrow_mut().clear());
-        self.canonical_cache.clear();
+        self.infer.canonical_cache.clear();
         self.finalize_pending_policy_calls();
         self.visit_program_mut(hir);
         self.canonicalize_resolved_generic_calls();
@@ -151,7 +151,7 @@ impl TypeChecker<'_> {
                 bindings,
             };
             if !resolved_call.bindings.is_empty() {
-                self.tensor_edge_generic_calls.push(
+                self.tensor_policy.tensor_edge_generic_calls.push(
                     super::tensor_edge_policy_generic::GenericPolicyCall {
                         caller: call.caller,
                         callee: call.policy_callee,
@@ -234,11 +234,11 @@ impl TypeChecker<'_> {
     /// `Type::Union` only has its children rebuilt; member deduplication here belongs specifically
     /// to the union-hole solve, not to every union encountered by this walk.
     pub(super) fn canonicalize_type(&mut self, ty: TypeId) -> TypeId {
-        if let Some(&cached) = self.canonical_cache.get(&ty) {
+        if let Some(&cached) = self.infer.canonical_cache.get(&ty) {
             return cached;
         }
         let result = self.canonicalize_type_uncached(ty);
-        self.canonical_cache.insert(ty, result);
+        self.infer.canonical_cache.insert(ty, result);
         result
     }
 
@@ -262,7 +262,7 @@ impl TypeChecker<'_> {
         }
         match self.types.get(resolved).clone() {
             Type::Infer(var) => {
-                let subst = self.substitutions.borrow().get(&var).copied();
+                let subst = self.infer.substitutions.borrow().get(&var).copied();
                 if let Some(subst) = subst {
                     self.canonicalize_type(subst)
                 } else {
@@ -509,7 +509,7 @@ impl TypeChecker<'_> {
     /// Copy a union hole's accumulated members without retaining the interior borrow across
     /// recursive canonicalization. An absent entry means no members were accumulated.
     fn union_members_snapshot(&self, var: InferVar) -> Vec<TypeId> {
-        let borrowed = self.union_members.borrow();
+        let borrowed = self.infer.union_members.borrow();
         borrowed.get(&var).cloned().unwrap_or_default()
     }
 
@@ -931,10 +931,10 @@ impl TypeChecker<'_> {
                 // inference vars (`fresh_infer`) are not annotation holes and
                 // must never warn when a flow happens to resolve them to a
                 // union.
-                if self.infer_ids.contains_key(&var) {
+                if self.infer.infer_ids.contains_key(&var) {
                     return;
                 }
-                let subst = self.substitutions.borrow().get(&var).copied();
+                let subst = self.infer.substitutions.borrow().get(&var).copied();
                 if let Some(subst) = subst {
                     let canonical = self.canonicalize_type(subst);
                     if self.is_multi_member_union(canonical) {
@@ -955,7 +955,7 @@ impl TypeChecker<'_> {
                 // error types: one member is the healthy single-error-channel
                 // case, never a cross-shape surprise, so WARN017 stays silent
                 // (the empty channel carries `trap_error_channel_empty`).
-                if self.trap_error_holes.contains(&var) {
+                if self.infer.trap_error_holes.contains(&var) {
                     return;
                 }
                 let members = self.union_members_snapshot(var);

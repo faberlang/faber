@@ -193,7 +193,7 @@ impl TypeChecker<'_> {
                     func.is_async,
                     func.is_generator,
                 );
-                if let Some(sig) = tc.functions.get_mut(&def_id) {
+                if let Some(sig) = tc.callables.functions.get_mut(&def_id) {
                     sig.ret = ret;
                     sig.err = err;
                 }
@@ -261,7 +261,7 @@ impl TypeChecker<'_> {
         };
 
         const_item.ty = Some(ty);
-        self.consts.insert(def_id, ty);
+        self.const_values.consts.insert(def_id, ty);
     }
 
     /// Type a `praefixum` initializer in a synchronous return context.

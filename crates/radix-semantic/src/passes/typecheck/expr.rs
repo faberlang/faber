@@ -734,7 +734,7 @@ impl TypeChecker<'_> {
             return None;
         }
         // The authored hole: re-emission prints `_ { … }` for this node id.
-        self.inferred_constructor_ids.push(expr.id);
+        self.presentation.inferred_constructor_ids.push(expr.id);
         let no_fields = entries.as_ref().is_some_and(Vec::is_empty);
         let span = expr.span;
         let concrete = expected
@@ -870,7 +870,7 @@ impl TypeChecker<'_> {
             // loses its authored shape; re-emission keys on this id to print
             // `_ [ … ]` (the hole's type form survives under the node id), the
             // bare `[ … ]` the author wrote, or the authored set literal.
-            self.inferred_constructor_ids.push(expr.id);
+            self.presentation.inferred_constructor_ids.push(expr.id);
         }
         if hole {
             let placeholder = HirExpressionKind::Tuple(Vec::new(), None);
@@ -1254,12 +1254,12 @@ impl TypeChecker<'_> {
         self.expr_handoff.last_synthesized_expr = Some(expr.id);
         let synthesized = ty;
         if matches!(expr.kind, HirExpressionKind::Path(_)) {
-            self.none_only_paths.remove(&expr.id);
+            self.presentation.none_only_paths.remove(&expr.id);
             if self.types.equals(
                 self.resolve_inferred_type(synthesized),
                 self.types.primitive(Primitive::None),
             ) {
-                self.none_only_paths.insert(expr.id);
+                self.presentation.none_only_paths.insert(expr.id);
             }
         }
         let ty = match (expected, store) {
@@ -1403,18 +1403,26 @@ impl TypeChecker<'_> {
         // that context; a path expression reading it is marked in turn, so
         // access and intrinsic checks see the shift through names.
         if let HirExpressionKind::Path(binding) = &expr.kind {
-            if self.tensor_edge_policies.shifted_bindings.contains(binding) {
-                self.tensor_edge_policies
+            if self
+                .tensor_policy
+                .tensor_edge_policies
+                .shifted_bindings
+                .contains(binding)
+            {
+                self.tensor_policy
+                    .tensor_edge_policies
                     .shifted_expressions
                     .insert(expr.id);
             }
             if let Some(context) = self
+                .tensor_policy
                 .tensor_edge_policies
                 .shifted_view_bindings
                 .get(binding)
                 .copied()
             {
-                self.tensor_edge_policies
+                self.tensor_policy
+                    .tensor_edge_policies
                     .shifted_view_expressions
                     .insert(expr.id, context);
             }
@@ -1953,20 +1961,22 @@ impl TypeChecker<'_> {
             *guard_prelude_len += 1;
             coordinate_bindings.clear();
             coordinate_types.clear();
-            self.dimension_binders.insert(coord_def);
-            self.range_coordinates.push(radix_hir::HirRangeCoordinate {
-                expr: expr_id,
-                stmt_id,
-                local: coord_def,
-                name: coord_name,
-            });
+            self.loop_facts.dimension_binders.insert(coord_def);
+            self.presentation
+                .range_coordinates
+                .push(radix_hir::HirRangeCoordinate {
+                    expr: expr_id,
+                    stmt_id,
+                    local: coord_def,
+                    name: coord_name,
+                });
             materialized_range_coord = Some(coord_def);
         }
 
         self.push_scope();
         for ((def_id, _name), ty) in coordinate_bindings.iter().zip(coordinate_types) {
             self.insert_binding(*def_id, ty);
-            self.dimension_binders.insert(*def_id);
+            self.loop_facts.dimension_binders.insert(*def_id);
         }
         for (def_id, _) in &comma_head_unclaimed {
             self.insert_binding(*def_id, number);
@@ -1985,7 +1995,7 @@ impl TypeChecker<'_> {
             radix_hir::HirForMode::Range => {
                 self.seed_range_loop_binder(binding, binding_name, iter);
                 if super::range::has_computed_endpoint(iter) {
-                    self.computed_range_binders.insert(binding);
+                    self.loop_facts.computed_range_binders.insert(binding);
                 }
             }
             radix_hir::HirForMode::From if !coordinate_bindings.is_empty() => {
@@ -1993,7 +2003,7 @@ impl TypeChecker<'_> {
             }
             _ => {}
         }
-        let previous_positive_size_params = self.lane_positive_size_params.clone();
+        let previous_positive_size_params = self.nominals.lane_positive_size_params.clone();
         if lane_domain {
             let shape = match self.types.get(dispatch_ty) {
                 Type::Tensor(_, shape) | Type::Matrix(_, shape) => Some(*shape),
@@ -2008,7 +2018,7 @@ impl TypeChecker<'_> {
                     if let IndexExpr::Param(name) = self.types.get_index(dimension)
                         && let Some(def_id) = self.fn_scope.size_params.def_for_name(*name)
                     {
-                        self.lane_positive_size_params.insert(def_id);
+                        self.nominals.lane_positive_size_params.insert(def_id);
                     }
                 }
             }
@@ -2020,8 +2030,8 @@ impl TypeChecker<'_> {
             filter,
             block,
         );
-        self.lane_positive_size_params = previous_positive_size_params;
-        self.computed_range_binders.remove(&binding);
+        self.nominals.lane_positive_size_params = previous_positive_size_params;
+        self.loop_facts.computed_range_binders.remove(&binding);
         *binding_ty = Some(self.resolve_inferred_type(elem_ty));
         self.release_range_binders(
             std::iter::once(binding)

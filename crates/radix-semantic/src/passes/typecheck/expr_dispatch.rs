@@ -94,11 +94,17 @@ impl TypeChecker<'_> {
                 } else {
                     self.check_binary(*op, lhs, rhs, expected)
                 };
-                self.tensor_edge_policies.word_routes.remove(&expr.id);
+                self.tensor_policy
+                    .tensor_edge_policies
+                    .word_routes
+                    .remove(&expr.id);
                 if let Some(route) =
                     radix_hir::word_route_for_binary(*op, lhs.ty, rhs.ty, self.types)
                 {
-                    self.tensor_edge_policies.word_routes.insert(expr.id, route);
+                    self.tensor_policy
+                        .tensor_edge_policies
+                        .word_routes
+                        .insert(expr.id, route);
                 }
                 ty
             }
@@ -576,7 +582,7 @@ impl TypeChecker<'_> {
                     // canonical shape back. The memoized cache may hold the
                     // pre-solve shape, so drop it first.
                     if self.verte_type_has_inference_hole(*target) {
-                        self.canonical_cache.clear();
+                        self.infer.canonical_cache.clear();
                         *target = self.canonicalize_type(*target);
                     }
                     checked
