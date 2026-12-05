@@ -957,7 +957,15 @@ fn exact_integer_list_sum(
     };
     match resolve(table, element) {
         Type::Primitive(primitive) => super::bare_integer(*primitive).is_some(),
-        Type::ModularWord(NumericWidth::U64) => true,
+        Type::ModularWord(NumericWidth::U64)
+        | Type::RangedInt {
+            width: NumericWidth::U64,
+            ..
+        }
+        | Type::WitnessRangedInt {
+            width: NumericWidth::U64,
+            ..
+        } => true,
         _ => false,
     }
 }

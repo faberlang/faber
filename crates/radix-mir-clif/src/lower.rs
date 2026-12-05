@@ -428,6 +428,22 @@ fn non_native_scalar_carrier(width: NumericWidth) -> Option<ClType> {
     }
 }
 
+// The u64 carrier stores its unsigned bit pattern; other ranges retain the
+// existing signed-carrier and span restriction.
+pub(crate) fn supported_static_int_range(width: NumericWidth, lo: i128, hi: i128) -> bool {
+    if width == NumericWidth::U64 && 0 <= lo && lo <= hi && hi <= i128::from(u64::MAX) {
+        return true;
+    }
+    width.integer_range().is_some()
+        && i64::try_from(lo).is_ok()
+        && i64::try_from(hi).is_ok()
+        && hi
+            .checked_sub(lo)
+            .and_then(|span| span.checked_add(1))
+            .and_then(|span| i64::try_from(span).ok())
+            .is_some()
+}
+
 /// A direct slot or direct-call parameter may carry the opaque map handle only after the
 /// whole-program use proof. Recursive representations and projected fields stay strict.
 pub(crate) fn direct_slot_rep(
@@ -557,16 +573,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
             "witness_ended_ranged_integer_store",
             "witness-ended ranged integer store"
         )),
-        Type::RangedInt { width, lo, hi, .. }
-            if width.integer_range().is_some()
-                && i64::try_from(*lo).is_ok()
-                && i64::try_from(*hi).is_ok()
-                && hi
-                    .checked_sub(*lo)
-                    .and_then(|span| span.checked_add(1))
-                    .and_then(|span| i64::try_from(span).ok())
-                    .is_some() =>
-        {
+        Type::RangedInt { width, lo, hi, .. } if supported_static_int_range(*width, *lo, *hi) => {
             Ok(Rep::Int)
         }
         Type::SizedNumeric(Primitive::Int, width) => match width {
@@ -1401,6 +1408,20 @@ impl FunctionLower<'_, '_> {
                 let unsigned_u64 = !wide
                     && self.is_wide(computed)
                     && is_trapping_u64(resolve(self.state.input.types, target_type.semantic_id()));
+                // Folded ranged stores arrive as already-policy-fitted constants. Preserve
+                // their unsigned pattern when placing them in a narrow typed temporary.
+                let ranged_u64 = !wide
+                    && self.is_wide(computed)
+                    && matches!(
+                        resolve(self.state.input.types, target_type.semantic_id()),
+                        Type::RangedInt {
+                            width: NumericWidth::U64,
+                            ..
+                        } | Type::WitnessRangedInt {
+                            width: NumericWidth::U64,
+                            ..
+                        }
+                    );
                 let mutable_u64_parameter = unsigned_u64
                     && matches!(
                         &place.base,
@@ -1415,6 +1436,8 @@ impl FunctionLower<'_, '_> {
                     let high = self.wide_const(i128::from(u64::MAX));
                     let clamped = self.clamp_signed(computed, low, high);
                     Some(self.builder.ins().ireduce(types::I64, clamped))
+                } else if ranged_u64 {
+                    Some(self.u64_pattern(computed)?)
                 } else if unsigned_u64 {
                     let low = self.wide_const(0);
                     let high = self.wide_const(i128::from(u64::MAX));

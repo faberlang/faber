@@ -150,7 +150,16 @@ impl FunctionLower<'_, '_> {
         let unsigned_u64 = super::is_trapping_u64(resolved_element)
             || matches!(
                 resolved_element,
-                Type::ModularWord(NumericWidth::U64) | Type::SaturatingWord(NumericWidth::U64)
+                Type::ModularWord(NumericWidth::U64)
+                    | Type::SaturatingWord(NumericWidth::U64)
+                    | Type::RangedInt {
+                        width: NumericWidth::U64,
+                        ..
+                    }
+                    | Type::WitnessRangedInt {
+                        width: NumericWidth::U64,
+                        ..
+                    }
             );
         let wrapping_u64 = matches!(
             resolve(self.state.input.types, element.semantic_id()),
@@ -637,6 +646,10 @@ impl FunctionLower<'_, '_> {
                 return Ok((Some(self.u64_pattern(value)?), Rep::Int));
             }
         }
+        if self.u64_ranged_operand(operand) {
+            let (value, rep) = self.scalar_wide(operand)?;
+            return Ok((Some(self.u64_pattern(value)?), rep));
+        }
         self.operand_narrow(operand)
     }
 
@@ -659,7 +672,9 @@ impl FunctionLower<'_, '_> {
             if self.u64_word_operand(operand) && self.is_wide(value) {
                 return Ok((self.builder.ins().ireduce(types::I64, value), rep));
             }
-            if self.u64_sized_operand(operand) && self.is_wide(value) {
+            if (self.u64_sized_operand(operand) || self.u64_ranged_operand(operand))
+                && self.is_wide(value)
+            {
                 return Ok((self.u64_pattern(value)?, rep));
             }
             return Ok((self.narrow(value)?, rep));

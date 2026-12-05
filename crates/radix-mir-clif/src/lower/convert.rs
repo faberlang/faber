@@ -5268,26 +5268,38 @@ impl FunctionLower<'_, '_> {
     /// difference is bounded by `span`, and adding its normalized result to `low` lands inside the
     /// admitted interval.
     pub(super) fn wrap_ranged_int(&mut self, value: Value, low: i64, high: i64) -> Lowered<Value> {
+        let result = self.wrap_ranged_int_wide(value, i128::from(low), i128::from(high))?;
+        self.narrow(result)
+    }
+
+    /// Reduce into an inclusive range in the exact carrier, without narrowing its bounds.
+    pub(super) fn wrap_ranged_int_wide(
+        &mut self,
+        value: Value,
+        low: i128,
+        high: i128,
+    ) -> Lowered<Value> {
         let span = high
             .checked_sub(low)
             .and_then(|distance| distance.checked_add(1))
-            .expect("ranged integer span was admitted");
+            .ok_or_else(|| Decline::new("ranged integer span"))?;
         let value = self.widen(value);
-        let span = self.wide_const(i128::from(span));
-        let lower = self.wide_const(i128::from(low));
+        let span = self.wide_const(span);
+        let lower = self.wide_const(low);
         let value_mod = self.wide_arithmetic(radix_mir::MirBinOp::Mod, value, span)?;
         let lower_mod = self.wide_arithmetic(radix_mir::MirBinOp::Mod, lower, span)?;
-        let difference = self.wide_arithmetic(radix_mir::MirBinOp::Sub, value_mod, lower_mod)?;
+        // Remainders can straddle zero, so their difference may temporarily
+        // leave the language's exact integer interval even though it fits i128.
+        let difference = self.builder.ins().isub(value_mod, lower_mod);
         let remainder = self.wide_arithmetic(radix_mir::MirBinOp::Mod, difference, span)?;
         let zero = self.wide_const(0);
         let negative = self
             .builder
             .ins()
             .icmp(IntCC::SignedLessThan, remainder, zero);
-        let adjusted = self.wide_arithmetic(radix_mir::MirBinOp::Add, remainder, span)?;
-        let remainder = self.builder.ins().select(negative, adjusted, remainder);
-        let result = self.wide_arithmetic(radix_mir::MirBinOp::Add, remainder, lower)?;
-        self.narrow(result)
+        let adjustment = self.builder.ins().select(negative, span, zero);
+        let remainder = self.builder.ins().iadd(remainder, adjustment);
+        Ok(self.builder.ins().iadd(remainder, lower))
     }
 
     /// Apply an admitted integer target's range policy to a signed carrier value.

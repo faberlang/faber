@@ -1669,6 +1669,38 @@ impl FunctionLower<'_, '_> {
             };
             bounds
         };
+        // A ranged u64 may cross the signed carrier boundary. Do its policy in
+        // the exact carrier, then retain the low 64-bit pattern in the slot.
+        if width == NumericWidth::U64
+            && ranged_bounds.is_some()
+            && (high > i128::from(i64::MAX) || high - low + 1 > i128::from(i64::MAX))
+        {
+            let value = self.widen(value);
+            let low_bound = self.wide_const(low);
+            let high_bound = self.wide_const(high);
+            let result = match policy {
+                StorePolicy::Trapping => {
+                    let below = self
+                        .builder
+                        .ins()
+                        .icmp(IntCC::SignedLessThan, value, low_bound);
+                    let above =
+                        self.builder
+                            .ins()
+                            .icmp(IntCC::SignedGreaterThan, value, high_bound);
+                    let outside = self.builder.ins().bor(below, above);
+                    self.trap_store_if(outside, value, site, width, ranged_type.as_deref(), true)?;
+                    value
+                }
+                StorePolicy::Saturating => self.clamp_signed(value, low_bound, high_bound),
+                StorePolicy::Wrapping => self.wrap_ranged_int_wide(value, low, high)?,
+            };
+            return if keep_wide {
+                Ok(result)
+            } else {
+                Ok(self.builder.ins().ireduce(types::I64, result))
+            };
+        }
         if ranged_bounds.is_some() {
             i64::try_from(low).map_err(|_| {
                 crate::lower::decline_not_yet!(

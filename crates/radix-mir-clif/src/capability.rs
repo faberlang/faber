@@ -902,14 +902,7 @@ impl<'a> ClifCapability<'a> {
             }
             Type::WitnessRangedInt { width, .. } if width.integer_range().is_some() => None,
             Type::RangedInt { width, lo, hi, .. }
-                if width.integer_range().is_some()
-                    && i64::try_from(*lo).is_ok()
-                    && i64::try_from(*hi).is_ok()
-                    && hi
-                        .checked_sub(*lo)
-                        .and_then(|span| span.checked_add(1))
-                        .and_then(|span| i64::try_from(span).ok())
-                        .is_some() =>
+                if crate::lower::supported_static_int_range(*width, *lo, *hi) =>
             {
                 None
             }

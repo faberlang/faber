@@ -1361,7 +1361,8 @@ pub unsafe extern "C" fn __faber_clif_v1_list_sum_u64(
 
 /// Exact sum of an integer list, returned through the low/high wide-result channel.
 /// `mode == 1` interprets each payload as an unsigned 64-bit value; other modes are signed.
-/// Every intermediate must remain in the runner's exact `i64`/`u64` carrier interval.
+/// Signed intermediates remain in the runner's exact `i64`/`u64` carrier interval;
+/// unsigned intermediates use the full positive `i128` carrier.
 ///
 /// # Safety
 ///
@@ -1382,7 +1383,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_sum_wide(
         total = total
             .checked_add(value)
             .unwrap_or_else(|| exact_trap(trap_text::NUMERUS_OVERFLOW));
-        if total < i128::from(i64::MIN) || total > i128::from(u64::MAX) {
+        if mode != 1 && (total < i128::from(i64::MIN) || total > i128::from(u64::MAX)) {
             exact_trap(trap_text::NUMERUS_OVERFLOW);
         }
     }

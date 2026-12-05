@@ -8,6 +8,9 @@ mod custom_edge_jit_test;
 #[path = "wrapping_exact_test.rs"]
 mod wrapping_exact_test;
 
+#[path = "ranged_u64_test.rs"]
+mod ranged_u64_test;
+
 #[path = "union_display_test.rs"]
 mod union_display_test;
 

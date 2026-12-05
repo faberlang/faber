@@ -2621,6 +2621,14 @@ impl FunctionLower<'_, '_> {
                         resolve(self.state.input.types, ty.semantic_id()),
                         Type::ModularWord(NumericWidth::U64)
                             | Type::SaturatingWord(NumericWidth::U64)
+                            | Type::RangedInt {
+                                width: NumericWidth::U64,
+                                ..
+                            }
+                            | Type::WitnessRangedInt {
+                                width: NumericWidth::U64,
+                                ..
+                            }
                     )
             });
             // A 64-bit word parameter always crosses as its bit pattern: its exact value may be

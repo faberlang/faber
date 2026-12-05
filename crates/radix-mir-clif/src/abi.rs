@@ -349,8 +349,9 @@ pub const LIST_SUM_U64: RuntimeSymbol = RuntimeSymbol {
     ret: Some(I64),
 };
 /// Exact sum of an integer list, returned as an `i128` through the low/high result channel.
-/// `mode` 0 reads signed payloads; mode 1 reads unsigned 64-bit payloads. Intermediates outside
-/// the exact `i64`/`u64` range trap before a typed store is applied.
+/// `mode` 0 reads signed payloads; mode 1 reads unsigned 64-bit payloads.
+/// Signed intermediates outside the exact `i64`/`u64` range trap before a typed store; unsigned
+/// intermediates use the positive `i128` range.
 pub const LIST_SUM_WIDE: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_list_sum_wide",
     params: &[Ptr, I32],
