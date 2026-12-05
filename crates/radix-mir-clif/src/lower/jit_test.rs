@@ -3677,6 +3677,8 @@ fn non_native_division_by_zero_failure_parity() {
             )
         };
         assert_eq!(errors[0].issue, issue);
+        let interpreter_trap_text = &errors[0].message;
+        assert_eq!(interpreter_trap_text, message);
         let child = Command::new(std::env::current_exe().unwrap())
             .arg("--exact")
             .arg(&name)
