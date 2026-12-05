@@ -842,6 +842,24 @@ impl Parser {
         }
     }
 
+    /// One integer-zero literal carrying `span`, as the implied range starts it.
+    fn zero_literal_at(&mut self, span: Span) -> Expr {
+        Expr {
+            id: self.next_id(),
+            kind: ExprKind::Literal(Literal::Int(0)),
+            span,
+        }
+    }
+
+    /// Parse one range bound at the tight (unary) or full additive tier.
+    fn parse_range_bound_or_unary(&mut self, tight: bool) -> Result<Expr, ParseError> {
+        if tight {
+            self.parse_unary_inner()
+        } else {
+            self.parse_range_bound()
+        }
+    }
+
     /// Parse a bound or one explicit two-bound interval with an optional `per` step.
     ///
     /// Both bounds and the step use the additive tier with postfix conversions
@@ -866,11 +884,7 @@ impl Parser {
             return Err(self.expected_expression_error(DiagnosticId::RangeStartRequired));
         };
         let zero_span = Span::new(word_span.start, word_span.start);
-        let zero = Expr {
-            id: self.next_id(),
-            kind: ExprKind::Literal(Literal::Int(0)),
-            span: zero_span,
-        };
+        let zero = self.zero_literal_at(zero_span);
         let expr = self.parse_range_tail(zero, Some(kind), tight, true)?;
         if let ExprKind::Range(range) = &expr.kind
             && Self::is_infinity_bound(&range.end)
@@ -895,23 +909,14 @@ impl Parser {
             return Err(self.expected_expression_error(DiagnosticId::RangeStartRequired));
         }
         let zero_span = Span::new(inf_span.start, inf_span.start);
-        let zero = Expr {
-            id: self.next_id(),
-            kind: ExprKind::Literal(Literal::Int(0)),
-            span: zero_span,
-        };
+        let zero = self.zero_literal_at(zero_span);
         let end = Expr {
             id: self.next_id(),
             kind: ExprKind::Literal(Literal::Infinity),
             span: inf_span,
         };
         let step = if self.eat_keyword_ident(TokenKind::Per) {
-            let bound = if tight {
-                self.parse_unary_inner()?
-            } else {
-                self.parse_range_bound()?
-            };
-            Some(Box::new(bound))
+            Some(Box::new(self.parse_range_bound_or_unary(tight)?))
         } else {
             None
         };
@@ -953,16 +958,9 @@ impl Parser {
         let Some(kind) = kind else {
             return Ok(left);
         };
-        let parse_bound = |parser: &mut Self| {
-            if tight {
-                parser.parse_unary_inner()
-            } else {
-                parser.parse_range_bound()
-            }
-        };
-        let end = Box::new(parse_bound(self)?);
+        let end = Box::new(self.parse_range_bound_or_unary(tight)?);
         let step = if self.eat_keyword_ident(TokenKind::Per) {
-            Some(Box::new(parse_bound(self)?))
+            Some(Box::new(self.parse_range_bound_or_unary(tight)?))
         } else {
             None
         };
