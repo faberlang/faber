@@ -234,6 +234,27 @@ fn effectful_loop_bounds_prints_its_declared_stdout() {
     assert_eq!(format!("{}\n", printed.join("\n")), oracle);
 }
 
+/// Unequal dynamic aligned lengths trap at entry: every head's bound and step
+/// expressions print once in source order, then the walk aborts with the
+/// equal-length message before any body member runs. The case's corpus oracle
+/// pins the stdout; exit 70 is the after-merge clif-jit receipt.
+#[test]
+fn dynamic_aligned_length_mismatch_traps_after_entry_effects() {
+    let source =
+        include_str!("../../../../corpus/reference/concept/range-head-sugar-en/invalid-dynamic-aligned-length.fab");
+    let (body, oracle) = source
+        .split_once("+++ faber\n")
+        .and_then(|(_, rest)| rest.split_once("\n+++ text stdout\n"))
+        .expect("case declares its Faber source and stdout");
+    let mut host = radix_mir_interpreter::BufferHost::default();
+    let outcome = with_lowered_case(body, "en", |validated| {
+        catch_unwind(AssertUnwindSafe(|| radix_mir_interpreter::run_entry(validated, &mut host)))
+    });
+    assert!(outcome.is_err(), "unequal dynamic aligned lengths must abort the walk");
+    assert_eq!(format!("{}\n", host.stdout_lines.join("\n")), oracle);
+    assert_eq!(host.last_abort.as_deref(), Some("iteration sources must have equal length"));
+}
+
 /// The invalid-step reduction concept case evaluates its entry expressions in
 /// source order (`bound`, then `step`) and aborts with the range-step trap
 /// before any reduction body member runs: the body's division would trap on

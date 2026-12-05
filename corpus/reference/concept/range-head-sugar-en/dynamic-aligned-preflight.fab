@@ -1,0 +1,66 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range", "range_expr"]
+canonical = false
+summary = "Dynamic aligned ranges compare cardinalities, including the full signed carrier."
+syntax = "for range <start> … <end> with <range> let <i> with <j> { ... }"
+related = ["for", "exclusive", "inclusive"]
+
+[build]
+target = "clif"
+
++++ faber
+fn bound(int n) → int { return n }
+
+main {
+    for exclusive bound(-1) with inclusive bound(-1) let i with j {
+        print "unreachable", i, j
+    }
+
+    for inclusive bound(0) with 9 … bound(9) let i with j {
+        print i, j
+    }
+
+    for inclusive bound(4) step bound(2) with 9 … bound(7) let i with j {
+        print i, j
+    }
+
+    for exclusive bound(5) step bound(2) with bound(8) ‥ bound(2) step bound(2) let i with j {
+        print i, j
+    }
+
+    for range bound(-5) … bound(5) step bound(2) with inclusive bound(10) step bound(2) let i with j {
+        print i, j
+    }
+
+    let int low ← -9223372036854775807 - 1
+    let int high ← 9223372036854775807
+
+    for range bound(-1) … bound(low) with inclusive bound(high) let i with j {
+        print i, j
+
+        if i ≡ -1 {
+            break
+        }
+    }
+}
+
++++ text stdout
+0 9
+0 9
+2 8
+4 7
+0 8
+2 6
+4 4
+-5 0
+-3 2
+-1 4
+1 6
+3 8
+5 10
+-1 0

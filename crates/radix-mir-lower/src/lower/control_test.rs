@@ -3926,6 +3926,9 @@ fn lockstep_reduction_lowers_sized_range_carriers_at_their_own_types() {
 
 #[test]
 fn lockstep_refuses_sized_extra_members_outside_their_carrier() {
+    // The axes are length-aligned (80 members each); the extra's last member
+    // (199) sits outside its `i8` carrier, so the sizing gate refuses by name
+    // before any walk is emitted.
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Int);
     let narrow = types.sized_numeric(Primitive::Int, radix_types::NumericWidth::I8);
@@ -3935,7 +3938,7 @@ fn lockstep_refuses_sized_extra_members_outside_their_carrier() {
         id: HirId(3),
         kind: HirExpressionKind::Range {
             start: Box::new(int_literal(0, numerus, HirId(1))),
-            end: Box::new(int_literal(4, numerus, HirId(2))),
+            end: Box::new(int_literal(80, numerus, HirId(2))),
             step: None,
             kind: HirRangeKind::Exclusive,
             implied_start: true,
@@ -3946,7 +3949,7 @@ fn lockstep_refuses_sized_extra_members_outside_their_carrier() {
     let extra = HirExpression {
         id: HirId(6),
         kind: HirExpressionKind::Range {
-            start: Box::new(int_literal(0, narrow, HirId(4))),
+            start: Box::new(int_literal(120, narrow, HirId(4))),
             end: Box::new(int_literal(200, narrow, HirId(5))),
             step: None,
             kind: HirRangeKind::Exclusive,

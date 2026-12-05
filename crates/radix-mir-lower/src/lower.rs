@@ -4144,6 +4144,9 @@ mod host_lane_test;
 #[path = "lower/range_lockstep_pipeline_test.rs"]
 mod range_lockstep_pipeline_test;
 #[cfg(test)]
+#[path = "lower/range_lockstep_preflight_test.rs"]
+mod range_lockstep_preflight_test;
+#[cfg(test)]
 #[path = "lower/wide_list_store_pipeline_test.rs"]
 mod wide_list_store_pipeline_test;
 #[cfg(test)]

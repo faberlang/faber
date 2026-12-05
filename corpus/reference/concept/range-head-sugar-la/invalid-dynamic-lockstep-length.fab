@@ -1,0 +1,29 @@
++++ toml
+embed = true
+locale = "la"
+term = "range-head-sugar-la"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range"]
+canonical = false
+summary = "Intervalla implicita longitudinis inaequalis ante corpus sistunt."
+syntax = "itera ante <finis> cum usque <finis> sit <i> cum <j> { ... }"
+related = ["itera", "ante", "usque"]
+
+[build]
+target = "clif"
+
+[case.expect]
+exit = 70
+stderr_contains = "iteration sources must have equal length"
+
++++ faber
+functio finis(numerus n) → numerus { redde n }
+
+incipit {
+    itera ante finis(-1) cum usque finis(0) sit i cum j {
+        nota "unreachable", i, j
+    }
+}
+
++++ text stdout
