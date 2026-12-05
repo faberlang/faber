@@ -70,7 +70,12 @@ main {
     let list<f64> unit_data ← [1.0, 3.0]
     let tensor<f64, [2]> unit ← unit_data ↦ tensor<f64, [2]>
     print spans.flatten()
-    print angles.flatten()
+    # The angles compare at a stated tolerance, not as raw stdout: `atan2` is
+    # inexact and its last digit may differ between `math.Atan2` and another
+    # target's libm.
+    print close("atan2", angles.get([0]), 0.6435011087932844)
+    print close("atan2", angles.get([1]), 0.9272952180016122)
+    print close("atan2", angles.get([2]), 0.3947911196997615)
     print edges.hypot(unit).flatten()
     print edges.atan2(unit).flatten()
 }
@@ -85,6 +90,8 @@ atan2 ok
 hypot ok
 hypot ok
 [5.0, 5.0, 13.0]
-[0.6435011087932844, 0.9272952180016122, 0.3947911196997615]
+atan2 ok
+atan2 ok
+atan2 ok
 [inf, NaN]
 [1.5707963267948966, NaN]
