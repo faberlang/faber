@@ -130,6 +130,24 @@ impl Metadata {
             conversion_policy_verdicts: c.types.conversion_policy_verdicts.clone(),
         }
     }
+    pub(super) fn canonicalize_sets(&mut self) {
+        self.method_defs.sort_by_key(|x| x.0);
+        self.contract_method_defs.sort_by_key(|x| x.0);
+        self.opaque_structs.sort_by_key(|x| x.0);
+        self.ordering_contract_bindings.sort_by_key(|x| x.0);
+        self.sinking_contract_bindings.sort_by_key(|x| x.0);
+        for values in self.struct_contracts.values_mut() {
+            values.sort_by_key(|x| x.0);
+        }
+        for values in self
+            .optional_struct_fields
+            .values_mut()
+            .chain(self.nullable_struct_fields.values_mut())
+            .chain(self.mutable_struct_fields.values_mut())
+        {
+            values.sort_by_key(|x| x.0);
+        }
+    }
     pub(super) fn validate(&self) -> Result<(), super::CodecError> {
         fn unique<T: Eq + std::hash::Hash>(values: &[T]) -> bool {
             let mut seen = std::collections::HashSet::new();

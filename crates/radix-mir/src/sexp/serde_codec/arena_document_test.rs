@@ -135,15 +135,79 @@ fn sexp_arena_document_preserves_supplied_typecheck_metadata() {
         types.resolved_generic_calls
     );
 
-    // A shared-owned context must retain its own metadata too, even when its
-    // serialized arena is identical to a different table's arena.
+    // A shared-owned context with different metadata must not replace the document's.
     let mut other = TypeTable::new();
     other.closing_contract = Some(DefId(6));
     let mut owned_context = MirValidationContext::new(&types);
     owned_context.types = crate::MirTypeTable::Owned(std::rc::Rc::new(other));
-    let owned = decode_arena_validated(&text, owned_context).unwrap();
-    assert_eq!(owned.validation().types.closing_contract, Some(DefId(6)));
-    assert!(owned.validation().types.variant_parent.is_empty());
+    assert!(matches!(decode_arena_validated(&text, owned_context),
+        Err(ValidatedDocumentError::Document(DocumentError::Codec(error))) if error == (CodecError { message: "incompatible context metadata".into() })));
+}
+
+#[test]
+fn sexp_arena_document_checks_supplied_metadata() {
+    use radix_types::DefId;
+    let types = TypeTable::new();
+    let program = MirProgram::default();
+    let empty = MirValidationContext::new(&types);
+    let mut original = MirValidationContext::new(&types);
+    original.package_product = Some("first".into());
+    original.method_defs.extend([DefId(2), DefId(1)]);
+    original
+        .struct_contracts
+        .entry(DefId(8))
+        .or_default()
+        .extend([DefId(4), DefId(3)]);
+    let text = encode_arena_document(&program, &original).unwrap();
+    let decoded = decode_arena_validated(&text, original.clone()).unwrap();
+    assert_eq!(
+        encode_arena_document(decoded.program(), decoded.validation()).unwrap(),
+        text
+    );
+    let self_decoded = decode_self_contained(&text).unwrap();
+    assert_eq!(
+        encode_arena_document(self_decoded.program(), self_decoded.validation()).unwrap(),
+        text
+    );
+    let reject = |text: &str, context| {
+        assert!(matches!(decode_arena_validated(text, context),
+        Err(ValidatedDocumentError::Document(DocumentError::Codec(error))) if error == (CodecError { message: "incompatible context metadata".into() })))
+    };
+    reject(&text, empty.clone());
+    let empty_text = encode_arena_document(&program, &empty).unwrap();
+    reject(&empty_text, original.clone());
+    let mut conflicting = original.clone();
+    conflicting.package_product = Some("second".into());
+    reject(&text, conflicting);
+    let mut conflicting_set = original.clone();
+    conflicting_set
+        .struct_contracts
+        .get_mut(&DefId(8))
+        .unwrap()
+        .remove(&DefId(3));
+    reject(&text, conflicting_set);
+
+    // Set order in the wire representation does not change compatibility.
+    let Sexp::List(mut document) = handroll::sexp::parse(&text).unwrap() else {
+        panic!()
+    };
+    let Sexp::List(field) = &mut document[5] else {
+        panic!()
+    };
+    let Sexp::List(fields) = &mut field[1] else {
+        panic!()
+    };
+    let Sexp::List(methods) = fields.iter_mut().find(|f| matches!(f, Sexp::List(v) if v.first() == Some(&Sexp::Symbol("method_defs".into())))).unwrap() else { panic!() };
+    let Sexp::List(ids) = &mut methods[1] else {
+        panic!()
+    };
+    ids.reverse();
+    let reordered = Sexp::List(document).to_string_pretty();
+    let decoded = decode_arena_validated(&reordered, original).unwrap();
+    assert_eq!(
+        encode_arena_document(decoded.program(), decoded.validation()).unwrap(),
+        text
+    );
 }
 
 #[test]
@@ -251,6 +315,11 @@ fn sexp_self_contained_restores_layouts_and_closure_metadata() {
         span: Default::default(),
     });
     let text = encode_arena_document(&program, &context).unwrap();
+    let supplied = decode_arena_validated(&text, context.clone()).unwrap();
+    assert_eq!(
+        encode_arena_document(supplied.program(), supplied.validation()).unwrap(),
+        text
+    );
     let decoded = decode_self_contained(&text).unwrap();
     assert_eq!(decoded.program(), &program);
     assert_eq!(decoded.validation().layouts, context.layouts);

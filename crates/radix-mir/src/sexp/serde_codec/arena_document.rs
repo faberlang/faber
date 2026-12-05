@@ -37,7 +37,8 @@ pub fn encode_arena_document(
 
 /// Restore the serialized arenas and validate the program with supplied metadata.
 /// The supplied metadata must have been built against exactly the serialized
-/// arenas; mismatches are rejected before any IDs are interpreted.
+/// arenas and carry the same validation metadata as the document; mismatches
+/// are rejected before MIR validation.
 ///
 /// # Errors
 /// Returns an error for malformed data, incompatible arenas, or invalid MIR.
@@ -169,7 +170,7 @@ fn decode_document<'a>(
         layout_count: restored_layouts.layout_count(),
         ..bounds
     };
-    let metadata: super::metadata::Metadata =
+    let mut metadata: super::metadata::Metadata =
         serde::Deserialize::deserialize(super::Deserializer {
             value: one(metadata, "metadata")?.clone(),
             bounds: Some(bounds),
@@ -183,6 +184,16 @@ fn decode_document<'a>(
         if restored_layouts != context.layouts {
             return Err(DocumentError::Codec(CodecError {
                 message: "incompatible context layouts".into(),
+            })
+            .into());
+        }
+        metadata.canonicalize_sets();
+        if to_sexp(&metadata).map_err(DocumentError::Codec)?
+            != to_sexp(&super::metadata::Metadata::capture(&context))
+                .map_err(DocumentError::Codec)?
+        {
+            return Err(DocumentError::Codec(CodecError {
+                message: "incompatible context metadata".into(),
             })
             .into());
         }
