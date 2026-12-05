@@ -460,6 +460,9 @@ int main(int argc, char **argv) {
             check_text("regex literal flags", literal->flags, "im");
             check_text("regex literal translated", flagged->translated, "[0-9]+");
             check_text("regex dynamic translated", dynamic->translated, "[0-9]+");
+            check_text("regex dynamic flags", dynamic->flags, "");
+            check_int("regex dynamic match", faber_regex_matches(dynamic, "abc123"), 1);
+            check_int("regex dynamic miss", faber_regex_matches(dynamic, "abc"), 0);
             check_int("regex flags carrier", literal->options,
                       FABER_REGEX_CASE_INSENSITIVE | FABER_REGEX_MULTILINE);
             if ((flagged->options & FABER_REGEX_CASE_INSENSITIVE) == 0 ||

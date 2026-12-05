@@ -4,9 +4,8 @@
 #include <locale.h>
 #include <regex.h>
 
-/* Regex values retain the Faber pattern and flags, with the scanner lowering
-   the portable dialect subset to POSIX extended regex syntax. Matching and
-   global replacement are provided by the same POSIX regex implementation. */
+/* Regex values retain the Faber pattern and flags. The scanner validates and
+   translates the portable subset; the ordered VM performs matching. */
 
 typedef struct faber_vm_prog faber_vm_prog;
 
@@ -318,8 +317,8 @@ static inline bool faber_regex_alt_finish(const char *pattern, size_t end,
     return true;
 }
 
-/* Scanner for the supported dialect subset. `translated` is a NUL-terminated
-   POSIX-ERE spelling consumed by the matching helpers below. */
+/* Scanner for the supported dialect subset. Returns a NUL-terminated
+   POSIX-ERE translation; the VM compiles the original pattern separately. */
 static inline const char *faber_regex_scan(faber_arena *arena, const char *pattern,
                                            const char *flags, unsigned *options,
                                            const char **error) {
@@ -1869,24 +1868,7 @@ static inline const char *faber_regex_display(const faber_regex *value) {
 }
 
 static inline faber_regex *faber_regex_from_text(faber_arena *arena, const char *pattern) {
-    const char *error = NULL;
-    unsigned options = 0;
-    const char *translated = faber_regex_scan(arena, pattern, "", &options, &error);
-    const faber_vm_prog *vm = NULL;
-    faber_regex *value;
-    value = faber_alloc(arena, sizeof *value);
-    value->pattern = faber_regex_copy(arena, pattern, strlen(pattern));
-    value->flags = "";
-    value->translated = translated;
-    if (translated != NULL) {
-        vm = faber_vm_compile(arena, value->pattern, value->flags, &error);
-        if (vm == NULL) value->translated = NULL;
-    }
-    /* Retain scanner diagnostics until a matcher consumes the carrier. */
-    value->error = value->translated == NULL ? error : NULL;
-    value->options = options;
-    value->vm = vm;
-    return value;
+    return faber_regex_literal(arena, pattern, "");
 }
 
 static inline void faber_regex_init_locale(void) {
@@ -1906,8 +1888,7 @@ static inline void faber_regex_init_locale(void) {
     faber_trap("UTF-8 locale unavailable");
 }
 
-/* POSIX ERE matching is the C engine for the scanner's portable subset. The
-   match carrier is borrowed for the duration of a replacement callback. */
+/* The match carrier is borrowed for the duration of a replacement callback. */
 typedef struct faber_match {
     const char *input;
     const faber_regex *regex;
