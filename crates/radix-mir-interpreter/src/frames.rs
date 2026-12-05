@@ -16,6 +16,9 @@ impl<H: Host + ?Sized> Runner<'_, H> {
 
     /// Push a built (or parked generator) frame onto the runner stack.
     pub(crate) fn resume_frame(&mut self, frame: Frame) {
+        if !frame.resumed {
+            self.count_designated_entry(frame.function);
+        }
         if let Some(stats) = self.stats.as_mut() {
             stats.enter_function(frame.function, !frame.resumed);
         }
