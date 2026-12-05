@@ -140,6 +140,41 @@ main {
 }
 
 #[test]
+fn list_mutation_asserted_projected_receiver_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn index() → int {
+    print 40
+    return 0
+}
+fn value() → int {
+    print 41
+    return 8
+}
+fn wrap(list<int> xs) → list<int> ∪ none {
+    return xs
+}
+main {
+    mut list<list<int> ∪ none> rows ← [wrap([1, 2])]
+    rows[index()]!.insert(rows[0]!.length(), 7)
+    rows[index()]!.swap(0, rows[0]!.length() - 1)
+    print rows[0]![0]
+    print rows[0]![1]
+    print rows[0]![2]
+    do {
+        rows[index()]!.insert(-1, value())
+    } catch err {
+        print 42
+    }
+    print rows[0]![0]
+    print rows[0]!.length()
+}
+"#;
+    run_and_assert(source, &[40, 40, 7, 2, 1, 40, 41, 42, 7, 3]);
+}
+
+#[test]
 fn list_mutation_generic_clif() {
     let source = r#"+++
 locale = "en"
@@ -157,6 +192,209 @@ main {
 }
 "#;
     run_and_assert(source, &[8, 7, 1]);
+}
+
+#[test]
+fn list_mutation_asserted_member_receiver_clif() {
+    let source = r#"+++
+locale = "en"
++++
+class Holder {
+    mut list<int> values
+}
+fn wrap() → Holder ∪ none {
+    return Holder { values = [1, 2] }
+}
+main {
+    mut Holder ∪ none holder ← wrap()
+    holder!.values.insert(holder!.values.length(), 7)
+    holder!.values.swap(0, holder!.values.length() - 1)
+    print holder!.values[0]
+    print holder!.values[2]
+}
+"#;
+    run_and_assert(source, &[7, 1]);
+}
+
+#[test]
+fn list_mutation_asserted_index_receiver_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn index() → int {
+    print 40
+    return 0
+}
+fn wrap() → list<list<int>> ∪ none {
+    return [[1, 2]]
+}
+main {
+    mut list<list<int>> ∪ none rows ← wrap()
+    rows![index()].insert(rows![0].length(), 7)
+    rows![index()].swap(0, rows![0].length() - 1)
+    print rows![0][0]
+    print rows![0][2]
+    do {
+        rows![index()].swap(0, 3)
+    } catch err {
+        print 41
+    }
+    print rows![0][0]
+}
+"#;
+    run_and_assert(source, &[40, 40, 7, 1, 40, 41, 7]);
+}
+
+#[test]
+fn list_mutation_nested_asserted_member_clif() {
+    let source = r#"+++
+locale = "en"
++++
+class Holder {
+    mut list<list<int>> rows
+}
+fn wrap() → Holder ∪ none {
+    return Holder { rows = [[1, 2]] }
+}
+fn index() → int {
+    print 40
+    return 0
+}
+main {
+    mut Holder ∪ none holder ← wrap()
+    holder!.rows[index()].insert(holder!.rows[0].length(), 7)
+    holder!.rows[index()].swap(0, holder!.rows[0].length() - 1)
+    print holder!.rows[0][0]
+    print holder!.rows[0][2]
+}
+"#;
+    run_and_assert(source, &[40, 40, 7, 1]);
+}
+
+#[test]
+fn list_mutation_insert_widened_optional_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn value() → i32 {
+    print 50
+    return 9
+}
+fn optional() → i32 ∪ none {
+    print 52
+    let i32 x ← 11
+    return x
+}
+fn absent() → i32 ∪ none {
+    print 53
+    return null
+}
+main {
+    mut list<i64 ∪ none> xs ← [null]
+    xs.insert(0, value())
+    print xs.get(0) coalesce -1
+    do {
+        xs.insert(-1, value())
+    } catch err {
+        print 51
+    }
+    print xs.get(0) coalesce -1
+    print xs.length()
+    mut list<i64> plain ← [1]
+    plain.insert(1, value())
+    print plain[1]
+    let i32 ∪ none present ← optional()
+    let i32 ∪ none missing ← absent()
+    xs.insert(0, present)
+    xs.insert(1, missing)
+    print xs.get(0) coalesce -1
+    print xs.get(1) coalesce -1
+    print xs.length()
+}
+"#;
+    run_and_assert(source, &[50, 9, 50, 51, 9, 2, 50, 9, 52, 53, 11, -1, 4]);
+}
+
+#[test]
+fn list_mutation_insert_widened_float_optional_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn fraction() → f32 ∪ none {
+    print 60
+    let f32 x ← 1.5
+    return x
+}
+fn absent() → f32 ∪ none {
+    print 61
+    return null
+}
+main {
+    mut list<f64 ∪ none> values ← [null]
+    values.insert(0, fraction())
+    values.insert(1, absent())
+    let f64 first ← values.get(0) coalesce 0.0
+    let f64 second ← values.get(1) coalesce 2.0
+    if first ≡ 1.5 {
+        print 62
+    }
+    if second ≡ 2.0 {
+        print 63
+    }
+    print values.length()
+}
+"#;
+    run_and_assert(source, &[60, 61, 62, 63, 3]);
+}
+
+#[test]
+fn list_mutation_insert_character_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn letter() → char {
+    print 70
+    return 'Q'
+}
+fn optional_letter() → char ∪ none {
+    print 73
+    let char glyph ← 'Q'
+    return glyph
+}
+fn absent() → char ∪ none {
+    print 74
+    return null
+}
+main {
+    mut list<string> words ← []
+    words.insert(0, letter())
+    if words[0] ≡ "Q" {
+        print 71
+    }
+    let char glyph ← letter()
+    words.insert(1, glyph)
+    words.insert(2, 'Z')
+    if words[2] ≡ "Z" {
+        print 77
+    }
+    do {
+        words.insert(-1, letter())
+    } catch err {
+        print 72
+    }
+    print words.length()
+    mut list<string ∪ none> optional_words ← [null]
+    optional_words.insert(0, optional_letter())
+    optional_words.insert(1, absent())
+    if (optional_words.get(0) coalesce "") ≡ "Q" {
+        print 75
+    }
+    if (optional_words.get(1) coalesce "missing") ≡ "missing" {
+        print 76
+    }
+}
+"#;
+    run_and_assert(source, &[70, 71, 70, 77, 70, 72, 3, 73, 74, 75, 76]);
 }
 
 #[test]
@@ -236,6 +474,15 @@ fn list_mutation_receiver_failure_precedes_arguments_clif() {
             "nested" => "cube[2][value()].insert(0, value())",
             "asserted_insert" => "missing!.insert(0, value())",
             "asserted_swap" => "missing!.swap(value(), value())",
+            "projected_insert" => "missing_rows[0]!.insert(value(), value())",
+            "projected_swap" => "missing_rows[0]!.swap(value(), value())",
+            "projected_oob" => "missing_rows[2]!.insert(value(), value())",
+            "member_insert" => "missing_holder!.values.insert(value(), value())",
+            "member_swap" => "missing_holder!.values.swap(value(), value())",
+            "asserted_index_none" => "missing_outer![value()].insert(value(), value())",
+            "asserted_index_oob" => "present_outer![bad_index()].swap(value(), value())",
+            "nested_member_none" => "missing_holder!.rows[value()].insert(value(), value())",
+            "nested_member_oob" => "present_holder!.rows[bad_index()].swap(value(), value())",
             _ => unreachable!(),
         };
         let source = format!(
@@ -246,6 +493,26 @@ fn value() → int {{
     print 98765
     return 0
 }}
+fn bad_index() → int {{
+    print 12345
+    return 5
+}}
+fn absent_outer() → list<list<int>> ∪ none {{
+    return null
+}}
+fn present() → list<list<int>> ∪ none {{
+    return [[1]]
+}}
+class Holder {{
+    mut list<int> values
+    mut list<list<int>> rows
+}}
+fn make_holder() → Holder ∪ none {{
+    return Holder {{ values = [], rows = [[1]] }}
+}}
+fn absent_holder() → Holder ∪ none {{
+    return null
+}}
 fn absent() → list<int> ∪ none {{
     return null
 }}
@@ -253,6 +520,11 @@ main {{
     mut list<list<int>> rows ← [[1]]
     mut list<list<list<int>>> cube ← [[[1]]]
     mut list<int> ∪ none missing ← absent()
+    mut list<list<int> ∪ none> missing_rows ← [absent()]
+    mut Holder ∪ none missing_holder ← absent_holder()
+    mut Holder ∪ none present_holder ← make_holder()
+    mut list<list<int>> ∪ none missing_outer ← absent_outer()
+    mut list<list<int>> ∪ none present_outer ← present()
     {call}
 }}
 "#
@@ -271,7 +543,22 @@ main {{
         };
         match faber_cli::package::run_image_or_refuse(|| Ok(image.program)) {}
     }
-    for case in ["insert", "swap", "nested", "asserted_insert", "asserted_swap"] {
+    for case in [
+        "insert",
+        "swap",
+        "nested",
+        "asserted_insert",
+        "asserted_swap",
+        "projected_insert",
+        "projected_swap",
+        "projected_oob",
+        "member_insert",
+        "member_swap",
+        "asserted_index_none",
+        "asserted_index_oob",
+        "nested_member_none",
+        "nested_member_oob",
+    ] {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -282,13 +569,23 @@ main {{
             .output()
             .unwrap();
         assert_eq!(output.status.code(), Some(70), "{case}: {output:?}");
-        let expected = if case.starts_with("asserted_") {
+        let expected = if case != "projected_oob"
+            && case != "asserted_index_oob"
+            && case != "nested_member_oob"
+            && (case.starts_with("asserted_")
+                || case.starts_with("projected_")
+                || case.starts_with("member_")
+                || case.starts_with("nested_member_"))
+        {
             "unwrap"
         } else {
             "array index out of bounds"
         };
         assert!(String::from_utf8_lossy(&output.stderr).contains(expected), "{case}: {output:?}");
         assert!(!String::from_utf8_lossy(&output.stdout).contains("98765"), "{case}: {output:?}");
+        if case == "asserted_index_oob" || case == "nested_member_oob" {
+            assert!(String::from_utf8_lossy(&output.stdout).contains("12345"), "{case}: {output:?}");
+        }
     }
 }
 

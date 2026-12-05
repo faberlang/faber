@@ -27,7 +27,7 @@ impl FunctionBuilder<'_> {
                 .push(MirError::not_yet(expr.span, "projected list insert/swap"));
             return None;
         }
-        let receiver = self.stabilize_list_mutation_receiver(receiver)?;
+        let receiver = self.stabilize_list_mutation_receiver(receiver, true)?;
         let index_ty = self.expr_ty(&args[0].expr)?;
         let mut second_ty = self.expr_ty(&args[1].expr)?;
         let result_ty = self.expr_ty(expr)?;
@@ -36,17 +36,30 @@ impl FunctionBuilder<'_> {
         let second = self.lower_call_arg_value(&args[1].expr)?;
         let second = self.assign_temp(MirValueKind::Operand(second), second_ty, args[1].expr.span);
         let second = if insert && !self.types.equals(element, second_ty.semantic_id()) {
-            if self
-                .types
-                .nullable_inner(element)
-                .is_some_and(|inner| self.types.equals(inner, second_ty.semantic_id()))
+            let payload = self.types.nullable_inner(element).unwrap_or(element);
+            let wrap = payload != element;
+            let already_optional = self.types.nullable_inner(second_ty.semantic_id()).is_some();
+            let second = if wrap
+                && let Some(source) = self.types.nullable_inner(second_ty.semantic_id())
+                && (radix_types::is_numeric_assignable(self.types, source, payload)
+                    || (matches!(self.normalized_type(source), Type::Primitive(Primitive::Char))
+                        && matches!(self.normalized_type(payload), Type::Primitive(Primitive::String))))
             {
-                second_ty = MirType::semantic(element);
-                self.assign_temp(MirValueKind::Option(MirOptionOp::Some(second)), second_ty, args[1].expr.span)
+                self.widen_list_mutation_optional(second, source, payload, element, args[1].expr.span)
+            } else if self.types.equals(payload, second_ty.semantic_id()) {
+                second
+            } else if self.list_mutation_can_widen(second_ty.semantic_id(), payload) {
+                self.convert_operand_to(second, second_ty, payload, args[1].expr.span)
             } else {
                 self.errors
                     .push(MirError::not_yet(expr.span, "list insert element conversion"));
                 return None;
+            };
+            second_ty = MirType::semantic(element);
+            if wrap && !already_optional {
+                self.assign_temp(MirValueKind::Option(MirOptionOp::Some(second)), second_ty, args[1].expr.span)
+            } else {
+                second
             }
         } else {
             second
@@ -72,18 +85,116 @@ impl FunctionBuilder<'_> {
         ))
     }
 
+    /// Restrict implicit conversions to lossless numeric and character-to-text widening.
+    fn list_mutation_can_widen(&self, source: TypeId, target: TypeId) -> bool {
+        radix_types::is_numeric_assignable(self.types, source, target)
+            || (matches!(self.normalized_type(target), Type::Primitive(Primitive::String))
+                && (matches!(self.normalized_type(source), Type::Primitive(Primitive::Char))
+                    || self.types.ascii_payload_widens_to_textus(source)))
+    }
+
+    /// Widen a nullable operand without evaluating it twice or unwrapping none.
+    fn widen_list_mutation_optional(
+        &mut self,
+        value: MirOperand,
+        source: TypeId,
+        payload: TypeId,
+        target: TypeId,
+        span: Span,
+    ) -> MirOperand {
+        let target = MirType::semantic(target);
+        let result = self.push_temp(target, span);
+        let present = self.assign_temp(
+            MirValueKind::Option(MirOptionOp::IsNotNil(value.clone())),
+            MirType::semantic(self.types.primitive(Primitive::Bool)),
+            span,
+        );
+        let some_block = self.fresh_block(span);
+        let none_block = self.fresh_block(span);
+        let join = self.fresh_block(span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: present, then_block: some_block, else_block: none_block },
+            span,
+        );
+        self.switch_to(some_block);
+        let inner = self.assign_temp(
+            MirValueKind::Option(MirOptionOp::Unwrap { value, mode: MirOptionUnwrapMode::Assume }),
+            MirType::semantic(source),
+            span,
+        );
+        let inner = self.convert_operand_to(inner, MirType::semantic(source), payload, span);
+        let some = self.assign_temp(MirValueKind::Option(MirOptionOp::Some(inner)), target, span);
+        self.assign(MirPlace::temp(result), some, target, span);
+        self.terminate_current(MirTerminatorKind::Goto(join), span);
+        self.switch_to(none_block);
+        let none = self.assign_temp(MirValueKind::Option(MirOptionOp::None), target, span);
+        self.assign(MirPlace::temp(result), none, target, span);
+        self.terminate_current(MirTerminatorKind::Goto(join), span);
+        self.switch_to(join);
+        MirOperand::Temp(result)
+    }
+
     /// Evaluate each projection and force its access before lowering the next one.
     /// Saved indices, not borrowed receivers, survive evaluation of the arguments.
-    fn stabilize_list_mutation_receiver(&mut self, expr: &HirExpression) -> Option<MirPlace> {
+    fn stabilize_list_mutation_receiver(&mut self, expr: &HirExpression, allow_assert: bool) -> Option<MirPlace> {
         match &expr.kind {
             HirExpressionKind::Path(_) => self.lower_projectable_place(expr),
-            HirExpressionKind::NonNull(base, radix_hir::HirNonNullKind::Value)
-                if matches!(base.kind, HirExpressionKind::Path(_)) =>
-            {
-                match self.lower_non_null(base, &radix_hir::HirNonNullKind::Value, expr)? {
-                    MirOperand::Place(place) => Some(place),
-                    _ => None,
+            HirExpressionKind::NonNull(base, radix_hir::HirNonNullKind::Value) if allow_assert => {
+                let storage_place = self.stabilize_list_mutation_receiver(base, false)?;
+                let (payload, storage) = self.lower_non_null_base_at_place(base, storage_place)?;
+                if let Some((storage, storage_ty)) = storage {
+                    self.aux
+                        .asserted_receivers
+                        .push((storage, payload.clone(), storage_ty));
                 }
+                Some(payload)
+            }
+            HirExpressionKind::NonNull(base, radix_hir::HirNonNullKind::Member(name)) if allow_assert => {
+                let storage_place = self.stabilize_list_mutation_receiver(base, false)?;
+                let (mut payload, storage) = self.lower_non_null_base_at_place(base, storage_place)?;
+                if let Some((storage, storage_ty)) = storage {
+                    self.aux
+                        .asserted_receivers
+                        .push((storage, payload.clone(), storage_ty));
+                }
+                let inner = self.types.nullable_inner(base.ty?).unwrap_or(base.ty?);
+                if !matches!(
+                    self.normalized_type(inner),
+                    Type::Struct(_) | Type::Record(_) | Type::Applied(..)
+                ) {
+                    self.errors
+                        .push(MirError::not_yet(expr.span, "list mutation field receiver"));
+                    return None;
+                }
+                payload
+                    .projections
+                    .push(self.lower_field_projection(Some(inner), *name));
+                Some(payload)
+            }
+            HirExpressionKind::NonNull(base, radix_hir::HirNonNullKind::Index(index)) if allow_assert => {
+                let inner = self.types.nullable_inner(base.ty?).unwrap_or(base.ty?);
+                if !matches!(
+                    self.normalized_type(inner),
+                    Type::Array(_) | Type::RangedArray { .. } | Type::BoundedArray { .. }
+                ) {
+                    self.errors
+                        .push(MirError::not_yet(expr.span, "list mutation indexed receiver"));
+                    return None;
+                }
+                let storage_place = self.stabilize_list_mutation_receiver(base, false)?;
+                let (mut payload, storage) = self.lower_non_null_base_at_place(base, storage_place)?;
+                if let Some((storage, storage_ty)) = storage {
+                    self.aux
+                        .asserted_receivers
+                        .push((storage, payload.clone(), storage_ty));
+                }
+                let ty = self.expr_ty(index)?;
+                let value = self.lower_expr_value(index)?;
+                let saved = self.assign_temp(MirValueKind::Operand(value), ty, index.span);
+                payload.projections.push(MirProjection::Index(saved));
+                let value_ty = self.expr_ty(expr)?;
+                self.assign_temp(MirValueKind::Operand(MirOperand::Place(payload.clone())), value_ty, expr.span);
+                Some(payload)
             }
             HirExpressionKind::Field(base, name) => {
                 let base_ty = self.types.peel_access_marker(base.ty?).1;
@@ -95,7 +206,7 @@ impl FunctionBuilder<'_> {
                         .push(MirError::not_yet(expr.span, "list mutation field receiver"));
                     return None;
                 }
-                let mut place = self.stabilize_list_mutation_receiver(base)?;
+                let mut place = self.stabilize_list_mutation_receiver(base, allow_assert)?;
                 place
                     .projections
                     .push(self.lower_field_projection(base.ty, *name));
@@ -111,7 +222,7 @@ impl FunctionBuilder<'_> {
                         .push(MirError::not_yet(expr.span, "list mutation indexed receiver"));
                     return None;
                 }
-                let mut place = self.stabilize_list_mutation_receiver(base)?;
+                let mut place = self.stabilize_list_mutation_receiver(base, allow_assert)?;
                 let ty = self.expr_ty(index)?;
                 let value = self.lower_expr_value(index)?;
                 let saved = self.assign_temp(MirValueKind::Operand(value), ty, index.span);

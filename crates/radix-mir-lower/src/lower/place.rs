@@ -1590,6 +1590,15 @@ impl FunctionBuilder<'_> {
     /// not suppress unwrapping. The outer `None` means place/type lowering failed.
     fn lower_non_null_base(&mut self, object: &HirExpression) -> Option<(MirPlace, Option<(MirPlace, MirType)>)> {
         let place = self.lower_projectable_place(object)?;
+        self.lower_non_null_base_at_place(object, place)
+    }
+
+    /// Assert an already stabilized place without evaluating its projections again.
+    pub(super) fn lower_non_null_base_at_place(
+        &mut self,
+        object: &HirExpression,
+        place: MirPlace,
+    ) -> Option<(MirPlace, Option<(MirPlace, MirType)>)> {
         if let Some(inner_ty) = self.nullable_inner_ty(object) {
             // Typecheck wraps `sponte` field loads as `T ∪ nihil`, but MIR
             // stores those fields as `T` (omitted construction is `nihil` in
