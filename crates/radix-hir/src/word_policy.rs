@@ -49,7 +49,7 @@ fn direct_tensor_word_policy_uses(
                         .resolved_generic_calls
                         .iter()
                         .rev()
-                        .find(|row| row.call_span == receiver.span)
+                        .find(|row| row.call_id == Some(expr.id))
                         .and_then(|row| row.policy_argument(self.interner, name))
                 {
                     self.uses.push((param, slot));
@@ -147,7 +147,7 @@ pub fn module_word_policy_params<'e>(
                         && let Some(params) = self.previous.get(def)
                         && let Some(row) =
                             self.types.resolved_generic_calls.iter().rev().find(|row| {
-                                (row.call_span == expr.span || row.call_span == callee.span)
+                                row.call_id == Some(expr.id)
                                     && row.callee.is_none_or(|id| id == *def)
                             })
                     {
@@ -164,10 +164,12 @@ pub fn module_word_policy_params<'e>(
                     if let HirExpressionKind::MethodCall(receiver, method, _, _, _) = &expr.kind
                         && let HirExpressionKind::Path(namespace) = receiver.kind
                         && let Some(params) = (self.external)(namespace, *method)
-                        && let Some(row) =
-                            self.types.resolved_generic_calls.iter().rev().find(|row| {
-                                row.call_span == expr.span || row.call_span == receiver.span
-                            })
+                        && let Some(row) = self
+                            .types
+                            .resolved_generic_calls
+                            .iter()
+                            .rev()
+                            .find(|row| row.call_id == Some(expr.id))
                     {
                         for (index, name, slot) in params {
                             if let Some(binding) = row.bindings.get(*index)
