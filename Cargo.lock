@@ -1577,6 +1577,8 @@ dependencies = [
  "radix-diagnostics",
  "radix-hir",
  "radix-intrinsics",
+ "radix-kir",
+ "radix-kir-lower",
  "radix-lexer",
  "radix-mir",
  "radix-mir-clif",

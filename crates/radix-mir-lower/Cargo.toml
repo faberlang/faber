@@ -33,6 +33,8 @@ radix-target = { path = "../radix-target" }
 radix-types = { path = "../radix-types" }
 
 [dev-dependencies]
+radix-kir = { path = "../radix-kir" }
+radix-kir-lower = { path = "../radix-kir-lower" }
 # The generator-frame runner differential executes the lowered machine on the
 # shared MIR interpreter, the same oracle the lazy-cursor corpus uses.
 radix-mir-interpreter = { path = "../radix-mir-interpreter" }

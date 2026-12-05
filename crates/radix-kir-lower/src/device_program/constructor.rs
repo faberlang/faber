@@ -1836,6 +1836,7 @@ impl<'a> KernelBuilder<'a> {
                 &return_tuple_locals,
                 &mut SubchainOutputBuffers::default(),
                 true,
+                None,
             );
         }
 
@@ -1888,6 +1889,7 @@ impl<'a> KernelBuilder<'a> {
                     &return_tuple_locals,
                     &mut SubchainOutputBuffers::default(),
                     true,
+                    None,
                 ),
                 Err(error) => Err(error),
             };
@@ -2154,6 +2156,7 @@ impl<'a> KernelBuilder<'a> {
                 return_tuple_locals,
                 subchain_output_buffer_ids,
                 decomposition.subchains.len() == 1,
+                decomposition.resident_view_source(),
             )?;
         }
         Ok(())
@@ -2291,6 +2294,7 @@ impl<'a> KernelBuilder<'a> {
         return_tuple_locals: &[MirLocalId],
         subchain_output_buffer_ids: &mut SubchainOutputBuffers,
         whole_result: bool,
+        resident_view_source: Option<MirLocalId>,
     ) -> Result<(), DeviceProgramBuildError> {
         let mut resources: Vec<ResourceBuild> = Vec::new();
         // The selected indices refer to this source snapshot, including after expansion.
@@ -2319,10 +2323,22 @@ impl<'a> KernelBuilder<'a> {
         {
             // Resource slots come from the emitted synthetic body and can name types interned
             // only in its cloned table; resolve their local shapes with that same MIR/table pair.
+            // Buffer versions describe the physical caller argument, not the synthetic
+            // logical axes used to index a proven resident view in this kernel.
+            let physical = (resource.role == MirKernelResourceRole::Input
+                && resource.source_local == resident_view_source
+                && resident_view_source.is_some())
+            .then(|| {
+                self.program
+                    .functions
+                    .iter()
+                    .find(|f| f.id == kernel_source.id)
+            })
+            .flatten();
             let shape = radix_mir::abi::kernel_resource_shape(
                 resource.source_local,
                 resource.source_field(),
-                synthetic,
+                physical.unwrap_or(synthetic),
                 shape_validation,
             );
             let role =

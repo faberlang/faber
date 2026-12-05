@@ -22,6 +22,18 @@ fn corpus_body(case: &str) -> &str {
 }
 
 fn lower_case(case: &str) -> (MirProgram, radix_types::TypeTable) {
+    let (program, types, _, _) = lower_device_case(case);
+    (program, types)
+}
+
+fn lower_device_case(
+    case: &str,
+) -> (
+    MirProgram,
+    radix_types::TypeTable,
+    radix_lexer::Interner,
+    radix_mir::device::MirDeviceFunctionMetadataMap,
+) {
     let source = corpus_body(case);
     let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).expect("load English locale pack");
     let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
@@ -65,6 +77,8 @@ fn lower_case(case: &str) -> (MirProgram, radix_types::TypeTable) {
     (
         lowered.validated.program().clone(),
         lowered.validated.validation().types.as_table().clone(),
+        lowered.interner.clone(),
+        lowered.device_function_metadata.clone(),
     )
 }
 
@@ -228,4 +242,72 @@ fn runtime_shape(tf32[4] x) → tf32[2, 2] {
         [1, 1, 0],
         "the formata spellings are static views; a literal runtime reshape stays refused"
     );
+}
+
+#[test]
+fn real_lowered_static_view_device_program() {
+    let (program, types, interner, metadata) = lower_device_case(include_str!(
+        "../../../../corpus/behavior/tensor/static-resident-views/main.fab"
+    ));
+    let validated = radix_mir::ValidatedMir::new(program, radix_mir::MirValidationContext::new(&types))
+        .expect("lowered corpus validates");
+    let (program, _, emissions) = radix_kir_lower::device_program::build_device_program_with_emissions(
+        &validated,
+        &interner,
+        &radix_mir::device::MirCompanionMap::default(),
+        None,
+        radix_kir_lower::device_program::DeviceProgramLifetime::SingleRun,
+        &metadata,
+        &radix_kir_lower::device_program::DeviceProgramBuildOptions::default(),
+        None,
+    )
+    .expect("both views must construct device kernels");
+    assert_eq!(program.kernels.len(), 4);
+    assert_eq!(program.launches.len(), 4);
+    let source_output = &emissions[0].signature.output;
+    let output = program.kernels[0]
+        .resources
+        .iter()
+        .find(|resource| {
+            resource.binding.group == source_output.group && resource.binding.binding == source_output.binding
+        })
+        .expect("producer output");
+    for (index, (kernel, emission)) in program
+        .kernels
+        .iter()
+        .zip(emissions.iter())
+        .enumerate()
+        .skip(1)
+    {
+        let input = &emission.signature.input;
+        let resource = kernel
+            .resources
+            .iter()
+            .find(|resource| resource.binding.group == input.group && resource.binding.binding == input.binding)
+            .expect("source binding");
+        assert_eq!(resource.version.shape, Some(vec![4]));
+        assert_eq!(resource.buffer.id, output.buffer.id, "views must read the producer buffer");
+        assert_eq!(kernel.resources.len(), if index == 3 { 3 } else { 2 });
+        let context = radix_mir::MirValidationContext::new(&types);
+        let lane = radix_kir_lower::lane::LaneKernel {
+            name: "static_view",
+            function: &emission.function,
+            signature: &emission.signature,
+            context: &context,
+            domain: 0,
+            rank: 2,
+            nested_workgroup: None,
+            functions: &[],
+            recoverable: &[],
+            checked_slots: &[],
+        };
+        radix_kir_lower::lane::lower_tensor_kernel(
+            &lane,
+            &kernel.plan,
+            &radix_kir::Target::cranelift(),
+            radix_mir::device::KernelTier::Default,
+            radix_kir::Determinism::Bounded,
+        )
+        .expect("the planned view must lower to a real tensor kernel");
+    }
 }
