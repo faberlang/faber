@@ -5032,14 +5032,27 @@ fn annotation_foreign_family_and_value_surfaces_match_installed_packs() {
         .collect();
     families.extend([KeywordId::Obsoletum, KeywordId::Responsum]);
     for locale in crate::locale::installed_locale_registry().all_ids() {
-        assert!(
-            owned_pack(locale)
-                .keywords
-                .contains_key(KeywordId::Purus.canonical_key()),
-            "{locale} lacks the purity family spelling"
-        );
+        for id in [KeywordId::Purus, KeywordId::Json, KeywordId::Laxus, KeywordId::Intutus] {
+            assert!(
+                owned_pack(locale).keywords.contains_key(id.canonical_key()),
+                "{locale} lacks {}",
+                id.canonical_key()
+            );
+        }
     }
-    let values = [KeywordId::Verum, KeywordId::Falsum, KeywordId::Nulla];
+    let values = [
+        KeywordId::Verum,
+        KeywordId::Falsum,
+        KeywordId::Nulla,
+        KeywordId::Laxus,
+        KeywordId::Intutus,
+        KeywordId::Obsoletum,
+        KeywordId::Permitte,
+        KeywordId::Mone,
+        KeywordId::Nega,
+        KeywordId::Lane,
+        KeywordId::Typus,
+    ];
     for (ids, table) in [
         (families.into_iter().collect::<Vec<_>>(), FOREIGN_ANNOTATION_FAMILY_SURFACES),
         (values.to_vec(), FOREIGN_ANNOTATION_VALUE_SURFACES),
@@ -5166,5 +5179,148 @@ fn purity_family_active_spelling_compiles_in_installed_packs() {
             let result = compiler.compile_str("pure.fab", &source);
             assert!(result.success(), "{locale}: {:?}", result.diagnostics);
         }
+    }
+}
+
+#[test]
+fn json_annotation_uses_installed_pack_family_spelling() {
+    for (locale, active, foreign) in [("en", "json", "JSON"), ("zh-Hant", "JSON", "json")] {
+        let pack = installed_pack(locale);
+        let class = pack.keywords["genus"].canonical.clone();
+        let function = pack.keywords["functio"].canonical.clone();
+        let json_type = pack.types["json"].canonical.clone();
+        let compiler = crate::Compiler::new(crate::Config::default().with_locale_pack(pack));
+        let result = compiler.compile_str("json.fab", &format!("@ {active}\n{class} Probe {{}}\n"));
+        assert!(result.success(), "{locale}: {:?}", result.diagnostics);
+        let ordinary_type = compiler.compile_str("type.fab", &format!("{function} probe({json_type} value) {{}}\n"));
+        assert!(ordinary_type.success(), "{locale}: {:?}", ordinary_type.diagnostics);
+        let result = compiler.compile_str("json.fab", &format!("@ {foreign}\n{class} Probe {{}}\n"));
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.diagnostic_id == Some(DiagnosticId::WrongLocaleAnnotation)),
+            "{locale}: {:?}",
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn kernel_annotation_tiers_seal_foreign_spellings() {
+    for (locale, family, function, foreign, active) in [
+        ("en", "kernel", "fn", ["laxus", "intutus"], ["relaxed", "unsafe"]),
+        ("la", "nucleum", "functio", ["relaxed", "unsafe"], ["laxus", "intutus"]),
+    ] {
+        let compiler = crate::Compiler::new(crate::Config::default().with_locale_pack(installed_pack(locale)));
+        let identifiers = compiler.compile_str("identifier.fab", &format!("{function} {}() {{}}\n", foreign[0]));
+        assert!(identifiers.success(), "{locale}: {:?}", identifiers.diagnostics);
+        for (wrong, right) in foreign.into_iter().zip(active) {
+            let result = compiler.compile_str("tier.fab", &format!("@ {family} {wrong}\n{function} probe() {{}}\n"));
+            let error = result
+                .diagnostics
+                .iter()
+                .find(|d| d.diagnostic_id == Some(DiagnosticId::WrongLocaleKeyword))
+                .unwrap_or_else(|| panic!("{locale}: {:?}", result.diagnostics));
+            assert!(
+                error
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "expected" && arg.value == right)
+            );
+            let result = compiler.compile_str("tier.fab", &format!("@ {family} {right}\n{function} probe() {{}}\n"));
+            assert!(result.success(), "{locale}: {:?}", result.diagnostics);
+        }
+    }
+}
+
+#[test]
+fn json_annotation_active_family_spelling_compiles_in_all_packs() {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
+        let pack = installed_pack(locale);
+        let annotation = pack.keywords["json"].canonical.clone();
+        let class = pack.keywords["genus"].canonical.clone();
+        let compiler = crate::Compiler::new(crate::Config::default().with_locale_pack(pack));
+        let result = compiler.compile_str("json.fab", &format!("@ {annotation}\n{class} Probe {{}}\n"));
+        assert!(result.success(), "{locale}: {:?}", result.diagnostics);
+    }
+}
+
+#[test]
+fn compiler_annotation_directive_words_are_locale_sealed() {
+    for (locale, function, pairs) in [
+        (
+            "en",
+            "fn",
+            [
+                ("obsoletum", "deprecated"),
+                ("permitte", "allow"),
+                ("mone", "warn"),
+                ("nega", "deny"),
+                ("typus", "type"),
+            ],
+        ),
+        (
+            "la",
+            "functio",
+            [
+                ("deprecated", "obsoletum"),
+                ("allow", "permitte"),
+                ("warn", "mone"),
+                ("deny", "nega"),
+                ("type", "typus"),
+            ],
+        ),
+    ] {
+        let compiler = crate::Compiler::new(crate::Config::default().with_locale_pack(installed_pack(locale)));
+        for (wrong, right) in pairs {
+            for family in ["faber", "radix"] {
+                let source = format!("@ {family} {wrong}\n{function} probe() {{}}\n");
+                let result = compiler.compile_str("directive.fab", &source);
+                let error = result
+                    .diagnostics
+                    .iter()
+                    .find(|d| d.diagnostic_id == Some(DiagnosticId::WrongLocaleKeyword))
+                    .unwrap_or_else(|| panic!("{source}: {:?}", result.diagnostics));
+                assert!(
+                    error
+                        .args
+                        .iter()
+                        .any(|arg| arg.name == "expected" && arg.value == right),
+                    "{source}: {:?}",
+                    error.args
+                );
+            }
+        }
+        let source = format!("@ faber {}\n{function} probe() {{}}\n", pairs[0].1);
+        let result = compiler.compile_str("directive.fab", &source);
+        assert!(result.success(), "{source}: {:?}", result.diagnostics);
+    }
+}
+
+#[test]
+fn spanish_lane_directives_use_installed_spelling() {
+    let compiler = crate::Compiler::new(crate::Config::default().with_locale_pack(installed_pack("es")));
+    for family in ["faber", "radix"] {
+        let source = format!("@ {family} carril \"mir\"\nfunción probe() {{}}\n");
+        let result = compiler.compile_str("lane.fab", &source);
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.diagnostic_id == Some(DiagnosticId::LaneRequiresMirBackedTarget)),
+            "{source}: {:?}",
+            result.diagnostics
+        );
+        let source = format!("@ {family} lane \"mir\"\nfunción probe() {{}}\n");
+        let result = compiler.compile_str("lane.fab", &source);
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.diagnostic_id == Some(DiagnosticId::WrongLocaleKeyword)),
+            "{source}: {:?}",
+            result.diagnostics
+        );
     }
 }

@@ -155,7 +155,8 @@ impl AnnotationFamily {
             Self::Version => Some(KeywordId::Versio),
             Self::Name => Some(KeywordId::Nomen),
             Self::Pure => Some(KeywordId::Purus),
-            Self::Alias | Self::Json | Self::Contract | Self::ShaderContract | Self::Meta => None,
+            Self::Json => Some(KeywordId::Json),
+            Self::Alias | Self::Contract | Self::ShaderContract | Self::Meta => None,
         }
     }
 
@@ -207,7 +208,6 @@ impl AnnotationFamily {
         }
         match name {
             "alias" => Some(Self::Alias),
-            "json" => Some(Self::Json),
             "contract" => Some(Self::Contract),
             "shader_contract" => Some(Self::ShaderContract),
             "pure" => Some(Self::Pure),
@@ -248,6 +248,7 @@ impl AnnotationFamily {
             KeywordId::Versio => Some(Self::Version),
             KeywordId::Nomen => Some(Self::Name),
             KeywordId::Purus => Some(Self::Pure),
+            KeywordId::Json => Some(Self::Json),
             _ => None,
         }
     }

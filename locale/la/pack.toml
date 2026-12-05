@@ -8,6 +8,7 @@ schema_version = 2
 fallback = []
 
 [keywords]
+json = "json"
 mapa = "mapa"
 binding = "binding"
 param = "param"

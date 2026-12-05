@@ -4043,6 +4043,20 @@ impl Parser {
             return self.parse_braced_annotation(name);
         }
 
+        if matches!(
+            annotation_identity,
+            Some(TokenKind::Faber | TokenKind::Radix)
+        ) {
+            self.seal_annotation_enum_word(&[
+                radix_lexer::KeywordId::Typus,
+                radix_lexer::KeywordId::Lane,
+                radix_lexer::KeywordId::Obsoletum,
+                radix_lexer::KeywordId::Permitte,
+                radix_lexer::KeywordId::Mone,
+                radix_lexer::KeywordId::Nega,
+            ])?;
+        }
+
         match annotation_identity {
             Some(TokenKind::Cli) => return self.parse_cli_annotation(),
             Some(TokenKind::Imperium) => return self.parse_command_annotation(),
@@ -4053,7 +4067,9 @@ impl Parser {
             {
                 return self.parse_radix_type_domain_annotation();
             }
-            Some(TokenKind::Faber | TokenKind::Radix) if self.next_word_is("lane") => {
+            Some(TokenKind::Faber | TokenKind::Radix)
+                if self.next_keyword_id_is(radix_lexer::KeywordId::Lane) =>
+            {
                 return self.parse_radix_lane_annotation();
             }
             Some(TokenKind::Faber | TokenKind::Radix)
@@ -4479,10 +4495,10 @@ impl Parser {
         }))
     }
 
-    /// Parse the literal `lane` marker and its value, rejecting extra same-line arguments.
+    /// Parse the localized lane marker and its value, rejecting extra same-line arguments.
     /// The returned lane symbol is not validated against a supported-lane catalog here.
     fn parse_radix_lane_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
-        self.expect_annotation_word("lane", "expected 'lane' after @ faber")?;
+        self.advance(); // The dispatch already matched the lane keyword identity.
         self.seal_annotation_value_word()?;
         let lane = self.parse_lane_value()?;
         self.expect_annotation_end("unexpected token after @ faber lane value")?;
@@ -4791,6 +4807,10 @@ impl Parser {
         let mut tier = KernelTier::Default;
         let mut written = false;
         while self.is_annotation_arg() {
+            self.seal_annotation_enum_word(&[
+                radix_lexer::KeywordId::Laxus,
+                radix_lexer::KeywordId::Intutus,
+            ])?;
             let word = self.current_keyword_ident();
             let next = match word {
                 Some(TokenKind::Laxus) => KernelTier::Relaxed,
@@ -4815,6 +4835,39 @@ impl Parser {
             written = true;
         }
         Ok(tier)
+    }
+
+    /// Refuse foreign enum words only in their owning annotation slot.
+    fn seal_annotation_enum_word(
+        &self,
+        allowed: &[radix_lexer::KeywordId],
+    ) -> Result<(), ParseError> {
+        let TokenKind::Ident(sym) = self.peek().kind else {
+            return Ok(());
+        };
+        let source = self.interner.resolve(sym);
+        let claim = self.keyword_claim_key_for_text(source);
+        if claim.is_some()
+            && !(self.keyword_surface == KeywordSurfaceMode::RegistryDirect
+                && claim == Some(source))
+        {
+            return Ok(());
+        }
+        let id = radix_lexer::KeywordId::from_canonical_key(source)
+            .or_else(|| lookup_foreign_annotation_value_surface(source));
+        if let Some(id) = id.filter(|id| allowed.contains(id)) {
+            let expected = self.keyword_surface(id);
+            if expected != source {
+                return Err(ParseError::from_id(
+                    DiagnosticId::WrongLocaleKeyword,
+                    ParseErrorKind::AnnotationInvalid,
+                    self.current_span(),
+                )
+                .with_arg("keyword", source)
+                .with_arg("expected", expected));
+            }
+        }
+        Ok(())
     }
 
     /// Append a diagnostic for each nondefault kernel tier on a caller-identified nonkernel slot.
@@ -5071,7 +5124,7 @@ impl Parser {
     }
 
     /// Check the current word against a literal grammar word (not a registry
-    /// keyword), e.g. the `lane` marker in `@ radix lane "…"`. Matches the
+    /// keyword). Matches the
     /// claimed Latin key when one exists, otherwise the source spelling. Unlike a keyword claim,
     /// a literal marker keeps the raw-source fallback so extension words need not have pack rows.
     fn next_word_is(&self, text: &str) -> bool {
@@ -5097,23 +5150,6 @@ impl Parser {
             Err(self
                 .invalid_annotation_error(DiagnosticId::ExpectedAnnotationIdent)
                 .with_arg("expected", expected_spelling)
-                .with_arg(
-                    "context",
-                    message.strip_prefix("expected ").unwrap_or(message),
-                ))
-        }
-    }
-
-    /// Require a literal annotation word using the raw fallback of `next_word_is`.
-    /// On mismatch, preserve the cursor and include the expected word and caller context.
-    fn expect_annotation_word(&mut self, text: &str, message: &str) -> Result<(), ParseError> {
-        if self.next_word_is(text) {
-            self.advance();
-            Ok(())
-        } else {
-            Err(self
-                .invalid_annotation_error(DiagnosticId::ExpectedAnnotationIdent)
-                .with_arg("expected", text)
                 .with_arg(
                     "context",
                     message.strip_prefix("expected ").unwrap_or(message),
@@ -5178,7 +5214,16 @@ impl Parser {
                         | radix_lexer::KeywordId::Nulla
                 )
             })
-            .or_else(|| lookup_foreign_annotation_value_surface(source));
+            .or_else(|| {
+                lookup_foreign_annotation_value_surface(source).filter(|id| {
+                    matches!(
+                        id,
+                        radix_lexer::KeywordId::Verum
+                            | radix_lexer::KeywordId::Falsum
+                            | radix_lexer::KeywordId::Nulla
+                    )
+                })
+            });
         if let Some(id) = id {
             let expected = self.keyword_surface(id);
             if source != expected {

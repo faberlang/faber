@@ -3,6 +3,7 @@ id = "zh-Hant"
 schema_version = 2
 
 [keywords]
+json = "JSON"
 # Canonical fallback spellings for bisect bound policies.
 inferior = "inferior"
 superior = "superior"

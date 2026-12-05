@@ -934,3 +934,79 @@ fn pure_family_uses_active_locale() {
         assert_eq!(result.interner.resolve(stmt.name.name), "purus");
     }
 }
+
+#[test]
+fn compiler_directive_seal_does_not_reserve_extension_payloads() {
+    for source in [
+        "@ custom mone\nfn probe() {}\n",
+        "@ custom laxus\nfn probe() {}\n",
+    ] {
+        let result = parse_en(source);
+        assert!(result.success(), "{source}: {:?}", result.errors);
+    }
+}
+
+struct SpanishLanePack;
+
+impl KeywordPack for SpanishLanePack {
+    fn pack_id(&self) -> &'static str {
+        "es"
+    }
+    fn keyword_token_kind(&self, _: &str) -> Option<TokenKind> {
+        None
+    }
+    fn keyword_latin_key(&self, text: &str) -> Option<&str> {
+        match text {
+            "carril" => Some("lane"),
+            "lane" | "fn" => None,
+            "función" => Some("functio"),
+            "radix" => Some("radix"),
+            _ => EnAnnotationPack.keyword_latin_key(text),
+        }
+    }
+    fn keyword_spelling(&self, key: &str) -> Option<&str> {
+        match key {
+            "lane" => Some("carril"),
+            "functio" => Some("función"),
+            "radix" => Some("radix"),
+            _ => EnAnnotationPack.keyword_spelling(key),
+        }
+    }
+    fn keyword_suggestion(&self, _: &str) -> Option<String> {
+        None
+    }
+    fn type_latin_key(&self, _: &str) -> Option<&str> {
+        None
+    }
+}
+
+#[test]
+fn localized_lane_directive_dispatches_by_identity() {
+    for family in ["faber", "radix"] {
+        let source = format!("@ {family} carril \"mir\"\nfunción probe() {{}}\n");
+        let result = parse(lex_with_locale_pack(&source, &SpanishLanePack));
+        assert!(result.success(), "{source}: {:?}", result.errors);
+        let annotation = &result.program.as_ref().unwrap().statements[0].annotations[0];
+        let AnnotationKind::RadixLane(lane) = &annotation.kind else {
+            panic!("expected lane directive: {:?}", annotation.kind);
+        };
+        assert_eq!(result.interner.resolve(lane.lane), "mir");
+        let source = format!("@ {family} lane \"mir\"\nfunción probe() {{}}\n");
+        let result = parse(lex_with_locale_pack(&source, &SpanishLanePack));
+        assert!(
+            result.errors.iter().any(|error| error.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::WrongLocaleKeyword)
+                && error
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "expected" && arg.value == "carril")),
+            "{source}: {:?}",
+            result.errors
+        );
+    }
+    let result = parse(lex_with_locale_pack(
+        "@ faber carril \"mir\" extra\nfunción probe() {}\n",
+        &SpanishLanePack,
+    ));
+    assert!(!result.success(), "extra lane argument must be rejected");
+}
