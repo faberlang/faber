@@ -2023,13 +2023,13 @@ fn check_registered_intrinsic(
             && let Some(param) = type_params.first_mut()
             && let Some(interner) = checker.interner
         {
-            param.domain = Some(radix_types::PolicyDomain {
-                members: entry
+            param.domain = Some(radix_types::PolicyDomain::listed(
+                entry
                     .valid_via_words
                     .iter()
                     .filter_map(|word| interner.lookup(word))
                     .collect(),
-            });
+            ));
         }
         let sig = FuncSig {
             type_params,

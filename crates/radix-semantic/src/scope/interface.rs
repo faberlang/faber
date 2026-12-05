@@ -761,6 +761,11 @@ impl Resolver {
                             .iter()
                             .map(|member| interner.intern(member))
                             .collect(),
+                        kind: if param.domain_named {
+                            radix_types::PolicyDomainKind::Named
+                        } else {
+                            radix_types::PolicyDomainKind::Listed
+                        },
                     });
                 radix_types::GenericParamDescriptor {
                     name: interner.intern(&param.name),

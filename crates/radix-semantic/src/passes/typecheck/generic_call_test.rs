@@ -315,6 +315,7 @@ fn math_namespace_interface() -> crate::file_interface::FileInterface {
             type_params: vec![
                 crate::file_interface::InterfaceCallableParam {
                     domain: None,
+                    domain_named: false,
                     name: "M".to_owned(),
                     kind: radix_syntax::GenericParamKind::Size,
                     constraint: crate::file_interface::InterfaceTypeParamConstraint::Any,
@@ -322,6 +323,7 @@ fn math_namespace_interface() -> crate::file_interface::FileInterface {
                 },
                 crate::file_interface::InterfaceCallableParam {
                     domain: None,
+                    domain_named: false,
                     name: "N".to_owned(),
                     kind: radix_syntax::GenericParamKind::Size,
                     constraint: crate::file_interface::InterfaceTypeParamConstraint::Any,

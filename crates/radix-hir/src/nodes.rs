@@ -796,12 +796,12 @@ impl HirTypeParam {
             },
             default: self.default.clone(),
             domain: self.domain.as_ref().map(|domain| match domain {
-                HirTypeParamDomain::Named { members, .. } => radix_types::PolicyDomain {
-                    members: members.clone(),
-                },
-                HirTypeParamDomain::Members(members) => radix_types::PolicyDomain {
-                    members: members.clone(),
-                },
+                HirTypeParamDomain::Named { members, .. } => {
+                    radix_types::PolicyDomain::named(members.clone())
+                }
+                HirTypeParamDomain::Members(members) => {
+                    radix_types::PolicyDomain::listed(members.clone())
+                }
             }),
         }
     }

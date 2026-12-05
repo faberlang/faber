@@ -386,6 +386,10 @@ pub struct InterfaceGenericParam {
     /// Resolved scoped policy domain as bare member spellings, or `None` when
     /// the parameter's policy words are unrestricted.
     pub domain: Option<Vec<String>>,
+    /// Whether `domain` holds authored enum member identities (`via P ∈ MyEnum`)
+    /// rather than listed reduction identities (`via P ∈ [a, b]`); `false` when
+    /// `domain` is `None`.
+    pub domain_named: bool,
 }
 
 impl InterfaceGenericParam {
@@ -397,6 +401,7 @@ impl InterfaceGenericParam {
             kind,
             default: None,
             domain: None,
+            domain_named: false,
         }
     }
 
@@ -1109,6 +1114,10 @@ pub struct InterfaceCallableParam {
     /// Resolved scoped policy domain as bare member spellings, or `None` when the
     /// parameter's policy words are unrestricted.
     pub domain: Option<Vec<String>>,
+    /// Whether `domain` holds authored enum member identities (`via P ∈ MyEnum`)
+    /// rather than listed reduction identities (`via P ∈ [a, b]`); `false` when
+    /// `domain` is `None`.
+    pub domain_named: bool,
 }
 
 /// Snapshot form of a generic parameter's declaration-time default.

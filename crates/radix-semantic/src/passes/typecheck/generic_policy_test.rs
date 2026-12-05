@@ -2069,7 +2069,7 @@ main {{ let int a ← tag(1)
             }
         })
         .collect();
-    assert!(witnesses.contains(&"summa"), "{witnesses:?}");
+    assert!(witnesses.contains(&"sum"), "{witnesses:?}");
     assert!(witnesses.contains(&"custom"), "{witnesses:?}");
     rejects_with_id(&check("other"), DiagnosticId::PolicyArgOutsideDomain);
 }
@@ -2250,4 +2250,255 @@ incipit { }"#,
 incipit { }"#,
     );
     accepts(&la);
+}
+
+#[test]
+fn listed_reduction_domains_carry_canonical_identity_into_exports() {
+    let pack =
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap();
+    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    config.locale_pack = Some(pack);
+    let fixture = crate::test_support::analyze_source_with_config(
+        r#"fn fold<via V ∈ [sum, product] = sum>(int x) → int {
+    return x
+}
+class Scores<via M ∈ [sum, max] = sum> {
+    mut int value
+}
+main { }"#,
+        config,
+    );
+    accepts(&fixture);
+    let hir = fixture.result.hir.as_ref().unwrap();
+    let resolve = |sym| fixture.interner.resolve(sym).to_owned();
+    let members = |domain: &radix_hir::HirTypeParamDomain| match domain {
+        radix_hir::HirTypeParamDomain::Members(members) => members
+            .iter()
+            .map(|member| resolve(*member))
+            .collect::<Vec<_>>(),
+        radix_hir::HirTypeParamDomain::Named { .. } => panic!("expected a listed domain"),
+    };
+    let function = hir
+        .items
+        .iter()
+        .find_map(|item| {
+            if let radix_hir::HirItemKind::Function(function) = &item.kind
+                && resolve(function.name) == "fold"
+            {
+                Some(function)
+            } else {
+                None
+            }
+        })
+        .expect("fold");
+    assert_eq!(
+        members(function.type_params[0].domain.as_ref().expect("domain")),
+        ["summa", "factum"]
+    );
+    let Some(radix_types::SemanticGenericParamDefault::PolicyName(default)) =
+        function.type_params[0].default
+    else {
+        panic!("expected a policy default")
+    };
+    assert_eq!(resolve(default), "summa");
+
+    let scores = fixture.interner.lookup("Scores").expect("Scores");
+    let def_id = fixture.result.resolver.lookup(scores).expect("Scores def");
+    let descriptor = &fixture
+        .result
+        .resolver
+        .generic_param_descriptors(def_id)
+        .expect("descriptors")[0];
+    let domain = descriptor.domain.as_ref().expect("descriptor domain");
+    assert_eq!(
+        domain
+            .members
+            .iter()
+            .map(|member| resolve(*member))
+            .collect::<Vec<_>>(),
+        ["summa", "maxima"]
+    );
+    let Some(radix_types::SemanticGenericParamDefault::PolicyName(default)) = descriptor.default
+    else {
+        panic!("expected a descriptor policy default")
+    };
+    assert_eq!(resolve(default), "summa");
+}
+
+#[test]
+fn listed_reduction_policy_direct_and_forwarded_members_agree() {
+    let decl = r#"fn tag<via V ∈ [sum, custom]>(int x) → int { return x }
+fn forward<via W ∈ [sum, custom]>(int x) → int { return tag<via W>(x) }
+"#;
+    for word in ["sum", "custom"] {
+        for callee in ["tag", "forward"] {
+            let source = format!("{decl}main {{ print {callee}<via {word}>(1) }}");
+            accepts(&crate::test_support::analyze_source_with_config(
+                &source,
+                en_pass_config(),
+            ));
+        }
+    }
+    for callee in ["tag", "forward"] {
+        let source = format!("{decl}main {{ print {callee}<via max>(1) }}");
+        rejects_with_id(
+            &crate::test_support::analyze_source_with_config(&source, en_pass_config()),
+            DiagnosticId::PolicyArgOutsideDomain,
+        );
+    }
+    let source = format!(
+        "{decl}fn bad<via W ∈ [sum, max]>(int x) → int {{ return tag<via W>(x) }}\nmain {{ }}"
+    );
+    rejects_with_id(
+        &crate::test_support::analyze_source_with_config(&source, en_pass_config()),
+        DiagnosticId::PolicyDomainNotSubset,
+    );
+}
+
+#[test]
+fn listed_reduction_policy_seals_foreign_canonical_spelling() {
+    let direct = crate::test_support::analyze_source_with_config(
+        "fn tag<via V ∈ [sum]>(int x) → int { return x }\nmain { print tag<via summa>(1) }",
+        en_pass_config(),
+    );
+    rejects_with_id(&direct, DiagnosticId::PolicyArgOutsideDomain);
+    let forwarded = crate::test_support::analyze_source_with_config(
+        "fn tag<via V ∈ [sum]>(int x) → int { return x }\nfn forward<via W ∈ [summa]>(int x) → int { return tag<via W>(x) }\nmain { }",
+        en_pass_config(),
+    );
+    rejects_with_id(&forwarded, DiagnosticId::GenericPolicyArgInvalid);
+}
+
+#[test]
+fn named_enum_member_is_not_a_reduction_identity() {
+    // The authored variant `summa` and the English reduction word `sum` are
+    // distinct identities even though the word resolves to the canonical
+    // builtin `summa`: a named enum domain compares its witnesses literally.
+    let declared = "enum Strategy { summa, custom }\nfn tag<via V ∈ Strategy>(int x) → int { return x }\nfn forward<via W ∈ Strategy>(int x) → int { return tag<via W>(x) }\n";
+    for callee in ["tag", "forward"] {
+        let accepted = crate::test_support::analyze_source_with_config(
+            &format!("{declared}main {{ print {callee}<via summa>(1) }}"),
+            en_pass_config(),
+        );
+        accepts(&accepted);
+        let rejected = crate::test_support::analyze_source_with_config(
+            &format!("{declared}main {{ print {callee}<via sum>(1) }}"),
+            en_pass_config(),
+        );
+        rejects_with_id(&rejected, DiagnosticId::PolicyArgOutsideDomain);
+    }
+    let collision = format!(
+        "{declared}fn listed<via W ∈ [sum]>(int x) → int {{ return tag<via W>(x) }}\nmain {{ }}"
+    );
+    rejects_with_id(
+        &crate::test_support::analyze_source_with_config(&collision, en_pass_config()),
+        DiagnosticId::PolicyDomainNotSubset,
+    );
+    let reverse = format!(
+        "{declared}fn listed<via W ∈ [sum]>(int x) → int {{ return x }}\nfn bad<via W ∈ Strategy>(int x) → int {{ return listed<via W>(x) }}\nmain {{ }}"
+    );
+    rejects_with_id(
+        &crate::test_support::analyze_source_with_config(&reverse, en_pass_config()),
+        DiagnosticId::PolicyDomainNotSubset,
+    );
+    let ordinary = "enum Strategy { custom }\nfn tag<via V ∈ Strategy>(int x) → int { return x }\nfn forward<via W ∈ [custom]>(int x) → int { return tag<via W>(x) }\nmain { print forward<via custom>(1) }";
+    accepts(&crate::test_support::analyze_source_with_config(
+        ordinary,
+        en_pass_config(),
+    ));
+}
+
+#[test]
+fn named_direction_collision_keeps_enum_identity() {
+    let source = r#"enum Strategy { asc, custom }
+fn tag<via V ∈ Strategy = asc>(int x) → int { return x }
+main { print tag(1)
+ print tag<via asc>(2) }"#;
+    let fixture = crate::test_support::analyze_source_with_config(source, en_pass_config());
+    accepts(&fixture);
+    let witnesses: Vec<_> = fixture
+        .result
+        .types
+        .resolved_generic_calls
+        .iter()
+        .flat_map(|r| &r.bindings)
+        .filter_map(|b| match b.witness {
+            GenericWitness::Policy(GenericPolicyArg::Policy(s)) => {
+                Some(fixture.interner.resolve(s))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(witnesses, ["asc", "asc"]);
+}
+
+#[test]
+fn named_builtin_domain_direct_and_inferred_witness_agree() {
+    let source = r#"enum Strategy { asc, custom }
+class Box<via V ∈ Strategy> { mut int x }
+fn tag<via V ∈ Strategy>(Box<via V> box) → int { return box.x }
+main { let Box<via asc> box ← Box<via asc> { x = 1 }
+ print tag<via asc>(box)
+ print tag<via _>(box) }"#;
+    for word in ["asc", "sum", "summa"] {
+        let source = source.replace("asc", word);
+        let fixture = crate::test_support::analyze_source_with_config(&source, en_pass_config());
+        accepts(&fixture);
+        let witnesses: Vec<_> = fixture
+            .result
+            .types
+            .resolved_generic_calls
+            .iter()
+            .flat_map(|r| &r.bindings)
+            .filter_map(|b| match b.witness {
+                GenericWitness::Policy(GenericPolicyArg::Policy(s)) => {
+                    Some(fixture.interner.resolve(s))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(witnesses, [word, word]);
+    }
+    let wrong = r#"enum Strategy { summa }
+class Box<via V ∈ Strategy> { mut int x }
+main { let Box<via sum> box ← Box<via sum> { x = 1 } }"#;
+    rejects_with_id(
+        &crate::test_support::analyze_source_with_config(wrong, en_pass_config()),
+        DiagnosticId::PolicyArgOutsideDomain,
+    );
+}
+
+#[test]
+fn named_reduction_collision_inferred_forwarding_is_not_a_builtin_subset() {
+    let declarations = r#"enum Strategy { summa }
+class Box<via V> { mut int x }
+fn target<via V ∈ [sum]>(Box<via V> box) → int { return box.x }
+"#;
+    for arg in ["V", "_"] {
+        let source = format!(
+            "{declarations}fn forward<via V ∈ Strategy>(Box<via V> box) → int {{ return target<via {arg}>(box) }}\nmain {{ }}"
+        );
+        rejects_with_id(
+            &crate::test_support::analyze_source_with_config(&source, en_pass_config()),
+            DiagnosticId::PolicyDomainNotSubset,
+        );
+    }
+}
+
+#[test]
+fn listed_reduction_nominal_seals_foreign_key() {
+    let source = "class Box<via V ∈ [sum]> { mut int x }\nmain { let Box<via summa> box ← Box<via summa> { x = 1 } }";
+    let fixture = crate::test_support::analyze_source_with_config(source, en_pass_config());
+    rejects_with_id(&fixture, DiagnosticId::GenericPolicyArgInvalid);
+}
+
+#[test]
+fn named_reduction_collision_is_not_a_builtin_subset() {
+    let source = r#"enum Strategy { sum, custom }
+fn target<via V ∈ [sum]>(int x) → int { return x }
+fn forward<via V ∈ Strategy>(int x) → int { return target<via V>(x) }
+main { }"#;
+    let fixture = crate::test_support::analyze_source_with_config(source, en_pass_config());
+    rejects_with_id(&fixture, DiagnosticId::PolicyDomainNotSubset);
 }

@@ -137,7 +137,13 @@ impl TypeChecker<'_> {
             self.callable_boundary_return(ret, func.err_ty, func.is_async, func.is_generator);
         let mut type_params = HirTypeParam::descriptors(&func.type_params);
         if let Some(interner) = self.interner {
-            for descriptor in &mut type_params {
+            for (descriptor, param) in type_params.iter_mut().zip(&func.type_params) {
+                if matches!(
+                    param.domain,
+                    Some(radix_hir::HirTypeParamDomain::Named { .. })
+                ) {
+                    continue;
+                }
                 if let Some(domain) = &mut descriptor.domain {
                     for member in &mut domain.members {
                         let word = interner.resolve(*member);

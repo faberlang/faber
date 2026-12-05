@@ -201,6 +201,7 @@ fn callable_snapshot_can_be_constructed_without_source_type_table() {
         mutates_receiver: Some(false),
         type_params: vec![InterfaceCallableParam {
             domain: None,
+            domain_named: false,
             name: "T".to_owned(),
             kind: crate::syntax::GenericParamKind::Type,
             constraint: InterfaceTypeParamConstraint::Any,

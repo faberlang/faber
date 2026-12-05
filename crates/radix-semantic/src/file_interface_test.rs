@@ -830,6 +830,7 @@ fn callable_import_resolves_nominal_type_param_constraint() {
         mutates_receiver: Some(false),
         type_params: vec![InterfaceCallableParam {
             domain: None,
+            domain_named: false,
             name: "T".to_owned(),
             kind: GenericParamKind::Type,
             constraint: InterfaceTypeParamConstraint::OneOf(vec![InterfaceTypeSnapshot::Nominal(
@@ -1202,6 +1203,7 @@ fn via_policy_domain_round_trips_through_the_interface() {
             default: Some(crate::SemanticGenericParamDefault::PolicyName(par)),
             domain: Some(radix_types::PolicyDomain {
                 members: vec![par, impar],
+                kind: radix_types::PolicyDomainKind::Named,
             }),
         }],
         params: Vec::new(),

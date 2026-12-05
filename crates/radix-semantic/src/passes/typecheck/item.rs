@@ -454,30 +454,12 @@ fn collect_policy_domains(
     let mut domains = FxHashMap::default();
     for param in genus_type_params {
         if let Some(domain) = param.domain.as_ref() {
-            let members = match domain {
-                radix_hir::HirTypeParamDomain::Named { members, .. }
-                | radix_hir::HirTypeParamDomain::Members(members) => members,
-            };
-            domains.insert(
-                param.name,
-                radix_types::PolicyDomain {
-                    members: members.clone(),
-                },
-            );
+            domains.insert(param.name, policy_domain_of_hir_param(domain));
         }
     }
     for param in func_type_params {
         if let Some(domain) = param.domain.as_ref() {
-            let members = match domain {
-                radix_hir::HirTypeParamDomain::Named { members, .. }
-                | radix_hir::HirTypeParamDomain::Members(members) => members,
-            };
-            domains.insert(
-                param.name,
-                radix_types::PolicyDomain {
-                    members: members.clone(),
-                },
-            );
+            domains.insert(param.name, policy_domain_of_hir_param(domain));
         } else {
             // A method parameter shadowing a genus parameter must not inherit the
             // enclosing genus's policy domain.
@@ -485,6 +467,20 @@ fn collect_policy_domains(
         }
     }
     domains
+}
+
+/// Resolved domain of one declared generic parameter, carrying the written
+/// domain kind: a named enum domain keeps authored member identities while a
+/// listed domain resolves reduction members to builtin identities.
+fn policy_domain_of_hir_param(domain: &radix_hir::HirTypeParamDomain) -> radix_types::PolicyDomain {
+    match domain {
+        radix_hir::HirTypeParamDomain::Named { members, .. } => {
+            radix_types::PolicyDomain::named(members.clone())
+        }
+        radix_hir::HirTypeParamDomain::Members(members) => {
+            radix_types::PolicyDomain::listed(members.clone())
+        }
+    }
 }
 
 #[cfg(test)]

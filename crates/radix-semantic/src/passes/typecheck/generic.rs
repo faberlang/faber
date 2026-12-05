@@ -2332,7 +2332,11 @@ impl TypeChecker<'_> {
     /// `via _` returns `None` so the slot remains unbound for
     /// call-argument/expected-type inference while still consuming its
     /// positional parameter.
-    fn explicit_policy_witness(&self, ty: TypeId) -> Option<radix_types::GenericPolicyArg> {
+    fn explicit_policy_witness(
+        &self,
+        ty: TypeId,
+        domain: Option<&radix_types::PolicyDomain>,
+    ) -> Option<radix_types::GenericPolicyArg> {
         let name = self.explicit_policy_of(ty)?;
         if name == "_" {
             return None;
@@ -2341,6 +2345,13 @@ impl TypeChecker<'_> {
         let sym = interner.lookup(name)?;
         if self.is_policy_param_symbol(sym) {
             Some(radix_types::GenericPolicyArg::Param(sym))
+        } else if domain.is_some_and(|domain| domain.contains(sym)) {
+            Some(radix_types::GenericPolicyArg::Policy(sym))
+        } else if domain.is_some_and(|domain| domain.kind == radix_types::PolicyDomainKind::Named) {
+            // A named enum domain admits only its authored member spellings;
+            // the canonical reduction/direction fallbacks would let a reader
+            // spelling acquire a member identity it was never written as.
+            Some(radix_types::GenericPolicyArg::Policy(sym))
         } else if let Some(canonical) =
             crate::lower::policy_domain::canonical_direction_policy_word(
                 name,
@@ -2362,23 +2373,30 @@ impl TypeChecker<'_> {
 
     /// True when an authored concrete policy spelling `name` satisfies `domain`
     /// under the active reader locale pack.
+    ///
+    /// A named enum domain holds authored variant identities, so its witnesses
+    /// compare literally: the reader pack must not resolve `sum` onto the
+    /// variant `summa`, and an authored member spelling is not a foreign key
+    /// even when it coincides with a canonical builtin word.
     fn concrete_policy_in_domain(&self, name: &str, domain: &radix_types::PolicyDomain) -> bool {
         let Some(interner) = self.interner else {
             return false;
         };
+        if domain.kind == radix_types::PolicyDomainKind::Named {
+            return interner
+                .lookup(name)
+                .is_some_and(|sym| domain.contains(sym));
+        }
         if let Some(canonical) = crate::lower::policy_domain::canonical_builtin_policy_word(
             name,
             self.config.locale_pack,
         ) {
-            return domain.members.iter().any(|member| {
-                let word = interner.resolve(*member);
-                crate::lower::policy_domain::canonical_builtin_policy_word(
-                    word,
-                    self.config.locale_pack,
-                )
-                .or_else(|| crate::lower::policy_domain::canonical_builtin_policy_word(word, None))
-                    == Some(canonical)
-            });
+            return interner
+                .lookup(canonical)
+                .is_some_and(|sym| domain.contains(sym))
+                || interner
+                    .lookup(name)
+                    .is_some_and(|sym| domain.contains(sym));
         }
         if let Some(canonical) = crate::lower::policy_domain::canonical_direction_policy_word(
             name,
@@ -2386,9 +2404,15 @@ impl TypeChecker<'_> {
         ) {
             return interner
                 .lookup(canonical)
-                .is_some_and(|sym| domain.contains(sym));
+                .is_some_and(|sym| domain.contains(sym))
+                || interner
+                    .lookup(name)
+                    .is_some_and(|sym| domain.contains(sym));
         }
         // Canonical keys from another locale must not bypass locale sealing.
+        if crate::lower::policy_domain::canonical_builtin_policy_word(name, None).is_some() {
+            return false;
+        }
         if crate::lower::policy_domain::is_canonical_direction_key(name) {
             return false;
         }
@@ -2404,40 +2428,17 @@ impl TypeChecker<'_> {
         source: &radix_types::PolicyDomain,
         target: &radix_types::PolicyDomain,
     ) -> bool {
-        let Some(interner) = self.interner else {
+        if source.kind == target.kind {
             return source.is_subset_of(target);
+        }
+        let Some(interner) = self.interner else {
+            return false;
         };
         source.members.iter().all(|member| {
-            let word = interner.resolve(*member);
-            if let Some(canonical) = crate::lower::policy_domain::canonical_builtin_policy_word(
-                word,
-                self.config.locale_pack,
-            )
-            .or_else(|| crate::lower::policy_domain::canonical_builtin_policy_word(word, None))
-            {
-                return target.members.iter().any(|member| {
-                    let word = interner.resolve(*member);
-                    crate::lower::policy_domain::canonical_builtin_policy_word(
-                        word,
-                        self.config.locale_pack,
-                    )
-                    .or_else(|| {
-                        crate::lower::policy_domain::canonical_builtin_policy_word(word, None)
-                    }) == Some(canonical)
-                });
-            }
-            if let Some(canonical) = crate::lower::policy_domain::canonical_direction_policy_word(
-                word,
-                self.config.locale_pack,
-            ) {
-                return interner
-                    .lookup(canonical)
-                    .is_some_and(|sym| target.contains(sym));
-            }
-            // HIR policy domains and their members are canonicalized to Latin
-            // direction keys at lowering, so a canonical key here names the
-            // same policy even when the reader pack spells it differently.
+            let name = interner.resolve(*member);
             target.contains(*member)
+                && crate::lower::policy_domain::canonical_builtin_policy_word(name, None).is_none()
+                && !crate::lower::policy_domain::is_canonical_direction_key(name)
         })
     }
 
@@ -2461,7 +2462,7 @@ impl TypeChecker<'_> {
             .filter(|param| param.sort == GenericParamSort::Policy)
             .zip(policy_args.iter())
         {
-            if let Some(policy) = self.explicit_policy_witness(*ty) {
+            if let Some(policy) = self.explicit_policy_witness(*ty, param.domain.as_ref()) {
                 policy_vars.insert(param.name, policy);
                 explicit_bound.insert(param.name);
             } else if self.explicit_policy_of(*ty) == Some("_") {
@@ -2652,7 +2653,14 @@ impl TypeChecker<'_> {
                         } else {
                             let (policy, default_is_canonical) = match param.default {
                                 Some(SemanticGenericParamDefault::PolicyName(member)) => {
-                                    let canonical = self
+                                    let canonical = if param
+                                        .domain
+                                        .as_ref()
+                                        .is_some_and(|domain| domain.contains(member))
+                                    {
+                                        member
+                                    } else {
+                                        self
                                         .interner
                                         .and_then(|interner| {
                                             crate::lower::policy_domain::canonical_direction_policy_word(
@@ -2661,7 +2669,8 @@ impl TypeChecker<'_> {
                                             )
                                             .and_then(|key| interner.lookup(key))
                                         })
-                                        .unwrap_or(member);
+                                        .unwrap_or(member)
+                                    };
                                     (radix_types::GenericPolicyArg::Policy(canonical), false)
                                 }
                                 Some(SemanticGenericParamDefault::Policy(policy)) => (policy, true),
@@ -2708,7 +2717,9 @@ impl TypeChecker<'_> {
                             // Validate the authored member above before canonicalizing the
                             // witness, so scoped domain members retain their own spelling.
                             let policy = match policy {
-                                radix_types::GenericPolicyArg::Policy(member) => {
+                                radix_types::GenericPolicyArg::Policy(member)
+                                    if param.domain.is_none() =>
+                                {
                                     let canonical = self.interner.and_then(|interner| {
                                         crate::lower::policy_domain::canonical_builtin_policy_word(
                                             interner.resolve(member),
@@ -2736,7 +2747,12 @@ impl TypeChecker<'_> {
                     }
                 }
             };
-            let witness = self.canonicalize_direction_policy_witness(witness);
+            let witness = if matches!(witness, GenericWitness::Policy(radix_types::GenericPolicyArg::Policy(sym)) if param.domain.as_ref().is_some_and(|domain| domain.contains(sym)))
+            {
+                witness
+            } else {
+                self.canonicalize_direction_policy_witness(witness)
+            };
             bindings.push(ResolvedGenericBinding {
                 name: param.name,
                 source,
@@ -3007,7 +3023,7 @@ impl TypeChecker<'_> {
                         enclosing_policy_domains.unwrap_or(&self.fn_scope.generics.policy_domains);
                     if !domains
                         .get(&sym)
-                        .is_some_and(|source| source.is_subset_of(target))
+                        .is_some_and(|source| self.policy_domain_is_subset_of(source, target))
                     {
                         let name = self
                             .interner

@@ -1204,6 +1204,7 @@ fn cached_import_target(
         target_interner,
         module_identity.as_ref(),
         session.config.preserve_imported_param_access_markers,
+        target_pack.as_ref(),
     );
     let region_name = super::default_import::program_region_name(target_program, target_interner);
     let cached = CachedImportTarget {
@@ -2589,6 +2590,10 @@ struct SnapshotContext {
     preserve_param_access_markers: bool,
     /// Enum member spellings by declared enum name, in source order.
     enum_members: BTreeMap<String, Vec<String>>,
+    /// Listed (true), named (false), or unbounded (None), in declaration order.
+    policy_domain_slots: BTreeMap<String, Vec<Option<bool>>>,
+    /// Provider reader pack for canonicalizing scoped policy words at export.
+    locale_pack: Option<crate::locale::LocalePack>,
 }
 
 impl SnapshotContext {
@@ -2599,14 +2604,37 @@ impl SnapshotContext {
         interner: &crate::lexer::Interner,
         module_identity: Option<&InterfaceLibraryIdentity>,
         preserve_param_access_markers: bool,
+        locale_pack: Option<&crate::locale::LocalePack>,
     ) -> Self {
         let mut ctx = SnapshotContext {
             module_identity: module_identity.cloned(),
             bindings: BTreeMap::new(),
             preserve_param_access_markers,
             enum_members: BTreeMap::new(),
+            policy_domain_slots: BTreeMap::new(),
+            locale_pack: locale_pack.cloned(),
         };
         for stmt in &program.statements {
+            let nominal = match &stmt.kind {
+                StmtKind::Class(d) => Some((&d.name, &d.type_params)),
+                StmtKind::Union(d) => Some((&d.name, &d.type_params)),
+                StmtKind::Interface(d) => Some((&d.name, &d.type_params)),
+                StmtKind::TypeAlias(d) => Some((&d.name, &d.type_params)),
+                _ => None,
+            };
+            if let Some((name, params)) = nominal {
+                ctx.policy_domain_slots.insert(
+                    interner.resolve(name.name).to_owned(),
+                    params
+                        .iter()
+                        .map(|p| match p.domain {
+                            Some(crate::syntax::TypeParamDomain::Members(_)) => Some(true),
+                            Some(crate::syntax::TypeParamDomain::Named(_)) => Some(false),
+                            None => None,
+                        })
+                        .collect(),
+                );
+            }
             if let StmtKind::Enum(decl) = &stmt.kind {
                 ctx.enum_members.insert(
                     interner.resolve(decl.name.name).to_owned(),
@@ -2703,7 +2731,7 @@ pub(crate) fn file_interface_for_program(
     interner: &crate::lexer::Interner,
     module_identity: Option<&InterfaceLibraryIdentity>,
 ) -> FileInterface {
-    file_interface_for_program_with_access_markers(program, interner, module_identity, true)
+    file_interface_for_program_with_access_markers(program, interner, module_identity, true, None)
 }
 
 /// Build portable declaration metadata from a program and its matching interner, without analysis.
@@ -2722,13 +2750,15 @@ fn file_interface_for_program_with_access_markers(
     interner: &crate::lexer::Interner,
     module_identity: Option<&InterfaceLibraryIdentity>,
     preserve_param_access_markers: bool,
+    locale_pack: Option<&crate::locale::LocalePack>,
 ) -> FileInterface {
     let mut interface = FileInterface::new();
     if let Some(identity) = module_identity {
         interface = interface.with_identity(identity.clone());
     }
     let nominal_kinds = nominal_kinds_for_program(program, interner);
-    let ctx = SnapshotContext::for_program(program, interner, module_identity, preserve_param_access_markers);
+    let ctx =
+        SnapshotContext::for_program(program, interner, module_identity, preserve_param_access_markers, locale_pack);
     for stmt in &program.statements {
         // The interface is wider than the importable-name surface: a public callable may refer
         // to an unmarked local nominal. Retain that nominal for remapping without making its name
@@ -3147,7 +3177,7 @@ fn class_export_from_stmt(
             is_json: annotations_include_callable_family(&stmt.annotations, interner, "json"),
             implements,
             name,
-            params: interface_generic_params(&decl.type_params, interner),
+            params: interface_generic_params(&decl.type_params, interner, ctx),
             fields,
             methods,
             annotation_contract,
@@ -3300,7 +3330,7 @@ fn union_export_from_stmt(
         name: name.clone(),
         kind: FileExportKind::Enum(InterfaceNominalExport {
             name,
-            params: interface_generic_params(&decl.type_params, interner),
+            params: interface_generic_params(&decl.type_params, interner, ctx),
             methods: Vec::new(),
             variants,
             shared_fields,
@@ -3343,7 +3373,7 @@ fn interface_export_from_stmt(
         name: name.clone(),
         kind: FileExportKind::Interface(InterfaceNominalExport {
             name,
-            params: interface_generic_params(&decl.type_params, interner),
+            params: interface_generic_params(&decl.type_params, interner, ctx),
             methods,
             variants: Vec::new(),
             shared_fields: Vec::new(),
@@ -3361,7 +3391,7 @@ fn type_alias_export_from_stmt(
     ctx: &SnapshotContext,
 ) -> Option<FileExport> {
     let name = interner.resolve(decl.name.name).to_owned();
-    let params = interface_generic_params(&decl.type_params, interner);
+    let params = interface_generic_params(&decl.type_params, interner, ctx);
     let type_param_names: BTreeSet<&str> = decl
         .type_params
         .iter()
@@ -3417,14 +3447,26 @@ fn semantic_param_mode(mode: AstParamMode) -> SemanticParamMode {
     }
 }
 
-fn canonicalize_policy_member(word: &str) -> String {
-    match word {
-        "asc" => crate::lexer::KeywordId::Ascendens
-            .canonical_key()
-            .to_owned(),
-        "desc" => crate::lexer::KeywordId::Descendens
-            .canonical_key()
-            .to_owned(),
+fn canonicalize_policy_member(word: &str, locale_pack: Option<&crate::locale::LocalePack>) -> String {
+    let key = match locale_pack {
+        Some(pack) => pack.keyword_latin_key(word).unwrap_or(""),
+        None => match word {
+            "asc" => crate::lexer::KeywordId::Ascendens.canonical_key(),
+            "desc" => crate::lexer::KeywordId::Descendens.canonical_key(),
+            _ => word,
+        },
+    };
+    match crate::lexer::KeywordId::from_canonical_key(key) {
+        Some(
+            id @ (crate::lexer::KeywordId::Summa
+            | crate::lexer::KeywordId::Factum
+            | crate::lexer::KeywordId::Maxima
+            | crate::lexer::KeywordId::Minima
+            | crate::lexer::KeywordId::Ascendens
+            | crate::lexer::KeywordId::Descendens
+            | crate::lexer::KeywordId::Inferior
+            | crate::lexer::KeywordId::Superior),
+        ) => id.canonical_key().to_owned(),
         _ => word.to_owned(),
     }
 }
@@ -3433,6 +3475,7 @@ fn canonicalize_policy_member(word: &str) -> String {
 fn interface_generic_params(
     params: &[crate::syntax::TypeParam],
     interner: &crate::lexer::Interner,
+    ctx: &SnapshotContext,
 ) -> Vec<InterfaceGenericParam> {
     params
         .iter()
@@ -3444,7 +3487,18 @@ fn interface_generic_params(
                     Some(InterfaceGenericParamDefault::Magnitudo(*value))
                 }
                 Some(crate::syntax::GenericParamDefault::Policy(member, _)) => Some(InterfaceGenericParamDefault::Via(
-                    canonicalize_policy_member(interner.resolve(member.name)),
+                    if matches!(param.domain, Some(crate::syntax::TypeParamDomain::Named(_))) {
+                        interner.resolve(member.name).to_owned()
+                    } else {
+                        canonicalize_policy_member(
+                            interner.resolve(member.name),
+                            if matches!(param.domain, Some(crate::syntax::TypeParamDomain::Members(_))) {
+                                ctx.locale_pack.as_ref()
+                            } else {
+                                None
+                            },
+                        )
+                    },
                 )),
                 Some(crate::syntax::GenericParamDefault::Type(_)) | None => None,
             },
@@ -3452,11 +3506,17 @@ fn interface_generic_params(
                 Some(crate::syntax::TypeParamDomain::Members(members)) => Some(
                     members
                         .iter()
-                        .map(|member| canonicalize_policy_member(interner.resolve(member.name)))
+                        .map(|member| {
+                            canonicalize_policy_member(interner.resolve(member.name), ctx.locale_pack.as_ref())
+                        })
                         .collect(),
                 ),
-                Some(crate::syntax::TypeParamDomain::Named(_)) | None => None,
+                Some(crate::syntax::TypeParamDomain::Named(ident)) => {
+                    ctx.enum_members.get(interner.resolve(ident.name)).cloned()
+                }
+                None => None,
             },
+            domain_named: matches!(param.domain, Some(crate::syntax::TypeParamDomain::Named(_))),
         })
         .collect()
 }
@@ -3487,7 +3547,9 @@ fn interface_callable_params(
                 Some(crate::syntax::TypeParamDomain::Members(members)) => Some(
                     members
                         .iter()
-                        .map(|member| canonicalize_policy_member(interner.resolve(member.name)))
+                        .map(|member| {
+                            canonicalize_policy_member(interner.resolve(member.name), ctx.locale_pack.as_ref())
+                        })
                         .collect(),
                 ),
                 None => None,
@@ -3509,12 +3571,26 @@ fn interface_callable_params(
                     Some(crate::syntax::GenericParamDefault::Size { value, .. }) => {
                         Some(InterfaceGenericParamDefault::Magnitudo(*value))
                     }
-                    Some(crate::syntax::GenericParamDefault::Policy(member, _)) => Some(
-                        InterfaceGenericParamDefault::Via(canonicalize_policy_member(interner.resolve(member.name))),
-                    ),
+                    Some(crate::syntax::GenericParamDefault::Policy(member, _)) => {
+                        Some(InterfaceGenericParamDefault::Via(
+                            if matches!(param.domain, Some(crate::syntax::TypeParamDomain::Named(_))) {
+                                interner.resolve(member.name).to_owned()
+                            } else {
+                                canonicalize_policy_member(
+                                    interner.resolve(member.name),
+                                    if matches!(param.domain, Some(crate::syntax::TypeParamDomain::Members(_))) {
+                                        ctx.locale_pack.as_ref()
+                                    } else {
+                                        None
+                                    },
+                                )
+                            },
+                        ))
+                    }
                     None => None,
                 },
                 domain,
+                domain_named: matches!(param.domain, Some(crate::syntax::TypeParamDomain::Named(_))),
             })
         })
         .collect()
@@ -3719,7 +3795,7 @@ fn interface_type_from_type_expr(
             }
             if nominal_kinds.contains_key(base) {
                 let mut applied_args = Vec::with_capacity(params.len());
-                for param in params {
+                for (index, param) in params.iter().enumerate() {
                     let arg = match param {
                         radix_syntax::GenericArgExpr::Type(_) | radix_syntax::GenericArgExpr::Name(_) => {
                             crate::file_interface::InterfaceAppliedArg::Type(interface_type_from_generic_arg(
@@ -3738,7 +3814,25 @@ fn interface_type_from_type_expr(
                             let policy = if type_params.contains(spelling) {
                                 crate::file_interface::InterfacePolicyArg::Param(spelling.to_owned())
                             } else {
-                                crate::file_interface::InterfacePolicyArg::Policy(canonicalize_policy_member(spelling))
+                                let slot = ctx
+                                    .policy_domain_slots
+                                    .get(base)
+                                    .and_then(|slots| slots.get(index))
+                                    .copied()
+                                    .flatten();
+                                let value = if slot == Some(false) {
+                                    spelling.to_owned()
+                                } else {
+                                    canonicalize_policy_member(
+                                        spelling,
+                                        if slot == Some(true) {
+                                            ctx.locale_pack.as_ref()
+                                        } else {
+                                            None
+                                        },
+                                    )
+                                };
+                                crate::file_interface::InterfacePolicyArg::Policy(value)
                             };
                             crate::file_interface::InterfaceAppliedArg::Via(policy)
                         }

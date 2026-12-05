@@ -1028,7 +1028,7 @@ impl Lowerer<'_> {
             GenericArgExpr::Name(_) => AppliedArg::Type(self.lower_generic_type_arg(arg)),
             GenericArgExpr::Type(ty) => AppliedArg::Type(self.lower_nested_type(ty)),
             GenericArgExpr::Policy { name, .. } => {
-                AppliedArg::Policy(self.lower_generic_policy_arg(name))
+                AppliedArg::Policy(self.lower_generic_policy_arg(name, None))
             }
             GenericArgExpr::PolicyInfer { span } => {
                 AppliedArg::Policy(self.lower_via_infer_policy_arg(*span))
@@ -1104,7 +1104,7 @@ impl Lowerer<'_> {
                 .resolver
                 .generic_param_kinds(def_id)
                 .map(ToOwned::to_owned);
-            return Some(self.lower_applied_args_directed(kinds.as_deref(), params));
+            return Some(self.lower_applied_args_directed(kinds.as_deref(), params, None));
         };
 
         if !crate::types::generic_explicit_prefix_len_in_range(&descriptors, params.len()) {
@@ -1120,7 +1120,11 @@ impl Lowerer<'_> {
                 crate::GenericParamSort::Policy => GenericParamKind::Policy,
             })
             .collect();
-        let mut args = self.lower_applied_args_directed(Some(&kinds[..params.len()]), params);
+        let mut args = self.lower_applied_args_directed(
+            Some(&kinds[..params.len()]),
+            params,
+            Some(&descriptors),
+        );
         for descriptor in descriptors.iter().skip(params.len()) {
             let Some(default) = &descriptor.default else {
                 // This is only reachable for a malformed non-trailing
@@ -1152,6 +1156,7 @@ impl Lowerer<'_> {
         &mut self,
         kinds: Option<&[GenericParamKind]>,
         params: &[GenericArgExpr],
+        descriptors: Option<&[radix_types::GenericParamDescriptor]>,
     ) -> Vec<AppliedArg> {
         let Some(kinds) = kinds else {
             return params
@@ -1165,7 +1170,8 @@ impl Lowerer<'_> {
         params
             .iter()
             .zip(kinds.iter())
-            .map(|(arg, kind)| {
+            .enumerate()
+            .map(|(index, (arg, kind))| {
                 let lowered = match kind {
                     GenericParamKind::Type => match arg {
                         GenericArgExpr::Size(_) | GenericArgExpr::Policy { .. } => {
@@ -1216,9 +1222,14 @@ impl Lowerer<'_> {
                         ),
                     },
                     GenericParamKind::Policy => match arg {
-                        GenericArgExpr::Policy { name, .. } => {
-                            AppliedArg::Policy(self.lower_generic_policy_arg(name))
-                        }
+                        GenericArgExpr::Policy { name, .. } => AppliedArg::Policy(
+                            self.lower_generic_policy_arg(
+                                name,
+                                descriptors
+                                    .and_then(|descriptors| descriptors.get(index))
+                                    .and_then(|descriptor| descriptor.domain.as_ref()),
+                            ),
+                        ),
                         GenericArgExpr::PolicyInfer { span } => {
                             AppliedArg::Policy(self.lower_via_infer_policy_arg(*span))
                         }
@@ -1262,7 +1273,11 @@ impl Lowerer<'_> {
     }
 
     /// Lower an explicit `via <ident>` argument to a forwarded parameter or concrete policy.
-    fn lower_generic_policy_arg(&mut self, ident: &Ident) -> radix_types::GenericPolicyArg {
+    fn lower_generic_policy_arg(
+        &mut self,
+        ident: &Ident,
+        domain: Option<&radix_types::PolicyDomain>,
+    ) -> radix_types::GenericPolicyArg {
         match self.lexical_generic_param_kind(ident.name) {
             Some(GenericParamKind::Policy) => radix_types::GenericPolicyArg::Param(ident.name),
             Some(GenericParamKind::Type | GenericParamKind::Size) => {
@@ -1272,6 +1287,29 @@ impl Lowerer<'_> {
             None => {
                 if self.is_declared_policy_param(ident.name) {
                     radix_types::GenericPolicyArg::Param(ident.name)
+                } else if domain
+                    .is_some_and(|domain| domain.kind == radix_types::PolicyDomainKind::Named)
+                {
+                    // Enum variants are literal identities, not locale policy keys.
+                    radix_types::GenericPolicyArg::Policy(ident.name)
+                } else if domain.is_some_and(|domain| domain.contains(ident.name))
+                    && !super::policy_domain::is_foreign_direction_spelling(
+                        self.interner.resolve(ident.name),
+                        self.locale_pack,
+                    )
+                    && !(self.locale_pack.is_some()
+                        && super::policy_domain::canonical_builtin_policy_word(
+                            self.interner.resolve(ident.name),
+                            self.locale_pack,
+                        )
+                        .is_none()
+                        && super::policy_domain::canonical_builtin_policy_word(
+                            self.interner.resolve(ident.name),
+                            None,
+                        )
+                        .is_some())
+                {
+                    radix_types::GenericPolicyArg::Policy(ident.name)
                 } else {
                     let word = self.interner.resolve(ident.name).to_owned();
                     if let Some(canonical) = super::policy_domain::canonical_direction_policy_word(
@@ -1284,10 +1322,12 @@ impl Lowerer<'_> {
                         let sym = self.interner.intern(canonical);
                         radix_types::GenericPolicyArg::Policy(sym)
                     } else if self.locale_pack.is_some()
-                        && super::policy_domain::is_canonical_direction_key(&word)
+                        && (super::policy_domain::is_canonical_direction_key(&word)
+                            || super::policy_domain::canonical_builtin_policy_word(&word, None)
+                                .is_some())
                     {
-                        // Seal foreign-locale direction keywords (`ascendens`/`descendens`
-                        // in an English file) before canonical keys enter the type table.
+                        // Seal foreign-locale direction and reduction keys before
+                        // canonical keys enter the type table.
                         self.push_error(
                             radix_diagnostics::DiagnosticId::GenericPolicyArgInvalid,
                             crate::SemanticErrorKind::OperandTypesInvalid,
@@ -1428,7 +1468,7 @@ impl Lowerer<'_> {
                 let decl_kinds = self
                     .resolver
                     .lookup_selective_import_decl_param_kinds(name.name);
-                let args = self.lower_applied_args_directed(decl_kinds.as_deref(), params);
+                let args = self.lower_applied_args_directed(decl_kinds.as_deref(), params, None);
                 return self.types.intern(Type::Applied(type_id, args));
             }
             self.error(radix_diagnostics::DiagnosticId::UnknownTypeName);
@@ -2568,7 +2608,7 @@ impl Lowerer<'_> {
                 }
                 return type_id;
             }
-            let args = self.lower_applied_args_directed(decl_kinds.as_deref(), params);
+            let args = self.lower_applied_args_directed(decl_kinds.as_deref(), params, None);
             return self.types.intern(Type::Applied(type_id, args));
         }
         if self

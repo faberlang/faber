@@ -11,6 +11,25 @@ fn text_roundtrip(value: Sexp) -> Sexp {
 }
 
 #[test]
+fn sexp_policy_domain_kinds_roundtrip() {
+    let mut interner = Interner::new();
+    let member = interner.intern("summa");
+    for domain in [
+        radix_types::PolicyDomain::named(vec![member]),
+        radix_types::PolicyDomain::listed(vec![member]),
+    ] {
+        let encoded = text_roundtrip(encode_policy_domain(&domain, &interner));
+        assert_eq!(
+            decode_policy_domain(&encoded, &mut interner).unwrap(),
+            domain
+        );
+    }
+    assert!(
+        decode_policy_domain(&parse("(domain unknown \"summa\")").unwrap(), &mut interner).is_err()
+    );
+}
+
+#[test]
 fn sexp_exact_atoms() {
     for n in [i128::MIN, -1, 0, 1, i128::MAX] {
         assert_eq!(decode_i128(&text_roundtrip(encode_i128(n))).unwrap(), n);
@@ -611,6 +630,7 @@ fn sexp_type_roundtrip_every_variant() {
                     }),
                     domain: param.domain.as_ref().map(|domain| PolicyDomain {
                         members: domain.members.iter().map(|&member| word(member)).collect(),
+                        kind: domain.kind,
                     }),
                 })
                 .collect(),
@@ -687,9 +707,7 @@ fn sexp_type_roundtrip_every_variant() {
                 default: Some(SemanticGenericParamDefault::Policy(
                     GenericPolicyArg::Param(q),
                 )),
-                domain: Some(PolicyDomain {
-                    members: vec![sum, alpha],
-                }),
+                domain: Some(PolicyDomain::named(vec![sum, alpha])),
             },
         ],
         params: vec![

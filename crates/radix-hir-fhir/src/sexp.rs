@@ -8,8 +8,8 @@ use radix_types::{
     AppliedArg, BitsWidth, CLOSURE_LIFT_DEF_ID_BASE, COMPANION_DEF_ID_FLAG, ContractRef, DefId,
     FuncSig, GenericParamDescriptor, GenericPolicyArg, HIR_SYNTHETIC_DEF_ID_BASE, IndexId,
     NumericWidth, PACKAGE_MIR_SYNTHETIC_DEF_BASE, PROVIDER_DEF_ID_BASE, ParamType, PolicyDomain,
-    SemanticGenericParamDefault, Type, TypeId, TypeParamConstraint, USER_DEF_ID_BASE,
-    policy_inference::PolicyVar,
+    PolicyDomainKind, SemanticGenericParamDefault, Type, TypeId, TypeParamConstraint,
+    USER_DEF_ID_BASE, policy_inference::PolicyVar,
 };
 
 use crate::HirArtifactError;

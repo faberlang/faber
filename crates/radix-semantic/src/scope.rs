@@ -2689,20 +2689,36 @@ impl Resolver {
             .map(Vec::as_slice)
     }
 
-    /// Canonicalize locale-spelled sort direction policy words (`asc`/`desc` etc.)
-    /// inside locally declared generic parameter descriptors to canonical Latin
-    /// keys (`ascendens`/`descendens`).
-    pub(crate) fn canonicalize_direction_descriptors(
+    /// Canonicalize locale-spelled scoped policy words (`asc`/`desc`, `sum`/`max`,
+    /// etc.) inside generic parameter descriptors to canonical Latin keys.
+    pub(crate) fn canonicalize_policy_descriptors(
         &mut self,
+        program: &radix_syntax::Program,
         interner: &mut radix_lexer::Interner,
         locale_pack: Option<&crate::locale::LocalePack>,
     ) {
-        for descriptors in self.declarations.generic_param_descriptors.values_mut() {
-            for descriptor in descriptors {
+        for stmt in &program.statements {
+            let Some((name, params)) = crate::passes::resolve::named_type_decl_params(&stmt.kind)
+            else {
+                continue;
+            };
+            let Some(def_id) = self.lookup(name.name) else {
+                continue;
+            };
+            let Some(descriptors) = self.declarations.generic_param_descriptors.get_mut(&def_id)
+            else {
+                continue;
+            };
+            for (descriptor, param) in descriptors.iter_mut().zip(params) {
                 crate::lower::policy_domain::canonicalize_policy_descriptor(
                     descriptor,
                     interner,
                     locale_pack,
+                    matches!(
+                        param.domain,
+                        Some(radix_syntax::TypeParamDomain::Members(_))
+                    ),
+                    matches!(param.domain, Some(radix_syntax::TypeParamDomain::Named(_))),
                 );
             }
         }

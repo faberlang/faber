@@ -880,7 +880,7 @@ pub fn analyze_with_cli(
     if let Err(e) = passes::resolve::resolve(program, &mut resolver, interner, &mut types) {
         diagnostics.extend(e);
     }
-    resolver.canonicalize_direction_descriptors(interner, config.locale_pack.as_ref());
+    resolver.canonicalize_policy_descriptors(program, interner, config.locale_pack.as_ref());
 
     let faber_annotations =
         faber_annotations::collect_and_validate(program, interner, &mut diagnostics);

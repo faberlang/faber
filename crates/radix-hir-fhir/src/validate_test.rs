@@ -3066,9 +3066,7 @@ fn policy_domain_descriptor_symbols_validate_on_decode() {
             let mut types = TypeTable::new();
             let sig = FuncSig {
                 type_params: vec![GenericParamDescriptor {
-                    domain: Some(PolicyDomain {
-                        members: vec![member],
-                    }),
+                    domain: Some(PolicyDomain::listed(vec![member])),
                     name: Symbol(1),
                     sort: GenericParamSort::Policy,
                     constraint: TypeParamConstraint::Any,
@@ -3143,9 +3141,7 @@ fn policy_domain_method_descriptor_symbols_validate_on_decode() {
                 sort: GenericParamSort::Policy,
                 constraint: TypeParamConstraint::Any,
                 default: None,
-                domain: Some(PolicyDomain {
-                    members: vec![member],
-                }),
+                domain: Some(PolicyDomain::listed(vec![member])),
             }],
             params: Vec::new(),
             ret: types.primitive(Primitive::Int),

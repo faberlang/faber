@@ -4953,14 +4953,51 @@ impl GenericPolicyArg {
     }
 }
 
+/// Identity rule a resolved scoped policy domain carries for its members.
+///
+/// The written domain kind decides how witnesses compare against members: a
+/// named enum domain holds authored variant identities that compare
+/// literally, while a listed domain `[a, b]` resolves recognized reduction
+/// words to their builtin identities at declaration and resolves explicit
+/// witnesses through the reader locale pack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PolicyDomainKind {
+    /// `via P ∈ [a, b]` (or an unrestricted flattened row): reduction members
+    /// carry builtin identities and witnesses resolve through the reader pack.
+    Listed,
+    /// `via P ∈ MyEnum`: members are authored enum variant identities and
+    /// witnesses compare literally.
+    Named,
+}
+
 /// Resolved members of a scoped policy parameter's domain.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct PolicyDomain {
     /// Bare policy member symbols in declaration order.
     pub members: Vec<LexSymbol>,
+    /// Identity rule carried by the domain's members.
+    pub kind: PolicyDomainKind,
 }
 
 impl PolicyDomain {
+    /// A listed domain whose reduction members carry builtin identities.
+    #[must_use]
+    pub fn listed(members: Vec<LexSymbol>) -> Self {
+        Self {
+            members,
+            kind: PolicyDomainKind::Listed,
+        }
+    }
+
+    /// A named enum domain whose members are authored variant identities.
+    #[must_use]
+    pub fn named(members: Vec<LexSymbol>) -> Self {
+        Self {
+            members,
+            kind: PolicyDomainKind::Named,
+        }
+    }
+
     /// Whether a concrete policy belongs to this domain.
     pub fn contains(&self, member: LexSymbol) -> bool {
         self.members.contains(&member)

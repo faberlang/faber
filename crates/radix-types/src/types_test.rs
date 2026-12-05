@@ -469,16 +469,10 @@ fn policy_domain_membership_and_subset_are_order_independent() {
     use crate::PolicyDomain;
     use radix_lexer::Symbol;
 
-    let narrow = PolicyDomain {
-        members: vec![Symbol(1)],
-    };
-    let wide = PolicyDomain {
-        members: vec![Symbol(2), Symbol(1)],
-    };
-    let disjoint = PolicyDomain {
-        members: vec![Symbol(3)],
-    };
-    let empty = PolicyDomain { members: vec![] };
+    let narrow = PolicyDomain::listed(vec![Symbol(1)]);
+    let wide = PolicyDomain::listed(vec![Symbol(2), Symbol(1)]);
+    let disjoint = PolicyDomain::listed(vec![Symbol(3)]);
+    let empty = PolicyDomain::listed(vec![]);
     assert!(wide.contains(Symbol(1)));
     assert!(!wide.contains(Symbol(3)));
     assert!(narrow.is_subset_of(&wide));

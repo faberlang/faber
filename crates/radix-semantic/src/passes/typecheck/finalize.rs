@@ -115,9 +115,29 @@ impl TypeChecker<'_> {
                             still_unresolved_policy = true;
                             break;
                         }
-                        binding.witness = self.canonicalize_direction_policy_witness(
-                            GenericWitness::Policy(resolved),
-                        );
+                        let literal_in_domain = match (policy, resolved) {
+                            (
+                                radix_types::GenericPolicyArg::Infer(var),
+                                radix_types::GenericPolicyArg::Policy(member),
+                            ) => call.holes.iter().any(|hole| {
+                                hole.var == var
+                                    && hole
+                                        .domain
+                                        .as_ref()
+                                        .is_some_and(|domain| domain.contains(member))
+                            }),
+                            _ => false,
+                        };
+                        binding.witness =
+                            if matches!(policy, radix_types::GenericPolicyArg::Infer(_))
+                                && !literal_in_domain
+                            {
+                                self.canonicalize_direction_policy_witness(GenericWitness::Policy(
+                                    resolved,
+                                ))
+                            } else {
+                                GenericWitness::Policy(resolved)
+                            };
                     }
                 }
             }
@@ -161,7 +181,13 @@ impl TypeChecker<'_> {
                     }
                     GenericWitness::Policy(policy) => {
                         let resolved = self.resolve_policy(policy);
-                        self.canonicalize_direction_policy_witness(GenericWitness::Policy(resolved))
+                        if matches!(policy, radix_types::GenericPolicyArg::Infer(_)) {
+                            self.canonicalize_direction_policy_witness(GenericWitness::Policy(
+                                resolved,
+                            ))
+                        } else {
+                            GenericWitness::Policy(resolved)
+                        }
                     }
                 };
                 self.types.resolved_generic_calls[index].bindings[binding_index].witness =
