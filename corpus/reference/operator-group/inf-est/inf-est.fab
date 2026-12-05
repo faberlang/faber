@@ -108,6 +108,11 @@ main {
     print probe("7" ↦ value)
     print probe(true ↦ value)
 
+    # Negated width tests use the same erased integer rule as positive tests.
+    print (small ↦ value) not is u64
+    print (past_int ↦ value) not is u64
+    print ("7" ↦ value) not is u64
+
     # 3. `is int` guards `↦ int`; `is inf` guards `↦ inf`.
     print narrow(small ↦ value)
     print narrow(int_min ↦ value)
@@ -138,6 +143,9 @@ int=false inf=true u64=false not-inf=false
 int=false inf=false u64=false not-inf=true
 int=false inf=false u64=false not-inf=true
 int=false inf=false u64=false not-inf=true
+false
+true
+true
 7
 -9223372036854775808
 -1
