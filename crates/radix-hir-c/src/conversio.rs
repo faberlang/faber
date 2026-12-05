@@ -2226,7 +2226,7 @@ impl Emitter<'_> {
                 fallback.text
             )
         } else {
-            let failure = self.conversion_failure(Kind::IntInt, &status);
+            let failure = self.decimal_store_failure()?;
             format!("if ({status} != FABER_CONV_OK) {{ {failure} }} faber_dec_of({cell})")
         };
         let text = format!(

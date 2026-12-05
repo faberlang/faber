@@ -127,3 +127,50 @@ fn endian_conversion_routes_through_handler_and_channel() {
         "handled endian conversions must not emit a direct trap:\n{code}"
     );
 }
+
+#[test]
+fn decimal_conversion_range_traps_match_runner_on_c() {
+    for (name, source, trapped) in [
+        (
+            "integer",
+            include_str!(
+                "../../../corpus/behavior/inf/integer-decimal-conversion-range-trap/main.fab"
+            ),
+            true,
+        ),
+        (
+            "inf",
+            include_str!("../../../corpus/behavior/inf/decimal-conversion-range-trap/main.fab"),
+            true,
+        ),
+        (
+            "decimal",
+            include_str!(
+                "../../../corpus/behavior/inf/decimal-store-conversion-range-trap/main.fab"
+            ),
+            true,
+        ),
+        (
+            "channel",
+            include_str!("../../../corpus/behavior/inf/decimal-conversion-error-channel/main.fab"),
+            false,
+        ),
+    ] {
+        let code = crate::test_support::program(name, source);
+        let run = crate::test_support::run_c_output(&code);
+        if trapped {
+            assert_eq!(run.status.code(), Some(65), "{name}: {run:?}");
+            assert_eq!(
+                String::from_utf8_lossy(&run.stderr),
+                "error: text to integer conversion out of range\n",
+                "{name}"
+            );
+        } else {
+            assert!(run.status.success(), "{name}: {run:?}");
+            assert_eq!(
+                String::from_utf8_lossy(&run.stdout),
+                "text to integer conversion out of range\ntext to integer conversion out of range\n1.5\n7\n"
+            );
+        }
+    }
+}

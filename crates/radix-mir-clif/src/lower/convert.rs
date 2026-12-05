@@ -1420,6 +1420,15 @@ impl Failure {
     }
 }
 
+/// Select the decoding failure identity.
+fn decode_failure(mode: u32) -> Failure {
+    match mode {
+        8 => Failure::conversion("Failed", "list<b8>", "text"),
+        1 => Failure::conversion("Failed", "list<b8>", "ascii"),
+        _ => Failure::conversion("Failed", "bits list", "textus"),
+    }
+}
+
 /// The shared `lista ↦ tensor` conversion failure identity, used by both the flat
 /// import and the packed word import.
 const LIST_TO_TENSOR_FAILURE: Failure = Failure::conversion("Failed", "lista", "tensor");
@@ -1854,17 +1863,14 @@ impl FunctionLower<'_, '_> {
                 )
             }
             Seq::Decode(mode) => {
+                let failure = decode_failure(mode);
                 let mode = self.builder.ins().iconst(types::I32, i64::from(mode));
                 let decoded = self
                     .call_runtime(&abi::LIST_DECODE, &[value, mode])?
                     .ok_or_else(|| Decline::new("decode result"))?;
                 let zero = self.builder.ins().iconst(types::I64, 0);
                 let failed = self.builder.ins().icmp(IntCC::Equal, decoded, zero);
-                (
-                    decoded,
-                    Some((failed, Failure::conversion("Failed", "bits list", "textus"))),
-                    Rep::Text,
-                )
+                (decoded, Some((failed, failure)), Rep::Text)
             }
             Seq::Elements {
                 width,

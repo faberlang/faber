@@ -304,7 +304,11 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             None => self.recover_or_fail(
                 recovery,
                 span,
-                trap_text::conversion_failed("bits list", "textus"),
+                if width == 8 {
+                    trap_text::BYTES_TO_TEXT_FAILED.to_owned()
+                } else {
+                    trap_text::conversion_failed("bits list", "textus")
+                },
             ),
         }
     }
