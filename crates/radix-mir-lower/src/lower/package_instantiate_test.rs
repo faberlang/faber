@@ -127,6 +127,24 @@ fn package_intersection_bound_reference_instantiation() {
         .unwrap();
     assert_eq!(function.params.len(), 1);
     assert_eq!(function.params[0].ty.semantic_id(), witness.semantic_id());
+    // The whole bound must be discharged by composition: an `A ∩ B` value left in any
+    // instantiated signature would reach capability classification as a union gap.
+    for function in &program.functions {
+        for ty in function
+            .params
+            .iter()
+            .map(|param| param.ty)
+            .chain(std::iter::once(function.return_ty))
+        {
+            assert!(
+                !matches!(types.get(ty.semantic_id()), Type::Intersection(_)),
+                "no intersection value may survive instantiation in `{}`",
+                function
+                    .name
+                    .map_or_else(|| "<anonymous>".to_owned(), |name| lowered.interner.resolve(name).to_owned())
+            );
+        }
+    }
     let context = context.with_types(&types);
     radix_mir::validate::validate_program(&program, &context).expect("instantiated MIR validates");
 }
