@@ -751,6 +751,13 @@ pub(super) fn witness_endpoint(types: &TypeTable, index: IndexId, high: bool) ->
     {
         return Some(Endpoint::new(BoundKey::Axis(base), true));
     }
+    // Witness endpoints are signed integers, unlike nonnegative shape extents.
+    if let IndexExpr::Affine { base, offset } = types.get_index(index)
+        && let Some(AxisTerm::Const(value)) = axis_term(types, *base)
+        && let Some(value) = value.checked_add(*offset)
+    {
+        return Some(Endpoint::new(BoundKey::Const(value), false));
+    }
     let key = match axis_term(types, index)? {
         AxisTerm::Const(value) => BoundKey::Const(value),
         AxisTerm::Symbolic(identity) => BoundKey::Axis(identity),

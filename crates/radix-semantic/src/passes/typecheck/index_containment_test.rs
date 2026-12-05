@@ -203,7 +203,7 @@ fn mixed_literal_and_ranged_cell_index_reports_literal_oob() {
 }
 
 #[test]
-fn negative_lo_symbolic_range_is_not_contained_and_warns_in_kernel() {
+fn negative_lo_symbolic_range_is_not_contained_and_refused_in_kernel() {
     use super::flow_range::{AxisIdentity, BoundKey, Endpoint, IntRange};
     use super::tensor_index::{Containment, ContainmentSource, declared_range_containment};
     use radix_lexer::Symbol;
@@ -229,7 +229,10 @@ functio k<magnitudo A>(tensor<f32, [A]> src, exactus<i32, -1 ‥ A> idx) → vac
     sit f32 v ← src[[idx]]
 }
 ";
-    assert_eq!(unproven_count(source), 1);
+    test_support::assert_rejects_with_id_la(
+        source,
+        radix_diagnostics::DiagnosticId::IndexRangeNotContained,
+    );
 }
 
 #[test]
@@ -308,4 +311,98 @@ functio k(tensor<f32, [8]> src, exactus<i32, 0 ‥ 8> idx) → vacuum {
         analysis.diagnostics
     );
     assert_eq!(unproven_count(source), 0);
+}
+
+#[test]
+fn ranged_tensor_slots_are_checked_per_axis_on_reads_and_writes() {
+    for (generics, shape, cell, bound) in [
+        ("", "[4, 8]", "-1 ‥ 8", "8"),
+        ("<magnitudo A>", "[4, A]", "-1 ‥ A", "A"),
+    ] {
+        for body in ["sit f32 v ← src[[0, idx]]", "src[[0, idx]] ← 1.0"] {
+            let source = format!(
+                "functio k{generics}(varia tensor<f32, {shape}> src, exactus<i32, {cell}> idx) → vacuum {{\n    {body}\n}}\n"
+            );
+            test_support::assert_rejects_with_id_and_args_la(
+                &source,
+                radix_diagnostics::DiagnosticId::IndexRangeNotContained,
+                &[
+                    DiagnosticArg::new("range", if bound == "8" { "-1…7" } else { "-1…∞" }),
+                    DiagnosticArg::new("bound", bound),
+                    DiagnosticArg::new("axis", "1"),
+                ],
+            );
+        }
+    }
+}
+
+#[test]
+fn tensor_slot_windows_and_runtime_indices_remain_accepted() {
+    let source = r"
+functio k(varia tensor<f32, [4, 8]> src, i32 idx) → vacuum {
+    sit _ window ← src[[0, 1‥4]]
+    sit f32 v ← src[[0, idx]]
+    src[[0, idx]] ← v
+}
+functio bounded(varia tensor<f32, [4, 8]> src, exactus<i32, 0 ‥ 8> idx) → vacuum {
+    sit f32 v ← src[[0, idx]]
+    src[[0, idx]] ← v
+}
+";
+    let _ = test_support::analyze_ok_la(source);
+}
+
+#[test]
+fn ranged_tensor_slot_beside_window_is_refused() {
+    let source = r"
+functio k(tensor<f32, [4, 8]> src, exactus<i32, -1 ‥ 8> idx) → vacuum {
+    sit _ window ← src[[0‥2, idx]]
+}
+";
+    test_support::assert_rejects_with_id_and_args_la(
+        source,
+        radix_diagnostics::DiagnosticId::IndexRangeNotContained,
+        &[
+            DiagnosticArg::new("range", "-1…7"),
+            DiagnosticArg::new("bound", "8"),
+            DiagnosticArg::new("axis", "1"),
+        ],
+    );
+}
+
+#[test]
+fn ranged_tensor_slot_high_endpoint_is_checked_with_symbolic_neighbor() {
+    let source = r"
+functio k<magnitudo A>(tensor<f32, [A, 8]> src, exactus<i32, 0 … 8> idx) → vacuum {
+    sit f32 v ← src[[0, idx]]
+}
+";
+    test_support::assert_rejects_with_id_and_args_la(
+        source,
+        radix_diagnostics::DiagnosticId::IndexRangeNotContained,
+        &[
+            DiagnosticArg::new("range", "0…8"),
+            DiagnosticArg::new("bound", "8"),
+            DiagnosticArg::new("axis", "1"),
+        ],
+    );
+}
+
+#[test]
+fn negative_symbolic_ranged_kernel_slot_write_is_refused() {
+    let source = r"
+@ nucleum
+functio k<magnitudo A>(varia tensor<f32, [A]> dst, exactus<i32, -1 ‥ A> idx) → vacuum {
+    dst[[idx]] ← 1.0
+}
+";
+    test_support::assert_rejects_with_id_and_args_la(
+        source,
+        radix_diagnostics::DiagnosticId::IndexRangeNotContained,
+        &[
+            DiagnosticArg::new("range", "-1…∞"),
+            DiagnosticArg::new("bound", "A"),
+            DiagnosticArg::new("axis", "0"),
+        ],
+    );
 }

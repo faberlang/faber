@@ -34,7 +34,7 @@ use radix_hir::{
 };
 use radix_lexer::Span;
 
-use super::flow_range::{BoundKey, IntRange};
+use super::flow_range::{AxisIdentity, BoundKey, IntRange};
 use super::store::StoreSite;
 
 #[allow(clippy::wildcard_imports)]
@@ -1168,7 +1168,7 @@ pub(super) enum StaticIndexRange {
         /// Formatted inclusive range `lo…hi`.
         range: String,
         /// Exclusive upper bound of the failing axis, measured in elements.
-        bound: u64,
+        bound: String,
         /// Zero-based receiver axis; the generic coordinate scan reports the first failure.
         axis: usize,
     },
@@ -1358,7 +1358,7 @@ pub(super) fn classify_static_index_range(
                 let range = hi.map_or_else(|| format!("{lo}…∞"), |hi| format!("{lo}…{hi}"));
                 return StaticIndexRange::RangeNotContained {
                     range,
-                    bound: *bound,
+                    bound: bound.to_string(),
                     axis,
                 };
             }
@@ -1781,6 +1781,8 @@ pub(super) fn check_tensor_bracket_slot_list_index(
     }
 
     let static_bounds = static_tensor_bounds(checker, shape);
+    let axis_bounds = checker.axis_bounds(shape);
+    let mut ranged_oob = Vec::new();
     let mut has_range = false;
     let mut all_kept_extents_static = true;
     let mut kept_extents = Vec::new();
@@ -1883,6 +1885,24 @@ pub(super) fn check_tensor_bracket_slot_list_index(
                     slot.span,
                 );
             }
+            if let Some(Some(bound)) = axis_bounds.as_ref().and_then(|bounds| bounds.get(axis))
+                && let Containment::NotContained {
+                    lo,
+                    hi,
+                    source: ContainmentSource::DeclaredCell,
+                    ..
+                } = index_containment(checker, slot, bound)
+            {
+                let range = hi.map_or_else(|| format!("{lo}…∞"), |hi| format!("{lo}…{hi}"));
+                let bound = match bound {
+                    BoundKey::Const(value) => value.to_string(),
+                    BoundKey::Axis(AxisIdentity::Param(name)) => checker
+                        .interner
+                        .map_or_else(|| "symbolic".to_string(), |i| i.resolve(*name).to_string()),
+                    _ => "symbolic".to_string(),
+                };
+                ranged_oob.push(StaticIndexRange::RangeNotContained { range, bound, axis });
+            }
             if let (Some(bound), Some(value)) = (
                 static_bounds.get(axis).copied(),
                 static_signed_number_literal(slot),
@@ -1903,6 +1923,9 @@ pub(super) fn check_tensor_bracket_slot_list_index(
                 axis,
             },
         );
+    }
+    for range in ranged_oob {
+        report_static_index_oob(checker, index, &range);
     }
     if has_range && checker.body.posture.is_nucleum_entry() {
         check_kernel_slice_slots(checker, shape, index);
