@@ -792,3 +792,34 @@ main {
 "#;
     run_and_assert(source, &[108, 108, 109, 110, 111, 1]);
 }
+
+#[test]
+fn list_mutation_decimal_value_remains_refused_clif() {
+    use crate::codegen::Target;
+    use crate::driver::{Config, ModuleCompileRequest, Session, compile};
+    for (bind, value) in [
+        ("let d64 d ← 1.5", "d"),
+        ("let d64 d ← 1.5\n    let list<d64> ys ← [d]", "ys"),
+        ("let d64 d ← 1.5\n    let list<d64 ∪ none> opts ← [d]", "opts"),
+        ("let d64 d ← 1.5\n    mut map<string, d64> m ← empty\n    m[\"k\"] ← d", "m"),
+    ] {
+        let source = format!(
+            "+++\nlocale = \"en\"\n+++\nmain {{\n    {bind}\n    mut list<value> xs ← []\n    xs.insert(0, {value})\n}}\n"
+        );
+        let session = Session::new(
+            Config::default()
+                .with_target(Target::MirClif)
+                .with_dev_locale_root(),
+        );
+        let result = compile(&session, "decimal-value.fab", &source, ModuleCompileRequest::default());
+        assert!(!result.success(), "{bind}");
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.issue() == Some("unsupported_mir_lowering_list_insert_element_conversion_not_yet")),
+            "{bind}: {:?}",
+            result.diagnostics
+        );
+    }
+}
