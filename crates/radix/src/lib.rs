@@ -136,7 +136,14 @@ pub mod program {
     /// Package MIR linking, arena remapping, validation, image, and runner APIs in
     /// `radix_program::mir`. Individual consumers remain gated by their own features and
     /// capabilities; exposing this namespace alone is not permission to execute an image.
-    #[cfg(any(feature = "mir-fmir", feature = "interpreter", feature = "device"))]
+    #[cfg(any(
+        feature = "mir-fmir",
+        feature = "mir-sexp",
+        feature = "mir-clif",
+        feature = "mir-wasm",
+        feature = "interpreter",
+        feature = "device"
+    ))]
     pub use radix_program::mir;
     /// Whole-package WebAssembly assembly and artifact writing in `radix_program::wasm`.
     /// External tool conversion and execution are separate product operations.
@@ -255,3 +262,6 @@ pub use radix_module::{
 #[cfg(feature = "kir")]
 /// Typed device-kernel IR, target facts, builders and validation.
 pub use radix_kir as kir;
+
+#[cfg(all(test, any(feature = "mir-clif", feature = "mir-fmir")))]
+mod package_mir_facade_test;
