@@ -1,0 +1,33 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "range_expr"]
+canonical = false
+summary = "Boolean converted range binders test truthiness while first returns the original item."
+syntax = "reduce via first from <start> … <end> let <binder> ↦ bool { return <predicate> }"
+related = ["reduce", "first"]
+
++++ faber
+fn upper() → int {
+    print 9
+    return -2
+}
+
+main {
+    print reduce via first from 0 … 2 let flag ↦ bool { return flag }
+    print reduce via first from 0 … -2 let flag ↦ bool { return flag }
+    print reduce via first inclusive 0 let flag ↦ bool { return flag }
+    print reduce via first exclusive upper() let flag ↦ bool { return flag }
+    print reduce via first from 2 … 0 let flag ↦ bool if flag { return true }
+}
+
++++ text stdout
+1
+-1
+none
+9
+none
+2
