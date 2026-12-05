@@ -546,3 +546,153 @@ fn clif_jit_runs_f16_kernel_gemv_on_cpu_without_refusal() {
     .expect("f16-kernel-gemv package execution");
     assert_eq!(status, 0);
 }
+
+/// Run one size-generic reduction case through the clif-jit host half and the CPU
+/// device session, and return the host entry status without a reference fallback.
+fn run_size_generic_reduction_on_cpu(input: &Path) -> i32 {
+    let mut host = radix_mir_values::BufferHost::default();
+    radix::program::mir::with_interpreted_bound_package_mir_with_timing(
+        &radix::module::driver::Config::default(),
+        input,
+        &mut host,
+        &crate::package::mir::faber_mir_seams(),
+        |lowered, validated, _exit_code, _host, _| {
+            let interner = validated
+                .validation()
+                .interner
+                .as_interner()
+                .expect("interner");
+            let admitted = open_selected_device_session(
+                input,
+                DeviceSelection::Cpu,
+                CpuDeviceShape::default(),
+            )
+            .expect("cpu device session");
+            let dispatcher =
+                crate::package::mir::session_dispatcher(input, admitted, lowered, validated)
+                    .expect("session dispatcher");
+            let targets = dispatcher
+                .dispatcher
+                .borrow()
+                .dispatch_targets()
+                .into_iter()
+                .collect::<handroll::FxHashSet<_>>();
+            let declined = dispatcher
+                .dispatcher
+                .borrow()
+                .declined()
+                .into_iter()
+                .collect::<handroll::FxHashMap<_, _>>();
+            let prelaunch_checks = dispatcher
+                .dispatcher
+                .borrow()
+                .prelaunch_checks_map()
+                .into_iter()
+                .collect::<handroll::FxHashMap<_, _>>();
+            let mut symbols = faber_rt_clif::runtime_symbols();
+            symbols.extend(bridge_symbols());
+            let device_route = radix_mir_clif::capability::DeviceRoute {
+                dispatch_targets: targets.clone(),
+                prelaunch_checks,
+                declined,
+            };
+            let program =
+                radix_mir_clif::emit_jit_with_device(validated, interner, &symbols, &device_route)
+                    .expect("the reduction host+kernel program is emitted");
+            let specs = build_dispatch_value_specs(validated, interner, &targets);
+            install(
+                Rc::clone(&dispatcher.dispatcher),
+                Vec::new(),
+                false,
+                input.to_path_buf(),
+                FailureRendering {
+                    mode: radix::services::DiagnosticMode::Normal,
+                    pack: None,
+                },
+                None,
+                specs,
+                JitBuildPhases::default(),
+            );
+            let status = unsafe { faber_rt_clif::run_program(Vec::new(), program.incipit()) };
+            BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+            Ok(status)
+        },
+    )
+    .expect("size-generic reduction package execution")
+}
+
+/// Re-run `test` in a child process and compare its captured program stdout with the case's
+/// unchanged `+++ text stdout` section.
+fn assert_reduction_stdout(test: &str, input: &Path) {
+    const CHILD: &str = "FABER_SIZE_GENERIC_REDUCTION_CHILD";
+    const BEGIN: &str = "FABER_REDUCTION_PROGRAM_STDOUT_BEGIN";
+    const END: &str = "FABER_REDUCTION_PROGRAM_STDOUT_END";
+    if std::env::var_os(CHILD).is_some() {
+        use std::io::Write;
+        println!("{BEGIN}");
+        std::io::stdout().flush().expect("flush stdout marker");
+        let status = run_size_generic_reduction_on_cpu(input);
+        std::io::stdout().flush().expect("flush program stdout");
+        println!("{END}");
+        assert_eq!(status, 0);
+        return;
+    }
+    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+        .args([
+            "--exact",
+            &format!(
+                "{}::{test}",
+                module_path!().split_once("::").expect("crate module").1
+            ),
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .expect("run size-generic reduction child");
+    assert!(output.status.success(), "child run failed: {output:?}");
+    let stdout = String::from_utf8(output.stdout).expect("UTF-8 stdout");
+    let program_stdout = stdout
+        .split_once(&format!("{BEGIN}\n"))
+        .expect("program stdout start marker")
+        .1
+        .split_once(&format!("{END}\n"))
+        .expect("program stdout end marker")
+        .0;
+    assert_eq!(
+        program_stdout,
+        crate::package::test_support::stdout_section(input),
+        "program stdout: {stdout:?}"
+    );
+}
+
+/// The CPU clif-jit route runs all five call-instantiated axis reductions and prints the
+/// case's unchanged stdout oracle for both concrete shapes.
+#[test]
+fn clif_jit_runs_the_size_generic_axis_reduction_on_cpu() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("repository root");
+    let input = root.join(
+        "corpus/reference/kernel/size-generic-axis-reduction/size-generic-axis-reduction.fab",
+    );
+    assert_reduction_stdout(
+        "clif_jit_runs_the_size_generic_axis_reduction_on_cpu",
+        &input,
+    );
+}
+
+/// The whole-tensor size-generic sibling remains admitted and prints its unchanged oracle.
+#[test]
+fn clif_jit_runs_the_size_generic_reduction_sibling_on_cpu() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("repository root");
+    let input =
+        root.join("corpus/reference/kernel/size-generic-reduction/size-generic-reduction.fab");
+    assert_reduction_stdout(
+        "clif_jit_runs_the_size_generic_reduction_sibling_on_cpu",
+        &input,
+    );
+}
