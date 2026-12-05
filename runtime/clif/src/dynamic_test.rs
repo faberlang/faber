@@ -30,6 +30,25 @@ fn open_data_boxing_erases_narrow_float_and_small_unsigned_tags() {
     }
 }
 
+/// Boxing a text-keyed map into open data retags its narrow float value cells to the
+/// open-data float tag, so reading a boxed `map<string, f16>`/`f32` back as floats works.
+/// Keys keep their own tags and the payload bits are already an f64 carrier.
+#[test]
+fn open_data_map_boxing_erases_narrow_float_value_tags() {
+    let arena = crate::test_arena_ptr();
+    let key = crate::text::text_new(arena, b"key") as i64;
+    let bits = 1.5_f64.to_bits().cast_signed();
+    let map = map_new_from_entries(arena, false, false, &[(TAG_TEXT, key, TAG_FLOAT32, bits)]);
+    let boxed = unsafe { __faber_clif_v1_dyn_box(arena, TAG_MAP, map as i64) };
+    let present = unsafe { &*boxed };
+    assert_eq!((present.tag, present.bits), (TAG_MAP, present.bits));
+    let snapshot = unsafe { &*(present.bits as *const Map) };
+    assert_eq!(
+        snapshot.entries.as_slice(),
+        &[(TAG_TEXT, key, TAG_FLOAT, bits)]
+    );
+}
+
 #[test]
 fn bare_int_unsigned_json_record_fields_preserve_high_values_and_reject_negatives() {
     let arena = crate::test_arena_ptr();

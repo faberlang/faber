@@ -654,3 +654,141 @@ main {
 "#;
     run_and_assert(source, &[86, 86, 87, 88, 1]);
 }
+
+#[test]
+fn list_mutation_half_float_value_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn halves() → list<f16> {
+    print 90
+    return [1.5, 2.5]
+}
+main {
+    let f16 half ← 1.5 ↦ f16
+    mut list<value> xs ← []
+    xs.insert(0, half)
+    do { xs.insert(-1, half) } catch err { print 91 }
+    let float back ← xs[0] ↦ float
+    if back ≡ 1.5 { print 92 }
+    xs.insert(1, halves())
+    do { xs.insert(-1, halves()) } catch err { print 93 }
+    let list<value> boxed ← xs[1] ↦ list<value>
+    let float first ← boxed[0] ↦ float
+    if first ≡ 1.5 { print 94 }
+    print xs.length()
+}
+"#;
+    run_and_assert(source, &[91, 92, 90, 90, 93, 94, 2]);
+}
+
+#[test]
+fn list_mutation_bfloat_value_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn halves() → list<bf16> {
+    print 95
+    return [1.5, 2.5]
+}
+main {
+    let bf16 half ← 1.5 ↦ bf16
+    mut list<value> xs ← []
+    xs.insert(0, half)
+    do { xs.insert(-1, half) } catch err { print 96 }
+    let float back ← xs[0] ↦ float
+    if back ≡ 1.5 { print 97 }
+    xs.insert(1, halves())
+    do { xs.insert(-1, halves()) } catch err { print 98 }
+    let list<value> boxed ← xs[1] ↦ list<value>
+    let float first ← boxed[0] ↦ float
+    if first ≡ 1.5 { print 99 }
+    print xs.length()
+}
+"#;
+    run_and_assert(source, &[96, 97, 95, 95, 98, 99, 2]);
+}
+
+#[test]
+fn list_mutation_half_float_map_value_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn data() → map<string, f16> {
+    print 100
+    mut map<string, f16> result ← empty
+    result["key"] ← 1.5 ↦ f16
+    return result
+}
+main {
+    mut map<string, f16> values ← data()
+    mut list<value> xs ← []
+    xs.insert(0, values)
+    values["key"] ← 9.5 ↦ f16
+    do { xs.insert(-1, data()) } catch err { print 102 }
+    let map<string, value> boxed ← xs[0] ↦ map<string, value>
+    let float back ← boxed["key"] ↦ float
+    if back ≡ 1.5 { print 101 }
+    let float live ← values["key"] ↦ float
+    if live ≡ 9.5 { print 103 }
+    print xs.length()
+}
+"#;
+    run_and_assert(source, &[100, 100, 102, 101, 103, 1]);
+}
+
+#[test]
+fn list_mutation_bfloat_map_value_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn data() → map<string, bf16> {
+    print 104
+    mut map<string, bf16> result ← empty
+    result["key"] ← 2.5 ↦ bf16
+    return result
+}
+main {
+    mut map<string, bf16> values ← data()
+    mut list<value> xs ← []
+    xs.insert(0, values)
+    values["key"] ← 9.5 ↦ bf16
+    do { xs.insert(-1, data()) } catch err { print 105 }
+    let map<string, value> boxed ← xs[0] ↦ map<string, value>
+    let float back ← boxed["key"] ↦ float
+    if back ≡ 2.5 { print 106 }
+    let float live ← values["key"] ↦ float
+    if live ≡ 9.5 { print 107 }
+    print xs.length()
+}
+"#;
+    run_and_assert(source, &[104, 104, 105, 106, 107, 1]);
+}
+
+#[test]
+fn list_mutation_float32_map_value_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn data() → map<string, f32> {
+    print 108
+    mut map<string, f32> result ← empty
+    result["key"] ← 1.5 ↦ f32
+    return result
+}
+main {
+    mut map<string, f32> values ← data()
+    mut list<value> xs ← []
+    xs.insert(0, values)
+    values["key"] ← 9.5 ↦ f32
+    do { xs.insert(-1, data()) } catch err { print 109 }
+    let map<string, value> boxed ← xs[0] ↦ map<string, value>
+    let float back ← boxed["key"] ↦ float
+    if back ≡ 1.5 { print 110 }
+    let float live ← values["key"] ↦ float
+    if live ≡ 9.5 { print 111 }
+    print xs.length()
+}
+"#;
+    run_and_assert(source, &[108, 108, 109, 110, 111, 1]);
+}

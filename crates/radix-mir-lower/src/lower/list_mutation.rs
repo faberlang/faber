@@ -119,7 +119,11 @@ impl FunctionBuilder<'_> {
                             | radix_types::NumericWidth::UnsignedBits(65..)
                     ) | Type::SizedNumeric(
                         Primitive::Float,
-                        radix_types::NumericWidth::F32 | radix_types::NumericWidth::F64
+                        radix_types::NumericWidth::F16
+                            | radix_types::NumericWidth::BF16
+                            | radix_types::NumericWidth::F32
+                            | radix_types::NumericWidth::F64
+                            | radix_types::NumericWidth::FloatBits(_)
                     )
                 )
                 && self.types.is_assignable(source, target))
@@ -170,7 +174,14 @@ impl FunctionBuilder<'_> {
                 | NumericWidth::SignedBits(65..=128)
                 | NumericWidth::UnsignedBits(65..=128),
             )
-            | Type::SizedNumeric(Primitive::Float, NumericWidth::F32 | NumericWidth::F64) => true,
+            | Type::SizedNumeric(
+                Primitive::Float,
+                NumericWidth::F16
+                | NumericWidth::BF16
+                | NumericWidth::F32
+                | NumericWidth::F64
+                | NumericWidth::FloatBits(_),
+            ) => true,
             _ => false,
         }
     }

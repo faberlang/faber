@@ -65,6 +65,9 @@ fn box_open_element(arena: *const Arena, tag: i32, bits: i64) -> (i32, i64) {
             let map = unsafe { &*(bits as *const Map) };
             // Map projection expects raw value tags. Recursively snapshot collection
             // payloads while keeping those tags, including boxed elements inside lists.
+            // A narrow float value cell retags to the open-data float tag: open data
+            // erases the storage width, exactly as boxed list elements do, and the
+            // payload is already an f64 carrier. Keys keep their own tags.
             let entries: Vec<_> = map
                 .entries
                 .iter()
@@ -73,6 +76,8 @@ fn box_open_element(arena: *const Arena, tag: i32, bits: i64) -> (i32, i64) {
                         let (_, boxed) = box_open_element(arena, vt, vb);
                         let present = unsafe { &*(boxed as *const Present) };
                         (present.tag, present.bits)
+                    } else if vt == TAG_FLOAT32 {
+                        (TAG_FLOAT, vb)
                     } else {
                         (vt, vb)
                     };
