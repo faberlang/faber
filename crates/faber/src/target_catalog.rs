@@ -114,6 +114,12 @@ pub enum FaberCliTarget {
     /// Legacy source-backed MIR package artifact runtime.
     #[value(name = "scena", hide = true)]
     MirScena,
+
+    /// Canonical KIR program S-expression document for the selected
+    /// `--kir-target` profile. Emit-only: `build` and `check` refuse the
+    /// spelling, and `faber targets` does not report it as a product target.
+    #[value(name = "kir")]
+    Kir,
 }
 
 impl FaberCliTarget {
@@ -131,6 +137,15 @@ impl FaberCliTarget {
     /// with `--device interpreter`.
     pub fn is_in_memory_engine(self) -> bool {
         matches!(self, Self::ClifJit | Self::Interpreter)
+    }
+
+    /// Whether this spelling selects the KIR program document route.
+    ///
+    /// Only `emit` serves it; `build` and `check` refuse it by name. The route
+    /// lowers with the neutral Cranelift front-end identity and embeds the KIR
+    /// target profile selected by `--kir-target` in the document.
+    pub fn is_kir(self) -> bool {
+        matches!(self, Self::Kir)
     }
 
     /// Map this spelling to compiler identity without checking availability or input policy.
@@ -166,6 +181,11 @@ impl FaberCliTarget {
             // interpreter identity distinct from the compiled Cranelift target above.
             FaberCliTarget::Interpreter => Target::MirStepper,
             FaberCliTarget::MirScena => Target::MirScena,
+            // The KIR document route chooses its own KIR target profile; the
+            // neutral device-inspection identity admits source analysis and
+            // device lowering. Emit dispatch selects the route first and
+            // build/check refuse the spelling.
+            FaberCliTarget::Kir => Target::MirStepper,
         }
     }
 }
@@ -182,8 +202,9 @@ pub struct FaberTargetRowSpec {
 
 /// Derive report rows from the emit grammar, preserving variant order.
 ///
-/// Hidden execution spellings have no emit row. `wasm` and `wasm-text` deliberately share a
-/// target and feature; other clap aliases do not receive separate rows.
+/// Hidden execution spellings and the emit-only `kir` document spelling have
+/// no emit row. `wasm` and `wasm-text` deliberately share a target and feature;
+/// other clap aliases do not receive separate rows.
 ///
 /// The target's `Display` implementation supplies row names, not clap's primary-name metadata;
 /// CLI and neutral spellings must stay aligned. `row_set_equals_cli_selectable_variant_set` checks
@@ -199,10 +220,14 @@ pub fn faber_target_row_specs() -> Result<Vec<FaberTargetRowSpec>, String> {
     for variant in FaberCliTarget::value_variants() {
         if matches!(
             variant,
-            FaberCliTarget::MirScena | FaberCliTarget::ClifJit | FaberCliTarget::Interpreter
+            FaberCliTarget::MirScena
+                | FaberCliTarget::ClifJit
+                | FaberCliTarget::Interpreter
+                | FaberCliTarget::Kir
         ) {
             // Execution engines are not additional emit products. A plain run can try JIT and
             // fall back to interpretation before execution; neither deserves a separate emit row.
+            // `kir` is a document sink over the host identity, not a product target of its own.
             continue;
         }
         let target = variant.to_radix();

@@ -20,6 +20,44 @@ use clap::Args;
 use faber_cli::target_catalog::FaberCliTarget;
 use std::path::PathBuf;
 
+/// KIR target profile whose descriptor and facts a `--target kir` document embeds.
+///
+/// Parsing is independent of Cargo features: every profile maps to a
+/// `radix-kir` target row, and lowering reads only that row's facts. Whether a
+/// printer for the profile is compiled in does not affect document emission.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, clap::ValueEnum)]
+pub enum KirTargetProfile {
+    /// Host Cranelift row (subgroup width 1, no shared memory).
+    #[default]
+    #[value(name = "cranelift")]
+    Cranelift,
+    /// Apple GPU Metal row.
+    #[value(name = "metal")]
+    Metal,
+    /// NVIDIA SM 8.0 PTX row.
+    #[value(name = "nvptx", alias = "nvptx-sm80")]
+    NvptxSm80,
+    /// AMD CDNA3 `gfx942` row.
+    #[value(name = "amdgcn", alias = "amdgcn-gfx942")]
+    AmdgcnGfx942,
+    /// WebGPU WGSL row.
+    #[value(name = "wgsl")]
+    Wgsl,
+}
+
+impl KirTargetProfile {
+    /// Canonical KIR target id this profile selects.
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Cranelift => "cranelift",
+            Self::Metal => "metal",
+            Self::NvptxSm80 => "nvptx-sm80",
+            Self::AmdgcnGfx942 => "amdgcn-gfx942",
+            Self::Wgsl => "wgsl",
+        }
+    }
+}
+
 /// Parsed `faber emit` request, including sink and postprocessing policy.
 ///
 /// Clap supplies the Rust target default but does not establish backend availability or validate
@@ -42,6 +80,11 @@ pub struct EmitArgs {
     /// Compiler output target, defaulting to `rust`; acceptance here does not prove availability.
     #[arg(short = 't', long = "target", value_enum, default_value_t = FaberCliTarget::HirRust)]
     pub target: FaberCliTarget,
+
+    /// KIR target profile whose document `--target kir` emits. Required with
+    /// `--target kir`, and refused with every other target.
+    #[arg(long = "kir-target", value_enum)]
+    pub kir_target: Option<KirTargetProfile>,
 
     /// Package vs single-file routing override; neither flag keeps automatic detection.
     #[command(flatten)]

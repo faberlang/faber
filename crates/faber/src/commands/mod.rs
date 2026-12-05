@@ -505,6 +505,19 @@ fn cmd_device_kernels(args: &crate::cli::DeviceKernelsArgs) {
     }
 }
 
+/// Refuse the emit-only KIR document spelling where an artifact target is required.
+///
+/// `kir` names a document sink rather than a build or check product, so those
+/// commands refuse it by name instead of lowering it as the Cranelift identity.
+fn reject_emit_only_target(target: Option<crate::cli::FaberCliTarget>) {
+    if target.is_some_and(crate::cli::FaberCliTarget::is_kir) {
+        eprintln!(
+            "error: `kir` emits a KIR document through `faber emit`; it has no build or check artifact"
+        );
+        exit_status::exit_usage();
+    }
+}
+
 /// Refuse an in-memory engine where build/emit requires an artifact to write.
 /// `None` and artifact-producing targets return unchanged; `clif-jit` and `runner` print usage
 /// guidance and exit. Backend availability is checked separately after route selection.
@@ -540,6 +553,7 @@ fn dispatch(command: Command) {
     match command {
         Command::Build(args) => {
             reject_in_memory_engine(args.target);
+            reject_emit_only_target(args.target);
             reject_reader_locale_without_package(
                 args.source.locale.as_deref(),
                 std::slice::from_ref(&args.input),
@@ -639,6 +653,54 @@ fn dispatch(command: Command) {
                 && !args.routing.no_package
                 && is_fhir_package_input(&args.input, args.routing.package);
             let diagnostic_policy = args.diagnostics.diagnostic_policy();
+            if args.target.is_kir() {
+                let Some(profile) = args.kir_target else {
+                    eprintln!("error: `emit --target kir` requires `--kir-target <PROFILE>`");
+                    exit_status::exit_usage();
+                };
+                if args.format || args.linter || args.reflection || args.threads.is_some() {
+                    eprintln!(
+                        "error: `emit --target kir` writes only the KIR document; `--format`, `--linter`, `--reflection` and `--threads` are unsupported"
+                    );
+                    exit_status::exit_usage();
+                }
+                #[cfg(all(feature = "run", feature = "device", feature = "device-runtime"))]
+                emit::cmd_emit_kir(
+                    EmitCommand {
+                        input: args.input,
+                        package: args.routing.package,
+                        target: args.target.to_radix(),
+                        reflection: false,
+                        output: args.output,
+                        diagnostic_mode: args.diagnostics.diagnostic_mode(),
+                        diagnostics_locale_pack: None,
+                        locale: args.source.locale,
+                        diagnostics_locale: args.diagnostics.diagnostics_locale,
+                        output_mode: radix::module::codegen::OutputMode::Application,
+                        module_name: None,
+                    },
+                    profile.id(),
+                    package::KernelPolicy {
+                        device_mode: args.kernel.device_mode.to_compiler(),
+                        safe: args.kernel.safe,
+                        deterministic: args.kernel.deterministic,
+                        providers: args.kernel.providers.map(crate::cli::Providers::choice),
+                    },
+                );
+                #[cfg(not(all(feature = "run", feature = "device", feature = "device-runtime")))]
+                {
+                    eprintln!(
+                        "error: `emit --target kir --kir-target {}` requires runner, device and device-runtime features",
+                        profile.id()
+                    );
+                    exit_status::exit_unavailable();
+                }
+                return;
+            }
+            if args.kir_target.is_some() {
+                eprintln!("error: `--kir-target` is valid only with `--target kir`");
+                exit_status::exit_usage();
+            }
             let emit_command = EmitCommand {
                 input: args.input,
                 package: args.routing.package,
@@ -889,6 +951,7 @@ fn cmd_check(args: crate::cli::CheckArgs) {
             exit_status::exit_usage();
         }
     };
+    reject_emit_only_target(args.target);
     let check_target = args.target.map(crate::cli::FaberCliTarget::to_radix);
     if check_target.is_some() {
         // The target-refusal step compiles what a build would compile, so it
@@ -1563,7 +1626,7 @@ fn cmd_inspect_cli_ir(input: &[String]) {
 /// Empty input and `-` use only product defaults. File input resolves package context from an
 /// absolute path but does not make the chosen pack an explicit override of frontmatter. Discovery
 /// or pack failures are rendered with path context and exit with their diagnostic class.
-fn single_file_locale_config(input: &[String]) -> radix::module::Config {
+pub(crate) fn single_file_locale_config(input: &[String]) -> radix::module::Config {
     let target = package::product_locale_base().target;
     let result = if input.is_empty() || input[0] == "-" {
         package::default_config_with_locale(target)

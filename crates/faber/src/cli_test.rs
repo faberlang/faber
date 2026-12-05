@@ -350,6 +350,57 @@ fn cli_parses_emit_external_target_names() {
 }
 
 #[test]
+fn cli_parses_emit_kir_document_with_its_target_profile() {
+    let cli = Cli::try_parse_from([
+        "faber",
+        "emit",
+        "-t",
+        "kir",
+        "--kir-target",
+        "metal",
+        "-o",
+        "kernels.kir",
+        "main.fab",
+    ])
+    .expect("parse emit kir");
+    let Some(crate::cli::Command::Emit(args)) = cli.command else {
+        panic!("expected emit subcommand");
+    };
+    assert_eq!(args.target, FaberCliTarget::Kir);
+    assert_eq!(args.kir_target, Some(crate::cli::KirTargetProfile::Metal));
+    assert_eq!(args.output, Some(std::path::PathBuf::from("kernels.kir")));
+    assert_eq!(args.input, vec!["main.fab"]);
+}
+
+#[test]
+fn cli_parses_emit_kir_profile_aliases() {
+    for (name, expected) in [
+        ("cranelift", crate::cli::KirTargetProfile::Cranelift),
+        ("metal", crate::cli::KirTargetProfile::Metal),
+        ("nvptx", crate::cli::KirTargetProfile::NvptxSm80),
+        ("nvptx-sm80", crate::cli::KirTargetProfile::NvptxSm80),
+        ("amdgcn", crate::cli::KirTargetProfile::AmdgcnGfx942),
+        ("amdgcn-gfx942", crate::cli::KirTargetProfile::AmdgcnGfx942),
+        ("wgsl", crate::cli::KirTargetProfile::Wgsl),
+    ] {
+        let cli = Cli::try_parse_from([
+            "faber",
+            "emit",
+            "-t",
+            "kir",
+            "--kir-target",
+            name,
+            "main.fab",
+        ])
+        .unwrap_or_else(|err| panic!("parse kir profile {name}: {err}"));
+        let Some(crate::cli::Command::Emit(args)) = cli.command else {
+            panic!("expected emit subcommand for profile {name}");
+        };
+        assert_eq!(args.kir_target, Some(expected), "profile {name}");
+    }
+}
+
+#[test]
 fn cli_emit_rejects_removed_llvm_text_spellings() {
     for spelling in ["llvm-text", "llvm-ir", "llvm"] {
         assert!(

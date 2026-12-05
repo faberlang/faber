@@ -110,6 +110,42 @@ pub fn cmd_emit_faber(
     );
 }
 
+/// Emit the canonical KIR S-expression document of a single file or package.
+///
+/// `profile` names the built-in KIR target row whose complete descriptor the
+/// document embeds; the route does not print target source, so the profile's
+/// printer feature is irrelevant. Lowering always goes through package analysis
+/// (the device-kernel route), so `--package` / `--no-package` do not select a
+/// different lane. The caller has refused sink options the document cannot
+/// honor. Refusal or lowering diagnostics go to stderr and select the exit
+/// status; a successful document goes to `command.output` or stdout.
+#[cfg(all(feature = "run", feature = "device", feature = "device-runtime"))]
+pub fn cmd_emit_kir(command: EmitCommand, profile: &str, kernel: faber_cli::package::KernelPolicy) {
+    let Some(input_path) = command
+        .input
+        .first()
+        .filter(|first| !first.is_empty() && first.as_str() != "-")
+        .map(Path::new)
+    else {
+        eprintln!("error: `emit --target kir` requires a file or package path, not stdin");
+        faber_cli::exit_status::exit_usage();
+    };
+    let config = kernel.apply(
+        super::single_file_locale_config(&command.input).with_target(command.target),
+        Some(input_path),
+    );
+    match faber_cli::package::device_kernels::emit_documents(&config, input_path, profile) {
+        Ok(text) => match command.output {
+            Some(path) => faber_cli::postprocess::write_text_artifact(&path, &text),
+            None => print!("{text}"),
+        },
+        Err(diagnostics) => {
+            faber_cli::postprocess::print_diagnostics(&diagnostics, command.diagnostic_mode, None);
+            faber_cli::exit_status::exit_for_diagnostics(&diagnostics);
+        }
+    }
+}
+
 /// Emit a single-unit postcard FHIR artifact without entering package emission.
 ///
 /// The FHIR envelope belongs to `faber build`; this route only accepts one `.fab` file. It
