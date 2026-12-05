@@ -146,7 +146,65 @@ fn endian_read_width_bytes(ty: &Type) -> Option<usize> {
         | Type::SizedNumeric(Primitive::Float, NumericWidth::F32) => Some(4),
         Type::SizedNumeric(Primitive::Int, NumericWidth::I64 | NumericWidth::U64)
         | Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => Some(8),
-        _ => None,
+        // Remaining widths and every other variant have no endian row;
+        Type::Primitive(_)
+        | Type::TensorEdgePolicy(_)
+        | Type::Array(_)
+        | Type::BoundedArray { .. }
+        | Type::RangedArray { .. }
+        | Type::Queue(_)
+        | Type::BoundedQueue { .. }
+        | Type::Stack(_)
+        | Type::BoundedStack { .. }
+        | Type::BoundedString { .. }
+        | Type::BoundedAscii { .. }
+        | Type::BoundedBytes { .. }
+        | Type::Map(_, _)
+        | Type::Ledger(_, _)
+        | Type::Record(_)
+        | Type::Set(_)
+        | Type::Promise(_)
+        | Type::PromiseFailable(_, _)
+        | Type::Cursor(_)
+        | Type::AsyncCursor(_, _)
+        | Type::Tensor(_, _)
+        | Type::Vector(_, _)
+        | Type::Matrix(_, _)
+        | Type::Sparse(_, _)
+        | Type::Atomic(_)
+        | Type::Range(_, _)
+        | Type::SizedNumeric(_, _)
+        | Type::Bits(_)
+        | Type::Pages { .. }
+        | Type::ModularWord(_)
+        | Type::SaturatingWord(_)
+        | Type::RangedInt { .. }
+        | Type::WitnessRangedInt { .. }
+        | Type::PolicyFloat(_, _)
+        | Type::RangedFloat { .. }
+        | Type::SizedInstant(_)
+        | Type::Option(_)
+        | Type::Ref(_, _)
+        | Type::Struct(_)
+        | Type::Enum(_)
+        | Type::Interface(_)
+        | Type::Alias(_, _)
+        | Type::Func(_)
+        | Type::Param(_)
+        | Type::Applied(_, _)
+        | Type::Infer(_)
+        | Type::InferUnion(_)
+        | Type::MarkerHole { .. }
+        | Type::Union(_)
+        | Type::Intersection(_)
+        | Type::Tuple(_)
+        | Type::Error
+        | Type::SymbolicFloat { .. }
+        | Type::Complex(_)
+        | Type::SymbolicSigned { .. }
+        | Type::SymbolicUnsigned { .. }
+        | Type::SymbolicBits { .. }
+        | Type::SymbolicDecimal { .. } => None,
     }
 }
 
@@ -310,7 +368,13 @@ impl NumericFactFamily {
             Self::UnsignedInt { rank: Some(rank) }
             | Self::Modular { rank }
             | Self::SaturatingUnsigned { rank } => (false, rank),
-            _ => return false,
+            // Rank-less integer families carry no widening proof; float,
+            // decimal, and `inf` are not integer families at all.
+            Self::SignedInt { rank: None }
+            | Self::UnsignedInt { rank: None }
+            | Self::Float { .. }
+            | Self::Decimal
+            | Self::Unbounded => return false,
         };
         match other {
             Self::SignedInt { rank: Some(rank) } => {
@@ -321,7 +385,18 @@ impl NumericFactFamily {
                 }
             }
             Self::UnsignedInt { rank: Some(rank) } => !signed_from && rank_from <= rank,
-            _ => false,
+            // Every family pairing is enumerated so a newly added family
+            // cannot silently inherit the refusal.
+            Self::SignedInt { rank: None } | Self::UnsignedInt { rank: None } => false,
+            Self::Modular { .. }
+            | Self::ModularSigned { .. }
+            | Self::SaturatingSigned { .. }
+            | Self::SaturatingUnsigned { .. }
+            | Self::Float { .. }
+            | Self::Decimal
+            // Handled by the early `other == Unbounded` return; kept
+            // exhaustive.
+            | Self::Unbounded => false,
         }
     }
 
@@ -346,7 +421,105 @@ impl NumericFactFamily {
             (Self::Float { rank: a }, Self::Float { rank: b }) => {
                 matches!((a, b), (Some(x), Some(y)) if x <= y)
             }
-            _ => false,
+            // Every cross-family pairing refuses, enumerated pair by pair so a
+            // newly added family cannot silently inherit a verdict here.
+            (
+                Self::SignedInt { .. },
+                Self::UnsignedInt { .. }
+                | Self::Modular { .. }
+                | Self::ModularSigned { .. }
+                | Self::SaturatingSigned { .. }
+                | Self::SaturatingUnsigned { .. }
+                | Self::Float { .. }
+                | Self::Decimal,
+            )
+            | (
+                Self::UnsignedInt { .. },
+                Self::SignedInt { .. }
+                | Self::Modular { .. }
+                | Self::ModularSigned { .. }
+                | Self::SaturatingSigned { .. }
+                | Self::SaturatingUnsigned { .. }
+                | Self::Float { .. }
+                | Self::Decimal,
+            )
+            | (
+                Self::Modular { .. },
+                Self::SignedInt { .. }
+                | Self::UnsignedInt { .. }
+                | Self::ModularSigned { .. }
+                | Self::SaturatingSigned { .. }
+                | Self::SaturatingUnsigned { .. }
+                | Self::Float { .. }
+                | Self::Decimal
+                | Self::Unbounded,
+            )
+            | (
+                Self::ModularSigned { .. },
+                Self::SignedInt { .. }
+                | Self::UnsignedInt { .. }
+                | Self::Modular { .. }
+                | Self::SaturatingSigned { .. }
+                | Self::SaturatingUnsigned { .. }
+                | Self::Float { .. }
+                | Self::Decimal
+                | Self::Unbounded,
+            )
+            | (
+                Self::SaturatingSigned { .. },
+                Self::SignedInt { .. }
+                | Self::UnsignedInt { .. }
+                | Self::Modular { .. }
+                | Self::ModularSigned { .. }
+                | Self::SaturatingUnsigned { .. }
+                | Self::Float { .. }
+                | Self::Decimal
+                | Self::Unbounded,
+            )
+            | (
+                Self::SaturatingUnsigned { .. },
+                Self::SignedInt { .. }
+                | Self::UnsignedInt { .. }
+                | Self::Modular { .. }
+                | Self::ModularSigned { .. }
+                | Self::SaturatingSigned { .. }
+                | Self::Float { .. }
+                | Self::Decimal
+                | Self::Unbounded,
+            )
+            | (
+                Self::Float { .. },
+                Self::SignedInt { .. }
+                | Self::UnsignedInt { .. }
+                | Self::Modular { .. }
+                | Self::ModularSigned { .. }
+                | Self::SaturatingSigned { .. }
+                | Self::SaturatingUnsigned { .. }
+                | Self::Decimal
+                | Self::Unbounded,
+            )
+            | (
+                Self::Decimal,
+                Self::SignedInt { .. }
+                | Self::UnsignedInt { .. }
+                | Self::Modular { .. }
+                | Self::ModularSigned { .. }
+                | Self::SaturatingSigned { .. }
+                | Self::SaturatingUnsigned { .. }
+                | Self::Float { .. }
+                | Self::Unbounded,
+            )
+            | (
+                Self::Unbounded,
+                Self::SignedInt { .. }
+                | Self::UnsignedInt { .. }
+                | Self::Modular { .. }
+                | Self::ModularSigned { .. }
+                | Self::SaturatingSigned { .. }
+                | Self::SaturatingUnsigned { .. }
+                | Self::Float { .. }
+                | Self::Decimal,
+            ) => false,
         }
     }
 }
@@ -376,7 +549,23 @@ fn float_width_rank(width: NumericWidth) -> Option<u8> {
         NumericWidth::F16 => Some(0),
         NumericWidth::F32 => Some(1),
         NumericWidth::F64 => Some(2),
-        _ => None,
+        // Bare `bf16` has no exactness proof here; every non-canonical float,
+        // integer, decimal, and unbounded width is not a ranked float either.
+        NumericWidth::BF16
+        | NumericWidth::I8
+        | NumericWidth::I16
+        | NumericWidth::I32
+        | NumericWidth::I64
+        | NumericWidth::SignedBits(_)
+        | NumericWidth::U8
+        | NumericWidth::U16
+        | NumericWidth::U32
+        | NumericWidth::U64
+        | NumericWidth::UnsignedBits(_)
+        | NumericWidth::D64
+        | NumericWidth::Inf
+        | NumericWidth::FloatBits(_)
+        | NumericWidth::DecimalBits(_) => None,
     }
 }
 
@@ -509,7 +698,57 @@ fn numeric_fact(ty: &Type) -> Option<NumericFact> {
             family: NumericFactFamily::Float { rank: None },
             width: None,
         }),
-        _ => None,
+        // No scalar fact: structured, nominal, and symbolic non-numeric
+        // carriers are judged by their own conversion rows.
+        Type::Primitive(_)
+        | Type::TensorEdgePolicy(_)
+        | Type::Array(_)
+        | Type::BoundedArray { .. }
+        | Type::RangedArray { .. }
+        | Type::Queue(_)
+        | Type::BoundedQueue { .. }
+        | Type::Stack(_)
+        | Type::BoundedStack { .. }
+        | Type::BoundedString { .. }
+        | Type::BoundedAscii { .. }
+        | Type::BoundedBytes { .. }
+        | Type::Map(_, _)
+        | Type::Ledger(_, _)
+        | Type::Record(_)
+        | Type::Set(_)
+        | Type::Promise(_)
+        | Type::PromiseFailable(_, _)
+        | Type::Cursor(_)
+        | Type::AsyncCursor(_, _)
+        | Type::Tensor(_, _)
+        | Type::Vector(_, _)
+        | Type::Matrix(_, _)
+        | Type::Sparse(_, _)
+        | Type::Atomic(_)
+        | Type::Range(_, _)
+        | Type::Bits(_)
+        | Type::Pages { .. }
+        | Type::WitnessRangedInt { .. }
+        | Type::SizedInstant(_)
+        | Type::Option(_)
+        | Type::Ref(_, _)
+        | Type::Struct(_)
+        | Type::Enum(_)
+        | Type::Interface(_)
+        | Type::Alias(_, _)
+        | Type::Func(_)
+        | Type::Param(_)
+        | Type::Applied(_, _)
+        | Type::Infer(_)
+        | Type::InferUnion(_)
+        | Type::MarkerHole { .. }
+        | Type::Union(_)
+        | Type::Intersection(_)
+        | Type::Tuple(_)
+        | Type::Error
+        | Type::Complex(_)
+        | Type::SymbolicBits { .. }
+        | Type::SymbolicDecimal { .. } => None,
     }
 }
 
@@ -559,7 +798,24 @@ fn float_width_holds(width: NumericWidth, value: f64) -> bool {
             let overflow_midpoint = 2.0_f64.powi(128) - 2.0_f64.powi(103);
             value.is_finite() && value.abs() < overflow_midpoint
         }
-        _ => false,
+        // Only f64 and f32 hold literals through this rule; every other
+        // width is enumerated so a new width cannot silently pass.
+        NumericWidth::I8
+        | NumericWidth::I16
+        | NumericWidth::I32
+        | NumericWidth::I64
+        | NumericWidth::SignedBits(_)
+        | NumericWidth::U8
+        | NumericWidth::U16
+        | NumericWidth::U32
+        | NumericWidth::U64
+        | NumericWidth::UnsignedBits(_)
+        | NumericWidth::F16
+        | NumericWidth::BF16
+        | NumericWidth::D64
+        | NumericWidth::Inf
+        | NumericWidth::FloatBits(_)
+        | NumericWidth::DecimalBits(_) => false,
     }
 }
 
@@ -2154,7 +2410,63 @@ impl TypeChecker<'_> {
                 );
                 Some(self.error_type)
             }
-            _ => None,
+            // Other target families are left to their own conversion rows.
+            Type::Primitive(_)
+            | Type::TensorEdgePolicy(_)
+            | Type::BoundedArray { .. }
+            | Type::RangedArray { .. }
+            | Type::Queue(_)
+            | Type::BoundedQueue { .. }
+            | Type::Stack(_)
+            | Type::BoundedStack { .. }
+            | Type::BoundedString { .. }
+            | Type::BoundedAscii { .. }
+            | Type::BoundedBytes { .. }
+            | Type::Map(_, _)
+            | Type::Ledger(_, _)
+            | Type::Record(_)
+            | Type::Set(_)
+            | Type::Promise(_)
+            | Type::PromiseFailable(_, _)
+            | Type::Cursor(_)
+            | Type::AsyncCursor(_, _)
+            | Type::Vector(_, _)
+            | Type::Matrix(_, _)
+            | Type::Sparse(_, _)
+            | Type::Atomic(_)
+            | Type::Range(_, _)
+            | Type::SizedNumeric(_, _)
+            | Type::Bits(_)
+            | Type::Pages { .. }
+            | Type::ModularWord(_)
+            | Type::SaturatingWord(_)
+            | Type::RangedInt { .. }
+            | Type::WitnessRangedInt { .. }
+            | Type::PolicyFloat(_, _)
+            | Type::RangedFloat { .. }
+            | Type::SizedInstant(_)
+            | Type::Option(_)
+            | Type::Ref(_, _)
+            | Type::Struct(_)
+            | Type::Enum(_)
+            | Type::Interface(_)
+            | Type::Alias(_, _)
+            | Type::Func(_)
+            | Type::Param(_)
+            | Type::Applied(_, _)
+            | Type::Infer(_)
+            | Type::InferUnion(_)
+            | Type::MarkerHole { .. }
+            | Type::Union(_)
+            | Type::Intersection(_)
+            | Type::Tuple(_)
+            | Type::Error
+            | Type::SymbolicFloat { .. }
+            | Type::Complex(_)
+            | Type::SymbolicSigned { .. }
+            | Type::SymbolicUnsigned { .. }
+            | Type::SymbolicBits { .. }
+            | Type::SymbolicDecimal { .. } => None,
         }
     }
 
@@ -2214,7 +2526,61 @@ impl TypeChecker<'_> {
                 _ if self.value_extraction_contains_non_text_map_key(target_resolved) => {
                     Some(radix_diagnostics::DiagnosticId::ConversionMapKeyNotString)
                 }
-                _ => None,
+                // Every remaining target family is not a value-extraction boundary.
+                Type::Primitive(_)
+                | Type::TensorEdgePolicy(_)
+                | Type::Array(_)
+                | Type::BoundedArray { .. }
+                | Type::RangedArray { .. }
+                | Type::Queue(_)
+                | Type::BoundedQueue { .. }
+                | Type::Stack(_)
+                | Type::BoundedStack { .. }
+                | Type::BoundedString { .. }
+                | Type::BoundedAscii { .. }
+                | Type::BoundedBytes { .. }
+                | Type::Map(_, _)
+                | Type::Ledger(_, _)
+                | Type::Record(_)
+                | Type::Set(_)
+                | Type::Tensor(_, _)
+                | Type::Vector(_, _)
+                | Type::Matrix(_, _)
+                | Type::Sparse(_, _)
+                | Type::Atomic(_)
+                | Type::Range(_, _)
+                | Type::SizedNumeric(_, _)
+                | Type::Bits(_)
+                | Type::Pages { .. }
+                | Type::ModularWord(_)
+                | Type::SaturatingWord(_)
+                | Type::RangedInt { .. }
+                | Type::WitnessRangedInt { .. }
+                | Type::PolicyFloat(_, _)
+                | Type::RangedFloat { .. }
+                | Type::SizedInstant(_)
+                | Type::Option(_)
+                | Type::Ref(_, _)
+                | Type::Struct(_)
+                | Type::Enum(_)
+                | Type::Interface(_)
+                | Type::Alias(_, _)
+                | Type::Func(_)
+                | Type::Param(_)
+                | Type::Applied(_, _)
+                | Type::Infer(_)
+                | Type::InferUnion(_)
+                | Type::MarkerHole { .. }
+                | Type::Union(_)
+                | Type::Intersection(_)
+                | Type::Tuple(_)
+                | Type::Error
+                | Type::SymbolicFloat { .. }
+                | Type::Complex(_)
+                | Type::SymbolicSigned { .. }
+                | Type::SymbolicUnsigned { .. }
+                | Type::SymbolicBits { .. }
+                | Type::SymbolicDecimal { .. } => None,
             }
         } else if target_is_value {
             match self.types.get(source_resolved) {
@@ -2227,7 +2593,61 @@ impl TypeChecker<'_> {
                 _ if self.value_extraction_contains_non_text_map_key(source_resolved) => {
                     Some(radix_diagnostics::DiagnosticId::ConversionMapKeyNotString)
                 }
-                _ => None,
+                // Every remaining source family is not a promise or cursor boundary.
+                Type::Primitive(_)
+                | Type::TensorEdgePolicy(_)
+                | Type::Array(_)
+                | Type::BoundedArray { .. }
+                | Type::RangedArray { .. }
+                | Type::Queue(_)
+                | Type::BoundedQueue { .. }
+                | Type::Stack(_)
+                | Type::BoundedStack { .. }
+                | Type::BoundedString { .. }
+                | Type::BoundedAscii { .. }
+                | Type::BoundedBytes { .. }
+                | Type::Map(_, _)
+                | Type::Ledger(_, _)
+                | Type::Record(_)
+                | Type::Set(_)
+                | Type::Tensor(_, _)
+                | Type::Vector(_, _)
+                | Type::Matrix(_, _)
+                | Type::Sparse(_, _)
+                | Type::Atomic(_)
+                | Type::Range(_, _)
+                | Type::SizedNumeric(_, _)
+                | Type::Bits(_)
+                | Type::Pages { .. }
+                | Type::ModularWord(_)
+                | Type::SaturatingWord(_)
+                | Type::RangedInt { .. }
+                | Type::WitnessRangedInt { .. }
+                | Type::PolicyFloat(_, _)
+                | Type::RangedFloat { .. }
+                | Type::SizedInstant(_)
+                | Type::Option(_)
+                | Type::Ref(_, _)
+                | Type::Struct(_)
+                | Type::Enum(_)
+                | Type::Interface(_)
+                | Type::Alias(_, _)
+                | Type::Func(_)
+                | Type::Param(_)
+                | Type::Applied(_, _)
+                | Type::Infer(_)
+                | Type::InferUnion(_)
+                | Type::MarkerHole { .. }
+                | Type::Union(_)
+                | Type::Intersection(_)
+                | Type::Tuple(_)
+                | Type::Error
+                | Type::SymbolicFloat { .. }
+                | Type::Complex(_)
+                | Type::SymbolicSigned { .. }
+                | Type::SymbolicUnsigned { .. }
+                | Type::SymbolicBits { .. }
+                | Type::SymbolicDecimal { .. } => None,
             }
         } else {
             None
@@ -2338,7 +2758,50 @@ impl TypeChecker<'_> {
                         }
                     })
             }
-            _ => false,
+            // Structured and symbolic carriers carry no text map key here.
+            Type::Primitive(_)
+            | Type::TensorEdgePolicy(_)
+            | Type::BoundedArray { .. }
+            | Type::RangedArray { .. }
+            | Type::Queue(_)
+            | Type::BoundedQueue { .. }
+            | Type::Stack(_)
+            | Type::BoundedStack { .. }
+            | Type::BoundedString { .. }
+            | Type::BoundedAscii { .. }
+            | Type::BoundedBytes { .. }
+            | Type::Ledger(_, _)
+            | Type::Record(_)
+            | Type::Promise(_)
+            | Type::PromiseFailable(_, _)
+            | Type::Cursor(_)
+            | Type::AsyncCursor(_, _)
+            | Type::SizedNumeric(_, _)
+            | Type::Bits(_)
+            | Type::Pages { .. }
+            | Type::ModularWord(_)
+            | Type::SaturatingWord(_)
+            | Type::RangedInt { .. }
+            | Type::WitnessRangedInt { .. }
+            | Type::PolicyFloat(_, _)
+            | Type::RangedFloat { .. }
+            | Type::SizedInstant(_)
+            | Type::Enum(_)
+            | Type::Interface(_)
+            | Type::Func(_)
+            | Type::Param(_)
+            | Type::Infer(_)
+            | Type::InferUnion(_)
+            | Type::MarkerHole { .. }
+            | Type::Intersection(_)
+            | Type::Tuple(_)
+            | Type::Error
+            | Type::SymbolicFloat { .. }
+            | Type::Complex(_)
+            | Type::SymbolicSigned { .. }
+            | Type::SymbolicUnsigned { .. }
+            | Type::SymbolicBits { .. }
+            | Type::SymbolicDecimal { .. } => false,
         }
     }
 
@@ -2408,7 +2871,52 @@ impl TypeChecker<'_> {
                     radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Policy(_) => false,
                 })
             }
-            _ => false,
+            // Unmatched forms, including tuples and anonymous records, are
+            // not traversed (see the fn doc); every variant is named so a new
+            // one cannot silently inherit the false verdict.
+            Type::Primitive(_)
+            | Type::TensorEdgePolicy(_)
+            | Type::BoundedArray { .. }
+            | Type::RangedArray { .. }
+            | Type::Queue(_)
+            | Type::BoundedQueue { .. }
+            | Type::Stack(_)
+            | Type::BoundedStack { .. }
+            | Type::BoundedString { .. }
+            | Type::BoundedAscii { .. }
+            | Type::BoundedBytes { .. }
+            | Type::Ledger(_, _)
+            | Type::Record(_)
+            | Type::Promise(_)
+            | Type::PromiseFailable(_, _)
+            | Type::Cursor(_)
+            | Type::AsyncCursor(_, _)
+            | Type::SizedNumeric(_, _)
+            | Type::Bits(_)
+            | Type::Pages { .. }
+            | Type::ModularWord(_)
+            | Type::SaturatingWord(_)
+            | Type::RangedInt { .. }
+            | Type::WitnessRangedInt { .. }
+            | Type::PolicyFloat(_, _)
+            | Type::RangedFloat { .. }
+            | Type::SizedInstant(_)
+            | Type::Enum(_)
+            | Type::Interface(_)
+            | Type::Func(_)
+            | Type::Param(_)
+            | Type::Infer(_)
+            | Type::InferUnion(_)
+            | Type::MarkerHole { .. }
+            | Type::Intersection(_)
+            | Type::Tuple(_)
+            | Type::Error
+            | Type::SymbolicFloat { .. }
+            | Type::Complex(_)
+            | Type::SymbolicSigned { .. }
+            | Type::SymbolicUnsigned { .. }
+            | Type::SymbolicBits { .. }
+            | Type::SymbolicDecimal { .. } => false,
         }
     }
 
@@ -2427,30 +2935,66 @@ impl TypeChecker<'_> {
     ) -> Option<TypeId> {
         let target_family = self.bytes_conversion_family(target_resolved);
         let source_family = self.source_bytes_family_for_scalar_read(source_ty, &target_family);
-        let issue = match (source_family, target_family) {
-            (
-                PrimitiveConversionFamily::Number
-                | PrimitiveConversionFamily::Float
-                | PrimitiveConversionFamily::Bivalens,
-                PrimitiveConversionFamily::Bytes,
-            ) => {
+        // Keyed on the target family, with every source family enumerated:
+        // a newly added family cannot silently inherit the fallthrough.
+        let issue = match target_family {
+            PrimitiveConversionFamily::Bytes => {
                 // `inf ↦ octeti via be|le` is the one integer row with a
                 // total byte form (minimal two's complement).
-                (!(self.is_inf_type(source_ty)
-                    && (self.conversion_has_endian_hint(params)
-                        || self.conversion_has_symbolic_policy(params))))
-                .then_some(radix_diagnostics::DiagnosticId::NumericToBytesUnspecified)
+                match source_family {
+                    PrimitiveConversionFamily::Number
+                    | PrimitiveConversionFamily::Float
+                    | PrimitiveConversionFamily::Bivalens => (!(self.is_inf_type(source_ty)
+                        && (self.conversion_has_endian_hint(params)
+                            || self.conversion_has_symbolic_policy(params))))
+                    .then_some(radix_diagnostics::DiagnosticId::NumericToBytesUnspecified),
+                    PrimitiveConversionFamily::Bytes
+                    | PrimitiveConversionFamily::Text
+                    | PrimitiveConversionFamily::Ascii
+                    | PrimitiveConversionFamily::Regex
+                    | PrimitiveConversionFamily::Other => None,
+                }
             }
-            (PrimitiveConversionFamily::Bytes, PrimitiveConversionFamily::Number) => {
-                self.bytes_to_number_issue(source, source_ty, target_resolved, params)
-            }
-            (PrimitiveConversionFamily::Bytes, PrimitiveConversionFamily::Float) => {
-                self.bytes_to_float_issue(source, source_ty, target_resolved, params)
-            }
-            (PrimitiveConversionFamily::Bytes, PrimitiveConversionFamily::Bivalens) => {
-                Some(radix_diagnostics::DiagnosticId::BytesToBoolUnsupported)
-            }
-            _ => None,
+            PrimitiveConversionFamily::Number => match source_family {
+                PrimitiveConversionFamily::Bytes => {
+                    self.bytes_to_number_issue(source, source_ty, target_resolved, params)
+                }
+                PrimitiveConversionFamily::Number
+                | PrimitiveConversionFamily::Float
+                | PrimitiveConversionFamily::Bivalens
+                | PrimitiveConversionFamily::Text
+                | PrimitiveConversionFamily::Ascii
+                | PrimitiveConversionFamily::Regex
+                | PrimitiveConversionFamily::Other => None,
+            },
+            PrimitiveConversionFamily::Float => match source_family {
+                PrimitiveConversionFamily::Bytes => {
+                    self.bytes_to_float_issue(source, source_ty, target_resolved, params)
+                }
+                PrimitiveConversionFamily::Number
+                | PrimitiveConversionFamily::Float
+                | PrimitiveConversionFamily::Bivalens
+                | PrimitiveConversionFamily::Text
+                | PrimitiveConversionFamily::Ascii
+                | PrimitiveConversionFamily::Regex
+                | PrimitiveConversionFamily::Other => None,
+            },
+            PrimitiveConversionFamily::Bivalens => match source_family {
+                PrimitiveConversionFamily::Bytes => {
+                    Some(radix_diagnostics::DiagnosticId::BytesToBoolUnsupported)
+                }
+                PrimitiveConversionFamily::Number
+                | PrimitiveConversionFamily::Float
+                | PrimitiveConversionFamily::Bivalens
+                | PrimitiveConversionFamily::Text
+                | PrimitiveConversionFamily::Ascii
+                | PrimitiveConversionFamily::Regex
+                | PrimitiveConversionFamily::Other => None,
+            },
+            PrimitiveConversionFamily::Text
+            | PrimitiveConversionFamily::Ascii
+            | PrimitiveConversionFamily::Regex
+            | PrimitiveConversionFamily::Other => None,
         };
 
         if let Some(issue) = issue {
@@ -2516,7 +3060,64 @@ impl TypeChecker<'_> {
                 IndexExpr::Literal(capacity) => usize::try_from(*capacity).ok(),
                 _ => None,
             },
-            _ => None,
+            // No other carrier is a bounded byte list.
+            Type::Primitive(_)
+            | Type::TensorEdgePolicy(_)
+            | Type::Array(_)
+            | Type::BoundedArray { .. }
+            | Type::RangedArray { .. }
+            | Type::Queue(_)
+            | Type::BoundedQueue { .. }
+            | Type::Stack(_)
+            | Type::BoundedStack { .. }
+            | Type::BoundedString { .. }
+            | Type::BoundedAscii { .. }
+            | Type::Map(_, _)
+            | Type::Ledger(_, _)
+            | Type::Record(_)
+            | Type::Set(_)
+            | Type::Promise(_)
+            | Type::PromiseFailable(_, _)
+            | Type::Cursor(_)
+            | Type::AsyncCursor(_, _)
+            | Type::Tensor(_, _)
+            | Type::Vector(_, _)
+            | Type::Matrix(_, _)
+            | Type::Sparse(_, _)
+            | Type::Atomic(_)
+            | Type::Range(_, _)
+            | Type::SizedNumeric(_, _)
+            | Type::Bits(_)
+            | Type::Pages { .. }
+            | Type::ModularWord(_)
+            | Type::SaturatingWord(_)
+            | Type::RangedInt { .. }
+            | Type::WitnessRangedInt { .. }
+            | Type::PolicyFloat(_, _)
+            | Type::RangedFloat { .. }
+            | Type::SizedInstant(_)
+            | Type::Option(_)
+            | Type::Ref(_, _)
+            | Type::Struct(_)
+            | Type::Enum(_)
+            | Type::Interface(_)
+            | Type::Alias(_, _)
+            | Type::Func(_)
+            | Type::Param(_)
+            | Type::Applied(_, _)
+            | Type::Infer(_)
+            | Type::InferUnion(_)
+            | Type::MarkerHole { .. }
+            | Type::Union(_)
+            | Type::Intersection(_)
+            | Type::Tuple(_)
+            | Type::Error
+            | Type::SymbolicFloat { .. }
+            | Type::Complex(_)
+            | Type::SymbolicSigned { .. }
+            | Type::SymbolicUnsigned { .. }
+            | Type::SymbolicBits { .. }
+            | Type::SymbolicDecimal { .. } => None,
         }
     }
 
@@ -2753,7 +3354,64 @@ impl TypeChecker<'_> {
                 );
                 Some(self.error_type)
             }
-            _ => None,
+            // Other targets do not carry an ASCII pack row.
+            Type::Primitive(_)
+            | Type::TensorEdgePolicy(_)
+            | Type::Array(_)
+            | Type::BoundedArray { .. }
+            | Type::RangedArray { .. }
+            | Type::Queue(_)
+            | Type::BoundedQueue { .. }
+            | Type::Stack(_)
+            | Type::BoundedStack { .. }
+            | Type::BoundedString { .. }
+            | Type::BoundedBytes { .. }
+            | Type::Map(_, _)
+            | Type::Ledger(_, _)
+            | Type::Record(_)
+            | Type::Set(_)
+            | Type::Promise(_)
+            | Type::PromiseFailable(_, _)
+            | Type::Cursor(_)
+            | Type::AsyncCursor(_, _)
+            | Type::Tensor(_, _)
+            | Type::Vector(_, _)
+            | Type::Matrix(_, _)
+            | Type::Sparse(_, _)
+            | Type::Atomic(_)
+            | Type::Range(_, _)
+            | Type::SizedNumeric(_, _)
+            | Type::Bits(_)
+            | Type::Pages { .. }
+            | Type::ModularWord(_)
+            | Type::SaturatingWord(_)
+            | Type::RangedInt { .. }
+            | Type::WitnessRangedInt { .. }
+            | Type::PolicyFloat(_, _)
+            | Type::RangedFloat { .. }
+            | Type::SizedInstant(_)
+            | Type::Option(_)
+            | Type::Ref(_, _)
+            | Type::Struct(_)
+            | Type::Enum(_)
+            | Type::Interface(_)
+            | Type::Alias(_, _)
+            | Type::Func(_)
+            | Type::Param(_)
+            | Type::Applied(_, _)
+            | Type::Infer(_)
+            | Type::InferUnion(_)
+            | Type::MarkerHole { .. }
+            | Type::Union(_)
+            | Type::Intersection(_)
+            | Type::Tuple(_)
+            | Type::Error
+            | Type::SymbolicFloat { .. }
+            | Type::Complex(_)
+            | Type::SymbolicSigned { .. }
+            | Type::SymbolicUnsigned { .. }
+            | Type::SymbolicBits { .. }
+            | Type::SymbolicDecimal { .. } => None,
         }
     }
 
@@ -2859,13 +3517,85 @@ impl TypeChecker<'_> {
         let (sym, ascii) = match literal {
             HirLiteral::Ascii(sym) => (*sym, true),
             HirLiteral::String(sym) => (*sym, false),
-            _ => return None,
+            // Only string-like literals carry a bounded-carrier capacity; the
+            // remaining literal kinds are enumerated so a new kind cannot
+            // silently fall through.
+            HirLiteral::Int(_)
+            | HirLiteral::BigInt(_)
+            | HirLiteral::Infinity
+            | HirLiteral::NaN
+            | HirLiteral::Float(_)
+            | HirLiteral::FloatText { .. }
+            | HirLiteral::Bytes(_)
+            | HirLiteral::JsonValue(_)
+            | HirLiteral::Regex(_, _)
+            | HirLiteral::Bool(_)
+            | HirLiteral::Nil => return None,
         };
         let target = self.types.get(self.resolve_inferred_type(target_resolved));
         let capacity = match target {
             Type::BoundedAscii { capacity } if ascii => *capacity,
             Type::BoundedString { capacity } if !ascii => *capacity,
-            _ => return None,
+            // A guarded arm above falls through when the literal kind differs;
+            // every variant is named so a new one is decided here.
+            Type::Primitive(_)
+            | Type::TensorEdgePolicy(_)
+            | Type::Array(_)
+            | Type::BoundedArray { .. }
+            | Type::RangedArray { .. }
+            | Type::Queue(_)
+            | Type::BoundedQueue { .. }
+            | Type::Stack(_)
+            | Type::BoundedStack { .. }
+            | Type::BoundedString { .. }
+            | Type::BoundedAscii { .. }
+            | Type::BoundedBytes { .. }
+            | Type::Map(_, _)
+            | Type::Ledger(_, _)
+            | Type::Record(_)
+            | Type::Set(_)
+            | Type::Promise(_)
+            | Type::PromiseFailable(_, _)
+            | Type::Cursor(_)
+            | Type::AsyncCursor(_, _)
+            | Type::Tensor(_, _)
+            | Type::Vector(_, _)
+            | Type::Matrix(_, _)
+            | Type::Sparse(_, _)
+            | Type::Atomic(_)
+            | Type::Range(_, _)
+            | Type::SizedNumeric(_, _)
+            | Type::Bits(_)
+            | Type::Pages { .. }
+            | Type::ModularWord(_)
+            | Type::SaturatingWord(_)
+            | Type::RangedInt { .. }
+            | Type::WitnessRangedInt { .. }
+            | Type::PolicyFloat(_, _)
+            | Type::RangedFloat { .. }
+            | Type::SizedInstant(_)
+            | Type::Option(_)
+            | Type::Ref(_, _)
+            | Type::Struct(_)
+            | Type::Enum(_)
+            | Type::Interface(_)
+            | Type::Alias(_, _)
+            | Type::Func(_)
+            | Type::Param(_)
+            | Type::Applied(_, _)
+            | Type::Infer(_)
+            | Type::InferUnion(_)
+            | Type::MarkerHole { .. }
+            | Type::Union(_)
+            | Type::Intersection(_)
+            | Type::Tuple(_)
+            | Type::Error
+            | Type::SymbolicFloat { .. }
+            | Type::Complex(_)
+            | Type::SymbolicSigned { .. }
+            | Type::SymbolicUnsigned { .. }
+            | Type::SymbolicBits { .. }
+            | Type::SymbolicDecimal { .. } => return None,
         };
         let resolved_capacity = self.resolve_index(capacity);
         let IndexExpr::Literal(capacity) = self.types.get_index(resolved_capacity) else {
@@ -3007,7 +3737,62 @@ impl TypeChecker<'_> {
                 Type::Bits(radix_types::BitsWidth::B8)
             ),
             Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. } => true,
-            _ => false,
+            // No other carrier is a byte-list payload.
+            Type::Primitive(_)
+            | Type::TensorEdgePolicy(_)
+            | Type::RangedArray { .. }
+            | Type::Queue(_)
+            | Type::BoundedQueue { .. }
+            | Type::Stack(_)
+            | Type::BoundedStack { .. }
+            | Type::BoundedString { .. }
+            | Type::BoundedAscii { .. }
+            | Type::Map(_, _)
+            | Type::Ledger(_, _)
+            | Type::Record(_)
+            | Type::Set(_)
+            | Type::Promise(_)
+            | Type::PromiseFailable(_, _)
+            | Type::Cursor(_)
+            | Type::AsyncCursor(_, _)
+            | Type::Tensor(_, _)
+            | Type::Vector(_, _)
+            | Type::Matrix(_, _)
+            | Type::Sparse(_, _)
+            | Type::Atomic(_)
+            | Type::Range(_, _)
+            | Type::SizedNumeric(_, _)
+            | Type::Bits(_)
+            | Type::Pages { .. }
+            | Type::ModularWord(_)
+            | Type::SaturatingWord(_)
+            | Type::RangedInt { .. }
+            | Type::WitnessRangedInt { .. }
+            | Type::PolicyFloat(_, _)
+            | Type::RangedFloat { .. }
+            | Type::SizedInstant(_)
+            | Type::Option(_)
+            | Type::Ref(_, _)
+            | Type::Struct(_)
+            | Type::Enum(_)
+            | Type::Interface(_)
+            | Type::Alias(_, _)
+            | Type::Func(_)
+            | Type::Param(_)
+            | Type::Applied(_, _)
+            | Type::Infer(_)
+            | Type::InferUnion(_)
+            | Type::MarkerHole { .. }
+            | Type::Union(_)
+            | Type::Intersection(_)
+            | Type::Tuple(_)
+            | Type::Error
+            | Type::SymbolicFloat { .. }
+            | Type::Complex(_)
+            | Type::SymbolicSigned { .. }
+            | Type::SymbolicUnsigned { .. }
+            | Type::SymbolicBits { .. }
+            | Type::SymbolicDecimal { .. } => false,
         }
     }
 
@@ -3055,7 +3840,61 @@ impl TypeChecker<'_> {
                 PrimitiveConversionFamily::Bytes
             }
             Type::Primitive(Primitive::Regex) => PrimitiveConversionFamily::Regex,
-            _ => PrimitiveConversionFamily::Other,
+            // Everything else — guarded-off scalars, structured carriers,
+            // nominals, parameters, and symbolic non-numeric forms — has no
+            // scalar family here; every variant is named so a new one must be
+            // classified deliberately.
+            Type::Primitive(_)
+            | Type::TensorEdgePolicy(_)
+            | Type::Array(_)
+            | Type::BoundedArray { .. }
+            | Type::RangedArray { .. }
+            | Type::Queue(_)
+            | Type::BoundedQueue { .. }
+            | Type::Stack(_)
+            | Type::BoundedStack { .. }
+            | Type::BoundedString { .. }
+            | Type::BoundedAscii { .. }
+            | Type::BoundedBytes { .. }
+            | Type::Map(_, _)
+            | Type::Ledger(_, _)
+            | Type::Record(_)
+            | Type::Set(_)
+            | Type::Promise(_)
+            | Type::PromiseFailable(_, _)
+            | Type::Cursor(_)
+            | Type::AsyncCursor(_, _)
+            | Type::Tensor(_, _)
+            | Type::Vector(_, _)
+            | Type::Matrix(_, _)
+            | Type::Sparse(_, _)
+            | Type::Atomic(_)
+            | Type::Range(_, _)
+            | Type::SizedNumeric(_, _)
+            | Type::Bits(_)
+            | Type::Pages { .. }
+            | Type::ModularWord(_)
+            | Type::SaturatingWord(_)
+            | Type::WitnessRangedInt { .. }
+            | Type::SizedInstant(_)
+            | Type::Option(_)
+            | Type::Ref(_, _)
+            | Type::Struct(_)
+            | Type::Enum(_)
+            | Type::Interface(_)
+            | Type::Alias(_, _)
+            | Type::Func(_)
+            | Type::Param(_)
+            | Type::Applied(_, _)
+            | Type::Infer(_)
+            | Type::InferUnion(_)
+            | Type::MarkerHole { .. }
+            | Type::Union(_)
+            | Type::Intersection(_)
+            | Type::Tuple(_)
+            | Type::Error
+            | Type::Complex(_)
+            | Type::SymbolicBits { .. } => PrimitiveConversionFamily::Other,
         }
     }
 
@@ -3067,7 +3906,63 @@ impl TypeChecker<'_> {
                 self.types.get(self.resolve_inferred_type(*element)),
                 Type::SizedNumeric(Primitive::Int, NumericWidth::U8)
             ),
-            _ => false,
+            // No other carrier is a byte list.
+            Type::Primitive(_)
+            | Type::TensorEdgePolicy(_)
+            | Type::RangedArray { .. }
+            | Type::Queue(_)
+            | Type::BoundedQueue { .. }
+            | Type::Stack(_)
+            | Type::BoundedStack { .. }
+            | Type::BoundedString { .. }
+            | Type::BoundedAscii { .. }
+            | Type::BoundedBytes { .. }
+            | Type::Map(_, _)
+            | Type::Ledger(_, _)
+            | Type::Record(_)
+            | Type::Set(_)
+            | Type::Promise(_)
+            | Type::PromiseFailable(_, _)
+            | Type::Cursor(_)
+            | Type::AsyncCursor(_, _)
+            | Type::Tensor(_, _)
+            | Type::Vector(_, _)
+            | Type::Matrix(_, _)
+            | Type::Sparse(_, _)
+            | Type::Atomic(_)
+            | Type::Range(_, _)
+            | Type::SizedNumeric(_, _)
+            | Type::Bits(_)
+            | Type::Pages { .. }
+            | Type::ModularWord(_)
+            | Type::SaturatingWord(_)
+            | Type::RangedInt { .. }
+            | Type::WitnessRangedInt { .. }
+            | Type::PolicyFloat(_, _)
+            | Type::RangedFloat { .. }
+            | Type::SizedInstant(_)
+            | Type::Option(_)
+            | Type::Ref(_, _)
+            | Type::Struct(_)
+            | Type::Enum(_)
+            | Type::Interface(_)
+            | Type::Alias(_, _)
+            | Type::Func(_)
+            | Type::Param(_)
+            | Type::Applied(_, _)
+            | Type::Infer(_)
+            | Type::InferUnion(_)
+            | Type::MarkerHole { .. }
+            | Type::Union(_)
+            | Type::Intersection(_)
+            | Type::Tuple(_)
+            | Type::Error
+            | Type::SymbolicFloat { .. }
+            | Type::Complex(_)
+            | Type::SymbolicSigned { .. }
+            | Type::SymbolicUnsigned { .. }
+            | Type::SymbolicBits { .. }
+            | Type::SymbolicDecimal { .. } => false,
         }
     }
 
@@ -3168,7 +4063,64 @@ impl TypeChecker<'_> {
                 Type::Primitive(Primitive::Value | Primitive::Unknown)
                 | Type::Param(_)
                 | Type::Infer(_) => return true,
-                _ => {}
+                // Every other variant is named so a new one cannot silently
+                // skip the blocking decision below.
+                Type::Primitive(_)
+                | Type::TensorEdgePolicy(_)
+                | Type::Array(_)
+                | Type::BoundedArray { .. }
+                | Type::RangedArray { .. }
+                | Type::Queue(_)
+                | Type::BoundedQueue { .. }
+                | Type::Stack(_)
+                | Type::BoundedStack { .. }
+                | Type::BoundedString { .. }
+                | Type::BoundedAscii { .. }
+                | Type::BoundedBytes { .. }
+                | Type::Map(_, _)
+                | Type::Ledger(_, _)
+                | Type::Record(_)
+                | Type::Set(_)
+                | Type::Promise(_)
+                | Type::PromiseFailable(_, _)
+                | Type::Cursor(_)
+                | Type::AsyncCursor(_, _)
+                | Type::Tensor(_, _)
+                | Type::Vector(_, _)
+                | Type::Matrix(_, _)
+                | Type::Sparse(_, _)
+                | Type::Atomic(_)
+                | Type::Range(_, _)
+                | Type::SizedNumeric(_, _)
+                | Type::Bits(_)
+                | Type::Pages { .. }
+                | Type::ModularWord(_)
+                | Type::SaturatingWord(_)
+                | Type::RangedInt { .. }
+                | Type::WitnessRangedInt { .. }
+                | Type::PolicyFloat(_, _)
+                | Type::RangedFloat { .. }
+                | Type::SizedInstant(_)
+                | Type::Option(_)
+                | Type::Ref(_, _)
+                | Type::Struct(_)
+                | Type::Enum(_)
+                | Type::Interface(_)
+                | Type::Alias(_, _)
+                | Type::Func(_)
+                | Type::Applied(_, _)
+                | Type::InferUnion(_)
+                | Type::MarkerHole { .. }
+                | Type::Union(_)
+                | Type::Intersection(_)
+                | Type::Tuple(_)
+                | Type::Error
+                | Type::SymbolicFloat { .. }
+                | Type::Complex(_)
+                | Type::SymbolicSigned { .. }
+                | Type::SymbolicUnsigned { .. }
+                | Type::SymbolicBits { .. }
+                | Type::SymbolicDecimal { .. } => {}
             }
         }
 
@@ -3323,7 +4275,60 @@ impl TypeChecker<'_> {
             | Type::WitnessRangedInt { .. } => true,
             Type::SizedNumeric(Primitive::Int, width) => !width.is_decimal(),
             Type::Param(sym) => self.is_integer_param_symbol(*sym),
-            _ => false,
+            // No other operand is an integer-family cell.
+            Type::Primitive(_)
+            | Type::TensorEdgePolicy(_)
+            | Type::Array(_)
+            | Type::BoundedArray { .. }
+            | Type::RangedArray { .. }
+            | Type::Queue(_)
+            | Type::BoundedQueue { .. }
+            | Type::Stack(_)
+            | Type::BoundedStack { .. }
+            | Type::BoundedString { .. }
+            | Type::BoundedAscii { .. }
+            | Type::BoundedBytes { .. }
+            | Type::Map(_, _)
+            | Type::Ledger(_, _)
+            | Type::Record(_)
+            | Type::Set(_)
+            | Type::Promise(_)
+            | Type::PromiseFailable(_, _)
+            | Type::Cursor(_)
+            | Type::AsyncCursor(_, _)
+            | Type::Tensor(_, _)
+            | Type::Vector(_, _)
+            | Type::Matrix(_, _)
+            | Type::Sparse(_, _)
+            | Type::Atomic(_)
+            | Type::Range(_, _)
+            | Type::SizedNumeric(_, _)
+            | Type::Bits(_)
+            | Type::Pages { .. }
+            | Type::PolicyFloat(_, _)
+            | Type::RangedFloat { .. }
+            | Type::SizedInstant(_)
+            | Type::Option(_)
+            | Type::Ref(_, _)
+            | Type::Struct(_)
+            | Type::Enum(_)
+            | Type::Interface(_)
+            | Type::Alias(_, _)
+            | Type::Func(_)
+            | Type::Applied(_, _)
+            | Type::Infer(_)
+            | Type::InferUnion(_)
+            | Type::MarkerHole { .. }
+            | Type::Union(_)
+            | Type::Intersection(_)
+            | Type::Tuple(_)
+            | Type::Error
+            | Type::SymbolicFloat { .. }
+            | Type::Complex(_)
+            | Type::SymbolicSigned { .. }
+            | Type::SymbolicUnsigned { .. }
+            | Type::SymbolicBits { .. }
+            | Type::SymbolicDecimal { .. } => false,
         }
     }
 
@@ -3437,7 +4442,61 @@ impl TypeChecker<'_> {
                 self.check_complex_object_fields(component, entries, target_resolved, span);
                 Some(target_resolved)
             }
-            _ => None,
+            // Unsupported target shapes let the caller continue with ordinary
+            // source checking; every variant is named so a new one must be
+            // routed deliberately.
+            Type::Primitive(_)
+            | Type::TensorEdgePolicy(_)
+            | Type::Array(_)
+            | Type::BoundedArray { .. }
+            | Type::RangedArray { .. }
+            | Type::Queue(_)
+            | Type::BoundedQueue { .. }
+            | Type::Stack(_)
+            | Type::BoundedStack { .. }
+            | Type::BoundedString { .. }
+            | Type::BoundedAscii { .. }
+            | Type::BoundedBytes { .. }
+            | Type::Set(_)
+            | Type::Promise(_)
+            | Type::PromiseFailable(_, _)
+            | Type::Cursor(_)
+            | Type::AsyncCursor(_, _)
+            | Type::Tensor(_, _)
+            | Type::Vector(_, _)
+            | Type::Matrix(_, _)
+            | Type::Sparse(_, _)
+            | Type::Atomic(_)
+            | Type::Range(_, _)
+            | Type::SizedNumeric(_, _)
+            | Type::Bits(_)
+            | Type::Pages { .. }
+            | Type::ModularWord(_)
+            | Type::SaturatingWord(_)
+            | Type::RangedInt { .. }
+            | Type::WitnessRangedInt { .. }
+            | Type::PolicyFloat(_, _)
+            | Type::RangedFloat { .. }
+            | Type::SizedInstant(_)
+            | Type::Option(_)
+            | Type::Ref(_, _)
+            | Type::Enum(_)
+            | Type::Interface(_)
+            | Type::Alias(_, _)
+            | Type::Func(_)
+            | Type::Param(_)
+            | Type::Infer(_)
+            | Type::InferUnion(_)
+            | Type::MarkerHole { .. }
+            | Type::Union(_)
+            | Type::Intersection(_)
+            | Type::Tuple(_)
+            | Type::Error
+            | Type::SymbolicFloat { .. }
+            | Type::SymbolicSigned { .. }
+            | Type::SymbolicUnsigned { .. }
+            | Type::SymbolicBits { .. }
+            | Type::SymbolicDecimal { .. } => None,
         }
     }
 
