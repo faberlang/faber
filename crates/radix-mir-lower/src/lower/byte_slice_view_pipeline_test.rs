@@ -461,3 +461,67 @@ fn optional_range_extremum_store_emits_clif() {
         });
     }
 }
+
+#[test]
+fn optional_f32_range_payload_pipeline() {
+    let case = include_str!("../../../../corpus/reference/concept/range-head-sugar-en/optional-f32-payload.fab");
+    let source = case_body(case);
+    let literal_start = source.find("return 16777217.0").unwrap() + "return ".len();
+    with_lowered_case(source, "en", true, |program, types| {
+        assert!(program.functions.iter().flat_map(|f| &f.blocks).flat_map(|b| &b.statements).any(|stmt| {
+            matches!(&stmt.kind, MirStatementKind::Assign { value, .. }
+                if value.span.start as usize == literal_start
+                    && matches!(value.kind, MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(_))))
+                    && matches!(types.get(value.ty.semantic_id()), Type::SizedNumeric(Primitive::Float, radix_types::NumericWidth::F32)))
+        }), "optional return literal must first be materialized as f32");
+    });
+}
+
+#[test]
+fn optional_copy_argument_snapshot_precedes_later_effect() {
+    let case =
+        include_str!("../../../../corpus/reference/concept/range-head-sugar-en/optional-copy-argument-snapshot.fab");
+    let source = case_body(case);
+    let copy_at = source.find("copy original").unwrap();
+    let bump_at = source.find("bump(mut original)").unwrap();
+    with_lowered_case(source, "en", true, |program, _| {
+        let ordered = program.functions.iter().flat_map(|f| &f.blocks).any(|block| {
+            let snapshot = block.statements.iter().position(|stmt| {
+                matches!(&stmt.kind, MirStatementKind::RuntimeCall { call, .. } if call.intrinsic == MirIntrinsic::Duplicate)
+                    && stmt.span.start as usize == copy_at
+            });
+            let bump = block.statements.iter().position(|stmt| {
+                matches!(&stmt.kind, MirStatementKind::Call { .. }) && stmt.span.start as usize == bump_at
+            });
+            matches!((snapshot, bump), (Some(a), Some(b)) if a < b)
+        });
+        assert!(ordered, "copy must be evaluated before the later mutating call");
+        let view_at = source.find("view(original, bump").unwrap();
+        assert!(
+            program
+                .functions
+                .iter()
+                .flat_map(|f| &f.blocks)
+                .flat_map(|b| &b.statements)
+                .any(|stmt| {
+                    stmt.span.start as usize == view_at
+                        && matches!(&stmt.kind, MirStatementKind::Call { args, .. }
+                    if matches!(args.first(), Some(MirOperand::Place(_))))
+                }),
+            "an unmarked argument must retain its ordinary alias"
+        );
+        let guarded_copy = source.find("missing?.read(copy original)").unwrap() + "missing?.read(".len();
+        assert!(program.functions.iter().any(|f| {
+            f.blocks.iter().any(|block| {
+                let contains_copy = block.statements.iter().any(|stmt| {
+                    stmt.span.start as usize == guarded_copy
+                        && matches!(&stmt.kind, MirStatementKind::RuntimeCall { call, .. } if call.intrinsic == MirIntrinsic::Duplicate)
+                });
+                contains_copy && f.blocks.iter().any(|predecessor| {
+                    matches!(predecessor.terminator.kind, MirTerminatorKind::Branch { then_block, else_block, .. }
+                        if then_block == block.id || else_block == block.id)
+                })
+            })
+        }), "an absent optional receiver must skip copying its argument");
+    });
+}

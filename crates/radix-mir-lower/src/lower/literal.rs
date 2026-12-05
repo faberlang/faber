@@ -162,6 +162,10 @@ impl FunctionBuilder<'_> {
     /// Find a sized/policy float through aliases; `None` keeps the primitive literal carrier.
     pub(super) fn sized_fractus_literal_ty(&self, ty: Option<TypeId>) -> Option<MirType> {
         let mut ty = ty?;
+        // A literal stored in an optional is still evaluated at the payload width before boxing.
+        if let Some(inner) = self.types.nullable_inner(ty) {
+            ty = inner;
+        }
         loop {
             match self.types.get(ty) {
                 Type::Alias(_, inner) => ty = *inner,

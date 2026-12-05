@@ -111,6 +111,11 @@ impl FunctionBuilder<'_> {
             let operand_ty = self.expr_ty(operand_expr)?;
             let (operand_marker, operand_payload) = self.types.peel_access_marker(operand_ty.semantic_id());
             ty = MirType::semantic(self.types.peel_access_marker(ty.semantic_id()).1);
+            // A contextual optional type describes the destination, not the negation.
+            // Compute at the payload width; the enclosing store boxes the result.
+            if let Some(inner) = self.types.nullable_inner(ty.semantic_id()) {
+                ty = MirType::semantic(inner);
+            }
             if operand_marker.is_some() {
                 // Parameter slots already hold payloads; type the operand/result as payloads so MIR
                 // does not negate a nonnumeric access wrapper.

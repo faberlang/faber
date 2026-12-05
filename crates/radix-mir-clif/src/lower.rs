@@ -1487,7 +1487,20 @@ impl FunctionLower<'_, '_> {
             let Some(computed) = computed else {
                 return Err(Decline::new("unit element store"));
             };
-            let computed = self.coerce(computed, rep, target_rep)?;
+            let computed = if target_rep == Rep::Opt && rep != Rep::Opt && rep != Rep::Unit {
+                match &value.kind {
+                    MirValueKind::Operand(operand) => self.wrap_some_operand(
+                        operand,
+                        computed,
+                        rep,
+                        Some(value.ty),
+                        Some(target_ty),
+                    )?,
+                    _ => self.wrap_some_typed(computed, rep, value.ty)?,
+                }
+            } else {
+                self.coerce(computed, rep, target_rep)?
+            };
             return self.write_projected(place, computed, target_rep);
         }
         let (variable, slot_rep) = self.place_slot(place)?;

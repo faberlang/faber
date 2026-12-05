@@ -66,7 +66,7 @@ impl FunctionBuilder<'_> {
         let mut lowered = Vec::with_capacity(args.len());
         for (ordinal, arg) in args.iter().enumerate() {
             self.set_witness_call_argument(u32::try_from(ordinal).unwrap_or(u32::MAX));
-            lowered.push(self.lower_call_arg_value(&arg.expr)?);
+            lowered.push(self.lower_marked_call_arg(arg)?);
         }
         Some(lowered)
     }
@@ -83,7 +83,7 @@ impl FunctionBuilder<'_> {
         for (index, param) in params.iter().enumerate() {
             if let Some(arg) = args.get(index) {
                 self.set_witness_call_argument(u32::try_from(index).unwrap_or(u32::MAX));
-                let value = self.lower_call_arg_value(&arg.expr)?;
+                let value = self.lower_marked_call_arg(arg)?;
                 lowered.push(self.widen_device_call_argument(value, param.ty, arg.expr.span));
             } else if let Some(default) = param.default {
                 let value = self.lower_call_arg_value(default)?;
@@ -260,6 +260,18 @@ impl FunctionBuilder<'_> {
         })
     }
 
+    /// Snapshot an explicit copy at argument evaluation, before later arguments run.
+    pub(in crate::lower) fn lower_marked_call_arg(&mut self, arg: &HirCallArg) -> Option<MirOperand> {
+        let value = self.lower_call_arg_value(&arg.expr)?;
+        if arg.marker == Some(radix_hir::HirArgMarker::Copy) {
+            let ty = self.expr_ty(&arg.expr)?;
+            let payload = self.types.peel_access_marker(ty.semantic_id()).1;
+            Some(self.runtime_call_value(MirIntrinsic::Duplicate, vec![value], MirType::semantic(payload), arg.span))
+        } else {
+            Some(value)
+        }
+    }
+
     /// Lower positional expressions in order with contextual constant typing.
     ///
     /// No defaults, spread expansion, or name handling. Empty input yields an empty vector; failed
@@ -269,7 +281,7 @@ impl FunctionBuilder<'_> {
         let mut lowered = Vec::with_capacity(args.len());
         for (ordinal, arg) in args.iter().enumerate() {
             self.set_witness_call_argument(u32::try_from(ordinal).unwrap_or(u32::MAX));
-            let Some(value) = self.lower_call_arg_value(&arg.expr) else {
+            let Some(value) = self.lower_marked_call_arg(arg) else {
                 self.end_witness_call_frame();
                 return None;
             };

@@ -54,6 +54,54 @@ fn duplicate_nested_list_copies_inner_storage() {
 }
 
 #[test]
+fn duplicate_preserves_shared_children_across_optional_and_map() {
+    use crate::list::{__faber_clif_v1_list_push, list_ref};
+
+    let arena = Arena::new();
+    let arena = &raw const arena;
+    let child = list_new_from(arena, &[(TAG_INT, 7)]);
+    let other = list_new_from(arena, &[(TAG_INT, 7)]);
+    let present = __faber_clif_v1_opt_some(arena, TAG_LIST, child as i64);
+    let map = map_new_from_entries(arena, false, false, &[(TAG_INT, 1, TAG_LIST, child as i64)]);
+    let root = list_new_from(
+        arena,
+        &[
+            (TAG_OPT, present as i64),
+            (TAG_MAP, map as i64),
+            (TAG_LIST, other as i64),
+            (TAG_OPT, 0),
+        ],
+    );
+    let copy = unsafe { __faber_clif_v1_duplicate(arena, TAG_LIST, root as i64) } as *mut List;
+    let second_copy =
+        unsafe { __faber_clif_v1_duplicate(arena, TAG_LIST, root as i64) } as *mut List;
+    unsafe {
+        let items = list_ref(copy).items.as_slice();
+        let copied_child = (*(items[0].1 as *const Present)).bits as *mut List;
+        let second_items = list_ref(second_copy).items.as_slice();
+        let second_child = (*(second_items[0].1 as *const Present)).bits as *mut List;
+        assert_ne!(second_child, copied_child);
+        assert_ne!(second_child, child);
+        let copied_map = &*(items[1].1 as *const Map);
+        assert_eq!(copied_map.entries.as_slice()[0].3, copied_child as i64);
+        assert_ne!(copied_child, child);
+        assert_ne!(items[2].1, copied_child as i64);
+        assert_eq!(items[3].1, 0);
+        __faber_clif_v1_list_push(arena, copied_child, TAG_INT, 9);
+        assert_eq!(list_ref(second_child).items.as_slice(), &[(TAG_INT, 7)]);
+        assert_eq!(list_ref(child).items.as_slice(), &[(TAG_INT, 7)]);
+        assert_eq!(
+            list_ref(copied_child).items.as_slice(),
+            &[(TAG_INT, 7), (TAG_INT, 9)]
+        );
+        assert_eq!(
+            list_ref(items[2].1 as *const List).items.as_slice(),
+            &[(TAG_INT, 7)]
+        );
+    }
+}
+
+#[test]
 fn duplicate_scalar_list_and_map_copy_independently_in_two_arena_allocs() {
     use crate::list::{__faber_clif_v1_list_set, list_ref};
     use crate::map::__faber_clif_v1_map_set;

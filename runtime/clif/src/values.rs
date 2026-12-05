@@ -1,6 +1,8 @@
 //! Tagged runtime values: type tag constants, optionals (`Present`), records,
 //! deep duplication, display formatting, equality, and ordering.
 
+use std::collections::HashMap;
+
 use radix_runtime_contract::clif_shapes::{FaberClifRecordField, FaberClifRecordHeader};
 use radix_runtime_contract::display::{display_bivalens, display_fractus};
 use radix_runtime_contract::trap::text as trap_text;
@@ -274,7 +276,11 @@ const fn is_wide_tag(tag: i32) -> bool {
 /// Scalar/immutable-only lists copy their tagged-cell run in one `ArenaBuf::from_slice`
 /// without staging through a heap `Vec` or recursing per element. Nested-container lists
 /// without wide elements likewise write straight into their destination `ArenaBuf`.
-fn duplicate_list(arena: *const Arena, source: &List) -> *mut List {
+fn duplicate_list(
+    arena: *const Arena,
+    source: &List,
+    memo: &mut HashMap<(i32, i64), i64>,
+) -> *mut List {
     let src = source.items.as_slice();
     if source.wide_storage.is_empty() && !src.iter().any(|&(tag, _)| needs_deep_duplicate(tag)) {
         return arena.put(List {
@@ -286,7 +292,7 @@ fn duplicate_list(arena: *const Arena, source: &List) -> *mut List {
         let mut items = ArenaBuf::with_capacity(arena, src.len());
         for &(tag, bits) in src {
             let copied_bits = if needs_deep_duplicate(tag) {
-                duplicate(arena, tag, bits)
+                duplicate_memo(arena, tag, bits, memo)
             } else {
                 bits
             };
@@ -304,7 +310,7 @@ fn duplicate_list(arena: *const Arena, source: &List) -> *mut List {
             if is_wide_tag(tag) || !needs_deep_duplicate(tag) {
                 (tag, bits)
             } else {
-                (tag, duplicate(arena, tag, bits))
+                (tag, duplicate_memo(arena, tag, bits, memo))
             }
         })
         .collect();
@@ -313,7 +319,11 @@ fn duplicate_list(arena: *const Arena, source: &List) -> *mut List {
 
 /// Deep-duplicate a runtime map, set, or ledger, copying scalar-only entry slices
 /// straight into the arena without staging a temporary heap `Vec`.
-fn duplicate_map(arena: *const Arena, source: &Map) -> *mut Map {
+fn duplicate_map(
+    arena: *const Arena,
+    source: &Map,
+    memo: &mut HashMap<(i32, i64), i64>,
+) -> *mut Map {
     let src = source.entries.as_slice();
     if source.wide_storage.is_empty()
         && !src
@@ -338,12 +348,12 @@ fn duplicate_map(arena: *const Arena, source: &Map) -> *mut Map {
         let mut entries = ArenaBuf::with_capacity(arena, src.len());
         for &(kt, kb, vt, vb) in src {
             let key_bits = if needs_deep_duplicate(kt) {
-                duplicate(arena, kt, kb)
+                duplicate_memo(arena, kt, kb, memo)
             } else {
                 kb
             };
             let val_bits = if needs_deep_duplicate(vt) {
-                duplicate(arena, vt, vb)
+                duplicate_memo(arena, vt, vb, memo)
             } else {
                 vb
             };
@@ -367,12 +377,12 @@ fn duplicate_map(arena: *const Arena, source: &Map) -> *mut Map {
             let key_bits = if is_wide_tag(kt) || !needs_deep_duplicate(kt) {
                 kb
             } else {
-                duplicate(arena, kt, kb)
+                duplicate_memo(arena, kt, kb, memo)
             };
             let val_bits = if is_wide_tag(vt) || !needs_deep_duplicate(vt) {
                 vb
             } else {
-                duplicate(arena, vt, vb)
+                duplicate_memo(arena, vt, vb, memo)
             };
             (kt, key_bits, vt, val_bits)
         })
@@ -381,10 +391,27 @@ fn duplicate_map(arena: *const Arena, source: &Map) -> *mut Map {
 }
 
 pub(crate) fn duplicate(arena: *const Arena, tag: i32, bits: i64) -> i64 {
-    match tag {
+    duplicate_memo(arena, tag, bits, &mut HashMap::new())
+}
+
+fn duplicate_memo(
+    arena: *const Arena,
+    tag: i32,
+    bits: i64,
+    memo: &mut HashMap<(i32, i64), i64>,
+) -> i64 {
+    let tracked = bits != 0
+        && matches!(
+            tag,
+            TAG_MAP | TAG_LEDGER | TAG_OPT | TAG_LIST | TAG_TUPLE | TAG_STRUCT
+        );
+    if tracked && let Some(&copy) = memo.get(&(tag, bits)) {
+        return copy;
+    }
+    let copied = match tag {
         TAG_MAP | TAG_LEDGER => {
             let source = unsafe { &*(bits as *const Map) };
-            duplicate_map(arena, source) as i64
+            duplicate_map(arena, source, memo) as i64
         }
         TAG_OPT => match unsafe { (bits as *const Present).as_ref() } {
             Some(present) if is_wide_tag(present.tag) => unsafe {
@@ -393,7 +420,7 @@ pub(crate) fn duplicate(arena: *const Arena, tag: i32, bits: i64) -> i64 {
             Some(present) => arena.put(Present {
                 tag: present.tag,
                 bits: if needs_deep_duplicate(present.tag) {
-                    duplicate(arena, present.tag, present.bits)
+                    duplicate_memo(arena, present.tag, present.bits, memo)
                 } else {
                     present.bits
                 },
@@ -402,7 +429,7 @@ pub(crate) fn duplicate(arena: *const Arena, tag: i32, bits: i64) -> i64 {
         },
         TAG_LIST | TAG_TUPLE => {
             let source = unsafe { list_ref(bits as *const List) };
-            duplicate_list(arena, source) as i64
+            duplicate_list(arena, source, memo) as i64
         }
         TAG_STRUCT => {
             let source = unsafe { &*(bits as *const Record) };
@@ -433,7 +460,7 @@ pub(crate) fn duplicate(arena: *const Arena, tag: i32, bits: i64) -> i64 {
                     }
                     slot_ptr as i64
                 } else if needs_deep_duplicate(field.tag) {
-                    duplicate(arena, field.tag, field.bits)
+                    duplicate_memo(arena, field.tag, field.bits, memo)
                 } else {
                     field.bits
                 };
@@ -459,7 +486,11 @@ pub(crate) fn duplicate(arena: *const Arena, tag: i32, bits: i64) -> i64 {
             __faber_clif_v1_wide_limbs_box(arena, bits as *const u8) as i64
         },
         _ => bits,
+    };
+    if tracked {
+        memo.insert((tag, bits), copied);
     }
+    copied
 }
 
 /// Deep copy of a list or record value; other values copy as themselves.

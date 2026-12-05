@@ -1504,7 +1504,9 @@ impl FunctionBuilder<'_> {
         let operands_effect_free = match chain {
             HirOptionalChainKind::Member(_) => true,
             HirOptionalChainKind::Index(index) => index.is_effect_free_operand(),
-            HirOptionalChainKind::Call(args) => args.iter().all(|arg| arg.expr.is_effect_free_operand()),
+            HirOptionalChainKind::Call(args) => args
+                .iter()
+                .all(|arg| arg.marker != Some(radix_hir::HirArgMarker::Copy) && arg.expr.is_effect_free_operand()),
         };
         self.lower_option_chain_guarded(&base, object.ty, operands_effect_free, ty, expr.span, |this, captured_base| {
             this.lower_optional_chain_link(captured_base.clone(), object.ty, chain, expr.span)
@@ -1529,7 +1531,7 @@ impl FunctionBuilder<'_> {
             HirOptionalChainKind::Call(args) => {
                 let mut lowered_args = Vec::with_capacity(args.len());
                 for arg in args {
-                    lowered_args.push(self.lower_expr_value(&arg.expr)?);
+                    lowered_args.push(self.lower_marked_call_arg(arg)?);
                 }
                 self.coerce_call_args_for_callable_ty(object_ty, args, &mut lowered_args, span);
                 Some(MirOptionChainLink::Call { callee: MirCallee::Value(base), args: lowered_args })

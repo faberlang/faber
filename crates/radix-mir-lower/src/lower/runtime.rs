@@ -387,7 +387,7 @@ impl FunctionBuilder<'_> {
         let mut lowered = Vec::with_capacity(args.len());
         for (ordinal, arg) in args.iter().enumerate() {
             self.set_witness_call_argument(u32::try_from(ordinal).unwrap_or(u32::MAX));
-            let Some(value) = self.lower_call_arg_value(&arg.expr) else {
+            let Some(value) = self.lower_marked_call_arg(arg) else {
                 self.end_witness_call_frame();
                 return None;
             };
@@ -1321,7 +1321,9 @@ impl FunctionBuilder<'_> {
         {
             let base = self.lower_expr_value(object)?;
             let ty = self.expr_ty(expr)?;
-            let operands_effect_free = args.iter().all(|arg| arg.expr.is_effect_free_operand());
+            let operands_effect_free = args
+                .iter()
+                .all(|arg| arg.marker != Some(radix_hir::HirArgMarker::Copy) && arg.expr.is_effect_free_operand());
             return self.lower_option_chain_guarded(
                 &base,
                 object.ty,
