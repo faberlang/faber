@@ -1306,6 +1306,18 @@ fn corpus_product_deprecated_spellings_balbus_and_hyginus() {
             &format!("info[{}]", DiagnosticId::LocaleSpellingDeprecated.code()),
         );
     }
+    // The flat-keyed row is the live rendering row: this pack's custom
+    // `[diagnostics.I0008]` template supplies the advisory text (a pack whose
+    // row missed the flat-code flip renders the catalog fallback instead).
+    let each_kw = balbus_dep
+        .iter()
+        .find(|d| diagnostic_has_arg(d, "alias", "each_kw"))
+        .expect("each_kw advisory among the 7");
+    assert!(
+        render_plain(each_kw, &balbus_pack)
+            .contains("deprecated keyword spelling 'each_kw'; use 'for'"),
+        "expected the balbus pack's custom I0008 template to render the each_kw advisory"
+    );
 
     // Apply all MachineApplicable edits to the body of main.fab and confirm clean rewrites.
     let raw_balbus_src =
@@ -1327,7 +1339,7 @@ fn corpus_product_deprecated_spellings_balbus_and_hyginus() {
 
     // 2. Hyginus corpus package: retired spellings fail with hard Error LOCALE005 diagnostics.
     let hyginus_pkg = product_root.join("locale-deprecated-hyginus");
-    let (hyginus_cfg, _) =
+    let (hyginus_cfg, hyginus_pack_opt) =
         config_with_locale(Target::HirRust, &hyginus_pkg, None, None).expect("hyginus config");
     let hyginus_diags = check_with_faber_seams(&hyginus_cfg, &hyginus_pkg);
     let hyginus_errors: Vec<_> = hyginus_diags
@@ -1354,6 +1366,18 @@ fn corpus_product_deprecated_spellings_balbus_and_hyginus() {
             FixApplicability::MachineApplicable
         );
     }
+    // Retirement rendering rides the same flat row: the optional `retired`
+    // fragment comes from the hyginus pack's `[diagnostics.I0008]` template.
+    let retired_kw = hyginus_errors
+        .iter()
+        .find(|d| diagnostic_has_arg(d, "alias", "旧词"))
+        .expect("旧词 retirement error among the 6");
+    let hyginus_render_pack = hyginus_pack_opt.expect("hyginus custom schema v2 pack");
+    assert!(
+        render_plain(retired_kw, &hyginus_render_pack)
+            .contains("use 'for' (retired in edition hyginus)"),
+        "expected the hyginus pack's custom I0008 template to render the retirement fragment"
+    );
 
     // 3. The package compile route the corpus builds through: the pre-retirement package compiles
     //    with only advisories, and the at-retirement package is refused by its LOCALE005 errors.

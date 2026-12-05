@@ -71,6 +71,57 @@ exemplars = ["example"]
     }
 }
 
+/// A symbolic spec code is a catalog identity, not a pack row key: rows must key
+/// by flat `[EWI]nnnn` (or a runtime fault code). Pinning both sides of that
+/// seam, because the corpus deprecated-spelling packs carried a `LOCALE005`
+/// row from before the flat-code flip and failed to load (`UnknownDiagnosticCode`,
+/// exit 78) until they were rekeyed to `I0008`.
+#[test]
+fn flat_diagnostic_row_rejects_symbolic_spec_codes() {
+    let err = LocalePack::from_toml_str(
+        r#"
+[pack]
+id = "la"
+
+[diagnostics.LOCALE005]
+message = "deprecated {kind} spelling '{alias}'"
+
+[llm]
+system_prompt_snippet = "prompt"
+exemplars = ["example"]
+"#,
+    )
+    .expect_err("symbolic spec codes are not pack row keys");
+    let super::LocalePackLoadError::Validation(issues) = err else {
+        panic!("expected validation error");
+    };
+    assert!(
+        issues.contains(&super::LocalePackIssue::UnknownDiagnosticCode {
+            code: "LOCALE005".to_string()
+        }),
+        "expected LOCALE005 to be an unknown pack row code, got: {issues:?}"
+    );
+
+    let pack = LocalePack::from_toml_str(
+        r#"
+[pack]
+id = "la"
+
+[diagnostics.I0008]
+message = "deprecated {kind} spelling '{alias}'"
+
+[llm]
+system_prompt_snippet = "prompt"
+exemplars = ["example"]
+"#,
+    )
+    .expect("the flat code for the same diagnostic loads");
+    assert_eq!(
+        pack.diagnostics["I0008"].message,
+        "deprecated {kind} spelling '{alias}'"
+    );
+}
+
 #[test]
 fn shared_range_word_and_scan_total_spelling_load_together() {
     // `exclusive` is both the `ante` range word and the `scan_exclusive`
