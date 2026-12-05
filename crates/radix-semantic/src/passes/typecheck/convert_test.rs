@@ -1136,6 +1136,22 @@ functio probe(P p) → Q {
 // restates the membership the test already proved; it is not an unprovable
 // nominal pair (D1.11).
 
+// The shared row tail after the family helpers: an identical pair settles
+// without a diagnostic, an unclaimed pair is refused, and a `via` hint no row
+// accepts is refused with the hint name.
+#[test]
+fn conversion_row_tail_settles_identical_and_keeps_row_refusals() {
+    test_support::assert_accepts_la("incipit { sit numerus x ← 1\nsit _ y ← x ↦ numerus }");
+    test_support::assert_rejects_with_id_la(
+        "incipit { sit _ y ← verum ↦ regex }",
+        DiagnosticId::RegexOperandUnsupported,
+    );
+    test_support::assert_rejects_with_id_la(
+        "incipit { sit _ y ← 1 ↦ u64 via nope }",
+        DiagnosticId::ConversionViaUnknownHint,
+    );
+}
+
 // D11.6 ruling 24: `↦` into `wrapping`/`saturating` applies the policy and
 // cannot fail — no `⊥`, no failure channel, integer and `d64` sources only.
 

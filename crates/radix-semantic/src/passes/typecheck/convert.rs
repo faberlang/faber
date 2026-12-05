@@ -1047,7 +1047,41 @@ impl TypeChecker<'_> {
         self.error_type
     }
 
+    /// Preflight shared by every conversion row: rounding selection for a real
+    /// source into an integer target, and refusal of a radix/endian hint on a
+    /// direct decimal target.
+    ///
+    /// `Ok(rounded)` continues the row ladder; `Err(result_ty)` is the row's
+    /// settled return.
+    fn conversion_row_preflight(
+        &mut self,
+        source_ty: TypeId,
+        target_resolved: TypeId,
+        params: &[Symbol],
+        span: radix_lexer::Span,
+    ) -> Result<bool, TypeId> {
+        // A float or decimal into an integer family names its rounding; a
+        // rounding hint on any other pairing is an unknown hint.
+        let Ok(rounded) = self.check_rounding_conversion(source_ty, target_resolved, params, span)
+        else {
+            // The refusal is reported; the declared target keeps the
+            // surrounding expression typed instead of cascading mismatches.
+            return Err(target_resolved);
+        };
+        // Any conversion `via` hint aimed at a decimal number target rejects
+        // here — radix text parse, endian and unpack are integer-family only.
+        if let Some(issue) = self.decimal_target_hint_issue(target_resolved, params) {
+            self.invalid_conversion(issue, span);
+            return Err(self.error_type);
+        }
+        Ok(rounded)
+    }
+
     /// Concrete conversion row dispatch shared by direct checks and symbolic-policy probes.
+    ///
+    /// Families are tried in a fixed order because their rows overlap; each
+    /// helper returns `Some` only when it owns the pair, and the tail decides
+    /// the shared fallback, hint and failure-channel rules.
     #[allow(clippy::too_many_arguments)]
     fn check_conversion_rows(
         &mut self,
@@ -1060,627 +1094,92 @@ impl TypeChecker<'_> {
         route: &mut Option<radix_hir::HirConversionRoute>,
         span: radix_lexer::Span,
     ) -> TypeId {
-        // A float or decimal into an integer family names its rounding; a
-        // rounding hint on any other pairing is an unknown hint.
-        let Ok(rounded) = self.check_rounding_conversion(source_ty, target_resolved, params, span)
-        else {
-            // The refusal is reported; the declared target keeps the
-            // surrounding expression typed instead of cascading mismatches.
-            return target_resolved;
+        let rounded = match self.conversion_row_preflight(source_ty, target_resolved, params, span)
+        {
+            Ok(rounded) => rounded,
+            Err(result_ty) => return result_ty,
         };
-        // Any conversion `via` hint aimed at a decimal number target rejects
-        // here — radix text parse, endian and unpack are integer-family only.
-        if let Some(issue) = self.decimal_target_hint_issue(target_resolved, params) {
-            self.invalid_conversion(issue, span);
-            return self.error_type;
-        }
-        if let Some(result_ty) = self.check_pages_conversion(
+        if let Some(result_ty) = self.check_scalar_family_rows(
             source_ty,
             target_resolved,
             params,
             recovery.as_deref_mut(),
+            route,
             span,
         ) {
             return result_ty;
         }
-        if let Some(result_ty) = self.check_words_conversion(
+        if let Some(result_ty) = self.check_policy_word_row(
+            source,
             source_ty,
             target_resolved,
             params,
             recovery.as_deref_mut(),
+            rounded,
             span,
         ) {
             return result_ty;
         }
-        if let Some(result_ty) = self.check_complex_conversion(
-            source_ty,
-            target_resolved,
-            params,
-            recovery.as_deref_mut(),
-            span,
-        ) {
-            return result_ty;
-        }
-        // A `bits B` side is judged once here and per instance after specialization;
-        // it precedes the byte-list rows, which would otherwise read `list<B>` as a
-        // numeric list.
-        if let Some(result_ty) =
-            self.check_bits_param_conversion(source_ty, target_resolved, params, span)
-        {
-            if !self.types.equals(result_ty, self.error_type) {
-                self.settle_conversion_result(recovery, source_ty, target_resolved, span);
-            }
-            return result_ty;
-        }
-        // Direct bytes/list numeric rows take precedence over raw-bits list
-        // width diagnostics: their missing endian hint has a row-specific
-        // refusal, while raw bits conversions retain their existing rules.
-        if let Some(result_ty) =
-            self.check_bytes_to_list_conversion(source_ty, target_resolved, params, span)
-        {
-            if !self.types.equals(result_ty, self.error_type) {
-                self.settle_conversion_result(recovery, source_ty, target_resolved, span);
-            }
-            return result_ty;
-        }
-        if let Some(result_ty) =
-            self.check_numeric_list_to_bytes_conversion(source_ty, target_resolved, params, span)
-        {
-            return result_ty;
-        }
-        // Same-width `bN ↔ uN` rows, and the named refusals for every other
-        // number pairing.
-        if let Some(result_ty) =
-            self.check_bits_conversion(source_ty, target_resolved, params, span)
-        {
-            if !self.types.equals(result_ty, self.error_type)
-                && let Some(recovery) = recovery.as_deref_mut()
-            {
-                self.note_conversion_recovery_checked(recovery, target_resolved);
-            }
-            return result_ty;
-        }
-        // `lista<bN> ↦ textus` decodes UTF-8/16/32 and `textus ↦ lista<bN>`
-        // encodes; `b64` has no text conversion.
-        if let Some(result_ty) = self.check_bits_text_conversion(
-            source_ty,
-            target_resolved,
-            params,
-            recovery.as_deref_mut(),
-            span,
-        ) {
-            return result_ty;
-        }
-        // `littera` text rows and the `Code` hint.
-        if let Some(result_ty) = self.check_littera_conversion(
-            source_ty,
-            target_resolved,
-            params,
-            recovery.as_deref_mut(),
-            span,
-        ) {
-            return result_ty;
-        }
-        // Built-in `ordo` rows. Pairs outside the three rows fall through to
-        // the ordinary rules (and their `unsupported_conversion`).
-        if let Some((result_ty, ordo_route)) =
-            self.check_ordo_conversion(source_ty, target_resolved, recovery.as_deref_mut(), span)
-        {
-            if !params.is_empty() {
-                return self.reject_conversion_via_hint_unsupported(params, span);
-            }
-            *route = ordo_route;
-            return result_ty;
-        }
-
-        // Integer conversions into `wrapping<W>` / `saturating<W>` apply the
-        // target policy (reduce mod 2^W / clamp) without a range failure.
-        // Recovery is refused; rounded float sources can still fail on NaN
-        // or infinity and are checked separately below.
-        if self.is_policy_word(target_resolved) {
-            if !rounded && !params.is_empty() {
-                return self.reject_conversion_via_hint_unsupported(params, span);
-            }
-            if !rounded && !self.is_policy_word_conversion_source(source_ty) {
-                self.invalid_conversion(
-                    radix_diagnostics::DiagnosticId::UnsupportedConversion,
-                    span,
-                );
-                return self.error_type;
-            }
-            if recovery.is_some() {
-                self.invalid_conversion(
-                    radix_diagnostics::DiagnosticId::WordConversionRecoveryUnsupported,
-                    span,
-                );
-            } else if self.float_word_conversion_can_fail(source, source_ty)
-                && self.body.error_sink.is_some()
-            {
-                // A float into a word fails only at NaN and ±∞: an active
-                // channel carries the text payload like any other failable
-                // numeric `↦`, so a direct `fac`/`cape` infers `textus`
-                // instead of the `ignotum` escape.
-                self.check_conversion_failure_channel(source_ty, target_resolved, span);
-            }
-            return target_resolved;
-        }
-
         // `↦` dispatch is value-transparent through applied aliases — the
         // shape arms below (vector/matrix/tensor materialization) see the
         // substituted builtin carrier, while a successful conversion keeps
         // returning the written target identity.
         let target_carrier = self.value_carrier_type(target_resolved);
-
-        // Matrix element conversions have no scalar-arrow execution route.
-        // Only suggest shaped arrows when equal shapes are established; a
-        // known mismatch must not suggest an operation that preserves shape.
-        let source_carrier = self.value_carrier_type(source_ty);
-        if let (Type::Matrix(_, source_shape), Type::Matrix(_, target_shape)) = (
-            self.types.get(source_carrier),
-            self.types.get(target_carrier),
-        ) {
-            let source_shape = *source_shape;
-            let target_shape = *target_shape;
-            let shapes = (
-                crate::literal_matrix_shape(source_shape, self.types),
-                crate::literal_matrix_shape(target_shape, self.types),
-            );
-            let axes_mismatch = match (
-                self.types.get_index(source_shape),
-                self.types.get_index(target_shape),
-            ) {
-                (IndexExpr::Tuple(a), IndexExpr::Tuple(b)) if a.len() == 2 && b.len() == 2 => {
-                    a.iter().zip(b).any(|(a, b)| {
-                        let values = (
-                            radix_types::evaluate_index_dimension(*a, self.types),
-                            radix_types::evaluate_index_dimension(*b, self.types),
-                        );
-                        if let (Ok(Some(a)), Ok(Some(b))) = values {
-                            return a != b;
-                        }
-                        // Exact division by the same positive divisor is injective.
-                        // Peel matching divisions before comparing affine offsets.
-                        let (mut a, mut b) = (*a, *b);
-                        while let (
-                            IndexExpr::Divide {
-                                numerator: an,
-                                divisor: ad,
-                            },
-                            IndexExpr::Divide {
-                                numerator: bn,
-                                divisor: bd,
-                            },
-                        ) = (self.types.get_index(a), self.types.get_index(b))
-                        {
-                            if *ad == 0 || ad != bd {
-                                break;
-                            }
-                            (a, b) = (*an, *bn);
-                        }
-                        let (a_base, a_offset) = match self.types.get_index(a) {
-                            IndexExpr::Affine { base, offset } => (*base, *offset),
-                            _ => (a, 0),
-                        };
-                        let (b_base, b_offset) = match self.types.get_index(b) {
-                            IndexExpr::Affine { base, offset } => (*base, *offset),
-                            _ => (b, 0),
-                        };
-                        a_offset != b_offset && self.types.index_equals(a_base, b_base)
-                    })
-                }
-                _ => false,
-            };
-            let issue = match shapes {
-                _ if axes_mismatch => {
-                    radix_diagnostics::DiagnosticId::MatrixConversionShapeMismatch
-                }
-                (Some(_), Some(_)) => {
-                    radix_diagnostics::DiagnosticId::MatrixConversionRequiresShapedArrow
-                }
-                _ if self.types.index_equals(source_shape, target_shape) => {
-                    radix_diagnostics::DiagnosticId::MatrixConversionRequiresShapedArrow
-                }
-                _ => radix_diagnostics::DiagnosticId::UnsupportedConversion,
-            };
-            self.invalid_conversion(issue, span);
-            return self.error_type;
-        }
-
-        if let Some(result_ty) = self.check_json_genus_conversion(source_ty, target_resolved, span)
-        {
-            if !params.is_empty() {
-                return self.reject_conversion_via_hint_unsupported(params, span);
-            }
-            self.settle_conversion_result(recovery, source_ty, target_resolved, span);
+        if let Some(result_ty) = self.check_matrix_element_row(source_ty, target_resolved, span) {
             return result_ty;
         }
-
-        let faber_served = matches!(
-            &source.kind,
-            HirExpressionKind::Route { route, .. } if self.ad_routes.contains_key(route)
-        );
-        if let Some(result_ty) = self.check_sermo_materialize_conversion(
-            source_ty,
-            target_resolved,
-            recovery.is_none(),
-            faber_served,
-            span,
-        ) {
-            if !params.is_empty() {
-                return self.reject_conversion_via_hint_unsupported(params, span);
-            }
-            if let Some(recovery) = recovery {
-                self.note_conversion_recovery_checked(recovery, target_resolved);
-            }
-            return result_ty;
-        }
-
-        if let Some(result_ty) =
-            self.check_intervallum_materialize_conversion(source_ty, target_resolved, span)
-        {
-            if !params.is_empty() {
-                return self.reject_conversion_via_hint_unsupported(params, span);
-            }
-            if let Some(recovery) = recovery {
-                self.note_conversion_recovery_checked(recovery, target_resolved);
-            }
-            return result_ty;
-        }
-
-        if let Some(error_ty) = self.check_value_conversion(source_ty, target_resolved, span) {
-            return error_ty;
-        }
-
-        if let Some(result_ty) = self.check_ascii_format_pack_conversion(
+        if let Some(result_ty) = self.check_nominal_family_rows(
             source,
             source_ty,
             target_resolved,
             params,
-            recovery.is_some(),
-            span,
-        ) {
-            if !self.types.equals(result_ty, self.error_type) {
-                self.settle_conversion_result(recovery, source_ty, target_resolved, span);
-            }
-            return result_ty;
-        }
-
-        if self.is_bounded_ascii_conversion(source_ty, target_resolved) {
-            if !params.is_empty() {
-                return self.reject_conversion_via_hint_unsupported(params, span);
-            }
-            if let Some(error_ty) =
-                self.check_bounded_string_literal_overflow(source, target_resolved, span)
-            {
-                return error_ty;
-            }
-            self.settle_conversion_result(recovery, source_ty, target_resolved, span);
-            return target_resolved;
-        }
-
-        if self.is_bounded_text_conversion(source_ty, target_resolved) {
-            if !params.is_empty() {
-                return self.reject_conversion_via_hint_unsupported(params, span);
-            }
-            if let Some(error_ty) =
-                self.check_bounded_string_literal_overflow(source, target_resolved, span)
-            {
-                return error_ty;
-            }
-            self.settle_conversion_result(recovery, source_ty, target_resolved, span);
-            return target_resolved;
-        }
-
-        if self.is_bounded_bytes_conversion(source_ty, target_resolved) {
-            if !params.is_empty() {
-                return self.reject_conversion_via_hint_unsupported(params, span);
-            }
-            self.settle_conversion_result(recovery, source_ty, target_resolved, span);
-            return target_resolved;
-        }
-
-        if self.is_bounded_list_conversion(source_ty, target_resolved) {
-            if !params.is_empty() {
-                return self.reject_conversion_via_hint_unsupported(params, span);
-            }
-            // A literal source has a statically known length: outside the
-            // target's length range it is a compile-time refusal, not a
-            // recovery value.
-            if let Some(error_ty) =
-                self.check_ranged_literal_conversion(source, target_resolved, span)
-            {
-                return error_ty;
-            }
-            self.settle_conversion_result(recovery, source_ty, target_resolved, span);
-            return target_resolved;
-        }
-
-        // A numeric `lista<T, magnitudo N> ↦ tensor<T, [N]>` is a padded
-        // snapshot. The inline `⊥` value names the dead-slot fill (element
-        // type `T`), not a target-typed failure recovery — padding always
-        // succeeds structurally, and the fill must be a real value, never a
-        // read of the carrier's uninitialized slots.
-        if let Some((fill_elem, _bound)) =
-            resolve_bounded_lista_padded_shape(source_ty, target_resolved, self.types)
-                .or_else(|| self.literal_padded_shape(source, source_ty, target_resolved))
-        {
-            if !params.is_empty() {
-                return self.reject_conversion_via_hint_unsupported(params, span);
-            }
-            // The MIR padded-snapshot arm lowers its shape carrier as
-            // `lista<numerus>`; intern it here like the flat path does.
-            self.register_list_to_tensor_conversion_prereqs();
-            if let Some(recovery) = recovery {
-                self.note_conversion_recovery_checked(recovery, fill_elem);
-            } else {
-                self.check_conversion_propagation_channel(source_ty, target_resolved, span);
-            }
-            return target_resolved;
-        }
-
-        if matches!(
-            self.types.get(target_resolved),
-            Type::Primitive(Primitive::Regex)
-        ) && let Some(error_ty) =
-            self.check_regex_conversion(source, source_ty, recovery.is_some(), span)
-        {
-            return error_ty;
-        }
-
-        if let Some(error_ty) =
-            self.check_list_to_text_conversion(source_ty, target_resolved, target_carrier, span)
-        {
-            return error_ty;
-        }
-
-        if let Some(error_ty) =
-            self.check_text_to_list_conversion(source_ty, target_resolved, target_carrier, span)
-        {
-            return error_ty;
-        }
-
-        if let Some(result_ty) =
-            self.check_numeric_to_bounded_bytes_conversion(source_ty, target_resolved, params, span)
-        {
-            return result_ty;
-        }
-
-        if let Some(error_ty) = self.check_rejected_primitive_conversion(
-            source,
-            source_ty,
-            target_resolved,
-            params,
-            span,
-        ) {
-            return error_ty;
-        }
-
-        if let Some(result_ty) =
-            self.check_bytes_to_list_conversion(source_ty, target_resolved, params, span)
-        {
-            if !self.types.equals(result_ty, self.error_type) {
-                self.settle_conversion_result(recovery, source_ty, target_resolved, span);
-            }
-            return result_ty;
-        }
-
-        // `tensor<E, [shape]> ↦ octeti via be|le`: the infallible inverse of
-        // the row below (the byte length is product(shape) x width, or 4 x packed words).
-        if let Some(result_ty) =
-            self.check_tensor_to_bytes_conversion(source_ty, target_resolved, params, span)
-        {
-            return result_ty;
-        }
-
-        if let Some(result_ty) = self.check_bytes_to_tensor_conversion(
-            source,
-            source_ty,
-            target_resolved,
-            target_carrier,
-            params,
-            span,
-        ) {
-            if !self.types.equals(result_ty, self.error_type) {
-                self.settle_conversion_result(recovery, source_ty, target_resolved, span);
-            }
-            return result_ty;
-        }
-
-        // `tensor<uK|iK, [shape]> ↦ list<b32>` and `list<b32> ↦ tensor<uK|iK, [shape]>`:
-        // direct row-padded 32-bit packed-word view (no `via` clause).
-        if let Some(result_ty) = self.check_packed_tensor_to_words_list_conversion(
-            source_ty,
-            target_resolved,
-            params,
-            span,
-        ) {
-            return result_ty;
-        }
-
-        if let Some(result_ty) = self.check_words_list_to_packed_tensor_conversion(
-            source,
-            source_ty,
-            target_resolved,
-            target_carrier,
-            params,
-            span,
-        ) {
-            if !self.types.equals(result_ty, self.error_type) {
-                self.settle_conversion_result(recovery, source_ty, target_resolved, span);
-            }
-            return result_ty;
-        }
-
-        if recovery.is_some()
-            && self.is_infallible_numeric_truthiness_conversion(source_ty, target_resolved)
-        {
-            self.invalid_conversion(
-                radix_diagnostics::DiagnosticId::BoolRecoveryUnsupported,
-                span,
-            );
-        }
-
-        if let Some(error_ty) =
-            self.check_promissum_conversion_boundary(source_ty, target_resolved, span)
-        {
-            return error_ty;
-        }
-
-        if let Some(error_ty) = self.check_sparse_tensor_conversion(source_ty, target_carrier, span)
-        {
-            return error_ty;
-        }
-
-        // `tensor ↔ vector` and `tensor ↔ matrix` are family crossings, so
-        // they always need the explicit `↦` — but the crossing itself is
-        // exact. This runs before the literal-shaped list/vector/matrix arms,
-        // which would otherwise refuse a tensor source as
-        // `list_to_vector_literal_required`.
-        if let Some(result_ty) = self.check_collection_family_bridge_conversion(
-            source_ty,
-            target_resolved,
             recovery.as_deref_mut(),
             span,
         ) {
-            if !params.is_empty() {
-                return self.reject_conversion_via_hint_unsupported(params, span);
-            }
             return result_ty;
         }
-
-        if let Some(result_ty) =
-            self.check_list_to_matrix_conversion(source, source_ty, target_carrier, span)
-        {
-            if !params.is_empty() {
-                return self.reject_conversion_via_hint_unsupported(params, span);
-            }
-            if !self.types.equals(result_ty, self.error_type)
-                && let Some(recovery) = recovery
-            {
-                self.note_conversion_recovery_checked(recovery, target_resolved);
-            }
-            return self.conversion_written_identity(result_ty, target_carrier, target_resolved);
+        if let Some(result_ty) = self.check_text_family_rows(
+            source,
+            source_ty,
+            target_resolved,
+            params,
+            recovery.as_deref_mut(),
+            span,
+        ) {
+            return result_ty;
         }
-
-        if let Some(result_ty) =
-            self.check_register_conversion(source, source_ty, target_carrier, params, span)
-        {
-            if !self.types.equals(result_ty, self.error_type)
-                && let Some(recovery) = recovery
-            {
-                self.note_conversion_recovery_checked(recovery, target_resolved);
-            }
-            return self.conversion_written_identity(result_ty, target_carrier, target_resolved);
+        if let Some(result_ty) = self.check_collection_family_rows(
+            source,
+            source_ty,
+            target_resolved,
+            target_carrier,
+            params,
+            recovery.as_deref_mut(),
+            span,
+        ) {
+            return result_ty;
         }
-
-        if !matches!(source.kind, HirExpressionKind::Array(_))
-            && let Some(result_ty) =
-                self.check_bounded_list_to_vector_conversion(source_ty, target_carrier, span)
-        {
-            if !params.is_empty() {
-                return self.reject_conversion_via_hint_unsupported(params, span);
-            }
-            if !self.types.equals(result_ty, self.error_type)
-                && let Some(recovery) = recovery
-            {
-                self.note_conversion_recovery_checked(recovery, target_resolved);
-            }
-            return self.conversion_written_identity(result_ty, target_carrier, target_resolved);
+        if let Some(result_ty) = self.check_structural_family_rows(
+            source,
+            source_ty,
+            target,
+            target_resolved,
+            target_carrier,
+            params,
+            recovery.as_deref_mut(),
+            span,
+        ) {
+            return result_ty;
         }
-
-        if let Some(result_ty) =
-            self.check_list_to_vector_conversion(source, source_ty, target_carrier, span)
-        {
-            if !params.is_empty() {
-                return self.reject_conversion_via_hint_unsupported(params, span);
-            }
-            if !self.types.equals(result_ty, self.error_type)
-                && let Some(recovery) = recovery
-            {
-                self.note_conversion_recovery_checked(recovery, target_resolved);
-            }
-            return self.conversion_written_identity(result_ty, target_carrier, target_resolved);
-        }
-
-        if let Some(witnessed) =
-            super::tensor_index::conversion_value_shape_target(self, source_ty, *target)
-        {
-            if !params.is_empty() {
-                return self.reject_conversion_via_hint_unsupported(params, span);
-            }
-            // A value-shape target figura (`flat ↦ tensor<f32, shape>`) is
-            // authoritative through its binding's shape witness: rewrite the
-            // HIR target so check and MIR lowering share the static extents.
-            *target = witnessed;
-            let target_resolved = self.resolve_inferred_type(*target);
-            if let Some(error_ty) =
-                self.check_collection_conversion(source, source_ty, target_resolved, span)
-            {
-                return error_ty;
-            }
-            self.settle_conversion_result(recovery, source_ty, target_resolved, span);
-            return target_resolved;
-        }
-
-        if let Some(error_ty) =
-            self.check_collection_conversion(source, source_ty, target_resolved, span)
-        {
-            return error_ty;
-        }
-
-        if let Some(error_ty) = self.check_tensor_conversion(source_ty, target_carrier, span) {
-            return error_ty;
-        }
-
-        if self.record_conversion_requires_reconstruction(source_ty, target_resolved) {
-            if !params.is_empty() {
-                return self.reject_conversion_via_hint_unsupported(params, span);
-            }
-            // A record and a genus with exactly the same fields convert field
-            // by field in either direction; the lowerers dispatch on the pair.
-            if self.record_genus_conversion_is_structural(source_ty, target_resolved) {
-                self.check_record_genus_conversion_visibility(source_ty, target_resolved, span);
-                self.settle_conversion_result(recovery, source_ty, target_resolved, span);
-                return target_resolved;
-            }
-            self.invalid_conversion(
-                radix_diagnostics::DiagnosticId::RecordConversionRequiresReconstruction,
-                span,
-            );
-            return self.error_type;
-        }
-
-        // A registered user row is the authority for its ordered pair
-        // (direct-only lookup — no transitive composition), and the explicit
-        // `↦` calls its function. A row whose conversion function declares
-        // `⇥ E` makes a bare `↦` failable with that declared channel: it needs
-        // a `⊥` default or an active channel that accepts `E`; inline recovery
-        // stays target-typed.
-        if let Some(row) = self
-            .resolver
-            .conversion_row_for(self.resolve_inferred_type(source_ty), target_resolved)
-            && let Some(fn_id) = row.fn_def_id
-        {
-            if !params.is_empty() {
-                return self.reject_conversion_via_hint_unsupported(params, span);
-            }
-            let channel = self.functions.get(&fn_id).and_then(|sig| sig.err);
-            if let Some(channel) = channel {
-                if let Some(recovery) = recovery {
-                    self.note_conversion_recovery_checked(recovery, target_resolved);
-                } else if self.body.error_sink.is_none() {
-                    if self.reject_unhandled_conversion(source_ty, target_resolved, span) {
-                        return self.error_type;
-                    }
-                } else {
-                    self.check_registered_row_channel(channel, span);
-                }
-            }
-            *route = Some(radix_hir::HirConversionRoute::Function {
-                def_id: fn_id,
-                failable: channel.is_some(),
-            });
-            return target_resolved;
+        if let Some(result_ty) = self.check_record_and_registered_rows(
+            source_ty,
+            target_resolved,
+            params,
+            recovery.as_deref_mut(),
+            route,
+            span,
+        ) {
+            return result_ty;
         }
 
         // All specialized checks above handle known conversion paths; anything
@@ -1725,6 +1224,788 @@ impl TypeChecker<'_> {
             }
         }
         target_resolved
+    }
+
+    /// Scalar-family rows: pages, words, complex, raw bits, text bits, littera
+    /// and ordo. `None` means no row owns the pair.
+    #[allow(clippy::too_many_arguments)]
+    fn check_scalar_family_rows(
+        &mut self,
+        source_ty: TypeId,
+        target_resolved: TypeId,
+        params: &[Symbol],
+        mut recovery: Option<&mut HirExpression>,
+        route: &mut Option<radix_hir::HirConversionRoute>,
+        span: radix_lexer::Span,
+    ) -> Option<TypeId> {
+        if let Some(result_ty) = self.check_pages_conversion(
+            source_ty,
+            target_resolved,
+            params,
+            recovery.as_deref_mut(),
+            span,
+        ) {
+            return Some(result_ty);
+        }
+        if let Some(result_ty) = self.check_words_conversion(
+            source_ty,
+            target_resolved,
+            params,
+            recovery.as_deref_mut(),
+            span,
+        ) {
+            return Some(result_ty);
+        }
+        if let Some(result_ty) = self.check_complex_conversion(
+            source_ty,
+            target_resolved,
+            params,
+            recovery.as_deref_mut(),
+            span,
+        ) {
+            return Some(result_ty);
+        }
+        // A `bits B` side is judged once here and per instance after specialization;
+        // it precedes the byte-list rows, which would otherwise read `list<B>` as a
+        // numeric list.
+        if let Some(result_ty) =
+            self.check_bits_param_conversion(source_ty, target_resolved, params, span)
+        {
+            if !self.types.equals(result_ty, self.error_type) {
+                self.settle_conversion_result(
+                    recovery.as_deref_mut(),
+                    source_ty,
+                    target_resolved,
+                    span,
+                );
+            }
+            return Some(result_ty);
+        }
+        // Direct bytes/list numeric rows take precedence over raw-bits list
+        // width diagnostics: their missing endian hint has a row-specific
+        // refusal, while raw bits conversions retain their existing rules.
+        if let Some(result_ty) =
+            self.check_bytes_to_list_conversion(source_ty, target_resolved, params, span)
+        {
+            if !self.types.equals(result_ty, self.error_type) {
+                self.settle_conversion_result(
+                    recovery.as_deref_mut(),
+                    source_ty,
+                    target_resolved,
+                    span,
+                );
+            }
+            return Some(result_ty);
+        }
+        if let Some(result_ty) =
+            self.check_numeric_list_to_bytes_conversion(source_ty, target_resolved, params, span)
+        {
+            return Some(result_ty);
+        }
+        // Same-width `bN ↔ uN` rows, and the named refusals for every other
+        // number pairing.
+        if let Some(result_ty) =
+            self.check_bits_conversion(source_ty, target_resolved, params, span)
+        {
+            if !self.types.equals(result_ty, self.error_type)
+                && let Some(recovery) = recovery.as_deref_mut()
+            {
+                self.note_conversion_recovery_checked(recovery, target_resolved);
+            }
+            return Some(result_ty);
+        }
+        // `lista<bN> ↦ textus` decodes UTF-8/16/32 and `textus ↦ lista<bN>`
+        // encodes; `b64` has no text conversion.
+        if let Some(result_ty) = self.check_bits_text_conversion(
+            source_ty,
+            target_resolved,
+            params,
+            recovery.as_deref_mut(),
+            span,
+        ) {
+            return Some(result_ty);
+        }
+        // `littera` text rows and the `Code` hint.
+        if let Some(result_ty) = self.check_littera_conversion(
+            source_ty,
+            target_resolved,
+            params,
+            recovery.as_deref_mut(),
+            span,
+        ) {
+            return Some(result_ty);
+        }
+        // Built-in `ordo` rows. Pairs outside the three rows fall through to
+        // the ordinary rules (and their `unsupported_conversion`).
+        if let Some((result_ty, ordo_route)) =
+            self.check_ordo_conversion(source_ty, target_resolved, recovery.as_deref_mut(), span)
+        {
+            if !params.is_empty() {
+                return Some(self.reject_conversion_via_hint_unsupported(params, span));
+            }
+            *route = ordo_route;
+            return Some(result_ty);
+        }
+        None
+    }
+
+    /// Integer conversions into `wrapping<W>` / `saturating<W>` apply the
+    /// target policy (reduce mod 2^W / clamp) without a range failure.
+    /// Recovery is refused; rounded float sources can still fail on NaN
+    /// or infinity and are checked here.
+    fn check_policy_word_row(
+        &mut self,
+        source: &HirExpression,
+        source_ty: TypeId,
+        target_resolved: TypeId,
+        params: &[Symbol],
+        recovery: Option<&mut HirExpression>,
+        rounded: bool,
+        span: radix_lexer::Span,
+    ) -> Option<TypeId> {
+        if !self.is_policy_word(target_resolved) {
+            return None;
+        }
+        if !rounded && !params.is_empty() {
+            return Some(self.reject_conversion_via_hint_unsupported(params, span));
+        }
+        if !rounded && !self.is_policy_word_conversion_source(source_ty) {
+            self.invalid_conversion(radix_diagnostics::DiagnosticId::UnsupportedConversion, span);
+            return Some(self.error_type);
+        }
+        if recovery.is_some() {
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::WordConversionRecoveryUnsupported,
+                span,
+            );
+        } else if self.float_word_conversion_can_fail(source, source_ty)
+            && self.body.error_sink.is_some()
+        {
+            // A float into a word fails only at NaN and ±∞: an active
+            // channel carries the text payload like any other failable
+            // numeric `↦`, so a direct `fac`/`cape` infers `textus`
+            // instead of the `ignotum` escape.
+            self.check_conversion_failure_channel(source_ty, target_resolved, span);
+        }
+        Some(target_resolved)
+    }
+
+    /// Matrix element conversions have no scalar-arrow execution route.
+    /// Only suggest shaped arrows when equal shapes are established; a
+    /// known mismatch must not suggest an operation that preserves shape.
+    fn check_matrix_element_row(
+        &mut self,
+        source_ty: TypeId,
+        target_resolved: TypeId,
+        span: radix_lexer::Span,
+    ) -> Option<TypeId> {
+        let target_carrier = self.value_carrier_type(target_resolved);
+        let source_carrier = self.value_carrier_type(source_ty);
+        let (Type::Matrix(_, source_shape), Type::Matrix(_, target_shape)) = (
+            self.types.get(source_carrier),
+            self.types.get(target_carrier),
+        ) else {
+            return None;
+        };
+        let source_shape = *source_shape;
+        let target_shape = *target_shape;
+        let shapes = (
+            crate::literal_matrix_shape(source_shape, self.types),
+            crate::literal_matrix_shape(target_shape, self.types),
+        );
+        let axes_mismatch = match (
+            self.types.get_index(source_shape),
+            self.types.get_index(target_shape),
+        ) {
+            (IndexExpr::Tuple(a), IndexExpr::Tuple(b)) if a.len() == 2 && b.len() == 2 => {
+                a.iter().zip(b).any(|(a, b)| {
+                    let values = (
+                        radix_types::evaluate_index_dimension(*a, self.types),
+                        radix_types::evaluate_index_dimension(*b, self.types),
+                    );
+                    if let (Ok(Some(a)), Ok(Some(b))) = values {
+                        return a != b;
+                    }
+                    // Exact division by the same positive divisor is injective.
+                    // Peel matching divisions before comparing affine offsets.
+                    let (mut a, mut b) = (*a, *b);
+                    while let (
+                        IndexExpr::Divide {
+                            numerator: an,
+                            divisor: ad,
+                        },
+                        IndexExpr::Divide {
+                            numerator: bn,
+                            divisor: bd,
+                        },
+                    ) = (self.types.get_index(a), self.types.get_index(b))
+                    {
+                        if *ad == 0 || ad != bd {
+                            break;
+                        }
+                        (a, b) = (*an, *bn);
+                    }
+                    let (a_base, a_offset) = match self.types.get_index(a) {
+                        IndexExpr::Affine { base, offset } => (*base, *offset),
+                        _ => (a, 0),
+                    };
+                    let (b_base, b_offset) = match self.types.get_index(b) {
+                        IndexExpr::Affine { base, offset } => (*base, *offset),
+                        _ => (b, 0),
+                    };
+                    a_offset != b_offset && self.types.index_equals(a_base, b_base)
+                })
+            }
+            _ => false,
+        };
+        let issue = match shapes {
+            _ if axes_mismatch => radix_diagnostics::DiagnosticId::MatrixConversionShapeMismatch,
+            (Some(_), Some(_)) => {
+                radix_diagnostics::DiagnosticId::MatrixConversionRequiresShapedArrow
+            }
+            _ if self.types.index_equals(source_shape, target_shape) => {
+                radix_diagnostics::DiagnosticId::MatrixConversionRequiresShapedArrow
+            }
+            _ => radix_diagnostics::DiagnosticId::UnsupportedConversion,
+        };
+        self.invalid_conversion(issue, span);
+        Some(self.error_type)
+    }
+
+    /// Nominal and runtime-carrier rows: JSON genus extraction, sermo and
+    /// intervallum materialization, and `value` extraction.
+    fn check_nominal_family_rows(
+        &mut self,
+        source: &HirExpression,
+        source_ty: TypeId,
+        target_resolved: TypeId,
+        params: &[Symbol],
+        mut recovery: Option<&mut HirExpression>,
+        span: radix_lexer::Span,
+    ) -> Option<TypeId> {
+        if let Some(result_ty) = self.check_json_genus_conversion(source_ty, target_resolved, span)
+        {
+            if !params.is_empty() {
+                return Some(self.reject_conversion_via_hint_unsupported(params, span));
+            }
+            self.settle_conversion_result(
+                recovery.as_deref_mut(),
+                source_ty,
+                target_resolved,
+                span,
+            );
+            return Some(result_ty);
+        }
+
+        let faber_served = matches!(
+            &source.kind,
+            HirExpressionKind::Route { route, .. } if self.ad_routes.contains_key(route)
+        );
+        if let Some(result_ty) = self.check_sermo_materialize_conversion(
+            source_ty,
+            target_resolved,
+            recovery.is_none(),
+            faber_served,
+            span,
+        ) {
+            if !params.is_empty() {
+                return Some(self.reject_conversion_via_hint_unsupported(params, span));
+            }
+            if let Some(recovery) = recovery.as_deref_mut() {
+                self.note_conversion_recovery_checked(recovery, target_resolved);
+            }
+            return Some(result_ty);
+        }
+
+        if let Some(result_ty) =
+            self.check_intervallum_materialize_conversion(source_ty, target_resolved, span)
+        {
+            if !params.is_empty() {
+                return Some(self.reject_conversion_via_hint_unsupported(params, span));
+            }
+            if let Some(recovery) = recovery.as_deref_mut() {
+                self.note_conversion_recovery_checked(recovery, target_resolved);
+            }
+            return Some(result_ty);
+        }
+
+        if let Some(error_ty) = self.check_value_conversion(source_ty, target_resolved, span) {
+            return Some(error_ty);
+        }
+        None
+    }
+
+    /// Text and bounded-carrier rows: ASCII digit packing, then the bounded
+    /// ascii/text/bytes/list targets and their static length refusals.
+    #[allow(clippy::too_many_arguments)]
+    fn check_text_family_rows(
+        &mut self,
+        source: &HirExpression,
+        source_ty: TypeId,
+        target_resolved: TypeId,
+        params: &[Symbol],
+        mut recovery: Option<&mut HirExpression>,
+        span: radix_lexer::Span,
+    ) -> Option<TypeId> {
+        if let Some(result_ty) = self.check_ascii_format_pack_conversion(
+            source,
+            source_ty,
+            target_resolved,
+            params,
+            recovery.is_some(),
+            span,
+        ) {
+            if !self.types.equals(result_ty, self.error_type) {
+                self.settle_conversion_result(
+                    recovery.as_deref_mut(),
+                    source_ty,
+                    target_resolved,
+                    span,
+                );
+            }
+            return Some(result_ty);
+        }
+
+        if self.is_bounded_ascii_conversion(source_ty, target_resolved) {
+            if !params.is_empty() {
+                return Some(self.reject_conversion_via_hint_unsupported(params, span));
+            }
+            if let Some(error_ty) =
+                self.check_bounded_string_literal_overflow(source, target_resolved, span)
+            {
+                return Some(error_ty);
+            }
+            self.settle_conversion_result(
+                recovery.as_deref_mut(),
+                source_ty,
+                target_resolved,
+                span,
+            );
+            return Some(target_resolved);
+        }
+
+        if self.is_bounded_text_conversion(source_ty, target_resolved) {
+            if !params.is_empty() {
+                return Some(self.reject_conversion_via_hint_unsupported(params, span));
+            }
+            if let Some(error_ty) =
+                self.check_bounded_string_literal_overflow(source, target_resolved, span)
+            {
+                return Some(error_ty);
+            }
+            self.settle_conversion_result(
+                recovery.as_deref_mut(),
+                source_ty,
+                target_resolved,
+                span,
+            );
+            return Some(target_resolved);
+        }
+
+        if self.is_bounded_bytes_conversion(source_ty, target_resolved) {
+            if !params.is_empty() {
+                return Some(self.reject_conversion_via_hint_unsupported(params, span));
+            }
+            self.settle_conversion_result(
+                recovery.as_deref_mut(),
+                source_ty,
+                target_resolved,
+                span,
+            );
+            return Some(target_resolved);
+        }
+
+        if self.is_bounded_list_conversion(source_ty, target_resolved) {
+            if !params.is_empty() {
+                return Some(self.reject_conversion_via_hint_unsupported(params, span));
+            }
+            // A literal source has a statically known length: outside the
+            // target's length range it is a compile-time refusal, not a
+            // recovery value.
+            if let Some(error_ty) =
+                self.check_ranged_literal_conversion(source, target_resolved, span)
+            {
+                return Some(error_ty);
+            }
+            self.settle_conversion_result(
+                recovery.as_deref_mut(),
+                source_ty,
+                target_resolved,
+                span,
+            );
+            return Some(target_resolved);
+        }
+        None
+    }
+
+    /// Collection and storage rows: padded list→tensor snapshots, regex, text
+    /// list crossing, byte/tensor views, and packed word lists.
+    #[allow(clippy::too_many_arguments)]
+    fn check_collection_family_rows(
+        &mut self,
+        source: &mut HirExpression,
+        source_ty: TypeId,
+        target_resolved: TypeId,
+        target_carrier: TypeId,
+        params: &[Symbol],
+        mut recovery: Option<&mut HirExpression>,
+        span: radix_lexer::Span,
+    ) -> Option<TypeId> {
+        // A numeric `lista<T, magnitudo N> ↦ tensor<T, [N]>` is a padded
+        // snapshot. The inline `⊥` value names the dead-slot fill (element
+        // type `T`), not a target-typed failure recovery — padding always
+        // succeeds structurally, and the fill must be a real value, never a
+        // read of the carrier's uninitialized slots.
+        if let Some((fill_elem, _bound)) =
+            resolve_bounded_lista_padded_shape(source_ty, target_resolved, self.types)
+                .or_else(|| self.literal_padded_shape(source, source_ty, target_resolved))
+        {
+            if !params.is_empty() {
+                return Some(self.reject_conversion_via_hint_unsupported(params, span));
+            }
+            // The MIR padded-snapshot arm lowers its shape carrier as
+            // `lista<numerus>`; intern it here like the flat path does.
+            self.register_list_to_tensor_conversion_prereqs();
+            if let Some(recovery) = recovery.as_deref_mut() {
+                self.note_conversion_recovery_checked(recovery, fill_elem);
+            } else {
+                self.check_conversion_propagation_channel(source_ty, target_resolved, span);
+            }
+            return Some(target_resolved);
+        }
+
+        if matches!(
+            self.types.get(target_resolved),
+            Type::Primitive(Primitive::Regex)
+        ) && let Some(error_ty) =
+            self.check_regex_conversion(source, source_ty, recovery.is_some(), span)
+        {
+            return Some(error_ty);
+        }
+
+        if let Some(error_ty) =
+            self.check_list_to_text_conversion(source_ty, target_resolved, target_carrier, span)
+        {
+            return Some(error_ty);
+        }
+
+        if let Some(error_ty) =
+            self.check_text_to_list_conversion(source_ty, target_resolved, target_carrier, span)
+        {
+            return Some(error_ty);
+        }
+
+        if let Some(result_ty) =
+            self.check_numeric_to_bounded_bytes_conversion(source_ty, target_resolved, params, span)
+        {
+            return Some(result_ty);
+        }
+
+        if let Some(error_ty) = self.check_rejected_primitive_conversion(
+            source,
+            source_ty,
+            target_resolved,
+            params,
+            span,
+        ) {
+            return Some(error_ty);
+        }
+
+        if let Some(result_ty) =
+            self.check_bytes_to_list_conversion(source_ty, target_resolved, params, span)
+        {
+            if !self.types.equals(result_ty, self.error_type) {
+                self.settle_conversion_result(
+                    recovery.as_deref_mut(),
+                    source_ty,
+                    target_resolved,
+                    span,
+                );
+            }
+            return Some(result_ty);
+        }
+
+        // `tensor<E, [shape]> ↦ octeti via be|le`: the infallible inverse of
+        // the row below (the byte length is product(shape) x width, or 4 x packed words).
+        if let Some(result_ty) =
+            self.check_tensor_to_bytes_conversion(source_ty, target_resolved, params, span)
+        {
+            return Some(result_ty);
+        }
+
+        if let Some(result_ty) = self.check_bytes_to_tensor_conversion(
+            source,
+            source_ty,
+            target_resolved,
+            target_carrier,
+            params,
+            span,
+        ) {
+            if !self.types.equals(result_ty, self.error_type) {
+                self.settle_conversion_result(
+                    recovery.as_deref_mut(),
+                    source_ty,
+                    target_resolved,
+                    span,
+                );
+            }
+            return Some(result_ty);
+        }
+
+        // `tensor<uK|iK, [shape]> ↦ list<b32>` and `list<b32> ↦ tensor<uK|iK, [shape]>`:
+        // direct row-padded 32-bit packed-word view (no `via` clause).
+        if let Some(result_ty) = self.check_packed_tensor_to_words_list_conversion(
+            source_ty,
+            target_resolved,
+            params,
+            span,
+        ) {
+            return Some(result_ty);
+        }
+
+        if let Some(result_ty) = self.check_words_list_to_packed_tensor_conversion(
+            source,
+            source_ty,
+            target_resolved,
+            target_carrier,
+            params,
+            span,
+        ) {
+            if !self.types.equals(result_ty, self.error_type) {
+                self.settle_conversion_result(
+                    recovery.as_deref_mut(),
+                    source_ty,
+                    target_resolved,
+                    span,
+                );
+            }
+            return Some(result_ty);
+        }
+        None
+    }
+
+    /// Structural rows: truthiness recovery, promissum and sparse boundaries,
+    /// family bridges, and list/vector/matrix/register materialization.
+    #[allow(clippy::too_many_arguments)]
+    fn check_structural_family_rows(
+        &mut self,
+        source: &mut HirExpression,
+        source_ty: TypeId,
+        target: &mut TypeId,
+        target_resolved: TypeId,
+        target_carrier: TypeId,
+        params: &[Symbol],
+        mut recovery: Option<&mut HirExpression>,
+        span: radix_lexer::Span,
+    ) -> Option<TypeId> {
+        if recovery.is_some()
+            && self.is_infallible_numeric_truthiness_conversion(source_ty, target_resolved)
+        {
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::BoolRecoveryUnsupported,
+                span,
+            );
+        }
+
+        if let Some(error_ty) =
+            self.check_promissum_conversion_boundary(source_ty, target_resolved, span)
+        {
+            return Some(error_ty);
+        }
+
+        if let Some(error_ty) = self.check_sparse_tensor_conversion(source_ty, target_carrier, span)
+        {
+            return Some(error_ty);
+        }
+
+        // `tensor ↔ vector` and `tensor ↔ matrix` are family crossings, so
+        // they always need the explicit `↦` — but the crossing itself is
+        // exact. This runs before the literal-shaped list/vector/matrix arms,
+        // which would otherwise refuse a tensor source as
+        // `list_to_vector_literal_required`.
+        if let Some(result_ty) = self.check_collection_family_bridge_conversion(
+            source_ty,
+            target_resolved,
+            recovery.as_deref_mut(),
+            span,
+        ) {
+            if !params.is_empty() {
+                return Some(self.reject_conversion_via_hint_unsupported(params, span));
+            }
+            return Some(result_ty);
+        }
+
+        if let Some(result_ty) =
+            self.check_list_to_matrix_conversion(source, source_ty, target_carrier, span)
+        {
+            if !params.is_empty() {
+                return Some(self.reject_conversion_via_hint_unsupported(params, span));
+            }
+            if !self.types.equals(result_ty, self.error_type)
+                && let Some(recovery) = recovery.as_deref_mut()
+            {
+                self.note_conversion_recovery_checked(recovery, target_resolved);
+            }
+            return Some(self.conversion_written_identity(
+                result_ty,
+                target_carrier,
+                target_resolved,
+            ));
+        }
+
+        if let Some(result_ty) =
+            self.check_register_conversion(source, source_ty, target_carrier, params, span)
+        {
+            if !self.types.equals(result_ty, self.error_type)
+                && let Some(recovery) = recovery.as_deref_mut()
+            {
+                self.note_conversion_recovery_checked(recovery, target_resolved);
+            }
+            return Some(self.conversion_written_identity(
+                result_ty,
+                target_carrier,
+                target_resolved,
+            ));
+        }
+
+        if !matches!(source.kind, HirExpressionKind::Array(_))
+            && let Some(result_ty) =
+                self.check_bounded_list_to_vector_conversion(source_ty, target_carrier, span)
+        {
+            if !params.is_empty() {
+                return Some(self.reject_conversion_via_hint_unsupported(params, span));
+            }
+            if !self.types.equals(result_ty, self.error_type)
+                && let Some(recovery) = recovery.as_deref_mut()
+            {
+                self.note_conversion_recovery_checked(recovery, target_resolved);
+            }
+            return Some(self.conversion_written_identity(
+                result_ty,
+                target_carrier,
+                target_resolved,
+            ));
+        }
+
+        if let Some(result_ty) =
+            self.check_list_to_vector_conversion(source, source_ty, target_carrier, span)
+        {
+            if !params.is_empty() {
+                return Some(self.reject_conversion_via_hint_unsupported(params, span));
+            }
+            if !self.types.equals(result_ty, self.error_type)
+                && let Some(recovery) = recovery.as_deref_mut()
+            {
+                self.note_conversion_recovery_checked(recovery, target_resolved);
+            }
+            return Some(self.conversion_written_identity(
+                result_ty,
+                target_carrier,
+                target_resolved,
+            ));
+        }
+
+        if let Some(witnessed) =
+            super::tensor_index::conversion_value_shape_target(self, source_ty, *target)
+        {
+            if !params.is_empty() {
+                return Some(self.reject_conversion_via_hint_unsupported(params, span));
+            }
+            // A value-shape target figura (`flat ↦ tensor<f32, shape>`) is
+            // authoritative through its binding's shape witness: rewrite the
+            // HIR target so check and MIR lowering share the static extents.
+            *target = witnessed;
+            let target_resolved = self.resolve_inferred_type(*target);
+            if let Some(error_ty) =
+                self.check_collection_conversion(source, source_ty, target_resolved, span)
+            {
+                return Some(error_ty);
+            }
+            self.settle_conversion_result(
+                recovery.as_deref_mut(),
+                source_ty,
+                target_resolved,
+                span,
+            );
+            return Some(target_resolved);
+        }
+
+        if let Some(error_ty) =
+            self.check_collection_conversion(source, source_ty, target_resolved, span)
+        {
+            return Some(error_ty);
+        }
+
+        if let Some(error_ty) = self.check_tensor_conversion(source_ty, target_carrier, span) {
+            return Some(error_ty);
+        }
+        None
+    }
+
+    /// Record reconstruction and registered user conversion rows.
+    #[allow(clippy::too_many_arguments)]
+    fn check_record_and_registered_rows(
+        &mut self,
+        source_ty: TypeId,
+        target_resolved: TypeId,
+        params: &[Symbol],
+        mut recovery: Option<&mut HirExpression>,
+        route: &mut Option<radix_hir::HirConversionRoute>,
+        span: radix_lexer::Span,
+    ) -> Option<TypeId> {
+        if self.record_conversion_requires_reconstruction(source_ty, target_resolved) {
+            if !params.is_empty() {
+                return Some(self.reject_conversion_via_hint_unsupported(params, span));
+            }
+            // A record and a genus with exactly the same fields convert field
+            // by field in either direction; the lowerers dispatch on the pair.
+            if self.record_genus_conversion_is_structural(source_ty, target_resolved) {
+                self.check_record_genus_conversion_visibility(source_ty, target_resolved, span);
+                self.settle_conversion_result(
+                    recovery.as_deref_mut(),
+                    source_ty,
+                    target_resolved,
+                    span,
+                );
+                return Some(target_resolved);
+            }
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::RecordConversionRequiresReconstruction,
+                span,
+            );
+            return Some(self.error_type);
+        }
+
+        // A registered user row is the authority for its ordered pair
+        // (direct-only lookup — no transitive composition), and the explicit
+        // `↦` calls its function. A row whose conversion function declares
+        // `⇥ E` makes a bare `↦` failable with that declared channel: it needs
+        // a `⊥` default or an active channel that accepts `E`; inline recovery
+        // stays target-typed.
+        let row = self
+            .resolver
+            .conversion_row_for(self.resolve_inferred_type(source_ty), target_resolved)?;
+        let fn_id = row.fn_def_id?;
+        if !params.is_empty() {
+            return Some(self.reject_conversion_via_hint_unsupported(params, span));
+        }
+        let channel = self.functions.get(&fn_id).and_then(|sig| sig.err);
+        if let Some(channel) = channel {
+            if let Some(recovery) = recovery.as_deref_mut() {
+                self.note_conversion_recovery_checked(recovery, target_resolved);
+            } else if self.body.error_sink.is_none() {
+                if self.reject_unhandled_conversion(source_ty, target_resolved, span) {
+                    return Some(self.error_type);
+                }
+            } else {
+                self.check_registered_row_channel(channel, span);
+            }
+        }
+        *route = Some(radix_hir::HirConversionRoute::Function {
+            def_id: fn_id,
+            failable: channel.is_some(),
+        });
+        Some(target_resolved)
     }
 
     /// Map a shape-arm success back to the written conversion target.
@@ -2333,7 +2614,9 @@ impl TypeChecker<'_> {
                 self.invalid_conversion_with_args(
                     issue,
                     span,
-                    &[("hint", hint.expect("rounding hint caused refusal"))],
+                    // `rounding_conversion_issue` reports a hint issue only
+                    // when a rounding hint is present.
+                    &[("hint", hint.unwrap_or_default())],
                 );
                 Err(())
             }
@@ -2392,6 +2675,11 @@ impl TypeChecker<'_> {
         if !self.conversion_has_ascii_format_hint(params) {
             return None;
         }
+        // `conversion_has_ascii_format_hint` and `ascii_format_radix` recognize
+        // the same three spellings; an absent interner is the only `None` here.
+        let Some(radix) = self.ascii_format_radix(params) else {
+            return None;
+        };
         match self.types.get(target_resolved) {
             Type::BoundedAscii { capacity } => {
                 let capacity = *capacity;
@@ -2431,9 +2719,6 @@ impl TypeChecker<'_> {
                 if self.is_unresolved_index_hole(resolved_capacity) {
                     if let Some(value) = static_integer_magnitude(source) {
                         if value >= 0 {
-                            let radix = self
-                                .ascii_format_radix(params)
-                                .expect("ascii format hint checked above");
                             let digits = ascii_pack_digit_count(value.unsigned_abs(), radix);
                             let witness = self.types.intern_index(IndexExpr::Literal(digits));
                             self.constrain_index_equal(capacity, witness, span);
