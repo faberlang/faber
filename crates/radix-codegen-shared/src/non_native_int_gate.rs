@@ -33,7 +33,9 @@ pub fn reject_wide_int_type(types: &TypeTable, target: Target) -> Result<(), Cod
     let width = match target.int_width_admission() {
         IntWidthAdmission::All | IntWidthAdmission::NativeAndWide => return Ok(()),
         IntWidthAdmission::UpTo128 => types.first_over_128_int(),
-        IntWidthAdmission::NativeOnly => types.first_wide_int(),
+        IntWidthAdmission::NativeOnly => types
+            .first_authored_wide_int()
+            .or_else(|| types.first_wide_int()),
     };
     let Some(width) = width else {
         return Ok(());

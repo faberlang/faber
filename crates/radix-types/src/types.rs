@@ -144,6 +144,11 @@ pub struct TypeTable {
     first_authored_non_native_int: Option<NumericWidth>,
     /// First interned wide integer width (`> 64` bits), if any. Snapshot restore recomputes.
     first_wide_int: Option<NumericWidth>,
+    /// First wide integer width interned through [`Self::intern`], if any.
+    ///
+    /// [`Self::inferred_int`] records inferred widths separately so diagnostics
+    /// can prefer a source-authored marker when both are present.
+    first_authored_wide_int: Option<NumericWidth>,
     /// First interned wide integer width above 128 bits (`> 128`), if any.
     first_over_128_int: Option<NumericWidth>,
     /// First interned wide raw-bits width (`> 64` bits), if any.
@@ -391,6 +396,7 @@ impl TypeTable {
             first_authored_pages: None,
             first_authored_non_native_int: None,
             first_wide_int: None,
+            first_authored_wide_int: None,
             first_over_128_int: None,
             first_wide_bits: None,
             first_over_128_bits: None,
@@ -431,6 +437,11 @@ impl TypeTable {
     /// insertion so member-order-insensitive shapes share one arena entry.
     #[allow(clippy::cast_possible_truncation)]
     pub fn intern(&mut self, ty: Type) -> TypeId {
+        if self.first_authored_wide_int.is_none()
+            && let Some(width) = Self::wide_int_width(&ty)
+        {
+            self.first_authored_wide_int = Some(width);
+        }
         if let Type::Bits(width) = &ty {
             self.authored_bits |= Self::bits_mask(*width);
             self.authored_page_width |= *width == BitsWidth::Width(1024);
@@ -654,6 +665,13 @@ impl TypeTable {
         self.first_wide_int
     }
 
+    /// First wide integer width the source authored, ignoring inferred
+    /// arithmetic intermediates.
+    #[must_use]
+    pub fn first_authored_wide_int(&self) -> Option<NumericWidth> {
+        self.first_authored_wide_int
+    }
+
     /// First interned wide integer width above 128 bits (`> 128`), if any.
     #[must_use]
     pub fn first_over_128_int(&self) -> Option<NumericWidth> {
@@ -847,6 +865,7 @@ impl TypeTable {
         let mut first_authored_pages = None;
         let mut first_authored_non_native_int = None;
         let mut first_wide_int = None;
+        let mut first_authored_wide_int = None;
         let mut first_over_128_int = None;
         let mut first_wide_bits = None;
         let mut first_over_128_bits = None;
@@ -876,6 +895,9 @@ impl TypeTable {
                 && let Some(width) = Self::wide_int_width(ty)
             {
                 first_wide_int = Some(width);
+                // A snapshot's arena cannot tell an authored wide width from an
+                // inferred one; refuse conservatively with the authored probe.
+                first_authored_wide_int = Some(width);
             }
             if first_over_128_int.is_none()
                 && let Some(width) = Self::over_128_int_width(ty)
@@ -916,6 +938,7 @@ impl TypeTable {
             first_authored_pages,
             first_authored_non_native_int,
             first_wide_int,
+            first_authored_wide_int,
             first_over_128_int,
             first_wide_bits,
             first_over_128_bits,
@@ -1837,6 +1860,15 @@ impl TypeTable {
     /// Allocate a sized `numerus<W>` / `fractus<W>` primitive.
     pub fn sized_numeric(&mut self, prim: Primitive, width: NumericWidth) -> TypeId {
         self.intern(Type::SizedNumeric(prim, width))
+    }
+
+    /// Allocate a plain integer width the checker inferred from an exact
+    /// arithmetic interval, not one the source authored.
+    ///
+    /// A target without a suitable carrier must refuse inferred wide values too;
+    /// [`Self::sized_numeric`] additionally records source-authored widths.
+    pub fn inferred_int(&mut self, width: NumericWidth) -> TypeId {
+        self.intern_unmarked(Type::SizedNumeric(Primitive::Int, width))
     }
 
     /// Intern a concrete parameterized integer, or return `None` for a static

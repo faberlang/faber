@@ -146,3 +146,39 @@ fn wide_int_gate_admits_host_all_and_rust_up_to_128_and_refuses_other_targets() 
         direct_wide_err.args
     );
 }
+
+#[test]
+fn native_only_refuses_inferred_wide_intermediates() {
+    for width in [
+        NumericWidth::SignedBits(128),
+        NumericWidth::UnsignedBits(128),
+    ] {
+        let mut types = TypeTable::new();
+        let _ = types.inferred_int(width);
+        for target in [Target::HirGo, Target::HirFortran] {
+            let err = reject_wide_int_type(&types, target)
+                .expect_err("wide intermediate needs a carrier");
+            assert!(err.args.iter().any(|arg| arg.name == "issue"
+                && arg.value == "wide_int_width_target_unsupported_not_yet"));
+            assert!(
+                err.args
+                    .iter()
+                    .any(|arg| arg.name == "target" && arg.value == format!("{target:?}"))
+            );
+        }
+        assert!(reject_wide_int_type(&types, Target::HirRust).is_ok());
+    }
+}
+
+#[test]
+fn authored_wide_marker_takes_precedence_over_inferred_width() {
+    let mut types = TypeTable::new();
+    let _ = types.inferred_int(NumericWidth::SignedBits(128));
+    let _ = types.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(128));
+    let err = reject_wide_int_type(&types, Target::HirGo).expect_err("authored wide type");
+    assert!(
+        err.args
+            .iter()
+            .any(|arg| arg.name == "type" && arg.value == "u128")
+    );
+}

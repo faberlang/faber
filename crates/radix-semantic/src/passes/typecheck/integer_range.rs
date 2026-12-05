@@ -386,7 +386,9 @@ impl TypeChecker<'_> {
         if width == NumericWidth::I64 {
             self.number_type()
         } else {
-            self.types.sized_numeric(Primitive::Int, width)
+            // Inferred, not authored: the exact interval may exceed 64 bits.
+            // Targets still need a carrier that represents the entire interval.
+            self.types.inferred_int(width)
         }
     }
 
