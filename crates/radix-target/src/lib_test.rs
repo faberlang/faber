@@ -25,6 +25,7 @@ fn universe_spelling(target: Target) -> &'static str {
         Target::MirAmd => "amd",
         Target::MirMetal => "metal-text",
         Target::MirWgsl => "wgsl-text",
+        Target::AirStableHlo => "stablehlo",
         Target::MirSexp => "sexp",
         Target::MirBasic => "basic",
         Target::MirEvm => "evm",
@@ -59,6 +60,7 @@ fn all_is_exactly_the_variant_set() {
         "amd",
         "metal-text",
         "wgsl-text",
+        "stablehlo",
         "sexp",
         "basic",
         "evm",
@@ -422,4 +424,18 @@ fn mir_backed_classification_covers_target_domain() {
         );
         assert_eq!(target.is_mir_backed(), expected, "{target:?}");
     }
+}
+
+#[test]
+fn stablehlo_identity_and_feature() {
+    let target = Target::AirStableHlo;
+    assert_eq!(target.as_str(), "stablehlo");
+    assert_eq!(
+        target.availability_spellings(),
+        &["stablehlo", "tpu", "xla"]
+    );
+    assert_eq!(target.required_feature(), Some("air-stablehlo"));
+    assert_eq!(target.is_available(), cfg!(feature = "air-stablehlo"));
+    assert!(!target.lowers_cli_entry());
+    assert!(target.supported_leaves().is_empty());
 }

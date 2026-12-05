@@ -2477,3 +2477,17 @@ fn source_declares_locale_is_independent_of_pack_loadability() {
         "+++\nother = \"la\"\n+++\nmain { }\n"
     ));
 }
+
+#[test]
+fn stablehlo_capabilities_do_not_claim_build() {
+    let target = crate::Target::AirStableHlo;
+    assert!(discoverable_targets().contains(&target));
+    assert_eq!(target_extension(target), "mlir");
+    for surface in [TargetCommandSurface::Radix, TargetCommandSurface::Faber] {
+        let row = target_capabilities_for_surface(surface, target);
+        assert!(row.check);
+        assert!(!row.build);
+        assert!(!row.run);
+        assert!(!row.package);
+    }
+}

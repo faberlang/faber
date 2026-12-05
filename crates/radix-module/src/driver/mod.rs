@@ -60,6 +60,8 @@ mod target_policy;
 // paths keep resolving.
 #[cfg(feature = "device")]
 mod air_backward;
+#[cfg(feature = "air-stablehlo")]
+mod stablehlo_output;
 #[cfg(feature = "mir-wgsl")]
 mod wgsl_output;
 #[cfg(feature = "device")]
@@ -880,6 +882,7 @@ impl From<codegen::CodegenError> for SpannedCodegenError {
     not(feature = "mir-basic"),
     not(feature = "mir-wasm"),
     not(feature = "mir-wgsl"),
+    not(feature = "air-stablehlo"),
     not(feature = "mir-evm"),
     not(feature = "mir-clif")
 ))]
@@ -1063,6 +1066,10 @@ fn generate_output(
     radix_codegen_shared::reject_reduction_binder_conversion(&analysis.hir, target)?;
     radix_codegen_shared::reject_unbounded_range_loop(&analysis.hir, target)?;
     match target {
+        #[cfg(feature = "air-stablehlo")]
+        Target::AirStableHlo => stablehlo_output::generate(analysis, module_name),
+        #[cfg(not(feature = "air-stablehlo"))]
+        Target::AirStableHlo => Err(unavailable_target_spanned(Target::AirStableHlo)),
         #[cfg(feature = "mir-evm")]
         Target::MirEvm => generate_evm_output(analysis, no_fuse, device_mode),
         #[cfg(not(feature = "mir-evm"))]
@@ -3667,7 +3674,8 @@ fn collect_target_policy_diagnostics(target: Target, program: &Program, name: &s
         | Target::HirC
         | Target::HirTypeScript
         | Target::MirWasm
-        | Target::MirWgsl => {}
+        | Target::MirWgsl
+        | Target::AirStableHlo => {}
     }
 }
 

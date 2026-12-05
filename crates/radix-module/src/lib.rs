@@ -221,6 +221,10 @@ pub enum Output {
     #[cfg(feature = "mir-metal")]
     MetalText(MetalTextOutput),
 
+    /// StableHLO MLIR emitted from validated AIR.
+    #[cfg(feature = "air-stablehlo")]
+    AirStableHlo(AirStableHloOutput),
+
     /// Experimental WGSL compute-shader source emitted from validated MIR.
     #[cfg(feature = "mir-wgsl")]
     WgslText(WgslTextOutput),
@@ -381,6 +385,13 @@ pub struct MetalTextOutput {
     /// Emitted ABI/layout reflection when attached; `None` means no sidecar was supplied.
     /// Normal driver Metal emission attaches one; presence is not a runtime-resource proof.
     pub reflection: Option<crate::mir::MirGpuReflection>,
+}
+
+/// StableHLO MLIR source output.
+#[cfg(feature = "air-stablehlo")]
+pub struct AirStableHloOutput {
+    /// Complete generated MLIR module.
+    pub code: String,
 }
 
 /// Experimental WGSL compute-shader source output.

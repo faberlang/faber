@@ -415,3 +415,27 @@ fn run_column_matches_what_faber_run_dispatches() {
         }
     }
 }
+
+#[test]
+fn stablehlo_target_row_tracks_feature() {
+    let specs = faber_target_row_specs().expect("target mappings");
+    let spec = row_spec(&specs, "stablehlo");
+    assert_eq!(spec.target, Target::AirStableHlo);
+    assert_eq!(spec.feature, "air-stablehlo");
+    let caps = target_capabilities_for_surface(TargetCommandSurface::Faber, Target::AirStableHlo);
+    assert!(caps.check);
+    assert!(!caps.build && !caps.run && !caps.package);
+    let compiled = ["air-stablehlo"].into_iter().collect();
+    let rows = target_rows(&compiled).expect("target rows");
+    let row = rows.iter().find(|r| r.name == "stablehlo").unwrap();
+    assert!(row.available);
+    assert!(!row.capabilities.run && !row.capabilities.build);
+    let rows = target_rows(&BTreeSet::new()).expect("target rows");
+    assert!(
+        !rows
+            .iter()
+            .find(|r| r.name == "stablehlo")
+            .unwrap()
+            .available
+    );
+}

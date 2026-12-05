@@ -607,6 +607,7 @@ pub fn generate_from_analyzed_with_host(
         | Target::MirAmd
         | Target::MirMetal
         | Target::MirWgsl
+        | Target::AirStableHlo
         | Target::MirSexp
         | Target::MirEvm
         | Target::MirBasic

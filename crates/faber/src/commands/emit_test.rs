@@ -591,3 +591,56 @@ fn rust_host_worker_package_analysis_retry_preserves_policy() {
         );
     }
 }
+
+#[cfg(feature = "air-stablehlo")]
+#[test]
+fn stablehlo_emit_route_is_deterministic() {
+    let dir = tempfile::tempdir().unwrap();
+    let sources = [
+        "functio dense(tf32[2, 3] x, tf32[3, 4] w) → tf32[2, 4] { sit tf32[2, 4] z ← x ⋅ w\n redde z.softmax(axis 1) }",
+        "functio norm(tf32[2, 8] x, tf32[8] gamma) → tf32[2, 8] { redde x.rms_norm(axis 1, 1e-5, gamma) }",
+        "@ faber backward \"loss_backward\"\nfunctio loss(tf32[5] x, tf32[5] y) → tf32[5] { redde x + y }",
+        "functio step(tf32[4, 4] grid, tensor<i32, [4]> north, tensor<i32, [4]> south, tensor<i32, [4]> west, tensor<i32, [4]> east) → tf32[4, 4] {\n sit tf32[4, 4] n ← grid.gather(axis 0, north)\n sit tf32[4, 4] s ← grid.gather(axis 0, south)\n sit tf32[4, 4] w ← grid.gather(axis 1, west)\n sit tf32[4, 4] e ← grid.gather(axis 1, east)\n redde n + s + w + e\n}",
+    ];
+    for (index, source) in sources.iter().enumerate() {
+        let text = format!("+++\nlocale = \"la\"\n+++\n@ faber lane \"air\"\n{source}\n");
+        let entry = fixture(dir.path(), &format!("case{index}.fab"), &text);
+        let command = emit_command(&entry, Target::AirStableHlo);
+        let pack = code_pack(&command);
+        let run = || {
+            let result = single_file_result(&command, pack.as_ref());
+            assert!(result.success());
+            radix::services::output_code(result.output.unwrap())
+        };
+        let output = run();
+        assert_eq!(output, run());
+        assert!(output.contains("stablehlo"));
+        if index == 2 {
+            assert!(output.contains("loss_backward"));
+        }
+    }
+    assert_eq!(
+        radix::services::target_extension(Target::AirStableHlo),
+        "mlir"
+    );
+}
+
+#[cfg(feature = "air-stablehlo")]
+#[test]
+fn stablehlo_emit_refuses_host_program() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = fixture(
+        dir.path(),
+        "host.fab",
+        "+++\nlocale = \"la\"\n+++\nincipit { sit numerus x ← 2 }\n",
+    );
+    let command = emit_command(&entry, Target::AirStableHlo);
+    let pack = code_pack(&command);
+    let result = single_file_result(&command, pack.as_ref());
+    assert!(result.output.is_none());
+    assert!(result.diagnostics.iter().any(|d| {
+        d.args.iter().any(|arg| {
+            arg.name == "issue" && arg.value == "stablehlo_host_entry_unsupported_not_yet"
+        })
+    }));
+}

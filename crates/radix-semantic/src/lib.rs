@@ -1187,6 +1187,7 @@ pub fn analyze_with_cli(
                 | Target::MirAmd
                 | Target::MirMetal
                 | Target::MirWgsl
+                | Target::AirStableHlo
                 | Target::MirSexp
                 | Target::MirScena
         )

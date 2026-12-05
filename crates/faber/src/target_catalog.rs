@@ -76,6 +76,9 @@ pub enum FaberCliTarget {
     #[value(name = "wgsl-text", alias = "wgsl")]
     MirWgsl,
 
+    #[value(name = "stablehlo", alias = "tpu", alias = "xla")]
+    AirStableHlo,
+
     /// Experimental MIR-backed Racket s-expression probe.
     #[value(name = "sexp", alias = "racket", alias = "lisp")]
     MirSexp,
@@ -174,6 +177,7 @@ impl FaberCliTarget {
             FaberCliTarget::HirC => Target::HirC,
             FaberCliTarget::MirWasm => Target::MirWasm,
             FaberCliTarget::MirMetal => Target::MirMetal,
+            FaberCliTarget::AirStableHlo => Target::AirStableHlo,
             FaberCliTarget::MirWgsl => Target::MirWgsl,
             FaberCliTarget::MirSexp => Target::MirSexp,
             FaberCliTarget::MirBasic => Target::MirBasic,
@@ -334,6 +338,9 @@ pub fn compiled_features() -> BTreeSet<&'static str> {
     }
     if cfg!(feature = "mir-metal") {
         compiled.insert("mir-metal");
+    }
+    if cfg!(feature = "air-stablehlo") {
+        compiled.insert("air-stablehlo");
     }
     if cfg!(feature = "mir-wgsl") {
         compiled.insert("mir-wgsl");

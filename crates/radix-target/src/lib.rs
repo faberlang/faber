@@ -112,6 +112,9 @@ pub enum Target {
     /// WGSL compute-shader source from lowered MIR (`wgsl-text`), subject to kernel admission.
     MirWgsl,
 
+    /// StableHLO MLIR text from AIR.
+    AirStableHlo,
+
     /// Racket source from lowered MIR (`sexp`), used as a validation target for a supported subset.
     MirSexp,
 
@@ -210,6 +213,7 @@ impl Target {
             Target::MirAmd => "amd",
             Target::MirMetal => "metal-text",
             Target::MirWgsl => "wgsl-text",
+            Target::AirStableHlo => "stablehlo",
             Target::MirSexp => "sexp",
             Target::MirBasic => "basic",
             Target::MirEvm => "evm",
@@ -364,6 +368,7 @@ impl Target {
             Target::MirMetal => &["metal", "metal-text"],
             Target::MirAmd => &["amd"],
             Target::MirWgsl => &["wgsl", "wgsl-text"],
+            Target::AirStableHlo => &["stablehlo", "tpu", "xla"],
             Target::MirSexp => &["sexp", "racket", "lisp", "rkt"],
             Target::MirBasic => &["basic", "bas"],
             Target::MirEvm => &["evm"],
@@ -398,6 +403,7 @@ impl Target {
         Target::MirAmd,
         Target::MirMetal,
         Target::MirWgsl,
+        Target::AirStableHlo,
         Target::MirSexp,
         Target::MirBasic,
         Target::MirEvm,
@@ -536,6 +542,7 @@ impl Target {
             | Self::MirAmd
             | Self::MirMetal
             | Self::MirWgsl
+            | Self::AirStableHlo
             | Self::MirSexp
             | Self::MirBasic
             | Self::MirEvm
@@ -616,6 +623,7 @@ impl Target {
             Target::MirEvm => Some("mir-evm"),
             Target::MirWasm => Some("mir-wasm"),
             Target::MirWgsl => Some("mir-wgsl"),
+            Target::AirStableHlo => Some("air-stablehlo"),
             Target::MirClif => Some("mir-clif"),
             // Ungated variants, named (no `_`) so a future variant without
             // arms here is a compile error, never a silent `None`. No feature
@@ -662,6 +670,7 @@ impl Target {
             }
             Target::MirWasm => cfg!(feature = "mir-wasm"),
             Target::MirWgsl => cfg!(feature = "mir-wgsl"),
+            Target::AirStableHlo => cfg!(feature = "air-stablehlo"),
             Target::MirClif => cfg!(feature = "mir-clif"),
             // Ungated variants, named (no `_`) so a future variant without
             // arms here is a compile error, never a silent `true`.
@@ -698,6 +707,7 @@ impl Target {
             | Target::MirAmd
             | Target::MirMetal
             | Target::MirWgsl
+            | Target::AirStableHlo
             | Target::MirEvm
             | Target::MirBasic
             | Target::MirScena => false,
@@ -786,6 +796,7 @@ impl Target {
             | Target::MirAmd
             | Target::MirMetal
             | Target::MirWgsl
+            | Target::AirStableHlo
             | Target::MirSexp
             | Target::MirEvm
             | Target::MirBasic

@@ -76,6 +76,8 @@ pub fn output_code(output: crate::Output) -> String {
         crate::Output::ClifObject(_) | crate::Output::ClifJit(_) => String::new(),
         #[cfg(feature = "mir-metal")]
         crate::Output::MetalText(out) => out.code,
+        #[cfg(feature = "air-stablehlo")]
+        crate::Output::AirStableHlo(output) => output.code,
         #[cfg(feature = "mir-wgsl")]
         crate::Output::WgslText(out) => out.code,
         #[cfg(feature = "mir-sexp")]
