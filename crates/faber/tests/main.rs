@@ -9,6 +9,8 @@
 mod c_build_cli_test;
 mod check_annotation_stage_lints_test;
 mod check_device_advice_test;
+#[cfg(feature = "mir-clif")]
+mod clif_carrier_chain_pipeline_test;
 mod clif_jit_parity_regression_test;
 mod clif_jit_test;
 mod clif_tensor_views_test;

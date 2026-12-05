@@ -13,7 +13,7 @@ use radix_target::Target;
 
 /// Lower one Faber source through parse, semantic analysis, MIR lowering and validation,
 /// hand the validated unit to `inspect`, then require CLIF object emission to accept it.
-fn with_lowered_source<R>(source: &str, inspect: impl FnOnce(&ValidatedMir<'_>) -> R) -> R {
+fn with_lowered_source<R>(source: &str, inspect: impl FnOnce(&ValidatedMir<'_>, &radix_lexer::Interner) -> R) -> R {
     let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).expect("locale pack");
     let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
     assert!(parsed.errors.is_empty(), "source parse failed: {:?}", parsed.errors);
@@ -53,7 +53,7 @@ fn with_lowered_source<R>(source: &str, inspect: impl FnOnce(&ValidatedMir<'_>) 
     };
     let lowered = lower_analyzed_unit(view, MirLoweringOptions::default())
         .unwrap_or_else(|errors| panic!("wide range bound MIR failed: {errors:?}"));
-    let inspected = inspect(&lowered.validated);
+    let inspected = inspect(&lowered.validated, &lowered.interner);
     let object = radix_mir_clif::emit_object(&lowered.validated, &lowered.interner)
         .unwrap_or_else(|error| panic!("CLIF emission declined: {error:?}"));
     assert!(!object.bytes.is_empty());
@@ -109,7 +109,7 @@ main {
     print walk(3)
 }
 "#;
-    let conversions = with_lowered_source(source, |validated| wide_int_narrowing_conversions(validated));
+    let conversions = with_lowered_source(source, |validated, _| wide_int_narrowing_conversions(validated));
     assert!(
         conversions
             .iter()
@@ -135,7 +135,7 @@ main {
     print walk(9223372036854775807)
 }
 "#;
-    let conversions = with_lowered_source(source, |validated| wide_int_narrowing_conversions(validated));
+    let conversions = with_lowered_source(source, |validated, _| wide_int_narrowing_conversions(validated));
     assert!(
         conversions
             .iter()
@@ -165,7 +165,7 @@ main {
     print walk(3)
 }
 "#;
-    let conversions = with_lowered_source(source, |validated| wide_int_narrowing_conversions(validated));
+    let conversions = with_lowered_source(source, |validated, _| wide_int_narrowing_conversions(validated));
     assert!(
         !conversions.is_empty(),
         "a wide stride must narrow into the walk carrier: {conversions:?}"
@@ -184,7 +184,7 @@ fn wide_call_exit_emits_status_return() {
         .split_once("\n+++ ")
         .unwrap()
         .0;
-    with_lowered_source(source, |validated| {
+    with_lowered_source(source, |validated, _| {
         let entry = validated
             .program()
             .functions
@@ -213,7 +213,7 @@ fn sized_exit_values_are_lowered() {
         "fn code() → u64 { return 255 }\nmain exit code() {}",
         "fn code() → i32 { return -1 }\nmain exit code() {}",
     ] {
-        with_lowered_source(source, |validated| {
+        with_lowered_source(source, |validated, _| {
             let entry = validated
                 .program()
                 .functions
@@ -238,7 +238,7 @@ fn norma_json_unicode_arithmetic_emits_clif() {
     let start = source.find("fn scalar_to_string(").unwrap();
     let end = source.find("fn parse_number(").unwrap();
     let source = format!("{}\nmain {{ print scalar_to_string(65) }}", &source[start..end]);
-    with_lowered_source(&source, |_| ());
+    with_lowered_source(&source, |_, _| ());
 }
 
 #[test]
@@ -252,6 +252,6 @@ fn wide_remainder_emits_clif() {
         let source = source
             .split_once("\n+++ ")
             .map_or(source, |(source, _)| source);
-        with_lowered_source(source, |_| ());
+        with_lowered_source(source, |_, _| ());
     }
 }

@@ -109,6 +109,13 @@ radix-semantic = { path = "../radix-semantic" }
 [target.'cfg(target_os = "macos")'.dependencies]
 
 [dev-dependencies]
+radix-hir = { path = "../radix-hir" }
+radix-lexer = { path = "../radix-lexer" }
+radix-mir-lower = { path = "../radix-mir-lower" }
+radix-parser = { path = "../radix-parser" }
+radix-semantic = { path = "../radix-semantic" }
+radix-target = { path = "../radix-target" }
+
 
 [features]
 default = ["run", "prebuilt-clif-runtime", "hir-faber"]
