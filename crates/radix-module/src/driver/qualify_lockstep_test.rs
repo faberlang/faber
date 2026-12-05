@@ -13,6 +13,12 @@ const FIRST: DefId = DefId(301);
 const SECOND: DefId = DefId(302);
 const EXTRA: DefId = DefId(303);
 
+/// The Faber source section of a corpus case, stopping at the next `+++ ` header.
+fn faber_section(case: &'static str) -> &'static str {
+    let (_, body) = case.split_once("+++ faber\n").expect("faber section");
+    body.split_once("\n+++ ").map_or(body, |(source, _)| source)
+}
+
 fn config(target: Target) -> Config {
     Config::default()
         .with_latin_locale()
@@ -686,7 +692,9 @@ fn clif_qualifies_authored_range_lockstep_corpus_cases() {
             include_str!("../../../../corpus/behavior/reduction/range-lockstep-implied/main.fab"),
         ),
     ] {
-        let source = case.split_once("+++ faber\n").expect("faber section").1;
+        assert!(case.contains("+++ text stdout"), "{name}");
+        let source = faber_section(case);
+        assert!(!source.contains("+++ "), "{name} stops at the next section");
         let unit = analyze_source(&Session::new(cfg.clone()), name, source, AnalyzeRequest::default())
             .unwrap_or_else(|errors| panic!("expected qualification: {name}: {errors:?}"));
         assert!(lockstep_count(&unit) > 0, "{name} keeps its authored heads");
@@ -695,8 +703,6 @@ fn clif_qualifies_authored_range_lockstep_corpus_cases() {
 
 #[test]
 fn migrated_lockstep_join_corpus_sources_keep_their_declared_outcomes() {
-    let faber_source = |case: &'static str| case.split_once("+++ faber\n").expect("faber section").1;
-
     // The C concept check keeps a clean analysis with the joined tensor head.
     let c_cfg = Config::default()
         .with_dev_locale_root()
@@ -704,7 +710,7 @@ fn migrated_lockstep_join_corpus_sources_keep_their_declared_outcomes() {
     let analyzed = analyze_source(
         &Session::new(c_cfg),
         "reducta-lockstep-check.fab",
-        faber_source(include_str!(
+        faber_section(include_str!(
             "../../../../corpus/reference/concept/reducta-range-en/reducta-lockstep-check.fab"
         )),
         AnalyzeRequest::default(),
@@ -718,15 +724,18 @@ fn migrated_lockstep_join_corpus_sources_keep_their_declared_outcomes() {
     );
 
     // The COBOL behavior case executes both shortened walks; both heads qualify.
+    let cobol_case =
+        include_str!("../../../../corpus/behavior/implied-range/lockstep-reductions-use-shortest-walk/main.fab");
+    assert!(cobol_case.contains("+++ text stdout"));
+    let cobol_source = faber_section(cobol_case);
+    assert!(!cobol_source.contains("+++ "), "the stdout section stays out of analysis");
     let cobol_cfg = Config::default()
         .with_dev_locale_root()
         .with_target(Target::HirCobol);
     let analyzed = analyze_source(
         &Session::new(cobol_cfg),
         "lockstep-reductions-use-shortest-walk.fab",
-        faber_source(include_str!(
-            "../../../../corpus/behavior/implied-range/lockstep-reductions-use-shortest-walk/main.fab"
-        )),
+        cobol_source,
         AnalyzeRequest::default(),
     )
     .unwrap_or_else(|errors| panic!("lockstep-reductions-use-shortest-walk: {errors:?}"));
@@ -739,7 +748,7 @@ fn migrated_lockstep_join_corpus_sources_keep_their_declared_outcomes() {
     let errors = match analyze_source(
         &Session::new(clif_cfg),
         "invalid-lockstep-reduction-mismatch.fab",
-        faber_source(include_str!(
+        faber_section(include_str!(
             "../../../../corpus/reference/concept/range-head-sugar-en/invalid-lockstep-reduction-mismatch.fab"
         )),
         AnalyzeRequest::default(),
