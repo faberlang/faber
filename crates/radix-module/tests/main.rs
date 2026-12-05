@@ -26,6 +26,7 @@ mod go_lockstep_pipeline_test;
 mod hir_artifact_adversarial;
 mod hir_artifact_round_trip;
 mod hir_trivia;
+mod k8_filum_cross_row_test;
 mod locale002_explicit_pack;
 mod math_word_locale002;
 #[cfg(feature = "hir-ts")]
