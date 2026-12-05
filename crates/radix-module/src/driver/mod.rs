@@ -1399,8 +1399,12 @@ fn generate_clif_output(
             Ok(crate::Output::ClifObject(crate::ClifObjectOutput { bytes: object.bytes }))
         }
         crate::ClifEngine::Jit(runtime) => {
+            // Match object emission: host tensor operations are available, while an
+            // empty route still refuses kernel dispatch without a device plan.
+            let route = radix_mir_clif::capability::DeviceRoute::default();
             let program =
-                radix_mir_clif::emit_jit(&mir.validated, &mir.interner, &runtime.symbols()).map_err(codegen_error)?;
+                radix_mir_clif::emit_jit_with_device(&mir.validated, &mir.interner, &runtime.symbols(), &route)
+                    .map_err(codegen_error)?;
             Ok(crate::Output::ClifJit(crate::ClifJitOutput { program }))
         }
     }

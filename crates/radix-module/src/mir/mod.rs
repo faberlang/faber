@@ -63,6 +63,10 @@ mod corpus_u64_jit_test;
 #[path = "corpus_euler_jit_test.rs"]
 mod corpus_euler_jit_test;
 
+#[cfg(all(test, feature = "mir-clif"))]
+#[path = "corpus_lockstep_jit_test.rs"]
+mod corpus_lockstep_jit_test;
+
 #[cfg(test)]
 #[path = "fmir_target_delegation_test.rs"]
 mod fmir_target_delegation_test;
