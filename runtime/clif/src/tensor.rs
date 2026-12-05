@@ -2782,13 +2782,21 @@ pub unsafe extern "C" fn __faber_clif_v1_byte_view_tensor(
     if count.checked_mul(dense_element_width(kind)) != Some(size) {
         return 0;
     }
-    let image = unsafe { &*view }.window_items(size);
+    let image = unsafe { &*view }.view();
+    if image.len() != size {
+        return 0;
+    }
     // SAFETY: live arena for the call.
     unsafe {
         tensor_from_image(
             arena,
             image.len(),
-            |index| image[index].1 as u8,
+            |index| {
+                image
+                    .get(index as i64)
+                    .unwrap_or_else(|| crate::exact_trap("invalid byte view index"))
+                    as u8
+            },
             shape,
             kind,
             flags,

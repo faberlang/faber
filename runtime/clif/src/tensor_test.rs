@@ -2869,6 +2869,25 @@ fn byte_view_conversion_tensor_reads_window_and_rejects_short_input() {
 }
 
 #[test]
+fn byte_view_tensor_reads_nested_text_window() {
+    let arena = arena();
+    let text = crate::text::text_new(arena, &[99, 88, 1, 2, 3, 4, 77]);
+    // SAFETY: each descriptor is within its parent and the backing remains live.
+    let parent = unsafe { crate::list::__faber_clif_v1_byte_list_view(arena, 1, text, 1, 5) };
+    let child =
+        unsafe { crate::list::__faber_clif_v1_byte_list_view(arena, 2, parent.cast(), 1, 4) };
+    let tensor = unsafe {
+        super::__faber_clif_v1_byte_view_tensor(arena, child, 4, shape_list(arena, &[1]), 5, 0)
+    };
+    assert_ne!(tensor, 0);
+    assert_eq!(unsafe { host(arena) }.get(tensor).cells.raw(0), 0x0403_0201);
+    let wrong_size = unsafe {
+        super::__faber_clif_v1_byte_view_tensor(arena, child, 8, shape_list(arena, &[2]), 5, 0)
+    };
+    assert_eq!(wrong_size, 0);
+}
+
+#[test]
 fn tensor_shaped_compare_covers_all_ops_strict_nan_empty_broadcasts_and_zero_allocation() {
     use super::__faber_clif_v1_tensor_shaped_compare;
     use crate::{TAG_TENSOR, TAG_U64};

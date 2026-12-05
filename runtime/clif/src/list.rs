@@ -76,35 +76,67 @@ const _: () = {
 /// Arena-owned descriptor for a checked, non-owning window into a byte list.
 /// Its length is also retained for use as an immutable byte-list carrier.
 pub struct ByteView {
-    source: *const List,
+    kind: i64,
+    source: *const u8,
     start: usize,
     len: usize,
 }
 
 impl ByteView {
-    /// Read an index only within this view, even if the source has trailing bytes.
     fn get(&self, index: i64) -> Option<i64> {
         let index = usize::try_from(index).ok()?;
         if index >= self.len {
             return None;
         }
-        // SAFETY: the source remains live and immutable for the view's lifetime.
-        let source = unsafe { &*self.source };
-        source
-            .items
-            .get(self.start.checked_add(index)?)
-            .map(|(_, bits)| bits)
+        self.view().get(index as i64)
     }
 
-    /// The window's `len` bytes, read directly off the source list without
-    /// copying through an owned list. The generator passes the view type's
-    /// static `N`; construction guarantees `start + N` is inside the source.
-    pub(crate) fn window_items(&self, len: usize) -> &[(i32, i64)] {
-        // SAFETY: the view's source is a live list for the view's lifetime.
-        let source = unsafe { &*self.source };
-        let end = self.start + len;
-        &source.items[self.start..end]
+    /// Borrow exactly the visible bytes from the original live backing.
+    pub(crate) fn view(&self) -> ByteListView<'_> {
+        let end = self.start + self.len;
+        match self.kind {
+            ByteListCarrier::LIST => {
+                // SAFETY: constructors retain the live immutable backing and its kind.
+                let source = unsafe { &*self.source.cast::<List>() };
+                ByteListView::Window(&source.items[self.start..end])
+            }
+            ByteListCarrier::TEXT => {
+                // SAFETY: the text backing remains live and immutable for the view.
+                let bytes = unsafe { text_bytes(self.source) };
+                ByteListView::Text(&bytes[self.start..end])
+            }
+            _ => exact_trap("invalid byte view backing"),
+        }
     }
+}
+
+/// Construct a window whose bounds were validated against the receiver by MIR.
+/// Nested windows retain the original backing rather than the parent descriptor.
+///
+/// # Safety
+/// The carrier must have a valid list, text, or window tag and a live immutable
+/// handle. `start` and `size` must be nonnegative and describe a window within
+/// its visible bounds. The arena must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_byte_list_view(
+    arena: *const Arena,
+    kind: i64,
+    handle: *const u8,
+    start: i64,
+    size: i64,
+) -> *const ByteView {
+    let (kind, source, base) = if kind == ByteListCarrier::WINDOW {
+        let parent = unsafe { &*handle.cast::<ByteView>() };
+        (parent.kind, parent.source, parent.start)
+    } else {
+        (kind, handle, 0)
+    };
+    arena.put(ByteView {
+        kind,
+        source,
+        start: base + start as usize,
+        len: size as usize,
+    })
 }
 
 /// Create a byte view, or return null when the requested window is out of bounds.
@@ -130,7 +162,8 @@ pub unsafe extern "C" fn __faber_clif_v1_byte_view(
         return std::ptr::null();
     }
     arena.put(ByteView {
-        source,
+        kind: ByteListCarrier::LIST,
+        source: source.cast(),
         start,
         len: size,
     })
@@ -170,9 +203,10 @@ pub unsafe extern "C" fn __faber_clif_v1_byte_view_read_scalar(
 ) -> i64 {
     let width = width as usize;
     assert!((1..=8).contains(&width), "invalid byte view width");
-    let window = unsafe { &*view }.window_items(width);
+    let window = unsafe { &*view }.view();
+    assert_eq!(width, window.len());
     let mut bytes = [0_u8; 8];
-    for (byte, &(_, bits)) in bytes.iter_mut().zip(window) {
+    for (byte, bits) in bytes.iter_mut().zip(window.bytes()) {
         *byte = bits as u8;
     }
     crate::numeric::decode_scalar_pattern(&bytes[..width], flags)
@@ -190,8 +224,9 @@ pub unsafe extern "C" fn __faber_clif_v1_byte_view_bytes(
     size: i64,
 ) -> *mut List {
     let size = size as usize;
-    let window = unsafe { &*view }.window_items(size);
-    list_new_from(arena, window)
+    let window = unsafe { &*view }.view();
+    assert_eq!(size, window.len());
+    window.slice(arena, 0, size as i64)
 }
 
 /// Two-word, non-owning representation reserved for immutable byte-list references.
@@ -226,7 +261,7 @@ impl ByteListCarrier {
             Self::TEXT => Some(ByteListView::Text(unsafe { text_bytes(self.handle) })),
             Self::WINDOW => {
                 let view = unsafe { &*self.handle.cast::<ByteView>() };
-                Some(ByteListView::Window(view.window_items(view.len)))
+                Some(view.view())
             }
             _ => None,
         }

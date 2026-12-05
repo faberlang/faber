@@ -600,6 +600,12 @@ pub const BYTE_VIEW: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, I64, I64],
     ret: Some(Ptr),
 };
+/// Construct a prevalidated byte-list window from a tagged carrier.
+pub const BYTE_LIST_VIEW: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_byte_list_view",
+    params: &[I64, Ptr, I64, I64],
+    ret: Some(Ptr),
+};
 /// Read from a view after checking the index against its static length.
 pub const BYTE_VIEW_GET: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_byte_view_get",
@@ -3922,6 +3928,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     LIST_PUSH,
     LIST_EXTEND,
     BYTE_VIEW,
+    BYTE_LIST_VIEW,
     BYTE_VIEW_GET,
     BYTE_VIEW_READ_SCALAR,
     BYTE_VIEW_BYTES,

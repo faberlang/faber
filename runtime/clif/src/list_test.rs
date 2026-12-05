@@ -130,7 +130,7 @@ fn byte_view_checks_bounds_and_reads_backing_without_copying() {
     let view = unsafe { __faber_clif_v1_byte_view(arena, source, 1, 2) };
     assert!(!view.is_null());
     assert_eq!(unsafe { &*arena }.allocations() - before, 1);
-    assert_eq!(unsafe { (*view).source }, source);
+    assert_eq!(unsafe { (*view).source }, source.cast_const().cast());
     assert_eq!(unsafe { __faber_clif_v1_byte_view_get(arena, view, 1) }, 30);
     assert!(!unsafe { __faber_clif_v1_byte_view(arena, source, 3, 0) }.is_null());
     for (start, size) in [(-1, 1), (0, -1), (4, 0), (2, 2), (i64::MAX, i64::MAX)] {
@@ -319,4 +319,68 @@ fn list_sorted_fast_path_matches_element_order_for_scalars_and_preserves_source(
         unsafe { &*sorted_mixed }.items.as_slice(),
         &[(TAG_BOOL, 0), (TAG_INT, 2), (TAG_INT, 10)]
     );
+}
+
+#[test]
+fn byte_list_view_flattens_list_and_text_windows() {
+    let arena = crate::test_arena_ptr();
+    let list = list_new_from(
+        arena,
+        &[
+            (TAG_BITS, 9),
+            (TAG_BITS, 10),
+            (TAG_BITS, 11),
+            (TAG_BITS, 12),
+        ],
+    );
+    let text = text_new(arena, &[9, 10, 11, 12]);
+    for (kind, handle) in [
+        (ByteListCarrier::LIST, list.cast_const().cast()),
+        (ByteListCarrier::TEXT, text),
+    ] {
+        // SAFETY: both windows are within their visible parent and all handles stay live.
+        let parent = unsafe { __faber_clif_v1_byte_list_view(arena, kind, handle, 1, 3) };
+        let child = unsafe {
+            __faber_clif_v1_byte_list_view(arena, ByteListCarrier::WINDOW, parent.cast(), 1, 1)
+        };
+        let view = unsafe { &*child };
+        assert_eq!(view.source, handle);
+        assert_eq!(view.start, 2);
+        assert_eq!(view.get(0), Some(11));
+        assert_eq!(view.get(1), None);
+        // SAFETY: an empty window at the visible end is valid.
+        let empty = unsafe {
+            __faber_clif_v1_byte_list_view(arena, ByteListCarrier::WINDOW, parent.cast(), 3, 0)
+        };
+        assert_eq!(unsafe { &*empty }.get(0), None);
+        assert_eq!(unsafe { &*empty }.start, 4);
+        assert_eq!(
+            unsafe { __faber_clif_v1_byte_list_len(arena, ByteListCarrier::WINDOW, child.cast()) },
+            1
+        );
+        assert_eq!(
+            unsafe { __faber_clif_v1_byte_view_read_scalar(arena, child, 1, 0) },
+            11
+        );
+        assert_eq!(
+            unsafe {
+                __faber_clif_v1_byte_list_get(arena, ByteListCarrier::WINDOW, child.cast(), 0)
+            },
+            11
+        );
+        assert_eq!(
+            unsafe {
+                __faber_clif_v1_byte_list_read_scalar(
+                    arena,
+                    ByteListCarrier::WINDOW,
+                    child.cast(),
+                    1,
+                    0,
+                )
+            },
+            11
+        );
+        let copy = unsafe { __faber_clif_v1_byte_view_bytes(arena, child, 1) };
+        assert_eq!(unsafe { &*copy }.items[0].1, 11);
+    }
 }
