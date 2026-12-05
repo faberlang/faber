@@ -307,12 +307,13 @@ impl TypeChecker<'_> {
             }
         }
         let kept: Vec<usize> = (0..rank).filter(|index| !axes.contains(index)).collect();
-        let result_shape = if let [only] = kept[..] {
-            dims[only]
-        } else {
-            let kept_dims = kept.iter().map(|&index| dims[index]).collect();
-            self.types.intern_index(IndexExpr::Tuple(kept_dims))
-        };
+        // A rank-one result keeps its ordered tuple spelling. A bare dimension is
+        // also a whole-shape size parameter (`size Shape` in `tensor<T, Shape>`),
+        // so dropping the tuple would make `tensor<f32, [C]>` and `tensor<f32, C>`
+        // unrelated: a copy into a declared `[C]` destination would then fail the
+        // strict shape unifier.
+        let kept_dims = kept.iter().map(|&index| dims[index]).collect();
+        let result_shape = self.types.intern_index(IndexExpr::Tuple(kept_dims));
         let result_element = mean_float_element.unwrap_or(element);
         let result_element = if matches!(op, HirReductionOp::ArgMax | HirReductionOp::ArgMin) {
             let coordinate = self.number_type();

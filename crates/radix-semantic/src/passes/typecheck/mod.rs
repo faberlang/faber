@@ -65,6 +65,9 @@ mod applied_nullable_fields_test;
 #[path = "at_read_test.rs"]
 mod at_read_test;
 #[cfg(test)]
+#[path = "axis_reduction_generic_test.rs"]
+mod axis_reduction_generic_test;
+#[cfg(test)]
 #[path = "axis_reduction_multi_test.rs"]
 mod axis_reduction_multi_test;
 /// Function, constructor, and method invocation checking.
