@@ -40,7 +40,7 @@ const MAX_CHAIN_LEN: usize = 16;
 /// Whole-function temporary read/write counts used to prove that every
 /// intermediate temporary in a fused store chain is dead outside that chain.
 #[derive(Debug, Default)]
-pub(super) struct TempUses {
+pub(crate) struct TempUses {
     reads: FxHashMap<MirTempId, u32>,
     writes: FxHashMap<MirTempId, u32>,
     value_reads: FxHashSet<MirValueId>,
@@ -49,7 +49,7 @@ pub(super) struct TempUses {
 impl TempUses {
     /// Scan `function` once using the exhaustive MIR visitor to count all
     /// temporary reads, temporary writes, and direct `MirOperand::Value` uses.
-    pub(super) fn collect(function: &MirFunction) -> Self {
+    pub(crate) fn collect(function: &MirFunction) -> Self {
         let mut uses = Self::default();
         for block in &function.blocks {
             for statement in &block.statements {
@@ -92,11 +92,11 @@ impl TempUses {
         }
     }
 
-    fn read_count(&self, temp: MirTempId) -> u32 {
+    pub(crate) fn read_count(&self, temp: MirTempId) -> u32 {
         self.reads.get(&temp).copied().unwrap_or(0)
     }
 
-    fn write_count(&self, temp: MirTempId) -> u32 {
+    pub(crate) fn write_count(&self, temp: MirTempId) -> u32 {
         self.writes.get(&temp).copied().unwrap_or(0)
     }
 

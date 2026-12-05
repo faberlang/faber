@@ -60,7 +60,7 @@ mod decimal_methods;
 mod device;
 mod display;
 mod entry_shims;
-mod fast_store;
+pub(crate) mod fast_store;
 mod frame;
 mod jit;
 pub(crate) use jit::jit_libcall_symbols;
@@ -604,6 +604,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         // carrier as the runner; atomic values keep falling through.
         Type::Tensor(element, _)
             if tensor_kind_code(table, *element).is_some()
+                || is_wide_tensor_element(table, *element)
                 || table.complex_float_format(*element).is_some()
                 || dense_vector_lanes(table, *element).is_some()
                 || optional_tensor_kind_code(table, *element).is_some()
@@ -640,6 +641,15 @@ pub(crate) fn dense_vector_lanes(table: &TypeTable, element: TypeId) -> Option<(
         }
         _ => None,
     }
+}
+
+/// The exact signed intermediate used by host integer tensor arithmetic.
+/// This is not a general tensor storage kind; only the guarded lift-to-store path uses it.
+pub(crate) fn is_wide_tensor_element(table: &TypeTable, element: TypeId) -> bool {
+    matches!(
+        resolve(table, element),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::SignedBits(128))
+    )
 }
 
 /// Bridge storage code for a scalar tensor element. F16 and BF16 have no typed dense backing:

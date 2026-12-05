@@ -927,7 +927,15 @@ impl FunctionLower<'_, '_> {
         let Some(destination) = destination else {
             return Err(Decline::new("tensor lift without destination"));
         };
-        let kind = self.tensor_result_kind(call)?;
+        let Type::Tensor(element, _) = self.state.input.types.get(call.return_ty.semantic_id())
+        else {
+            return Err(Decline::new("tensor result type"));
+        };
+        let kind = if super::super::is_wide_tensor_element(self.state.input.types, *element) {
+            abi::device::TENSOR_KIND_WIDE_I128
+        } else {
+            self.tensor_result_kind(call)?
+        };
         // WHY: mask logic is the one lift family whose scalar peers are boolean, so
         // its cells admit the boolean carrier beside the numeric ones.
         let logic = matches!(op, MirLiftOp::Not | MirLiftOp::And | MirLiftOp::Or);
@@ -1040,10 +1048,12 @@ impl FunctionLower<'_, '_> {
                 ));
             }
         }
-        let tag = self
-            .builder
-            .ins()
-            .iconst(types::I32, Self::element_tag(rep)?);
+        let tag_code = if rep == Rep::Int && self.is_u64_index_operand(operand) {
+            abi::TAG_U64
+        } else {
+            Self::element_tag(rep)?
+        };
+        let tag = self.builder.ins().iconst(types::I32, tag_code);
         let bits = self.element_bits_unpinned(value, rep);
         Ok((tag, bits))
     }

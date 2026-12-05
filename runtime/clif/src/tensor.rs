@@ -3102,7 +3102,8 @@ unsafe fn series(host: &TensorHost, tag: i32, bits: i64) -> Series<'_> {
     match tag {
         TAG_TENSOR => Series::Tensor(host.get(bits)),
         TAG_FLOAT | TAG_FLOAT32 => Series::Float(f64::from_bits(bits as u64)),
-        TAG_INT | TAG_U64 => Series::Int(i128::from(bits)),
+        TAG_INT => Series::Int(i128::from(bits)),
+        TAG_U64 => Series::Int(i128::from(bits.cast_unsigned())),
         _ => exit_trap(trap_text::TENSOR_LIFT_ELEMENT_TYPE, TrapKind::ProgramLogic),
     }
 }

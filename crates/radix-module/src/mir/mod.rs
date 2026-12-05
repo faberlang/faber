@@ -75,6 +75,10 @@ mod fmir_target_delegation_test;
 #[path = "float_literal_receiver_test.rs"]
 mod float_literal_receiver_test;
 #[cfg(all(test, feature = "mir-clif"))]
+#[path = "wide_tensor_store_test.rs"]
+mod wide_tensor_store_test;
+
+#[cfg(all(test, feature = "mir-clif"))]
 #[path = "fused_widening_test.rs"]
 mod fused_widening_test;
 #[cfg(test)]

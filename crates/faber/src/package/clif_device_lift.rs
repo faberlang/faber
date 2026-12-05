@@ -1069,8 +1069,19 @@ pub(super) unsafe extern "C" fn tensor_store(
         let data = values
             .into_iter()
             .map(|value| {
-                let exact = value_as_int(arena, &value);
+                let exact = match &value {
+                    Value::Magnus(value) => value
+                        .to_i128()
+                        .unwrap_or_else(|| trap(arena, "integer tensor store carrier")),
+                    _ => value_as_int(arena, &value),
+                };
                 if !(low..=high).contains(&exact) {
+                    if exact < 0 && width.is_unsigned_int() {
+                        let (site, overflow) = suffix
+                            .strip_suffix(" (integer overflow)")
+                            .map_or((suffix.as_ref(), ""), |site| (site, " (integer overflow)"));
+                        trap(arena, &format!("{exact}{site} (a negative value cannot be stored in an unsigned slot){overflow}"));
+                    }
                     trap(arena, &format!("{exact}{suffix}"));
                 }
                 if width == NumericWidth::U64 {
@@ -1647,6 +1658,83 @@ fn lift_float_values(
         .collect()
 }
 
+/// Compute a guarded wide integer lift without narrowing its intermediate cells.
+/// The classifier permits this kind only for a private lift result consumed by a store.
+fn wide_store_lift(
+    arena: &Arena,
+    op: i64,
+    left_tag: i32,
+    left_bits: i64,
+    right_tag: i32,
+    right_bits: i64,
+) -> i64 {
+    let operator = match op {
+        0 => radix_mir::MirBinOp::Add,
+        1 => radix_mir::MirBinOp::Sub,
+        2 => radix_mir::MirBinOp::Mul,
+        3 => radix_mir::MirBinOp::Div,
+        4 => radix_mir::MirBinOp::Mod,
+        _ => trap(arena, "device bridge tensor lift operator"),
+    };
+    let _roots = operand_roots(
+        arena,
+        &tagged_roots(&[(left_tag, left_bits), (right_tag, right_bits)]),
+    );
+    let left = lift_operand(arena, left_tag, left_bits);
+    let right = lift_operand(arena, right_tag, right_bits);
+    let (shape, extra) = match (&left, &right) {
+        (LiftOperand::Tensor { shape: a, .. }, LiftOperand::Tensor { shape: b, .. }) => {
+            if a != b {
+                trap(arena, "tensor lift shape");
+            }
+            (a.clone(), vec![left_bits, right_bits])
+        }
+        (LiftOperand::Tensor { shape, .. }, _) => (shape.clone(), vec![left_bits]),
+        (_, LiftOperand::Tensor { shape, .. }) => (shape.clone(), vec![right_bits]),
+        _ => trap(arena, "device bridge tensor lift operands"),
+    };
+    let count = tensor_shape_element_count(&shape)
+        .unwrap_or_else(|| trap(arena, "tensor element count overflows"));
+    let left = lift_values(&left, count);
+    let right = lift_values(&right, count);
+    if left.len() != count || right.len() != count {
+        trap(arena, "tensor lift backing-length mismatch");
+    }
+    let width = radix_types::NumericWidth::SignedBits(128);
+    let data = left
+        .iter()
+        .zip(&right)
+        .map(|(a, b)| {
+            let value = radix_mir_values::exact_int::exact_int_binop(
+                a,
+                b,
+                operator,
+                width,
+                Span::default(),
+            )
+            .unwrap_or_else(|| trap(arena, "tensor lift element type mismatch"))
+            .unwrap_or_else(|error| trap(arena, &error.message));
+            let exact = radix_mir_values::inf::to_magnus(&value)
+                .unwrap_or_else(|| trap(arena, "tensor lift element type mismatch"));
+            if !width.contains_magnus(&exact) {
+                trap(
+                    arena,
+                    &format!("{exact} does not fit in `signed[128]` (collection element)"),
+                );
+            }
+            value
+        })
+        .collect();
+    with_bridge(arena, |state| {
+        collect_if_due(arena, state, &extra);
+        match tensor_value_kind(data, None, shape, Span::default()) {
+            Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
+            Ok(_) => trap(arena, "tensor lift result carrier"),
+            Err(error) => trap(arena, &error.message),
+        }
+    })
+}
+
 /// Apply one elementwise operator over a tensor and a tensor or broadcast scalar:
 /// (op, left tag, left bits, right tag, right bits, result element kind) -> handle.
 ///
@@ -1665,6 +1753,9 @@ pub(super) unsafe extern "C" fn tensor_lift(
 ) -> i64 {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
+    if kind == device::TENSOR_KIND_WIDE_I128 {
+        return wide_store_lift(arena, op, left_tag, left_bits, right_tag, right_bits);
+    }
     if let Some(format) = complex_kind_format(kind) {
         // SAFETY: the lift operands obey the identical ABI; the arena is live.
         return unsafe {
@@ -1768,6 +1859,9 @@ pub(super) unsafe extern "C" fn tensor_arithmetic(
 ) -> i64 {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
+    if kind == device::TENSOR_KIND_WIDE_I128 {
+        return wide_store_lift(arena, op, left_tag, left_bits, right_tag, right_bits);
+    }
     if let Some(format) = complex_kind_format(kind) {
         // SAFETY: the operands use the same lift ABI and the arena is live.
         return unsafe {

@@ -188,6 +188,8 @@ pub struct ClifCapability<'a> {
     /// Dense host tensors that participate in a supported value conversion. This admits their
     /// carrier without admitting unrelated tensor construction or collection operations.
     host_tensors: FxHashSet<TypeId>,
+    /// Wide temporaries proven to flow directly from a lift into a store.
+    wide_store_tensors: FxHashSet<radix_mir::MirTempId>,
     /// Object artifacts use the archive's dense-only tensor representation, not the JIT view
     /// bridge. Their transpose operation is refused rather than copying a value that should alias.
     object_runtime: bool,
@@ -449,6 +451,83 @@ pub fn reachable_from_with_device(
     seen
 }
 
+/// Admit only private i128 lift temporaries immediately consumed by an integer tensor store.
+/// Other uses retain the existing refusal, including locals, calls and projected reads.
+fn wide_store_tensors(
+    types: &TypeTable,
+    function: &MirFunction,
+) -> FxHashSet<radix_mir::MirTempId> {
+    let is_wide = |ty: MirType| match types.get(ty.semantic_id()) {
+        Type::Tensor(element, _) => crate::lower::is_wide_tensor_element(types, *element),
+        _ => false,
+    };
+    if !function.temps.iter().any(|temp| is_wide(temp.ty)) {
+        return FxHashSet::default();
+    }
+    if function.params.iter().any(|p| is_wide(p.ty))
+        || function.locals.iter().any(|p| is_wide(p.ty))
+        || is_wide(function.return_ty)
+    {
+        return FxHashSet::default();
+    }
+    let uses = crate::lower::fast_store::TempUses::collect(function);
+    let mut result = FxHashSet::default();
+    for temp in function.temps.iter().filter(|temp| is_wide(temp.ty)) {
+        if uses.read_count(temp.id) != 1 || uses.write_count(temp.id) != 1 {
+            return FxHashSet::default();
+        }
+        let found = function.blocks.iter().any(|block| {
+            block.statements.windows(2).any(|pair| {
+                let MirStatementKind::RuntimeCall {
+                    destination: Some(place),
+                    call,
+                } = &pair[0].kind
+                else {
+                    return false;
+                };
+                if place.base != radix_mir::MirPlaceBase::Temp(temp.id)
+                    || !place.projections.is_empty()
+                    || call.return_ty != temp.ty
+                    || !matches!(
+                        call.intrinsic,
+                        MirIntrinsic::TensorLift(
+                            MirLiftOp::Add
+                                | MirLiftOp::Sub
+                                | MirLiftOp::Mul
+                                | MirLiftOp::Div
+                                | MirLiftOp::Mod
+                        ) | MirIntrinsic::Collection(
+                            MirCollectionOp::TensorAdd
+                                | MirCollectionOp::TensorSub
+                                | MirCollectionOp::TensorMul
+                                | MirCollectionOp::TensorDiv
+                        )
+                    )
+                {
+                    return false;
+                }
+                let MirStatementKind::RuntimeCall { call: store, .. } = &pair[1].kind else {
+                    return false;
+                };
+                let MirIntrinsic::Convert(conversion) = &store.intrinsic else {
+                    return false;
+                };
+                conversion.source_ty == temp.ty
+                    && conversion.params.is_empty()
+                    && conversion.recovery.is_none()
+                    && conversion.recovery_block.is_none()
+                    && crate::lower::tensor_integer_store(types, conversion).is_some()
+                    && matches!(store.args.as_slice(), [MirOperand::Temp(id)] if *id == temp.id)
+            })
+        });
+        if !found {
+            return FxHashSet::default();
+        }
+        result.insert(temp.id);
+    }
+    result
+}
+
 impl<'a> ClifCapability<'a> {
     /// The gap shape for a reachable compute-shader function the host would have to lower.
     ///
@@ -499,6 +578,7 @@ impl<'a> ClifCapability<'a> {
             failable_generators: FxHashSet::default(),
             host_tensors: FxHashSet::default(),
             object_runtime,
+            wide_store_tensors: FxHashSet::default(),
             gaps: Vec::new(),
             bit_pattern_ok: true,
             patterns: crate::lower::PatternFacts::default(),
@@ -827,6 +907,13 @@ impl<'a> ClifCapability<'a> {
             }
             // Dense tensor handles also use the host bridge for flattening and open-data boxing,
             // independently of a device session. Device operations are still checked separately.
+            // Wide tensors have no general bridge representation. Only the proven private
+            // lift-to-store temporary may use the boxed JIT-only carrier.
+            Type::Tensor(element, _)
+                if crate::lower::is_wide_tensor_element(self.types, *element) =>
+            {
+                Some(Gap::Policy("device value (tensor)".to_owned()))
+            }
             Type::Tensor(..) if self.host_tensors.contains(&ty.semantic_id()) => None,
             // The object route has no device session for tensor handles; retain the value family
             // in this policy refusal instead of lumping it in with other device payloads.
@@ -1651,6 +1738,7 @@ impl MirVisitor for ClifCapability<'_> {
     /// Source signature metadata supplies optionality erased from the parameter's plain type;
     /// missing source/signature entries skip that check rather than proving non-optionality.
     fn visit_function(&mut self, function: &MirFunction) {
+        self.wide_store_tensors = wide_store_tensors(self.types, function);
         self.slot_tys = function
             .params
             .iter()
@@ -1836,7 +1924,11 @@ impl MirVisitor for ClifCapability<'_> {
 
     /// Give compiler temporaries the same unknown-slot exception as locals.
     fn visit_temp(&mut self, temp: &MirTemp) {
-        if !self.is_unknown(temp.ty) {
+        if !self.is_unknown(temp.ty)
+            && !(self.device.is_some()
+                && !self.object_runtime
+                && self.wide_store_tensors.contains(&temp.id))
+        {
             self.check_type(temp.ty);
         }
     }

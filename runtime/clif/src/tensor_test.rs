@@ -270,6 +270,25 @@ fn tensor_lift_broadcasts_a_scalar_in_each_domain() {
     assert_eq!(element(arena, scaled, &[1]), 7.5);
 }
 
+/// The unsigned scalar tag preserves its high bit in either operand position.
+#[test]
+fn tensor_lift_unsigned_scalar_preserves_high_bit() {
+    let arena = arena();
+    let negative = int_tensor(arena, 3, &[-1, -2], &[2]);
+    let positive = int_tensor(arena, 3, &[1, 2], &[2]);
+    let high = (1_u64 << 63).cast_signed();
+    // SAFETY: the arena and both tensor handles remain live for the calls.
+    let sum =
+        unsafe { __faber_clif_v1_tensor_lift(arena, 0, 19, negative, super::TAG_U64, high, 3) };
+    // SAFETY: as above.
+    let difference =
+        unsafe { __faber_clif_v1_tensor_lift(arena, 1, super::TAG_U64, high, 19, positive, 3) };
+    for result in [sum, difference] {
+        assert_eq!(int_element(arena, result, 0), i128::from(i64::MAX));
+        assert_eq!(int_element(arena, result, 1), i128::from(i64::MAX) - 1);
+    }
+}
+
 /// A binary32 result rounds once at its store, from the value the wider domain
 /// produced.
 #[test]

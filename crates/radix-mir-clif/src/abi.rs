@@ -2711,6 +2711,9 @@ pub mod device {
     pub const TENSOR_KIND_CF32: i64 = 16;
     /// Boxed binary64 complex cells (`cf64`), carried as the runner's complex value.
     pub const TENSOR_KIND_CF64: i64 = 17;
+    /// JIT-only sentinel for a boxed exact signed-128 lift-to-store intermediate.
+    /// Negative so it cannot collide with dense, sparse, or packed element codes.
+    pub const TENSOR_KIND_WIDE_I128: i64 = -1;
 
     /// First packed element-kind code, above every sparse code: the dense and boxed kinds own
     /// `0..=17`, so no packed code can collide with a sparse member and the sparse admission
