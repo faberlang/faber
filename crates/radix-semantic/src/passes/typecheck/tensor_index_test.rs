@@ -336,6 +336,13 @@ fn integer_cross_entropy_rejects_invalid_shapes_and_types() {
     use radix_diagnostics::DiagnosticId;
     for (source, expected) in [
         (
+            r"functio amittit(tensor<i32, [2, 4]> logits, tensor<u32, [2]> ids) → i32 {
+    redde logits.cross_entropy(ids)
+}
+incipit {}",
+            DiagnosticId::SemanticArgumentTypeMismatch,
+        ),
+        (
             r"functio amittit(tf32[3, 4] logits, tensor<i32, [2]> ids) → f32 {
     redde logits.cross_entropy(ids)
 }
@@ -415,4 +422,215 @@ incipit {}",
         "{:?}",
         result.diagnostics
     );
+}
+
+#[test]
+fn weighted_integer_cross_entropy_checks_weights_and_keeps_refusal() {
+    use radix_diagnostics::DiagnosticId;
+    let valid = crate::test_support::analyze_source_la(
+        r"functio amittit(tf32[2, 4] logits, tensor<u32, [2]> ids, tf32[2] weights) → f32 {
+    redde logits.cross_entropy(ids, weights)
+}
+incipit {}",
+    );
+    assert!(valid.diagnostics.iter().any(|d| d.diagnostic_id == Some(DiagnosticId::TensorCrossEntropyIntegerLoweringNotYet)), "{:?}", valid.diagnostics);
+    assert!(
+        !valid.diagnostics.iter().any(|d| matches!(
+            d.diagnostic_id,
+            Some(
+                DiagnosticId::SemanticArgumentTypeMismatch | DiagnosticId::IncompatibleTensorIndex
+            )
+        )),
+        "{:?}",
+        valid.diagnostics
+    );
+    for (weights, expected) in [
+        ("tf32[3]", DiagnosticId::IncompatibleTensorIndex),
+        ("tf32[2, 1]", DiagnosticId::SemanticArgumentTypeMismatch),
+        (
+            "tensor<i32, [2]>",
+            DiagnosticId::SemanticArgumentTypeMismatch,
+        ),
+        (
+            "tensor<f16, [2]>",
+            DiagnosticId::SemanticArgumentTypeMismatch,
+        ),
+        (
+            "tensor<f64, [2]>",
+            DiagnosticId::SemanticArgumentTypeMismatch,
+        ),
+        ("f32", DiagnosticId::SemanticArgumentTypeMismatch),
+    ] {
+        let source = format!(
+            "functio amittit(tf32[2, 4] logits, tensor<i32, [2]> ids, {weights} weights) → f32 {{ redde logits.cross_entropy(ids, weights) }}\nincipit {{}}"
+        );
+        rejects_with_id(&source, expected);
+    }
+    for ids in ["tensor<i16, [2]>", "tensor<i32, [2, 1]>", "tf32[2]"] {
+        let source = format!(
+            "functio amittit(tf32[2, 4] logits, {ids} ids, tf32[2] weights) → f32 {{ redde logits.cross_entropy(ids, weights) }}\nincipit {{}}"
+        );
+        rejects_with_id(&source, DiagnosticId::SemanticArgumentTypeMismatch);
+    }
+    rejects_with_id(
+        r"functio amittit(tf32[2, 4] logits, tf32[2, 4] targets, tf32[2] weights) → f32 {
+    redde logits.cross_entropy(targets, weights)
+}
+incipit {}",
+        DiagnosticId::SemanticArgumentTypeMismatch,
+    );
+}
+
+#[test]
+fn weighted_integer_cross_entropy_localized_lookup_checks_batch() {
+    let pack =
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap();
+    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    config.locale_pack = Some(pack);
+    let result = crate::test_support::analyze_source_with_config(
+        r"fn loss(tensor<f32, [2, 4]> logits, tensor<i32, [2]> ids, tensor<f32, [3]> weights) → f32 {
+    return logits.cross_entropy(ids, weights)
+}
+main {}",
+        config,
+    );
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::IncompatibleTensorIndex)),
+        "{:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn weighted_integer_cross_entropy_symbolic_and_alias_shapes() {
+    use radix_diagnostics::DiagnosticId;
+    let result = crate::test_support::analyze_source_la(
+        r"typus Classes = tensor<u32, [2]>
+typus Pondera = tf32[2]
+functio fixa(tf32[2, 4] logits, Classes ids, Pondera weights) → f32 {
+    redde logits.cross_entropy(ids, weights)
+}
+functio generica<magnitudo B>(tf32[B, 4] logits, tensor<i32, [B]> ids, tf32[B] weights) → f32 {
+    redde logits.cross_entropy(ids, weights)
+}
+incipit {}",
+    );
+    assert_eq!(
+        result
+            .diagnostics
+            .iter()
+            .filter(
+                |d| d.diagnostic_id == Some(DiagnosticId::TensorCrossEntropyIntegerLoweringNotYet)
+            )
+            .count(),
+        2,
+        "{:?}",
+        result.diagnostics
+    );
+    assert!(
+        !result.diagnostics.iter().any(|d| matches!(
+            d.diagnostic_id,
+            Some(
+                DiagnosticId::SemanticArgumentTypeMismatch | DiagnosticId::IncompatibleTensorIndex
+            )
+        )),
+        "{:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn weighted_integer_cross_entropy_ref_operands_preserve_validation() {
+    let pack =
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap();
+    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    config.locale_pack = Some(pack);
+    let result = crate::test_support::analyze_source_with_config(
+        r"fn loss(ref tf32[2, 4] logits, ref tensor<i32, [2]> ids, ref tf32[3] weights) → f32 {
+    return logits.cross_entropy(ids, weights)
+}
+main {}",
+        config,
+    );
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::IncompatibleTensorIndex)),
+        "{:?}",
+        result.diagnostics
+    );
+    assert!(
+        result.diagnostics.iter().any(|d| d.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::TensorCrossEntropyIntegerLoweringNotYet)),
+        "{:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn integer_cross_entropy_borrowed_ids_check_batch_without_weights() {
+    let pack =
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap();
+    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    config.locale_pack = Some(pack);
+    let result = crate::test_support::analyze_source_with_config(
+        r"fn loss(ref tf32[2, 4] logits, ref tensor<u32, [3]> ids) → f32 {
+    return logits.cross_entropy(ids)
+}
+main {}",
+        config,
+    );
+    for id in [
+        radix_diagnostics::DiagnosticId::IncompatibleTensorIndex,
+        radix_diagnostics::DiagnosticId::TensorCrossEntropyIntegerLoweringNotYet,
+    ] {
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.diagnostic_id == Some(id)),
+            "{:?}",
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn integer_cross_entropy_ref_applied_alias_uses_batch_shapes() {
+    let pack =
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap();
+    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    config.locale_pack = Some(pack);
+    let result = crate::test_support::analyze_source_with_config(
+        r"type Ids<size N> = tensor<i32, [N]>
+type Weights<size N> = tf32[N]
+fn loss(ref tf32[2, 4] logits, ref Ids<size 2> ids, ref Weights<size 3> weights) → f32 {
+    return logits.cross_entropy(ids, weights)
+}
+main {}",
+        config,
+    );
+    for id in [
+        radix_diagnostics::DiagnosticId::IncompatibleTensorIndex,
+        radix_diagnostics::DiagnosticId::TensorCrossEntropyIntegerLoweringNotYet,
+    ] {
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.diagnostic_id == Some(id)),
+            "{:?}",
+            result.diagnostics
+        );
+    }
 }

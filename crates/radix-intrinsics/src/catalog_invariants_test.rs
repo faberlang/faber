@@ -1531,6 +1531,37 @@ fn text_find_catalog_keeps_receiver_and_arity_distinct() {
 }
 
 #[test]
+fn cross_entropy_arity_lookup_keeps_dense_and_weighted_rows_separate() {
+    let mut types = radix_types::TypeTable::new();
+    let float = types.intern(Type::SizedNumeric(
+        Primitive::Float,
+        radix_types::NumericWidth::F32,
+    ));
+    let rows = types.intern_index(IndexExpr::Literal(2));
+    let cols = types.intern_index(IndexExpr::Literal(4));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![rows, cols]));
+    let tensor = types.intern(Type::Tensor(float, shape));
+    for arity in [1, 2] {
+        let row = lookup_method(IntrinsicReceiver::Tensor, "cross_entropy", arity).unwrap();
+        assert_eq!(row.arg_count, arity);
+        assert!(std::ptr::eq(
+            row,
+            lookup_method_for_type_id(tensor, &types, "cross_entropy", arity).unwrap()
+        ));
+    }
+    let dense = lookup_method(IntrinsicReceiver::Tensor, "cross_entropy", 1).unwrap();
+    assert_eq!(
+        mir_collection_op(dense),
+        Some(MirCollectionOp::TensorCruxEntropia)
+    );
+    let weighted = lookup_method(IntrinsicReceiver::Tensor, "cross_entropy", 2).unwrap();
+    assert_eq!(mir_collection_op(weighted), None);
+    assert!(lookup_method(IntrinsicReceiver::Tensor, "cross_entropy", 0).is_none());
+    assert!(lookup_method(IntrinsicReceiver::Tensor, "cross_entropy", 3).is_none());
+    assert!(lookup_method(IntrinsicReceiver::List, "cross_entropy", 2).is_none());
+}
+
+#[test]
 fn list_mutations_have_specialized_mir_owners() {
     for (name, kind, params) in [
         (

@@ -3817,6 +3817,9 @@ fn check_tensor_method_args(
     // as a whole. Its peer operands are checked against intrinsic parameter
     // types, so inheriting that boundary would reject a fresh TensorPeer shape
     // hole before the intrinsic can relate it to the receiver.
+    let weighted_cross_entropy = entry.faber_name
+        == radix_intrinsics::IntrinsicId::CrossEntropy.canonical_key()
+        && args.len() == 2;
     checker.with_cleared_shape_boundary(|tc| {
         for (arg_index, ((arg, kind), param)) in args
             .iter_mut()
@@ -3876,6 +3879,13 @@ fn check_tensor_method_args(
                         radix_diagnostics::DiagnosticId::TensorCrossEntropyIntegerLoweringNotYet,
                         arg.span,
                     );
+                } else if weighted_cross_entropy {
+                    // Dense cross-entropy has no mask operand. In particular it
+                    // must never reach the dense MIR operation with three args.
+                    tc.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
+                        arg.span,
+                    );
                 } else {
                     tc.unify_assign_issue(
                         arg_ty,
@@ -3884,6 +3894,9 @@ fn check_tensor_method_args(
                         radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
                     );
                 }
+            } else if weighted_cross_entropy && arg_index == 1 {
+                let weights_ty = tc.check_expr(&mut arg.expr);
+                check_integer_cross_entropy_weights(tc, receiver_ty, weights_ty, arg.span);
             } else {
                 let site = argument_site(arg.name);
                 let arg_ty = tc.check_store_expr(&mut arg.expr, param.ty, site);
@@ -3901,6 +3914,75 @@ fn check_tensor_method_args(
     ret
 }
 
+/// Normalize tensor aliases inside and outside borrowed access markers.
+fn cross_entropy_carrier(checker: &mut TypeChecker<'_>, ty: TypeId) -> TypeId {
+    let resolved = checker.value_carrier_type(ty);
+    let (_, payload) = checker.types.peel_access_marker(resolved);
+    checker.value_carrier_type(payload)
+}
+
+/// Validate the rank, element type and batch extent of the optional row weights.
+fn check_integer_cross_entropy_weights(
+    checker: &mut TypeChecker<'_>,
+    receiver_ty: TypeId,
+    weights_ty: TypeId,
+    span: radix_lexer::Span,
+) {
+    let receiver_ty = cross_entropy_carrier(checker, receiver_ty);
+    let Type::Tensor(element, receiver_shape) = checker.types.get(receiver_ty).clone() else {
+        return;
+    };
+    let weights_ty = cross_entropy_carrier(checker, weights_ty);
+    let Type::Tensor(weight_element, weight_shape) = checker.types.get(weights_ty).clone() else {
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
+            span,
+        );
+        return;
+    };
+    // A tensor is passed as a buffer, not elementwise through a store; do
+    // not accept a scalar widening that the fused kernel would never perform.
+    checker.unify_invariant_issue(
+        weight_element,
+        element,
+        span,
+        radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
+    );
+    let receiver_shape = checker.resolve_index(receiver_shape);
+    let weight_shape = checker.resolve_index(weight_shape);
+    let receiver_dims = checker.types.get_index(receiver_shape).clone();
+    let weight_dims = checker.types.get_index(weight_shape).clone();
+    match (receiver_dims, weight_dims) {
+        (IndexExpr::Tuple(receiver_dims), IndexExpr::Tuple(weight_dims)) => {
+            if let ([batch, _], [weight_batch]) = (receiver_dims.as_slice(), weight_dims.as_slice())
+            {
+                if super::tensor_index::unify_tensor_shape_indices(
+                    checker,
+                    *batch,
+                    *weight_batch,
+                    span,
+                )
+                .is_err()
+                {
+                    return;
+                }
+            } else {
+                checker.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
+                    span,
+                );
+            }
+        }
+        (_, IndexExpr::Tuple(weight_dims)) if weight_dims.len() != 1 => {
+            checker.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
+                span,
+            );
+        }
+        _ => {}
+    }
+}
+
 /// Check the statically known batch relation even while integer lowering is
 /// refused. An unresolved whole shape remains a later lowering obligation.
 fn check_integer_cross_entropy_batch(
@@ -3910,11 +3992,19 @@ fn check_integer_cross_entropy_batch(
     receiver_span: radix_lexer::Span,
     ids_span: radix_lexer::Span,
 ) {
-    let receiver_ty = checker.resolve_inferred_type(receiver_ty);
-    let (_, receiver_ty) = checker.types.peel_access_marker(receiver_ty);
-    let Type::Tensor(_, receiver_shape) = checker.types.get(receiver_ty).clone() else {
+    let receiver_ty = cross_entropy_carrier(checker, receiver_ty);
+    let Type::Tensor(element, receiver_shape) = checker.types.get(receiver_ty).clone() else {
         return;
     };
+    let element = checker.resolve_inferred_type(element);
+    if !matches!(checker.types.get(element), Type::Error | Type::Infer(_))
+        && !checker.is_tensor_float_element(element)
+    {
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
+            receiver_span,
+        );
+    }
     let receiver_shape = checker.resolve_index(receiver_shape);
     let IndexExpr::Tuple(receiver_dims) = checker.types.get_index(receiver_shape).clone() else {
         return;
@@ -3926,7 +4016,7 @@ fn check_integer_cross_entropy_batch(
         );
         return;
     };
-    let ids_ty = checker.resolve_inferred_type(ids_ty);
+    let ids_ty = cross_entropy_carrier(checker, ids_ty);
     let Type::Tensor(_, ids_shape) = checker.types.get(ids_ty).clone() else {
         return;
     };
@@ -3946,10 +4036,10 @@ fn check_integer_cross_entropy_batch(
 /// Whether a type is the ruled integer-target cross-entropy class-ID operand:
 /// a rank-one tensor of `i32` or `u32` elements.
 ///
-/// Extent relation to the receiver batch dimension is checked separately;
-/// the optional weight operand is validated once the fused lowering lands.
+/// Extent relation to the receiver batch dimension and optional weight
+/// validation are checked separately.
 fn tensor_integer_class_ids(checker: &mut TypeChecker<'_>, ty: TypeId) -> bool {
-    let resolved = checker.resolve_inferred_type(ty);
+    let resolved = cross_entropy_carrier(checker, ty);
     match checker.types.get(resolved).clone() {
         Type::Tensor(element, shape) => {
             let element = checker.resolve_inferred_type(element);

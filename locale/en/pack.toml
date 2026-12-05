@@ -545,6 +545,7 @@ ldexp = "ldexp"
 fma = "fma"
 lerp = "lerp"
 relu = "relu"
+# Shared stem for dense and reserved integer-target calls.
 cross_entropy = "cross_entropy"
 softmax = "softmax"
 eq = "eq"

@@ -1998,6 +1998,19 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         NumericInner,
         collection TensorCruxEntropia
     ),
+    // This arity is typechecked as the integer-ID overload. It remains
+    // refused until the distinct fused operation is connected end to end.
+    intrinsic!(
+        Tensor,
+        "cross_entropy",
+        2,
+        &[
+            IntrinsicParamKind::TensorPeer,
+            IntrinsicParamKind::TensorPeer
+        ],
+        NumericInner,
+        CodegenOnly
+    ),
     MethodIntrinsic {
         receiver: IntrinsicReceiver::Tensor,
         faber_name: "softmax",
