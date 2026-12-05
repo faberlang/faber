@@ -834,10 +834,10 @@ mod packed_tensor_jit_write_traps {
     use radix::module::lexer::{Interner, Span};
     use radix_mir::{
         MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBlock, MirBlockId,
-        MirConstant, MirConversion, MirConversionFlavor, MirFunction, MirFunctionId, MirInterner,
-        MirIntrinsic, MirLocal, MirLocalId, MirOperand, MirPlace, MirProgram, MirRuntimeCall,
-        MirStatement, MirStatementKind, MirTerminator, MirTerminatorKind, MirType,
-        MirValidationContext, ValidatedMir,
+        MirCollectionOp, MirConstant, MirFunction, MirFunctionId, MirInterner, MirIntrinsic,
+        MirLocal, MirLocalId, MirOperand, MirPlace, MirProgram, MirRuntimeCall, MirStatement,
+        MirStatementKind, MirTerminator, MirTerminatorKind, MirType, MirValidationContext,
+        ValidatedMir,
     };
     use radix_mir_interpreter::{RunnerError, run_entry_with_stats};
     use radix_mir_values::BufferHost;
@@ -857,7 +857,7 @@ mod packed_tensor_jit_write_traps {
     const TRAP_CASE: &str = "FABER_PACKED_WRITE_TRAP_CASE";
 
     /// The flat-import trap's own selector, beside [`TRAP_CASE`]: the child branch
-    /// arms and runs a flat `lista<uK> ↦ tensor<uK, [N]>` whose cells do not fit.
+    /// arms and runs a flat `lista<numerus> ↦ tensor<uK, [N]>` whose cells do not fit.
     const FLAT_IMPORT_TRAP_CASE: &str = "FABER_PACKED_FLAT_IMPORT_TRAP_CASE";
 
     /// Unsigned overflow and signed underflow: one boundary class per polarity.
@@ -1015,10 +1015,12 @@ mod packed_tensor_jit_write_traps {
     }
 
     /// Build the single-entry flat-import program for `trap`: one constant
-    /// `lista<numerus>` whose cells do not fit the packed element, one generic
-    /// `lista ↦ tensor<uK, [N]>` conversion without recovery, and a constant
-    /// return. The conversion packs the cells exactly as a store does, so the
-    /// out-of-range cell ends the entry before the return.
+    /// `lista<numerus>` whose cells do not fit the packed element, its literal
+    /// shape, one `TensorFromFlat` collection call without a fill, and a constant
+    /// return. The flat route packs the cells exactly as a store does, so the
+    /// out-of-range cell ends the entry before the return. A generic `Convert`
+    /// cannot carry this pair: MIR validation requires the eligible
+    /// `lista ↦ tensor` conversion to lower to the flat collection route.
     fn flat_import_trap_program(trap: &FlatImportTrap, types: &mut TypeTable) -> MirProgram {
         let width = if trap.signed {
             NumericWidth::SignedBits(u16::from(trap.bits))
@@ -1027,7 +1029,8 @@ mod packed_tensor_jit_write_traps {
         };
         let element = types.sized_numeric(Primitive::Int, width);
         let integer = types.primitive(Primitive::Int);
-        let list_ty = MirType::semantic(types.array(element));
+        let list_ty = MirType::semantic(types.array(integer));
+        let shape_ty = list_ty;
         let rank = types.intern_index(IndexExpr::Literal(
             u64::try_from(trap.cells.len()).expect("cell count"),
         ));
@@ -1038,54 +1041,69 @@ mod packed_tensor_jit_write_traps {
             MirLocal {
                 id: MirLocalId(0),
                 name: None,
-                ty: list_ty,
+                ty: tensor_ty,
                 mutable: false,
                 span,
             },
             MirLocal {
                 id: MirLocalId(1),
                 name: None,
+                ty: list_ty,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(2),
+                name: None,
+                ty: shape_ty,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(3),
+                name: None,
                 ty: tensor_ty,
                 mutable: false,
                 span,
             },
         ];
-        let statements = vec![
-            MirStatement {
-                kind: MirStatementKind::Construct {
-                    destination: MirPlace::local(MirLocalId(0)),
-                    aggregate: MirAggregate {
-                        kind: MirAggregateKind::Array,
-                        ty: list_ty,
-                        fields: MirAggregateFields::Ordered(
-                            trap.cells
-                                .iter()
-                                .map(|cell| {
-                                    MirAggregateItem::Operand(MirOperand::Constant(
-                                        MirConstant::Int(*cell),
-                                    ))
-                                })
-                                .collect(),
-                        ),
-                    },
+        let constant_list = |cells: &[i64], ty, id| MirStatement {
+            kind: MirStatementKind::Construct {
+                destination: MirPlace::local(MirLocalId(id)),
+                aggregate: MirAggregate {
+                    kind: MirAggregateKind::Array,
+                    ty,
+                    fields: MirAggregateFields::Ordered(
+                        cells
+                            .iter()
+                            .map(|cell| {
+                                MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(
+                                    *cell,
+                                )))
+                            })
+                            .collect(),
+                    ),
                 },
-                span,
             },
+            span,
+        };
+        let statements = vec![
+            constant_list(trap.cells, list_ty, 1),
+            constant_list(
+                &[i64::try_from(trap.cells.len()).expect("cell count")],
+                shape_ty,
+                2,
+            ),
             MirStatement {
                 kind: MirStatementKind::RuntimeCall {
-                    destination: Some(MirPlace::local(MirLocalId(1))),
+                    destination: Some(MirPlace::local(MirLocalId(3))),
                     call: MirRuntimeCall {
-                        intrinsic: MirIntrinsic::Convert(MirConversion {
-                            store: None,
-                            flavor: MirConversionFlavor::Runtime,
-                            source_ty: list_ty,
-                            target_ty: tensor_ty,
-                            params: Vec::new(),
-                            recovery: None,
-                            recovery_block: None,
-                            struct_defaults: Vec::new(),
-                        }),
-                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                        intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorFromFlat),
+                        args: vec![
+                            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                            MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                            MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                        ],
                         return_ty: tensor_ty,
                     },
                 },
@@ -2400,6 +2418,8 @@ mod packed_tensor_jit_bytes {
     struct WordsLeg {
         /// The reference codec's expected word image of the export.
         image: Vec<u32>,
+        /// Padding bits to set before import, one mask per word.
+        dirty_masks: Option<Vec<u32>>,
         /// Cells read from the re-imported tensor: coordinates and the widened value.
         reads: Vec<(Vec<i64>, i64)>,
         /// Linear ordinal reads of the re-imported tensor: ordinal and widened value.
@@ -2537,6 +2557,49 @@ mod packed_tensor_jit_bytes {
                 boolean,
                 span,
             );
+            let import_words = if let Some(masks) = &leg.dirty_masks {
+                assert_eq!(masks.len(), leg.image.len());
+                let mut items = Vec::new();
+                for (at, mask) in masks.iter().enumerate() {
+                    let word =
+                        builder.read_at(words, i64::try_from(at).expect("ordinal"), word_ty, span);
+                    let dirty = builder.fresh_local(word_ty, span);
+                    builder.assign_value(
+                        dirty,
+                        MirValueKind::Binary {
+                            op: MirBinOp::BitOr,
+                            lhs: MirOperand::Place(MirPlace::local(word)),
+                            rhs: MirOperand::Constant(MirConstant::Int(i64::from(*mask))),
+                        },
+                        word_ty,
+                        span,
+                    );
+                    builder.equal(
+                        MirOperand::Place(MirPlace::local(dirty)),
+                        i64::from(leg.image[at] | mask),
+                        boolean,
+                        span,
+                    );
+                    items.push(MirAggregateItem::Operand(MirOperand::Place(
+                        MirPlace::local(dirty),
+                    )));
+                }
+                let list = builder.fresh_local(words_list_ty, span);
+                builder.statements.push(MirStatement {
+                    kind: MirStatementKind::Construct {
+                        destination: MirPlace::local(list),
+                        aggregate: MirAggregate {
+                            kind: MirAggregateKind::Array,
+                            ty: words_list_ty,
+                            fields: MirAggregateFields::Ordered(items),
+                        },
+                    },
+                    span,
+                });
+                list
+            } else {
+                words
+            };
             let round = builder.fresh_local(tensor_ty, span);
             builder.convert_call(
                 round,
@@ -2550,10 +2613,43 @@ mod packed_tensor_jit_bytes {
                     recovery_block: None,
                     struct_defaults: Vec::new(),
                 },
-                words,
+                import_words,
                 tensor_ty,
                 span,
             );
+            if leg.dirty_masks.is_some() {
+                let normalized = builder.fresh_local(words_list_ty, span);
+                builder.convert_call(
+                    normalized,
+                    MirConversion {
+                        store: None,
+                        flavor: MirConversionFlavor::Runtime,
+                        source_ty: tensor_ty,
+                        target_ty: words_list_ty,
+                        params: Vec::new(),
+                        recovery: None,
+                        recovery_block: None,
+                        struct_defaults: Vec::new(),
+                    },
+                    round,
+                    words_list_ty,
+                    span,
+                );
+                for (at, expected) in leg.image.iter().enumerate() {
+                    let read = builder.read_at(
+                        normalized,
+                        i64::try_from(at).expect("ordinal"),
+                        word_ty,
+                        span,
+                    );
+                    builder.equal(
+                        MirOperand::Place(MirPlace::local(read)),
+                        i64::from(*expected),
+                        boolean,
+                        span,
+                    );
+                }
+            }
             for (coordinates, expected) in &leg.reads {
                 let index = builder.constant_list(coordinates, int_list_ty, span);
                 let read = builder.fresh_local(element_ty, span);
@@ -2890,6 +2986,7 @@ mod packed_tensor_jit_bytes {
                 writes: u3_writes.clone(),
                 legs: vec![WordsLeg {
                     image: u3_words,
+                    dirty_masks: Some(vec![0, 0xffff_fffe, 0, 0xffff_fffe]),
                     reads: coordinate_reads(&u3_cells, 11),
                     ordinals: ordinal_reads(&u3_cells),
                 }],
@@ -2903,6 +3000,7 @@ mod packed_tensor_jit_bytes {
                 writes: i63_writes.clone(),
                 legs: vec![WordsLeg {
                     image: i63_words,
+                    dirty_masks: None,
                     reads: coordinate_reads(&i63_cells, 3),
                     ordinals: ordinal_reads(&i63_cells),
                 }],
@@ -2916,6 +3014,7 @@ mod packed_tensor_jit_bytes {
                 writes: Vec::new(),
                 legs: vec![WordsLeg {
                     image: Vec::new(),
+                    dirty_masks: None,
                     reads: Vec::new(),
                     ordinals: Vec::new(),
                 }],
@@ -2929,6 +3028,7 @@ mod packed_tensor_jit_bytes {
                 writes: u6_writes.clone(),
                 legs: vec![WordsLeg {
                     image: u6_words.clone(),
+                    dirty_masks: None,
                     reads: coordinate_reads(&u6_cells, 4),
                     ordinals: ordinal_reads(&u6_cells),
                 }],
@@ -2968,6 +3068,7 @@ mod packed_tensor_jit_bytes {
             writes: u6_writes,
             legs: vec![WordsLeg {
                 image: wrong_words,
+                dirty_masks: None,
                 reads: coordinate_reads(&u6_cells, 4),
                 ordinals: ordinal_reads(&u6_cells),
             }],
