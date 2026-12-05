@@ -1529,3 +1529,29 @@ fn text_find_catalog_keeps_receiver_and_arity_distinct() {
     assert!(lookup_method(IntrinsicReceiver::List, "reperta", 1).is_some());
     assert!(lookup_method(IntrinsicReceiver::Regex, "inventa", 1).is_some());
 }
+
+#[test]
+fn list_mutations_have_specialized_mir_owners() {
+    for (name, kind, params) in [
+        (
+            "insere",
+            IntrinsicMirKind::ListInsert,
+            &[IntrinsicParamKind::IntIndex, IntrinsicParamKind::Inner][..],
+        ),
+        (
+            "commuta",
+            IntrinsicMirKind::ListSwap,
+            &[IntrinsicParamKind::IntIndex, IntrinsicParamKind::IntIndex][..],
+        ),
+    ] {
+        let row = lookup_method(IntrinsicReceiver::List, name, 2).unwrap();
+        assert_eq!(row.mir_kind, kind);
+        assert_eq!(row.params, params);
+        assert!(row.failable);
+        assert!(is_mutating_receiver(row));
+        assert_eq!(mir_collection_op(row), None);
+        assert_eq!(mir_atomic_op(row), None);
+        assert!(lookup_method(IntrinsicReceiver::Queue, name, 2).is_none());
+        assert!(lookup_method(IntrinsicReceiver::List, name, 1).is_none());
+    }
+}

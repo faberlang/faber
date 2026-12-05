@@ -863,6 +863,21 @@ impl FunctionBuilder<'_> {
         }
 
         if let Some(entry) = receiver_entry
+            && matches!(
+                entry.mir_kind,
+                radix_intrinsics::IntrinsicMirKind::ListInsert | radix_intrinsics::IntrinsicMirKind::ListSwap
+            )
+        {
+            return self.lower_list_mutation(
+                receiver,
+                args,
+                expr,
+                entry.mir_kind == radix_intrinsics::IntrinsicMirKind::ListInsert,
+                conversion,
+            );
+        }
+
+        if let Some(entry) = receiver_entry
             && radix_intrinsics::IntrinsicId::from_canonical_key(entry.faber_name)
                 == Some(radix_intrinsics::IntrinsicId::Bisect)
         {

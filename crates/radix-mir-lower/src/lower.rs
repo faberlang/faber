@@ -77,6 +77,7 @@ mod callable;
 mod carriers;
 mod checked_runtime;
 mod collection_higher_order;
+mod list_mutation;
 
 mod aggregate_eq;
 mod context;
@@ -680,6 +681,8 @@ pub fn lower_analyzed_unit(
         ponde_invalid_index: interner.intern(radix_runtime_contract::tensor::ERR_PONDE_INVALID_INDEX),
         accipe_invalid_index: interner.intern(radix_runtime_contract::tensor::ERR_ACCIPE_INVALID_INDEX),
         at_out_of_range: interner.intern("at: index out of range or key missing"),
+        insert_out_of_range: interner.intern("insert: index out of range"),
+        swap_out_of_range: interner.intern("swap: index out of range"),
         slice_out_of_range: interner.intern("slice_out_of_range § § §"),
         take_out_of_range: interner.intern("take_out_of_range § §"),
         take_last_out_of_range: interner.intern("take_last_out_of_range § §"),
@@ -1822,6 +1825,8 @@ struct DiagnosticSymbols {
     accipe_invalid_index: Symbol,
     /// The `at` read's (la `apud`) out-of-range index / missing key text.
     at_out_of_range: Symbol,
+    insert_out_of_range: Symbol,
+    swap_out_of_range: Symbol,
     /// The list `slice` window's (la `sectio`) fault payload template: the fault kind plus start,
     /// end and list length as data.
     slice_out_of_range: Symbol,
@@ -1861,6 +1866,8 @@ impl DiagnosticSymbols {
             ponde_invalid_index: Symbol(0),
             accipe_invalid_index: Symbol(0),
             at_out_of_range: Symbol(0),
+            insert_out_of_range: Symbol(0),
+            swap_out_of_range: Symbol(0),
             slice_out_of_range: Symbol(0),
             take_out_of_range: Symbol(0),
             take_last_out_of_range: Symbol(0),

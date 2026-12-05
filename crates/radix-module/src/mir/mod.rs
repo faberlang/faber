@@ -75,6 +75,9 @@ mod fmir_target_delegation_test;
 #[path = "float_literal_receiver_test.rs"]
 mod float_literal_receiver_test;
 #[cfg(all(test, feature = "mir-clif"))]
+#[path = "list_mutation_jit_test.rs"]
+mod list_mutation_jit_test;
+#[cfg(all(test, feature = "mir-clif"))]
 #[path = "wide_tensor_store_test.rs"]
 mod wide_tensor_store_test;
 

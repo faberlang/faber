@@ -525,6 +525,8 @@ fn ensure_instance_failed_specialization_leaves_zero_torn_state() {
         ponde_invalid_index: s,
         accipe_invalid_index: s,
         at_out_of_range: s,
+        insert_out_of_range: s,
+        swap_out_of_range: s,
         slice_out_of_range: s,
         take_out_of_range: s,
         take_last_out_of_range: s,

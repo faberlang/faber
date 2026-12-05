@@ -484,6 +484,10 @@ pub enum IntrinsicMirKind {
     /// Append each source element in order, in place, through a dedicated loop expansion.
     /// There is no callback and no single collection operation for the whole join.
     ListExtend,
+    /// Checked in-place insertion, expanded to MIR control flow.
+    ListInsert,
+    /// Checked in-place exchange, expanded to MIR control flow.
+    ListSwap,
     /// A checked, source-bound byte slice view, requiring specialized lowering.
     ByteSliceView,
     /// A checked, source-bound contiguous tensor window; requires specialized lowering.
@@ -1053,7 +1057,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(List, "continet", 1, &[IntrinsicParamKind::Inner], Bool, collection Contains),
     // Checked in-place element exchange: both indices are strict bounds
     // (`0 ≤ i, j < longitudo`), reported on the error channel with the list
-    // unchanged. Registration and typing precede the backend units.
+    // unchanged.
     MethodIntrinsic {
         failable: true,
         ..intrinsic!(
@@ -1062,7 +1066,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
             2,
             &[IntrinsicParamKind::IntIndex, IntrinsicParamKind::IntIndex],
             Void,
-            CodegenOnly
+            ListSwap
         )
     },
     intrinsic!(
@@ -1119,7 +1123,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(List, "inversa", 0, &[], ArrayInner, collection Reverse),
     // Checked in-place insertion at an index: the bounds are inclusive
     // (`0 ≤ i ≤ longitudo`), and the value evaluates once before the bounds
-    // check. Registration and typing precede the backend units.
+    // check.
     MethodIntrinsic {
         failable: true,
         ..intrinsic!(
@@ -1128,7 +1132,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
             2,
             &[IntrinsicParamKind::IntIndex, IntrinsicParamKind::Inner],
             Void,
-            CodegenOnly
+            ListInsert
         )
     },
     intrinsic!(List, "inverte", 0, &[], Void, collection ReverseInPlace),
